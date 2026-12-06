@@ -3,6 +3,7 @@ package us.tractat.kuilt.mdns
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.okhttp.OkHttp
 import io.ktor.server.engine.EmbeddedServer
+import io.ktor.server.engine.connector
 import io.ktor.server.engine.embeddedServer
 import io.ktor.server.netty.Netty
 import io.ktor.server.netty.NettyApplicationEngine
@@ -15,6 +16,7 @@ import us.tractat.kuilt.conformance.SeamCapabilities
 import us.tractat.kuilt.conformance.SeamConformanceSuite
 import us.tractat.kuilt.core.CloseReason
 import us.tractat.kuilt.core.Loom
+import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Rendezvous
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.SeamState
@@ -30,7 +32,7 @@ import io.ktor.client.plugins.websocket.WebSockets as ClientWebSockets
  * over the **real localhost byte path**, skipping JmDNS multicast discovery.
  *
  * The host factory opens a real Netty WebSocket server; the joiner factory connects
- * via a directly-constructed [MDNSAdvertisement] at `localhost:<port>` — no mDNS
+ * via a directly-constructed [MDNSAdvertisement] at `127.0.0.1:<port>` — no mDNS
  * discovery, no multicast. JmDNS calls are absorbed by [CapturingJmDNS], which is
  * already present in this test source set.
  *
@@ -89,6 +91,9 @@ class MDNSConformanceTest : SeamConformanceSuite() {
     private val joinerClients = mutableListOf<HttpClient>()
     private val openSeams = mutableListOf<Seam>()
 
+    /** The connections [server] accepted, which [injectMidSessionDeath] severs itself (#4087). */
+    private lateinit var accepted: AcceptedChannels
+
     /**
      * Binds port 0 and reads the port back off the *live* connector, then mounts the host factory
      * on the already-started [io.ktor.server.application.Application].
@@ -106,7 +111,17 @@ class MDNSConformanceTest : SeamConformanceSuite() {
      */
     @BeforeTest
     fun setUp() {
-        server = embeddedServer(Netty, port = 0) { /* routes mounted post-start, see KDoc */ }
+        val accepted = AcceptedChannels().also { this.accepted = it }
+        server = embeddedServer(
+            Netty,
+            configure = {
+                connector {
+                    port = 0
+                    host = "127.0.0.1"
+                }
+                channelPipelineConfig = { accepted.record(this) }
+            },
+        ) { /* routes mounted post-start, see KDoc */ }
         server.start(wait = false)
         port = runBlocking { server.engine.resolvedConnectors().first().port }
         hostFactory = MDNSPeerLinkFactory(
@@ -168,11 +183,16 @@ class MDNSConformanceTest : SeamConformanceSuite() {
      * this to a [us.tractat.kuilt.websocket.WebSocketAdvertisement] and connects
      * via [HttpClient] over the real Netty socket.
      */
-    override fun joinTag(): Tag =
+    override fun joinTag(): Tag = advertisement(hostFactory.selfPeerId)
+
+    /** The record's TXT names the host's id, so a host woven as [hostId] is advertised as [hostId]. */
+    override fun joinTag(hostId: PeerId): Tag = advertisement(hostId)
+
+    private fun advertisement(serverPeerId: PeerId): Tag =
         MDNSAdvertisement(
-            host = "localhost",
+            host = "127.0.0.1",
             port = port,
-            serverPeerId = hostFactory.selfPeerId,
+            serverPeerId = serverPeerId,
             sessionName = "host",
             wsPath = hostWsPath,
         )
@@ -210,7 +230,7 @@ class MDNSConformanceTest : SeamConformanceSuite() {
     /** Drive [factory] to dial an advertisement carrying its own `selfPeerId`, and require the refusal. */
     private suspend fun refuseToDialItself(factory: MDNSPeerLinkFactory, wsPath: String) {
         val selfAdvertisement = MDNSAdvertisement(
-            host = "localhost",
+            host = "127.0.0.1",
             port = port,
             serverPeerId = factory.selfPeerId,
             sessionName = "self",
@@ -225,21 +245,31 @@ class MDNSConformanceTest : SeamConformanceSuite() {
     override fun selfDialDeclaration(): ObligationDeclaration = ObligationDeclaration.Proven
 
     /**
-     * Inject a mid-session transport death by abruptly stopping the Netty server under the live
-     * session — the identical rig `WebSocketConformanceTest` already proves, one transport up. The
-     * byte path here IS a WebSocket (mDNS supplies only discovery, which this harness bypasses), so
-     * killing the server drops the underlying connection for both the host seam and the joiner seam
-     * without either calling `close()`. The server is per-test (fresh in [setUp]) and [tearDown]'s
-     * stop is idempotent, so this affects nothing else.
+     * Inject a mid-session transport death by cutting the server's end of the live connection and
+     * then stopping the Netty server under the session — the same rig `WebSocketConformanceTest`
+     * uses, one transport up. The byte path here IS a WebSocket (mDNS supplies only discovery, which
+     * this harness bypasses), so cutting it drops the connection for both the host seam and the joiner
+     * seam without either calling `close()`. The server is per-test (fresh in [setUp]) and
+     * [tearDown]'s stop is idempotent, so this affects nothing else.
+     *
+     * ## Why the rig severs the connection itself (#4087)
+     *
+     * `server.stop(0, 500)` alone sometimes left the accepted socket open after every event loop had
+     * terminated, so the joiner never saw end-of-stream, stayed `Woven`, and the suite hung to
+     * `runTest`'s 30 s backstop with nothing naming the cause. [AcceptedChannels.sever] closes the
+     * connection through its live event loop first, so the death no longer depends on how `stop()`
+     * shuts its loops down. [AcceptedChannels.requireAllClosed] then fails at once, with the Netty, JDK
+     * socket and seam states, if any accepted connection is still open — the check that turns a broken
+     * sever back into a fast, named red rather than a silent 30 s wait.
      *
      * ## Why the rig asserts its own precondition
      *
-     * The `check` is the difference between a conversion and a false green (#1442). Returning `true`
-     * obliges [SeamConformanceSuite.incomingCompletesOnInjectedMidSessionDeath] to assert — but that
-     * assertion only reads *terminal* state, so it would pass just as happily on a pair that was
-     * already `Torn` before this ran, crediting a tear this rig did not cause. Asserting liveness
-     * first makes the injection prove it is the thing being observed. Same argument, same shape, as
-     * `dropBothEnds` in `:kuilt-conformance`.
+     * The `check`s are the difference between a conversion and a false green (#1442, #2640).
+     * Returning `true` obliges [SeamConformanceSuite.incomingCompletesOnInjectedMidSessionDeath] to
+     * assert — but that assertion only reads *terminal* state, so it would pass just as happily on a
+     * pair that was already `Torn` before this ran, crediting a tear this rig did not cause. Asserting
+     * liveness first, and that exactly the pair's one connection was cut, makes the injection prove it
+     * is the thing being observed. Same argument, same shape, as `dropBothEnds` in `:kuilt-conformance`.
      */
     override suspend fun injectMidSessionDeath(host: Seam, joiner: Seam): Boolean {
         check(host.state.value !is SeamState.Torn && joiner.state.value !is SeamState.Torn) {
@@ -247,11 +277,17 @@ class MDNSConformanceTest : SeamConformanceSuite() {
                 "stopped, or the obligation would pass on a tear this rig did not cause; got " +
                 "host=${host.state.value}, joiner=${joiner.state.value}"
         }
+        val severed = accepted.sever()
+        check(severed == 1) {
+            "mid-session-death rig: severed $severed accepted connections, but the pair rides exactly one; " +
+                "host=${host.state.value}, joiner=${joiner.state.value}"
+        }
         server.stop(gracePeriodMillis = 0, timeoutMillis = 500)
+        accepted.requireAllClosed { "host=${host.state.value}, joiner=${joiner.state.value}" }
         return true
     }
 
-    /** Proven: this harness drops the transport by stopping the server, so no gap (#1442). */
+    /** Proven: this harness cuts the transport and stops the server, so no gap (#1442). */
     override fun midSessionDeathDeclaration(): ObligationDeclaration = ObligationDeclaration.Proven
 
     // identical byte path to websocket — plaintext ws:// to a host-peer hub;

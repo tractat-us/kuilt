@@ -1,6 +1,7 @@
 @file:OptIn(
     kotlinx.coroutines.ExperimentalCoroutinesApi::class,
     kotlinx.serialization.ExperimentalSerializationApi::class,
+    us.tractat.kuilt.identity.test.TestOnlyKeyScheme::class,
 )
 
 package us.tractat.kuilt.session
@@ -13,11 +14,18 @@ import us.tractat.kuilt.core.InMemoryTag
 import us.tractat.kuilt.core.Pattern
 import us.tractat.kuilt.crdt.GCounter
 import us.tractat.kuilt.crdt.ReplicaId
+import us.tractat.kuilt.identity.RevocationList
+import us.tractat.kuilt.identity.test.fakeKeyStore
+import us.tractat.kuilt.identity.test.fakePersonaCache
+import us.tractat.kuilt.quilter.MonotonicMillis
 import us.tractat.kuilt.quilter.QuiltMessage
 import us.tractat.kuilt.quilter.Quilter
 import us.tractat.kuilt.quilter.QuilterConfig
+import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import us.tractat.kuilt.session.admit.AdmissionPolicy
+import us.tractat.kuilt.session.admit.HostAdmission
 
 /**
  * Verifies that [RoomReplicator] produces identical convergence behaviour to the
@@ -36,11 +44,12 @@ class RoomReplicatorTest {
         runTest(UnconfinedTestDispatcher()) {
             val loom = InMemoryLoom()
             val testClock: () -> kotlin.time.Instant = { kotlin.time.Instant.fromEpochMilliseconds(0L) }
-            val hostRoom = SeamRoomFactory(loom, backgroundScope, testClock).host(Pattern("Alice"))
-            val joinerRoom = SeamRoomFactory(loom, backgroundScope, testClock).join(InMemoryTag("Bob"))
+            val hostRoom = SeamRoomFactory(loom, backgroundScope, testClock, fakeKeyStore(0), actAs = { ActAs.Device }, deviceId = { "device-0" }).host(Pattern("Alice"), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), fakePersonaCache()))
+            val joinerRoom = SeamRoomFactory(loom, backgroundScope, testClock, fakeKeyStore(1), actAs = { ActAs.Device }, deviceId = { "device-1" }).join(InMemoryTag("Bob"))
 
             hostRoom.roster.first { it.size == 1 }
             joinerRoom.roster.first { it.isNotEmpty() }
+            val virtualClock = MonotonicMillis { testScheduler.currentTime }
 
             // Host uses the RoomReplicator wrapper.
             val repWrapper = RoomReplicator(
@@ -50,6 +59,8 @@ class RoomReplicatorTest {
                 stateSerializer = GCounter.serializer(),
                 scope = backgroundScope,
                 config = config,
+                clock = virtualClock,
+                random = Random(1L),
             )
 
             // Joiner uses the hand-wired path that RoomReplicator replaces.
@@ -60,6 +71,8 @@ class RoomReplicatorTest {
                 messageSerializer = QuiltMessage.serializer(GCounter.serializer()),
                 scope = backgroundScope,
                 config = config,
+                clock = virtualClock,
+                random = Random(2L),
             )
 
             repWrapper.apply(repWrapper.state.value.inc(repWrapper.replica, 3L))

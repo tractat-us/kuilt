@@ -13,11 +13,14 @@ import kotlinx.coroutines.withContext
 import us.tractat.kuilt.core.Loom
 import us.tractat.kuilt.core.Pattern
 import us.tractat.kuilt.core.PeerId
+import us.tractat.kuilt.identity.DeviceKeyStore
 import us.tractat.kuilt.session.LeaveReason
 import us.tractat.kuilt.session.Principal
 import us.tractat.kuilt.session.Room
 import us.tractat.kuilt.session.RoomHost
-import us.tractat.kuilt.session.SeamRoomFactory
+import us.tractat.kuilt.session.ActAs
+import us.tractat.kuilt.session.SeamHostRoomFactory
+import us.tractat.kuilt.session.admit.HostAdmission
 
 private val log = KotlinLogging.logger("us.tractat.kuilt.websocket.KtorRoomHost")
 
@@ -36,41 +39,106 @@ private val log = KotlinLogging.logger("us.tractat.kuilt.websocket.KtorRoomHost"
  * dispatching each to `onRoom` in a child coroutine so concurrent connections
  * don't serialize.
  *
+ * **Nothing a device held in one connection's room brings it back over the next.** Each room is
+ * built with a fresh [us.tractat.kuilt.session.Room.roomId], and a client that reconnects arrives on
+ * a new connection, so in a new room. The seat its old room holds for it is held where nothing can
+ * reach it again, and ends when its hold does. A pass on [us.tractat.kuilt.session.admit.GrantReach.ThisRoom]
+ * names the old room's id, so the new room calls it `WrongScope` and asks the [HostAdmission] policy
+ * about the device as a newcomer. A device that must come back without being asked needs a pass on
+ * [us.tractat.kuilt.session.admit.GrantReach.AnyRoomOfIssuer], which every room this host accepts
+ * trusts, since they share one device key. Even then the new room has no record of the old one: the
+ * return's [us.tractat.kuilt.session.ReturningMark.previousId] is null, and a renewal the old link
+ * lost is not honoured, so the device comes back on the pass it holds.
+ *
+ * **One device key for every room.** Every room this host accepts is hosted by the same server, so
+ * they all share the one [DeviceKeyStore] it is given. A process that runs several servers — a
+ * cluster test, say — gives each its own store, because each server is its own device.
+ *
+ * **One admission for every room, too.** Every accepted connection is a room this server hosts, so
+ * each asks the same [HostAdmission] about its newcomer: see [us.tractat.kuilt.session.RoomFactory.host].
+ *
+ * **A principal names the connection, not the peer id.** The principal a `principalExtractor`
+ * derives describes the one connection its room rides, and since no two connections share a room,
+ * no other connection can take that room's peer id over. That is a property of one room per
+ * connection, not of attestation: a hub that serves many connections in one room maps an id to
+ * whichever attested connection last announced it (#3790; see [us.tractat.kuilt.core.RoomHubSeam]).
+ *
+ * **Tell clients [advertisedPeerId], not always `serverPeerId`.** A room acting as a persona, or an
+ * ephemeral persona, presents the peer id derived from its key and [pattern], not `serverPeerId`. A
+ * client learns the host's id only from its [WebSocketAdvertisement.serverPeerId] and signs it into
+ * its admission proof, so a client told any other id is refused. [advertisedPeerId] is that id for the
+ * [ActAs] the `actAs` provider answers.
  */
 public class KtorRoomHost internal constructor(
     private val path: String,
+    private val serverPeerId: PeerId,
     private val pattern: Pattern,
     private val loom: Loom,
+    private val deviceKeyStore: DeviceKeyStore,
+    private val actAs: () -> ActAs,
+    private val admission: HostAdmission,
 ) : RoomHost {
     /**
      * Production constructor. Pre-constructs a [KtorServerLoom] synchronously
      * so the WebSocket route is mounted on [application] before any client
      * tries to connect. Deferring into [start]'s launched coroutine would
      * race-condition route registration against early connecting clients.
+     *
+     * [deviceKeyStore] holds this server's key. It is required: see
+     * [us.tractat.kuilt.session.SeamRoomFactory] for why, and what to pass. [actAs] says who each
+     * accepted room speaks as, read once per room; it is required, and a server with no personas
+     * passes `{ ActAs.Device }`. [admission] decides who each accepted room lets in.
+     *
+     * [serverPeerId] is the id a room acting as the device presents. A room acting as a persona
+     * presents its own, so advertise [advertisedPeerId] rather than [serverPeerId] itself.
      */
     public constructor(
         application: Application,
         path: String,
         serverPeerId: PeerId,
         pattern: Pattern,
-        principalExtractor: (ApplicationCall) -> Principal? = { null },
+        deviceKeyStore: DeviceKeyStore,
+        actAs: () -> ActAs,
+        admission: HostAdmission,
+        principalExtractor: suspend (ApplicationCall) -> Principal? = { null },
     ) : this(
         path = path,
+        serverPeerId = serverPeerId,
         pattern = pattern,
         loom = KtorServerLoom(application, path, serverPeerId, principalExtractor = principalExtractor),
+        deviceKeyStore = deviceKeyStore,
+        actAs = actAs,
+        admission = admission,
     )
 
     private val startMutex = Mutex()
     private var started = false
 
     /**
-     * Run the accept loop. Each call to [SeamRoomFactory.host] suspends until
+     * The id a client must be told, as [WebSocketAdvertisement.serverPeerId], to be admitted to a room
+     * this host accepts while acting as [actAs]: the id [SeamHostRoomFactory.derivedPeerId] gives for a
+     * persona or an ephemeral persona over this host's pattern, and `serverPeerId` for the device.
+     * Always the plain `kp-` form: this host accepts links rather than dialling a hub with a proof,
+     * so its loom does not say its ids are keyed.
+     *
+     * Pass the [ActAs] this host's `actAs` provider answers. The provider is read once per accepted
+     * room, so a host whose provider answers differently from room to room presents a different id in
+     * each, and no one advertisement names them all: keep it answering one [ActAs] while clients dial
+     * an advertisement made from this.
+     *
+     * @throws IllegalArgumentException as [SeamHostRoomFactory.derivedPeerId], for a pattern whose names
+     *   are too long to derive over.
+     */
+    public fun advertisedPeerId(actAs: ActAs): PeerId = SeamHostRoomFactory.derivedPeerId(actAs, pattern, loom) ?: serverPeerId
+
+    /**
+     * Run the accept loop. Each call to [SeamHostRoomFactory.host] suspends until
      * the next WebSocket connection arrives, then yields a fully-built [Room].
      * Each room is dispatched to [onRoom] in a child coroutine; the loop
      * continues accepting until the calling scope is cancelled or the underlying
      * accept fails.
      *
-     * **Error signalling.** A non-cancellation failure from [SeamRoomFactory.host]
+     * **Error signalling.** A non-cancellation failure from [SeamHostRoomFactory.host]
      * (e.g. the server loom stops accepting) is logged and rethrown — [start]
      * propagates the exception to the caller. Callers can wrap [start] in
      * `runCatching` or a `try/catch` to observe the failure and decide whether
@@ -88,11 +156,11 @@ public class KtorRoomHost internal constructor(
         }
         log.info { "ws.room.start path=$path sessionName=${pattern.sessionName}" }
         coroutineScope {
-            val factory = SeamRoomFactory.systemClock(loom = loom, scope = this)
+            val factory = SeamHostRoomFactory.systemClock(loom = loom, scope = this, deviceKeyStore = deviceKeyStore, actAs = actAs)
             while (true) {
                 val room: Room =
                     try {
-                        factory.host(pattern)
+                        factory.host(pattern, admission = admission)
                     } catch (e: CancellationException) {
                         throw e
                     } catch (e: Throwable) {

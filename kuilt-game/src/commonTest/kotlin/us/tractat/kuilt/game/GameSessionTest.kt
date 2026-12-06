@@ -10,9 +10,11 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.builtins.serializer
 import us.tractat.kuilt.core.InMemoryLoom
 import us.tractat.kuilt.core.SeamState
+import us.tractat.kuilt.quilter.MonotonicMillis
 import us.tractat.kuilt.raft.NodeId
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import us.tractat.kuilt.test.assertAll
+import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
@@ -38,8 +40,8 @@ class GameSessionTest {
         val loom = InMemoryLoom()
         val (hostSeam, joinSeam) = seats(loom, 2)
 
-        val hostDeferred = async { backgroundScope.gameHost(hostSeam, peerCount = 2, raftConfig = fastRaftConfig(seed = 1L), clock = inertTestClock) }
-        val joinDeferred = async { backgroundScope.gameJoin(joinSeam, raftConfig = fastRaftConfig(seed = 2L)) }
+        val hostDeferred = async { backgroundScope.gameHost(hostSeam, peerCount = 2, raftConfig = fastRaftConfig(seed = 1L), clock = inertTestClock, presenceClock = MonotonicMillis { testScheduler.currentTime }, presenceRandom = Random(1L)) }
+        val joinDeferred = async { backgroundScope.gameJoin(joinSeam, raftConfig = fastRaftConfig(seed = 2L), presenceClock = MonotonicMillis { testScheduler.currentTime }, presenceRandom = Random(2L)) }
         val host = hostDeferred.await()
         val joiner = joinDeferred.await()
 

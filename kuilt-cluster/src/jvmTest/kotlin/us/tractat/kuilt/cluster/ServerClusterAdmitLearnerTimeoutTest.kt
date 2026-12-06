@@ -7,6 +7,7 @@ import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import us.tractat.kuilt.core.PeerId
+import us.tractat.kuilt.quilter.MonotonicMillis
 import us.tractat.kuilt.quilter.QuilterConfig
 import us.tractat.kuilt.raft.NodeId
 import us.tractat.kuilt.session.LeaveReason
@@ -16,6 +17,7 @@ import us.tractat.kuilt.session.test.FakeRoom
 import us.tractat.kuilt.test.FakeSeam
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import us.tractat.kuilt.test.assertAll
+import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -44,7 +46,7 @@ class ServerClusterAdmitLearnerTimeoutTest {
     fun rosterWaitTimeoutLeavesTheRoomAndReturns() = runTest(timeout = TEST_WEDGE_BACKSTOP) {
         // A room whose roster never fills: the learner connected but never completed identify.
         val room = LeaveRecordingRoom(FakeRoom(selfId = PeerId("relay")))
-        val cluster = backgroundScope.relayOnlyCluster(room)
+        val cluster = backgroundScope.relayOnlyCluster(room, MonotonicMillis { testScheduler.currentTime })
 
         val relay = backgroundScope.launch { cluster.start() }
         // Past the roster-wait ceiling, in one bounded step — never advanceUntilIdle: the directory
@@ -86,7 +88,7 @@ class ServerClusterAdmitLearnerTimeoutTest {
     @Test
     fun outerCancellationPropagatesWithoutRunningTheGiveUpHandler() = runTest(timeout = TEST_WEDGE_BACKSTOP) {
         val room = LeaveRecordingRoom(FakeRoom(selfId = PeerId("relay")))
-        val cluster = backgroundScope.relayOnlyCluster(room)
+        val cluster = backgroundScope.relayOnlyCluster(room, MonotonicMillis { testScheduler.currentTime })
 
         val relay = backgroundScope.launch { cluster.start() }
         // Well inside the roster-wait ceiling, so nothing has timed out when we cancel.
@@ -116,7 +118,7 @@ class ServerClusterAdmitLearnerTimeoutTest {
      * so they are empty rather than simulated. The overlay is real because [overlayServer] has no
      * empty form; it too is untouched here.
      */
-    private fun CoroutineScope.relayOnlyCluster(room: Room): ServerCluster {
+    private fun CoroutineScope.relayOnlyCluster(room: Room, replicationClock: MonotonicMillis): ServerCluster {
         val self = PeerId("relay")
         return ServerCluster(
             mesh = VoterMesh(voterNodes = emptyMap(), scope = this),
@@ -129,6 +131,8 @@ class ServerClusterAdmitLearnerTimeoutTest {
                 scope = this,
                 clock = { 0L },
                 directoryConfig = QuilterConfig(expectVirtualTime = true),
+                replicationClock = replicationClock,
+                replicationRandom = Random(1),
             ),
             serverScope = this,
             learnerRemoval = LearnerRemoval.Never,

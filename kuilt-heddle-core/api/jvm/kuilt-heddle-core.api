@@ -1,0 +1,2413 @@
+public abstract interface class us/tractat/kuilt/heddle/AcquireOutcome {
+}
+
+public final class us/tractat/kuilt/heddle/AcquireOutcome$Acquired : us/tractat/kuilt/heddle/AcquireOutcome, us/tractat/kuilt/heddle/AdmitOutcome {
+	public fun <init> (Lus/tractat/kuilt/heddle/Lease;)V
+	public final fun component1 ()Lus/tractat/kuilt/heddle/Lease;
+	public final fun copy (Lus/tractat/kuilt/heddle/Lease;)Lus/tractat/kuilt/heddle/AcquireOutcome$Acquired;
+	public static synthetic fun copy$default (Lus/tractat/kuilt/heddle/AcquireOutcome$Acquired;Lus/tractat/kuilt/heddle/Lease;ILjava/lang/Object;)Lus/tractat/kuilt/heddle/AcquireOutcome$Acquired;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getLease ()Lus/tractat/kuilt/heddle/Lease;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/heddle/AcquireOutcome$LifetimeExhausted : us/tractat/kuilt/heddle/AcquireOutcome {
+	public synthetic fun <init> (Ljava/lang/String;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1-urUY4Jo ()Ljava/lang/String;
+	public final fun copy-9eHOidQ (Ljava/lang/String;)Lus/tractat/kuilt/heddle/AcquireOutcome$LifetimeExhausted;
+	public static synthetic fun copy-9eHOidQ$default (Lus/tractat/kuilt/heddle/AcquireOutcome$LifetimeExhausted;Ljava/lang/String;ILjava/lang/Object;)Lus/tractat/kuilt/heddle/AcquireOutcome$LifetimeExhausted;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getParent-urUY4Jo ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/heddle/AcquireOutcome$NoLiveLineage : us/tractat/kuilt/heddle/AcquireOutcome, us/tractat/kuilt/heddle/AdmitOutcome {
+	public synthetic fun <init> (Ljava/lang/String;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1-urUY4Jo ()Ljava/lang/String;
+	public final fun copy-9eHOidQ (Ljava/lang/String;)Lus/tractat/kuilt/heddle/AcquireOutcome$NoLiveLineage;
+	public static synthetic fun copy-9eHOidQ$default (Lus/tractat/kuilt/heddle/AcquireOutcome$NoLiveLineage;Ljava/lang/String;ILjava/lang/Object;)Lus/tractat/kuilt/heddle/AcquireOutcome$NoLiveLineage;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getAt-urUY4Jo ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/heddle/AcquireOutcome$NothingEligible : us/tractat/kuilt/heddle/AcquireOutcome {
+	public static final field INSTANCE Lus/tractat/kuilt/heddle/AcquireOutcome$NothingEligible;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/heddle/AcquireOutcome$SupplyExhausted : us/tractat/kuilt/heddle/AcquireOutcome {
+	public static final field INSTANCE Lus/tractat/kuilt/heddle/AcquireOutcome$SupplyExhausted;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public abstract interface class us/tractat/kuilt/heddle/AdmitOutcome {
+}
+
+public abstract interface class us/tractat/kuilt/heddle/AllocationOutcome {
+}
+
+public final class us/tractat/kuilt/heddle/AllocationOutcome$Delegated : us/tractat/kuilt/heddle/AllocationOutcome {
+	public fun <init> (I)V
+	public final fun component1 ()I
+	public final fun copy (I)Lus/tractat/kuilt/heddle/AllocationOutcome$Delegated;
+	public static synthetic fun copy$default (Lus/tractat/kuilt/heddle/AllocationOutcome$Delegated;IILjava/lang/Object;)Lus/tractat/kuilt/heddle/AllocationOutcome$Delegated;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getGrants ()I
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/heddle/AllocationOutcome$LifetimeExhausted : us/tractat/kuilt/heddle/AllocationOutcome {
+	public synthetic fun <init> (Ljava/lang/String;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1-urUY4Jo ()Ljava/lang/String;
+	public final fun copy-9eHOidQ (Ljava/lang/String;)Lus/tractat/kuilt/heddle/AllocationOutcome$LifetimeExhausted;
+	public static synthetic fun copy-9eHOidQ$default (Lus/tractat/kuilt/heddle/AllocationOutcome$LifetimeExhausted;Ljava/lang/String;ILjava/lang/Object;)Lus/tractat/kuilt/heddle/AllocationOutcome$LifetimeExhausted;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getParent-urUY4Jo ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/heddle/AllocationOutcome$NothingToDelegate : us/tractat/kuilt/heddle/AllocationOutcome {
+	public static final field INSTANCE Lus/tractat/kuilt/heddle/AllocationOutcome$NothingToDelegate;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/heddle/AllocationOutcome$WeightBudget : us/tractat/kuilt/heddle/AllocationOutcome {
+	public synthetic fun <init> (Ljava/lang/String;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1-urUY4Jo ()Ljava/lang/String;
+	public final fun copy-9eHOidQ (Ljava/lang/String;)Lus/tractat/kuilt/heddle/AllocationOutcome$WeightBudget;
+	public static synthetic fun copy-9eHOidQ$default (Lus/tractat/kuilt/heddle/AllocationOutcome$WeightBudget;Ljava/lang/String;ILjava/lang/Object;)Lus/tractat/kuilt/heddle/AllocationOutcome$WeightBudget;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getParent-urUY4Jo ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/heddle/AllocatorMemory {
+	public static final field Companion Lus/tractat/kuilt/heddle/AllocatorMemory$Companion;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final synthetic class us/tractat/kuilt/heddle/AllocatorMemory$$serializer : kotlinx/serialization/internal/GeneratedSerializer {
+	public static final field INSTANCE Lus/tractat/kuilt/heddle/AllocatorMemory$$serializer;
+	public final fun childSerializers ()[Lkotlinx/serialization/KSerializer;
+	public synthetic fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Ljava/lang/Object;
+	public final fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Lus/tractat/kuilt/heddle/AllocatorMemory;
+	public final fun getDescriptor ()Lkotlinx/serialization/descriptors/SerialDescriptor;
+	public synthetic fun serialize (Lkotlinx/serialization/encoding/Encoder;Ljava/lang/Object;)V
+	public final fun serialize (Lkotlinx/serialization/encoding/Encoder;Lus/tractat/kuilt/heddle/AllocatorMemory;)V
+	public fun typeParametersSerializers ()[Lkotlinx/serialization/KSerializer;
+}
+
+public final class us/tractat/kuilt/heddle/AllocatorMemory$Companion {
+	public final fun getEMPTY ()Lus/tractat/kuilt/heddle/AllocatorMemory;
+	public final fun serializer ()Lkotlinx/serialization/KSerializer;
+}
+
+public abstract interface class us/tractat/kuilt/heddle/AppSettingsChange {
+	public abstract fun getKey ()Ljava/lang/String;
+	public abstract fun getNames ()Ljava/util/List;
+	public abstract fun getPath ()Ljava/util/List;
+	public abstract fun getTemplateDepth ()I
+}
+
+public final class us/tractat/kuilt/heddle/AppSettingsChange$Added : us/tractat/kuilt/heddle/AppSettingsChange {
+	public fun <init> (Ljava/util/List;Ljava/util/List;ILjava/lang/String;Ljava/lang/String;)V
+	public final fun component1 ()Ljava/util/List;
+	public final fun component2 ()Ljava/util/List;
+	public final fun component3 ()I
+	public final fun component4 ()Ljava/lang/String;
+	public final fun component5 ()Ljava/lang/String;
+	public final fun copy (Ljava/util/List;Ljava/util/List;ILjava/lang/String;Ljava/lang/String;)Lus/tractat/kuilt/heddle/AppSettingsChange$Added;
+	public static synthetic fun copy$default (Lus/tractat/kuilt/heddle/AppSettingsChange$Added;Ljava/util/List;Ljava/util/List;ILjava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Lus/tractat/kuilt/heddle/AppSettingsChange$Added;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun getKey ()Ljava/lang/String;
+	public fun getNames ()Ljava/util/List;
+	public fun getPath ()Ljava/util/List;
+	public fun getTemplateDepth ()I
+	public final fun getValue ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/heddle/AppSettingsChange$Changed : us/tractat/kuilt/heddle/AppSettingsChange {
+	public fun <init> (Ljava/util/List;Ljava/util/List;ILjava/lang/String;Ljava/lang/String;Ljava/lang/String;)V
+	public final fun component1 ()Ljava/util/List;
+	public final fun component2 ()Ljava/util/List;
+	public final fun component3 ()I
+	public final fun component4 ()Ljava/lang/String;
+	public final fun component5 ()Ljava/lang/String;
+	public final fun component6 ()Ljava/lang/String;
+	public final fun copy (Ljava/util/List;Ljava/util/List;ILjava/lang/String;Ljava/lang/String;Ljava/lang/String;)Lus/tractat/kuilt/heddle/AppSettingsChange$Changed;
+	public static synthetic fun copy$default (Lus/tractat/kuilt/heddle/AppSettingsChange$Changed;Ljava/util/List;Ljava/util/List;ILjava/lang/String;Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Lus/tractat/kuilt/heddle/AppSettingsChange$Changed;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getAfter ()Ljava/lang/String;
+	public final fun getBefore ()Ljava/lang/String;
+	public fun getKey ()Ljava/lang/String;
+	public fun getNames ()Ljava/util/List;
+	public fun getPath ()Ljava/util/List;
+	public fun getTemplateDepth ()I
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/heddle/AppSettingsChange$Removed : us/tractat/kuilt/heddle/AppSettingsChange {
+	public fun <init> (Ljava/util/List;Ljava/util/List;ILjava/lang/String;Ljava/lang/String;)V
+	public final fun component1 ()Ljava/util/List;
+	public final fun component2 ()Ljava/util/List;
+	public final fun component3 ()I
+	public final fun component4 ()Ljava/lang/String;
+	public final fun component5 ()Ljava/lang/String;
+	public final fun copy (Ljava/util/List;Ljava/util/List;ILjava/lang/String;Ljava/lang/String;)Lus/tractat/kuilt/heddle/AppSettingsChange$Removed;
+	public static synthetic fun copy$default (Lus/tractat/kuilt/heddle/AppSettingsChange$Removed;Ljava/util/List;Ljava/util/List;ILjava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Lus/tractat/kuilt/heddle/AppSettingsChange$Removed;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun getKey ()Ljava/lang/String;
+	public fun getNames ()Ljava/util/List;
+	public fun getPath ()Ljava/util/List;
+	public fun getTemplateDepth ()I
+	public final fun getValue ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/heddle/AppSettingsChangesKt {
+	public static final fun appSettingsChangesTo (Lus/tractat/kuilt/heddle/TopologyDocument;Lus/tractat/kuilt/heddle/TopologyDocument;)Ljava/util/List;
+}
+
+public abstract interface class us/tractat/kuilt/heddle/ApplyOutcome {
+}
+
+public final class us/tractat/kuilt/heddle/ApplyOutcome$Applied : us/tractat/kuilt/heddle/ApplyOutcome {
+	public fun <init> (Lus/tractat/kuilt/heddle/ApplyResult;)V
+	public final fun component1 ()Lus/tractat/kuilt/heddle/ApplyResult;
+	public final fun copy (Lus/tractat/kuilt/heddle/ApplyResult;)Lus/tractat/kuilt/heddle/ApplyOutcome$Applied;
+	public static synthetic fun copy$default (Lus/tractat/kuilt/heddle/ApplyOutcome$Applied;Lus/tractat/kuilt/heddle/ApplyResult;ILjava/lang/Object;)Lus/tractat/kuilt/heddle/ApplyOutcome$Applied;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getResult ()Lus/tractat/kuilt/heddle/ApplyResult;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/heddle/ApplyOutcome$TreeChanged : us/tractat/kuilt/heddle/ApplyOutcome, us/tractat/kuilt/heddle/PreviewOutcome {
+	public fun <init> (Lus/tractat/kuilt/heddle/Topology;)V
+	public final fun component1 ()Lus/tractat/kuilt/heddle/Topology;
+	public final fun copy (Lus/tractat/kuilt/heddle/Topology;)Lus/tractat/kuilt/heddle/ApplyOutcome$TreeChanged;
+	public static synthetic fun copy$default (Lus/tractat/kuilt/heddle/ApplyOutcome$TreeChanged;Lus/tractat/kuilt/heddle/Topology;ILjava/lang/Object;)Lus/tractat/kuilt/heddle/ApplyOutcome$TreeChanged;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getCurrent ()Lus/tractat/kuilt/heddle/Topology;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/heddle/ApplyResult {
+	public fun <init> (Ljava/util/List;Ljava/util/List;)V
+	public final fun component1 ()Ljava/util/List;
+	public final fun component2 ()Ljava/util/List;
+	public final fun copy (Ljava/util/List;Ljava/util/List;)Lus/tractat/kuilt/heddle/ApplyResult;
+	public static synthetic fun copy$default (Lus/tractat/kuilt/heddle/ApplyResult;Ljava/util/List;Ljava/util/List;ILjava/lang/Object;)Lus/tractat/kuilt/heddle/ApplyResult;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getApplied ()Ljava/util/List;
+	public final fun getRefusals ()Ljava/util/List;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/heddle/AttachmentId : java/lang/Comparable {
+	public static final field Companion Lus/tractat/kuilt/heddle/AttachmentId$Companion;
+	public static final synthetic fun box-impl (Ljava/lang/String;)Lus/tractat/kuilt/heddle/AttachmentId;
+	public synthetic fun compareTo (Ljava/lang/Object;)I
+	public fun compareTo-dq4I9ps (Ljava/lang/String;)I
+	public static fun compareTo-dq4I9ps (Ljava/lang/String;Ljava/lang/String;)I
+	public static fun constructor-impl (Ljava/lang/String;)Ljava/lang/String;
+	public fun equals (Ljava/lang/Object;)Z
+	public static fun equals-impl (Ljava/lang/String;Ljava/lang/Object;)Z
+	public static final fun equals-impl0 (Ljava/lang/String;Ljava/lang/String;)Z
+	public final fun getValue ()Ljava/lang/String;
+	public fun hashCode ()I
+	public static fun hashCode-impl (Ljava/lang/String;)I
+	public fun toString ()Ljava/lang/String;
+	public static fun toString-impl (Ljava/lang/String;)Ljava/lang/String;
+	public final synthetic fun unbox-impl ()Ljava/lang/String;
+}
+
+public final synthetic class us/tractat/kuilt/heddle/AttachmentId$$serializer : kotlinx/serialization/internal/GeneratedSerializer {
+	public static final field INSTANCE Lus/tractat/kuilt/heddle/AttachmentId$$serializer;
+	public final fun childSerializers ()[Lkotlinx/serialization/KSerializer;
+	public synthetic fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Ljava/lang/Object;
+	public final fun deserialize-smY7rdE (Lkotlinx/serialization/encoding/Decoder;)Ljava/lang/String;
+	public final fun getDescriptor ()Lkotlinx/serialization/descriptors/SerialDescriptor;
+	public synthetic fun serialize (Lkotlinx/serialization/encoding/Encoder;Ljava/lang/Object;)V
+	public final fun serialize-4WscdsM (Lkotlinx/serialization/encoding/Encoder;Ljava/lang/String;)V
+	public fun typeParametersSerializers ()[Lkotlinx/serialization/KSerializer;
+}
+
+public final class us/tractat/kuilt/heddle/AttachmentId$Companion {
+	public final fun serializer ()Lkotlinx/serialization/KSerializer;
+}
+
+public final class us/tractat/kuilt/heddle/AttachmentRecord {
+	public static final field Companion Lus/tractat/kuilt/heddle/AttachmentRecord$Companion;
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Lus/tractat/kuilt/heddle/Weight;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1-i0YUZAc ()Ljava/lang/String;
+	public final fun component2-urUY4Jo ()Ljava/lang/String;
+	public final fun component3-urUY4Jo ()Ljava/lang/String;
+	public final fun component4 ()Lus/tractat/kuilt/heddle/Weight;
+	public final fun copy-jadR_Mo (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Lus/tractat/kuilt/heddle/Weight;)Lus/tractat/kuilt/heddle/AttachmentRecord;
+	public static synthetic fun copy-jadR_Mo$default (Lus/tractat/kuilt/heddle/AttachmentRecord;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Lus/tractat/kuilt/heddle/Weight;ILjava/lang/Object;)Lus/tractat/kuilt/heddle/AttachmentRecord;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getChild-urUY4Jo ()Ljava/lang/String;
+	public final fun getId-i0YUZAc ()Ljava/lang/String;
+	public final fun getParent-urUY4Jo ()Ljava/lang/String;
+	public final fun getWeight ()Lus/tractat/kuilt/heddle/Weight;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final synthetic class us/tractat/kuilt/heddle/AttachmentRecord$$serializer : kotlinx/serialization/internal/GeneratedSerializer {
+	public static final field INSTANCE Lus/tractat/kuilt/heddle/AttachmentRecord$$serializer;
+	public final fun childSerializers ()[Lkotlinx/serialization/KSerializer;
+	public synthetic fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Ljava/lang/Object;
+	public final fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Lus/tractat/kuilt/heddle/AttachmentRecord;
+	public final fun getDescriptor ()Lkotlinx/serialization/descriptors/SerialDescriptor;
+	public synthetic fun serialize (Lkotlinx/serialization/encoding/Encoder;Ljava/lang/Object;)V
+	public final fun serialize (Lkotlinx/serialization/encoding/Encoder;Lus/tractat/kuilt/heddle/AttachmentRecord;)V
+	public fun typeParametersSerializers ()[Lkotlinx/serialization/KSerializer;
+}
+
+public final class us/tractat/kuilt/heddle/AttachmentRecord$Companion {
+	public final fun serializer ()Lkotlinx/serialization/KSerializer;
+}
+
+public final class us/tractat/kuilt/heddle/ChildPick {
+	public fun <init> (Lus/tractat/kuilt/heddle/EntitlementLedger;Lus/tractat/kuilt/heddle/Grant;)V
+	public final fun component1 ()Lus/tractat/kuilt/heddle/EntitlementLedger;
+	public final fun component2 ()Lus/tractat/kuilt/heddle/Grant;
+	public final fun copy (Lus/tractat/kuilt/heddle/EntitlementLedger;Lus/tractat/kuilt/heddle/Grant;)Lus/tractat/kuilt/heddle/ChildPick;
+	public static synthetic fun copy$default (Lus/tractat/kuilt/heddle/ChildPick;Lus/tractat/kuilt/heddle/EntitlementLedger;Lus/tractat/kuilt/heddle/Grant;ILjava/lang/Object;)Lus/tractat/kuilt/heddle/ChildPick;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getGrant ()Lus/tractat/kuilt/heddle/Grant;
+	public final fun getLedger ()Lus/tractat/kuilt/heddle/EntitlementLedger;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/heddle/CounterFamily : java/lang/Enum {
+	public static final field ISSUED Lus/tractat/kuilt/heddle/CounterFamily;
+	public static final field ISSUED_RELOC_IN Lus/tractat/kuilt/heddle/CounterFamily;
+	public static final field LEAF_RELOC_IN Lus/tractat/kuilt/heddle/CounterFamily;
+	public static final field LEAF_RELOC_OUT Lus/tractat/kuilt/heddle/CounterFamily;
+	public static final field LEAF_SPENT Lus/tractat/kuilt/heddle/CounterFamily;
+	public static final field RETURNED Lus/tractat/kuilt/heddle/CounterFamily;
+	public static final field ROLLUP_RELOC_IN Lus/tractat/kuilt/heddle/CounterFamily;
+	public static final field ROLLUP_RELOC_OUT Lus/tractat/kuilt/heddle/CounterFamily;
+	public static final field ROLLUP_SPENT Lus/tractat/kuilt/heddle/CounterFamily;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lus/tractat/kuilt/heddle/CounterFamily;
+	public static fun values ()[Lus/tractat/kuilt/heddle/CounterFamily;
+}
+
+public final class us/tractat/kuilt/heddle/Demand {
+	public static final field Companion Lus/tractat/kuilt/heddle/Demand$Companion;
+	public fun <init> (JJ)V
+	public final fun component1 ()J
+	public final fun component2 ()J
+	public final fun copy (JJ)Lus/tractat/kuilt/heddle/Demand;
+	public static synthetic fun copy$default (Lus/tractat/kuilt/heddle/Demand;JJILjava/lang/Object;)Lus/tractat/kuilt/heddle/Demand;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getMaximumUsefulGrant ()J
+	public final fun getTargetOutstanding ()J
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final synthetic class us/tractat/kuilt/heddle/Demand$$serializer : kotlinx/serialization/internal/GeneratedSerializer {
+	public static final field INSTANCE Lus/tractat/kuilt/heddle/Demand$$serializer;
+	public final fun childSerializers ()[Lkotlinx/serialization/KSerializer;
+	public synthetic fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Ljava/lang/Object;
+	public final fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Lus/tractat/kuilt/heddle/Demand;
+	public final fun getDescriptor ()Lkotlinx/serialization/descriptors/SerialDescriptor;
+	public synthetic fun serialize (Lkotlinx/serialization/encoding/Encoder;Ljava/lang/Object;)V
+	public final fun serialize (Lkotlinx/serialization/encoding/Encoder;Lus/tractat/kuilt/heddle/Demand;)V
+	public fun typeParametersSerializers ()[Lkotlinx/serialization/KSerializer;
+}
+
+public final class us/tractat/kuilt/heddle/Demand$Companion {
+	public final fun getNONE ()Lus/tractat/kuilt/heddle/Demand;
+	public final fun serializer ()Lkotlinx/serialization/KSerializer;
+}
+
+public final class us/tractat/kuilt/heddle/EdgeSummary {
+	public static final field Companion Lus/tractat/kuilt/heddle/EdgeSummary$Companion;
+	public synthetic fun <init> (Ljava/lang/String;JJJLkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1-i0YUZAc ()Ljava/lang/String;
+	public final fun component2 ()J
+	public final fun component3 ()J
+	public final fun component4 ()J
+	public final fun copy-hWgxYSA (Ljava/lang/String;JJJ)Lus/tractat/kuilt/heddle/EdgeSummary;
+	public static synthetic fun copy-hWgxYSA$default (Lus/tractat/kuilt/heddle/EdgeSummary;Ljava/lang/String;JJJILjava/lang/Object;)Lus/tractat/kuilt/heddle/EdgeSummary;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getAttachment-i0YUZAc ()Ljava/lang/String;
+	public final fun getCommittedService ()J
+	public final fun getIssued ()J
+	public final fun getOutstanding ()J
+	public final fun getReturned ()J
+	public final fun getSpent ()J
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final synthetic class us/tractat/kuilt/heddle/EdgeSummary$$serializer : kotlinx/serialization/internal/GeneratedSerializer {
+	public static final field INSTANCE Lus/tractat/kuilt/heddle/EdgeSummary$$serializer;
+	public final fun childSerializers ()[Lkotlinx/serialization/KSerializer;
+	public synthetic fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Ljava/lang/Object;
+	public final fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Lus/tractat/kuilt/heddle/EdgeSummary;
+	public final fun getDescriptor ()Lkotlinx/serialization/descriptors/SerialDescriptor;
+	public synthetic fun serialize (Lkotlinx/serialization/encoding/Encoder;Ljava/lang/Object;)V
+	public final fun serialize (Lkotlinx/serialization/encoding/Encoder;Lus/tractat/kuilt/heddle/EdgeSummary;)V
+	public fun typeParametersSerializers ()[Lkotlinx/serialization/KSerializer;
+}
+
+public final class us/tractat/kuilt/heddle/EdgeSummary$Companion {
+	public final fun serializer ()Lkotlinx/serialization/KSerializer;
+}
+
+public final class us/tractat/kuilt/heddle/EntitlementLedger : us/tractat/kuilt/crdt/Quilted {
+	public static final field Companion Lus/tractat/kuilt/heddle/EntitlementLedger$Companion;
+	public final fun activate-opnvhLk (Ljava/lang/String;)Lus/tractat/kuilt/crdt/Quilted;
+	public final fun activeChildren-9eHOidQ (Ljava/lang/String;)Ljava/util/List;
+	public final fun baseFinalsOn-4SOL3ZY (Ljava/lang/String;Ljava/lang/String;)Lus/tractat/kuilt/heddle/SlotFinals;
+	public final fun baseIssuance-dq4I9ps (Ljava/lang/String;)J
+	public final fun carriedResidualOn-JlrxXUk (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)J
+	public fun causalDots ()Ljava/util/Set;
+	public fun causalFloor ()Lus/tractat/kuilt/crdt/VersionVector;
+	public final fun close-opnvhLk (Ljava/lang/String;)Lus/tractat/kuilt/crdt/Quilted;
+	public final fun delegate-G0W7bnU (Ljava/lang/String;Ljava/lang/String;J)Lus/tractat/kuilt/crdt/Quilted;
+	public final fun drainWitnessFor-dq4I9ps (Ljava/lang/String;)Lus/tractat/kuilt/heddle/EntitlementLedger;
+	public final fun edge-dq4I9ps (Ljava/lang/String;)Lus/tractat/kuilt/heddle/EdgeSummary;
+	public final fun effectiveIssued-4SOL3ZY (Ljava/lang/String;Ljava/lang/String;)J
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun gauge-dq4I9ps (Ljava/lang/String;)Lus/tractat/kuilt/heddle/Gauge;
+	public final fun grossVirtualService-dq4I9ps (Ljava/lang/String;)Lus/tractat/kuilt/heddle/Rational;
+	public final fun grossVirtualServiceWide-dq4I9ps (Ljava/lang/String;)Lus/tractat/kuilt/heddle/VirtualTime;
+	public final fun hasForgotten ()Z
+	public fun hashCode ()I
+	public final fun holdings-uxjWRQo (Ljava/lang/String;Ljava/lang/String;)J
+	public final fun isLeaf-9eHOidQ (Ljava/lang/String;)Z
+	public final fun issuedEdges ()Ljava/util/Set;
+	public final fun issuedRelocInEdges ()Ljava/util/Set;
+	public final fun leafSpentTotal ()J
+	public final fun lifecycle-dq4I9ps (Ljava/lang/String;)Lus/tractat/kuilt/heddle/Lifecycle;
+	public final fun lineageOf-9eHOidQ (Ljava/lang/String;)Ljava/util/List;
+	public final fun liveInboundEdges-9eHOidQ (Ljava/lang/String;)Ljava/util/List;
+	public final fun mint-fTvDpCI (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;J)Lus/tractat/kuilt/crdt/Quilted;
+	public final fun mintedRoots ()Ljava/util/List;
+	public final fun mintedTotal ()J
+	public final fun origin-9eHOidQ (Ljava/lang/String;)Lus/tractat/kuilt/math/Int128;
+	public synthetic fun piece (Lus/tractat/kuilt/crdt/Quilted;)Lus/tractat/kuilt/crdt/Quilted;
+	public fun piece (Lus/tractat/kuilt/heddle/EntitlementLedger;)Lus/tractat/kuilt/heddle/EntitlementLedger;
+	public final fun prepare-Vqsn8GQ (Lus/tractat/kuilt/heddle/AttachmentRecord;)Lus/tractat/kuilt/crdt/Quilted;
+	public final fun projectEdge-dq4I9ps (Ljava/lang/String;)Lus/tractat/kuilt/heddle/EntitlementLedger;
+	public final fun record-dq4I9ps (Ljava/lang/String;)Lus/tractat/kuilt/heddle/AttachmentRecord;
+	public final fun release-G0W7bnU (Ljava/lang/String;Ljava/lang/String;J)Lus/tractat/kuilt/crdt/Quilted;
+	public final fun relocationPatch-ZbVo38U (Ljava/lang/String;Ljava/util/Map;)Lus/tractat/kuilt/heddle/Relocation;
+	public final fun retire-opnvhLk (Ljava/lang/String;)Lus/tractat/kuilt/crdt/Quilted;
+	public final fun retiredInboundEdges-9eHOidQ (Ljava/lang/String;)Ljava/util/List;
+	public final fun seat-3yQkkuw (Ljava/lang/String;Lus/tractat/kuilt/heddle/Rational;)Lus/tractat/kuilt/crdt/Quilted;
+	public final fun seat-3yQkkuw (Ljava/lang/String;Lus/tractat/kuilt/heddle/VirtualTime;)Lus/tractat/kuilt/crdt/Quilted;
+	public final fun spend-TBVd7Xg (Ljava/lang/String;Ljava/lang/String;J)Lus/tractat/kuilt/crdt/Quilted;
+	public final fun spendCaptured-zS3D_YY (Ljava/lang/String;Ljava/util/List;J)Lus/tractat/kuilt/crdt/Quilted;
+	public final fun storedSlot-mEDNAQ8 (Lus/tractat/kuilt/heddle/CounterFamily;Ljava/lang/String;Ljava/lang/String;)J
+	public fun toString ()Ljava/lang/String;
+	public final fun transfer-IACMvik (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;J)Lus/tractat/kuilt/crdt/Quilted;
+	public final fun transfersAt-gD9ucxk (Ljava/lang/String;)Ljava/util/Map;
+	public final fun validate ()Ljava/util/List;
+	public final fun virtualService-dq4I9ps (Ljava/lang/String;)Lus/tractat/kuilt/heddle/Rational;
+	public final fun virtualServiceWide-dq4I9ps (Ljava/lang/String;)Lus/tractat/kuilt/heddle/VirtualTime;
+}
+
+public final synthetic class us/tractat/kuilt/heddle/EntitlementLedger$$serializer : kotlinx/serialization/internal/GeneratedSerializer {
+	public static final field INSTANCE Lus/tractat/kuilt/heddle/EntitlementLedger$$serializer;
+	public final fun childSerializers ()[Lkotlinx/serialization/KSerializer;
+	public synthetic fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Ljava/lang/Object;
+	public final fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Lus/tractat/kuilt/heddle/EntitlementLedger;
+	public final fun getDescriptor ()Lkotlinx/serialization/descriptors/SerialDescriptor;
+	public synthetic fun serialize (Lkotlinx/serialization/encoding/Encoder;Ljava/lang/Object;)V
+	public final fun serialize (Lkotlinx/serialization/encoding/Encoder;Lus/tractat/kuilt/heddle/EntitlementLedger;)V
+	public fun typeParametersSerializers ()[Lkotlinx/serialization/KSerializer;
+}
+
+public final class us/tractat/kuilt/heddle/EntitlementLedger$Companion {
+	public final fun bootstrap-lUmtw0Q (Ljava/lang/String;Ljava/util/Map;Ljava/lang/String;)Lus/tractat/kuilt/heddle/EntitlementLedger;
+	public final fun getZERO ()Lus/tractat/kuilt/heddle/EntitlementLedger;
+	public final fun of (Ljava/util/Map;Ljava/util/Map;Ljava/util/Map;Ljava/util/Map;Ljava/util/Map;Ljava/util/Map;Ljava/util/Map;Ljava/util/Map;Ljava/util/Map;Ljava/util/Map;Ljava/util/Map;Ljava/util/Map;Ljava/util/Map;Ljava/util/Map;Ljava/util/Map;Ljava/util/Map;)Lus/tractat/kuilt/heddle/EntitlementLedger;
+	public final fun of (Ljava/util/Map;Ljava/util/Map;Ljava/util/Map;Ljava/util/Map;Ljava/util/Map;Ljava/util/Map;Ljava/util/Map;Ljava/util/Map;Ljava/util/Map;Ljava/util/Map;Ljava/util/Map;Ljava/util/Map;Ljava/util/Map;Ljava/util/Map;Ljava/util/Map;Ljava/util/Map;Ljava/util/Map;Ljava/util/Map;JLjava/util/Map;)Lus/tractat/kuilt/heddle/EntitlementLedger;
+	public static synthetic fun of$default (Lus/tractat/kuilt/heddle/EntitlementLedger$Companion;Ljava/util/Map;Ljava/util/Map;Ljava/util/Map;Ljava/util/Map;Ljava/util/Map;Ljava/util/Map;Ljava/util/Map;Ljava/util/Map;Ljava/util/Map;Ljava/util/Map;Ljava/util/Map;Ljava/util/Map;Ljava/util/Map;Ljava/util/Map;Ljava/util/Map;Ljava/util/Map;ILjava/lang/Object;)Lus/tractat/kuilt/heddle/EntitlementLedger;
+	public static synthetic fun of$default (Lus/tractat/kuilt/heddle/EntitlementLedger$Companion;Ljava/util/Map;Ljava/util/Map;Ljava/util/Map;Ljava/util/Map;Ljava/util/Map;Ljava/util/Map;Ljava/util/Map;Ljava/util/Map;Ljava/util/Map;Ljava/util/Map;Ljava/util/Map;Ljava/util/Map;Ljava/util/Map;Ljava/util/Map;Ljava/util/Map;Ljava/util/Map;Ljava/util/Map;Ljava/util/Map;JLjava/util/Map;ILjava/lang/Object;)Lus/tractat/kuilt/heddle/EntitlementLedger;
+	public final fun serializer ()Lkotlinx/serialization/KSerializer;
+}
+
+public final class us/tractat/kuilt/heddle/FairShareAllocator {
+	public synthetic fun <init> (Ljava/lang/String;Lus/tractat/kuilt/heddle/PolicyConfig;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public synthetic fun <init> (Ljava/lang/String;Lus/tractat/kuilt/heddle/PolicyConfig;Lus/tractat/kuilt/heddle/AllocatorMemory;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun getMemory ()Lus/tractat/kuilt/heddle/AllocatorMemory;
+	public final fun peakPositionFraction-yPrmHm4 (Lus/tractat/kuilt/heddle/EntitlementLedger;Ljava/lang/String;)D
+	public final fun pickChild-mLLTQY0 (Ljava/lang/String;Lus/tractat/kuilt/heddle/EntitlementLedger;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;)Lus/tractat/kuilt/heddle/ChildPick;
+	public final fun schedule-mLLTQY0 (Ljava/lang/String;Lus/tractat/kuilt/heddle/LedgerCell;JLkotlin/jvm/functions/Function1;)Lus/tractat/kuilt/heddle/AllocationOutcome;
+	public final fun virtualTime-3ggexMs (Lus/tractat/kuilt/heddle/EntitlementLedger;Ljava/lang/String;Lkotlin/jvm/functions/Function1;)Lus/tractat/kuilt/heddle/Rational;
+	public final fun virtualTimeWide-3ggexMs (Lus/tractat/kuilt/heddle/EntitlementLedger;Ljava/lang/String;Lkotlin/jvm/functions/Function1;)Lus/tractat/kuilt/heddle/VirtualTime;
+}
+
+public final class us/tractat/kuilt/heddle/Gauge {
+	public static final field Companion Lus/tractat/kuilt/heddle/Gauge$Companion;
+	public fun <init> (JJJ)V
+	public synthetic fun <init> (JJJILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()J
+	public final fun component2 ()J
+	public final fun component3 ()J
+	public final fun copy (JJJ)Lus/tractat/kuilt/heddle/Gauge;
+	public static synthetic fun copy$default (Lus/tractat/kuilt/heddle/Gauge;JJJILjava/lang/Object;)Lus/tractat/kuilt/heddle/Gauge;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getFolded ()J
+	public final fun getTicksHigh ()J
+	public final fun getTicksLow ()J
+	public fun hashCode ()I
+	public final fun join (Lus/tractat/kuilt/heddle/Gauge;)Lus/tractat/kuilt/heddle/Gauge;
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/heddle/Gauge$Companion {
+	public final fun serializer ()Lkotlinx/serialization/KSerializer;
+}
+
+public final class us/tractat/kuilt/heddle/Grant {
+	public synthetic fun <init> (Ljava/lang/String;JLkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1-i0YUZAc ()Ljava/lang/String;
+	public final fun component2 ()J
+	public final fun copy-ZbVo38U (Ljava/lang/String;J)Lus/tractat/kuilt/heddle/Grant;
+	public static synthetic fun copy-ZbVo38U$default (Lus/tractat/kuilt/heddle/Grant;Ljava/lang/String;JILjava/lang/Object;)Lus/tractat/kuilt/heddle/Grant;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getAmount ()J
+	public final fun getAttachment-i0YUZAc ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/heddle/GroupId : java/lang/Comparable {
+	public static final field Companion Lus/tractat/kuilt/heddle/GroupId$Companion;
+	public static final synthetic fun box-impl (Ljava/lang/String;)Lus/tractat/kuilt/heddle/GroupId;
+	public synthetic fun compareTo (Ljava/lang/Object;)I
+	public fun compareTo-9eHOidQ (Ljava/lang/String;)I
+	public static fun compareTo-9eHOidQ (Ljava/lang/String;Ljava/lang/String;)I
+	public static fun constructor-impl (Ljava/lang/String;)Ljava/lang/String;
+	public fun equals (Ljava/lang/Object;)Z
+	public static fun equals-impl (Ljava/lang/String;Ljava/lang/Object;)Z
+	public static final fun equals-impl0 (Ljava/lang/String;Ljava/lang/String;)Z
+	public final fun getValue ()Ljava/lang/String;
+	public fun hashCode ()I
+	public static fun hashCode-impl (Ljava/lang/String;)I
+	public fun toString ()Ljava/lang/String;
+	public static fun toString-impl (Ljava/lang/String;)Ljava/lang/String;
+	public final synthetic fun unbox-impl ()Ljava/lang/String;
+}
+
+public final synthetic class us/tractat/kuilt/heddle/GroupId$$serializer : kotlinx/serialization/internal/GeneratedSerializer {
+	public static final field INSTANCE Lus/tractat/kuilt/heddle/GroupId$$serializer;
+	public final fun childSerializers ()[Lkotlinx/serialization/KSerializer;
+	public synthetic fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Ljava/lang/Object;
+	public final fun deserialize-fhK6Lgg (Lkotlinx/serialization/encoding/Decoder;)Ljava/lang/String;
+	public final fun getDescriptor ()Lkotlinx/serialization/descriptors/SerialDescriptor;
+	public synthetic fun serialize (Lkotlinx/serialization/encoding/Encoder;Ljava/lang/Object;)V
+	public final fun serialize-yPrmHm4 (Lkotlinx/serialization/encoding/Encoder;Ljava/lang/String;)V
+	public fun typeParametersSerializers ()[Lkotlinx/serialization/KSerializer;
+}
+
+public final class us/tractat/kuilt/heddle/GroupId$Companion {
+	public final fun serializer ()Lkotlinx/serialization/KSerializer;
+}
+
+public abstract interface class us/tractat/kuilt/heddle/GroupPath {
+	public abstract fun getNames ()Ljava/util/List;
+}
+
+public final class us/tractat/kuilt/heddle/GroupPath$Attached : us/tractat/kuilt/heddle/GroupPath {
+	public fun <init> (Ljava/util/List;Ljava/lang/String;)V
+	public final fun component1 ()Ljava/util/List;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun copy (Ljava/util/List;Ljava/lang/String;)Lus/tractat/kuilt/heddle/GroupPath$Attached;
+	public static synthetic fun copy$default (Lus/tractat/kuilt/heddle/GroupPath$Attached;Ljava/util/List;Ljava/lang/String;ILjava/lang/Object;)Lus/tractat/kuilt/heddle/GroupPath$Attached;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getGroup ()Ljava/util/List;
+	public final fun getName ()Ljava/lang/String;
+	public fun getNames ()Ljava/util/List;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/heddle/GroupPath$Declared : us/tractat/kuilt/heddle/GroupPath {
+	public fun <init> (Ljava/util/List;)V
+	public final fun component1 ()Ljava/util/List;
+	public final fun copy (Ljava/util/List;)Lus/tractat/kuilt/heddle/GroupPath$Declared;
+	public static synthetic fun copy$default (Lus/tractat/kuilt/heddle/GroupPath$Declared;Ljava/util/List;ILjava/lang/Object;)Lus/tractat/kuilt/heddle/GroupPath$Declared;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun getNames ()Ljava/util/List;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/heddle/GroupPath$Nested : us/tractat/kuilt/heddle/GroupPath {
+	public fun <init> (Lus/tractat/kuilt/heddle/GroupPath;Ljava/lang/String;)V
+	public final fun component1 ()Lus/tractat/kuilt/heddle/GroupPath;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun copy (Lus/tractat/kuilt/heddle/GroupPath;Ljava/lang/String;)Lus/tractat/kuilt/heddle/GroupPath$Nested;
+	public static synthetic fun copy$default (Lus/tractat/kuilt/heddle/GroupPath$Nested;Lus/tractat/kuilt/heddle/GroupPath;Ljava/lang/String;ILjava/lang/Object;)Lus/tractat/kuilt/heddle/GroupPath$Nested;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getName ()Ljava/lang/String;
+	public fun getNames ()Ljava/util/List;
+	public final fun getParent ()Lus/tractat/kuilt/heddle/GroupPath;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public abstract interface annotation class us/tractat/kuilt/heddle/HeddleInternalApi : java/lang/annotation/Annotation {
+}
+
+public final class us/tractat/kuilt/heddle/HeddlePolicy {
+	public static final field INSTANCE Lus/tractat/kuilt/heddle/HeddlePolicy;
+	public final fun front (Ljava/util/List;Ljava/util/Set;)Lus/tractat/kuilt/heddle/Rational;
+	public static synthetic fun front$default (Lus/tractat/kuilt/heddle/HeddlePolicy;Ljava/util/List;Ljava/util/Set;ILjava/lang/Object;)Lus/tractat/kuilt/heddle/Rational;
+	public final fun frontWide (Ljava/util/List;Ljava/util/Set;)Lus/tractat/kuilt/heddle/VirtualTime;
+	public static synthetic fun frontWide$default (Lus/tractat/kuilt/heddle/HeddlePolicy;Ljava/util/List;Ljava/util/Set;ILjava/lang/Object;)Lus/tractat/kuilt/heddle/VirtualTime;
+	public final fun isDemanding (Lus/tractat/kuilt/heddle/PolicyEdge;)Z
+	public final fun pick (Ljava/util/List;Lus/tractat/kuilt/heddle/PolicyConfig;J)Lus/tractat/kuilt/heddle/Grant;
+	public final fun virtualService (Lus/tractat/kuilt/heddle/PolicyEdge;)Lus/tractat/kuilt/heddle/Rational;
+	public final fun virtualServiceWide (Lus/tractat/kuilt/heddle/PolicyEdge;)Lus/tractat/kuilt/heddle/VirtualTime;
+	public final fun wakeOffset (Lus/tractat/kuilt/heddle/Rational;Lus/tractat/kuilt/heddle/Rational;Lus/tractat/kuilt/heddle/Weight;J)Lus/tractat/kuilt/math/Int128;
+	public final fun wakeOffset (Lus/tractat/kuilt/heddle/VirtualTime;Lus/tractat/kuilt/heddle/VirtualTime;Lus/tractat/kuilt/heddle/Weight;J)Lus/tractat/kuilt/math/Int128;
+}
+
+public final class us/tractat/kuilt/heddle/Lease {
+	public synthetic fun <init> (Lus/tractat/kuilt/heddle/LeaseId;Ljava/lang/String;JJLkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Lus/tractat/kuilt/heddle/LeaseId;
+	public final fun component2-urUY4Jo ()Ljava/lang/String;
+	public final fun component3 ()J
+	public final fun component4 ()J
+	public final fun copy-DbAf7io (Lus/tractat/kuilt/heddle/LeaseId;Ljava/lang/String;JJ)Lus/tractat/kuilt/heddle/Lease;
+	public static synthetic fun copy-DbAf7io$default (Lus/tractat/kuilt/heddle/Lease;Lus/tractat/kuilt/heddle/LeaseId;Ljava/lang/String;JJILjava/lang/Object;)Lus/tractat/kuilt/heddle/Lease;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getId ()Lus/tractat/kuilt/heddle/LeaseId;
+	public final fun getLeaf-urUY4Jo ()Ljava/lang/String;
+	public final fun getReserved ()J
+	public final fun getStartedAt ()J
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/heddle/LeaseId : java/lang/Comparable {
+	public fun <init> (JJ)V
+	public synthetic fun compareTo (Ljava/lang/Object;)I
+	public fun compareTo (Lus/tractat/kuilt/heddle/LeaseId;)I
+	public final fun component1 ()J
+	public final fun component2 ()J
+	public final fun copy (JJ)Lus/tractat/kuilt/heddle/LeaseId;
+	public static synthetic fun copy$default (Lus/tractat/kuilt/heddle/LeaseId;JJILjava/lang/Object;)Lus/tractat/kuilt/heddle/LeaseId;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getEpoch ()J
+	public final fun getSeq ()J
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public abstract interface class us/tractat/kuilt/heddle/LeaseOutcome {
+}
+
+public final class us/tractat/kuilt/heddle/LeaseOutcome$Done : us/tractat/kuilt/heddle/LeaseOutcome {
+	public fun <init> (JJJ)V
+	public final fun component1 ()J
+	public final fun component2 ()J
+	public final fun component3 ()J
+	public final fun copy (JJJ)Lus/tractat/kuilt/heddle/LeaseOutcome$Done;
+	public static synthetic fun copy$default (Lus/tractat/kuilt/heddle/LeaseOutcome$Done;JJJILjava/lang/Object;)Lus/tractat/kuilt/heddle/LeaseOutcome$Done;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getCharged ()J
+	public final fun getOverrun ()J
+	public final fun getUnrecorded ()J
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/heddle/LeaseOutcome$PathDraining : us/tractat/kuilt/heddle/LeaseOutcome {
+	public synthetic fun <init> (Ljava/lang/String;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1-i0YUZAc ()Ljava/lang/String;
+	public final fun copy-dq4I9ps (Ljava/lang/String;)Lus/tractat/kuilt/heddle/LeaseOutcome$PathDraining;
+	public static synthetic fun copy-dq4I9ps$default (Lus/tractat/kuilt/heddle/LeaseOutcome$PathDraining;Ljava/lang/String;ILjava/lang/Object;)Lus/tractat/kuilt/heddle/LeaseOutcome$PathDraining;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getEdge-i0YUZAc ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/heddle/LeaseOutcome$Stale : us/tractat/kuilt/heddle/LeaseOutcome {
+	public fun <init> (J)V
+	public final fun component1 ()J
+	public final fun copy (J)Lus/tractat/kuilt/heddle/LeaseOutcome$Stale;
+	public static synthetic fun copy$default (Lus/tractat/kuilt/heddle/LeaseOutcome$Stale;JILjava/lang/Object;)Lus/tractat/kuilt/heddle/LeaseOutcome$Stale;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getCurrentEpoch ()J
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/heddle/LeaseOutcome$SupplyExhausted : us/tractat/kuilt/heddle/LeaseOutcome {
+	public static final field INSTANCE Lus/tractat/kuilt/heddle/LeaseOutcome$SupplyExhausted;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/heddle/LeaseOutcome$Unknown : us/tractat/kuilt/heddle/LeaseOutcome {
+	public static final field INSTANCE Lus/tractat/kuilt/heddle/LeaseOutcome$Unknown;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/heddle/LeaseReconciliation {
+	public fun <init> (Ljava/util/List;Ljava/util/List;)V
+	public final fun component1 ()Ljava/util/List;
+	public final fun component2 ()Ljava/util/List;
+	public final fun copy (Ljava/util/List;Ljava/util/List;)Lus/tractat/kuilt/heddle/LeaseReconciliation;
+	public static synthetic fun copy$default (Lus/tractat/kuilt/heddle/LeaseReconciliation;Ljava/util/List;Ljava/util/List;ILjava/lang/Object;)Lus/tractat/kuilt/heddle/LeaseReconciliation;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getOrphaned ()Ljava/util/List;
+	public final fun getUnknown ()Ljava/util/List;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/heddle/LeaseReconciliation$Orphan {
+	public fun <init> (Lus/tractat/kuilt/heddle/Lease;J)V
+	public final fun component1 ()Lus/tractat/kuilt/heddle/Lease;
+	public final fun component2 ()J
+	public final fun copy (Lus/tractat/kuilt/heddle/Lease;J)Lus/tractat/kuilt/heddle/LeaseReconciliation$Orphan;
+	public static synthetic fun copy$default (Lus/tractat/kuilt/heddle/LeaseReconciliation$Orphan;Lus/tractat/kuilt/heddle/Lease;JILjava/lang/Object;)Lus/tractat/kuilt/heddle/LeaseReconciliation$Orphan;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getDefaultSettlement ()J
+	public final fun getElapsed ()J
+	public final fun getGranted ()J
+	public final fun getLease ()Lus/tractat/kuilt/heddle/Lease;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public abstract interface class us/tractat/kuilt/heddle/LedgerCell {
+	public abstract fun getCurrent ()Lus/tractat/kuilt/heddle/EntitlementLedger;
+	public abstract fun mutateOrSkip (Lkotlin/jvm/functions/Function1;)Z
+}
+
+public abstract interface class us/tractat/kuilt/heddle/LedgerConflict : java/lang/Comparable {
+	public synthetic fun compareTo (Ljava/lang/Object;)I
+	public fun compareTo (Lus/tractat/kuilt/heddle/LedgerConflict;)I
+	public abstract fun getOrder ()I
+}
+
+public final class us/tractat/kuilt/heddle/LedgerConflict$ClosureViolation : us/tractat/kuilt/heddle/LedgerConflict {
+	public synthetic fun <init> (Ljava/lang/String;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public synthetic fun compareTo (Ljava/lang/Object;)I
+	public fun compareTo (Lus/tractat/kuilt/heddle/LedgerConflict;)I
+	public final fun component1-i0YUZAc ()Ljava/lang/String;
+	public final fun copy-dq4I9ps (Ljava/lang/String;)Lus/tractat/kuilt/heddle/LedgerConflict$ClosureViolation;
+	public static synthetic fun copy-dq4I9ps$default (Lus/tractat/kuilt/heddle/LedgerConflict$ClosureViolation;Ljava/lang/String;ILjava/lang/Object;)Lus/tractat/kuilt/heddle/LedgerConflict$ClosureViolation;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getEdge-i0YUZAc ()Ljava/lang/String;
+	public fun getOrder ()I
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/heddle/LedgerConflict$ConservationViolation : us/tractat/kuilt/heddle/LedgerConflict {
+	public fun <init> (JJ)V
+	public synthetic fun compareTo (Ljava/lang/Object;)I
+	public fun compareTo (Lus/tractat/kuilt/heddle/LedgerConflict;)I
+	public final fun component1 ()J
+	public final fun component2 ()J
+	public final fun copy (JJ)Lus/tractat/kuilt/heddle/LedgerConflict$ConservationViolation;
+	public static synthetic fun copy$default (Lus/tractat/kuilt/heddle/LedgerConflict$ConservationViolation;JJILjava/lang/Object;)Lus/tractat/kuilt/heddle/LedgerConflict$ConservationViolation;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getLeafSpentTotal ()J
+	public final fun getMintedTotal ()J
+	public fun getOrder ()I
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/heddle/LedgerConflict$DefaultImpls {
+	public static fun compareTo (Lus/tractat/kuilt/heddle/LedgerConflict;Lus/tractat/kuilt/heddle/LedgerConflict;)I
+}
+
+public final class us/tractat/kuilt/heddle/LedgerConflict$DualActiveInbound : us/tractat/kuilt/heddle/LedgerConflict {
+	public synthetic fun <init> (Ljava/lang/String;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public synthetic fun compareTo (Ljava/lang/Object;)I
+	public fun compareTo (Lus/tractat/kuilt/heddle/LedgerConflict;)I
+	public final fun component1-urUY4Jo ()Ljava/lang/String;
+	public final fun copy-9eHOidQ (Ljava/lang/String;)Lus/tractat/kuilt/heddle/LedgerConflict$DualActiveInbound;
+	public static synthetic fun copy-9eHOidQ$default (Lus/tractat/kuilt/heddle/LedgerConflict$DualActiveInbound;Ljava/lang/String;ILjava/lang/Object;)Lus/tractat/kuilt/heddle/LedgerConflict$DualActiveInbound;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getGroup-urUY4Jo ()Ljava/lang/String;
+	public fun getOrder ()I
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/heddle/LedgerConflict$FrozenCarriedHandoff : us/tractat/kuilt/heddle/LedgerConflict {
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;JLkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public synthetic fun compareTo (Ljava/lang/Object;)I
+	public fun compareTo (Lus/tractat/kuilt/heddle/LedgerConflict;)I
+	public final fun component1-Z1rp2Uo ()Ljava/lang/String;
+	public final fun component2-ffK6qZA ()Ljava/lang/String;
+	public final fun component3 ()J
+	public final fun copy-PUaJfL4 (Ljava/lang/String;Ljava/lang/String;J)Lus/tractat/kuilt/heddle/LedgerConflict$FrozenCarriedHandoff;
+	public static synthetic fun copy-PUaJfL4$default (Lus/tractat/kuilt/heddle/LedgerConflict$FrozenCarriedHandoff;Ljava/lang/String;Ljava/lang/String;JILjava/lang/Object;)Lus/tractat/kuilt/heddle/LedgerConflict$FrozenCarriedHandoff;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getCarried ()J
+	public final fun getDonor-ffK6qZA ()Ljava/lang/String;
+	public fun getOrder ()I
+	public final fun getPath-Z1rp2Uo ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/heddle/LedgerConflict$LineageCycle : us/tractat/kuilt/heddle/LedgerConflict {
+	public synthetic fun <init> (Ljava/lang/String;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public synthetic fun compareTo (Ljava/lang/Object;)I
+	public fun compareTo (Lus/tractat/kuilt/heddle/LedgerConflict;)I
+	public final fun component1-urUY4Jo ()Ljava/lang/String;
+	public final fun copy-9eHOidQ (Ljava/lang/String;)Lus/tractat/kuilt/heddle/LedgerConflict$LineageCycle;
+	public static synthetic fun copy-9eHOidQ$default (Lus/tractat/kuilt/heddle/LedgerConflict$LineageCycle;Ljava/lang/String;ILjava/lang/Object;)Lus/tractat/kuilt/heddle/LedgerConflict$LineageCycle;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getGroup-urUY4Jo ()Ljava/lang/String;
+	public fun getOrder ()I
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/heddle/LedgerConflict$MultipleRoots : us/tractat/kuilt/heddle/LedgerConflict {
+	public fun <init> (Ljava/util/List;)V
+	public synthetic fun compareTo (Ljava/lang/Object;)I
+	public fun compareTo (Lus/tractat/kuilt/heddle/LedgerConflict;)I
+	public final fun component1 ()Ljava/util/List;
+	public final fun copy (Ljava/util/List;)Lus/tractat/kuilt/heddle/LedgerConflict$MultipleRoots;
+	public static synthetic fun copy$default (Lus/tractat/kuilt/heddle/LedgerConflict$MultipleRoots;Ljava/util/List;ILjava/lang/Object;)Lus/tractat/kuilt/heddle/LedgerConflict$MultipleRoots;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun getOrder ()I
+	public final fun getRoots ()Ljava/util/List;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/heddle/LedgerConflict$NegativeEffectiveSpend : us/tractat/kuilt/heddle/LedgerConflict {
+	public synthetic fun <init> (Ljava/lang/String;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public synthetic fun compareTo (Ljava/lang/Object;)I
+	public fun compareTo (Lus/tractat/kuilt/heddle/LedgerConflict;)I
+	public final fun component1-i0YUZAc ()Ljava/lang/String;
+	public final fun copy-dq4I9ps (Ljava/lang/String;)Lus/tractat/kuilt/heddle/LedgerConflict$NegativeEffectiveSpend;
+	public static synthetic fun copy-dq4I9ps$default (Lus/tractat/kuilt/heddle/LedgerConflict$NegativeEffectiveSpend;Ljava/lang/String;ILjava/lang/Object;)Lus/tractat/kuilt/heddle/LedgerConflict$NegativeEffectiveSpend;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getEdge-i0YUZAc ()Ljava/lang/String;
+	public fun getOrder ()I
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/heddle/LedgerConflict$OrphanedTransferPath : us/tractat/kuilt/heddle/LedgerConflict {
+	public synthetic fun <init> (Ljava/lang/String;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public synthetic fun compareTo (Ljava/lang/Object;)I
+	public fun compareTo (Lus/tractat/kuilt/heddle/LedgerConflict;)I
+	public final fun component1-Z1rp2Uo ()Ljava/lang/String;
+	public final fun copy-gD9ucxk (Ljava/lang/String;)Lus/tractat/kuilt/heddle/LedgerConflict$OrphanedTransferPath;
+	public static synthetic fun copy-gD9ucxk$default (Lus/tractat/kuilt/heddle/LedgerConflict$OrphanedTransferPath;Ljava/lang/String;ILjava/lang/Object;)Lus/tractat/kuilt/heddle/LedgerConflict$OrphanedTransferPath;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun getOrder ()I
+	public final fun getPath-Z1rp2Uo ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/heddle/LedgerConflict$PerEdgeSafety : us/tractat/kuilt/heddle/LedgerConflict {
+	public synthetic fun <init> (Ljava/lang/String;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public synthetic fun compareTo (Ljava/lang/Object;)I
+	public fun compareTo (Lus/tractat/kuilt/heddle/LedgerConflict;)I
+	public final fun component1-i0YUZAc ()Ljava/lang/String;
+	public final fun copy-dq4I9ps (Ljava/lang/String;)Lus/tractat/kuilt/heddle/LedgerConflict$PerEdgeSafety;
+	public static synthetic fun copy-dq4I9ps$default (Lus/tractat/kuilt/heddle/LedgerConflict$PerEdgeSafety;Ljava/lang/String;ILjava/lang/Object;)Lus/tractat/kuilt/heddle/LedgerConflict$PerEdgeSafety;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getEdge-i0YUZAc ()Ljava/lang/String;
+	public fun getOrder ()I
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/heddle/LedgerConflict$PersistentNegativeHoldings : us/tractat/kuilt/heddle/LedgerConflict {
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public synthetic fun compareTo (Ljava/lang/Object;)I
+	public fun compareTo (Lus/tractat/kuilt/heddle/LedgerConflict;)I
+	public final fun component1-urUY4Jo ()Ljava/lang/String;
+	public final fun component2-ffK6qZA ()Ljava/lang/String;
+	public final fun copy-uxjWRQo (Ljava/lang/String;Ljava/lang/String;)Lus/tractat/kuilt/heddle/LedgerConflict$PersistentNegativeHoldings;
+	public static synthetic fun copy-uxjWRQo$default (Lus/tractat/kuilt/heddle/LedgerConflict$PersistentNegativeHoldings;Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Lus/tractat/kuilt/heddle/LedgerConflict$PersistentNegativeHoldings;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getGroup-urUY4Jo ()Ljava/lang/String;
+	public fun getOrder ()I
+	public final fun getReplica-ffK6qZA ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/heddle/LedgerConflict$RecordDivergence : us/tractat/kuilt/heddle/LedgerConflict {
+	public synthetic fun <init> (Ljava/lang/String;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public synthetic fun compareTo (Ljava/lang/Object;)I
+	public fun compareTo (Lus/tractat/kuilt/heddle/LedgerConflict;)I
+	public final fun component1-i0YUZAc ()Ljava/lang/String;
+	public final fun copy-dq4I9ps (Ljava/lang/String;)Lus/tractat/kuilt/heddle/LedgerConflict$RecordDivergence;
+	public static synthetic fun copy-dq4I9ps$default (Lus/tractat/kuilt/heddle/LedgerConflict$RecordDivergence;Ljava/lang/String;ILjava/lang/Object;)Lus/tractat/kuilt/heddle/LedgerConflict$RecordDivergence;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getId-i0YUZAc ()Ljava/lang/String;
+	public fun getOrder ()I
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/heddle/Lifecycle : java/lang/Enum {
+	public static final field ACTIVE Lus/tractat/kuilt/heddle/Lifecycle;
+	public static final field CLOSING Lus/tractat/kuilt/heddle/Lifecycle;
+	public static final field Companion Lus/tractat/kuilt/heddle/Lifecycle$Companion;
+	public static final field PREPARED Lus/tractat/kuilt/heddle/Lifecycle;
+	public static final field RETIRED Lus/tractat/kuilt/heddle/Lifecycle;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lus/tractat/kuilt/heddle/Lifecycle;
+	public static fun values ()[Lus/tractat/kuilt/heddle/Lifecycle;
+}
+
+public final class us/tractat/kuilt/heddle/Lifecycle$Companion {
+	public final fun serializer ()Lkotlinx/serialization/KSerializer;
+}
+
+public final class us/tractat/kuilt/heddle/LocalHeddle {
+	public static final field Companion Lus/tractat/kuilt/heddle/LocalHeddle$Companion;
+	public static final field LIFETIME_HEADROOM J
+	public static final field MAX_RECORDED_OVERRUN J
+	public static final field MAX_RESERVATION J
+	public final fun acquire (Ljava/util/Set;Ljava/util/Set;JJ)Lus/tractat/kuilt/heddle/AcquireOutcome;
+	public static synthetic fun acquire$default (Lus/tractat/kuilt/heddle/LocalHeddle;Ljava/util/Set;Ljava/util/Set;JJILjava/lang/Object;)Lus/tractat/kuilt/heddle/AcquireOutcome;
+	public final fun admit-mLLTQY0 (Ljava/lang/String;Ljava/util/Set;JJ)Lus/tractat/kuilt/heddle/AdmitOutcome;
+	public static synthetic fun admit-mLLTQY0$default (Lus/tractat/kuilt/heddle/LocalHeddle;Ljava/lang/String;Ljava/util/Set;JJILjava/lang/Object;)Lus/tractat/kuilt/heddle/AdmitOutcome;
+	public final fun apply (Lus/tractat/kuilt/heddle/Topology;J)Lus/tractat/kuilt/heddle/ApplyResult;
+	public final fun apply (Lus/tractat/kuilt/heddle/Topology;JLus/tractat/kuilt/heddle/Topology;)Lus/tractat/kuilt/heddle/ApplyOutcome;
+	public final fun attach (Ljava/util/List;Ljava/lang/String;J)Lus/tractat/kuilt/heddle/ApplyResult;
+	public final fun attach (Lus/tractat/kuilt/heddle/GroupPath;J)Lus/tractat/kuilt/heddle/ApplyResult;
+	public final fun cancel (Lus/tractat/kuilt/heddle/LeaseId;)Lus/tractat/kuilt/heddle/LeaseOutcome;
+	public final fun complete (Lus/tractat/kuilt/heddle/LeaseId;JLjava/util/Set;)Lus/tractat/kuilt/heddle/LeaseOutcome;
+	public final fun detach (Ljava/util/List;Ljava/lang/String;)Lus/tractat/kuilt/heddle/ApplyResult;
+	public final fun detach (Lus/tractat/kuilt/heddle/GroupPath;)Lus/tractat/kuilt/heddle/ApplyResult;
+	public final fun entitlement-lUmtw0Q (Ljava/lang/String;Ljava/util/Set;J)Lus/tractat/kuilt/heddle/Rational;
+	public final fun explain-mLLTQY0 (Ljava/lang/String;Ljava/util/Set;Ljava/util/Set;J)Lus/tractat/kuilt/heddle/WaitExplanation;
+	public static synthetic fun explain-mLLTQY0$default (Lus/tractat/kuilt/heddle/LocalHeddle;Ljava/lang/String;Ljava/util/Set;Ljava/util/Set;JILjava/lang/Object;)Lus/tractat/kuilt/heddle/WaitExplanation;
+	public final fun extend (Lus/tractat/kuilt/heddle/LeaseId;JLjava/util/Set;)Lus/tractat/kuilt/heddle/LeaseOutcome;
+	public final fun getDefaultReservation ()J
+	public final fun getEpoch ()J
+	public final fun getRevision ()Lus/tractat/kuilt/heddle/LocalHeddleRevision;
+	public final fun getRoot-urUY4Jo ()Ljava/lang/String;
+	public final fun getTopology ()Lus/tractat/kuilt/heddle/Topology;
+	public final fun persist ()Lus/tractat/kuilt/heddle/LocalHeddleSnapshot;
+	public final fun previewApply (Lus/tractat/kuilt/heddle/Topology;J)Lus/tractat/kuilt/heddle/TopologyPreview;
+	public final fun previewApply (Lus/tractat/kuilt/heddle/Topology;JLus/tractat/kuilt/heddle/Topology;)Lus/tractat/kuilt/heddle/PreviewOutcome;
+	public final fun previewPicks (Ljava/util/Map;Ljava/util/Set;J)Ljava/util/List;
+	public final fun previewPicks (Ljava/util/Map;Ljava/util/Set;Ljava/util/List;)Ljava/util/List;
+	public static synthetic fun previewPicks$default (Lus/tractat/kuilt/heddle/LocalHeddle;Ljava/util/Map;Ljava/util/Set;JILjava/lang/Object;)Ljava/util/List;
+	public final fun reconcileCapacity (J)V
+	public final fun reconcileLeases (Ljava/util/Set;J)Lus/tractat/kuilt/heddle/LeaseReconciliation;
+	public final fun shareLine (Ljava/util/Set;)Lus/tractat/kuilt/heddle/ShareLine;
+	public final fun shrink (Lus/tractat/kuilt/heddle/LeaseId;J)Lus/tractat/kuilt/heddle/LeaseOutcome;
+	public final fun snapshot ()Lus/tractat/kuilt/heddle/LocalHeddleState;
+	public final fun waitLine (Ljava/util/Set;Ljava/util/Set;J)Lus/tractat/kuilt/heddle/WaitLine;
+	public static synthetic fun waitLine$default (Lus/tractat/kuilt/heddle/LocalHeddle;Ljava/util/Set;Ljava/util/Set;JILjava/lang/Object;)Lus/tractat/kuilt/heddle/WaitLine;
+}
+
+public final class us/tractat/kuilt/heddle/LocalHeddle$Boot {
+	public fun <init> (Lus/tractat/kuilt/heddle/LocalHeddle;Lus/tractat/kuilt/heddle/ApplyResult;)V
+	public final fun component1 ()Lus/tractat/kuilt/heddle/LocalHeddle;
+	public final fun component2 ()Lus/tractat/kuilt/heddle/ApplyResult;
+	public final fun copy (Lus/tractat/kuilt/heddle/LocalHeddle;Lus/tractat/kuilt/heddle/ApplyResult;)Lus/tractat/kuilt/heddle/LocalHeddle$Boot;
+	public static synthetic fun copy$default (Lus/tractat/kuilt/heddle/LocalHeddle$Boot;Lus/tractat/kuilt/heddle/LocalHeddle;Lus/tractat/kuilt/heddle/ApplyResult;ILjava/lang/Object;)Lus/tractat/kuilt/heddle/LocalHeddle$Boot;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getHeddle ()Lus/tractat/kuilt/heddle/LocalHeddle;
+	public final fun getResult ()Lus/tractat/kuilt/heddle/ApplyResult;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/heddle/LocalHeddle$Companion {
+	public final fun decode (Ljava/lang/String;Lkotlinx/serialization/StringFormat;)Lus/tractat/kuilt/heddle/RestoreResult;
+	public final fun decode ([BLkotlinx/serialization/BinaryFormat;)Lus/tractat/kuilt/heddle/RestoreResult;
+	public final fun fromTopology (Lus/tractat/kuilt/heddle/Topology;Lus/tractat/kuilt/heddle/LocalPolicy;J)Lus/tractat/kuilt/heddle/LocalHeddle$Boot;
+	public final fun restore (Lus/tractat/kuilt/heddle/LocalHeddleSnapshot;Lus/tractat/kuilt/heddle/LocalPolicy;J)Lus/tractat/kuilt/heddle/LocalHeddle;
+}
+
+public final class us/tractat/kuilt/heddle/LocalHeddleRevision : java/lang/Comparable {
+	public fun <init> (JJ)V
+	public synthetic fun compareTo (Ljava/lang/Object;)I
+	public fun compareTo (Lus/tractat/kuilt/heddle/LocalHeddleRevision;)I
+	public final fun component1 ()J
+	public final fun component2 ()J
+	public final fun copy (JJ)Lus/tractat/kuilt/heddle/LocalHeddleRevision;
+	public static synthetic fun copy$default (Lus/tractat/kuilt/heddle/LocalHeddleRevision;JJILjava/lang/Object;)Lus/tractat/kuilt/heddle/LocalHeddleRevision;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getCount ()J
+	public final fun getEpoch ()J
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/heddle/LocalHeddleSnapshot {
+	public static final field Companion Lus/tractat/kuilt/heddle/LocalHeddleSnapshot$Companion;
+	public static final field FORMAT_VERSION I
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getAllocatorMemory ()Lus/tractat/kuilt/heddle/AllocatorMemory;
+	public final fun getEpoch ()J
+	public final fun getLastApplied ()Lus/tractat/kuilt/heddle/Topology;
+	public final fun getLeases ()Ljava/util/List;
+	public final fun getLedger ()Lus/tractat/kuilt/heddle/EntitlementLedger;
+	public final fun getRoot-urUY4Jo ()Ljava/lang/String;
+	public final fun getTotalSlots ()J
+	public fun hashCode ()I
+	public final fun previewApply (Lus/tractat/kuilt/heddle/LocalPolicy;Lus/tractat/kuilt/heddle/Topology;J)Lus/tractat/kuilt/heddle/TopologyPreview;
+	public fun toString ()Ljava/lang/String;
+	public final fun view (Lus/tractat/kuilt/heddle/LocalPolicy;)Lus/tractat/kuilt/heddle/LocalHeddleView;
+}
+
+public final class us/tractat/kuilt/heddle/LocalHeddleSnapshot$Companion {
+	public final fun getSUPPORTED_FORMAT_VERSIONS ()Ljava/util/List;
+	public final fun serializer ()Lkotlinx/serialization/KSerializer;
+}
+
+public final class us/tractat/kuilt/heddle/LocalHeddleState {
+	public fun <init> (Lus/tractat/kuilt/heddle/EntitlementLedger;Ljava/util/List;JLus/tractat/kuilt/heddle/AllocatorMemory;)V
+	public final fun component1 ()Lus/tractat/kuilt/heddle/EntitlementLedger;
+	public final fun component2 ()Ljava/util/List;
+	public final fun component3 ()J
+	public final fun component4 ()Lus/tractat/kuilt/heddle/AllocatorMemory;
+	public final fun copy (Lus/tractat/kuilt/heddle/EntitlementLedger;Ljava/util/List;JLus/tractat/kuilt/heddle/AllocatorMemory;)Lus/tractat/kuilt/heddle/LocalHeddleState;
+	public static synthetic fun copy$default (Lus/tractat/kuilt/heddle/LocalHeddleState;Lus/tractat/kuilt/heddle/EntitlementLedger;Ljava/util/List;JLus/tractat/kuilt/heddle/AllocatorMemory;ILjava/lang/Object;)Lus/tractat/kuilt/heddle/LocalHeddleState;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getAllocatorMemory ()Lus/tractat/kuilt/heddle/AllocatorMemory;
+	public final fun getEpoch ()J
+	public final fun getLeases ()Ljava/util/List;
+	public final fun getLedger ()Lus/tractat/kuilt/heddle/EntitlementLedger;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/heddle/LocalHeddleView {
+	public final fun entitlement-lUmtw0Q (Ljava/lang/String;Ljava/util/Set;J)Lus/tractat/kuilt/heddle/Rational;
+	public final fun explain-mLLTQY0 (Ljava/lang/String;Ljava/util/Set;Ljava/util/Set;J)Lus/tractat/kuilt/heddle/WaitExplanation;
+	public static synthetic fun explain-mLLTQY0$default (Lus/tractat/kuilt/heddle/LocalHeddleView;Ljava/lang/String;Ljava/util/Set;Ljava/util/Set;JILjava/lang/Object;)Lus/tractat/kuilt/heddle/WaitExplanation;
+	public final fun previewPicks (Ljava/util/Map;Ljava/util/Set;J)Ljava/util/List;
+	public final fun previewPicks (Ljava/util/Map;Ljava/util/Set;Ljava/util/List;)Ljava/util/List;
+	public static synthetic fun previewPicks$default (Lus/tractat/kuilt/heddle/LocalHeddleView;Ljava/util/Map;Ljava/util/Set;JILjava/lang/Object;)Ljava/util/List;
+	public final fun shareLine (Ljava/util/Set;)Lus/tractat/kuilt/heddle/ShareLine;
+	public final fun waitLine (Ljava/util/Set;Ljava/util/Set;J)Lus/tractat/kuilt/heddle/WaitLine;
+	public static synthetic fun waitLine$default (Lus/tractat/kuilt/heddle/LocalHeddleView;Ljava/util/Set;Ljava/util/Set;JILjava/lang/Object;)Lus/tractat/kuilt/heddle/WaitLine;
+}
+
+public final class us/tractat/kuilt/heddle/LocalPolicy {
+	public fun <init> (JJLus/tractat/kuilt/heddle/SupplyPolicy;)V
+	public synthetic fun <init> (JJLus/tractat/kuilt/heddle/SupplyPolicy;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()J
+	public final fun component2 ()J
+	public final fun component3 ()Lus/tractat/kuilt/heddle/SupplyPolicy;
+	public final fun copy (JJLus/tractat/kuilt/heddle/SupplyPolicy;)Lus/tractat/kuilt/heddle/LocalPolicy;
+	public static synthetic fun copy$default (Lus/tractat/kuilt/heddle/LocalPolicy;JJLus/tractat/kuilt/heddle/SupplyPolicy;ILjava/lang/Object;)Lus/tractat/kuilt/heddle/LocalPolicy;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getDefaultReservation ()J
+	public final fun getSleeperCredit ()J
+	public final fun getSupply ()Lus/tractat/kuilt/heddle/SupplyPolicy;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/heddle/MapMergeKt {
+	public static final fun mergeValues (Ljava/util/Map;Ljava/util/Map;Lkotlin/jvm/functions/Function2;)Ljava/util/Map;
+}
+
+public final class us/tractat/kuilt/heddle/MintId : java/lang/Comparable {
+	public static final field Companion Lus/tractat/kuilt/heddle/MintId$Companion;
+	public static final synthetic fun box-impl (Ljava/lang/String;)Lus/tractat/kuilt/heddle/MintId;
+	public synthetic fun compareTo (Ljava/lang/Object;)I
+	public fun compareTo-xbBTgeE (Ljava/lang/String;)I
+	public static fun compareTo-xbBTgeE (Ljava/lang/String;Ljava/lang/String;)I
+	public static fun constructor-impl (Ljava/lang/String;)Ljava/lang/String;
+	public fun equals (Ljava/lang/Object;)Z
+	public static fun equals-impl (Ljava/lang/String;Ljava/lang/Object;)Z
+	public static final fun equals-impl0 (Ljava/lang/String;Ljava/lang/String;)Z
+	public final fun getValue ()Ljava/lang/String;
+	public fun hashCode ()I
+	public static fun hashCode-impl (Ljava/lang/String;)I
+	public fun toString ()Ljava/lang/String;
+	public static fun toString-impl (Ljava/lang/String;)Ljava/lang/String;
+	public final synthetic fun unbox-impl ()Ljava/lang/String;
+}
+
+public final synthetic class us/tractat/kuilt/heddle/MintId$$serializer : kotlinx/serialization/internal/GeneratedSerializer {
+	public static final field INSTANCE Lus/tractat/kuilt/heddle/MintId$$serializer;
+	public final fun childSerializers ()[Lkotlinx/serialization/KSerializer;
+	public synthetic fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Ljava/lang/Object;
+	public final fun deserialize-mrQBUL4 (Lkotlinx/serialization/encoding/Decoder;)Ljava/lang/String;
+	public final fun getDescriptor ()Lkotlinx/serialization/descriptors/SerialDescriptor;
+	public synthetic fun serialize (Lkotlinx/serialization/encoding/Encoder;Ljava/lang/Object;)V
+	public final fun serialize-6GbLLbY (Lkotlinx/serialization/encoding/Encoder;Ljava/lang/String;)V
+	public fun typeParametersSerializers ()[Lkotlinx/serialization/KSerializer;
+}
+
+public final class us/tractat/kuilt/heddle/MintId$Companion {
+	public final fun serializer ()Lkotlinx/serialization/KSerializer;
+}
+
+public final class us/tractat/kuilt/heddle/MintRecord : java/lang/Comparable {
+	public static final field Companion Lus/tractat/kuilt/heddle/MintRecord$Companion;
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;JLkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public synthetic fun compareTo (Ljava/lang/Object;)I
+	public fun compareTo (Lus/tractat/kuilt/heddle/MintRecord;)I
+	public final fun component1-urUY4Jo ()Ljava/lang/String;
+	public final fun component2-ffK6qZA ()Ljava/lang/String;
+	public final fun component3 ()J
+	public final fun copy-i6F_4uI (Ljava/lang/String;Ljava/lang/String;J)Lus/tractat/kuilt/heddle/MintRecord;
+	public static synthetic fun copy-i6F_4uI$default (Lus/tractat/kuilt/heddle/MintRecord;Ljava/lang/String;Ljava/lang/String;JILjava/lang/Object;)Lus/tractat/kuilt/heddle/MintRecord;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getAmount ()J
+	public final fun getHolder-ffK6qZA ()Ljava/lang/String;
+	public final fun getRoot-urUY4Jo ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final synthetic class us/tractat/kuilt/heddle/MintRecord$$serializer : kotlinx/serialization/internal/GeneratedSerializer {
+	public static final field INSTANCE Lus/tractat/kuilt/heddle/MintRecord$$serializer;
+	public final fun childSerializers ()[Lkotlinx/serialization/KSerializer;
+	public synthetic fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Ljava/lang/Object;
+	public final fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Lus/tractat/kuilt/heddle/MintRecord;
+	public final fun getDescriptor ()Lkotlinx/serialization/descriptors/SerialDescriptor;
+	public synthetic fun serialize (Lkotlinx/serialization/encoding/Encoder;Ljava/lang/Object;)V
+	public final fun serialize (Lkotlinx/serialization/encoding/Encoder;Lus/tractat/kuilt/heddle/MintRecord;)V
+	public fun typeParametersSerializers ()[Lkotlinx/serialization/KSerializer;
+}
+
+public final class us/tractat/kuilt/heddle/MintRecord$Companion {
+	public final fun serializer ()Lkotlinx/serialization/KSerializer;
+}
+
+public final class us/tractat/kuilt/heddle/PathKey : java/lang/Comparable {
+	public static final field Companion Lus/tractat/kuilt/heddle/PathKey$Companion;
+	public static final synthetic fun box-impl (Ljava/lang/String;)Lus/tractat/kuilt/heddle/PathKey;
+	public synthetic fun compareTo (Ljava/lang/Object;)I
+	public fun compareTo-gD9ucxk (Ljava/lang/String;)I
+	public static fun compareTo-gD9ucxk (Ljava/lang/String;Ljava/lang/String;)I
+	public fun equals (Ljava/lang/Object;)Z
+	public static fun equals-impl (Ljava/lang/String;Ljava/lang/Object;)Z
+	public static final fun equals-impl0 (Ljava/lang/String;Ljava/lang/String;)Z
+	public final fun getValue ()Ljava/lang/String;
+	public fun hashCode ()I
+	public static fun hashCode-impl (Ljava/lang/String;)I
+	public fun toString ()Ljava/lang/String;
+	public static fun toString-impl (Ljava/lang/String;)Ljava/lang/String;
+	public final synthetic fun unbox-impl ()Ljava/lang/String;
+}
+
+public final synthetic class us/tractat/kuilt/heddle/PathKey$$serializer : kotlinx/serialization/internal/GeneratedSerializer {
+	public static final field INSTANCE Lus/tractat/kuilt/heddle/PathKey$$serializer;
+	public final fun childSerializers ()[Lkotlinx/serialization/KSerializer;
+	public synthetic fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Ljava/lang/Object;
+	public final fun deserialize-2umZfmc (Lkotlinx/serialization/encoding/Decoder;)Ljava/lang/String;
+	public final fun getDescriptor ()Lkotlinx/serialization/descriptors/SerialDescriptor;
+	public synthetic fun serialize (Lkotlinx/serialization/encoding/Encoder;Ljava/lang/Object;)V
+	public final fun serialize-4WRxw_M (Lkotlinx/serialization/encoding/Encoder;Ljava/lang/String;)V
+	public fun typeParametersSerializers ()[Lkotlinx/serialization/KSerializer;
+}
+
+public final class us/tractat/kuilt/heddle/PathKey$Companion {
+	public final fun getROOT-Z1rp2Uo ()Ljava/lang/String;
+	public final fun of-V3EPWsg (Ljava/lang/String;)Ljava/lang/String;
+	public final fun serializer ()Lkotlinx/serialization/KSerializer;
+}
+
+public final class us/tractat/kuilt/heddle/PermitPool : us/tractat/kuilt/crdt/Quilted {
+	public static final field Companion Lus/tractat/kuilt/heddle/PermitPool$Companion;
+	public final fun allowance-81S8jZI (Ljava/lang/String;)J
+	public final fun burn-zS3D_YY (Ljava/lang/String;JJ)Lus/tractat/kuilt/crdt/Quilted;
+	public fun causalDots ()Ljava/util/Set;
+	public fun causalFloor ()Lus/tractat/kuilt/crdt/VersionVector;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getInForce ()J
+	public final fun hasFree-8mRuq1Y (Ljava/lang/String;J)Z
+	public fun hashCode ()I
+	public final fun lend-hyoliqQ (Ljava/lang/String;Ljava/lang/String;JJ)Lus/tractat/kuilt/crdt/Quilted;
+	public synthetic fun piece (Lus/tractat/kuilt/crdt/Quilted;)Lus/tractat/kuilt/crdt/Quilted;
+	public fun piece (Lus/tractat/kuilt/heddle/PermitPool;)Lus/tractat/kuilt/heddle/PermitPool;
+	public fun toString ()Ljava/lang/String;
+}
+
+public final synthetic class us/tractat/kuilt/heddle/PermitPool$$serializer : kotlinx/serialization/internal/GeneratedSerializer {
+	public static final field INSTANCE Lus/tractat/kuilt/heddle/PermitPool$$serializer;
+	public final fun childSerializers ()[Lkotlinx/serialization/KSerializer;
+	public synthetic fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Ljava/lang/Object;
+	public final fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Lus/tractat/kuilt/heddle/PermitPool;
+	public final fun getDescriptor ()Lkotlinx/serialization/descriptors/SerialDescriptor;
+	public synthetic fun serialize (Lkotlinx/serialization/encoding/Encoder;Ljava/lang/Object;)V
+	public final fun serialize (Lkotlinx/serialization/encoding/Encoder;Lus/tractat/kuilt/heddle/PermitPool;)V
+	public fun typeParametersSerializers ()[Lkotlinx/serialization/KSerializer;
+}
+
+public final class us/tractat/kuilt/heddle/PermitPool$Companion {
+	public final fun getEMPTY ()Lus/tractat/kuilt/heddle/PermitPool;
+	public final fun granted (Ljava/util/Map;)Lus/tractat/kuilt/heddle/PermitPool;
+	public final fun serializer ()Lkotlinx/serialization/KSerializer;
+}
+
+public final class us/tractat/kuilt/heddle/PolicyConfig {
+	public fun <init> (JJJ)V
+	public synthetic fun <init> (JJJILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()J
+	public final fun component2 ()J
+	public final fun component3 ()J
+	public final fun copy (JJJ)Lus/tractat/kuilt/heddle/PolicyConfig;
+	public static synthetic fun copy$default (Lus/tractat/kuilt/heddle/PolicyConfig;JJJILjava/lang/Object;)Lus/tractat/kuilt/heddle/PolicyConfig;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getPerChildOutstandingCap ()J
+	public final fun getQuantum ()J
+	public final fun getSleeperCredit ()J
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/heddle/PolicyEdge {
+	public fun <init> (Lus/tractat/kuilt/heddle/AttachmentRecord;Lus/tractat/kuilt/heddle/EdgeSummary;Lus/tractat/kuilt/heddle/Demand;Lus/tractat/kuilt/heddle/Gauge;JLus/tractat/kuilt/math/Int128;Lus/tractat/kuilt/math/Int128;)V
+	public synthetic fun <init> (Lus/tractat/kuilt/heddle/AttachmentRecord;Lus/tractat/kuilt/heddle/EdgeSummary;Lus/tractat/kuilt/heddle/Demand;Lus/tractat/kuilt/heddle/Gauge;JLus/tractat/kuilt/math/Int128;Lus/tractat/kuilt/math/Int128;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Lus/tractat/kuilt/heddle/AttachmentRecord;
+	public final fun component2 ()Lus/tractat/kuilt/heddle/EdgeSummary;
+	public final fun component3 ()Lus/tractat/kuilt/heddle/Demand;
+	public final fun component4 ()Lus/tractat/kuilt/heddle/Gauge;
+	public final fun component5 ()J
+	public final fun component6 ()Lus/tractat/kuilt/math/Int128;
+	public final fun component7 ()Lus/tractat/kuilt/math/Int128;
+	public final fun copy (Lus/tractat/kuilt/heddle/AttachmentRecord;Lus/tractat/kuilt/heddle/EdgeSummary;Lus/tractat/kuilt/heddle/Demand;Lus/tractat/kuilt/heddle/Gauge;JLus/tractat/kuilt/math/Int128;Lus/tractat/kuilt/math/Int128;)Lus/tractat/kuilt/heddle/PolicyEdge;
+	public static synthetic fun copy$default (Lus/tractat/kuilt/heddle/PolicyEdge;Lus/tractat/kuilt/heddle/AttachmentRecord;Lus/tractat/kuilt/heddle/EdgeSummary;Lus/tractat/kuilt/heddle/Demand;Lus/tractat/kuilt/heddle/Gauge;JLus/tractat/kuilt/math/Int128;Lus/tractat/kuilt/math/Int128;ILjava/lang/Object;)Lus/tractat/kuilt/heddle/PolicyEdge;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getBaseIssued ()J
+	public final fun getDemand ()Lus/tractat/kuilt/heddle/Demand;
+	public final fun getGauge ()Lus/tractat/kuilt/heddle/Gauge;
+	public final fun getOffsetTicks ()Lus/tractat/kuilt/math/Int128;
+	public final fun getOrigin ()Lus/tractat/kuilt/math/Int128;
+	public final fun getRecord ()Lus/tractat/kuilt/heddle/AttachmentRecord;
+	public final fun getSummary ()Lus/tractat/kuilt/heddle/EdgeSummary;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public abstract interface class us/tractat/kuilt/heddle/PreviewOutcome {
+}
+
+public final class us/tractat/kuilt/heddle/PreviewOutcome$Previewed : us/tractat/kuilt/heddle/PreviewOutcome {
+	public fun <init> (Lus/tractat/kuilt/heddle/TopologyPreview;)V
+	public final fun component1 ()Lus/tractat/kuilt/heddle/TopologyPreview;
+	public final fun copy (Lus/tractat/kuilt/heddle/TopologyPreview;)Lus/tractat/kuilt/heddle/PreviewOutcome$Previewed;
+	public static synthetic fun copy$default (Lus/tractat/kuilt/heddle/PreviewOutcome$Previewed;Lus/tractat/kuilt/heddle/TopologyPreview;ILjava/lang/Object;)Lus/tractat/kuilt/heddle/PreviewOutcome$Previewed;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getPreview ()Lus/tractat/kuilt/heddle/TopologyPreview;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/heddle/Rational : java/lang/Comparable {
+	public static final field Companion Lus/tractat/kuilt/heddle/Rational$Companion;
+	public final fun ceil ()J
+	public synthetic fun compareTo (Ljava/lang/Object;)I
+	public fun compareTo (Lus/tractat/kuilt/heddle/Rational;)I
+	public final fun div (Lus/tractat/kuilt/heddle/Rational;)Lus/tractat/kuilt/heddle/Rational;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getDenominator ()J
+	public final fun getNumerator ()J
+	public fun hashCode ()I
+	public final fun minus (Lus/tractat/kuilt/heddle/Rational;)Lus/tractat/kuilt/heddle/Rational;
+	public final fun plus (Lus/tractat/kuilt/heddle/Rational;)Lus/tractat/kuilt/heddle/Rational;
+	public final fun times (Lus/tractat/kuilt/heddle/Rational;)Lus/tractat/kuilt/heddle/Rational;
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/heddle/Rational$Companion {
+	public final fun getONE ()Lus/tractat/kuilt/heddle/Rational;
+	public final fun getZERO ()Lus/tractat/kuilt/heddle/Rational;
+	public final fun max (Lus/tractat/kuilt/heddle/Rational;Lus/tractat/kuilt/heddle/Rational;)Lus/tractat/kuilt/heddle/Rational;
+	public final fun of (J)Lus/tractat/kuilt/heddle/Rational;
+	public final fun of (JJ)Lus/tractat/kuilt/heddle/Rational;
+}
+
+public abstract interface class us/tractat/kuilt/heddle/Relocation {
+}
+
+public final class us/tractat/kuilt/heddle/Relocation$Moved : us/tractat/kuilt/heddle/Relocation {
+	public fun <init> (Lus/tractat/kuilt/heddle/EntitlementLedger;)V
+	public final fun component1 ()Lus/tractat/kuilt/heddle/EntitlementLedger;
+	public final fun copy (Lus/tractat/kuilt/heddle/EntitlementLedger;)Lus/tractat/kuilt/heddle/Relocation$Moved;
+	public static synthetic fun copy$default (Lus/tractat/kuilt/heddle/Relocation$Moved;Lus/tractat/kuilt/heddle/EntitlementLedger;ILjava/lang/Object;)Lus/tractat/kuilt/heddle/Relocation$Moved;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getPatch ()Lus/tractat/kuilt/heddle/EntitlementLedger;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/heddle/Relocation$Nothing : us/tractat/kuilt/heddle/Relocation {
+	public static final field INSTANCE Lus/tractat/kuilt/heddle/Relocation$Nothing;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/heddle/Relocation$Refused : us/tractat/kuilt/heddle/Relocation {
+	public fun <init> (Ljava/lang/String;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun copy (Ljava/lang/String;)Lus/tractat/kuilt/heddle/Relocation$Refused;
+	public static synthetic fun copy$default (Lus/tractat/kuilt/heddle/Relocation$Refused;Ljava/lang/String;ILjava/lang/Object;)Lus/tractat/kuilt/heddle/Relocation$Refused;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getReason ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public abstract interface class us/tractat/kuilt/heddle/RestoreResult {
+}
+
+public final class us/tractat/kuilt/heddle/RestoreResult$Corrupt : us/tractat/kuilt/heddle/RestoreResult {
+	public fun <init> (Ljava/lang/String;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun copy (Ljava/lang/String;)Lus/tractat/kuilt/heddle/RestoreResult$Corrupt;
+	public static synthetic fun copy$default (Lus/tractat/kuilt/heddle/RestoreResult$Corrupt;Ljava/lang/String;ILjava/lang/Object;)Lus/tractat/kuilt/heddle/RestoreResult$Corrupt;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getReason ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/heddle/RestoreResult$Restored : us/tractat/kuilt/heddle/RestoreResult {
+	public fun <init> (Lus/tractat/kuilt/heddle/LocalHeddleSnapshot;)V
+	public final fun component1 ()Lus/tractat/kuilt/heddle/LocalHeddleSnapshot;
+	public final fun copy (Lus/tractat/kuilt/heddle/LocalHeddleSnapshot;)Lus/tractat/kuilt/heddle/RestoreResult$Restored;
+	public static synthetic fun copy$default (Lus/tractat/kuilt/heddle/RestoreResult$Restored;Lus/tractat/kuilt/heddle/LocalHeddleSnapshot;ILjava/lang/Object;)Lus/tractat/kuilt/heddle/RestoreResult$Restored;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getSnapshot ()Lus/tractat/kuilt/heddle/LocalHeddleSnapshot;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/heddle/RestoreResult$UnsupportedVersion : us/tractat/kuilt/heddle/RestoreResult {
+	public fun <init> (ILjava/util/List;)V
+	public final fun component1 ()I
+	public final fun component2 ()Ljava/util/List;
+	public final fun copy (ILjava/util/List;)Lus/tractat/kuilt/heddle/RestoreResult$UnsupportedVersion;
+	public static synthetic fun copy$default (Lus/tractat/kuilt/heddle/RestoreResult$UnsupportedVersion;ILjava/util/List;ILjava/lang/Object;)Lus/tractat/kuilt/heddle/RestoreResult$UnsupportedVersion;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getFound ()I
+	public final fun getSupported ()Ljava/util/List;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/heddle/ServiceUnits : java/lang/Comparable {
+	public static final field Companion Lus/tractat/kuilt/heddle/ServiceUnits$Companion;
+	public static final synthetic fun box-impl (J)Lus/tractat/kuilt/heddle/ServiceUnits;
+	public synthetic fun compareTo (Ljava/lang/Object;)I
+	public fun compareTo-YhgBL1Q (J)I
+	public static fun compareTo-YhgBL1Q (JJ)I
+	public static fun constructor-impl (J)J
+	public fun equals (Ljava/lang/Object;)Z
+	public static fun equals-impl (JLjava/lang/Object;)Z
+	public static final fun equals-impl0 (JJ)Z
+	public final fun getValue ()J
+	public fun hashCode ()I
+	public static fun hashCode-impl (J)I
+	public static final fun plus-rG-k_Kw (JJ)J
+	public fun toString ()Ljava/lang/String;
+	public static fun toString-impl (J)Ljava/lang/String;
+	public final synthetic fun unbox-impl ()J
+}
+
+public final synthetic class us/tractat/kuilt/heddle/ServiceUnits$$serializer : kotlinx/serialization/internal/GeneratedSerializer {
+	public static final field INSTANCE Lus/tractat/kuilt/heddle/ServiceUnits$$serializer;
+	public final fun childSerializers ()[Lkotlinx/serialization/KSerializer;
+	public synthetic fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Ljava/lang/Object;
+	public final fun deserialize-XtA3dNg (Lkotlinx/serialization/encoding/Decoder;)J
+	public final fun getDescriptor ()Lkotlinx/serialization/descriptors/SerialDescriptor;
+	public synthetic fun serialize (Lkotlinx/serialization/encoding/Encoder;Ljava/lang/Object;)V
+	public final fun serialize-bKvZNvs (Lkotlinx/serialization/encoding/Encoder;J)V
+	public fun typeParametersSerializers ()[Lkotlinx/serialization/KSerializer;
+}
+
+public final class us/tractat/kuilt/heddle/ServiceUnits$Companion {
+	public final fun getZERO-5aPDI64 ()J
+	public final fun serializer ()Lkotlinx/serialization/KSerializer;
+}
+
+public final class us/tractat/kuilt/heddle/ShareLine {
+	public final fun committed-9eHOidQ (Ljava/lang/String;)Lus/tractat/kuilt/heddle/Rational;
+	public final fun forgiven-9eHOidQ (Ljava/lang/String;)Lus/tractat/kuilt/heddle/Rational;
+	public final fun had-9eHOidQ (Ljava/lang/String;)Lus/tractat/kuilt/heddle/Rational;
+	public final fun hadOfPool-9eHOidQ (Ljava/lang/String;)Lus/tractat/kuilt/heddle/Rational;
+	public final fun lag-9eHOidQ (Ljava/lang/String;)Lus/tractat/kuilt/heddle/Rational;
+	public final fun share-9eHOidQ (Ljava/lang/String;)Lus/tractat/kuilt/heddle/Rational;
+	public final fun shareAmongSiblings-9eHOidQ (Ljava/lang/String;)Lus/tractat/kuilt/heddle/Rational;
+}
+
+public final class us/tractat/kuilt/heddle/SlotFinals {
+	public static final field Companion Lus/tractat/kuilt/heddle/SlotFinals$Companion;
+	public fun <init> (JJJJLjava/util/Map;)V
+	public synthetic fun <init> (JJJJLjava/util/Map;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()J
+	public final fun component2 ()J
+	public final fun component3 ()J
+	public final fun component4 ()J
+	public final fun component5 ()Ljava/util/Map;
+	public final fun copy (JJJJLjava/util/Map;)Lus/tractat/kuilt/heddle/SlotFinals;
+	public static synthetic fun copy$default (Lus/tractat/kuilt/heddle/SlotFinals;JJJJLjava/util/Map;ILjava/lang/Object;)Lus/tractat/kuilt/heddle/SlotFinals;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getIssued ()J
+	public final fun getLeafSpent ()J
+	public final fun getReturned ()J
+	public final fun getRollupSpent ()J
+	public final fun getTransfers ()Ljava/util/Map;
+	public fun hashCode ()I
+	public final fun join (Lus/tractat/kuilt/heddle/SlotFinals;)Lus/tractat/kuilt/heddle/SlotFinals;
+	public fun toString ()Ljava/lang/String;
+}
+
+public final synthetic class us/tractat/kuilt/heddle/SlotFinals$$serializer : kotlinx/serialization/internal/GeneratedSerializer {
+	public static final field INSTANCE Lus/tractat/kuilt/heddle/SlotFinals$$serializer;
+	public final fun childSerializers ()[Lkotlinx/serialization/KSerializer;
+	public synthetic fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Ljava/lang/Object;
+	public final fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Lus/tractat/kuilt/heddle/SlotFinals;
+	public final fun getDescriptor ()Lkotlinx/serialization/descriptors/SerialDescriptor;
+	public synthetic fun serialize (Lkotlinx/serialization/encoding/Encoder;Ljava/lang/Object;)V
+	public final fun serialize (Lkotlinx/serialization/encoding/Encoder;Lus/tractat/kuilt/heddle/SlotFinals;)V
+	public fun typeParametersSerializers ()[Lkotlinx/serialization/KSerializer;
+}
+
+public final class us/tractat/kuilt/heddle/SlotFinals$Companion {
+	public final fun getZERO ()Lus/tractat/kuilt/heddle/SlotFinals;
+	public final fun serializer ()Lkotlinx/serialization/KSerializer;
+}
+
+public abstract interface class us/tractat/kuilt/heddle/StepRefusal {
+	public abstract fun getChild-urUY4Jo ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/heddle/StepRefusal$Draining : us/tractat/kuilt/heddle/StepRefusal {
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;JLjava/util/List;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1-urUY4Jo ()Ljava/lang/String;
+	public final fun component2-i0YUZAc ()Ljava/lang/String;
+	public final fun component3 ()J
+	public final fun component4 ()Ljava/util/List;
+	public final fun copy-kSoHiuo (Ljava/lang/String;Ljava/lang/String;JLjava/util/List;)Lus/tractat/kuilt/heddle/StepRefusal$Draining;
+	public static synthetic fun copy-kSoHiuo$default (Lus/tractat/kuilt/heddle/StepRefusal$Draining;Ljava/lang/String;Ljava/lang/String;JLjava/util/List;ILjava/lang/Object;)Lus/tractat/kuilt/heddle/StepRefusal$Draining;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getBlockingLeases ()Ljava/util/List;
+	public fun getChild-urUY4Jo ()Ljava/lang/String;
+	public final fun getEdge-i0YUZAc ()Ljava/lang/String;
+	public final fun getOutstanding ()J
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/heddle/StepRefusal$Refused : us/tractat/kuilt/heddle/StepRefusal {
+	public synthetic fun <init> (Ljava/lang/String;Lus/tractat/kuilt/heddle/TopologyStep;Ljava/lang/String;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1-urUY4Jo ()Ljava/lang/String;
+	public final fun component2 ()Lus/tractat/kuilt/heddle/TopologyStep;
+	public final fun component3 ()Ljava/lang/String;
+	public final fun copy-lUmtw0Q (Ljava/lang/String;Lus/tractat/kuilt/heddle/TopologyStep;Ljava/lang/String;)Lus/tractat/kuilt/heddle/StepRefusal$Refused;
+	public static synthetic fun copy-lUmtw0Q$default (Lus/tractat/kuilt/heddle/StepRefusal$Refused;Ljava/lang/String;Lus/tractat/kuilt/heddle/TopologyStep;Ljava/lang/String;ILjava/lang/Object;)Lus/tractat/kuilt/heddle/StepRefusal$Refused;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun getChild-urUY4Jo ()Ljava/lang/String;
+	public final fun getReason ()Ljava/lang/String;
+	public final fun getStep ()Lus/tractat/kuilt/heddle/TopologyStep;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/heddle/SupplyPolicy {
+	public fun <init> ()V
+	public fun <init> (JJ)V
+	public synthetic fun <init> (JJILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()J
+	public final fun component2 ()J
+	public final fun copy (JJ)Lus/tractat/kuilt/heddle/SupplyPolicy;
+	public static synthetic fun copy$default (Lus/tractat/kuilt/heddle/SupplyPolicy;JJILjava/lang/Object;)Lus/tractat/kuilt/heddle/SupplyPolicy;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getLowWatermarkSlots ()J
+	public final fun getTargetSlots ()J
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/heddle/Topology {
+	public static final field Companion Lus/tractat/kuilt/heddle/Topology$Companion;
+	public fun <init> (Ljava/lang/String;Ljava/util/List;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Ljava/util/List;
+	public final fun copy (Ljava/lang/String;Ljava/util/List;)Lus/tractat/kuilt/heddle/Topology;
+	public static synthetic fun copy$default (Lus/tractat/kuilt/heddle/Topology;Ljava/lang/String;Ljava/util/List;ILjava/lang/Object;)Lus/tractat/kuilt/heddle/Topology;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getChildren ()Ljava/util/List;
+	public final fun getRoot ()Ljava/lang/String;
+	public fun hashCode ()I
+	public final fun toDocument ()Lus/tractat/kuilt/heddle/TopologyDocument;
+	public fun toString ()Ljava/lang/String;
+}
+
+public final synthetic class us/tractat/kuilt/heddle/Topology$$serializer : kotlinx/serialization/internal/GeneratedSerializer {
+	public static final field INSTANCE Lus/tractat/kuilt/heddle/Topology$$serializer;
+	public final fun childSerializers ()[Lkotlinx/serialization/KSerializer;
+	public synthetic fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Ljava/lang/Object;
+	public final fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Lus/tractat/kuilt/heddle/Topology;
+	public final fun getDescriptor ()Lkotlinx/serialization/descriptors/SerialDescriptor;
+	public synthetic fun serialize (Lkotlinx/serialization/encoding/Encoder;Ljava/lang/Object;)V
+	public final fun serialize (Lkotlinx/serialization/encoding/Encoder;Lus/tractat/kuilt/heddle/Topology;)V
+	public fun typeParametersSerializers ()[Lkotlinx/serialization/KSerializer;
+}
+
+public final class us/tractat/kuilt/heddle/Topology$ChildTemplate {
+	public static final field Companion Lus/tractat/kuilt/heddle/Topology$ChildTemplate$Companion;
+	public fun <init> (Lus/tractat/kuilt/heddle/Weight;Ljava/lang/Long;)V
+	public synthetic fun <init> (Lus/tractat/kuilt/heddle/Weight;Ljava/lang/Long;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun <init> (Lus/tractat/kuilt/heddle/Weight;Ljava/lang/Long;Lus/tractat/kuilt/heddle/Topology$ChildTemplate;)V
+	public synthetic fun <init> (Lus/tractat/kuilt/heddle/Weight;Ljava/lang/Long;Lus/tractat/kuilt/heddle/Topology$ChildTemplate;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Lus/tractat/kuilt/heddle/Weight;
+	public final fun component2 ()Ljava/lang/Long;
+	public final fun component3 ()Lus/tractat/kuilt/heddle/Topology$ChildTemplate;
+	public final fun copy (Lus/tractat/kuilt/heddle/Weight;Ljava/lang/Long;)Lus/tractat/kuilt/heddle/Topology$ChildTemplate;
+	public final fun copy (Lus/tractat/kuilt/heddle/Weight;Ljava/lang/Long;Lus/tractat/kuilt/heddle/Topology$ChildTemplate;)Lus/tractat/kuilt/heddle/Topology$ChildTemplate;
+	public static synthetic fun copy$default (Lus/tractat/kuilt/heddle/Topology$ChildTemplate;Lus/tractat/kuilt/heddle/Weight;Ljava/lang/Long;ILjava/lang/Object;)Lus/tractat/kuilt/heddle/Topology$ChildTemplate;
+	public static synthetic fun copy$default (Lus/tractat/kuilt/heddle/Topology$ChildTemplate;Lus/tractat/kuilt/heddle/Weight;Ljava/lang/Long;Lus/tractat/kuilt/heddle/Topology$ChildTemplate;ILjava/lang/Object;)Lus/tractat/kuilt/heddle/Topology$ChildTemplate;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getMaxConcurrent ()Ljava/lang/Long;
+	public final fun getTemplate ()Lus/tractat/kuilt/heddle/Topology$ChildTemplate;
+	public final fun getWeight ()Lus/tractat/kuilt/heddle/Weight;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final synthetic class us/tractat/kuilt/heddle/Topology$ChildTemplate$$serializer : kotlinx/serialization/internal/GeneratedSerializer {
+	public static final field INSTANCE Lus/tractat/kuilt/heddle/Topology$ChildTemplate$$serializer;
+	public final fun childSerializers ()[Lkotlinx/serialization/KSerializer;
+	public synthetic fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Ljava/lang/Object;
+	public final fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Lus/tractat/kuilt/heddle/Topology$ChildTemplate;
+	public final fun getDescriptor ()Lkotlinx/serialization/descriptors/SerialDescriptor;
+	public synthetic fun serialize (Lkotlinx/serialization/encoding/Encoder;Ljava/lang/Object;)V
+	public final fun serialize (Lkotlinx/serialization/encoding/Encoder;Lus/tractat/kuilt/heddle/Topology$ChildTemplate;)V
+	public fun typeParametersSerializers ()[Lkotlinx/serialization/KSerializer;
+}
+
+public final class us/tractat/kuilt/heddle/Topology$ChildTemplate$Companion {
+	public final fun serializer ()Lkotlinx/serialization/KSerializer;
+}
+
+public final class us/tractat/kuilt/heddle/Topology$Companion {
+	public final fun from (Lus/tractat/kuilt/heddle/TopologyDocument;)Lus/tractat/kuilt/heddle/TopologyParse;
+	public final fun problems (Ljava/lang/String;Ljava/util/List;)Ljava/util/List;
+	public final fun serializer ()Lkotlinx/serialization/KSerializer;
+}
+
+public final class us/tractat/kuilt/heddle/Topology$Group : us/tractat/kuilt/heddle/Topology$Node {
+	public static final field Companion Lus/tractat/kuilt/heddle/Topology$Group$Companion;
+	public fun <init> (Ljava/lang/String;Lus/tractat/kuilt/heddle/Weight;Ljava/util/List;Lus/tractat/kuilt/heddle/Topology$ChildTemplate;Ljava/lang/Long;)V
+	public synthetic fun <init> (Ljava/lang/String;Lus/tractat/kuilt/heddle/Weight;Ljava/util/List;Lus/tractat/kuilt/heddle/Topology$ChildTemplate;Ljava/lang/Long;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Lus/tractat/kuilt/heddle/Weight;
+	public final fun component3 ()Ljava/util/List;
+	public final fun component4 ()Lus/tractat/kuilt/heddle/Topology$ChildTemplate;
+	public final fun component5 ()Ljava/lang/Long;
+	public final fun copy (Ljava/lang/String;Lus/tractat/kuilt/heddle/Weight;Ljava/util/List;Lus/tractat/kuilt/heddle/Topology$ChildTemplate;Ljava/lang/Long;)Lus/tractat/kuilt/heddle/Topology$Group;
+	public static synthetic fun copy$default (Lus/tractat/kuilt/heddle/Topology$Group;Ljava/lang/String;Lus/tractat/kuilt/heddle/Weight;Ljava/util/List;Lus/tractat/kuilt/heddle/Topology$ChildTemplate;Ljava/lang/Long;ILjava/lang/Object;)Lus/tractat/kuilt/heddle/Topology$Group;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getChildren ()Ljava/util/List;
+	public fun getMaxConcurrent ()Ljava/lang/Long;
+	public fun getName ()Ljava/lang/String;
+	public final fun getTemplate ()Lus/tractat/kuilt/heddle/Topology$ChildTemplate;
+	public fun getWeight ()Lus/tractat/kuilt/heddle/Weight;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final synthetic class us/tractat/kuilt/heddle/Topology$Group$$serializer : kotlinx/serialization/internal/GeneratedSerializer {
+	public static final field INSTANCE Lus/tractat/kuilt/heddle/Topology$Group$$serializer;
+	public final fun childSerializers ()[Lkotlinx/serialization/KSerializer;
+	public synthetic fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Ljava/lang/Object;
+	public final fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Lus/tractat/kuilt/heddle/Topology$Group;
+	public final fun getDescriptor ()Lkotlinx/serialization/descriptors/SerialDescriptor;
+	public synthetic fun serialize (Lkotlinx/serialization/encoding/Encoder;Ljava/lang/Object;)V
+	public final fun serialize (Lkotlinx/serialization/encoding/Encoder;Lus/tractat/kuilt/heddle/Topology$Group;)V
+	public fun typeParametersSerializers ()[Lkotlinx/serialization/KSerializer;
+}
+
+public final class us/tractat/kuilt/heddle/Topology$Group$Companion {
+	public final fun serializer ()Lkotlinx/serialization/KSerializer;
+}
+
+public final class us/tractat/kuilt/heddle/Topology$Lane : us/tractat/kuilt/heddle/Topology$Node {
+	public static final field Companion Lus/tractat/kuilt/heddle/Topology$Lane$Companion;
+	public fun <init> (Ljava/lang/String;Lus/tractat/kuilt/heddle/Weight;)V
+	public synthetic fun <init> (Ljava/lang/String;Lus/tractat/kuilt/heddle/Weight;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun <init> (Ljava/lang/String;Lus/tractat/kuilt/heddle/Weight;Ljava/lang/Long;)V
+	public synthetic fun <init> (Ljava/lang/String;Lus/tractat/kuilt/heddle/Weight;Ljava/lang/Long;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Lus/tractat/kuilt/heddle/Weight;
+	public final fun component3 ()Ljava/lang/Long;
+	public final fun copy (Ljava/lang/String;Lus/tractat/kuilt/heddle/Weight;)Lus/tractat/kuilt/heddle/Topology$Lane;
+	public final fun copy (Ljava/lang/String;Lus/tractat/kuilt/heddle/Weight;Ljava/lang/Long;)Lus/tractat/kuilt/heddle/Topology$Lane;
+	public static synthetic fun copy$default (Lus/tractat/kuilt/heddle/Topology$Lane;Ljava/lang/String;Lus/tractat/kuilt/heddle/Weight;ILjava/lang/Object;)Lus/tractat/kuilt/heddle/Topology$Lane;
+	public static synthetic fun copy$default (Lus/tractat/kuilt/heddle/Topology$Lane;Ljava/lang/String;Lus/tractat/kuilt/heddle/Weight;Ljava/lang/Long;ILjava/lang/Object;)Lus/tractat/kuilt/heddle/Topology$Lane;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun getMaxConcurrent ()Ljava/lang/Long;
+	public fun getName ()Ljava/lang/String;
+	public fun getWeight ()Lus/tractat/kuilt/heddle/Weight;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final synthetic class us/tractat/kuilt/heddle/Topology$Lane$$serializer : kotlinx/serialization/internal/GeneratedSerializer {
+	public static final field INSTANCE Lus/tractat/kuilt/heddle/Topology$Lane$$serializer;
+	public final fun childSerializers ()[Lkotlinx/serialization/KSerializer;
+	public synthetic fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Ljava/lang/Object;
+	public final fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Lus/tractat/kuilt/heddle/Topology$Lane;
+	public final fun getDescriptor ()Lkotlinx/serialization/descriptors/SerialDescriptor;
+	public synthetic fun serialize (Lkotlinx/serialization/encoding/Encoder;Ljava/lang/Object;)V
+	public final fun serialize (Lkotlinx/serialization/encoding/Encoder;Lus/tractat/kuilt/heddle/Topology$Lane;)V
+	public fun typeParametersSerializers ()[Lkotlinx/serialization/KSerializer;
+}
+
+public final class us/tractat/kuilt/heddle/Topology$Lane$Companion {
+	public final fun serializer ()Lkotlinx/serialization/KSerializer;
+}
+
+public abstract interface class us/tractat/kuilt/heddle/Topology$Node {
+	public static final field Companion Lus/tractat/kuilt/heddle/Topology$Node$Companion;
+	public abstract fun getMaxConcurrent ()Ljava/lang/Long;
+	public abstract fun getName ()Ljava/lang/String;
+	public abstract fun getWeight ()Lus/tractat/kuilt/heddle/Weight;
+}
+
+public final class us/tractat/kuilt/heddle/Topology$Node$Companion {
+	public final fun serializer ()Lkotlinx/serialization/KSerializer;
+}
+
+public abstract interface class us/tractat/kuilt/heddle/TopologyChange {
+	public abstract fun getNames ()Ljava/util/List;
+	public abstract fun getPath ()Ljava/util/List;
+	public fun getSaveEffect ()Lus/tractat/kuilt/heddle/TopologyChange$SaveEffect;
+}
+
+public final class us/tractat/kuilt/heddle/TopologyChange$Added : us/tractat/kuilt/heddle/TopologyChange {
+	public fun <init> (Ljava/util/List;Ljava/util/List;Lus/tractat/kuilt/heddle/Topology$Node;)V
+	public final fun component1 ()Ljava/util/List;
+	public final fun component2 ()Ljava/util/List;
+	public final fun component3 ()Lus/tractat/kuilt/heddle/Topology$Node;
+	public final fun copy (Ljava/util/List;Ljava/util/List;Lus/tractat/kuilt/heddle/Topology$Node;)Lus/tractat/kuilt/heddle/TopologyChange$Added;
+	public static synthetic fun copy$default (Lus/tractat/kuilt/heddle/TopologyChange$Added;Ljava/util/List;Ljava/util/List;Lus/tractat/kuilt/heddle/Topology$Node;ILjava/lang/Object;)Lus/tractat/kuilt/heddle/TopologyChange$Added;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun getNames ()Ljava/util/List;
+	public final fun getNode ()Lus/tractat/kuilt/heddle/Topology$Node;
+	public fun getPath ()Ljava/util/List;
+	public fun getSaveEffect ()Lus/tractat/kuilt/heddle/TopologyChange$SaveEffect;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/heddle/TopologyChange$CeilingChanged : us/tractat/kuilt/heddle/TopologyChange {
+	public fun <init> (Ljava/util/List;Ljava/util/List;Ljava/lang/Long;Ljava/lang/Long;)V
+	public final fun component1 ()Ljava/util/List;
+	public final fun component2 ()Ljava/util/List;
+	public final fun component3 ()Ljava/lang/Long;
+	public final fun component4 ()Ljava/lang/Long;
+	public final fun copy (Ljava/util/List;Ljava/util/List;Ljava/lang/Long;Ljava/lang/Long;)Lus/tractat/kuilt/heddle/TopologyChange$CeilingChanged;
+	public static synthetic fun copy$default (Lus/tractat/kuilt/heddle/TopologyChange$CeilingChanged;Ljava/util/List;Ljava/util/List;Ljava/lang/Long;Ljava/lang/Long;ILjava/lang/Object;)Lus/tractat/kuilt/heddle/TopologyChange$CeilingChanged;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getAfter ()Ljava/lang/Long;
+	public final fun getBefore ()Ljava/lang/Long;
+	public fun getNames ()Ljava/util/List;
+	public fun getPath ()Ljava/util/List;
+	public fun getSaveEffect ()Lus/tractat/kuilt/heddle/TopologyChange$SaveEffect;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/heddle/TopologyChange$DefaultImpls {
+	public static fun getSaveEffect (Lus/tractat/kuilt/heddle/TopologyChange;)Lus/tractat/kuilt/heddle/TopologyChange$SaveEffect;
+}
+
+public final class us/tractat/kuilt/heddle/TopologyChange$GroupBecameLane : us/tractat/kuilt/heddle/TopologyChange {
+	public fun <init> (Ljava/util/List;Ljava/util/List;)V
+	public final fun component1 ()Ljava/util/List;
+	public final fun component2 ()Ljava/util/List;
+	public final fun copy (Ljava/util/List;Ljava/util/List;)Lus/tractat/kuilt/heddle/TopologyChange$GroupBecameLane;
+	public static synthetic fun copy$default (Lus/tractat/kuilt/heddle/TopologyChange$GroupBecameLane;Ljava/util/List;Ljava/util/List;ILjava/lang/Object;)Lus/tractat/kuilt/heddle/TopologyChange$GroupBecameLane;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun getNames ()Ljava/util/List;
+	public fun getPath ()Ljava/util/List;
+	public fun getSaveEffect ()Lus/tractat/kuilt/heddle/TopologyChange$SaveEffect;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/heddle/TopologyChange$LaneBecameGroup : us/tractat/kuilt/heddle/TopologyChange {
+	public fun <init> (Ljava/util/List;Ljava/util/List;)V
+	public final fun component1 ()Ljava/util/List;
+	public final fun component2 ()Ljava/util/List;
+	public final fun copy (Ljava/util/List;Ljava/util/List;)Lus/tractat/kuilt/heddle/TopologyChange$LaneBecameGroup;
+	public static synthetic fun copy$default (Lus/tractat/kuilt/heddle/TopologyChange$LaneBecameGroup;Ljava/util/List;Ljava/util/List;ILjava/lang/Object;)Lus/tractat/kuilt/heddle/TopologyChange$LaneBecameGroup;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun getNames ()Ljava/util/List;
+	public fun getPath ()Ljava/util/List;
+	public fun getSaveEffect ()Lus/tractat/kuilt/heddle/TopologyChange$SaveEffect;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/heddle/TopologyChange$Removed : us/tractat/kuilt/heddle/TopologyChange {
+	public fun <init> (Ljava/util/List;Ljava/util/List;Lus/tractat/kuilt/heddle/Topology$Node;)V
+	public final fun component1 ()Ljava/util/List;
+	public final fun component2 ()Ljava/util/List;
+	public final fun component3 ()Lus/tractat/kuilt/heddle/Topology$Node;
+	public final fun copy (Ljava/util/List;Ljava/util/List;Lus/tractat/kuilt/heddle/Topology$Node;)Lus/tractat/kuilt/heddle/TopologyChange$Removed;
+	public static synthetic fun copy$default (Lus/tractat/kuilt/heddle/TopologyChange$Removed;Ljava/util/List;Ljava/util/List;Lus/tractat/kuilt/heddle/Topology$Node;ILjava/lang/Object;)Lus/tractat/kuilt/heddle/TopologyChange$Removed;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun getNames ()Ljava/util/List;
+	public final fun getNode ()Lus/tractat/kuilt/heddle/Topology$Node;
+	public fun getPath ()Ljava/util/List;
+	public fun getSaveEffect ()Lus/tractat/kuilt/heddle/TopologyChange$SaveEffect;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/heddle/TopologyChange$RootRenamed : us/tractat/kuilt/heddle/TopologyChange {
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun copy (Ljava/lang/String;Ljava/lang/String;)Lus/tractat/kuilt/heddle/TopologyChange$RootRenamed;
+	public static synthetic fun copy$default (Lus/tractat/kuilt/heddle/TopologyChange$RootRenamed;Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Lus/tractat/kuilt/heddle/TopologyChange$RootRenamed;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getAfter ()Ljava/lang/String;
+	public final fun getBefore ()Ljava/lang/String;
+	public fun getNames ()Ljava/util/List;
+	public fun getPath ()Ljava/util/List;
+	public fun getSaveEffect ()Lus/tractat/kuilt/heddle/TopologyChange$SaveEffect;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/heddle/TopologyChange$SaveEffect : java/lang/Enum {
+	public static final field KEPT Lus/tractat/kuilt/heddle/TopologyChange$SaveEffect;
+	public static final field LOST Lus/tractat/kuilt/heddle/TopologyChange$SaveEffect;
+	public static final field NEW_TREE Lus/tractat/kuilt/heddle/TopologyChange$SaveEffect;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lus/tractat/kuilt/heddle/TopologyChange$SaveEffect;
+	public static fun values ()[Lus/tractat/kuilt/heddle/TopologyChange$SaveEffect;
+}
+
+public final class us/tractat/kuilt/heddle/TopologyChange$TemplateAdded : us/tractat/kuilt/heddle/TopologyChange {
+	public fun <init> (Ljava/util/List;Ljava/util/List;Lus/tractat/kuilt/heddle/Topology$ChildTemplate;)V
+	public final fun component1 ()Ljava/util/List;
+	public final fun component2 ()Ljava/util/List;
+	public final fun component3 ()Lus/tractat/kuilt/heddle/Topology$ChildTemplate;
+	public final fun copy (Ljava/util/List;Ljava/util/List;Lus/tractat/kuilt/heddle/Topology$ChildTemplate;)Lus/tractat/kuilt/heddle/TopologyChange$TemplateAdded;
+	public static synthetic fun copy$default (Lus/tractat/kuilt/heddle/TopologyChange$TemplateAdded;Ljava/util/List;Ljava/util/List;Lus/tractat/kuilt/heddle/Topology$ChildTemplate;ILjava/lang/Object;)Lus/tractat/kuilt/heddle/TopologyChange$TemplateAdded;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun getNames ()Ljava/util/List;
+	public fun getPath ()Ljava/util/List;
+	public fun getSaveEffect ()Lus/tractat/kuilt/heddle/TopologyChange$SaveEffect;
+	public final fun getTemplate ()Lus/tractat/kuilt/heddle/Topology$ChildTemplate;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/heddle/TopologyChange$TemplateChanged : us/tractat/kuilt/heddle/TopologyChange {
+	public fun <init> (Ljava/util/List;Ljava/util/List;Lus/tractat/kuilt/heddle/Topology$ChildTemplate;Lus/tractat/kuilt/heddle/Topology$ChildTemplate;)V
+	public final fun component1 ()Ljava/util/List;
+	public final fun component2 ()Ljava/util/List;
+	public final fun component3 ()Lus/tractat/kuilt/heddle/Topology$ChildTemplate;
+	public final fun component4 ()Lus/tractat/kuilt/heddle/Topology$ChildTemplate;
+	public final fun copy (Ljava/util/List;Ljava/util/List;Lus/tractat/kuilt/heddle/Topology$ChildTemplate;Lus/tractat/kuilt/heddle/Topology$ChildTemplate;)Lus/tractat/kuilt/heddle/TopologyChange$TemplateChanged;
+	public static synthetic fun copy$default (Lus/tractat/kuilt/heddle/TopologyChange$TemplateChanged;Ljava/util/List;Ljava/util/List;Lus/tractat/kuilt/heddle/Topology$ChildTemplate;Lus/tractat/kuilt/heddle/Topology$ChildTemplate;ILjava/lang/Object;)Lus/tractat/kuilt/heddle/TopologyChange$TemplateChanged;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getAfter ()Lus/tractat/kuilt/heddle/Topology$ChildTemplate;
+	public final fun getBefore ()Lus/tractat/kuilt/heddle/Topology$ChildTemplate;
+	public fun getNames ()Ljava/util/List;
+	public fun getPath ()Ljava/util/List;
+	public fun getSaveEffect ()Lus/tractat/kuilt/heddle/TopologyChange$SaveEffect;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/heddle/TopologyChange$TemplateRemoved : us/tractat/kuilt/heddle/TopologyChange {
+	public fun <init> (Ljava/util/List;Ljava/util/List;Lus/tractat/kuilt/heddle/Topology$ChildTemplate;)V
+	public final fun component1 ()Ljava/util/List;
+	public final fun component2 ()Ljava/util/List;
+	public final fun component3 ()Lus/tractat/kuilt/heddle/Topology$ChildTemplate;
+	public final fun copy (Ljava/util/List;Ljava/util/List;Lus/tractat/kuilt/heddle/Topology$ChildTemplate;)Lus/tractat/kuilt/heddle/TopologyChange$TemplateRemoved;
+	public static synthetic fun copy$default (Lus/tractat/kuilt/heddle/TopologyChange$TemplateRemoved;Ljava/util/List;Ljava/util/List;Lus/tractat/kuilt/heddle/Topology$ChildTemplate;ILjava/lang/Object;)Lus/tractat/kuilt/heddle/TopologyChange$TemplateRemoved;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun getNames ()Ljava/util/List;
+	public fun getPath ()Ljava/util/List;
+	public fun getSaveEffect ()Lus/tractat/kuilt/heddle/TopologyChange$SaveEffect;
+	public final fun getTemplate ()Lus/tractat/kuilt/heddle/Topology$ChildTemplate;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/heddle/TopologyChange$WeightChanged : us/tractat/kuilt/heddle/TopologyChange {
+	public fun <init> (Ljava/util/List;Ljava/util/List;Lus/tractat/kuilt/heddle/Weight;Lus/tractat/kuilt/heddle/Weight;)V
+	public final fun component1 ()Ljava/util/List;
+	public final fun component2 ()Ljava/util/List;
+	public final fun component3 ()Lus/tractat/kuilt/heddle/Weight;
+	public final fun component4 ()Lus/tractat/kuilt/heddle/Weight;
+	public final fun copy (Ljava/util/List;Ljava/util/List;Lus/tractat/kuilt/heddle/Weight;Lus/tractat/kuilt/heddle/Weight;)Lus/tractat/kuilt/heddle/TopologyChange$WeightChanged;
+	public static synthetic fun copy$default (Lus/tractat/kuilt/heddle/TopologyChange$WeightChanged;Ljava/util/List;Ljava/util/List;Lus/tractat/kuilt/heddle/Weight;Lus/tractat/kuilt/heddle/Weight;ILjava/lang/Object;)Lus/tractat/kuilt/heddle/TopologyChange$WeightChanged;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getAfter ()Lus/tractat/kuilt/heddle/Weight;
+	public final fun getBefore ()Lus/tractat/kuilt/heddle/Weight;
+	public fun getNames ()Ljava/util/List;
+	public fun getPath ()Ljava/util/List;
+	public fun getSaveEffect ()Lus/tractat/kuilt/heddle/TopologyChange$SaveEffect;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/heddle/TopologyChangesKt {
+	public static final fun changesTo (Lus/tractat/kuilt/heddle/Topology;Lus/tractat/kuilt/heddle/Topology;)Ljava/util/List;
+}
+
+public final class us/tractat/kuilt/heddle/TopologyDiffKt {
+	public static final fun attach (Lus/tractat/kuilt/heddle/Topology;Ljava/util/List;Ljava/lang/String;Lus/tractat/kuilt/heddle/EntitlementLedger;J)Ljava/util/List;
+	public static final fun attach (Lus/tractat/kuilt/heddle/Topology;Lus/tractat/kuilt/heddle/GroupPath;Lus/tractat/kuilt/heddle/EntitlementLedger;J)Ljava/util/List;
+	public static final fun detach (Lus/tractat/kuilt/heddle/Topology;Ljava/util/List;Ljava/lang/String;Lus/tractat/kuilt/heddle/EntitlementLedger;)Ljava/util/List;
+	public static final fun detach (Lus/tractat/kuilt/heddle/Topology;Lus/tractat/kuilt/heddle/GroupPath;Lus/tractat/kuilt/heddle/EntitlementLedger;)Ljava/util/List;
+	public static final fun diff (Lus/tractat/kuilt/heddle/Topology$Companion;Lus/tractat/kuilt/heddle/Topology;Lus/tractat/kuilt/heddle/EntitlementLedger;J)Ljava/util/List;
+}
+
+public final class us/tractat/kuilt/heddle/TopologyDocument {
+	public static final field Companion Lus/tractat/kuilt/heddle/TopologyDocument$Companion;
+	public fun <init> (Ljava/lang/String;Ljava/util/List;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Ljava/util/List;
+	public final fun copy (Ljava/lang/String;Ljava/util/List;)Lus/tractat/kuilt/heddle/TopologyDocument;
+	public static synthetic fun copy$default (Lus/tractat/kuilt/heddle/TopologyDocument;Ljava/lang/String;Ljava/util/List;ILjava/lang/Object;)Lus/tractat/kuilt/heddle/TopologyDocument;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getChildren ()Ljava/util/List;
+	public final fun getRoot ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final synthetic class us/tractat/kuilt/heddle/TopologyDocument$$serializer : kotlinx/serialization/internal/GeneratedSerializer {
+	public static final field INSTANCE Lus/tractat/kuilt/heddle/TopologyDocument$$serializer;
+	public final fun childSerializers ()[Lkotlinx/serialization/KSerializer;
+	public synthetic fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Ljava/lang/Object;
+	public final fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Lus/tractat/kuilt/heddle/TopologyDocument;
+	public final fun getDescriptor ()Lkotlinx/serialization/descriptors/SerialDescriptor;
+	public synthetic fun serialize (Lkotlinx/serialization/encoding/Encoder;Ljava/lang/Object;)V
+	public final fun serialize (Lkotlinx/serialization/encoding/Encoder;Lus/tractat/kuilt/heddle/TopologyDocument;)V
+	public fun typeParametersSerializers ()[Lkotlinx/serialization/KSerializer;
+}
+
+public final class us/tractat/kuilt/heddle/TopologyDocument$ChildTemplate {
+	public static final field Companion Lus/tractat/kuilt/heddle/TopologyDocument$ChildTemplate$Companion;
+	public fun <init> ()V
+	public fun <init> (Ljava/lang/String;Ljava/lang/Long;)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/Long;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun <init> (Ljava/lang/String;Ljava/lang/Long;Lus/tractat/kuilt/heddle/TopologyDocument$ChildTemplate;)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/Long;Lus/tractat/kuilt/heddle/TopologyDocument$ChildTemplate;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun <init> (Ljava/lang/String;Ljava/lang/Long;Lus/tractat/kuilt/heddle/TopologyDocument$ChildTemplate;Ljava/util/Map;)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/Long;Lus/tractat/kuilt/heddle/TopologyDocument$ChildTemplate;Ljava/util/Map;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Ljava/lang/Long;
+	public final fun component3 ()Lus/tractat/kuilt/heddle/TopologyDocument$ChildTemplate;
+	public final fun component4 ()Ljava/util/Map;
+	public final fun copy (Ljava/lang/String;Ljava/lang/Long;)Lus/tractat/kuilt/heddle/TopologyDocument$ChildTemplate;
+	public final fun copy (Ljava/lang/String;Ljava/lang/Long;Lus/tractat/kuilt/heddle/TopologyDocument$ChildTemplate;)Lus/tractat/kuilt/heddle/TopologyDocument$ChildTemplate;
+	public final fun copy (Ljava/lang/String;Ljava/lang/Long;Lus/tractat/kuilt/heddle/TopologyDocument$ChildTemplate;Ljava/util/Map;)Lus/tractat/kuilt/heddle/TopologyDocument$ChildTemplate;
+	public static synthetic fun copy$default (Lus/tractat/kuilt/heddle/TopologyDocument$ChildTemplate;Ljava/lang/String;Ljava/lang/Long;ILjava/lang/Object;)Lus/tractat/kuilt/heddle/TopologyDocument$ChildTemplate;
+	public static synthetic fun copy$default (Lus/tractat/kuilt/heddle/TopologyDocument$ChildTemplate;Ljava/lang/String;Ljava/lang/Long;Lus/tractat/kuilt/heddle/TopologyDocument$ChildTemplate;ILjava/lang/Object;)Lus/tractat/kuilt/heddle/TopologyDocument$ChildTemplate;
+	public static synthetic fun copy$default (Lus/tractat/kuilt/heddle/TopologyDocument$ChildTemplate;Ljava/lang/String;Ljava/lang/Long;Lus/tractat/kuilt/heddle/TopologyDocument$ChildTemplate;Ljava/util/Map;ILjava/lang/Object;)Lus/tractat/kuilt/heddle/TopologyDocument$ChildTemplate;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getAppSettings ()Ljava/util/Map;
+	public final fun getMaxConcurrent ()Ljava/lang/Long;
+	public final fun getTemplate ()Lus/tractat/kuilt/heddle/TopologyDocument$ChildTemplate;
+	public final fun getWeight ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final synthetic class us/tractat/kuilt/heddle/TopologyDocument$ChildTemplate$$serializer : kotlinx/serialization/internal/GeneratedSerializer {
+	public static final field INSTANCE Lus/tractat/kuilt/heddle/TopologyDocument$ChildTemplate$$serializer;
+	public final fun childSerializers ()[Lkotlinx/serialization/KSerializer;
+	public synthetic fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Ljava/lang/Object;
+	public final fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Lus/tractat/kuilt/heddle/TopologyDocument$ChildTemplate;
+	public final fun getDescriptor ()Lkotlinx/serialization/descriptors/SerialDescriptor;
+	public synthetic fun serialize (Lkotlinx/serialization/encoding/Encoder;Ljava/lang/Object;)V
+	public final fun serialize (Lkotlinx/serialization/encoding/Encoder;Lus/tractat/kuilt/heddle/TopologyDocument$ChildTemplate;)V
+	public fun typeParametersSerializers ()[Lkotlinx/serialization/KSerializer;
+}
+
+public final class us/tractat/kuilt/heddle/TopologyDocument$ChildTemplate$Companion {
+	public final fun serializer ()Lkotlinx/serialization/KSerializer;
+}
+
+public final class us/tractat/kuilt/heddle/TopologyDocument$Companion {
+	public final fun serializer ()Lkotlinx/serialization/KSerializer;
+}
+
+public final class us/tractat/kuilt/heddle/TopologyDocument$Group : us/tractat/kuilt/heddle/TopologyDocument$Node {
+	public static final field Companion Lus/tractat/kuilt/heddle/TopologyDocument$Group$Companion;
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/util/List;Lus/tractat/kuilt/heddle/TopologyDocument$ChildTemplate;Ljava/lang/Long;)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/util/List;Lus/tractat/kuilt/heddle/TopologyDocument$ChildTemplate;Ljava/lang/Long;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/util/List;Lus/tractat/kuilt/heddle/TopologyDocument$ChildTemplate;Ljava/lang/Long;Ljava/util/Map;)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/util/List;Lus/tractat/kuilt/heddle/TopologyDocument$ChildTemplate;Ljava/lang/Long;Ljava/util/Map;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun component3 ()Ljava/util/List;
+	public final fun component4 ()Lus/tractat/kuilt/heddle/TopologyDocument$ChildTemplate;
+	public final fun component5 ()Ljava/lang/Long;
+	public final fun component6 ()Ljava/util/Map;
+	public final fun copy (Ljava/lang/String;Ljava/lang/String;Ljava/util/List;Lus/tractat/kuilt/heddle/TopologyDocument$ChildTemplate;Ljava/lang/Long;)Lus/tractat/kuilt/heddle/TopologyDocument$Group;
+	public final fun copy (Ljava/lang/String;Ljava/lang/String;Ljava/util/List;Lus/tractat/kuilt/heddle/TopologyDocument$ChildTemplate;Ljava/lang/Long;Ljava/util/Map;)Lus/tractat/kuilt/heddle/TopologyDocument$Group;
+	public static synthetic fun copy$default (Lus/tractat/kuilt/heddle/TopologyDocument$Group;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;Lus/tractat/kuilt/heddle/TopologyDocument$ChildTemplate;Ljava/lang/Long;ILjava/lang/Object;)Lus/tractat/kuilt/heddle/TopologyDocument$Group;
+	public static synthetic fun copy$default (Lus/tractat/kuilt/heddle/TopologyDocument$Group;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;Lus/tractat/kuilt/heddle/TopologyDocument$ChildTemplate;Ljava/lang/Long;Ljava/util/Map;ILjava/lang/Object;)Lus/tractat/kuilt/heddle/TopologyDocument$Group;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun getAppSettings ()Ljava/util/Map;
+	public final fun getChildren ()Ljava/util/List;
+	public fun getMaxConcurrent ()Ljava/lang/Long;
+	public fun getName ()Ljava/lang/String;
+	public final fun getTemplate ()Lus/tractat/kuilt/heddle/TopologyDocument$ChildTemplate;
+	public fun getWeight ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final synthetic class us/tractat/kuilt/heddle/TopologyDocument$Group$$serializer : kotlinx/serialization/internal/GeneratedSerializer {
+	public static final field INSTANCE Lus/tractat/kuilt/heddle/TopologyDocument$Group$$serializer;
+	public final fun childSerializers ()[Lkotlinx/serialization/KSerializer;
+	public synthetic fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Ljava/lang/Object;
+	public final fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Lus/tractat/kuilt/heddle/TopologyDocument$Group;
+	public final fun getDescriptor ()Lkotlinx/serialization/descriptors/SerialDescriptor;
+	public synthetic fun serialize (Lkotlinx/serialization/encoding/Encoder;Ljava/lang/Object;)V
+	public final fun serialize (Lkotlinx/serialization/encoding/Encoder;Lus/tractat/kuilt/heddle/TopologyDocument$Group;)V
+	public fun typeParametersSerializers ()[Lkotlinx/serialization/KSerializer;
+}
+
+public final class us/tractat/kuilt/heddle/TopologyDocument$Group$Companion {
+	public final fun serializer ()Lkotlinx/serialization/KSerializer;
+}
+
+public final class us/tractat/kuilt/heddle/TopologyDocument$Lane : us/tractat/kuilt/heddle/TopologyDocument$Node {
+	public static final field Companion Lus/tractat/kuilt/heddle/TopologyDocument$Lane$Companion;
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/Long;)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/Long;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/Long;Ljava/util/Map;)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/Long;Ljava/util/Map;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun component3 ()Ljava/lang/Long;
+	public final fun component4 ()Ljava/util/Map;
+	public final fun copy (Ljava/lang/String;Ljava/lang/String;)Lus/tractat/kuilt/heddle/TopologyDocument$Lane;
+	public final fun copy (Ljava/lang/String;Ljava/lang/String;Ljava/lang/Long;)Lus/tractat/kuilt/heddle/TopologyDocument$Lane;
+	public final fun copy (Ljava/lang/String;Ljava/lang/String;Ljava/lang/Long;Ljava/util/Map;)Lus/tractat/kuilt/heddle/TopologyDocument$Lane;
+	public static synthetic fun copy$default (Lus/tractat/kuilt/heddle/TopologyDocument$Lane;Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Lus/tractat/kuilt/heddle/TopologyDocument$Lane;
+	public static synthetic fun copy$default (Lus/tractat/kuilt/heddle/TopologyDocument$Lane;Ljava/lang/String;Ljava/lang/String;Ljava/lang/Long;ILjava/lang/Object;)Lus/tractat/kuilt/heddle/TopologyDocument$Lane;
+	public static synthetic fun copy$default (Lus/tractat/kuilt/heddle/TopologyDocument$Lane;Ljava/lang/String;Ljava/lang/String;Ljava/lang/Long;Ljava/util/Map;ILjava/lang/Object;)Lus/tractat/kuilt/heddle/TopologyDocument$Lane;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun getAppSettings ()Ljava/util/Map;
+	public fun getMaxConcurrent ()Ljava/lang/Long;
+	public fun getName ()Ljava/lang/String;
+	public fun getWeight ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final synthetic class us/tractat/kuilt/heddle/TopologyDocument$Lane$$serializer : kotlinx/serialization/internal/GeneratedSerializer {
+	public static final field INSTANCE Lus/tractat/kuilt/heddle/TopologyDocument$Lane$$serializer;
+	public final fun childSerializers ()[Lkotlinx/serialization/KSerializer;
+	public synthetic fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Ljava/lang/Object;
+	public final fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Lus/tractat/kuilt/heddle/TopologyDocument$Lane;
+	public final fun getDescriptor ()Lkotlinx/serialization/descriptors/SerialDescriptor;
+	public synthetic fun serialize (Lkotlinx/serialization/encoding/Encoder;Ljava/lang/Object;)V
+	public final fun serialize (Lkotlinx/serialization/encoding/Encoder;Lus/tractat/kuilt/heddle/TopologyDocument$Lane;)V
+	public fun typeParametersSerializers ()[Lkotlinx/serialization/KSerializer;
+}
+
+public final class us/tractat/kuilt/heddle/TopologyDocument$Lane$Companion {
+	public final fun serializer ()Lkotlinx/serialization/KSerializer;
+}
+
+public abstract interface class us/tractat/kuilt/heddle/TopologyDocument$Node {
+	public static final field Companion Lus/tractat/kuilt/heddle/TopologyDocument$Node$Companion;
+	public abstract fun getAppSettings ()Ljava/util/Map;
+	public abstract fun getMaxConcurrent ()Ljava/lang/Long;
+	public abstract fun getName ()Ljava/lang/String;
+	public abstract fun getWeight ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/heddle/TopologyDocument$Node$Companion {
+	public final fun serializer ()Lkotlinx/serialization/KSerializer;
+}
+
+public final class us/tractat/kuilt/heddle/TopologyDocumentEditsKt {
+	public static final fun addChild (Lus/tractat/kuilt/heddle/TopologyDocument;Ljava/util/List;Lus/tractat/kuilt/heddle/TopologyDocument$Node;)Lus/tractat/kuilt/heddle/TopologyEdit;
+	public static final fun move (Lus/tractat/kuilt/heddle/TopologyDocument;Ljava/util/List;Ljava/util/List;)Lus/tractat/kuilt/heddle/TopologyEdit;
+	public static final fun move (Lus/tractat/kuilt/heddle/TopologyDocument;Ljava/util/List;Ljava/util/List;I)Lus/tractat/kuilt/heddle/TopologyEdit;
+	public static final fun remove (Lus/tractat/kuilt/heddle/TopologyDocument;Ljava/util/List;)Lus/tractat/kuilt/heddle/TopologyEdit;
+	public static final fun rename (Lus/tractat/kuilt/heddle/TopologyDocument;Ljava/util/List;Ljava/lang/String;)Lus/tractat/kuilt/heddle/TopologyEdit;
+	public static final fun setAppSettings (Lus/tractat/kuilt/heddle/TopologyDocument;Ljava/util/List;Ljava/util/Map;)Lus/tractat/kuilt/heddle/TopologyEdit;
+	public static final fun setMaxConcurrent (Lus/tractat/kuilt/heddle/TopologyDocument;Ljava/util/List;Ljava/lang/Long;)Lus/tractat/kuilt/heddle/TopologyEdit;
+	public static final fun setTemplate (Lus/tractat/kuilt/heddle/TopologyDocument;Ljava/util/List;Lus/tractat/kuilt/heddle/TopologyDocument$ChildTemplate;)Lus/tractat/kuilt/heddle/TopologyEdit;
+	public static final fun setWeight (Lus/tractat/kuilt/heddle/TopologyDocument;Ljava/util/List;Ljava/lang/String;)Lus/tractat/kuilt/heddle/TopologyEdit;
+}
+
+public abstract class us/tractat/kuilt/heddle/TopologyDraft {
+	public final fun group (Ljava/lang/String;Lus/tractat/kuilt/heddle/Weight;Ljava/lang/Long;Lkotlin/jvm/functions/Function1;)V
+	public final fun group (Ljava/lang/String;Lus/tractat/kuilt/heddle/Weight;Lkotlin/jvm/functions/Function1;)V
+	public static synthetic fun group$default (Lus/tractat/kuilt/heddle/TopologyDraft;Ljava/lang/String;Lus/tractat/kuilt/heddle/Weight;Ljava/lang/Long;Lkotlin/jvm/functions/Function1;ILjava/lang/Object;)V
+	public static synthetic fun group$default (Lus/tractat/kuilt/heddle/TopologyDraft;Ljava/lang/String;Lus/tractat/kuilt/heddle/Weight;Lkotlin/jvm/functions/Function1;ILjava/lang/Object;)V
+	public final fun lane (Ljava/lang/String;Lus/tractat/kuilt/heddle/Weight;)V
+	public final fun lane (Ljava/lang/String;Lus/tractat/kuilt/heddle/Weight;Ljava/lang/Long;)V
+	public static synthetic fun lane$default (Lus/tractat/kuilt/heddle/TopologyDraft;Ljava/lang/String;Lus/tractat/kuilt/heddle/Weight;ILjava/lang/Object;)V
+	public static synthetic fun lane$default (Lus/tractat/kuilt/heddle/TopologyDraft;Ljava/lang/String;Lus/tractat/kuilt/heddle/Weight;Ljava/lang/Long;ILjava/lang/Object;)V
+}
+
+public final class us/tractat/kuilt/heddle/TopologyDraft$Group : us/tractat/kuilt/heddle/TopologyDraft {
+	public final fun template (Lus/tractat/kuilt/heddle/Weight;Ljava/lang/Long;)V
+	public final fun template (Lus/tractat/kuilt/heddle/Weight;Ljava/lang/Long;Lus/tractat/kuilt/heddle/Topology$ChildTemplate;)V
+	public static synthetic fun template$default (Lus/tractat/kuilt/heddle/TopologyDraft$Group;Lus/tractat/kuilt/heddle/Weight;Ljava/lang/Long;ILjava/lang/Object;)V
+	public static synthetic fun template$default (Lus/tractat/kuilt/heddle/TopologyDraft$Group;Lus/tractat/kuilt/heddle/Weight;Ljava/lang/Long;Lus/tractat/kuilt/heddle/Topology$ChildTemplate;ILjava/lang/Object;)V
+}
+
+public abstract interface annotation class us/tractat/kuilt/heddle/TopologyDraftDsl : java/lang/annotation/Annotation {
+}
+
+public final class us/tractat/kuilt/heddle/TopologyDraftKt {
+	public static final fun draft (Ljava/lang/String;Lkotlin/jvm/functions/Function1;)Lus/tractat/kuilt/heddle/Topology;
+}
+
+public abstract interface class us/tractat/kuilt/heddle/TopologyEdit {
+}
+
+public final class us/tractat/kuilt/heddle/TopologyEdit$AtRoot : us/tractat/kuilt/heddle/TopologyEdit$Refused {
+	public static final field INSTANCE Lus/tractat/kuilt/heddle/TopologyEdit$AtRoot;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun getPath ()Ljava/util/List;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/heddle/TopologyEdit$DuplicateName : us/tractat/kuilt/heddle/TopologyEdit$Refused {
+	public fun <init> (Ljava/util/List;Ljava/lang/String;)V
+	public final fun component1 ()Ljava/util/List;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun copy (Ljava/util/List;Ljava/lang/String;)Lus/tractat/kuilt/heddle/TopologyEdit$DuplicateName;
+	public static synthetic fun copy$default (Lus/tractat/kuilt/heddle/TopologyEdit$DuplicateName;Ljava/util/List;Ljava/lang/String;ILjava/lang/Object;)Lus/tractat/kuilt/heddle/TopologyEdit$DuplicateName;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getName ()Ljava/lang/String;
+	public fun getPath ()Ljava/util/List;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/heddle/TopologyEdit$Edited : us/tractat/kuilt/heddle/TopologyEdit {
+	public fun <init> (Lus/tractat/kuilt/heddle/TopologyDocument;Ljava/util/List;Lus/tractat/kuilt/heddle/TopologyEdit$History;)V
+	public final fun component1 ()Lus/tractat/kuilt/heddle/TopologyDocument;
+	public final fun component2 ()Ljava/util/List;
+	public final fun component3 ()Lus/tractat/kuilt/heddle/TopologyEdit$History;
+	public final fun copy (Lus/tractat/kuilt/heddle/TopologyDocument;Ljava/util/List;Lus/tractat/kuilt/heddle/TopologyEdit$History;)Lus/tractat/kuilt/heddle/TopologyEdit$Edited;
+	public static synthetic fun copy$default (Lus/tractat/kuilt/heddle/TopologyEdit$Edited;Lus/tractat/kuilt/heddle/TopologyDocument;Ljava/util/List;Lus/tractat/kuilt/heddle/TopologyEdit$History;ILjava/lang/Object;)Lus/tractat/kuilt/heddle/TopologyEdit$Edited;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getDocument ()Lus/tractat/kuilt/heddle/TopologyDocument;
+	public final fun getHistory ()Lus/tractat/kuilt/heddle/TopologyEdit$History;
+	public final fun getPath ()Ljava/util/List;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/heddle/TopologyEdit$History : java/lang/Enum {
+	public static final field DRAINS Lus/tractat/kuilt/heddle/TopologyEdit$History;
+	public static final field KEPT Lus/tractat/kuilt/heddle/TopologyEdit$History;
+	public static final field NEW_TREE Lus/tractat/kuilt/heddle/TopologyEdit$History;
+	public static final field REPLACED Lus/tractat/kuilt/heddle/TopologyEdit$History;
+	public static final field SHARE_RESTARTS Lus/tractat/kuilt/heddle/TopologyEdit$History;
+	public static final field STARTS_EMPTY Lus/tractat/kuilt/heddle/TopologyEdit$History;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lus/tractat/kuilt/heddle/TopologyEdit$History;
+	public static fun values ()[Lus/tractat/kuilt/heddle/TopologyEdit$History;
+}
+
+public final class us/tractat/kuilt/heddle/TopologyEdit$IntoItself : us/tractat/kuilt/heddle/TopologyEdit$Refused {
+	public fun <init> (Ljava/util/List;Ljava/util/List;)V
+	public final fun component1 ()Ljava/util/List;
+	public final fun component2 ()Ljava/util/List;
+	public final fun copy (Ljava/util/List;Ljava/util/List;)Lus/tractat/kuilt/heddle/TopologyEdit$IntoItself;
+	public static synthetic fun copy$default (Lus/tractat/kuilt/heddle/TopologyEdit$IntoItself;Ljava/util/List;Ljava/util/List;ILjava/lang/Object;)Lus/tractat/kuilt/heddle/TopologyEdit$IntoItself;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getParent ()Ljava/util/List;
+	public fun getPath ()Ljava/util/List;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/heddle/TopologyEdit$NoSuchNode : us/tractat/kuilt/heddle/TopologyEdit$Refused {
+	public fun <init> (Ljava/util/List;)V
+	public final fun component1 ()Ljava/util/List;
+	public final fun copy (Ljava/util/List;)Lus/tractat/kuilt/heddle/TopologyEdit$NoSuchNode;
+	public static synthetic fun copy$default (Lus/tractat/kuilt/heddle/TopologyEdit$NoSuchNode;Ljava/util/List;ILjava/lang/Object;)Lus/tractat/kuilt/heddle/TopologyEdit$NoSuchNode;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun getPath ()Ljava/util/List;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/heddle/TopologyEdit$NotAGroup : us/tractat/kuilt/heddle/TopologyEdit$Refused {
+	public fun <init> (Ljava/util/List;)V
+	public final fun component1 ()Ljava/util/List;
+	public final fun copy (Ljava/util/List;)Lus/tractat/kuilt/heddle/TopologyEdit$NotAGroup;
+	public static synthetic fun copy$default (Lus/tractat/kuilt/heddle/TopologyEdit$NotAGroup;Ljava/util/List;ILjava/lang/Object;)Lus/tractat/kuilt/heddle/TopologyEdit$NotAGroup;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun getPath ()Ljava/util/List;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public abstract interface class us/tractat/kuilt/heddle/TopologyEdit$Refused : us/tractat/kuilt/heddle/TopologyEdit {
+	public abstract fun getPath ()Ljava/util/List;
+}
+
+public final class us/tractat/kuilt/heddle/TopologyException : java/lang/IllegalArgumentException {
+	public fun <init> (Ljava/util/List;)V
+	public final fun getProblems ()Ljava/util/List;
+}
+
+public final class us/tractat/kuilt/heddle/TopologyLoweringKt {
+	public static final fun attachedChildId (Lus/tractat/kuilt/heddle/Topology;Ljava/util/List;Ljava/lang/String;)Ljava/lang/String;
+	public static final fun findGroupId (Lus/tractat/kuilt/heddle/Topology;Lus/tractat/kuilt/heddle/GroupPath;)Ljava/lang/String;
+	public static final fun findPath-yPrmHm4 (Lus/tractat/kuilt/heddle/Topology;Ljava/lang/String;)Lus/tractat/kuilt/heddle/GroupPath;
+	public static final fun groupId (Lus/tractat/kuilt/heddle/Topology;[Ljava/lang/String;)Ljava/lang/String;
+	public static final fun lower (Lus/tractat/kuilt/heddle/Topology;J)Ljava/util/List;
+	public static synthetic fun lower$default (Lus/tractat/kuilt/heddle/Topology;JILjava/lang/Object;)Ljava/util/List;
+}
+
+public abstract interface class us/tractat/kuilt/heddle/TopologyParse {
+}
+
+public final class us/tractat/kuilt/heddle/TopologyParse$Invalid : us/tractat/kuilt/heddle/TopologyParse {
+	public fun <init> (Ljava/util/List;)V
+	public final fun component1 ()Ljava/util/List;
+	public final fun copy (Ljava/util/List;)Lus/tractat/kuilt/heddle/TopologyParse$Invalid;
+	public static synthetic fun copy$default (Lus/tractat/kuilt/heddle/TopologyParse$Invalid;Ljava/util/List;ILjava/lang/Object;)Lus/tractat/kuilt/heddle/TopologyParse$Invalid;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getProblems ()Ljava/util/List;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/heddle/TopologyParse$Valid : us/tractat/kuilt/heddle/TopologyParse {
+	public fun <init> (Lus/tractat/kuilt/heddle/Topology;)V
+	public final fun component1 ()Lus/tractat/kuilt/heddle/Topology;
+	public final fun copy (Lus/tractat/kuilt/heddle/Topology;)Lus/tractat/kuilt/heddle/TopologyParse$Valid;
+	public static synthetic fun copy$default (Lus/tractat/kuilt/heddle/TopologyParse$Valid;Lus/tractat/kuilt/heddle/Topology;ILjava/lang/Object;)Lus/tractat/kuilt/heddle/TopologyParse$Valid;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getTopology ()Lus/tractat/kuilt/heddle/Topology;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/heddle/TopologyPreview {
+	public final fun getAfter ()Lus/tractat/kuilt/heddle/LocalHeddleView;
+	public final fun getBasis ()Lus/tractat/kuilt/heddle/LocalHeddleRevision;
+	public final fun getResult ()Lus/tractat/kuilt/heddle/ApplyResult;
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/heddle/TopologyProblem {
+	public fun <init> (Ljava/util/List;Ljava/util/List;Lus/tractat/kuilt/heddle/TopologyProblem$Kind;Ljava/lang/String;)V
+	public final fun component1 ()Ljava/util/List;
+	public final fun component2 ()Ljava/util/List;
+	public final fun component3 ()Lus/tractat/kuilt/heddle/TopologyProblem$Kind;
+	public final fun component4 ()Ljava/lang/String;
+	public final fun copy (Ljava/util/List;Ljava/util/List;Lus/tractat/kuilt/heddle/TopologyProblem$Kind;Ljava/lang/String;)Lus/tractat/kuilt/heddle/TopologyProblem;
+	public static synthetic fun copy$default (Lus/tractat/kuilt/heddle/TopologyProblem;Ljava/util/List;Ljava/util/List;Lus/tractat/kuilt/heddle/TopologyProblem$Kind;Ljava/lang/String;ILjava/lang/Object;)Lus/tractat/kuilt/heddle/TopologyProblem;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getDetail ()Ljava/lang/String;
+	public final fun getKind ()Lus/tractat/kuilt/heddle/TopologyProblem$Kind;
+	public final fun getNames ()Ljava/util/List;
+	public final fun getPath ()Ljava/util/List;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/heddle/TopologyProblem$Kind : java/lang/Enum {
+	public static final field CONSUMER Lus/tractat/kuilt/heddle/TopologyProblem$Kind;
+	public static final field DUPLICATE_NAME Lus/tractat/kuilt/heddle/TopologyProblem$Kind;
+	public static final field EMPTY_GROUP Lus/tractat/kuilt/heddle/TopologyProblem$Kind;
+	public static final field EMPTY_NAME Lus/tractat/kuilt/heddle/TopologyProblem$Kind;
+	public static final field INVALID_WEIGHT Lus/tractat/kuilt/heddle/TopologyProblem$Kind;
+	public static final field NEGATIVE_MAX_CONCURRENT Lus/tractat/kuilt/heddle/TopologyProblem$Kind;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lus/tractat/kuilt/heddle/TopologyProblem$Kind;
+	public static fun values ()[Lus/tractat/kuilt/heddle/TopologyProblem$Kind;
+}
+
+public abstract interface class us/tractat/kuilt/heddle/TopologyStep {
+	public abstract fun getChild-urUY4Jo ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/heddle/TopologyStep$Activate : us/tractat/kuilt/heddle/TopologyStep {
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1-i0YUZAc ()Ljava/lang/String;
+	public final fun component2-urUY4Jo ()Ljava/lang/String;
+	public final fun copy-s2VmlmU (Ljava/lang/String;Ljava/lang/String;)Lus/tractat/kuilt/heddle/TopologyStep$Activate;
+	public static synthetic fun copy-s2VmlmU$default (Lus/tractat/kuilt/heddle/TopologyStep$Activate;Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Lus/tractat/kuilt/heddle/TopologyStep$Activate;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun getChild-urUY4Jo ()Ljava/lang/String;
+	public final fun getEdge-i0YUZAc ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/heddle/TopologyStep$Close : us/tractat/kuilt/heddle/TopologyStep {
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1-i0YUZAc ()Ljava/lang/String;
+	public final fun component2-urUY4Jo ()Ljava/lang/String;
+	public final fun copy-s2VmlmU (Ljava/lang/String;Ljava/lang/String;)Lus/tractat/kuilt/heddle/TopologyStep$Close;
+	public static synthetic fun copy-s2VmlmU$default (Lus/tractat/kuilt/heddle/TopologyStep$Close;Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Lus/tractat/kuilt/heddle/TopologyStep$Close;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun getChild-urUY4Jo ()Ljava/lang/String;
+	public final fun getEdge-i0YUZAc ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/heddle/TopologyStep$Prepare : us/tractat/kuilt/heddle/TopologyStep {
+	public fun <init> (Lus/tractat/kuilt/heddle/AttachmentRecord;)V
+	public final fun component1 ()Lus/tractat/kuilt/heddle/AttachmentRecord;
+	public final fun copy (Lus/tractat/kuilt/heddle/AttachmentRecord;)Lus/tractat/kuilt/heddle/TopologyStep$Prepare;
+	public static synthetic fun copy$default (Lus/tractat/kuilt/heddle/TopologyStep$Prepare;Lus/tractat/kuilt/heddle/AttachmentRecord;ILjava/lang/Object;)Lus/tractat/kuilt/heddle/TopologyStep$Prepare;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun getChild-urUY4Jo ()Ljava/lang/String;
+	public final fun getRecord ()Lus/tractat/kuilt/heddle/AttachmentRecord;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/heddle/TopologyStep$Reconcile : us/tractat/kuilt/heddle/TopologyStep {
+	public synthetic fun <init> (Ljava/lang/String;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1-urUY4Jo ()Ljava/lang/String;
+	public final fun copy-9eHOidQ (Ljava/lang/String;)Lus/tractat/kuilt/heddle/TopologyStep$Reconcile;
+	public static synthetic fun copy-9eHOidQ$default (Lus/tractat/kuilt/heddle/TopologyStep$Reconcile;Ljava/lang/String;ILjava/lang/Object;)Lus/tractat/kuilt/heddle/TopologyStep$Reconcile;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun getChild-urUY4Jo ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/heddle/TopologyStep$Retire : us/tractat/kuilt/heddle/TopologyStep {
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1-i0YUZAc ()Ljava/lang/String;
+	public final fun component2-urUY4Jo ()Ljava/lang/String;
+	public final fun copy-s2VmlmU (Ljava/lang/String;Ljava/lang/String;)Lus/tractat/kuilt/heddle/TopologyStep$Retire;
+	public static synthetic fun copy-s2VmlmU$default (Lus/tractat/kuilt/heddle/TopologyStep$Retire;Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Lus/tractat/kuilt/heddle/TopologyStep$Retire;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun getChild-urUY4Jo ()Ljava/lang/String;
+	public final fun getEdge-i0YUZAc ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/heddle/TopologyWeightSerializer : kotlinx/serialization/KSerializer {
+	public static final field INSTANCE Lus/tractat/kuilt/heddle/TopologyWeightSerializer;
+	public synthetic fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Ljava/lang/Object;
+	public fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Lus/tractat/kuilt/heddle/Weight;
+	public fun getDescriptor ()Lkotlinx/serialization/descriptors/SerialDescriptor;
+	public synthetic fun serialize (Lkotlinx/serialization/encoding/Encoder;Ljava/lang/Object;)V
+	public fun serialize (Lkotlinx/serialization/encoding/Encoder;Lus/tractat/kuilt/heddle/Weight;)V
+}
+
+public final class us/tractat/kuilt/heddle/VirtualTime : java/lang/Comparable {
+	public synthetic fun compareTo (Ljava/lang/Object;)I
+	public fun compareTo (Lus/tractat/kuilt/heddle/VirtualTime;)I
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public final fun toDouble ()D
+	public fun toString ()Ljava/lang/String;
+}
+
+public abstract interface class us/tractat/kuilt/heddle/WaitExplanation {
+	public abstract fun getKind ()Lus/tractat/kuilt/heddle/WaitExplanation$Kind;
+}
+
+public final class us/tractat/kuilt/heddle/WaitExplanation$AtCeiling : us/tractat/kuilt/heddle/WaitExplanation {
+	public synthetic fun <init> (Ljava/lang/String;JLkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1-urUY4Jo ()Ljava/lang/String;
+	public final fun component2 ()J
+	public final fun copy-jc7CSWg (Ljava/lang/String;J)Lus/tractat/kuilt/heddle/WaitExplanation$AtCeiling;
+	public static synthetic fun copy-jc7CSWg$default (Lus/tractat/kuilt/heddle/WaitExplanation$AtCeiling;Ljava/lang/String;JILjava/lang/Object;)Lus/tractat/kuilt/heddle/WaitExplanation$AtCeiling;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getGroup-urUY4Jo ()Ljava/lang/String;
+	public fun getKind ()Lus/tractat/kuilt/heddle/WaitExplanation$Kind;
+	public final fun getLimit ()J
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/heddle/WaitExplanation$BehindAtLevel : us/tractat/kuilt/heddle/WaitExplanation {
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Lus/tractat/kuilt/heddle/Rational;Lus/tractat/kuilt/heddle/Rational;Lus/tractat/kuilt/heddle/Rational;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1-urUY4Jo ()Ljava/lang/String;
+	public final fun component2-urUY4Jo ()Ljava/lang/String;
+	public final fun component3 ()Lus/tractat/kuilt/heddle/Rational;
+	public final fun component4 ()Lus/tractat/kuilt/heddle/Rational;
+	public final fun component5 ()Lus/tractat/kuilt/heddle/Rational;
+	public final fun copy-WmD6BgY (Ljava/lang/String;Ljava/lang/String;Lus/tractat/kuilt/heddle/Rational;Lus/tractat/kuilt/heddle/Rational;Lus/tractat/kuilt/heddle/Rational;)Lus/tractat/kuilt/heddle/WaitExplanation$BehindAtLevel;
+	public static synthetic fun copy-WmD6BgY$default (Lus/tractat/kuilt/heddle/WaitExplanation$BehindAtLevel;Ljava/lang/String;Ljava/lang/String;Lus/tractat/kuilt/heddle/Rational;Lus/tractat/kuilt/heddle/Rational;Lus/tractat/kuilt/heddle/Rational;ILjava/lang/Object;)Lus/tractat/kuilt/heddle/WaitExplanation$BehindAtLevel;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getEligibleFront ()Lus/tractat/kuilt/heddle/Rational;
+	public final fun getEligibleFrontWide ()Lus/tractat/kuilt/heddle/VirtualTime;
+	public final fun getFront ()Lus/tractat/kuilt/heddle/Rational;
+	public final fun getFrontWide ()Lus/tractat/kuilt/heddle/VirtualTime;
+	public fun getKind ()Lus/tractat/kuilt/heddle/WaitExplanation$Kind;
+	public final fun getLeafSideVirtualService ()Lus/tractat/kuilt/heddle/Rational;
+	public final fun getLeafSideVirtualServiceWide ()Lus/tractat/kuilt/heddle/VirtualTime;
+	public final fun getNextChild-urUY4Jo ()Ljava/lang/String;
+	public final fun getParent-urUY4Jo ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/heddle/WaitExplanation$Kind : java/lang/Enum {
+	public static final field AT_CEILING Lus/tractat/kuilt/heddle/WaitExplanation$Kind;
+	public static final field BEHIND_AT_LEVEL Lus/tractat/kuilt/heddle/WaitExplanation$Kind;
+	public static final field LIFETIME_EXHAUSTED Lus/tractat/kuilt/heddle/WaitExplanation$Kind;
+	public static final field NOT_ELIGIBLE Lus/tractat/kuilt/heddle/WaitExplanation$Kind;
+	public static final field NOT_WAITING Lus/tractat/kuilt/heddle/WaitExplanation$Kind;
+	public static final field NO_LIVE_LINEAGE Lus/tractat/kuilt/heddle/WaitExplanation$Kind;
+	public static final field SUPPLY_EXHAUSTED Lus/tractat/kuilt/heddle/WaitExplanation$Kind;
+	public static final field WOULD_BE_PICKED_NEXT Lus/tractat/kuilt/heddle/WaitExplanation$Kind;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lus/tractat/kuilt/heddle/WaitExplanation$Kind;
+	public static fun values ()[Lus/tractat/kuilt/heddle/WaitExplanation$Kind;
+}
+
+public final class us/tractat/kuilt/heddle/WaitExplanation$LifetimeExhausted : us/tractat/kuilt/heddle/WaitExplanation {
+	public synthetic fun <init> (Ljava/lang/String;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1-urUY4Jo ()Ljava/lang/String;
+	public final fun copy-9eHOidQ (Ljava/lang/String;)Lus/tractat/kuilt/heddle/WaitExplanation$LifetimeExhausted;
+	public static synthetic fun copy-9eHOidQ$default (Lus/tractat/kuilt/heddle/WaitExplanation$LifetimeExhausted;Ljava/lang/String;ILjava/lang/Object;)Lus/tractat/kuilt/heddle/WaitExplanation$LifetimeExhausted;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun getKind ()Lus/tractat/kuilt/heddle/WaitExplanation$Kind;
+	public final fun getParent-urUY4Jo ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/heddle/WaitExplanation$NoLiveLineage : us/tractat/kuilt/heddle/WaitExplanation {
+	public synthetic fun <init> (Ljava/lang/String;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1-urUY4Jo ()Ljava/lang/String;
+	public final fun copy-9eHOidQ (Ljava/lang/String;)Lus/tractat/kuilt/heddle/WaitExplanation$NoLiveLineage;
+	public static synthetic fun copy-9eHOidQ$default (Lus/tractat/kuilt/heddle/WaitExplanation$NoLiveLineage;Ljava/lang/String;ILjava/lang/Object;)Lus/tractat/kuilt/heddle/WaitExplanation$NoLiveLineage;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getAt-urUY4Jo ()Ljava/lang/String;
+	public fun getKind ()Lus/tractat/kuilt/heddle/WaitExplanation$Kind;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/heddle/WaitExplanation$NotEligible : us/tractat/kuilt/heddle/WaitExplanation {
+	public static final field INSTANCE Lus/tractat/kuilt/heddle/WaitExplanation$NotEligible;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun getKind ()Lus/tractat/kuilt/heddle/WaitExplanation$Kind;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/heddle/WaitExplanation$NotWaiting : us/tractat/kuilt/heddle/WaitExplanation {
+	public static final field INSTANCE Lus/tractat/kuilt/heddle/WaitExplanation$NotWaiting;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun getKind ()Lus/tractat/kuilt/heddle/WaitExplanation$Kind;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/heddle/WaitExplanation$SupplyExhausted : us/tractat/kuilt/heddle/WaitExplanation {
+	public static final field INSTANCE Lus/tractat/kuilt/heddle/WaitExplanation$SupplyExhausted;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun getKind ()Lus/tractat/kuilt/heddle/WaitExplanation$Kind;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/heddle/WaitExplanation$WouldBePickedNext : us/tractat/kuilt/heddle/WaitExplanation {
+	public static final field INSTANCE Lus/tractat/kuilt/heddle/WaitExplanation$WouldBePickedNext;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun getKind ()Lus/tractat/kuilt/heddle/WaitExplanation$Kind;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/heddle/WaitLine {
+	public final fun explain-9eHOidQ (Ljava/lang/String;)Lus/tractat/kuilt/heddle/WaitExplanation;
+}
+
+public final class us/tractat/kuilt/heddle/Weight : java/lang/Comparable {
+	public static final field Companion Lus/tractat/kuilt/heddle/Weight$Companion;
+	public synthetic fun compareTo (Ljava/lang/Object;)I
+	public fun compareTo (Lus/tractat/kuilt/heddle/Weight;)I
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getDenominator ()J
+	public final fun getNumerator ()J
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/heddle/Weight$Companion {
+	public final fun getONE ()Lus/tractat/kuilt/heddle/Weight;
+	public final fun of (J)Lus/tractat/kuilt/heddle/Weight;
+	public final fun of (JJ)Lus/tractat/kuilt/heddle/Weight;
+	public final fun serializer ()Lkotlinx/serialization/KSerializer;
+}
+
+public final class us/tractat/kuilt/heddle/WeightBudgetKt {
+	public static final fun activationFitsTheBudget-4WscdsM (Lus/tractat/kuilt/heddle/EntitlementLedger;Ljava/lang/String;)Z
+	public static final fun weightFitsTheBudget (Lus/tractat/kuilt/heddle/Weight;)Z
+}
+
+public final class us/tractat/kuilt/heddle/WeightSerializer : kotlinx/serialization/KSerializer {
+	public static final field INSTANCE Lus/tractat/kuilt/heddle/WeightSerializer;
+	public synthetic fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Ljava/lang/Object;
+	public fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Lus/tractat/kuilt/heddle/Weight;
+	public fun getDescriptor ()Lkotlinx/serialization/descriptors/SerialDescriptor;
+	public synthetic fun serialize (Lkotlinx/serialization/encoding/Encoder;Ljava/lang/Object;)V
+	public fun serialize (Lkotlinx/serialization/encoding/Encoder;Lus/tractat/kuilt/heddle/Weight;)V
+}
+

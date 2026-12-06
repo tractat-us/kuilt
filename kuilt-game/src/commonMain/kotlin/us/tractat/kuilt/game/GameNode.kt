@@ -1,3 +1,5 @@
+@file:OptIn(ExperimentalVersionOverloading::class, us.tractat.kuilt.quilter.QuilterInternalApi::class)
+
 package us.tractat.kuilt.game
 
 import kotlinx.coroutines.CoroutineScope
@@ -25,6 +27,8 @@ import us.tractat.kuilt.crdt.ReplicaId
 import us.tractat.kuilt.liveness.HeartbeatConfig
 import us.tractat.kuilt.liveness.HeartbeatPartitionDetector
 import us.tractat.kuilt.liveness.PartitionEvent
+import us.tractat.kuilt.quilter.MonotonicMillis
+import us.tractat.kuilt.quilter.checkReplicationTimeUnderTestDispatcher
 import us.tractat.kuilt.raft.ClientIdentity
 import us.tractat.kuilt.raft.ClusterConfig
 import us.tractat.kuilt.raft.InMemoryRaftStorage
@@ -34,6 +38,7 @@ import us.tractat.kuilt.raft.RaftNode
 import us.tractat.kuilt.raft.RaftRole
 import us.tractat.kuilt.raft.RaftStorage
 import us.tractat.kuilt.raft.SeamRaftTransport
+import kotlin.random.Random
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
@@ -449,6 +454,16 @@ internal fun CoroutineScope.bootstrapRosterGiven(
  *   Must seat [AuthoritySeating.SessionPeers]: the appoint-the-host path promotes session peers to
  *   voters, which contradicts a fixed external core — bootstrap a server-core session via
  *   [gameNode] with [ConsensusPlacement.serverCore].
+ * @param presenceClock The monotonic time the lobby presence replicator ([GamePresence]) times peer
+ *   eviction and its stale-digest skip on. Separate from [clock], which is wall time for heartbeat
+ *   liveness: never pass a wall clock here. Production leaves the default,
+ *   [MonotonicMillis.System]. Under a `TestDispatcher` this call throws
+ *   while this is still the default, so a test must pass
+ *   `MonotonicMillis { testScheduler.currentTime }`.
+ * @param presenceRandom The RNG the presence replicator draws its anti-entropy peer from.
+ *   Production leaves the default, [Random.Default]. Under a `TestDispatcher` this call throws
+ *   while this is still the default, so a test must pass a
+ *   seeded `Random(seed)`.
  * @param overlay Optional gossip-flood wrapper for the broadcast plane (presence + app). When
  *   `null` (the default), presence, app, Raft, and heartbeat all ride one flat mux over [seam].
  *   When non-null, only presence and the app [NamedMux] ride the flood ([BROADCAST_CHANNEL]); Raft
@@ -475,17 +490,31 @@ public suspend fun CoroutineScope.gameHost(
     hostDeclarationTimeout: Duration = DEFAULT_HOST_DECLARATION_TIMEOUT,
     identity: ClientIdentity = ClientIdentity.Auto,
     placement: ConsensusPlacement = ConsensusPlacement.SessionOwned,
+    @IntroducedAt("0.7.9") presenceClock: MonotonicMillis = MonotonicMillis.System,
+    @IntroducedAt("0.7.9") presenceRandom: Random = Random.Default,
     overlay: (CoroutineScope.(Seam) -> Seam)? = null,
 ): GameSession {
     require(peerCount >= 1) { "peerCount must be >= 1" }
     require(maxSpectators >= 0) { "maxSpectators must be >= 0" }
     requireSessionPeerSeating(placement, entryPoint = "gameHost")
+    checkReplicationTimeUnderTestDispatcher(
+        scope = this,
+        entryPoint = "gameHost",
+        clockParameter = "presenceClock",
+        clock = presenceClock,
+        randomParameter = "presenceRandom",
+        random = presenceRandom,
+    )
 
     val mux = MuxSeam(seam, this)
     val raftSeam = mux.channel(RAFT_CHANNEL)
     val (presenceSeam, appMux) = broadcastPlane(mux, overlay)
 
-    val presence = checkNotDuplicateHost(presenceSeam, this, raftConfig.expectVirtualTime, hostDeclarationTimeout)
+    val presence = checkNotDuplicateHost(
+        GamePresence(presenceSeam, this, raftConfig.expectVirtualTime, presenceClock, presenceRandom),
+        presenceSeam,
+        hostDeclarationTimeout,
+    )
 
     val self = NodeId(seam.selfId.value)
     val node = placement.node(
@@ -510,11 +539,11 @@ public suspend fun CoroutineScope.gameHost(
     // Voter liveness monitoring — optional; enabled when the caller supplies a [livenessConfig].
     // The leader observes PeerLost events and evicts the dead voter, then re-opens the admission
     // loop for a replacement. Graceful leave (vacate signal) is also handled here.
-    if (livenessConfig != null) {
-        VoterLivenessMonitor(this, node, seam, mux, membership, presence, livenessConfig, clock).start()
+    val livenessMonitor = livenessConfig?.let {
+        VoterLivenessMonitor(this, node, seam, mux, membership, peerCount, presence, it, clock).also { monitor -> monitor.start() }
     }
 
-    return GameSession(node, seam, appMux, presence)
+    return GameSession(node, seam, appMux, presence, livenessMonitor)
 }
 
 /**
@@ -564,6 +593,15 @@ public suspend fun CoroutineScope.gameHost(
  *   behaviour. [ConsensusPlacement.preBuilt] hands the bootstrap a caller-constructed node (e.g. a
  *   test double) that the admission wait then observes unchanged. Must seat
  *   [AuthoritySeating.SessionPeers] — see [gameHost].
+ * @param presenceClock The monotonic time the lobby presence replicator ([GamePresence]) times peer
+ *   eviction and its stale-digest skip on. Production leaves the default,
+ *   [MonotonicMillis.System]. Under a `TestDispatcher` this call throws
+ *   while this is still the default, so a test must pass
+ *   `MonotonicMillis { testScheduler.currentTime }`. See [gameHost].
+ * @param presenceRandom The RNG the presence replicator draws its anti-entropy peer from.
+ *   Production leaves the default, [Random.Default]. Under a `TestDispatcher` this call throws
+ *   while this is still the default, so a test must pass a
+ *   seeded `Random(seed)`.
  * @param overlay Optional gossip-flood wrapper for the broadcast plane (presence + app); `null`
  *   (default) gives a flat mux. When non-null it must match the host's overlay so both sides speak
  *   the same broadcast envelope; Raft/heartbeat stay below the flood (#1370). See [gameNode].
@@ -582,9 +620,19 @@ public suspend fun CoroutineScope.gameJoin(
     joinAdmissionTimeout: Duration = DEFAULT_JOIN_ADMISSION_TIMEOUT,
     identity: ClientIdentity = ClientIdentity.Auto,
     placement: ConsensusPlacement = ConsensusPlacement.SessionOwned,
+    @IntroducedAt("0.7.9") presenceClock: MonotonicMillis = MonotonicMillis.System,
+    @IntroducedAt("0.7.9") presenceRandom: Random = Random.Default,
     overlay: (CoroutineScope.(Seam) -> Seam)? = null,
 ): GameSession {
     requireSessionPeerSeating(placement, entryPoint = "gameJoin")
+    checkReplicationTimeUnderTestDispatcher(
+        scope = this,
+        entryPoint = "gameJoin",
+        clockParameter = "presenceClock",
+        clock = presenceClock,
+        randomParameter = "presenceRandom",
+        random = presenceRandom,
+    )
     val mux = MuxSeam(seam, this)
     val raftSeam = mux.channel(RAFT_CHANNEL)
     val (presenceSeam, appMux) = broadcastPlane(mux, overlay)
@@ -592,7 +640,7 @@ public suspend fun CoroutineScope.gameJoin(
     val self = NodeId(seam.selfId.value)
 
     // Announce presence (non-host) so the host's convergence wait sees us promptly.
-    val presence = GamePresence(presenceSeam, this, raftConfig.expectVirtualTime)
+    val presence = GamePresence(presenceSeam, this, raftConfig.expectVirtualTime, presenceClock, presenceRandom)
     answerHeartbeatPings(mux.channel(HEARTBEAT_CHANNEL), presence)
     presence.declarePresent()
 
@@ -652,6 +700,15 @@ public suspend fun CoroutineScope.gameJoin(
  * @param placement How this session obtains its consensus node. The default
  *   [ConsensusPlacement.SessionOwned] constructs the permanent-learner node — today's behaviour.
  *   Must seat [AuthoritySeating.SessionPeers] — see [gameHost].
+ * @param presenceClock The monotonic time the lobby presence replicator ([GamePresence]) times peer
+ *   eviction and its stale-digest skip on. Production leaves the default,
+ *   [MonotonicMillis.System]. Under a `TestDispatcher` this call throws
+ *   while this is still the default, so a test must pass
+ *   `MonotonicMillis { testScheduler.currentTime }`. See [gameHost].
+ * @param presenceRandom The RNG the presence replicator draws its anti-entropy peer from.
+ *   Production leaves the default, [Random.Default]. Under a `TestDispatcher` this call throws
+ *   while this is still the default, so a test must pass a
+ *   seeded `Random(seed)`.
  * @param overlay Optional gossip-flood wrapper for the broadcast plane (presence + app); `null`
  *   (default) gives a flat mux. When non-null it must match the host's overlay; Raft/heartbeat stay
  *   below the flood (#1370). See [gameNode].
@@ -667,9 +724,19 @@ public suspend fun CoroutineScope.gameSpectate(
     spectateAdmissionTimeout: Duration = DEFAULT_SPECTATE_ADMISSION_TIMEOUT,
     identity: ClientIdentity = ClientIdentity.Auto,
     placement: ConsensusPlacement = ConsensusPlacement.SessionOwned,
+    @IntroducedAt("0.7.9") presenceClock: MonotonicMillis = MonotonicMillis.System,
+    @IntroducedAt("0.7.9") presenceRandom: Random = Random.Default,
     overlay: (CoroutineScope.(Seam) -> Seam)? = null,
 ): GameSession {
     requireSessionPeerSeating(placement, entryPoint = "gameSpectate")
+    checkReplicationTimeUnderTestDispatcher(
+        scope = this,
+        entryPoint = "gameSpectate",
+        clockParameter = "presenceClock",
+        clock = presenceClock,
+        randomParameter = "presenceRandom",
+        random = presenceRandom,
+    )
     val mux = MuxSeam(seam, this)
     val raftSeam = mux.channel(RAFT_CHANNEL)
     val (presenceSeam, appMux) = broadcastPlane(mux, overlay)
@@ -677,7 +744,7 @@ public suspend fun CoroutineScope.gameSpectate(
     val self = NodeId(seam.selfId.value)
 
     // Announce spectate intent so the host can enumerate spectator-intending replicas.
-    val presence = GamePresence(presenceSeam, this, raftConfig.expectVirtualTime)
+    val presence = GamePresence(presenceSeam, this, raftConfig.expectVirtualTime, presenceClock, presenceRandom)
     presence.declareSpectate()
 
     // Start as a learner with no known voters. The host will commit a config that includes
@@ -876,12 +943,10 @@ private fun Flow<Set<NodeId>?>.asRejectionFlow(self: NodeId): Flow<Boolean> =
  * @throws DuplicateHostException if another replica with a lower NodeId has also declared host.
  */
 private suspend fun checkNotDuplicateHost(
+    presence: GamePresence,
     presenceSeam: Seam,
-    scope: CoroutineScope,
-    expectVirtualTime: Boolean,
     timeout: Duration,
 ): GamePresence {
-    val presence = GamePresence(presenceSeam, scope, expectVirtualTime)
     presence.declareHost()
 
     val connectedNow = (presenceSeam.peers.value - presenceSeam.selfId).map { ReplicaId(it.value) }.toSet()

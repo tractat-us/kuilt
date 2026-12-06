@@ -19,6 +19,9 @@ import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
+import kotlinx.coroutines.test.TestScope
+import us.tractat.kuilt.quilter.MonotonicMillis
+import kotlin.random.Random
 
 /**
  * The core extraction contract: a [LogTapClient] joins a device running a
@@ -66,8 +69,8 @@ class LogTapConvergenceTest {
         sent.forEach { exporter.export(it) }
 
         val loom = InMemoryLoom()
-        host = installLogTap(loom, exporter, backgroundScope, config)
-        val client = LogTapClient(loom.join(InMemoryTag("puller")), backgroundScope, config).also { client = it }
+        host = installLogTap(loom, exporter, backgroundScope, config, clock = virtualClock, random = Random(1))
+        val client = LogTapClient(loom.join(InMemoryTag("puller")), backgroundScope, config, clock = virtualClock, random = Random(2)).also { client = it }
 
         val pulled = client.pull()
 
@@ -83,8 +86,8 @@ class LogTapConvergenceTest {
         sent.forEach { exporter.export(it) }
 
         val loom = InMemoryLoom()
-        host = installLogTap(loom, exporter, backgroundScope, config)
-        val client = LogTapClient(loom.join(InMemoryTag("puller")), backgroundScope, config).also { client = it }
+        host = installLogTap(loom, exporter, backgroundScope, config, clock = virtualClock, random = Random(1))
+        val client = LogTapClient(loom.join(InMemoryTag("puller")), backgroundScope, config, clock = virtualClock, random = Random(2)).also { client = it }
 
         val stamped = client.pullStamped()
 
@@ -117,15 +120,15 @@ class LogTapConvergenceTest {
         (1..5).forEach { exporter.export(record(it)) }
 
         val loom = InMemoryLoom()
-        host = installLogTap(loom, exporter, backgroundScope, config)
+        host = installLogTap(loom, exporter, backgroundScope, config, clock = virtualClock, random = Random(1))
 
-        val first = LogTapClient(loom.join(InMemoryTag("p1")), backgroundScope, config)
+        val first = LogTapClient(loom.join(InMemoryTag("p1")), backgroundScope, config, clock = virtualClock, random = Random(2))
         val firstPull = first.pull()
         first.close()
 
         // A second puller joins the same host and pulls again — the CRDT merge is
         // idempotent, so it reconstructs the same set with no double-counting.
-        val second = LogTapClient(loom.join(InMemoryTag("p2")), backgroundScope, config).also { client = it }
+        val second = LogTapClient(loom.join(InMemoryTag("p2")), backgroundScope, config, clock = virtualClock, random = Random(3)).also { client = it }
         val secondPull = second.pull()
 
         assertEquals(firstPull.map { it.recordId }, secondPull.map { it.recordId })
@@ -139,8 +142,8 @@ class LogTapConvergenceTest {
         (1..3).forEach { exporter.export(record(it)) }
 
         val loom = InMemoryLoom()
-        val host = installLogTap(loom, exporter, backgroundScope, config).also { host = it }
-        val client = LogTapClient(loom.join(InMemoryTag("tailer")), backgroundScope, config).also { client = it }
+        val host = installLogTap(loom, exporter, backgroundScope, config, clock = virtualClock, random = Random(1)).also { host = it }
+        val client = LogTapClient(loom.join(InMemoryTag("tailer")), backgroundScope, config, clock = virtualClock, random = Random(2)).also { client = it }
 
         // Capture more after the client has joined, then offer them.
         (4..6).forEach { exporter.export(record(it)) }
@@ -158,8 +161,8 @@ class LogTapConvergenceTest {
         (1..3).forEach { exporter.export(record(it)) }
 
         val loom = InMemoryLoom()
-        val host = installLogTap(loom, exporter, backgroundScope, config).also { host = it }
-        val client = LogTapClient(loom.join(InMemoryTag("tailer")), backgroundScope, config).also { client = it }
+        val host = installLogTap(loom, exporter, backgroundScope, config, clock = virtualClock, random = Random(1)).also { host = it }
+        val client = LogTapClient(loom.join(InMemoryTag("tailer")), backgroundScope, config, clock = virtualClock, random = Random(2)).also { client = it }
 
         // Capture more after the client has joined, then offer them.
         (4..6).forEach { exporter.export(record(it)) }
@@ -184,3 +187,6 @@ class LogTapConvergenceTest {
         )
     }
 }
+
+/** The tap's replicators read the test's virtual time, never the machine's (#3623). */
+private val TestScope.virtualClock: MonotonicMillis get() = MonotonicMillis { testScheduler.currentTime }

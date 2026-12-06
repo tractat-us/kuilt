@@ -1,6 +1,7 @@
 @file:OptIn(
     kotlinx.coroutines.ExperimentalCoroutinesApi::class,
     kotlinx.serialization.ExperimentalSerializationApi::class,
+    us.tractat.kuilt.identity.test.TestOnlyKeyScheme::class,
 )
 
 package us.tractat.kuilt.session
@@ -16,10 +17,17 @@ import us.tractat.kuilt.core.Pattern
 import us.tractat.kuilt.crdt.GCounter
 import us.tractat.kuilt.crdt.LWWMap
 import us.tractat.kuilt.crdt.ReplicaId
+import us.tractat.kuilt.identity.RevocationList
+import us.tractat.kuilt.identity.test.fakeKeyStore
+import us.tractat.kuilt.identity.test.fakePersonaCache
+import us.tractat.kuilt.quilter.MonotonicMillis
 import us.tractat.kuilt.quilter.QuiltMessage
 import us.tractat.kuilt.quilter.Quilter
 import us.tractat.kuilt.quilter.QuilterConfig
+import us.tractat.kuilt.session.admit.AdmissionPolicy
+import us.tractat.kuilt.session.admit.HostAdmission
 import us.tractat.kuilt.test.assertAll
+import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
@@ -46,7 +54,7 @@ class TwoCrdtChannelIsolationTest {
 
     private val replicatorConfig = QuilterConfig(expectVirtualTime = true)
 
-    private fun gcounterReplicator(room: Room, scope: CoroutineScope): Quilter<GCounter> =
+    private fun gcounterReplicator(room: Room, scope: CoroutineScope, clock: MonotonicMillis, random: Random): Quilter<GCounter> =
         Quilter(
             replica = ReplicaId(room.selfId.value),
             seam = room.channel("counter"),
@@ -54,9 +62,11 @@ class TwoCrdtChannelIsolationTest {
             messageSerializer = QuiltMessage.serializer(GCounter.serializer()),
             scope = scope,
             config = replicatorConfig,
+            clock = clock,
+            random = random,
         )
 
-    private fun lwwMapReplicator(room: Room, scope: CoroutineScope): Quilter<LWWMap<String, String>> =
+    private fun lwwMapReplicator(room: Room, scope: CoroutineScope, clock: MonotonicMillis, random: Random): Quilter<LWWMap<String, String>> =
         Quilter(
             replica = ReplicaId(room.selfId.value),
             seam = room.channel("map"),
@@ -64,6 +74,8 @@ class TwoCrdtChannelIsolationTest {
             messageSerializer = QuiltMessage.serializer(LWWMap.serializer(String.serializer(), String.serializer())),
             scope = scope,
             config = replicatorConfig,
+            clock = clock,
+            random = random,
         )
 
     /**
@@ -80,17 +92,18 @@ class TwoCrdtChannelIsolationTest {
             val loom = InMemoryLoom()
             val testClock: () -> kotlin.time.Instant = { kotlin.time.Instant.fromEpochMilliseconds(0L) }
 
-            val hostRoom = SeamRoomFactory(loom, backgroundScope, testClock).host(Pattern("Host"))
-            val joinerRoom = SeamRoomFactory(loom, backgroundScope, testClock).join(InMemoryTag("Joiner"))
+            val hostRoom = SeamRoomFactory(loom, backgroundScope, testClock, fakeKeyStore(0), actAs = { ActAs.Device }, deviceId = { "device-0" }).host(Pattern("Host"), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), fakePersonaCache()))
+            val joinerRoom = SeamRoomFactory(loom, backgroundScope, testClock, fakeKeyStore(1), actAs = { ActAs.Device }, deviceId = { "device-1" }).join(InMemoryTag("Joiner"))
 
             hostRoom.roster.first { it.size == 1 }
             joinerRoom.roster.first { it.isNotEmpty() }
 
-            val hostCounter = gcounterReplicator(hostRoom, backgroundScope)
-            val joinerCounter = gcounterReplicator(joinerRoom, backgroundScope)
+            val virtualTime = MonotonicMillis { testScheduler.currentTime }
+            val hostCounter = gcounterReplicator(hostRoom, backgroundScope, virtualTime, Random(1))
+            val joinerCounter = gcounterReplicator(joinerRoom, backgroundScope, virtualTime, Random(2))
 
-            val hostMap = lwwMapReplicator(hostRoom, backgroundScope)
-            val joinerMap = lwwMapReplicator(joinerRoom, backgroundScope)
+            val hostMap = lwwMapReplicator(hostRoom, backgroundScope, virtualTime, Random(3))
+            val joinerMap = lwwMapReplicator(joinerRoom, backgroundScope, virtualTime, Random(4))
 
             // Apply mutations on both CRDTs from both peers.
             val hostReplica = hostCounter.replica
@@ -145,16 +158,17 @@ class TwoCrdtChannelIsolationTest {
             val loom = InMemoryLoom()
             val testClock: () -> kotlin.time.Instant = { kotlin.time.Instant.fromEpochMilliseconds(0L) }
 
-            val hostRoom = SeamRoomFactory(loom, backgroundScope, testClock).host(Pattern("Host"))
-            val joinerRoom = SeamRoomFactory(loom, backgroundScope, testClock).join(InMemoryTag("Joiner"))
+            val hostRoom = SeamRoomFactory(loom, backgroundScope, testClock, fakeKeyStore(2), actAs = { ActAs.Device }, deviceId = { "device-2" }).host(Pattern("Host"), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), fakePersonaCache()))
+            val joinerRoom = SeamRoomFactory(loom, backgroundScope, testClock, fakeKeyStore(3), actAs = { ActAs.Device }, deviceId = { "device-3" }).join(InMemoryTag("Joiner"))
 
             hostRoom.roster.first { it.size == 1 }
             joinerRoom.roster.first { it.isNotEmpty() }
 
-            val hostCounter = gcounterReplicator(hostRoom, backgroundScope)
-            val joinerCounter = gcounterReplicator(joinerRoom, backgroundScope)
+            val virtualTime = MonotonicMillis { testScheduler.currentTime }
+            val hostCounter = gcounterReplicator(hostRoom, backgroundScope, virtualTime, Random(1))
+            val joinerCounter = gcounterReplicator(joinerRoom, backgroundScope, virtualTime, Random(2))
 
-            val hostMap = lwwMapReplicator(hostRoom, backgroundScope)
+            val hostMap = lwwMapReplicator(hostRoom, backgroundScope, virtualTime, Random(3))
 
             // Apply many counter increments; map should stay empty.
             repeat(5) { i ->

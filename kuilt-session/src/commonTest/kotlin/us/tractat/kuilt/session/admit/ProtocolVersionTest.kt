@@ -7,31 +7,84 @@ import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 /**
- * The admit-time version gate after the star-relay bump (#1994).
+ * The admit-time version gate after the supersession bump (#3213).
  *
- * A version-less peer predates #1569 and is therefore definitionally incapable of relaying, so it
- * is locked out of rooms. That is the intended cost of the bump, not an oversight: leaving `null`
- * permissive would re-admit exactly the population the bump exists to exclude.
+ * v3 added the device key and the joiner nonce to the Hello (#3210); v4 makes admission wait on the
+ * joiner's signed proof of that key (#3211); v5 decides that proof against the seats the host holds,
+ * and marks a restored seat on its Welcome (#3212); v6 lets a known key under a new peer id take over
+ * its partitioned seat, and names the successor on the superseded member's Farewell. A v5 peer reads
+ * that Farewell as a clean leave, and a superseded v5 joiner would reconnect. The spec rules out
+ * mixed versions (Decided 10), so v5 is refused alongside every older peer.
+ *
+ * v7 (#3215) retires the `Resume` frame, and every answer names the Hello it answers, so a v6 joiner,
+ * which reads neither, is refused too.
+ *
+ * v8 (#3221) issues a pass on the direct Welcome, renews it while the member is connected, and says
+ * on every Reject whether its code is retryable. A v7 joiner keeps no pass and would retry an app's
+ * terminal refusal, so it is refused.
+ *
+ * v9 (#3222) reads the pass: a joiner presents it in its Proof, and a host lets a device inside it
+ * back in unvetted, marking the Welcome. A v8 joiner presents none, so it is refused.
+ *
+ * v10 (#3951) adds the election priority, a lobby frame sent before any admission. A v9 peer drops
+ * that frame and counts every peer as priority 0, which is what a v10 lobby counts it as, so v9 stays
+ * admitted (Decided 30 keeps the minimum at 9 for the personas epic).
+ *
+ * v11 (personas Task 5.2) challenges a v11 joiner with a version-2 challenge, which signs in the room
+ * its Hello named, and reads a persona's statements beside its proof. A v9 or v10 joiner is still
+ * admitted: it is challenged with version 1, the only one it reads, as its device.
+ *
+ * v12 (personas Task 5.3) signs the direct Welcome to a v12 joiner and shows the host's persona
+ * statements beside it. A v11 joiner is still admitted, on the unsigned Welcome it reads.
+ *
+ * v13 (personas Task 5.5) signs version 2 of that Welcome, over the membership, return kind,
+ * previous peer id and pass beside it, and issues persona passes. A v12 joiner is still admitted, on
+ * the version-1 Welcome and the key passes it reads.
+ *
+ * v14 (personas Task 7.2, part one) changes nothing a room's joiner sends or reads: it marks the hub
+ * link's wire change, a persona device's graph frame after the upgrade. A v13 joiner is still admitted.
+ *
+ * v15 (personas Task 7.2, part two) changes nothing a room's joiner sends or reads either: it marks a
+ * hub's new close code, `Busy`. A v14 joiner is still admitted.
+ *
+ * v16 (#3954) changes nothing a room's joiner sends or reads either: it marks the hub link's control
+ * frames, which carry a hub room's chosen id. A v15 joiner is still admitted.
+ *
+ * A version-less peer predates #1569 and stays locked out, as it has been since v2 (#1994).
  */
 class ProtocolVersionTest {
 
     @Test
-    fun `the version line is 2`() {
+    fun `the version line is 16 and still admits 9`() {
         assertAll(
-            { assertEquals(2, ProtocolVersion.CURRENT) },
-            { assertEquals(2, ProtocolVersion.MIN_SUPPORTED) },
-            { assertEquals(2, ProtocolVersion.MAX_SUPPORTED) },
+            { assertEquals(16, ProtocolVersion.CURRENT) },
+            { assertEquals(9, ProtocolVersion.MIN_SUPPORTED) },
+            { assertEquals(16, ProtocolVersion.MAX_SUPPORTED) },
         )
     }
 
     @Test
-    fun `a version-less peer is refused`() {
+    fun `only versions 9 to 16 are admitted`() {
         assertAll(
             // Positive control: a gate that refused everything would satisfy the negatives.
-            { assertTrue(ProtocolVersion.isSupported(2)) },
+            { assertTrue(ProtocolVersion.isSupported(9)) },
+            { assertTrue(ProtocolVersion.isSupported(10)) },
+            { assertTrue(ProtocolVersion.isSupported(11)) },
+            { assertTrue(ProtocolVersion.isSupported(12)) },
+            { assertTrue(ProtocolVersion.isSupported(13)) },
+            { assertTrue(ProtocolVersion.isSupported(14)) },
+            { assertTrue(ProtocolVersion.isSupported(15)) },
+            { assertTrue(ProtocolVersion.isSupported(16)) },
             { assertFalse(ProtocolVersion.isSupported(null)) },
             { assertFalse(ProtocolVersion.isSupported(1)) },
-            { assertFalse(ProtocolVersion.isSupported(3)) },
+            { assertFalse(ProtocolVersion.isSupported(2), "a v2 peer sends no device key") },
+            { assertFalse(ProtocolVersion.isSupported(3), "a v3 peer sends no proof of its key") },
+            { assertFalse(ProtocolVersion.isSupported(4), "a v4 peer reads no restored seat") },
+            { assertFalse(ProtocolVersion.isSupported(5), "a v5 peer reads no supersession") },
+            { assertFalse(ProtocolVersion.isSupported(6), "a v6 peer checks no answer against its Hello") },
+            { assertFalse(ProtocolVersion.isSupported(7), "a v7 peer keeps no pass, and retries an app's terminal refusal") },
+            { assertFalse(ProtocolVersion.isSupported(8), "a v8 peer presents no pass") },
+            { assertFalse(ProtocolVersion.isSupported(17)) },
         )
     }
 }

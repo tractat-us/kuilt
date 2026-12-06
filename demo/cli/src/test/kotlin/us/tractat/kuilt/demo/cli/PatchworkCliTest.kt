@@ -12,9 +12,11 @@ import us.tractat.kuilt.demo.Cell
 import us.tractat.kuilt.demo.Colour
 import us.tractat.kuilt.demo.PatchworkSession
 import us.tractat.kuilt.demo.StitchClock
+import us.tractat.kuilt.quilter.MonotonicMillis
 import us.tractat.kuilt.quilter.QuilterConfig
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import us.tractat.kuilt.test.assertAll
+import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
@@ -37,6 +39,8 @@ class PatchworkCliTest {
         scope = backgroundScope,
         clock = StitchClock { 1_000L },
         quilterConfig = QuilterConfig(expectVirtualTime = true),
+        replicationClock = MonotonicMillis { testScheduler.currentTime },
+        replicationRandom = Random(seed = 0),
     )
 
     @Test

@@ -33,6 +33,10 @@ import kotlin.coroutines.CoroutineContext
  * mutex. Blocking socket reads run on [ioDispatcher] (see [tcpConnection]), so the scheduling
  * dispatcher only serialises seam state, never blocks on the wire.
  *
+ * The woven seam presents [Rendezvous.selfId] when the rendezvous chooses one, and the loom's own
+ * `selfId` otherwise. Identity crosses in [handshaking]'s in-band hello, so the far end learns the
+ * chosen id off the wire and nothing about the [TcpAddress] changes (#3954).
+ *
  * The woven seam's inbox obeys a [DeliveryPolicy], defaulting to [DeliveryPolicy.Reliable].
  * It is a real knob here only since #2323 taught [handshaking] to carry one: before that this
  * fabric had no way to reach `identified`'s policy at all, so the seam was hard-wired lossless.
@@ -78,7 +82,7 @@ public class TcpLoom private constructor(
                 aSocket(selector).tcp().connect(address.host, address.port)
             }
         }
-        return handshaking(tcpConnection(socket, ioDispatcher), selfId, seamDispatcher, policy)
+        return handshaking(tcpConnection(socket, ioDispatcher), rendezvous.selfId ?: selfId, seamDispatcher, policy)
     }
 
     public companion object {

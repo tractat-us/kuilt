@@ -28,12 +28,38 @@ bootstraps a singleton-voter cluster, detects duplicate-host declarations via lo
 presence (`DuplicateHostException`), and admits each connecting peer as
 learner → voter until the cluster reaches `peerCount` voters.
 
-```kotlin
-// On the host peer:
-val host = backgroundScope.gameHost(seam, peerCount = 4)
+`gameHost` requires a wall `clock`, read only for heartbeat liveness. Both entry points take
+the lobby presence replicator's `presenceClock` and `presenceRandom`. Production leaves those two
+at their defaults; under `runTest` the entry point throws while either is still the default,
+naming that parameter, so a test passes virtual time and a seeded random, as here:
 
-// On every other peer:
-val joiner = backgroundScope.gameJoin(seam)
+<!-- verbatim from kuilt-game/src/commonSamples/kotlin/us/tractat/kuilt/game/GameSamples.kt#sampleGameHostJoin -->
+```kotlin
+val hostDeferred = async {
+    backgroundScope.gameHost(
+        hostSeam,
+        peerCount = 2,
+        raftConfig = RaftConfig(expectVirtualTime = true),
+        // clock is required (no wall-clock default) and read only for heartbeat liveness,
+        // which this game leaves off. Production passes { Clock.System.now() }; a test never
+        // reads the real clock, so it passes a fixed or virtual instant.
+        clock = { Instant.fromEpochMilliseconds(0) },
+        // Presence times eviction on a monotonic clock and draws its anti-entropy peer from a
+        // random. Production leaves both defaults. Under runTest gameHost throws while either
+        // is still the default, naming the parameter, so a test passes virtual time and a seeded
+        // random. Never pass a wall clock as presenceClock.
+        presenceClock = MonotonicMillis { testScheduler.currentTime },
+        presenceRandom = Random(seed = 1),
+    )
+}
+val joinDeferred = async {
+    backgroundScope.gameJoin(
+        joinSeam,
+        raftConfig = RaftConfig(expectVirtualTime = true),
+        presenceClock = MonotonicMillis { testScheduler.currentTime },
+        presenceRandom = Random(seed = 2),
+    )
+}
 ```
 
 #### Return policy — `ReturnPolicy`
@@ -48,9 +74,20 @@ that controls when it returns to the caller:
   admission continues on the caller's scope until the roster reaches `peerCount`, so
   a latecomer is promoted whenever it connects, however late.
 
+<!-- verbatim from kuilt-game/src/commonSamples/kotlin/us/tractat/kuilt/game/GameSamples.kt#sampleGameHostQuorum -->
 ```kotlin
-// Start with a majority; latecomers join in the background.
-val host = backgroundScope.gameHost(seam, peerCount = 4, returnAt = ReturnPolicy.Quorum)
+// Start with a majority (peerCount / 2 + 1 = 2 of 3); latecomers join in the background.
+val hostDeferred = async {
+    backgroundScope.gameHost(
+        hostSeam,
+        peerCount = 3,
+        returnAt = ReturnPolicy.Quorum,
+        raftConfig = RaftConfig(expectVirtualTime = true),
+        clock = { Instant.fromEpochMilliseconds(0) },
+        presenceClock = MonotonicMillis { testScheduler.currentTime },
+        presenceRandom = Random(seed = 1),
+    )
+}
 ```
 
 All three entry points return a `GameSession` — its `node` is the local `RaftNode`
@@ -187,3 +224,10 @@ the test-dispatcher warning and run under a `StandardTestDispatcher`. This is th
 supported path to virtual-time execution — the production overloads default to
 `RaftConfig()` (`expectVirtualTime = false`). See `fastRaftConfig` in the test harness
 (`HarnessSmokeTest.kt`) for a ready-made short-timeout configuration.
+
+`gameHost`, `gameJoin` and `gameSpectate` (and the `gameHosted`/`gameHostedRoom`/`gameJoinRoom`
+wrappers over them) also build a lobby-presence `Quilter`, and under a `TestDispatcher` each of
+them throws, naming itself, unless the test passes both
+`presenceClock = MonotonicMillis { testScheduler.currentTime }` and a seeded
+`presenceRandom = Random(seed)`. `expectVirtualTime` does not excuse either: a peer
+that runs on virtual time but reads the real clock or an unseeded random is not repeatable.

@@ -25,6 +25,7 @@ public final class us/tractat/kuilt/conformance/CanonicalDigestKt {
 
 public final class us/tractat/kuilt/conformance/CapabilityGaps {
 	public static final field BLANK_PEER_ID Ljava/lang/String;
+	public static final field CHOSEN_SELF_ID Ljava/lang/String;
 	public static final field DUPLICATE_PEER_ID Ljava/lang/String;
 	public static final field FLUSH Ljava/lang/String;
 	public static final field INSTANCE Lus/tractat/kuilt/conformance/CapabilityGaps;
@@ -102,6 +103,90 @@ public final class us/tractat/kuilt/conformance/DepartureFixture$NoLeaveSignal :
 	public fun toString ()Ljava/lang/String;
 }
 
+public abstract class us/tractat/kuilt/conformance/DeviceKeyStoreConformanceSuite : us/tractat/kuilt/conformance/PersonaKeyStoreConformanceSuite {
+	public fun <init> ()V
+	public final fun aClearedKeyStartsAsANewDevice ()V
+	public final fun aCorruptKeyIsReplacedNotFatal ()V
+	public final fun aForgetRacingAFirstKeyLeavesTheStoreConsistent ()V
+	public final fun aForgottenStoreIsAStrangerAfterARestart ()V
+	public final fun aForgottenStoreIsAStrangerAtOnce ()V
+	public final fun aFreshPassReplacesOneDatedBeyondTheAllowance ()V
+	public final fun aFreshPassReplacesOnlyItsOwnSubjectsPostDatedPass ()V
+	public final fun aKeyIsMadeOnceAndSignsUnderItsOwnName ()V
+	public final fun aKeyThatFailsItsSelfTestIsReplaced ()V
+	public final fun aRestartKeepsTheKeyOrForgetsIt ()V
+	public final fun anInterruptedKeyWriteLeavesTheStoreReadable ()V
+	public final fun anOlderRenewalNeverDisplacesTheHeldPass ()V
+	public final fun anUnreadableKeyIsRefusedNotReplaced ()V
+	public final fun concurrentFirstCallsAgreeOnOneKey ()V
+	public final fun corruptGrantsAreDroppedNotFatal ()V
+	public final fun distinctFixturesAreDistinctDevices ()V
+	public final fun forgetErasesPersonaPasses ()V
+	public final fun forgetGrantsErasesOnlyThePassesNamingThePersona ()V
+	public final fun forgettingTwiceIsHarmless ()V
+	public final fun grantsSurviveARestartOrAreForgotten ()V
+	public final fun keepingAPassDropsTheHeldPassesThatHaveRunOut ()V
+	public final fun keepsTheNewestGrantPerIssuerAndScope ()V
+	public final fun keepsTheNewestGrantPerIssuerScopeAndSubject ()V
+	protected abstract fun newFixture (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public final fun twoStoresOverOneMediumAreOneDevice ()V
+	public final fun unreadableGrantsAreRefusedNotRewritten ()V
+}
+
+public abstract interface class us/tractat/kuilt/conformance/DeviceKeyStoreFixture {
+	public abstract fun open (Lkotlin/time/Clock;Lkotlin/jvm/functions/Function1;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+}
+
+public final class us/tractat/kuilt/conformance/DeviceKeyStoreFixture$Durable : us/tractat/kuilt/conformance/DeviceKeyStoreFixture {
+	public fun <init> (Lkotlin/jvm/functions/Function3;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;)V
+	public final fun getClearKey ()Lkotlin/jvm/functions/Function1;
+	public final fun getCorruptGrants ()Lkotlin/jvm/functions/Function1;
+	public final fun getCorruptKey ()Lkotlin/jvm/functions/Function1;
+	public final fun getInterruptKeyWrite ()Lkotlin/jvm/functions/Function1;
+	public final fun getMakeGrantsUnreadable ()Lkotlin/jvm/functions/Function1;
+	public final fun getMakeKeyUnreadable ()Lkotlin/jvm/functions/Function1;
+	public final fun getPlantMismatchedKey ()Lkotlin/jvm/functions/Function1;
+	public fun open (Lkotlin/time/Clock;Lkotlin/jvm/functions/Function1;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+}
+
+public final class us/tractat/kuilt/conformance/DeviceKeyStoreFixture$KeepsNothing : us/tractat/kuilt/conformance/DeviceKeyStoreFixture {
+	public fun <init> (Lkotlin/jvm/functions/Function3;)V
+	public fun open (Lkotlin/time/Clock;Lkotlin/jvm/functions/Function1;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+}
+
+public abstract interface class us/tractat/kuilt/conformance/DeviceKeyStoreFixture$KeyWriteInterruption {
+}
+
+public final class us/tractat/kuilt/conformance/DeviceKeyStoreFixture$KeyWriteInterruption$AtomicMedium : us/tractat/kuilt/conformance/DeviceKeyStoreFixture$KeyWriteInterruption {
+	public fun <init> (Ljava/lang/String;)V
+	public final fun getReason ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/conformance/DeviceKeyStoreFixture$KeyWriteInterruption$LeftResidue : us/tractat/kuilt/conformance/DeviceKeyStoreFixture$KeyWriteInterruption {
+	public fun <init> (Lkotlin/jvm/functions/Function1;)V
+	public final fun getResidue ()Lkotlin/jvm/functions/Function1;
+}
+
+public final class us/tractat/kuilt/conformance/DeviceKeyStoreFixture$UnreadableGrants {
+	public fun <init> (Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;)V
+	public final fun getProbe ()Lkotlin/jvm/functions/Function1;
+	public final fun getProbeWrite ()Lkotlin/jvm/functions/Function1;
+	public final fun getRestore ()Lkotlin/jvm/functions/Function1;
+}
+
+public abstract interface class us/tractat/kuilt/conformance/DeviceKeyStoreFixture$UnreadableKey {
+}
+
+public final class us/tractat/kuilt/conformance/DeviceKeyStoreFixture$UnreadableKey$CannotOccur : us/tractat/kuilt/conformance/DeviceKeyStoreFixture$UnreadableKey {
+	public fun <init> (Ljava/lang/String;)V
+	public final fun getReason ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/conformance/DeviceKeyStoreFixture$UnreadableKey$Rigged : us/tractat/kuilt/conformance/DeviceKeyStoreFixture$UnreadableKey {
+	public fun <init> (Lkotlin/jvm/functions/Function1;)V
+	public final fun getRestore ()Lkotlin/jvm/functions/Function1;
+}
+
 public abstract class us/tractat/kuilt/conformance/DiscoverySourceConformanceSuite {
 	public fun <init> ()V
 	public final fun anArrivalIsNeverReportedAsADeparture ()V
@@ -117,15 +202,19 @@ public abstract class us/tractat/kuilt/conformance/DiscoverySourceConformanceSui
 
 public abstract class us/tractat/kuilt/conformance/DurableStoreConformanceSuite {
 	public fun <init> ()V
+	public final fun aDeleteThatFailsThrowsAnException ()V
 	public final fun aKeyThatLooksLikeAPathIsJustAKey ()V
 	public final fun aLargeValueRoundTripsWhole ()V
 	public final fun aLongKeyIsStillAKey ()V
+	public final fun aReadThatFailsIsNotAnAbsence ()V
 	public final fun aSecondWriteReplacesTheFirstWhole ()V
+	public final fun aWriteThatFailsThrowsAnException ()V
 	public final fun anEmptyValueIsAValueAndNotAnAbsence ()V
 	public final fun deleteMakesTheKeyAbsentAndWritableAgain ()V
 	public final fun deleteOfAnAbsentKeyIsANoOp ()V
 	public final fun distinctKeysAddressDistinctEntries ()V
 	public final fun everyByteValueSurvivesTheRoundTrip ()V
+	protected abstract fun faultMedium (Lus/tractat/kuilt/store/DurableStore;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	protected abstract fun newStore (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public final fun readOfANeverWrittenKeyIsNull ()V
 	protected abstract fun restart (Lus/tractat/kuilt/store/DurableStore;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
@@ -263,6 +352,21 @@ public final class us/tractat/kuilt/conformance/MatrixEntry {
 	public fun toString ()Ljava/lang/String;
 }
 
+public abstract interface class us/tractat/kuilt/conformance/MediumFault {
+}
+
+public final class us/tractat/kuilt/conformance/MediumFault$Broken : us/tractat/kuilt/conformance/MediumFault {
+	public fun <init> (Lkotlin/jvm/functions/Function1;)V
+	public final fun heal (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+}
+
+public final class us/tractat/kuilt/conformance/MediumFault$NoMediumToBreak : us/tractat/kuilt/conformance/MediumFault {
+	public static final field INSTANCE Lus/tractat/kuilt/conformance/MediumFault$NoMediumToBreak;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
 public abstract class us/tractat/kuilt/conformance/MeshConformanceSuite {
 	public fun <init> ()V
 	public final fun broadcastIsDeliveredExactlyOnceToEveryPeer ()V
@@ -319,6 +423,110 @@ public final class us/tractat/kuilt/conformance/ObligationDeclaration$Proven : u
 	public fun equals (Ljava/lang/Object;)Z
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
+}
+
+public abstract interface class us/tractat/kuilt/conformance/PassPlanter {
+	public abstract fun plant-FWQZRWY (Lus/tractat/kuilt/identity/AdmissionProof;Ljava/lang/String;Ljava/util/List;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+}
+
+public abstract interface class us/tractat/kuilt/conformance/PassPlanting {
+}
+
+public final class us/tractat/kuilt/conformance/PassPlanting$Supported : us/tractat/kuilt/conformance/PassPlanting {
+	public fun <init> (Lus/tractat/kuilt/conformance/PlantedPassRig;)V
+	public final fun component1 ()Lus/tractat/kuilt/conformance/PlantedPassRig;
+	public final fun copy (Lus/tractat/kuilt/conformance/PlantedPassRig;)Lus/tractat/kuilt/conformance/PassPlanting$Supported;
+	public static synthetic fun copy$default (Lus/tractat/kuilt/conformance/PassPlanting$Supported;Lus/tractat/kuilt/conformance/PlantedPassRig;ILjava/lang/Object;)Lus/tractat/kuilt/conformance/PassPlanting$Supported;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getRig ()Lus/tractat/kuilt/conformance/PlantedPassRig;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/conformance/PassPlanting$Unsupported : us/tractat/kuilt/conformance/PassPlanting {
+	public fun <init> (Ljava/lang/String;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun copy (Ljava/lang/String;)Lus/tractat/kuilt/conformance/PassPlanting$Unsupported;
+	public static synthetic fun copy$default (Lus/tractat/kuilt/conformance/PassPlanting$Unsupported;Ljava/lang/String;ILjava/lang/Object;)Lus/tractat/kuilt/conformance/PassPlanting$Unsupported;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getTrackingUrl ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public abstract interface class us/tractat/kuilt/conformance/PersonaFixture {
+}
+
+public final class us/tractat/kuilt/conformance/PersonaFixture$Supported : us/tractat/kuilt/conformance/PersonaFixture {
+	public fun <init> (Lus/tractat/kuilt/conformance/PersonaHarness;)V
+	public final fun component1 ()Lus/tractat/kuilt/conformance/PersonaHarness;
+	public final fun copy (Lus/tractat/kuilt/conformance/PersonaHarness;)Lus/tractat/kuilt/conformance/PersonaFixture$Supported;
+	public static synthetic fun copy$default (Lus/tractat/kuilt/conformance/PersonaFixture$Supported;Lus/tractat/kuilt/conformance/PersonaHarness;ILjava/lang/Object;)Lus/tractat/kuilt/conformance/PersonaFixture$Supported;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getHarness ()Lus/tractat/kuilt/conformance/PersonaHarness;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/conformance/PersonaFixture$Unsupported : us/tractat/kuilt/conformance/PersonaFixture {
+	public fun <init> (Ljava/lang/String;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun copy (Ljava/lang/String;)Lus/tractat/kuilt/conformance/PersonaFixture$Unsupported;
+	public static synthetic fun copy$default (Lus/tractat/kuilt/conformance/PersonaFixture$Unsupported;Ljava/lang/String;ILjava/lang/Object;)Lus/tractat/kuilt/conformance/PersonaFixture$Unsupported;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getTrackingUrl ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/conformance/PersonaHarness {
+	public synthetic fun <init> (Lus/tractat/kuilt/session/RoomFactory;Lus/tractat/kuilt/core/Pattern;Lus/tractat/kuilt/core/Tag;Lus/tractat/kuilt/session/RoomFactory;Lus/tractat/kuilt/session/RoomFactory;Lus/tractat/kuilt/identity/PersonaId;Ljava/lang/String;Lus/tractat/kuilt/session/RoomFactory;Ljava/lang/String;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function0;Lus/tractat/kuilt/conformance/TwoPersonaCapture;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun getDeviceFactory ()Lus/tractat/kuilt/session/RoomFactory;
+	public final fun getHostFactory ()Lus/tractat/kuilt/session/RoomFactory;
+	public final fun getHostPattern ()Lus/tractat/kuilt/core/Pattern;
+	public final fun getJoinTag ()Lus/tractat/kuilt/core/Tag;
+	public final fun getNewPersonaCache ()Lkotlin/jvm/functions/Function0;
+	public final fun getPersona ()Lus/tractat/kuilt/identity/PersonaId;
+	public final fun getPersonaFactory ()Lus/tractat/kuilt/session/RoomFactory;
+	public final fun getPersonaKey-UjzFoJQ ()Ljava/lang/String;
+	public final fun getRevokeSibling ()Lkotlin/jvm/functions/Function1;
+	public final fun getSiblingFactory ()Lus/tractat/kuilt/session/RoomFactory;
+	public final fun getSiblingKey-UjzFoJQ ()Ljava/lang/String;
+	public final fun getTwoPersonas ()Lus/tractat/kuilt/conformance/TwoPersonaCapture;
+}
+
+public abstract interface class us/tractat/kuilt/conformance/PersonaKeyStoreBackup {
+	public abstract fun restore (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+}
+
+public abstract class us/tractat/kuilt/conformance/PersonaKeyStoreConformanceSuite {
+	public final fun concurrentSignNextInOneProcessNeverSharesASeq ()V
+	public final fun damagedKeyRecordIsRefusedListedKeptAndForgettable ()V
+	public final fun deviceKeyIsUntouchedByPersonaKeys ()V
+	public final fun failedHeadWriteReturnsNoStatement ()V
+	public final fun forgetErasesEveryPersonaKeyAndHead ()V
+	public final fun forgettingOneHandleLeavesTheOthers ()V
+	public final fun headAndKeyRestoreTogether ()V
+	public final fun keyReadsBackAfterReopenAndSignsForTheSameName ()V
+	public final fun newKeyHasAFreshRandomHandle ()V
+	protected abstract fun newPersonaFixture (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public final fun sealingKeyIsDistinctFromTheSigningKey ()V
+	public final fun signNextRefusesALayoutThatIsNotAPersonaStatement ()V
+	public final fun signNextTakesConsecutiveSeqAndChainsPrev ()V
+}
+
+public abstract interface class us/tractat/kuilt/conformance/PersonaKeyStoreFixture {
+	public abstract fun damageKey (Lus/tractat/kuilt/identity/PersonaKeyHandle;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public abstract fun failNextWrite ()V
+	public abstract fun newStore (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public abstract fun reopen (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public abstract fun snapshot (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+}
+
+public abstract interface class us/tractat/kuilt/conformance/PlantedPassRig {
+	public abstract fun hostPass-iCRWAGs (Ljava/lang/String;Lus/tractat/kuilt/identity/GrantScope;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public abstract fun newDevice (Lus/tractat/kuilt/conformance/PassPlanter;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public abstract fun strangerPass-iCRWAGs (Ljava/lang/String;Lus/tractat/kuilt/identity/GrantScope;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 }
 
 public abstract class us/tractat/kuilt/conformance/PrincipalAttestationConformanceSuite {
@@ -409,6 +617,41 @@ public abstract class us/tractat/kuilt/conformance/RaftStorageConformanceSuite {
 	public final fun truncateFrom_removesTailEntries ()V
 }
 
+public abstract interface class us/tractat/kuilt/conformance/RenewalLosingDevice : us/tractat/kuilt/conformance/ReturnDevice {
+	public abstract fun getDeliveredPasses ()Ljava/util/List;
+	public abstract fun getLostRenewals ()Ljava/util/List;
+	public abstract fun loseRenewals ()V
+}
+
+public abstract interface class us/tractat/kuilt/conformance/RenewalLoss {
+}
+
+public final class us/tractat/kuilt/conformance/RenewalLoss$Supported : us/tractat/kuilt/conformance/RenewalLoss {
+	public fun <init> (Lus/tractat/kuilt/conformance/RenewalLossRig;)V
+	public final fun component1 ()Lus/tractat/kuilt/conformance/RenewalLossRig;
+	public final fun copy (Lus/tractat/kuilt/conformance/RenewalLossRig;)Lus/tractat/kuilt/conformance/RenewalLoss$Supported;
+	public static synthetic fun copy$default (Lus/tractat/kuilt/conformance/RenewalLoss$Supported;Lus/tractat/kuilt/conformance/RenewalLossRig;ILjava/lang/Object;)Lus/tractat/kuilt/conformance/RenewalLoss$Supported;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getRig ()Lus/tractat/kuilt/conformance/RenewalLossRig;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/conformance/RenewalLoss$Unsupported : us/tractat/kuilt/conformance/RenewalLoss {
+	public fun <init> (Ljava/lang/String;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun copy (Ljava/lang/String;)Lus/tractat/kuilt/conformance/RenewalLoss$Unsupported;
+	public static synthetic fun copy$default (Lus/tractat/kuilt/conformance/RenewalLoss$Unsupported;Ljava/lang/String;ILjava/lang/Object;)Lus/tractat/kuilt/conformance/RenewalLoss$Unsupported;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getTrackingUrl ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public abstract interface class us/tractat/kuilt/conformance/RenewalLossRig {
+	public abstract fun newDevice (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+}
+
 public abstract interface class us/tractat/kuilt/conformance/RestartFixture {
 	public abstract fun getStore ()Lus/tractat/kuilt/store/DurableStore;
 }
@@ -432,13 +675,123 @@ public final class us/tractat/kuilt/conformance/RetirementReAssertion {
 	public final fun getSubject ()Ljava/lang/String;
 }
 
+public abstract interface class us/tractat/kuilt/conformance/ReturnDevice {
+	public abstract fun drop (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public abstract fun getHeals ()I
+	public abstract fun impostor (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public abstract fun kill (ZLkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public static synthetic fun kill$default (Lus/tractat/kuilt/conformance/ReturnDevice;ZLkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
+	public abstract fun launch (ZLkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public static synthetic fun launch$default (Lus/tractat/kuilt/conformance/ReturnDevice;ZLkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
+	public abstract fun launchBeside (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public abstract fun restore (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+}
+
+public final class us/tractat/kuilt/conformance/ReturnDevice$DefaultImpls {
+	public static synthetic fun kill$default (Lus/tractat/kuilt/conformance/ReturnDevice;ZLkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
+	public static synthetic fun launch$default (Lus/tractat/kuilt/conformance/ReturnDevice;ZLkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
+}
+
+public abstract interface class us/tractat/kuilt/conformance/ReturnFixture {
+}
+
+public final class us/tractat/kuilt/conformance/ReturnFixture$Supported : us/tractat/kuilt/conformance/ReturnFixture {
+	public fun <init> (Lus/tractat/kuilt/conformance/ReturnHarness;)V
+	public final fun component1 ()Lus/tractat/kuilt/conformance/ReturnHarness;
+	public final fun copy (Lus/tractat/kuilt/conformance/ReturnHarness;)Lus/tractat/kuilt/conformance/ReturnFixture$Supported;
+	public static synthetic fun copy$default (Lus/tractat/kuilt/conformance/ReturnFixture$Supported;Lus/tractat/kuilt/conformance/ReturnHarness;ILjava/lang/Object;)Lus/tractat/kuilt/conformance/ReturnFixture$Supported;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getHarness ()Lus/tractat/kuilt/conformance/ReturnHarness;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/conformance/ReturnFixture$Unsupported : us/tractat/kuilt/conformance/ReturnFixture {
+	public fun <init> (Ljava/lang/String;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun copy (Ljava/lang/String;)Lus/tractat/kuilt/conformance/ReturnFixture$Unsupported;
+	public static synthetic fun copy$default (Lus/tractat/kuilt/conformance/ReturnFixture$Unsupported;Ljava/lang/String;ILjava/lang/Object;)Lus/tractat/kuilt/conformance/ReturnFixture$Unsupported;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getTrackingUrl ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/conformance/ReturnHarness {
+	public fun <init> (Lus/tractat/kuilt/session/RoomFactory;Lus/tractat/kuilt/core/Pattern;Lus/tractat/kuilt/core/Tag;Lus/tractat/kuilt/liveness/HeartbeatConfig;Lus/tractat/kuilt/liveness/HeartbeatConfig;Lus/tractat/kuilt/conformance/PassPlanting;Lus/tractat/kuilt/conformance/ReusedIdLaunch;Lus/tractat/kuilt/conformance/RenewalLoss;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;)V
+	public final fun getHostFactory ()Lus/tractat/kuilt/session/RoomFactory;
+	public final fun getHostHeartbeat ()Lus/tractat/kuilt/liveness/HeartbeatConfig;
+	public final fun getHostPattern ()Lus/tractat/kuilt/core/Pattern;
+	public final fun getJoinTag ()Lus/tractat/kuilt/core/Tag;
+	public final fun getJoinerHeartbeat ()Lus/tractat/kuilt/liveness/HeartbeatConfig;
+	public final fun getNewPersonaCache ()Lkotlin/jvm/functions/Function0;
+	public final fun getPassPlanting ()Lus/tractat/kuilt/conformance/PassPlanting;
+	public final fun getRenewalLoss ()Lus/tractat/kuilt/conformance/RenewalLoss;
+	public final fun getReusedIdLaunch ()Lus/tractat/kuilt/conformance/ReusedIdLaunch;
+	public final fun hostTab (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public final fun newDevice (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+}
+
+public abstract interface class us/tractat/kuilt/conformance/ReusedIdDevice : us/tractat/kuilt/conformance/ReturnDevice {
+	public abstract fun launchBesideAs-t5-yf_A (Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+}
+
+public abstract interface class us/tractat/kuilt/conformance/ReusedIdLaunch {
+}
+
+public final class us/tractat/kuilt/conformance/ReusedIdLaunch$Supported : us/tractat/kuilt/conformance/ReusedIdLaunch {
+	public fun <init> (Lus/tractat/kuilt/conformance/ReusedIdRig;)V
+	public final fun component1 ()Lus/tractat/kuilt/conformance/ReusedIdRig;
+	public final fun copy (Lus/tractat/kuilt/conformance/ReusedIdRig;)Lus/tractat/kuilt/conformance/ReusedIdLaunch$Supported;
+	public static synthetic fun copy$default (Lus/tractat/kuilt/conformance/ReusedIdLaunch$Supported;Lus/tractat/kuilt/conformance/ReusedIdRig;ILjava/lang/Object;)Lus/tractat/kuilt/conformance/ReusedIdLaunch$Supported;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getRig ()Lus/tractat/kuilt/conformance/ReusedIdRig;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/conformance/ReusedIdLaunch$Unsupported : us/tractat/kuilt/conformance/ReusedIdLaunch {
+	public fun <init> (Ljava/lang/String;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun copy (Ljava/lang/String;)Lus/tractat/kuilt/conformance/ReusedIdLaunch$Unsupported;
+	public static synthetic fun copy$default (Lus/tractat/kuilt/conformance/ReusedIdLaunch$Unsupported;Ljava/lang/String;ILjava/lang/Object;)Lus/tractat/kuilt/conformance/ReusedIdLaunch$Unsupported;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getTrackingUrl ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public abstract interface class us/tractat/kuilt/conformance/ReusedIdRig {
+	public abstract fun newDevice (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+}
+
 public abstract class us/tractat/kuilt/conformance/RoomConformanceSuite {
 	public fun <init> ()V
-	public final fun aTokenMintedForAnotherRoomIsRefused ()V
+	public final fun aDifferentKeyOnAPartitionedIdReleasesTheSeat ()V
+	public final fun aJoinerPresentingTheHostsKeyGetsAJoinerSeat ()V
+	public final fun aLostRenewalPushedOutOfTheHostsRecordIsVetted ()V
+	public final fun aLostRenewalRevokedSinceItWasSignedIsVetted ()V
+	public final fun aPartitionedIdTakenUnderAnotherKeyRefusesTheMembersReturn ()V
+	public final fun aPassTheHostDidNotSignIsIgnored ()V
+	public final fun aPlantedGoodPassLetsTheDeviceInUnvetted ()V
+	public final fun aProcessUnderASupersededIdEndsSuperseded ()V
+	public final fun aReadmittedJoinerDropsAPeerWhoLeftDuringTheOutage ()V
+	public final fun aRenewalTheLinkLostStillLetsTheDeviceBackUnvetted ()V
+	public final fun aReturnAfterTheLostRenewalRanOutIsVetted ()V
+	public final fun aReturnAfterTheSeatWentIsReadmitted ()V
+	public final fun aSecondLiveProcessGetsAnAdditionalSeat ()V
+	public final fun anAwayJoinerHearsASupersedeThroughItsRosterRebuild ()V
+	public final fun anotherKeyUnderTheIdGainsNothingFromALostRenewal ()V
 	public final fun broadcastDeliversRoomFrameTaggedWithSender ()V
+	public final fun channelStateTornAfterLeave ()V
+	public final fun differentKeyOnLiveIdIsRefused ()V
+	public final fun everyMemberSeesMemberPersona ()V
+	public final fun expiredGrantIsVetted ()V
 	public fun getAwaitBudget-FghU774 ()Lkotlin/time/Duration;
 	public final fun getFastHeartbeatConfig ()Lus/tractat/kuilt/liveness/HeartbeatConfig;
 	public fun getMemberInboxCapacity ()I
+	public final fun grantForAnotherRoomIsIgnored ()V
+	public final fun grantForAnotherSubjectIsIgnored ()V
 	public final fun hostFactoryAssignsHostRole ()V
 	public final fun hostLostEmptiesTheRosterBeforeItCompletesTheHostsReader ()V
 	public final fun hostLostIsTerminalBroadcastIsNoOp ()V
@@ -456,6 +809,7 @@ public abstract class us/tractat/kuilt/conformance/RoomConformanceSuite {
 	public final fun incomingFromRefusesAConcurrentCollectorAndResumesASequentialOne ()V
 	public final fun joinFactoryAssignsJoinerRole ()V
 	public final fun joinerLearnsHostRoomIdOnAdmission ()V
+	public final fun joinerNamingARoomIsNotAdmittedByAHostWithNoRoomKey ()V
 	public final fun leaveDoesNotMintACancellationWhenTeardownIsSlow ()V
 	public final fun leaveDoesNotReportFailureAsCancellation ()V
 	public final fun leaveEmptiesAHostsRosterBeforeItCompletesAMembersReader ()V
@@ -466,17 +820,23 @@ public abstract class us/tractat/kuilt/conformance/RoomConformanceSuite {
 	public final fun memberThatLeftNoLongerReceivesFrames ()V
 	public final fun membersAppearUnderTheirOwnMemberName ()V
 	public fun newHarness (Lkotlinx/coroutines/CoroutineScope;)Lus/tractat/kuilt/conformance/RoomConformanceSuite$RoomHarness;
-	public abstract fun newResumeHarness (Lkotlinx/coroutines/test/TestScope;)Lus/tractat/kuilt/conformance/RoomConformanceSuite$ResumeHarness;
+	public abstract fun newPersonaHarness (Lkotlinx/coroutines/test/TestScope;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public abstract fun newReturnHarness (Lkotlinx/coroutines/test/TestScope;)Lus/tractat/kuilt/conformance/ReturnFixture;
 	public final fun partitionedAndRecoveredFireOnLivenessTransitions ()V
+	public final fun personaPassAdmitsASecondDeviceOfThatPersona ()V
+	public final fun processRebuiltInsideWindowRestores ()V
+	public final fun processRebuiltWithFreshIdRestores ()V
 	public final fun rejoinAfterLeaveWorks ()V
-	public final fun resumeAfterLeaveIsLocalWindowClosed ()V
-	public final fun resumeExpiredHasExactCode ()V
-	public final fun resumeInvalidTokenHasExactCode ()V
-	public final fun resumeNotYetOpenHasExactCode ()V
-	public final fun resumeSuccessIsAcknowledged ()V
 	public final fun resumeWithinWindowFiresResumed ()V
+	public final fun returnInsideGrantNoVetting ()V
+	public final fun returnRestoresHeldSeatSameId ()V
+	public final fun revokedPersonaDeviceKeyIsRefusedOnceAnyDeviceCarriedTheRevocation ()V
+	public final fun revokedSubjectIsVetted ()V
 	public final fun rosterIsEmptyBeforeAnyHandshake ()V
 	public final fun theTeardownFaultReallyFires ()V
+	public final fun twoPersonasOnOneDeviceSendNothingInCommon ()V
+	public final fun twoPersonasOnOneDeviceSendNothingInCommonAcrossReconnect ()V
+	public final fun untrustedIssuerIsIgnored ()V
 }
 
 public abstract interface class us/tractat/kuilt/conformance/RoomConformanceSuite$FaultInjection {
@@ -504,40 +864,23 @@ public final class us/tractat/kuilt/conformance/RoomConformanceSuite$FaultInject
 	public fun toString ()Ljava/lang/String;
 }
 
-public final class us/tractat/kuilt/conformance/RoomConformanceSuite$ResumeHarness {
-	public fun <init> (Lus/tractat/kuilt/session/RoomFactory;Lus/tractat/kuilt/session/RoomFactory;Lkotlin/jvm/functions/Function3;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function0;)V
-	public final fun component1 ()Lus/tractat/kuilt/session/RoomFactory;
-	public final fun component2 ()Lus/tractat/kuilt/session/RoomFactory;
-	public final fun component3 ()Lkotlin/jvm/functions/Function3;
-	public final fun component4 ()Lkotlin/jvm/functions/Function0;
-	public final fun component5 ()Lkotlin/jvm/functions/Function0;
-	public final fun copy (Lus/tractat/kuilt/session/RoomFactory;Lus/tractat/kuilt/session/RoomFactory;Lkotlin/jvm/functions/Function3;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function0;)Lus/tractat/kuilt/conformance/RoomConformanceSuite$ResumeHarness;
-	public static synthetic fun copy$default (Lus/tractat/kuilt/conformance/RoomConformanceSuite$ResumeHarness;Lus/tractat/kuilt/session/RoomFactory;Lus/tractat/kuilt/session/RoomFactory;Lkotlin/jvm/functions/Function3;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function0;ILjava/lang/Object;)Lus/tractat/kuilt/conformance/RoomConformanceSuite$ResumeHarness;
-	public fun equals (Ljava/lang/Object;)Z
-	public final fun getHostFactory ()Lus/tractat/kuilt/session/RoomFactory;
-	public final fun getHostVerdicts ()Lkotlin/jvm/functions/Function0;
-	public final fun getJoinerFactory ()Lus/tractat/kuilt/session/RoomFactory;
-	public final fun getPrepare ()Lkotlin/jvm/functions/Function3;
-	public final fun getResumeRequests ()Lkotlin/jvm/functions/Function0;
-	public fun hashCode ()I
-	public fun toString ()Ljava/lang/String;
-}
-
 public final class us/tractat/kuilt/conformance/RoomConformanceSuite$RoomHarness {
-	public fun <init> (Lus/tractat/kuilt/session/RoomFactory;Lus/tractat/kuilt/session/RoomFactory;Lus/tractat/kuilt/conformance/RoomConformanceSuite$FaultInjection;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function1;)V
+	public fun <init> (Lus/tractat/kuilt/session/RoomFactory;Lus/tractat/kuilt/session/RoomFactory;Lus/tractat/kuilt/conformance/RoomConformanceSuite$FaultInjection;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function0;)V
 	public final fun component1 ()Lus/tractat/kuilt/session/RoomFactory;
 	public final fun component2 ()Lus/tractat/kuilt/session/RoomFactory;
 	public final fun component3 ()Lus/tractat/kuilt/conformance/RoomConformanceSuite$FaultInjection;
 	public final fun component4 ()Lkotlin/jvm/functions/Function0;
 	public final fun component5 ()Lkotlin/jvm/functions/Function1;
-	public final fun copy (Lus/tractat/kuilt/session/RoomFactory;Lus/tractat/kuilt/session/RoomFactory;Lus/tractat/kuilt/conformance/RoomConformanceSuite$FaultInjection;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function1;)Lus/tractat/kuilt/conformance/RoomConformanceSuite$RoomHarness;
-	public static synthetic fun copy$default (Lus/tractat/kuilt/conformance/RoomConformanceSuite$RoomHarness;Lus/tractat/kuilt/session/RoomFactory;Lus/tractat/kuilt/session/RoomFactory;Lus/tractat/kuilt/conformance/RoomConformanceSuite$FaultInjection;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function1;ILjava/lang/Object;)Lus/tractat/kuilt/conformance/RoomConformanceSuite$RoomHarness;
+	public final fun component6 ()Lkotlin/jvm/functions/Function0;
+	public final fun copy (Lus/tractat/kuilt/session/RoomFactory;Lus/tractat/kuilt/session/RoomFactory;Lus/tractat/kuilt/conformance/RoomConformanceSuite$FaultInjection;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function0;)Lus/tractat/kuilt/conformance/RoomConformanceSuite$RoomHarness;
+	public static synthetic fun copy$default (Lus/tractat/kuilt/conformance/RoomConformanceSuite$RoomHarness;Lus/tractat/kuilt/session/RoomFactory;Lus/tractat/kuilt/session/RoomFactory;Lus/tractat/kuilt/conformance/RoomConformanceSuite$FaultInjection;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function0;ILjava/lang/Object;)Lus/tractat/kuilt/conformance/RoomConformanceSuite$RoomHarness;
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getAdvanceClock ()Lkotlin/jvm/functions/Function1;
 	public final fun getClock ()Lkotlin/jvm/functions/Function0;
 	public final fun getFaults ()Lus/tractat/kuilt/conformance/RoomConformanceSuite$FaultInjection;
 	public final fun getHostFactory ()Lus/tractat/kuilt/session/RoomFactory;
 	public final fun getJoinerFactory ()Lus/tractat/kuilt/session/RoomFactory;
+	public final fun getNewPersonaCache ()Lkotlin/jvm/functions/Function0;
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
 }
@@ -615,6 +958,8 @@ public abstract class us/tractat/kuilt/conformance/SeamConformanceSuite {
 	public final fun cancellingAFlushLeavesTheSeamAndItsFramesAlone ()V
 	public abstract fun capabilities ()Lus/tractat/kuilt/conformance/SeamCapabilities;
 	public abstract fun capabilityGaps ()Ljava/util/Map;
+	public fun chosenSelfIdGap ()Ljava/lang/String;
+	public final fun chosenSelfIdIsHonouredAtBothEnds ()V
 	public final fun closeDoesNotReportFailureAsCancellation ()V
 	public final fun closeDrivesStateTornNormal ()V
 	public final fun closeIsIdempotent ()V
@@ -643,6 +988,7 @@ public abstract class us/tractat/kuilt/conformance/SeamConformanceSuite {
 	public fun injectSelfDial (Lus/tractat/kuilt/core/Seam;Lus/tractat/kuilt/core/Seam;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public fun joinHandshakeFramesAtHost ()I
 	public fun joinTag ()Lus/tractat/kuilt/core/Tag;
+	public fun joinTag-ngToHgY (Ljava/lang/String;)Lus/tractat/kuilt/core/Tag;
 	public final fun joinerBurstSurvivesFlushThenClose ()V
 	public final fun joinerBurstToASlowConsumerStillSendingIsAnInOrderPrefix ()V
 	public abstract fun joinerRosterOrigin ()Lus/tractat/kuilt/conformance/JoinerRosterOrigin;
@@ -674,6 +1020,61 @@ public abstract class us/tractat/kuilt/conformance/SeamConformanceSuite {
 	public final fun wovenSeamCapabilityIsHonest ()V
 }
 
+public abstract interface class us/tractat/kuilt/conformance/TwoPersonaCapture {
+}
+
+public final class us/tractat/kuilt/conformance/TwoPersonaCapture$Supported : us/tractat/kuilt/conformance/TwoPersonaCapture {
+	public fun <init> (Lus/tractat/kuilt/conformance/TwoPersonaRig;)V
+	public final fun component1 ()Lus/tractat/kuilt/conformance/TwoPersonaRig;
+	public final fun copy (Lus/tractat/kuilt/conformance/TwoPersonaRig;)Lus/tractat/kuilt/conformance/TwoPersonaCapture$Supported;
+	public static synthetic fun copy$default (Lus/tractat/kuilt/conformance/TwoPersonaCapture$Supported;Lus/tractat/kuilt/conformance/TwoPersonaRig;ILjava/lang/Object;)Lus/tractat/kuilt/conformance/TwoPersonaCapture$Supported;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getRig ()Lus/tractat/kuilt/conformance/TwoPersonaRig;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/conformance/TwoPersonaCapture$Unsupported : us/tractat/kuilt/conformance/TwoPersonaCapture {
+	public fun <init> (Ljava/lang/String;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun copy (Ljava/lang/String;)Lus/tractat/kuilt/conformance/TwoPersonaCapture$Unsupported;
+	public static synthetic fun copy$default (Lus/tractat/kuilt/conformance/TwoPersonaCapture$Unsupported;Ljava/lang/String;ILjava/lang/Object;)Lus/tractat/kuilt/conformance/TwoPersonaCapture$Unsupported;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getTrackingUrl ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public abstract interface class us/tractat/kuilt/conformance/TwoPersonaRig {
+	public abstract fun drop (Lus/tractat/kuilt/conformance/TwoPersonaRole;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public abstract fun getAsPersonaA ()Lus/tractat/kuilt/session/RoomFactory;
+	public abstract fun getAsPersonaB ()Lus/tractat/kuilt/session/RoomFactory;
+	public abstract fun getHostOne ()Lus/tractat/kuilt/session/RoomFactory;
+	public abstract fun getHostTwo ()Lus/tractat/kuilt/session/RoomFactory;
+	public abstract fun getJoinOne ()Lus/tractat/kuilt/core/Tag;
+	public abstract fun getJoinTwo ()Lus/tractat/kuilt/core/Tag;
+	public abstract fun getPatternOne ()Lus/tractat/kuilt/core/Pattern;
+	public abstract fun getPatternTwo ()Lus/tractat/kuilt/core/Pattern;
+	public abstract fun getPersonaA ()Lus/tractat/kuilt/identity/PersonaId;
+	public abstract fun getPersonaB ()Lus/tractat/kuilt/identity/PersonaId;
+	public abstract fun getUnrelated ()Lus/tractat/kuilt/session/RoomFactory;
+	public abstract fun heals (Lus/tractat/kuilt/conformance/TwoPersonaRole;)I
+	public abstract fun heldByTheDevice (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public abstract fun restore (Lus/tractat/kuilt/conformance/TwoPersonaRole;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public abstract fun sentAsA ()Ljava/util/List;
+	public abstract fun sentAsB ()Ljava/util/List;
+	public abstract fun sentByUnrelated ()Ljava/util/List;
+}
+
+public final class us/tractat/kuilt/conformance/TwoPersonaRole : java/lang/Enum {
+	public static final field PersonaA Lus/tractat/kuilt/conformance/TwoPersonaRole;
+	public static final field PersonaB Lus/tractat/kuilt/conformance/TwoPersonaRole;
+	public static final field Unrelated Lus/tractat/kuilt/conformance/TwoPersonaRole;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lus/tractat/kuilt/conformance/TwoPersonaRole;
+	public static fun values ()[Lus/tractat/kuilt/conformance/TwoPersonaRole;
+}
+
 public abstract class us/tractat/kuilt/conformance/WireCodecConformanceSuite {
 	public fun <init> ()V
 	protected abstract fun decode ([B)Ljava/lang/Object;
@@ -701,149 +1102,5 @@ public final class us/tractat/kuilt/conformance/WireRejectionMode : java/lang/En
 	public static fun getEntries ()Lkotlin/enums/EnumEntries;
 	public static fun valueOf (Ljava/lang/String;)Lus/tractat/kuilt/conformance/WireRejectionMode;
 	public static fun values ()[Lus/tractat/kuilt/conformance/WireRejectionMode;
-}
-
-public final class us/tractat/kuilt/conformance/lattice/CodecReport {
-	public fun <init> (IJJJJJ)V
-	public final fun getAbsorbingJoinPairs ()J
-	public final fun getDistinctEncodings ()J
-	public final fun getDistinctStates ()J
-	public final fun getJoinPairs ()J
-	public final fun getSeeds ()I
-	public final fun getStates ()J
-	public final fun plus (Lus/tractat/kuilt/conformance/lattice/CodecReport;)Lus/tractat/kuilt/conformance/lattice/CodecReport;
-	public fun toString ()Ljava/lang/String;
-}
-
-public abstract class us/tractat/kuilt/conformance/lattice/CompactableLatticeLawSuite : us/tractat/kuilt/conformance/lattice/LatticeLawSuite {
-	public fun <init> ()V
-	public final fun compactionIsReachedAndBigEnoughToDiscriminate ()V
-	public abstract fun getCompactionFloors ()Lus/tractat/kuilt/conformance/lattice/CompactionFloors;
-}
-
-public final class us/tractat/kuilt/conformance/lattice/CompactionCoverage {
-	public fun <init> ()V
-	public fun <init> (IIII)V
-	public synthetic fun <init> (IIIIILkotlin/jvm/internal/DefaultConstructorMarker;)V
-	public final fun getPostMergeMaxDroppedInOneStep ()I
-	public final fun getPostMergeRunsWithCompaction ()I
-	public final fun getPreMergeRunsWithTwoOrMoreCompacting ()I
-	public final fun getRuns ()I
-	public fun toString ()Ljava/lang/String;
-}
-
-public final class us/tractat/kuilt/conformance/lattice/CompactionFloors {
-	public fun <init> (III)V
-	public final fun getPostMergeMaxDroppedInOneStep ()I
-	public final fun getPostMergeRunsWithCompaction ()I
-	public final fun getPreMergeRunsWithTwoOrMoreCompacting ()I
-}
-
-public final class us/tractat/kuilt/conformance/lattice/CompactionStep {
-	public fun <init> (Ljava/lang/Object;I)V
-	public final fun getDroppedCount ()I
-	public final fun getState ()Ljava/lang/Object;
-}
-
-public abstract interface class us/tractat/kuilt/conformance/lattice/CrdtCompactor {
-	public abstract fun compactOnce (Ljava/lang/Object;Lus/tractat/kuilt/crdt/VersionVector;Lus/tractat/kuilt/crdt/VersionVector;Lus/tractat/kuilt/crdt/VersionVector;)Lus/tractat/kuilt/conformance/lattice/CompactionStep;
-}
-
-public final class us/tractat/kuilt/conformance/lattice/LatticeLawHarness {
-	public fun <init> (Lus/tractat/kuilt/crdt/Quilted;Ljava/util/List;Lkotlinx/serialization/KSerializer;Ljava/util/List;Lus/tractat/kuilt/conformance/lattice/VacuityFloors;IILus/tractat/kuilt/conformance/lattice/CrdtCompactor;)V
-	public synthetic fun <init> (Lus/tractat/kuilt/crdt/Quilted;Ljava/util/List;Lkotlinx/serialization/KSerializer;Ljava/util/List;Lus/tractat/kuilt/conformance/lattice/VacuityFloors;IILus/tractat/kuilt/conformance/lattice/CrdtCompactor;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
-	public fun <init> (Lus/tractat/kuilt/crdt/Quilted;Lus/tractat/kuilt/conformance/lattice/OperationGenerator;Lkotlinx/serialization/KSerializer;II)V
-	public synthetic fun <init> (Lus/tractat/kuilt/crdt/Quilted;Lus/tractat/kuilt/conformance/lattice/OperationGenerator;Lkotlinx/serialization/KSerializer;IIILkotlin/jvm/internal/DefaultConstructorMarker;)V
-	public final fun checkVacuityFloors (Lkotlin/ranges/LongRange;)Lus/tractat/kuilt/conformance/lattice/VacuityReport;
-	public final fun getAlphabet ()Ljava/util/List;
-	public final fun getCompactionCoverage ()Lus/tractat/kuilt/conformance/lattice/CompactionCoverage;
-	public final fun getCompactor ()Lus/tractat/kuilt/conformance/lattice/CrdtCompactor;
-	public final fun getCriticalShapes ()Ljava/util/List;
-	public final fun getFloors ()Lus/tractat/kuilt/conformance/lattice/VacuityFloors;
-	public final fun getGen ()Lus/tractat/kuilt/conformance/lattice/OperationGenerator;
-	public final fun getInitial ()Lus/tractat/kuilt/crdt/Quilted;
-	public final fun getOpsPerReplica ()I
-	public final fun getReplicaCount ()I
-	public final fun getSerializer ()Lkotlinx/serialization/KSerializer;
-	public final fun measureVacuity (Lkotlin/ranges/LongRange;)Lus/tractat/kuilt/conformance/lattice/VacuityReport;
-	public final fun run (J)Lus/tractat/kuilt/crdt/Quilted;
-	public final fun runAssociativeLaws (J)V
-	public final fun runAssociativeLawsSeeds (Lkotlin/ranges/LongRange;)V
-	public final fun runCodecLaws (J)Lus/tractat/kuilt/conformance/lattice/CodecReport;
-	public final fun runCodecLawsSeeds (Lkotlin/ranges/LongRange;)Lus/tractat/kuilt/conformance/lattice/CodecReport;
-	public final fun runExhaustiveSmall ()I
-	public final fun runOtherJoinLaws (J)V
-	public final fun runOtherJoinLawsSeeds (Lkotlin/ranges/LongRange;)V
-	public final fun runSeeds (Lkotlin/ranges/LongRange;)Ljava/util/List;
-}
-
-public abstract class us/tractat/kuilt/conformance/lattice/LatticeLawSuite {
-	public fun <init> ()V
-	public final fun associativeJoinLawsHoldOverEveryShortWord ()V
-	public final fun associativeJoinLawsHoldOverLowerSeeds ()V
-	public final fun associativeJoinLawsHoldOverUpperSeeds ()V
-	public final fun convergesAcrossSeeds ()V
-	public final fun convergesAtSeedZero ()V
-	public final fun decodedStateJoinsIdenticallyToTheOriginal ()V
-	public final fun generatorIsNotVacuous ()V
-	public final fun joinCommutesAbsorbsAndIsIdempotent ()V
-	public abstract fun newHarness ()Lus/tractat/kuilt/conformance/lattice/LatticeLawHarness;
-}
-
-public final class us/tractat/kuilt/conformance/lattice/LatticeOp {
-	public fun <init> (Ljava/lang/String;Lus/tractat/kuilt/conformance/lattice/OpKind;Lkotlin/jvm/functions/Function3;)V
-	public final fun getApply ()Lkotlin/jvm/functions/Function3;
-	public final fun getKind ()Lus/tractat/kuilt/conformance/lattice/OpKind;
-	public final fun getName ()Ljava/lang/String;
-	public fun toString ()Ljava/lang/String;
-}
-
-public final class us/tractat/kuilt/conformance/lattice/LatticeOpKt {
-	public static final fun defaultCriticalShapes (Ljava/util/List;)Ljava/util/List;
-}
-
-public final class us/tractat/kuilt/conformance/lattice/OpKind : java/lang/Enum {
-	public static final field ASSERT Lus/tractat/kuilt/conformance/lattice/OpKind;
-	public static final field RETIRE Lus/tractat/kuilt/conformance/lattice/OpKind;
-	public static fun getEntries ()Lkotlin/enums/EnumEntries;
-	public static fun valueOf (Ljava/lang/String;)Lus/tractat/kuilt/conformance/lattice/OpKind;
-	public static fun values ()[Lus/tractat/kuilt/conformance/lattice/OpKind;
-}
-
-public abstract interface class us/tractat/kuilt/conformance/lattice/OperationGenerator {
-	public abstract fun applyRandomOp (Ljava/lang/Object;ILkotlin/random/Random;)Ljava/lang/Object;
-}
-
-public final class us/tractat/kuilt/conformance/lattice/VacuityFloors {
-	public static final field Companion Lus/tractat/kuilt/conformance/lattice/VacuityFloors$Companion;
-	public fun <init> ()V
-	public fun <init> (DDDDZ)V
-	public synthetic fun <init> (DDDDZILkotlin/jvm/internal/DefaultConstructorMarker;)V
-	public final fun getConcurrentPairs ()D
-	public final fun getEffectiveRetireSteps ()D
-	public final fun getMaxNoOpSteps ()D
-	public final fun getStrictAncestorPairs ()D
-	public final fun getTotalOrder ()Z
-}
-
-public final class us/tractat/kuilt/conformance/lattice/VacuityFloors$Companion {
-	public final fun getDEFAULT ()Lus/tractat/kuilt/conformance/lattice/VacuityFloors;
-	public final fun getNOTHING_TO_RETIRE ()Lus/tractat/kuilt/conformance/lattice/VacuityFloors;
-}
-
-public final class us/tractat/kuilt/conformance/lattice/VacuityReport {
-	public fun <init> (JJJIIILus/tractat/kuilt/conformance/lattice/VacuityFloors;)V
-	public final fun getConcurrentPairs ()J
-	public final fun getConcurrentRate ()D
-	public final fun getEffectiveRetireRate ()D
-	public final fun getEffectiveRetireSteps ()I
-	public final fun getFloors ()Lus/tractat/kuilt/conformance/lattice/VacuityFloors;
-	public final fun getNoOpRate ()D
-	public final fun getNoOpSteps ()I
-	public final fun getPairs ()J
-	public final fun getSteps ()I
-	public final fun getStrictAncestorPairs ()J
-	public final fun getStrictAncestorRate ()D
-	public fun toString ()Ljava/lang/String;
 }
 

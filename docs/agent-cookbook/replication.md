@@ -217,6 +217,9 @@ internal fun sampleQuilterSetup() = runTest(
         messageSerializer = QuiltMessage.serializer(GCounter.serializer()),
         scope = backgroundScope,
         config = cfg,
+        // Under runTest, read the test's clock and a seeded random, never the real ones.
+        clock = MonotonicMillis { testScheduler.currentTime },
+        random = Random(seed = 1),
     )
 
     // Apply a mutation — the delta is broadcast to all current peers automatically.
@@ -261,6 +264,26 @@ Use plain `mutate { … }` when the transform always writes.
 
 It promises the frame was **handed to the seam**, not delivered. A send that failed, or that was cancelled because the seam tore or someone else closed the replica, also counts as finished, and a seam's own close may still drop what it accepted.
 
+**Intent:** a type that wraps a `Quilter` and takes a clock of its own. You are about to build a default from `TimeSource.Monotonic`.
+**Primitive:** `MonotonicMillis.System`, the very object `Quilter`'s own defaults name. Default your parameter to it and pass it on; a copy reads the same time but is a different object, so a check that recognises the default clock by identity cannot see through your wrapper. Treat a `random` parameter the same way, defaulting it to `Random.Default`. Under a `TestDispatcher`, inject `MonotonicMillis { testScheduler.currentTime }` and a seeded `Random`: the defaults read real time and draw differently on every run, and `Quilter` throws at construction when it finds either, naming what to inject, whatever `QuilterConfig` says (`expectVirtualTime` and `strictTestGuard` govern only the separate dispatcher warning).
+
+<!-- verbatim from kuilt-quilter/src/commonSamples/kotlin/us/tractat/kuilt/quilter/QuilterSamples.kt#sampleForwardDefaultClock -->
+```kotlin
+    class Scoreboard(
+        seam: us.tractat.kuilt.core.Seam,
+        scope: kotlinx.coroutines.CoroutineScope,
+        clock: MonotonicMillis = MonotonicMillis.System, // forward kuilt's default, don't rebuild it
+        random: Random = Random.Default,                 // the same holds for the random
+    ) {
+        val points = Quilter(
+            seam, GCounter.ZERO, GCounter.serializer(), scope,
+            config = QuilterConfig(expectVirtualTime = true),
+            clock = clock,
+            random = random,
+        )
+    }
+```
+
 **Intent:** two guests in the same room never see each other's updates — a `Quilter` between two joiners never converges, one peer's messages reach the host and stop, or a co-member is in the roster but every send to it fails. Typically on Multipeer, a WebSocket hub, or any "everybody connects to the host" wiring. Not on Nearby, whose host admits one guest and stops advertising, so a second guest never gets into the room.
 **Primitive:** `Room.channel(id)` — and then nothing. The room relays through the host for you (#1994); don't build a forwarding protocol, and don't reach past the room to the raw fabric `Seam`.
 
@@ -272,13 +295,15 @@ A live room refuses raw payloads that match a reserved protocol prefix with `Res
 
 <!-- verbatim from kuilt-session/src/commonTest/kotlin/us/tractat/kuilt/session/StarQuilterConvergenceTest.kt#setReplicator -->
 ```kotlin
-private fun setReplicator(room: Room, scope: CoroutineScope): Quilter<GSet<String>> = Quilter(
+private fun setReplicator(room: Room, scope: CoroutineScope, clock: MonotonicMillis, random: Random): Quilter<GSet<String>> = Quilter(
     replica = ReplicaId(room.selfId.value),
     seam = room.channel("star-set"),
     initial = GSet.empty(),
     messageSerializer = QuiltMessage.serializer(GSet.serializer(String.serializer())),
     scope = scope,
     config = quilterConfig,
+    clock = clock,
+    random = random,
 )
 ```
 
@@ -533,13 +558,14 @@ val quilters = gossips.mapIndexed { i, gossip ->
         scope = backgroundScope,
         config = quilterCfg,
         deltaTargets = { gossip.activePeers.value },
+        clock = MonotonicMillis { testScheduler.currentTime },
         random = Random(100 + i),
     )
 }
 ```
 
-(`mesh.seams` there is just the seams you already have; the zeroed jitter and hour-scale heartbeats
-are what make that test deterministic — production takes the defaults.)
+(`mesh.seams` there is just the seams you already have; the zeroed jitter, hour-scale heartbeats
+and virtual-time `clock` are what make that test deterministic — production takes the defaults.)
 
 **Two views, answering different questions.** `activePeers` is the ~k neighbours this peer exchanges
 updates with, and is what `deltaTargets` should point at so the GC watermark tracks *those* acks
@@ -688,6 +714,50 @@ came in: `seal` and `open` throw `SealedBoxException`, and the key decoders (`Se
 `SealPrivateKey.decodePkcs8`) throw `IllegalArgumentException`. Neither message ever quotes your
 bytes. A platform whose cryptography cannot run at all (no `crypto.subtle` on an insecure origin),
 or a process that replaced the platform random source, fails with `IllegalStateException`.
+
+## Counting past what a Long holds
+
+**Intent:** a total that must never quietly go wrong — a quota, a running clock, a counter every
+device adds to — or a fraction compared by cross-multiplying. You are about to write `a + b` and hope,
+reach for `Math.addExact` (JVM only), or compare `a * d` against `c * b` with nothing checking that
+either product fits.
+**Primitive:** `:kuilt-math`. `Long.plusOrNull`/`minusOrNull`/`timesOrNull`/`negateOrNull` answer
+`null` where Kotlin's operators wrap; `Long.timesWide` and `compareProducts` form a product exactly
+in an `Int128`; `mulDiv(a, b, divisor, rounding)` divides that product, so only the quotient has to
+fit, and makes you choose `Rounding.FLOOR` or `Rounding.CEILING`.
+`WideSum` is an exact running sum of `Long`s or `Int128`s that refuses (`ArithmeticException`) rather
+than wraps once it leaves 128 bits, so a partial sum may pass `Long.MAX_VALUE` and come back.
+
+<!-- verbatim from kuilt-math/src/commonSamples/kotlin/us/tractat/kuilt/math/Samples.kt#sampleWideSum -->
+```kotlin
+val total = WideSum()
+total.add(Long.MAX_VALUE)
+total.add(Long.MAX_VALUE) // the partial sum has left Long; nothing is lost
+total.sub(Long.MAX_VALUE)
+assertEquals(Long.MAX_VALUE, total.toInt128().toLongOrNull())
+
+// Two of the widest products leave 128 bits: refused, never wrapped, and the total is kept.
+val products = WideSum()
+products.add(Long.MIN_VALUE.timesWide(Long.MIN_VALUE))
+assertFailsWith<ArithmeticException> { products.add(Long.MIN_VALUE.timesWide(Long.MIN_VALUE)) }
+assertEquals(Long.MIN_VALUE.timesWide(Long.MIN_VALUE), products.toInt128())
+```
+
+<!-- verbatim from kuilt-math/src/commonSamples/kotlin/us/tractat/kuilt/math/Samples.kt#sampleMulDiv -->
+```kotlin
+val big = 1L shl 62
+// big · 4 overflows a Long, but big · 4 / 8 = 2⁶¹ does not, and mulDiv only needs the answer to fit.
+assertEquals(1L shl 61, mulDiv(big, 4L, 8L, Rounding.FLOOR))
+assertEquals(3L, mulDiv(7L, 1L, 2L, Rounding.FLOOR))
+assertEquals(4L, mulDiv(7L, 1L, 2L, Rounding.CEILING))
+assertNull(mulDiv(Long.MAX_VALUE, 2L, 1L, Rounding.FLOOR))
+```
+
+Pick the rounding by asking which side may be wrong: round a share **down** so you never hand out
+more than you hold, round a newcomer's position **up** so it never starts ahead of those already
+waiting. A stored value that keeps an exact fraction of other exact fractions grows its denominator
+on every step; round it to a fixed grid when you store it, and keep the exact arithmetic for the
+comparisons. Identical bits on the JVM, Native and wasmJs; no floating point and no `BigInteger`.
 
 ## Dedup
 

@@ -46,9 +46,17 @@ class InMemoryLoomConformanceTest : SeamConformanceSuite() {
 
 `RoomConformanceSuite` follows the same shape for membership-aware `Room`
 implementations, binding a `RoomFactory` through `newHarness` instead of
-`newLoomPair`. Its required `newResumeHarness` hook observes the host verdict and
-joiner send attempts so the resume properties can check exact reply codes and
-prove that a left joiner answers locally.
+`newLoomPair`. Its required `newReturnHarness` hook binds the return rows: a
+`ReturnHarness` whose devices can drop, heal, die and relaunch, so each row
+checks that a device comes back by itself. A harness that cannot reach its
+links returns `ReturnFixture.Unsupported` with the issue that tracks the gap.
+Inside the harness, two hooks reach what no honest device sends:
+`PassPlanting` puts a forged pass into a device's Proof, and `ReusedIdLaunch`
+starts a process under an id a newer one took over. A harness over a real
+fabric declares either one `Unsupported` rather than build a forging path. A
+third, `RenewalLoss`, makes a device's link lose the pass renewals its host
+sends while carrying everything else, so the rows reach a device holding an
+older pass than the one its host signed last.
 
 ## The cluster harness
 
@@ -100,7 +108,11 @@ rather than fails:
    `StandardTestDispatcher`, but the *duration* each node waits is still an RNG draw.
    `MultiNodeRaftSim` seeds `Random(baseSeed + nodeIndex)` per node so timeouts differ
    and a leader actually wins the race. Identical seeds ⇒ split-vote storm ⇒ no leader
-   ⇒ hang.
+   ⇒ hang. A restart gets a fresh seed, still derived from `baseSeed`, the node and its
+   start count, so a `ClientIdentity.Auto` node comes back under a new client id as a
+   real process would (#3425). The sim picks that seed, not the factory: a custom
+   `nodeFactory` is handed a `NodeStart` and seeds `RaftConfig.random` from its
+   `random`, so it restarts exactly as the default does (#3659).
 4. **Node coroutines on `backgroundScope`.** The infinite loops must be cancelled at
    teardown, or `runTest` reports `UncompletedCoroutinesError`.
 

@@ -36,6 +36,7 @@ import us.tractat.kuilt.heddle.PolicyConfig
 import us.tractat.kuilt.heddle.Weight
 import us.tractat.kuilt.heddle.heddleGoverned
 import us.tractat.kuilt.heddle.heddleStatic
+import us.tractat.kuilt.quilter.MonotonicMillis
 import us.tractat.kuilt.raft.NodeId
 import us.tractat.kuilt.raft.RaftRole
 import us.tractat.kuilt.raft.test.FakeRaftNode
@@ -138,6 +139,7 @@ class HeddleAdmissionControlTest {
     private fun CoroutineScope.fairShareNode(
         seam: Seam,
         clock: () -> Instant,
+        replicationClock: MonotonicMillis,
         mint: Long,
         seed: Int,
     ): HeddleNode {
@@ -149,6 +151,7 @@ class HeddleAdmissionControlTest {
             mint = mapOf(self to mint),
             topology = threeToOneTopology(),
             clock = clock,
+            replicationClock = replicationClock,
             config = heddleConfig(seed),
             epoch = 0L,
         )
@@ -167,7 +170,7 @@ class HeddleAdmissionControlTest {
         val mint = 40L // 3:1 → 30 to laneA, 10 to laneB
         val heddleSeam = InMemoryLoom().host(Pattern("h6-heddle-3to1"))
         val clock = schedulerClock(testScheduler)
-        val heddle = backgroundScope.fairShareNode(heddleSeam, clock, mint = mint, seed = 7)
+        val heddle = backgroundScope.fairShareNode(heddleSeam, clock, MonotonicMillis { testScheduler.currentTime }, mint = mint, seed = 7)
 
         val holdingsA = heddle.ledger.value.holdings(laneA, heddle.self)
         val holdingsB = heddle.ledger.value.holdings(laneB, heddle.self)
@@ -188,6 +191,7 @@ class HeddleAdmissionControlTest {
             registry = recordingRegistry(recorder),
             admissionControl = HeddleAdmissionControl(heddle),
             epoch = 0L,
+            replicationClock = MonotonicMillis { testScheduler.currentTime },
         )
 
         // Enqueue more tasks than either lane can afford — the surplus must DEFER, not run.
@@ -241,7 +245,7 @@ class HeddleAdmissionControlTest {
 
             // Arm A: gated by a fair-share node. Untagged tasks must bypass it entirely.
             val heddleSeam = InMemoryLoom().host(Pattern("h6-untagged-heddle"))
-            val heddle = backgroundScope.fairShareNode(heddleSeam, clock, mint = 40L, seed = 11)
+            val heddle = backgroundScope.fairShareNode(heddleSeam, clock, MonotonicMillis { testScheduler.currentTime }, mint = 40L, seed = 11)
             val ledgerBefore = heddle.ledger.value
             val gatedDone = runUntaggedWorkload(clock, ids, HeddleAdmissionControl(heddle))
             val ledgerAfter = heddle.ledger.value
@@ -275,6 +279,7 @@ class HeddleAdmissionControlTest {
             registry = recordingRegistry(recorder),
             admissionControl = admission,
             epoch = 0L,
+            replicationClock = MonotonicMillis { testScheduler.currentTime },
         )
         ids.forEach { node.enqueue(it, it.descriptor()) } // no .inLane → Lane.ROOT
         drainAntiEntropy(warpQuilterConfig.antiEntropyInterval, rounds = 5, settleWindow = 0.milliseconds)
@@ -319,7 +324,7 @@ class HeddleAdmissionControlTest {
     fun freePathIssuesZeroConsensusMessages() = runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
         val clock = schedulerClock(testScheduler)
         val heddleSeam = InMemoryLoom().host(Pattern("h6-zeroconsensus-heddle"))
-        val heddle = backgroundScope.fairShareNode(heddleSeam, clock, mint = 40L, seed = 3)
+        val heddle = backgroundScope.fairShareNode(heddleSeam, clock, MonotonicMillis { testScheduler.currentTime }, mint = 40L, seed = 3)
 
         val warpSeam = InMemoryLoom().host(Pattern("h6-zeroconsensus-warp"))
         val counting = CountingSeam(warpSeam)
@@ -337,6 +342,7 @@ class HeddleAdmissionControlTest {
             admissionControl = HeddleAdmissionControl(heddle),
             raftNode = null, // free path only — no consensus engine exists
             epoch = 0L,
+            replicationClock = MonotonicMillis { testScheduler.currentTime },
         )
 
         repeat(30) { i -> node.enqueue(TaskId("t-$i"), TaskId("t-$i").descriptor().inLane("laneA")) }
@@ -378,6 +384,7 @@ class HeddleAdmissionControlTest {
             raft = raft,
             root = root,
             clock = clock,
+            replicationClock = MonotonicMillis { testScheduler.currentTime },
             config = heddleConfig(seed = 5),
             incarnation = "boot-governed-compose",
             epoch = 0L,
@@ -420,6 +427,7 @@ class HeddleAdmissionControlTest {
             registry = recordingRegistry(recorder),
             admissionControl = HeddleAdmissionControl(governed),
             epoch = 0L,
+            replicationClock = MonotonicMillis { testScheduler.currentTime },
         )
 
         val perLane = 80

@@ -14,6 +14,7 @@ import kotlinx.serialization.cbor.Cbor
 import us.tractat.kuilt.core.InMemoryLoom
 import us.tractat.kuilt.core.InMemoryTag
 import us.tractat.kuilt.core.Pattern
+import us.tractat.kuilt.quilter.MonotonicMillis
 import us.tractat.kuilt.raft.Committed
 import us.tractat.kuilt.raft.NodeId
 import us.tractat.kuilt.raft.RaftNode
@@ -21,6 +22,7 @@ import us.tractat.kuilt.raft.RaftRole
 import us.tractat.kuilt.raft.test.FakeRaftNode
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import us.tractat.kuilt.test.assertAll
+import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -69,6 +71,8 @@ class ConsensusPlacementTest {
             raftConfig = fastRaftConfig(seed = 1L),
             clock = inertTestClock,
             placement = ConsensusPlacement.preBuilt(fake),
+            presenceClock = MonotonicMillis { testScheduler.currentTime },
+            presenceRandom = Random(1L),
         )
 
         assertSame<RaftNode>(fake, session.node)
@@ -219,13 +223,15 @@ class ConsensusPlacementTest {
                 raftConfig = fastRaftConfig(seed = 1L),
                 clock = inertTestClock,
                 placement = placement,
+                presenceClock = MonotonicMillis { testScheduler.currentTime },
+                presenceRandom = Random(1L),
             )
         }
         assertFailsWith<IllegalArgumentException> {
-            backgroundScope.gameJoin(seam, raftConfig = fastRaftConfig(seed = 2L), placement = placement)
+            backgroundScope.gameJoin(seam, raftConfig = fastRaftConfig(seed = 2L), placement = placement, presenceClock = MonotonicMillis { testScheduler.currentTime }, presenceRandom = Random(2L))
         }
         assertFailsWith<IllegalArgumentException> {
-            backgroundScope.gameSpectate(seam, raftConfig = fastRaftConfig(seed = 3L), placement = placement)
+            backgroundScope.gameSpectate(seam, raftConfig = fastRaftConfig(seed = 3L), placement = placement, presenceClock = MonotonicMillis { testScheduler.currentTime }, presenceRandom = Random(3L))
         }
     }
 

@@ -10,13 +10,13 @@ testImplementation("us.tractat.kuilt:kuilt-session-test:<version>")
 
 ```kotlin
 val room = FakeRoom()   // selfId=PeerId("self"), Host role, empty roster
-room.addMember(Member(PeerId("alice"), MemberIdentity("alice", "alice"), Liveness.Connected))
+room.addMember(Member(PeerId("alice"), MemberIdentity("alice", "alice"), DeviceKey.generate().id, Liveness.Connected))
 room.deliver(PeerId("alice"), byteArrayOf(1, 2, 3))
 val frame = room.incoming.first()
 // frame.sender == PeerId("alice")
 ```
 
-Lifecycle helpers: `leave(reason)` (idempotent; silences subsequent sends).
+Lifecycle helpers: `leave(reason)` (idempotent; silences subsequent sends and tears every channel view), `tearSeam(reason)` (a transport tear; the first tear's reason stands).
 
 Roster helpers: `addMember(member)`, `removeMember(peerId, reason)`.
 
@@ -26,11 +26,7 @@ Event helpers: `openWindow(peerId, expiresAt)`, `emitResumed(peerId)`, `hostLost
 
 Outgoing inspection: `room.broadcasts: List<ByteArray>`, `room.directed: List<Pair<PeerId, ByteArray>>`.
 
-Resume: `room.resumeResult = ResumeResult.Refused("resume-window-expired", RejectCode.ResumeWindowExpired)`
-  — override the value returned by `resume()`. Typed `ResumeResult.JoinerOutcome`, so a fake cannot
-  hand back a host-side verdict, and a refusal has to name the code it is refusing with.
-
-State helpers: `setRole(role)`, `setResumeToken(token)`.
+State helpers: `setRole(role)`, `setRoomId(roomId)`.
 
 ## fakeRoomPair — wired two-room scenario
 
@@ -47,9 +43,24 @@ Each side's roster is seeded with the other as a `Liveness.Connected` member. `b
 
 ```kotlin
 val factory = FakeRoomFactory()
-val room = factory.host(Pattern("alice"))
+val room = factory.host(Pattern("alice"), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), PersonaCache.inMemory(64)))
 // room.selfId == PeerId("alice"), room.role.value == SessionRole.Host
 ```
+
+## admissionRequest — test your AdmissionPolicy without a room
+
+```kotlin
+@OptIn(AdmissionTestApi::class)
+class MyPolicyTest {
+    @Test
+    fun refusesTheBlocked() = runTest {
+        val decision = myPolicy.decide(admissionRequest(blockedKey, displayName = "Mallory"))
+        assertEquals(AdmissionDecision.Reject(RejectCode.Unknown("blocked")), decision)
+    }
+}
+```
+
+In production only the room builds an `AdmissionRequest`, once the joiner has proved it holds the key. `admissionRequest` skips that proof, which is why it sits behind `@AdmissionTestApi` (`ERROR`-level opt-in, no stability promise). Opt in where you test, never module-wide in production code.
 
 ## Why this module
 

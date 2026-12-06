@@ -209,6 +209,26 @@ public suspend fun flushWithinSample(timeout: Duration, queueDrained: Completabl
 
 Report `Drained` only when a close after it goes out behind the frames, so it cannot be what throws them away on this device. If your `send` returns only once the frame is handed over, that is true at once: answer `Drained`, or `Failed` after a close. Otherwise ask the transport to wait. If the transport can drop a queued frame without saying so, as an OkHttp WebSocket session does, keep `Unsupported`. A decorator with no queue of its own delegates, and class delegation already does; one with a queue drains it first. To hold your fabric to it, take a `FlushFixture` arm in its `SeamConformanceSuite` harness. Only `FlushFixture.Holdable` can prove a flush waits, so prefer it where a test can reach the point a send blocks.
 
+## A Mac and an iPhone in one room
+
+**Intent:** a desktop JVM build on a Mac has to join the same nearby room as a phone, and you are about
+to keep Multipeer for the desktop alone, run a WebSocket relay just for it, or wrap the dylib by hand.
+**Primitive:** `appleNwLoom(serviceType, roomKey)` (`:kuilt-nw`). The Apple targets and the desktop JVM
+each have one, with the same parameters, so the wiring is the same on both; on the JVM it drives the
+bundled `libkuilt.dylib`. Pass the loom to `SeamRoomFactory.electLobby` and both builds run one host
+election:
+
+<!-- verbatim from kuilt-nw/src/commonSamples/kotlin/us/tractat/kuilt/nw/samples/NwLoomSamples.kt#electOneLobbyOnDesktopAndPhone -->
+```kotlin
+val loom = appleNwLoom("_kuilt._tcp", roomCode)
+if (loom.availability() is FabricAvailability.Unavailable) return null
+return roomFactoryOver(loom).electLobby(Pattern("quick-play", roomKey = roomCode), priority = 0)
+```
+
+The room code is the TLS key, so a peer with another code never connects. The desktop loom is
+`darwin-aarch64` only: on another JVM it reports `Unavailable` and a weave on it throws, which is the
+cue to offer another fabric. Launch the JVM with `--enable-native-access=ALL-UNNAMED`.
+
 ## A cancelled dial
 
 **Intent:** you are opening a WebSocket with Ktor's `webSocketSession`, or you wrote a wrapper to stop
@@ -246,6 +266,276 @@ Ktor turns the request timeout off for a WebSocket request, and a socket timeout
 session that has gone idle.
 
 The same promise is what `Loom.weave` asks of any fabric: see its KDoc if you are writing one.
+
+## Proving the device's key on every dial
+
+**Intent:** a server wants to know which device is knocking before a room starts, and the request
+carries nothing but a URL: a browser's WebSocket upgrade, or a plain HTTP call. You are about to put
+a signed token in the query, cache one proof for the life of the app, or read the issuer or the
+origin to sign for out of the server's answer.
+**Primitive:** `DeviceProofDialer` (`:kuilt-websocket`, every target), passed to `KtorMeshClientLoom`
+or `KtorClientLoom` as the `weft`. Each `dialContext(url)` call fetches a fresh nonce, signs a
+`DeviceProof` for the origin and path of `url` with the device's own key, and answers the
+`WebSocketDialContext` that carries it as `kuilt-proof`, with the named issuer's pass as
+`kuilt-pass`.
+
+<!-- verbatim from kuilt-websocket/src/commonSamples/kotlin/us/tractat/kuilt/websocket/WebSocketSamples.kt#sampleDeviceProofDialer -->
+```kotlin
+internal suspend fun sampleDeviceProofDialer() {
+    // The device, and the pass the board's host gave it last time.
+    val store = InMemoryDeviceKeyStore()
+    val host = DeviceKey.generate()
+    store.keepGrant(Grant.issue(host, store.deviceKey().id, GrantScope.AnyRoomOfIssuer, issuedAt = 0, notAfter = Grant.NO_EXPIRY))
+
+    // The app names the host whose pass to show; the server never gets to choose it.
+    // fetchNonce is a GET to the server's nonce route, base64url-decoded; here it is canned.
+    var fetched = 0
+    val dialer = DeviceProofDialer(store, issuer = host.id, roomId = "board-1") { _ ->
+        fetched++
+        "nonce $fetched".encodeToByteArray()
+    }
+
+    // Wire it in as the loom's weft, so every dial, reconnects too, proves the key afresh:
+    //   KtorMeshClientLoom(httpClient, weft = { dialer.dialContext("wss://boards.example/board") })
+    val first = dialer.dialContext("wss://boards.example/board")
+    val second = dialer.dialContext("wss://boards.example/board")
+    check(fetched == 2) // one nonce per dial: a replayed proof would be refused
+
+    // The proof names the origin and path dialled, wss as https, and the device's own key.
+    val proof = checkNotNull(DeviceProof.decode(DeviceProofDialer.WIRE_BASE64.decode(first.queryParams.getValue("kuilt-proof"))))
+    check(proof.audience == "https://boards.example" && proof.resource == "/board")
+    check(proof.subject == store.deviceKey().id && proof.isSignedBySubject())
+    check("kuilt-pass" in second.queryParams) // and the host's pass rides beside it
+}
+```
+
+The server spends each nonce once, so a proof that is reused is refused: a reconnect to the URL used
+last would replay itself. That is why it is a weft, which the loom runs on every dial, and never a
+value baked into the URL. The audience is the origin of the URL you pass, `ws` as `http` and `wss` as
+`https`, never anything the server sends. So a hostile server relaying a real one's nonce gets a
+proof made out to itself. The issuer is the app's to name, from the pass it was given, so a server
+cannot fish for another host's pass. Pass the URL the loom dials: each of kuilt's WebSocket client
+looms refuses a dial whose proof names another origin or path than the advertisement's URL, before
+the upgrade, so a hostile advertisement is sent neither the proof nor the pass. Pass its path already percent-encoded, `/board/caf%C3%A9` and never
+`/board/café`: the proof names the path as written and the server checks the path as sent, so
+`dialContext` refuses a path an engine would re-encode or normalise. It refuses a URL with a fragment
+too, even an empty `#`: the proof rides in a query appended after the URL, so it would land in the
+fragment, which a client never sends. The server's half is the next section.
+
+## Checking a device's key at the server
+
+**Intent:** your Ktor server must answer the dialer above: serve it nonces, check the proof on a
+plain request, and put the proven key on a hub link before the link joins the mesh. You are about
+to write a `GET` that hands out random tokens, read `kuilt-proof` out of the query by hand, check
+the proof in a route plugin before the upgrade, or ask an `AdmissionPolicy` about a hub newcomer.
+**Primitive:** `KtorDeviceProof` (`:kuilt-websocket`, JVM and Android), all over one
+`DeviceProofGate`: `Route.deviceProofNonce(gate)` serves nonces at `KtorDeviceProof.NONCE_PATH`,
+`ApplicationCall.deviceProof(gate)` answers the gate's verdict, and
+`KtorDeviceProof.principal(gate, newcomer)` is the `principalExtractor` a hub link is attested by.
+
+<!-- verbatim from kuilt-websocket/src/jvmTest/kotlin/us/tractat/kuilt/websocket/KtorDeviceProofTest.kt#aGoodUpgradePutsTheProvenKeyOnTheHubRoster -->
+```kotlin
+val source = KtorConnectionSource(
+    application,
+    HUB_PATH,
+    principalExtractor = KtorDeviceProof.principal(server.gate, { newcomers += it; false }, server.wall),
+)
+application.routing { deviceProofNonce(server.gate) }
+```
+
+A plain request asks for the verdict itself, and answers a refusal with its `refusalStatus`: 400
+for `Malformed`, 503 for `Overloaded`, 401 for the rest. A `null` verdict means the request carried
+no proof at all, so look for another credential.
+
+<!-- verbatim from kuilt-websocket/src/jvmTest/kotlin/us/tractat/kuilt/websocket/KtorDeviceProofTest.kt#anHttpCallAnswersEachStatusInTheTable -->
+```kotlin
+get(BOARD_PATH) {
+    val verdict = call.deviceProof(server.gate, server.wall)
+    when (val status = verdict?.refusalStatus) {
+        null -> call.respondText(verdict?.toString() ?: "no proof", status = HttpStatusCode.OK)
+        else -> call.respondText(verdict.toString(), status = status)
+    }
+}
+```
+
+The extractor attests a key whose pass is `GrantVerdict.Valid`, a device the server knows. Every
+other proven key is a newcomer, a revoked one included, and `newcomer` decides it: admit or refuse,
+with no pass promised, since a hub link has no `Welcome` to carry one back. An app that lets in only
+devices it knows answers `{ false }`. Give the route and the check one gate, so the route cannot
+serve nonces the check never accepts. A pass that does not decode is refused as `Malformed`, never
+read as absent. The proof is checked for the path the request came in on, so mount the source at
+the path the device dials.
+The `clock` argument on `principal` and `deviceProof` is a test hook for driving a pass's expiry;
+production passes none and gets the system clock.
+
+## A hub that proves a persona
+
+**Intent:** a device dials your hub as one of a persona's devices, and the link should carry the
+persona as well as the key. You are about to read the first WebSocket frame in your accept handler,
+parse statements out of it by hand, or put a bare persona id on the link.
+
+**Primitive:** `KtorConnectionSource`'s session-aware constructor with the session-aware
+`KtorDeviceProof.principal(gate, newcomer, graphFrameTimeout, judgements)` (`:kuilt-websocket`, JVM
+and Android). A device whose proof names a persona sends the persona's statements as its first frame,
+an empty list when the hub holds the persona already. The accept reads that one frame, has the gate
+judge the claim, and answers a `HubLinkAcceptance`: `Attest`, `Unattested`, or `Close` with a
+`HubCloseCode`.
+
+<!-- verbatim from kuilt-websocket/src/jvmTest/kotlin/us/tractat/kuilt/websocket/KtorPersonaHubAcceptTest.kt#personaSource -->
+```kotlin
+fun personaSource(
+    app: ApplicationTestBuilder,
+    path: String,
+    graphFrameTimeout: Duration = 30.seconds,
+    judgements: Semaphore = this.judgements,
+    newcomer: suspend (GrantPresenter) -> Boolean,
+): KtorConnectionSource = KtorConnectionSource(
+    app.application,
+    path,
+    DEFAULT_PING_PERIOD,
+    KtorDeviceProof.principal(gate, newcomer, graphFrameTimeout, judgements, wall),
+)
+```
+
+The principal is `HubPrincipal.of(presenter)`: `Principal(key.value)` for a device dialling as
+itself, exactly as before, and `<persona id>/<did:key>` for a persona's device. `HubPrincipal.parse`
+reads either back as a `GrantPresenter`, and `null` for any string it did not write. `newcomer` is
+asked about a `GrantPresenter`, so an app sees which persona a pass-less device proved. The
+request-only `principal(gate, newcomer)` cannot read the frame, so it leaves a persona claim
+unattested rather than attesting the bare key. The wait for the frame is required: a link that
+sends nothing is closed with `GraphTimeout`. A refused proof that names a persona is closed with
+`PersonaUnproven`, so the dialer is not left to the mesh's drop, unless the hub refused it for being
+full of spent nonces (`Overloaded`): that one is closed `Busy`, since nothing about the device was
+judged.
+
+`judgements` is one `Semaphore` for the whole hub: how many persona claims it judges at once. A
+stranger's graph can cost about a thousand signature checks, so the permits are what keep a flood
+of them from taking every core. A link's wait for a permit counts against `graphFrameTimeout`, and a
+link whose frame came but whose permit did not is closed `Busy`, so its dialer backs off.
+
+The source lowers the session's frame limit to the graph frame's bound while it decides a link, so
+Ktor refuses a longer frame before buffering it, and restores the host's limit before the mesh reads
+the link. Everything the mesh reads is bounded by the host's limit alone, and Ktor's default is
+none: set your own `maxFrameSize` when you install `WebSockets`, at the largest frame your mesh
+sends.
+
+## Dialling a hub as a persona
+
+**Intent:** the device side of the section above. The app lets a person act as one of several
+personas, and each should reach the hub as itself. You are about to send the persona's statements as
+a first frame by hand, build a new loom per persona, present whichever pass the store holds, or read
+"the handshake ran out of frames" as the hub's answer.
+
+**Primitive:** `KtorHubLinkLoom` (`:kuilt-websocket`, every target) with
+`DeviceProofDialer.hubDialContext(url, actAs, label)` as its `weft`. Each dial reads `actAs` afresh:
+`ActAs.Device` proves the device's own key, as `dialContext` does, while `ActAs.Persona` proves the
+persona's key on this device with a proof naming the persona, and the link sends the persona's
+statements first, an empty list included. The link's peer id is `KeyedPeerId(key, label)`, so each
+persona is its own peer on the hub.
+
+<!-- verbatim from kuilt-websocket/src/commonSamples/kotlin/us/tractat/kuilt/websocket/HubDialSamples.kt#samplePersonaHubDial -->
+```kotlin
+internal suspend fun samplePersonaHubDial(store: DeviceKeyStore, personas: PersonaStore) {
+    // A device with a persona of its own; the app chooses, per dial, who to dial as.
+    val work = ActAs.Persona(personas.mint(Random(1)), personas)
+    var actAs: ActAs = work
+    val host = DeviceKey.generate()
+    val dialer = DeviceProofDialer(store, issuer = host.id, roomId = "board-1") { "a fresh nonce".encodeToByteArray() }
+
+    // Wire it in as a KtorHubLinkLoom's weft: each weave reads actAs, so switching persona needs no new loom.
+    //   KtorHubLinkLoom(httpClient, dispatcher, weft = { dialer.hubDialContext(url, actAs, label = "tab-1") })
+    // The loom dials only the URL the proof names: an advertisement naming any other is refused.
+    val dial = dialer.hubDialContext("wss://boards.example/board", actAs, label = "tab-1")
+
+    // The proof is the persona's key on this device, naming the persona; the id is under that key.
+    val wire = Base64.UrlSafe.withPadding(Base64.PaddingOption.ABSENT).decode(dial.dialContext.queryParams.getValue("kuilt-proof"))
+    val proof = checkNotNull(DeviceProof.decode(wire))
+    check(proof.subject == work.persona.key.id && proof.persona == work.persona.id)
+    check(dial.peerId == KeyedPeerId(work.persona.key.id, "tab-1").peerId)
+    check(dial.sendsPersonaGraph) // the persona's statements go first on the link, before the MeshHello
+
+    // Dialling as the device itself is the same call: its own key, no persona, no first frame.
+    actAs = ActAs.Device
+    check(!dialer.hubDialContext("wss://boards.example/board", actAs, label = "tab-1").sendsPersonaGraph)
+}
+```
+
+The pass a persona dial presents is the named issuer's newest pass to that persona or to its key on
+this device, for this room: never the device's own pass, another persona's, or one a persona issued.
+A hub that closes the link with a `HubCloseCode` makes `weave` throw `HubLinkRefusedException`, whose
+`code` says what to do: `Busy` judged nothing, so back off and dial again; `PersonaUnproven` is worth
+one fresh dial, since a stale or foreign nonce or a skewed clock ends there too; `GraphMalformed` and
+`GraphTooLarge` will fail the same way again. A 1009 close on a dial that sent a graph is
+`GraphTooLarge`. A hub that cannot read the graph frame drops the link with nothing a dialer can tell
+from a later drop, so `weave` may return a seam that is already torn, and the persona's key never
+reaches its roster. One on the request-only accept attests nothing for a persona's proof; one from
+before personas attests the bare key at the upgrade, and only the graph frame going first keeps the
+link off. The loom dials only the URL its proof names, and refuses any other before the upgrade.
+`KtorMeshClientLoom` stays the loom for one fixed peer id; a hub sends its codes to persona dials
+only, so it reads none.
+
+## A hub id only its own key can claim
+
+**Intent:** your hub knows which device key each link proved, and you are about to write a
+`LinkAdmission` that compares the principal with the id the link announced, a prefix check on a
+string, or a map from key to the ids it may use. Or a link signed in as one device announced
+another device's id and took its traffic.
+
+**Primitive:** `KeyedPeerId` and `LinkAdmission.keyed()` (`:kuilt-websocket`, every target). A keyed
+id is `<did:key>/<label>`: the device's key, then a label of its own choosing, one per tab.
+`LinkAdmission.keyed()` admits a link only when its principal names a key, `Principal(key.value)`
+or a persona device's `HubPrincipal`, and the id it announced is a `KeyedPeerId` under that same key.
+The id binds to the key, never the persona, so another device of the persona cannot take it.
+
+<!-- verbatim from kuilt-websocket/src/commonSamples/kotlin/us/tractat/kuilt/websocket/KeyedPeerIdSamples.kt#sampleKeyedPeerId -->
+```kotlin
+internal suspend fun sampleKeyedPeerId() {
+    // A device names each of its tabs under its own key, one label per tab.
+    val device = DeviceKey.generate()
+    val tab = KeyedPeerId(device.id, "tab-1")
+    check(tab.peerId.value == "${device.id.value}/tab-1")
+
+    // The hub reads the key back out of the id the link announced.
+    check(KeyedPeerId.parse(tab.peerId) == tab)
+
+    // A keyed hub admits a link only when the key its link proved is the key the id sits under.
+    // Pass it as the `admission` of `hubMesh` or `hostedOverlay`.
+    val admission = LinkAdmission.keyed()
+    val proven = Principal(device.id.value)
+    check(admission.admit(proven, tab.peerId))
+    check(admission.admit(proven, KeyedPeerId(device.id, "tab-2").peerId)) // a second tab joins too
+
+    val anotherKey = Principal(DeviceKey.generate().id.value)
+    check(!admission.admit(anotherKey, tab.peerId)) // another key cannot take this device's id
+    check(!admission.admit(null, tab.peerId)) // nor can a link that proved no key
+    check(!admission.admit(proven, PeerId("tab-1"))) // and an id under no key is refused
+}
+```
+
+The check runs where every `LinkAdmission` runs: after the `MeshHello`, before the mesh's
+duplicate-link tiebreak. So a link under another key is closed before it can win that tiebreak and
+displace the live link. Under `LinkAdmission.AcceptAll` it would, by sending a nonce that sorts first.
+
+A label is never empty and never contains `/`, and the constructor refuses one that does, so an id
+splits back into its key and label one way only. `KeyedPeerId.parse` reads the key with
+`DidKey.parse`, so it checks the point is on the curve too, and `parseOrNull` answers `null` for an
+id that is not keyed.
+
+Keyed ids are for hub links, and a room's host checks no id against a key. A room acting as a
+persona over a `KtorHubLinkLoom` built with `keyedHub = true` presents one anyway, its per-room id
+as the label (`TransportCapability.keyedPeerIds`). It is the app's call because a loom cannot see
+a hub's admission before it dials, and it costs something: on a mesh hub every spoke sees every
+other spoke's id, so one key under two labels ties a persona's rooms there together. The principal must be the key a
+link proved when it was accepted, not one the link asserts: on a hub with no such proof, every
+principal is `null` and `keyed()` refuses every link.
+
+On a Ktor hub the whole path is three arguments: `KtorDeviceProof.principal(gate, newcomer)` as the
+`KtorConnectionSource`'s `principalExtractor`, `LinkAdmission.keyed()` as `hostedOverlay`'s
+`admission`, and on the device a `KtorMeshClientLoom` with `selfPeerId = KeyedPeerId(key, label).peerId`
+and `weft = { dialer.dialContext(url) }` over a `DeviceProofDialer`. `KeyedHostedOverlayTest` in
+`:kuilt-websocket` runs exactly that. It binds ids on a `Mesh` hub only: a `MuxServerLoom`'s rooms
+take no `LinkAdmission`, and their `RoomAuthorizer` never sees a principal, so keyed ids bind
+nothing there.
 
 ## Sending to yourself
 
@@ -436,6 +726,25 @@ check(store.read(StoreKey("never-written")) == null)
 
 store.delete(key)
 check(store.read(key) == null)
+```
+
+### Which kuilt wrote what you saved
+
+**Intent:** record which kuilt release wrote something you keep, such as a snapshot, a saved ledger or a log header, so a later run can tell old data from new. Don't copy the version string into your own code: the copy goes stale on the next upgrade, and a snapshot build never matches it.
+**Primitive:** `us.tractat.kuilt.KuiltVersion.VERSION`, in `:kuilt-base` — a value generated from the version the build publishes: `<line>.0-dev` locally, `<line>.0-dev.<run>` in a snapshot, the tag's `x.y.z` in a release.
+
+Declare `us.tractat.kuilt:kuilt-base` yourself: no other kuilt module brings it with it, because every snapshot stamps a new version into it and anything compiled against it would recompile on every snapshot (#3464). It depends on nothing, so it brings nothing along, even to a `LocalHeddle` app that keeps coroutines off its classpath. Under the BOM it needs no version, and `KuiltVersion.VERSION` is the version of `:kuilt-base`, so the BOM keeps every kuilt module at that version.
+
+It is a plain `val`, not a `const`, so it names the kuilt actually running, not the one your code compiled against. A `const` would be copied into your code at compile time, and would make every kuilt release recompile everything built on `:kuilt-base`.
+
+<!-- verbatim from kuilt-base/src/commonSamples/kotlin/us/tractat/kuilt/KuiltVersionSamples.kt#sampleKuiltVersion -->
+```kotlin
+// Save the version beside the bytes it describes.
+val snapshotHeader = mapOf("writtenBy" to KuiltVersion.VERSION)
+
+// A later run compares it with the kuilt it is running now.
+val writtenByThisKuilt = snapshotHeader["writtenBy"] == KuiltVersion.VERSION
+check(writtenByThisKuilt)
 ```
 
 ## A host-minted certificate

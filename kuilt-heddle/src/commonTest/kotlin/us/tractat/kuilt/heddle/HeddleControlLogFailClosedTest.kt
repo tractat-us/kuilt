@@ -14,6 +14,7 @@ import us.tractat.kuilt.core.InMemoryLoom
 import us.tractat.kuilt.core.Pattern
 import us.tractat.kuilt.crdt.ReplicaId
 import us.tractat.kuilt.liveness.HeartbeatConfig
+import us.tractat.kuilt.quilter.MonotonicMillis
 import us.tractat.kuilt.quilter.QuilterConfig
 import us.tractat.kuilt.raft.ClusterConfig
 import us.tractat.kuilt.raft.NodeId
@@ -474,9 +475,9 @@ class HeddleControlLogFailClosedTest {
         raft = raft,
         self = SELF,
         scope = scope,
-        sink = ControlLedgerSink { },
+        sink = DiscardingControlSink,
         membership = ControlMembershipSink { },
-        barrier = ControlBarrierSink { SlotFinals.ZERO },
+        gateMoved = {}, barrier = ControlBarrierSink { SlotFinals.ZERO },
         initial = EntitlementLedger.ZERO,
         incarnation = "plane",
     )
@@ -497,6 +498,7 @@ class HeddleControlLogFailClosedTest {
             raft = raft,
             root = ROOT,
             clock = { Instant.fromEpochMilliseconds(test.testScheduler.currentTime) },
+            replicationClock = MonotonicMillis { test.testScheduler.currentTime },
             config = HeddleConfig(
                 policy = PolicyConfig(quantum = 10L),
                 maxHoldingsPerPeer = 100_000L,

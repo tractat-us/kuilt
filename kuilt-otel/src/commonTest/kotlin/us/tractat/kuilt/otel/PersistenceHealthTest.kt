@@ -134,7 +134,18 @@ class PersistenceHealthTest {
         }
     }
 
-    private fun metricTurns(exporter: WarpMetricExporter): List<suspend () -> MetricExportResult> {
+    /** A metric turn's result: a [MetricExportResult] from a mutator, or a [MetricWriteResult] from a `merge*`. */
+    private fun Any.succeeded(): Boolean = this == MetricExportResult.Success || this == MetricWriteResult.Success
+
+    /** A refused write: a mutator's [MetricExportResult.Partial] that counted every update, or a merge's Failure. */
+    private fun assertNotDurable(result: Any) {
+        when (result) {
+            is MetricExportResult -> assertEquals(emptyList(), assertIs<MetricExportResult.Partial>(result).uncounted)
+            else -> assertIs<MetricWriteResult.Failure>(result)
+        }
+    }
+
+    private fun metricTurns(exporter: WarpMetricExporter): List<suspend () -> Any> {
         val sum = MetricKey("sum", MetricKind.SUM)
         val gauge = MetricKey("gauge", MetricKind.GAUGE)
         val cardinality = MetricKey("cardinality", MetricKind.CARDINALITY)
@@ -159,7 +170,7 @@ class PersistenceHealthTest {
         val exporter = WarpMetricExporter(replica, store)
         val turns = metricTurns(exporter)
         store.refusedWrites = metricKeys.toSet()
-        turns.forEach { assertIs<MetricExportResult.Failure>(it()) }
+        turns.forEach { assertNotDurable(it()) }
         assertAll(
             { assertEquals(turns.size, store.writeFailures, "all write paths reached the rig") },
             { assertEquals(turns.size.toLong(), exporter.health.value.failed) },
@@ -170,14 +181,55 @@ class PersistenceHealthTest {
         // Both the mutation and merge failed for each stored kind. In particular, success on
         // integer SUM must not clear DOUBLE_SUM even when both were called with the same MetricKey.
         turns.take(metricKeys.size).forEachIndexed { index, turn ->
-            assertEquals(MetricExportResult.Success, turn())
+            assertTrue(turn().succeeded())
             assertEquals((turns.size - (index + 1) * 2).toLong(), exporter.health.value.outstandingFailures)
         }
-        turns.drop(metricKeys.size).forEach { assertEquals(MetricExportResult.Success, it()) }
+        turns.drop(metricKeys.size).forEach { assertTrue(it().succeeded()) }
         assertAll(
             { assertEquals(turns.size.toLong(), exporter.health.value.acknowledged) },
             { assertEquals(turns.size.toLong(), exporter.health.value.failed) },
             { assertSame(store.cause, exporter.health.value.lastFailure) },
+        )
+    }
+
+    @Test
+    fun aMetricBatchCountsOneTurnPerKindItTouched() = runTest {
+        // For metrics a turn is one kind's write, so a batch is as many turns as kinds it
+        // touched — and a partial refusal is acknowledged for the kinds that landed and failed
+        // for the one that did not, rather than one failed turn for the lot (#3284).
+        val store = HealthStore()
+        val exporter = WarpMetricExporter(replica, store)
+        val sum = MetricKey("sum", MetricKind.SUM)
+        val gauge = MetricKey("gauge", MetricKind.GAUGE)
+        val histogram = MetricKey("histogram", MetricKind.EXPONENTIAL_HISTOGRAM)
+        val batch = listOf(
+            MetricUpdate.IncrementSum(sum),
+            MetricUpdate.SetGauge(gauge, 1.0, 1L),
+            MetricUpdate.IncrementSum(sum, 2L),
+            MetricUpdate.RecordHistogram(histogram, 3.0),
+            MetricUpdate.SetGauge(gauge, 2.0, 2L),
+        )
+
+        assertEquals(MetricExportResult.Success, exporter.record(batch))
+        val afterClean = exporter.health.value
+
+        val gaugeKey = metricKeys[2]
+        store.refusedWrites = setOf(gaugeKey)
+        assertIs<MetricExportResult.Partial>(exporter.record(batch))
+        val afterPartial = exporter.health.value
+        val writesAfterPartial = store.writes
+
+        store.refusedWrites = emptySet()
+        assertEquals(MetricExportResult.Success, exporter.record(listOf(MetricUpdate.SetGauge(gauge, 3.0, 3L))))
+        assertAll(
+            { assertEquals(3L, afterClean.acknowledged, "five updates over three kinds: three turns") },
+            { assertEquals(0L, afterClean.failed) },
+            { assertEquals(1, store.writeFailures, "the partial batch reached the refused gauge write") },
+            { assertEquals(6, writesAfterPartial, "precondition: each batch wrote each of its three kinds once") },
+            { assertEquals(5L, afterPartial.acknowledged, "the sum and histogram turns landed") },
+            { assertEquals(1L, afterPartial.failed, "only the gauge turn failed") },
+            { assertEquals(1L, afterPartial.outstandingFailures) },
+            { assertEquals(0L, exporter.health.value.outstandingFailures, "a later gauge write clears it") },
         )
     }
 
@@ -187,9 +239,9 @@ class PersistenceHealthTest {
         val exporter = WarpMetricExporter(replica, store)
         val turn = metricTurns(exporter).first()
         store.refusedWrites = setOf(metricKeys.first())
-        assertIs<MetricExportResult.Failure>(turn())
+        assertNotDurable(turn())
         store.refusedDelete = metricKeys.last()
-        assertIs<MetricExportResult.Failure>(exporter.clear())
+        assertIs<MetricWriteResult.Failure>(exporter.clear())
         assertAll(
             { assertEquals(metricKeys.size, store.deletes, "the partial clear reached its last delete") },
             { assertEquals(1, store.deleteFailures) },
@@ -197,7 +249,7 @@ class PersistenceHealthTest {
             { assertEquals(0L, exporter.health.value.acknowledged) },
         )
         store.refusedDelete = null
-        assertEquals(MetricExportResult.Success, exporter.clear())
+        assertEquals(MetricWriteResult.Success, exporter.clear())
         assertAll(
             { assertEquals(1L, exporter.health.value.acknowledged) },
             { assertEquals(1L, exporter.health.value.outstandingFailures, "deletes do not prove writes work") },
@@ -289,7 +341,8 @@ class PersistenceHealthTest {
         store.refusedWrites = setOf(StoreKey("otel.logs.idx"))
         assertIs<ExportResult.Failure>(telemetry.logs.export(LogRecord(recordId = ByteString(ByteArray(8)), body = "log", severityNumber = 9)))
         assertAll(
-            { assertEquals(1, store.writeFailures) },
+            // The index write claiming the record's id ahead of the turn (#3452), then the turn's.
+            { assertEquals(2, store.writeFailures) },
             { assertEquals(1L, telemetry.health.logs.failed) },
             { assertEquals(0L, telemetry.health.logs.accepted) },
         )

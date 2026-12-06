@@ -1,3 +1,5 @@
+@file:OptIn(us.tractat.kuilt.identity.test.TestOnlyKeyScheme::class)
+
 package us.tractat.kuilt.session.election
 
 import kotlinx.coroutines.CancellationException
@@ -16,8 +18,14 @@ import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Rendezvous
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.SeamState
+import us.tractat.kuilt.identity.RevocationList
+import us.tractat.kuilt.identity.test.fakeKeyStore
+import us.tractat.kuilt.identity.test.fakePersonaCache
+import us.tractat.kuilt.session.ActAs
 import us.tractat.kuilt.session.SeamRoomFactory
 import us.tractat.kuilt.session.SessionRole
+import us.tractat.kuilt.session.admit.AdmissionPolicy
+import us.tractat.kuilt.session.admit.HostAdmission
 import us.tractat.kuilt.test.FakeSeam
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import us.tractat.kuilt.test.assertAll
@@ -43,13 +51,26 @@ import kotlin.time.Instant
  *    parked in its original `awaitRoom` on the same seam acks it.
  */
 class LobbyPromotionTest {
+    /** The number the next fake device gets: every store made in a test is a new device, so no two
+     * rooms share a key unless a test hands one store to both. */
+    private var nextDevice = 0
+
     private fun lobby(seam: Seam, loom: InMemoryLoom, scope: kotlinx.coroutines.CoroutineScope) =
         SeamElectionLobby(
             seam = seam,
-            factory = SeamRoomFactory(loom, scope, clock = { Instant.fromEpochMilliseconds(0L) }),
+            factory = SeamRoomFactory(
+                loom,
+                scope,
+                clock = { Instant.fromEpochMilliseconds(0L) },
+                deviceKeyStore = fakeKeyStore(nextDevice++),
+                actAs = { ActAs.Device },
+                deviceId = { "test-device" },
+            ),
             scope = scope,
             clock = { Instant.fromEpochMilliseconds(0L) },
             roomKey = null,
+            actAs = ActAs.Device,
+            priority = 0,
         )
 
     // ── 1. Promotion ──────────────────────────────────────────────────────────
@@ -262,7 +283,7 @@ class LobbyPromotionTest {
             // The recovery: start() on the SAME lobby. The co-member is still parked in its original
             // awaitRoom on the same seam, so it acks the freeze immediately — no re-weave, nothing
             // stranded. (Re-running electLobby would weave a fresh seam the parked member never sees.)
-            val promotedRoom = promoted.start(memberName = "Promoted")
+            val promotedRoom = promoted.start(memberName = "Promoted", admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), fakePersonaCache()))
             val parkedRoom = assertIs<ElectionOutcome.Adopted>(parkedOutcome.await()).room
 
             promotedRoom.roster.first { it.size == 1 }

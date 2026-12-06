@@ -21,6 +21,7 @@
 
 package us.tractat.kuilt.quilter
 
+import kotlin.random.Random
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -60,6 +61,7 @@ private fun rgaRep(
         scope = scope,
         config = config,
         clock = clock,
+        random = Random(1),
     )
 
 private fun Quilter<Rga<String>>.insertHead(value: String) {
@@ -72,12 +74,6 @@ private suspend fun craftDelivered(from: Seam, vector: VersionVector) {
     val msg = QuiltMessage.Delivered<Rga<String>>(sender = ReplicaId(from.selfId.value), vector = vector)
     from.broadcast(Cbor.encodeToByteArray(RGA_MSG_SER, msg))
 }
-
-/** Wraps a real seam but lets a test override [Seam.peers] (to drop a peer without closing). */
-private class CutControllableSeam(
-    private val delegate: Seam,
-    override val peers: MutableStateFlow<Set<PeerId>>,
-) : Seam by delegate
 
 private class FakeClock(private var t: Long = 0L) : MonotonicMillis {
     override fun now(): Long = t
@@ -151,7 +147,7 @@ class QuilterStableCutTest {
         val controlledPeers = MutableStateFlow(loom.peers.value)
         val clock = FakeClock()
         val repA = rgaRep(
-            CutControllableSeam(seamA, controlledPeers),
+            PeersOverrideSeam(seamA, controlledPeers),
             backgroundScope,
             config = QuilterConfig(
                 expectVirtualTime = true,
@@ -198,7 +194,7 @@ class QuilterStableCutTest {
         val controlledPeers = MutableStateFlow(loom.peers.value)
         val clock = FakeClock()
         val repA = rgaRep(
-            CutControllableSeam(seamA, controlledPeers),
+            PeersOverrideSeam(seamA, controlledPeers),
             backgroundScope,
             config = QuilterConfig(
                 expectVirtualTime = true,

@@ -167,6 +167,8 @@ public final class us/tractat/kuilt/nw/NwEndpoint {
 }
 
 public final class us/tractat/kuilt/nw/NwFabric_jvmKt {
+	public static final fun appleNwLoom-lWcsQt4 (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Lus/tractat/kuilt/core/DeliveryPolicy;JJ)Lus/tractat/kuilt/nw/NwLoom;
+	public static synthetic fun appleNwLoom-lWcsQt4$default (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Lus/tractat/kuilt/core/DeliveryPolicy;JJILjava/lang/Object;)Lus/tractat/kuilt/nw/NwLoom;
 	public static final fun nwHost (Lus/tractat/kuilt/core/Pattern;Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public static final fun nwJoin (Lus/tractat/kuilt/core/Tag;Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 }
@@ -294,7 +296,7 @@ public final class us/tractat/kuilt/nw/NwPathStatus : java/lang/Enum {
 }
 
 public final class us/tractat/kuilt/nw/NwRoomHost : us/tractat/kuilt/session/RoomHost {
-	public fun <init> (Lus/tractat/kuilt/core/Loom;Lus/tractat/kuilt/core/Pattern;)V
+	public fun <init> (Lus/tractat/kuilt/core/Loom;Lus/tractat/kuilt/core/Pattern;Lus/tractat/kuilt/identity/DeviceKeyStore;Lkotlin/jvm/functions/Function0;Lus/tractat/kuilt/session/admit/HostAdmission;)V
 	public fun close ()V
 	public fun start (Lkotlin/jvm/functions/Function2;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 }

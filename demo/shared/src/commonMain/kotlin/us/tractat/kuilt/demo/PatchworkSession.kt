@@ -1,3 +1,5 @@
+@file:OptIn(us.tractat.kuilt.quilter.QuilterInternalApi::class)
+
 package us.tractat.kuilt.demo
 
 import kotlinx.atomicfu.locks.reentrantLock
@@ -20,8 +22,11 @@ import us.tractat.kuilt.core.Tag
 import us.tractat.kuilt.crdt.LWWMap
 import us.tractat.kuilt.crdt.ReplicaId
 import us.tractat.kuilt.crdt.piece
+import us.tractat.kuilt.quilter.MonotonicMillis
 import us.tractat.kuilt.quilter.Quilter
 import us.tractat.kuilt.quilter.QuilterConfig
+import us.tractat.kuilt.quilter.checkReplicationTimeUnderTestDispatcher
+import kotlin.random.Random
 
 /**
  * One peer's view of a shared Patchwork quilt — the collaborative canvas at the
@@ -58,6 +63,14 @@ import us.tractat.kuilt.quilter.QuilterConfig
  * @param clock wall-clock source for LWW stitch timestamps; see [StitchClock].
  * @param quilterConfig replication tuning, passed through to each [Quilter].
  *   Tests set `expectVirtualTime = true`.
+ * @param replicationClock the monotonic clock each [Quilter] times eviction and
+ *   its stale-digest skip on. Never [clock]: that one is a wall clock for stitch
+ *   timestamps, and a wall-clock step would move the replicator's timing. Under a
+ *   `TestDispatcher` going online throws while this is still the
+ *   default, so a test must pass `MonotonicMillis { testScheduler.currentTime }`.
+ * @param replicationRandom the source each [Quilter] draws its anti-entropy peer
+ *   from. Under a `TestDispatcher` going online throws while this
+ *   is still the default, so a test must pass a seeded [Random].
  */
 class PatchworkSession(
     private val loom: Loom,
@@ -65,6 +78,8 @@ class PatchworkSession(
     private val scope: CoroutineScope,
     private val clock: StitchClock,
     private val quilterConfig: QuilterConfig = QuilterConfig(),
+    private val replicationClock: MonotonicMillis = MonotonicMillis.System,
+    private val replicationRandom: Random = Random.Default,
 ) {
     /**
      * Guards [board], [quilter], [seam], [mirrorJob], [watcherJob],
@@ -108,6 +123,14 @@ class PatchworkSession(
      * @throws IllegalStateException if already connected (or connecting).
      */
     suspend fun connect(rendezvous: Rendezvous) {
+        checkReplicationTimeUnderTestDispatcher(
+            scope = scope,
+            entryPoint = "PatchworkSession",
+            clockParameter = "replicationClock",
+            clock = replicationClock,
+            randomParameter = "replicationRandom",
+            random = replicationRandom,
+        )
         lock.withLock {
             check(!connecting && seam == null) { "already connected — disconnect() first" }
             connecting = true
@@ -125,6 +148,8 @@ class PatchworkSession(
                 valueSerializer = BOARD_SERIALIZER,
                 scope = scope,
                 config = quilterConfig,
+                clock = replicationClock,
+                random = replicationRandom,
             ).also {
                 seam = newSeam
                 quilter = it

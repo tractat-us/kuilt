@@ -31,7 +31,7 @@ import kotlin.test.assertTrue
  *
  * When a fabric admits a peer over a connection stamped with a verified identity (via
  * [us.tractat.kuilt.core.withPrincipal]), the seam must publish that identity on its
- * [PrincipalRoster.attestedPrincipals] roster, keyed by the peer it was verified against. This
+ * [PrincipalRoster.attestedPrincipals] roster, keyed by the peer id its link announced. This
  * suite pins that obligation so a future hub seam that silently drops the identity **fails the
  * suite** instead of shipping an empty roster (the exact hole a mux-hub seam once shipped: it
  * satisfied `: Seam` without carrying attestation, and every consumer reads
@@ -374,9 +374,13 @@ public abstract class PrincipalAttestationConformanceSuite {
      * verified as `verified-alice-2` replace one it verified as `verified-alice-1`. Since the peer id
      * is self-asserted, the harness cannot distinguish "alice reconnecting" from "someone else the
      * host also verified, claiming alice's id", so that displacement stays reachable by an impostor
-     * holding *some* valid credential. Whether a seam should bind an id to an attestation is a
-     * behaviour decision with consumer impact and remains open — `RoomAuthorizer` cannot express it
-     * at all today, and `LinkAdmission` can express only a static binding (#2357).
+     * holding *some* valid credential. Whether a seam should bind an id to an attestation was ruled
+     * on in #3790 (2026-11-27): it does not. A hub trusts its authenticator's mapping of id to link,
+     * as `RoomHubSeam` documents, so this property stays. `RoomAuthorizer` cannot express a binding
+     * at all, and `LinkAdmission` can express only a static one. Ids bound to a device key (#3781)
+     * close it for a `Mesh` hub, whose `LinkAdmission.keyed()` refuses an id under another key; a
+     * `RoomHubSeam` has no such hook, so there it stays open, narrowed by a principal stamped on each
+     * delivered frame (#3808).
      *
      * **What it never mandated: unattested displacement.** It used to carry a note reading it as
      * *also* obliging a seam to let a link the host verified as **nothing** erase an attestation,

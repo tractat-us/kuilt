@@ -30,7 +30,7 @@ plugins {
     id("com.gradle.develocity") version "4.6.1"
     // Remote build-cache backend — S3-compatible (Fly Tigris), shared org-wide.
     // No-op when the S3 creds are absent (see the buildCache block below).
-    id("com.github.burrunan.s3-build-cache") version "1.9.11"
+    id("com.github.burrunan.s3-build-cache") version "1.9.12"
 }
 
 develocity {
@@ -78,6 +78,7 @@ if (!s3CacheAccessKey.isNullOrBlank()) {
 }
 
 include(":kuilt-bom")
+include(":kuilt-base")
 include(":kuilt-core")
 include(":kuilt-liveness")
 include(":kuilt-test")
@@ -92,11 +93,17 @@ include(":kuilt-nw")
 include(":kuilt-nearby")
 include(":kuilt-raft")
 include(":kuilt-raft-test")
+include(":kuilt-math")
 include(":kuilt-crdt")
+include(":kuilt-crdt-test")
 include(":kuilt-store")
 include(":kuilt-seal")
+include(":kuilt-identity")
+include(":kuilt-identity-test")
 include(":kuilt-bolt")
 include(":kuilt-heddle")
+include(":kuilt-heddle-core")
+include(":kuilt-heddle-coroutines")
 include(":kuilt-quilter")
 include(":kuilt-gossip")
 include(":kuilt-gossip-test")
@@ -115,6 +122,7 @@ include(":kuilt-otel-logback")
 include(":kuilt-otel-log4j2")
 include(":kuilt-otel-sdk")
 include(":kuilt-otel-otlp")
+include(":kuilt-otel-bench")
 include(":kuilt-warp")
 include(":kuilt-warp-ksp")
 include(":kuilt-warp-runtime")

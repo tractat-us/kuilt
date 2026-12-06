@@ -1,3 +1,5 @@
+@file:OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+
 package us.tractat.kuilt.otel.tap
 
 import kotlinx.coroutines.flow.first
@@ -17,6 +19,9 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.seconds
+import kotlinx.coroutines.test.TestScope
+import us.tractat.kuilt.quilter.MonotonicMillis
+import kotlin.random.Random
 
 class MetricTapConvergenceTest {
     private val config = MetricTapConfig(quilterConfig = QuilterConfig(expectVirtualTime = true))
@@ -31,8 +36,8 @@ class MetricTapConvergenceTest {
         exporter.recordHistogram(MetricKey("latency", MetricKind.EXPONENTIAL_HISTOGRAM), 100.0)
 
         val loom = InMemoryLoom()
-        val host = installMetricTap(loom, exporter, backgroundScope, config)
-        val client = MetricTapClient(loom.join(InMemoryTag("puller")), backgroundScope, config)
+        val host = installMetricTap(loom, exporter, backgroundScope, config, clock = virtualClock, random = Random(1))
+        val client = MetricTapClient(loom.join(InMemoryTag("puller")), backgroundScope, config, clock = virtualClock, random = Random(2))
 
         val snap = client.pull()
         assertEquals(4L, snap.sums.getValue(MetricKey("req", MetricKind.SUM)))
@@ -56,8 +61,8 @@ class MetricTapConvergenceTest {
         repeat(3) { exporter.recordHistogram(key, 100.0) }
 
         val loom = InMemoryLoom()
-        val host = installMetricTap(loom, exporter, backgroundScope, config)
-        val client = MetricTapClient(loom.join(InMemoryTag("puller")), backgroundScope, config)
+        val host = installMetricTap(loom, exporter, backgroundScope, config, clock = virtualClock, random = Random(1))
+        val client = MetricTapClient(loom.join(InMemoryTag("puller")), backgroundScope, config, clock = virtualClock, random = Random(2))
 
         val snap = client.pull()
         val sketch = assertNotNull(snap.histograms[key], "the histogram did not reach the puller")
@@ -86,8 +91,8 @@ class MetricTapConvergenceTest {
         exporter.recordHistogram(histogramKey, 100.0)
 
         val loom = InMemoryLoom()
-        val host = installMetricTap(loom, exporter, backgroundScope, config)
-        val client = MetricTapClient(loom.join(InMemoryTag("puller")), backgroundScope, config)
+        val host = installMetricTap(loom, exporter, backgroundScope, config, clock = virtualClock, random = Random(1))
+        val client = MetricTapClient(loom.join(InMemoryTag("puller")), backgroundScope, config, clock = virtualClock, random = Random(2))
 
         val before = client.pull()
         exporter.recordHistogram(histogramKey, 100.0)
@@ -104,3 +109,6 @@ class MetricTapConvergenceTest {
         host.close()
     }
 }
+
+/** The tap's replicators read the test's virtual time, never the machine's (#3623). */
+private val TestScope.virtualClock: MonotonicMillis get() = MonotonicMillis { testScheduler.currentTime }

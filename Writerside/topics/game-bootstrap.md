@@ -62,13 +62,8 @@ majority (`peerCount / 2 + 1`) are present and start the game without the slowes
 peer:
 
 ```kotlin
-val host = backgroundScope.gameHost(
-    seam,
-    peerCount = 4,
-    returnAt = ReturnPolicy.Quorum,
-    raftConfig = RaftConfig(expectVirtualTime = true),
-)
 ```
+{ src="../../kuilt-game/src/commonSamples/kotlin/us/tractat/kuilt/game/GameSamples.kt" include-symbol="sampleGameHostQuorum" }
 
 In `Quorum` mode, `gameHost` continues admitting the remaining voters in the
 background on the caller's scope for the life of the session — a latecomer is

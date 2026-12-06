@@ -100,7 +100,14 @@ evidence.
   cross-module DTO, a wire boundary, consensus *behaviour*, or a `*.gradle.kts`. It compiles neither
   the Android variants nor Kotlin/Native nor wasm — and several subclasses of the conformance suites
   live in `appleTest` and `wasmJsTest`, so a new abstract member's compile break **cannot** appear in
-  `jvmTest`. Run the full `./gradlew build`.
+  `jvmTest`. PR CI runs the full `./gradlew build` on Linux, so a local one repeats it. Locally,
+  run `:<module>:jvmTest :<module>:macosArm64Test :<module>:checkKotlinAbi rootGuards` for each
+  module you touched (`rootGuards` is the root source-scan guards, which no test task reaches), and
+  add the `macosArm64Test` of any module whose `appleTest` implements what you changed. Never
+  whole-project: the build cache never serves a Kotlin/Native test, so a fresh worktree re-runs
+  every module's Apple suite (`.claude/rules/conventions/build.md`). That gate never runs `:examples`,
+  a plain JVM module whose task is `test`: a consensus, session or cluster *behaviour* change adds
+  `:examples:test`.
 
 - **There is no linter (#2540).** `detekt` and `detektAll` are not tasks — a brief or a doc telling
   you to run either is stale. Static analysis here is the `check`-wired source-scan guards in the root
@@ -108,18 +115,42 @@ evidence.
   `forbidBareRunCatching`, `forbidPortProbeRebind`, `verifyDocCitations`, and siblings). Because they
   are source scans rather than a linter's per-source-set task graph, they cover **every** source set on
   **every** platform — `appleMain`, `commonTest` and `spike/` included — so there is no reach caveat to
-  state. `./gradlew check` runs them all; each has a header comment saying what it does and does not see.
+  state. `./gradlew rootGuards` runs them all; each has a header comment saying what it does and does not see.
 
 - **The build cache can serve a stale `FROM-CACHE` success** for a test-compile task whose source is
-  broken. If any test-compile task shows `FROM-CACHE`, re-run as `./gradlew clean && ./gradlew build
+  broken. A cache hit on a task whose inputs you did not change is fine. If a test-compile task
+  whose source you just changed shows `FROM-CACHE`, re-run as `./gradlew clean && ./gradlew build
   --rerun-tasks` (add `--no-build-cache` if it persists) and confirm tasks are `EXECUTED`.
   `--rerun-tasks` without the leading `clean` is not cache-disabled: it leaves Kotlin's incremental
-  state in place (#1913, receipts in AGENTS.md § *Build & test commands*).
+  state in place (#1913, receipts in `.claude/rules/conventions/build.md`).
+
+- **A task `UP-TO-DATE` right after you edited its sources is Gradle's file-system watcher missing
+  the edit, not a result.** Edit, build and restore within seconds under a warm daemon (a mutation
+  loop, a revert-check, a before/after benchmark that `git checkout -- <file>`s between rows) and
+  the daemon's snapshot of the tree can still be the old one. The compile task comes back
+  `UP-TO-DATE` on the edited source and the tests run the previous classes, so a mutant "survives"
+  or a fix "fails" with the very error it fixed. The same staleness reaches one layer up: after an
+  edit to a `build.gradle.kts` or a `build-logic` plugin the log says
+  `Configuration cache entry reused` and the edit is never applied, and `--no-configuration-cache`
+  does not cure it, because `build-logic` then compiles `UP-TO-DATE` instead.
+  **Pass `--no-watch-fs` to every build in a dispatched worktree, and `--no-watch-fs
+  --no-build-cache` to every mutation, revert-check or before/after row.** Before recording a
+  verdict, grep that run's log for `> Task :<module>:compile…` *without* `UP-TO-DATE` (after a
+  build-logic edit, for `Calculating task graph`, not `Configuration cache entry reused`), and do not
+  run the harness under `-q`, which hides those lines. It hit seven workers here between 2026-11-12
+  and 2026-11-16. #3352's four mutants read 0 of 4 red with `--rerun --no-build-cache` and 4 of 4
+  with `--no-watch-fs`; #3338's version-stamp mutant in a `build-logic` plugin read `failures=0`
+  until the same flag made it red.
 
 - **A `--tests` filter matching nothing passes silently.** Confirm your new tests actually *ran* by
-  counting them in `build/test-results/`.
+  counting them in `build/test-results/`. On `wasmJsBrowserTest`, a leading-wildcard class filter
+  (`--tests "*FooTest"`) matches **nothing**, while the same filter works on `jvmTest` and
+  `macosArm64Test` in the same invocation. Pass the fully-qualified class name
+  (`--tests "us.tractat.kuilt.<pkg>.FooTest"`) to the wasm task. Measured on #3823 (2026-11-28): the
+  wildcard run left only `binary/` under `build/test-results/wasmJsBrowserTest/`.
 
-- **Run each new test alone** (`--tests "*One*"`) as well as in its suite. A test that passes only
+- **Run each new test alone** (`--tests "*One*"` on JVM and Apple targets; the fully-qualified
+  class name on wasm, per the bullet above) as well as in its suite. A test that passes only
   beside its siblings is leaning on state one of them left behind, and the suite run cannot show it.
   Count it in `build/test-results/` here too — the alone run is where a mistyped filter bites.
 

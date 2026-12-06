@@ -18,6 +18,7 @@ import us.tractat.kuilt.core.InMemoryLoom
 import us.tractat.kuilt.core.InMemoryTag
 import us.tractat.kuilt.core.Pattern
 import us.tractat.kuilt.core.PeerId
+import us.tractat.kuilt.quilter.MonotonicMillis
 import us.tractat.kuilt.quilter.QuilterConfig
 import kotlin.test.Test
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
@@ -80,6 +81,7 @@ class WarpIntentRegisterTest {
                 lock.withLock { executed[TaskId(args.decodeToString())] = seam.selfId.value }
             },
             epoch = 0L,
+            replicationClock = MonotonicMillis { testScheduler.currentTime },
         )
         val a = node(seamA); val b = node(seamB)
         val tasks = (1..10).map { TaskId("t-$it") }
@@ -127,6 +129,7 @@ class WarpIntentRegisterTest {
                 })
             },
             epoch = 0L,
+            replicationClock = MonotonicMillis { testScheduler.currentTime },
         )
         // First enqueue — op throws; task must be unclaimed so it can be retried.
         val t = TaskId("fail-task")
@@ -194,6 +197,7 @@ class WarpIntentRegisterTest {
             strategy = ClaimStrategy.RingWithIntent(),
             registry = intentRegistry { lock.withLock { executed += a } },
             epoch = 0L,
+            replicationClock = MonotonicMillis { testScheduler.currentTime },
         )
         // Lands before any roster emission: A claims under the self-only ring, announces
         // intent, resolves against the empty roster (winner == null) and stands down —
@@ -209,6 +213,7 @@ class WarpIntentRegisterTest {
             strategy = ClaimStrategy.RingWithIntent(),
             registry = intentRegistry { lock.withLock { executed += b } },
             epoch = 0L,
+            replicationClock = MonotonicMillis { testScheduler.currentTime },
         )
         drain()
 
@@ -245,6 +250,7 @@ class WarpIntentRegisterTest {
             strategy = ClaimStrategy.RingWithIntent(),
             registry = intentRegistry(),
             epoch = 0L,
+            replicationClock = MonotonicMillis { testScheduler.currentTime },
         )
         val t = TaskId("gc-task")
         a.enqueue(t, t.intentDescriptor())

@@ -48,6 +48,83 @@ public final class us/tractat/kuilt/otel/CausalStamp$Companion {
 	public final fun serializer ()Lkotlinx/serialization/KSerializer;
 }
 
+public abstract interface class us/tractat/kuilt/otel/ClockPersist {
+}
+
+public final class us/tractat/kuilt/otel/ClockPersist$Persisted : us/tractat/kuilt/otel/ClockPersist {
+	public static final field INSTANCE Lus/tractat/kuilt/otel/ClockPersist$Persisted;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/otel/ClockPersist$Unrecovered : us/tractat/kuilt/otel/ClockPersist {
+	public static final field INSTANCE Lus/tractat/kuilt/otel/ClockPersist$Unrecovered;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public abstract interface class us/tractat/kuilt/otel/ClockRecovery {
+}
+
+public final class us/tractat/kuilt/otel/ClockRecovery$Recovered : us/tractat/kuilt/otel/ClockRecovery {
+	public static final field INSTANCE Lus/tractat/kuilt/otel/ClockRecovery$Recovered;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/otel/ClockRecovery$Refused : us/tractat/kuilt/otel/ClockRecovery {
+	public fun <init> (Ljava/lang/Throwable;)V
+	public final fun component1 ()Ljava/lang/Throwable;
+	public final fun copy (Ljava/lang/Throwable;)Lus/tractat/kuilt/otel/ClockRecovery$Refused;
+	public static synthetic fun copy$default (Lus/tractat/kuilt/otel/ClockRecovery$Refused;Ljava/lang/Throwable;ILjava/lang/Object;)Lus/tractat/kuilt/otel/ClockRecovery$Refused;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getCause ()Ljava/lang/Throwable;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/otel/ClockRecovery$Undecodable : us/tractat/kuilt/otel/ClockRecovery {
+	public fun <init> (Ljava/lang/Throwable;)V
+	public final fun component1 ()Ljava/lang/Throwable;
+	public final fun copy (Ljava/lang/Throwable;)Lus/tractat/kuilt/otel/ClockRecovery$Undecodable;
+	public static synthetic fun copy$default (Lus/tractat/kuilt/otel/ClockRecovery$Undecodable;Ljava/lang/Throwable;ILjava/lang/Object;)Lus/tractat/kuilt/otel/ClockRecovery$Undecodable;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getCause ()Ljava/lang/Throwable;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public abstract interface class us/tractat/kuilt/otel/ClockTick {
+}
+
+public final class us/tractat/kuilt/otel/ClockTick$Exhausted : us/tractat/kuilt/otel/ClockTick {
+	public static final field INSTANCE Lus/tractat/kuilt/otel/ClockTick$Exhausted;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/otel/ClockTick$Minted : us/tractat/kuilt/otel/ClockTick {
+	public fun <init> (Lus/tractat/kuilt/otel/CausalStamp;)V
+	public final fun component1 ()Lus/tractat/kuilt/otel/CausalStamp;
+	public final fun copy (Lus/tractat/kuilt/otel/CausalStamp;)Lus/tractat/kuilt/otel/ClockTick$Minted;
+	public static synthetic fun copy$default (Lus/tractat/kuilt/otel/ClockTick$Minted;Lus/tractat/kuilt/otel/CausalStamp;ILjava/lang/Object;)Lus/tractat/kuilt/otel/ClockTick$Minted;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getStamp ()Lus/tractat/kuilt/otel/CausalStamp;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/otel/ClockTick$Unrecovered : us/tractat/kuilt/otel/ClockTick {
+	public static final field INSTANCE Lus/tractat/kuilt/otel/ClockTick$Unrecovered;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
 public abstract interface class us/tractat/kuilt/otel/DrainResult {
 }
 
@@ -253,13 +330,26 @@ public final class us/tractat/kuilt/otel/MetricDigest {
 public abstract interface class us/tractat/kuilt/otel/MetricExportResult {
 }
 
-public final class us/tractat/kuilt/otel/MetricExportResult$Failure : us/tractat/kuilt/otel/MetricExportResult {
-	public fun <init> (Ljava/lang/Throwable;)V
-	public final fun component1 ()Ljava/lang/Throwable;
-	public final fun copy (Ljava/lang/Throwable;)Lus/tractat/kuilt/otel/MetricExportResult$Failure;
-	public static synthetic fun copy$default (Lus/tractat/kuilt/otel/MetricExportResult$Failure;Ljava/lang/Throwable;ILjava/lang/Object;)Lus/tractat/kuilt/otel/MetricExportResult$Failure;
+public final class us/tractat/kuilt/otel/MetricExportResult$Partial : us/tractat/kuilt/otel/MetricExportResult {
+	public fun <init> (Ljava/util/List;Ljava/util/List;)V
+	public final fun component1 ()Ljava/util/List;
+	public final fun component2 ()Ljava/util/List;
+	public final fun copy (Ljava/util/List;Ljava/util/List;)Lus/tractat/kuilt/otel/MetricExportResult$Partial;
+	public static synthetic fun copy$default (Lus/tractat/kuilt/otel/MetricExportResult$Partial;Ljava/util/List;Ljava/util/List;ILjava/lang/Object;)Lus/tractat/kuilt/otel/MetricExportResult$Partial;
 	public fun equals (Ljava/lang/Object;)Z
-	public final fun getCause ()Ljava/lang/Throwable;
+	public final fun getCauses ()Ljava/util/List;
+	public final fun getUncounted ()Ljava/util/List;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/otel/MetricExportResult$Refused : us/tractat/kuilt/otel/MetricExportResult {
+	public fun <init> (Lus/tractat/kuilt/otel/MetricOverflowException;)V
+	public final fun component1 ()Lus/tractat/kuilt/otel/MetricOverflowException;
+	public final fun copy (Lus/tractat/kuilt/otel/MetricOverflowException;)Lus/tractat/kuilt/otel/MetricExportResult$Refused;
+	public static synthetic fun copy$default (Lus/tractat/kuilt/otel/MetricExportResult$Refused;Lus/tractat/kuilt/otel/MetricOverflowException;ILjava/lang/Object;)Lus/tractat/kuilt/otel/MetricExportResult$Refused;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getOverflow ()Lus/tractat/kuilt/otel/MetricOverflowException;
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
 }
@@ -269,6 +359,10 @@ public final class us/tractat/kuilt/otel/MetricExportResult$Success : us/tractat
 	public fun equals (Ljava/lang/Object;)Z
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/otel/MetricHistogramOverflowException : us/tractat/kuilt/otel/MetricOverflowException {
+	public fun getKey ()Lus/tractat/kuilt/otel/MetricKey;
 }
 
 public final class us/tractat/kuilt/otel/MetricKey {
@@ -316,6 +410,16 @@ public final class us/tractat/kuilt/otel/MetricKind : java/lang/Enum {
 
 public final class us/tractat/kuilt/otel/MetricKind$Companion {
 	public final fun serializer ()Lkotlinx/serialization/KSerializer;
+}
+
+public final class us/tractat/kuilt/otel/MetricKindUnreadException : java/lang/Exception {
+	public fun getCause ()Ljava/lang/Throwable;
+	public final fun getStoreKey-V7ECK2g ()Ljava/lang/String;
+}
+
+public abstract class us/tractat/kuilt/otel/MetricOverflowException : java/lang/ArithmeticException {
+	public synthetic fun <init> (Ljava/lang/String;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public abstract fun getKey ()Lus/tractat/kuilt/otel/MetricKey;
 }
 
 public abstract interface class us/tractat/kuilt/otel/MetricPoint {
@@ -423,10 +527,133 @@ public final class us/tractat/kuilt/otel/MetricPoint$Sum : us/tractat/kuilt/otel
 	public fun valueHash ()J
 }
 
+public final class us/tractat/kuilt/otel/MetricSumOverflowException : us/tractat/kuilt/otel/MetricOverflowException {
+	public final fun getBy ()J
+	public fun getKey ()Lus/tractat/kuilt/otel/MetricKey;
+	public final fun getTotal ()Ljava/lang/Long;
+}
+
+public abstract interface class us/tractat/kuilt/otel/MetricUpdate {
+	public abstract fun getKey ()Lus/tractat/kuilt/otel/MetricKey;
+}
+
+public final class us/tractat/kuilt/otel/MetricUpdate$AddCardinality : us/tractat/kuilt/otel/MetricUpdate {
+	public fun <init> (Lus/tractat/kuilt/otel/MetricKey;Ljava/lang/String;)V
+	public final fun component1 ()Lus/tractat/kuilt/otel/MetricKey;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun copy (Lus/tractat/kuilt/otel/MetricKey;Ljava/lang/String;)Lus/tractat/kuilt/otel/MetricUpdate$AddCardinality;
+	public static synthetic fun copy$default (Lus/tractat/kuilt/otel/MetricUpdate$AddCardinality;Lus/tractat/kuilt/otel/MetricKey;Ljava/lang/String;ILjava/lang/Object;)Lus/tractat/kuilt/otel/MetricUpdate$AddCardinality;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getElement ()Ljava/lang/String;
+	public fun getKey ()Lus/tractat/kuilt/otel/MetricKey;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/otel/MetricUpdate$AddExponentialHistogram : us/tractat/kuilt/otel/MetricUpdate {
+	public fun <init> (Lus/tractat/kuilt/otel/MetricKey;IJILjava/util/List;ILjava/util/List;)V
+	public final fun component1 ()Lus/tractat/kuilt/otel/MetricKey;
+	public final fun component2 ()I
+	public final fun component3 ()J
+	public final fun component4 ()I
+	public final fun component5 ()Ljava/util/List;
+	public final fun component6 ()I
+	public final fun component7 ()Ljava/util/List;
+	public final fun copy (Lus/tractat/kuilt/otel/MetricKey;IJILjava/util/List;ILjava/util/List;)Lus/tractat/kuilt/otel/MetricUpdate$AddExponentialHistogram;
+	public static synthetic fun copy$default (Lus/tractat/kuilt/otel/MetricUpdate$AddExponentialHistogram;Lus/tractat/kuilt/otel/MetricKey;IJILjava/util/List;ILjava/util/List;ILjava/lang/Object;)Lus/tractat/kuilt/otel/MetricUpdate$AddExponentialHistogram;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun getKey ()Lus/tractat/kuilt/otel/MetricKey;
+	public final fun getNegativeCounts ()Ljava/util/List;
+	public final fun getNegativeOffset ()I
+	public final fun getPositiveCounts ()Ljava/util/List;
+	public final fun getPositiveOffset ()I
+	public final fun getScale ()I
+	public final fun getZeroCount ()J
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/otel/MetricUpdate$IncrementSum : us/tractat/kuilt/otel/MetricUpdate {
+	public fun <init> (Lus/tractat/kuilt/otel/MetricKey;J)V
+	public synthetic fun <init> (Lus/tractat/kuilt/otel/MetricKey;JILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Lus/tractat/kuilt/otel/MetricKey;
+	public final fun component2 ()J
+	public final fun copy (Lus/tractat/kuilt/otel/MetricKey;J)Lus/tractat/kuilt/otel/MetricUpdate$IncrementSum;
+	public static synthetic fun copy$default (Lus/tractat/kuilt/otel/MetricUpdate$IncrementSum;Lus/tractat/kuilt/otel/MetricKey;JILjava/lang/Object;)Lus/tractat/kuilt/otel/MetricUpdate$IncrementSum;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getBy ()J
+	public fun getKey ()Lus/tractat/kuilt/otel/MetricKey;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/otel/MetricUpdate$IncrementSumDouble : us/tractat/kuilt/otel/MetricUpdate {
+	public fun <init> (Lus/tractat/kuilt/otel/MetricKey;D)V
+	public final fun component1 ()Lus/tractat/kuilt/otel/MetricKey;
+	public final fun component2 ()D
+	public final fun copy (Lus/tractat/kuilt/otel/MetricKey;D)Lus/tractat/kuilt/otel/MetricUpdate$IncrementSumDouble;
+	public static synthetic fun copy$default (Lus/tractat/kuilt/otel/MetricUpdate$IncrementSumDouble;Lus/tractat/kuilt/otel/MetricKey;DILjava/lang/Object;)Lus/tractat/kuilt/otel/MetricUpdate$IncrementSumDouble;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getBy ()D
+	public fun getKey ()Lus/tractat/kuilt/otel/MetricKey;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/otel/MetricUpdate$RecordHistogram : us/tractat/kuilt/otel/MetricUpdate {
+	public fun <init> (Lus/tractat/kuilt/otel/MetricKey;D)V
+	public final fun component1 ()Lus/tractat/kuilt/otel/MetricKey;
+	public final fun component2 ()D
+	public final fun copy (Lus/tractat/kuilt/otel/MetricKey;D)Lus/tractat/kuilt/otel/MetricUpdate$RecordHistogram;
+	public static synthetic fun copy$default (Lus/tractat/kuilt/otel/MetricUpdate$RecordHistogram;Lus/tractat/kuilt/otel/MetricKey;DILjava/lang/Object;)Lus/tractat/kuilt/otel/MetricUpdate$RecordHistogram;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun getKey ()Lus/tractat/kuilt/otel/MetricKey;
+	public final fun getValue ()D
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/otel/MetricUpdate$SetGauge : us/tractat/kuilt/otel/MetricUpdate {
+	public fun <init> (Lus/tractat/kuilt/otel/MetricKey;DJ)V
+	public final fun component1 ()Lus/tractat/kuilt/otel/MetricKey;
+	public final fun component2 ()D
+	public final fun component3 ()J
+	public final fun copy (Lus/tractat/kuilt/otel/MetricKey;DJ)Lus/tractat/kuilt/otel/MetricUpdate$SetGauge;
+	public static synthetic fun copy$default (Lus/tractat/kuilt/otel/MetricUpdate$SetGauge;Lus/tractat/kuilt/otel/MetricKey;DJILjava/lang/Object;)Lus/tractat/kuilt/otel/MetricUpdate$SetGauge;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun getKey ()Lus/tractat/kuilt/otel/MetricKey;
+	public final fun getTimestamp ()J
+	public final fun getValue ()D
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public abstract interface class us/tractat/kuilt/otel/MetricWriteResult {
+}
+
+public final class us/tractat/kuilt/otel/MetricWriteResult$Failure : us/tractat/kuilt/otel/MetricWriteResult {
+	public fun <init> (Ljava/lang/Throwable;)V
+	public final fun component1 ()Ljava/lang/Throwable;
+	public final fun copy (Ljava/lang/Throwable;)Lus/tractat/kuilt/otel/MetricWriteResult$Failure;
+	public static synthetic fun copy$default (Lus/tractat/kuilt/otel/MetricWriteResult$Failure;Ljava/lang/Throwable;ILjava/lang/Object;)Lus/tractat/kuilt/otel/MetricWriteResult$Failure;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getCause ()Ljava/lang/Throwable;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/otel/MetricWriteResult$Success : us/tractat/kuilt/otel/MetricWriteResult {
+	public static final field INSTANCE Lus/tractat/kuilt/otel/MetricWriteResult$Success;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
 public abstract interface class us/tractat/kuilt/otel/OtlpEdge {
 	public abstract fun digest (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public fun logDigest (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public fun metricDigest (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public fun retainMetrics (Ljava/util/Set;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public abstract fun send (Ljava/util/Set;Ljava/util/List;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public static synthetic fun send$default (Lus/tractat/kuilt/otel/OtlpEdge;Ljava/util/Set;Ljava/util/List;Lkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
 	public fun sendLogs (Ljava/util/Set;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
@@ -436,6 +663,7 @@ public abstract interface class us/tractat/kuilt/otel/OtlpEdge {
 public final class us/tractat/kuilt/otel/OtlpEdge$DefaultImpls {
 	public static fun logDigest (Lus/tractat/kuilt/otel/OtlpEdge;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public static fun metricDigest (Lus/tractat/kuilt/otel/OtlpEdge;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public static fun retainMetrics (Lus/tractat/kuilt/otel/OtlpEdge;Ljava/util/Set;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public static synthetic fun send$default (Lus/tractat/kuilt/otel/OtlpEdge;Ljava/util/Set;Ljava/util/List;Lkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
 	public static fun sendLogs (Lus/tractat/kuilt/otel/OtlpEdge;Ljava/util/Set;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public static fun sendMetrics (Lus/tractat/kuilt/otel/OtlpEdge;Ljava/util/Set;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
@@ -645,7 +873,7 @@ public final class us/tractat/kuilt/otel/WarpCausalClock {
 	public final fun observe (Ljava/util/Set;)V
 	public final fun persist (Lus/tractat/kuilt/store/DurableStore;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public final fun recover (Lus/tractat/kuilt/store/DurableStore;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
-	public final fun tick ()Lus/tractat/kuilt/otel/CausalStamp;
+	public final fun tick ()Lus/tractat/kuilt/otel/ClockTick;
 }
 
 public final class us/tractat/kuilt/otel/WarpLogRecordExporter {
@@ -677,6 +905,7 @@ public final class us/tractat/kuilt/otel/WarpMetricExporter {
 	public final fun gaugeSnapshot (Lus/tractat/kuilt/otel/MetricKey;)Lus/tractat/kuilt/crdt/LWWRegister;
 	public final fun gaugeValue (Lus/tractat/kuilt/otel/MetricKey;)Ljava/lang/Double;
 	public final fun getHealth ()Lkotlinx/coroutines/flow/StateFlow;
+	public final fun getHistogramScale ()I
 	public final fun histogramQuantile (Lus/tractat/kuilt/otel/MetricKey;D)Ljava/lang/Double;
 	public final fun histogramSnapshot (Lus/tractat/kuilt/otel/MetricKey;)Lus/tractat/kuilt/crdt/DDSketch;
 	public final fun incrementSum (Lus/tractat/kuilt/otel/MetricKey;JLkotlin/coroutines/Continuation;)Ljava/lang/Object;
@@ -688,6 +917,7 @@ public final class us/tractat/kuilt/otel/WarpMetricExporter {
 	public final fun mergeSum (Lus/tractat/kuilt/otel/MetricKey;Lus/tractat/kuilt/crdt/GCounter;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public final fun mergeSumDouble (Lus/tractat/kuilt/otel/MetricKey;Lus/tractat/kuilt/crdt/GCounterDouble;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public final fun metricCount ()I
+	public final fun record (Ljava/util/List;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public final fun recordHistogram (Lus/tractat/kuilt/otel/MetricKey;DLkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public final fun recover (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public final fun setGauge (Lus/tractat/kuilt/otel/MetricKey;DJLkotlin/coroutines/Continuation;)Ljava/lang/Object;

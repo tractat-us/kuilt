@@ -25,6 +25,7 @@ import kotlinx.serialization.cbor.Cbor
 import us.tractat.kuilt.core.InMemoryLoom
 import us.tractat.kuilt.core.InMemoryTag
 import us.tractat.kuilt.core.Pattern
+import us.tractat.kuilt.quilter.MonotonicMillis
 import us.tractat.kuilt.raft.AutoSerialRefusedException
 import us.tractat.kuilt.raft.ClientId
 import us.tractat.kuilt.raft.ClientIdentity
@@ -36,6 +37,7 @@ import us.tractat.kuilt.raft.RaftNode
 import us.tractat.kuilt.store.InMemoryDurableStore
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import us.tractat.kuilt.test.assertAll
+import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
@@ -190,8 +192,8 @@ class GameNodeTest {
         // signal. The CoroutineScope receiver must be backgroundScope so the RaftNode lifetime is
         // tied to backgroundScope (not to the async block), allowing the async to complete once
         // the suspend work is done while nodes keep running on backgroundScope.
-        val hostDeferred = async { backgroundScope.gameHost(hostSeam, peerCount = 2, raftConfig = fastRaftConfig(seed = 1L), clock = inertTestClock).node }
-        val joinDeferred = async { backgroundScope.gameJoin(joinSeam, raftConfig = fastRaftConfig(seed = 2L)).node }
+        val hostDeferred = async { backgroundScope.gameHost(hostSeam, peerCount = 2, raftConfig = fastRaftConfig(seed = 1L), clock = inertTestClock, presenceClock = MonotonicMillis { testScheduler.currentTime }, presenceRandom = Random(1L)).node }
+        val joinDeferred = async { backgroundScope.gameJoin(joinSeam, raftConfig = fastRaftConfig(seed = 2L), presenceClock = MonotonicMillis { testScheduler.currentTime }, presenceRandom = Random(2L)).node }
 
         val host = hostDeferred.await()
         val joiner = joinDeferred.await()
@@ -241,9 +243,9 @@ class GameNodeTest {
         // Launch all three concurrently: host's admit loop blocks until voters.size == 3;
         // both joiners must be running so they can receive the membership change commits.
         // Use backgroundScope receiver so RaftNode lifetime ties to backgroundScope, not async.
-        val hostDeferred = async { backgroundScope.gameHost(hostSeam, peerCount = 3, raftConfig = fastRaftConfig(seed = 1L), clock = inertTestClock).node }
-        val j1Deferred = async { backgroundScope.gameJoin(j1, raftConfig = fastRaftConfig(seed = 2L)).node }
-        val j2Deferred = async { backgroundScope.gameJoin(j2, raftConfig = fastRaftConfig(seed = 3L)).node }
+        val hostDeferred = async { backgroundScope.gameHost(hostSeam, peerCount = 3, raftConfig = fastRaftConfig(seed = 1L), clock = inertTestClock, presenceClock = MonotonicMillis { testScheduler.currentTime }, presenceRandom = Random(1L)).node }
+        val j1Deferred = async { backgroundScope.gameJoin(j1, raftConfig = fastRaftConfig(seed = 2L), presenceClock = MonotonicMillis { testScheduler.currentTime }, presenceRandom = Random(2L)).node }
+        val j2Deferred = async { backgroundScope.gameJoin(j2, raftConfig = fastRaftConfig(seed = 3L), presenceClock = MonotonicMillis { testScheduler.currentTime }, presenceRandom = Random(3L)).node }
 
         val host = hostDeferred.await()
         val joiner1 = j1Deferred.await()
@@ -362,9 +364,11 @@ class GameNodeTest {
                 returnAt = ReturnPolicy.Quorum,
                 raftConfig = fastRaftConfig(seed = 1L),
                 clock = inertTestClock,
+                presenceClock = MonotonicMillis { testScheduler.currentTime },
+                presenceRandom = Random(1L),
             ).node
         }
-        val j1Deferred = async { backgroundScope.gameJoin(j1, raftConfig = fastRaftConfig(seed = 2L)).node }
+        val j1Deferred = async { backgroundScope.gameJoin(j1, raftConfig = fastRaftConfig(seed = 2L), presenceClock = MonotonicMillis { testScheduler.currentTime }, presenceRandom = Random(2L)).node }
 
         // Host returns at quorum (2 voters) without waiting for the third peer.
         val host = hostDeferred.await()
@@ -376,7 +380,7 @@ class GameNodeTest {
 
         // The latecomer connects only now, after the host already returned, and joins.
         val j2 = loom.join(InMemoryTag("seat-2"))
-        val joiner2 = backgroundScope.gameJoin(j2, raftConfig = fastRaftConfig(seed = 3L)).node
+        val joiner2 = backgroundScope.gameJoin(j2, raftConfig = fastRaftConfig(seed = 3L), presenceClock = MonotonicMillis { testScheduler.currentTime }, presenceRandom = Random(3L)).node
 
         // The background admission loop promotes the latecomer; it replays the earlier action.
         fun appEntries(node: RaftNode) =
@@ -429,16 +433,18 @@ class GameNodeTest {
                 returnAt = ReturnPolicy.Quorum,
                 raftConfig = fastRaftConfig(seed = 1L),
                 clock = inertTestClock,
+                presenceClock = MonotonicMillis { testScheduler.currentTime },
+                presenceRandom = Random(1L),
             )
         }
-        val j1Deferred = async { backgroundScope.gameJoin(j1Seam, raftConfig = fastRaftConfig(seed = 2L)) }
+        val j1Deferred = async { backgroundScope.gameJoin(j1Seam, raftConfig = fastRaftConfig(seed = 2L), presenceClock = MonotonicMillis { testScheduler.currentTime }, presenceRandom = Random(2L)) }
         hostDeferred.await()
         j1Deferred.await()
 
         // Third peer arrives after the roster is full — must throw, not hang.
         val j2Seam = loom.join(InMemoryTag("seat-2"))
         assertFailsWith<RosterFullException> {
-            backgroundScope.gameJoin(j2Seam, raftConfig = fastRaftConfig(seed = 3L))
+            backgroundScope.gameJoin(j2Seam, raftConfig = fastRaftConfig(seed = 3L), presenceClock = MonotonicMillis { testScheduler.currentTime }, presenceRandom = Random(3L))
         }
     }
 
@@ -464,6 +470,8 @@ class GameNodeTest {
                 joinSeam,
                 raftConfig = fastRaftConfig(seed = 2L),
                 joinAdmissionTimeout = 20.milliseconds,
+                presenceClock = MonotonicMillis { testScheduler.currentTime },
+                presenceRandom = Random(2L),
             )
         }
     }

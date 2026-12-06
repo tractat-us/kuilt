@@ -36,6 +36,15 @@ add `kuilt-core` explicitly if you want both.
 Without the BOM, pin each module explicitly (`us.tractat.kuilt:kuilt-core:VERSION`).
 Replace `VERSION` with the [latest release](https://central.sonatype.com/artifact/us.tractat.kuilt/kuilt-core).
 
+To check which commit built a jar you downloaded, read its manifest:
+`unzip -p kuilt-core-jvm-VERSION.jar META-INF/MANIFEST.MF`. Every JVM class jar and
+every sources jar names its version in `Implementation-Version` and the full commit
+SHA in `SCM-Revision`. The Android AAR carries the same pair in its own
+`META-INF/MANIFEST.MF`, at the root of the AAR rather than inside its `classes.jar`:
+`unzip -p kuilt-core-android-VERSION.aar META-INF/MANIFEST.MF`. The sources jars of `kuilt-base` also hold
+`GeneratedVersion.kt`, which the build writes and the tag does not contain, so
+leave it out when you diff a sources jar against the tag.
+
 The whole surface is `Loom` (make a session), `Seam` (use it), `Swatch` (the
 frames). Everything below is those three types over different wires.
 
@@ -98,16 +107,22 @@ members appear in the `roster` or deliver frames to `incoming`.
 or mDNS fabrics in production:
 
 ```kotlin
-val factory: RoomFactory = SeamRoomFactory(loom, scope) // loom = any Loom; scope owns the room's coroutines
+// loom = any Loom; scope owns the room's coroutines; the store holds this device's key, and
+// deviceId gives the app's own id for the device, read at every join (a persona room sends its own).
+val factory: RoomFactory = SeamRoomFactory.systemClock(loom, scope, deviceKeyStore, actAs = { ActAs.Device }, deviceId = { appDeviceId() })
 
 // Host a room (this peer becomes the Host) or join one (becomes a Joiner).
-val room: Room = factory.host(Pattern(sessionName = "alice", maxPeers = 4))
+val room: Room = factory.host(
+    Pattern(sessionName = "alice", maxPeers = 4),
+    // Who gets in: this lets everyone in. Write your own AdmissionPolicy to decide.
+    admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), PersonaCache.inMemory(64)),
+)
 // val room = factory.join(someTag)   // on the joining peer
 
 // The roster holds admitted members only — never raw, unidentified peers.
 scope.launch { room.roster.collect { members -> render(members) } }
 
-// Membership transitions: Joined / Left / Partitioned / Recovered / WindowOpened / Resumed / HostLost.
+// Membership transitions: Joined / Left / Partitioned / Recovered / WindowOpened / Resumed / Readmitted / HostLost.
 scope.launch { room.events.collect { event -> handle(event) } }
 
 // Frames from admitted members, tagged with the sender. Single-collection, like Seam.incoming.
@@ -119,20 +134,37 @@ room.sendTo(somePeerId, "just for you".encodeToByteArray())
 room.leave()  // idempotent
 ```
 
+**The factory needs a key store.** `deviceKeyStore` holds this device's key,
+and every room the factory makes shares it, because they are all one device.
+`InMemoryDeviceKeyStore()` forgets the key when the process ends, so the app is
+a new device every run. That suits tests, and apps that choose not to be
+remembered.
+
+**A factory that joins also needs a device id.** `deviceId` is a provider of
+the app's own id for the device (a persona room sends its own). Each join reads it, so a join after the app
+mints a new id sends the new one. The host records it as the member's
+`MemberIdentity.deviceId`. A device that only hosts, such as a server, builds a
+`SeamHostRoomFactory` instead. It takes no device id and cannot join.
+
 **Host loss is terminal — there is no auto-election.** When a joiner's link to
 the host drops permanently, the room emits `MembershipEvent.HostLost` and
 `broadcast`/`sendTo` become silent no-ops. The room does not promote a new host;
 the consumer decides what to do (tear down, start a new session, etc.).
 
 **Reconnect/resume.** Keep the existing room after a transport tear. A
-`SeamRoomFactory` joiner attempts resume automatically within the host's reconnect
-window, using its `room.resumeToken` (non-null once admitted). The loom must heal
-the same seam instance with the same `selfId`; `MuxClientLoom` and `NwLoom` provide this.
-`room.resume(token)` is for manual control once that seam is usable again.
-A loom that returns a new seam leaves the old room torn and reconnect ends in
-`HostLost`; a later resume on that room returns `WindowClosed`. Rebuilding the room
-admits it fresh. See the [resume recipe](agent-cookbook/session.md#rejoin--reconnect)
-and the [cold-start rejoin gap (#1593)](https://github.com/tractat-us/kuilt/issues/1593).
+`SeamRoomFactory` joiner says Hello again automatically within the host's reconnect
+window, and the device key its Hello proves restores the held seat, unless the
+device was revoked since it was admitted (then the host's `AdmissionPolicy` decides
+it afresh at that Hello); there is no token and nothing to call. The loom must heal the same seam instance with the same
+`selfId`; `MuxClientLoom` and `NwLoom` provide this. A loom that returns a new seam
+leaves the old room torn and reconnect ends in `HostLost`. A rebuilt room needs
+no token: its `Hello` proves the device key, and a host still holding the seat under
+the same peer id restores it. Under a new peer id it takes over a held seat of its
+key whose member is partitioned, and the old member leaves with
+`LeaveReason.Superseded`; beside a connected seat it gets a seat of its own. Peer ids
+are per-process: while the successor holds the seat, a Hello under the superseded id,
+from whichever process, ends `Left(self, Superseded(by))`, so never reuse one. See the
+[resume recipe](agent-cookbook/session.md#rejoin--reconnect).
 
 `SeamRoomFactory` takes an injectable `clock: () -> Instant` and a
 `HeartbeatConfig`; tests pass virtual time and tight intervals, production uses
@@ -173,6 +205,12 @@ val seam = client.join(
 
 The client and server arrive at the same membership view with no in-band
 handshake because the advertisement carries the server's `PeerId`.
+
+A `KtorRoomHost` whose rooms act as a persona presents that persona's own peer
+id, derived from its key and the host's pattern, rather than its `serverPeerId`.
+Advertise `host.advertisedPeerId(actAs)`, which is the derived id for a persona
+and `serverPeerId` for the device: a client told any other id is refused at
+admission, because it signs the id it was told into its proof.
 
 ### Per-dial credentials
 
@@ -400,7 +438,9 @@ quilter.mutate { it.set("title", title) }
 // Outside a replicator, absorb the patch to hold the resulting document:
 val doc = JsonCrdt.empty(ReplicaId("my-peer")).piece { it.set("title", title) }
 
-// After deserialization, restore the replica id before mutating:
+// After deserialization, set the replica id before mutating. Reuse an earlier id only
+// if `bytes` holds every write ever made under it and nobody else is writing as it
+// (the `ReplicaId` KDoc states the rule); otherwise use a fresh one.
 val received: JsonCrdt = cbor.decodeFromByteArray(JsonCrdt.serializer(), bytes)
     .withReplica(ReplicaId("my-peer"))
 ```
@@ -508,6 +548,9 @@ val host = KtorRoomHost(
     path = "/ws/cluster",
     serverPeerId = PeerId("server-1"),
     pattern = Pattern("cluster-room"),
+    deviceKeyStore = serverKeyStore,          // this server's key; each server has its own
+    actAs = { ActAs.Device },                 // each room speaks as this server itself
+    admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), PersonaCache.inMemory(64)), // who each room lets in
 )
 
 val serverScope = CoroutineScope(coroutineContext + Job())
@@ -577,6 +620,9 @@ val client: ClusterClient = clientScope.clusterClient(
         learners = setOf(clientNodeId),
     ),
     raftConfig = RaftConfig(/* … */),
+    deviceKeyStore = clientKeyStore,          // this client's key, shared by every room it rejoins
+    actAs = ActAs.Device,                     // every rejoin speaks as this device itself
+    deviceId = { appDeviceId() },             // the app's id for this device, read at every rejoin
     clock = { Clock.System.now() },
 )
 
@@ -602,10 +648,9 @@ client.close()
 
 On transport tear, `ServerClusterReconnect` advances to the next endpoint from
 the ordered `ClusterEndpoints` list and reconnects. Cross-server resume always
-degrades to fresh-join (see #532): each server's reconnect-window registry is
-in-memory and per-room-instance, so a `ResumeToken` from server-A is unknown to
-server-B. `ClusterClient` treats this as a fall-back-to-fresh-join signal, not
-an error — reconnect is correct, it costs a re-snapshot on the learner's log.
+degrades to fresh-join (see #532): each server keeps its seats and reconnect
+windows in memory, per room instance, so server-B holds no seat for the client's
+device key. Reconnect is correct, and it costs a re-snapshot on the learner's log.
 
 ### Exactly-once proposals
 
@@ -715,6 +760,33 @@ version it has not yet added support for, and that support lands some weeks
 behind each Kotlin release. That is a cost your app absorbs on its own schedule,
 which is another reason it belongs in your module rather than in kuilt's.
 
+## On Android and the JVM: seeing kuilt's log lines
+
+Your app doesn't have to set up logging for kuilt to run. Out of the box, kuilt's
+log lines on Android and the JVM go nowhere. Here is how to see them.
+
+kuilt logs through kotlin-logging, which on Android and the JVM hands each line to
+SLF4J. Every kuilt module that logs brings `slf4j-api` with it, so an app with no
+logging setup still runs. SLF4J then prints one warning and drops kuilt's lines.
+Pick one of these to keep them:
+
+- **Give SLF4J a provider.** It must be an SLF4J **2** provider: `slf4j-api` 2
+  ignores 1.7-era bindings. On the JVM that is Logback 1.3 or later; on Android,
+  `logback-android` 3.x. The older `slf4j-android` and `logback-android` 2.x are
+  1.7 bindings, and kuilt's lines would still go nowhere.
+- **On Android, send them to logcat.** Call
+  `System.setProperty("kotlin-logging-to-android-native", "true")` before anything
+  in the process creates its first kotlin-logging logger. kotlin-logging reads the
+  property once, the first time it is used. `Application.onCreate` is early enough
+  unless a `ContentProvider` or an androidx.startup initializer logs first. The
+  property is process-wide, which is why kuilt leaves it to the app. On the JVM,
+  `-Dkotlin-logging-to-jul` sends them to `java.util.logging` the same way.
+- **Record them on the device.** `:kuilt-otel-logging`'s `installLogCapture` routes
+  kotlin-logging into kuilt's own telemetry buffer, which you can read back later.
+
+kuilt once left this to the app, and an app with neither a provider nor the property
+crashed on the first kuilt class that logged (#3744).
+
 ## On iPhone and Mac: keeping the first error log cheap
 
 The first time your app logs an error with a stack trace attached, something has
@@ -724,13 +796,16 @@ service, off in another process. When the machine is quiet the answer comes back
 in a few hundredths of a second. When the machine is busy, that service is
 competing for the same CPU as everything else, and the answer can take **seconds**.
 
-It happens once per app launch — every later stack trace is fast either way. But
-"the machine is busy and the network is misbehaving" is one situation, not two,
-so the once is reasonably likely to land at the worst moment.
+That slow first answer happens once per app launch. But "the machine is busy and
+the network is misbehaving" is one situation, not two, so the once is reasonably
+likely to land at the worst moment. Every later trace is not free either: on a
+debug build each rendered one costs tens of milliseconds, so code that attaches a
+trace to every event pays that on every event the logger renders.
 
 There is a one-line build setting that removes the variability, and it costs you
-nothing: your traces still have function names and `file:line`, they are just
-resolved inside your own process instead of by asking a neighbour.
+nothing in debuggability: your traces still have function names and `file:line`, they are just
+resolved inside your own process instead of by asking a neighbour. It does not make
+the later traces any cheaper (see below).
 
 ```kotlin
 // The APP's build.gradle.kts. This configures a final binary, so it belongs in
@@ -757,17 +832,30 @@ in a process — `Throwable.stackTrace`, `stackTraceToString()`, or any
 | `coresymbolication` (default) | ~65 ms (~356 ms cold) | **~6.0–6.5 s** |
 | `libbacktrace` | ~7 ms | **~7 ms — flat** |
 
-Every subsequent trace is ~2–3 ms either way, and a `logger.warn { … }` with no
-throwable never resolves anything at all (~2.5 µs). The ~100× gap under load is
-the whole effect: idle, this is not worth thinking about.
+The ~100× gap under load is the whole of the *first-trace* effect: idle, it is not
+worth thinking about.
+
+Every trace after the first costs its own resolve, and that one does not go away.
+Inside kuilt's own `macosArm64` debug test binary (#3532), every trace — a forced
+`stackTraceToString()`, or the one kotlin-logging renders for a `logger.warn(e) { … }`
+— cost **~25 ms with `libbacktrace` and ~23 ms with `coresymbolication`** on a
+16-core dev Mac at load 8–22, and **50–70 ms** on a 3-vCPU CI runner. A test that logged 448
+throwables took 12.2 s on that Mac with the throwable attached and 0.03 s with it dropped. A
+`logger.warn { … }` with no throwable never resolves anything at all (~2.5 µs).
+
+These were not measured side by side with the first-trace table above, so do not
+read its ~7 ms first trace against the ~25 ms per trace: the binaries differ, and
+so may the depth of the stacks they unwound. Neither a release build nor a real
+device has been measured.
 
 ### What has *not* been confirmed
 
-This is a measured effect with a known lever, **not a confirmed shipped defect** —
+This is a measured effect, with a known lever for the first trace, **not a confirmed shipped defect** —
 be sceptical of it in the following ways:
 
-- The numbers are from a **debug `.kexe` on a development Mac** (macosArm64,
-  16-core). A release build for a real device may behave differently.
+- The numbers are from **debug binaries on a development Mac** (macosArm64,
+  16-core), plus a 3-vCPU CI runner for the per-trace cost. A release build for a
+  real device may behave differently.
 - The "saturated" column used **synthetic CPU saturation** (`yes > /dev/null` ×32).
   Whether a real iOS device under realistic load starves the same system service
   comparably is **unverified**.
@@ -783,17 +871,30 @@ throwable first and reading as a load-dependent flake.
 ### Why kuilt does not just stop logging traces
 
 The obvious alternative is for kuilt to stop attaching throwables to its own log
-lines. It is the wrong trade, because the cost is **one-time per process**: any
-one of the ~40 throwable-attached log sites in the library could be the one that
-pays it, so removing the exposure would mean converting essentially *all* of them.
-That trades away stack traces everywhere, permanently, to avoid a single
-tens-of-milliseconds cost — and it only helps a consumer who has not already set
-`libbacktrace`, which is flat under load anyway.
+lines. Against the first-trace spike it is the wrong trade, because that spike is
+**one-time per process**: any one of the ~40 throwable-attached log sites in the
+library could be the one that pays it, so removing the exposure would mean
+converting essentially *all* of them. That trades away stack traces everywhere,
+permanently, to avoid a single cost — and it only helps a consumer who has not
+already set `libbacktrace`, which is flat under load anyway.
+
+The per-trace cost is different: it is paid at every site, every time. A site
+that fires once on an unexpected failure pays ~25 ms once, which buys the trace
+that explains the failure. A site that fires on every event of a routine kind
+pays it per event, and that is the site where the trade has to be weighed.
 
 So kuilt drops the trace only where the failure is routine and the exception's
 type and message say everything the trace would (an unreachable telemetry
 collector; a log entry that was never meant to decode). Everywhere the failure is
-genuinely unexpected, the trace stays.
+genuinely unexpected, or the throwable came out of your own code, the trace
+stays. `SpeculativeSequencer` is the case that tests the rule: when your `apply`
+refuses a committed action it logs the refusal with the throwable, so an app
+whose `apply` refuses often pays a trace per refusal wherever the logger renders it.
+That was measured on macOS; in kuilt's iOS-simulator test binary os_log had WARN
+disabled, so nothing rendered unless forced, and a forced render cost the same. It
+keeps the throwable (#3537): it was thrown by your `apply`, so its trace is the
+diagnostic. If refusals are routine in your app, `libbacktrace` will not remove
+the per-trace cost, but a release build may differ and is worth measuring.
 
 ## For coding agents
 
@@ -804,6 +905,9 @@ reinventing them. One step — copy the skill folder into your repo:
     cp -r <kuilt>/.claude/skills/kuilt-primitives .claude/skills/
 
 (When kuilt is checked out side-by-side via `includeBuild("../kuilt")`, `<kuilt>` is
-`../kuilt`.) The skill routes to the `docs/agent-cookbook.md` index and its family files
-(`docs/agent-cookbook/<family>.md`), a symptom→primitive lookup for reconnect, replicated
-state, liveness, consensus, and dedup.
+`../kuilt`.) Copy the whole folder, not just `SKILL.md`: the skill is a short router, and
+the routes for each family live beside it in `reference/<family>.md`. A sync job that
+keeps your copy fresh should mirror the folder the same way. Those routes lead to the
+`docs/agent-cookbook.md` index and its family files (`docs/agent-cookbook/<family>.md`),
+a symptom→primitive lookup for reconnect, replicated state, liveness, consensus, and
+dedup.

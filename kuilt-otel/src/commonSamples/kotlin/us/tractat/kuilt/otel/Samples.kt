@@ -208,6 +208,59 @@ internal suspend fun sampleWarpMetricExporter() {
     check(exporter.histogramQuantile(latency, 0.5) != null)
 }
 
+/**
+ * Add one interval of an already-bucketed histogram — what an OpenTelemetry SDK exports under delta
+ * temporality — as a [MetricUpdate.AddExponentialHistogram], instead of unrolling it into one
+ * [WarpMetricExporter.recordHistogram] per value or joining it in with `mergeHistogram`.
+ */
+internal suspend fun sampleAddExponentialHistogram() {
+    val exporter = WarpMetricExporter(
+        replica = us.tractat.kuilt.crdt.ReplicaId("server-1"),
+        store = InMemoryDurableStore(),
+    )
+    val latency = MetricKey("request.latency.ms", MetricKind.EXPONENTIAL_HISTOGRAM)
+
+    // OTLP buckets 160..162 at the exporter's own scale: 3 + 0 + 5 values, plus 2 zeros.
+    val interval = MetricUpdate.AddExponentialHistogram(
+        latency,
+        scale = exporter.histogramScale,
+        zeroCount = 2L,
+        positiveOffset = 160,
+        positiveCounts = listOf(3L, 0L, 5L),
+        negativeOffset = 0,
+        negativeCounts = emptyList(),
+    )
+    exporter.record(listOf(interval))
+    exporter.record(listOf(interval)) // a delta: the next interval adds, it does not replace
+    check(exporter.histogramSnapshot(latency).count == 20L)
+}
+
+/**
+ * Hand a [WarpMetricExporter] many updates at once: [WarpMetricExporter.record] applies them in order
+ * and writes each metric kind once, instead of once per update.
+ */
+internal suspend fun sampleWarpMetricExporterBatch() {
+    val exporter = WarpMetricExporter(
+        replica = us.tractat.kuilt.crdt.ReplicaId("server-1"),
+        store = InMemoryDurableStore(),
+    )
+    val ok = MetricKey("http.requests", MetricKind.SUM, mapOf("status" to "200"))
+    val notFound = MetricKey("http.requests", MetricKind.SUM, mapOf("status" to "404"))
+    val inFlight = MetricKey("http.in_flight", MetricKind.GAUGE)
+
+    // Three updates over two kinds: one write of the sums, one of the gauges.
+    val result = exporter.record(
+        listOf(
+            MetricUpdate.IncrementSum(ok, by = 40L),
+            MetricUpdate.IncrementSum(notFound, by = 2L),
+            MetricUpdate.SetGauge(inFlight, value = 7.0, timestamp = 1_000L),
+        ),
+    )
+    check(result == MetricExportResult.Success) // every kind it touched is on disk
+    check(exporter.sumValue(ok) == 40L)
+    check(exporter.gaugeValue(inFlight) == 7.0)
+}
+
 /** @suppress — sample only */
 internal suspend fun sampleWarpSpanExporter() {
     val replica = ReplicaId("device-uuid-abc123")
@@ -263,12 +316,19 @@ internal suspend fun sampleArchivingExporter(peersLog: Rga<LogRecord>) {
 }
 
 /** @suppress — sample only */
-internal fun sampleInferCausalLinks() {
+internal suspend fun sampleInferCausalLinks() {
     val clock = WarpCausalClock(ReplicaId("device-uuid-abc123"))
+    // A clock mints only once its recovery read has landed, so it never reuses a dot.
+    check(clock.recover(InMemoryDurableStore()) == ClockRecovery.Recovered)
 
     // One tick per span, in creation order — the clock chains the happens-before frontier.
-    val checkout = clock.tick()   // root span of one trace
-    val charge = clock.tick()     // caused by checkout, but in a *different* trace
+    fun mint(): CausalStamp = when (val tick = clock.tick()) {
+        is ClockTick.Minted -> tick.stamp
+        ClockTick.Unrecovered -> error("recover the clock before minting")
+        ClockTick.Exhausted -> error("every dot is used")
+    }
+    val checkout = mint()   // root span of one trace
+    val charge = mint()     // caused by checkout, but in a *different* trace
 
     fun span(id: Byte, trace: Byte, parent: Byte?, stamp: CausalStamp) = SpanRecord(
         traceId = ByteString(ByteArray(16) { trace }),

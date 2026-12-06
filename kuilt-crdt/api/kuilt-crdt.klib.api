@@ -6,6 +6,10 @@
 // - Show declarations: true
 
 // Library unique name: <us.tractat.kuilt:kuilt-crdt>
+open annotation class us.tractat.kuilt.crdt/CrdtInternalApi : kotlin/Annotation { // us.tractat.kuilt.crdt/CrdtInternalApi|null[0]
+    constructor <init>() // us.tractat.kuilt.crdt/CrdtInternalApi.<init>|<init>(){}[0]
+}
+
 final enum class us.tractat.kuilt.crdt/FugueSide : kotlin/Enum<us.tractat.kuilt.crdt/FugueSide> { // us.tractat.kuilt.crdt/FugueSide|null[0]
     enum entry Left // us.tractat.kuilt.crdt/FugueSide.Left|null[0]
     enum entry Right // us.tractat.kuilt.crdt/FugueSide.Right|null[0]
@@ -454,7 +458,7 @@ final class <#A: kotlin/Any?, #B: us.tractat.kuilt.crdt/Quilted<#B>> us.tractat.
     final fun remove(#A): us.tractat.kuilt.crdt/Patch<us.tractat.kuilt.crdt/ORMap<#A, #B>> // us.tractat.kuilt.crdt/ORMap.remove|remove(1:0){}[0]
     final fun toString(): kotlin/String // us.tractat.kuilt.crdt/ORMap.toString|toString(){}[0]
 
-    final class <#A1: kotlin/Any?, #B1: kotlin/Any?> $serializer : kotlinx.serialization.internal/GeneratedSerializer<us.tractat.kuilt.crdt/ORMap<#A1, #B1>> { // us.tractat.kuilt.crdt/ORMap.$serializer|null[0]
+    final class <#A1: kotlin/Any?, #B1: us.tractat.kuilt.crdt/Quilted<#B1>> $serializer : kotlinx.serialization.internal/GeneratedSerializer<us.tractat.kuilt.crdt/ORMap<#A1, #B1>> { // us.tractat.kuilt.crdt/ORMap.$serializer|null[0]
         constructor <init>(kotlinx.serialization/KSerializer<#A1>, kotlinx.serialization/KSerializer<#B1>) // us.tractat.kuilt.crdt/ORMap.$serializer.<init>|<init>(kotlinx.serialization.KSerializer<1:0>;kotlinx.serialization.KSerializer<1:1>){}[0]
 
         final val descriptor // us.tractat.kuilt.crdt/ORMap.$serializer.descriptor|{}descriptor[0]
@@ -898,13 +902,16 @@ final class <#A: kotlin/Any?> us.tractat.kuilt.crdt/Rga : us.tractat.kuilt.crdt/
     final val tombstones // us.tractat.kuilt.crdt/Rga.tombstones|{}tombstones[0]
         final fun <get-tombstones>(): kotlin.collections/Set<us.tractat.kuilt.crdt/RgaId> // us.tractat.kuilt.crdt/Rga.tombstones.<get-tombstones>|<get-tombstones>(){}[0]
 
+    final fun advanceClock(us.tractat.kuilt.crdt/ReplicaId, kotlin/Long, kotlin/Long): us.tractat.kuilt.crdt/Rga<#A> // us.tractat.kuilt.crdt/Rga.advanceClock|advanceClock(us.tractat.kuilt.crdt.ReplicaId;kotlin.Long;kotlin.Long){}[0]
     final fun apply(us.tractat.kuilt.crdt/RgaOp<#A>): us.tractat.kuilt.crdt/Rga<#A> // us.tractat.kuilt.crdt/Rga.apply|apply(us.tractat.kuilt.crdt.RgaOp<1:0>){}[0]
     final fun causalDots(): kotlin.collections/Set<us.tractat.kuilt.crdt/Dot> // us.tractat.kuilt.crdt/Rga.causalDots|causalDots(){}[0]
     final fun causalFloor(): us.tractat.kuilt.crdt/VersionVector // us.tractat.kuilt.crdt/Rga.causalFloor|causalFloor(){}[0]
     final fun classify(us.tractat.kuilt.crdt/RgaOp<#A>): us.tractat.kuilt.crdt/LogOp<us.tractat.kuilt.crdt/RgaId> // us.tractat.kuilt.crdt/Rga.classify|classify(us.tractat.kuilt.crdt.RgaOp<1:0>){}[0]
     final fun compact(us.tractat.kuilt.crdt/VersionVector, us.tractat.kuilt.crdt/VersionVector, us.tractat.kuilt.crdt/VersionVector): kotlin/Pair<us.tractat.kuilt.crdt/Rga<#A>, us.tractat.kuilt.crdt/RgaOp.Compact>? // us.tractat.kuilt.crdt/Rga.compact|compact(us.tractat.kuilt.crdt.VersionVector;us.tractat.kuilt.crdt.VersionVector;us.tractat.kuilt.crdt.VersionVector){}[0]
     final fun dotOf(us.tractat.kuilt.crdt/RgaId): us.tractat.kuilt.crdt/Dot // us.tractat.kuilt.crdt/Rga.dotOf|dotOf(us.tractat.kuilt.crdt.RgaId){}[0]
+    final fun dropAllOwn(us.tractat.kuilt.crdt/ReplicaId): kotlin/Pair<us.tractat.kuilt.crdt/Rga<#A>, us.tractat.kuilt.crdt/Patch<us.tractat.kuilt.crdt/Rga<#A>>>? // us.tractat.kuilt.crdt/Rga.dropAllOwn|dropAllOwn(us.tractat.kuilt.crdt.ReplicaId){}[0]
     final fun dropWindow(us.tractat.kuilt.crdt/ReplicaId, kotlin.collections/Set<us.tractat.kuilt.crdt/RgaId>): kotlin/Pair<us.tractat.kuilt.crdt/Rga<#A>, us.tractat.kuilt.crdt/Patch<us.tractat.kuilt.crdt/Rga<#A>>>? // us.tractat.kuilt.crdt/Rga.dropWindow|dropWindow(us.tractat.kuilt.crdt.ReplicaId;kotlin.collections.Set<us.tractat.kuilt.crdt.RgaId>){}[0]
+    final fun dropWindowPastUnheld(us.tractat.kuilt.crdt/ReplicaId, kotlin.collections/Set<us.tractat.kuilt.crdt/RgaId>): kotlin/Pair<us.tractat.kuilt.crdt/Rga<#A>, us.tractat.kuilt.crdt/Patch<us.tractat.kuilt.crdt/Rga<#A>>>? // us.tractat.kuilt.crdt/Rga.dropWindowPastUnheld|dropWindowPastUnheld(us.tractat.kuilt.crdt.ReplicaId;kotlin.collections.Set<us.tractat.kuilt.crdt.RgaId>){}[0]
     final fun entries(): kotlin.collections/List<kotlin/Pair<us.tractat.kuilt.crdt/RgaId, #A>> // us.tractat.kuilt.crdt/Rga.entries|entries(){}[0]
     final fun equals(kotlin/Any?): kotlin/Boolean // us.tractat.kuilt.crdt/Rga.equals|equals(kotlin.Any?){}[0]
     final fun hashCode(): kotlin/Int // us.tractat.kuilt.crdt/Rga.hashCode|hashCode(){}[0]
@@ -917,6 +924,7 @@ final class <#A: kotlin/Any?> us.tractat.kuilt.crdt/Rga : us.tractat.kuilt.crdt/
     final fun positionsFor(kotlin.collections/Set<us.tractat.kuilt.crdt/RgaId>): kotlin.collections/Map<us.tractat.kuilt.crdt/RgaId, us.tractat.kuilt.crdt/RgaId> // us.tractat.kuilt.crdt/Rga.positionsFor|positionsFor(kotlin.collections.Set<us.tractat.kuilt.crdt.RgaId>){}[0]
     final fun removeAt(kotlin/Int): kotlin/Pair<us.tractat.kuilt.crdt/Rga<#A>, us.tractat.kuilt.crdt/RgaOp.Remove<#A>>? // us.tractat.kuilt.crdt/Rga.removeAt|removeAt(kotlin.Int){}[0]
     final fun removeFirst(kotlin/Int): kotlin/Pair<us.tractat.kuilt.crdt/Rga<#A>, kotlin.collections/List<us.tractat.kuilt.crdt/RgaOp.Remove<#A>>> // us.tractat.kuilt.crdt/Rga.removeFirst|removeFirst(kotlin.Int){}[0]
+    final fun seqHighWater(us.tractat.kuilt.crdt/ReplicaId): kotlin/Long // us.tractat.kuilt.crdt/Rga.seqHighWater|seqHighWater(us.tractat.kuilt.crdt.ReplicaId){}[0]
     final fun toList(): kotlin.collections/List<#A> // us.tractat.kuilt.crdt/Rga.toList|toList(){}[0]
     final fun toString(): kotlin/String // us.tractat.kuilt.crdt/Rga.toString|toString(){}[0]
     final fun valueAt(us.tractat.kuilt.crdt/RgaId): #A // us.tractat.kuilt.crdt/Rga.valueAt|valueAt(us.tractat.kuilt.crdt.RgaId){}[0]
@@ -1009,7 +1017,7 @@ final class <#A: us.tractat.kuilt.crdt/DotStore<#A>> us.tractat.kuilt.crdt/Causa
     final fun piece(us.tractat.kuilt.crdt/Causal<#A>): us.tractat.kuilt.crdt/Causal<#A> // us.tractat.kuilt.crdt/Causal.piece|piece(us.tractat.kuilt.crdt.Causal<1:0>){}[0]
     final fun toString(): kotlin/String // us.tractat.kuilt.crdt/Causal.toString|toString(){}[0]
 
-    final class <#A1: kotlin/Any?> $serializer : kotlinx.serialization.internal/GeneratedSerializer<us.tractat.kuilt.crdt/Causal<#A1>> { // us.tractat.kuilt.crdt/Causal.$serializer|null[0]
+    final class <#A1: us.tractat.kuilt.crdt/DotStore<#A1>> $serializer : kotlinx.serialization.internal/GeneratedSerializer<us.tractat.kuilt.crdt/Causal<#A1>> { // us.tractat.kuilt.crdt/Causal.$serializer|null[0]
         constructor <init>(kotlinx.serialization/KSerializer<#A1>) // us.tractat.kuilt.crdt/Causal.$serializer.<init>|<init>(kotlinx.serialization.KSerializer<1:0>){}[0]
 
         final val descriptor // us.tractat.kuilt.crdt/Causal.$serializer.descriptor|{}descriptor[0]
@@ -1047,7 +1055,7 @@ final class <#A: us.tractat.kuilt.crdt/Quilted<#A>, #B: us.tractat.kuilt.crdt/Qu
     final fun piece(us.tractat.kuilt.crdt/LatticeProduct<#A, #B>): us.tractat.kuilt.crdt/LatticeProduct<#A, #B> // us.tractat.kuilt.crdt/LatticeProduct.piece|piece(us.tractat.kuilt.crdt.LatticeProduct<1:0,1:1>){}[0]
     final fun toString(): kotlin/String // us.tractat.kuilt.crdt/LatticeProduct.toString|toString(){}[0]
 
-    final class <#A1: kotlin/Any?, #B1: kotlin/Any?> $serializer : kotlinx.serialization.internal/GeneratedSerializer<us.tractat.kuilt.crdt/LatticeProduct<#A1, #B1>> { // us.tractat.kuilt.crdt/LatticeProduct.$serializer|null[0]
+    final class <#A1: us.tractat.kuilt.crdt/Quilted<#A1>, #B1: us.tractat.kuilt.crdt/Quilted<#B1>> $serializer : kotlinx.serialization.internal/GeneratedSerializer<us.tractat.kuilt.crdt/LatticeProduct<#A1, #B1>> { // us.tractat.kuilt.crdt/LatticeProduct.$serializer|null[0]
         constructor <init>(kotlinx.serialization/KSerializer<#A1>, kotlinx.serialization/KSerializer<#B1>) // us.tractat.kuilt.crdt/LatticeProduct.$serializer.<init>|<init>(kotlinx.serialization.KSerializer<1:0>;kotlinx.serialization.KSerializer<1:1>){}[0]
 
         final val descriptor // us.tractat.kuilt.crdt/LatticeProduct.$serializer.descriptor|{}descriptor[0]
@@ -1177,9 +1185,11 @@ final class us.tractat.kuilt.crdt/BoundedCounter : us.tractat.kuilt.crdt/Quilted
         final fun <get-totalSpent>(): kotlin/Long // us.tractat.kuilt.crdt/BoundedCounter.totalSpent.<get-totalSpent>|<get-totalSpent>(){}[0]
 
     final fun equals(kotlin/Any?): kotlin/Boolean // us.tractat.kuilt.crdt/BoundedCounter.equals|equals(kotlin.Any?){}[0]
+    final fun fairShareOrNull(kotlin/Int): kotlin/Long? // us.tractat.kuilt.crdt/BoundedCounter.fairShareOrNull|fairShareOrNull(kotlin.Int){}[0]
     final fun hashCode(): kotlin/Int // us.tractat.kuilt.crdt/BoundedCounter.hashCode|hashCode(){}[0]
     final fun piece(us.tractat.kuilt.crdt/BoundedCounter): us.tractat.kuilt.crdt/BoundedCounter // us.tractat.kuilt.crdt/BoundedCounter.piece|piece(us.tractat.kuilt.crdt.BoundedCounter){}[0]
     final fun quota(us.tractat.kuilt.crdt/ReplicaId): kotlin/Long // us.tractat.kuilt.crdt/BoundedCounter.quota|quota(us.tractat.kuilt.crdt.ReplicaId){}[0]
+    final fun quotaOrNull(us.tractat.kuilt.crdt/ReplicaId): kotlin/Long? // us.tractat.kuilt.crdt/BoundedCounter.quotaOrNull|quotaOrNull(us.tractat.kuilt.crdt.ReplicaId){}[0]
     final fun toString(): kotlin/String // us.tractat.kuilt.crdt/BoundedCounter.toString|toString(){}[0]
     final fun transfer(us.tractat.kuilt.crdt/ReplicaId, us.tractat.kuilt.crdt/ReplicaId, kotlin/Long): us.tractat.kuilt.crdt/Patch<us.tractat.kuilt.crdt/BoundedCounter>? // us.tractat.kuilt.crdt/BoundedCounter.transfer|transfer(us.tractat.kuilt.crdt.ReplicaId;us.tractat.kuilt.crdt.ReplicaId;kotlin.Long){}[0]
     final fun trySpend(us.tractat.kuilt.crdt/ReplicaId, kotlin/Long = ...): us.tractat.kuilt.crdt/Patch<us.tractat.kuilt.crdt/BoundedCounter>? // us.tractat.kuilt.crdt/BoundedCounter.trySpend|trySpend(us.tractat.kuilt.crdt.ReplicaId;kotlin.Long){}[0]
@@ -1294,6 +1304,10 @@ final class us.tractat.kuilt.crdt/DDSketch : us.tractat.kuilt.crdt/Quilted<us.tr
         final fun <get-zeroCount>(): kotlin/Long // us.tractat.kuilt.crdt/DDSketch.zeroCount.<get-zeroCount>|<get-zeroCount>(){}[0]
 
     final fun add(us.tractat.kuilt.crdt/ReplicaId, kotlin/Double): us.tractat.kuilt.crdt/Patch<us.tractat.kuilt.crdt/DDSketch> // us.tractat.kuilt.crdt/DDSketch.add|add(us.tractat.kuilt.crdt.ReplicaId;kotlin.Double){}[0]
+    final fun addBuckets(us.tractat.kuilt.crdt/ReplicaId, kotlin.collections/Map<kotlin/Int, kotlin/Long>, kotlin.collections/Map<kotlin/Int, kotlin/Long>, kotlin/Long): us.tractat.kuilt.crdt/Patch<us.tractat.kuilt.crdt/DDSketch> // us.tractat.kuilt.crdt/DDSketch.addBuckets|addBuckets(us.tractat.kuilt.crdt.ReplicaId;kotlin.collections.Map<kotlin.Int,kotlin.Long>;kotlin.collections.Map<kotlin.Int,kotlin.Long>;kotlin.Long){}[0]
+    final fun addBucketsOrNull(us.tractat.kuilt.crdt/ReplicaId, kotlin.collections/Map<kotlin/Int, kotlin/Long>, kotlin.collections/Map<kotlin/Int, kotlin/Long>, kotlin/Long): us.tractat.kuilt.crdt/Patch<us.tractat.kuilt.crdt/DDSketch>? // us.tractat.kuilt.crdt/DDSketch.addBucketsOrNull|addBucketsOrNull(us.tractat.kuilt.crdt.ReplicaId;kotlin.collections.Map<kotlin.Int,kotlin.Long>;kotlin.collections.Map<kotlin.Int,kotlin.Long>;kotlin.Long){}[0]
+    final fun addOrNull(us.tractat.kuilt.crdt/ReplicaId, kotlin/Double): us.tractat.kuilt.crdt/Patch<us.tractat.kuilt.crdt/DDSketch>? // us.tractat.kuilt.crdt/DDSketch.addOrNull|addOrNull(us.tractat.kuilt.crdt.ReplicaId;kotlin.Double){}[0]
+    final fun countOrNull(): kotlin/Long? // us.tractat.kuilt.crdt/DDSketch.countOrNull|countOrNull(){}[0]
     final fun equals(kotlin/Any?): kotlin/Boolean // us.tractat.kuilt.crdt/DDSketch.equals|equals(kotlin.Any?){}[0]
     final fun hashCode(): kotlin/Int // us.tractat.kuilt.crdt/DDSketch.hashCode|hashCode(){}[0]
     final fun piece(us.tractat.kuilt.crdt/DDSketch): us.tractat.kuilt.crdt/DDSketch // us.tractat.kuilt.crdt/DDSketch.piece|piece(us.tractat.kuilt.crdt.DDSketch){}[0]
@@ -1449,6 +1463,7 @@ final class us.tractat.kuilt.crdt/GCounter : us.tractat.kuilt.crdt/Quilted<us.tr
     final fun piece(us.tractat.kuilt.crdt/GCounter): us.tractat.kuilt.crdt/GCounter // us.tractat.kuilt.crdt/GCounter.piece|piece(us.tractat.kuilt.crdt.GCounter){}[0]
     final fun replicas(): kotlin.collections/Set<us.tractat.kuilt.crdt/ReplicaId> // us.tractat.kuilt.crdt/GCounter.replicas|replicas(){}[0]
     final fun toString(): kotlin/String // us.tractat.kuilt.crdt/GCounter.toString|toString(){}[0]
+    final fun valueOrNull(): kotlin/Long? // us.tractat.kuilt.crdt/GCounter.valueOrNull|valueOrNull(){}[0]
 
     final object $serializer : kotlinx.serialization.internal/GeneratedSerializer<us.tractat.kuilt.crdt/GCounter> { // us.tractat.kuilt.crdt/GCounter.$serializer|null[0]
         final val descriptor // us.tractat.kuilt.crdt/GCounter.$serializer.descriptor|{}descriptor[0]

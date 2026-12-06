@@ -17,10 +17,12 @@ import us.tractat.kuilt.crdt.Rga
 import us.tractat.kuilt.crdt.ReplicaId
 import us.tractat.kuilt.crdt.RgaId
 import us.tractat.kuilt.crdt.RgaOp
+import us.tractat.kuilt.quilter.MonotonicMillis
 import us.tractat.kuilt.quilter.QuiltMessage
 import us.tractat.kuilt.quilter.Quilter
 import us.tractat.kuilt.quilter.QuilterConfig
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
+import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
@@ -70,7 +72,12 @@ class RgaCollabEditTest {
     private val replicatorCfg = QuilterConfig(expectVirtualTime = true)
     private val msgSerializer = QuiltMessage.serializer(Rga.wireSerializer(serializer<Char>()))
 
-    private fun makeReplicator(seam: us.tractat.kuilt.core.Seam, scope: kotlinx.coroutines.CoroutineScope) =
+    private fun makeReplicator(
+        seam: us.tractat.kuilt.core.Seam,
+        scope: kotlinx.coroutines.CoroutineScope,
+        clock: MonotonicMillis,
+        random: Random,
+    ) =
         Quilter(
             replica = ReplicaId(seam.selfId.value),
             seam = seam,
@@ -78,6 +85,8 @@ class RgaCollabEditTest {
             messageSerializer = msgSerializer,
             scope = scope,
             config = replicatorCfg,
+            clock = clock,
+            random = random,
         )
 
     /**
@@ -106,8 +115,9 @@ class RgaCollabEditTest {
             val seamAlice = loom.host(Pattern("collab-edit"))
             val seamBob = loom.join(InMemoryTag("bob"))
 
-            val alice = makeReplicator(seamAlice, backgroundScope)
-            val bob = makeReplicator(seamBob, backgroundScope)
+            val virtualTime = MonotonicMillis { testScheduler.currentTime }
+            val alice = makeReplicator(seamAlice, backgroundScope, virtualTime, Random(seed = 1))
+            val bob = makeReplicator(seamBob, backgroundScope, virtualTime, Random(seed = 2))
 
             delay(1) // let collectors subscribe under StandardTestDispatcher
 
@@ -135,8 +145,9 @@ class RgaCollabEditTest {
             val seamAlice = loom.host(Pattern("collab-delete"))
             val seamBob = loom.join(InMemoryTag("bob"))
 
-            val alice = makeReplicator(seamAlice, backgroundScope)
-            val bob = makeReplicator(seamBob, backgroundScope)
+            val virtualTime = MonotonicMillis { testScheduler.currentTime }
+            val alice = makeReplicator(seamAlice, backgroundScope, virtualTime, Random(seed = 1))
+            val bob = makeReplicator(seamBob, backgroundScope, virtualTime, Random(seed = 2))
 
             delay(1) // let collectors subscribe under StandardTestDispatcher
 
@@ -166,8 +177,9 @@ class RgaCollabEditTest {
             val seamAlice = loom.host(Pattern("collab-concurrent"))
             val seamBob = loom.join(InMemoryTag("bob"))
 
-            val alice = makeReplicator(seamAlice, backgroundScope)
-            val bob = makeReplicator(seamBob, backgroundScope)
+            val virtualTime = MonotonicMillis { testScheduler.currentTime }
+            val alice = makeReplicator(seamAlice, backgroundScope, virtualTime, Random(seed = 1))
+            val bob = makeReplicator(seamBob, backgroundScope, virtualTime, Random(seed = 2))
 
             delay(1) // let collectors subscribe under StandardTestDispatcher
 

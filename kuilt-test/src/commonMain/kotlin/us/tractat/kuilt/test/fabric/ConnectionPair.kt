@@ -1,6 +1,8 @@
 package us.tractat.kuilt.test.fabric
 
 import kotlinx.atomicfu.atomic
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.Flow
 import us.tractat.kuilt.core.DeliveryPolicy
@@ -104,24 +106,54 @@ public fun identifiedLoomPair(): Pair<Loom, Loom> = identifiedLoomPair(connectio
  */
 public fun identifiedLoomPair(link: Pair<Connection, Connection>): Pair<Loom, Loom> {
     val (hostConnection, joinerConnection) = link
-    val host = ConnectionLoom(PeerId("host"), PeerId("joiner"), hostConnection)
-    val joiner = ConnectionLoom(PeerId("joiner"), PeerId("host"), joinerConnection)
+    val hostId = CompletableDeferred<PeerId>()
+    val joinerId = CompletableDeferred<PeerId>()
+    val host = ConnectionLoom(PeerId("host"), own = hostId, remoteDefault = PeerId("joiner"), remote = joinerId, hostConnection)
+    val joiner = ConnectionLoom(PeerId("joiner"), own = joinerId, remoteDefault = PeerId("host"), remote = hostId, joinerConnection)
     return host to joiner
 }
 
+/**
+ * One end of an [identifiedLoomPair]. `identified` takes both ids out of band, and the out-of-band
+ * channel here is the pair itself: each end publishes the id it weaves as, its [defaultId] or the
+ * rendezvous's chosen one.
+ *
+ * A weave that chooses no id never waits: it reads the counterpart's id if the counterpart has
+ * already woven, and [remoteDefault] otherwise, so a caller may weave the two ends one after the
+ * other, as it always could. A weave that chooses an id waits for its counterpart's weave, since
+ * only then does the counterpart know which id to expect, so the two ends must then be woven
+ * concurrently, as the conformance suite does. One case this cannot see: an end that chooses no id,
+ * woven before a counterpart that does choose one, has already agreed [remoteDefault].
+ *
+ * One weave per end: the pair is one link, and the ids it agrees are that link's.
+ */
+@OptIn(ExperimentalCoroutinesApi::class) // getCompleted, read only once the deferred is complete
 private class ConnectionLoom(
-    private val self: PeerId,
-    private val remote: PeerId,
+    private val defaultId: PeerId,
+    private val own: CompletableDeferred<PeerId>,
+    private val remoteDefault: PeerId,
+    private val remote: CompletableDeferred<PeerId>,
     private val conn: Connection,
 ) : Loom {
     /** Established by construction — the [Connection] is already live (#1746). */
     override fun capability(): TransportCapability =
         TransportCapability(roles = emptySet(), availability = FabricAvailability.Available)
 
-    override suspend fun weave(rendezvous: Rendezvous): Seam =
-        identified(conn, self, remote, requireNotNull(currentCoroutineContext()[ContinuationInterceptor]) {
+    override suspend fun weave(rendezvous: Rendezvous): Seam {
+        val chosen = rendezvous.selfId
+        val self = chosen ?: defaultId
+        check(own.complete(self) || own.getCompleted() == self) {
+            "an identifiedLoomPair end weaves once; it already agreed ${own.getCompleted().value}"
+        }
+        val remoteId = when {
+            chosen != null -> remote.await()
+            remote.isCompleted -> remote.getCompleted()
+            else -> remoteDefault
+        }
+        return identified(conn, self, remoteId, requireNotNull(currentCoroutineContext()[ContinuationInterceptor]) {
             "weave/handshake: no dispatcher (ContinuationInterceptor) in coroutine context"
         })
+    }
 }
 
 /**
@@ -153,7 +185,7 @@ private class HandshakeLoom(private val self: PeerId, private val conn: Connecti
         TransportCapability(roles = emptySet(), availability = FabricAvailability.Available)
 
     override suspend fun weave(rendezvous: Rendezvous): Seam =
-        handshaking(conn, self, requireNotNull(currentCoroutineContext()[ContinuationInterceptor]) {
+        handshaking(conn, rendezvous.selfId ?: self, requireNotNull(currentCoroutineContext()[ContinuationInterceptor]) {
             "weave/handshake: no dispatcher (ContinuationInterceptor) in coroutine context"
         })
 }

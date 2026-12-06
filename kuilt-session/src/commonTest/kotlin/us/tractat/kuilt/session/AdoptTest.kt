@@ -1,3 +1,5 @@
+@file:OptIn(us.tractat.kuilt.identity.test.TestOnlyKeyScheme::class)
+
 package us.tractat.kuilt.session
 
 import kotlinx.coroutines.CoroutineScope
@@ -9,6 +11,11 @@ import us.tractat.kuilt.core.InMemoryLoom
 import us.tractat.kuilt.core.InMemoryTag
 import us.tractat.kuilt.core.Pattern
 import us.tractat.kuilt.core.Rendezvous
+import us.tractat.kuilt.identity.RevocationList
+import us.tractat.kuilt.identity.test.fakeKeyStore
+import us.tractat.kuilt.identity.test.fakePersonaCache
+import us.tractat.kuilt.session.admit.AdmissionPolicy
+import us.tractat.kuilt.session.admit.HostAdmission
 import us.tractat.kuilt.session.election.LobbyMessage
 import us.tractat.kuilt.test.assertAll
 import kotlin.test.Test
@@ -19,8 +26,12 @@ import kotlin.test.assertEquals
  * with an explicit role — no re-weave. This is the primitive the election lobby adopts with.
  */
 class AdoptTest {
+    /** The number the next fake device gets: every store made in a test is a new device, so no two
+     * rooms share a key unless a test hands one store to both. */
+    private var nextDevice = 0
+
     private fun factory(loom: InMemoryLoom, scope: CoroutineScope) =
-        SeamRoomFactory(loom, scope, clock = { kotlin.time.Instant.fromEpochMilliseconds(0L) })
+        SeamRoomFactory(loom, scope, clock = { kotlin.time.Instant.fromEpochMilliseconds(0L) }, deviceKeyStore = fakeKeyStore(nextDevice++), actAs = { ActAs.Device }, deviceId = { "test-device" })
 
     @Test
     fun `adopt forms roster over pre-woven seams`() =
@@ -31,8 +42,8 @@ class AdoptTest {
             val joinerSeam = loom.weave(Rendezvous.Existing(InMemoryTag("s")))
 
             val f = factory(loom, backgroundScope)
-            val hostRoom = f.adopt(hostSeam, SessionRole.Host, memberName = "Alice")
-            val joinerRoom = f.adopt(joinerSeam, SessionRole.Joiner, memberName = "Bob")
+            val hostRoom = f.adopt(hostSeam, AdoptRole.Host(HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), fakePersonaCache())), memberName = "Alice")
+            val joinerRoom = f.adopt(joinerSeam, AdoptRole.Joiner, memberName = "Bob")
 
             val hostRoster = hostRoom.roster.first { it.size == 1 }
             val joinerRoster = joinerRoom.roster.first { it.size == 1 }
@@ -66,8 +77,8 @@ class AdoptTest {
             val joinerSeam = loom.weave(Rendezvous.Existing(InMemoryTag("s")))
 
             val f = factory(loom, backgroundScope)
-            val hostRoom = f.adopt(hostSeam, SessionRole.Host, memberName = "Alice")
-            val joinerRoom = f.adopt(joinerSeam, SessionRole.Joiner, memberName = "Bob")
+            val hostRoom = f.adopt(hostSeam, AdoptRole.Host(HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), fakePersonaCache())), memberName = "Alice")
+            val joinerRoom = f.adopt(joinerSeam, AdoptRole.Joiner, memberName = "Bob")
 
             // Handshake completes: the joiner has admitted the host, so an app frame from the host
             // would route to incoming (an unadmitted sender would be dropped for a different reason).

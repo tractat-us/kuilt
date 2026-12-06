@@ -9,8 +9,8 @@ import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Principal
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.Tag
-import us.tractat.kuilt.session.partition.ResumeResult
-import us.tractat.kuilt.session.partition.ResumeToken
+import us.tractat.kuilt.identity.PersonaCache
+import us.tractat.kuilt.session.admit.HostAdmission
 import us.tractat.kuilt.session.partition.RoomId
 import kotlin.time.Duration
 
@@ -134,8 +134,11 @@ public interface Room {
     public fun incomingFrom(member: PeerId): Flow<RoomFrame>
 
     /**
-     * Host-verified principals of currently-linked peers, keyed by the [PeerId] each was verified
-     * against at admission — the roster analogue of the per-member [Member.principal].
+     * Host-verified principals of currently-linked peers, keyed by the [PeerId] each one's link
+     * announced — the roster analogue of the per-member [Member.principal]. A principal vouches for
+     * the link, not for the id: on a hub an id reaches whichever attested link last announced it,
+     * so an entry can change principal while the peer stays (#3790; see
+     * [us.tractat.kuilt.core.PrincipalRoster.attestedPrincipals]).
      *
      * [Member.principal] stays the *primary* per-member surface (it co-locates the self-asserted
      * `deviceId` and the verified principal on one object, where a mismatch check is a single field
@@ -299,8 +302,10 @@ public interface Room {
      *
      * One value per *room instance*, not per device: two rooms the same peer hosts in a row have
      * two different ids, and so do the rooms either side of an app restart. That is what makes it
-     * usable as a per-session key — a durable `(roomId, deviceId) → seat` record, a per-game log
-     * scope, a lobby identifier — rather than merely as a label for the host.
+     * usable as a per-session key — a per-game log scope, a table name, a lobby identifier — rather
+     * than merely as a label for the host. It is not half of a `(room, device) → seat` record: the
+     * seat is the host's, keyed by the member's [Member.key], which is also what names a device
+     * across launches.
      *
      * Both roles read the same value, but they learn it at different moments:
      * - **Host** — non-null from construction. [RoomFactory.host] mints it (or uses the one the
@@ -310,59 +315,18 @@ public interface Room {
      *   is admitted. Collect it (or read it after the roster becomes non-empty) rather than
      *   sampling it right after [RoomFactory.join] returns.
      *
-     * **This is the id a [ResumeToken] is validated against**, within one live host: a joiner's
-     * token carries this value and the host refuses a token naming any other room.
+     * **A host signs this id into every admission challenge**, so a joiner's proof of its device key
+     * is good only in the room that asked for it.
      *
-     * That does **not** extend across a host restart, and reusing an id will not make it. A
+     * It does **not** carry a seat across a host restart, and reusing an id will not make it. A
      * restarted host has no memory of the peer — an empty roster and an empty reconnect-window
-     * registry — so a resume it accepts on identity grounds still cannot complete. Cold-start
-     * rejoin is tracked separately by #1593 and needs more than a stable id.
+     * registry — so a device that comes back to it is admitted as a new member.
      *
      * Deliberately has **no** interface default. A default would let an implementation — a test
      * double above all — silently answer "this room has no identity" for a room that plainly has
      * one, and a test written against that answer would pass while asserting nothing.
      */
     public val roomId: StateFlow<RoomId?>
-
-    /**
-     * The joiner's reconnect credential, available after the admit handshake completes.
-     *
-     * Non-null on a [SessionRole.Joiner] room once the host has sent its [RoomId] via
-     * the Welcome frame. Null on a [SessionRole.Host] room (the host does not reconnect
-     * to itself) and null on a joiner room whose handshake has not yet completed.
-     *
-     * [SeamRoomFactory] joiners use this token automatically after a transport tear when the
-     * loom can heal the existing seam. Save it only if you need manual [resume] control; see
-     * that method's same-seam and stable-identity requirements before attempting re-entry.
-     */
-    public val resumeToken: ResumeToken?
-
-    /**
-     * Attempt to resume this room from a [ResumeToken] after a transport drop.
-     *
-     * Keep this room and its underlying [Seam]. The loom must heal that **same seam instance**
-     * with its [Seam.selfId] unchanged; [us.tractat.kuilt.core.MuxClientLoom] provides this stable,
-     * resumable handle, and so does `NwLoom`. The host keys the reconnect window by [ResumeToken.peerId].
-     *
-     * A joiner built by [SeamRoomFactory] attempts resume automatically after a transport tear,
-     * within the reconnect window. This explicit call is for manual control once the existing
-     * seam is usable again; it does not redial the fabric or replace the room's seam.
-     *
-     * If the loom returns a new seam instead of healing the existing one, reconnect ends in
-     * [MembershipEvent.HostLost]. A later call on that terminal room returns
-     * [ResumeResult.WindowClosed] without asking the host. Rebuilding a room sends `Hello` for
-     * fresh admission, not a resume; presenting a saved token during rebuild is the
-     * [cold-start rejoin gap (#1593)](https://github.com/tractat-us/kuilt/issues/1593).
-     *
-     * Returns a [ResumeResult.JoinerOutcome], never the whole [ResumeResult] hierarchy: the host's
-     * own verdicts ([ResumeResult.WindowNotYetOpen], [ResumeResult.TokenInvalid]) do not travel as
-     * values — they arrive as the [us.tractat.kuilt.session.admit.RejectCode] on
-     * [ResumeResult.Refused] (#2364). Branching on a value this surface cannot return is therefore
-     * a compile error rather than a dead arm.
-     *
-     * @sample us.tractat.kuilt.session.resumeAfterDropSample
-     */
-    public suspend fun resume(token: ResumeToken): ResumeResult.JoinerOutcome
 
     /**
      * Returns a [Seam] view scoped to this channel [id].
@@ -425,7 +389,9 @@ public interface Room {
      * Leave the room cleanly. Idempotent.
      *
      * **A room that has left has no members, on either role.** Its [roster] reads empty, each of its
-     * [channel] views lists only this peer, and every [incomingFrom] flow completes. The roster empties
+     * [channel] views lists only this peer and reads [us.tractat.kuilt.core.SeamState.Torn], and every
+     * [incomingFrom] flow completes. The `Torn` is how a consumer holding only a channel view learns
+     * the room has ended, including a view it first asks for after the leave. The roster empties
      * first, so a reader that sees its flow complete already reads the empty roster. That keeps one
      * inference sound: a member's flow completed while the member is still listed means a newer
      * admission, never the end of this room. No [MembershipEvent.Left] is emitted for those members,
@@ -492,12 +458,14 @@ public interface Room {
 }
 
 /**
- * Creates [Room]s backed by a [us.tractat.kuilt.core.Loom].
+ * Creates [Room]s this peer **hosts**, backed by a [us.tractat.kuilt.core.Loom].
  *
- * The [RoomFactory] wraps one [us.tractat.kuilt.core.Loom] instance and creates
- * rooms via [host] (new session) or [join] (existing session).
+ * This is the whole of what a device that never joins needs — a server, a relay — and it has no way
+ * to join, so it needs no device id. A device that joins uses a [RoomFactory], which adds
+ * [RoomFactory.join]. [SeamHostRoomFactory] is the implementation for a host-only device, and
+ * [SeamRoomFactory] the one for a device that joins (#3868).
  */
-public interface RoomFactory {
+public interface HostRoomFactory {
     /**
      * Host a new room. The caller's peer becomes the [SessionRole.Host].
      *
@@ -515,11 +483,33 @@ public interface RoomFactory {
      * matchmaking service assigned, or an id a durable record was keyed on before the room could be
      * woven. Every member then reads that exact value off [Room.roomId].
      *
-     * It does **not** make a host restart resumable — see [Room.roomId]; that is #1593's problem,
-     * and reusing an id does not solve it.
+     * It does **not** make a host restart resumable — see [Room.roomId]: a restarted host holds no
+     * seats, and reusing an id does not give it any.
+     *
+     * [admission] decides who comes in: the room asks its [HostAdmission.policy] about every newcomer
+     * whose proven key holds no seat to restore, and reads [HostAdmission.revocations] so that a device
+     * revoked since its seat was admitted does not get that seat back. A device whose seat is gone and
+     * that presents a good pass is let back in without the policy; the pass is checked against the
+     * room's own device key and those revocations (#3222). It is required, and last, so a host is never opened without one and
+     * a forwarding factory that drops it does not compile. `HostAdmission(AdmissionPolicy.open(),
+     * RevocationList.inMemory(), PersonaCache.inMemory(64))` admits everyone.
      */
-    public suspend fun host(pattern: Pattern, memberName: String? = null, roomId: RoomId? = null): Room
+    public suspend fun host(
+        pattern: Pattern,
+        memberName: String? = null,
+        roomId: RoomId? = null,
+        admission: HostAdmission,
+    ): Room
+}
 
+/**
+ * Creates [Room]s backed by a [us.tractat.kuilt.core.Loom], for a device that joins rooms and may
+ * host them too.
+ *
+ * The [RoomFactory] wraps one [us.tractat.kuilt.core.Loom] instance and creates
+ * rooms via [host] (new session) or [join] (existing session).
+ */
+public interface RoomFactory : HostRoomFactory {
     /**
      * Join an existing room. The caller's peer becomes a [SessionRole.Joiner].
      *
@@ -527,6 +517,12 @@ public interface RoomFactory {
      * It defaults to null, in which case the peer's own id ([Room.selfId]) is used. It is
      * deliberately *not* derived from the discovered [Tag.sessionName]: the session name
      * names the session being joined, not this joiner (#1177).
+     *
+     * The device id the joiner sends is not a parameter: every join from one factory speaks for one
+     * device, so the factory holds it. [SeamRoomFactory] takes it as a required provider it reads at
+     * each join, and the host records it as the member's [MemberIdentity.deviceId] (#3868). A room
+     * acting as a persona sends the persona's own id instead, and one acting as an ephemeral persona
+     * sends none; neither reads the provider.
      */
     public suspend fun join(tag: Tag, memberName: String? = null): Room
 }

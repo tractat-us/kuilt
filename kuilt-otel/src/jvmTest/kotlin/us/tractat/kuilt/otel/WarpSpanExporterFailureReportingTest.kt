@@ -6,6 +6,7 @@ import kotlinx.io.bytestring.ByteString
 import us.tractat.kuilt.crdt.ORSet
 import us.tractat.kuilt.crdt.ReplicaId
 import us.tractat.kuilt.crdt.piece
+import us.tractat.kuilt.store.StoreKey
 import us.tractat.kuilt.test.assertAll
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -51,11 +52,10 @@ class WarpSpanExporterFailureReportingTest {
         ORSet.empty<SpanRecord>().piece { it.add(ReplicaId("B"), span(id)) }
 
     /**
-     * No `causalClock` and the default buffer cap, deliberately: both are knobs that would switch
-     * *off* part of what is under test. A clock makes `export` roll its in-memory add back on
-     * failure, and a cap small enough to evict adds a second population of lines to the capture —
-     * neither changes the retry this class is about, and both would make the counts below harder to
-     * read for no gain.
+     * No `causalClock` and the default buffer cap, deliberately. A clock adds a second write to every
+     * turn (a failed export publishes nothing either way, since #3517), and a cap small enough to evict
+     * adds a second population of lines to the capture — neither changes the retry this class is
+     * about, and both would make the counts below harder to read for no gain.
      */
     private fun exporterFor(store: WriteRefusingStore) = WarpSpanExporter(
         replica = ReplicaId("A"),
@@ -309,6 +309,90 @@ class WarpSpanExporterFailureReportingTest {
                     stuck.isEmpty(),
                     "a success on these paths did not close the outage, so the next one went " +
                         "unreported (expected 2 lines each, got $stuck)",
+                )
+            },
+        )
+    }
+
+    /**
+     * A turn the refused *read* stops is not a refused *write*, so it must not open the write
+     * outage (#3390). If it did, the latch would already be open when the store heals its reads, and
+     * the first real write outage after that would be reported zero times: the #2237 shape, with the
+     * log naming the read while the store's write exception goes unmentioned. The same holds for a
+     * turn that skips the read inside its backoff window (#3436): it made no write either.
+     */
+    @Test
+    fun aTurnARefusedReadStopsDoesNotSilenceTheNextWriteOutage() = runTest {
+        val reads = ReadRefusingStore(RecordingStore(), StoreKey("otel.spans"))
+        val store = WriteRefusingStore(reads)
+        var refusedTurns = 0
+        var readRefusals = 0
+        var writeLines = 0
+        var writeResult: ExportResult = ExportResult.Success
+
+        capturingLogsOf(SPAN_EXPORTER_LOGGER) { captured ->
+            val exporter = exporterFor(store)
+            exporter.recover()
+            // A skip, a refused read, then that read's window of three (#3436): both kinds of turn
+            // the refused read stops, and the window spent, so the healed turn below reads and writes.
+            repeat(5) { i -> if (exporter.export(span(i)) is ExportResult.Failure) refusedTurns++ }
+            readRefusals = reads.refusals
+
+            reads.heal()
+            store.refuseWrites()
+            writeResult = exporter.export(span(10))
+            writeLines = captured.naming(WRITE_FRAGMENT).size
+        }
+
+        assertAll(
+            { assertEquals(2, readRefusals, "precondition: the rig did not refuse the recovery read and the second turn's") },
+            { assertEquals(5, refusedTurns, "precondition: not every turn over the refused read failed") },
+            { assertEquals(1, store.refusedWrites(), "precondition: the healed turn's write was not refused") },
+            { assertIs<ExportResult.Failure>(writeResult) },
+            { assertEquals(1, writeLines, "the write outage after the refused reads was reported $writeLines times") },
+        )
+    }
+
+    /**
+     * An add the set's clock ceiling refuses attempted no write, so it is not a write outage (#3441).
+     * The healing turn is the shape that used to be one: its add runs inside the write section, and
+     * the throw was caught as a refused write, logged as one and latched, so the store's real outage
+     * after it went unreported.
+     */
+    @Test
+    fun anAddRefusedAtTheCeilingOpensNoWriteOutage() = runTest {
+        val store = WriteRefusingStore(RecordingStore())
+        val replica = ReplicaId("A")
+        val first = exporterFor(store)
+        val seeded = first.export(span(0))
+        val merged = first.merge(spanSetAtTheCeiling(first.snapshot(), replica))
+        var refusal: ExportResult = ExportResult.Success
+        var mergeResult: ExportResult = ExportResult.Success
+        var afterRefusal = 0
+        lateinit var lines: List<ILoggingEvent>
+
+        capturingLogsOf(SPAN_EXPORTER_LOGGER) { captured ->
+            // A second process over the same store, which reads its spans inside the write section.
+            val healing = exporterFor(store)
+            refusal = healing.export(span(1))
+            afterRefusal = captured.naming(WRITE_FRAGMENT).size
+
+            store.refuseWrites()
+            mergeResult = healing.merge(remote(2))
+            lines = captured.naming(WRITE_FRAGMENT).toList()
+        }
+
+        assertAll(
+            { assertEquals(ExportResult.Success, seeded, "precondition: the rig's span did not land") },
+            { assertEquals(ExportResult.Success, merged, "precondition: the rig's ceiling did not reach the store") },
+            { assertIs<ArithmeticException>(assertIs<ExportResult.Failure>(refusal).cause, "precondition: the export did not reach the ceiling") },
+            { assertIs<ExportResult.Failure>(mergeResult, "precondition: the store's refusal did not reach the merge") },
+            { assertEquals(0, afterRefusal, "the ceiling refusal was reported as a durable write failure") },
+            {
+                val only = lines.singleOrNull()?.formattedMessage
+                assertTrue(
+                    only != null && MERGE_FRAGMENT in only,
+                    "the store's outage after the refusal was not reported once, by the merge: ${lines.map { it.formattedMessage }}",
                 )
             },
         )

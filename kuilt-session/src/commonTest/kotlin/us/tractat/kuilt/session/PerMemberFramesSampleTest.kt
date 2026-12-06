@@ -1,3 +1,5 @@
+@file:OptIn(us.tractat.kuilt.identity.test.TestOnlyKeyScheme::class)
+
 package us.tractat.kuilt.session
 
 import kotlinx.coroutines.async
@@ -8,6 +10,11 @@ import kotlinx.coroutines.withTimeout
 import us.tractat.kuilt.core.InMemoryLoom
 import us.tractat.kuilt.core.InMemoryTag
 import us.tractat.kuilt.core.Pattern
+import us.tractat.kuilt.identity.RevocationList
+import us.tractat.kuilt.identity.test.fakeKeyStore
+import us.tractat.kuilt.identity.test.fakePersonaCache
+import us.tractat.kuilt.session.admit.AdmissionPolicy
+import us.tractat.kuilt.session.admit.HostAdmission
 import us.tractat.kuilt.test.assertAll
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -26,8 +33,22 @@ class PerMemberFramesSampleTest {
         runTest {
             val loom = InMemoryLoom()
             val clock = { Instant.fromEpochMilliseconds(0L) }
-            val host = SeamRoomFactory(loom, backgroundScope, clock = clock).host(Pattern("Alice"))
-            val joiner = SeamRoomFactory(loom, backgroundScope, clock = clock).join(InMemoryTag("Bob"))
+            val host = SeamRoomFactory(
+                loom,
+                backgroundScope,
+                clock = clock,
+                deviceKeyStore = fakeKeyStore(0),
+                actAs = { ActAs.Device },
+                deviceId = { "device-0" },
+            ).host(Pattern("Alice"), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), fakePersonaCache()))
+            val joiner = SeamRoomFactory(
+                loom,
+                backgroundScope,
+                clock = clock,
+                deviceKeyStore = fakeKeyStore(1),
+                actAs = { ActAs.Device },
+                deviceId = { "device-1" },
+            ).join(InMemoryTag("Bob"))
             val joinerId = host.roster.first { it.size == 1 }.single().id
 
             joiner.broadcast("hello".encodeToByteArray())

@@ -24,6 +24,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.TestResult
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeout
@@ -66,11 +67,16 @@ abstract class WebSocketConnectionSendConformanceRig(
     private lateinit var server: EmbeddedServer<NettyApplicationEngine, NettyApplicationEngine.Configuration>
     private lateinit var httpClient: HttpClient
 
+    /** What the next handshake red needs to name its listener (#3754); rendered only on a failed dial. */
+    private val forensics = HandshakeForensics(PATH)
+
     // Started here rather than in `runBlocking`, whose receiver would bind `embeddedServer` to the
     // `CoroutineScope` overload and parent the server to the blocking job.
     @BeforeTest
     fun startServer() {
-        server = embeddedServer(Netty, port = 0) {
+        // Loopback, not the wildcard: the address the session dials (#3754; see LOOPBACK_HOST).
+        server = embeddedServer(Netty, port = 0, host = LOOPBACK_HOST) {
+            forensics.install(this)
             install(WebSockets)
             routing {
                 webSocket(PATH) {
@@ -78,8 +84,10 @@ abstract class WebSocketConnectionSendConformanceRig(
                     closeReason.await()
                 }
             }
+            forensics.routeInstalled()
         }
         server.start(wait = false)
+        forensics.serverStarted(runBlocking { server.engine.resolvedConnectors().first() })
         httpClient = HttpClient(engine) { install(ClientWebSockets) }
     }
 
@@ -99,9 +107,16 @@ abstract class WebSocketConnectionSendConformanceRig(
     /** Every binding here is a channel send, which has a cancellation check on its closed path. */
     override fun cancelledCaller(): CancelledCallerFixture = CancelledCallerFixture.Observes
 
+    /** The rig's port is its own: a loopback thief cannot bind it while the rig holds it (#3754). */
+    @Test
+    fun aLoopbackListenerCannotTakeTheRigPort(): TestResult = runTest {
+        assertLoopbackThiefRefused(server.engine.resolvedConnectors().first().port)
+    }
+
     private suspend fun openSession(): Pair<DefaultWebSocketServerSession, DefaultClientWebSocketSession> {
         val port = server.engine.resolvedConnectors().first().port
-        val clientEnd = httpClient.webSocketSession("ws://127.0.0.1:$port$PATH")
+        val url = "ws://$LOOPBACK_HOST:$port$PATH"
+        val clientEnd = forensics.dial(url) { httpClient.webSocketSession(url) }
         return withTimeout(SESSION_BOUND) { serverSessions.receive() } to clientEnd
     }
 

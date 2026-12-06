@@ -20,7 +20,9 @@ import us.tractat.kuilt.crdt.RgaId
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import kotlinx.serialization.serializer
+import kotlin.random.Random
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.seconds
 
 /**
@@ -47,9 +49,17 @@ internal fun sampleQuilterConvenience() = runTest(
     val seamBob = loom.join(InMemoryTag("bob"))
 
     // No manual QuiltMessage.serializer(...) wrapping needed.
+    // Under runTest, read the test's clock and a seeded random, never the real ones.
     val cfg = QuilterConfig(expectVirtualTime = true)
-    val aliceTally = Quilter(seamAlice, PNCounter.ZERO, PNCounter.serializer(), backgroundScope, config = cfg)
-    val bobTally = Quilter(seamBob, PNCounter.ZERO, PNCounter.serializer(), backgroundScope, config = cfg)
+    val virtualTime = MonotonicMillis { testScheduler.currentTime }
+    val aliceTally = Quilter(
+        seamAlice, PNCounter.ZERO, PNCounter.serializer(), backgroundScope,
+        config = cfg, clock = virtualTime, random = Random(seed = 1),
+    )
+    val bobTally = Quilter(
+        seamBob, PNCounter.ZERO, PNCounter.serializer(), backgroundScope,
+        config = cfg, clock = virtualTime, random = Random(seed = 2),
+    )
 
     kotlinx.coroutines.delay(1)
 
@@ -86,6 +96,8 @@ internal fun sampleQuilterMutateOrSkip() = runTest(
         LWWMap.serializer(serializer<String>(), serializer<String>()),
         backgroundScope,
         config = QuilterConfig(expectVirtualTime = true),
+        clock = MonotonicMillis { testScheduler.currentTime },
+        random = Random(seed = 1),
     )
 
     // Claim a seat only if it is still free. Read and write are one atomic step, so no other
@@ -120,8 +132,15 @@ internal fun sampleQuilterDrainAndClose() = runTest(
 
     val serializer = LWWMap.serializer(serializer<String>(), serializer<String>())
     val cfg = QuilterConfig(expectVirtualTime = true)
-    val alice = Quilter(seamAlice, LWWMap.empty<String, String>(), serializer, backgroundScope, config = cfg)
-    val bob = Quilter(seamBob, LWWMap.empty<String, String>(), serializer, backgroundScope, config = cfg)
+    val virtualTime = MonotonicMillis { testScheduler.currentTime }
+    val alice = Quilter(
+        seamAlice, LWWMap.empty<String, String>(), serializer, backgroundScope,
+        config = cfg, clock = virtualTime, random = Random(seed = 1),
+    )
+    val bob = Quilter(
+        seamBob, LWWMap.empty<String, String>(), serializer, backgroundScope,
+        config = cfg, clock = virtualTime, random = Random(seed = 2),
+    )
     kotlinx.coroutines.delay(1)
 
     // Publish the goodbye, then wait for it to reach the seam before closing.
@@ -157,6 +176,9 @@ internal fun sampleQuilterSetup() = runTest(
         messageSerializer = QuiltMessage.serializer(GCounter.serializer()),
         scope = backgroundScope,
         config = cfg,
+        // Under runTest, read the test's clock and a seeded random, never the real ones.
+        clock = MonotonicMillis { testScheduler.currentTime },
+        random = Random(seed = 1),
     )
 
     // Apply a mutation — the delta is broadcast to all current peers automatically.
@@ -185,6 +207,7 @@ internal fun sampleQuilterSessionMetadata() = runTest(
     val seamBob = loom.join(InMemoryTag("bob"))
 
     val cfg = QuilterConfig(expectVirtualTime = true)
+    val virtualTime = MonotonicMillis { testScheduler.currentTime }
     val msgSer = QuiltMessage.serializer(LWWMap.serializer(PeerId.serializer(), serializer<String>()))
 
     val aliceRep = Quilter(
@@ -194,6 +217,8 @@ internal fun sampleQuilterSessionMetadata() = runTest(
         messageSerializer = msgSer,
         scope = backgroundScope,
         config = cfg,
+        clock = virtualTime,
+        random = Random(seed = 1),
     )
     val bobRep = Quilter(
         replica = ReplicaId(seamBob.selfId.value),
@@ -202,6 +227,8 @@ internal fun sampleQuilterSessionMetadata() = runTest(
         messageSerializer = msgSer,
         scope = backgroundScope,
         config = cfg,
+        clock = virtualTime,
+        random = Random(seed = 2),
     )
 
     kotlinx.coroutines.delay(1)
@@ -238,6 +265,7 @@ internal fun sampleRgaChatReplicator() = runTest(
     val seamBob = loom.join(InMemoryTag("bob"))
 
     val cfg = QuilterConfig(expectVirtualTime = true)
+    val virtualTime = MonotonicMillis { testScheduler.currentTime }
     val msgSer = QuiltMessage.serializer(Rga.wireSerializer(serializer<String>()))
 
     val alice = ReplicaId(seamAlice.selfId.value)
@@ -250,6 +278,8 @@ internal fun sampleRgaChatReplicator() = runTest(
         messageSerializer = msgSer,
         scope = backgroundScope,
         config = cfg,
+        clock = virtualTime,
+        random = Random(seed = 1),
     )
     val bobChat = Quilter(
         replica = bob,
@@ -258,6 +288,8 @@ internal fun sampleRgaChatReplicator() = runTest(
         messageSerializer = msgSer,
         scope = backgroundScope,
         config = cfg,
+        clock = virtualTime,
+        random = Random(seed = 2),
     )
 
     kotlinx.coroutines.delay(1)
@@ -308,14 +340,16 @@ internal fun sampleQuilterSparseDeltaTargets() = runTest(
     val activeNeighbours: Set<PeerId> = setOf(seamB.selfId)
 
     val cfg = QuilterConfig(expectVirtualTime = true)
+    val virtualTime = MonotonicMillis { testScheduler.currentTime }
     val repA = Quilter(
         seam = seamA,
         initial = GCounter.ZERO,
         valueSerializer = GCounter.serializer(),
         scope = backgroundScope,
         config = cfg,
+        clock = virtualTime,
         deltaTargets = { _ -> activeNeighbours },  // GC against neighbours only
-        random = kotlin.random.Random(seed = 42),   // reproducible anti-entropy order
+        random = Random(seed = 42),                // reproducible anti-entropy order
     )
     val repB = Quilter(
         seam = seamB,
@@ -323,6 +357,8 @@ internal fun sampleQuilterSparseDeltaTargets() = runTest(
         valueSerializer = GCounter.serializer(),
         scope = backgroundScope,
         config = cfg,
+        clock = virtualTime,
+        random = Random(seed = 43),
     )
 
     kotlinx.coroutines.delay(1)
@@ -332,6 +368,45 @@ internal fun sampleQuilterSparseDeltaTargets() = runTest(
     // B converges via the normal delta path (it is in activeNeighbours).
     assertEquals(5L, repA.state.value.value)
     assertEquals(repA.state.value.value, repB.state.value.value)
+}
+
+/**
+ * A type wrapping a [Quilter] takes a clock, defaults it to [MonotonicMillis.System], and passes it
+ * on, and does the same with its random and [Random.Default]. Production gets kuilt's own objects;
+ * a test under virtual time injects `MonotonicMillis { testScheduler.currentTime }` and a seeded
+ * [Random].
+ */
+@Suppress("unused")
+internal fun sampleForwardDefaultClock() = runTest(
+    StandardTestDispatcher(),
+    timeout = TEST_WEDGE_BACKSTOP,
+) {
+    class Scoreboard(
+        seam: us.tractat.kuilt.core.Seam,
+        scope: kotlinx.coroutines.CoroutineScope,
+        clock: MonotonicMillis = MonotonicMillis.System, // forward kuilt's default, don't rebuild it
+        random: Random = Random.Default,                 // the same holds for the random
+    ) {
+        val points = Quilter(
+            seam, GCounter.ZERO, GCounter.serializer(), scope,
+            config = QuilterConfig(expectVirtualTime = true),
+            clock = clock,
+            random = random,
+        )
+    }
+
+    val loom = InMemoryLoom()
+    var reads = 0
+    val virtualTime = MonotonicMillis { reads++; testScheduler.currentTime }
+    val alice = Scoreboard(loom.host(Pattern("scores")), backgroundScope, virtualTime, Random(seed = 1))
+    val bob = Scoreboard(loom.join(InMemoryTag("bob")), backgroundScope, virtualTime, Random(seed = 2))
+
+    kotlinx.coroutines.delay(1)
+    alice.points.mutate { it.inc(alice.points.replica, 2L) }
+    kotlinx.coroutines.delay(10)
+
+    assertEquals(2L, bob.points.state.value.value)
+    assertTrue(reads > 0, "the wrapper never forwarded its clock: reads=$reads")
 }
 
 // ── Doc-alias samples (camelCase mirrors of backtick-named test fns) ──────────
@@ -353,8 +428,15 @@ internal fun sampleVoteTally() = runTest(StandardTestDispatcher(), timeout = TES
     val seamBob = loom.join(InMemoryTag("bob"))
 
     val cfg = QuilterConfig(expectVirtualTime = true)
-    val aliceTally = Quilter(seamAlice, PNCounter.ZERO, PNCounter.serializer(), backgroundScope, config = cfg)
-    val bobTally = Quilter(seamBob, PNCounter.ZERO, PNCounter.serializer(), backgroundScope, config = cfg)
+    val virtualTime = MonotonicMillis { testScheduler.currentTime }
+    val aliceTally = Quilter(
+        seamAlice, PNCounter.ZERO, PNCounter.serializer(), backgroundScope,
+        config = cfg, clock = virtualTime, random = Random(seed = 1),
+    )
+    val bobTally = Quilter(
+        seamBob, PNCounter.ZERO, PNCounter.serializer(), backgroundScope,
+        config = cfg, clock = virtualTime, random = Random(seed = 2),
+    )
 
     kotlinx.coroutines.delay(1) // let collectors subscribe under StandardTestDispatcher
 

@@ -13,10 +13,16 @@ import kotlinx.coroutines.test.TestScope
  *
  * The default [newHarness] implementation from [RoomConformanceSuite] is used:
  * a [us.tractat.kuilt.test.FaultyLoom]-wrapped [us.tractat.kuilt.core.InMemoryLoom]
- * with [fastHeartbeatConfig] and an injected clock. Resume mapping properties use an observed
- * real reconnect controller so each property proves which host verdict reached the mapper.
+ * with [fastHeartbeatConfig] and an injected clock.
+ *
+ * The return rows run on [referenceReturnHarness]: a relay hub and, per device, a client loom that
+ * heals its seam in place, so a device's room comes back through its own reconnect.
+ *
+ * The persona rows run on [referencePersonaHarness]: rooms over one in-memory loom, one of them acting
+ * as a persona its device minted.
  */
 class InMemoryRoomConformanceTest : RoomConformanceSuite() {
-    override fun newResumeHarness(scope: TestScope): ResumeHarness =
-        referenceResumeHarness(scope, fastHeartbeatConfig)
+    override fun newReturnHarness(scope: TestScope): ReturnFixture = ReturnFixture.Supported(scope.referenceReturnHarness())
+
+    override suspend fun newPersonaHarness(scope: TestScope): PersonaFixture = PersonaFixture.Supported(scope.referencePersonaHarness())
 }

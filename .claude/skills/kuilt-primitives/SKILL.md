@@ -1,63 +1,48 @@
 ---
 name: kuilt-primitives
-description: Use BEFORE writing any networking, session, shared-state, telemetry or scheduling code in a repo that depends on kuilt — it probably already ships the primitive you'd hand-roll. Fires on rejoin/reconnect/resume after a drop, a grace window or held seat, a room/lobby/table container, a seat or peer roster, an id every peer must agree on, presence/heartbeat/lastSeen/idle-reaper, a seat-release countdown, your own outage versus a peer's, reaping a room nobody joined, host election, propose/commit turns, retry back-off, dedup/seenIds, chunking a blob, FrameTooLargeException, sending a frame to yourself, frames lost before you subscribed, a last write lost to close, state that must converge across peers (last-write-wins, sets, shared JSON), capping or trimming a replicated log, a conditional write, two guests that cannot see each other, a room too big for all-to-all (N², gossip), federated learning, a server holding the log clients propose into, peer discovery, ghost peers, a bad browse feed, writing a fabric (a peer id off the wire, a seam's terminal state, a byte stream or TCP, a socket a cancelled dial left open), a long-lived flow pump (launchIn), dealing cards nobody can peek at, an unbiasable random value, fair-share scheduling, quota ledgers, placement by peer capability, a content-hash blob cache, running code another peer sent you, log capture, slow logging, per-session log context, durable storage, sealing bytes to a public key, a self-minted TLS certificate, and an archive the live replica forgets.
+description: Use BEFORE writing networking, sync, telemetry or scheduling code over kuilt. Fires on rejoin/reconnect/resume, grace window/held seat, room/lobby container, peer roster, agreed ids, presence/heartbeat, idle/empty-room reaping, own vs peer outage, host election, propose/commit turns, retry back-off, dedup, max payload size, chunking, self-send, pre-subscribe frame loss, write lost on close, last-write-wins/sets/JSON, log trimming, conditional writes, mutually invisible guests, gossip past all-to-all, federated learning, server-held log, peer discovery, ghost peers, bad browse feed, writing a fabric (peer ids, seam end state, TCP, leaked dial sockets), long-lived flow pump, unpeekable dealing, unbiasable randomness, fair-share scheduling, quota ledgers, non-wrapping totals, capability placement, content-hash blob cache, running peer code, on-device log capture, slow logging/metrics, per-session log context, durable storage, version stamp, public-key sealing, device-key proof, archives the replica forgets.
 ---
 
 # kuilt primitives — check before you build
 
-Read the **one** cookbook file your symptom names before building a primitive.
+kuilt very likely ships the thing you are about to write. The four below are the ones
+written by hand most often, so they route from here. For anything else, open the one
+reference file your family names: it lists every route, row by row.
 
-## Don't build this yourself
-
-Prefix `Jump to` with `docs/agent-cookbook/`. Within a row, pair `;`-separated symptom
-and primitive groups in order.
+## The four everyone hand-rolls
 
 |You're about to write…|Use instead|Jump to|
 |---|---|---|
-|a rejoin / reconnect loop, a resume token, a grace window; why a rejoin was refused|`Room.resumeToken` + `Room.resume`; `ResumeResult.JoinerOutcome` (`code.retryable`)|`session.md#rejoin--reconnect`|
-|a "why did we drop" classifier; a retry/back-off loop; a per-session id every peer agrees on|`MembershipEvent.Partitioned.reason` + `HostLost.reason` (`ReconnectReason`/`FailureReason`); `ExponentialBackoff`; `Room.roomId` or `RoomFactory.host(pattern, roomId = …)`|`session.md#rejoin--reconnect`|
-|a heartbeat, an idle reaper, "is this peer alive"; reaping a room nobody joined; a `pendingSeats` map|`HeartbeatPartitionDetector`; `SoloDeadlineDetector`; `JoinerReconnectController`|`session.md#liveness--presence`|
-|a "reconnecting…" flag, a `lastSeen` map, a seat-release countdown; that surface for a **game**; "you are offline" vs "theirs"|`Room.roster` + `Member.liveness` + `Liveness.Partitioned(since, windowExpiresAt)` (not `Room.events`); `RoomGameSession.presence`/`.roster` via `gameOverRoom`; `Room.localFabric` + `MembershipEvent.LocalFabricLost`/`LocalFabricRestored`|`session.md#liveness--presence`|
-|a per-member reader as `room.incoming.filter { it.sender == peer }`, a member's first frame lost before its collector subscribed|`Room.incomingFrom(member)` (`FramesLost`)|`session.md#per-member-frames`|
-|a `delay` between a last send and `leave`/`close`|`Room.flush`/`Seam.flush` → `FlushOutcome` (hub, mesh, NW say `Unsupported`: keep your delay or an ack until yours answers)|`session.md#a-last-frame-before-leaving`|
-|a `host == selfId` check, re-electing when the host walks out mid-lobby|`SeamRoomFactory.electLobby` → `ElectionLobby.awaitRoom` → `ElectionOutcome.BecameHost` → `start()`|`session.md#host-election--the-lobby`|
-|a propose→commit turn/session facade, host election with a term|`GameSession` + `TurnSequencer`|`consensus.md#consensus--turns`|
-|a server holding the log clients propose into, a client outliving its server|`ClusterClient` (`clusterClient`/`clusterClientWithNode`) + `ServerCluster` (`serverCluster`)|`consensus.md#when-one-of-the-peers-is-a-server`|
-|a Raft term/vote/log surviving a restart, an `expect`/`actual` `RaftStorage`|`DurableStoreRaftStorage.open(store)` + `RaftStorageConformanceSuite`|`consensus.md#durable-consensus-state`|
-|a last-write-wins register, a grow-only or add/remove set, a shared JSON document; trimming a log that only grows; wanting the *edits* not the value|`LWWRegister`/`LWWMap`, `GSet`/`GCounter`/`PNCounter`, `ORSet`/`ORMap`, `BoundedCounter`, `Causal`, `CausalMap`, `EphemeralMap`, `JsonCrdt` (`Patch`); `Rga.dropWindow` (+ `VersionVector.contiguous`); `OpLogCrdt` (`operations()`/`classify()`/`dotOf()`)|`replication.md#replicated-data`|
-|replicating a CRDT by hand; "claim it only if it's free"; a hop so two guests can see each other; averaging model updates without collecting the data; comparing two peers' state as one number; a write lost to close|`Quilter`; `Quilter.mutateOrSkip { … }` (`null` declines); `Room.channel(id)`; `FedAvg` + `TrainingUpdate`; `canonicalDigest`; `Quilter.drainAndClose`|`replication.md#replicated-data`|
-|a session too big for everyone-talks-to-everyone — N² links|`GossipSeam` + `deltaTargets = { gossip.activePeers.value }` (`recommendedActiveViewSize`, `FullFanout`, `hostedOverlay`)|`replication.md#scaling-to-many-peers`|
-|dealing cards nobody can peek at — "the dealer could cheat"|`DealSession` + `SraScheme()` (a `CommutativeScheme`)|`replication.md#dealing-cards-nobody-can-peek-at`|
-|a shared random nobody could steer — a seed, a first player, a die roll|`FairRandom.roll()`|`replication.md#nobody-chose-that-number`|
-|a `seenIds` set|`GSet` / kuilt dedup|`replication.md#dedup`|
-|a longer-retention copy of a replicated log; replaying it, a resume cursor, "did it stop?"|`BoltDecorator` + `AppliedOpSink` (`WarpLogRecordExporter(appliedOps = …)`); `Bolt.replay` + `ReplayScope` → `CleanTail`/`Truncated`; `Bolt.durability()`|`replication.md#archiving-what-the-live-replica-forgets`|
-|merging discovery feeds into one roster; a `try`/`catch` per browse feed|`discoveryRoster` (`onSourceFailure`)|`fabrics.md#discovery`|
-|a sweeper over a discovery list — peers that left still on screen|`PeerDiscoverySource.departures()` + `DiscoverySourceConformanceSuite`|`fabrics.md#peers-pile-up-and-are-never-removed`|
-|a peer-supplied id straight into a `Set<PeerId>`|`PeerIdentityRegistry`|`fabrics.md#a-peer-id-off-the-wire-straight-into-a-setpeerid`|
-|a 4-byte length prefix and a reassembly loop over a socket|`framed()` → `handshaking()`|`fabrics.md#your-own-transport`|
-|that plumbing over plain TCP|`TcpLoom.host` / `TcpLoom.join`|`fabrics.md#plain-tcp-is-already-assembled`|
-|a bare `webSocketSession`; a socket a cancelled dial left open|`ownedWebSocketSession`|`fabrics.md#a-cancelled-dial`|
-|a self-signed or trust-all TLS cert|`HostCertificateAuthority`; `caPinningTrustManager`|`fabrics.md#a-host-minted-certificate`|
-|looping a frame back to yourself, a `peers.forEach { sendTo(it, …) }` fan-out|`broadcast`; `peers` includes `selfId`, and `sendTo(selfId, …)` throws|`fabrics.md#sending-to-yourself`|
-|a hard-coded chunk size, a `FrameTooLargeException`|`Room.maxPayloadBytes`/`Seam.maxPayloadBytes`, then `PayloadTooLarge`|`fabrics.md#payload-limits`|
-|a `try` inside `onEach { … }.launchIn(scope)`, a pump that dies silently|`Flow.pumpIn(scope, onFailure, name) { … }` — `PumpFailure.ITEM` vs `UPSTREAM`; `onFailure` returns `PumpVerdict.CONTINUE`/`STOP`|`fabrics.md#long-lived-pumps`|
-|a `MutableStateFlow<SeamState>`, or a `closed`/`tornDown` flag beside one|`SeamStateGate`|`fabrics.md#a-seams-terminal-state`|
-|bytes outliving the process — an `fsync`-rename dance, an IndexedDB wrapper|`DurableStore` + `StoreKey` (`InMemoryDurableStore`, one per platform)|`fabrics.md#durable-storage`|
-|encrypting to a public key, bytes only one recipient can open|`SealedBox.seal`/`open` + `SealPublicKey`/`SealPrivateKey`|`replication.md#sealed-boxes`|
-|a fair-share scheduler, "3× the share"; a quota ledger, "reserve then charge once"; minting quota at runtime; gating a `WarpNode` by lane|`HeddlePolicy.pick` + `HeddleNode`; `EntitlementLedger` + `HeddleNode.reserve`/`complete`; `heddleGoverned` (`GovernedHeddleNode`); `HeddleAdmissionControl` + `TaskDescriptor.inLane`|`heddle.md#fair-share--placement`|
-|"only run on a GPU / in-region peer", a placement predicate|`Affinity` + `TaskDescriptor.where` + `CapSet`|`warp.md#where-a-task-may-run-location-eligibility`|
-|a content-hash blob cache; running code another peer sent you, an `eval`|`Creel` + `BobbinExchange`; `WasmRuntime` + `WasmSandboxConfig` + `WarpLazyFetch`|`warp.md#code-mobility`|
-|a flush-per-line log exporter, "logging stalls the app"; stamping a line's session/game; resetting a telemetry store; a counter of whether telemetry still lands|`WarpLogRecordExporter.export(records)` + `installLogCapture`; `withLogContext(attributes) { … }`, **not** `CaptureConfig.attributeMapper`; `WarpTelemetry.clear()`; `WarpTelemetry.health` (spans, metrics, logs) + `LogCaptureInstallation.health` (`CaptureHealth.droppedEvents`)|`otel.md#telemetry--log-capture`|
+|a rejoin/reconnect loop, a resume token, a grace window|nothing to call: the room says Hello again; `DeviceKeyStore` on the factory|`session.md#rejoin--reconnect`|
+|a last-write-wins register, a set, a shared JSON document; replicating a CRDT by hand|`LWWRegister`/`LWWMap`, `GSet`, `ORSet`/`ORMap`, `JsonCrdt`; `Quilter`|`replication.md#replicated-data`|
+|a `try` inside `onEach { … }.launchIn(scope)`, a pump that dies silently|`Flow.pumpIn` (`PumpFailure.ITEM`/`UPSTREAM`)|`fabrics.md#long-lived-pumps`|
+|a hard-coded chunk size, a `FrameTooLargeException`|`Room`/`Seam.maxPayloadBytes`, then `PayloadTooLarge`|`fabrics.md#payload-limits`|
+
+## Everything else — read your family's file
+
+Paths are relative to this skill's directory. Each file is a few rows; read it whole.
+
+|Family|Read|What it routes, and its top symbols|
+|---|---|---|
+|Session|rejoin, why a drop happened, retry back-off, an id every peer agrees on: `reference/session/rejoin.md`; a device's key, its proof and one-time nonces, its pass back in, the device id a join sends, a host-only device: `reference/session/identity.md`; a persona: its name, graph, writes, keys: `reference/session/personas.md`; the personas a device holds, retiring or forgetting them, a throwaway one: `reference/session/personas-store.md`; liveness and presence: `reference/session/liveness.md`; per-member frames, a last frame: `reference/session/frames.md`; host election: `reference/session/lobby.md`|rejoin and why a drop happened, a device's key, its proof to a server and its pass back in, a persona, liveness and presence, per-member frames, a last frame, host election — `Room`, `DeviceKeyStore`, `Grant`, `DeviceProof`, `AdmissionPolicy`, `PersonaGraph`, `HeartbeatPartitionDetector`, `JoinerReconnectController`, `Room.incomingFrom`, `Room.flush`, `SeamRoomFactory.electLobby`|
+|Replication|`reference/replication.md`|converging state, a room too big for all-to-all, dealing, fair random, dedup, overflow-safe totals, archives, sealed boxes — the CRDT zoo, `Quilter`, `GossipSeam`, `DealSession`, `FairRandom`, `mulDiv`/`WideSum`, `BoltDecorator`, `SealedBox`|
+|Fabrics|`reference/fabrics.md`|discovery, a peer id off the wire, a hub id bound to a key, framing a stream, TCP, a cancelled dial, a key proof on every dial and its check at the server, sending to yourself, a seam's terminal state, durable storage, a host-minted TLS certificate — `discoveryRoster`, `PeerIdentityRegistry`, `KeyedPeerId`, `framed()`, `TcpLoom`, `ownedWebSocketSession`, `DeviceProofDialer`, `SeamStateGate`, `DurableStore`, `KuiltVersion`, `HostCertificateAuthority`|
+|Consensus|`reference/consensus.md`|propose/commit turns, a server holding the log, Raft state across a restart — `GameSession`, `TurnSequencer`, `ClusterClient`, `ServerCluster`, `DurableStoreRaftStorage`|
+|Heddle|`reference/heddle/scheduling.md`; editing the group tree: `reference/heddle/tree-editing.md`|fair-share scheduling and quota ledgers — `LocalHeddle`, `FairSharePool`, `HeddleNode`, `heddleGoverned`; an admin editing, previewing and saving the tree — `TopologyDocument`, `changesTo`, `previewApply`|
+|Otel|`reference/otel.md`|log capture, log context, telemetry health, batched metrics — `installLogCapture`, `withLogContext`, `WarpTelemetry`, `WarpMetricExporter`|
+|Warp|`reference/warp.md`|where a task may run, a blob cache, running code another peer sent — `Affinity`, `Creel`, `WasmRuntime`|
 
 ## Fetching a route
 
-`<path>` is `docs/agent-cookbook/<jump-to file>` or the index, `docs/agent-cookbook.md`.
-Inside kuilt, read it directly; consumers take the first working rung:
+`<path>`: `docs/agent-cookbook/<jump-to file>` or the index `docs/agent-cookbook.md`.
+In kuilt, read it directly; consumers take the first working rung:
 
-1. `git -C ../kuilt fetch -q origin main && git -C ../kuilt show origin/main:<path>`
-   Read `origin/main`, never its working tree.
+1. `git -C ../kuilt fetch -q origin main && git -C ../kuilt show origin/main:<path>` (not the checkout)
 2. `gh api -H 'Accept: application/vnd.github.raw' "repos/tractat-us/kuilt/contents/<path>?ref=main"`
 3. `curl -fsSL https://raw.githubusercontent.com/tractat-us/kuilt/main/<path>`
 
-**Editing this skill:** the description caps at 1,536 characters, this body at 8,192 bytes.
-Move prose to `docs/agent-cookbook*`, never drop a route.
+`<path>` may also be `.claude/skills/kuilt-primitives/` plus a file the table names, on `main`, for a copy that lacks it.
+
+**Editing this skill:** description ≤ 1,024 chars, this body ≤ 8 KiB, each `reference/` file ≤ 4 KiB.
+A new route is a row in its family's file; past 4 KiB, split it into `reference/<family>/<section>.md`.
+Name every reference file here. Move prose to `docs/agent-cookbook*`, never drop a route.

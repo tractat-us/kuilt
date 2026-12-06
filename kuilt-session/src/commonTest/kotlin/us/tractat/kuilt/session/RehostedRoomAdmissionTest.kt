@@ -1,3 +1,5 @@
+@file:OptIn(us.tractat.kuilt.identity.test.TestOnlyKeyScheme::class)
+
 package us.tractat.kuilt.session
 
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -9,6 +11,11 @@ import kotlinx.coroutines.withTimeoutOrNull
 import us.tractat.kuilt.core.InMemoryTag
 import us.tractat.kuilt.core.Pattern
 import us.tractat.kuilt.core.PeerId
+import us.tractat.kuilt.identity.RevocationList
+import us.tractat.kuilt.identity.test.fakeKeyStore
+import us.tractat.kuilt.identity.test.fakePersonaCache
+import us.tractat.kuilt.session.admit.AdmissionPolicy
+import us.tractat.kuilt.session.admit.HostAdmission
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import us.tractat.kuilt.test.assertAll
 import us.tractat.kuilt.test.fabric.InMemoryRoomFabric
@@ -46,13 +53,27 @@ class RehostedRoomAdmissionTest {
                 "no dispatcher (ContinuationInterceptor) in coroutine context"
             }
             val fabric = InMemoryRoomFabric(backgroundScope, dispatcher, random = Random(3041L))
-            val hostFactory = SeamRoomFactory(fabric.serverLoom, backgroundScope, clock = zeroClock)
+            val hostFactory = SeamRoomFactory(
+                fabric.serverLoom,
+                backgroundScope,
+                clock = zeroClock,
+                deviceKeyStore = fakeKeyStore(0),
+                actAs = { ActAs.Device },
+                deviceId = { "device-0" },
+            )
 
-            hostFactory.host(Pattern("t")).leave()
-            val rehosted = hostFactory.host(Pattern("t"))
+            hostFactory.host(Pattern("t"), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), fakePersonaCache())).leave()
+            val rehosted = hostFactory.host(Pattern("t"), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), fakePersonaCache()))
 
             val joinerFactory =
-                SeamRoomFactory(fabric.clientLoom(PeerId("joiner"), Random(1L)), backgroundScope, clock = zeroClock)
+                SeamRoomFactory(
+                    fabric.clientLoom(PeerId("joiner"), Random(1L)),
+                    backgroundScope,
+                    clock = zeroClock,
+                    deviceKeyStore = fakeKeyStore(1),
+                    actAs = { ActAs.Device },
+                    deviceId = { "device-1" },
+                )
             val joiner = joinerFactory.join(InMemoryTag("t"))
 
             val joinerRoster = withTimeoutOrNull(5.seconds) { joiner.roster.first { it.isNotEmpty() } }

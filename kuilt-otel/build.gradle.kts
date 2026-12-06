@@ -4,9 +4,14 @@ plugins {
 }
 
 kotlin {
+    // The log exporter raises a recovered log's clock past ids it could not read (#3410), through
+    // Rga entry points :kuilt-crdt keeps behind @CrdtInternalApi.
+    compilerOptions { optIn.add("us.tractat.kuilt.crdt.CrdtInternalApi") }
     sourceSets {
         commonMain.dependencies {
             api(project(":kuilt-crdt"))
+            // Checked addition for refusing a batch whose sum increment would overflow (#3318).
+            implementation(project(":kuilt-math"))
             // api, not implementation: WarpTelemetry's constructor takes a DurableStore, so the
             // type is on this module's public surface and every consumer must be able to name it.
             api(project(":kuilt-store"))
@@ -26,7 +31,7 @@ kotlin {
         }
         commonTest.dependencies {
             implementation(project(":kuilt-test"))
-            implementation(project(":kuilt-conformance"))
+            implementation(project(":kuilt-crdt-test"))
             implementation(libs.kotlinx.coroutines.test)
             // TEST ONLY, and the direction is deliberate. `:kuilt-bolt` must stay ignorant of
             // telemetry — that is what lets one archiving decorator serve every op-log owner — so

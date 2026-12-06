@@ -12,6 +12,7 @@
 
 package us.tractat.kuilt.quilter
 
+import kotlin.random.Random
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
 import us.tractat.kuilt.core.InMemoryLoom
@@ -50,6 +51,8 @@ private fun wireCoordinator(
         messageSerializer = bcSer,
         scope = scope,
         config = REPLICATOR_CFG,
+        clock = virtualClock(scope),
+        random = Random(1),
     )
     BoundedCounterTransferCoordinator(
         coordSeam = mux.channel(0x01),

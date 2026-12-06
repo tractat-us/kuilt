@@ -14,9 +14,11 @@ import us.tractat.kuilt.core.InMemoryTag
 import us.tractat.kuilt.core.Pattern
 import us.tractat.kuilt.crdt.MVRegister
 import us.tractat.kuilt.crdt.Patch
+import us.tractat.kuilt.quilter.MonotonicMillis
 import us.tractat.kuilt.quilter.Quilter
 import us.tractat.kuilt.quilter.QuilterConfig
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
+import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
@@ -63,8 +65,9 @@ class ConcurrentEditTest {
             val seamAlice = loom.host(Pattern("annotation"))
             val seamBob = loom.join(InMemoryTag("bob"))
 
-            val aliceNote = Quilter(seamAlice, MVRegister.empty<String>(), MVRegister.serializer(String.serializer()), backgroundScope, config = replicatorCfg)
-            val bobNote = Quilter(seamBob, MVRegister.empty<String>(), MVRegister.serializer(String.serializer()), backgroundScope, config = replicatorCfg)
+            val virtualTime = MonotonicMillis { testScheduler.currentTime }
+            val aliceNote = Quilter(seamAlice, MVRegister.empty<String>(), MVRegister.serializer(String.serializer()), backgroundScope, config = replicatorCfg, clock = virtualTime, random = Random(seed = 1))
+            val bobNote = Quilter(seamBob, MVRegister.empty<String>(), MVRegister.serializer(String.serializer()), backgroundScope, config = replicatorCfg, clock = virtualTime, random = Random(seed = 2))
 
             delay(1) // let collectors subscribe under StandardTestDispatcher
 
@@ -86,8 +89,9 @@ class ConcurrentEditTest {
             val seamAlice = loom.host(Pattern("annotation-resolve"))
             val seamBob = loom.join(InMemoryTag("bob"))
 
-            val aliceNote = Quilter(seamAlice, MVRegister.empty<String>(), MVRegister.serializer(String.serializer()), backgroundScope, config = replicatorCfg)
-            val bobNote = Quilter(seamBob, MVRegister.empty<String>(), MVRegister.serializer(String.serializer()), backgroundScope, config = replicatorCfg)
+            val virtualTime = MonotonicMillis { testScheduler.currentTime }
+            val aliceNote = Quilter(seamAlice, MVRegister.empty<String>(), MVRegister.serializer(String.serializer()), backgroundScope, config = replicatorCfg, clock = virtualTime, random = Random(seed = 1))
+            val bobNote = Quilter(seamBob, MVRegister.empty<String>(), MVRegister.serializer(String.serializer()), backgroundScope, config = replicatorCfg, clock = virtualTime, random = Random(seed = 2))
 
             delay(1) // let collectors subscribe under StandardTestDispatcher
 

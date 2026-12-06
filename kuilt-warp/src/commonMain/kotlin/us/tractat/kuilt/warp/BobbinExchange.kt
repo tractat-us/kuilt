@@ -1,4 +1,4 @@
-@file:OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
+@file:OptIn(kotlinx.serialization.ExperimentalSerializationApi::class, ExperimentalVersionOverloading::class, us.tractat.kuilt.quilter.QuilterInternalApi::class)
 
 package us.tractat.kuilt.warp
 
@@ -24,8 +24,10 @@ import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.runCatchingCancellable
 import us.tractat.kuilt.crdt.GSet
 import us.tractat.kuilt.crdt.ReplicaId
+import us.tractat.kuilt.quilter.MonotonicMillis
 import us.tractat.kuilt.quilter.Quilter
 import us.tractat.kuilt.quilter.QuilterConfig
+import us.tractat.kuilt.quilter.checkReplicationTimeUnderTestDispatcher
 
 private val logger = KotlinLogging.logger("us.tractat.kuilt.warp.BobbinExchange")
 
@@ -86,6 +88,12 @@ internal sealed class FetchMessage {
  * @param scope Coroutine scope for all background jobs. Required — no default.
  * @param quilterConfig Tuning for the internal manifest [Quilter]. In tests pass a
  *   short-cadence config with [QuilterConfig.expectVirtualTime] `= true`.
+ * @param replicationClock The monotonic time the manifest [Quilter] times peer eviction, the dominated-digest
+ *   backstop and its stale-digest skip on. Never pass a wall clock. Production leaves the default,
+ *   [MonotonicMillis.System]. Under a `TestDispatcher` construction throws
+ *   while this is still the default, so a test must pass
+ *   `MonotonicMillis { testScheduler.currentTime }`. The manifest's peer-selection `Random` is
+ *   seeded from this peer's id, so it needs no injection.
  *
  * @see Creel
  * @see BobbinHash
@@ -95,7 +103,17 @@ public class BobbinExchange(
     public val creel: Creel,
     private val scope: CoroutineScope,
     private val quilterConfig: QuilterConfig = QuilterConfig(),
+    @IntroducedAt("0.7.9") replicationClock: MonotonicMillis = MonotonicMillis.System,
 ) {
+    init {
+        checkReplicationTimeUnderTestDispatcher(
+            scope = scope,
+            entryPoint = "BobbinExchange",
+            clockParameter = "replicationClock",
+            clock = replicationClock,
+        )
+    }
+
     private val replica = ReplicaId(seam.selfId.value)
 
     // MuxSeam takes sole ownership of seam.incoming (ADR-034 single-collection).
@@ -117,6 +135,7 @@ public class BobbinExchange(
         scope = scope,
         replica = replica,
         config = quilterConfig,
+        clock = replicationClock,
         random = kotlin.random.Random(seam.selfId.value.hashCode().toLong()),
     )
 

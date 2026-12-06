@@ -11,6 +11,107 @@ public abstract interface class us/tractat/kuilt/websocket/ConnectivityObserver 
 	public abstract fun getReachability ()Lkotlinx/coroutines/flow/StateFlow;
 }
 
+public final class us/tractat/kuilt/websocket/DeviceProofDialer {
+	public synthetic fun <init> (Lus/tractat/kuilt/identity/DeviceKeyStore;Ljava/lang/String;Ljava/lang/String;Lkotlin/jvm/functions/Function2;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun dialContext (Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public final fun hubDialContext (Ljava/lang/String;Lus/tractat/kuilt/session/ActAs;Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+}
+
+public final class us/tractat/kuilt/websocket/HubCloseCode : java/lang/Enum {
+	public static final field Busy Lus/tractat/kuilt/websocket/HubCloseCode;
+	public static final field Companion Lus/tractat/kuilt/websocket/HubCloseCode$Companion;
+	public static final field GraphMalformed Lus/tractat/kuilt/websocket/HubCloseCode;
+	public static final field GraphTimeout Lus/tractat/kuilt/websocket/HubCloseCode;
+	public static final field GraphTooLarge Lus/tractat/kuilt/websocket/HubCloseCode;
+	public static final field PersonaUnproven Lus/tractat/kuilt/websocket/HubCloseCode;
+	public final fun getCode ()S
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public final fun getReason ()Ljava/lang/String;
+	public static fun valueOf (Ljava/lang/String;)Lus/tractat/kuilt/websocket/HubCloseCode;
+	public static fun values ()[Lus/tractat/kuilt/websocket/HubCloseCode;
+}
+
+public final class us/tractat/kuilt/websocket/HubCloseCode$Companion {
+	public final fun fromCode (S)Lus/tractat/kuilt/websocket/HubCloseCode;
+}
+
+public final class us/tractat/kuilt/websocket/HubDialContext {
+	public synthetic fun <init> (Lus/tractat/kuilt/websocket/WebSocketDialContext;Ljava/lang/String;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun getDialContext ()Lus/tractat/kuilt/websocket/WebSocketDialContext;
+	public final fun getPeerId-PaHlmAU ()Ljava/lang/String;
+	public final fun getSendsPersonaGraph ()Z
+	public fun toString ()Ljava/lang/String;
+}
+
+public abstract interface class us/tractat/kuilt/websocket/HubFirstFrame {
+	public abstract fun read (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+}
+
+public abstract interface class us/tractat/kuilt/websocket/HubLinkAcceptance {
+}
+
+public final class us/tractat/kuilt/websocket/HubLinkAcceptance$Attest : us/tractat/kuilt/websocket/HubLinkAcceptance {
+	public synthetic fun <init> (Ljava/lang/String;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1-ESFbeeg ()Ljava/lang/String;
+	public final fun copy-sOoqCJA (Ljava/lang/String;)Lus/tractat/kuilt/websocket/HubLinkAcceptance$Attest;
+	public static synthetic fun copy-sOoqCJA$default (Lus/tractat/kuilt/websocket/HubLinkAcceptance$Attest;Ljava/lang/String;ILjava/lang/Object;)Lus/tractat/kuilt/websocket/HubLinkAcceptance$Attest;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getPrincipal-ESFbeeg ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/websocket/HubLinkAcceptance$Close : us/tractat/kuilt/websocket/HubLinkAcceptance {
+	public fun <init> (Lus/tractat/kuilt/websocket/HubCloseCode;)V
+	public final fun component1 ()Lus/tractat/kuilt/websocket/HubCloseCode;
+	public final fun copy (Lus/tractat/kuilt/websocket/HubCloseCode;)Lus/tractat/kuilt/websocket/HubLinkAcceptance$Close;
+	public static synthetic fun copy$default (Lus/tractat/kuilt/websocket/HubLinkAcceptance$Close;Lus/tractat/kuilt/websocket/HubCloseCode;ILjava/lang/Object;)Lus/tractat/kuilt/websocket/HubLinkAcceptance$Close;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getCode ()Lus/tractat/kuilt/websocket/HubCloseCode;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/websocket/HubLinkAcceptance$Unattested : us/tractat/kuilt/websocket/HubLinkAcceptance {
+	public static final field INSTANCE Lus/tractat/kuilt/websocket/HubLinkAcceptance$Unattested;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/websocket/HubLinkRefusedException : java/lang/Exception {
+	public fun <init> (Lus/tractat/kuilt/websocket/HubCloseCode;)V
+	public final fun getCode ()Lus/tractat/kuilt/websocket/HubCloseCode;
+}
+
+public final class us/tractat/kuilt/websocket/HubPrincipal {
+	public static final field INSTANCE Lus/tractat/kuilt/websocket/HubPrincipal;
+	public static final field SEPARATOR C
+	public final fun of-oAv0Uas (Lus/tractat/kuilt/identity/GrantPresenter;)Ljava/lang/String;
+	public final fun parse-ainKUi0 (Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+}
+
+public final class us/tractat/kuilt/websocket/KeyedPeerId {
+	public static final field Companion Lus/tractat/kuilt/websocket/KeyedPeerId$Companion;
+	public static final field SEPARATOR C
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getKey-UjzFoJQ ()Ljava/lang/String;
+	public final fun getLabel ()Ljava/lang/String;
+	public final fun getPeerId-PaHlmAU ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/websocket/KeyedPeerId$Companion {
+	public final fun parse-t5-yf_A (Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public final fun parseOrNull-t5-yf_A (Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+}
+
+public final class us/tractat/kuilt/websocket/KeyedPeerIdKt {
+	public static final fun keyed (Lus/tractat/kuilt/core/fabric/LinkAdmission$Companion;)Lus/tractat/kuilt/core/fabric/LinkAdmission;
+}
+
 public final class us/tractat/kuilt/websocket/KtorClientLoom : us/tractat/kuilt/core/Loom {
 	public synthetic fun <init> (Lio/ktor/client/HttpClient;Lkotlinx/coroutines/CoroutineDispatcher;Ljava/lang/String;Lkotlin/jvm/functions/Function1;Lus/tractat/kuilt/websocket/ConnectivityObserver;Lus/tractat/kuilt/core/DeliveryPolicy;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public synthetic fun <init> (Lio/ktor/client/HttpClient;Lkotlinx/coroutines/CoroutineDispatcher;Ljava/lang/String;Lkotlin/jvm/functions/Function1;Lus/tractat/kuilt/websocket/ConnectivityObserver;Lus/tractat/kuilt/core/DeliveryPolicy;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
@@ -23,14 +124,42 @@ public final class us/tractat/kuilt/websocket/KtorClientLoom : us/tractat/kuilt/
 }
 
 public final class us/tractat/kuilt/websocket/KtorConnectionSource : us/tractat/kuilt/core/fabric/ConnectionSource {
-	public synthetic fun <init> (Lio/ktor/server/application/Application;Ljava/lang/String;JLkotlin/jvm/functions/Function1;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
-	public synthetic fun <init> (Lio/ktor/server/application/Application;Ljava/lang/String;JLkotlin/jvm/functions/Function1;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public synthetic fun <init> (Lio/ktor/server/application/Application;Ljava/lang/String;JLkotlin/jvm/functions/Function2;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public synthetic fun <init> (Lio/ktor/server/application/Application;Ljava/lang/String;JLkotlin/jvm/functions/Function2;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public synthetic fun <init> (Lio/ktor/server/application/Application;Ljava/lang/String;JLkotlin/jvm/functions/Function3;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public fun accept (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 }
 
+public final class us/tractat/kuilt/websocket/KtorDeviceProof {
+	public static final field INSTANCE Lus/tractat/kuilt/websocket/KtorDeviceProof;
+	public static final field NONCE_PATH Ljava/lang/String;
+	public final fun principal (Lus/tractat/kuilt/identity/DeviceProofGate;Lkotlin/jvm/functions/Function2;Lkotlin/time/Clock;)Lkotlin/jvm/functions/Function2;
+	public static synthetic fun principal$default (Lus/tractat/kuilt/websocket/KtorDeviceProof;Lus/tractat/kuilt/identity/DeviceProofGate;Lkotlin/jvm/functions/Function2;Lkotlin/time/Clock;ILjava/lang/Object;)Lkotlin/jvm/functions/Function2;
+	public final fun principal-1Y68eR8 (Lus/tractat/kuilt/identity/DeviceProofGate;Lkotlin/jvm/functions/Function2;JLkotlinx/coroutines/sync/Semaphore;Lkotlin/time/Clock;)Lkotlin/jvm/functions/Function3;
+	public static synthetic fun principal-1Y68eR8$default (Lus/tractat/kuilt/websocket/KtorDeviceProof;Lus/tractat/kuilt/identity/DeviceProofGate;Lkotlin/jvm/functions/Function2;JLkotlinx/coroutines/sync/Semaphore;Lkotlin/time/Clock;ILjava/lang/Object;)Lkotlin/jvm/functions/Function3;
+}
+
+public final class us/tractat/kuilt/websocket/KtorDeviceProofKt {
+	public static final fun deviceProof (Lio/ktor/server/application/ApplicationCall;Lus/tractat/kuilt/identity/DeviceProofGate;Lkotlin/time/Clock;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public static synthetic fun deviceProof$default (Lio/ktor/server/application/ApplicationCall;Lus/tractat/kuilt/identity/DeviceProofGate;Lkotlin/time/Clock;Lkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
+	public static final fun deviceProofNonce (Lio/ktor/server/routing/Route;Lus/tractat/kuilt/identity/DeviceProofGate;Ljava/lang/String;)V
+	public static synthetic fun deviceProofNonce$default (Lio/ktor/server/routing/Route;Lus/tractat/kuilt/identity/DeviceProofGate;Ljava/lang/String;ILjava/lang/Object;)V
+	public static final fun getRefusalStatus (Lus/tractat/kuilt/identity/DeviceProofVerdict;)Lio/ktor/http/HttpStatusCode;
+}
+
+public final class us/tractat/kuilt/websocket/KtorHubLinkLoom : us/tractat/kuilt/core/Loom {
+	public fun <init> (Lio/ktor/client/HttpClient;Lkotlinx/coroutines/CoroutineDispatcher;Lkotlin/jvm/functions/Function1;Lkotlin/random/Random;Lus/tractat/kuilt/core/DeliveryPolicy;Z)V
+	public synthetic fun <init> (Lio/ktor/client/HttpClient;Lkotlinx/coroutines/CoroutineDispatcher;Lkotlin/jvm/functions/Function1;Lkotlin/random/Random;Lus/tractat/kuilt/core/DeliveryPolicy;ZILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun availability ()Lus/tractat/kuilt/core/FabricAvailability;
+	public fun capability ()Lus/tractat/kuilt/core/TransportCapability;
+	public fun host (Lus/tractat/kuilt/core/Pattern;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public fun join (Lus/tractat/kuilt/core/Tag;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public fun weave (Lus/tractat/kuilt/core/Rendezvous;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+}
+
 public final class us/tractat/kuilt/websocket/KtorMeshClientLoom : us/tractat/kuilt/core/Loom {
-	public synthetic fun <init> (Lio/ktor/client/HttpClient;Lkotlinx/coroutines/CoroutineDispatcher;Ljava/lang/String;Lkotlin/random/Random;Lus/tractat/kuilt/core/DeliveryPolicy;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
-	public synthetic fun <init> (Lio/ktor/client/HttpClient;Lkotlinx/coroutines/CoroutineDispatcher;Ljava/lang/String;Lkotlin/random/Random;Lus/tractat/kuilt/core/DeliveryPolicy;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public synthetic fun <init> (Lio/ktor/client/HttpClient;Lkotlinx/coroutines/CoroutineDispatcher;Ljava/lang/String;Lkotlin/random/Random;Lus/tractat/kuilt/core/DeliveryPolicy;Lkotlin/jvm/functions/Function1;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public synthetic fun <init> (Lio/ktor/client/HttpClient;Lkotlinx/coroutines/CoroutineDispatcher;Ljava/lang/String;Lkotlin/random/Random;Lus/tractat/kuilt/core/DeliveryPolicy;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public fun availability ()Lus/tractat/kuilt/core/FabricAvailability;
 	public fun capability ()Lus/tractat/kuilt/core/TransportCapability;
 	public final fun getSelfPeerId-PaHlmAU ()Ljava/lang/String;
@@ -40,16 +169,17 @@ public final class us/tractat/kuilt/websocket/KtorMeshClientLoom : us/tractat/ku
 }
 
 public final class us/tractat/kuilt/websocket/KtorRoomHost : us/tractat/kuilt/session/RoomHost {
-	public synthetic fun <init> (Lio/ktor/server/application/Application;Ljava/lang/String;Ljava/lang/String;Lus/tractat/kuilt/core/Pattern;Lkotlin/jvm/functions/Function1;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
-	public synthetic fun <init> (Lio/ktor/server/application/Application;Ljava/lang/String;Ljava/lang/String;Lus/tractat/kuilt/core/Pattern;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public synthetic fun <init> (Lio/ktor/server/application/Application;Ljava/lang/String;Ljava/lang/String;Lus/tractat/kuilt/core/Pattern;Lus/tractat/kuilt/identity/DeviceKeyStore;Lkotlin/jvm/functions/Function0;Lus/tractat/kuilt/session/admit/HostAdmission;Lkotlin/jvm/functions/Function2;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public synthetic fun <init> (Lio/ktor/server/application/Application;Ljava/lang/String;Ljava/lang/String;Lus/tractat/kuilt/core/Pattern;Lus/tractat/kuilt/identity/DeviceKeyStore;Lkotlin/jvm/functions/Function0;Lus/tractat/kuilt/session/admit/HostAdmission;Lkotlin/jvm/functions/Function2;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun advertisedPeerId-5rZ9Wqc (Lus/tractat/kuilt/session/ActAs;)Ljava/lang/String;
 	public fun close ()V
 	public fun start (Lkotlin/jvm/functions/Function2;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 }
 
 public final class us/tractat/kuilt/websocket/KtorServerLoom : us/tractat/kuilt/core/Loom {
 	public static final field Companion Lus/tractat/kuilt/websocket/KtorServerLoom$Companion;
-	public synthetic fun <init> (Lio/ktor/server/application/Application;Ljava/lang/String;Ljava/lang/String;Lkotlinx/coroutines/CoroutineDispatcher;JLkotlin/jvm/functions/Function1;Lus/tractat/kuilt/websocket/ConnectivityObserver;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
-	public synthetic fun <init> (Lio/ktor/server/application/Application;Ljava/lang/String;Ljava/lang/String;Lkotlinx/coroutines/CoroutineDispatcher;JLkotlin/jvm/functions/Function1;Lus/tractat/kuilt/websocket/ConnectivityObserver;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public synthetic fun <init> (Lio/ktor/server/application/Application;Ljava/lang/String;Ljava/lang/String;Lkotlinx/coroutines/CoroutineDispatcher;JLkotlin/jvm/functions/Function2;Lus/tractat/kuilt/websocket/ConnectivityObserver;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public synthetic fun <init> (Lio/ktor/server/application/Application;Ljava/lang/String;Ljava/lang/String;Lkotlinx/coroutines/CoroutineDispatcher;JLkotlin/jvm/functions/Function2;Lus/tractat/kuilt/websocket/ConnectivityObserver;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public fun availability ()Lus/tractat/kuilt/core/FabricAvailability;
 	public fun capability ()Lus/tractat/kuilt/core/TransportCapability;
 	public final fun getSelfPeerId-PaHlmAU ()Ljava/lang/String;

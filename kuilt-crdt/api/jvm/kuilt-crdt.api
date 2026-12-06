@@ -51,12 +51,14 @@ public final class us/tractat/kuilt/crdt/BoundedCounter : us/tractat/kuilt/crdt/
 	public fun causalDots ()Ljava/util/Set;
 	public fun causalFloor ()Lus/tractat/kuilt/crdt/VersionVector;
 	public fun equals (Ljava/lang/Object;)Z
+	public final fun fairShareOrNull (I)Ljava/lang/Long;
 	public final fun getTotalBudget ()J
 	public final fun getTotalSpent ()J
 	public fun hashCode ()I
 	public fun piece (Lus/tractat/kuilt/crdt/BoundedCounter;)Lus/tractat/kuilt/crdt/BoundedCounter;
 	public synthetic fun piece (Lus/tractat/kuilt/crdt/Quilted;)Lus/tractat/kuilt/crdt/Quilted;
 	public final fun quota-81S8jZI (Ljava/lang/String;)J
+	public final fun quotaOrNull-81S8jZI (Ljava/lang/String;)Ljava/lang/Long;
 	public fun toString ()Ljava/lang/String;
 	public final fun transfer-cDklQT4 (Ljava/lang/String;Ljava/lang/String;J)Lus/tractat/kuilt/crdt/Quilted;
 	public final fun trySpend-nudtHMw (Ljava/lang/String;J)Lus/tractat/kuilt/crdt/Quilted;
@@ -236,14 +238,21 @@ public final class us/tractat/kuilt/crdt/CountMinSketch$Companion {
 	public final fun serializer ()Lkotlinx/serialization/KSerializer;
 }
 
+public abstract interface annotation class us/tractat/kuilt/crdt/CrdtInternalApi : java/lang/annotation/Annotation {
+}
+
 public final class us/tractat/kuilt/crdt/DDSketch : us/tractat/kuilt/crdt/Quilted {
 	public static final field Companion Lus/tractat/kuilt/crdt/DDSketch$Companion;
 	public static final field DEFAULT_MAX_INDEXED_VALUE D
 	public static final field DEFAULT_MIN_INDEXED_VALUE D
 	public static final field DEFAULT_RELATIVE_ACCURACY D
 	public final fun add-V4bVmxY (Ljava/lang/String;D)Lus/tractat/kuilt/crdt/Quilted;
+	public final fun addBuckets-fjENvQQ (Ljava/lang/String;Ljava/util/Map;Ljava/util/Map;J)Lus/tractat/kuilt/crdt/Quilted;
+	public final fun addBucketsOrNull-ARV5M1k (Ljava/lang/String;Ljava/util/Map;Ljava/util/Map;J)Lus/tractat/kuilt/crdt/Quilted;
+	public final fun addOrNull-nudtHMw (Ljava/lang/String;D)Lus/tractat/kuilt/crdt/Quilted;
 	public fun causalDots ()Ljava/util/Set;
 	public fun causalFloor ()Lus/tractat/kuilt/crdt/VersionVector;
+	public final fun countOrNull ()Ljava/lang/Long;
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getBucketCount ()I
 	public final fun getCount ()J
@@ -688,6 +697,7 @@ public final class us/tractat/kuilt/crdt/GCounter : us/tractat/kuilt/crdt/Quilte
 	public synthetic fun piece (Lus/tractat/kuilt/crdt/Quilted;)Lus/tractat/kuilt/crdt/Quilted;
 	public final fun replicas ()Ljava/util/Set;
 	public fun toString ()Ljava/lang/String;
+	public final fun valueOrNull ()Ljava/lang/Long;
 }
 
 public final synthetic class us/tractat/kuilt/crdt/GCounter$$serializer : kotlinx/serialization/internal/GeneratedSerializer {
@@ -1551,6 +1561,7 @@ public final class us/tractat/kuilt/crdt/ResettableCounter$Companion {
 
 public final class us/tractat/kuilt/crdt/Rga : us/tractat/kuilt/crdt/OpLogCrdt, us/tractat/kuilt/crdt/Quilted {
 	public static final field Companion Lus/tractat/kuilt/crdt/Rga$Companion;
+	public final fun advanceClock-m9qO7Lg (Ljava/lang/String;JJ)Lus/tractat/kuilt/crdt/Rga;
 	public final fun apply (Lus/tractat/kuilt/crdt/RgaOp;)Lus/tractat/kuilt/crdt/Rga;
 	public fun causalDots ()Ljava/util/Set;
 	public fun causalFloor ()Lus/tractat/kuilt/crdt/VersionVector;
@@ -1559,7 +1570,9 @@ public final class us/tractat/kuilt/crdt/Rga : us/tractat/kuilt/crdt/OpLogCrdt, 
 	public final fun compact (Lus/tractat/kuilt/crdt/VersionVector;Lus/tractat/kuilt/crdt/VersionVector;Lus/tractat/kuilt/crdt/VersionVector;)Lkotlin/Pair;
 	public synthetic fun dotOf (Ljava/lang/Object;)Lus/tractat/kuilt/crdt/Dot;
 	public fun dotOf (Lus/tractat/kuilt/crdt/RgaId;)Lus/tractat/kuilt/crdt/Dot;
+	public final fun dropAllOwn-81S8jZI (Ljava/lang/String;)Lkotlin/Pair;
 	public final fun dropWindow-8mRuq1Y (Ljava/lang/String;Ljava/util/Set;)Lkotlin/Pair;
+	public final fun dropWindowPastUnheld-8mRuq1Y (Ljava/lang/String;Ljava/util/Set;)Lkotlin/Pair;
 	public final fun entries ()Ljava/util/List;
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getCompactOpCount ()I
@@ -1581,6 +1594,7 @@ public final class us/tractat/kuilt/crdt/Rga : us/tractat/kuilt/crdt/OpLogCrdt, 
 	public final fun positionsFor (Ljava/util/Set;)Ljava/util/Map;
 	public final fun removeAt (I)Lkotlin/Pair;
 	public final fun removeFirst (I)Lkotlin/Pair;
+	public final fun seqHighWater-81S8jZI (Ljava/lang/String;)J
 	public final fun toList ()Ljava/util/List;
 	public fun toString ()Ljava/lang/String;
 	public final fun valueAt (Lus/tractat/kuilt/crdt/RgaId;)Ljava/lang/Object;

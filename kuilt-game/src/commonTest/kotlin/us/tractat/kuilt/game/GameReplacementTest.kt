@@ -18,6 +18,7 @@ import kotlinx.serialization.cbor.Cbor
 import us.tractat.kuilt.core.InMemoryLoom
 import us.tractat.kuilt.core.InMemoryTag
 import us.tractat.kuilt.liveness.HeartbeatConfig
+import us.tractat.kuilt.quilter.MonotonicMillis
 import us.tractat.kuilt.raft.Committed
 import us.tractat.kuilt.raft.NodeId
 import us.tractat.kuilt.raft.RaftNode
@@ -26,8 +27,10 @@ import us.tractat.kuilt.test.Direction
 import us.tractat.kuilt.test.FaultySeam
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import us.tractat.kuilt.test.assertAll
+import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFails
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
@@ -72,11 +75,13 @@ class GameReplacementTest {
                 raftConfig = fastRaftConfig(seed = 1L),
                 livenessConfig = livenessConfig,
                 clock = clock,
+                presenceClock = MonotonicMillis { testScheduler.currentTime },
+                presenceRandom = Random(1L),
             )
         }
-        val j1Deferred = async { backgroundScope.gameJoin(j1Raw, raftConfig = fastRaftConfig(seed = 2L)) }
+        val j1Deferred = async { backgroundScope.gameJoin(j1Raw, raftConfig = fastRaftConfig(seed = 2L), presenceClock = MonotonicMillis { testScheduler.currentTime }, presenceRandom = Random(2L)) }
         val dead = FaultySeam(deadRaw, backgroundScope)
-        val deadDeferred = async { backgroundScope.gameJoin(dead, raftConfig = fastRaftConfig(seed = 3L)) }
+        val deadDeferred = async { backgroundScope.gameJoin(dead, raftConfig = fastRaftConfig(seed = 3L), presenceClock = MonotonicMillis { testScheduler.currentTime }, presenceRandom = Random(3L)) }
 
         val host = hostDeferred.await()
         j1Deferred.await()
@@ -100,7 +105,7 @@ class GameReplacementTest {
 
         // A new peer connects and takes the freed seat.
         val replacementRaw = loom.join(InMemoryTag("replacement"))
-        val replacement = backgroundScope.gameJoin(replacementRaw, raftConfig = fastRaftConfig(seed = 4L))
+        val replacement = backgroundScope.gameJoin(replacementRaw, raftConfig = fastRaftConfig(seed = 4L), presenceClock = MonotonicMillis { testScheduler.currentTime }, presenceRandom = Random(4L))
 
         // The replacement can replay the full committed log.
         val replAction = replacement.node.committedFrom(1)
@@ -135,13 +140,15 @@ class GameReplacementTest {
                 raftConfig = fastRaftConfig(seed = 1L),
                 livenessConfig = livenessConfig,
                 clock = clock,
+                presenceClock = MonotonicMillis { testScheduler.currentTime },
+                presenceRandom = Random(1L),
             )
         }
-        val j1Deferred = async { backgroundScope.gameJoin(j1Raw, raftConfig = fastRaftConfig(seed = 2L)) }
+        val j1Deferred = async { backgroundScope.gameJoin(j1Raw, raftConfig = fastRaftConfig(seed = 2L), presenceClock = MonotonicMillis { testScheduler.currentTime }, presenceRandom = Random(2L)) }
         val dead = FaultySeam(deadRaw, backgroundScope)
-        val deadDeferred = async { backgroundScope.gameJoin(dead, raftConfig = fastRaftConfig(seed = 3L)) }
+        val deadDeferred = async { backgroundScope.gameJoin(dead, raftConfig = fastRaftConfig(seed = 3L), presenceClock = MonotonicMillis { testScheduler.currentTime }, presenceRandom = Random(3L)) }
         val spectateDeferred = async {
-            backgroundScope.gameSpectate(spectateRaw, raftConfig = fastRaftConfig(seed = 5L))
+            backgroundScope.gameSpectate(spectateRaw, raftConfig = fastRaftConfig(seed = 5L), presenceClock = MonotonicMillis { testScheduler.currentTime }, presenceRandom = Random(5L))
         }
 
         val host = hostDeferred.await()
@@ -160,7 +167,7 @@ class GameReplacementTest {
         awaitVoterCount(host.node, expectedCount = 2)
 
         val replacementRaw = loom.join(InMemoryTag("replacement"))
-        backgroundScope.gameJoin(replacementRaw, raftConfig = fastRaftConfig(seed = 4L))
+        backgroundScope.gameJoin(replacementRaw, raftConfig = fastRaftConfig(seed = 4L), presenceClock = MonotonicMillis { testScheduler.currentTime }, presenceRandom = Random(4L))
         awaitVoterCount(host.node, expectedCount = 3)
 
         TurnSequencer(host.node, Int.serializer()).propose(7)
@@ -198,10 +205,12 @@ class GameReplacementTest {
                 raftConfig = fastRaftConfig(seed = 1L),
                 livenessConfig = livenessConfig,
                 clock = clock,
+                presenceClock = MonotonicMillis { testScheduler.currentTime },
+                presenceRandom = Random(1L),
             )
         }
-        val j1Deferred = async { backgroundScope.gameJoin(j1Raw, raftConfig = fastRaftConfig(seed = 2L)) }
-        val leavingDeferred = async { backgroundScope.gameJoin(leavingRaw, raftConfig = fastRaftConfig(seed = 3L)) }
+        val j1Deferred = async { backgroundScope.gameJoin(j1Raw, raftConfig = fastRaftConfig(seed = 2L), presenceClock = MonotonicMillis { testScheduler.currentTime }, presenceRandom = Random(2L)) }
+        val leavingDeferred = async { backgroundScope.gameJoin(leavingRaw, raftConfig = fastRaftConfig(seed = 3L), presenceClock = MonotonicMillis { testScheduler.currentTime }, presenceRandom = Random(3L)) }
 
         val host = hostDeferred.await()
         j1Deferred.await()
@@ -229,9 +238,100 @@ class GameReplacementTest {
 
         // A replacement can immediately take the freed seat.
         val replacementRaw = loom.join(InMemoryTag("replacement"))
-        val replacement = backgroundScope.gameJoin(replacementRaw, raftConfig = fastRaftConfig(seed = 4L))
+        val replacement = backgroundScope.gameJoin(replacementRaw, raftConfig = fastRaftConfig(seed = 4L), presenceClock = MonotonicMillis { testScheduler.currentTime }, presenceRandom = Random(4L))
         awaitVoterCount(host.node, expectedCount = 3)
         assertIs<RaftRole.Follower>(replacement.node.role.value)
+    }
+
+    /**
+     * #3689: an eviction must not reopen the spectator gallery's door by accident.
+     *
+     * Spectators are disabled, so the first spectator is refused and the host publishes `:sc` once.
+     * Then a voter leaves, and the eviction reopens admission and closes it again around the
+     * replacement. A spectator arriving after that must be refused, not left to time out: the
+     * spectator manager has exited, so the host never writes the mark a second time.
+     *
+     * The late spectator connects only once admission has closed again. Connected while the seat is
+     * open, it could be taken for the replacement voter before its spectate declaration lands,
+     * which is a separate race and not this test's subject.
+     */
+    @Test
+    fun spectatorsStayClosedAcrossAnEviction() = runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+        val loom = InMemoryLoom()
+        val (hostRaw, j1Raw, leavingRaw) = seats(loom, 3)
+
+        val livenessConfig = fastLivenessConfig()
+        var nowMs = 0L
+        val clock = { Instant.fromEpochMilliseconds(nowMs) }
+
+        val hostDeferred = async {
+            backgroundScope.gameHost(
+                hostRaw,
+                peerCount = 3,
+                raftConfig = fastRaftConfig(seed = 1L),
+                livenessConfig = livenessConfig,
+                clock = clock,
+                presenceClock = MonotonicMillis { testScheduler.currentTime },
+                presenceRandom = Random(1L),
+            )
+        }
+        val j1Deferred = async { backgroundScope.gameJoin(j1Raw, raftConfig = fastRaftConfig(seed = 2L), presenceClock = MonotonicMillis { testScheduler.currentTime }, presenceRandom = Random(2L)) }
+        val leavingDeferred = async { backgroundScope.gameJoin(leavingRaw, raftConfig = fastRaftConfig(seed = 3L), presenceClock = MonotonicMillis { testScheduler.currentTime }, presenceRandom = Random(3L)) }
+
+        val host = hostDeferred.await()
+        j1Deferred.await()
+        val leaving = leavingDeferred.await()
+        val hostPresence = host.lobbyPresence!!
+
+        // The gallery is closed: the first spectator is refused, which is what publishes `:sc`.
+        val firstSpectator = loom.join(InMemoryTag("first-spectator"))
+        assertFailsWith<SpectatorsClosedException> {
+            backgroundScope.gameSpectate(
+                firstSpectator,
+                raftConfig = fastRaftConfig(seed = 5L),
+                spectateAdmissionTimeout = 200.milliseconds,
+                presenceClock = MonotonicMillis { testScheduler.currentTime },
+                presenceRandom = Random(5L),
+            )
+        }
+        val slotBeforeEviction = hostPresence.selfSlot()?.value
+
+        // Evict through a graceful leave, and wait for the reopen to land.
+        leaving.leave()
+        runCurrent()
+        val halfWindowMs = livenessConfig.reconnectWindow.inWholeMilliseconds / 2
+        nowMs = halfWindowMs
+        advanceTimeBy(halfWindowMs)
+        runCurrent()
+        awaitVoterCount(host.node, expectedCount = 2)
+        hostPresence.admissionClosed.first { it == null }
+
+        // The replacement takes the seat, and the eviction closes admission again.
+        val replacementRaw = loom.join(InMemoryTag("replacement"))
+        backgroundScope.gameJoin(replacementRaw, raftConfig = fastRaftConfig(seed = 4L), presenceClock = MonotonicMillis { testScheduler.currentTime }, presenceRandom = Random(4L))
+        awaitVoterCount(host.node, expectedCount = 3)
+        hostPresence.admissionClosed.first { it != null }
+
+        val lateSpectator = loom.join(InMemoryTag("late-spectator"))
+        val outcome = assertFails {
+            backgroundScope.gameSpectate(
+                lateSpectator,
+                raftConfig = fastRaftConfig(seed = 6L),
+                spectateAdmissionTimeout = 200.milliseconds,
+                presenceClock = MonotonicMillis { testScheduler.currentTime },
+                presenceRandom = Random(6L),
+            )
+        }
+
+        assertAll(
+            {
+                assertTrue(
+                    slotBeforeEviction?.endsWith(":sc") == true,
+                    "precondition: the host slot must carry :sc before the eviction, was $slotBeforeEviction",
+                )
+            },
+            { assertIs<SpectatorsClosedException>(outcome, "a spectator after the eviction must be refused, got $outcome") },
+        )
     }
 
     /**
@@ -257,11 +357,13 @@ class GameReplacementTest {
                 raftConfig = fastRaftConfig(seed = 1L),
                 livenessConfig = livenessConfig,
                 clock = clock,
+                presenceClock = MonotonicMillis { testScheduler.currentTime },
+                presenceRandom = Random(1L),
             )
         }
-        val j1Deferred = async { backgroundScope.gameJoin(j1Raw, raftConfig = fastRaftConfig(seed = 2L)) }
+        val j1Deferred = async { backgroundScope.gameJoin(j1Raw, raftConfig = fastRaftConfig(seed = 2L), presenceClock = MonotonicMillis { testScheduler.currentTime }, presenceRandom = Random(2L)) }
         val blip = FaultySeam(blipRaw, backgroundScope)
-        val blipDeferred = async { backgroundScope.gameJoin(blip, raftConfig = fastRaftConfig(seed = 3L)) }
+        val blipDeferred = async { backgroundScope.gameJoin(blip, raftConfig = fastRaftConfig(seed = 3L), presenceClock = MonotonicMillis { testScheduler.currentTime }, presenceRandom = Random(3L)) }
 
         val host = hostDeferred.await()
         j1Deferred.await()
@@ -309,16 +411,18 @@ class GameReplacementTest {
                 raftConfig = fastRaftConfig(seed = 1L),
                 livenessConfig = livenessConfig,
                 clock = clock,
+                presenceClock = MonotonicMillis { testScheduler.currentTime },
+                presenceRandom = Random(1L),
             )
         }
-        val j1Deferred = async { backgroundScope.gameJoin(j1Raw, raftConfig = fastRaftConfig(seed = 2L)) }
+        val j1Deferred = async { backgroundScope.gameJoin(j1Raw, raftConfig = fastRaftConfig(seed = 2L), presenceClock = MonotonicMillis { testScheduler.currentTime }, presenceRandom = Random(2L)) }
         hostDeferred.await()
         j1Deferred.await()
 
         // A third peer on a full 2-voter roster must throw [RosterFullException] immediately.
         val lateSeam = loom.join(InMemoryTag("late"))
         assertFailsWith<RosterFullException> {
-            backgroundScope.gameJoin(lateSeam, raftConfig = fastRaftConfig(seed = 3L))
+            backgroundScope.gameJoin(lateSeam, raftConfig = fastRaftConfig(seed = 3L), presenceClock = MonotonicMillis { testScheduler.currentTime }, presenceRandom = Random(3L))
         }
     }
 
@@ -343,11 +447,13 @@ class GameReplacementTest {
                 raftConfig = fastRaftConfig(seed = 1L),
                 livenessConfig = livenessConfig,
                 clock = clock,
+                presenceClock = MonotonicMillis { testScheduler.currentTime },
+                presenceRandom = Random(1L),
             )
         }
-        val j1Deferred = async { backgroundScope.gameJoin(j1Raw, raftConfig = fastRaftConfig(seed = 2L)) }
+        val j1Deferred = async { backgroundScope.gameJoin(j1Raw, raftConfig = fastRaftConfig(seed = 2L), presenceClock = MonotonicMillis { testScheduler.currentTime }, presenceRandom = Random(2L)) }
         val spectateDeferred = async {
-            backgroundScope.gameSpectate(spectateRaw, raftConfig = fastRaftConfig(seed = 3L))
+            backgroundScope.gameSpectate(spectateRaw, raftConfig = fastRaftConfig(seed = 3L), presenceClock = MonotonicMillis { testScheduler.currentTime }, presenceRandom = Random(3L))
         }
 
         val host = hostDeferred.await()

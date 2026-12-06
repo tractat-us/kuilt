@@ -63,8 +63,10 @@ import kotlin.time.Duration
  *   seam's [PeerId]. A loom-level identity would hand every seam the same key, so a second
  *   [weave] would evict the first from the registry and [peers] would collapse to a single entry.
  *   The knob is not merely meaningless here, as it is on a one-seam-per-loom fabric; it is
- *   structurally incompatible with one-loom-many-seams. Identity is minted per seam by
- *   `nextMeshPeerId` instead, whose KDoc explains why it is a counter and not [freshPeerId].
+ *   structurally incompatible with one-loom-many-seams. A seam's id is per weave instead: the
+ *   [Rendezvous.selfId] it names, or else one minted by `nextMeshPeerId`, whose KDoc explains why
+ *   it is a counter and not [freshPeerId]. A chosen id already live on this mesh is refused with
+ *   [IllegalStateException]: two seams under one key would evict each other from the registry.
  * - **`weaveTimeout`** — [weave] reaches no remote and never suspends on one: both branches take
  *   the mutex and hand back an already-live seam. There is no rendezvous for a clock to bound,
  *   so [LoomDefaults.WEAVE_TIMEOUT] has nothing to apply to.
@@ -108,18 +110,22 @@ public class InMemoryLoom(
                         "their members. Use InMemoryRoomFabric (:kuilt-test) for multi-room tests, or one " +
                         "InMemoryLoom per room."
                 }
-                newSeam().also { hostId = it.selfId }
+                newSeam(rendezvous.selfId).also { hostId = it.selfId }
             }
             is Rendezvous.Existing -> mutex.withLock {
                 require(rendezvous.tag is InMemoryTag) {
                     "InMemoryLoom only joins InMemoryTag, got ${rendezvous.tag::class}"
                 }
-                newSeam()
+                newSeam(rendezvous.selfId)
             }
         }
 
-    private fun newSeam(): InMemorySeam {
-        val id = nextMeshPeerId()
+    /** A seam on this mesh as [chosen], or as the next ordinal when the rendezvous chose no id. */
+    private fun newSeam(chosen: PeerId?): InMemorySeam {
+        val id = chosen ?: nextMeshPeerId()
+        check(id !in links) {
+            "InMemoryLoom already has a live seam as ${id.value}; two seams on one mesh need two ids"
+        }
         val link = InMemorySeam(id, this, policy)
         links[id] = link
         _peers.update { it + id }
@@ -168,14 +174,21 @@ public class InMemoryLoom(
      * The counter is deliberate, and is not the per-loom counter that [freshPeerId] exists to
      * replace. That defect was cross-*device* collision: two phones each minting `peer-1` and
      * colliding the instant they met. One [InMemoryLoom] is one in-process mesh whose frames never
-     * leave it, so a value unique within the instance is unique everywhere it can be observed, and
-     * the counter buys back something a UUID costs — a failing test in any module above this one
-     * prints `peer-1`/`peer-2` rather than two indistinguishable hex blobs.
+     * leave it, so a value unique among the instance's live seams is unique everywhere it can be
+     * observed, and the counter buys back something a UUID costs — a failing test in any module
+     * above this one prints `peer-1`/`peer-2` rather than two indistinguishable hex blobs.
+     *
+     * Unique among *live* seams only: an ordinal is skipped only while a live seam has chosen it, so
+     * an id that a since-closed seam chose can be minted later. A test that compares ids across a
+     * closed seam's lifetime should choose them.
      *
      * Guarded by the factory [mutex]: both [weave] branches hold it across [newSeam].
      */
     private fun nextMeshPeerId(): PeerId {
-        peerCounter++
+        // Skips an ordinal a rendezvous already chose, so a chosen `peer-2` is never minted twice.
+        do {
+            peerCounter++
+        } while (PeerId("peer-$peerCounter") in links)
         return PeerId("peer-$peerCounter")
     }
 }

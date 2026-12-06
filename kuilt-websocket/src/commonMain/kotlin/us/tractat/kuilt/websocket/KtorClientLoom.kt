@@ -2,7 +2,6 @@ package us.tractat.kuilt.websocket
 
 import io.ktor.client.HttpClient
 import io.ktor.client.request.header
-import io.ktor.http.encodeURLParameter
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import us.tractat.kuilt.core.DeliveryPolicy
@@ -28,8 +27,9 @@ import us.tractat.kuilt.core.freshPeerId
  * (hub-spoke mesh) for a `MuxServerLoom` hub.
  *
  * **PeerId discovery:**
- *  - Client's own [PeerId] is fixed at construction as [selfPeerId] and
- *    appended as `?peer=<id>` on every join so the server can read it.
+ *  - Client's own [PeerId] is the one the rendezvous chooses ([Rendezvous.selfId]), or else
+ *    [selfPeerId], fixed at construction. Either way it is appended as `?peer=<id>` on the dial so
+ *    the server can read it, and the woven seam presents it.
  *  - Server's [PeerId] comes from [WebSocketAdvertisement.serverPeerId].
  *
  * **Stable identity across reconnects:** supplying [selfPeerId] gives this loom
@@ -57,9 +57,9 @@ import us.tractat.kuilt.core.freshPeerId
  * @param dispatcher Scheduler for the per-connection seam's read/write loops; the loom
  *   confines it to a single thread via `limitedParallelism(1)`. Production default is
  *   [Dispatchers.Default]; tests inject [kotlinx.coroutines.test.UnconfinedTestDispatcher].
- * @param selfPeerId The fabric identity this loom presents on every join. Defaults to a
- *   random UUID minted once at construction; supply a deterministic value for stable
- *   cluster-client identity across reconnects.
+ * @param selfPeerId The fabric identity this loom presents on every join whose rendezvous chooses
+ *   none. Defaults to a random UUID minted once at construction; supply a deterministic value for
+ *   stable cluster-client identity across reconnects.
  * @param weft Supplies a [WebSocketDialContext] fresh on every dial. Defaults to an empty
  *   context (no extra query params/headers).
  * @param connectivity Live device-reachability observer driving every woven [Seam]'s
@@ -101,7 +101,9 @@ public class KtorClientLoom(
      * - [Rendezvous.Existing] — connects to the [WebSocketAdvertisement] URL and returns a 2-peer [Seam].
      *
      * @throws UnsupportedOperationException for [Rendezvous.New].
-     * @throws IllegalArgumentException if the tag is not a [WebSocketAdvertisement].
+     * @throws IllegalArgumentException if the tag is not a [WebSocketAdvertisement], or the dial
+     *   context carries a device proof made out to another origin or path than its URL. Nothing is
+     *   sent then.
      */
     override suspend fun weave(rendezvous: Rendezvous): Seam =
         when (rendezvous) {
@@ -115,20 +117,15 @@ public class KtorClientLoom(
                 require(advertisement is WebSocketAdvertisement) {
                     "KtorClientLoom only joins WebSocketAdvertisement, got ${advertisement::class}"
                 }
+                val selfId = rendezvous.selfId ?: selfPeerId
                 val dialContext = weft()
-                // PEER_QUERY_PARAM is set last so it always wins if dialContext.queryParams
-                // happens to contain a "peer" key — the fabric identity contract (#544) is not
-                // something a credential weft should be able to silently override.
-                val queryParams = linkedMapOf<String, String>()
-                queryParams.putAll(dialContext.queryParams)
-                queryParams[PEER_QUERY_PARAM] = selfPeerId.value
-                val urlWithPeer = appendQueryParams(advertisement.url, queryParams)
+                val urlWithPeer = dialContext.dialUrl(advertisement.url, selfId)
                 val wsSession =
                     httpClient.ownedWebSocketSession(urlWithPeer) {
                         dialContext.headers.forEach { (key, value) -> header(key, value) }
                     }
                 WebSocketSeam(
-                    selfId = selfPeerId,
+                    selfId = selfId,
                     remoteId = advertisement.serverPeerId,
                     session = wsSession,
                     dispatcher = dispatcher.limitedParallelism(1),
@@ -138,17 +135,4 @@ public class KtorClientLoom(
                 )
             }
         }
-
-    private fun appendQueryParams(
-        url: String,
-        params: Map<String, String>,
-    ): String {
-        if (params.isEmpty()) return url
-        val separator = if ('?' in url) "&" else "?"
-        val encoded =
-            params.entries.joinToString("&") { (key, value) ->
-                "${key.encodeURLParameter()}=${value.encodeURLParameter()}"
-            }
-        return "$url$separator$encoded"
-    }
 }

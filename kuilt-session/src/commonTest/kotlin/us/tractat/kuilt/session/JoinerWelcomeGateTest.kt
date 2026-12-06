@@ -1,3 +1,5 @@
+@file:OptIn(us.tractat.kuilt.identity.test.TestOnlyKeyScheme::class)
+
 package us.tractat.kuilt.session
 
 import kotlinx.coroutines.CoroutineScope
@@ -7,7 +9,12 @@ import kotlinx.coroutines.test.runTest
 import us.tractat.kuilt.core.InMemoryLoom
 import us.tractat.kuilt.core.InMemoryTag
 import us.tractat.kuilt.core.Pattern
+import us.tractat.kuilt.identity.RevocationList
+import us.tractat.kuilt.identity.test.fakeKeyStore
+import us.tractat.kuilt.identity.test.fakePersonaCache
+import us.tractat.kuilt.session.admit.AdmissionPolicy
 import us.tractat.kuilt.session.admit.AdmitMessage
+import us.tractat.kuilt.session.admit.HostAdmission
 import us.tractat.kuilt.test.assertAll
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -22,8 +29,12 @@ import kotlin.test.assertTrue
  * this is the cheap two-ended belt-and-suspenders on the receiving end.
  */
 class JoinerWelcomeGateTest {
+    /** The number the next fake device gets: every store made in a test is a new device, so no two
+     * rooms share a key unless a test hands one store to both. */
+    private var nextDevice = 0
+
     private fun factory(loom: InMemoryLoom, scope: CoroutineScope) =
-        SeamRoomFactory(loom, scope, clock = { kotlin.time.Instant.fromEpochMilliseconds(0L) })
+        SeamRoomFactory(loom, scope, clock = { kotlin.time.Instant.fromEpochMilliseconds(0L) }, deviceKeyStore = fakeKeyStore(nextDevice++), actAs = { ActAs.Device }, deviceId = { "test-device" })
 
     /**
      * After the joiner is admitted by its real host, a foreign peer broadcasting a host-intro
@@ -34,7 +45,7 @@ class JoinerWelcomeGateTest {
         runTest {
             val loom = InMemoryLoom()
             val host = factory(loom, backgroundScope)
-                .host(Pattern("HostA", roomKey = "room-A"), memberName = "HostA")
+                .host(Pattern("HostA", roomKey = "room-A"), memberName = "HostA", admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), fakePersonaCache()))
             val joiner = factory(loom, backgroundScope)
                 .join(InMemoryTag("Bob", roomKey = "room-A"), memberName = "Bob")
 
@@ -50,6 +61,7 @@ class JoinerWelcomeGateTest {
                         assignedPeerId = foreign.selfId.value,
                         displayName = "Foreign",
                         sessionId = foreign.selfId.value,
+                        key = TEST_KEY_B,
                     ),
                 ),
             )

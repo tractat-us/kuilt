@@ -1,6 +1,7 @@
 @file:OptIn(
     kotlinx.coroutines.ExperimentalCoroutinesApi::class,
     kotlinx.serialization.ExperimentalSerializationApi::class,
+    us.tractat.kuilt.identity.test.TestOnlyKeyScheme::class,
 )
 
 package us.tractat.kuilt.session
@@ -16,11 +17,18 @@ import us.tractat.kuilt.core.Pattern
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.crdt.LWWMap
 import us.tractat.kuilt.crdt.ReplicaId
+import us.tractat.kuilt.identity.RevocationList
+import us.tractat.kuilt.identity.test.fakeKeyStore
+import us.tractat.kuilt.identity.test.fakePersonaCache
+import us.tractat.kuilt.quilter.MonotonicMillis
 import us.tractat.kuilt.quilter.QuiltMessage
 import us.tractat.kuilt.quilter.Quilter
 import us.tractat.kuilt.quilter.QuilterConfig
+import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import us.tractat.kuilt.session.admit.AdmissionPolicy
+import us.tractat.kuilt.session.admit.HostAdmission
 
 /**
  * Dog-fooding test: [MemberMetadata]'s backing type ([LWWMap]`<PeerId, String>`)
@@ -50,6 +58,8 @@ class MemberMetadataConvergenceTest {
     private fun memberMetadataReplicator(
         room: Room,
         scope: CoroutineScope,
+        clock: MonotonicMillis,
+        random: Random,
     ): Quilter<LWWMap<PeerId, String>> = Quilter(
         replica = ReplicaId(room.selfId.value),
         seam = room.channel("member-metadata"),
@@ -57,6 +67,8 @@ class MemberMetadataConvergenceTest {
         messageSerializer = QuiltMessage.serializer(LWWMap.serializer(PeerId.serializer(), String.serializer())),
         scope = scope,
         config = replicatorConfig,
+        clock = clock,
+        random = random,
     )
 
     @Test
@@ -64,15 +76,16 @@ class MemberMetadataConvergenceTest {
         runTest(UnconfinedTestDispatcher()) {
             val loom = InMemoryLoom()
             val testClock: () -> kotlin.time.Instant = { kotlin.time.Instant.fromEpochMilliseconds(0L) }
-            val hostRoom = SeamRoomFactory(loom, backgroundScope, testClock).host(Pattern("Alice"))
-            val joinerRoom = SeamRoomFactory(loom, backgroundScope, testClock).join(InMemoryTag("Bob"))
+            val hostRoom = SeamRoomFactory(loom, backgroundScope, testClock, fakeKeyStore(0), actAs = { ActAs.Device }, deviceId = { "device-0" }).host(Pattern("Alice"), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), fakePersonaCache()))
+            val joinerRoom = SeamRoomFactory(loom, backgroundScope, testClock, fakeKeyStore(1), actAs = { ActAs.Device }, deviceId = { "device-1" }).join(InMemoryTag("Bob"))
 
             // Wait for the admit handshake on both sides before starting replication.
             hostRoom.roster.first { it.size == 1 }
             joinerRoom.roster.first { it.isNotEmpty() }
 
-            val repHost = memberMetadataReplicator(hostRoom, backgroundScope)
-            val repJoiner = memberMetadataReplicator(joinerRoom, backgroundScope)
+            val virtualTime = MonotonicMillis { testScheduler.currentTime }
+            val repHost = memberMetadataReplicator(hostRoom, backgroundScope, virtualTime, Random(1))
+            val repJoiner = memberMetadataReplicator(joinerRoom, backgroundScope, virtualTime, Random(2))
 
             // Each peer sets its own display name.
             // Derive ReplicaId from PeerId to match MemberMetadata.set's tie-break contract.

@@ -1,3 +1,5 @@
+@file:OptIn(us.tractat.kuilt.identity.test.TestOnlyKeyScheme::class)
+
 package us.tractat.kuilt.session.election
 
 import kotlinx.coroutines.CancellationException
@@ -19,9 +21,15 @@ import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Rendezvous
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.SeamState
+import us.tractat.kuilt.identity.RevocationList
+import us.tractat.kuilt.identity.test.fakeKeyStore
+import us.tractat.kuilt.identity.test.fakePersonaCache
+import us.tractat.kuilt.session.ActAs
 import us.tractat.kuilt.session.Room
 import us.tractat.kuilt.session.SeamRoomFactory
 import us.tractat.kuilt.session.SessionRole
+import us.tractat.kuilt.session.admit.AdmissionPolicy
+import us.tractat.kuilt.session.admit.HostAdmission
 import us.tractat.kuilt.test.FakeSeam
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import us.tractat.kuilt.test.assertAbortsOnMidHandshakeCollapse
@@ -36,12 +44,17 @@ import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
 
 class SeamElectionLobbyTest {
+    /** The number the next fake device gets: every store made in a test is a new device, so no two
+     * rooms share a key unless a test hands one store to both. */
+    private var nextDevice = 0
+
     private fun factory(loom: InMemoryLoom, scope: CoroutineScope) =
-        SeamRoomFactory(loom, scope, clock = { kotlin.time.Instant.fromEpochMilliseconds(0L) })
+        SeamRoomFactory(loom, scope, clock = { kotlin.time.Instant.fromEpochMilliseconds(0L) }, deviceKeyStore = fakeKeyStore(nextDevice++), actAs = { ActAs.Device }, deviceId = { "test-device" })
 
     private fun lobby(seam: Seam, loom: InMemoryLoom, scope: CoroutineScope) =
         SeamElectionLobby(seam = seam, factory = factory(loom, scope), scope = scope,
-            clock = { kotlin.time.Instant.fromEpochMilliseconds(0L) }, roomKey = null)
+            clock = { kotlin.time.Instant.fromEpochMilliseconds(0L) }, roomKey = null,
+            actAs = ActAs.Device, priority = 0,)
 
     @Test
     fun `all peers elect the same lowest-id host`() =
@@ -97,7 +110,7 @@ class SeamElectionLobbyTest {
             val memberLobby = if (l1.selfId == electedHost) l2 else l1
 
             val memberRoomDeferred = async { memberLobby.awaitRoom(memberName = "Member") }
-            val hostRoom = hostLobby.start(memberName = "Host")
+            val hostRoom = hostLobby.start(memberName = "Host", admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), fakePersonaCache()))
             val memberRoom = assertIs<ElectionOutcome.Adopted>(memberRoomDeferred.await()).room
 
             // Both rooms complete their admit handshake: one member each.
@@ -130,7 +143,7 @@ class SeamElectionLobbyTest {
             // Both members await concurrently; the host runs the freeze round. The Commit must reach
             // BOTH members (the multi-member path the single-member test cannot exercise).
             val memberRooms = memberLobbies.map { async { it.awaitRoom(memberName = it.selfId.value) } }
-            val hostRoom = hostLobby.start(memberName = "Host")
+            val hostRoom = hostLobby.start(memberName = "Host", admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), fakePersonaCache()))
             val rooms = memberRooms.map { assertIs<ElectionOutcome.Adopted>(it.await()).room }
 
             // Host admits both members; each member sees host + the other member.
@@ -158,7 +171,7 @@ class SeamElectionLobbyTest {
             val electedHost = l1.host.first { l1.peers.value.size == 2 }
             l2.host.first { l2.peers.value.size == 2 }
             val nonHost = if (l1.selfId == electedHost) l2 else l1
-            assertFailsWith<NotElectedHostException> { nonHost.start() }
+            assertFailsWith<NotElectedHostException> { nonHost.start(admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), fakePersonaCache())) }
             l1.leave(); l2.leave()
         }
 
@@ -212,7 +225,7 @@ class SeamElectionLobbyTest {
             val room = CompletableDeferred<Room>()
             val driver = launch {
                 try {
-                    room.complete(l.start(memberName = "Host"))
+                    room.complete(l.start(memberName = "Host", admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), fakePersonaCache())))
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Throwable) {
@@ -269,7 +282,7 @@ class SeamElectionLobbyTest {
             assertEquals(self, l.host.first()) // self is the elected host, so start is the right call
 
             assertAbortsOnMidHandshakeCollapse<LobbyTornException>(seam, drainedPeer = memberId) {
-                l.start(memberName = "Host")
+                l.start(memberName = "Host", admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), fakePersonaCache()))
             }
         }
 
@@ -289,10 +302,12 @@ class SeamElectionLobbyTest {
             val clock = { Instant.fromEpochMilliseconds(testScheduler.currentTime) }
             val l = SeamElectionLobby(
                 seam = seam,
-                factory = SeamRoomFactory(InMemoryLoom(), backgroundScope, clock = clock),
+                factory = SeamRoomFactory(InMemoryLoom(), backgroundScope, clock = clock, deviceKeyStore = fakeKeyStore(nextDevice++), actAs = { ActAs.Device }, deviceId = { "test-device" }),
                 scope = backgroundScope,
                 clock = clock,
                 roomKey = null,
+                actAs = ActAs.Device,
+                priority = 0,
             )
             assertEquals(hostId, l.host.first()) // self is a member → awaitRoom is the right call
 
@@ -328,7 +343,7 @@ class SeamElectionLobbyTest {
         val newHost = PeerId("peer-b")
         val seam = FakeSeam(selfId = self, initialPeers = setOf(self, oldHost, newHost))
         val clock = { Instant.fromEpochMilliseconds(testScheduler.currentTime) }
-        val l = SeamElectionLobby(seam, factory(InMemoryLoom(), backgroundScope), backgroundScope, clock, null)
+        val l = SeamElectionLobby(seam, factory(InMemoryLoom(), backgroundScope), backgroundScope, clock, null, actAs = ActAs.Device, priority = 0)
         val outcome = backgroundScope.async { l.awaitRoom() }
         runCurrent()
         advanceTimeBy(1.seconds)
@@ -368,7 +383,7 @@ class SeamElectionLobbyTest {
         val laterHost = PeerId("peer-a")
         val seam = FakeSeam(selfId = self)
         val clock = { Instant.fromEpochMilliseconds(testScheduler.currentTime) }
-        val l = SeamElectionLobby(seam, factory(InMemoryLoom(), backgroundScope), backgroundScope, clock, null)
+        val l = SeamElectionLobby(seam, factory(InMemoryLoom(), backgroundScope), backgroundScope, clock, null, actAs = ActAs.Device, priority = 0)
         val outcome = backgroundScope.async { l.awaitRoom() }
         runCurrent()
         advanceTimeBy(7.seconds)
@@ -397,7 +412,7 @@ class SeamElectionLobbyTest {
         val newHost = PeerId("peer-a")
         val seam = FakeSeam(selfId = self, initialPeers = setOf(self, oldHost))
         val clock = { Instant.fromEpochMilliseconds(testScheduler.currentTime) }
-        val l = SeamElectionLobby(seam, factory(InMemoryLoom(), backgroundScope), backgroundScope, clock, null)
+        val l = SeamElectionLobby(seam, factory(InMemoryLoom(), backgroundScope), backgroundScope, clock, null, actAs = ActAs.Device, priority = 0)
         val outcome = backgroundScope.async { l.awaitRoom() }
         runCurrent()
         advanceTimeBy(1.seconds)
@@ -448,7 +463,7 @@ class SeamElectionLobbyTest {
             val loom = InMemoryLoom()
             val s1 = loom.weave(Rendezvous.New(Pattern("g")))
             val l1 = lobby(s1, loom, backgroundScope)
-            val room = l1.start(memberName = "Solo") // no members → immediate commit
+            val room = l1.start(memberName = "Solo", admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), fakePersonaCache())) // no members → immediate commit
             assertEquals(SessionRole.Host, room.role.value)
             room.leave()
         }

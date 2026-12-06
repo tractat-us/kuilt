@@ -30,6 +30,46 @@ when (val result = exporter.export(pending)) {
 }
 ```
 
+**Intent:** record many metric points at once — a batch from an SDK export, a flush of counters a server tallied — without a loop of `incrementSum`/`setGauge` calls, each of which re-encodes and rewrites every series of its kind.
+**Primitive:** `WarpMetricExporter.record(updates)` (`:kuilt-otel`), a list of `MetricUpdate`s. `KuiltMetricExporter` (`:kuilt-otel-sdk`) already records each SDK export this way.
+
+One encode and one durable write per metric kind the list touches, instead of one per update — under the same contract, and the result says what a retry may send. `Success` once every touched kind is on disk. `Refused(overflow)`: a `MetricOverflowException`, the whole batch applied nothing, and the same batch may be refused again until that series is cleared or evicted. `Partial(uncounted, causes)`: `uncounted` is exactly the updates of a kind whose read the store refused — never applied, that kind's write never attempted — so `record(partial.uncounted)` counts each of them once. Every other update was counted in memory and every write of a kind that was read is still attempted; a refused write's updates stay in memory, so retrying them counts twice. `causes` is diagnostic. The `merge*` methods and `clear()` return a plain `MetricWriteResult` (`Success` or `Failure(cause)`): a join and a delete are idempotent, so calling either again is always safe.
+
+<!-- verbatim from kuilt-otel/src/commonSamples/kotlin/us/tractat/kuilt/otel/Samples.kt#sampleWarpMetricExporterBatch -->
+```kotlin
+// Three updates over two kinds: one write of the sums, one of the gauges.
+val result = exporter.record(
+    listOf(
+        MetricUpdate.IncrementSum(ok, by = 40L),
+        MetricUpdate.IncrementSum(notFound, by = 2L),
+        MetricUpdate.SetGauge(inFlight, value = 7.0, timestamp = 1_000L),
+    ),
+)
+check(result == MetricExportResult.Success) // every kind it touched is on disk
+```
+
+**Intent:** keep histogram counts that arrive already bucketed — an OpenTelemetry SDK's histogram, one interval at a time — without unrolling each bucket into `recordHistogram` calls, and without `mergeHistogram`, which joins instead of adding.
+**Primitive:** `MetricUpdate.AddExponentialHistogram` (`:kuilt-otel`) handed to `record`, over `DDSketch.addBuckets` (`:kuilt-crdt`). `KuiltMetricExporter` (`:kuilt-otel-sdk`) already asks the SDK for exponential histograms at `WarpMetricExporter.histogramScale` and bridges them this way.
+
+The update is a delta: delivering the same interval twice counts it twice, as `IncrementSum` does. A finer scale than `histogramScale` merges exactly; a coarser one cannot be split without losing the sketch's accuracy, so `record` refuses the whole batch holding it and applies nothing. The SDK bridge drops such a point with a WARN instead, and a larger `maxBuckets` makes it rarer.
+
+<!-- verbatim from kuilt-otel/src/commonSamples/kotlin/us/tractat/kuilt/otel/Samples.kt#sampleAddExponentialHistogram -->
+```kotlin
+// OTLP buckets 160..162 at the exporter's own scale: 3 + 0 + 5 values, plus 2 zeros.
+val interval = MetricUpdate.AddExponentialHistogram(
+    latency,
+    scale = exporter.histogramScale,
+    zeroCount = 2L,
+    positiveOffset = 160,
+    positiveCounts = listOf(3L, 0L, 5L),
+    negativeOffset = 0,
+    negativeCounts = emptyList(),
+)
+exporter.record(listOf(interval))
+exporter.record(listOf(interval)) // a delta: the next interval adds, it does not replace
+check(exporter.histogramSnapshot(latency).count == 20L)
+```
+
 **Intent:** stamp which session / game / request / screen a log line belongs to — an MDC equivalent, a "logger context". Don't keep a mutable global holding "the current session" for a `CaptureConfig.attributeMapper` to read.
 **Primitive:** `withLogContext(attributes) { … }` (`:kuilt-otel-logging`).
 
@@ -105,7 +145,7 @@ Read the two together. `CaptureHealth.droppedEvents` climbing while the exporter
 **Intent:** log something that has gone wrong on a path that will simply try again — a durable write the store refused, a delete that keeps failing, a send that keeps bouncing. Don't put `logger.error(cause) { … }` in the failure arm and leave it there.
 **Rule:** report the failure that **opens** the outage; stay quiet until the thing works again.
 
-A retried failure is reported once per *attempt*, and the retry decides how many attempts there are — so one unchanging condition becomes unbounded log volume. That is not a hypothetical tidiness point. A quota-bound `IndexedDbDurableStore` refuses every write; the exporter above it retries on the next export; the result was measured on three separate exporters in this repo at **one line, and one stack trace, per export, forever** — 300 of each over a 300-export outage. It cost real time on Apple targets, where every trace is symbolicated, and it silently destroyed test results on wasm, where the volume walked a class's output past the harness's 1 MB-per-message ceiling — past which it drops the class and **exits 0**.
+A retried failure is reported once per *attempt*, and the retry decides how many attempts there are — so one unchanging condition becomes unbounded log volume. That is not a hypothetical tidiness point. A quota-bound `IndexedDbDurableStore` refuses every write; the exporter above it retries on the next export; the result was measured on three separate exporters in this repo at **one line, and one stack trace, per export, forever** — 300 of each over a 300-export outage. It cost real time on Apple targets, where every trace is symbolicated, and it silently destroyed test results on wasm, where the volume walked a class's output past the harness's 1 MB ceiling — past which it dropped the class and **exited 0**. That ceiling is gone for kuilt's own wasm tests (#3605), but the volume is not free anywhere.
 
 Latch the outage, and let the *success* arm clear it.
 

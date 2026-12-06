@@ -12,9 +12,11 @@ import us.tractat.kuilt.core.InMemoryLoom
 import us.tractat.kuilt.core.InMemoryTag
 import us.tractat.kuilt.core.Pattern
 import us.tractat.kuilt.crdt.GCounter
+import us.tractat.kuilt.quilter.MonotonicMillis
 import us.tractat.kuilt.quilter.Quilter
 import us.tractat.kuilt.quilter.QuilterConfig
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
+import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
@@ -55,8 +57,9 @@ class GCounterReactionTallyTest {
             val seamAlice = loom.host(Pattern("reactions"))
             val seamBob = loom.join(InMemoryTag("bob"))
 
-            val aliceTally = Quilter(seamAlice, GCounter.ZERO, GCounter.serializer(), backgroundScope, config = replicatorCfg)
-            val bobTally = Quilter(seamBob, GCounter.ZERO, GCounter.serializer(), backgroundScope, config = replicatorCfg)
+            val virtualTime = MonotonicMillis { testScheduler.currentTime }
+            val aliceTally = Quilter(seamAlice, GCounter.ZERO, GCounter.serializer(), backgroundScope, config = replicatorCfg, clock = virtualTime, random = Random(seed = 1))
+            val bobTally = Quilter(seamBob, GCounter.ZERO, GCounter.serializer(), backgroundScope, config = replicatorCfg, clock = virtualTime, random = Random(seed = 2))
 
             delay(1) // let collectors subscribe under StandardTestDispatcher
 
@@ -83,8 +86,9 @@ class GCounterReactionTallyTest {
             val seamAlice = loom.host(Pattern("reactions-slots"))
             val seamBob = loom.join(InMemoryTag("bob"))
 
-            val aliceTally = Quilter(seamAlice, GCounter.ZERO, GCounter.serializer(), backgroundScope, config = replicatorCfg)
-            val bobTally = Quilter(seamBob, GCounter.ZERO, GCounter.serializer(), backgroundScope, config = replicatorCfg)
+            val virtualTime = MonotonicMillis { testScheduler.currentTime }
+            val aliceTally = Quilter(seamAlice, GCounter.ZERO, GCounter.serializer(), backgroundScope, config = replicatorCfg, clock = virtualTime, random = Random(seed = 1))
+            val bobTally = Quilter(seamBob, GCounter.ZERO, GCounter.serializer(), backgroundScope, config = replicatorCfg, clock = virtualTime, random = Random(seed = 2))
 
             delay(1) // let collectors subscribe under StandardTestDispatcher
 

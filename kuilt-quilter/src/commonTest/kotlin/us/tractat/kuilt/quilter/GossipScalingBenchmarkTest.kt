@@ -16,7 +16,7 @@
  * ## Modelling choice
  *
  * Standing up N real Quilters per scenario would be too heavy for a virtual-time test
- * (N×100 real seams, N coroutine scopes). Instead we use the **ControllablePeersSeam**
+ * (N×100 real seams, N coroutine scopes). Instead we use the **PeersOverrideSeam**
  * pattern (established in [QuilterDeltaTargetGcTest] and [QuilterUniversalAckFlowTest]):
  *
  * - 1 sender Quilter backed by a real seam whose `peers` StateFlow is injected.
@@ -63,15 +63,6 @@ private const val ANTI_ENTROPY_INTERVAL_MS = 50L
 
 private val SCALING_MSG_SER = QuiltMessage.serializer(GCounter.serializer())
 
-/**
- * Wraps a real seam with an injected peers StateFlow so tests can control
- * membership without touching the underlying fabric.
- */
-private class ScalingControllablePeersSeam(
-    private val delegate: Seam,
-    override val peers: MutableStateFlow<Set<PeerId>>,
-) : Seam by delegate
-
 /** Result of one scenario run at a given N. */
 private data class ScenarioResult(
     val n: Int,
@@ -99,7 +90,7 @@ private suspend fun kotlinx.coroutines.test.TestScope.runScenarioA(n: Int): Scen
 
     // Sender sees real loom peers + all phantoms.
     val controlledPeers = MutableStateFlow(loom.peers.value + phantomIds)
-    val senderSeam = ScalingControllablePeersSeam(rawSenderSeam, controlledPeers)
+    val senderSeam = PeersOverrideSeam(rawSenderSeam, controlledPeers)
     val config = scalingConfig()
 
     // Scenario A: delta-targets = full membership (the default — identity function).
@@ -111,6 +102,7 @@ private suspend fun kotlinx.coroutines.test.TestScope.runScenarioA(n: Int): Scen
         scope = backgroundScope,
         config = config,
         random = Random(1),
+        clock = MonotonicMillis { testScheduler.currentTime },
     )
 
     receiverSeams.forEach { seam ->
@@ -121,6 +113,8 @@ private suspend fun kotlinx.coroutines.test.TestScope.runScenarioA(n: Int): Scen
             messageSerializer = SCALING_MSG_SER,
             scope = backgroundScope,
             config = config,
+            clock = MonotonicMillis { testScheduler.currentTime },
+            random = Random(1),
         )
     }
 
@@ -183,7 +177,7 @@ private suspend fun kotlinx.coroutines.test.TestScope.runScenarioB(n: Int): Scen
     val phantomIds = (1..(n - K - 2)).map { PeerId("phantom-b-$n-$it") }
 
     val controlledPeers = MutableStateFlow(loom.peers.value + phantomIds)
-    val senderSeam = ScalingControllablePeersSeam(rawSenderSeam, controlledPeers)
+    val senderSeam = PeersOverrideSeam(rawSenderSeam, controlledPeers)
     val config = scalingConfig()
 
     val targetIds = targetSeams.map { it.selfId }.toSet()
@@ -198,6 +192,7 @@ private suspend fun kotlinx.coroutines.test.TestScope.runScenarioB(n: Int): Scen
         config = config,
         deltaTargets = { peers -> peers.filterTo(mutableSetOf()) { it in targetIds } },
         random = Random(42),
+        clock = MonotonicMillis { testScheduler.currentTime },
     )
 
     targetSeams.forEach { seam ->
@@ -208,6 +203,8 @@ private suspend fun kotlinx.coroutines.test.TestScope.runScenarioB(n: Int): Scen
             messageSerializer = SCALING_MSG_SER,
             scope = backgroundScope,
             config = config,
+            clock = MonotonicMillis { testScheduler.currentTime },
+            random = Random(2),
         )
     }
 
@@ -218,6 +215,8 @@ private suspend fun kotlinx.coroutines.test.TestScope.runScenarioB(n: Int): Scen
         messageSerializer = SCALING_MSG_SER,
         scope = backgroundScope,
         config = config,
+        clock = MonotonicMillis { testScheduler.currentTime },
+        random = Random(3),
     )
 
     testScheduler.runCurrent() // settle join handshakes (immediate under Unconfined)

@@ -46,6 +46,11 @@ public open class GameSession internal constructor(
      * live membership/liveness stream.
      */
     internal val lobbyPresence: GamePresence? = null,
+    /**
+     * **Test-visibility.** The host's [VoterLivenessMonitor], non-null only on a [gameHost] session
+     * with liveness monitoring on. No production caller reads it.
+     */
+    internal val livenessMonitor: VoterLivenessMonitor? = null,
 ) {
     /**
      * Returns the application [Seam] for the channel named [name], idempotent per name.
@@ -59,8 +64,10 @@ public open class GameSession internal constructor(
     public fun appChannel(name: String): Seam = appMux.channel(name)
 
     /**
-     * Host-verified principals of currently-linked peers, keyed by the [PeerId] each was verified
-     * against at admission — the hosted-path analogue of the relay path's `Member.principal`.
+     * Host-verified principals of currently-linked peers, keyed by the [PeerId] each one's link
+     * announced — the hosted-path analogue of the relay path's `Member.principal`. A principal
+     * vouches for the link, not for the id: a hub maps an id to whichever attested link last
+     * announced it (#3790; see [PrincipalRoster.attestedPrincipals]).
      *
      * Populated when this session rides a [PrincipalRoster] seam (a `gameHosted` hub whose
      * connection source attaches principals — e.g. a `KtorConnectionSource` with a

@@ -1,26 +1,83 @@
 package us.tractat.kuilt.nw
 
 import com.sun.jna.Pointer
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emptyFlow
+import us.tractat.kuilt.core.DeliveryPolicy
+import us.tractat.kuilt.core.FabricAvailability
 import us.tractat.kuilt.core.Pattern
+import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.Tag
+import us.tractat.kuilt.core.freshPeerId
+import kotlin.time.Duration
+
+/**
+ * Build an [NwLoom] over Apple's Network.framework from a **macOS desktop JVM**, deriving the link's
+ * TLS pre-shared key from an out-of-band [roomKey] (#4189).
+ *
+ * The JVM twin of the Apple `appleNwLoom`, with the same name and parameters, so a desktop build and an
+ * iPhone build wire the fabric with the same line and meet in one room: hand the loom to
+ * `SeamRoomFactory.electLobby`, to [NwRoomHost], or to a `join`, and read [NwLoom.visiblePeers] for a
+ * lobby view. Underneath, the loom drives the bundled `libkuilt.dylib` (`darwin-aarch64`) through JNA,
+ * and the dylib runs the same Network.framework code the Apple targets do.
+ *
+ * The [roomKey] is a **bearer secret, not a label**: HKDF-SHA256 turns it into the TLS-PSK that secures
+ * every link, so only a peer holding the same `roomKey` under the same [serviceType] completes the
+ * handshake, whichever platform it runs on.
+ *
+ * **macOS only.** On any other JVM, or on a Mac without the dylib, the loom is still built: its
+ * [NwLoom.availability] answers [FabricAvailability.Unavailable] with the reason, and a weave on it throws
+ * [IllegalStateException] with that reason before anything listens — the same exception
+ * [nwHost]/[nwJoin] throw there. Check the availability first to offer another fabric instead.
+ *
+ * The bridge's native runtime is released when the loom becomes unreachable. Its peer id crosses the
+ * bridge as the name the loom advertises, which the dylib also publishes as the Bonjour TXT id (#3954),
+ * so a peer browsing for it sees [selfId] on both.
+ *
+ * @param serviceType the Bonjour service type both advertised and browsed (e.g. `"_kuilt._tcp"`).
+ * @param roomKey     the out-of-band shared secret the TLS-PSK is derived from.
+ * @param selfId      this peer's stable identity; defaults to a fresh random UUID per loom (#1405).
+ * @param policy      inbound delivery policy for each woven [Seam] (default [DeliveryPolicy.Reliable]).
+ * @param weaveTimeout how long [NwLoom.weave] waits for the first peer before failing
+ *   (default [NwLoom.DEFAULT_WEAVE_TIMEOUT]).
+ * @param wovenPathGrace how long a connection whose network path has vanished is given to come back
+ *   before the woven seam gives up on it (default [NwLoom.DEFAULT_WOVEN_PATH_GRACE]); see the Apple
+ *   `appleNwLoom` for why shortening it is not a latency knob.
+ * @throws IllegalStateException on a Mac whose `libkuilt.dylib` speaks another bridge protocol version,
+ *   or refuses to open a runtime: a stale or wrong-architecture dylib on the classpath.
+ * @sample us.tractat.kuilt.nw.samples.electOneLobbyOnDesktopAndPhone
+ */
+public fun appleNwLoom(
+    serviceType: String,
+    roomKey: String,
+    selfId: PeerId = freshPeerId(),
+    policy: DeliveryPolicy = DeliveryPolicy.Reliable,
+    weaveTimeout: Duration = NwLoom.DEFAULT_WEAVE_TIMEOUT,
+    wovenPathGrace: Duration = NwLoom.DEFAULT_WOVEN_PATH_GRACE,
+): NwLoom = NwLoom(
+    api = NwNativeLib.load()?.let { lib -> openBridge(lib, serviceType, roomKey, NwRuntimeOpener.Bonjour) }
+        ?: UnavailableBridge,
+    serviceType = serviceType,
+    selfId = selfId,
+    policy = policy,
+    weaveTimeout = weaveTimeout,
+    wovenPathGrace = wovenPathGrace,
+)
 
 /**
  * Start hosting a peer-to-peer session over Apple's local radios from a **macOS
  * desktop JVM**, encrypted with a code you share out of band.
  *
- * The JVM counterpart of the appleMain `nwHost`: it derives the TLS pre-shared
- * key from [Pattern.roomKey] (via HKDF-SHA256, JVM-side), then hands the raw key
- * bytes across JNA to the macOS `libkuilt.dylib`, which drives the real
- * `RealNwApi` over Network.framework. Everyone who wants in must be given the same
- * `roomKey` (the session's password) ahead of time.
+ * The JVM counterpart of the appleMain `nwHost`, and the same one line over [appleNwLoom]. Everyone who
+ * wants in must be given the same `roomKey` (the session's password) ahead of time.
  *
  * - **The `roomKey` is a bearer secret, not a label** — a `null` [Pattern.roomKey]
  *   throws immediately, before any network is touched. An open, unencrypted
  *   session is not allowed on this fabric.
  * - **macOS-only** — on a non-macOS JVM (or without the dylib) this throws an
- *   [IllegalStateException] pointing at the macOS-only limitation; probe
- *   [NwNativeLib.jvmAvailability] first if you need to branch gracefully.
+ *   [IllegalStateException] naming the macOS-only limitation; check [appleNwLoom]'s
+ *   [NwLoom.availability] first if you need to branch gracefully.
  *
  * @param pattern     the session to open; its [Pattern.roomKey] is the required bearer secret.
  * @param serviceType the Bonjour service type to advertise and browse (e.g. `"_kuilt._tcp"`).
@@ -34,16 +91,15 @@ public suspend fun nwHost(pattern: Pattern, serviceType: String): Seam {
             "unencrypted session is not allowed. Set Pattern.roomKey to the code you share " +
             "out of band with joiners."
     }
-    val (lib, handle) = createRuntime(NwPsk.derive(secret, serviceType))
-    return NwLoom(BridgeNwApi(lib, handle), serviceType).host(pattern)
+    return appleNwLoom(serviceType, secret).host(pattern)
 }
 
 /**
  * Join a peer-to-peer session over Apple's local radios from a **macOS desktop
  * JVM**, encrypted with a code you were given out of band.
  *
- * The JVM counterpart of the appleMain `nwJoin`. You must supply the same
- * `roomKey` (the [Tag.roomKey]) the host used.
+ * The JVM counterpart of the appleMain `nwJoin`, and the same one line over [appleNwLoom]. You must
+ * supply the same `roomKey` (the [Tag.roomKey]) the host used.
  *
  * - **The `roomKey` is a bearer secret, not a label** — a `null` [Tag.roomKey]
  *   throws immediately. You cannot join an open, unencrypted session because
@@ -62,23 +118,68 @@ public suspend fun nwJoin(tag: Tag, serviceType: String): Seam {
             "join an open, unencrypted session. Set Tag.roomKey to the code the host shared " +
             "with you out of band."
     }
-    val (lib, handle) = createRuntime(NwPsk.derive(secret, serviceType))
-    return NwLoom(BridgeNwApi(lib, handle), serviceType).join(tag)
+    return appleNwLoom(serviceType, secret).join(tag)
 }
 
 /**
- * Load the dylib (fail fast with the macOS-only message off macOS) and create a
- * native runtime seeded with the derived PSK/identity bytes.
+ * How a bridge asks the dylib for its native runtime: over Bonjour for [appleNwLoom], or over a
+ * `127.0.0.1` loopback rendezvous for the tests that prove the TLS-PSK link with no network.
  */
-private fun createRuntime(psk: NwPskMaterial): Pair<NwNativeLib, Pointer> {
-    val lib = NwNativeLib.load() ?: error(NwNativeLib.UNAVAILABLE_REASON)
-    // Fail fast on an ABI mismatch (a stale/wrong-arch libkuilt.dylib on the classpath) before we
-    // pass any pointers across the cdecl boundary — a version skew there is otherwise a silent UAF.
+internal fun interface NwRuntimeOpener {
+    /** Returns the runtime's handle, or `null` when the dylib refused the arguments. */
+    fun open(lib: NwNativeLib, psk: NwPskMaterial): Pointer?
+
+    companion object {
+        /** The production runtime: advertises and browses over Bonjour. */
+        val Bonjour: NwRuntimeOpener = NwRuntimeOpener { lib, psk ->
+            lib.nw_runtime_create(psk.psk, psk.psk.size, psk.identity, psk.identity.size)
+        }
+    }
+}
+
+/**
+ * Open a [BridgeNwApi] whose TLS-PSK is derived from [roomKey] under [serviceType]: the one path
+ * [appleNwLoom] and the bridge's TLS-PSK tests share, so the derivation they prove is the one shipped.
+ *
+ * Fails fast on an ABI mismatch (a stale or wrong-arch `libkuilt.dylib` on the classpath) before any
+ * pointer crosses the cdecl boundary, where a version skew is otherwise a silent use-after-free.
+ */
+internal fun openBridge(lib: NwNativeLib, serviceType: String, roomKey: String, opener: NwRuntimeOpener): BridgeNwApi {
     val abi = lib.kuilt_protocol_version()
     check(abi == NwNativeLib.EXPECTED_PROTOCOL_VERSION) {
         "stale or mismatched libkuilt.dylib: bridge ABI $abi != expected ${NwNativeLib.EXPECTED_PROTOCOL_VERSION}"
     }
-    val handle = lib.nw_runtime_create(psk.psk, psk.psk.size, psk.identity, psk.identity.size)
-        ?: error("nw_runtime_create returned null on a macOS host — likely a stale or wrong-arch dylib")
-    return lib to handle
+    val handle = opener.open(lib, NwPsk.derive(roomKey, serviceType))
+        ?: error("libkuilt.dylib refused to open a runtime on a macOS host — likely a stale or wrong-arch dylib")
+    return BridgeNwApi(lib, handle)
+}
+
+/**
+ * The binding of an [appleNwLoom] built where the bridge cannot load. It answers
+ * [FabricAvailability.Unavailable], which makes [NwLoom.weave] refuse before calling any of the operations
+ * below; they throw the same reason in case anything else does.
+ */
+private object UnavailableBridge : NwApi {
+    override fun availability(): FabricAvailability = NwNativeLib.availabilityFor(loaded = false)
+
+    override suspend fun startListening(serviceName: String, serviceType: String): Unit = unavailable()
+
+    override suspend fun stopListening(): Unit = unavailable()
+
+    override suspend fun startBrowsing(serviceType: String): Unit = unavailable()
+
+    override suspend fun stopBrowsing(): Unit = unavailable()
+
+    override suspend fun connect(endpoint: NwEndpoint): Unit = unavailable()
+
+    override suspend fun disconnect(connectionId: NwConnectionId): Unit = unavailable()
+
+    override suspend fun send(connectionId: NwConnectionId, bytes: ByteArray): Unit = unavailable()
+
+    override val endpointFound: Flow<NwEndpoint> = emptyFlow()
+    override val connectionOpened: Flow<NwConnectionOpened> = emptyFlow()
+    override val bytesReceived: Flow<NwBytesReceived> = emptyFlow()
+    override val connectionClosed: Flow<NwConnectionClosed> = emptyFlow()
+
+    private fun unavailable(): Nothing = error(NwNativeLib.UNAVAILABLE_REASON)
 }

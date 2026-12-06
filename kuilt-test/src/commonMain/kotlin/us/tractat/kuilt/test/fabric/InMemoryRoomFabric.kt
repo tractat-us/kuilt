@@ -2,11 +2,11 @@ package us.tractat.kuilt.test.fabric
 
 import kotlinx.coroutines.CoroutineScope
 import us.tractat.kuilt.core.FabricAvailability
+import us.tractat.kuilt.core.InMemoryTag
 import us.tractat.kuilt.core.Loom
 import us.tractat.kuilt.core.MuxClientLoom
 import us.tractat.kuilt.core.MuxServerLoom
 import us.tractat.kuilt.core.NamedMux
-import us.tractat.kuilt.core.Pattern
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Principal
 import us.tractat.kuilt.core.Rendezvous
@@ -123,11 +123,15 @@ public class InMemoryRoomFabric(
             override fun capability(): TransportCapability =
                 TransportCapability(roles = emptySet(), availability = FabricAvailability.Available)
 
-            override suspend fun weave(rendezvous: Rendezvous): Seam = clientSeam(peerId, random, principal)
+            // A weave choosing an id dials as it; MuxClientLoom asks for one base per chosen id.
+            override suspend fun weave(rendezvous: Rendezvous): Seam =
+                clientSeam(rendezvous.selfId ?: peerId, random, principal)
         }
         return MuxClientLoom(
             base = base,
-            baseRendezvous = Rendezvous.New(Pattern(peerId.value)),
+            // The base is a hub client, so it joins: a hosting base would host each chosen identity's
+            // link as that id, a session no client dials.
+            baseRendezvous = Rendezvous.Existing(InMemoryTag(peerId.value)),
             scope = scope,
             nameOf = ::rendezvousName,
         )

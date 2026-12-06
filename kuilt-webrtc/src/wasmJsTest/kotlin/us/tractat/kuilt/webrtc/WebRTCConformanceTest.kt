@@ -42,7 +42,6 @@ class WebRTCConformanceTest : SeamConformanceSuite() {
     override fun blankPeerIdDeclaration(): ObligationDeclaration =
         ObligationDeclaration.Gap(CapabilityGaps.BLANK_PEER_ID)
 
-
     private companion object {
         /**
          * An ICE agent with a working candidate pair — the reading that folds to

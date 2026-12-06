@@ -5,6 +5,7 @@
 
 package us.tractat.kuilt.quilter
 
+import kotlin.random.Random
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -40,19 +41,7 @@ class QuilterEvictionTest {
         fun advanceBy(ms: Long) { now += ms }
     }
 
-    /**
-     * A [Seam] that wraps a real [InMemoryLoom]-derived seam but lets tests
-     * replace its [peers] StateFlow so we can simulate a peer disappearing
-     * without actually closing the underlying seam.
-     */
-    private class ControllableSeam(
-        private val delegate: Seam,
-        overridePeers: StateFlow<Set<PeerId>>,
-    ) : Seam by delegate {
-        override val peers: StateFlow<Set<PeerId>> = overridePeers
-    }
-
-    private fun replicatorFor(
+        private fun replicatorFor(
         seam: Seam,
         scope: CoroutineScope,
         config: QuilterConfig,
@@ -65,6 +54,7 @@ class QuilterEvictionTest {
         scope = scope,
         config = config,
         clock = clock,
+        random = Random(1),
     )
 
     /**
@@ -87,7 +77,7 @@ class QuilterEvictionTest {
 
         // Give A a controllable peers flow so we can simulate B leaving
         val controlledPeers = MutableStateFlow(loom.peers.value)
-        val seamA = ControllableSeam(rawSeamA, controlledPeers)
+        val seamA = PeersOverrideSeam(rawSeamA, controlledPeers)
 
         val repA = replicatorFor(seamA, backgroundScope, config, clock)
 
@@ -176,7 +166,7 @@ class QuilterEvictionTest {
 
         // Control A's peer view independently of the loom
         val controlledPeers = MutableStateFlow(loom.peers.value)
-        val seamA = ControllableSeam(rawSeamA, controlledPeers)
+        val seamA = PeersOverrideSeam(rawSeamA, controlledPeers)
 
         val repA = replicatorFor(seamA, backgroundScope, config, clock)
         val repB = replicatorFor(rawSeamB, backgroundScope, config, clock)

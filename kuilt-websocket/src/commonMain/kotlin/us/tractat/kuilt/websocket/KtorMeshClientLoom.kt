@@ -11,6 +11,7 @@ import us.tractat.kuilt.core.TransportRole
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Rendezvous
 import us.tractat.kuilt.core.Seam
+import us.tractat.kuilt.core.Weft
 import us.tractat.kuilt.core.fabric.peerMesh
 import us.tractat.kuilt.core.freshPeerId
 import kotlin.random.Random
@@ -34,9 +35,9 @@ import kotlin.random.Random
  * a 2-peer relay with no in-band handshake.
  *
  * **PeerId discovery:**
- *  - This spoke's own [PeerId] is fixed at construction as [selfPeerId] and appended as
- *    `?peer=<id>` on every join (mirroring [KtorClientLoom]) and, redundantly, carried in the
- *    in-band `MeshHello`.
+ *  - This spoke's own [PeerId] is the one the rendezvous chooses ([Rendezvous.selfId]), or else
+ *    [selfPeerId], fixed at construction. It is appended as `?peer=<id>` on the dial (mirroring
+ *    [KtorClientLoom]) and, redundantly, carried in the in-band `MeshHello`.
  *  - The remote hub's [PeerId] is learned from the `MeshHello` preamble it sends back — it does
  *    **not** come from [WebSocketAdvertisement.serverPeerId] (the mesh handshake is authoritative).
  *
@@ -44,6 +45,10 @@ import kotlin.random.Random
  * identity reused on every call to [weave]/[join] — required wherever a server derives a stable
  * learner identity from the admitted [PeerId]. The default mints a fresh random identity per loom
  * instance.
+ *
+ * **Per-dial credentials:** [weft] is invoked fresh inside every [weave] call, the first dial and
+ * every redial, exactly as on [KtorClientLoom]. A [DeviceProofDialer] is the weft that proves this
+ * device's key to the hub on every upgrade: `weft = { dialer.dialContext(url) }`.
  *
  * **Cancelling a dial:** on the **CIO** or **Darwin** engine, a [weave] cancelled before it returns
  * leaves no socket behind, whatever the handshake had reached: [ownedWebSocketSession] covers the
@@ -58,13 +63,16 @@ import kotlin.random.Random
  *   [peerMesh] (which guards its own state with primitives — the dispatcher is scheduling-only,
  *   never a serialization crutch). Production default is [Dispatchers.Default]; tests inject a
  *   dispatcher derived from the test scheduler.
- * @param selfPeerId The fabric identity this loom presents on every join. Defaults to a random
- *   UUID minted once at construction; supply a deterministic value for stable identity across
- *   reconnects.
+ * @param selfPeerId The fabric identity this loom presents on every join whose rendezvous chooses
+ *   none. Defaults to a random UUID minted once at construction; supply a deterministic value for
+ *   stable identity across reconnects.
  * @param random Source of the per-connection mesh nonce. Production defaults to [Random.Default];
  *   tests pass a seeded [Random] so the dedup tiebreak is deterministic.
  * @param policy Delivery policy for the spoke seam's inbound spool. Defaults to
  *   [DeliveryPolicy.Reliable].
+ * @param weft Supplies a [WebSocketDialContext] fresh on every dial: its query params join the
+ *   `?peer=` one, which a `peer` key in them never overrides, and its headers go on the upgrade.
+ *   Defaults to an empty context. Appended **last**, so no positional caller is re-bound.
  *
  * @see KtorClientLoom the 2-peer relay client (pairs with [KtorServerLoom]/[KtorRoomHost]).
  * @see us.tractat.kuilt.core.MuxServerLoom the hub this spoke joins.
@@ -77,6 +85,7 @@ public class KtorMeshClientLoom(
     public val selfPeerId: PeerId = freshPeerId(),
     private val random: Random = Random.Default,
     private val policy: DeliveryPolicy = DeliveryPolicy.Reliable,
+    private val weft: Weft<WebSocketDialContext> = { WebSocketDialContext() },
 ) : Loom {
     override fun capability(): TransportCapability =
         TransportCapability(
@@ -91,7 +100,9 @@ public class KtorMeshClientLoom(
      *   spoke [Seam] over one [WebSocketConnection], completing the `MeshHello` preamble.
      *
      * @throws UnsupportedOperationException for [Rendezvous.New].
-     * @throws IllegalArgumentException if the tag is not a [WebSocketAdvertisement].
+     * @throws IllegalArgumentException if the tag is not a [WebSocketAdvertisement], or the dial
+     *   context carries a device proof made out to another origin or path than its URL. Nothing is
+     *   sent then.
      */
     override suspend fun weave(rendezvous: Rendezvous): Seam =
         when (rendezvous) {
@@ -105,23 +116,13 @@ public class KtorMeshClientLoom(
                 require(advertisement is WebSocketAdvertisement) {
                     "KtorMeshClientLoom only joins WebSocketAdvertisement, got ${advertisement::class}"
                 }
-                val urlWithPeer = appendPeerQuery(advertisement.url, selfPeerId)
-                val wsSession = httpClient.ownedWebSocketSession(urlWithPeer)
-                peerMesh(
-                    selfId = selfPeerId,
-                    connections = listOf(WebSocketConnection(wsSession)),
-                    dispatcher = dispatcher,
-                    random = random,
-                    policy = policy,
+                httpClient.dialHubLink(
+                    advertisement.url,
+                    HubDialContext(weft(), rendezvous.selfId ?: selfPeerId),
+                    dispatcher,
+                    random,
+                    policy,
                 )
             }
         }
-
-    private fun appendPeerQuery(
-        url: String,
-        peerId: PeerId,
-    ): String {
-        val separator = if ('?' in url) '&' else '?'
-        return "$url${separator}${PEER_QUERY_PARAM}=${peerId.value}"
-    }
 }

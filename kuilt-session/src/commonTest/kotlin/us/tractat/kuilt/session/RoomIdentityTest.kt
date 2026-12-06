@@ -1,3 +1,5 @@
+@file:OptIn(us.tractat.kuilt.identity.test.TestOnlyKeyScheme::class)
+
 package us.tractat.kuilt.session
 
 import kotlinx.coroutines.CoroutineScope
@@ -8,6 +10,11 @@ import us.tractat.kuilt.core.InMemoryTag
 import us.tractat.kuilt.core.Loom
 import us.tractat.kuilt.core.Pattern
 import us.tractat.kuilt.core.PeerId
+import us.tractat.kuilt.identity.RevocationList
+import us.tractat.kuilt.identity.test.fakeKeyStore
+import us.tractat.kuilt.identity.test.fakePersonaCache
+import us.tractat.kuilt.session.admit.AdmissionPolicy
+import us.tractat.kuilt.session.admit.HostAdmission
 import us.tractat.kuilt.session.partition.RoomId
 import us.tractat.kuilt.test.FakeLoom
 import us.tractat.kuilt.test.FakeSeam
@@ -41,8 +48,12 @@ import kotlin.time.Instant
  * monotonic counter load-bearing rather than incidental.
  */
 class RoomIdentityTest {
+    /** The number the next fake device gets: every store made in a test is a new device, so no two
+     * rooms share a key unless a test hands one store to both. */
+    private var nextDevice = 0
+
     private fun factory(loom: Loom, scope: CoroutineScope) =
-        SeamRoomFactory(loom, scope, clock = { FROZEN })
+        SeamRoomFactory(loom, scope, clock = { FROZEN }, deviceKeyStore = fakeKeyStore(nextDevice++), actAs = { ActAs.Device }, deviceId = { "test-device" })
 
     // ── The bug: one device, two rooms, one id ────────────────────────────────
 
@@ -51,8 +62,8 @@ class RoomIdentityTest {
         runTest {
             val f = factory(FakeLoom(), backgroundScope)
 
-            val first = f.host(Pattern(DEVICE))
-            val second = f.host(Pattern(DEVICE))
+            val first = f.host(Pattern(DEVICE), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), fakePersonaCache()))
+            val second = f.host(Pattern(DEVICE), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), fakePersonaCache()))
 
             assertAll(
                 { assertNotNull(first.roomId.value, "a host knows its room id at construction") },
@@ -72,8 +83,8 @@ class RoomIdentityTest {
         runTest {
             val f = factory(FakeLoom(), backgroundScope)
 
-            val first = f.adopt(FakeSeam(selfId = PeerId(DEVICE)), SessionRole.Host)
-            val second = f.adopt(FakeSeam(selfId = PeerId(DEVICE)), SessionRole.Host)
+            val first = f.adopt(FakeSeam(selfId = PeerId(DEVICE)), AdoptRole.Host(HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), fakePersonaCache())))
+            val second = f.adopt(FakeSeam(selfId = PeerId(DEVICE)), AdoptRole.Host(HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), fakePersonaCache())))
 
             assertNotEquals(
                 first.roomId.value,
@@ -90,8 +101,8 @@ class RoomIdentityTest {
     @Test
     fun `two factories sharing one clock and one device still mint different room ids`() =
         runTest {
-            val first = factory(FakeLoom(), backgroundScope).host(Pattern(DEVICE))
-            val second = factory(FakeLoom(), backgroundScope).host(Pattern(DEVICE))
+            val first = factory(FakeLoom(), backgroundScope).host(Pattern(DEVICE), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), fakePersonaCache()))
+            val second = factory(FakeLoom(), backgroundScope).host(Pattern(DEVICE), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), fakePersonaCache()))
 
             assertNotEquals(first.roomId.value, second.roomId.value)
         }
@@ -102,7 +113,7 @@ class RoomIdentityTest {
     fun `host uses the caller-supplied room id verbatim`() =
         runTest {
             val supplied = RoomId("table-7")
-            val room = factory(FakeLoom(), backgroundScope).host(Pattern(DEVICE), roomId = supplied)
+            val room = factory(FakeLoom(), backgroundScope).host(Pattern(DEVICE), roomId = supplied, admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), fakePersonaCache()))
 
             assertEquals(supplied, room.roomId.value, "a supplied RoomId must not be overwritten by a mint")
         }
@@ -112,7 +123,7 @@ class RoomIdentityTest {
         runTest {
             val supplied = RoomId("table-9")
             val room = factory(FakeLoom(), backgroundScope)
-                .adopt(FakeSeam(selfId = PeerId(DEVICE)), SessionRole.Host, roomId = supplied)
+                .adopt(FakeSeam(selfId = PeerId(DEVICE)), AdoptRole.Host(HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), fakePersonaCache()), roomId = supplied))
 
             assertEquals(supplied, room.roomId.value, "a supplied RoomId must not be overwritten by a mint")
         }
@@ -122,9 +133,8 @@ class RoomIdentityTest {
      * link, a matchmaker-assigned game id — is adopted by every room told to use it, so two rooms
      * naming one logical game agree rather than each inventing an id.
      *
-     * Deliberately **not** framed as host-restart resume. Reusing an id does not make a restarted
-     * host accept a `ResumeToken`: it has an empty roster, so `handleReconnectResumed` bails at
-     * `updateMemberLiveness(...) ?: return` and never sends `ResumeAck`. That is #1593's problem.
+     * Deliberately **not** framed as host-restart resume. Reusing an id does not give a restarted
+     * host its seats back: it has an empty roster, so a returning device is admitted as a new member.
      */
     @Test
     fun `two rooms told to use one id adopt it rather than minting`() =
@@ -132,8 +142,8 @@ class RoomIdentityTest {
             val lobbyCode = RoomId("table-7")
             val f = factory(FakeLoom(), backgroundScope)
 
-            val first = f.host(Pattern(DEVICE), roomId = lobbyCode)
-            val second = f.host(Pattern(DEVICE), roomId = lobbyCode)
+            val first = f.host(Pattern(DEVICE), roomId = lobbyCode, admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), fakePersonaCache()))
+            val second = f.host(Pattern(DEVICE), roomId = lobbyCode, admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), fakePersonaCache()))
 
             assertAll(
                 { assertEquals(lobbyCode, first.roomId.value) },
@@ -141,22 +151,8 @@ class RoomIdentityTest {
             )
         }
 
-    @Test
-    fun `adopt rejects a room id supplied for a joiner`() =
-        runTest {
-            val f = factory(FakeLoom(), backgroundScope)
-
-            val failure = assertFailsWith<IllegalArgumentException> {
-                f.adopt(FakeSeam(selfId = PeerId(DEVICE)), SessionRole.Joiner, roomId = RoomId("table-7"))
-            }
-
-            // Silently ignoring it is the worse failure: a caller supplying an id would get a
-            // DIFFERENT identity than it asked for and fork its durable records with no signal.
-            assertTrue(
-                failure.message.orEmpty().contains("roomId applies to a host adopt"),
-                "expected the host-only contract in the message, got: ${failure.message}",
-            )
-        }
+    // A joiner adopt cannot carry a room id at all: `AdoptRole.Joiner` has no field for one, so the
+    // `require` this file used to pin is a type now (#3220).
 
     // ── The mint's own parts ──────────────────────────────────────────────────
 
@@ -169,7 +165,7 @@ class RoomIdentityTest {
     @Test
     fun `a minted room id carries the clock's instant`() =
         runTest {
-            val room = factory(FakeLoom(), backgroundScope).host(Pattern(DEVICE))
+            val room = factory(FakeLoom(), backgroundScope).host(Pattern(DEVICE), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), fakePersonaCache()))
 
             val id = assertNotNull(room.roomId.value).value
             assertTrue(
@@ -183,11 +179,11 @@ class RoomIdentityTest {
     fun `rooms minted at different instants carry different timestamps`() =
         runTest {
             var now = FROZEN
-            val f = SeamRoomFactory(FakeLoom(), backgroundScope, clock = { now })
+            val f = SeamRoomFactory(FakeLoom(), backgroundScope, clock = { now }, deviceKeyStore = fakeKeyStore(nextDevice++), actAs = { ActAs.Device }, deviceId = { "test-device" })
 
-            val first = assertNotNull(f.host(Pattern(DEVICE)).roomId.value).value
+            val first = assertNotNull(f.host(Pattern(DEVICE), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), fakePersonaCache())).roomId.value).value
             now = FROZEN + 5.seconds
-            val second = assertNotNull(f.host(Pattern(DEVICE)).roomId.value).value
+            val second = assertNotNull(f.host(Pattern(DEVICE), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), fakePersonaCache())).roomId.value).value
 
             assertAll(
                 { assertTrue(first.startsWith("$DEVICE-room-${FROZEN.toEpochMilliseconds()}-"), first) },
@@ -208,7 +204,7 @@ class RoomIdentityTest {
             val loom = InMemoryLoom()
             val f = factory(loom, backgroundScope)
 
-            val hostRoom = f.host(Pattern(SESSION))
+            val hostRoom = f.host(Pattern(SESSION), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), fakePersonaCache()))
             val joinerRoom = f.join(InMemoryTag(SESSION))
             val beforeAdmission = joinerRoom.roomId.value
 
@@ -231,26 +227,22 @@ class RoomIdentityTest {
         }
 
     /**
-     * A regression guard on the resume path, not a demonstration of the bug — it holds before and
-     * after the mint changes, and that is the point.
-     *
-     * `DefaultJoinerReconnectController.tryResume` refuses any token whose [RoomId] differs from the
-     * room's own, so this equality is exactly what keeps a joiner able to resume. A mint that moved
-     * the host's id without moving the one the `Welcome` carries would strand every token.
+     * A regression guard, not a demonstration of the bug — it holds before and after the mint
+     * changes, and that is the point: a mint that moved the host's id without moving the one the
+     * `Welcome` carries would leave the joiner naming another room.
      */
     @Test
-    fun `a joiner's resume token names the same room the host holds`() =
+    fun `a joiner learns the same room id the host holds`() =
         runTest {
             val loom = InMemoryLoom()
             val f = factory(loom, backgroundScope)
 
-            val hostRoom = f.host(Pattern(SESSION))
+            val hostRoom = f.host(Pattern(SESSION), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), fakePersonaCache()))
             val joinerRoom = f.join(InMemoryTag(SESSION))
 
             joinerRoom.roster.first { it.isNotEmpty() }
 
-            val token = assertNotNull(joinerRoom.resumeToken, "joiner must hold a resume token after admit")
-            assertEquals(hostRoom.roomId.value, token.roomId)
+            assertEquals(hostRoom.roomId.value, assertNotNull(joinerRoom.roomId.value, "joiner must be admitted"))
 
             joinerRoom.leave()
             hostRoom.leave()

@@ -335,6 +335,32 @@ public interface RaftNode {
     public suspend fun propose(command: ByteArray, requestId: Long): LogEntry
 
     /**
+     * Whether [entry] could have been proposed by **this node instance**, judged by the client id
+     * in its [LogEntry.dedupKey]. `false` is a proof: the entry was stamped under a client id this
+     * instance has never held, so it is another writer's, or an earlier run's of the same node. That
+     * is how a consumer tells an entry it wrote from one an earlier process left in the log under a
+     * reproducible key of its own.
+     *
+     * `true` only means it cannot be ruled out, and is the answer whenever this instance cannot tell:
+     *
+     * - The entry carries no [LogEntry.dedupKey].
+     * - The id is one this instance holds or has held. Under [ClientIdentity.Auto] that is the id it
+     *   started with and every id it re-minted onto after a collision, so an entry proposed before
+     *   a re-mint still answers `true` after it. Since a fresh process mints a fresh id, an earlier
+     *   run's entry answers `false`.
+     * - Under [ClientIdentity.Durable] the id is the same in every run, so an earlier run's entry
+     *   answers `true`.
+     *
+     * The default answers `true` for every entry, so an implementation that does not override it
+     * never rules an entry out. A Kotlin delegate (`RaftNode by engine`) forwards this member like
+     * any other and answers with its delegate's result. **An implementation whose [propose] stamps
+     * entries under a client id other than its delegate's must override this, or answer `true`:**
+     * inheriting the delegate's answer would rule out its own entries, and a consumer that trusts a
+     * `false` would refuse a write that applied. Safe to call from any thread.
+     */
+    public fun mayHaveProposed(entry: LogEntry): Boolean = true
+
+    /**
      * Confirms this leader still holds a voter-quorum at its current term, then returns a
      * **read index**: a commit index `ri` such that any state machine that has applied through
      * `ri` reflects every write committed before this call. The read is linearizable once the

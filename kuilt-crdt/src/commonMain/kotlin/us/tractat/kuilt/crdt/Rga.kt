@@ -489,6 +489,10 @@ public class Rga<V> private constructor(
      * new [RgaId] on behalf of [replica].
      *
      * Returns the new [Rga] state and the [RgaOp.Insert] op to broadcast.
+     *
+     * @throws ArithmeticException if the Lamport clock or [replica]'s seq is already at
+     *   [Long.MAX_VALUE], as a decoded op-log or a peer's op can leave it (#3417). The next value
+     *   would wrap to [Long.MIN_VALUE], the Lamport time of [RgaId.HEAD].
      */
     public fun insertAfter(
         replica: ReplicaId,
@@ -509,7 +513,7 @@ public class Rga<V> private constructor(
         value: V,
         base: List<RgaId>?,
     ): Pair<Rga<V>, RgaOp.Insert<V>> {
-        val newLamport = lamport + 1L
+        val newLamport = lamport.nextTick { "Rga Lamport clock" }
         val seq = nextSeqFor(replica)
         val id = RgaId(lamport = newLamport, replicaId = replica, seq = seq)
         val op = RgaOp.Insert(id = id, value = value, after = after)
@@ -530,7 +534,9 @@ public class Rga<V> private constructor(
      * incrementally-maintained [maxSeqByReplica] map: O(1) lookup instead of
      * scanning the entire op-log.
      */
-    private fun nextSeqFor(replica: ReplicaId): Long = (maxSeqByReplica[replica] ?: 0L) + 1L
+    private fun nextSeqFor(replica: ReplicaId): Long = currentSeqFor(replica).nextTick { "Rga seq for $replica" }
+
+    private fun currentSeqFor(replica: ReplicaId): Long = maxSeqByReplica[replica] ?: 0L
 
     /**
      * Insert [value] at visible position [index] (0 = prepend before first
@@ -543,6 +549,9 @@ public class Rga<V> private constructor(
      * mid-sequence insert fails the guard and the next call recomputes, exactly as before.
      *
      * @throws IndexOutOfBoundsException if [index] is outside `0..size`.
+     * @throws ArithmeticException if the Lamport clock or [replica]'s seq is already at
+     *   [Long.MAX_VALUE], as a decoded op-log or a peer's op can leave it (#3417). The next value
+     *   would wrap to [Long.MIN_VALUE], the Lamport time of [RgaId.HEAD].
      */
     public fun insertAt(
         replica: ReplicaId,
@@ -590,15 +599,17 @@ public class Rga<V> private constructor(
      * [RgaOp.Insert] per element on behalf of [replica].
      *
      * The bulk sibling of [insertAfter], and **indistinguishable from calling it in a
-     * loop**: the same ids, the same `after` links, the same Lamport clock, the same
-     * op-set. What differs is the cost. [insertAfter] rebuilds `ops` and `insertsById`
+     * loop** below the clock ceiling: the same ids, the same `after` links, the same Lamport
+     * clock, the same op-set. At the ceiling they part (#3417): a loop whose clock would
+     * pass [Long.MAX_VALUE] part-way mints the prefix that fits and then throws, while this
+     * refuses the whole run and mints nothing. Otherwise what differs is the cost. [insertAfter] rebuilds `ops` and `insertsById`
      * on every call, so appending `k` elements to an `N`-op log is `k` copies of `N` —
      * Θ(k·N). This pays **one** `ops + newOps` and **one** cache build for the whole
      * run, so it is Θ(N + k).
      *
      * That is the amortisation `WarpLogRecordExporter` needs to stop paying a Θ(N)
      * append per log record (#2194), and it needs no persistent data structure and no
-     * new dependency on this deliberately dependency-free module. It does **not**
+     * new dependency on this deliberately lean module. It does **not**
      * remove the Θ(N) term — one `ops` copy per run remains, which is #2193's Phase 3A.
      *
      * When this really is an append — `after` is the last element of the **full**
@@ -613,6 +624,8 @@ public class Rga<V> private constructor(
      * An empty [values] returns `this` — the same instance, not a copy.
      *
      * @return the new state, and the ops to broadcast **in append order**.
+     * @throws ArithmeticException if the run would carry the Lamport clock or [replica]'s seq past
+     *   [Long.MAX_VALUE] (#3417). The whole run is refused; no prefix of it is minted.
      */
     public fun insertAllAfter(
         replica: ReplicaId,
@@ -621,12 +634,14 @@ public class Rga<V> private constructor(
     ): Pair<Rga<V>, List<RgaOp.Insert<V>>> {
         if (values.isEmpty()) return this to emptyList()
         var newLamport = lamport
-        var seq = nextSeqFor(replica) - 1L
+        var seq = currentSeqFor(replica)
         var predecessor = after
         val minted = ArrayList<RgaOp.Insert<V>>(values.size)
         values.forEach { value ->
-            newLamport += 1L
-            seq += 1L
+            // Checked per value: a run that starts below the ceiling can cross it part-way, and the
+            // throw comes before anything is built, so the whole run is refused (#3417).
+            newLamport = newLamport.nextTick { "Rga Lamport clock" }
+            seq = seq.nextTick { "Rga seq for $replica" }
             val id = RgaId(lamport = newLamport, replicaId = replica, seq = seq)
             minted += RgaOp.Insert(id = id, value = value, after = predecessor)
             predecessor = id
@@ -640,6 +655,79 @@ public class Rga<V> private constructor(
             sequence = appendedSequence(materializedSequence, after) { minted.map { it.id } },
         )
         return Rga(ops + minted, newLamport, compactedBelow, newCache) to minted
+    }
+
+    /**
+     * The highest seq this state knows [replica] has minted, and so the seq [insertAfter] and
+     * [insertAllAfter] mint past. `0` when it knows of none.
+     *
+     * It counts every op this state holds and its compaction floor, so it can be larger than any
+     * seq a held op carries, and after [advanceClock] it is larger than every one. Read it beside
+     * [lamport] to record where minting stands; see [advanceClock] for what raising it back costs.
+     *
+     * @sample us.tractat.kuilt.crdt.sampleRgaAdvanceClock
+     */
+    @CrdtInternalApi
+    public fun seqHighWater(replica: ReplicaId): Long = currentSeqFor(replica)
+
+    /**
+     * This state with its [lamport] clock raised to at least [lamport], and [replica]'s seq to at
+     * least [seq], so the next id minted as [replica] lies past both. Returns `this` when neither
+     * rises. No op is added, removed or changed, so the result [equals] this state.
+     *
+     * For a replica that has lost sight of ops it minted. A log kept across several keys can come
+     * back with one key unreadable, and the ids in that key are still taken: minting from what was
+     * read hands one of them out again, and a later union keeps one record of the pair. Record
+     * [lamport] and [seqHighWater] somewhere that is read with the rest, and raise the rebuilt state
+     * to them before minting.
+     *
+     * Neither counter is on the wire: a decode derives both from the ops and the floor it finds. So
+     * the raise does not outlive an encode, and the caller keeps the pair itself.
+     *
+     * Only [replica]'s seq moves. Another author's seq is that author's to mint, and nothing here
+     * reads it; [lamport] is the one clock all authors share.
+     *
+     * **A raised seq breaks [RgaId.seq]'s density, and this state cannot repair it.** [RgaId.seq] is
+     * dense per author; a raise past seqs this state does not hold leaves a hole at each of them.
+     * Two things key on density, and each stalls at the first hole:
+     *
+     * - [dropWindow] folds [replica]'s drops into its floor only along an unbroken run up from the
+     *   floor, so it stops below the first held-nowhere seq. Every later own drop above it is
+     *   recorded as an explicit [RgaOp.Compact] instead, one pair per id. They accumulate until the
+     *   missing ops are pieced back in, and the ones already recorded stay after that. If the ops
+     *   never come back, the floor never moves again. [dropWindowPastUnheld] is the walk that
+     *   crosses a hole, for a caller whose window drops oldest-minted first.
+     * - [causalDots] reports no dot for a hole, so a frontier folded from it stops below the hole,
+     *   and [compact] never collects [replica]'s ops past it, on this replica or on any peer that
+     *   folds this frontier.
+     *
+     * **The raise lives in the derived caches alone**, which otherwise always match a rebuild from
+     * the ops and the floor. A decode of this state is equal to it and holds the lower counters, so
+     * a raise lost that way re-mints the ids it was meant to protect.
+     *
+     * So raise only past ops that exist somewhere a later [piece] can bring back, and only as far as
+     * they go. A caller that cannot promise that pays the first cost for as long as they are away.
+     *
+     * @throws IllegalArgumentException if [lamport] or [seq] is negative.
+     *
+     * @sample us.tractat.kuilt.crdt.sampleRgaAdvanceClock
+     */
+    @CrdtInternalApi
+    public fun advanceClock(replica: ReplicaId, lamport: Long, seq: Long): Rga<V> {
+        require(lamport >= 0L) { "lamport must not be negative; got $lamport" }
+        require(seq >= 0L) { "seq must not be negative; got $seq" }
+        val raisesSeq = seq > currentSeqFor(replica)
+        if (lamport <= this.lamport && !raisesSeq) return this
+        val newCache = RgaCache(
+            insertsById = insertsById,
+            maxSeqByReplica = if (raisesSeq) maxSeqByReplica + (replica to seq) else maxSeqByReplica,
+            tombstones = tombstones,
+            compactedIds = compactedIds,
+            compactPositions = compactPositions,
+            // The same ops under the same floor, so the same order: a held one stays exact.
+            sequence = materializedSequence,
+        )
+        return Rga(ops, maxOf(this.lamport, lamport), compactedBelow, newCache)
     }
 
     /**
@@ -770,9 +858,13 @@ public class Rga<V> private constructor(
      * one `(RgaId -> RgaId)` pair each.
      *
      * Only [self]'s floor entry is ever raised. Raising a foreign author's would annihilate a
-     * dot that author may not have minted yet; this replica, by contrast, can never hold an
-     * undelivered dot of its own. (The reason is *not* that a single-author log is somehow
-     * safe — see [compactedBelow], where the reorder is shown to bite within one author too.)
+     * dot that author may not have minted yet. [self]'s own dots, by contrast, were all minted
+     * here, so every one at or below a seq it drops exists. Some may not be held: a state rebuilt
+     * from part of its log and raised by [advanceClock] lacks the rest, and they can arrive later.
+     * That is why this walk stops at the first one it does not hold; [dropWindowPastUnheld]
+     * crosses them for a caller that drops in arrival order. (The reason is *not* that a
+     * single-author log is somehow safe — see [compactedBelow], where the reorder is shown to bite
+     * within one author too.)
      *
      * **The floor's positional reroot degrades to [RgaId.HEAD].** A floor writes no
      * [RgaOp.Compact.positions], so a survivor whose predecessor this call floored away
@@ -798,16 +890,74 @@ public class Rga<V> private constructor(
      *
      * @sample us.tractat.kuilt.crdt.sampleRgaDropWindow
      */
-    public fun dropWindow(self: ReplicaId, dropped: Set<RgaId>): Pair<Rga<V>, Patch<Rga<V>>>? {
+    public fun dropWindow(self: ReplicaId, dropped: Set<RgaId>): Pair<Rga<V>, Patch<Rga<V>>>? =
+        dropWindow(self, dropped, OwnFloorWalk.CONTIGUOUS)
+
+    /**
+     * [dropWindow], with [self]'s floor also stepping over the seqs of [self]'s own that this state
+     * holds no op of, wherever a dropped own seq lies above them.
+     *
+     * The remedy for the first cost [advanceClock] names. A state raised past ops it does not hold
+     * has a hole in [self]'s seqs at each of them, and [dropWindow]'s floor walk stops at the first
+     * hole: every later own drop is recorded as an explicit [RgaOp.Compact], one pair per id, for as
+     * long as the ops stay away, and the pairs already recorded stay after they return. Here the
+     * walk crosses a run of held-nowhere seqs when the next seq above the run is one this call drops,
+     * and so a windowed log keeps its O(authors) floor through the hole. A seq already compacted is
+     * crossable inside such a gap but never licenses a crossing by itself, since a `Compact` may be
+     * a peer's, over drops nobody here chose; on its own it extends the floor only where it is
+     * contiguous with it, as in [dropWindow].
+     *
+     * **What it costs: the ops in a crossed hole are dropped too.** When they come back — a later
+     * [piece] with the store or the peer that holds them — the floor purges them, and a peer that
+     * absorbs the floor purges its copy as well. That is the right answer only for a caller whose
+     * window drops this replica's records **oldest-minted first**, so that a held-nowhere record
+     * minted before a dropped one would have been dropped before it. Seq order is mint order for one
+     * author, but the list need not be: a state rebuilt past a hole inserts its next records after
+     * the tail it loaded, and the hole's ops, pieced back, sort after them. So a caller means it
+     * only if it drops in arrival order, every own op minted before one it drops included;
+     * `WarpLogRecordExporter` widens each window pass to do exactly that.
+     *
+     * A run with no dropped seq above it is left alone, so a hole whose ops are newer than every
+     * drop stays open and its ops are admitted when they return. Only [self]'s entry moves, as in
+     * [dropWindow]; a foreign author's dots never fold.
+     *
+     * @return as [dropWindow].
+     */
+    @CrdtInternalApi
+    public fun dropWindowPastUnheld(self: ReplicaId, dropped: Set<RgaId>): Pair<Rga<V>, Patch<Rga<V>>>? =
+        dropWindow(self, dropped, OwnFloorWalk.ACROSS_UNHELD)
+
+    /**
+     * Every id [self] has minted dropped, held here or not: [self]'s floor entry raised to
+     * [seqHighWater], purging every op of [self]'s this state holds and every one that returns.
+     * `null` when the floor is already there.
+     *
+     * For a caller forgetting everything it ever minted. [dropWindowPastUnheld] cannot express that
+     * when the newest of [self]'s seqs are held nowhere: its walk crosses a hole only below a seq
+     * the call drops, so a hole above every held seq stays open, and its ops are admitted when they
+     * return. A state raised past a part of its log it could not read has exactly that hole.
+     *
+     * Raising [self]'s own entry that far is sound even past seqs never minted, which a high-water
+     * raised by [advanceClock] may include: [self] mints only past [seqHighWater], and the floor
+     * keeps it there. The floor's costs are [dropWindow]'s: an op another author anchored on one of
+     * these ids re-roots to [RgaId.HEAD], and only [self]'s entry moves, so a foreign author's dots
+     * are left to [dropWindow].
+     *
+     * @return as [dropWindow], or `null` when nothing rises.
+     */
+    @CrdtInternalApi
+    public fun dropAllOwn(self: ReplicaId): Pair<Rga<V>, Patch<Rga<V>>>? {
+        val newFloor = compactedBelow.ceilWith(VersionVector.of(mapOf(self to currentSeqFor(self))))
+        if (newFloor == compactedBelow) return null
+        return withCompactedBelow(newFloor) to Patch(deltaOf<V>(newFloor, null))
+    }
+
+    /** How far [dropWindow]'s walk up [self]'s own seqs may go; see [dropWindowPastUnheld]. */
+    private enum class OwnFloorWalk { CONTIGUOUS, ACROSS_UNHELD }
+
+    private fun dropWindow(self: ReplicaId, dropped: Set<RgaId>, walk: OwnFloorWalk): Pair<Rga<V>, Patch<Rga<V>>>? {
         if (dropped.isEmpty()) return null
-        val ownSeqs = dropped.mapNotNullTo(mutableSetOf()) { if (it.replicaId == self) it.seq else null }
-        // Own dots ALREADY dropped explicitly — recorded in a retained Compact, and therefore
-        // never *reappear* in insertsById; a caller may still re-pass one, which the residue
-        // filter below tolerates. Without these the walk cannot step over them and the floor
-        // wedges below the first one FOREVER (see the wedge test).
-        val ownCompacted = compactedIds.mapNotNullTo(mutableSetOf()) { if (it.replicaId == self) it.seq else null }
-        var floorSeq = compactedBelow[self]
-        while ((floorSeq + 1L) in ownSeqs || (floorSeq + 1L) in ownCompacted) floorSeq++
+        val floorSeq = ownFloorAfter(self, dropped, walk)
         val newFloor = compactedBelow.ceilWith(VersionVector.of(mapOf(self to floorSeq)))
 
         // `it in insertsById` is load-bearing: positionsFor calls getValue and throws on an
@@ -817,6 +967,39 @@ public class Rga<V> private constructor(
 
         val state = withCompactedBelow(newFloor).let { if (compactOp == null) it else it.apply(compactOp) }
         return state to Patch(deltaOf<V>(newFloor, compactOp))
+    }
+
+    /**
+     * The seq [self]'s floor entry may rise to when [dropped] leaves this log: up from the current
+     * entry, over every seq being dropped or already compacted. Under [OwnFloorWalk.ACROSS_UNHELD]
+     * it also crosses a gap of seqs this state holds no op of when the seq above the gap is one of
+     * those; under [OwnFloorWalk.CONTIGUOUS] a gap ends the walk.
+     */
+    private fun ownFloorAfter(self: ReplicaId, dropped: Set<RgaId>, walk: OwnFloorWalk): Long {
+        val ownSeqs = dropped.mapNotNullTo(mutableSetOf()) { if (it.replicaId == self) it.seq else null }
+        // Own dots ALREADY dropped explicitly — recorded in a retained Compact, and therefore
+        // never *reappear* in insertsById; a caller may still re-pass one, which the residue
+        // filter below tolerates. Without these the walk cannot step over them and the floor
+        // wedges below the first one FOREVER (see the wedge test).
+        val ownCompacted = compactedIds.mapNotNullTo(mutableSetOf()) { if (it.replicaId == self) it.seq else null }
+        var floorSeq = compactedBelow[self]
+        fun extendContiguous() {
+            while ((floorSeq + 1L) in ownSeqs || (floorSeq + 1L) in ownCompacted) floorSeq++
+        }
+        extendContiguous()
+        if (walk == OwnFloorWalk.ACROSS_UNHELD) {
+            // Only a seq THIS call drops licenses a crossing. A compacted seq is no candidate at
+            // all: it may be a peer's Compact over this replica's dots, a drop nobody here chose,
+            // so it can neither license a crossing nor block one; inside a gap it is crossed with
+            // the rest. A held seq the call keeps does block, since the floor would purge it.
+            val held = insertsById.keys.mapNotNullTo(mutableSetOf()) { if (it.replicaId == self) it.seq else null }
+            for (seq in (ownSeqs + held).filter { it > floorSeq }.sorted()) {
+                if (seq !in ownSeqs) break
+                floorSeq = seq
+            }
+            extendContiguous()
+        }
+        return floorSeq
     }
 
     /** Rebuild the derived caches after the floor rose to [merged]. */

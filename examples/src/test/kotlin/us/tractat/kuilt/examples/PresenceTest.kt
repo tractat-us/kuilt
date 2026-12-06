@@ -15,10 +15,12 @@ import us.tractat.kuilt.crdt.EphemeralMap
 import us.tractat.kuilt.crdt.EphemeralMapTracker
 import us.tractat.kuilt.crdt.Patch
 import us.tractat.kuilt.crdt.ReplicaId
+import us.tractat.kuilt.quilter.MonotonicMillis
 import us.tractat.kuilt.quilter.Quilter
 import us.tractat.kuilt.quilter.QuilterConfig
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import kotlinx.serialization.builtins.serializer
+import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -62,12 +64,15 @@ class PresenceTest {
             val aliceReplica = ReplicaId(seamAlice.selfId.value)
             val bobReplica = ReplicaId(seamBob.selfId.value)
 
+            val virtualTime = MonotonicMillis { testScheduler.currentTime }
             val aliceMap = Quilter(
                 seamAlice,
                 EphemeralMap.empty<String>(),
                 EphemeralMap.serializer(String.serializer()),
                 backgroundScope,
                 config = replicatorCfg,
+                clock = virtualTime,
+                random = Random(seed = 1),
             )
             val bobMap = Quilter(
                 seamBob,
@@ -75,6 +80,8 @@ class PresenceTest {
                 EphemeralMap.serializer(String.serializer()),
                 backgroundScope,
                 config = replicatorCfg,
+                clock = virtualTime,
+                random = Random(seed = 2),
             )
 
             delay(1) // let collectors subscribe under StandardTestDispatcher

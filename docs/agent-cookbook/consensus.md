@@ -29,14 +29,24 @@ internal fun sampleGameHostJoin() = runTest(StandardTestDispatcher(), timeout = 
             hostSeam,
             peerCount = 2,
             raftConfig = RaftConfig(expectVirtualTime = true),
-            // clock is required (no wall-clock default); production callers pass the system clock.
-            clock = { Clock.System.now() },
+            // clock is required (no wall-clock default) and read only for heartbeat liveness,
+            // which this game leaves off. Production passes { Clock.System.now() }; a test never
+            // reads the real clock, so it passes a fixed or virtual instant.
+            clock = { Instant.fromEpochMilliseconds(0) },
+            // Presence times eviction on a monotonic clock and draws its anti-entropy peer from a
+            // random. Production leaves both defaults. Under runTest gameHost throws while either
+            // is still the default, naming the parameter, so a test passes virtual time and a seeded
+            // random. Never pass a wall clock as presenceClock.
+            presenceClock = MonotonicMillis { testScheduler.currentTime },
+            presenceRandom = Random(seed = 1),
         )
     }
     val joinDeferred = async {
         backgroundScope.gameJoin(
             joinSeam,
             raftConfig = RaftConfig(expectVirtualTime = true),
+            presenceClock = MonotonicMillis { testScheduler.currentTime },
+            presenceRandom = Random(seed = 2),
         )
     }
 
@@ -92,7 +102,7 @@ clients attached to the edge, proposals forwarded to whichever server is current
 `ServerCluster` on the server side (JVM/Android). Don't hand-roll the forwarding hop, the
 endpoint rotation, or the "which server is the leader now" bookkeeping.
 
-Client side: `CoroutineScope.clusterClient(loom, clusterEndpoints, clientNodeId, clusterConfig, raftConfig, clock)`
+Client side: `CoroutineScope.clusterClient(loom, clusterEndpoints, clientNodeId, clusterConfig, raftConfig, deviceKeyStore, actAs, deviceId, clock)`
 owns the whole connect → use → reconnect lifecycle, rotating through `ClusterEndpoints` on a tear and
 swapping the transport underneath one long-lived node rather than rebuilding it.
 `clusterClientWithNode(raftNode)` is the plainer entry point when you manage the transport yourself.

@@ -632,6 +632,7 @@ public abstract interface class us/tractat/kuilt/raft/RaftNode {
 	public abstract fun getRole ()Lkotlinx/coroutines/flow/StateFlow;
 	public abstract fun getSnapshots ()Lkotlinx/coroutines/flow/MutableStateFlow;
 	public abstract fun getTrace ()Lkotlinx/coroutines/flow/Flow;
+	public fun mayHaveProposed (Lus/tractat/kuilt/raft/LogEntry;)Z
 	public abstract fun propose ([BJLkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public abstract fun propose ([BLkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public fun readIndex (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
@@ -642,6 +643,7 @@ public final class us/tractat/kuilt/raft/RaftNode$DefaultImpls {
 	public static fun awaitLeadership (Lus/tractat/kuilt/raft/RaftNode;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public static fun cancelTransfer (Lus/tractat/kuilt/raft/RaftNode;)V
 	public static fun changeMembership (Lus/tractat/kuilt/raft/RaftNode;Lus/tractat/kuilt/raft/ClusterConfig;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public static fun mayHaveProposed (Lus/tractat/kuilt/raft/RaftNode;Lus/tractat/kuilt/raft/LogEntry;)Z
 	public static fun readIndex (Lus/tractat/kuilt/raft/RaftNode;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public static fun transferLeadership-HfnLOkc (Lus/tractat/kuilt/raft/RaftNode;Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 }

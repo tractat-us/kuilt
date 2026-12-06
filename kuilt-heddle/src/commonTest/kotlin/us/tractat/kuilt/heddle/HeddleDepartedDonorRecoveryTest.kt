@@ -554,7 +554,9 @@ class HeddleDepartedDonorRecoveryTest {
     private class DataPlane : ControlLedgerSink {
         private val lock = reentrantLock()
         private val state = MutableStateFlow(EntitlementLedger.ZERO)
-        override fun publish(patch: Patch<EntitlementLedger>) {
+        override fun publish() = Unit
+
+        override fun write(patch: Patch<EntitlementLedger>) {
             lock.withLock { state.value = state.value.piece(patch.delta) }
         }
 
@@ -657,7 +659,7 @@ class HeddleDepartedDonorRecoveryTest {
         membership = ControlMembershipSink { },
         // `HeddleNode.quiesceLocally`'s read half verbatim: this peer's own base slots on the edge,
         // taken off the view it holds at the moment it marks the edge unwritable.
-        barrier = ControlBarrierSink { edge -> view.snapshot().baseFinalsOn(edge, self) },
+        gateMoved = {}, barrier = ControlBarrierSink { edge -> view.snapshot().baseFinalsOn(edge, self) },
         initial = genesis,
         incarnation = incarnation,
     )

@@ -58,16 +58,19 @@ blocking hazards (seam-close-kills-the-mesh, admit-rehandshake churn, double `in
 // The missing primitive: adopt an ALREADY-WOVEN Seam into a Room with an explicit role.
 // No re-weave. The Room owns the seam's lifetime from here (leave() closes it — correct, because
 // the seam is handed over exactly once). Makes SeamRoom construction publicly reachable.
+// The role carries what only a host needs: AdoptRole.Host(admission, roomId) or AdoptRole.Joiner.
 public suspend fun SeamRoomFactory.adopt(
     seam: Seam,
-    role: SessionRole,
+    role: AdoptRole,
     memberName: String? = null,
     roomKey: String? = null,
 ): Room
 
 // Symmetric entry both peers call identically: weave the mesh, return a lobby over it.
+// `priority` (#3951): the highest hosts, ties go to the lowest id; 0 is neutral, never negative.
 public suspend fun SeamRoomFactory.electLobby(
     pattern: Pattern,
+    priority: Int,
 ): ElectionLobby
 
 // The lobby: election over live transport peers; NOT a Room.
@@ -75,19 +78,26 @@ public interface ElectionLobby {
     public val selfId: PeerId
     /** Live connected peers (∪ self). Merge / join / leave are set changes. */
     public val peers: StateFlow<Set<PeerId>>
-    /** The elected host — `min(peers ∪ self)` — reactive. Everyone computes the same value. */
+    /** Each peer's announced priority (a `Priority` lobby frame); a silent peer counts as 0. */
+    public val priorities: StateFlow<Map<PeerId, Int>>
+    /**
+     * The elected host — highest priority, then the lowest id (`electHost(peers, priorities)`) —
+     * reactive. Everyone computes the same value once they hold the same peers and priorities.
+     */
     public val host: StateFlow<PeerId>
 
     /**
      * HOST-ONLY. Close the lobby and begin the session: run the freeze/ack round, then adopt.
-     * Throws [NotElectedHostException] if this peer is not currently `host`.
+     * Throws [NotElectedHostException] if this peer is not currently `host`. [admission] decides who
+     * the adopted room lets in; only the host's call takes one, so a member never supplies a policy.
      */
-    public suspend fun start(memberName: String? = null): Room
+    public suspend fun start(memberName: String? = null, admission: HostAdmission): Room
 
     /**
      * Await the session. On a MEMBER: suspend until the host's freeze arrives, ack it, adopt.
      * (The host obtains its Room from [start] instead.) Returns a sealed [ElectionOutcome] —
-     * `Adopted(room)`, `Torn(reason)`, or `BecameHost` (#1483; see below).
+     * `Adopted(room)`, `Torn(reason)`, or `BecameHost` (#1483; see below). The member's device id comes
+     * from its factory's provider, read with its key when this is called (#3868).
      */
     public suspend fun awaitRoom(memberName: String? = null): ElectionOutcome
 
@@ -96,7 +106,7 @@ public interface ElectionLobby {
 }
 ```
 
-Both peers call `electLobby(pattern)`; the app shows a Start button only to the peer whose `host ==
+Both peers call `electLobby(pattern, priority)`; the app shows a Start button only to the peer whose `host ==
 selfId`. That peer calls `start()` on the Start tap; **every other** peer calls `awaitRoom(...)` and
 handles the `ElectionOutcome` it returns. Keep the `host == selfId` check reactive — it is a live
 value, and a peer that calls `awaitRoom` while it *is* the elected host simply waits (see step 4).

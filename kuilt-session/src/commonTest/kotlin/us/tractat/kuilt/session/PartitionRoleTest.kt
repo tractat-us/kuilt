@@ -1,3 +1,5 @@
+@file:OptIn(us.tractat.kuilt.identity.test.TestOnlyKeyScheme::class)
+
 package us.tractat.kuilt.session
 
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -9,6 +11,11 @@ import kotlinx.coroutines.flow.take
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runTest
+import us.tractat.kuilt.identity.RevocationList
+import us.tractat.kuilt.identity.test.fakeKeyStore
+import us.tractat.kuilt.identity.test.fakePersonaCache
+import us.tractat.kuilt.session.admit.AdmissionPolicy
+import us.tractat.kuilt.session.admit.HostAdmission
 import us.tractat.kuilt.test.Direction
 import us.tractat.kuilt.test.FaultProfile
 import us.tractat.kuilt.test.FaultySeam
@@ -18,6 +25,7 @@ import us.tractat.kuilt.core.InMemoryTag
 import us.tractat.kuilt.core.Pattern
 import us.tractat.kuilt.liveness.HeartbeatConfig
 import us.tractat.kuilt.test.assertAll
+import us.tractat.kuilt.session.partition.RoomId
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -61,8 +69,8 @@ class PartitionRoleTest {
      */
     @Test
     fun `host factory method assigns Host role`() = runTest {
-        val factory = SeamRoomFactory(InMemoryLoom(), backgroundScope, clock, fastConfig)
-        val room = factory.host(Pattern("Alice"))
+        val factory = SeamRoomFactory(InMemoryLoom(), backgroundScope, clock, fakeKeyStore(0), actAs = { ActAs.Device }, deviceId = { "device-0" }, fastConfig)
+        val room = factory.host(Pattern("Alice"), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), fakePersonaCache()))
         assertEquals(SessionRole.Host, room.role.value)
         room.leave()
     }
@@ -73,9 +81,8 @@ class PartitionRoleTest {
     @Test
     fun `join factory method assigns Joiner role`() = runTest {
         val loom = InMemoryLoom()
-        val factory = SeamRoomFactory(loom, backgroundScope, clock, fastConfig)
-        factory.host(Pattern("Alice"))
-        val joinerRoom = factory.join(InMemoryTag("Bob"))
+        SeamRoomFactory(loom, backgroundScope, clock, fakeKeyStore(0), actAs = { ActAs.Device }, deviceId = { "device-0" }, fastConfig).host(Pattern("Alice"), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), fakePersonaCache()))
+        val joinerRoom = SeamRoomFactory(loom, backgroundScope, clock, fakeKeyStore(1), actAs = { ActAs.Device }, deviceId = { "device-1" }, fastConfig).join(InMemoryTag("Bob"))
         assertEquals(SessionRole.Joiner, joinerRoom.role.value)
         joinerRoom.leave()
     }
@@ -100,10 +107,13 @@ class PartitionRoleTest {
         val hostRoom = SeamRoom(
             seam = hostSeam,
             role = SessionRole.Host,
+            roomId = RoomId("test-room"),
             memberName = "Alice",
             scope = backgroundScope,
             clock = clock,
+            device = RoomDevice.of(fakeKeyStore(0), actAs = ActAs.Device),
             heartbeatConfig = fastConfig,
+            admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), fakePersonaCache()),
         ).also { it.start() }
 
         // Joiner side: wrap the joiner's seam in FaultySeam so we can partition it.
@@ -115,6 +125,7 @@ class PartitionRoleTest {
             memberName = "Bob",
             scope = backgroundScope,
             clock = clock,
+            device = RoomDevice.of(fakeKeyStore(1), actAs = ActAs.Device),
             heartbeatConfig = fastConfig,
         ).also { it.start() }
 
@@ -162,10 +173,13 @@ class PartitionRoleTest {
         val hostRoom = SeamRoom(
             seam = faultyHostSeam,
             role = SessionRole.Host,
+            roomId = RoomId("test-room"),
             memberName = "Alice",
             scope = backgroundScope,
             clock = clock,
+            device = RoomDevice.of(fakeKeyStore(2), actAs = ActAs.Device),
             heartbeatConfig = fastConfig,
+            admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), fakePersonaCache()),
         ).also { it.start() }
 
         val joinerRoom = SeamRoom(
@@ -174,6 +188,7 @@ class PartitionRoleTest {
             memberName = "Bob",
             scope = backgroundScope,
             clock = clock,
+            device = RoomDevice.of(fakeKeyStore(3), actAs = ActAs.Device),
             heartbeatConfig = fastConfig,
         ).also { it.start() }
 
@@ -225,10 +240,13 @@ class PartitionRoleTest {
         val hostRoom = SeamRoom(
             seam = faultyHostSeam,
             role = SessionRole.Host,
+            roomId = RoomId("test-room"),
             memberName = "Alice",
             scope = backgroundScope,
             clock = clock,
+            device = RoomDevice.of(fakeKeyStore(4), actAs = ActAs.Device),
             heartbeatConfig = fastConfig,
+            admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), fakePersonaCache()),
         ).also { it.start() }
 
         val joinerRoom = SeamRoom(
@@ -237,6 +255,7 @@ class PartitionRoleTest {
             memberName = "Bob",
             scope = backgroundScope,
             clock = clock,
+            device = RoomDevice.of(fakeKeyStore(5), actAs = ActAs.Device),
             heartbeatConfig = fastConfig,
         ).also { it.start() }
 
@@ -300,10 +319,13 @@ class PartitionRoleTest {
         val hostRoom = SeamRoom(
             seam = faultyHostSeam,
             role = SessionRole.Host,
+            roomId = RoomId("test-room"),
             memberName = "Alice",
             scope = backgroundScope,
             clock = clock,
+            device = RoomDevice.of(fakeKeyStore(6), actAs = ActAs.Device),
             heartbeatConfig = fastConfig,
+            admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), fakePersonaCache()),
         ).also { it.start() }
 
         SeamRoom(
@@ -312,6 +334,7 @@ class PartitionRoleTest {
             memberName = "Bob",
             scope = backgroundScope,
             clock = clock,
+            device = RoomDevice.of(fakeKeyStore(7), actAs = ActAs.Device),
             heartbeatConfig = fastConfig,
         ).also { it.start() }
 

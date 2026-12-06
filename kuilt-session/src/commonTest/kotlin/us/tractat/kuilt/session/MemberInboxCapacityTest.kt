@@ -1,3 +1,5 @@
+@file:OptIn(us.tractat.kuilt.identity.test.TestOnlyKeyScheme::class)
+
 package us.tractat.kuilt.session
 
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -9,6 +11,11 @@ import kotlinx.coroutines.test.runTest
 import us.tractat.kuilt.core.InMemoryLoom
 import us.tractat.kuilt.core.InMemoryTag
 import us.tractat.kuilt.core.Pattern
+import us.tractat.kuilt.identity.RevocationList
+import us.tractat.kuilt.identity.test.fakeKeyStore
+import us.tractat.kuilt.identity.test.fakePersonaCache
+import us.tractat.kuilt.session.admit.AdmissionPolicy
+import us.tractat.kuilt.session.admit.HostAdmission
 import us.tractat.kuilt.test.assertAll
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -30,8 +37,16 @@ class MemberInboxCapacityTest {
     fun `a room built with capacity 0 still delivers on incoming`() =
         runTest {
             val loom = InMemoryLoom()
-            val host = SeamRoomFactory(loom, backgroundScope, clock, memberInboxCapacity = 0).host(Pattern("Alice"))
-            val joiner = SeamRoomFactory(loom, backgroundScope, clock).join(InMemoryTag("Alice"))
+            val host = SeamRoomFactory(
+                loom,
+                backgroundScope,
+                clock,
+                fakeKeyStore(0),
+                actAs = { ActAs.Device },
+                deviceId = { "device-0" },
+                memberInboxCapacity = 0,
+            ).host(Pattern("Alice"), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), fakePersonaCache()))
+            val joiner = SeamRoomFactory(loom, backgroundScope, clock, fakeKeyStore(1), actAs = { ActAs.Device }, deviceId = { "device-1" }).join(InMemoryTag("Alice"))
             host.roster.first { it.size == 1 }
 
             val received = mutableListOf<String>()
@@ -51,8 +66,16 @@ class MemberInboxCapacityTest {
     fun `incomingFrom on a room built with capacity 0 fails loudly`() =
         runTest {
             val loom = InMemoryLoom()
-            val host = SeamRoomFactory(loom, backgroundScope, clock, memberInboxCapacity = 0).host(Pattern("Alice"))
-            val joiner = SeamRoomFactory(loom, backgroundScope, clock).join(InMemoryTag("Alice"))
+            val host = SeamRoomFactory(
+                loom,
+                backgroundScope,
+                clock,
+                fakeKeyStore(2),
+                actAs = { ActAs.Device },
+                deviceId = { "device-2" },
+                memberInboxCapacity = 0,
+            ).host(Pattern("Alice"), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), fakePersonaCache()))
+            val joiner = SeamRoomFactory(loom, backgroundScope, clock, fakeKeyStore(3), actAs = { ActAs.Device }, deviceId = { "device-3" }).join(InMemoryTag("Alice"))
             val joinerId = host.roster.first { it.size == 1 }.single().id
 
             val refusal = assertFailsWith<IllegalStateException> { host.incomingFrom(joinerId) }
@@ -74,7 +97,7 @@ class MemberInboxCapacityTest {
     fun `a negative capacity is refused at construction`() =
         runTest {
             assertFailsWith<IllegalArgumentException>("-1 would otherwise behave as 0 under a refusal message that says 0") {
-                SeamRoomFactory(InMemoryLoom(), backgroundScope, clock, memberInboxCapacity = -1)
+                SeamRoomFactory(InMemoryLoom(), backgroundScope, clock, fakeKeyStore(4), actAs = { ActAs.Device }, deviceId = { "device-4" }, memberInboxCapacity = -1)
             }
         }
 
@@ -82,8 +105,16 @@ class MemberInboxCapacityTest {
     fun `a room built with a smaller capacity holds exactly that many frames`() =
         runTest {
             val loom = InMemoryLoom()
-            val host = SeamRoomFactory(loom, backgroundScope, clock, memberInboxCapacity = 2).host(Pattern("Alice"))
-            val joiner = SeamRoomFactory(loom, backgroundScope, clock).join(InMemoryTag("Alice"))
+            val host = SeamRoomFactory(
+                loom,
+                backgroundScope,
+                clock,
+                fakeKeyStore(5),
+                actAs = { ActAs.Device },
+                deviceId = { "device-5" },
+                memberInboxCapacity = 2,
+            ).host(Pattern("Alice"), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), fakePersonaCache()))
+            val joiner = SeamRoomFactory(loom, backgroundScope, clock, fakeKeyStore(6), actAs = { ActAs.Device }, deviceId = { "device-6" }).join(InMemoryTag("Alice"))
             val joinerId = host.roster.first { it.size == 1 }.single().id
 
             repeat(2) { joiner.broadcast("f-$it".encodeToByteArray()) }
@@ -107,8 +138,16 @@ class MemberInboxCapacityTest {
     fun `a room built with a smaller capacity overflows once it is exceeded`() =
         runTest {
             val loom = InMemoryLoom()
-            val host = SeamRoomFactory(loom, backgroundScope, clock, memberInboxCapacity = 2).host(Pattern("Alice"))
-            val joiner = SeamRoomFactory(loom, backgroundScope, clock).join(InMemoryTag("Alice"))
+            val host = SeamRoomFactory(
+                loom,
+                backgroundScope,
+                clock,
+                fakeKeyStore(7),
+                actAs = { ActAs.Device },
+                deviceId = { "device-7" },
+                memberInboxCapacity = 2,
+            ).host(Pattern("Alice"), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), fakePersonaCache()))
+            val joiner = SeamRoomFactory(loom, backgroundScope, clock, fakeKeyStore(8), actAs = { ActAs.Device }, deviceId = { "device-8" }).join(InMemoryTag("Alice"))
             val joinerId = host.roster.first { it.size == 1 }.single().id
 
             repeat(3) { joiner.broadcast("f-$it".encodeToByteArray()) }

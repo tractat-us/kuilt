@@ -27,11 +27,46 @@ tasks.withType<Test>().configureEach {
     jvmArgs("--enable-native-access=ALL-UNNAMED")
 }
 
+// A `runTest` that times out names the wait it was stuck on, but only if coroutine debug probes are
+// installed: its timeout handler dumps every live coroutine, with the frame it is parked in, to
+// stderr, and otherwise does nothing (#3784). Without them a hung conformance row reds as a bare
+// `UncompletedCoroutinesError` that says which test hung and not which `first { … }` or `toList()`
+// it hung in. kotlinx-coroutines-core is itself the agent that installs them, and it is already on
+// the test classpath. Creation stack traces stay off: they are the expensive half of the probes, and
+// the dump needs only the frame each coroutine is parked in. The dump lands in the class's
+// test-results XML (`system-err`), which CI already uploads on failure.
+abstract class CoroutineDebugAgent : CommandLineArgumentProvider {
+    @get:Classpath
+    abstract val agent: ConfigurableFileCollection
+
+    override fun asArguments(): List<String> = listOf(
+        "-javaagent:${agent.singleFile.absolutePath}",
+        "-Dkotlinx.coroutines.debug.enable.creation.stack.trace=false",
+    )
+}
+
+tasks.named<Test>("jvmTest") {
+    jvmArgumentProviders.add(
+        objects.newInstance<CoroutineDebugAgent>().apply {
+            agent.from(
+                configurations.named("jvmTestRuntimeClasspath").map { classpath ->
+                    classpath.filter { it.name.startsWith("kotlinx-coroutines-core-jvm-") }
+                },
+            )
+        },
+    )
+}
+
 kotlin {
     sourceSets {
         commonMain.dependencies {
             api(project(":kuilt-core"))  // public API returns Loom/Seam — expose the contract transitively
-            implementation(project(":kuilt-session"))
+            // `DeviceProofDialer` takes a `DeviceKeyStore` and a `DidKey` in its public constructor
+            // (#3778), and `KtorRoomHost` a `DeviceKeyStore` (#3208).
+            // `KeyedPeerId` names a `DidKey` in its public constructor (#3781).
+            api(project(":kuilt-identity"))
+            // `api`: `KtorRoomHost` is a `RoomHost` and takes a `HostAdmission`.
+            api(project(":kuilt-session"))
             implementation(libs.kotlinx.coroutines.core)
             implementation(libs.kotlinx.serialization.cbor)
             implementation(libs.ktor.client.core)
@@ -43,6 +78,10 @@ kotlin {
         // too — kuilt-test supplies assertAll for the multi-assert cases.
         commonTest.dependencies {
             implementation(project(":kuilt-test"))
+            // `DeviceProofDialerTest` signs on the fake key scheme, so it stays on virtual time on
+            // every target, wasmJs included.
+            implementation(project(":kuilt-identity-test"))
+            implementation(libs.kotlinx.coroutines.test)
         }
 
         // jvmAndAndroidMain: Ktor server core ships only for JVM/Android targets —
@@ -124,6 +163,9 @@ kotlin {
         }
         jvmTest.dependencies {
             implementation(project(":kuilt-conformance"))
+            // `KeyedHostedOverlayTest` runs a keyed hub as a consumer composes one, through
+            // `hostedOverlay` (#3781). Test-only: `:kuilt-gossip` does not depend on this module.
+            implementation(project(":kuilt-gossip"))
             implementation(libs.kotlin.testJunit)
             implementation(libs.kotlinx.coroutines.test)
             implementation(libs.ktor.serverTestHost)

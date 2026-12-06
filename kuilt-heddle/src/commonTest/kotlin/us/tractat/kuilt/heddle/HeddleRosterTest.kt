@@ -14,6 +14,7 @@ import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.crdt.Patch
 import us.tractat.kuilt.crdt.ReplicaId
 import us.tractat.kuilt.liveness.HeartbeatConfig
+import us.tractat.kuilt.quilter.MonotonicMillis
 import us.tractat.kuilt.quilter.QuilterConfig
 import us.tractat.kuilt.raft.NodeId
 import us.tractat.kuilt.raft.RaftNode
@@ -198,14 +199,14 @@ class HeddleRosterTest {
             val fake = FakeRaftNode(selfId = NodeId("solo"), initialRole = RaftRole.Leader)
             val solo = ReplicaId("solo")
             val author = HeddleControlPlane(
-                fake, solo, backgroundScope, RecordingSink(), NO_REMONITOR, NO_BARRIER, EntitlementLedger.ZERO, "boot-author",
+                fake, solo, backgroundScope, RecordingSink(), NO_REMONITOR, NO_BARRIER, {}, EntitlementLedger.ZERO, "boot-author",
             )
             assertIs<ControlOutcome.Applied>(author.submit(ControlCommand.Enroll(a)))
             assertIs<ControlOutcome.Applied>(author.submit(ControlCommand.Enroll(solo)))
             assertIs<ControlOutcome.Applied>(author.submit(ControlCommand.Depart(solo)))
 
             val observer = HeddleControlPlane(
-                fake, ReplicaId("observer"), backgroundScope, RecordingSink(), NO_REMONITOR, NO_BARRIER, EntitlementLedger.ZERO, "boot-obs",
+                fake, ReplicaId("observer"), backgroundScope, RecordingSink(), NO_REMONITOR, NO_BARRIER, {}, EntitlementLedger.ZERO, "boot-obs",
             )
             runCurrent() // let the observer replay the committed prefix
             assertEquals(author.rosterSnapshot(), observer.rosterSnapshot())
@@ -338,7 +339,7 @@ class HeddleRosterTest {
         val self = ReplicaId(seam.selfId.value)
         val governed = backgroundScope.heddleGoverned(
             seam = seam, self = self, raft = fake, root = root,
-            clock = { Instant.fromEpochMilliseconds(testScheduler.currentTime) }, config = config(seed = 13),
+            clock = { Instant.fromEpochMilliseconds(testScheduler.currentTime) }, replicationClock = MonotonicMillis { testScheduler.currentTime }, config = config(seed = 13),
             incarnation = "boot-roster", epoch = 0L,
         )
         assertEquals(emptySet<ReplicaId>(), governed.enrolledReplicas(), "a governed node does not self-enroll at bootstrap")
@@ -363,7 +364,7 @@ class HeddleRosterTest {
         membership: ControlMembershipSink = NO_REMONITOR,
     ) = HeddleControlPlane(
         raft = FakeRaftNode(selfId = NodeId("solo"), initialRole = RaftRole.Leader),
-        self = ReplicaId("solo"), scope = scope, sink = sink, membership = membership, barrier = NO_BARRIER,
+        self = ReplicaId("solo"), scope = scope, sink = sink, membership = membership, gateMoved = {}, barrier = NO_BARRIER,
         initial = EntitlementLedger.ZERO, incarnation = "boot-roster",
     )
 
@@ -377,7 +378,7 @@ class HeddleRosterTest {
     )
 
     private fun plane(raft: RaftNode, id: NodeId, sink: ControlLedgerSink, scope: CoroutineScope) =
-        HeddleControlPlane(raft, ReplicaId(id.value), scope, sink, NO_REMONITOR, NO_BARRIER, EntitlementLedger.ZERO, "inc-${id.value}")
+        HeddleControlPlane(raft, ReplicaId(id.value), scope, sink, NO_REMONITOR, NO_BARRIER, {}, EntitlementLedger.ZERO, "inc-${id.value}")
 
     /** Launch [block] on [scope], pump [sim]'s virtual time until it commits, and require it Applied. */
     private suspend fun applied(
@@ -396,7 +397,9 @@ class HeddleRosterTest {
     private class RecordingSink : ControlLedgerSink {
         private val lock = reentrantLock()
         private val state = MutableStateFlow(EntitlementLedger.ZERO)
-        override fun publish(patch: Patch<EntitlementLedger>) {
+        override fun publish() = Unit
+
+        override fun write(patch: Patch<EntitlementLedger>) {
             lock.withLock { state.value = state.value.piece(patch.delta) }
         }
         fun snapshot(): EntitlementLedger = state.value

@@ -53,8 +53,14 @@ class OtelSamplesRunTest {
     fun warpMetricExporterHolds(): TestResult = runTest { sampleWarpMetricExporter() }
 
     @Test
+    fun warpMetricExporterBatchHolds(): TestResult = runTest { sampleWarpMetricExporterBatch() }
+
+    @Test
+    fun addExponentialHistogramHolds(): TestResult = runTest { sampleAddExponentialHistogram() }
+
+    @Test
     fun warpSpanExporterHolds(): TestResult = runTest { sampleWarpSpanExporter() }
 
     @Test
-    fun inferCausalLinksHolds() = sampleInferCausalLinks()
+    fun inferCausalLinksHolds(): TestResult = runTest { sampleInferCausalLinks() }
 }

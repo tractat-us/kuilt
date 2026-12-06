@@ -26,6 +26,10 @@ import us.tractat.kuilt.crdt.Patch
 import us.tractat.kuilt.crdt.Rga
 import us.tractat.kuilt.crdt.ReplicaId
 import us.tractat.kuilt.crdt.RgaId
+import us.tractat.kuilt.identity.DeviceKeyStore
+import us.tractat.kuilt.identity.PersonaCache
+import us.tractat.kuilt.identity.RevocationList
+import us.tractat.kuilt.quilter.MonotonicMillis
 import us.tractat.kuilt.quilter.QuiltMessage
 import us.tractat.kuilt.quilter.Quilter
 import us.tractat.kuilt.quilter.QuilterConfig
@@ -33,12 +37,14 @@ import us.tractat.kuilt.raft.NodeId
 import us.tractat.kuilt.raft.RaftConfig
 import us.tractat.kuilt.raft.RaftRole
 import us.tractat.kuilt.raft.test.FakeRaftNode
+import us.tractat.kuilt.session.ActAs
 import us.tractat.kuilt.session.SeamRoomFactory
+import us.tractat.kuilt.session.admit.AdmissionPolicy
+import us.tractat.kuilt.session.admit.HostAdmission
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import us.tractat.kuilt.test.fabric.InMemoryRoomFabric
 import kotlin.random.Random
 import kotlin.test.assertEquals
-import kotlin.time.Clock
 import kotlin.time.Instant
 
 /**
@@ -80,14 +86,24 @@ internal fun sampleGameHostJoin() = runTest(StandardTestDispatcher(), timeout = 
             hostSeam,
             peerCount = 2,
             raftConfig = RaftConfig(expectVirtualTime = true),
-            // clock is required (no wall-clock default); production callers pass the system clock.
-            clock = { Clock.System.now() },
+            // clock is required (no wall-clock default) and read only for heartbeat liveness,
+            // which this game leaves off. Production passes { Clock.System.now() }; a test never
+            // reads the real clock, so it passes a fixed or virtual instant.
+            clock = { Instant.fromEpochMilliseconds(0) },
+            // Presence times eviction on a monotonic clock and draws its anti-entropy peer from a
+            // random. Production leaves both defaults. Under runTest gameHost throws while either
+            // is still the default, naming the parameter, so a test passes virtual time and a seeded
+            // random. Never pass a wall clock as presenceClock.
+            presenceClock = MonotonicMillis { testScheduler.currentTime },
+            presenceRandom = Random(seed = 1),
         )
     }
     val joinDeferred = async {
         backgroundScope.gameJoin(
             joinSeam,
             raftConfig = RaftConfig(expectVirtualTime = true),
+            presenceClock = MonotonicMillis { testScheduler.currentTime },
+            presenceRandom = Random(seed = 2),
         )
     }
 
@@ -125,6 +141,53 @@ internal fun sampleGameHostJoin() = runTest(StandardTestDispatcher(), timeout = 
     // }
 
     // Tear the session down when done (stops the node, then closes the fabric).
+    host.close()
+    joiner.close()
+}
+
+// ── gameHost with ReturnPolicy.Quorum ─────────────────────────────────────────
+
+/**
+ * [gameHost] with [ReturnPolicy.Quorum]: start the game once a majority has joined.
+ *
+ * The host asks for three players and returns as soon as two are seated (itself and one joiner)
+ * instead of waiting for the third. Under [ReturnPolicy.FullMembership] this sample would never
+ * return, since only two peers ever connect. Admission carries on in the background on the
+ * caller's scope, so a latecomer is seated whenever it connects.
+ */
+@Suppress("unused")
+internal fun sampleGameHostQuorum() = runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+    val loom = InMemoryLoom()
+    val hostSeam = loom.host(Pattern("three-player"))
+    val joinSeam = loom.join(InMemoryTag("player-2"))
+
+    // Start with a majority (peerCount / 2 + 1 = 2 of 3); latecomers join in the background.
+    val hostDeferred = async {
+        backgroundScope.gameHost(
+            hostSeam,
+            peerCount = 3,
+            returnAt = ReturnPolicy.Quorum,
+            raftConfig = RaftConfig(expectVirtualTime = true),
+            clock = { Instant.fromEpochMilliseconds(0) },
+            presenceClock = MonotonicMillis { testScheduler.currentTime },
+            presenceRandom = Random(seed = 1),
+        )
+    }
+    val joinDeferred = async {
+        backgroundScope.gameJoin(
+            joinSeam,
+            raftConfig = RaftConfig(expectVirtualTime = true),
+            presenceClock = MonotonicMillis { testScheduler.currentTime },
+            presenceRandom = Random(seed = 2),
+        )
+    }
+
+    val host = hostDeferred.await()
+    val joiner = joinDeferred.await()
+
+    // Both peers hold seats; the third stays open for a latecomer.
+    assertEquals(2, host.node.membership.value.voters.size)
+
     host.close()
     joiner.close()
 }
@@ -343,7 +406,8 @@ internal fun sampleGameChat() = runTest(StandardTestDispatcher(), timeout = TEST
     val alice = backgroundScope.gameNode(seamAlice, voterIds, raftConfig = RaftConfig(expectVirtualTime = true))
     val bob = backgroundScope.gameNode(seamBob, voterIds, raftConfig = RaftConfig(expectVirtualTime = true))
 
-    // Both peers attach a Quilter<Rga<String>> to the "chat" app channel.
+    // Both peers attach a Quilter<Rga<String>> to the "chat" app channel. A test hands each one
+    // virtual time and a seeded random; production leaves both defaults.
     val chatMsgSer = QuiltMessage.serializer(Rga.wireSerializer(serializer<String>()))
     val aliceChat = Quilter(
         replica = ReplicaId(seamAlice.selfId.value),
@@ -352,6 +416,8 @@ internal fun sampleGameChat() = runTest(StandardTestDispatcher(), timeout = TEST
         messageSerializer = chatMsgSer,
         scope = backgroundScope,
         config = QuilterConfig(expectVirtualTime = true),
+        clock = MonotonicMillis { testScheduler.currentTime },
+        random = Random(seed = 1),
     )
     val bobChat = Quilter(
         replica = ReplicaId(seamBob.selfId.value),
@@ -360,6 +426,8 @@ internal fun sampleGameChat() = runTest(StandardTestDispatcher(), timeout = TEST
         messageSerializer = chatMsgSer,
         scope = backgroundScope,
         config = QuilterConfig(expectVirtualTime = true),
+        clock = MonotonicMillis { testScheduler.currentTime },
+        random = Random(seed = 2),
     )
 
     // Each peer appends a message to its local RGA replica, then broadcasts the delta.
@@ -406,12 +474,14 @@ internal fun sampleGameRooms() = runTest(StandardTestDispatcher(), timeout = TES
         backgroundScope.gameHostedRoom(
             fabric.serverLoom, "casual", peerCount = 2,
             raftConfig = config(1), random = Random(11), clock = clock,
+            presenceClock = MonotonicMillis { testScheduler.currentTime }, presenceRandom = Random(31),
         )
     }
     val casualAlice = async {
         backgroundScope.gameJoinRoom(
             fabric.clientLoom(PeerId("alice"), Random(21)), "casual",
             raftConfig = config(2), random = Random(12), clock = clock,
+            presenceClock = MonotonicMillis { testScheduler.currentTime }, presenceRandom = Random(32),
         )
     }
 
@@ -452,15 +522,22 @@ internal fun sampleGameRooms() = runTest(StandardTestDispatcher(), timeout = TES
  * on top. A real app hands `gameOverRoom` a room adopted from an election lobby; this sample forms
  * one the plain host/join way. `gameOverRoom` takes ownership of the room — tear both down with
  * [RoomGameSession.close], never `room.leave()` directly.
+ *
+ * [newDevice] makes each peer's key store, one per device: a real app passes its platform store
+ * (`DeviceKeyStore.platform(appId, …)`). The test running this sample passes fake stores, since
+ * admission signs with the device key (#3211) and a real key on wasmJs is a WebCrypto promise, which
+ * a virtual-time test cannot wait on. [personas] is the host's persona cache, which checks
+ * signatures in the same scheme as the host's store: a real app keeps the default, and the test
+ * passes a fake one beside its fake stores.
  */
 @Suppress("unused")
-internal fun sampleGameOverRoom() = runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+internal fun sampleGameOverRoom(newDevice: () -> DeviceKeyStore, personas: PersonaCache = PersonaCache.inMemory(64)) = runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
     val loom = InMemoryLoom()
     val clock = { Instant.fromEpochMilliseconds(0) }
-    fun factory() = SeamRoomFactory(loom, backgroundScope, clock)
+    fun factory() = SeamRoomFactory(loom, backgroundScope, clock, newDevice(), actAs = { ActAs.Device }, deviceId = { "test-device" })
 
     // Two peers form one room; the host hands its room to gameOverRoom.
-    val hostRoom = factory().host(Pattern("my-game"))
+    val hostRoom = factory().host(Pattern("my-game"), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), personas))
     backgroundScope.launch { factory().join(InMemoryTag("my-game")) }
     hostRoom.roster.first { it.size == 1 }
 

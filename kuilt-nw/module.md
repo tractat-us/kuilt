@@ -78,15 +78,27 @@ Without these the OS silently blocks discovery.
 
 ## Running it from a macOS desktop JVM
 
-The fabric is not iOS/macOS-native-only: a **macOS-arm64 JVM** can host and join too, via the same
-`nwHost`/`nwJoin` calls. On the JVM they bridge over JNA to a bundled `libkuilt.dylib` (the module's
-own `macosArm64` shared library) that drives the real Network.framework binding. The key derivation
-(HKDF) runs JVM-side; only the derived key bytes cross into the native library.
+A Mac app on the JVM can join the same rooms as an iPhone. `appleNwLoom(serviceType, roomKey)` exists
+on the JVM too, with the same parameters, so a desktop build and a phone build wire the fabric with the
+same line and run the same host election over it:
 
-This is **macOS-arm64 only**. On any other JVM (Linux, Windows, Intel Macs) the dylib does not load,
-`availability()` reports `Unavailable`, and `nwHost`/`nwJoin` fail fast with an actionable message —
-use the mDNS/WebSocket fabrics for cross-platform LAN there. Probe `NwNativeLib.jvmAvailability()`
-first if you need to branch gracefully.
+<!-- verbatim from kuilt-nw/src/commonSamples/kotlin/us/tractat/kuilt/nw/samples/NwLoomSamples.kt#electOneLobbyOnDesktopAndPhone -->
+```kotlin
+val loom = appleNwLoom("_kuilt._tcp", roomCode)
+if (loom.availability() is FabricAvailability.Unavailable) return null
+return roomFactoryOver(loom).electLobby(Pattern("quick-play", roomKey = roomCode), priority = 0)
+```
+
+On the JVM the loom drives a bundled `libkuilt.dylib` (the module's own `macosArm64` shared library)
+over JNA, and the dylib runs the same Network.framework code the phone does. The key derivation (HKDF)
+runs JVM-side; only the derived key bytes cross into the native library. The loom advertises its
+`selfId` as its Bonjour name, and the dylib publishes that name as the TXT id, so a phone browsing for
+the desktop sees one id. `nwHost`/`nwJoin` are the one-shot forms, one line over the loom.
+
+This is **macOS-arm64 only**. On any other JVM (Linux, Windows, Intel Macs) the dylib does not load.
+`appleNwLoom` still returns a loom, whose `availability()` reports `Unavailable` with the reason, and a
+weave on it throws `IllegalStateException` before anything listens, as `nwHost`/`nwJoin` do. Check the
+availability and offer the mDNS/WebSocket fabrics there instead.
 
 On JDK 24 or later, the JVM prints a warning when the bridge first loads: *"A restricted method in
 java.lang.System has been called"*, naming JNA as the caller. Today it is only a warning, and the
@@ -100,10 +112,10 @@ Both phones are in the lobby, the signal is strong, and no session ever forms. N
 nothing is logged as an error, because from each device's point of view it is simply still trying.
 
 **Start with `nw.loom.formation-stuck`.** A device that can see somebody and has not connected writes
-one `WARN` line carrying its whole formation state — what it is advertising and what the OS renamed
-that to, which endpoints it has stopped dialling and *why* each one settled, which it is still dialling
-and how hard, every live link with the endpoint it was dialled on and the identity it resolved to, and
-the network path. It fires halfway to the weave timeout, again on the timeout itself, and thereafter on
+one `WARN` line carrying its whole formation state. The line says what the device is advertising and
+what the OS renamed that to, which endpoints it has stopped dialling and *why* each one settled, and
+which it is still dialling and how hard. It lists every live link with the endpoint it was dialled on
+and the identity it resolved to, and the network path. It fires halfway to the weave timeout, again on the timeout itself, and thereafter on
 a geometric schedule capped at five minutes for as long as the seam stays unwoven — so a device wedged
 for an hour writes about a dozen of them, and an idle device with nobody around writes none at all.
 That last part is the point: without it a wedged device and an idle one produce identical logs.
@@ -138,7 +150,7 @@ prints both.
 | `nw.loom.self-skip` / `nw.loom.discovered` / `nw.loom.identity-deferred` | The verdict per sighting — filtered as self, armed for a dial, or held back until identity resolves. |
 | `nw.api.retain-start` | The dial itself: which connection id (`nw-N`) was minted **for which endpoint**. This is the join key between a dial and every later line about that connection. |
 | `nw.seam.resolved.first` / `nw.seam.self-connection` | Who answered. Compare `dialled=` against `remote=`: equal is healthy, different means the name resolved to another device. |
-| `nw.seam.dialled-mismatch` | Fired when they differ on the success path — a peer's endpoint has been recorded under another peer's id. **Expected on the macOS-JVM bridge and meaningless there:** the bridge cannot marshal identity provenance across the ABI and loom and dylib hold different ids (#2419), so every healthy bridge connection trips it. On a phone it means what it says. |
+| `nw.seam.dialled-mismatch` | Fired when they differ on the success path — a peer's endpoint has been recorded under another peer's id. **Expected, and meaningless, when the dialled peer runs an older macOS-JVM bridge build:** its dylib advertised an id of its own beside the loom's, so every healthy connection to it trips the line. A current build advertises the loom's id. Otherwise it means what it says. |
 | `nw.seam.settled` | The set of endpoints that need no further dial, with `(self)` or `(peer=…)` provenance for each. An endpoint listed `(self)` that is really another device is the failure. |
 | `nw.loom.redial-parked` | This endpoint's dials have stopped. Paired with the `nw.seam.settled` line above it, this says which peer is starved and why. A `redial-parked` with no matching `redial-resumed` is a peer that will never be dialled again for the seam's lifetime. |
 | `nw.loom.redial-ceiling` | The opposite failure: this endpoint is being dialled *forever* and never connecting. One line per campaign, carrying the attempt count at which the back-off hit its ceiling. Its absence alongside a live redialer means the campaign is still ramping, not stuck. |
@@ -187,8 +199,10 @@ loads the **real** dylib and exercises the cdecl surface end-to-end — protocol
 version, the `StableRef` runtime create/destroy lifecycle, callback registration,
 local browse start/stop, and `BridgeNwApi.close()` disposing the real native
 handle — while no-opping on Linux. (3) The K/N `NwLoopbackConformanceTest` proves
-`RealNwApi` itself over real `127.0.0.1` TLS-PSK. What **no** automated test yet
-covers is a full two-`BridgeNwApi` TLS-PSK handshake *through* the JNA boundary
-(the bridge builds the P2P/Bonjour `RealNwApi`, not the loopback-configured one, so
-a JVM↔JVM loopback would need extra loopback ABI) — that seam is left to the
-manual cross-process probe and the hardware pass.
+`RealNwApi` itself over real `127.0.0.1` TLS-PSK. (4) On a Mac, `NwBridgeLoopbackConformanceTest`
+runs the whole `SeamConformanceSuite` over two `BridgeNwApi`s *through* the JNA boundary, on the
+loopback ABI (`nw_runtime_create_loopback`), and `NwBridgeTlsPskTest` proves a matching room key
+connects and a different one is refused there. Both open their bridges with `openBridge`, the path
+`appleNwLoom` ships, so the PSK they prove is the one derived from the room key. Bonjour through the
+dylib, including the agreement of the advertised name and the TXT id, is `NwBridgeBonjourTest`, which
+runs only with `-Pnw.realnet.tests=true`. The phone half is the hardware pass.

@@ -13,9 +13,11 @@ import kotlinx.coroutines.Dispatchers // ALLOW-realDispatcher: the delegate unde
 import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import us.tractat.kuilt.core.ChosenHostId
 import us.tractat.kuilt.core.CloseReason
 import us.tractat.kuilt.core.Pattern
 import us.tractat.kuilt.core.PeerId
+import us.tractat.kuilt.core.Rendezvous
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.runCatchingCancellable
 import us.tractat.kuilt.test.assertAll
@@ -88,6 +90,46 @@ class MdnsLoomFactoryTest {
                     setOf(joinerId),
                     hostSeam.peers.value - hostId,
                     "the host learned the joiner's id off the wire, so selfId reached the ?peer= query",
+                )
+            },
+        )
+    }
+
+    /**
+     * A host woven as a chosen id puts that id in its record, not the loom's own (#3954).
+     *
+     * The record is how a joiner learns who it reached, since the id never crosses the socket on this
+     * fabric, so a record naming the loom's id would send every joiner to a host that answers as
+     * another. The conformance harness cannot see this: it builds the joiner's tag by hand.
+     */
+    @Test
+    fun `a host woven as a chosen id advertises that id`() {
+        val fixture = fixture()
+        val ownId = PeerId("host-own")
+        val chosenId = PeerId("host-chosen")
+        val jmdns = CapturingJmDNS()
+        val hostLoom = fixture.loomWithId(wsPath = "/ws/chosen-host", selfId = ownId, jmdns = jmdns)
+        val joinerLoom = fixture.loomWithId(wsPath = "/ws/chosen-joiner", selfId = PeerId("joiner-own"))
+
+        val hostSeam = runBlocking {
+            withTimeout(WINDOW) {
+                val hosting = async {
+                    hostLoom.weave(Rendezvous.New(Pattern("mdns-loom-factory"), ChosenHostId(chosenId, ChosenHostId.OldClients.TellNothing)))
+                        .also { openSeams += it }
+                }
+                val tag = fixture.advertisement(chosenId, "/ws/chosen-host")
+                joinerLoom.join(tag).also { openSeams += it }
+                hosting.await()
+            }
+        }
+
+        assertAll(
+            { assertEquals(chosenId, hostSeam.selfId, "the hosting seam presents the chosen id") },
+            {
+                assertEquals(
+                    chosenId.value,
+                    jmdns.lastRegistered?.getPropertyString(MDNSAdvertisement.TXT_KEY_PEER_ID),
+                    "the record names the id the seam presents, not the loom's own",
                 )
             },
         )
@@ -194,7 +236,7 @@ class MdnsLoomFactoryTest {
         // extension parents Netty's SupervisorJob to that runBlocking, which then never completes
         // until the server stops, and the server cannot stop until the test returns — a structural
         // deadlock that surfaces as a task timeout, not a failure.
-        val server = embeddedServer(Netty, port = 0) { /* routes mounted post-start */ }
+        val server = embeddedServer(Netty, port = 0, host = "127.0.0.1") { /* routes mounted post-start */ }
             .also { servers += it }
         server.start(wait = false)
         val port = runBlocking { server.engine.resolvedConnectors().first().port }
@@ -222,10 +264,14 @@ class MdnsLoomFactoryTest {
             httpClientFactory = ::freshClient,
         )
 
-        fun loomWithId(wsPath: String, selfId: PeerId): MDNSPeerLinkFactory = mdnsLoom(
+        fun loomWithId(
+            wsPath: String,
+            selfId: PeerId,
+            jmdns: CapturingJmDNS = CapturingJmDNS(),
+        ): MDNSPeerLinkFactory = mdnsLoom(
             serviceType = MDNSServiceType("_kuilt-test._tcp"),
             application = server.application,
-            jmdns = CapturingJmDNS(),
+            jmdns = jmdns,
             port = port,
             selfId = selfId,
             wsPath = wsPath,
@@ -245,10 +291,12 @@ class MdnsLoomFactoryTest {
         private fun freshClient(): HttpClient =
             HttpClient(OkHttp) { install(ClientWebSockets) }.also { clients += it }
 
-        fun advertisement(host: MDNSPeerLinkFactory, wsPath: String) = MDNSAdvertisement(
-            host = "localhost",
+        fun advertisement(host: MDNSPeerLinkFactory, wsPath: String) = advertisement(host.selfPeerId, wsPath)
+
+        fun advertisement(serverPeerId: PeerId, wsPath: String) = MDNSAdvertisement(
+            host = "127.0.0.1",
             port = port,
-            serverPeerId = host.selfPeerId,
+            serverPeerId = serverPeerId,
             sessionName = "mdns-loom-factory",
             wsPath = wsPath,
         )

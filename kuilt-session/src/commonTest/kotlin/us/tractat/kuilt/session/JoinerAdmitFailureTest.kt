@@ -1,3 +1,5 @@
+@file:OptIn(us.tractat.kuilt.identity.test.TestOnlyKeyScheme::class)
+
 package us.tractat.kuilt.session
 
 import kotlinx.coroutines.CoroutineScope
@@ -6,6 +8,11 @@ import kotlinx.coroutines.test.runTest
 import us.tractat.kuilt.core.InMemoryLoom
 import us.tractat.kuilt.core.InMemoryTag
 import us.tractat.kuilt.core.Pattern
+import us.tractat.kuilt.identity.RevocationList
+import us.tractat.kuilt.identity.test.fakeKeyStore
+import us.tractat.kuilt.identity.test.fakePersonaCache
+import us.tractat.kuilt.session.admit.AdmissionPolicy
+import us.tractat.kuilt.session.admit.HostAdmission
 import us.tractat.kuilt.test.assertAll
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -25,6 +32,10 @@ import kotlin.time.Duration.Companion.seconds
  * no signal — every admit-path regression presented as an opaque hang.
  */
 class JoinerAdmitFailureTest {
+    /** The number the next fake device gets: every store made in a test is a new device, so no two
+     * rooms share a key unless a test hands one store to both. */
+    private var nextDevice = 0
+
     private fun factory(
         loom: InMemoryLoom,
         scope: CoroutineScope,
@@ -33,6 +44,9 @@ class JoinerAdmitFailureTest {
         loom,
         scope,
         clock = { kotlin.time.Instant.fromEpochMilliseconds(0L) },
+        deviceKeyStore = fakeKeyStore(nextDevice++),
+        actAs = { ActAs.Device },
+        deviceId = { "test-device" },
         admitTimeout = admitTimeout,
     )
 
@@ -44,7 +58,7 @@ class JoinerAdmitFailureTest {
     fun `a rejected joiner surfaces AdmissionFailed with a Rejected reason`() =
         runTest {
             val loom = InMemoryLoom()
-            val host = factory(loom, backgroundScope).host(Pattern("HostA", roomKey = "room-A"))
+            val host = factory(loom, backgroundScope).host(Pattern("HostA", roomKey = "room-A"), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), fakePersonaCache()))
 
             val joiner = factory(loom, backgroundScope).join(InMemoryTag("Bob", roomKey = "room-B"))
 
@@ -96,7 +110,7 @@ class JoinerAdmitFailureTest {
         runTest {
             val loom = InMemoryLoom()
             val host = factory(loom, backgroundScope, admitTimeout = 1.seconds)
-                .host(Pattern("HostA", roomKey = "room-A"))
+                .host(Pattern("HostA", roomKey = "room-A"), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), fakePersonaCache()))
 
             val joiner = factory(loom, backgroundScope, admitTimeout = 1.seconds)
                 .join(InMemoryTag("Bob", roomKey = "room-A"))

@@ -1,4 +1,4 @@
-@file:OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+@file:OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class, us.tractat.kuilt.identity.test.TestOnlyKeyScheme::class)
 
 package us.tractat.kuilt.session
 
@@ -19,12 +19,17 @@ import us.tractat.kuilt.core.Pattern
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.Swatch
+import us.tractat.kuilt.identity.RevocationList
+import us.tractat.kuilt.identity.test.fakeKeyStore
+import us.tractat.kuilt.identity.test.fakePersonaCache
 import us.tractat.kuilt.liveness.HeartbeatConfig
+import us.tractat.kuilt.session.admit.AdmissionPolicy
 import us.tractat.kuilt.session.admit.AdmitMessage
+import us.tractat.kuilt.session.admit.HostAdmission
+import us.tractat.kuilt.session.partition.ProvenResume
 import us.tractat.kuilt.session.partition.JoinerReconnectController
 import us.tractat.kuilt.session.partition.JoinerReconnectEvent
 import us.tractat.kuilt.session.partition.ResumeResult
-import us.tractat.kuilt.session.partition.ResumeToken
 import us.tractat.kuilt.test.FaultySeam
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import us.tractat.kuilt.test.assertAll
@@ -202,12 +207,13 @@ class StarTopologyPresenceFanoutTest {
         runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
             val loom = InMemoryLoom()
             val clock: () -> Instant = { Instant.fromEpochMilliseconds(testScheduler.currentTime) }
-            val factory = SeamRoomFactory(loom, backgroundScope, clock, hostConfig)
+            // One factory per device: the host and both joiners each have their own key.
+            fun device(index: Int) = SeamRoomFactory(loom, backgroundScope, clock, fakeKeyStore(index), actAs = { ActAs.Device }, deviceId = { "device-$index" }, hostConfig)
 
-            val hostRoom = factory.host(Pattern("Host"))
+            val hostRoom = device(0).host(Pattern("Host"), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), fakePersonaCache()))
             val droppedLink = FaultySeam(loom.join(InMemoryTag("Dropped")), backgroundScope)
-            val droppedRoom = factory.adopt(droppedLink, SessionRole.Joiner)
-            val bystander = factory.join(InMemoryTag("Bystander"))
+            val droppedRoom = device(1).adopt(droppedLink, AdoptRole.Joiner)
+            val bystander = device(2).join(InMemoryTag("Bystander"))
 
             hostRoom.roster.first { it.size == 2 }
             droppedRoom.roster.first { it.size == 2 }
@@ -326,10 +332,10 @@ class StarTopologyPresenceFanoutTest {
         runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
             val star = star()
             val seen = star.watchEvents(this)
-            val token = star.partitionUntilPaused(this)
+            star.partitionUntilPaused(this)
 
             star.droppedLink.heal()
-            val resume = async { star.dropped.resume(token) }
+            val resume = async { (star.dropped as SeamRoom).sayHelloAgain() }
             testScheduler.runCurrent()
 
             assertAll(
@@ -359,7 +365,7 @@ class StarTopologyPresenceFanoutTest {
         runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
             val star = star()
             val seen = star.watchEvents(this)
-            val token = star.partitionUntilPaused(this)
+            star.partitionUntilPaused(this)
 
             // One interval for the detector's next ping to draw a pong, one for its next poll to see it.
             star.droppedLink.heal()
@@ -371,7 +377,7 @@ class StarTopologyPresenceFanoutTest {
                 { assertEquals(1, star.unpausedSeenByBystander(), "rig: markRecovered announced it") },
             )
 
-            val resume = async { star.dropped.resume(token) }
+            val resume = async { (star.dropped as SeamRoom).sayHelloAgain() }
             testScheduler.runCurrent()
             assertIs<ResumeResult.Success>(resume.getCompleted(), "rig: a healed window still answers Success")
 
@@ -380,7 +386,9 @@ class StarTopologyPresenceFanoutTest {
 
             star.assertOneRecoveryReachedBystander(
                 seen,
-                hostEvents = listOf(MembershipEvent.Recovered::class, MembershipEvent.Resumed::class),
+                // The pong ended the partition; the Hello then restored a connected seat, which is
+                // silent (#3215: Resumed is once per partition).
+                hostEvents = listOf(MembershipEvent.Recovered::class),
             )
         }
 
@@ -429,8 +437,8 @@ class StarTopologyPresenceFanoutTest {
      * the host detector's polls, which fall on multiples of [HeartbeatConfig.interval]: a frame sent
      * at this instant reaches the host before the detector can conclude anything from it.
      */
-    private fun Star.partitionUntilPaused(test: kotlinx.coroutines.test.TestScope): ResumeToken {
-        val token = assertNotNull(dropped.resumeToken, "the joiner must hold a resume token after admit")
+    private fun Star.partitionUntilPaused(test: kotlinx.coroutines.test.TestScope) {
+        assertNotNull(dropped.roomId.value, "the joiner must be admitted")
         droppedLink.partition()
         test.testScheduler.advanceTimeBy(hostConfig.timeout + hostConfig.interval * 2 + hostConfig.interval / 2)
         test.testScheduler.runCurrent()
@@ -438,7 +446,6 @@ class StarTopologyPresenceFanoutTest {
             bystander.roster.value.first { it.id == droppedId }.liveness,
             "rig: the bystander must hold the dropped member as paused before it comes back",
         )
-        return token
     }
 
     private fun Star.unpausedSeenByBystander(): Int =
@@ -506,7 +513,7 @@ class StarTopologyPresenceFanoutTest {
             )
         }
 
-        override suspend fun tryResume(token: ResumeToken, at: Long): ResumeResult.HostVerdict =
+        override suspend fun tryResume(resume: ProvenResume, at: Long): ResumeResult.HostVerdict =
             ResumeResult.WindowNotYetOpen
 
         // Honest rather than a stub: this policy owns no timer and never emits a `WindowExpired`,
@@ -543,16 +550,20 @@ class StarTopologyPresenceFanoutTest {
             loom,
             backgroundScope,
             clock,
+            fakeKeyStore(1),
+            actAs = { ActAs.Device },
+            deviceId = { "device-1" },
             hostConfig,
             reconnectControllerFactory = hostReconnectController?.let { build -> { _, _, _ -> build() } },
         )
-        val joinerFactory = SeamRoomFactory(loom, backgroundScope, clock, joinerConfig)
+        // The two joiners are two devices: one factory, and one key, each.
+        fun joinerDevice(index: Int) = SeamRoomFactory(loom, backgroundScope, clock, fakeKeyStore(index), actAs = { ActAs.Device }, deviceId = { "device-$index" }, joinerConfig)
 
-        val hostRoom = hostFactory.host(Pattern("Host"))
+        val hostRoom = hostFactory.host(Pattern("Host"), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), fakePersonaCache()))
         val droppedLink = FaultySeam(loom.join(InMemoryTag("Dropped")), backgroundScope)
-        val droppedRoom = joinerFactory.adopt(droppedLink, SessionRole.Joiner)
+        val droppedRoom = joinerDevice(2).adopt(droppedLink, AdoptRole.Joiner)
         val bystanderWire = AdmitWireTap(loom.join(InMemoryTag("Bystander")))
-        val bystanderRoom = joinerFactory.adopt(bystanderWire, SessionRole.Joiner)
+        val bystanderRoom = joinerDevice(3).adopt(bystanderWire, AdoptRole.Joiner)
 
         hostRoom.roster.first { it.size == 2 }
         droppedRoom.roster.first { it.size == 2 }

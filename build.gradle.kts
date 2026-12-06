@@ -61,6 +61,21 @@ subprojects {
     tasks.withType<AbstractTestTask>().configureEach {
         addTestListener(TimeoutShapedFailureReporter(reports.junitXml.outputLocation.locationOnly.map { it.asFile.path }))
     }
+    // 4. A stress-probe run always executes (#3865). `-Pconcurrency.stress.tests=true` is how every
+    //    module un-gates its `*ConcurrencyTest` probes, and how the `concurrency-probes`,
+    //    `nw-concurrency-probes` and `capability-probes` CI jobs and apple-nightly select them. A probe
+    //    samples a different thread interleaving on each run, so a result replayed from the build
+    //    cache, or a task skipped as up to date, is a green row that sampled nothing: before this,
+    //    six `main` runs carried one byte-identical `kuilt-heddle` results timestamp. Gradle never
+    //    caches a failure, so only the greens were affected. Keyed on the flag alone, so an ordinary
+    //    test task's caching is untouched. With the flag on, a whole test task is uncacheable,
+    //    ordinary tests included, unless `--tests` narrows it, as every CI step does.
+    if (providers.gradleProperty("concurrency.stress.tests").orNull == "true") {
+        tasks.withType<AbstractTestTask>().configureEach {
+            outputs.doNotCacheIf("a -Pconcurrency.stress.tests run samples a fresh interleaving every time (#3865)") { true }
+            outputs.upToDateWhen { false }
+        }
+    }
 }
 
 // ─── Timeout-shaped failures print elapsed-vs-ceiling (#1931) ────────────────────────────────────
@@ -116,6 +131,37 @@ subprojects {
 // texts, should it fail, matches the phrase predicate and gets an extra informational line. Known
 // gap: the task-level `timeout` above kills the whole task and produces no per-test result, so a
 // task timeout is out of a test listener's reach by construction.
+//
+// THE HOST SLEPT (#3901). When a Mac sleeps mid-run, every wall-clock budget that spans the sleep
+// trips, and `← slow box or wedge?` sends the reader after a defect that is not there: #3888 was an
+// open bug for a day before `pmset -g log` showed the host asleep for most of the run. So on macOS,
+// for a wall-clock budget, the block gains one line saying how long the host slept inside it:
+//
+//     host slept 25m 2s during this test (pmset, 9 spells): wall-clock budgets are not meaningful here
+//
+// Why `pmset` and not two JVM clocks. On JDK 25 macOS, `System.nanoTime()` is `mach_absolute_time()`
+// (HotSpot `os_bsd.cpp`, `os::javaTimeNanos`), which Apple documents as not advancing during sleep,
+// while `currentTimeMillis()` is the wall clock. Measured without sleeping anything: a JDK 25.0.2
+// JVM 99,606 s old by the wall reported 48,511 s of `VM.uptime`, a 51,095 s gap, and `pmset` puts
+// 51,610 s of sleep in that span. So the clocks would work, but only over an interval the daemon
+// brackets itself, and the interval that matters can begin before Gradle hears of the test (next
+// paragraph). `pmset`'s events carry timestamps, so any window can be searched after the fact.
+//
+// The window is [recorded start, recorded end], widened back to `end - ceiling` when that is
+// earlier (`budgetStart`). Kotlin/Native's recorded times are when the Gradle daemon READ each
+// `##teamcity[testStarted …]`/`[testFinished …]` line: the runner's lines carry no `timestamp=`,
+// so KGP's `TCServiceMessagesClient` stamps them with `System.currentTimeMillis()` and ignores the
+// runner's `duration=`. That is a wall clock, so #3888's 1.007 s is not a sleep-stopped clock: the
+// two lines reached Gradle a second apart, and a sleep before the first is outside [start, end].
+//
+// A dark wake counts as awake. The CPU runs in one, and so do the build and its tests: the
+// clock gap above matches `pmset` to 1% with dark wakes counted awake and is 3,400–5,600 s off
+// counted asleep. So the 2026-11-30 run that #3888 came from slept 25m 2s, though the lid was shut
+// from 13:47:11 to 14:19:55 (32m 44s); the other 7m 42s were ten dark wakes of up to 132 s each.
+//
+// `pmset -g log` is read once per timeout-shaped failure, never per test, bounded at 10 s (it
+// takes ~2 s for ~8 MB here). Off macOS, or when it is missing, slow or fails, the block is
+// exactly what it was. `TimeoutShapeControls` replays the 2026-11-30 log through all of it.
 //
 // Declared as a top-level object/class rather than script-level functions for the same reason
 // `KotlinCodeScanner` is (see "Guard plumbing" below): a script-level `fun` referenced from a lazily
@@ -184,18 +230,30 @@ object TimeoutShape {
         }
     }
 
-    /** The console block for one timeout-shaped failure, or null when [result] is not one. */
-    fun render(qualifiedName: String, result: TestResult, resultsDir: String): String? {
+    /**
+     * The console block for one timeout-shaped failure, or null when [result] is not one.
+     *
+     * [hostSleep] answers "how long was the host asleep between these two wall-clock instants?" and
+     * is asked at most once, only for a wall-clock budget; the default never asks, which is today's
+     * output exactly.
+     */
+    fun render(
+        qualifiedName: String,
+        result: TestResult,
+        resultsDir: String,
+        hostSleep: (fromMs: Long, toMs: Long) -> HostSleep? = { _, _ -> null },
+    ): String? {
         val failure = result.failures.firstOrNull { isTimeoutShaped(it.details.className, it.details.message) }
             ?: return null
         val elapsedMs = (result.endTime - result.startTime).coerceAtLeast(0)
         val elapsed = "%.3fs".format(java.util.Locale.ROOT, elapsedMs / 1000.0)
         val ceiling = ceilingText(failure.details.message)
         val ceilingMs = ceiling?.let(::ceilingMillis)
+        val virtual = failure.details.message.orEmpty().contains(VIRTUAL_MARKER)
         val budget = when {
             ceiling == null ->
                 "elapsed $elapsed, no ceiling in the message — compare it with the timeout in the test source"
-            failure.details.message.orEmpty().contains(VIRTUAL_MARKER) ->
+            virtual ->
                 "elapsed $elapsed wall-clock, ceiling $ceiling of VIRTUAL time — not comparable; " +
                     "the budget went on advancing the test clock, not on the box"
             ceilingMs == null -> "elapsed $elapsed vs ceiling $ceiling"
@@ -203,10 +261,146 @@ object TimeoutShape {
                 "elapsed $elapsed vs ceiling $ceiling (${Math.round(elapsedMs / ceilingMs * 100)}%)" +
                     "  ← slow box or wedge?"
         }
+        val slept = if (virtual) null else
+            hostSleep(budgetStart(result.startTime, result.endTime, ceilingMs), result.endTime)
         return buildString {
             appendLine("TIMEOUT-SHAPED FAILURE  $qualifiedName — $budget")
+            if (slept != null) appendLine(sleepNote(slept))
             appendLine("    ${describe(failure.details.className, failure.details.message)}")
             append("    full stack + per-test timings: $resultsDir")
+        }
+    }
+
+    // ── Host sleep (#3901) — see "The host slept" in the header above ──
+
+    /** Time the host spent asleep inside a window, and in how many separate spells. */
+    class HostSleep(val millis: Long, val spells: Int) {
+        override fun toString(): String = "HostSleep(${millis}ms, $spells spells)"
+        override fun equals(other: Any?): Boolean =
+            other is HostSleep && other.millis == millis && other.spells == spells
+        override fun hashCode(): Int = millis.hashCode() * 31 + spells
+    }
+
+    /**
+     * Where the window to search for sleep starts: the recorded start, or [ceilingMs] before the
+     * recorded end when that is earlier. A budget that tripped at `end` began at least its ceiling
+     * before, on any clock that runs no faster than the wall, so the widened window never reaches
+     * outside the budget. It matters on Kotlin/Native, whose recorded start can be the moment a line
+     * reached Gradle rather than the moment the test began.
+     */
+    fun budgetStart(startMs: Long, endMs: Long, ceilingMs: Double?): Long =
+        if (ceilingMs == null) startMs else minOf(startMs, endMs - ceilingMs.toLong())
+
+    /**
+     * One `pmset -g log` line: the timestamp with its UTC offset, the event-type column, then the
+     * details. The type is padded with spaces and ended by a tab; a copy off a terminal has only the
+     * spaces, so either ends it. The lazy type stops at the first gap, so `Wake Requests` stays one
+     * type instead of reading as a `Wake`.
+     */
+    private val PMSET_EVENT =
+        Regex("""^(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d [-+]\d{4}) (\S+(?: \S+)*?)(?: *\t| {2,})(.*)$""")
+
+    private val PMSET_TIME =
+        java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss Z", java.util.Locale.ROOT)
+
+    /**
+     * How long the host slept between [fromMs] and [toMs] (epoch milliseconds), read from the lines
+     * of `pmset -g log`; null when under a second. A `Sleep` event starts a spell unless its details
+     * say `Entering DarkWake`; a `Wake` or `DarkWake` ends it. A dark wake counts as AWAKE: the CPU
+     * runs and so do the build and its tests. Every other event type is ignored. A spell still open
+     * at the end of the log is clipped at [toMs].
+     */
+    fun hostSleep(pmsetLog: Sequence<String>, fromMs: Long, toMs: Long): HostSleep? {
+        val events = pmsetLog.mapNotNull { line ->
+            val (time, type, details) = PMSET_EVENT.matchEntire(line)?.destructured ?: return@mapNotNull null
+            val asleep = when (type) {
+                "Sleep" -> !details.startsWith("Entering DarkWake")
+                "Wake", "DarkWake" -> false
+                else -> return@mapNotNull null
+            }
+            java.time.OffsetDateTime.parse(time, PMSET_TIME).toInstant().toEpochMilli() to asleep
+        }.sortedBy { it.first } // stable: events logged in the same second keep the log's order
+        var asleepSince: Long? = null
+        var total = 0L
+        var spells = 0
+        fun wake(at: Long) {
+            val since = asleepSince ?: return
+            val overlap = minOf(at, toMs) - maxOf(since, fromMs)
+            if (overlap > 0) {
+                total += overlap
+                spells++
+            }
+            asleepSince = null
+        }
+        for ((at, asleep) in events) {
+            if (!asleep) wake(at) else if (asleepSince == null) asleepSince = at
+        }
+        wake(toMs)
+        return if (total >= 1_000) HostSleep(total, spells) else null
+    }
+
+    /** `1h 2m 3s`, `25m 2s`, `29s` — whole seconds, largest unit first. */
+    fun formatDuration(millis: Long): String {
+        val seconds = millis / 1_000
+        val (h, m, s) = Triple(seconds / 3_600, seconds % 3_600 / 60, seconds % 60)
+        return when {
+            h > 0 -> "${h}h ${m}m ${s}s"
+            m > 0 -> "${m}m ${s}s"
+            else -> "${s}s"
+        }
+    }
+
+    /** The line [render] adds when the host slept during the budget. */
+    fun sleepNote(slept: HostSleep): String {
+        val spells = if (slept.spells > 1) ", ${slept.spells} spells" else ""
+        return "    host slept ${formatDuration(slept.millis)} during this test (pmset$spells): " +
+            "wall-clock budgets are not meaningful here"
+    }
+}
+
+/**
+ * Reads `pmset -g log` for [TimeoutShape.hostSleep], and only when a timeout-shaped failure is being
+ * rendered. Off macOS, or when `pmset` is missing, fails, or outlasts [TIMEOUT_SECONDS], the answer
+ * is null and the block prints as it always did; nothing here can fail the build or the test task.
+ * Runs at execution time from a test listener, so the configuration cache never sees the process.
+ */
+object PmsetHostSleep {
+    private const val PMSET = "/usr/bin/pmset"
+    private const val TIMEOUT_SECONDS = 10L
+    private val logger = Logging.getLogger("kuilt.timeout-shape")
+
+    fun during(fromMs: Long, toMs: Long): TimeoutShape.HostSleep? {
+        if (!System.getProperty("os.name").orEmpty().startsWith("Mac")) return null
+        if (!java.io.File(PMSET).canExecute()) return null
+        // To a file rather than a pipe: `pmset -g log` writes megabytes, and a pipe nobody drains
+        // while waiting would block it until the timeout.
+        var out: java.io.File? = null
+        return try {
+            val file = java.io.File.createTempFile("kuilt-pmset-", ".log").also { out = it }
+            val process = ProcessBuilder(PMSET, "-g", "log")
+                .redirectOutput(file)
+                .redirectError(ProcessBuilder.Redirect.DISCARD)
+                .start()
+            when {
+                !process.waitFor(TIMEOUT_SECONDS, java.util.concurrent.TimeUnit.SECONDS) -> {
+                    process.destroyForcibly()
+                    logger.info("pmset -g log took over ${TIMEOUT_SECONDS}s; no host-sleep note")
+                    null
+                }
+                process.exitValue() != 0 -> {
+                    logger.info("pmset -g log exited ${process.exitValue()}; no host-sleep note")
+                    null
+                }
+                else -> file.useLines { TimeoutShape.hostSleep(it, fromMs, toMs) }
+            }
+        } catch (e: InterruptedException) {
+            Thread.currentThread().interrupt()
+            null
+        } catch (e: Exception) {
+            logger.info("pmset -g log unreadable ($e); no host-sleep note")
+            null
+        } finally {
+            out?.delete()
         }
     }
 }
@@ -222,8 +416,128 @@ class TimeoutShapedFailureReporter(private val resultsDir: Provider<String>) : T
         val qualifiedName = listOfNotNull(testDescriptor.className, testDescriptor.name).joinToString(".")
         // The DIRECTORY, never a constructed file name: the results XML is `TEST-<class>.xml` on the
         // JVM but `TEST-<task>.<class>.xml` on Kotlin/Native, and a wrong path is worse than none.
-        val block = TimeoutShape.render(qualifiedName, result, resultsDir.get()) ?: return
+        val block = TimeoutShape.render(qualifiedName, result, resultsDir.get(), PmsetHostSleep::during) ?: return
         Logging.getLogger("kuilt.timeout-shape").lifecycle(block)
+    }
+}
+
+// The host-sleep note's POSITIVE CONTROL (#3901), run by `verifyTimeoutShapeHostSleep` below and so
+// by `rootGuards`. In the task rather than a test source set for the reason
+// `ConstructionLaunchControls` gives: nothing can compile against this script but the script.
+//
+// The fixture is `pmset -g log` from the run #3888 came from, 2026-11-30 13:41–14:29 -0500, copied
+// from `pmset -g log | grep -E '^2026-11-30 1[34]:'` keeping the `Sleep`, `Wake` and `DarkWake`
+// lines and two of its nine `Wake Requests` lines, the ones that land inside a sleep: misread as a
+// `Wake`, either would end that sleep early and cut the run's total. The tab after the type column
+// is shown as a space, as a terminal shows it, and trailing padding is trimmed; the `realTab` arm
+// puts the tab back.
+//
+// The expected values were computed outside this code, by a separate Python reading of the same
+// lines, not by hand and not by this parser.
+object TimeoutShapeControls {
+    private val log = """
+            2026-11-30 13:47:11 -0500 Sleep                Entering DarkWake state due to 'Clamshell Sleep':TCPKeepAlive=active Using AC (Charge:100%)
+            2026-11-30 13:47:16 -0500 Sleep                Entering Sleep state due to 'Clamshell Sleep':TCPKeepAlive=active Using Batt (Charge:100%) 383 secs
+            2026-11-30 13:47:16 -0500 Wake Requests        [process=mDNSResponder request=Maintenance deltaSecs=7199 wakeAt=2026-11-30 15:47:16 info="upkeep wake"] [process=dasd request=SleepService deltaSecs=981 wakeAt=2026-11-30 14:03:38 info="com.apple.dasd:501:com.apple.intelligenceflow.toolbox.update.fastpass"] [process=powerd request=TCPKATurnOff deltaSecs=316859 wakeAt=2026-12-04 05:48:16] [process=powerd request=CSPNEvaluation deltaSecs=7254 wakeAt=2026-11-30 15:48:11] [*process=powerd request=UserWake deltaSecs=594 wakeAt=2026-11-30 13:57:11 info="com.apple.alarm.user-invisible-com.apple.acmd.alarm,549"]
+            2026-11-30 13:53:39 -0500 DarkWake             DarkWake from Deep Idle [CDNP] : due to smc.sysState.Wake(0x70070000) wifibt SMC.OutboxNotEmpty/ Using BATT (Charge:100%) 45 secs
+            2026-11-30 13:54:24 -0500 Sleep                Entering Sleep state due to 'Maintenance Sleep':TCPKeepAlive=active Using Batt (Charge:100%) 167 secs
+            2026-11-30 13:57:11 -0500 DarkWake             DarkWake from Deep Idle [CDNP] : due to NUB.SPMI0Sw3IRQ nub-spmi0.0x02 rtc/Maintenance Using BATT (Charge:100%) 45 secs
+            2026-11-30 13:57:56 -0500 Sleep                Entering Sleep state due to 'Maintenance Sleep':TCPKeepAlive=active Using Batt (Charge:100%) 129 secs
+            2026-11-30 14:00:05 -0500 DarkWake             DarkWake from Deep Idle [CDNP] : due to smc.sysState.Wake(0x70070000) wifibt SMC.OutboxNotEmpty/ Using BATT (Charge:100%) 45 secs
+            2026-11-30 14:00:50 -0500 Sleep                Entering Sleep state due to 'Maintenance Sleep':TCPKeepAlive=active Using Batt (Charge:100%) 18 secs
+            2026-11-30 14:01:08 -0500 DarkWake             DarkWake from Deep Idle [CDNP] : due to smc.sysState.Wake(0x70070000) wifibt SMC.OutboxNotEmpty/ Using BATT (Charge:100%) 45 secs
+            2026-11-30 14:01:53 -0500 Sleep                Entering Sleep state due to 'Maintenance Sleep':TCPKeepAlive=active Using Batt (Charge:100%) 61 secs
+            2026-11-30 14:02:54 -0500 DarkWake             DarkWake from Deep Idle [CDNP] : due to smc.sysState.Wake(0x70070000) wifibt SMC.OutboxNotEmpty/ Using BATT (Charge:100%) 45 secs
+            2026-11-30 14:03:39 -0500 Sleep                Entering Sleep state due to 'Maintenance Sleep':TCPKeepAlive=active Using Batt (Charge:100%) 674 secs
+            2026-11-30 14:14:53 -0500 DarkWake             DarkWake from Deep Idle [CDNP] : due to smc.sysState.Wake(0x70070000) wifibt SMC.OutboxNotEmpty/ Using BATT (Charge:100%) 132 secs
+            2026-11-30 14:17:05 -0500 Sleep                Entering Sleep state due to 'Maintenance Sleep':TCPKeepAlive=active Using Batt (Charge:100%) 36 secs
+            2026-11-30 14:17:41 -0500 DarkWake             DarkWake from Deep Idle [CDNP] : due to smc.sysState.Wake(0x70070000) wifibt SMC.OutboxNotEmpty/ Using BATT (Charge:100%) 45 secs
+            2026-11-30 14:18:26 -0500 Sleep                Entering Sleep state due to 'Maintenance Sleep':TCPKeepAlive=active Using Batt (Charge:100%) 8 secs
+            2026-11-30 14:18:34 -0500 DarkWake             DarkWake from Deep Idle [CDNP] : due to smc.sysState.Wake(0x70070000) wifibt SMC.OutboxNotEmpty/ Using BATT (Charge:100%) 45 secs
+            2026-11-30 14:19:19 -0500 Sleep                Entering Sleep state due to 'Maintenance Sleep':TCPKeepAlive=active Using Batt (Charge:100%) 26 secs
+            2026-11-30 14:19:20 -0500 Wake Requests        [process=mDNSResponder request=Maintenance deltaSecs=7199 wakeAt=2026-11-30 16:19:19 info="upkeep wake"] [*process=dasd request=SleepService deltaSecs=973 wakeAt=2026-11-30 14:35:33 info="com.apple.dasd:501:com.apple.intelligenceflow.toolbox.update.fastpass"] [process=powerd request=TCPKATurnOff deltaSecs=314936 wakeAt=2026-12-04 05:48:16] [process=powerd request=CSPNEvaluation deltaSecs=5331 wakeAt=2026-11-30 15:48:11] [process=powerd request=UserWake deltaSecs=1670 wakeAt=2026-11-30 14:47:10 info="com.apple.alarm.user-invisible-com.apple.acmd.alarm,549"]
+            2026-11-30 14:19:45 -0500 DarkWake             DarkWake from Deep Idle [CDNP] : due to smc.sysState.Wake(0x70070000) wifibt SMC.OutboxNotEmpty/ Using BATT (Charge:100%) 10 secs
+            2026-11-30 14:19:55 -0500 Wake                 DarkWake to FullWake from Deep Idle [CDNVA] : due to HID Activity Using BATT (Charge:100%)
+    """.trimIndent()
+
+    /** The same lines as `pmset` writes them, the type column ended by a tab. */
+    private val realTab = log.lines().joinToString("\n") {
+        it.replaceFirst(Regex("""^(.{25} \S+(?: \S+)?) {2,}"""), "$1\t")
+    }
+
+    /** Epoch milliseconds for a time on 2026-11-30 at -0500, parsed as ISO rather than as pmset's. */
+    private fun at(hms: String): Long = java.time.OffsetDateTime.parse("2026-11-30T$hms-05:00").toInstant().toEpochMilli()
+
+    private fun slept(text: String, from: String, to: String) = TimeoutShape.hostSleep(text.lineSequence(), at(from), at(to))
+
+    private val identityEnd = at("14:19:47")
+    private val identityStart = identityEnd - 1_007
+
+    private val cases: List<Triple<String, Any?, Any?>> get() = listOf(
+        Triple("the #3888 run, 13:41:43–14:29:48", slept(log, "13:41:43", "14:29:48"), TimeoutShape.HostSleep(1_502_000, 9)),
+        Triple("the realTab rig put a tab on every line", realTab.count { it == '\t' }, log.lines().size),
+        Triple("the #3888 run with real tabs", slept(realTab, "13:41:43", "14:29:48"), TimeoutShape.HostSleep(1_502_000, 9)),
+        Triple("before the lid closed, 13:41:43–13:47:10", slept(log, "13:41:43", "13:47:10"), null),
+        Triple("wholly inside one sleep, 14:05:00–14:10:00", slept(log, "14:05:00", "14:10:00"), TimeoutShape.HostSleep(300_000, 1)),
+        Triple("wholly inside a dark wake, 14:15:00–14:17:00", slept(log, "14:15:00", "14:17:00"), null),
+        Triple("a Sleep line entering DarkWake is awake, 13:47:11–13:47:16", slept(log, "13:47:11", "13:47:16"), null),
+        Triple(
+            "a sleep still open at the end of the log is clipped at the window's end",
+            slept(log.lines().takeWhile { !it.startsWith("2026-11-30 14:19:45") }.joinToString("\n"), "14:19:00", "14:19:30"),
+            TimeoutShape.HostSleep(11_000, 1),
+        ),
+        Triple(
+            "a recorded 1.007 s that began after the wake, widened by its 30 s ceiling",
+            TimeoutShape.hostSleep(log.lineSequence(), TimeoutShape.budgetStart(identityStart, identityEnd, 30_000.0), identityEnd),
+            TimeoutShape.HostSleep(26_000, 1),
+        ),
+        Triple(
+            "the same recorded 1.007 s, not widened",
+            TimeoutShape.hostSleep(log.lineSequence(), identityStart, identityEnd),
+            null,
+        ),
+        Triple("budgetStart keeps a recorded start already earlier than end - ceiling", TimeoutShape.budgetStart(0, 383_100, 60_000.0), 0L),
+        Triple("budgetStart without a ceiling", TimeoutShape.budgetStart(5, 10, null), 5L),
+        Triple("text that is not a pmset log", TimeoutShape.hostSleep("BUILD FAILED in 48m 5s".lineSequence(), 0, Long.MAX_VALUE), null),
+        Triple(
+            "the note for the #3888 run",
+            TimeoutShape.sleepNote(TimeoutShape.HostSleep(1_502_000, 9)),
+            "    host slept 25m 2s during this test (pmset, 9 spells): wall-clock budgets are not meaningful here",
+        ),
+        Triple(
+            "the note for one spell over an hour",
+            TimeoutShape.sleepNote(TimeoutShape.HostSleep(3_723_000, 1)),
+            "    host slept 1h 2m 3s during this test (pmset): wall-clock budgets are not meaningful here",
+        ),
+    )
+
+    fun failures(): List<String> = cases.mapNotNull { (name, actual, expected) ->
+        if (actual == expected) null else "$name — expected $expected, got $actual"
+    }
+
+    val arms: Int get() = cases.size
+}
+
+val verifyTimeoutShapeHostSleep by tasks.registering {
+    group = "verification"
+    description = "Replays the 2026-11-30 pmset log through the timeout reporter's host-sleep note (#3901)."
+    // No inputs: the fixture and the code under test are both this script, which Gradle already folds
+    // into the task's implementation hash. The stamp is what lets it be UP-TO-DATE (see "Guard plumbing").
+    val stamp = layout.buildDirectory.file("verification/verify-timeout-shape-host-sleep.ok")
+    outputs.file(stamp)
+    outputs.cacheIf { true }
+    doLast {
+        val failures = TimeoutShapeControls.failures()
+        if (failures.isNotEmpty()) {
+            error(
+                "The timeout reporter's host-sleep note does not agree with its positive control (#3901), " +
+                    "so a host that slept would read as a slow box or a wedge again:\n  " +
+                    failures.joinToString("\n  "),
+            )
+        }
+        val out = stamp.get().asFile
+        out.parentFile.mkdirs()
+        out.writeText("positive control agreed on all ${TimeoutShapeControls.arms} arms\n")
     }
 }
 
@@ -280,7 +594,7 @@ class TimeoutShapedFailureReporter(private val resultsDir: Provider<String>) : T
 // probe directory is.
 //
 // SCOPE THE INVOCATION to the guard under test. Task-level guards never pre-empt one another, but
-// they do all report: a probe module reds `verifyModuleTable` (it has no CLAUDE.md row) whatever
+// they do all report: a probe module reds `verifyModuleTable` (it has no AGENTS.md row) whatever
 // else you were proving, so `./gradlew build` hands back two reds of which one is noise.
 //
 // The complementary receipt needs no probe at all — REMOVE an `include`. Nothing pre-empts a module
@@ -982,6 +1296,238 @@ val forbidPortProbeRebind by tasks.registering {
     }
 }
 
+// Guard: forbid a test server that binds the wildcard by default and is dialled over loopback
+// (#3783; the mechanism is #3754, the first two sites were fixed by #3774).
+//
+//     embeddedServer(Netty, port = 0) { … }        // Ktor's default host is "0.0.0.0"
+//     …dial ws://localhost:$port/…                  // or 127.0.0.1
+//
+// On macOS a second socket may bind `127.0.0.1:P` while this server holds `*:P`: Java sets
+// `SO_REUSEADDR`, and BSD then lets the more specific address share the port. That socket takes
+// every loopback dial to `P`, `localhost` included, and the test's handshake gets a 404 or sees the
+// connection close, with nothing in either error naming the listener that answered. Binding
+// `127.0.0.1` holds the exact address the thief needs, so the thief's bind fails instead
+// (`assertLoopbackThiefRefused` in `:kuilt-websocket`'s jvmTest is the receipt).
+//
+// WHAT IT FLAGS: a test-source `embeddedServer(` whose OWN argument list (up to its matching `)`,
+// so a `configure = { … }` block counts and the trailing module lambda does not) says `port = 0`
+// and names no `host =`. `configure = { tapTlsConnector(identity, port = 0) }` is caught, because
+// that connector's `host` defaults to the wildcard too; `connector { this.host = h; this.port = 0 }`
+// is cleared by its `host =`.
+//
+// WHY LEXICAL, per AGENTS.md § Remedy shape. The default that causes the exposure lives in a
+// third-party signature (Ktor's `embeddedServer(…, host: String = "0.0.0.0", …)`), so no kuilt type
+// can change it. A type was considered and rejected: a test-support `loopbackServer(…)` wrapper
+// would need a JVM test-fixture module shared by six modules (`:kuilt-websocket`, `:kuilt-mdns`,
+// `:kuilt-cluster`, `:kuilt-otel-otlp`, `:kuilt-warp`, `:examples`), and its signature would have
+// to carry everything the sites pass through today (TLS connectors, post-start route mounting). It
+// still would not be enforced: nothing stops a test calling `embeddedServer(` directly, so the
+// wrapper needs this same lexical ban on the raw call. It moves the scan without removing it. A
+// type-resolving linter could check the resolved `host` argument, but there is none (#2540).
+//
+// THE ESCAPE HATCH is a line-tight marker with a MANDATORY reason, on the `embeddedServer(` line or
+// the line above, for a server that must be reachable off loopback:
+//
+//     // ALLOW-wildcardBind: advertised over real multicast at the host's LAN address
+//
+// An EMPTY reason is itself a violation.
+//
+// THE POSITIVE CONTROL is `WildcardBindScanner.selfTestFailures()`, run on every execution before
+// the tree is scanned. Its arms red the shapes above and clear the near misses, so a scanner that
+// stops matching fails loudly rather than going green by absence.
+//
+// KNOWN COVERAGE EDGES, stated rather than found later:
+//   * An explicit `host =` of ANY value clears the site, the wildcard included
+//     (`HandshakeForensicsTest`'s steal arm passes `host = host`, whose default is "0.0.0.0", on
+//     purpose). The guard catches the DEFAULT, the bind nobody chose; a spelled-out wildcard is a
+//     choice a reviewer can see.
+//   * A positional port (`embeddedServer(Netty, 0)`) and a port held in a variable are not seen.
+//   * A `host =` ANYWHERE in the argument list clears the site, even inside a nested lambda that
+//     belongs to a different call (`configure = { foo(host = "x") }`, or a module lambda reading
+//     `val host = call.request.host()`).
+//   * Explicit type arguments (`embeddedServer<…>(Netty, port = 0)`) evade the call regex.
+//   * A trailing marker on line N also clears a call on line N+1.
+//   * Other listeners are not seen: a raw `ServerSocket(0)` (the loopback proxies bind one), a
+//     Ktor `aSocket(…).bind()`, and production servers a test starts through a kuilt API
+//     (`KtorRoomHost`, `ServerCluster`).
+//   * Production `*Main` sources are not scanned: a relay that binds the wildcard is correct there.
+//   * `:spike`, `build-logic/` and `*.kts` are unscanned, as with every sibling guard.
+object WildcardBindScanner {
+    /** One flagged call: its 1-based [line], and its marker's reason (`null` with no marker, `""` blank). */
+    data class Site(val line: Int, val reason: String?)
+
+    private val call = Regex("""\bembeddedServer\s*\(""")
+    private val portZero = Regex("""\bport\s*=\s*0(?![\w.])""")
+    private val hostArg = Regex("""\bhost\s*=(?!=)""")
+    private val marker = Regex("""//\s*ALLOW-wildcardBind:(.*)""")
+
+    /** Every `embeddedServer(` in [raw] whose own argument list says `port = 0` and names no `host`. */
+    fun sites(raw: String): List<Site> {
+        val code = KotlinCodeScanner.stripNonCode(raw)
+        val rawLines = raw.lines()
+        return call.findAll(code).mapNotNull { match ->
+            val open = match.range.last
+            val args = code.substring(open + 1, closingParen(code, open))
+            if (!portZero.containsMatchIn(args) || hostArg.containsMatchIn(args)) return@mapNotNull null
+            // `stripNonCode` keeps newlines, so a line in the stripped text is the same line in the
+            // raw text, where the marker (a comment) still is.
+            val line = code.take(match.range.first).count { it == '\n' } + 1
+            val reasons = listOfNotNull(rawLines.getOrNull(line - 1), rawLines.getOrNull(line - 2))
+                .mapNotNull { marker.find(it)?.groupValues?.get(1)?.trim() }
+            Site(line, reasons.firstOrNull { it.isNotEmpty() } ?: reasons.firstOrNull())
+        }.toList()
+    }
+
+    private fun closingParen(code: String, open: Int): Int {
+        var depth = 0
+        for (k in open until code.length) {
+            when (code[k]) {
+                '(', '[', '{' -> depth++
+                ')', ']', '}' -> if (--depth == 0) return k
+            }
+        }
+        return code.length
+    }
+
+    // Each arm: a source, and the sites it must yield as (line, reason).
+    private val cases: List<Triple<String, String, List<Pair<Int, String?>>>> = listOf(
+        Triple("the default wildcard", "val s = embeddedServer(Netty, port = 0) { }\n", listOf(1 to null)),
+        Triple(
+            "a multi-line call",
+            "val s = embeddedServer(\n    Netty,\n    port = 0,\n) { }\n",
+            listOf(1 to null),
+        ),
+        Triple(
+            "a TLS connector whose host defaults to the wildcard",
+            "val s = embeddedServer(Netty, configure = { tapTlsConnector(id, port = 0) }) { }\n",
+            listOf(1 to null),
+        ),
+        Triple("an explicit host", "val s = embeddedServer(Netty, port = 0, host = \"127.0.0.1\") { }\n", emptyList()),
+        Triple(
+            "a connector that sets its host",
+            "val s = embeddedServer(Netty, configure = { connector { this.host = h; this.port = 0 } }) { }\n",
+            emptyList(),
+        ),
+        Triple(
+            "a host in the module lambda does not clear the bind",
+            "val s = embeddedServer(Netty, port = 0) { val host = \"x\" }\n",
+            listOf(1 to null),
+        ),
+        Triple(
+            "a port 0 in the module lambda is not the bind",
+            "val s = embeddedServer(Netty, port = 8080) { val port = 0 }\n",
+            emptyList(),
+        ),
+        Triple("a fixed port", "val s = embeddedServer(Netty, port = 8080) { }\n", emptyList()),
+        Triple(
+            "a comparison is not a host argument",
+            "val s = embeddedServer(Netty, port = 0, watchPaths = listOf(if (host == a) \"x\" else \"y\")) { }\n",
+            listOf(1 to null),
+        ),
+        Triple(
+            "a marker with a reason, on the line above",
+            "// ALLOW-wildcardBind: advertised over multicast\nval s = embeddedServer(Netty, port = 0) { }\n",
+            listOf(2 to "advertised over multicast"),
+        ),
+        Triple(
+            "a trailing marker with a reason",
+            "val s = embeddedServer(Netty, port = 0) { } // ALLOW-wildcardBind: LAN peers dial it\n",
+            listOf(1 to "LAN peers dial it"),
+        ),
+        Triple(
+            "a reasonless marker",
+            "// ALLOW-wildcardBind:\nval s = embeddedServer(Netty, port = 0) { }\n",
+            listOf(2 to ""),
+        ),
+        Triple(
+            "a marker two lines up is not line-tight",
+            "// ALLOW-wildcardBind: too far away\n\nval s = embeddedServer(Netty, port = 0) { }\n",
+            listOf(3 to null),
+        ),
+        Triple("KDoc naming the call", "/** `embeddedServer(Netty, port = 0)` binds the wildcard. */\nval n = 1\n", emptyList()),
+        Triple("a string naming the call", "val s = \"embeddedServer(Netty, port = 0)\"\n", emptyList()),
+    )
+
+    fun selfTestFailures(): List<String> = cases.mapNotNull { (name, source, expected) ->
+        val actual = sites(source).map { it.line to it.reason }
+        if (actual == expected) null else "$name — expected $expected, got $actual"
+    }
+
+    val arms: Int get() = cases.size
+}
+
+val forbidWildcardBoundTestServer by tasks.registering {
+    group = "verification"
+    description = "Fails if a test embeddedServer binds port 0 on Ktor's default wildcard host without an ALLOW-wildcardBind marker (#3783)."
+    // Both test-source layouts: the KMP `src/<target>Test/` and the plain-JVM `src/test/` (`:examples`).
+    val sources = kotlinSourcesIn(
+        subprojects.map { it.projectDir.resolve("src") },
+        listOf("*Test/**/*.kt", "test/**/*.kt"),
+    )
+    inputs.files(sources).withPropertyName("kotlinTestSources")
+        .withPathSensitivity(PathSensitivity.RELATIVE)
+    // See "Guard plumbing" above: the stamp is what makes UP-TO-DATE possible (#1827). The verdict is
+    // a pure function of file contents (the markers live in the sources), so a RELATIVE fingerprint
+    // hit genuinely means "this exact source was verified".
+    val stamp = layout.buildDirectory.file("verification/forbid-wildcard-bound-test-server.ok")
+    outputs.file(stamp)
+    outputs.cacheIf { true }
+    val rootPath = rootDir
+    doLast {
+        val selfTest = WildcardBindScanner.selfTestFailures()
+        if (selfTest.isNotEmpty()) {
+            error(
+                "The wildcard-bind scanner does not agree with its own positive control, so this " +
+                    "guard's verdict, in EITHER direction, means nothing:\n  " + selfTest.joinToString("\n  "),
+            )
+        }
+        val unmarked = mutableListOf<String>()
+        val reasonless = mutableListOf<String>()
+        var marked = 0
+        sources.files.sortedBy { it.invariantSeparatorsPath }.forEach { file ->
+            val raw = file.readText()
+            if ("embeddedServer" !in raw) return@forEach
+            val rawLines = raw.lines()
+            WildcardBindScanner.sites(raw).forEach { site ->
+                val where = "${file.relativeTo(rootPath)}:${site.line}  " +
+                    rawLines.getOrElse(site.line - 1) { "" }.trim()
+                when {
+                    site.reason == null -> unmarked += where
+                    site.reason.isEmpty() -> reasonless += where
+                    else -> marked++
+                }
+            }
+        }
+        if (unmarked.isNotEmpty() || reasonless.isNotEmpty()) {
+            val detail = buildString {
+                if (unmarked.isNotEmpty()) append("\n  ").append(unmarked.joinToString("\n  "))
+                if (reasonless.isNotEmpty()) {
+                    append("\n\n  An `// ALLOW-wildcardBind:` marker with an EMPTY reason is itself a ")
+                    append("violation. Say why this server must be reachable off loopback:\n  ")
+                    append(reasonless.joinToString("\n  "))
+                }
+            }
+            error(
+                "A test server binds port 0 on Ktor's default host, the wildcard (#3783). On macOS a " +
+                    "socket bound to 127.0.0.1 on the same port then takes every loopback dial, and the " +
+                    "test's handshake gets a 404 or a closed connection from a listener it never named " +
+                    "(#3754). Bind loopback and dial that same address:\n" +
+                    "      embeddedServer(Netty, port = 0, host = \"127.0.0.1\") { … }   // dial ws://127.0.0.1:\$port/…\n" +
+                    "  If the server must be reachable off loopback (a LAN or multicast advertisement), " +
+                    "say so on this line or the line above:\n" +
+                    "      // ALLOW-wildcardBind: <why a peer dials it at a non-loopback address>" +
+                    detail,
+            )
+        }
+        val out = stamp.get().asFile
+        out.parentFile.mkdirs()
+        out.writeText(
+            "ok — ${sources.files.size} Kotlin test sources scanned, $marked marked wildcard bind(s); " +
+                "positive control agreed on all ${WildcardBindScanner.arms} arms\n",
+        )
+    }
+}
+
 // Guard: forbid declaring a KMP target you have no source for (#1014).
 //
 // A module that applies `kuilt.kmp-library` gets the full target set (jvm, android,
@@ -1082,6 +1628,483 @@ val forbidSourcelessKmpTarget by tasks.registering {
     }
 }
 
+// Guard: a module's public API names no type from a sibling it does not export to its consumers (#3895).
+//
+// `KtorRoomHost`, `NwRoomHost` and `MultipeerRoomHost` are each a `RoomHost`, a `:kuilt-session` type,
+// yet their modules depended on `:kuilt-session` as `implementation`. Each module compiled. Its
+// CONSUMER did not: an `implementation` edge stays off the consumer's compile classpath, so the first
+// app to call `KtorRoomHost` got "cannot access class RoomHost". #3870 and #3894 fixed ten of these by
+// hand, all found by one ad-hoc scan; this is that scan made permanent.
+//
+// THE PROPERTY, per published target of a module A: every class a sibling X declares that A's ABI dump
+// names must come from an X that A's consumer-facing compile variant (`*ApiElements`) carries.
+//
+// HOW EACH HALF IS READ — neither is a source scan.
+//   * Dependencies come from Gradle's own model, in `gradle.projectsEvaluated` (the same timing
+//     `forbidSourcelessKmpTarget` needs, for the same reason). For each target's main compilation —
+//     `release` for Android — "on A's compile classpath" is the project dependencies anywhere in the
+//     compile configuration's `hierarchy`, and "exported" is those in the target's `*ApiElements`
+//     hierarchy (AGP's `releaseApiElements` for Android). The verdict is what a consumer resolves,
+//     not what a build script says, so it covers a convention plugin's `add(…)`, a top-level
+//     `dependencies {}` block and every notation, with no configuration-name table to rot. One
+//     consequence is deliberate: KGP's native `*ApiElements` carry `implementation` dependencies too
+//     (a Kotlin/Native consumer needs every transitive klib), so an `implementation` edge that only
+//     native targets see is exported and is not a leak. The wasmJs, JVM and Android variants carry
+//     `api` only.
+//   * The public surface comes from the committed ABI dumps (`api/jvm`, `api/android`, `*.klib.api`),
+//     which `checkKotlinAbi` holds equal to the compiled code. All three are read: the JVM and Android
+//     dumps erase value classes and generic arguments (`ReplicaId` and `Flow<Seam>` appear only in the
+//     klib dump), while a JVM- and Android-only module has no klib dump at all. The only lexical step
+//     is reading those machine-written files, through `ApiLeakScanner` below.
+//
+// WHY THIS TIER (AGENTS.md § Remedy shape).
+//   * Not type-shaped. Kotlin's visibility has no notion of dependency scope: the compiler accepts a
+//     public signature naming an `implementation` dependency's type, and the failure lands in another
+//     build, the consumer's.
+//   * A type-resolving tool exists and was rejected: the dependency-analysis plugin reports exactly
+//     "should be api", but it does not configure on this KMP + AGP graph and reads JVM bytecode only,
+//     which is blind to the klib-only cases above.
+//   * The property itself — compile a synthetic consumer of every module against its published
+//     variants — would cost a compilation per module per target on every build. Two compiler- and
+//     Gradle-produced records compared offline cost milliseconds.
+//
+// A TRANSITIVE ROUTE DOES NOT EXCUSE A LEAK. If A exports B and B exports X, A's consumers can compile
+// against X even though A declares X `implementation`. This guard still reds, and says so in the
+// message. A's dump is A's promise; if B later stops exporting X, A's consumers break in a PR that
+// never touched A. The fix is one word in the module whose dump names the type.
+//
+// THE POSITIVE CONTROL, run on every execution before the verdict, has two halves.
+//   * `ApiLeakScanner.selfTestFailures()`: the dump reader must find a sibling type in each shape a
+//     dump writes it (descriptor, array, supertype list, value class, generic argument, generic
+//     declaration, nested reference) and must not find it in the near misses (a longer name, a
+//     signature comment).
+//   * A mirror on the real tree. Every EXPORTED edge is fed through the same matcher as if it were
+//     `implementation`, and for each dump kind (jvm, android, klib) at least one must come back
+//     naming types, so the guard would red. This proves on real data, every run, that the Gradle read
+//     returned edges and the dump reader recognises each format. A planted flip of `:kuilt-quilter`'s
+//     `api(project(":kuilt-crdt"))` to `implementation` reds in all three dumps: two classes in the
+//     JVM and Android dumps, nine in the klib dump, among them the value class `ReplicaId` and the
+//     generic classes `Rga` and `Fugue`, which only the klib dump shows (receipt in #3895's PR).
+//
+// THE FLOORS, each a red rather than a quiet skip: a module with committed dumps that is not a KMP
+// module, a target of an unknown platform type, a target whose main compilation or `*ApiElements`
+// configuration cannot be found, a dump file missing for a kind A or X publishes, and a dump line
+// that starts like a class declaration but yields no name (`unreadDeclarations`). That last one is
+// not hypothetical: this reader's first version, and the scan in #3895, missed all 124 generic klib
+// classes, because a klib dump writes the type parameters before the name, and nothing said so.
+//
+// WHAT IT DOES NOT SEE, stated rather than found later:
+//   * External libraries (coroutines, serialization, Ktor). Out of scope per #3895: they reach
+//     consumers through `:kuilt-core`'s `api` today, and checking them needs a class index of the
+//     external jars rather than of sibling dumps.
+//   * A sibling type used only as a generic argument, or a sibling value class, in a JVM- and
+//     Android-only module: those dumps erase generics and `@JvmInline` value classes (a `ReplicaId`
+//     parameter is written as its underlying `String`), and the module has no klib dump to fall back on.
+//   * Anything a dump does not render, such as most annotations.
+//   * Modules with no committed dumps (`:kuilt-scale`, `:kuilt-otel-bench`, the demos): they publish
+//     no API to break.
+//   * The klib dump merges native and wasm declarations. A sibling named only in an Apple-only
+//     declaration, through an edge that wasmJs does not export, is reported although no wasm consumer
+//     could hit it. That errs red, and the fix (`api`) is harmless.
+object ApiLeakScanner {
+    private val jvmDeclarationKeyword = Regex("""^(?:[a-z]+ )*(?:class|interface) """)
+    private val jvmDeclaration = Regex("""^(?:[a-z]+ )*(?:class|interface) ([\w/$]+/[\w$]+)(?: |$)""")
+    // A descriptor packs primitive codes and array brackets straight onto the next class reference
+    // (`(ILus/x/Seam;)V`, `([BLus/x/Seam;)`, `;JJJLus/…`), so the whole `[ZBCSIJFD]*L` prefix is
+    // skipped, not just an `L`. Packages are lower case, which is what keeps a primitive code and the
+    // first letter of a package apart.
+    private val jvmReference = Regex("""(?<![\w$/])[\[ZBCSIJFD]*L?([a-z][\w$]*(?:/[\w$]+)+)""")
+    private val klibDeclarationKeyword = Regex("""^(?:[a-z]+ )*(?:class|interface|object) """)
+    private val klibName = Regex("""^[\w.]+/\w+""")
+    private val klibReference = Regex("""[\w.]+/\w+""")
+
+    /**
+     * The top-level class a klib dump line declares, or null. A generic class writes its type
+     * parameters BEFORE its name (`abstract interface <#A: us.x/Quilted<#A>> us.x/Quilted {`), so the
+     * balanced `<…>` is skipped rather than matched by a pattern: the bounds nest and hold spaces.
+     */
+    private fun klibDeclared(line: String): String? {
+        var i = klibDeclarationKeyword.find(line)?.range?.last?.plus(1) ?: return null
+        if (line.startsWith("<", i)) {
+            var depth = 0
+            while (i < line.length) {
+                when (line[i]) {
+                    '<' -> depth++
+                    '>' -> if (--depth == 0) break
+                }
+                i++
+            }
+            i += 2 // the closing `>` and the space after it
+        }
+        return if (i <= line.length) klibName.find(line.substring(i))?.value else null
+    }
+
+    /** A klib dump's lines with header comments dropped and each trailing `// signature` cut off. */
+    private fun klibCode(dump: String): List<String> =
+        dump.lines().filterNot { it.trimStart().startsWith("//") }.map { it.substringBefore(" // ") }
+
+    /** The classes [dump] declares. In a klib dump, top-level classes only; a nested reference resolves to them. */
+    fun declared(dump: String, klib: Boolean): Set<String> =
+        if (klib) {
+            klibCode(dump).mapNotNull(::klibDeclared).toSet()
+        } else {
+            dump.lines().mapNotNull { jvmDeclaration.find(it)?.groupValues?.get(1) }.toSet()
+        }
+
+    /**
+     * The floor under [declared]: lines that START like a class declaration but yield no name. The
+     * reader first shipped blind to every generic klib class (124 of them, `Quilted` among them),
+     * and the only symptom was a shorter list. Any line returned here is a reader that no longer
+     * understands the format.
+     */
+    fun unreadDeclarations(dump: String, klib: Boolean): List<String> =
+        if (klib) {
+            klibCode(dump).filter { klibDeclarationKeyword.containsMatchIn(it) && klibDeclared(it) == null }
+        } else {
+            dump.lines().filter { jvmDeclarationKeyword.containsMatchIn(it) && jvmDeclaration.find(it) == null }
+        }
+
+    /** Every class name [dump] mentions, with a JVM descriptor's primitive, array and `L` prefix removed. */
+    fun referenced(dump: String, klib: Boolean): Set<String> =
+        if (klib) {
+            klibCode(dump).flatMap { line -> klibReference.findAll(line).map { it.value }.toList() }.toSet()
+        } else {
+            jvmReference.findAll(dump).map { it.groupValues[1] }.toSet()
+        }
+
+    /** One row of `apiLeakEdges`: [module]'s [target] has [dependency] on its main compile classpath. */
+    data class Edge(
+        val module: String, val kind: String, val target: String,
+        val dependency: String, val exported: Boolean, val configs: List<String>,
+    )
+
+    fun edge(row: String): Edge {
+        val f = row.split('\t')
+        return Edge(f[0], f[1], f[2], f[3], f[4] == "exported", f[5].split(','))
+    }
+
+    /** The classes [dependency]'s dump declares that [dependent]'s dump names. */
+    fun named(dependent: String, dependency: String, klib: Boolean): Set<String> =
+        referenced(dependent, klib) intersect declared(dependency, klib)
+
+    // Each arm: (name, dependent dump, dependency dump, klib?, expected names).
+    private val cases: List<List<Any>> = listOf(
+        listOf(
+            "jvm: a parameter descriptor",
+            "public final class us/a/Host {\n\tpublic final fun f (Lus/x/Seam;)V\n}\n",
+            "public abstract interface class us/x/Seam {\n}\n", false, setOf("us/x/Seam"),
+        ),
+        listOf(
+            "jvm: an array return type",
+            "public final class us/a/Host {\n\tpublic final fun f ()[Lus/x/Seam;\n}\n",
+            "public abstract interface class us/x/Seam {\n}\n", false, setOf("us/x/Seam"),
+        ),
+        listOf(
+            "jvm: a class parameter after a primitive one",
+            "public final class us/a/Host {\n\tpublic final fun f (ILus/x/Seam;)V\n}\n",
+            "public abstract interface class us/x/Seam {\n}\n", false, setOf("us/x/Seam"),
+        ),
+        listOf(
+            "jvm: a class parameter after a primitive array",
+            "public final class us/a/Host {\n\tpublic final fun f ([BLus/x/Seam;)V\n}\n",
+            "public abstract interface class us/x/Seam {\n}\n", false, setOf("us/x/Seam"),
+        ),
+        listOf(
+            "jvm: a class parameter after several primitives",
+            "public final class us/a/Host {\n\tpublic final fun f (JJJLus/x/Seam;)V\n}\n",
+            "public abstract interface class us/x/Seam {\n}\n", false, setOf("us/x/Seam"),
+        ),
+        listOf(
+            "jvm: both supertypes, the first one followed by a comma",
+            "public final class us/a/Hub : us/x/Roster, us/x/Seam {\n}\n",
+            "public abstract interface class us/x/Roster {\n}\n\npublic abstract interface class us/x/Seam {\n}\n",
+            false, setOf("us/x/Roster", "us/x/Seam"),
+        ),
+        listOf(
+            "jvm: a nested class is its own name",
+            "public final class us/a/Host {\n\tpublic final fun f ()Lus/x/Seam\$State;\n}\n",
+            "public abstract interface class us/x/Seam {\n}\n\npublic final class us/x/Seam\$State {\n}\n",
+            false, setOf("us/x/Seam\$State"),
+        ),
+        listOf(
+            "jvm: a longer name is not a mention",
+            "public final class us/a/Host {\n\tpublic final fun f (Lus/x/SeamState;Lus/x/Seam\$Companion;)V\n}\n",
+            "public abstract interface class us/x/Seam {\n}\n", false, emptySet<String>(),
+        ),
+        listOf(
+            "klib: a value class the JVM dump would erase",
+            "final fun us.a/f(us.x/ReplicaId): kotlin/Unit // us.a/f|f(us.x.ReplicaId){}[0]\n",
+            "final value class us.x/ReplicaId { // us.x/ReplicaId|null[0]\n}\n", true, setOf("us.x/ReplicaId"),
+        ),
+        listOf(
+            "klib: a generic argument",
+            "final class us.a/Host { // us.a/Host|null[0]\n    final val incoming: kotlinx.coroutines.flow/Flow<us.x/Swatch> // us.a/Host.incoming|{}incoming[0]\n}\n",
+            "final class us.x/Swatch { // us.x/Swatch|null[0]\n}\n", true, setOf("us.x/Swatch"),
+        ),
+        listOf(
+            "klib: a generic class, whose type parameters come before its name",
+            "final class <#A: us.x/Quilted<#A>> us.a/Replicator { // us.a/Replicator|null[0]\n}\n",
+            "abstract interface <#A: us.x/Quilted<#A>> us.x/Quilted { // us.x/Quilted|null[0]\n}\n",
+            true, setOf("us.x/Quilted"),
+        ),
+        listOf(
+            "klib: a nested reference names its top-level class",
+            "final fun us.a/f(): us.x/Clock.System // us.a/f|f(){}[0]\n",
+            "abstract fun interface us.x/Clock { // us.x/Clock|null[0]\n    final object System : us.x/Clock { // us.x/Clock.System|null[0]\n    }\n}\n",
+            true, setOf("us.x/Clock"),
+        ),
+        listOf(
+            "klib: a longer name is not a mention",
+            "final fun us.a/f(us.x/SeamState): kotlin/Unit // us.a/f|f(us.x.SeamState){}[0]\n",
+            "abstract interface us.x/Seam { // us.x/Seam|null[0]\n}\n", true, emptySet<String>(),
+        ),
+        listOf(
+            "klib: comments are not the API",
+            "// Library unique name: <us.x/Seam>\nfinal fun us.a/g(): kotlin/Unit // us.a/g|g(us.x/Seam){}[0]\n",
+            "abstract interface us.x/Seam { // us.x/Seam|null[0]\n}\n", true, emptySet<String>(),
+        ),
+    )
+
+    // The floor's own arms: (name, dump, klib?, expected unread line count).
+    private val floorCases: List<List<Any>> = listOf(
+        listOf("floor: a generic klib class is read", "final class <#A: us.x/Q<#A>> us.x/Q { // s\n}\n", true, 0),
+        listOf("floor: an unbalanced type-parameter list is reported", "final class <#A: us.x/Q<#A> us.x/Q {\n}\n", true, 1),
+        listOf("floor: a klib class with no package is reported", "final class Q {\n}\n", true, 1),
+        listOf("floor: a JVM class is read", "public final class us/x/Q\$R : us/x/P {\n}\n", false, 0),
+        listOf("floor: a JVM class with no package is reported", "public final class Q {\n}\n", false, 1),
+    )
+
+    fun selfTestFailures(): List<String> = cases.mapNotNull { arm ->
+        val actual = named(arm[1] as String, arm[2] as String, arm[3] as Boolean)
+        if (actual == arm[4]) null else "${arm[0]} — expected ${arm[4]}, got $actual"
+    } + floorCases.mapNotNull { arm ->
+        val actual = unreadDeclarations(arm[1] as String, arm[2] as Boolean).size
+        if (actual == arm[3]) null else "${arm[0]} — expected ${arm[3]} unread line(s), got $actual"
+    }
+
+    val arms: Int get() = cases.size + floorCases.size
+}
+
+// One tab-separated row per (module, target, sibling on that target's main compile classpath):
+// `module kind target dependency exported|internal declaring-configurations`. Plain strings so the
+// configuration cache can store them; the typed KGP objects cannot be.
+val apiLeakEdges = mutableListOf<String>()
+val apiLeakFloorFailures = mutableListOf<String>()
+gradle.projectsEvaluated {
+    rootProject.subprojects.sortedBy { it.path }.forEach { sub ->
+        val hasDumps = sub.projectDir.resolve("api").isDirectory
+        val kmp = sub.extensions.findByType(org.jetbrains.kotlin.gradle.dsl.KotlinMultiplatformExtension::class.java)
+        if (kmp == null) {
+            if (hasDumps) {
+                apiLeakFloorFailures += "${sub.path} commits ABI dumps under api/ but is not a Kotlin " +
+                    "Multiplatform module, and this guard reads only KMP targets. Teach it this module's shape."
+            }
+            return@forEach
+        }
+        if (!hasDumps) return@forEach // publishes no API: :kuilt-scale-like harnesses, the demos
+        kmp.targets.sortedBy { it.targetName }.forEach { target ->
+            val platform = target.platformType
+            if (platform == org.jetbrains.kotlin.gradle.plugin.KotlinPlatformType.common) return@forEach
+            val kind = when (platform) {
+                org.jetbrains.kotlin.gradle.plugin.KotlinPlatformType.jvm -> "jvm"
+                org.jetbrains.kotlin.gradle.plugin.KotlinPlatformType.androidJvm -> "android"
+                org.jetbrains.kotlin.gradle.plugin.KotlinPlatformType.native,
+                org.jetbrains.kotlin.gradle.plugin.KotlinPlatformType.wasm,
+                org.jetbrains.kotlin.gradle.plugin.KotlinPlatformType.js,
+                -> "klib"
+                else -> null
+            }
+            val where = "${sub.path} target '${target.targetName}' ($platform)"
+            if (kind == null) {
+                apiLeakFloorFailures += "$where has a platform type this guard does not map to an ABI dump."
+                return@forEach
+            }
+            val android = kind == "android"
+            val compilation = target.compilations.findByName(if (android) "release" else "main")
+            if (compilation == null) {
+                apiLeakFloorFailures += "$where has no ${if (android) "release" else "main"} compilation, " +
+                    "so its compile classpath cannot be read. Its compilations are ${target.compilations.names}."
+                return@forEach
+            }
+            val elementsName = if (android) "${compilation.name}ApiElements" else target.apiElementsConfigurationName
+            val elements = sub.configurations.findByName(elementsName)
+            if (elements == null) {
+                apiLeakFloorFailures += "$where has no `$elementsName` configuration, so what its consumers " +
+                    "compile against cannot be read."
+                return@forEach
+            }
+            fun siblings(c: Configuration) = c.hierarchy.flatMap { cfg ->
+                cfg.dependencies.withType(ProjectDependency::class.java).map { it.path to cfg.name }
+            }
+            val exported = siblings(elements).map { it.first }.toSet()
+            siblings(sub.configurations.getByName(compilation.compileDependencyConfigurationName))
+                .groupBy({ it.first }, { it.second })
+                .toSortedMap()
+                .forEach { (dependency, configs) ->
+                    apiLeakEdges += listOf(
+                        sub.path, kind, target.targetName, dependency,
+                        if (dependency in exported) "exported" else "internal",
+                        configs.distinct().sorted().joinToString(","),
+                    ).joinToString("\t")
+                }
+        }
+    }
+    tasks.named("forbidImplementationTypeInPublicApi") {
+        inputs.property("edges", apiLeakEdges.toList())
+        inputs.property("floorFailures", apiLeakFloorFailures.toList())
+    }
+}
+
+val forbidImplementationTypeInPublicApi by tasks.registering {
+    group = "verification"
+    description = "Fails if a module's ABI dump names a class from a sibling its published variant does not export (#3895)."
+    val edges = apiLeakEdges
+    val floorFailures = apiLeakFloorFailures
+    // Every module's whole `api/` directory, present or not, so adding, removing or editing a dump
+    // invalidates the stamp. The edges and floor failures are registered above, once resolvable.
+    inputs.files(subprojects.map { it.projectDir.resolve("api") })
+        .withPropertyName("abiDumps")
+        .withPathSensitivity(PathSensitivity.RELATIVE)
+    val stamp = layout.buildDirectory.file("verification/forbid-implementation-type-in-public-api.ok")
+    outputs.file(stamp)
+    outputs.cacheIf { true }
+    val rootPath = rootDir
+    doLast {
+        val selfTest = ApiLeakScanner.selfTestFailures()
+        if (selfTest.isNotEmpty()) {
+            error(
+                "The ABI-dump reader does not agree with its own positive control, so this guard's " +
+                    "verdict, in EITHER direction, means nothing:\n  " + selfTest.joinToString("\n  "),
+            )
+        }
+        if (floorFailures.isNotEmpty()) {
+            error(
+                "forbidImplementationTypeInPublicApi cannot see part of the build, and a guard that " +
+                    "skips what it cannot read is green over it (#3895):\n  " + floorFailures.joinToString("\n  "),
+            )
+        }
+        val all = edges.map(ApiLeakScanner::edge)
+        // The mirror below proves the matcher on EXPORTED edges, so it stays green if the split itself
+        // breaks and marks every edge exported, which would silence every leak. The tree has always
+        // had `implementation` siblings (48 target rows when this guard landed), so none is a broken read.
+        if (all.none { !it.exported }) {
+            error(
+                "forbidImplementationTypeInPublicApi read ${all.size} sibling edge(s) and every one as exported. " +
+                    "The tree has `implementation` siblings (`:kuilt-otel` → `:kuilt-core`, for one), so the " +
+                    "`*ApiElements` read is broken, and a guard that sees no unexported edge can see no leak (#3895).",
+            )
+        }
+        fun dumpFile(path: String, kind: String): File {
+            val name = path.removePrefix(":")
+            val dir = rootPath.resolve(name.replace(':', '/')).resolve("api")
+            return when (kind) {
+                "klib" -> dir.resolve("$name.klib.api")
+                else -> dir.resolve(kind).resolve("$name.api")
+            }
+        }
+        val texts = mutableMapOf<Pair<String, String>, String>()
+        val missing = sortedSetOf<String>()
+        val unread = mutableListOf<String>()
+        fun dump(path: String, kind: String): String? = texts.getOrPut(path to kind) {
+            val file = dumpFile(path, kind)
+            if (!file.isFile) {
+                missing += "${file.relativeTo(rootPath)} (${if (path in all.map { it.module }) "dependent" else "dependency"} $path, $kind)"
+                return null
+            }
+            file.readText().also { text ->
+                ApiLeakScanner.unreadDeclarations(text, kind == "klib").forEach {
+                    unread += "${file.relativeTo(rootPath)}: ${it.trim()}"
+                }
+            }
+        }
+        // What each module exports per kind, for the transitive-route note in the message.
+        val exports = all.filter { it.exported }.groupBy({ it.module to it.kind }, { it.dependency })
+            .mapValues { it.value.toSet() }
+        fun reachable(module: String, kind: String): Set<String> {
+            val seen = mutableSetOf<String>()
+            val queue = ArrayDeque(exports[module to kind].orEmpty())
+            while (queue.isNotEmpty()) {
+                val next = queue.removeFirst()
+                if (seen.add(next)) queue += exports[next to kind].orEmpty()
+            }
+            return seen
+        }
+
+        val leaks = mutableListOf<String>()
+        val loadBearing = sortedMapOf("jvm" to 0, "android" to 0, "klib" to 0)
+        var judged = 0
+        all.groupBy { Triple(it.module, it.kind, it.dependency) }.toSortedMap(compareBy({ it.first }, { it.second }, { it.third }))
+            .forEach { (key, rows) ->
+                val (module, kind, dependency) = key
+                val dependentDump = dump(module, kind) ?: return@forEach
+                val dependencyDump = dump(dependency, kind) ?: return@forEach
+                judged++
+                val names = ApiLeakScanner.named(dependentDump, dependencyDump, kind == "klib")
+                val internal = rows.filterNot { it.exported }
+                if (internal.isEmpty()) {
+                    // The mirror: this exported edge, read as `implementation`, would it red?
+                    if (names.isNotEmpty()) loadBearing[kind] = loadBearing.getValue(kind) + 1
+                    return@forEach
+                }
+                if (names.isEmpty()) return@forEach
+                val others = all.filter { it.module == module && it.kind == kind && it.exported && it.dependency != dependency }
+                    .map { it.dependency }.distinct().filter { dependency in reachable(it, kind) }
+                val route = if (others.isEmpty()) "" else
+                    "\n      Consumers compile today only because ${others.sorted().joinToString(" and ")} " +
+                        (if (others.size == 1) "exports" else "export") +
+                        " it; that does not excuse the declaration, see the guard's header."
+                leaks += "$module → $dependency [$kind dump; not exported on " +
+                    internal.joinToString(", ") { it.target } + "; declared in " +
+                    internal.flatMap { it.configs }.distinct().sorted().joinToString(", ") + "]\n      " +
+                    names.sorted().take(8).joinToString(", ") + (if (names.size > 8) ", … (${names.size} in all)" else "") +
+                    route
+            }
+        if (missing.isNotEmpty()) {
+            error(
+                "forbidImplementationTypeInPublicApi expected these ABI dumps and found none, so it " +
+                    "cannot judge the edges that need them (#3895). Run `./gradlew updateKotlinAbi` for " +
+                    "the module, or teach the guard where its dump lives:\n  " + missing.joinToString("\n  "),
+            )
+        }
+        if (unread.isNotEmpty()) {
+            error(
+                "forbidImplementationTypeInPublicApi cannot read these class declarations, so the types " +
+                    "they declare would never count as named, and a leak of one would pass (#3895). Teach " +
+                    "`ApiLeakScanner` the shape and add a self-test arm for it:\n  " +
+                    unread.take(20).joinToString("\n  ") + if (unread.size > 20) "\n  … (${unread.size} in all)" else "",
+            )
+        }
+        val blind = loadBearing.filterValues { it == 0 }.keys
+        if (blind.isNotEmpty()) {
+            error(
+                "forbidImplementationTypeInPublicApi's positive control failed: no exported sibling edge's " +
+                    "types appear in any $blind dump. Every real `api` edge read as `implementation` would " +
+                    "then pass, so a real leak would too. The Gradle read returned no exported edges, or " +
+                    "the dump reader no longer recognises that format (#3895). Census: $loadBearing.",
+            )
+        }
+        if (leaks.isNotEmpty()) {
+            error(
+                "A module's public API names a class from a sibling module its published variant does not " +
+                    "export, so that module's consumers cannot compile against it (#3895):\n  " +
+                    leaks.joinToString("\n  ") +
+                    "\n  THE FIX is `api(project(\"<dependency>\"))` in place of `implementation` (or " +
+                    "`compileOnly`) in the source set named, so the dependency travels with the API that " +
+                    "names it. If the type should not be public, make the declaration that names it " +
+                    "internal and run `./gradlew updateKotlinAbi`.",
+            )
+        }
+        val out = stamp.get().asFile
+        out.parentFile.mkdirs()
+        out.writeText(
+            "ok — ${all.size} sibling edge(s) across ${all.map { it.module }.distinct().size} module(s), " +
+                "$judged (module, dump, sibling) pair(s) judged, ${all.count { !it.exported }} unexported; " +
+                "load-bearing exported edges per dump $loadBearing; positive control agreed on all " +
+                "${ApiLeakScanner.arms} arms\n",
+        )
+    }
+}
+
 // Guard: keep `<!-- verbatim from <path>#<symbol> -->` doc citations true (#1792).
 //
 // Every fenced code block in `docs/`, `Writerside/` and any `<module>/module.md` that claims to be
@@ -1110,6 +2133,10 @@ val forbidSourcelessKmpTarget by tasks.registering {
 //              split on bare `// …` lines and each part must be a contiguous run of the source,
 //              in order, non-overlapping, with at least one real line elided at every marker
 //              (#1825)
+// Where a declaration ENDS is found lexically by `declEnd`: brackets of all three kinds balanced, and
+// no operator or leading `.`/`?:` chain saying the expression goes on (#3891). Its comment lists the
+// shapes it does not parse; each ends a region early, which reds loudly, never late, which would let
+// a block splice two declarations. A positive control checks it on every run.
 // The slice modes are what let one long E2E test back three separate walkthrough blocks;
 // the de-indent is what lets a chunk lifted from inside a nested scope sit flush in a doc;
 // the annotation mode is what lets a doc quote `@Test fun …` as written. Anything looser —
@@ -1245,7 +2272,7 @@ val verifyDocCitations by tasks.registering {
         // A "code-only" projection of a whole file: one output line per input line, with the
         // contents of comments and literals blanked out but the line count preserved (so an
         // index into this list is the same index into the raw lines). Locating a declaration
-        // and balancing its braces run over THIS list; the content comparison always runs
+        // and balancing its brackets run over THIS list; the content comparison always runs
         // over the raw lines.
         //
         // Blanking comments is not a nicety. KDoc prose in this repo routinely carries braces
@@ -1256,9 +2283,10 @@ val verifyDocCitations by tasks.registering {
         //
         // Handled: line comments, block comments/KDoc (multi-line, and nested, which Kotlin
         // permits), "…" strings, """…""" raw strings, '…' char literals, and `…` quoted
-        // identifiers (a test named `fun \`closes the } group\`()` would otherwise miscount).
+        // identifiers (a test named `fun \`closes the } group\`()` would otherwise miscount;
+        // `declEnd` also skips a quoted name's `(` and `[`, which this keeps for `declStart`).
         // Known limits, none of which occurs in any cited file today: a `$`-template whose
-        // braces span lines, and a declaration whose braces genuinely do not balance — the
+        // braces span lines, and a declaration whose brackets genuinely do not balance — the
         // latter is reported honestly, with relabelling as the way forward.
         fun codeOnly(rawLines: List<String>): List<String> {
             var blockDepth = 0
@@ -1328,22 +2356,56 @@ val verifyDocCitations by tasks.registering {
             return codeLines.indexOfFirst { pat.containsMatchIn(it) }
         }
 
-        // Last line of the declaration; -1 if a brace opened and never closed.
+        // Last line of the declaration; -1 if a bracket opened and never closed (#3891).
+        //
+        // A declaration ends at the first line where every `{`, `(` and `[` it opened is closed AND
+        // nothing says the expression goes on: the line does not end in `=` or a binary operator,
+        // and the next code line does not start with a token Kotlin lets lead a continuation line
+        // (`.`, `?.`, `?:`, `&&`, `||`, `as`, `else`, `catch`, `finally`, or the `{` of a body
+        // put on its own line). Counting only braces, as this did until #3891, ended
+        // `fun f() = g(\n  x = h { 1 },\n)` at the lambda's `}`, ended a brace-free expression
+        // body at its first line, and — the silent half — when such a body had no brace of its
+        // own, ran on to the first brace AFTER it, so a block spanning two declarations passed.
+        //
+        // Why this is safe as a lexical count: it runs over `codeOnly`'s projection, which has
+        // already blanked comments, string and char literals (so `'{'` and `"("` are gone), and
+        // brackets inside a quoted name are skipped below, since codeOnly keeps that text for
+        // `declStart`. What it does NOT parse, and which therefore ends a declaration early:
+        // a braceless `if`/`when` condition whose branch starts on the next line, a line ending
+        // in `,` or `:` at depth zero (a supertype list split across lines — refused because the
+        // same shape is a constructor property, `val a: Int,`, which must end there), and a
+        // property's `get()`/`set` on the line after it. Ending early is the deliberate bias:
+        // a region cut SHORT reds loudly at the citation, with relabelling as the way out, while
+        // a region run LONG passes silently and lets a block splice two declarations. `<` and
+        // `>` are not operators here, because a line can legitimately end on a generic's `>`.
         fun declEnd(codeLines: List<String>, start: Int): Int {
+            // `x++`/`x--` end a line without continuing it; every other operator here is binary.
+            val trailingOps = Regex("""(?:=|(?<!\+)\+|(?<!-)-|\*|/|%|&&|\|\||\?:|\.)$""")
+            val leadingOps = Regex("""^(?:\?\.|\?:|\.|&&|\|\||as\b|else\b|catch\b|finally\b|\{)""")
             var depth = 0
-            var opened = false
-            for (i in start until codeLines.size) {
+            var i = start
+            while (i < codeLines.size) {
+                var inTick = false
                 for (c in codeLines[i]) {
-                    if (c == '{') {
-                        depth++
-                        opened = true
-                    } else if (c == '}') {
-                        depth--
+                    when {
+                        c == '`' -> inTick = !inTick
+                        inTick -> {}
+                        c == '{' || c == '(' || c == '[' -> depth++
+                        c == '}' || c == ')' || c == ']' -> depth--
                     }
                 }
-                if (opened && depth <= 0) return i
+                // Below zero, this line closed a bracket the declaration did not open: it was the
+                // last thing in an enclosing scope (`val b: Int)` in a constructor), so it ends here.
+                if (depth < 0) return i
+                if (depth == 0) {
+                    val next = (i + 1 until codeLines.size).firstOrNull { codeLines[it].isNotBlank() }
+                    val continues = trailingOps.containsMatchIn(codeLines[i].trimEnd()) ||
+                        (next != null && leadingOps.containsMatchIn(codeLines[next].trimStart()))
+                    if (!continues) return i
+                }
+                i++
             }
-            return if (opened) -1 else start
+            return if (depth > 0) -1 else codeLines.lastIndex
         }
 
         fun annotationStart(codeLines: List<String>, start: Int): Int {
@@ -1367,6 +2429,39 @@ val verifyDocCitations by tasks.registering {
                 canon(haystack.subList(s, s + block.size)) == block
             }
         }
+
+        // Per cited symbol: the declaration region and (if any) its body, each with the 0-based
+        // absolute line where it starts, so the failure diff can name a real line. `unbalanced` is
+        // the first symbol whose extent could not be found. No symbols means the whole file.
+        // Factored out of the main loop so the positive control below drives the same path.
+        data class Regions(
+            val decl: List<Pair<List<String>, Int>>,
+            val body: List<Pair<List<String>, Int>>,
+            val unbalanced: String?,
+        )
+
+        fun regionsOf(srcLines: List<String>, srcCode: List<String>, symbols: List<String>): Regions {
+            if (symbols.isEmpty()) return Regions(listOf(srcLines to 0), emptyList(), null)
+            val declRegions = mutableListOf<Pair<List<String>, Int>>()
+            val bodyRegions = mutableListOf<Pair<List<String>, Int>>()
+            for (symbol in symbols) {
+                val s = declStart(srcCode, symbol)
+                val e = declEnd(srcCode, s)
+                if (e < 0) return Regions(declRegions, bodyRegions, symbol)
+                val a = annotationStart(srcCode, s)
+                declRegions += srcLines.subList(a, e + 1) to a
+                val b = bodyStart(srcCode, s, e)
+                if (b >= 0) bodyRegions += srcLines.subList(b, e) to b
+            }
+            return Regions(declRegions, bodyRegions, null)
+        }
+
+        // The four contiguous modes (full, body, bodySlice, fullSlice) over every region. A body
+        // region is a sub-list of its own declaration region, so testing every body against the
+        // block is the same verdict as pairing each body with its declaration.
+        fun matchesContiguously(block: List<String>, regions: Regions): Boolean =
+            regions.decl.any { (decl, _) -> canon(decl) == block || isSliceOf(block, decl) } ||
+                regions.body.any { (body, _) -> body.isNotEmpty() && (canon(body) == block || isSliceOf(block, body)) }
 
         // The earliest index at or after `from` where `part` sits as a contiguous, canonicalised
         // run of `haystack`; -1 if there is none. Earliest-first is optimal for the ordered walk
@@ -1489,6 +2584,69 @@ val verifyDocCitations by tasks.registering {
         fun exempt(f: java.io.File): Boolean {
             val rel = f.relativeTo(rootPath).invariantSeparatorsPath
             return citationExempt.any(rel::startsWith)
+        }
+
+        // ── Positive control for a declaration's extent (#3891), run before the tree is read ───
+        // Each arm is a source, a cited symbol, a block, and whether a `verbatim` citation of that
+        // block must pass. It runs through `codeOnly` → `declStart` → `declEnd` → `regionsOf` →
+        // `matchesContiguously`, the path every real citation takes. The arms are two-sided on
+        // purpose: a `declEnd` that ran to the end of the file would pass every "must pass" arm,
+        // and one that returned the first line would pass every "must red" arm. A "must red" arm is
+        // a block that runs on into the NEXT declaration — the silent failure, since a region cut
+        // too SHORT reds loudly at its citation while one that runs too LONG lets a block splice
+        // two declarations together and pass.
+        val nextDecl = "\n\nfun next() {\n    println(\"next\")\n}\n"
+        val blockBodied = "fun blockBodied(x: Int): Int {\n    val y = x + 1\n    return y * 2\n}"
+        val multiLineSignature = "fun multiLineSignature(\n    a: Int,\n    b: Int,\n): Int {\n    return a + b\n}"
+        // #3891's two probes, verbatim: a lambda inside a multi-line call, and no braces at all.
+        val lambdaInCall = "fun probeReplicator(): Quilter = Quilter(\n    clock = MonotonicMillis { 1L },\n" +
+            "    random = Random(0),\n)"
+        val braceFree = "fun probeReplicator(): Quilter = Quilter(\n    clock = clock,\n    random = Random(0),\n)"
+        val chained = "fun chained(): List<Int> = listOf(1, 2, 3)\n    .map { it * 2 }\n    .filter { it > 2 }"
+        val trailingEquals = "fun trailingEquals(): Int =\n    42"
+        val elvis = "fun elvis(x: Int?): Int = x\n    ?: 0"
+        // Brackets that are not code: codeOnly blanks literals, so none of these may count.
+        val bracketLiterals = "fun bracketLiterals(): List<Any> = listOf(\n    \"(\",\n    '[',\n    \"}\",\n    '{',\n)"
+        // A quoted identifier keeps its text (declStart matches on it), so its brackets must not count.
+        val tickedName = "fun `closes ( early`() = 1"
+        data class ExtentArm(val name: String, val source: String, val symbol: String, val block: String, val passes: Boolean)
+        val extentArms = listOf(
+            ExtentArm("block body", blockBodied + nextDecl, "blockBodied", blockBodied, true),
+            ExtentArm("block body, into the next declaration", blockBodied + nextDecl, "blockBodied", blockBodied + nextDecl, false),
+            ExtentArm("multi-line signature, block body", multiLineSignature + nextDecl, "multiLineSignature", multiLineSignature, true),
+            ExtentArm("lambda inside a multi-line call", lambdaInCall + nextDecl, "probeReplicator", lambdaInCall, true),
+            ExtentArm("lambda inside a multi-line call, into the next declaration", lambdaInCall + nextDecl, "probeReplicator", lambdaInCall + nextDecl, false),
+            ExtentArm("brace-free expression body, last in the file", braceFree + "\n", "probeReplicator", braceFree, true),
+            ExtentArm("brace-free expression body, into the next declaration", braceFree + nextDecl, "probeReplicator", braceFree + nextDecl, false),
+            ExtentArm("a `.` chain on the following lines", chained + nextDecl, "chained", chained, true),
+            ExtentArm("a `.` chain, into the next declaration", chained + nextDecl, "chained", chained + nextDecl, false),
+            ExtentArm("a line ending in `=`", trailingEquals + "\n\nval after = 1\n", "trailingEquals", trailingEquals, true),
+            ExtentArm("an `?:` leading the next line", elvis + nextDecl, "elvis", elvis, true),
+            ExtentArm("brackets inside string and char literals", bracketLiterals + nextDecl, "bracketLiterals", bracketLiterals, true),
+            ExtentArm("brackets inside literals, into the next declaration", bracketLiterals + nextDecl, "bracketLiterals", bracketLiterals + nextDecl, false),
+            ExtentArm("a bracket inside a quoted name", tickedName + nextDecl, "`closes ( early`", tickedName, true),
+            ExtentArm("a bracket inside a quoted name, into the next declaration", tickedName + nextDecl, "`closes ( early`", tickedName + nextDecl, false),
+        )
+        val extentDisagreements = extentArms.mapNotNull { arm ->
+            val srcLines = arm.source.lines()
+            val srcCode = codeOnly(srcLines)
+            if (declStart(srcCode, arm.symbol) < 0) return@mapNotNull "${arm.name} — symbol not found"
+            val regions = regionsOf(srcLines, srcCode, listOf(arm.symbol))
+            val verdict = regions.unbalanced == null && matchesContiguously(canon(arm.block.lines()), regions)
+            if (verdict == arm.passes) {
+                null
+            } else {
+                val extent = regions.decl.firstOrNull()?.first?.size ?: -1
+                "${arm.name} — expected ${if (arm.passes) "pass" else "red"}, got " +
+                    "${if (verdict) "pass" else "red"} (declaration extent: $extent lines)"
+            }
+        }
+        if (extentDisagreements.isNotEmpty()) {
+            error(
+                "verifyDocCitations' declaration-extent logic (`declEnd`) disagrees with its own " +
+                    "positive control (#3891), so its verdict on every cited declaration means " +
+                    "nothing:\n  " + extentDisagreements.joinToString("\n  "),
+            )
         }
 
         val mdFiles = (
@@ -1739,7 +2897,7 @@ val verifyDocCitations by tasks.registering {
                 }
                 // A condensed block is checked for existence only — the whole point of the
                 // weaker marker is that its content is deliberately not a quote. Placed BEFORE
-                // brace balancing so that relabelling is always an available way forward: if the
+                // bracket balancing so that relabelling is always an available way forward: if the
                 // region cannot be delimited, `condensed from` still gets the author unstuck.
                 if (kind == "condensed") continue
 
@@ -1749,44 +2907,20 @@ val verifyDocCitations by tasks.registering {
                     continue
                 }
 
-                // Per cited symbol: the declaration region and (if any) its body, each with the
-                // 0-based absolute line where it starts, so the failure diff can name a real line.
-                var unbalanced: String? = null
-                val declRegions = mutableListOf<Pair<List<String>, Int>>()
-                val bodyRegions = mutableListOf<Pair<List<String>, Int>>()
-                if (symbols.isEmpty()) {
-                    declRegions += srcLines to 0
-                } else {
-                    for (symbol in symbols) {
-                        val s = declStart(srcCode, symbol)
-                        val e = declEnd(srcCode, s)
-                        if (e < 0) {
-                            unbalanced = symbol
-                            break
-                        }
-                        val a = annotationStart(srcCode, s)
-                        declRegions += srcLines.subList(a, e + 1) to a
-                        val b = bodyStart(srcCode, s, e)
-                        if (b >= 0) bodyRegions += srcLines.subList(b, e) to b
-                    }
-                }
+                val regions = regionsOf(srcLines, srcCode, symbols)
+                val declRegions = regions.decl
+                val bodyRegions = regions.body
+                val unbalanced = regions.unbalanced
                 if (unbalanced != null) {
                     failures += "$where\n      $label\n      could not delimit `$unbalanced` in $path: " +
-                        "its braces do not balance, so the citation cannot be verified. This is a limit " +
+                        "its brackets do not balance, so the citation cannot be verified. This is a limit " +
                         "of the checker, not necessarily a defect in the source.\n      Relabel the " +
                         "citation `<!-- condensed from $payload -->` to record it as unverified, and " +
                         "please report the declaration that broke it."
                     continue
                 }
 
-                val matched = declRegions.indices.any { r ->
-                    val decl = declRegions[r].first
-                    val body = bodyRegions.getOrNull(r)?.first ?: emptyList()
-                    canon(decl) == block ||
-                        (body.isNotEmpty() && canon(body) == block) ||
-                        (body.isNotEmpty() && isSliceOf(block, body)) ||
-                        isSliceOf(block, decl)
-                }
+                val matched = matchesContiguously(block, regions)
                 val candidates = declRegions + bodyRegions
                 // Elision fallback (#1825). Reached ONLY after every contiguous mode above has
                 // failed, which makes it strictly additive: no citation that passes today can start
@@ -1871,7 +3005,10 @@ val verifyDocCitations by tasks.registering {
             )
         }
         stampFile.parentFile.mkdirs()
-        stampFile.writeText("verified $checked citations across ${mdFiles.size} markdown files\n")
+        stampFile.writeText(
+            "verified $checked citations across ${mdFiles.size} markdown files; " +
+                "declaration-extent positive control agreed on all ${extentArms.size} arms\n",
+        )
         logger.info("verifyDocCitations: $checked citations across ${mdFiles.size} markdown files")
     }
 }
@@ -3491,8 +4628,8 @@ val forbidKotlinAssert by tasks.registering {
 //     it is not nothing either: five `:kuilt-otel*` / `:kuilt-otel-logging` harnesses get their real
 //     threads that way. The line drawn here is that those spellings are explicit, local and named
 //     at the site, where `Dispatchers.Default` is ambient — and the rule this guard enforces, in
-//     `CLAUDE.md` and previously in `detekt-test.yml`, names the four `Dispatchers` members and
-//     `GlobalScope`. Widening it is a separate decision, not a bug fix.
+//     `.claude/rules/conventions/kotlin.md` and previously in `detekt-test.yml`, names the four
+//     `Dispatchers` members and `GlobalScope`. Widening it is a separate decision, not a bug fix.
 //   * `:spike` (a subproject only under `-PincludeSpike`), `build-logic/` (a separate included
 //     build) and `*.kts` are unscanned, as with every sibling guard.
 val forbidProductionDispatcherInTests by tasks.registering {
@@ -3620,8 +4757,8 @@ val forbidProductionDispatcherInTests by tasks.registering {
 //     those to catch one real site is a guard people learn to route around. Measured, not assumed:
 //     including them took the population from 1 to 15.
 // So a green here is evidence about explicit `Set`/`Map`-view draws, and nothing else. The rule the
-// guard backs is the prose one in `CLAUDE.md` — *a seeded generator must impose its own total order
-// on any collection it walks* — which is broader than what any lexical scan can see.
+// guard backs is the prose one in `.claude/rules/conventions/kotlin.md` — *a seeded generator must
+// impose its own total order on any collection it walks* — which is broader than what any lexical scan can see.
 //
 // ── NO BASELINE, and that is a measurement, not an omission ────────────────────────────────────
 // Run against `origin/main` at the time it was written, this reports exactly the two `chargers`
@@ -4134,8 +5271,9 @@ object CancellationSwallowingCatchScanner {
 //
 // `kotlinx.coroutines.CancellationException` IS an `IllegalStateException` on the JVM, so a narrow,
 // specific, apparently-safe `catch (e: IllegalStateException)` swallows a structured-concurrency
-// cancel exactly as a bare `runCatching` does. The catch looks nothing like the shapes `CLAUDE.md`
-// warns about, which is why eight of these passed review repeatedly.
+// cancel exactly as a bare `runCatching` does. The catch looks nothing like the shapes
+// `.claude/rules/conventions/kotlin.md` warns about, which is why eight of these passed review
+// repeatedly.
 //
 // THE MEASURED CONSEQUENCE, from #2535: an arm with an assertion in it throws an `AssertionError`
 // INSTEAD OF the `TimeoutCancellationException` the wedge harness watches for — so the whole hang
@@ -5312,7 +6450,26 @@ val forbidCoroutineLaunchDuringConstruction by tasks.registering {
 //     ReentrantLock`), which is also what makes it readable. Zero sites need this today.
 //   * A capitalised identifier before `{` is read as a SAM constructor and masked, so a suspend call
 //     inside a capitalised INLINE helper's lambda would be missed. No such helper exists in tree.
+//   * A thread-bound WRAPPER is known by name: `ReplicatorLock` (`:kuilt-quilter`), `NodeLock` and
+//     `ControlLock` (`:kuilt-heddle`) and `WarpLock` (`:kuilt-warp`), each a `reentrantLock` behind an
+//     inline body call that publishes or runs its effects on release (#4128, #4165). A new wrapper
+//     whose body call is not named `with…Lock` is neither scanned nor reported until its type joins
+//     the two regexes below: `ReplicatorLock`'s `section` was missed that way. A wrapper whose body
+//     call IS `withLock` but whose type is missing here fails as unresolved, which is how #4165's two
+//     were caught.
 object LockBodyScanner {
+    /**
+     * The cheap text pre-filter the task runs before stripping a file: a file naming none of these
+     * is not scanned at all. The wrappers' type names are here because `Quilter`'s sections are
+     * `lock.section`, with no `withLock` in the file — dropping `Quilter.kt` from the scan silently is
+     * how #4128 found it. `LockBodyControls` sends one arm through this, so it cannot drift alone.
+     */
+    private val mayLockTokens =
+        listOf("withLock", "synchronized(", "withMutex", "ReplicatorLock", "NodeLock", "ControlLock", "WarpLock")
+
+    /** Whether [raw], a file's whole text, can hold a lock body at all: the task's pre-filter. */
+    fun mayLock(raw: String): Boolean = mayLockTokens.any { it in raw }
+
     /** One offending site: the suspend-shaped call, and the lock whose body it sits in. */
     data class Violation(val line: Int, val call: String, val holder: String, val lockLine: Int)
 
@@ -5324,12 +6481,12 @@ object LockBodyScanner {
     private val threadBoundInit =
         Regex(
             """(?<![A-Za-z0-9_.:])(?:val|var)\s+([A-Za-z_][A-Za-z0-9_]*)\s*(?::\s*[^=\n]+?)?=\s*""" +
-                """(?:reentrantLock|ReentrantLock|SynchronizedObject)\s*\(""",
+                """(?:reentrantLock|ReentrantLock|SynchronizedObject|ReplicatorLock|NodeLock|ControlLock|WarpLock)\s*\(""",
         )
     private val threadBoundTyped =
         Regex(
             """(?<![A-Za-z0-9_.:])(?:val|var)\s+([A-Za-z_][A-Za-z0-9_]*)\s*:\s*""" +
-                """(?:ReentrantLock|SynchronizedObject)(?![A-Za-z0-9_])""",
+                """(?:ReentrantLock|SynchronizedObject|ReplicatorLock|NodeLock|ControlLock|WarpLock)(?![A-Za-z0-9_])""",
         )
     private val coroutineBoundInit =
         Regex(
@@ -5340,6 +6497,34 @@ object LockBodyScanner {
         Regex(
             """(?<![A-Za-z0-9_.:])(?:val|var)\s+([A-Za-z_][A-Za-z0-9_]*)\s*:\s*Mutex(?![A-Za-z0-9_])""",
         )
+
+    // The types whose `afterRelease` runs its effect once the outermost hold lets go: the only receivers
+    // whose `afterRelease { … }` body is deferred. A type joins here when it declares one (#4165).
+    private val afterReleaseInit =
+        Regex(
+            """(?<![A-Za-z0-9_.:])(?:val|var)\s+([A-Za-z_][A-Za-z0-9_]*)\s*(?::\s*[^=\n]+?)?=\s*""" +
+                """(?:ReplicatorLock|ControlLock)\s*\(""",
+        )
+    private val afterReleaseTyped =
+        Regex(
+            """(?<![A-Za-z0-9_.:])(?:val|var)\s+([A-Za-z_][A-Za-z0-9_]*)\s*:\s*""" +
+                """(?:ReplicatorLock|ControlLock)(?![A-Za-z0-9_])""",
+        )
+
+    /** A `fun` declared in this file, by its name: `launchAfterRelease` is deferred only where it is one. */
+    private val funDecl = Regex("""(?<![A-Za-z0-9_.:])fun\b([^(\n]*)\(""")
+
+    /** What a file declares that decides whether a `…AfterRelease { … }` body is deferred. */
+    private class Deferral(val afterReleaseHolders: Set<String>, val localFuns: Set<String>)
+
+    private fun deferralOf(code: String) = Deferral(
+        afterReleaseHolders = (afterReleaseInit.findAll(code) + afterReleaseTyped.findAll(code))
+            .map { it.groupValues[1] }
+            .toSet(),
+        localFuns = funDecl.findAll(code)
+            .mapNotNull { trailingIdentifier.find(it.groupValues[1])?.groupValues?.get(1) }
+            .toSet(),
+    )
 
     /** `receiver.method {` — the shape every `withLock` call site takes, whatever the alias. */
     private val trailingLambdaCall =
@@ -5363,8 +6548,13 @@ object LockBodyScanner {
      * Lambdas that do NOT execute under the lock: the coroutine builders (dispatched onto a scope) and
      * cold-flow builders (run on collection). A SAM constructor is handled separately, by the
      * capitalised-identifier test — it is stored and invoked by its consumer.
+     *
+     * Matched by bare name, whatever the receiver. The two after-release names are not here, because
+     * a bare name is not enough for them: see [isDeferredOpener].
      */
-    private val deferring = setOf("launch", "async", "flow", "channelFlow", "callbackFlow", "produce", "lazy")
+    private val deferring = setOf(
+        "launch", "async", "flow", "channelFlow", "callbackFlow", "produce", "lazy",
+    )
 
     /**
      * Calls the scanner can see are suspending. Over-approximate by design; the two exceptions where
@@ -5395,10 +6585,11 @@ object LockBodyScanner {
         val localSuspend = suspendFunDecl.findAll(code)
             .mapNotNull { trailingIdentifier.find(it.groupValues[1])?.groupValues?.get(1) }
             .toSet()
+        val deferral = deferralOf(code)
         val out = mutableListOf<Violation>()
-        for ((brace, holder) in lockRegions(code, threadBound)) {
+        for ((brace, holder) in lockRegions(code, threadBound, deferral)) {
             val end = matchingBrace(code, brace) ?: continue
-            val body = maskDeferredLambdas(code, brace + 1, end)
+            val body = maskDeferredLambdas(code, brace + 1, end, deferral)
             val lockLine = code.take(brace).count { it == '\n' } + 1
             fun record(at: Int, call: String) {
                 out += Violation(
@@ -5453,10 +6644,12 @@ object LockBodyScanner {
             .toSet()
 
     /** Index of the `{` opening each thread-bound critical section, paired with how it was acquired. */
-    private fun lockRegions(code: String, threadBound: Set<String>): List<Pair<Int, String>> {
+    private fun lockRegions(code: String, threadBound: Set<String>, deferral: Deferral): List<Pair<Int, String>> {
         val out = mutableListOf<Pair<Int, String>>()
         trailingLambdaCall.findAll(code)
             .filter { it.groupValues[1] in threadBound }
+            // An after-release lock's `afterRelease { … }` is the one member whose body is not a section.
+            .filterNot { it.groupValues[2] == "afterRelease" && it.groupValues[1] in deferral.afterReleaseHolders }
             .forEach { out += (it.range.last) to "${it.groupValues[1]}.${it.groupValues[2]}" }
         // `synchronized(x) { … }`: step over the balanced argument list to reach the body's `{`.
         for (m in synchronizedCall.findAll(code)) {
@@ -5479,11 +6672,11 @@ object LockBodyScanner {
      * runs outside the critical section, and counting it would grandfather the very files this guard
      * protects — see the object's KDoc.
      */
-    private fun maskDeferredLambdas(code: String, from: Int, end: Int): String {
+    private fun maskDeferredLambdas(code: String, from: Int, end: Int, deferral: Deferral): String {
         val body = StringBuilder(code.substring(from, end))
         var i = from
         while (i < end) {
-            if (code[i] == '{' && isDeferredOpener(code, i)) {
+            if (code[i] == '{' && isDeferredOpener(code, i, deferral)) {
                 val close = matchingBrace(code, i) ?: break
                 for (k in i..minOf(close, end - 1)) {
                     if (code[k] != '\n') body[k - from] = ' '
@@ -5502,8 +6695,15 @@ object LockBodyScanner {
      * `scope.launch(start = CoroutineStart.LAZY) { … }` resolves to `launch`. Anything unrecognised is
      * treated as running INLINE, which is the conservative direction: `if`/`when`/`else`/`try` and
      * `forEach`/`let`/`getOrPut` all land there and keep their contents in scope.
+     *
+     * The two after-release names are decided by receiver, since a bare name would mask a body that
+     * runs under the lock on any other type that declares one. `x.afterRelease { … }` is deferred only
+     * when this file declares `x` as a `ReplicatorLock` or a `ControlLock`, the two types whose
+     * `afterRelease` runs its effect after the outermost release (#4128, #4165).
+     * `launchAfterRelease { … }` is deferred only unqualified, in a file that declares that `fun`:
+     * `Quilter`'s. A third type with either member joins `afterReleaseInit`/`afterReleaseTyped`.
      */
-    private fun isDeferredOpener(code: String, brace: Int): Boolean {
+    private fun isDeferredOpener(code: String, brace: Int, deferral: Deferral): Boolean {
         var i = brace - 1
         while (i >= 0 && code[i].isWhitespace()) i--
         if (i >= 0 && code[i] == ')') {
@@ -5516,8 +6716,21 @@ object LockBodyScanner {
             i--
             while (i >= 0 && code[i].isWhitespace()) i--
         }
-        val name = trailingIdentifier.find(code.take(i + 1))?.groupValues?.get(1) ?: return false
-        return name in deferring || name.first().isUpperCase()
+        val owner = trailingIdentifier.find(code.take(i + 1)) ?: return false
+        val name = owner.groupValues[1]
+        var j = owner.range.first - 1
+        while (j >= 0 && code[j].isWhitespace()) j--
+        val receiver = if (j >= 0 && code[j] == '.') {
+            trailingIdentifier.find(code.take(j))?.groupValues?.get(1)
+        } else {
+            null
+        }
+        val qualified = j >= 0 && code[j] == '.'
+        return when (name) {
+            "afterRelease" -> receiver in deferral.afterReleaseHolders
+            "launchAfterRelease" -> !qualified && name in deferral.localFuns
+            else -> name in deferring || name.first().isUpperCase()
+        }
     }
 
     /** Index OF the `}` matching the `{` at [open], or null if unbalanced. */
@@ -5660,6 +6873,43 @@ object LockBodyControls {
         }
     """.trimIndent()
 
+    /**
+     * `Quilter`'s wrapper (#4128): its body call is `section`, which no `with…Lock` pattern names, so
+     * only the wrapper's type marks it thread-bound. A suspend call in the section must fire, and one
+     * in a coroutine it creates to start after release must not. That holds because the file declares
+     * `launchAfterRelease`, as `Quilter` does (#4165).
+     */
+    private val wrapper = """
+        class Quilter(private val seam: Seam) {
+            private val lock: ReplicatorLock<S> = ReplicatorLock(initial, snapshot, null)
+
+            suspend fun bad() = lock.section {
+                seam.broadcast(frame)
+                launchAfterRelease { seam.sendTo(peer, frame) }
+            }
+
+            private fun launchAfterRelease(block: suspend () -> Unit): Job = TODO()
+        }
+    """.trimIndent()
+
+    /**
+     * `afterRelease` is deferred by RECEIVER (#4165): `ControlLock`'s body runs after release and must
+     * be silent; the same name on a receiver this file does not declare as an after-release lock runs
+     * under the lock and must fire, and so must a QUALIFIED `launchAfterRelease`. Both fired nowhere
+     * while the mask matched the bare names.
+     */
+    private val afterReleaseReceiver = """
+        class HeddleControlPlane(private val seam: Seam, private val other: Effects) {
+            private val lock = ControlLock()
+
+            fun apply() = lock.withLock {
+                lock.afterRelease { seam.sendTo(peer, frame) }
+                other.afterRelease { seam.broadcast(frame) }
+                other.launchAfterRelease { delay(5) }
+            }
+        }
+    """.trimIndent()
+
     /** A lock this file does not declare: judged by nobody, so it must be REPORTED, not skipped. */
     private val unresolvable = """
         class Downstream {
@@ -5696,6 +6946,23 @@ object LockBodyControls {
         expect("typedProperty (lock as a constructor property)", typedProperty, 1, listOf(".broadcast("))
         expect("aliased (NearbySeam's inverted alias: only the atomicfu one fires)", aliased, 1, listOf(".send("))
         expect("synchronized (JVM monitor, inline forEach)", synchronized, 1, listOf(".emit("))
+        expect("wrapper (ReplicatorLock's section; a send started after release)", wrapper, 1, listOf(".broadcast("))
+        expect(
+            "afterReleaseReceiver (ControlLock's afterRelease is deferred; another type's, and a qualified launchAfterRelease, are not)",
+            afterReleaseReceiver,
+            2,
+            listOf(".broadcast(", "delay("),
+        )
+        // The same wrapper source again, through the task's own file pre-filter rather than straight
+        // into the scanner: the arm above stays green when the pre-filter stops naming the wrapper,
+        // which is the exact way `Quilter.kt` once fell out of the scan (#4128).
+        arms++
+        val throughFilter = if (LockBodyScanner.mayLock(wrapper)) scan(wrapper) else emptyList()
+        if (throughFilter.map { it.call } != listOf(".broadcast(")) {
+            failures += "  wrapper/pre-filter — the task's file pre-filter must let a file whose only lock is a " +
+                "ReplicatorLock through to the scanner, expected [.broadcast(], got " +
+                throughFilter.map { "${it.call}@${it.line}(${it.holder})" }
+        }
         // The unresolved-receiver report is the guard's silent-miss detector, so it gets both arms too.
         arms++
         val unresolved = LockBodyScanner.unresolvedLockReceivers(KotlinCodeScanner.stripNonCode(unresolvable))
@@ -5770,7 +7037,8 @@ val forbidSuspendCallUnderLock by tasks.registering {
             val path = file.relativeTo(rootPath).invariantSeparatorsPath
             scanned += path
             val raw = file.readText()
-            if ("withLock" !in raw && "synchronized(" !in raw && "withMutex" !in raw) return@forEach
+            // The wrappers' names too: `Quilter`'s sections are `lock.section`, with no `withLock` in the file.
+            if (!LockBodyScanner.mayLock(raw)) return@forEach
             val code = KotlinCodeScanner.stripNonCode(raw)
             regions++
             LockBodyScanner.violations(code).takeIf { it.isNotEmpty() }?.let { found[path] = it }
@@ -6693,7 +7961,7 @@ val forbidLintFrontendSkew by tasks.registering {
                     "symbol against an `androidMain` source — and confirm lint now REPORTS it. Until " +
                     "it does, the skew is not really gone and this guard should be pinned, not " +
                     "deleted.\n" +
-                    "    2. Re-read the Android Lint paragraph in `CLAUDE.md`'s build section. It " +
+                    "    2. Re-read the Android Lint paragraph in `.claude/rules/conventions/build.md`. It " +
                     "describes a partial gate; it would now be wrong, and it is the paragraph a " +
                     "reader trusts when deciding what a green `lint` proves.\n" +
                     "    3. Re-run a `--no-build-cache` module build and triage whatever lint has " +
@@ -6714,12 +7982,13 @@ val forbidLintFrontendSkew by tasks.registering {
     }
 }
 
-// Guard: notice when either premise of CLAUDE.md's `clean`-leads-the-gate MEASUREMENT moves (#2692).
+// Guard: notice when either premise of the `clean`-leads-the-gate MEASUREMENT moves (#2692).
 //
 // The #2471 / #2595 shape a third time, and this time the subject is not a tool's bundled frontend
-// but a measurement of this build's own behaviour. Point (4) of the pre-merge gate paragraph in
-// `AGENTS.md` says `clean` must LEAD the mandated command because `--rerun-tasks` does not clear
-// Kotlin's incremental-compilation state, and backs that with a sentinel experiment: plant a file in
+// but a measurement of this build's own behaviour. Point (4) of the pre-merge gate paragraph — kept
+// in `.claude/rules/conventions/build.md`, while the gate itself is in `AGENTS.md` — says `clean`
+// must LEAD the mandated command because `--rerun-tasks` does not clear Kotlin's
+// incremental-compilation state, and backs that with a sentinel experiment: plant a file in
 // every Kotlin IC directory, run one `:kuilt-core:build --rerun-tasks`, count survivors BY TASK
 // FAMILY. That paragraph is the command every contributor and agent runs before arming auto-merge,
 // and nothing re-runs the experiment.
@@ -6733,7 +8002,7 @@ val forbidLintFrontendSkew by tasks.registering {
 //      one on by default. The live example is Kotlin/Native link IC (`kotlin.incremental.native`):
 //      2.4.20-Beta2 defaulted it ON, which would have handed the NATIVE lane its own retained-IC
 //      surface, and 2.4.20 shipped with it OFF again — so the 2.4.20 re-measurement found the
-//      2.4.10 population unchanged. The next release can flip it back.
+//      2.4.10 population unchanged, as did 2.4.21's (still OFF). The next release can flip it back.
 //
 // FAILS ON CHANGE, not on regression, exactly like `forbidLintFrontendSkew`. Re-enabling wasm IC is good
 // news and a Kotlin bump is routine; the point is that both silently invalidate a measurement
@@ -6765,7 +8034,7 @@ val forbidLintFrontendSkew by tasks.registering {
 // The Kotlin version point (4)'s sentinel experiment was measured on. A LITERAL here on purpose:
 // per "Guard plumbing" above, a literal in this script is folded into the task-action
 // implementation hash, so editing it re-runs the guard instead of replaying a cached verdict.
-val cleanGateMeasuredKotlin = "2.4.20"
+val cleanGateMeasuredKotlin = "2.4.21"
 
 // The version the catalog entry `build-logic` actually applies Kotlin through resolves to. A
 // sibling of `AgpCatalogScanner` rather than a generalisation of it, for the reason given there (a
@@ -6795,7 +8064,7 @@ object KotlinCatalogScanner {
 
 val forbidCleanGateMeasurementSkew by tasks.registering {
     group = "verification"
-    description = "Fails when a premise of AGENTS.md's `clean`-leads-the-gate measurement moves — the wasm IC flag or the Kotlin pin (#2692)."
+    description = "Fails when a premise of the `clean`-leads-the-gate measurement (.claude/rules/conventions/build.md) moves — the wasm IC flag or the Kotlin pin (#2692)."
     // See "Guard plumbing" above: the stamp is what makes UP-TO-DATE possible (#1827). The verdict
     // is a pure function of two committed files and one Gradle property, all declared as inputs.
     val propertiesFile = rootDir.resolve("gradle.properties")
@@ -6827,7 +8096,7 @@ val forbidCleanGateMeasurementSkew by tasks.registering {
                 "before compiling anything), and count survivors BY TASK FAMILY — confirming each " +
                 "surviving task actually shows `EXECUTED` in that run, since a task that did not " +
                 "run retains its state trivially and is not the finding.\n" +
-                "    2. Rewrite point (4) of the gate paragraph in `AGENTS.md` with the new " +
+                "    2. Rewrite point (4) of the gate paragraph in `.claude/rules/conventions/build.md` with the new " +
                 "population. No numbers are restated in this guard on purpose, so the paragraph is " +
                 "the single copy to keep true.\n" +
                 "    3. Decide whether `clean` can now be narrowed or must stay the sledgehammer. " +
@@ -6843,7 +8112,7 @@ val forbidCleanGateMeasurementSkew by tasks.registering {
                 "`gradle.properties` no longer declares `kotlin.incremental.wasm=false` (it now " +
                     "declares " +
                     (committedWasmIc?.let { "`kotlin.incremental.wasm=$it`" } ?: "no such property") +
-                    "), so point (4) of `AGENTS.md`'s pre-merge gate paragraph rests on a premise " +
+                    "), so point (4) of the pre-merge gate paragraph in `.claude/rules/conventions/build.md` rests on a premise " +
                     "that has moved.\n" +
                     "  THIS IS PROBABLY GOOD NEWS: #1914 tracks removing that line once a stable " +
                     "Kotlin carries the upstream ICE fix, and its removal is precisely the event " +
@@ -6860,7 +8129,7 @@ val forbidCleanGateMeasurementSkew by tasks.registering {
                     "Gradle property in this build is `$effective` — an override from " +
                     "`~/.gradle/gradle.properties`, a `-P` flag, or an `ORG_GRADLE_PROJECT_` " +
                     "environment variable.\n" +
-                    "  Point (4) of `AGENTS.md`'s pre-merge gate paragraph was measured with wasm " +
+                    "  Point (4) of the pre-merge gate paragraph in `.claude/rules/conventions/build.md` was measured with wasm " +
                     "incremental compilation OFF, so it does not describe the build running here, " +
                     "and a gate run under this override proves something other than what the " +
                     "paragraph says it proves.\n" +
@@ -6893,8 +8162,8 @@ val forbidCleanGateMeasurementSkew by tasks.registering {
         }
         if (catalogKotlin != measuredKotlin) {
             error(
-                "This repo's Kotlin is $catalogKotlin, but point (4) of `AGENTS.md`'s pre-merge " +
-                    "gate paragraph records a sentinel measurement taken on $measuredKotlin, so the " +
+                "This repo's Kotlin is $catalogKotlin, but point (4) of the pre-merge " +
+                    "gate paragraph in `.claude/rules/conventions/build.md` records a sentinel measurement taken on $measuredKotlin, so the " +
                     "paragraph describes a build that is no longer this one.\n" +
                     "  ANY move counts, in EITHER direction — this is an exact match rather than a " +
                     "`>` because the claim is about which task families retained IC state at one " +
@@ -7028,10 +8297,17 @@ val forbidBoltRejoiningTheLattice by tasks.registering {
 // sides: a row for a module that has since been renamed or deleted describes a repo that no longer
 // exists, and nothing else in the build would ever notice.
 // A skill's `description:` is EAGER context — Claude Code puts it in the skill listing on every
-// turn of every session and every subagent, in every repo that vendors it — and the harness caps
-// each one at `skillListingMaxDescChars`, default **1536 characters**, truncating the overflow with
-// an ellipsis. Past that boundary a trigger phrase is not weak, it is ABSENT: it never reaches the
-// deciding model, so it can never route anything (#2662).
+// turn of every session and every subagent, in every repo that vendors it. The Agent Skills
+// specification caps a description at **1,024 characters**, and that is the cap this task enforces
+// (#4211). It counts code points, as the spec counts characters.
+//
+// Why exceeding it matters is the harness's own cap: Claude Code truncates each listing entry at
+// `skillListingMaxDescChars`, default **1,536 characters**, with an ellipsis. Past that boundary a
+// trigger phrase is not weak, it is ABSENT: it never reaches the deciding model, so it can never
+// route anything (#2662). Between the two numbers Claude Code still shows the text, but the file
+// breaks the spec that every other client loading a vendored copy is entitled to hold it to. This
+// task capped at 1,536 until #4211, so that window was green: #4200 cut `kuilt-primitives` to 1,019
+// for the spec, and #4210 then took it to 1,075 with this guard passing and was trimmed by hand.
 //
 // That failure is invisible from inside the repo, which is why it needs a guard rather than a note.
 // Nothing reds, no build fails, the file still reads as if it covers the concept — and the natural
@@ -7052,10 +8328,18 @@ val forbidBoltRejoiningTheLattice by tasks.registering {
 // LOADING. It fails open — no error, no red, the skill just quietly stops being offered. Prefer an
 // em-dash. (This is lexical, not a YAML parse: the build has no YAML library on its classpath, and
 // these are the two hazards that have actually bitten.)
+//
+// A text scan is the strongest tier available here: the property is a character count of a YAML
+// scalar in a Markdown file, which no compiler or linter reads. It retires when SKILL.md is
+// generated with its own size check (#2793). THE POSITIVE CONTROL, run on every execution before
+// the tree is read, drives the same verdict function over fixtures: a description of exactly
+// 1,024 characters passes, 1,025 reds on the cap (the case the old 1,536 cap let through), and
+// each of the other three failures reds on its own shape. A guard whose comparison never fires
+// would otherwise read as a tree in which every description fits.
 val verifySkillDescriptionBudget by tasks.registering {
     group = "verification"
-    description = "Fails if a SKILL.md `description:` exceeds the skill-listing cap or breaks its " +
-        "YAML plain scalar (#2662)."
+    description = "Fails if a SKILL.md `description:` exceeds the Agent Skills spec's 1,024-character " +
+        "cap or breaks its YAML plain scalar (#2662, #4211)."
     val skillFiles = rootDir.resolve(".claude/skills").listFiles()
         ?.filter { it.isDirectory }
         ?.map { it.resolve("SKILL.md") }
@@ -7072,58 +8356,155 @@ val verifySkillDescriptionBudget by tasks.registering {
     outputs.file(stamp)
     outputs.cacheIf { true }
     doLast {
-        // Claude Code's `skillListingMaxDescChars` default, read out of the shipped CLI bundle and
-        // confirmed against a live listing, whose ellipsis fell at exactly character 1536.
-        val cap = 1536
-        val failures = mutableListOf<String>()
-        skillFiles.forEach { file ->
-            val text = file.readText()
+        // The Agent Skills specification's maximum for `description` (#4211). Claude Code's own
+        // listing cap, `skillListingMaxDescChars`, is 1,536 (read out of the shipped CLI bundle and
+        // confirmed against a live listing, whose ellipsis fell at exactly character 1536); it is
+        // the reason an overflow costs routing, and it is looser, so the spec's number is the cap.
+        val cap = 1024
+        val harnessCap = 1536
+
+        // The whole verdict for one SKILL.md, so the positive control below runs the same code the
+        // tree does.
+        fun failures(skill: String, text: String): List<String> {
+            val out = mutableListOf<String>()
             val frontmatter = Regex("""\A---\R(.*?)\R---\R""", RegexOption.DOT_MATCHES_ALL)
                 .find(text)?.groupValues?.get(1)
             if (frontmatter == null) {
-                failures += "${file.parentFile.name}: no YAML frontmatter block, so the skill " +
+                out += "$skill: no YAML frontmatter block, so the skill " +
                     "cannot declare a name or a description and will not load at all."
-                return@forEach
+                return out
             }
             // The scalar runs from `description:` to the next line that starts a new key, which is
             // how a multi-line plain scalar is folded. Mirrors the audit tool's reader.
             val body = Regex("""^description:[ \t]*(.*?)(?=^\w[\w-]*:|\z)""", setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.MULTILINE))
                 .find(frontmatter)?.groupValues?.get(1)?.trim()
             if (body.isNullOrEmpty()) {
-                failures += "${file.parentFile.name}: frontmatter has no non-empty `description:`. " +
+                out += "$skill: frontmatter has no non-empty `description:`. " +
                     "Without one the harness falls back to the first paragraph of the body, so the " +
                     "skill routes on text nobody wrote as a trigger."
-                return@forEach
+                return out
             }
-            if (body.length > cap) {
-                failures += "${file.parentFile.name}: `description:` is ${body.length} characters, " +
-                    "${body.length - cap} over the $cap-character skill-listing cap. The last " +
-                    "${body.length - cap} characters are TRUNCATED before any model sees them, so " +
-                    "every trigger phrase in them routes nothing. THE FIX is to remove a trigger, " +
-                    "not to add one — the budget is zero-sum. Explanatory prose belongs in the " +
-                    "cookbook; the kuilt-primitives body is lazy but capped by verifySkillBodyBudget. " +
-                    "The description holds triggers only."
+            val chars = body.codePointCount(0, body.length)
+            if (chars > cap) {
+                out += "$skill: `description:` is $chars characters, ${chars - cap} over the " +
+                    "$cap-character cap the Agent Skills spec sets for a description. Claude Code " +
+                    "truncates a listing entry at $harnessCap, and every trigger phrase past that " +
+                    "point routes nothing. THE FIX is to remove a trigger, not to add one — the " +
+                    "budget is zero-sum. Explanatory prose belongs in the cookbook; the " +
+                    "kuilt-primitives body is lazy but capped by verifySkillBodyBudget. The " +
+                    "description holds triggers only."
             }
             if (body.contains(": ")) {
-                failures += "${file.parentFile.name}: `description:` contains a colon-space, which " +
+                out += "$skill: `description:` contains a colon-space, which " +
                     "ends the YAML plain scalar and breaks the whole frontmatter block. The skill " +
                     "then stops loading entirely, with nothing going red. Use an em-dash."
             }
             if (body.contains(" #")) {
-                failures += "${file.parentFile.name}: `description:` contains a space-hash, which " +
+                out += "$skill: `description:` contains a space-hash, which " +
                     "starts a YAML comment and truncates the scalar. Same silent unloading as " +
                     "colon-space. Reword it."
             }
+            return out
         }
-        if (failures.isNotEmpty()) {
+
+        // Positive control, run on every execution: each arm must red on exactly its own shape,
+        // and the healthy arms must stay clear. The cap arms sit on the spec's boundary, and the
+        // 1,025 arm is the case the old 1,536 cap passed. Their lengths are LITERALS, not derived
+        // from `cap`: fixtures built from `cap` move with it, so raising `cap` back to 1,536 kept
+        // this control green, which is how it was first written (#4211). The supplementary-plane
+        // arm is one code point and two UTF-16 units (U+1F9F5), so a count by `length` would red it.
+        fun skill(description: String) = "---\nname: x\ndescription: $description\n---\nBody.\n"
+        val controls = listOf(
+            "1,024 characters" to (failures("x", skill("a".repeat(1024))) to null),
+            "1,025 characters" to (failures("x", skill("a".repeat(1025))) to "x: `description:` is 1025 characters, 1 over"),
+            "1,024 code points, one supplementary" to (failures("x", skill("a".repeat(1023) + "🧵")) to null),
+            "colon-space" to (failures("x", skill("Use it for: rejoin")) to "x: `description:` contains a colon-space"),
+            "space-hash" to (failures("x", skill("Use it for #1")) to "x: `description:` contains a space-hash"),
+            "no frontmatter" to (failures("x", "description: x\n") to "x: no YAML frontmatter block"),
+            "empty description" to (failures("x", "---\nname: x\ndescription:\n---\n") to "x: frontmatter has no non-empty"),
+            // The two arms below pin where the scalar ENDS, which the one-line arms above never
+            // reach: a reader of the first line only passes all of them, and so would an end that
+            // ignores the next key. The first is a plain scalar wrapped over two lines and over the
+            // cap; its raw count includes the line break and indent, so it matches on the prefix.
+            "two-line description over the cap" to
+                (failures("x", skill("a".repeat(600) + "\n  " + "a".repeat(425))) to "x: `description:` is "),
+            "description stops at the next key" to
+                (failures("x", "---\nname: x\ndescription: ${"a".repeat(1000)}\nlicense: ${"b".repeat(100)}\n---\n") to null),
+        )
+        val controlMisses = controls.mapNotNull { (name, case) ->
+            val (got, expected) = case
+            val ok = if (expected == null) got.isEmpty() else got.size == 1 && got[0].startsWith(expected)
+            if (ok) null else "$name — expected ${expected ?: "no failure"}, got $got"
+        }
+        if (controlMisses.isNotEmpty()) {
+            error(
+                "verifySkillDescriptionBudget disagrees with its own positive control (#4211), so its " +
+                    "verdict on the tree means nothing in either direction:\n  " +
+                    controlMisses.joinToString("\n  "),
+            )
+        }
+
+        val found = skillFiles.flatMap { failures(it.parentFile.name, it.readText()) }
+        if (found.isNotEmpty()) {
             error(
                 "Skill description(s) violate the eager-context contract (#2662):\n  " +
-                    failures.joinToString("\n  "),
+                    found.joinToString("\n  "),
             )
         }
         val out = stamp.get().asFile
         out.parentFile.mkdirs()
-        out.writeText("ok — ${skillFiles.size} skill description(s) within the $cap-char cap\n")
+        out.writeText(
+            "ok — ${skillFiles.size} skill description(s) within the $cap-char cap; positive control " +
+                "agreed on all ${controls.size} arms\n",
+        )
+    }
+}
+
+/**
+ * One file in the skill directory as the consumer sync sees it; path relative to that directory.
+ * [text] is the content of a regular file and null otherwise; [carriageReturn] is whether any byte
+ * of it is `\r`, which the consumer sync refuses outright.
+ */
+data class SkillSyncEntry(
+    val path: String,
+    val regular: Boolean,
+    val executable: Boolean,
+    val bytes: Long,
+    val carriageReturn: Boolean = false,
+    val text: String? = null,
+)
+
+/**
+ * The one walk of the kuilt-primitives skill directory that both `verifySkillBodyBudget` and
+ * `verifySkillReferences` read (#3601), so the budget report, the reference set and the sync
+ * verdict are three views of a single list and cannot disagree about which files exist. It does
+ * not follow links, keeps every non-directory entry (a symlink comes back with `regular = false`),
+ * and skips only `.DS_Store`: Finder writes it locally and `.gitignore` keeps it out of git, so no
+ * consumer ever receives one. Everything else a consumer could receive is here, dotfiles included,
+ * which is why neither task can be fingerprinted by a `fileTree` and neither is cached.
+ */
+object SkillDirectory {
+    fun files(skillDir: java.io.File): List<SkillSyncEntry> {
+        val root = skillDir.toPath()
+        if (!java.nio.file.Files.isDirectory(root)) return emptyList()
+        return java.nio.file.Files.walk(root).use { stream ->
+            stream.toList()
+                .filter { !java.nio.file.Files.isDirectory(it, java.nio.file.LinkOption.NOFOLLOW_LINKS) }
+                .filter { it.fileName.toString() != ".DS_Store" }
+                .map { p ->
+                    val regular = java.nio.file.Files.isRegularFile(p, java.nio.file.LinkOption.NOFOLLOW_LINKS)
+                    val content = if (regular) java.nio.file.Files.readAllBytes(p) else null
+                    SkillSyncEntry(
+                        path = root.relativize(p).toString().replace('\\', '/'),
+                        regular = regular,
+                        executable = regular && java.nio.file.Files.isExecutable(p),
+                        bytes = content?.size?.toLong() ?: 0L,
+                        carriageReturn = content?.contains('\r'.code.toByte()) ?: false,
+                        text = content?.toString(Charsets.UTF_8),
+                    )
+                }
+                .sortedBy { it.path }
+        }
     }
 }
 
@@ -7135,18 +8516,55 @@ val verifySkillDescriptionBudget by tasks.registering {
 // --check (#2793; #2769 open decision #5). Binary units preserve the split's stated budget.
 // kuilt-worker-contract is out of scope: it has no stated body target (measured 2026-09-21:
 // 14,975 file bytes, 14,547 body bytes). Check only the fixed kuilt-primitives path.
+//
+// Since #3601 the body is a router, and the family rows live in `reference/**/*.md` beside it.
+// Each of those is capped at 4,096 bytes (4 KiB), whole file, because a reference file is read
+// whole on the second hop to find ONE route: the cap is where "one file loads detail the agent
+// does not need" starts, and so it is the trigger for splitting a family into
+// `reference/<family>/<section>.md` rather than a number to raise. At the split the largest
+// (replication, session) were ~2.4 KB, leaving each about seven rows of growth; router plus one
+// reference file then stays under 12 KiB, below the 14.5 KB one undivided body reached.
+// `verifySkillReferences` (below) checks the links between them; this task checks only size.
 val verifySkillBodyBudget by tasks.registering {
     group = "verification"
-    description = "Caps the kuilt-primitives SKILL.md body at 8,192 UTF-8 bytes (8 KiB)."
+    description = "Caps the kuilt-primitives SKILL.md body at 8,192 UTF-8 bytes (8 KiB) and each " +
+        "reference/ file at 4,096 bytes (4 KiB)."
     val skillPath = ".claude/skills/kuilt-primitives/SKILL.md"
     val skillFile = rootDir.resolve(skillPath)
-    // Plural files keeps a missing path as an input without pre-empting our doLast diagnostic.
-    inputs.files(skillFile).withPropertyName("skillFile")
-        .withPathSensitivity(PathSensitivity.RELATIVE)
+    val skillDir = rootDir.resolve(".claude/skills/kuilt-primitives")
+    // Not cached and never up to date. Its walk is `SkillDirectory.files`, the same one
+    // `verifySkillReferences` makes, and a `fileTree` input could not fingerprint it: Gradle's
+    // default excludes (`._*`, `CVS/`, `*~`, `#*#`, …) are global and cannot be lifted for one
+    // tree, so a file they hide could change the verdict while the cache served the old one. An
+    // input that sees less than the walk is a cached green waiting to differ from a fresh run, and
+    // the walk costs milliseconds.
     val stamp = layout.buildDirectory.file("verification/verify-skill-body-budget.ok")
     outputs.file(stamp)
-    outputs.cacheIf { true }
+    outputs.upToDateWhen { false }
     doLast {
+        val referenceCap = 4096
+        // Positive control, run on every execution: a comparison that never fires would read as a
+        // tree whose reference files all fit.
+        fun overReferenceCap(bytes: Int): Boolean = bytes > referenceCap
+        check(overReferenceCap(referenceCap + 1) && !overReferenceCap(referenceCap)) {
+            "verifySkillBodyBudget's reference-file cap disagrees with its own positive control."
+        }
+        val referenceReport = SkillDirectory.files(skillDir)
+            .filter { it.regular && it.path.startsWith("reference/") }
+            .map { ".claude/skills/kuilt-primitives/${it.path}" to it.bytes.toInt() }
+        val overReference = referenceReport.filter { (_, bytes) -> overReferenceCap(bytes) }
+        if (overReference.isNotEmpty()) {
+            error(
+                "kuilt-primitives reference file(s) over the 4,096 bytes (4 KiB) limit:\n  " +
+                    overReference.joinToString("\n  ") { (path, bytes) ->
+                        "$path: $bytes bytes, ${bytes - referenceCap} over"
+                    } + "\n" +
+                    "A reference file is read whole to find one route, so past 4 KiB it loads detail " +
+                    "the agent does not need. THE FIX is to split the family into " +
+                    "reference/<family>/<section>.md and name each file in SKILL.md, not to raise " +
+                    "the cap. Move explanatory prose to docs/agent-cookbook*, never drop a route.",
+            )
+        }
         val cap = 8192
         if (!skillFile.isFile) error("$skillPath: missing skill file.")
         val text = skillFile.readText(Charsets.UTF_8)
@@ -7168,15 +8586,241 @@ val verifySkillBodyBudget by tasks.registering {
         }
         val out = stamp.get().asFile
         out.parentFile.mkdirs()
-        out.writeText("ok — $skillPath body: $bytes UTF-8 bytes; limit: $cap bytes (8 KiB)\n")
+        out.writeText(
+            "ok — $skillPath body: $bytes UTF-8 bytes; limit: $cap bytes (8 KiB)\n" +
+                referenceReport.joinToString("") { (path, size) ->
+                    "ok — $path: $size bytes; limit: $referenceCap bytes (4 KiB)\n"
+                },
+        )
+    }
+}
+
+// The links between the kuilt-primitives router and its reference files (#3601). Three ways a
+// route goes missing without anything going red, each of which this refuses:
+//
+//   1. DANGLING — the router names `reference/x.md` and no such file exists. An agent following
+//      the router reads nothing and, finding nothing, hand-rolls the primitive.
+//   2. ORPHAN — a file under `reference/` the router never names. Its rows are present, reviewed
+//      and invisible: no agent is ever told to open it. This is the shape a new
+//      `reference/<family>/<section>.md` split takes if the router edit is forgotten.
+//   3. A `Jump to` (`<file>.md#<anchor>`, in the router or a reference file) whose cookbook page or
+//      heading is gone. The route still names the right symbol, but the explanation it promises
+//      is a 404 — and renaming a cookbook heading is a docs-only edit nothing else would see.
+//
+// FAMILY, in both directions, against `.claude/rules/<family>.md`, which is the set
+// `skill-staleness.yml` walks. A reference file (`reference/<family>.md` or `reference/<family>/…`)
+// whose family has no rule file is a family no staleness arm ever watches; a rule-file family with
+// neither `reference/<family>.md` nor `reference/<family>/` is one the skill routes nothing for, so
+// every primitive in it is reinvented downstream.
+//
+// And SYNC: it holds the whole skill directory to what a consumer's sync will mirror (#3601). The
+// automated consumer copies the directory, and refuses the WHOLE skill on any entry that is not a
+// regular, non-executable `.md` file whose every path component matches `[A-Za-z0-9._-]` and does
+// not start with `.`, on any file containing a `\r` (a CRLF line ending), or past 200 files, 1 MiB a
+// file or 4 MiB in all. A refused sync leaves that consumer on its last copy, silently, so a script,
+// a dotfile or one CRLF file dropped in here would freeze every route downstream. The walk is
+// `SkillDirectory.files`, shared with the budget above, which skips `.DS_Store` and nothing else.
+// Not cached and never up to date, because Gradle's default excludes hide exactly the dotfiles this
+// looks for from an input fingerprint, and the walk costs milliseconds.
+//
+// Tier: a text scan, for the same reason as the budget above — these are markdown files no
+// compiler sees. It would retire with that one, if the router were generated from the reference
+// files. The slugger follows GitHub's: lowercase, drop everything but letters, digits, spaces,
+// `-` and `_`, then spaces to hyphens, with `-1`, `-2` on repeats.
+val verifySkillReferences by tasks.registering {
+    group = "verification"
+    description = "Fails on a kuilt-primitives reference/ file the router does not name (ORPHAN), a " +
+        "named reference path that does not exist (DANGLING), a Jump-to anchor no cookbook heading " +
+        "carries (JUMP), a reference file outside every .claude/rules family or a family with no " +
+        "reference file (FAMILY), and any file the consumer sync would refuse (SYNC) (#3601)."
+    val skillDir = rootDir.resolve(".claude/skills/kuilt-primitives")
+    val skillFile = skillDir.resolve("SKILL.md")
+    val cookbookDir = rootDir.resolve("docs/agent-cookbook")
+    val rulesDir = rootDir.resolve(".claude/rules")
+    val stamp = layout.buildDirectory.file("verification/verify-skill-references.ok")
+    outputs.file(stamp)
+    outputs.upToDateWhen { false }
+    doLast {
+        // What the consumer sync accepts, as a function so the control below runs the same code.
+        val component = Regex("""[A-Za-z0-9._-]+""")
+        fun syncFailures(entries: List<SkillSyncEntry>): List<String> {
+            val out = mutableListOf<String>()
+            entries.forEach { e ->
+                val bad = e.path.split('/').filter { !component.matches(it) || it.startsWith('.') }
+                when {
+                    bad.isNotEmpty() -> out += "SYNC: `${e.path}` has a path component (${bad.joinToString()}) " +
+                        "outside [A-Za-z0-9._-] or starting with a dot."
+                    !e.regular -> out += "SYNC: `${e.path}` is not a regular file (a symlink or other)."
+                    !e.path.endsWith(".md") -> out += "SYNC: `${e.path}` is not a .md file. A script " +
+                        "belongs under .github/scripts/, not in the skill."
+                    e.executable -> out += "SYNC: `${e.path}` is executable; the sync takes mode 100644 only."
+                    e.bytes > 1L shl 20 -> out += "SYNC: `${e.path}` is ${e.bytes} bytes, over 1 MiB."
+                    e.carriageReturn -> out += "SYNC: `${e.path}` contains a `\\r` (crlf); the sync refuses " +
+                        "any file with one. Convert it to LF line endings."
+                }
+            }
+            if (entries.size > 200) out += "SYNC: ${entries.size} files, over the sync's 200."
+            val total = entries.sumOf { it.bytes }
+            if (total > 4L shl 20) out += "SYNC: $total bytes in all, over the sync's 4 MiB."
+            return out
+        }
+        val syncControls = listOf(
+            "healthy" to (listOf(SkillSyncEntry("SKILL.md", true, false, 10), SkillSyncEntry("reference/a/b-c_1.md", true, false, 10)) to null),
+            "dotfile" to (listOf(SkillSyncEntry("reference/.hidden.md", true, false, 1)) to "SYNC"),
+            "bad character" to (listOf(SkillSyncEntry("reference/a b.md", true, false, 1)) to "SYNC"),
+            "script" to (listOf(SkillSyncEntry("route-check.py", true, false, 1)) to "SYNC"),
+            "executable" to (listOf(SkillSyncEntry("reference/a.md", true, true, 1)) to "SYNC"),
+            "symlink" to (listOf(SkillSyncEntry("reference/a.md", false, false, 1)) to "SYNC"),
+            "too big" to (listOf(SkillSyncEntry("reference/a.md", true, false, (1L shl 20) + 1)) to "SYNC"),
+            "crlf" to (listOf(SkillSyncEntry("reference/a.md", true, false, 2, carriageReturn = true)) to "SYNC"),
+            // The two directory-wide caps, each at its limit (clear) and one past it (one failure).
+            "200 files" to (List(200) { SkillSyncEntry("reference/f$it.md", true, false, 1) } to null),
+            "201 files" to (List(201) { SkillSyncEntry("reference/f$it.md", true, false, 1) } to "SYNC"),
+            "4 MiB in all" to (List(4) { SkillSyncEntry("reference/f$it.md", true, false, 1L shl 20) } to null),
+            "over 4 MiB in all" to (
+                List(4) { SkillSyncEntry("reference/f$it.md", true, false, 1L shl 20) } +
+                    SkillSyncEntry("reference/g.md", true, false, 1) to "SYNC"
+                ),
+        ).map { (name, case) -> name to (syncFailures(case.first) to case.second) }
+
+        fun headingSlugs(lines: List<String>): Set<String> {
+            val seen = mutableMapOf<String, Int>()
+            var fence: String? = null
+            val out = mutableSetOf<String>()
+            for (line in lines) {
+                val t = line.trimStart()
+                val marker = Regex("""^(```+|~~~+)""").find(t)?.value
+                if (marker != null) {
+                    if (fence == null) fence = marker.take(3) else if (t.startsWith(fence)) fence = null
+                    continue
+                }
+                if (fence != null) continue
+                val text = Regex("""^#{1,6}\s+(.*?)\s*#*\s*$""").find(line)?.groupValues?.get(1) ?: continue
+                val base = text.lowercase().replace(Regex("""[^\p{L}\p{N} _-]"""), "").replace(' ', '-')
+                val n = seen.getOrDefault(base, 0)
+                seen[base] = n + 1
+                out += if (n == 0) base else "$base-$n"
+            }
+            return out
+        }
+
+        val namedRef = Regex("""`(reference/[A-Za-z0-9_./-]+\.md)`""")
+        val jumpTo = Regex("""`([A-Za-z0-9_-]+\.md)#([^`\s]+)`""")
+
+        // The whole verdict as a function of its inputs, so the positive control below runs the
+        // same code the tree does. `refs` maps `reference/…` paths to their text; `cookbook` maps
+        // a cookbook file name to its heading slugs.
+        fun failures(
+            router: String,
+            refs: Map<String, String>,
+            cookbook: Map<String, Set<String>>,
+            families: Set<String>,
+        ): List<String> {
+            val out = mutableListOf<String>()
+            val named = namedRef.findAll(router).map { it.groupValues[1] }.toSortedSet()
+            (named - refs.keys).forEach {
+                out += "DANGLING: SKILL.md names `$it`, which does not exist. An agent sent there " +
+                    "reads nothing. Create it or fix the path."
+            }
+            (refs.keys - named).sorted().forEach {
+                out += "ORPHAN: `$it` is never named in SKILL.md, so no agent is told to open it " +
+                    "and every route in it is unreachable. Name it in the router's family table."
+            }
+            fun familyOf(path: String) = path.removePrefix("reference/").substringBefore('/').removeSuffix(".md")
+            refs.keys.sorted().forEach { path ->
+                val family = familyOf(path)
+                if (family !in families) {
+                    out += "FAMILY: `$path` belongs to no family (no .claude/rules/$family.md), so " +
+                        "skill-staleness.yml never watches it. Use reference/<family>.md or " +
+                        "reference/<family>/<section>.md for one of: ${families.sorted().joinToString()}."
+                }
+            }
+            // The converse: a family the rules define, with no reference file at all.
+            (families - refs.keys.map(::familyOf).toSet()).sorted().forEach { family ->
+                out += "FAMILY: family `$family` (.claude/rules/$family.md) has neither " +
+                    "reference/$family.md nor reference/$family/, so the skill routes nothing for it. " +
+                    "Add the file and name it in the router's family table."
+            }
+            (listOf("SKILL.md" to router) + refs.toList()).forEach { (where, text) ->
+                jumpTo.findAll(text).forEach { m ->
+                    val (file, anchor) = m.destructured
+                    val slugs = cookbook[file]
+                    when {
+                        slugs == null -> out += "JUMP: $where routes to `$file#$anchor`, but " +
+                            "docs/agent-cookbook/$file does not exist."
+                        anchor !in slugs -> out += "JUMP: $where routes to `$file#$anchor`, but no " +
+                            "heading in docs/agent-cookbook/$file has that anchor. Was it renamed?"
+                    }
+                }
+            }
+            return out
+        }
+
+        // Positive control, run on every execution: each arm must red on exactly its own shape,
+        // and the healthy arm must stay clear. A scan that matched nothing would otherwise read as
+        // a router with every link intact.
+        // Family `a` is one file and family `b` is split by section, so both shapes count as covered.
+        val goodRouter = "Read `reference/a.md` or `reference/b/s.md`. Headline `x.md#rejoin--reconnect`."
+        val goodRefs = mapOf("reference/a.md" to "|row|`x.md#rejoin--reconnect`|", "reference/b/s.md" to "")
+        val goodBook = mapOf("x.md" to headingSlugs(listOf("# Title", "## Rejoin & reconnect", "```", "## Fenced", "```")))
+        val fam = setOf("a", "b")
+        val controls = listOf(
+            "healthy" to (failures(goodRouter, goodRefs, goodBook, fam) to null),
+            "dangling" to (failures("$goodRouter `reference/a/t.md`", goodRefs, goodBook, fam) to "DANGLING"),
+            "orphan" to (failures(goodRouter, goodRefs + ("reference/b/u.md" to ""), goodBook, fam) to "ORPHAN"),
+            "no family" to (failures("$goodRouter `reference/zz.md`", goodRefs + ("reference/zz.md" to ""), goodBook, fam) to "FAMILY: `reference/"),
+            "family with no reference" to (failures(goodRouter, goodRefs, goodBook, fam + "c") to "FAMILY: family `c`"),
+            "missing anchor" to (failures(goodRouter, goodRefs + ("reference/a.md" to "`x.md#gone`"), goodBook, fam) to "JUMP"),
+            "fenced heading" to (failures(goodRouter, goodRefs + ("reference/a.md" to "`x.md#fenced`"), goodBook, fam) to "JUMP"),
+            "missing page" to (failures(goodRouter, goodRefs + ("reference/a.md" to "`y.md#rejoin--reconnect`"), goodBook, fam) to "JUMP"),
+        ) + syncControls
+        val controlMisses = controls.mapNotNull { (name, case) ->
+            val (got, expected) = case
+            val ok = if (expected == null) got.isEmpty() else got.size == 1 && got[0].startsWith(expected)
+            if (ok) null else "$name — expected ${expected ?: "no failure"}, got $got"
+        }
+        if (controlMisses.isNotEmpty()) {
+            error(
+                "verifySkillReferences disagrees with its own positive control, so its verdict on " +
+                    "the skill means nothing in either direction:\n  " + controlMisses.joinToString("\n  "),
+            )
+        }
+
+        if (!skillFile.isFile) error("${skillFile.name}: missing skill file.")
+        val router = skillFile.readText()
+        // One walk; the reference set and the sync entries are both views of it.
+        val entries = SkillDirectory.files(skillDir)
+        val refs = entries.filter { it.regular && it.path.startsWith("reference/") }
+            .associate { it.path to it.text.orEmpty() }
+        val cookbook = cookbookDir.listFiles { f -> f.isFile && f.name.endsWith(".md") }.orEmpty()
+            .associate { it.name to headingSlugs(it.readLines()) }
+        val families = rulesDir.listFiles { f -> f.isFile && f.name.endsWith(".md") }.orEmpty()
+            .map { it.name.removeSuffix(".md") }.toSet()
+        val found = syncFailures(entries) + failures(router, refs, cookbook, families)
+        if (found.isNotEmpty()) {
+            error(
+                "kuilt-primitives routes that lead nowhere (#3601):\n  " + found.joinToString("\n  "),
+            )
+        }
+        val jumps = (listOf(router) + refs.values).sumOf { jumpTo.findAll(it).count() }
+        val out = stamp.get().asFile
+        out.parentFile.mkdirs()
+        out.writeText(
+            "ok — ${refs.size} reference file(s), all named by SKILL.md; $jumps Jump-to anchor(s) resolve; " +
+                "${entries.size} file(s) fit the consumer sync; positive control agreed on all ${controls.size} arms\n",
+        )
     }
 }
 
 val verifyModuleTable by tasks.registering {
     group = "verification"
-    description = "Fails if a :kuilt-* module has no row in AGENTS.md's module table (#2257)."
+    description = "Fails if a :kuilt-* module has no row in AGENTS.md's module table or docs/modules.md (#2257)."
     val agentsMd = rootDir.resolve("AGENTS.md")
     inputs.file(agentsMd).withPropertyName("agentsMd")
+        .withPathSensitivity(PathSensitivity.RELATIVE)
+    // The full-row inventory is held to the same module set: a second, unguarded table drifts silently.
+    val modulesMd = rootDir.resolve("docs/modules.md")
+    inputs.file(modulesMd).withPropertyName("modulesMd")
         .withPathSensitivity(PathSensitivity.RELATIVE)
     // The other half of the verdict is the module SET, which lives in `settings.gradle.kts` and is
     // not a file this task reads. Declared as a property because without it, adding a module would
@@ -7211,14 +8855,36 @@ val verifyModuleTable by tasks.registering {
         val section = lines.subList(start, end)
         // Fenced blocks are illustration, not table. See the fence note above for the false green
         // this closes.
-        var fenced = false
-        val listed = section.mapNotNull { line ->
-            when {
-                line.trimStart().startsWith("```") -> { fenced = !fenced; null }
-                fenced -> null
-                else -> rowName.find(line)?.groupValues?.get(1)
-            }
-        }.toSet()
+        fun rowsOutsideFences(source: List<String>): Set<String> {
+            var inFence = false
+            return source.mapNotNull { line ->
+                when {
+                    line.trimStart().startsWith("```") -> { inFence = !inFence; null }
+                    inFence -> null
+                    else -> rowName.find(line)?.groupValues?.get(1)
+                }
+            }.toSet()
+        }
+        val listed = rowsOutsideFences(section)
+        // docs/modules.md carries the full rows; every row in it is a module row, so the whole
+        // file is scanned, with the same fence-skipping.
+        val listedInDocs = rowsOutsideFences(modulesMd.readLines())
+        val docsPhantom = (listedInDocs - modulePaths.toSet()).sorted()
+        if (docsPhantom.isNotEmpty()) {
+            error(
+                "docs/modules.md has a row for module(s) that are not in this build:\n  " +
+                    docsPhantom.joinToString("\n  ") +
+                    "\n  Delete the row, or fix the name if the module was renamed.",
+            )
+        }
+        val docsMissing = modulePaths.filterNot { it in listedInDocs }
+        if (docsMissing.isNotEmpty()) {
+            error(
+                "Module(s) are in `settings.gradle.kts` but have no row in docs/modules.md:\n  " +
+                    docsMissing.joinToString("\n  ") +
+                    "\n  THE FIX is one full row there, beside the one-line row in AGENTS.md.",
+            )
+        }
 
         val phantom = (listed - modulePaths.toSet()).sorted()
         if (phantom.isNotEmpty()) {
@@ -7249,7 +8915,7 @@ val verifyModuleTable by tasks.registering {
         }
         val out = stamp.get().asFile
         out.parentFile.mkdirs()
-        out.writeText("ok — ${modulePaths.size} module(s) checked against AGENTS.md's table\n")
+        out.writeText("ok — ${modulePaths.size} module(s) checked against AGENTS.md's table and docs/modules.md\n")
     }
 }
 
@@ -8022,6 +9688,14 @@ val verifySeamHarnessCoverage by tasks.registering {
  * (#2183) fails the task with a misleading "did not discover any tests"; this is the quiet form, and
  * only the quiet form needs a guard.
  *
+ * The ceiling was never per message. Kotlin's Karma reporter wrote a whole run as one stdout line,
+ * so it was per **run**, and `:kuilt-session` hit it at 26 of 543 results just by growing (#3605).
+ * The `kuilt.kmp-library` convention plugin now ends each message with a newline and makes every
+ * Karma test task fail when the results Gradle recorded differ from those Karma reported
+ * (`GenerateKarmaLineReporter`, `VerifyKarmaResultCount`). That per-task check reds locally with no
+ * stand-down, so this task is now the second line on wasm. It is still the only line for a target
+ * that drops a class some other way, and for every non-wasm pairing.
+ *
  * ## Why the expected set comes from the XML rather than from the sources
  *
  * The obvious design — scan `src/commonTest` for `class …Test` and require each one everywhere —
@@ -8049,7 +9723,7 @@ val verifySeamHarnessCoverage by tasks.registering {
  * ## Why it only runs under `CI` (or when invoked by name)
  *
  * A `--tests`-filtered local run prunes one target's results directory to the filtered class, which
- * is indistinguishable here from a silent drop — and `CLAUDE.md` recommends `--tests` for exactly
+ * is indistinguishable here from a silent drop — and `AGENTS.md` recommends `--tests` for exactly
  * the single-test loop. Rather than guess, it stands down unless `CI` is set or somebody asked for
  * it by name. A full local `CI=1 ./gradlew build` reproduces what CI checks.
  *
@@ -8091,7 +9765,17 @@ val verifyTestResultParity by tasks.registering {
 
     val suiteName = Regex("""<testsuite\s+name="([^"]+)"""")
     // Bytes of each results XML scanned for its `<testsuite name=…>` header. It is the second line.
+    // Only these bytes are READ (#3686): a stress probe's captured output once made one results XML
+    // 1.3 GB, and reading the whole file to keep its first 2 KiB failed on the JVM's array-size
+    // limit. A file is never loaded whole, whatever its size.
     val suiteHeaderScan = 2048
+    // Test tasks that run ONE suite by design and are not a target, so they are never compared: a
+    // run built to hold one class would otherwise owe every commonTest class the targets ran.
+    // `:kuilt-identity`'s real-Keychain run (#3310) is one iosTest suite in a booted simulator, which
+    // checks its own row count. Its `sixRulesModelCheck` (#4097) runs one jvmTest class under its own
+    // timeout, and the class is in jvmTest's source set, not commonTest's. So is
+    // `deviceProofGateConstruction`'s (#4132), the one task that takes every module's ABI dumps.
+    val singleSuiteRuns = setOf("iosSimulatorArm64RealKeychainTest", "sixRulesModelCheck", "deviceProofGateConstruction")
     val ci = providers.environmentVariable("CI")
     val askedForByName = gradle.startParameter.taskNames.any { it.substringAfterLast(':') == name }
     doLast {
@@ -8113,7 +9797,7 @@ val verifyTestResultParity by tasks.registering {
 
         surfaces.forEach { (modulePath, commonTestRoot, resultsRoot) ->
             val taskDirs = (resultsRoot.listFiles() ?: emptyArray())
-                .filter { it.isDirectory }
+                .filter { it.isDirectory && it.name !in singleSuiteRuns }
                 .associateWith { dir -> dir.listFiles { f -> f.name.startsWith("TEST-") && f.extension == "xml" }.orEmpty() }
                 .filterValues { it.isNotEmpty() }
             if (taskDirs.size < 2) {
@@ -8130,7 +9814,16 @@ val verifyTestResultParity by tasks.registering {
             // different packages of one module would merge; that makes this weaker, never louder.
             val ran = taskDirs.mapValues { (dir, files) ->
                 files.mapNotNull { file ->
-                    suiteName.find(file.readText(Charsets.UTF_8).take(suiteHeaderScan))?.groupValues?.get(1)
+                    val head = file.inputStream().use { it.readNBytes(suiteHeaderScan) }.toString(Charsets.UTF_8)
+                    val suite = suiteName.find(head)?.groupValues?.get(1)
+                    // Dropping a file whose header cannot be found would drop its class from this
+                    // target without a word, which is the silence this guard exists to catch.
+                    if (suite == null) {
+                        failures += "$modulePath: no <testsuite name=…> in the first $suiteHeaderScan " +
+                            "bytes of ${file.path} (${file.length()} bytes) — not a results file " +
+                            "this task can read"
+                    }
+                    suite
                 }.map { it.removePrefix("${dir.name}.").substringBefore('[').substringAfterLast('.') }.toSet()
             }
             val union = ran.values.flatten().toSet()
@@ -8160,10 +9853,10 @@ val verifyTestResultParity by tasks.registering {
             error(
                 failures.joinToString("\n\n") + "\n\nA target that drops a class's results and still " +
                     "exits 0 is the silent form of #2183's message-size ceiling (#2185): the suite " +
-                    "reads green everywhere while one target's verdict has been thrown away. The " +
-                    "usual cause is log volume — one test emitting more than the harness will carry " +
-                    "in a single service message. Cut what the code under test logs, or split the " +
-                    "class. If a class is deliberately absent from one target, it does not belong " +
+                    "reads green everywhere while one target's verdict has been thrown away. On " +
+                    "wasm, the per-task result count (VerifyKarmaResultCount, #3605) should have " +
+                    "failed wasmJsBrowserTest first; if it did not, find out why before anything " +
+                    "else. If a class is deliberately absent from one target, it does not belong " +
                     "in src/commonTest.",
             )
         }
@@ -8229,7 +9922,7 @@ val verifyTestResultParity by tasks.registering {
 // type argument is therefore anchored — `<SeamState>` exactly, optionally qualified — rather than
 // "mentions SeamState somewhere".
 //
-// ── The population was TEN, and is NINE ──────────────────────────────────────────────────────────
+// ── The population was TEN, and is EIGHT ─────────────────────────────────────────────────────────
 // Derived by running this guard with no markers in the tree — which is the only way to derive it,
 // since a scanner that matches nothing produces a baseline identical to one that works. #2627
 // predicted six and all six are real; the four it missed were `DelayedWovenSeam`, `FakeRoom`,
@@ -8243,9 +9936,11 @@ val verifyTestResultParity by tasks.registering {
 // many words that its exemption was the weakest in the repo — "cannot lose a write HERE", resting on
 // the confined single-threaded test dispatcher it happens to be driven from rather than on any local
 // property of the field. #2633 swept it to a `SeamStateGate` and deleted the marker, so the
-// population is NINE and every remaining member's argument is one of the five below. **Do not read
-// that as a floor to defend.** The exemptions are individually reviewable claims, not a quota; if
-// another one stops being true, sweep it and drop this number by one.
+// population was NINE. `FakeRoom` went next (#3129): its "one writer" stopped being true when
+// `leave` began tearing the seam too, so it became a gate and the population is EIGHT. Every
+// remaining member's argument is one of the five below. **Do not read that as a floor to defend.**
+// The exemptions are individually reviewable claims, not a quota; if another one stops being true,
+// sweep it and drop this number by one.
 //
 // ── The exemption is a marker in the source, and that is load-bearing ────────────────────────────
 // `forbidProductionDispatcherInTests`' mechanism, for its reason plus one this guard cares about
@@ -8485,7 +10180,6 @@ val forbidBareLaunchIn by tasks.registering {
         "kuilt-core/src/commonMain/kotlin/us/tractat/kuilt/core/TieredSeam.kt" to 4,
         "kuilt-core/src/commonMain/kotlin/us/tractat/kuilt/core/composite/CompositeSeam.kt" to 1,
         "kuilt-deal/src/commonMain/kotlin/us/tractat/kuilt/deal/DealSession.kt" to 1,
-        "kuilt-quilter/src/commonMain/kotlin/us/tractat/kuilt/quilter/BoundedCounterTransferCoordinator.kt" to 2,
         "kuilt-quilter/src/commonMain/kotlin/us/tractat/kuilt/quilter/FugueGcCoordinator.kt" to 1,
         "kuilt-quilter/src/commonMain/kotlin/us/tractat/kuilt/quilter/MovableTreeGcCoordinator.kt" to 1,
         "kuilt-quilter/src/commonMain/kotlin/us/tractat/kuilt/quilter/Quilter.kt" to 2,
@@ -8632,41 +10326,208 @@ tasks.register<Exec>("verifyCapabilityProbeManifest") {
     commandLine("python3", ".github/scripts/capability-probes.py", "--self-test")
 }
 
+// Every root source-scan guard, in one task, so a run can ask for them without `check`'s compile and
+// test graph. They take seconds, and the local gate in AGENTS.md runs them beside
+// `jvmTest macosArm64Test`; before this, a bare `runCatching` passed that gate and went red in CI.
+// `check` depends on this task rather than on the list, so a guard added here reaches both.
+tasks.register("rootGuards") {
+    group = "verification"
+    description = "Run every root source-scan guard that `check` runs."
+    dependsOn("verifyCapabilityProbeManifest")
+    dependsOn("verifyTimeoutShapeHostSleep")
+    dependsOn("forbidBareSeamStateFlow")
+    dependsOn("forbidBareLaunchIn")
+    dependsOn("verifyTestResultParity")
+    dependsOn("forbidUnboundedSwatchDelivery")
+    dependsOn("forbidBoltRejoiningTheLattice")
+    dependsOn("forbidNotNullAssertionInUnresolvedSource")
+    dependsOn("forbidLintFrontendSkew")
+    dependsOn("forbidCleanGateMeasurementSkew")
+    dependsOn("forbidSourcelessKmpTarget")
+    dependsOn("forbidImplementationTypeInPublicApi")
+    dependsOn("forbidPortProbeRebind")
+    dependsOn("forbidWildcardBoundTestServer")
+    dependsOn("verifyDocCitations")
+    dependsOn("forbidUncitedDocCodeBlock")
+    dependsOn("verifyModuleDocLinks")
+    dependsOn("verifySampleLinks")
+    dependsOn("verifySamplesAreRun")
+    dependsOn("verifyModuleTable")
+    dependsOn("verifyFamilyRules")
+    dependsOn("verifySkillDescriptionBudget")
+    dependsOn("verifySkillBodyBudget")
+    dependsOn("verifySkillReferences")
+    dependsOn("verifySeamHarnessCoverage")
+    dependsOn("forbidRunCatchingCancellableUnderNonCancellable")
+    dependsOn("forbidCancellationRethrowAroundBound")
+    dependsOn("forbidBareRunCatching")
+    dependsOn("forbidKotlinAssert")
+    dependsOn("forbidProductionDispatcherInTests")
+    dependsOn("forbidHashOrderedSeededDraw")
+    dependsOn("forbidRuntimeSelfSkippingProbe")
+    dependsOn("forbidCancellationSwallowingCatch")
+    dependsOn("forbidTightRunTestTimeout")
+    dependsOn("forbidCoroutineLaunchDuringConstruction")
+    dependsOn("forbidSuspendCallUnderLock")
+    dependsOn("forbidDemotedFieldTrail")
+}
+
 // Run the guards as part of `check` (hence `build`, hence CI) in every module.
 allprojects {
     tasks.matching { it.name == "check" }.configureEach {
-        dependsOn(rootProject.tasks.named("verifyCapabilityProbeManifest"))
-        dependsOn(rootProject.tasks.named("forbidBareSeamStateFlow"))
-        dependsOn(rootProject.tasks.named("forbidBareLaunchIn"))
-        dependsOn(rootProject.tasks.named("verifyTestResultParity"))
-        dependsOn(rootProject.tasks.named("forbidUnboundedSwatchDelivery"))
-        dependsOn(rootProject.tasks.named("forbidBoltRejoiningTheLattice"))
-        dependsOn(rootProject.tasks.named("forbidNotNullAssertionInUnresolvedSource"))
-        dependsOn(rootProject.tasks.named("forbidLintFrontendSkew"))
-        dependsOn(rootProject.tasks.named("forbidCleanGateMeasurementSkew"))
-        dependsOn(rootProject.tasks.named("forbidSourcelessKmpTarget"))
-        dependsOn(rootProject.tasks.named("forbidPortProbeRebind"))
-        dependsOn(rootProject.tasks.named("verifyDocCitations"))
-        dependsOn(rootProject.tasks.named("forbidUncitedDocCodeBlock"))
-        dependsOn(rootProject.tasks.named("verifyModuleDocLinks"))
-        dependsOn(rootProject.tasks.named("verifySampleLinks"))
-        dependsOn(rootProject.tasks.named("verifySamplesAreRun"))
-        dependsOn(rootProject.tasks.named("verifyModuleTable"))
-        dependsOn(rootProject.tasks.named("verifyFamilyRules"))
-        dependsOn(rootProject.tasks.named("verifySkillDescriptionBudget"))
-        dependsOn(rootProject.tasks.named("verifySkillBodyBudget"))
-        dependsOn(rootProject.tasks.named("verifySeamHarnessCoverage"))
-        dependsOn(rootProject.tasks.named("forbidRunCatchingCancellableUnderNonCancellable"))
-        dependsOn(rootProject.tasks.named("forbidCancellationRethrowAroundBound"))
-        dependsOn(rootProject.tasks.named("forbidBareRunCatching"))
-        dependsOn(rootProject.tasks.named("forbidKotlinAssert"))
-        dependsOn(rootProject.tasks.named("forbidProductionDispatcherInTests"))
-        dependsOn(rootProject.tasks.named("forbidHashOrderedSeededDraw"))
-        dependsOn(rootProject.tasks.named("forbidRuntimeSelfSkippingProbe"))
-        dependsOn(rootProject.tasks.named("forbidCancellationSwallowingCatch"))
-        dependsOn(rootProject.tasks.named("forbidTightRunTestTimeout"))
-        dependsOn(rootProject.tasks.named("forbidCoroutineLaunchDuringConstruction"))
-        dependsOn(rootProject.tasks.named("forbidSuspendCallUnderLock"))
-        dependsOn(rootProject.tasks.named("forbidDemotedFieldTrail"))
+        dependsOn(rootProject.tasks.named("rootGuards"))
+    }
+}
+
+// ── Stamp invariance: changing the version stamp re-runs only what reads it (#3464) ──────────────
+//
+// Every snapshot publishes at `-Pversion=<line>.0-dev.<run>`, so the version is the one input that
+// differs between any two publish runs. When it reached the compile tasks of every module through
+// `:kuilt-base` (an `api` edge from five roots, and a `const` the JVM classpath snapshot records),
+// the publish job lost its build cache and grew from 2 to 30+ minutes, and nothing said why. The
+// commit SHA is the second such input: `kuilt.publish` writes it into jar manifests as
+// `SCM-Revision` (#3576), and it changes on every commit.
+//
+// This measures the property itself rather than any one route to breaking it, so it is not a source
+// scan: after a normal build, `.github/scripts/stamp-invariance.sh` runs `stampProbeTargets` again
+// at a different `-Pversion` and a different `-Pkuilt.sourceRevision` (#3583), records every task
+// outcome with Gradle's own reasons, and fails
+// unless every selected task that actually executed is allowlisted in
+// `.github/stamp-invariance-allowlist.txt` (`.github/scripts/stamp-invariance.py` has the rules). A new `api`/`implementation`
+// edge, a `const`, a test runtime classpath, a generated resource, or a build-logic change that puts
+// the version into a task input all show up the same way: a task that re-ran.
+//
+// What it selects (`kuilt.stampProbe.family`): `linux` takes every JVM/Android compilation (main
+// and test), every metadata compilation, every wasm/js MAIN compilation and every JVM `Test` task;
+// `apple` takes every `macosArm64` and `iosSimulatorArm64` compilation, main and test. Each is meant to be a subset of what
+// the job's first pass already ran, because a task the first pass never ran has no history to be
+// up to date against. The script fails on such a task too ("unmeasured"), so the selection cannot
+// silently grow into a second build.
+//
+// What it does not see: anything outside the selection. The archive tasks legitimately carry the
+// stamps and are not selected: POMs and Gradle module metadata carry the version, and every JVM
+// class jar (`jvmJar`, `jar`), sources jar and release AAR carries both the version and the commit
+// in its manifest. No compile, test or lint task reads the release AAR; only its publication tasks
+// and `assembleRelease` do (#3584). A class jar still reaches selected tasks, as the runtime
+// classpath of a JVM `Test`, so the stamps in its manifest are caught there unless the
+// normalization block below ignores them; the checker also requires that a jar this pass wrote
+// carries the probe's commit, so the commit arm cannot pass by never changing. The native/wasm test LINK tasks are not selected either, because a
+// link re-runs only when a klib it reads changed, and that klib's compile task is selected.
+//
+// Positive control: `-Pkuilt.stampProbe.plantBaseEdge=true` gives `:kuilt-store` an
+// `api(project(":kuilt-base"))` edge (see its build script). Both passes must carry the flag; the
+// check must then red naming `:kuilt-store`'s tasks and the tasks of every module above it.
+abstract class StampProbeRecorder :
+    BuildService<StampProbeRecorder.Params>,
+    org.gradle.tooling.events.OperationCompletionListener,
+    AutoCloseable {
+    interface Params : BuildServiceParameters {
+        val report: RegularFileProperty
+    }
+
+    private val rows = java.util.concurrent.ConcurrentLinkedQueue<String>()
+
+    override fun onFinish(event: org.gradle.tooling.events.FinishEvent) {
+        if (event !is org.gradle.tooling.events.task.TaskFinishEvent) return
+        val result = event.result
+        val outcome = when (result) {
+            is org.gradle.tooling.events.task.TaskSkippedResult -> "SKIPPED"
+            is org.gradle.tooling.events.task.TaskFailureResult -> "FAILED"
+            is org.gradle.tooling.events.task.TaskSuccessResult -> when {
+                result.isFromCache -> "FROM-CACHE"
+                result.isUpToDate -> "UP-TO-DATE"
+                else -> "EXECUTED"
+            }
+            else -> "UNKNOWN"
+        }
+        val reasons = (result as? org.gradle.tooling.events.task.TaskExecutionResult)
+            ?.executionReasons.orEmpty()
+            .joinToString(" | ") { it.replace(Regex("""\s+"""), " ").trim() }
+        rows += "${event.descriptor.taskPath}\t$outcome\t$reasons"
+    }
+
+    override fun close() {
+        parameters.report.get().asFile.apply { parentFile.mkdirs() }
+            .writeText(rows.sorted().joinToString("\n", postfix = "\n"))
+    }
+}
+
+abstract class StampProbeHook @Inject constructor(val registry: BuildEventsListenerRegistry)
+
+providers.gradleProperty("kuilt.stampProbe.report").orNull?.let { report ->
+    val recorder = gradle.sharedServices.registerIfAbsent("stampProbeRecorder", StampProbeRecorder::class.java) {
+        parameters.report.set(layout.projectDirectory.file(report))
+    }
+    objects.newInstance(StampProbeHook::class.java).registry.onTaskCompletion(recorder)
+}
+
+val stampProbeFamily: String = providers.gradleProperty("kuilt.stampProbe.family").getOrElse("linux")
+check(stampProbeFamily in setOf("linux", "apple")) {
+    "-Pkuilt.stampProbe.family=$stampProbeFamily: expected `linux` or `apple`."
+}
+
+fun stampProbeSelection(p: Project, family: String): List<Task> {
+    val kmp = p.extensions.findByType(org.jetbrains.kotlin.gradle.dsl.KotlinMultiplatformExtension::class.java)
+    val targets = kmp?.targets?.toList()
+        ?: listOfNotNull(p.extensions.findByType(org.jetbrains.kotlin.gradle.dsl.KotlinJvmProjectExtension::class.java)?.target)
+    val selected = mutableListOf<Task>()
+    for (target in targets) {
+        for (compilation in target.compilations) {
+            val keep = when (family) {
+                // The two targets apple-nightly's first pass runs tests on; their compile
+                // classpaths are the same klibs iosArm64's would be, so a leak shows on both.
+                "apple" -> target.name == "macosArm64" || target.name == "iosSimulatorArm64"
+                else -> when (target.platformType) {
+                    org.jetbrains.kotlin.gradle.plugin.KotlinPlatformType.jvm, org.jetbrains.kotlin.gradle.plugin.KotlinPlatformType.androidJvm ->
+                        !compilation.name.contains("AndroidTest", ignoreCase = true)
+                    org.jetbrains.kotlin.gradle.plugin.KotlinPlatformType.common -> true
+                    org.jetbrains.kotlin.gradle.plugin.KotlinPlatformType.wasm, org.jetbrains.kotlin.gradle.plugin.KotlinPlatformType.js -> compilation.name == "main"
+                    else -> false
+                }
+            }
+            if (keep) selected += compilation.compileTaskProvider.get()
+        }
+    }
+    if (family == "linux") selected += p.tasks.withType(Test::class.java).toList()
+    return selected
+}
+
+// Each project's `stampProbeTargets` writes the paths it selected, so the checker judges exactly the
+// selection: compile and test tasks. A helper that re-runs only because a file NAME carries the
+// version, or because its manifest carries a stamp (every jar, KGP's metadata transforms), is an
+// input to a selected task; if its content
+// changed, the selected task re-runs and is caught there, and if only its name changed, nothing
+// downstream notices, which is the correct verdict.
+allprojects {
+    val owner = this
+    val selection = provider { stampProbeSelection(owner, stampProbeFamily) }
+    val selectedPaths = selection.map { tasks -> tasks.map { it.path }.sorted() }
+    val record = rootProject.layout.buildDirectory.file("stamp-probe/selected/${path.replace(':', '_')}.txt")
+    tasks.register("stampProbeTargets") {
+        group = "verification"
+        description = "The tasks .github/scripts/stamp-invariance.sh re-runs at a changed version (#3464)."
+        dependsOn(selection)
+        doLast {
+            record.get().asFile.apply { parentFile.mkdirs() }
+                .writeText(selectedPaths.get().joinToString("\n", postfix = "\n"))
+        }
+    }
+}
+
+// A jar's manifest carries the version and the commit it was built from (`kuilt.publish`, #3576),
+// and a test task reads every jar on its runtime classpath, manifest included. Left alone, each
+// commit would re-run every JVM test task whose classpath holds another kuilt module's jar, and each
+// snapshot would too. Measured with a changed `-Pkuilt.sourceRevision` alone: `:kuilt-math:jvmTest`
+// and `:kuilt-crdt:jvmTest` re-ran on "`stableClasspath` … has changed" before this block and stay
+// UP-TO-DATE after it. The compile tasks never noticed: they read classes, not the manifest.
+// Normalization is per consuming project, hence every project rather than only the published ones.
+allprojects {
+    normalization {
+        runtimeClasspath {
+            metaInf {
+                ignoreAttribute("Implementation-Version")
+                ignoreAttribute("SCM-Revision")
+            }
+        }
     }
 }

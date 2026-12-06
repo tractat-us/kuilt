@@ -1,8 +1,9 @@
-@file:OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+@file:OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class, us.tractat.kuilt.identity.test.TestOnlyKeyScheme::class)
 
 package us.tractat.kuilt.session
 
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -13,6 +14,11 @@ import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import us.tractat.kuilt.identity.RevocationList
+import us.tractat.kuilt.identity.test.fakeKeyStore
+import us.tractat.kuilt.identity.test.fakePersonaCache
+import us.tractat.kuilt.session.admit.AdmissionPolicy
+import us.tractat.kuilt.session.admit.HostAdmission
 import us.tractat.kuilt.test.FlakyLifecycleLoom
 import us.tractat.kuilt.test.FlakyLifecycleSeam
 import us.tractat.kuilt.core.InMemoryLoom
@@ -28,7 +34,8 @@ import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.SeamState
 import us.tractat.kuilt.core.fabric.hubMesh
 import us.tractat.kuilt.liveness.HeartbeatConfig
-import us.tractat.kuilt.session.admit.RejectCode
+import us.tractat.kuilt.liveness.PartitionEvent
+import us.tractat.kuilt.test.assertAll
 import us.tractat.kuilt.session.partition.ResumeResult
 import us.tractat.kuilt.session.partition.RoomId
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
@@ -41,6 +48,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
+import kotlin.test.assertNotSame
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.milliseconds
@@ -95,8 +103,10 @@ class JoinerReconnectTest {
                 memberName = "table-7",
                 scope = backgroundScope,
                 clock = clock,
+                device = RoomDevice.of(fakeKeyStore(0), actAs = ActAs.Device),
                 heartbeatConfig = fastConfig,
                 roomId = RoomId("room-1"),
+                admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), fakePersonaCache()),
             ).also { it.start() }
 
             val clientId = PeerId("client")
@@ -116,6 +126,7 @@ class JoinerReconnectTest {
                 memberName = "client",
                 scope = backgroundScope,
                 clock = clock,
+                device = RoomDevice.of(fakeKeyStore(1), actAs = ActAs.Device),
                 heartbeatConfig = fastConfig,
                 roomId = null,
                 reweave = { muxClient.join(tag) },
@@ -123,7 +134,7 @@ class JoinerReconnectTest {
 
             hostRoom.roster.first { it.size == 1 }
             joinerRoom.roster.first { it.isNotEmpty() }
-            assertNotNull(joinerRoom.resumeToken, "joiner must hold a resume token after admit")
+            assertNotNull(joinerRoom.roomId.value, "joiner must be admitted")
 
             val joinerPartitioned = async { joinerRoom.events.filterIsInstance<MembershipEvent.Partitioned>().first() }
             val joinerWindowOpened = async { joinerRoom.events.filterIsInstance<MembershipEvent.WindowOpened>().first() }
@@ -171,8 +182,10 @@ class JoinerReconnectTest {
                 memberName = "table-7",
                 scope = backgroundScope,
                 clock = clock,
+                device = RoomDevice.of(fakeKeyStore(2), actAs = ActAs.Device),
                 heartbeatConfig = fastConfig,
                 roomId = RoomId("room-1"),
+                admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), fakePersonaCache()),
             ).also { it.start() }
 
             val clientId = PeerId("client")
@@ -194,13 +207,14 @@ class JoinerReconnectTest {
                 memberName = "client",
                 scope = backgroundScope,
                 clock = clock,
+                device = RoomDevice.of(fakeKeyStore(3), actAs = ActAs.Device),
                 heartbeatConfig = fastConfig,
                 roomId = null,
                 reweave = { muxClient.join(tag) },
             ).also { it.start() }
 
             joinerRoom.roster.first { it.isNotEmpty() }
-            val token = assertNotNull(joinerRoom.resumeToken)
+            assertNotNull(joinerRoom.roomId.value)
 
             val hostLost = async { joinerRoom.events.filterIsInstance<MembershipEvent.HostLost>().first() }
 
@@ -214,20 +228,20 @@ class JoinerReconnectTest {
             assertEquals(FailureReason.WindowExpired, event.reason)
 
             // Terminal after HostLost — a post-hoc resume is rejected.
-            assertIs<ResumeResult.WindowClosed>(joinerRoom.resume(token))
+            assertIs<ResumeResult.WindowClosed>(joinerRoom.sayHelloAgain())
         }
 
     @Test
-    fun `host reject during resume relabels HostLost as Refused`() =
+    fun `a reconnect after the host's window closed is readmitted rather than HostLost`() =
         runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
             val dispatcher = coroutineContext[ContinuationInterceptor]!!
             var clockMs = 0L
             val clock: () -> Instant = { Instant.fromEpochMilliseconds(clockMs) }
 
-            // Host gets a SHORT reconnect window so, by the time the joiner re-weaves and Resumes,
-            // the host has no open window for it → tryResume → WindowClosed → Reject("resume-window-
-            // closed"). The joiner keeps a long (fast-config) window and retries, so the reject is
-            // recorded but not obeyed; the window then expires → HostLost(Refused).
+            // Host gets a SHORT reconnect window so, by the time the joiner re-weaves and says Hello
+            // again, the host has let the seat go. Before #3159 Task 1.7 the joiner's `Resume` was then
+            // refused terminally and the room ended HostLost(Refused). A Hello is admitted afresh
+            // instead, and the room keeps that admission (Amendment C): no HostLost at all.
             val hostConfig = HeartbeatConfig(
                 interval = 100.milliseconds,
                 timeout = 200.milliseconds,
@@ -244,14 +258,16 @@ class JoinerReconnectTest {
                 random = Random(13L),
             )
             val hostSeam = serverLoom.host(Pattern("table-7"))
-            SeamRoom(
+            val hostRoom = SeamRoom(
                 seam = hostSeam,
                 role = SessionRole.Host,
                 memberName = "table-7",
                 scope = backgroundScope,
                 clock = clock,
+                device = RoomDevice.of(fakeKeyStore(4), actAs = ActAs.Device),
                 heartbeatConfig = hostConfig,
                 roomId = RoomId("room-1"),
+                admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), fakePersonaCache()),
             ).also { it.start() }
 
             val clientId = PeerId("client")
@@ -271,6 +287,7 @@ class JoinerReconnectTest {
                 memberName = "client",
                 scope = backgroundScope,
                 clock = clock,
+                device = RoomDevice.of(fakeKeyStore(5), actAs = ActAs.Device),
                 heartbeatConfig = fastConfig,
                 roomId = null,
                 // Delay the re-weave past the host's 100 ms window so the resume lands after the
@@ -281,9 +298,11 @@ class JoinerReconnectTest {
             ).also { it.start() }
 
             joinerRoom.roster.first { it.isNotEmpty() }
-            assertNotNull(joinerRoom.resumeToken, "joiner must hold a resume token after admit")
+            assertNotNull(joinerRoom.roomId.value, "joiner must be admitted")
 
-            val hostLost = async { joinerRoom.events.filterIsInstance<MembershipEvent.HostLost>().first() }
+            val joinerLog = EventLog(joinerRoom, backgroundScope)
+            val hostLog = EventLog(hostRoom, backgroundScope)
+            val hostMark = hostLog.mark()
 
             muxClient.closeBase()
 
@@ -291,14 +310,12 @@ class JoinerReconnectTest {
             // step so the reconnect deadline is reached.
             repeat(9) { clockMs += 100L; advanceTimeBy(100L) }
 
-            val event = hostLost.await()
-            assertIs<MembershipEvent.HostLost>(event)
-            // The teeth: a reject was seen and its cause carried — NOT the plain WindowExpired that
-            // fires when no reject arrives. The window had genuinely closed, so the host codes it
-            // terminal and the joiner stops early rather than retrying to its own deadline (#1572).
-            assertEquals(
-                FailureReason.Refused("resume-window-expired", RejectCode.ResumeWindowExpired),
-                event.reason,
+            val hostEdges = hostLog.edgesSince(hostMark)
+            assertAll(
+                { assertIs<MembershipEvent.Left>(hostEdges.firstOrNull(), "rig: the host let the seat go: ${hostEdges.joinToString { it.describe() }}") },
+                { assertEquals(listOf(joinerRoom.selfId), hostEdges.filterIsInstance<MembershipEvent.Joined>().map { it.member.id }, "readmitted once") },
+                { assertTrue(joinerLog.since(0).none { it is MembershipEvent.HostLost }, joinerLog.since(0).joinToString { it.describe() }) },
+                { assertTrue(joinerRoom.roster.value.any { it.liveness == Liveness.Connected }, "the joiner is in session with its host") },
             )
         }
 
@@ -318,13 +335,14 @@ class JoinerReconnectTest {
                 memberName = "joiner",
                 scope = backgroundScope,
                 clock = clock,
+                device = RoomDevice.of(fakeKeyStore(6), actAs = ActAs.Device),
                 heartbeatConfig = fastConfig,
                 roomId = null,
                 reweave = { loom.join(tag) },
             ).also { it.start() }
 
             val hostLost = async { joinerRoom.events.filterIsInstance<MembershipEvent.HostLost>().first() }
-            assertNull(joinerRoom.resumeToken, "joiner torn before admit has no resume token")
+            assertNull(joinerRoom.roomId.value, "joiner torn before admit has no room id")
 
             // Tear the joiner's transport. HostLost must fire with NO time advancement — the
             // no-token path is immediate, it does not wait out the reconnect window.
@@ -332,7 +350,7 @@ class JoinerReconnectTest {
             runCurrent()
             assertTrue(
                 hostLost.isCompleted,
-                "with no resume token the joiner must go HostLost immediately, not hold the window",
+                "with no host the joiner must go HostLost immediately, not hold the window",
             )
             assertIs<MembershipEvent.HostLost>(hostLost.await())
         }
@@ -354,13 +372,14 @@ class JoinerReconnectTest {
                 memberName = "joiner",
                 scope = backgroundScope,
                 clock = clock,
+                device = RoomDevice.of(fakeKeyStore(7), actAs = ActAs.Device),
                 heartbeatConfig = fastConfig,
                 roomId = null,
                 reweave = { loom.join(tag) },
             ).also { it.start() }
 
             val hostLost = async { joinerRoom.events.filterIsInstance<MembershipEvent.HostLost>().first() }
-            assertNull(joinerRoom.resumeToken, "joiner torn before admit has no resume token")
+            assertNull(joinerRoom.roomId.value, "joiner torn before admit has no room id")
 
             joinerSeam.tear()
             runCurrent()
@@ -377,7 +396,7 @@ class JoinerReconnectTest {
 
             h.hostRoom.roster.first { it.size == 1 }
             h.joinerRoom.roster.first { it.isNotEmpty() }
-            assertNotNull(h.joinerRoom.resumeToken, "joiner must hold a resume token after admit")
+            assertNotNull(h.joinerRoom.roomId.value, "joiner must be admitted")
 
             val resumes = mutableListOf<MembershipEvent.Resumed>()
             backgroundScope.launch {
@@ -418,7 +437,7 @@ class JoinerReconnectTest {
             val hostId = h.hostRoom.selfId
             h.hostRoom.roster.first { it.size == 1 }
             h.joinerRoom.roster.first { it.isNotEmpty() }
-            assertNotNull(h.joinerRoom.resumeToken)
+            assertNotNull(h.joinerRoom.roomId.value)
             assertTrue(h.joinerRoom.hasDetector(hostId), "host detector runs while connected")
 
             val resumed = async { h.joinerRoom.events.filterIsInstance<MembershipEvent.Resumed>().first() }
@@ -448,6 +467,90 @@ class JoinerReconnectTest {
             hostLost.cancel()
         }
 
+    /**
+     * A loss the silenced host detector reported, handed over only after the resume restarted
+     * another (#3609). Silencing it is meant to leave host-liveness to the reconnect; a collector that
+     * lost its thread between taking the `PeerLost` and the room's lock defeats that unless the loss
+     * is checked against the detector now registered. Acted on, it ends a healed room as host-lost
+     * and stops the detector that is watching it. `StaleDetectorEventTest` says why the event is
+     * handed over by [SeamRoom.handlePartitionEventForTest]; the control is the same loss from the
+     * restarted detector.
+     */
+    @Test
+    fun `a loss from the host detector a resume replaced does not end the room`() =
+        runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+            val (h, old, current) = resumedOnce()
+            val hostId = h.hostRoom.selfId
+            val hostLost = async { h.joinerRoom.events.filterIsInstance<MembershipEvent.HostLost>().first() }
+            runCurrent()
+
+            h.joinerRoom.handlePartitionEventForTest(PartitionEvent.PeerLost(hostId, Instant.fromEpochMilliseconds(0L)), old)
+            runCurrent()
+            val staleHostLost = hostLost.isCompleted
+            val staleWatched = h.joinerRoom.detectorJobForTest(hostId) === current
+
+            h.joinerRoom.handlePartitionEventForTest(PartitionEvent.PeerLost(hostId, Instant.fromEpochMilliseconds(0L)), current)
+            runCurrent()
+
+            assertAll(
+                { assertFalse(staleHostLost, "a stale loss does not end the room") },
+                { assertTrue(staleWatched, "and leaves the restarted detector watching the host") },
+                { assertTrue(hostLost.isCompleted, "control: the same loss from the restarted detector ends it") },
+            )
+            hostLost.cancel()
+        }
+
+    /**
+     * The host-resume fork of the same gap: a transport close the silenced detector reported, handed
+     * over after the resume. Acted on, it starts a second reconnect episode on the healed link.
+     */
+    @Test
+    fun `a transport close from the host detector a resume replaced starts no reconnect`() =
+        runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+            val (h, old, current) = resumedOnce()
+            val hostId = h.hostRoom.selfId
+            val closed = PartitionEvent.PeerUnresponsive(
+                hostId,
+                Instant.fromEpochMilliseconds(0L),
+                PartitionEvent.Reason.TransportClosed,
+            )
+            val reweavesBefore = h.reweaveCount()
+
+            h.joinerRoom.handlePartitionEventForTest(closed, old)
+            val staleInFlight = h.joinerRoom.hasReconnectInFlight()
+            runCurrent()
+            val staleReweaves = h.reweaveCount()
+
+            h.joinerRoom.handlePartitionEventForTest(closed, current)
+            val controlInFlight = h.joinerRoom.hasReconnectInFlight()
+
+            assertAll(
+                { assertFalse(staleInFlight, "a stale transport close claims no reconnect") },
+                { assertEquals(reweavesBefore, staleReweaves, "and re-weaves nothing") },
+                { assertTrue(controlInFlight, "control: the same close from the restarted detector claims one") },
+            )
+        }
+
+    private data class Resumed(val harness: ReconnectHarness, val old: Job, val current: Job)
+
+    /** A joiner admitted, torn and resumed once: its host detector was silenced, and another restarted. */
+    private suspend fun TestScope.resumedOnce(): Resumed {
+        val h = reconnectHarness({ Instant.fromEpochMilliseconds(0L) })
+        val hostId = h.hostRoom.selfId
+        h.hostRoom.roster.first { it.size == 1 }
+        h.joinerRoom.roster.first { it.isNotEmpty() }
+        val old = assertNotNull(h.joinerRoom.detectorJobForTest(hostId), "rig: the host is watched while connected")
+        val resumed = async { h.joinerRoom.events.filterIsInstance<MembershipEvent.Resumed>().first() }
+        h.muxClient.closeBase()
+        repeat(4) { advanceTimeBy(100L) }
+        assertIs<MembershipEvent.Resumed>(resumed.await(), "rig: the joiner resumed")
+        val current = assertNotNull(h.joinerRoom.detectorJobForTest(hostId), "rig: the resume restarted a host detector")
+        assertNotSame(old, current, "rig: a new one")
+        assertTrue(old.isCancelled, "rig: the old one was silenced")
+        assertFalse(h.joinerRoom.hasReconnectInFlight(), "rig: the episode is over")
+        return Resumed(h, old, current)
+    }
+
     @Test
     fun `leave during an active reconnect stops the loop`() =
         runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
@@ -460,7 +563,7 @@ class JoinerReconnectTest {
 
             h.hostRoom.roster.first { it.size == 1 }
             h.joinerRoom.roster.first { it.isNotEmpty() }
-            assertNotNull(h.joinerRoom.resumeToken)
+            assertNotNull(h.joinerRoom.roomId.value)
 
             val hostLost = async { h.joinerRoom.events.filterIsInstance<MembershipEvent.HostLost>().first() }
 
@@ -497,8 +600,10 @@ class JoinerReconnectTest {
                 memberName = "h",
                 scope = backgroundScope,
                 clock = clock,
+                device = RoomDevice.of(fakeKeyStore(8), actAs = ActAs.Device),
                 heartbeatConfig = fastConfig,
                 roomId = RoomId("room-1"),
+                admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), fakePersonaCache()),
             ).also { it.start() }
 
             // The joiner's live seam — torn to trigger the reconnect.
@@ -511,6 +616,7 @@ class JoinerReconnectTest {
                 memberName = "j",
                 scope = backgroundScope,
                 clock = clock,
+                device = RoomDevice.of(fakeKeyStore(9), actAs = ActAs.Device),
                 heartbeatConfig = fastConfig,
                 roomId = null,
                 reweave = { throwaway },
@@ -518,7 +624,7 @@ class JoinerReconnectTest {
 
             hostRoom.roster.first { it.size == 1 }
             joinerRoom.roster.first { it.isNotEmpty() }
-            assertNotNull(joinerRoom.resumeToken, "joiner must be admitted with a token")
+            assertNotNull(joinerRoom.roomId.value, "joiner must be admitted")
 
             val hostLost = async { joinerRoom.events.filterIsInstance<MembershipEvent.HostLost>().first() }
             assertFalse(throwaway.state.value is SeamState.Torn, "throwaway starts open")
@@ -575,8 +681,10 @@ class JoinerReconnectTest {
             memberName = "table-7",
             scope = backgroundScope,
             clock = clock,
+            device = RoomDevice.of(fakeKeyStore(10), actAs = ActAs.Device),
             heartbeatConfig = fastConfig,
             roomId = RoomId("room-1"),
+            admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), fakePersonaCache()),
         ).also { it.start() }
 
         val clientId = PeerId("client")
@@ -597,6 +705,7 @@ class JoinerReconnectTest {
             memberName = "client",
             scope = backgroundScope,
             clock = clock,
+            device = RoomDevice.of(fakeKeyStore(11), actAs = ActAs.Device),
             heartbeatConfig = fastConfig,
             roomId = null,
             reweave = {

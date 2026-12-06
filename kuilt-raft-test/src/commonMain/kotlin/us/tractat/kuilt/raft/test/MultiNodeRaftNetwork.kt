@@ -1,7 +1,12 @@
 package us.tractat.kuilt.raft.test
 
+import kotlinx.atomicfu.locks.reentrantLock
+import kotlinx.atomicfu.locks.withLock
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -37,9 +42,18 @@ import us.tractat.kuilt.raft.RaftTransport
 public class MultiNodeRaftNetwork(
     private val maxPayloadBytes: Int? = null,
 ) {
+    /** Guards [channels], [dropped] and [sendsAttempted]; nothing suspends while it is held. */
+    private val lock = reentrantLock()
     private val channels = mutableMapOf<NodeId, Channel<RaftEnvelope>>()
     private val _peers = MutableStateFlow<Set<NodeId>>(emptySet())
     private val dropped = mutableSetOf<Pair<NodeId, NodeId>>()
+    private val sendsAttempted = mutableMapOf<NodeId, Long>()
+
+    /**
+     * How many [RaftTransport.sendTo] calls have targeted [to] so far, counted before any drop or
+     * delivery — so a test can assert that a window it holds open really carried traffic.
+     */
+    internal fun sendsAttemptedTo(to: NodeId): Long = lock.withLock { sendsAttempted[to] ?: 0L }
 
     /**
      * Return a [RaftTransport] for [id], registering it with the network so other nodes can send
@@ -50,7 +64,7 @@ public class MultiNodeRaftNetwork(
             capacity = DeliveryPolicy.DEFAULT_CAPACITY,
             onBufferOverflow = BufferOverflow.SUSPEND,
         )
-        channels[id] = ch
+        lock.withLock { channels[id] = ch }
         _peers.update { it + id }
         val limit = maxPayloadBytes
         return object : RaftTransport {
@@ -59,8 +73,33 @@ public class MultiNodeRaftNetwork(
             override val incoming: Flow<RaftEnvelope> = ch.receiveAsFlow()
             override val maxPayloadBytes: Int? = limit
             override suspend fun sendTo(peer: NodeId, message: ByteArray) {
-                if ((id to peer) !in dropped) channels[peer]?.send(RaftEnvelope(id, message))
+                val inbox = lock.withLock {
+                    sendsAttempted[peer] = (sendsAttempted[peer] ?: 0L) + 1
+                    channels[peer].takeIf { (id to peer) !in dropped }
+                }
+                if (inbox != null) offer(inbox, RaftEnvelope(id, message))
             }
+        }
+    }
+
+    /**
+     * Take [id] off the network, as a crash does (#3910). Later sends to [id] are dropped as a
+     * partition drops them, until [transport] registers it afresh; left registered, its undrained
+     * inbox filled and parked the leader's send to it, which froze the leader's whole loop. The
+     * inbox is cancelled rather than closed because a close resumes waiting receivers, not waiting
+     * senders: a sender already parked on a full inbox would wait for a receiver that never comes.
+     */
+    internal fun unregister(id: NodeId) {
+        lock.withLock { channels.remove(id) }?.cancel(CancellationException("$id is down"))
+    }
+
+    private suspend fun offer(inbox: Channel<RaftEnvelope>, envelope: RaftEnvelope) {
+        try {
+            inbox.send(envelope)
+        } catch (_: CancellationException) {
+            // Mine propagates. Otherwise the inbox was cancelled by [unregister] while this send
+            // was parked or in flight; drop the message, as a down peer would.
+            currentCoroutineContext().ensureActive()
         }
     }
 
@@ -69,14 +108,14 @@ public class MultiNodeRaftNetwork(
      * any node in [b] are silently dropped.
      */
     public fun partition(a: Set<NodeId>, b: Set<NodeId>) {
-        a.forEach { from -> b.forEach { to -> dropped += from to to; dropped += to to from } }
+        lock.withLock { a.forEach { from -> b.forEach { to -> dropped += from to to; dropped += to to from } } }
     }
 
     /** Drop all messages from [from] to [to] (unidirectional). */
-    public fun dropLink(from: NodeId, to: NodeId) { dropped += from to to }
+    public fun dropLink(from: NodeId, to: NodeId) { lock.withLock { dropped += from to to } }
 
     /** Restore all links — clear every drop and partition rule. */
-    public fun heal() { dropped.clear() }
+    public fun heal() { lock.withLock { dropped.clear() } }
 
     /**
      * Inject [bytes] from [from] directly into [to]'s channel, bypassing all partition and drop
@@ -84,6 +123,7 @@ public class MultiNodeRaftNetwork(
      * current partition state.
      */
     public suspend fun deliver(from: NodeId, to: NodeId, bytes: ByteArray) {
-        channels[to]?.send(RaftEnvelope(from, bytes))
+        val inbox = lock.withLock { channels[to] } ?: return
+        offer(inbox, RaftEnvelope(from, bytes))
     }
 }

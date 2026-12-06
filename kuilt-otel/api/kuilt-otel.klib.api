@@ -91,8 +91,84 @@ abstract interface us.tractat.kuilt.otel/OtlpEdge { // us.tractat.kuilt.otel/Otl
     abstract suspend fun send(kotlin.collections/Set<us.tractat.kuilt.otel/SpanRecord>, kotlin.collections/List<us.tractat.kuilt.otel/SpanLink> = ...) // us.tractat.kuilt.otel/OtlpEdge.send|send(kotlin.collections.Set<us.tractat.kuilt.otel.SpanRecord>;kotlin.collections.List<us.tractat.kuilt.otel.SpanLink>){}[0]
     open suspend fun logDigest(): us.tractat.kuilt.otel/LogDigest // us.tractat.kuilt.otel/OtlpEdge.logDigest|logDigest(){}[0]
     open suspend fun metricDigest(): us.tractat.kuilt.otel/MetricDigest // us.tractat.kuilt.otel/OtlpEdge.metricDigest|metricDigest(){}[0]
+    open suspend fun retainMetrics(kotlin.collections/Set<us.tractat.kuilt.otel/MetricKey>) // us.tractat.kuilt.otel/OtlpEdge.retainMetrics|retainMetrics(kotlin.collections.Set<us.tractat.kuilt.otel.MetricKey>){}[0]
     open suspend fun sendLogs(kotlin.collections/Set<us.tractat.kuilt.otel/LogRecord>) // us.tractat.kuilt.otel/OtlpEdge.sendLogs|sendLogs(kotlin.collections.Set<us.tractat.kuilt.otel.LogRecord>){}[0]
     open suspend fun sendMetrics(kotlin.collections/Set<us.tractat.kuilt.otel/MetricPoint>) // us.tractat.kuilt.otel/OtlpEdge.sendMetrics|sendMetrics(kotlin.collections.Set<us.tractat.kuilt.otel.MetricPoint>){}[0]
+}
+
+sealed interface us.tractat.kuilt.otel/ClockPersist { // us.tractat.kuilt.otel/ClockPersist|null[0]
+    final object Persisted : us.tractat.kuilt.otel/ClockPersist { // us.tractat.kuilt.otel/ClockPersist.Persisted|null[0]
+        final fun equals(kotlin/Any?): kotlin/Boolean // us.tractat.kuilt.otel/ClockPersist.Persisted.equals|equals(kotlin.Any?){}[0]
+        final fun hashCode(): kotlin/Int // us.tractat.kuilt.otel/ClockPersist.Persisted.hashCode|hashCode(){}[0]
+        final fun toString(): kotlin/String // us.tractat.kuilt.otel/ClockPersist.Persisted.toString|toString(){}[0]
+    }
+
+    final object Unrecovered : us.tractat.kuilt.otel/ClockPersist { // us.tractat.kuilt.otel/ClockPersist.Unrecovered|null[0]
+        final fun equals(kotlin/Any?): kotlin/Boolean // us.tractat.kuilt.otel/ClockPersist.Unrecovered.equals|equals(kotlin.Any?){}[0]
+        final fun hashCode(): kotlin/Int // us.tractat.kuilt.otel/ClockPersist.Unrecovered.hashCode|hashCode(){}[0]
+        final fun toString(): kotlin/String // us.tractat.kuilt.otel/ClockPersist.Unrecovered.toString|toString(){}[0]
+    }
+}
+
+sealed interface us.tractat.kuilt.otel/ClockRecovery { // us.tractat.kuilt.otel/ClockRecovery|null[0]
+    final class Refused : us.tractat.kuilt.otel/ClockRecovery { // us.tractat.kuilt.otel/ClockRecovery.Refused|null[0]
+        constructor <init>(kotlin/Throwable) // us.tractat.kuilt.otel/ClockRecovery.Refused.<init>|<init>(kotlin.Throwable){}[0]
+
+        final val cause // us.tractat.kuilt.otel/ClockRecovery.Refused.cause|{}cause[0]
+            final fun <get-cause>(): kotlin/Throwable // us.tractat.kuilt.otel/ClockRecovery.Refused.cause.<get-cause>|<get-cause>(){}[0]
+
+        final fun component1(): kotlin/Throwable // us.tractat.kuilt.otel/ClockRecovery.Refused.component1|component1(){}[0]
+        final fun copy(kotlin/Throwable = ...): us.tractat.kuilt.otel/ClockRecovery.Refused // us.tractat.kuilt.otel/ClockRecovery.Refused.copy|copy(kotlin.Throwable){}[0]
+        final fun equals(kotlin/Any?): kotlin/Boolean // us.tractat.kuilt.otel/ClockRecovery.Refused.equals|equals(kotlin.Any?){}[0]
+        final fun hashCode(): kotlin/Int // us.tractat.kuilt.otel/ClockRecovery.Refused.hashCode|hashCode(){}[0]
+        final fun toString(): kotlin/String // us.tractat.kuilt.otel/ClockRecovery.Refused.toString|toString(){}[0]
+    }
+
+    final class Undecodable : us.tractat.kuilt.otel/ClockRecovery { // us.tractat.kuilt.otel/ClockRecovery.Undecodable|null[0]
+        constructor <init>(kotlin/Throwable) // us.tractat.kuilt.otel/ClockRecovery.Undecodable.<init>|<init>(kotlin.Throwable){}[0]
+
+        final val cause // us.tractat.kuilt.otel/ClockRecovery.Undecodable.cause|{}cause[0]
+            final fun <get-cause>(): kotlin/Throwable // us.tractat.kuilt.otel/ClockRecovery.Undecodable.cause.<get-cause>|<get-cause>(){}[0]
+
+        final fun component1(): kotlin/Throwable // us.tractat.kuilt.otel/ClockRecovery.Undecodable.component1|component1(){}[0]
+        final fun copy(kotlin/Throwable = ...): us.tractat.kuilt.otel/ClockRecovery.Undecodable // us.tractat.kuilt.otel/ClockRecovery.Undecodable.copy|copy(kotlin.Throwable){}[0]
+        final fun equals(kotlin/Any?): kotlin/Boolean // us.tractat.kuilt.otel/ClockRecovery.Undecodable.equals|equals(kotlin.Any?){}[0]
+        final fun hashCode(): kotlin/Int // us.tractat.kuilt.otel/ClockRecovery.Undecodable.hashCode|hashCode(){}[0]
+        final fun toString(): kotlin/String // us.tractat.kuilt.otel/ClockRecovery.Undecodable.toString|toString(){}[0]
+    }
+
+    final object Recovered : us.tractat.kuilt.otel/ClockRecovery { // us.tractat.kuilt.otel/ClockRecovery.Recovered|null[0]
+        final fun equals(kotlin/Any?): kotlin/Boolean // us.tractat.kuilt.otel/ClockRecovery.Recovered.equals|equals(kotlin.Any?){}[0]
+        final fun hashCode(): kotlin/Int // us.tractat.kuilt.otel/ClockRecovery.Recovered.hashCode|hashCode(){}[0]
+        final fun toString(): kotlin/String // us.tractat.kuilt.otel/ClockRecovery.Recovered.toString|toString(){}[0]
+    }
+}
+
+sealed interface us.tractat.kuilt.otel/ClockTick { // us.tractat.kuilt.otel/ClockTick|null[0]
+    final class Minted : us.tractat.kuilt.otel/ClockTick { // us.tractat.kuilt.otel/ClockTick.Minted|null[0]
+        constructor <init>(us.tractat.kuilt.otel/CausalStamp) // us.tractat.kuilt.otel/ClockTick.Minted.<init>|<init>(us.tractat.kuilt.otel.CausalStamp){}[0]
+
+        final val stamp // us.tractat.kuilt.otel/ClockTick.Minted.stamp|{}stamp[0]
+            final fun <get-stamp>(): us.tractat.kuilt.otel/CausalStamp // us.tractat.kuilt.otel/ClockTick.Minted.stamp.<get-stamp>|<get-stamp>(){}[0]
+
+        final fun component1(): us.tractat.kuilt.otel/CausalStamp // us.tractat.kuilt.otel/ClockTick.Minted.component1|component1(){}[0]
+        final fun copy(us.tractat.kuilt.otel/CausalStamp = ...): us.tractat.kuilt.otel/ClockTick.Minted // us.tractat.kuilt.otel/ClockTick.Minted.copy|copy(us.tractat.kuilt.otel.CausalStamp){}[0]
+        final fun equals(kotlin/Any?): kotlin/Boolean // us.tractat.kuilt.otel/ClockTick.Minted.equals|equals(kotlin.Any?){}[0]
+        final fun hashCode(): kotlin/Int // us.tractat.kuilt.otel/ClockTick.Minted.hashCode|hashCode(){}[0]
+        final fun toString(): kotlin/String // us.tractat.kuilt.otel/ClockTick.Minted.toString|toString(){}[0]
+    }
+
+    final object Exhausted : us.tractat.kuilt.otel/ClockTick { // us.tractat.kuilt.otel/ClockTick.Exhausted|null[0]
+        final fun equals(kotlin/Any?): kotlin/Boolean // us.tractat.kuilt.otel/ClockTick.Exhausted.equals|equals(kotlin.Any?){}[0]
+        final fun hashCode(): kotlin/Int // us.tractat.kuilt.otel/ClockTick.Exhausted.hashCode|hashCode(){}[0]
+        final fun toString(): kotlin/String // us.tractat.kuilt.otel/ClockTick.Exhausted.toString|toString(){}[0]
+    }
+
+    final object Unrecovered : us.tractat.kuilt.otel/ClockTick { // us.tractat.kuilt.otel/ClockTick.Unrecovered|null[0]
+        final fun equals(kotlin/Any?): kotlin/Boolean // us.tractat.kuilt.otel/ClockTick.Unrecovered.equals|equals(kotlin.Any?){}[0]
+        final fun hashCode(): kotlin/Int // us.tractat.kuilt.otel/ClockTick.Unrecovered.hashCode|hashCode(){}[0]
+        final fun toString(): kotlin/String // us.tractat.kuilt.otel/ClockTick.Unrecovered.toString|toString(){}[0]
+    }
 }
 
 sealed interface us.tractat.kuilt.otel/DrainResult { // us.tractat.kuilt.otel/DrainResult|null[0]
@@ -173,17 +249,33 @@ sealed interface us.tractat.kuilt.otel/ExportResult { // us.tractat.kuilt.otel/E
 }
 
 sealed interface us.tractat.kuilt.otel/MetricExportResult { // us.tractat.kuilt.otel/MetricExportResult|null[0]
-    final class Failure : us.tractat.kuilt.otel/MetricExportResult { // us.tractat.kuilt.otel/MetricExportResult.Failure|null[0]
-        constructor <init>(kotlin/Throwable) // us.tractat.kuilt.otel/MetricExportResult.Failure.<init>|<init>(kotlin.Throwable){}[0]
+    final class Partial : us.tractat.kuilt.otel/MetricExportResult { // us.tractat.kuilt.otel/MetricExportResult.Partial|null[0]
+        constructor <init>(kotlin.collections/List<us.tractat.kuilt.otel/MetricUpdate>, kotlin.collections/List<kotlin/Throwable>) // us.tractat.kuilt.otel/MetricExportResult.Partial.<init>|<init>(kotlin.collections.List<us.tractat.kuilt.otel.MetricUpdate>;kotlin.collections.List<kotlin.Throwable>){}[0]
 
-        final val cause // us.tractat.kuilt.otel/MetricExportResult.Failure.cause|{}cause[0]
-            final fun <get-cause>(): kotlin/Throwable // us.tractat.kuilt.otel/MetricExportResult.Failure.cause.<get-cause>|<get-cause>(){}[0]
+        final val causes // us.tractat.kuilt.otel/MetricExportResult.Partial.causes|{}causes[0]
+            final fun <get-causes>(): kotlin.collections/List<kotlin/Throwable> // us.tractat.kuilt.otel/MetricExportResult.Partial.causes.<get-causes>|<get-causes>(){}[0]
+        final val uncounted // us.tractat.kuilt.otel/MetricExportResult.Partial.uncounted|{}uncounted[0]
+            final fun <get-uncounted>(): kotlin.collections/List<us.tractat.kuilt.otel/MetricUpdate> // us.tractat.kuilt.otel/MetricExportResult.Partial.uncounted.<get-uncounted>|<get-uncounted>(){}[0]
 
-        final fun component1(): kotlin/Throwable // us.tractat.kuilt.otel/MetricExportResult.Failure.component1|component1(){}[0]
-        final fun copy(kotlin/Throwable = ...): us.tractat.kuilt.otel/MetricExportResult.Failure // us.tractat.kuilt.otel/MetricExportResult.Failure.copy|copy(kotlin.Throwable){}[0]
-        final fun equals(kotlin/Any?): kotlin/Boolean // us.tractat.kuilt.otel/MetricExportResult.Failure.equals|equals(kotlin.Any?){}[0]
-        final fun hashCode(): kotlin/Int // us.tractat.kuilt.otel/MetricExportResult.Failure.hashCode|hashCode(){}[0]
-        final fun toString(): kotlin/String // us.tractat.kuilt.otel/MetricExportResult.Failure.toString|toString(){}[0]
+        final fun component1(): kotlin.collections/List<us.tractat.kuilt.otel/MetricUpdate> // us.tractat.kuilt.otel/MetricExportResult.Partial.component1|component1(){}[0]
+        final fun component2(): kotlin.collections/List<kotlin/Throwable> // us.tractat.kuilt.otel/MetricExportResult.Partial.component2|component2(){}[0]
+        final fun copy(kotlin.collections/List<us.tractat.kuilt.otel/MetricUpdate> = ..., kotlin.collections/List<kotlin/Throwable> = ...): us.tractat.kuilt.otel/MetricExportResult.Partial // us.tractat.kuilt.otel/MetricExportResult.Partial.copy|copy(kotlin.collections.List<us.tractat.kuilt.otel.MetricUpdate>;kotlin.collections.List<kotlin.Throwable>){}[0]
+        final fun equals(kotlin/Any?): kotlin/Boolean // us.tractat.kuilt.otel/MetricExportResult.Partial.equals|equals(kotlin.Any?){}[0]
+        final fun hashCode(): kotlin/Int // us.tractat.kuilt.otel/MetricExportResult.Partial.hashCode|hashCode(){}[0]
+        final fun toString(): kotlin/String // us.tractat.kuilt.otel/MetricExportResult.Partial.toString|toString(){}[0]
+    }
+
+    final class Refused : us.tractat.kuilt.otel/MetricExportResult { // us.tractat.kuilt.otel/MetricExportResult.Refused|null[0]
+        constructor <init>(us.tractat.kuilt.otel/MetricOverflowException) // us.tractat.kuilt.otel/MetricExportResult.Refused.<init>|<init>(us.tractat.kuilt.otel.MetricOverflowException){}[0]
+
+        final val overflow // us.tractat.kuilt.otel/MetricExportResult.Refused.overflow|{}overflow[0]
+            final fun <get-overflow>(): us.tractat.kuilt.otel/MetricOverflowException // us.tractat.kuilt.otel/MetricExportResult.Refused.overflow.<get-overflow>|<get-overflow>(){}[0]
+
+        final fun component1(): us.tractat.kuilt.otel/MetricOverflowException // us.tractat.kuilt.otel/MetricExportResult.Refused.component1|component1(){}[0]
+        final fun copy(us.tractat.kuilt.otel/MetricOverflowException = ...): us.tractat.kuilt.otel/MetricExportResult.Refused // us.tractat.kuilt.otel/MetricExportResult.Refused.copy|copy(us.tractat.kuilt.otel.MetricOverflowException){}[0]
+        final fun equals(kotlin/Any?): kotlin/Boolean // us.tractat.kuilt.otel/MetricExportResult.Refused.equals|equals(kotlin.Any?){}[0]
+        final fun hashCode(): kotlin/Int // us.tractat.kuilt.otel/MetricExportResult.Refused.hashCode|hashCode(){}[0]
+        final fun toString(): kotlin/String // us.tractat.kuilt.otel/MetricExportResult.Refused.toString|toString(){}[0]
     }
 
     final object Success : us.tractat.kuilt.otel/MetricExportResult { // us.tractat.kuilt.otel/MetricExportResult.Success|null[0]
@@ -327,6 +419,146 @@ sealed interface us.tractat.kuilt.otel/MetricPoint { // us.tractat.kuilt.otel/Me
         final fun hashCode(): kotlin/Int // us.tractat.kuilt.otel/MetricPoint.Sum.hashCode|hashCode(){}[0]
         final fun toString(): kotlin/String // us.tractat.kuilt.otel/MetricPoint.Sum.toString|toString(){}[0]
         final fun valueHash(): kotlin/Long // us.tractat.kuilt.otel/MetricPoint.Sum.valueHash|valueHash(){}[0]
+    }
+}
+
+sealed interface us.tractat.kuilt.otel/MetricUpdate { // us.tractat.kuilt.otel/MetricUpdate|null[0]
+    abstract val key // us.tractat.kuilt.otel/MetricUpdate.key|{}key[0]
+        abstract fun <get-key>(): us.tractat.kuilt.otel/MetricKey // us.tractat.kuilt.otel/MetricUpdate.key.<get-key>|<get-key>(){}[0]
+
+    final class AddCardinality : us.tractat.kuilt.otel/MetricUpdate { // us.tractat.kuilt.otel/MetricUpdate.AddCardinality|null[0]
+        constructor <init>(us.tractat.kuilt.otel/MetricKey, kotlin/String) // us.tractat.kuilt.otel/MetricUpdate.AddCardinality.<init>|<init>(us.tractat.kuilt.otel.MetricKey;kotlin.String){}[0]
+
+        final val element // us.tractat.kuilt.otel/MetricUpdate.AddCardinality.element|{}element[0]
+            final fun <get-element>(): kotlin/String // us.tractat.kuilt.otel/MetricUpdate.AddCardinality.element.<get-element>|<get-element>(){}[0]
+        final val key // us.tractat.kuilt.otel/MetricUpdate.AddCardinality.key|{}key[0]
+            final fun <get-key>(): us.tractat.kuilt.otel/MetricKey // us.tractat.kuilt.otel/MetricUpdate.AddCardinality.key.<get-key>|<get-key>(){}[0]
+
+        final fun component1(): us.tractat.kuilt.otel/MetricKey // us.tractat.kuilt.otel/MetricUpdate.AddCardinality.component1|component1(){}[0]
+        final fun component2(): kotlin/String // us.tractat.kuilt.otel/MetricUpdate.AddCardinality.component2|component2(){}[0]
+        final fun copy(us.tractat.kuilt.otel/MetricKey = ..., kotlin/String = ...): us.tractat.kuilt.otel/MetricUpdate.AddCardinality // us.tractat.kuilt.otel/MetricUpdate.AddCardinality.copy|copy(us.tractat.kuilt.otel.MetricKey;kotlin.String){}[0]
+        final fun equals(kotlin/Any?): kotlin/Boolean // us.tractat.kuilt.otel/MetricUpdate.AddCardinality.equals|equals(kotlin.Any?){}[0]
+        final fun hashCode(): kotlin/Int // us.tractat.kuilt.otel/MetricUpdate.AddCardinality.hashCode|hashCode(){}[0]
+        final fun toString(): kotlin/String // us.tractat.kuilt.otel/MetricUpdate.AddCardinality.toString|toString(){}[0]
+    }
+
+    final class AddExponentialHistogram : us.tractat.kuilt.otel/MetricUpdate { // us.tractat.kuilt.otel/MetricUpdate.AddExponentialHistogram|null[0]
+        constructor <init>(us.tractat.kuilt.otel/MetricKey, kotlin/Int, kotlin/Long, kotlin/Int, kotlin.collections/List<kotlin/Long>, kotlin/Int, kotlin.collections/List<kotlin/Long>) // us.tractat.kuilt.otel/MetricUpdate.AddExponentialHistogram.<init>|<init>(us.tractat.kuilt.otel.MetricKey;kotlin.Int;kotlin.Long;kotlin.Int;kotlin.collections.List<kotlin.Long>;kotlin.Int;kotlin.collections.List<kotlin.Long>){}[0]
+
+        final val key // us.tractat.kuilt.otel/MetricUpdate.AddExponentialHistogram.key|{}key[0]
+            final fun <get-key>(): us.tractat.kuilt.otel/MetricKey // us.tractat.kuilt.otel/MetricUpdate.AddExponentialHistogram.key.<get-key>|<get-key>(){}[0]
+        final val negativeCounts // us.tractat.kuilt.otel/MetricUpdate.AddExponentialHistogram.negativeCounts|{}negativeCounts[0]
+            final fun <get-negativeCounts>(): kotlin.collections/List<kotlin/Long> // us.tractat.kuilt.otel/MetricUpdate.AddExponentialHistogram.negativeCounts.<get-negativeCounts>|<get-negativeCounts>(){}[0]
+        final val negativeOffset // us.tractat.kuilt.otel/MetricUpdate.AddExponentialHistogram.negativeOffset|{}negativeOffset[0]
+            final fun <get-negativeOffset>(): kotlin/Int // us.tractat.kuilt.otel/MetricUpdate.AddExponentialHistogram.negativeOffset.<get-negativeOffset>|<get-negativeOffset>(){}[0]
+        final val positiveCounts // us.tractat.kuilt.otel/MetricUpdate.AddExponentialHistogram.positiveCounts|{}positiveCounts[0]
+            final fun <get-positiveCounts>(): kotlin.collections/List<kotlin/Long> // us.tractat.kuilt.otel/MetricUpdate.AddExponentialHistogram.positiveCounts.<get-positiveCounts>|<get-positiveCounts>(){}[0]
+        final val positiveOffset // us.tractat.kuilt.otel/MetricUpdate.AddExponentialHistogram.positiveOffset|{}positiveOffset[0]
+            final fun <get-positiveOffset>(): kotlin/Int // us.tractat.kuilt.otel/MetricUpdate.AddExponentialHistogram.positiveOffset.<get-positiveOffset>|<get-positiveOffset>(){}[0]
+        final val scale // us.tractat.kuilt.otel/MetricUpdate.AddExponentialHistogram.scale|{}scale[0]
+            final fun <get-scale>(): kotlin/Int // us.tractat.kuilt.otel/MetricUpdate.AddExponentialHistogram.scale.<get-scale>|<get-scale>(){}[0]
+        final val zeroCount // us.tractat.kuilt.otel/MetricUpdate.AddExponentialHistogram.zeroCount|{}zeroCount[0]
+            final fun <get-zeroCount>(): kotlin/Long // us.tractat.kuilt.otel/MetricUpdate.AddExponentialHistogram.zeroCount.<get-zeroCount>|<get-zeroCount>(){}[0]
+
+        final fun component1(): us.tractat.kuilt.otel/MetricKey // us.tractat.kuilt.otel/MetricUpdate.AddExponentialHistogram.component1|component1(){}[0]
+        final fun component2(): kotlin/Int // us.tractat.kuilt.otel/MetricUpdate.AddExponentialHistogram.component2|component2(){}[0]
+        final fun component3(): kotlin/Long // us.tractat.kuilt.otel/MetricUpdate.AddExponentialHistogram.component3|component3(){}[0]
+        final fun component4(): kotlin/Int // us.tractat.kuilt.otel/MetricUpdate.AddExponentialHistogram.component4|component4(){}[0]
+        final fun component5(): kotlin.collections/List<kotlin/Long> // us.tractat.kuilt.otel/MetricUpdate.AddExponentialHistogram.component5|component5(){}[0]
+        final fun component6(): kotlin/Int // us.tractat.kuilt.otel/MetricUpdate.AddExponentialHistogram.component6|component6(){}[0]
+        final fun component7(): kotlin.collections/List<kotlin/Long> // us.tractat.kuilt.otel/MetricUpdate.AddExponentialHistogram.component7|component7(){}[0]
+        final fun copy(us.tractat.kuilt.otel/MetricKey = ..., kotlin/Int = ..., kotlin/Long = ..., kotlin/Int = ..., kotlin.collections/List<kotlin/Long> = ..., kotlin/Int = ..., kotlin.collections/List<kotlin/Long> = ...): us.tractat.kuilt.otel/MetricUpdate.AddExponentialHistogram // us.tractat.kuilt.otel/MetricUpdate.AddExponentialHistogram.copy|copy(us.tractat.kuilt.otel.MetricKey;kotlin.Int;kotlin.Long;kotlin.Int;kotlin.collections.List<kotlin.Long>;kotlin.Int;kotlin.collections.List<kotlin.Long>){}[0]
+        final fun equals(kotlin/Any?): kotlin/Boolean // us.tractat.kuilt.otel/MetricUpdate.AddExponentialHistogram.equals|equals(kotlin.Any?){}[0]
+        final fun hashCode(): kotlin/Int // us.tractat.kuilt.otel/MetricUpdate.AddExponentialHistogram.hashCode|hashCode(){}[0]
+        final fun toString(): kotlin/String // us.tractat.kuilt.otel/MetricUpdate.AddExponentialHistogram.toString|toString(){}[0]
+    }
+
+    final class IncrementSum : us.tractat.kuilt.otel/MetricUpdate { // us.tractat.kuilt.otel/MetricUpdate.IncrementSum|null[0]
+        constructor <init>(us.tractat.kuilt.otel/MetricKey, kotlin/Long = ...) // us.tractat.kuilt.otel/MetricUpdate.IncrementSum.<init>|<init>(us.tractat.kuilt.otel.MetricKey;kotlin.Long){}[0]
+
+        final val by // us.tractat.kuilt.otel/MetricUpdate.IncrementSum.by|{}by[0]
+            final fun <get-by>(): kotlin/Long // us.tractat.kuilt.otel/MetricUpdate.IncrementSum.by.<get-by>|<get-by>(){}[0]
+        final val key // us.tractat.kuilt.otel/MetricUpdate.IncrementSum.key|{}key[0]
+            final fun <get-key>(): us.tractat.kuilt.otel/MetricKey // us.tractat.kuilt.otel/MetricUpdate.IncrementSum.key.<get-key>|<get-key>(){}[0]
+
+        final fun component1(): us.tractat.kuilt.otel/MetricKey // us.tractat.kuilt.otel/MetricUpdate.IncrementSum.component1|component1(){}[0]
+        final fun component2(): kotlin/Long // us.tractat.kuilt.otel/MetricUpdate.IncrementSum.component2|component2(){}[0]
+        final fun copy(us.tractat.kuilt.otel/MetricKey = ..., kotlin/Long = ...): us.tractat.kuilt.otel/MetricUpdate.IncrementSum // us.tractat.kuilt.otel/MetricUpdate.IncrementSum.copy|copy(us.tractat.kuilt.otel.MetricKey;kotlin.Long){}[0]
+        final fun equals(kotlin/Any?): kotlin/Boolean // us.tractat.kuilt.otel/MetricUpdate.IncrementSum.equals|equals(kotlin.Any?){}[0]
+        final fun hashCode(): kotlin/Int // us.tractat.kuilt.otel/MetricUpdate.IncrementSum.hashCode|hashCode(){}[0]
+        final fun toString(): kotlin/String // us.tractat.kuilt.otel/MetricUpdate.IncrementSum.toString|toString(){}[0]
+    }
+
+    final class IncrementSumDouble : us.tractat.kuilt.otel/MetricUpdate { // us.tractat.kuilt.otel/MetricUpdate.IncrementSumDouble|null[0]
+        constructor <init>(us.tractat.kuilt.otel/MetricKey, kotlin/Double) // us.tractat.kuilt.otel/MetricUpdate.IncrementSumDouble.<init>|<init>(us.tractat.kuilt.otel.MetricKey;kotlin.Double){}[0]
+
+        final val by // us.tractat.kuilt.otel/MetricUpdate.IncrementSumDouble.by|{}by[0]
+            final fun <get-by>(): kotlin/Double // us.tractat.kuilt.otel/MetricUpdate.IncrementSumDouble.by.<get-by>|<get-by>(){}[0]
+        final val key // us.tractat.kuilt.otel/MetricUpdate.IncrementSumDouble.key|{}key[0]
+            final fun <get-key>(): us.tractat.kuilt.otel/MetricKey // us.tractat.kuilt.otel/MetricUpdate.IncrementSumDouble.key.<get-key>|<get-key>(){}[0]
+
+        final fun component1(): us.tractat.kuilt.otel/MetricKey // us.tractat.kuilt.otel/MetricUpdate.IncrementSumDouble.component1|component1(){}[0]
+        final fun component2(): kotlin/Double // us.tractat.kuilt.otel/MetricUpdate.IncrementSumDouble.component2|component2(){}[0]
+        final fun copy(us.tractat.kuilt.otel/MetricKey = ..., kotlin/Double = ...): us.tractat.kuilt.otel/MetricUpdate.IncrementSumDouble // us.tractat.kuilt.otel/MetricUpdate.IncrementSumDouble.copy|copy(us.tractat.kuilt.otel.MetricKey;kotlin.Double){}[0]
+        final fun equals(kotlin/Any?): kotlin/Boolean // us.tractat.kuilt.otel/MetricUpdate.IncrementSumDouble.equals|equals(kotlin.Any?){}[0]
+        final fun hashCode(): kotlin/Int // us.tractat.kuilt.otel/MetricUpdate.IncrementSumDouble.hashCode|hashCode(){}[0]
+        final fun toString(): kotlin/String // us.tractat.kuilt.otel/MetricUpdate.IncrementSumDouble.toString|toString(){}[0]
+    }
+
+    final class RecordHistogram : us.tractat.kuilt.otel/MetricUpdate { // us.tractat.kuilt.otel/MetricUpdate.RecordHistogram|null[0]
+        constructor <init>(us.tractat.kuilt.otel/MetricKey, kotlin/Double) // us.tractat.kuilt.otel/MetricUpdate.RecordHistogram.<init>|<init>(us.tractat.kuilt.otel.MetricKey;kotlin.Double){}[0]
+
+        final val key // us.tractat.kuilt.otel/MetricUpdate.RecordHistogram.key|{}key[0]
+            final fun <get-key>(): us.tractat.kuilt.otel/MetricKey // us.tractat.kuilt.otel/MetricUpdate.RecordHistogram.key.<get-key>|<get-key>(){}[0]
+        final val value // us.tractat.kuilt.otel/MetricUpdate.RecordHistogram.value|{}value[0]
+            final fun <get-value>(): kotlin/Double // us.tractat.kuilt.otel/MetricUpdate.RecordHistogram.value.<get-value>|<get-value>(){}[0]
+
+        final fun component1(): us.tractat.kuilt.otel/MetricKey // us.tractat.kuilt.otel/MetricUpdate.RecordHistogram.component1|component1(){}[0]
+        final fun component2(): kotlin/Double // us.tractat.kuilt.otel/MetricUpdate.RecordHistogram.component2|component2(){}[0]
+        final fun copy(us.tractat.kuilt.otel/MetricKey = ..., kotlin/Double = ...): us.tractat.kuilt.otel/MetricUpdate.RecordHistogram // us.tractat.kuilt.otel/MetricUpdate.RecordHistogram.copy|copy(us.tractat.kuilt.otel.MetricKey;kotlin.Double){}[0]
+        final fun equals(kotlin/Any?): kotlin/Boolean // us.tractat.kuilt.otel/MetricUpdate.RecordHistogram.equals|equals(kotlin.Any?){}[0]
+        final fun hashCode(): kotlin/Int // us.tractat.kuilt.otel/MetricUpdate.RecordHistogram.hashCode|hashCode(){}[0]
+        final fun toString(): kotlin/String // us.tractat.kuilt.otel/MetricUpdate.RecordHistogram.toString|toString(){}[0]
+    }
+
+    final class SetGauge : us.tractat.kuilt.otel/MetricUpdate { // us.tractat.kuilt.otel/MetricUpdate.SetGauge|null[0]
+        constructor <init>(us.tractat.kuilt.otel/MetricKey, kotlin/Double, kotlin/Long) // us.tractat.kuilt.otel/MetricUpdate.SetGauge.<init>|<init>(us.tractat.kuilt.otel.MetricKey;kotlin.Double;kotlin.Long){}[0]
+
+        final val key // us.tractat.kuilt.otel/MetricUpdate.SetGauge.key|{}key[0]
+            final fun <get-key>(): us.tractat.kuilt.otel/MetricKey // us.tractat.kuilt.otel/MetricUpdate.SetGauge.key.<get-key>|<get-key>(){}[0]
+        final val timestamp // us.tractat.kuilt.otel/MetricUpdate.SetGauge.timestamp|{}timestamp[0]
+            final fun <get-timestamp>(): kotlin/Long // us.tractat.kuilt.otel/MetricUpdate.SetGauge.timestamp.<get-timestamp>|<get-timestamp>(){}[0]
+        final val value // us.tractat.kuilt.otel/MetricUpdate.SetGauge.value|{}value[0]
+            final fun <get-value>(): kotlin/Double // us.tractat.kuilt.otel/MetricUpdate.SetGauge.value.<get-value>|<get-value>(){}[0]
+
+        final fun component1(): us.tractat.kuilt.otel/MetricKey // us.tractat.kuilt.otel/MetricUpdate.SetGauge.component1|component1(){}[0]
+        final fun component2(): kotlin/Double // us.tractat.kuilt.otel/MetricUpdate.SetGauge.component2|component2(){}[0]
+        final fun component3(): kotlin/Long // us.tractat.kuilt.otel/MetricUpdate.SetGauge.component3|component3(){}[0]
+        final fun copy(us.tractat.kuilt.otel/MetricKey = ..., kotlin/Double = ..., kotlin/Long = ...): us.tractat.kuilt.otel/MetricUpdate.SetGauge // us.tractat.kuilt.otel/MetricUpdate.SetGauge.copy|copy(us.tractat.kuilt.otel.MetricKey;kotlin.Double;kotlin.Long){}[0]
+        final fun equals(kotlin/Any?): kotlin/Boolean // us.tractat.kuilt.otel/MetricUpdate.SetGauge.equals|equals(kotlin.Any?){}[0]
+        final fun hashCode(): kotlin/Int // us.tractat.kuilt.otel/MetricUpdate.SetGauge.hashCode|hashCode(){}[0]
+        final fun toString(): kotlin/String // us.tractat.kuilt.otel/MetricUpdate.SetGauge.toString|toString(){}[0]
+    }
+}
+
+sealed interface us.tractat.kuilt.otel/MetricWriteResult { // us.tractat.kuilt.otel/MetricWriteResult|null[0]
+    final class Failure : us.tractat.kuilt.otel/MetricWriteResult { // us.tractat.kuilt.otel/MetricWriteResult.Failure|null[0]
+        constructor <init>(kotlin/Throwable) // us.tractat.kuilt.otel/MetricWriteResult.Failure.<init>|<init>(kotlin.Throwable){}[0]
+
+        final val cause // us.tractat.kuilt.otel/MetricWriteResult.Failure.cause|{}cause[0]
+            final fun <get-cause>(): kotlin/Throwable // us.tractat.kuilt.otel/MetricWriteResult.Failure.cause.<get-cause>|<get-cause>(){}[0]
+
+        final fun component1(): kotlin/Throwable // us.tractat.kuilt.otel/MetricWriteResult.Failure.component1|component1(){}[0]
+        final fun copy(kotlin/Throwable = ...): us.tractat.kuilt.otel/MetricWriteResult.Failure // us.tractat.kuilt.otel/MetricWriteResult.Failure.copy|copy(kotlin.Throwable){}[0]
+        final fun equals(kotlin/Any?): kotlin/Boolean // us.tractat.kuilt.otel/MetricWriteResult.Failure.equals|equals(kotlin.Any?){}[0]
+        final fun hashCode(): kotlin/Int // us.tractat.kuilt.otel/MetricWriteResult.Failure.hashCode|hashCode(){}[0]
+        final fun toString(): kotlin/String // us.tractat.kuilt.otel/MetricWriteResult.Failure.toString|toString(){}[0]
+    }
+
+    final object Success : us.tractat.kuilt.otel/MetricWriteResult { // us.tractat.kuilt.otel/MetricWriteResult.Success|null[0]
+        final fun equals(kotlin/Any?): kotlin/Boolean // us.tractat.kuilt.otel/MetricWriteResult.Success.equals|equals(kotlin.Any?){}[0]
+        final fun hashCode(): kotlin/Int // us.tractat.kuilt.otel/MetricWriteResult.Success.hashCode|hashCode(){}[0]
+        final fun toString(): kotlin/String // us.tractat.kuilt.otel/MetricWriteResult.Success.toString|toString(){}[0]
     }
 }
 
@@ -544,6 +776,11 @@ final class us.tractat.kuilt.otel/MetricDigest { // us.tractat.kuilt.otel/Metric
         final fun <get-versions>(): kotlin.collections/Map<us.tractat.kuilt.otel/MetricKey, kotlin/Long> // us.tractat.kuilt.otel/MetricDigest.versions.<get-versions>|<get-versions>(){}[0]
 }
 
+final class us.tractat.kuilt.otel/MetricHistogramOverflowException : us.tractat.kuilt.otel/MetricOverflowException { // us.tractat.kuilt.otel/MetricHistogramOverflowException|null[0]
+    final val key // us.tractat.kuilt.otel/MetricHistogramOverflowException.key|{}key[0]
+        final fun <get-key>(): us.tractat.kuilt.otel/MetricKey // us.tractat.kuilt.otel/MetricHistogramOverflowException.key.<get-key>|<get-key>(){}[0]
+}
+
 final class us.tractat.kuilt.otel/MetricKey { // us.tractat.kuilt.otel/MetricKey|null[0]
     constructor <init>(kotlin/String, us.tractat.kuilt.otel/MetricKind, kotlin.collections/Map<kotlin/String, kotlin/String> = ...) // us.tractat.kuilt.otel/MetricKey.<init>|<init>(kotlin.String;us.tractat.kuilt.otel.MetricKind;kotlin.collections.Map<kotlin.String,kotlin.String>){}[0]
 
@@ -576,6 +813,22 @@ final class us.tractat.kuilt.otel/MetricKey { // us.tractat.kuilt.otel/MetricKey
 
         final fun serializer(): kotlinx.serialization/KSerializer<us.tractat.kuilt.otel/MetricKey> // us.tractat.kuilt.otel/MetricKey.Companion.serializer|serializer(){}[0]
     }
+}
+
+final class us.tractat.kuilt.otel/MetricKindUnreadException : kotlin/Exception { // us.tractat.kuilt.otel/MetricKindUnreadException|null[0]
+    final val cause // us.tractat.kuilt.otel/MetricKindUnreadException.cause|{}cause[0]
+        final fun <get-cause>(): kotlin/Throwable // us.tractat.kuilt.otel/MetricKindUnreadException.cause.<get-cause>|<get-cause>(){}[0]
+    final val storeKey // us.tractat.kuilt.otel/MetricKindUnreadException.storeKey|{}storeKey[0]
+        final fun <get-storeKey>(): us.tractat.kuilt.store/StoreKey // us.tractat.kuilt.otel/MetricKindUnreadException.storeKey.<get-storeKey>|<get-storeKey>(){}[0]
+}
+
+final class us.tractat.kuilt.otel/MetricSumOverflowException : us.tractat.kuilt.otel/MetricOverflowException { // us.tractat.kuilt.otel/MetricSumOverflowException|null[0]
+    final val by // us.tractat.kuilt.otel/MetricSumOverflowException.by|{}by[0]
+        final fun <get-by>(): kotlin/Long // us.tractat.kuilt.otel/MetricSumOverflowException.by.<get-by>|<get-by>(){}[0]
+    final val key // us.tractat.kuilt.otel/MetricSumOverflowException.key|{}key[0]
+        final fun <get-key>(): us.tractat.kuilt.otel/MetricKey // us.tractat.kuilt.otel/MetricSumOverflowException.key.<get-key>|<get-key>(){}[0]
+    final val total // us.tractat.kuilt.otel/MetricSumOverflowException.total|{}total[0]
+        final fun <get-total>(): kotlin/Long? // us.tractat.kuilt.otel/MetricSumOverflowException.total.<get-total>|<get-total>(){}[0]
 }
 
 final class us.tractat.kuilt.otel/PersistenceHealth { // us.tractat.kuilt.otel/PersistenceHealth|null[0]
@@ -727,9 +980,9 @@ final class us.tractat.kuilt.otel/WarpCausalClock { // us.tractat.kuilt.otel/War
 
     final fun frontier(): kotlin.collections/Set<us.tractat.kuilt.crdt/Dot> // us.tractat.kuilt.otel/WarpCausalClock.frontier|frontier(){}[0]
     final fun observe(kotlin.collections/Set<us.tractat.kuilt.crdt/Dot>) // us.tractat.kuilt.otel/WarpCausalClock.observe|observe(kotlin.collections.Set<us.tractat.kuilt.crdt.Dot>){}[0]
-    final fun tick(): us.tractat.kuilt.otel/CausalStamp // us.tractat.kuilt.otel/WarpCausalClock.tick|tick(){}[0]
-    final suspend fun persist(us.tractat.kuilt.store/DurableStore) // us.tractat.kuilt.otel/WarpCausalClock.persist|persist(us.tractat.kuilt.store.DurableStore){}[0]
-    final suspend fun recover(us.tractat.kuilt.store/DurableStore) // us.tractat.kuilt.otel/WarpCausalClock.recover|recover(us.tractat.kuilt.store.DurableStore){}[0]
+    final fun tick(): us.tractat.kuilt.otel/ClockTick // us.tractat.kuilt.otel/WarpCausalClock.tick|tick(){}[0]
+    final suspend fun persist(us.tractat.kuilt.store/DurableStore): us.tractat.kuilt.otel/ClockPersist // us.tractat.kuilt.otel/WarpCausalClock.persist|persist(us.tractat.kuilt.store.DurableStore){}[0]
+    final suspend fun recover(us.tractat.kuilt.store/DurableStore): us.tractat.kuilt.otel/ClockRecovery // us.tractat.kuilt.otel/WarpCausalClock.recover|recover(us.tractat.kuilt.store.DurableStore){}[0]
 }
 
 final class us.tractat.kuilt.otel/WarpLogRecordExporter { // us.tractat.kuilt.otel/WarpLogRecordExporter|null[0]
@@ -751,6 +1004,8 @@ final class us.tractat.kuilt.otel/WarpMetricExporter { // us.tractat.kuilt.otel/
 
     final val health // us.tractat.kuilt.otel/WarpMetricExporter.health|{}health[0]
         final fun <get-health>(): kotlinx.coroutines.flow/StateFlow<us.tractat.kuilt.otel/PersistenceHealth> // us.tractat.kuilt.otel/WarpMetricExporter.health.<get-health>|<get-health>(){}[0]
+    final val histogramScale // us.tractat.kuilt.otel/WarpMetricExporter.histogramScale|{}histogramScale[0]
+        final fun <get-histogramScale>(): kotlin/Int // us.tractat.kuilt.otel/WarpMetricExporter.histogramScale.<get-histogramScale>|<get-histogramScale>(){}[0]
 
     final fun cardinalityEstimate(us.tractat.kuilt.otel/MetricKey): kotlin/Long // us.tractat.kuilt.otel/WarpMetricExporter.cardinalityEstimate|cardinalityEstimate(us.tractat.kuilt.otel.MetricKey){}[0]
     final fun cardinalitySnapshot(us.tractat.kuilt.otel/MetricKey): us.tractat.kuilt.crdt/HyperLogLog // us.tractat.kuilt.otel/WarpMetricExporter.cardinalitySnapshot|cardinalitySnapshot(us.tractat.kuilt.otel.MetricKey){}[0]
@@ -765,14 +1020,15 @@ final class us.tractat.kuilt.otel/WarpMetricExporter { // us.tractat.kuilt.otel/
     final fun sumSnapshot(us.tractat.kuilt.otel/MetricKey): us.tractat.kuilt.crdt/GCounter // us.tractat.kuilt.otel/WarpMetricExporter.sumSnapshot|sumSnapshot(us.tractat.kuilt.otel.MetricKey){}[0]
     final fun sumValue(us.tractat.kuilt.otel/MetricKey): kotlin/Long // us.tractat.kuilt.otel/WarpMetricExporter.sumValue|sumValue(us.tractat.kuilt.otel.MetricKey){}[0]
     final suspend fun addCardinality(us.tractat.kuilt.otel/MetricKey, kotlin/String): us.tractat.kuilt.otel/MetricExportResult // us.tractat.kuilt.otel/WarpMetricExporter.addCardinality|addCardinality(us.tractat.kuilt.otel.MetricKey;kotlin.String){}[0]
-    final suspend fun clear(): us.tractat.kuilt.otel/MetricExportResult // us.tractat.kuilt.otel/WarpMetricExporter.clear|clear(){}[0]
+    final suspend fun clear(): us.tractat.kuilt.otel/MetricWriteResult // us.tractat.kuilt.otel/WarpMetricExporter.clear|clear(){}[0]
     final suspend fun incrementSum(us.tractat.kuilt.otel/MetricKey, kotlin/Long = ...): us.tractat.kuilt.otel/MetricExportResult // us.tractat.kuilt.otel/WarpMetricExporter.incrementSum|incrementSum(us.tractat.kuilt.otel.MetricKey;kotlin.Long){}[0]
     final suspend fun incrementSumDouble(us.tractat.kuilt.otel/MetricKey, kotlin/Double): us.tractat.kuilt.otel/MetricExportResult // us.tractat.kuilt.otel/WarpMetricExporter.incrementSumDouble|incrementSumDouble(us.tractat.kuilt.otel.MetricKey;kotlin.Double){}[0]
-    final suspend fun mergeCardinality(us.tractat.kuilt.otel/MetricKey, us.tractat.kuilt.crdt/HyperLogLog): us.tractat.kuilt.otel/MetricExportResult // us.tractat.kuilt.otel/WarpMetricExporter.mergeCardinality|mergeCardinality(us.tractat.kuilt.otel.MetricKey;us.tractat.kuilt.crdt.HyperLogLog){}[0]
-    final suspend fun mergeGauge(us.tractat.kuilt.otel/MetricKey, us.tractat.kuilt.crdt/LWWRegister<kotlin/Double>): us.tractat.kuilt.otel/MetricExportResult // us.tractat.kuilt.otel/WarpMetricExporter.mergeGauge|mergeGauge(us.tractat.kuilt.otel.MetricKey;us.tractat.kuilt.crdt.LWWRegister<kotlin.Double>){}[0]
-    final suspend fun mergeHistogram(us.tractat.kuilt.otel/MetricKey, us.tractat.kuilt.crdt/DDSketch): us.tractat.kuilt.otel/MetricExportResult // us.tractat.kuilt.otel/WarpMetricExporter.mergeHistogram|mergeHistogram(us.tractat.kuilt.otel.MetricKey;us.tractat.kuilt.crdt.DDSketch){}[0]
-    final suspend fun mergeSum(us.tractat.kuilt.otel/MetricKey, us.tractat.kuilt.crdt/GCounter): us.tractat.kuilt.otel/MetricExportResult // us.tractat.kuilt.otel/WarpMetricExporter.mergeSum|mergeSum(us.tractat.kuilt.otel.MetricKey;us.tractat.kuilt.crdt.GCounter){}[0]
-    final suspend fun mergeSumDouble(us.tractat.kuilt.otel/MetricKey, us.tractat.kuilt.crdt/GCounterDouble): us.tractat.kuilt.otel/MetricExportResult // us.tractat.kuilt.otel/WarpMetricExporter.mergeSumDouble|mergeSumDouble(us.tractat.kuilt.otel.MetricKey;us.tractat.kuilt.crdt.GCounterDouble){}[0]
+    final suspend fun mergeCardinality(us.tractat.kuilt.otel/MetricKey, us.tractat.kuilt.crdt/HyperLogLog): us.tractat.kuilt.otel/MetricWriteResult // us.tractat.kuilt.otel/WarpMetricExporter.mergeCardinality|mergeCardinality(us.tractat.kuilt.otel.MetricKey;us.tractat.kuilt.crdt.HyperLogLog){}[0]
+    final suspend fun mergeGauge(us.tractat.kuilt.otel/MetricKey, us.tractat.kuilt.crdt/LWWRegister<kotlin/Double>): us.tractat.kuilt.otel/MetricWriteResult // us.tractat.kuilt.otel/WarpMetricExporter.mergeGauge|mergeGauge(us.tractat.kuilt.otel.MetricKey;us.tractat.kuilt.crdt.LWWRegister<kotlin.Double>){}[0]
+    final suspend fun mergeHistogram(us.tractat.kuilt.otel/MetricKey, us.tractat.kuilt.crdt/DDSketch): us.tractat.kuilt.otel/MetricWriteResult // us.tractat.kuilt.otel/WarpMetricExporter.mergeHistogram|mergeHistogram(us.tractat.kuilt.otel.MetricKey;us.tractat.kuilt.crdt.DDSketch){}[0]
+    final suspend fun mergeSum(us.tractat.kuilt.otel/MetricKey, us.tractat.kuilt.crdt/GCounter): us.tractat.kuilt.otel/MetricWriteResult // us.tractat.kuilt.otel/WarpMetricExporter.mergeSum|mergeSum(us.tractat.kuilt.otel.MetricKey;us.tractat.kuilt.crdt.GCounter){}[0]
+    final suspend fun mergeSumDouble(us.tractat.kuilt.otel/MetricKey, us.tractat.kuilt.crdt/GCounterDouble): us.tractat.kuilt.otel/MetricWriteResult // us.tractat.kuilt.otel/WarpMetricExporter.mergeSumDouble|mergeSumDouble(us.tractat.kuilt.otel.MetricKey;us.tractat.kuilt.crdt.GCounterDouble){}[0]
+    final suspend fun record(kotlin.collections/List<us.tractat.kuilt.otel/MetricUpdate>): us.tractat.kuilt.otel/MetricExportResult // us.tractat.kuilt.otel/WarpMetricExporter.record|record(kotlin.collections.List<us.tractat.kuilt.otel.MetricUpdate>){}[0]
     final suspend fun recordHistogram(us.tractat.kuilt.otel/MetricKey, kotlin/Double): us.tractat.kuilt.otel/MetricExportResult // us.tractat.kuilt.otel/WarpMetricExporter.recordHistogram|recordHistogram(us.tractat.kuilt.otel.MetricKey;kotlin.Double){}[0]
     final suspend fun recover() // us.tractat.kuilt.otel/WarpMetricExporter.recover|recover(){}[0]
     final suspend fun setGauge(us.tractat.kuilt.otel/MetricKey, kotlin/Double, kotlin/Long): us.tractat.kuilt.otel/MetricExportResult // us.tractat.kuilt.otel/WarpMetricExporter.setGauge|setGauge(us.tractat.kuilt.otel.MetricKey;kotlin.Double;kotlin.Long){}[0]
@@ -811,6 +1067,11 @@ final class us.tractat.kuilt.otel/WarpTelemetry { // us.tractat.kuilt.otel/WarpT
 
     final suspend fun clear(): us.tractat.kuilt.otel/ExportResult // us.tractat.kuilt.otel/WarpTelemetry.clear|clear(){}[0]
     final suspend fun recover() // us.tractat.kuilt.otel/WarpTelemetry.recover|recover(){}[0]
+}
+
+sealed class us.tractat.kuilt.otel/MetricOverflowException : kotlin/ArithmeticException { // us.tractat.kuilt.otel/MetricOverflowException|null[0]
+    abstract val key // us.tractat.kuilt.otel/MetricOverflowException.key|{}key[0]
+        abstract fun <get-key>(): us.tractat.kuilt.otel/MetricKey // us.tractat.kuilt.otel/MetricOverflowException.key.<get-key>|<get-key>(){}[0]
 }
 
 final const val us.tractat.kuilt.otel/DEFAULT_LOG_SEGMENT_OPS // us.tractat.kuilt.otel/DEFAULT_LOG_SEGMENT_OPS|{}DEFAULT_LOG_SEGMENT_OPS[0]

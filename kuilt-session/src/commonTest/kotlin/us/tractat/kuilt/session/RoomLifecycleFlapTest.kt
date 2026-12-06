@@ -1,3 +1,5 @@
+@file:OptIn(us.tractat.kuilt.identity.test.TestOnlyKeyScheme::class)
+
 package us.tractat.kuilt.session
 
 import kotlinx.coroutines.CoroutineScope
@@ -14,6 +16,11 @@ import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.yield
+import us.tractat.kuilt.identity.RevocationList
+import us.tractat.kuilt.identity.test.fakeKeyStore
+import us.tractat.kuilt.identity.test.fakePersonaCache
+import us.tractat.kuilt.session.admit.AdmissionPolicy
+import us.tractat.kuilt.session.admit.HostAdmission
 import us.tractat.kuilt.test.Direction
 import us.tractat.kuilt.test.FaultProfile
 import us.tractat.kuilt.test.FaultySeam
@@ -25,6 +32,7 @@ import us.tractat.kuilt.core.PlyId
 import us.tractat.kuilt.core.SeamState
 import us.tractat.kuilt.core.composite.CompositeLoom
 import us.tractat.kuilt.liveness.HeartbeatConfig
+import us.tractat.kuilt.session.partition.RoomId
 import kotlin.test.Test
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
@@ -65,9 +73,10 @@ class RoomLifecycleFlapTest {
     @Test
     fun `room delivers again after the host seam flaps Woven Weaving Woven`() = runTest {
         val loom = FlakyLifecycleLoom(InMemoryLoom(), backgroundScope)
-        val factory = SeamRoomFactory(loom, backgroundScope, clock, fastConfig)
-        val hostRoom = factory.host(Pattern("host"))
-        val joinerRoom = factory.join(InMemoryTag("joiner"))
+        // One factory per device: the host and the joiner each have their own key.
+        fun device(index: Int) = SeamRoomFactory(loom, backgroundScope, clock, fakeKeyStore(index), actAs = { ActAs.Device }, deviceId = { "device-$index" }, fastConfig)
+        val hostRoom = device(0).host(Pattern("host"), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), fakePersonaCache()))
+        val joinerRoom = device(1).join(InMemoryTag("joiner"))
 
         // Both rooms reach a non-empty roster (admit handshake completed).
         hostRoom.roster.first { it.isNotEmpty() }
@@ -91,9 +100,10 @@ class RoomLifecycleFlapTest {
     @Test
     fun `joiner sees HostLost immediately when the host seam tears`() = runTest {
         val loom = FlakyLifecycleLoom(InMemoryLoom(), backgroundScope)
-        val factory = SeamRoomFactory(loom, backgroundScope, clock, fastConfig)
-        val hostRoom = factory.host(Pattern("host"))
-        val joinerRoom = factory.join(InMemoryTag("joiner"))
+        // One factory per device: the host and the joiner each have their own key.
+        fun device(index: Int) = SeamRoomFactory(loom, backgroundScope, clock, fakeKeyStore(index), actAs = { ActAs.Device }, deviceId = { "device-$index" }, fastConfig)
+        val hostRoom = device(0).host(Pattern("host"), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), fakePersonaCache()))
+        val joinerRoom = device(1).join(InMemoryTag("joiner"))
         hostRoom.roster.first { it.isNotEmpty() }
 
         val hostLostDeferred = async {
@@ -119,9 +129,10 @@ class RoomLifecycleFlapTest {
     @Test
     fun `host sees Left for admitted joiners when host seam tears`() = runTest {
         val loom = FlakyLifecycleLoom(InMemoryLoom(), backgroundScope)
-        val factory = SeamRoomFactory(loom, backgroundScope, clock, fastConfig)
-        val hostRoom = factory.host(Pattern("host"))
-        factory.join(InMemoryTag("joiner"))
+        // One factory per device: the host and the joiner each have their own key.
+        fun device(index: Int) = SeamRoomFactory(loom, backgroundScope, clock, fakeKeyStore(index), actAs = { ActAs.Device }, deviceId = { "device-$index" }, fastConfig)
+        val hostRoom = device(0).host(Pattern("host"), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), fakePersonaCache()))
+        device(1).join(InMemoryTag("joiner"))
         hostRoom.roster.first { it.isNotEmpty() }
 
         val leftDeferred = async {
@@ -154,10 +165,13 @@ class RoomLifecycleFlapTest {
         val hostRoom = SeamRoom(
             seam = faultyHostSeam,
             role = SessionRole.Host,
+            roomId = RoomId("test-room"),
             memberName = "host",
             scope = backgroundScope,
             clock = clock,
+            device = RoomDevice.of(fakeKeyStore(0), actAs = ActAs.Device),
             heartbeatConfig = fastConfig,
+            admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), fakePersonaCache()),
         ).also { it.start() }
 
         val joinerRoom = SeamRoom(
@@ -166,6 +180,7 @@ class RoomLifecycleFlapTest {
             memberName = "joiner",
             scope = backgroundScope,
             clock = clock,
+            device = RoomDevice.of(fakeKeyStore(1), actAs = ActAs.Device),
             heartbeatConfig = fastConfig,
         ).also { it.start() }
 
@@ -205,9 +220,10 @@ class RoomLifecycleFlapTest {
     @Test
     fun `joiner receives HostLost but no Left event when host seam tears`() = runTest {
         val loom = FlakyLifecycleLoom(InMemoryLoom(), backgroundScope)
-        val factory = SeamRoomFactory(loom, backgroundScope, clock, fastConfig)
-        val hostRoom = factory.host(Pattern("host"))
-        val joinerRoom = factory.join(InMemoryTag("joiner"))
+        // One factory per device: the host and the joiner each have their own key.
+        fun device(index: Int) = SeamRoomFactory(loom, backgroundScope, clock, fakeKeyStore(index), actAs = { ActAs.Device }, deviceId = { "device-$index" }, fastConfig)
+        val hostRoom = device(0).host(Pattern("host"), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), fakePersonaCache()))
+        val joinerRoom = device(1).join(InMemoryTag("joiner"))
         hostRoom.roster.first { it.isNotEmpty() }
 
         // Subscribe to HostLost and collect all events BEFORE tear so nothing is missed.
@@ -257,10 +273,13 @@ class RoomLifecycleFlapTest {
         val hostRoom = SeamRoom(
             seam = hostSeam,
             role = SessionRole.Host,
+            roomId = RoomId("test-room"),
             memberName = "host",
             scope = backgroundScope,
             clock = clock,
+            device = RoomDevice.of(fakeKeyStore(2), actAs = ActAs.Device),
             heartbeatConfig = fastConfig,
+            admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), fakePersonaCache()),
         ).also { it.start() }
         SeamRoom(
             seam = joinerSeam,
@@ -268,6 +287,7 @@ class RoomLifecycleFlapTest {
             memberName = "joiner",
             scope = backgroundScope,
             clock = clock,
+            device = RoomDevice.of(fakeKeyStore(3), actAs = ActAs.Device),
             heartbeatConfig = fastConfig,
         ).also { it.start() }
         hostRoom.roster.first { it.isNotEmpty() }

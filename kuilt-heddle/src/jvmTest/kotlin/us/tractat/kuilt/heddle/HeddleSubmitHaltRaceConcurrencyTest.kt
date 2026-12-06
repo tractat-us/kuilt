@@ -62,9 +62,9 @@ class HeddleSubmitHaltRaceConcurrencyTest {
                 raft = log,
                 self = ReplicaId("self"),
                 scope = scope,
-                sink = ControlLedgerSink { },
+                sink = DiscardingControlSink,
                 membership = ControlMembershipSink { },
-                barrier = ControlBarrierSink { SlotFinals.ZERO },
+                gateMoved = {}, barrier = ControlBarrierSink { SlotFinals.ZERO },
                 initial = EntitlementLedger.ZERO,
                 incarnation = "probe",
             )

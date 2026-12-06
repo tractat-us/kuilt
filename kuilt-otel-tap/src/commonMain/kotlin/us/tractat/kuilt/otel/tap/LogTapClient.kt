@@ -1,4 +1,4 @@
-@file:OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
+@file:OptIn(kotlinx.serialization.ExperimentalSerializationApi::class, ExperimentalVersionOverloading::class, us.tractat.kuilt.quilter.QuilterInternalApi::class)
 
 package us.tractat.kuilt.otel.tap
 
@@ -13,7 +13,10 @@ import us.tractat.kuilt.core.ScopedCloseable
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.crdt.Rga
 import us.tractat.kuilt.otel.LogRecord
+import us.tractat.kuilt.quilter.MonotonicMillis
 import us.tractat.kuilt.quilter.Quilter
+import us.tractat.kuilt.quilter.checkReplicationTimeUnderTestDispatcher
+import kotlin.random.Random
 
 /**
  * The test/harness side of a log tap: join a device and read its logs out.
@@ -25,13 +28,35 @@ import us.tractat.kuilt.quilter.Quilter
  * sequence matches the device's, with no repeats — even across a reconnect.
  *
  * Close the client to release its replicator.
+ *
+ * @param clock the monotonic clock the replicator times peer eviction and its stale-digest skip
+ *   on. Never pass a wall clock: a wall-clock step would move eviction. Production leaves the
+ *   default, [MonotonicMillis.System]. Under a `TestDispatcher` construction throws
+ *   while this is still the default, so a test must pass
+ *   `MonotonicMillis { testScheduler.currentTime }`.
+ * @param random the RNG the replicator draws its anti-entropy peer from. Production leaves the
+ *   default, [kotlin.random.Random.Default]. Under a `TestDispatcher` construction throws
+ *   while this is still the default, so a test must pass a seeded `Random(seed)`.
  */
 public class LogTapClient(
     seam: Seam,
     parentScope: CoroutineScope,
     private val config: LogTapConfig = LogTapConfig(),
     admission: LogTapAdmission = LogTapAdmission.Open,
+    @IntroducedAt("0.7.9") clock: MonotonicMillis = MonotonicMillis.System,
+    @IntroducedAt("0.7.9") random: Random = Random.Default,
 ) : ScopedCloseable(parentScope) {
+
+    init {
+        checkReplicationTimeUnderTestDispatcher(
+            scope = parentScope,
+            entryPoint = "LogTapClient",
+            clockParameter = "clock",
+            clock = clock,
+            randomParameter = "random",
+            random = random,
+        )
+    }
 
     // When admission is not Open, wrap the joined seam in the pulling-side token gate,
     // running in this client's own [scope], so it answers the host's challenge with the
@@ -45,6 +70,8 @@ public class LogTapClient(
         scope = scope,
         config = config.quilterConfig,
         binaryFormat = TapCbor,
+        clock = clock,
+        random = random,
     )
 
     /**

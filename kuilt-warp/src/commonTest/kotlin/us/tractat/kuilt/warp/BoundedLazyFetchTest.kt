@@ -30,6 +30,7 @@ import kotlinx.coroutines.test.runTest
 import us.tractat.kuilt.core.InMemoryLoom
 import us.tractat.kuilt.core.Pattern
 import us.tractat.kuilt.core.PeerId
+import us.tractat.kuilt.quilter.MonotonicMillis
 import us.tractat.kuilt.quilter.QuilterConfig
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import us.tractat.kuilt.test.assertAll
@@ -89,6 +90,7 @@ class BoundedLazyFetchTest {
                     Creel(), neverLoadsRuntime, opToBobbin, fetchTimeout = 200.milliseconds,
                 ),
                 epoch = 0L,
+                replicationClock = MonotonicMillis { testScheduler.currentTime },
             )
 
             val task = TaskId("stuck")

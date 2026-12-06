@@ -1,4 +1,4 @@
-@file:OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+@file:OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class, us.tractat.kuilt.identity.test.TestOnlyKeyScheme::class)
 
 package us.tractat.kuilt.session
 
@@ -22,7 +22,12 @@ import us.tractat.kuilt.core.Rendezvous
 import us.tractat.kuilt.core.RoomAuthorizer
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.fabric.hubMesh
+import us.tractat.kuilt.identity.RevocationList
+import us.tractat.kuilt.identity.test.fakeKeyStore
+import us.tractat.kuilt.identity.test.fakePersonaCache
 import us.tractat.kuilt.liveness.HeartbeatConfig
+import us.tractat.kuilt.session.admit.AdmissionPolicy
+import us.tractat.kuilt.session.admit.HostAdmission
 import us.tractat.kuilt.session.partition.ResumeResult
 import us.tractat.kuilt.session.partition.RoomId
 import us.tractat.kuilt.test.Direction
@@ -48,7 +53,7 @@ import kotlin.time.Instant
  * silently overwriting the single `pendingResume` reply slot.
  *
  * Two legitimate concurrency shapes:
- * 1. Two app-level `resume()` calls race (the [Room.resumeToken] KDoc invites app-driven
+ * 1. Two app-level `resume()` calls race (the [Room.roomId.value] KDoc invites app-driven
  *    retries). Pre-fix, the second call overwrote the first caller's deferred, so the first
  *    `await()` hung forever.
  * 2. An app-level `resume()` races the internal #1037 auto-reconnect (`runHostReconnect`
@@ -60,6 +65,9 @@ import kotlin.time.Instant
  * Timing (fast config): interval 100 ms, timeout 200 ms, reconnect window 500 ms.
  */
 class ConcurrentResumeHangTest {
+    /** The number the next fake device gets: every store made in a test is a new device, so no two
+     * rooms share a key unless a test hands one store to both. */
+    private var nextDevice = 0
 
     private val fastConfig = HeartbeatConfig(
         interval = 100.milliseconds,
@@ -87,7 +95,7 @@ class ConcurrentResumeHangTest {
 
         hostRoom.roster.first { it.size == 1 }
         joinerRoom.roster.first { it.isNotEmpty() }
-        val token = assertNotNull(joinerRoom.resumeToken, "joiner must hold a resume token after admit")
+        assertNotNull(joinerRoom.roomId.value, "joiner must be admitted")
 
         // Partition both links past the heartbeat timeout, within the reconnect window.
         faultyHostSeam.setFaultProfile(FaultProfile.DropAll(Direction.Both))
@@ -99,8 +107,8 @@ class ConcurrentResumeHangTest {
         faultyJoinerSeam.heal()
         advanceTimeBy(50L)
 
-        val first = async { joinerRoom.resume(token) }
-        val second = async { joinerRoom.resume(token) }
+        val first = async { joinerRoom.sayHelloAgain() }
+        val second = async { joinerRoom.sayHelloAgain() }
         advanceTimeBy(100L)
 
         val firstResult = withTimeoutOrNull(5.seconds) { first.await() }
@@ -152,8 +160,10 @@ class ConcurrentResumeHangTest {
                 memberName = "table-7",
                 scope = backgroundScope,
                 clock = clock,
+                device = RoomDevice.of(fakeKeyStore(nextDevice++), actAs = ActAs.Device),
                 heartbeatConfig = fastConfig,
                 roomId = RoomId("room-1"),
+                admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), fakePersonaCache()),
             ).also { it.start() }
 
             val clientId = PeerId("client")
@@ -179,6 +189,7 @@ class ConcurrentResumeHangTest {
                 memberName = "client",
                 scope = backgroundScope,
                 clock = clock,
+                device = RoomDevice.of(fakeKeyStore(nextDevice++), actAs = ActAs.Device),
                 heartbeatConfig = fastConfig,
                 roomId = null,
                 reweave = { muxClient.join(tag) },
@@ -186,7 +197,7 @@ class ConcurrentResumeHangTest {
 
             hostRoom.roster.first { it.size == 1 }
             joinerRoom.roster.first { it.isNotEmpty() }
-            val token = assertNotNull(joinerRoom.resumeToken, "joiner must hold a resume token after admit")
+            assertNotNull(joinerRoom.roomId.value, "joiner must be admitted")
 
             // Delay every host→joiner frame from here on, so the internal auto-reconnect's
             // ResumeAck is reliably still in flight when the public resume() lands.
@@ -206,7 +217,7 @@ class ConcurrentResumeHangTest {
             )
 
             // Public resume() lands while the internal attempt awaits its (delayed) ResumeAck.
-            val publicResume = async { joinerRoom.resume(token) }
+            val publicResume = async { joinerRoom.sayHelloAgain() }
             runCurrent()
 
             // Let the delayed ack arrive, then advance well past the reconnect window.
@@ -231,7 +242,7 @@ class ConcurrentResumeHangTest {
 
     // ── Helpers ───────────────────────────────────────────────────────────────
 
-    private fun TestScope.makeSeamRoom(
+    private suspend fun TestScope.makeSeamRoom(
         seam: Seam,
         role: SessionRole,
         displayName: String,
@@ -241,9 +252,11 @@ class ConcurrentResumeHangTest {
         SeamRoom(
             seam = seam,
             role = role,
+            admission = if (role == SessionRole.Host) HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), fakePersonaCache()) else null,
             memberName = displayName,
             scope = backgroundScope,
             clock = clock,
+            device = RoomDevice.of(fakeKeyStore(nextDevice++), actAs = ActAs.Device),
             heartbeatConfig = fastConfig,
             roomId = roomId,
         ).also { it.start() }

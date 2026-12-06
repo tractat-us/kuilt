@@ -1,24 +1,39 @@
 package us.tractat.kuilt.session
 
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import us.tractat.kuilt.core.FabricAvailability
 import us.tractat.kuilt.core.FlushOutcome
+import us.tractat.kuilt.core.Loom
 import us.tractat.kuilt.core.Pattern
 import us.tractat.kuilt.core.PeerId
+import us.tractat.kuilt.core.Tag
 import us.tractat.kuilt.core.util.ExponentialBackoff
+import us.tractat.kuilt.identity.DeviceKeyStore
+import us.tractat.kuilt.identity.DidKey
+import us.tractat.kuilt.identity.PersonaCache
+import us.tractat.kuilt.identity.RevocationList
+import us.tractat.kuilt.session.admit.AdmissionDecision
+import us.tractat.kuilt.session.admit.AdmissionPolicy
+import us.tractat.kuilt.session.admit.GrantReach
+import us.tractat.kuilt.session.admit.GrantTerms
+import us.tractat.kuilt.session.admit.HostAdmission
+import us.tractat.kuilt.store.DurableStore
 import us.tractat.kuilt.session.admit.RejectCode
 import us.tractat.kuilt.session.election.ElectionLobby
 import us.tractat.kuilt.session.election.ElectionOutcome
 import us.tractat.kuilt.session.partition.JoinerReconnectController
 import us.tractat.kuilt.session.partition.JoinerReconnectEvent
-import us.tractat.kuilt.session.partition.ResumeResult
-import us.tractat.kuilt.session.partition.ResumeToken
 import us.tractat.kuilt.session.partition.RoomId
 import kotlin.random.Random
 import kotlin.time.Duration
+import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.seconds
+import kotlin.time.Instant
 
 // Minimal, compile-checked snippets quoted verbatim by docs/agent-cookbook/session.md (most) and
 // docs/agent-cookbook/fabrics.md (chunkToTheRoomsBudgetSample).
@@ -75,16 +90,21 @@ private const val DEFAULT_CHUNK_BYTES: Int = 16 * 1024
  * Read the per-session id both peers already agreed on, instead of minting one and replicating it.
  *
  * [Room.roomId] is settled in the admit handshake at zero extra traffic. Don't agree your own over
- * a side channel — and don't reach for the host's peer id either, which names the *device* and so
- * repeats across every room that device hosts.
+ * a side channel — and don't reach for the host's peer id either, which repeats across every room
+ * that host runs.
+ *
+ * It names the **session**, so it scopes a log or names a table. It is not half of a
+ * `(session, device) → seat` key: a device across launches is named by [Member.key], since a
+ * process's [Room.selfId] can change on every relaunch, and the seat itself is the host's to keep,
+ * keyed by that key.
  */
 public suspend fun perSessionIdSample(room: Room) {
     // Null means "this joiner is not admitted yet", not "this room has no id" — so wait for the
     // value rather than sampling it. A host is non-null immediately and this returns at once.
     val id: RoomId = room.roomId.filterNotNull().first()
-    // Safe as a durable key — a fresh room means a fresh id, including two games in a row from one
-    // device and the games either side of an app kill.
-    println("seat record key: ${id.value}/${room.selfId.value}")
+    // Both peers read the same value, and a fresh room means a fresh id, so it scopes this game's
+    // log or names its table. Pair it with no peer id: selfId names this process, not the device.
+    println("log scope: ${id.value}")
 }
 
 /**
@@ -93,46 +113,46 @@ public suspend fun perSessionIdSample(room: Room) {
  * other systems already key on.
  *
  * Supplying an id does **not** make a host restart resumable: a restarted host has no roster and no
- * reconnect-window registry, so a `ResumeToken` it accepts on identity grounds still cannot
- * complete. Cold-start rejoin is #1593.
+ * reconnect-window registry, so a device that comes back to it is admitted as a new member.
+ *
+ * Every host entry point takes the [HostAdmission] that decides who gets in;
+ * `HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), PersonaCache.inMemory(64))` lets everyone in.
  */
 public suspend fun callerSuppliedRoomIdSample(
     factory: RoomFactory,
     pattern: Pattern,
     lobbyCode: String,
+    admission: HostAdmission,
 ): RoomId {
-    val room = factory.host(pattern, roomId = RoomId(lobbyCode))
+    val room = factory.host(pattern, roomId = RoomId(lobbyCode), admission = admission)
     // Read back off the room, not off the variable you passed in: the room is the thing joiners
     // agree with, and on a joiner this same property is how you learn the value at all.
     return room.roomId.value ?: error("a host room knows its id at construction")
 }
 
 /**
- * Manually resume the existing room after its loom heals the same seam with an unchanged selfId.
- * [us.tractat.kuilt.core.MuxClientLoom] provides this; [SeamRoomFactory] joiners attempt resume
- * automatically after a tear. Rebuilding a room admits it fresh; cold-start rejoin is #1593.
- *
- * The four arms below are the whole of [ResumeResult.JoinerOutcome] — the host's own verdicts are
- * a different half of the hierarchy and never reach a joiner as values, so a branch on one is a
- * compile error rather than dead code.
+ * Watch a joiner come back after a dropped link. There is nothing to call: a joiner built by
+ * [SeamRoomFactory] says Hello again on its own, within the reconnect window, and the device key its
+ * Hello proves restores the seat the host held. Its loom must heal the same seam with the same
+ * selfId (e.g. [us.tractat.kuilt.core.MuxClientLoom]). These events tell the app how it went.
  */
-public suspend fun resumeAfterDropSample(room: Room): Boolean {
-    // After the admit handshake the joiner holds a reconnect credential — save it.
-    val token: ResumeToken = room.resumeToken ?: return false
-    // Keep this room: its loom must heal the SAME seam with the SAME selfId (e.g. MuxClientLoom).
-    // SeamRoomFactory joiners attempt resume automatically after a tear; this is manual control.
-    // Once that seam is usable again, present the token within the host's reconnect window.
-    return when (val outcome = room.resume(token)) {
-        ResumeResult.Success -> false // back in the room; state resync follows
-        // The host answered, and said no. WHY is in the code, never in the message: an elapsed
-        // window and a token for another room are terminal, a window the host has not opened
-        // yet is not. See classifyRejectCodeSample.
-        is ResumeResult.Refused -> outcome.code.retryable
-        // No reply within resumeTimeout, or the seam tore under the Resume: the host is unreachable now.
-        ResumeResult.TimedOut -> true
-        // We never asked: this room is already over (left, or the host was lost), or the frame
-        // could not be sent. Re-join fresh.
-        ResumeResult.WindowClosed -> false
+public suspend fun watchTheReturnSample(room: Room) {
+    room.events.collect { event ->
+        when (event) {
+            // The link to the host dropped: the room is saying Hello again until the window closes.
+            is MembershipEvent.Partitioned -> Unit
+            // This room's own seat came back; state resync follows.
+            is MembershipEvent.Resumed -> Unit
+            // The seat was gone, so the host admitted this room afresh: still in session, but a new
+            // membership. Drop what was tied to the old seat. The roster rebuilds as Joined/Left.
+            is MembershipEvent.Readmitted -> Unit
+            // The host went quiet and came back with no tear: no Hello was needed, the seat is as it was.
+            is MembershipEvent.Recovered -> Unit
+            // The window closed, or the host refused the Hello. WHY is in the reason's code.
+            // See classifyRejectCodeSample.
+            is MembershipEvent.HostLost -> Unit
+            else -> Unit
+        }
     }
 }
 
@@ -143,13 +163,13 @@ public suspend fun resumeAfterDropSample(room: Room): Boolean {
  */
 public fun classifyRejectCodeSample(reason: FailureReason.Refused): Boolean =
     when (reason.code) {
-        // Terminal: the window closed, the credential can never validate here, or the two peers
-        // speak incompatible protocol versions (retrying a version you don't support is futile).
-        RejectCode.ResumeWindowExpired, RejectCode.ResumeTokenInvalid,
+        // Terminal: the wrong room, a protocol version the host can't speak, a key proof that
+        // failed, or another device holding this peer id. The same Hello fails the same way.
         RejectCode.RoomMismatch, RejectCode.ProtocolMismatch,
+        RejectCode.BadProof, RejectCode.KeyConflict,
         -> false
-        // Transient: the host hasn't opened the window yet (the fast-reconnect race).
-        RejectCode.ResumeWindowNotYetOpen -> true
+        // Transient: the host could not do its own half of the exchange this time.
+        RejectCode.HostFailed -> true
         // Anything else, including a code this build has never heard of.
         else -> reason.code.retryable
     }
@@ -192,7 +212,10 @@ public suspend fun observePausedPeersSample(room: Room) {
             // this one (a more authoritative deadline arrived), so keep the latest, not the first.
             is MembershipEvent.WindowOpened -> Unit
             is MembershipEvent.Recovered -> Unit // it returned inside the window — un-grey it
-            is MembershipEvent.Left -> Unit // gone for good: Normal (clean) or PartitionExpired
+            // Gone for good: Normal (clean), PartitionExpired, or Unobserved (it left while this room's
+            // link was down). Superseded(by) is the same device back under a new peer id: move
+            // whatever you keep by peer id over to `by`, not delete it.
+            is MembershipEvent.Left -> Unit
             else -> Unit
         }
     }
@@ -291,16 +314,17 @@ public suspend fun localFabricBannerSample(room: Room) {
  *
  * [ElectionLobby.awaitRoom] does not only return a [Room]. The peer that was hosting can leave the
  * roster, at which point this peer becomes the elected host — nothing has collapsed, and the
- * recovery is [ElectionLobby.start] on the **same** lobby, not a re-election.
+ * recovery is [ElectionLobby.start] on the **same** lobby, not a re-election. [admission] is what the
+ * room decides newcomers with if this peer ends up hosting.
  */
-public suspend fun handleEveryElectionOutcomeSample(lobby: ElectionLobby): Room? =
+public suspend fun handleEveryElectionOutcomeSample(lobby: ElectionLobby, admission: HostAdmission): Room? =
     when (val outcome = lobby.awaitRoom(memberName = "Player 2")) {
         is ElectionOutcome.Adopted -> outcome.room
         // The hosting peer left and this peer is now the elected host, with the co-members still
         // parked in their own awaitRoom on the SAME seam — so they ack this freeze round at once.
         // Re-running electLobby(...) would start a SECOND lobby beside this one, which strands them on
         // most looms; calling leave() first would close the shared seam and collapse them.
-        ElectionOutcome.BecameHost -> lobby.start(memberName = "Player 2")
+        ElectionOutcome.BecameHost -> lobby.start(memberName = "Player 2", admission = admission)
         // A genuine mid-2PC collapse: the co-electors are gone. Retryable — leave this lobby, then
         // re-run electLobby(...). A lobby left open stays on the mesh and can hold a host's start().
         is ElectionOutcome.Torn -> {
@@ -336,4 +360,156 @@ public suspend fun flushThenLeaveSample(
         // Not proven, not lost. This fabric cannot tell, a link stalled, or the room already ended.
         FlushOutcome.Unsupported, FlushOutcome.TimedOut, is FlushOutcome.Failed -> false
     }
+}
+
+/**
+ * Decide who gets into a room you host, and for how long each may come back without being asked
+ * again. A friend's pass is good in any room you host and never runs out; a stranger's lets it back
+ * into this room up to an hour after its last contact, or up to 90 minutes depending on when it
+ * dropped; a device the app has blocked gets the app's own refusal
+ * code, until the app unblocks it.
+ *
+ * Revoking and blocking are separate. Revoking a key voids the passes it already holds, so it has to
+ * knock again as a newcomer; it is not a ban, and this policy lets a revoked friend straight back in
+ * with a fresh pass. [blocked] is what keeps a device out: the app's own set, which it can undo, held
+ * in a `StateFlow` because the app changes the set while hosting, so the read must be live. Keep the
+ * set across restarts as you keep the revocations: a forgotten block lets a revoked device back in as
+ * a newcomer. To keep a device out from its next return, block it and revoke it: blocking alone
+ * leaves a held seat or a pass it holds working, and revoking alone only sends it back to this
+ * policy. With both, each Hello it sends is refused, and a seat the room still holds for it is not let
+ * go by the refusal: it stays held, empty, until its hold runs out. Neither removes a device that is in
+ * the room now.
+ */
+public suspend fun hostAdmissionSample(
+    friends: Set<DidKey>,
+    blocked: StateFlow<Set<DidKey>>,
+    store: DurableStore,
+): HostAdmission {
+    // RejectCode is open. The joiner does not know this code, so it arrives as
+    // RejectCode.Unknown("not-welcome", retryable = false), and a reconnecting device stops knocking.
+    val notWelcome = object : RejectCode {
+        override val id: String = "not-welcome"
+        override val retryable: Boolean = false
+    }
+    // The room checks returning passes against this list. Kept in the store, since a friend's pass
+    // never expires: an in-memory list forgets on restart, and the voided passes work again.
+    val revocations = RevocationList.open(store)
+    val policy = AdmissionPolicy { request ->
+        // `key` is the device key the joiner proved it holds. `displayName` is only its say-so.
+        when {
+            // The app's blocked set, never the revocations: a revocation cannot be taken back, so
+            // refusing every revoked key here would ban it for good.
+            request.key in blocked.value -> AdmissionDecision.Reject(notWelcome)
+            request.key in friends -> AdmissionDecision.Admit(GrantTerms(Duration.INFINITE, GrantReach.AnyRoomOfIssuer))
+            else -> AdmissionDecision.Admit(GrantTerms(readmitFor = 1.hours))
+        }
+    }
+    // What the room has heard of the personas its joiners act as, kept for the same reason: a cache
+    // that forgets on restart lets a device someone revoked from their persona back in.
+    val personas = PersonaCache.open(store, bound = 1024)
+    return HostAdmission(policy, revocations, personas)
+}
+
+/**
+ * Stop a lost or stolen device coming back on the pass a room you host gave it: revoke its key in the
+ * revocations the room's [HostAdmission] holds, which are the ones it checks every returning device
+ * against. Every pass issued to that key before the cutoff is void from then on, and so is every seat
+ * admitted before it. When the device next says Hello your admission policy decides it as a newcomer,
+ * unless it holds a pass issued at or after the cutoff, which still lets it back unvetted. A seat the
+ * room still holds for it is let go only for a Hello under that seat's own peer id: at once on such a
+ * later pass, and otherwise only if the policy admits the device, a refusal leaving the seat held until
+ * its hold runs out. A Hello under a new peer id, which an app reopened after a kill normally sends,
+ * never lets the old seat go or takes it over: it ends when its hold does, whatever the policy says.
+ *
+ * It removes nobody. A device in the room now keeps its seat, but the host stops renewing its pass, so
+ * the pass runs out. Nor is it a ban: if the policy admits the device again, the fresh pass it gets
+ * works. Refuse it in the policy as well to keep it out ([hostAdmissionSample]).
+ */
+public suspend fun revokeALostDeviceSample(admission: HostAdmission, lost: DidKey, clock: () -> Instant) {
+    // One past the clock, so a pass issued in this same millisecond is void too.
+    admission.revocations.revoke(lost, notBefore = clock().toEpochMilliseconds() + 1)
+}
+
+/**
+ * The whole of an app's part in a device coming back: one [DeviceKeyStore] per device, on the factory.
+ *
+ * Every room the factory makes proves this device's key when it says Hello, and the host hands back
+ * the seat it holds for that key: after a torn link, through the room's own reconnect, and after an
+ * app kill, through the launch's ordinary `join`. `RoomConformanceSuite`'s return rows check that a
+ * room comes back by itself, through its own reconnect, inside a bounded wait.
+ */
+public suspend fun returnIsAutomaticSample(
+    loom: Loom,
+    scope: CoroutineScope,
+    clock: () -> Instant,
+    keyStore: DeviceKeyStore,
+    deviceId: () -> String,
+    tag: Tag,
+): Room {
+    // One store per device, opened once at launch and shared by every room: it IS the device. In an
+    // app that is DeviceKeyStore.platform(…); a fresh InMemoryDeviceKeyStore() every launch makes a
+    // new device every launch, and nothing comes back. Beside it, the app's own id for the device,
+    // read at every join, so a join after the app minted a new id sends the new one.
+    val factory = SeamRoomFactory(loom = loom, scope = scope, clock = clock, deviceKeyStore = keyStore, actAs = { ActAs.Device }, deviceId = deviceId)
+    // The first join and the join after an app kill are the same call. A torn link needs none: keep
+    // the room, and on a loom that heals its seam in place it says Hello again by itself.
+    return factory.join(tag, memberName = "Ada")
+}
+
+/**
+ * Tell a member who came back from a stranger, on the host or on anyone else in the room. The key the
+ * returning device proved decides it, so these events are the host's word, not a guess from a name.
+ */
+public suspend fun whoCameBackSample(room: Room) {
+    room.events.collect { event ->
+        when (event) {
+            // The same seat under the same peer id: nothing on anyone's screen needs to change.
+            is MembershipEvent.Resumed -> Unit
+            is MembershipEvent.Left -> when (event.reason) {
+                // The same device under a new peer id, which joins next. Move whatever you keyed on
+                // event.peerId over to the reason's `by`: that Joined is not a stranger. On this
+                // room's own id it means another process of this device took the seat: this room is over.
+                is LeaveReason.Superseded -> Unit // "Ada is back"
+                else -> Unit // gone
+            }
+            // A new membership. Marked when the device came back on the pass its host gave it, after
+            // its seat was let go: move whatever you keyed on the mark's `previousId` over to
+            // event.member.id (it is null once the host has forgotten the old id). Unmarked, it is a
+            // newcomer the host's admission policy let in.
+            is MembershipEvent.Joined -> when (event.returning) {
+                null -> Unit // a stranger
+                else -> Unit // "Ada is back", on her pass
+            }
+            else -> Unit
+        }
+    }
+}
+
+/**
+ * A room's whole surface in one place: host it, watch the roster and the membership events, read
+ * what members send, send to everyone, and leave. Quoted by `Writerside/topics/fabrics.md`.
+ */
+public suspend fun roomTourSample(
+    loom: Loom,
+    scope: CoroutineScope,
+    deviceKeyStore: DeviceKeyStore,
+    render: (Set<Member>) -> Unit,
+    handle: (MembershipEvent) -> Unit,
+    consume: (PeerId, ByteArray) -> Unit,
+) {
+    // The store holds this device's key. Every room the factory makes shares it. This device only
+    // hosts, so it needs no device id; one that joins builds a SeamRoomFactory, which needs one.
+    val factory: HostRoomFactory = SeamHostRoomFactory.systemClock(loom, scope, deviceKeyStore, actAs = { ActAs.Device })
+    val room: Room = factory.host(
+        Pattern(sessionName = "alice", maxPeers = 4),
+        // Who gets in: this lets everyone in. Write your own AdmissionPolicy to decide.
+        admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), PersonaCache.inMemory(64)),
+    )
+
+    scope.launch { room.roster.collect { members -> render(members) } }
+    scope.launch { room.events.collect { event -> handle(event) } }
+    scope.launch { room.incoming.collect { frame -> consume(frame.sender, frame.payload) } }
+
+    room.broadcast("hello room".encodeToByteArray())
+    room.leave()
 }

@@ -19,6 +19,36 @@ tasks.withType<Test>().configureEach {
     jvmArgs("--enable-native-access=ALL-UNNAMED")
 }
 
+// A `runTest` that times out names the wait it was stuck on only if coroutine debug probes are
+// installed: its timeout handler then dumps every live coroutine, with the frame it is parked in, to
+// stderr. Without them a hung conformance row reds as a bare `UncompletedCoroutinesError` naming the
+// test and not the wait (#4087, the CI hang that had no dump). kotlinx-coroutines-core is itself the
+// agent, and it is already on the test classpath. Creation stack traces stay off: they are the
+// expensive half of the probes, and the dump needs only the parked frame. The dump lands in the
+// class's test-results XML (`system-err`), which CI uploads on failure. The same block as
+// `:kuilt-websocket`'s (#3818).
+abstract class CoroutineDebugAgent : CommandLineArgumentProvider {
+    @get:Classpath
+    abstract val agent: ConfigurableFileCollection
+
+    override fun asArguments(): List<String> = listOf(
+        "-javaagent:${agent.singleFile.absolutePath}",
+        "-Dkotlinx.coroutines.debug.enable.creation.stack.trace=false",
+    )
+}
+
+tasks.named<Test>("jvmTest") {
+    jvmArgumentProviders.add(
+        objects.newInstance<CoroutineDebugAgent>().apply {
+            agent.from(
+                configurations.named("jvmTestRuntimeClasspath").map { classpath ->
+                    classpath.filter { it.name.startsWith("kotlinx-coroutines-core-jvm-") }
+                },
+            )
+        },
+    )
+}
+
 // Every `*ConcurrencyTest` in this module is a real-threaded probe (the name is the contract, not an
 // enumeration — the same convention as `:kuilt-core`, `:kuilt-multipeer`, `:kuilt-nearby` and
 // `:kuilt-nw`). They run on real threads rather than virtual time, so their coroutines depend on the
@@ -82,7 +112,7 @@ kotlin {
     sourceSets {
         commonMain.dependencies {
             api(project(":kuilt-core"))  // public API exposes PeerId/Tag/Loom — expose the contract transitively
-            implementation(project(":kuilt-crdt"))
+            api(project(":kuilt-crdt"))  // PeerRoster's public constructor takes a ReplicaId
             implementation(libs.kotlinx.coroutines.core)
             // Real mutual exclusion for PeerRoster's lattice read-modify-write (#2655). It is a
             // public primitive a consumer wires its own Bonjour/NSD callbacks into, and those are

@@ -8,8 +8,10 @@ import us.tractat.kuilt.core.InMemoryLoom
 import us.tractat.kuilt.core.InMemoryTag
 import us.tractat.kuilt.core.Pattern
 import us.tractat.kuilt.core.PeerId
+import us.tractat.kuilt.quilter.MonotonicMillis
 import us.tractat.kuilt.quilter.QuilterConfig
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
+import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
@@ -45,8 +47,8 @@ class AttachmentDirectoryTest {
         var t = 0L
         val clock: () -> Long = { ++t }
 
-        val dir1 = attachmentDirectory(self = s1, interServerSeam = s1Seam, scope = backgroundScope, clock = clock, config = cfg)
-        val dir2 = attachmentDirectory(self = s2, interServerSeam = s2Seam, scope = backgroundScope, clock = clock, config = cfg)
+        val dir1 = attachmentDirectory(self = s1, interServerSeam = s1Seam, scope = backgroundScope, clock = clock, config = cfg, replicationClock = MonotonicMillis { testScheduler.currentTime }, replicationRandom = Random(1))
+        val dir2 = attachmentDirectory(self = s2, interServerSeam = s2Seam, scope = backgroundScope, clock = clock, config = cfg, replicationClock = MonotonicMillis { testScheduler.currentTime }, replicationRandom = Random(2))
 
         // Unknown clients read null before anyone writes them.
         assertNull(dir1.lookup(bob))
@@ -82,8 +84,8 @@ class AttachmentDirectoryTest {
         var t = 0L
         val clock: () -> Long = { ++t }
 
-        val dir1 = attachmentDirectory(self = s1, interServerSeam = s1Seam, scope = backgroundScope, clock = clock, config = cfg)
-        val dir2 = attachmentDirectory(self = s2, interServerSeam = s2Seam, scope = backgroundScope, clock = clock, config = cfg)
+        val dir1 = attachmentDirectory(self = s1, interServerSeam = s1Seam, scope = backgroundScope, clock = clock, config = cfg, replicationClock = MonotonicMillis { testScheduler.currentTime }, replicationRandom = Random(1))
+        val dir2 = attachmentDirectory(self = s2, interServerSeam = s2Seam, scope = backgroundScope, clock = clock, config = cfg, replicationClock = MonotonicMillis { testScheduler.currentTime }, replicationRandom = Random(2))
 
         dir2.attach(bob)
         testScheduler.advanceUntilIdle()

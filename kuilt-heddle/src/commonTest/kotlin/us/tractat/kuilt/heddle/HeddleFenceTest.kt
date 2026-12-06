@@ -16,6 +16,7 @@ import us.tractat.kuilt.crdt.GCounter
 import us.tractat.kuilt.crdt.Patch
 import us.tractat.kuilt.crdt.ReplicaId
 import us.tractat.kuilt.liveness.HeartbeatConfig
+import us.tractat.kuilt.quilter.MonotonicMillis
 import us.tractat.kuilt.quilter.QuilterConfig
 import us.tractat.kuilt.raft.NodeId
 import us.tractat.kuilt.raft.RaftNode
@@ -433,7 +434,7 @@ class HeddleFenceTest {
             HeddleControlPlane(
                 sim.nodes.getValue(id), replica, backgroundScope, sinks.getValue(id), ControlMembershipSink { },
                 ControlBarrierSink { edge -> sinks.getValue(id).snapshot().baseFinalsOn(edge, replica) },
-                EntitlementLedger.ZERO, "inc-${id.value}",
+                {}, EntitlementLedger.ZERO, "inc-${id.value}",
             )
         }
         sim.awaitLeader()
@@ -489,7 +490,7 @@ class HeddleFenceTest {
         val self = ReplicaId(seam.selfId.value)
         val governed = backgroundScope.heddleGoverned(
             seam = seam, self = self, raft = fake, root = root,
-            clock = { Instant.fromEpochMilliseconds(testScheduler.currentTime) }, config = config(seed = 23),
+            clock = { Instant.fromEpochMilliseconds(testScheduler.currentTime) }, replicationClock = MonotonicMillis { testScheduler.currentTime }, config = config(seed = 23),
             incarnation = "boot-gate", epoch = 0L,
         )
         val leaf = GroupId("leaf")
@@ -618,7 +619,7 @@ class HeddleFenceTest {
         val plane = HeddleControlPlane(
             raft = FakeRaftNode(selfId = NodeId("solo"), initialRole = RaftRole.Leader),
             self = self, scope = backgroundScope, sink = sink, membership = ControlMembershipSink { },
-            barrier = ControlBarrierSink { edge -> sink.snapshot().baseFinalsOn(edge, self) },
+            gateMoved = {}, barrier = ControlBarrierSink { edge -> sink.snapshot().baseFinalsOn(edge, self) },
             initial = EntitlementLedger.bootstrap(root, emptyMap(), nonce = "cross-parent-genesis"),
             incarnation = "cross-parent",
         )
@@ -704,8 +705,8 @@ class HeddleFenceTest {
          * index 1, so every committed barrier re-fires there and it acks for itself.
          */
         fun peerPlane(replica: ReplicaId): HeddleControlPlane = HeddleControlPlane(
-            raft = raft, self = replica, scope = scope, sink = ControlLedgerSink { },
-            membership = ControlMembershipSink { }, barrier = ControlBarrierSink { SlotFinals.ZERO },
+            raft = raft, self = replica, scope = scope, sink = DiscardingControlSink,
+            membership = ControlMembershipSink { }, gateMoved = {}, barrier = ControlBarrierSink { SlotFinals.ZERO },
             initial = initial, incarnation = "peer-${replica.value}",
         )
 
@@ -739,11 +740,12 @@ class HeddleFenceTest {
         val node = HeddleNode(
             scope = backgroundScope, seam = seam, self = self, initialLedger = initial,
             clock = { Instant.fromEpochMilliseconds(testScheduler.currentTime) },
+            replicationClock = MonotonicMillis { testScheduler.currentTime },
             config = config(seed = 31), epoch = 0L,
         )
         val plane = HeddleControlPlane(
             raft = fake, self = self, scope = backgroundScope, sink = node.asControlSink(),
-            membership = node.asMembershipSink(), barrier = node.asBarrierSink(),
+            membership = node.asMembershipSink(), gateMoved = {}, barrier = node.asBarrierSink(),
             initial = initial, incarnation = "fence-boot",
         )
         return Fixture(self, node, plane, fake, initial, backgroundScope, root, g, e1, e3)
@@ -775,7 +777,9 @@ class HeddleFenceTest {
     private class RecordingSink : ControlLedgerSink {
         private val lock = reentrantLock()
         private val state = MutableStateFlow(EntitlementLedger.ZERO)
-        override fun publish(patch: Patch<EntitlementLedger>) {
+        override fun publish() = Unit
+
+        override fun write(patch: Patch<EntitlementLedger>) {
             lock.withLock { state.value = state.value.piece(patch.delta) }
         }
         /** Simulate gossip merging data-plane counters the control plane never authored. */

@@ -1,4 +1,4 @@
-@file:OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+@file:OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class, us.tractat.kuilt.identity.test.TestOnlyKeyScheme::class)
 
 package us.tractat.kuilt.session
 
@@ -12,7 +12,12 @@ import us.tractat.kuilt.core.InMemoryLoom
 import us.tractat.kuilt.core.InMemoryTag
 import us.tractat.kuilt.core.Pattern
 import us.tractat.kuilt.core.PeerId
+import us.tractat.kuilt.identity.RevocationList
+import us.tractat.kuilt.identity.test.fakeKeyStore
+import us.tractat.kuilt.identity.test.fakePersonaCache
 import us.tractat.kuilt.liveness.HeartbeatConfig
+import us.tractat.kuilt.session.admit.AdmissionPolicy
+import us.tractat.kuilt.session.admit.HostAdmission
 import us.tractat.kuilt.test.FaultySeam
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import us.tractat.kuilt.test.assertAll
@@ -69,7 +74,7 @@ import kotlin.time.Instant
  * One asymmetry remains, pinned deliberately because a consumer that assumes symmetry gets it wrong:
  *
  * 1. **The healed peer emits [MembershipEvent.Recovered], never [MembershipEvent.Resumed].**
- *    `Resumed` is the *resume-handshake* outcome (token presented, `ResumeAck` returned). Nothing
+ *    `Resumed` is the *return* outcome (a Hello again after a torn link, its seat restored). Nothing
  *    tears on this lane, so nothing resumes — the seam simply starts carrying pongs again and both
  *    detectors report `PeerRecovered`. A reducer that waits for `Resumed` to clear a "reconnecting…"
  *    banner will hang on the exact case the banner exists for.
@@ -117,13 +122,15 @@ class MembershipEventDropContractTest {
     private suspend fun TestScope.drop(config: HeartbeatConfig): Drop {
         val loom = InMemoryLoom()
         val clock: () -> Instant = { Instant.fromEpochMilliseconds(testScheduler.currentTime) }
-        val factory = SeamRoomFactory(loom, backgroundScope, clock, config)
+        // Two devices, two key stores: one shared store would make the host and the joiner one device.
+        val factory = SeamRoomFactory(loom, backgroundScope, clock, fakeKeyStore(0), actAs = { ActAs.Device }, deviceId = { "device-0" }, config)
+        val joinerFactory = SeamRoomFactory(loom, backgroundScope, clock, fakeKeyStore(1), actAs = { ActAs.Device }, deviceId = { "device-1" }, config)
 
-        val hostRoom = factory.host(Pattern("Table"))
+        val hostRoom = factory.host(Pattern("Table"), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), fakePersonaCache()))
         // Wrap the joiner's live seam so heartbeats can be dropped WITHOUT tearing it: state stays
         // Woven and peers intact, so both detectors fire Timeout, not TransportClosed.
         val joinerLink = FaultySeam(loom.join(InMemoryTag("Table")), backgroundScope)
-        val joinerRoom = factory.adopt(joinerLink, SessionRole.Joiner)
+        val joinerRoom = joinerFactory.adopt(joinerLink, AdoptRole.Joiner)
 
         // Rosters exclude self, so one entry each: the host holds the joiner, the joiner the host.
         hostRoom.roster.first { it.size == 1 }
@@ -367,6 +374,7 @@ private fun MembershipEvent.arc(names: Map<PeerId, String>): String {
         is MembershipEvent.Recovered -> "Recovered(${name(peerId)})"
         is MembershipEvent.WindowOpened -> "WindowOpened(${name(peerId)})"
         is MembershipEvent.Resumed -> "Resumed(${name(peerId)})"
+        is MembershipEvent.Readmitted -> "Readmitted(${name(peerId)})"
         is MembershipEvent.HostLost -> "HostLost"
         is MembershipEvent.AdmissionFailed -> "AdmissionFailed"
         // Self-attributed: the subject is this peer's own end of the fabric, never another peer.

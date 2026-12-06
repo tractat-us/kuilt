@@ -38,6 +38,7 @@ import us.tractat.kuilt.core.InMemoryLoom
 import us.tractat.kuilt.core.InMemoryTag
 import us.tractat.kuilt.core.Pattern
 import us.tractat.kuilt.core.PeerId
+import us.tractat.kuilt.quilter.MonotonicMillis
 import us.tractat.kuilt.quilter.QuilterConfig
 import us.tractat.kuilt.raft.test.raftSimTest
 import kotlin.test.Test
@@ -110,6 +111,7 @@ class WarpNodeCoordinatedChurnSimTest {
                 },
                 raftNode = sim.nodes[nodeId]!!,
                 epoch = 0L,
+                replicationClock = MonotonicMillis { testScheduler.currentTime },
             )
         }
 

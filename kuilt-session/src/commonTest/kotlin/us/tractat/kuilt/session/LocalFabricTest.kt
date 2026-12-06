@@ -1,4 +1,4 @@
-@file:OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+@file:OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class, us.tractat.kuilt.identity.test.TestOnlyKeyScheme::class)
 
 package us.tractat.kuilt.session
 
@@ -19,12 +19,18 @@ import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.TransportCapability
 import us.tractat.kuilt.core.TransportRole
+import us.tractat.kuilt.identity.RevocationList
+import us.tractat.kuilt.identity.test.fakeKeyStore
+import us.tractat.kuilt.identity.test.fakePersonaCache
 import us.tractat.kuilt.liveness.HeartbeatConfig
+import us.tractat.kuilt.session.admit.AdmissionPolicy
 import us.tractat.kuilt.session.admit.AdmitMessage
+import us.tractat.kuilt.session.admit.HostAdmission
 import us.tractat.kuilt.test.FakeSeam
 import us.tractat.kuilt.test.FaultySeam
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import us.tractat.kuilt.test.assertAll
+import us.tractat.kuilt.session.partition.RoomId
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
@@ -222,10 +228,13 @@ class LocalFabricTest {
             val room = SeamRoom(
                 seam = FakeSeam(PeerId("self")),
                 role = SessionRole.Host,
+                roomId = RoomId("test-room"),
                 memberName = "self",
                 scope = backgroundScope,
                 clock = { AT },
+                device = RoomDevice.of(fakeKeyStore(0), actAs = ActAs.Device),
                 heartbeatConfig = HeartbeatConfig(),
+                admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), fakePersonaCache()),
             ).also { it.start() }
             val seen = mutableListOf<MembershipEvent>()
             backgroundScope.launch { room.events.collect { seen += it } }
@@ -297,10 +306,13 @@ class LocalFabricTest {
             val room = SeamRoom(
                 seam = CapabilitySeam(FakeSeam(PeerId("self")), capability),
                 role = SessionRole.Host,
+                roomId = RoomId("test-room"),
                 memberName = "self",
                 scope = backgroundScope,
                 clock = { AT },
+                device = RoomDevice.of(fakeKeyStore(1), actAs = ActAs.Device),
                 heartbeatConfig = HeartbeatConfig(),
+                admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), fakePersonaCache()),
             )
             capability.value = TransportCapability(emptySet(), FabricAvailability.Unavailable("radio off"))
             room.start()
@@ -331,14 +343,15 @@ class LocalFabricTest {
     fun ourOwnRadioDyingTagsBothPartitionedAndHostLostAsSelfAttributed() =
         runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
             val loom = InMemoryLoom()
-            val factory = SeamRoomFactory(loom, backgroundScope, virtualClock(), dropConfig)
-            factory.host(Pattern("Table"))
+            // One factory per device: every room here is its own device, with its own key.
+            fun device(index: Int) = SeamRoomFactory(loom, backgroundScope, virtualClock(), fakeKeyStore(index), actAs = { ActAs.Device }, deviceId = { "device-$index" }, dropConfig)
+            device(0).host(Pattern("Table"), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), fakePersonaCache()))
 
             val capability = MutableStateFlow(
                 TransportCapability(emptySet(), FabricAvailability.Available),
             )
             val radio = FaultySeam(loom.join(InMemoryTag("Table")), backgroundScope)
-            val joiner = factory.adopt(CapabilitySeam(radio, capability), SessionRole.Joiner)
+            val joiner = device(1).adopt(CapabilitySeam(radio, capability), AdoptRole.Joiner)
             joiner.roster.first { it.size == 1 }
 
             val seen = mutableListOf<MembershipEvent>()
@@ -382,17 +395,18 @@ class LocalFabricTest {
     fun aPeerDroppingWhileOurOwnFabricIsUpIsNotSelfAttributed() =
         runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
             val loom = InMemoryLoom()
-            val factory = SeamRoomFactory(loom, backgroundScope, virtualClock(), dropConfig)
+            // One factory per device: every room here is its own device, with its own key.
+            fun device(index: Int) = SeamRoomFactory(loom, backgroundScope, virtualClock(), fakeKeyStore(index), actAs = { ActAs.Device }, deviceId = { "device-$index" }, dropConfig)
 
             val capability = MutableStateFlow(
                 TransportCapability(emptySet(), FabricAvailability.Available),
             )
-            val host = factory.adopt(
+            val host = device(0).adopt(
                 CapabilitySeam(loom.host(Pattern("Table")), capability),
-                SessionRole.Host,
+                AdoptRole.Host(HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), fakePersonaCache())),
             )
             val joinerLink = FaultySeam(loom.join(InMemoryTag("Table")), backgroundScope)
-            factory.adopt(joinerLink, SessionRole.Joiner)
+            device(1).adopt(joinerLink, AdoptRole.Joiner)
             host.roster.first { it.size == 1 }
 
             val seen = mutableListOf<MembershipEvent>()
@@ -430,20 +444,21 @@ class LocalFabricTest {
             // Detection an order of magnitude beyond this test's advancement budget: no detector can
             // fire on its own, so the only Partitioned is the one the Paused frame drives, at the
             // instant we choose.
-            val factory = SeamRoomFactory(loom, backgroundScope, virtualClock(), inertConfig)
+            // One factory per device: every room here is its own device, with its own key.
+            fun device(index: Int) = SeamRoomFactory(loom, backgroundScope, virtualClock(), fakeKeyStore(index), actAs = { ActAs.Device }, deviceId = { "device-$index" }, inertConfig)
 
             // Adopting the host's seam keeps a handle on it, so the authoritative Paused can be sent
             // by hand rather than waiting for a detector inside an advanceTimeBy.
             val hostLink = loom.host(Pattern("Table"))
-            factory.adopt(hostLink, SessionRole.Host)
+            device(0).adopt(hostLink, AdoptRole.Host(HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), fakePersonaCache())))
             val capability = MutableStateFlow(
                 TransportCapability(emptySet(), FabricAvailability.Available),
             )
-            val self = factory.adopt(
+            val self = device(1).adopt(
                 CapabilitySeam(loom.join(InMemoryTag("Table")), capability),
-                SessionRole.Joiner,
+                AdoptRole.Joiner,
             )
-            val other = factory.join(InMemoryTag("Table"))
+            val other = device(2).join(InMemoryTag("Table"))
             self.roster.first { it.size == 2 }
 
             val seen = mutableListOf<MembershipEvent>()
@@ -477,11 +492,12 @@ class LocalFabricTest {
     fun aFabricWithNoPathObserverTagsTheEventsUnknown() =
         runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
             val loom = InMemoryLoom()
-            val factory = SeamRoomFactory(loom, backgroundScope, virtualClock(), dropConfig)
-            factory.host(Pattern("Table"))
+            // One factory per device: every room here is its own device, with its own key.
+            fun device(index: Int) = SeamRoomFactory(loom, backgroundScope, virtualClock(), fakeKeyStore(index), actAs = { ActAs.Device }, deviceId = { "device-$index" }, dropConfig)
+            device(0).host(Pattern("Table"), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), fakePersonaCache()))
 
             val radio = FaultySeam(loom.join(InMemoryTag("Table")), backgroundScope)
-            val joiner = factory.adopt(radio, SessionRole.Joiner)
+            val joiner = device(1).adopt(radio, AdoptRole.Joiner)
             joiner.roster.first { it.size == 1 }
 
             val seen = mutableListOf<MembershipEvent>()
@@ -547,17 +563,20 @@ class LocalFabricTest {
      * constant precisely because the fold must run for a joiner too; see
      * [aJoinerGetsItsOwnFabricEdgesToo].
      */
-    private fun TestScope.roomOverCapability(
+    private suspend fun TestScope.roomOverCapability(
         capability: StateFlow<TransportCapability>,
         role: SessionRole = SessionRole.Host,
     ): SeamRoom =
         SeamRoom(
             seam = CapabilitySeam(FakeSeam(PeerId("self")), capability),
             role = role,
+            roomId = if (role == SessionRole.Host) RoomId("test-room") else null,
             memberName = "self",
             scope = backgroundScope,
             clock = { AT },
+            device = RoomDevice.of(fakeKeyStore(2), actAs = ActAs.Device),
             heartbeatConfig = HeartbeatConfig(),
+            admission = if (role == SessionRole.Host) HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), fakePersonaCache()) else null,
         ).also { it.start() }
 }
 

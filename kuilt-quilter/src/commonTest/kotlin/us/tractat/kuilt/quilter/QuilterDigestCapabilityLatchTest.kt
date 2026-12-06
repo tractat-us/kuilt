@@ -82,6 +82,7 @@ class QuilterDigestCapabilityLatchTest {
             fullStateRetryLimit = 0,
         ),
         random = Random(42),
+        clock = virtualClock(scope),
     )
 
     /** Three anti-entropy rounds' worth of directed frames, decoded. */

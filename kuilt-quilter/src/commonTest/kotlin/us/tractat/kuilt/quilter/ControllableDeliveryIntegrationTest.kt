@@ -17,6 +17,7 @@
 
 package us.tractat.kuilt.quilter
 
+import kotlin.random.Random
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
 import us.tractat.kuilt.core.InMemoryTag
@@ -39,6 +40,8 @@ private fun gcounterReplicator(
     messageSerializer = QuiltMessage.serializer(GCounter.serializer()),
     scope = scope,
     config = CFG,
+    clock = virtualClock(scope),
+    random = Random(1),
 )
 
 class ControllableDeliveryIntegrationTest {

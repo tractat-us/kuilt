@@ -13,6 +13,7 @@
 
 package us.tractat.kuilt.quilter
 
+import kotlin.random.Random
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
@@ -41,6 +42,8 @@ private fun rgaRep(seam: Seam, scope: CoroutineScope): Quilter<Rga<String>> =
         messageSerializer = RGA_MSG_SER,
         scope = scope,
         config = GOSSIP_CFG,
+        clock = virtualClock(scope),
+        random = Random(1),
     )
 
 /** Inserts [value] at HEAD on [rep], broadcasting the resulting op as a delta. */

@@ -7,6 +7,7 @@ name: ci
 #           →  test-result-parity │
 #           →  dokka              ├→  ci-required (the one required check)
 #           →  doc-citations      │
+#           →  alloy-personas     │
 #           →  spike-compile      │
 #           →  capability-probes  ┘
 #
@@ -26,10 +27,11 @@ name: ci
 # the JVM test forks on one 16 GB runner (see #320 / the build-job comments):
 #   - build-jvm:    full `build koverXmlReport` MINUS the wasm-browser + K/N test
 #                   *executions* (JVM + Android tests, lint, kover, assemble).
-#   - build-native: ONLY the wasm + macOS + iOS-sim test executions (wasm-opt /
-#                   Binaryen / Karma-Chrome / K/N test exes), with no JVM forks.
-# Their task graphs union to exactly the old single `build koverXmlReport` graph
-# (proven by --dry-run set-diff), so no platform loses coverage.
+#   - build-native: ONLY the wasm test executions (wasm-opt / Binaryen /
+#                   Karma-Chrome), with no JVM forks.
+# Together they run every test the old single `build koverXmlReport` ran on Linux.
+# No Kotlin/Native test runs on a PR at all: on Linux macosArm64Test and
+# iosSimulatorArm64Test are SKIPPED (#3115). See APPLE COVERAGE below.
 #
 # ci-required (if: !cancelled()) is the SOLE required status check that branch
 # protection looks for. It passes when detect + both build jobs all
@@ -45,15 +47,18 @@ name: ci
 # The per-PR lane is Linux-only because the cinterop-bearing Apple targets need a
 # Mac host, and GitHub caps a plan at FIVE concurrent macOS jobs (a hard
 # concurrency ceiling, not a cost one — this repo is public, so standard hosted
-# runners are free at every size). This workflow fires ~25 runs/hour, and the
-# nightly Apple job takes ~11.5 min, so an unconditional macOS job would saturate
-# that 5-job cap and queue every PR behind it. The shipped library's own Apple K/N
+# runners are free at every size). This workflow fires ~25 runs/hour, and one Apple
+# target's K/N tests take 40-50 min (#3115), so an unconditional macOS job would
+# saturate that 5-job cap and queue every PR behind it. The shipped library's own Apple K/N
 # test executions therefore run out of band in apple-nightly.yml, NOT here (see
 # that file's header, and #933). `spike-compile` is the one macOS job in this lane
-# and it is PATH-FILTERED to `:spike` sources precisely so it does not put a macOS
-# runner on every PR. The complementary half — a change to :kuilt-core/:kuilt-session/
+# and it is PATH-FILTERED to `:spike` sources on a PR precisely so it does not put a
+# macOS runner on every PR. The complementary half — a change to :kuilt-core/:kuilt-session/
 # :kuilt-nw that breaks :spike without touching spike/ — is caught by the same
 # apple-nightly lane, which files a tracking issue on failure (#1796).
+# A merge group is the exception, on purpose (#3478): `detect` classifies no paths there,
+# so every group runs everything, the macOS spike compile included. That catches the
+# complementary half before it merges, at the cost of a macOS job per group.
 
 on:
   push:
@@ -62,6 +67,9 @@ on:
     # ready_for_review so draft→ready transitions trigger a build (stack-draft
     # convention: only the bottom + top of a stack are out of draft).
     types: [opened, synchronize, reopened, ready_for_review]
+  # The merge queue (#3478). `detect` classifies no paths on this event and runs everything,
+  # so each group pays a full build. This trigger must merge before the queue rule is turned on.
+  merge_group:
   workflow_dispatch:
 
 permissions:
@@ -91,6 +99,8 @@ jobs:
   # Always runs (except on draft PRs). Emits docs-only=true when every changed
   # path is a doc (*.md, docs/**, Writerside/** — the Writerside guide source,
   # incl. its non-.md .tree/.cfg/.list files — or the generated llms.txt index).
+  # The exception is a non-.md file under docs/superpowers/formal/: the formal
+  # models are gates, not prose, so changing one is never docs-only.
   # Cheap: hosted runner, no JDK, no Gradle.
   detect:
     if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
@@ -108,12 +118,15 @@ jobs:
         id: classify
         # Emits THREE orthogonal flags:
         #   docs-only    — every changed path is doc-class (*.md / docs/** / Writerside/**
-        #                  / llms.txt); the heavy KMP build is skipped.
+        #                  / llms.txt, but not a non-.md file under docs/superpowers/formal/);
+        #                  the heavy KMP build and the Alloy job are skipped.
         #   dokka-inputs — any changed path is a Dokka INPUT (**/module.md, **/*.kt,
         #                  **/commonSamples/**); the fast Dokka module-doc check runs.
         #   spike-inputs — any changed path is `:spike` Gradle-compiled source
         #                  (spike/src/** or spike/build.gradle.kts); the Apple-only
         #                  spike compile runs on a macOS runner (#1796).
+        # The path classification is for pull_request and push. merge_group falls to the
+        # catch-all arm, which sets all three to run everything (#3478).
         # They are independent: a module.md-only PR is docs-only=true AND
         # dokka-inputs=true — it skips the build but MUST still pass Dokka, because a
         # bad module.md header silently freezes the whole Pages deploy (#1061).
@@ -121,7 +134,10 @@ jobs:
           set -euo pipefail
           case "${{ github.event_name }}" in
             pull_request)
-              FILES=$(git diff --name-only "${{ github.event.pull_request.base.sha }}" HEAD 2>/dev/null || echo "")
+              # HEAD is GitHub's test merge of the PR into main; HEAD^1 is main at merge time,
+              # so this diff is exactly the PR's own changes. pull_request.base.sha can be an
+              # older main, which would count everything main gained since as this PR's (#3965).
+              FILES=$(git diff --name-only HEAD^1 HEAD 2>/dev/null || echo "")
               ;;
             push)
               BEFORE="${{ github.event.before }}"
@@ -132,6 +148,7 @@ jobs:
               FILES=$(git diff --name-only "$BEFORE" "${{ github.event.after }}" 2>/dev/null || echo "")
               ;;
             *)
+              # merge_group lands here deliberately: a group runs everything (#3478).
               echo "${{ github.event_name }} — treating as not docs-only, run Dokka + spike compile."
               { echo "docs-only=false"; echo "dokka-inputs=true"; echo "spike-inputs=true"; } >> "$GITHUB_OUTPUT"; exit 0
               ;;
@@ -160,6 +177,13 @@ jobs:
               || [[ "$file" == llms.txt ]]; }; then
               DOCS_ONLY=false
             fi
+            # The formal models under docs/superpowers/formal/ live in docs/ but are gates,
+            # not prose: personas.als and personas.expected are what alloy-personas checks,
+            # and that job is skipped on a docs-only PR. So any non-.md file there makes the
+            # change not docs-only. Its README.md is prose and stays doc-class.
+            if [[ "$file" == docs/superpowers/formal/* ]] && [[ "$file" != *.md ]]; then
+              DOCS_ONLY=false
+            fi
             # dokka-inputs trips on any module.md, any Kotlin source, or a doc sample.
             if [[ "$file" == module.md ]] || [[ "$file" == */module.md ]] \
               || [[ "$file" == *.kt ]] || [[ "$file" == *commonSamples/* ]]; then
@@ -170,7 +194,7 @@ jobs:
             # (the Xcode project — never built by Gradle, needs signing), and not
             # spike/*.md or spike/*.sh. Narrow on purpose: this flag is the ONLY thing
             # keeping a macOS runner off every PR, and macOS runners are capped at 5
-            # concurrent jobs plan-wide (#1796).
+            # concurrent jobs plan-wide (#1796). A merge group never reaches this loop.
             if [[ "$file" == spike/src/* ]] || [[ "$file" == spike/build.gradle.kts ]]; then
               SPIKE_INPUTS=true
             fi
@@ -186,10 +210,11 @@ jobs:
   # wasm-browser + Kotlin/Native test *executions* excluded. This still runs the
   # whole compile/assemble graph (all platforms' main compile incl.
   # compileKotlinIosArm64, the Android AAR, the wasmJs jar), Android lint, JVM +
-  # Android unit tests, and the kover report + verify. It drops only the
-  # wasm-opt/Karma-Chrome and K/N test-executable runs — those move to
-  # build-native so they never co-reside with the forked JVM test JVMs (the
-  # documented OOM cause; see #320 and the daemon-heap note below). Skipped on
+  # Android unit tests, the Apple test-source compiles, and the kover report +
+  # verify. It drops the wasm-opt/Karma-Chrome runs, which move to build-native so
+  # they never co-reside with the forked JVM test JVMs (the documented OOM cause;
+  # see #320 and the daemon-heap note below), and the Apple K/N test tasks, which
+  # Linux SKIPS anyway and which run only in apple-nightly.yml (#3115). Skipped on
   # docs-only.
   build-jvm:
     needs: detect
@@ -200,7 +225,13 @@ jobs:
     # execution emits the metadata errors tracked in #2172. Three PRs in the #2127 series were
     # cancelled at ~30m for this and went green on a re-run of identical code. This buys headroom;
     # it does not reduce the cost. #2191 is the reduction work.
-    timeout-minutes: 45
+    # 60, not 45 (#3529): on Kotlin 2.4.21 a heddle-only PR's build-jvm runs ~38m, and a PR touching
+    # :kuilt-otel ran past 45 three times on 2026-11-16 (#3515 twice, #3527), each a re-run of
+    # identical code, not a hang (no silent gap over 4 min in the log).
+    # 90, not 60 (#4132): with a cold or partial build cache the build step alone took 50-58 min on
+    # 2026-12-04, and #4121's run was cancelled at 60 in the ABI control after the build had passed.
+    # A stopgap while #4132 finds where the time goes; it does not reduce the cost.
+    timeout-minutes: 90
     env:
       # Shared S3 build cache (Fly Tigris). Read on every build; pushed only from
       # main (gated in settings.gradle.kts). Absent ⇒ off. Build scans auto-publish
@@ -213,22 +244,31 @@ jobs:
       - name: Set up JDK 25
         uses: actions/setup-java@v6
         with:
-          java-version: '25.0.5+8.0.LTS'
+          java-version: '25.0.5+100000002.0.LTS'
           distribution: 'temurin'
 
+      # Only `main` writes the Actions cache; a PR reads `main`'s (#3115). The repo's 10 GB of Actions
+      # cache was full, and PR jobs wrote over half of it, so an entry lived about 10-20 minutes
+      # before eviction. `main`'s macOS and konan entries were gone by the time apple-nightly ran
+      # at 07:00, and that cost it 7-13 min of cold compile. No job in this file reads a cache
+      # entry another job in the same run wrote; they pass results by artifact. The cost is that a
+      # PR's second push no longer reads what its first push wrote, and falls back to `main`'s
+      # entries plus the S3 build cache. Every setup-gradle step below that writes uses this same
+      # expression, which is also setup-gradle's own default.
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v6
         with:
           gradle-version: wrapper
-          cache-read-only: false
+          cache-read-only: ${{ github.ref != 'refs/heads/main' }}
 
       # Kotlin/Native toolchain + dependencies. setup-gradle caches ~/.gradle but
       # not ~/.konan, so without this every run re-downloads konan and recompiles
-      # the native targets cold. build-jvm still compiles the native main sources
-      # (via assemble/build), so it needs the toolchain too. Keyed on the
-      # toolchain-defining files; shared key with build-native (same cache).
-      - name: Cache Kotlin/Native (~/.konan)
-        uses: actions/cache@v6
+      # the native targets cold. build-jvm compiles the native main and test sources
+      # (via assemble/build), so it needs the toolchain. Keyed on the
+      # toolchain-defining files; dokka and spike-compile share the key.
+      - name: Restore Kotlin/Native (~/.konan)
+        id: konan
+        uses: actions/cache/restore@v6
         with:
           path: ~/.konan
           key: konan-${{ runner.os }}-${{ hashFiles('gradle/libs.versions.toml', 'gradle.properties', 'settings.gradle.kts') }}
@@ -268,9 +308,14 @@ jobs:
         # anti-entropy storm found this way — but only after hand-digging "Test worker"
         # out of the raw dump; this summary makes the next one a single glance).
         # Backgrounded + self-guarded (|| true, no set -e escape) so it never fails the job.
+        #
+        # Runner speed varies ~3x between runs (#4097), so the summary opens with the runner's
+        # cores and CPU model, and every dump carries the /proc/stat cpu line (steal is its 8th
+        # number) and the top of `top`: a slow runner is then named, not inferred.
         run: |
           mkdir -p build/jstack-dumps
           SUMMARY="build/jstack-dumps/jstack-summary.txt"
+          echo "=== runner: $(nproc) cores, $(grep -m1 'model name' /proc/cpuinfo) ===" >> "$SUMMARY" 2>&1 || true
 
           summarize() {
             dump="$1"; stamp="$2"
@@ -289,6 +334,7 @@ jobs:
             stamp=$(date +%Y%m%dT%H%M%S)
             dump="build/jstack-dumps/jstack-${stamp}.txt"
             echo "=== jstack heartbeat ${stamp} ===" >> "$dump"
+            { grep '^cpu ' /proc/stat; top -bn1 | head -15; } >> "$dump" 2>&1 || true
             pids=$(jps -l 2>/dev/null | grep -i 'GradleWorkerMain\|gradle\|java' | awk '{print $1}' || true)
             if [ -n "$pids" ]; then
               for pid in $pids; do
@@ -331,11 +377,11 @@ jobs:
         #    3 GB/3 GB completes with no OutOfMemoryError, same wall time as 4 GB.
         #
         # The structural fix for #320 is the job split itself: excluding the
-        # wasm-browser + K/N test *executions* (-x below) removes the Binaryen
-        # wasm-opt + Karma headless-Chrome + native test-executable burst that
-        # used to fire concurrently with these forked JVM test JVMs and tip the
-        # committed footprint over 16 GB. That burst now runs alone in
-        # build-native. The 3 GB cap is retained conservatively — this job still
+        # wasm-browser test *executions* (-x below) removes the Binaryen wasm-opt +
+        # Karma headless-Chrome burst that used to fire concurrently with these
+        # forked JVM test JVMs and tip the committed footprint over 16 GB. That
+        # burst now runs alone in build-native. The Apple test tasks are excluded
+        # too; on Linux they never run (#3115). The 3 GB cap is retained conservatively — this job still
         # compiles the native main sources alongside the JVM forks; relaxing back
         # toward 4 GB can follow once the split is proven over several cold builds.
         #
@@ -344,9 +390,52 @@ jobs:
         # the coverage data into build/reports/kover/report.xml (collected as an
         # artifact below; no external coverage service). koverVerify runs via
         # `build` and gates the coverage thresholds.
+        #
+        # --profile writes build/reports/profile/profile-*.html, every task's own duration, uploaded
+        # with the test reports below, so a slow run says which tasks it spent its time in (#4132).
+        # The build scan holds the same data but opens only after an email activation; this file
+        # opens in any browser.
         run: >-
-          ./gradlew build koverXmlReport --max-workers=2
+          ./gradlew build koverXmlReport --max-workers=2 --profile
           -x wasmJsTest -x wasmJsBrowserTest -x macosArm64Test -x iosSimulatorArm64Test
+          -x compileTestKotlinIosArm64
+          -Dorg.gradle.jvmargs="-Xmx3g -Dfile.encoding=UTF-8"
+          -Dkotlin.daemon.jvmargs="-Xmx3g"
+
+      # Only `main` writes ~/.konan (#3115). A plain actions/cache step also saves from a PR or
+      # a merge group, on a miss or a restore-keys prefix hit, and each such entry evicts
+      # `main`'s from the full 10 GB store.
+      - name: Save Kotlin/Native (~/.konan)
+        if: github.ref == 'refs/heads/main' && steps.konan.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: ~/.konan
+          key: ${{ steps.konan.outputs.cache-primary-key }}
+
+      - name: Stamp invariance — a changed version re-runs only what reads it (#3464)
+        # The second pass over the build above: the same compile and JVM test tasks again at a
+        # different -Pversion, failing on any task outside .github/stamp-invariance-allowlist.txt
+        # that re-ran. Every snapshot publish changes the version, so a task that re-runs here
+        # re-runs on every snapshot. Same daemon arguments as the build step, so the warm daemon
+        # is reused rather than a second one started beside it. Apple native is checked by
+        # apple-nightly.yml, which has the first pass for it. See the root build.gradle.kts.
+        run: >-
+          .github/scripts/stamp-invariance.sh linux --max-workers=2
+          -Dorg.gradle.jvmargs="-Xmx3g -Dfile.encoding=UTF-8"
+          -Dkotlin.daemon.jvmargs="-Xmx3g"
+
+      - name: ABI gate positive control — checkKotlinAbi still reds on drift (#2684)
+        # The build above ran checkKotlinAbi green on every module. This proves that green is a
+        # verdict: it plants a JVM-only fixture in :kuilt-math, records it, then changes a return
+        # type, removes a function and adds one, and requires checkKotlinAbi to fail naming exactly
+        # those three. It also dry-runs the build step above, read from this file, and requires
+        # :kuilt-math:checkKotlinAbi in its plan, so an `-x` there cannot switch the gate off
+        # unseen. It recompiles :kuilt-math's JVM sources and nothing else. The last Gradle step,
+        # because it leaves :kuilt-math compiled from the fixture, which would read as a re-run in
+        # the stamp invariance pass. Same daemon arguments, so the warm daemon is reused. Receipts
+        # and rationale are in the script's header.
+        run: >-
+          .github/scripts/abi-gate-control.sh --max-workers=2
           -Dorg.gradle.jvmargs="-Xmx3g -Dfile.encoding=UTF-8"
           -Dkotlin.daemon.jvmargs="-Xmx3g"
 
@@ -369,16 +458,15 @@ jobs:
             **/build/test-results/
             build/reports/kover/
             build/jstack-dumps/
+            build/abi-gate-control/
+            build/reports/profile/
 
   # ── build-native ─────────────────────────────────────────────────────────
-  # The wasm/native half of the build: ONLY the wasm + macOS + iOS-sim test
-  # *executions*. Each task pulls in its own platform compile transitively, so
-  # this job runs the Binaryen wasm-opt + Karma headless-Chrome (wasmJsBrowserTest)
-  # and the Kotlin/Native test executables — the memory-heavy codegen burst —
-  # with NO forked JVM test JVMs sharing the box. Combined with build-jvm's task
-  # graph this is exactly the old single `build koverXmlReport` graph (proven by
-  # --dry-run set-diff: union is identical, zero tasks dropped). Skipped on
-  # docs-only.
+  # The wasm half of the build: the wasm test *executions*. Each task pulls in its
+  # own compile transitively, so this job runs the Binaryen wasm-opt + Karma
+  # headless-Chrome (wasmJsBrowserTest) — the memory-heavy codegen burst — with NO
+  # forked JVM test JVMs sharing the box. No Kotlin/Native test runs here or anywhere
+  # else on a PR (#3115). Skipped on docs-only.
   build-native:
     needs: detect
     if: needs.detect.outputs.docs-only != 'true'
@@ -393,30 +481,23 @@ jobs:
       - name: Set up JDK 25
         uses: actions/setup-java@v6
         with:
-          java-version: '25.0.5+8.0.LTS'
+          java-version: '25.0.5+100000002.0.LTS'
           distribution: 'temurin'
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v6
         with:
           gradle-version: wrapper
-          cache-read-only: false
-
-      - name: Cache Kotlin/Native (~/.konan)
-        uses: actions/cache@v6
-        with:
-          path: ~/.konan
-          key: konan-${{ runner.os }}-${{ hashFiles('gradle/libs.versions.toml', 'gradle.properties', 'settings.gradle.kts') }}
-          restore-keys: konan-${{ runner.os }}-
+          cache-read-only: ${{ github.ref != 'refs/heads/main' }}
 
       - name: Start jstack heartbeat
         # Same background watchdog as build-jvm — kept in lockstep (see #329, #891).
         # First dump at 90s, then a steady 120s cadence so a fresh dump always landed
         # within the last ~2 min before the 15-min per-Test task timeout kills a hung
-        # K/N test or wasm-browser run, even on a timeout kill. jstack-summary.txt
-        # distils the forked test JVM's "Test worker" stack (top non-JDK frames) to a
-        # one-glance read; the Gradle orchestrating JVM is still captured in full for
-        # K/N / wasm hangs that don't run on a JVM "Test worker" thread.
+        # wasm-browser run, even on a timeout kill. jstack-summary.txt distils the
+        # forked test JVM's "Test worker" stack (top non-JDK frames) to a one-glance
+        # read; the Gradle orchestrating JVM is still captured in full for wasm hangs
+        # that don't run on a JVM "Test worker" thread.
         # Self-guarded (|| true) so it never fails the job.
         run: |
           mkdir -p build/jstack-dumps
@@ -471,17 +552,17 @@ jobs:
           echo "=== disk ===" && df -h /
           echo "=== load ===" && uptime
 
-      - name: wasm + native tests
-        # wasmJsTest (incl. wasmJsBrowserTest — Binaryen wasm-opt + Karma Chrome),
-        # macosArm64Test and iosSimulatorArm64Test cover every non-JVM/Android test
-        # target. No JVM test forks run here, so the heavy codegen burst has the
-        # whole 16 GB to itself. Same --max-workers=2 + 3 GB daemon caps as build-jvm
+      - name: wasm tests
+        # wasmJsTest (incl. wasmJsBrowserTest — Binaryen wasm-opt + Karma Chrome). No
+        # JVM test forks run here, so the heavy codegen burst has the whole 16 GB to
+        # itself. Same --max-workers=2 + 3 GB daemon caps as build-jvm
         # for parity and conservative headroom; this job has no JVM forks, so the
         # caps can likely relax once the split is proven, but stay conservative now.
         run: >-
-          ./gradlew wasmJsTest macosArm64Test iosSimulatorArm64Test --max-workers=2
+          ./gradlew wasmJsTest --max-workers=2
           -Dorg.gradle.jvmargs="-Xmx3g -Dfile.encoding=UTF-8"
           -Dkotlin.daemon.jvmargs="-Xmx3g"
+
 
       - name: Kill jstack heartbeat
         if: always()
@@ -540,19 +621,20 @@ jobs:
       - name: Set up JDK 25
         uses: actions/setup-java@v6
         with:
-          java-version: '25.0.5+8.0.LTS'
+          java-version: '25.0.5+100000002.0.LTS'
           distribution: 'temurin'
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v6
         with:
           gradle-version: wrapper
-          cache-read-only: false
+          cache-read-only: ${{ github.ref != 'refs/heads/main' }}
 
       # Dokka analyses every target's main sources (incl. the native source sets),
       # so it needs the Kotlin/Native toolchain — same konan cache as the build jobs.
-      - name: Cache Kotlin/Native (~/.konan)
-        uses: actions/cache@v6
+      - name: Restore Kotlin/Native (~/.konan)
+        id: konan
+        uses: actions/cache/restore@v6
         with:
           path: ~/.konan
           key: konan-${{ runner.os }}-${{ hashFiles('gradle/libs.versions.toml', 'gradle.properties', 'settings.gradle.kts') }}
@@ -573,6 +655,14 @@ jobs:
         # NOT the full-site `dokkaGenerate` (which also runs the cross-module link/merge
         # pass) — the module-doc build is what parses module.md + KDoc and is far faster.
         run: ./gradlew dokkaGenerateModuleHtml --max-workers=2
+
+      # Only `main` writes ~/.konan; build-jvm's save step says why (#3115).
+      - name: Save Kotlin/Native (~/.konan)
+        if: github.ref == 'refs/heads/main' && steps.konan.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: ~/.konan
+          key: ${{ steps.konan.outputs.cache-primary-key }}
 
   # ── test-result-parity ──────────────────────────────────────────────────────
   # The one place a JVM result and a wasm result exist on the same machine (#2185).
@@ -600,7 +690,7 @@ jobs:
       - name: Set up JDK 25
         uses: actions/setup-java@v6
         with:
-          java-version: '25.0.5+8.0.LTS'
+          java-version: '25.0.5+100000002.0.LTS'
           distribution: 'temurin'
 
       - name: Setup Gradle
@@ -654,12 +744,16 @@ jobs:
   #     (#2257). CLAUDE.md is `*.md`, so DELETING a row is a docs-only change; only the other
   #     direction (adding a module) touches `settings.gradle.kts` and reaches the heavy build.
   #   - verifySkillDescriptionBudget — no `.claude/skills/*/SKILL.md` `description:` exceeds the
-  #     1536-char skill-listing cap, past which the harness TRUNCATES and a trigger phrase routes
-  #     nothing (#2662). Belongs here above all the others: a SKILL.md is `*.md`, so editing one is
+  #     Agent Skills spec's 1,024-char cap (#4211); past 1,536 the harness TRUNCATES and a trigger
+  #     phrase routes nothing (#2662). Belongs here above all the others: a SKILL.md is `*.md`, so editing one is
   #     docs-only by definition and the heavy build never runs — and appending a trigger phrase to a
   #     skill that "isn't firing" is exactly the docs-only edit this guard exists to catch.
-  #   - verifySkillBodyBudget — the kuilt-primitives body stays within 8,192 bytes (8 KiB).
-  #     Its SKILL.md-only edits skip the heavy build, so this job must enforce the cap too (#2793).
+  #   - verifySkillBodyBudget — the kuilt-primitives body stays within 8,192 bytes (8 KiB), and
+  #     each of its reference/ files within 4,096 (4 KiB). Its SKILL.md-only edits skip the heavy
+  #     build, so this job must enforce the cap too (#2793).
+  #   - verifySkillReferences — every reference/ file is named by the router and every name exists,
+  #     every Jump-to anchor still resolves to a cookbook heading, and the skill directory holds only
+  #     what a consumer's directory sync accepts (#3601). All of it is `*.md`, so docs-only.
   #   - llms-txt.py --check — the generated documentation index `llms.txt` still matches what
   #     its sources say today (#2770). NOT a Gradle task, deliberately: it reads four files and
   #     needs no toolchain, so it runs as the job's first step, before the JDK setup. Its inputs
@@ -712,12 +806,12 @@ jobs:
       - name: Report and enforce documentation readability
         run: |
           python3 .github/scripts/readability.py >> "$GITHUB_STEP_SUMMARY"
-          vale --no-global README.md Writerside/topics
+          vale --no-global README.md Writerside/topics */module.md
 
       - name: Set up JDK 25
         uses: actions/setup-java@v6
         with:
-          java-version: '25.0.5+8.0.LTS'
+          java-version: '25.0.5+100000002.0.LTS'
           distribution: 'temurin'
 
       # Read-only cache: this job compiles nothing, so it has no build output worth
@@ -742,7 +836,38 @@ jobs:
         run: >
           ./gradlew verifyDocCitations forbidUncitedDocCodeBlock verifyModuleDocLinks
           verifySampleLinks verifyModuleTable verifyFamilyRules verifySeamHarnessCoverage
-          verifySkillDescriptionBudget verifySkillBodyBudget
+          verifySkillDescriptionBudget verifySkillBodyBudget verifySkillReferences
+
+  # ── alloy-personas ──────────────────────────────────────────────────────────
+  # Runs every command in the Alloy model of the persona rules
+  # (docs/superpowers/formal/personas.als) and fails on any verdict that differs from
+  # personas.expected beside it, on a timeout, and when any of the six positive controls the
+  # script pins is missing or not SAT (#4002). It carries the build jobs' docs-only guard, per the
+  # 2026-12-03 ruling that a docs PR should run no checks. The model and its expected verdicts live
+  # under docs/, but detect does not count a non-.md file under docs/superpowers/formal/ as
+  # doc-class, so a change to personas.als or personas.expected is never docs-only and always runs
+  # this job. The trade-off: a spec-only `.md` edit to the persona rules no longer runs the model,
+  # so a rule change written into the spec alone merges without it; whoever changes the rules
+  # changes the model in the same PR. ci-required accepts `skipped` only on a docs-only run and
+  # requires success on every other. A full solve takes about 4 minutes on this runner (214 s wall
+  # on #4003, 4 commands at a time; the two `P3P10_six*` checks take ~210 s each, the rest under
+  # 30 s). It runs on its own runner in parallel with the build, so it adds nothing to a code PR's
+  # critical path; a path filter or a cache skip would buy nothing worth its complexity. The 480 s
+  # per-command timeout gives the slowest command over 2x headroom and still fits inside the
+  # job's 10 min. A sibling job rather than a doc-citations step, because it needs only the JDK
+  # the runner already has.
+  alloy-personas:
+    needs: detect
+    if: needs.detect.outputs.docs-only != 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+
+      # JDK 21 is preinstalled on ubuntu-latest (Alloy needs 17+), so no setup-java step. The
+      # runner's JAVA_HOME_21_X64 is a shell variable, not part of the `env` expression context.
+      - name: Run the persona rules' Alloy model and compare every verdict
+        run: JAVA_HOME="$JAVA_HOME_21_X64" python3 .github/scripts/alloy-personas.py --timeout 480
 
   # ── capability-probes ───────────────────────────────────────────────────────
   # The GATING half of the probe split (#1768's option 2). Runs only the
@@ -830,14 +955,14 @@ jobs:
       - name: Set up JDK 25
         uses: actions/setup-java@v6
         with:
-          java-version: '25.0.5+8.0.LTS'
+          java-version: '25.0.5+100000002.0.LTS'
           distribution: 'temurin'
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v6
         with:
           gradle-version: wrapper
-          cache-read-only: false
+          cache-read-only: ${{ github.ref != 'refs/heads/main' }}
 
       - name: Run deterministic capability probes (isolated runner, GATING)
         # Checks the manifest and policy fixtures, supplies exact Gradle selectors,
@@ -932,14 +1057,14 @@ jobs:
       - name: Set up JDK 25
         uses: actions/setup-java@v6
         with:
-          java-version: '25.0.5+8.0.LTS'
+          java-version: '25.0.5+100000002.0.LTS'
           distribution: 'temurin'
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v6
         with:
           gradle-version: wrapper
-          cache-read-only: false
+          cache-read-only: ${{ github.ref != 'refs/heads/main' }}
 
       - name: Run real-threaded concurrency probes (isolated runner, NON-BLOCKING)
         # -Pconcurrency.stress.tests=true un-gates the *ConcurrencyTest classes
@@ -1006,6 +1131,16 @@ jobs:
           ./gradlew :kuilt-heddle:jvmTest -Pconcurrency.stress.tests=true
           --tests "*ConcurrencyTest"
 
+      # `FairSharePool`'s lock on real threads (#3558). Own step, same reason as above. Gated
+      # identically in kuilt-heddle-coroutines/build.gradle.kts. The probe is commonTest. This job
+      # runs the JVM only; apple-nightly.yml's macosArm64 leg runs it on Kotlin/Native (#3573), and
+      # its wasmJs run, single-threaded, is local.
+      - name: Run :kuilt-heddle-coroutines concurrency probes (isolated runner, NON-BLOCKING)
+        if: always()
+        run: >-
+          ./gradlew :kuilt-heddle-coroutines:jvmTest -Pconcurrency.stress.tests=true
+          --tests "*ConcurrencyTest"
+
       - name: Upload test reports
         if: always()
         uses: actions/upload-artifact@v7
@@ -1028,6 +1163,8 @@ jobs:
             kuilt-session/build/test-results/
             kuilt-heddle/build/reports/tests/
             kuilt-heddle/build/test-results/
+            kuilt-heddle-coroutines/build/reports/tests/
+            kuilt-heddle-coroutines/build/test-results/
 
   # ── nw-concurrency-probes ───────────────────────────────────────────────────
   # `:kuilt-nw`'s real-threaded probes (#2481). Same shape as concurrency-probes
@@ -1100,14 +1237,14 @@ jobs:
       - name: Set up JDK 25
         uses: actions/setup-java@v6
         with:
-          java-version: '25.0.5+8.0.LTS'
+          java-version: '25.0.5+100000002.0.LTS'
           distribution: 'temurin'
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v6
         with:
           gradle-version: wrapper
-          cache-read-only: false
+          cache-read-only: ${{ github.ref != 'refs/heads/main' }}
 
       # Configuring :kuilt-nw's Android library variant needs an SDK.
       - name: Setup Android SDK
@@ -1141,7 +1278,7 @@ jobs:
   # ── spike-compile ───────────────────────────────────────────────────────────
   # Compiles `:spike` — the two-iPhone hardware-validation harness — for its Apple
   # targets. THE ONLY macOS job in the per-PR lane, and path-filtered so it stays
-  # that way (#1796).
+  # that way (#1796). Every merge group runs it, unfiltered (#3478).
   #
   # WHY IT WAS INVISIBLE. `:spike` is excluded from the root Gradle graph unless
   # `-PincludeSpike` is passed (settings.gradle.kts), and no workflow ever passed it,
@@ -1160,8 +1297,8 @@ jobs:
   # filter's justification from a billing multiplier, and do not delete the filter on
   # discovering the bill is zero. What binds is that GitHub caps a plan at FIVE
   # concurrent macOS jobs regardless of visibility, on the smallest runner in the fleet
-  # (3 vCPU / 7 GB). This workflow fires ~25 runs/hour and the nightly Apple job takes
-  # ~11.5 min: an unconditional macOS job here would sit permanently at that 5-job
+  # (3 vCPU / 7 GB). This workflow fires ~25 runs/hour and one nightly Apple leg takes
+  # 40-50 min (#3115): an unconditional macOS job here would sit permanently at that 5-job
   # ceiling and queue every PR behind a lane that gates a HARNESS, while the shipped
   # library's own Apple targets stay ungated. So the coverage is split:
   #   - this job (gating)  — a PR that edits :spike sources compiles them, on that PR.
@@ -1189,21 +1326,22 @@ jobs:
       - name: Set up JDK 25
         uses: actions/setup-java@v6
         with:
-          java-version: '25.0.5+8.0.LTS'
+          java-version: '25.0.5+100000002.0.LTS'
           distribution: 'temurin'
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v6
         with:
           gradle-version: wrapper
-          cache-read-only: false
+          cache-read-only: ${{ github.ref != 'refs/heads/main' }}
 
       # Shares the `konan-macOS-*` cache key with apple-nightly.yml's job, so a PR
       # here normally restores a toolchain the nightly already warmed. No Android SDK
       # step: the macos-latest image ships one, and apple-nightly.yml configures the
       # same Android library modules without it.
-      - name: Cache Kotlin/Native (~/.konan)
-        uses: actions/cache@v6
+      - name: Restore Kotlin/Native (~/.konan)
+        id: konan
+        uses: actions/cache/restore@v6
         with:
           path: ~/.konan
           key: konan-${{ runner.os }}-${{ hashFiles('gradle/libs.versions.toml', 'gradle.properties', 'settings.gradle.kts') }}
@@ -1223,9 +1361,17 @@ jobs:
           -Dorg.gradle.jvmargs="-Xmx2g -Dfile.encoding=UTF-8"
           -Dkotlin.daemon.jvmargs="-Xmx3g"
 
+      # Only `main` writes ~/.konan; build-jvm's save step says why (#3115).
+      - name: Save Kotlin/Native (~/.konan)
+        if: github.ref == 'refs/heads/main' && steps.konan.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: ~/.konan
+          key: ${{ steps.konan.outputs.cache-primary-key }}
+
   # ── ci-required ────────────────────────────────────────────────────────────
   # The SOLE required status check. Aggregates detect + build-jvm + build-native
-  # + dokka + doc-citations + spike-compile + capability-probes.
+  # + dokka + doc-citations + alloy-personas + spike-compile + capability-probes.
   # (concurrency-probes runs but is deliberately NOT aggregated — see that job's
   # header and #1768. capability-probes is the deterministic half of that split
   # and IS aggregated, as of #1768's option 2.)
@@ -1251,7 +1397,7 @@ jobs:
   # draft FAILURE on the same sha. The split is the load-bearing #1132 fix and
   # stays; only the green park is reverted.
   #
-  # detect/build-jvm/build-native/dokka/capability-probes still carry their own
+  # detect/build-jvm/build-native/dokka/capability-probes/alloy-personas carry their own
   # draft/docs-only/dokka-inputs guards (cheap jobs don't burn a runner on every draft
   # push). Only ci-required runs unconditionally, so the gate is always in a definite
   # pass/fail state.
@@ -1265,13 +1411,20 @@ jobs:
   #   Dokka gate (orthogonal) —
   #     (c) dokka-inputs=true  → dokka=success, OR
   #     (d) dokka-inputs=false → dokka was skipped (or success).
+  #   Doc-citation gate (orthogonal; the job always runs) —
+  #     doc-citations=success.
   #   Spike gate (orthogonal) —
   #     (e) spike-inputs=true  → spike-compile=success, OR
   #     (f) spike-inputs=false → spike-compile was skipped (or success).
-  #   Deterministic-probe gate — same docs-only guard as the build gate, so judged by
-  #   the same rule and evaluated in the same two loops —
-  #     (g) docs-only=true  → capability-probes was skipped (or success), OR
-  #     (h) docs-only=false → capability-probes=success.
+  #   Deterministic-probe and Alloy gates — capability-probes and alloy-personas carry
+  #   the same docs-only guard as the build gate, so they are judged by the same rule and
+  #   evaluated in the same two loops —
+  #     (g) docs-only=true  → capability-probes and alloy-personas were skipped (or
+  #         success), OR
+  #     (h) docs-only=false → capability-probes=success AND alloy-personas=success.
+  #   A non-.md file under docs/superpowers/formal/ makes a change not docs-only, so a
+  #   change to the persona model or its expected verdicts always lands in (h). A
+  #   spec-only .md edit to the persona rules is docs-only and lands in (g).
   #
   # The two probe jobs are treated DIFFERENTLY and that asymmetry is #1768's option 2:
   #   - capability-probes IS in `needs:` and in clauses (g)/(h) — its probes are
@@ -1292,8 +1445,10 @@ jobs:
   #     never-compiled-harness gap (#1796).
   #   - capability-probes skipped/failed on a non-docs change → fails → closes the
   #     regressed-race-merges-green gap (#1768).
+  #   - alloy-personas skipped/failed on a non-docs change → fails, so a persona-model
+  #     change cannot merge without the model's verdicts (#4002).
   ci-required:
-    needs: [detect, build-jvm, build-native, test-result-parity, dokka, doc-citations, spike-compile, capability-probes]
+    needs: [detect, build-jvm, build-native, test-result-parity, dokka, doc-citations, alloy-personas, spike-compile, capability-probes]
     if: always()
     runs-on: ubuntu-latest
     steps:
@@ -1322,6 +1477,7 @@ jobs:
           PARITY="${{ needs.test-result-parity.result }}"
           DOKKA="${{ needs.dokka.result }}"
           DOC_CITATIONS="${{ needs.doc-citations.result }}"
+          ALLOY="${{ needs.alloy-personas.result }}"
           SPIKE="${{ needs.spike-compile.result }}"
           CAPABILITY_PROBES="${{ needs.capability-probes.result }}"
           DOCS_ONLY="${{ needs.detect.outputs.docs-only }}"
@@ -1333,6 +1489,7 @@ jobs:
           echo "test-result-parity: $PARITY"
           echo "dokka:              $DOKKA"
           echo "doc-citations:      $DOC_CITATIONS"
+          echo "alloy-personas:     $ALLOY"
           echo "spike-compile:      $SPIKE"
           echo "capability-probes:  $CAPABILITY_PROBES"
           echo "docs-only:          $DOCS_ONLY"
@@ -1383,32 +1540,36 @@ jobs:
             fi
           fi
 
-          # capability-probes carries the SAME docs-only guard as the heavy jobs
-          # (if: docs-only != 'true'), so it is judged by the same rule and rides
-          # in both loops below rather than getting a bespoke clause: skipped is
-          # correct on the docs-only path, and success is mandatory otherwise.
+          # capability-probes and alloy-personas carry the SAME docs-only guard as
+          # the heavy jobs (if: docs-only != 'true'), so they are judged by the same
+          # rule and ride in both loops below rather than getting a bespoke clause:
+          # skipped is correct on the docs-only path, and success is mandatory
+          # otherwise. A change to the persona model (personas.als / personas.expected)
+          # is never docs-only, because detect does not count a non-.md file under
+          # docs/superpowers/formal/ as doc-class; a spec-only .md edit to the persona
+          # rules is docs-only and no longer runs the model.
           # Its non-blocking sibling concurrency-probes is absent here by design
           # — it is not even in `needs:` (#1158 / #1768; see both job headers).
           if [ "$DOCS_ONLY" = "true" ]; then
             # Docs-only path: the heavy jobs must have been skipped (not run).
             # If any somehow ran and failed, that's still a failure.
-            for pair in "build-jvm:$BUILD_JVM" "build-native:$BUILD_NATIVE" "test-result-parity:$PARITY" "capability-probes:$CAPABILITY_PROBES"; do
+            for pair in "build-jvm:$BUILD_JVM" "build-native:$BUILD_NATIVE" "test-result-parity:$PARITY" "capability-probes:$CAPABILITY_PROBES" "alloy-personas:$ALLOY"; do
               name="${pair%%:*}"; result="${pair#*:}"
               if [ "$result" != "skipped" ] && [ "$result" != "success" ]; then
                 echo "::error::docs-only=true but $name had unexpected result: $result."; exit 1
               fi
             done
-            echo "Docs-only change — build and capability probes correctly skipped. Gate green."
+            echo "Docs-only change — build, capability probes and Alloy model correctly skipped. Gate green."
           else
             # Code-change path: every heavy job MUST have run and succeeded.
             # skipped here means a job was bypassed without a legitimate
             # docs-only classification — the exact race condition being closed.
             # Treat skipped the same as failure.
-            for pair in "build-jvm:$BUILD_JVM" "build-native:$BUILD_NATIVE" "test-result-parity:$PARITY" "capability-probes:$CAPABILITY_PROBES"; do
+            for pair in "build-jvm:$BUILD_JVM" "build-native:$BUILD_NATIVE" "test-result-parity:$PARITY" "capability-probes:$CAPABILITY_PROBES" "alloy-personas:$ALLOY"; do
               name="${pair%%:*}"; result="${pair#*:}"
               if [ "$result" != "success" ]; then
                 echo "::error::Non-docs change requires a passing $name (result: $result). skipped is not accepted."; exit 1
               fi
             done
-            echo "build-jvm, build-native, test-result-parity and capability-probes all succeeded. Gate green."
+            echo "build-jvm, build-native, test-result-parity, capability-probes and alloy-personas all succeeded. Gate green."
           fi

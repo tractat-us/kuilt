@@ -1,9 +1,14 @@
 package us.tractat.kuilt.game
 
+import io.github.oshai.kotlinlogging.KotlinLogging
+import kotlinx.atomicfu.locks.reentrantLock
+import kotlinx.atomicfu.locks.withLock
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import us.tractat.kuilt.core.MuxSeam
 import us.tractat.kuilt.core.PeerId
@@ -16,6 +21,26 @@ import us.tractat.kuilt.raft.NodeId
 import us.tractat.kuilt.raft.RaftNode
 import us.tractat.kuilt.raft.RaftRole
 import kotlin.time.Instant
+
+private val logger = KotlinLogging.logger("us.tractat.kuilt.game.VoterLivenessMonitor")
+
+/** A request to the eviction loop to free [voter]'s seat. */
+internal sealed interface EvictionRequest {
+    val voter: NodeId
+
+    /**
+     * [detector] lost [voter]. A detector's report about the seat it was watching: it counts only
+     * while [detector] is still the one registered for [voter] (#3672).
+     */
+    class Lost(override val voter: NodeId, val detector: Job) : EvictionRequest
+
+    /**
+     * [voter] said it is leaving. Its own statement rather than a detector's report, so no detector
+     * is checked: it counts while [voter] is still a voter and the board still shows it vacating
+     * (#3684). A vacate it has taken back by the time the eviction loop reaches this does not count.
+     */
+    class Vacated(override val voter: NodeId) : EvictionRequest
+}
 
 /**
  * Watches over the live voter set for a hosted game and keeps it whole.
@@ -34,12 +59,22 @@ import kotlin.time.Instant
  * [MutableSharedFlow], satisfying the ADR-034 single-collection contract.
  *
  * On [PartitionEvent.PeerLost] (leader only): evicts the dead voter through [HostMembership.evict],
- * re-opens admission, runs [admitVotersUntil] for one replacement, then starts a fresh detector for
- * the new voter. Graceful leave ([GamePresence.vacaters]) triggers eviction immediately without
+ * re-opens admission, runs [admitVotersUntil] for one replacement, closes admission again if that
+ * filled all `peerCount` seats, then starts a fresh detector for the new voter. Graceful leave ([GamePresence.vacaters]) triggers eviction immediately without
  * waiting the reconnect window.
  *
  * Non-leader nodes receive [PartitionEvent.PeerLost] but take no action — Raft's commit-majority
  * gate means only the leader can commit the membership change.
+ *
+ * A loss names the detector that reported it, and the eviction loop acts on it only while that
+ * detector is still the voter's (#3672). A voter evicted while the host still fills seats
+ * ([ReturnPolicy.Quorum]) can be admitted again and get a new detector, and a loss about his earlier
+ * seat can still be on its way, from a detector's collector that lost its thread before sending it.
+ * Acted on, it would evict a voter whose link is healthy, and the eviction loop's exclusion list
+ * keeps him out of the seat for good. A vacate is the voter's own word, not a detector's, so it is
+ * checked against the voter set and against the board: it counts only while [GamePresence.vacaters]
+ * still names him when the eviction loop acts on it (#3684). The loop can sit in [admitVotersUntil]
+ * for as long as no replacement comes, and a vacate queued behind that wait may have been taken back.
  *
  * All coroutines launch on the injected [scope]; cancelling it tears them all down (the #1001-class
  * leak guard).
@@ -50,6 +85,8 @@ import kotlin.time.Instant
  * @param mux The [MuxSeam] wrapping [seam]; the liveness channel ([HEARTBEAT_CHANNEL]) is a view on it.
  * @param membership The host's one membership writer, shared with the admission and spectator loops;
  *   every eviction and replacement goes through it, so neither drops a spectator or another voter.
+ * @param peerCount The number of seats, host included. A replacement closes admission again only once
+ *   the roster has this many voters; below it a seat is still open for a latecomer (#3683).
  * @param presence The [GamePresence] instance; used to detect vacaters and re-open/re-close admission.
  * @param config [HeartbeatConfig] driving ping interval, timeout, and reconnect window.
  * @param clock Clock for liveness measurements; injected for virtual-time test determinism.
@@ -60,6 +97,7 @@ internal class VoterLivenessMonitor(
     private val seam: Seam,
     private val mux: MuxSeam,
     private val membership: HostMembership,
+    private val peerCount: Int,
     private val presence: GamePresence,
     private val config: HeartbeatConfig,
     private val clock: () -> Instant,
@@ -71,11 +109,16 @@ internal class VoterLivenessMonitor(
     // [GamePerPeerSeam] instances can each subscribe independently — satisfying single-collection.
     private val rawLiveness = MutableSharedFlow<Swatch>(extraBufferCapacity = 256)
 
-    // Serialised evictions: detector coroutines send lost NodeIds here; the eviction loop
-    // processes them one at a time on this scope. Channel.UNLIMITED so detector jobs never block.
-    private val evictions = Channel<NodeId>(Channel.UNLIMITED)
+    // Serialised evictions: detector coroutines and the vacate watcher send requests here; the
+    // eviction loop processes them one at a time on this scope. Channel.UNLIMITED so detector jobs
+    // never block.
+    private val evictions = Channel<EvictionRequest>(Channel.UNLIMITED)
 
-    // Active detector job per voter; updated as voters leave and replacements join.
+    // Guards [detectorJobs]: the vacate watcher reads it while the eviction loop writes it.
+    private val lock = reentrantLock()
+
+    // Active detector job per voter, under [lock]. Only [watch] adds an entry, and only the eviction
+    // loop removes one, in the section that checks a request against it.
     private val detectorJobs = mutableMapOf<NodeId, Job>()
 
     /**
@@ -87,9 +130,7 @@ internal class VoterLivenessMonitor(
         launchLivenessFan()
 
         // Start one detector per initial admitted voter (excluding self).
-        membership.voters.value.filter { it != self }.forEach { voterId ->
-            detectorJobs[voterId] = launchDetectorFor(voterId)
-        }
+        membership.voters.value.filter { it != self }.forEach { voterId -> watch(voterId) }
 
         // Graceful-leave watcher: vacate signals bypass the reconnect window.
         scope.launch { watchVacaters() }
@@ -98,27 +139,51 @@ internal class VoterLivenessMonitor(
         scope.launch { evictAndReopenAdmission() }
     }
 
+    /** **Test-visibility.** The job of the detector registered for [voter], or null. */
+    internal fun detectorJobForTest(voter: NodeId): Job? = lock.withLock { detectorJobs[voter] }
+
+    /**
+     * **Test-visibility.** Hand [request] to the eviction loop. A test passes a [EvictionRequest.Lost]
+     * naming a detector a rejoin has since replaced, to stand in for a loss about the voter's earlier
+     * seat that reaches the eviction loop late (#3672), or a [EvictionRequest.Vacated] the watcher
+     * would send. No production caller uses it.
+     */
+    internal fun requestEvictionForTest(request: EvictionRequest) {
+        evictions.trySend(request)
+    }
+
+    /**
+     * Starts a detector for [voterId] and registers it. It is registered before it starts, so a
+     * loss it reports is never judged against the detector it replaced (#3672).
+     *
+     * Delegates to the [CoroutineScope.launchDetectorFor] free function on [scope] so the job owns
+     * *all* of the detector's coroutines (its heartbeat loop and inbound collector), not just the
+     * events collector — cancelling the job tears the whole detector down (#1001-class leak guard).
+     */
+    private fun watch(voterId: NodeId) {
+        val job = scope.launchDetectorFor(
+            voterId,
+            heartbeatSeam,
+            rawLiveness,
+            evictions,
+            config,
+            clock,
+            start = CoroutineStart.LAZY,
+        )
+        lock.withLock { detectorJobs.put(voterId, job) }?.cancel()
+        job.start()
+    }
+
     private fun launchLivenessFan() {
         scope.launch { heartbeatSeam.incoming.collect { rawLiveness.emit(it) } }
     }
 
     /**
-     * Launches a [HeartbeatPartitionDetector] for [voterId] and returns its [Job].
-     *
-     * Delegates to the [CoroutineScope.launchDetectorFor] free function on [scope] so the returned
-     * job owns *all* of the detector's coroutines (its heartbeat loop and inbound collector), not
-     * just the events collector — cancelling the job tears the whole detector down (#1001-class
-     * leak guard).
-     */
-    private fun launchDetectorFor(voterId: NodeId): Job =
-        scope.launchDetectorFor(voterId, heartbeatSeam, rawLiveness, evictions, config, clock)
-
-    /**
      * Watches for graceful-leave vacate signals on [presence] and triggers immediate eviction.
      *
      * Polls [GamePresence.vacaters] on every Quilter state change (announced flow). When a new
-     * vacater is seen that is a current voter, sends its [NodeId] to [evictions] to bypass the
-     * reconnect window.
+     * vacater is seen that is a current voter, stops its detector and asks for its eviction, to
+     * bypass the reconnect window. The detector stays registered until the eviction loop acts.
      */
     private suspend fun watchVacaters() {
         val seenVacaters = mutableSetOf<NodeId>()
@@ -128,9 +193,9 @@ internal class VoterLivenessMonitor(
                 .filter { it in membership.voters.value && it !in seenVacaters && it != self }
             newVacaters.forEach { vacaterId ->
                 seenVacaters += vacaterId
-                // Cancel the detector job for this voter — it's leaving voluntarily.
-                detectorJobs.remove(vacaterId)?.cancel()
-                evictions.trySend(vacaterId)
+                // Stop pinging a voter that is leaving voluntarily.
+                lock.withLock { detectorJobs[vacaterId] }?.cancel()
+                evictions.trySend(EvictionRequest.Vacated(vacaterId))
             }
         }
     }
@@ -142,20 +207,60 @@ internal class VoterLivenessMonitor(
      * Only the Raft **leader** changes membership; non-leaders skip the eviction.
      * If leadership has transferred by the time eviction fires, the new leader's own loop handles
      * the eviction — or the evicted peer's seat remains open until another PeerLost fires.
+     *
+     * A loss counts only while the detector that reported it is still the voter's, checked in the
+     * section that unregisters it (#3672). This loop is the only one that unregisters a detector or
+     * evicts a voter, so nothing can replace the detector between that check and the eviction.
+     *
+     * A vacate counts only while the board still shows the voter vacating, read in the same section
+     * (#3684). One he has taken back is dropped, and if the watcher stopped his detector when it saw
+     * the vacate, a new one watches him. That covers only a vacate this loop reads as leader: on a
+     * host that is not leading, the role check skips the vacate first, and a detector the watcher
+     * stopped stays registered and cancelled, so that voter's seat is left unwatched.
      */
     private suspend fun evictAndReopenAdmission() {
         // Peers that have been evicted from the voter set — excluded from re-admission so a gracefully
         // departing peer (still connected) is not immediately re-admitted to its own freed seat.
         val evictedVoterIds = mutableSetOf<NodeId>()
 
-        for (lostId in evictions) {
+        for (request in evictions) {
+            val lostId = request.voter
             // Skip if not leader — only the leader can commit membership changes.
             if (node.role.value !is RaftRole.Leader) continue
             // Skip if already evicted (e.g. duplicate signal from detector + vacate).
             if (lostId !in membership.voters.value) continue
 
-            // Cancel the stale detector job (if still running — vacate path cancels it first).
-            detectorJobs.remove(lostId)?.cancel()
+            // Skip a loss about an earlier seat: the detector that reported it has been unregistered.
+            var stopped: Job? = null
+            var unwatched = false
+            val current = lock.withLock {
+                val current = when (request) {
+                    is EvictionRequest.Lost -> detectorJobs[lostId] === request.detector
+                    // Skip a vacate the voter has taken back: read the board now, not when it was queued.
+                    is EvictionRequest.Vacated -> presence.vacaters().any { it.value == lostId.value }
+                }
+                if (current) {
+                    stopped = detectorJobs.remove(lostId)
+                } else if (request is EvictionRequest.Vacated) {
+                    // Cancelled means the watcher stopped it for this vacate. A detector that is not
+                    // cancelled either lost him, and its own loss is queued, or is the replacement
+                    // detector #3139 hands to the wrong voter; either way it is left as it is.
+                    unwatched = detectorJobs[lostId]?.isCancelled == true
+                }
+                current
+            }
+            if (!current) {
+                when (request) {
+                    is EvictionRequest.Lost ->
+                        logger.debug { "eviction.stale-detector voter=${lostId.value}: the detector that lost it no longer watches it" }
+                    is EvictionRequest.Vacated ->
+                        logger.debug { "eviction.stale-vacate voter=${lostId.value}: no longer vacating, rewatch=$unwatched" }
+                }
+                if (unwatched) watch(lostId)
+                continue
+            }
+            // Cancel the detector (if still running — vacate path cancels it first).
+            stopped?.cancel()
 
             // Remove the dead voter and commit the shrunken config.
             evictedVoterIds += lostId
@@ -175,14 +280,14 @@ internal class VoterLivenessMonitor(
                 excluded = evictedVoterIds.toSet(),
             )
 
-            // Re-close admission with the refreshed voter set.
-            presence.declareAdmissionClosed(membership.voters.value)
+            // Re-close admission only if the replacement filled the roster. Under ReturnPolicy.Quorum a
+            // seat can still be open, and the latecomer loop closes admission when it fills it (#3683).
+            val voters = membership.voters.value
+            if (voters.size >= peerCount) presence.declareAdmissionClosed(voters)
 
             // Start a liveness detector for the replacement voter (the one not in votersBeforeAdmit).
             val newVoterId = membership.voters.value.firstOrNull { it !in votersBeforeAdmit }
-            if (newVoterId != null) {
-                detectorJobs[newVoterId] = launchDetectorFor(newVoterId)
-            }
+            if (newVoterId != null) watch(newVoterId)
         }
     }
 }
@@ -190,7 +295,8 @@ internal class VoterLivenessMonitor(
 /**
  * Launches a [HeartbeatPartitionDetector] for [voterId] and returns its [Job].
  *
- * On [PartitionEvent.PeerLost], sends [voterId] to [evictions] and stops.
+ * On [PartitionEvent.PeerLost], sends [evictions] an [EvictionRequest.Lost] naming the returned
+ * [Job] as the detector that lost [voterId], and stops.
  * [PartitionEvent.PeerUnresponsive] and [PartitionEvent.PeerRecovered] are no-ops at this layer
  * (Raft's own replication tracks liveness; the eviction gate is [PeerLost] only).
  *
@@ -201,9 +307,10 @@ internal fun CoroutineScope.launchDetectorFor(
     voterId: NodeId,
     heartbeatSeam: Seam,
     rawLiveness: MutableSharedFlow<Swatch>,
-    evictions: Channel<NodeId>,
+    evictions: Channel<EvictionRequest>,
     config: HeartbeatConfig,
     clock: () -> Instant,
+    start: CoroutineStart = CoroutineStart.DEFAULT,
 ): Job {
     val peerId = PeerId(voterId.value)
     val perPeerSeam = GamePerPeerSeam(heartbeatSeam, peerId, rawLiveness)
@@ -213,11 +320,12 @@ internal fun CoroutineScope.launchDetectorFor(
     // [rawLiveness]) children of this launch, so cancelling the returned job tears the whole
     // detector down. Storing only the events-collector would orphan the other two past the
     // voter's eviction, on the long-lived session scope (#1001-class leak).
-    return launch {
+    return launch(start = start) {
+        val self = coroutineContext.job
         detector.start(this)
         detector.events.collect { event ->
             if (event is PartitionEvent.PeerLost) {
-                evictions.trySend(voterId)
+                evictions.trySend(EvictionRequest.Lost(voterId, self))
             }
         }
     }

@@ -11,9 +11,10 @@ import kotlin.time.Duration.Companion.seconds
  * caps, the §8.2 bound caps, the demand board's staleness window, and the injected
  * randomness/replication/liveness knobs.
  *
- * The house rule "time and randomness are dependencies" applies: [random] is injected
- * (never an unseeded default reached at runtime), and the wall clock is supplied to
- * [heddleStatic] separately as a `() -> Instant`.
+ * The house rule "time and randomness are dependencies" applies: [random] is injected, so a
+ * test seeds it while production leaves it at [Random.Default], and the wall clock is supplied to
+ * [heddleStatic] separately as a `() -> Instant`. The ledger replicator's monotonic clock is a
+ * second, separate parameter, `replicationClock`, and is never derived from the wall clock.
  *
  * @property policy the EEVDF allocation caps ([PolicyConfig]): quantum, per-child
  *   outstanding cap, sleeper credit.
@@ -27,8 +28,13 @@ import kotlin.time.Duration.Companion.seconds
  *   `antiEntropyInterval` is the partition-heal knob.
  * @property heartbeat the liveness detector timing ([HeartbeatConfig]); `timeout` marks
  *   a peer unresponsive (partition), `reconnectWindow` marks it lost (crash).
- * @property random injected RNG for the replicators' anti-entropy peer selection —
- *   seed it in tests for reproducibility.
+ * @property random injected RNG for the ledger replicator's anti-entropy peer selection. Production
+ *   leaves the default, [Random.Default]. Under a `TestDispatcher` [heddleStatic] and
+ *   [heddleGoverned] throw while this is still the default, so a test must pass a seeded
+ *   `Random(seed)`.
+ *   A node's ledger replicator is its only reader. Give each
+ *   node in a process its own config: a seeded `Random` is not thread-safe, and two nodes sharing
+ *   one would draw from it under two different locks.
  */
 public data class HeddleConfig(
     public val policy: PolicyConfig,

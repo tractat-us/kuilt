@@ -27,6 +27,10 @@ import kotlin.time.Duration
  * The PSK derivation ([NwPsk]) and the secured `NwApi` (`RealNwApi`) stay `internal`; this factory
  * is the one public seam that turns a `roomKey` string into a wired loom.
  *
+ * A room hosted over this loom must carry the same code in [Pattern.roomKey]: a joiner's [NwTag]
+ * names it as the room it wants, and a host that declares no room signs no target, so the joiner
+ * refuses it (#4086). [NwRoomHost] refuses a [Pattern] without one.
+ *
  * @param serviceType the Bonjour service type both advertised and browsed (e.g. `"_kuilt._tcp"`).
  * @param roomKey     the out-of-band shared secret the TLS-PSK is derived from.
  * @param selfId      this peer's stable identity; defaults to a fresh random UUID per loom (#1405).
@@ -55,10 +59,9 @@ public fun appleNwLoom(
     weaveTimeout: Duration = NwLoom.DEFAULT_WEAVE_TIMEOUT,
     wovenPathGrace: Duration = NwLoom.DEFAULT_WOVEN_PATH_GRACE,
 ): NwLoom = NwLoom(
-    // Pass selfId to BOTH: the loom keys its pre-dial self-filter on it, and RealNwApi advertises it in
-    // the Bonjour TXT record as the discovered NwEndpoint.id — the two MUST agree for self-filtering to
-    // fire under Rendezvous.New's shared service name (Option A, #1502).
-    api = RealNwApi(NwPsk.derive(roomKey, serviceType), selfId = selfId),
+    // RealNwApi takes the TXT record's id from the name the loom advertises, which is the id the session
+    // presents (ADR-005), so the two agree by construction, a chosen id included (Option A #1502, #3954).
+    api = RealNwApi(NwPsk.derive(roomKey, serviceType)),
     serviceType = serviceType,
     selfId = selfId,
     policy = policy,

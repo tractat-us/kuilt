@@ -199,13 +199,48 @@ care which hub topology is underneath.
   populated map a directly hosted `Mesh` does, with no session- or
   game-layer code aware of which topology sits underneath.
 
+### What a principal promises, and what it does not
+
+A principal tells you who a connection was signed in as. It does not tell you
+that the peer id the connection announced belongs to them. A peer id is not a
+secret, and a hub sends an id's traffic to whichever signed-in connection
+announced it last. So Mallory's connection, signed in as Mallory, can announce
+Ada's id and take it over: the hub's roster then names Mallory for that id, and
+messages for Ada, a room's `Welcome` among them, go to Mallory's connection.
+
+That is a stated limit, not an accident (#3790). A hub trusts its
+authenticator's mapping of a peer id to a link.
+
+- **What the room closes.** `SeamRoom` notes an id's principal when it takes a
+  joiner's Hello. If that principal changes before the room acts, it ends the
+  attempt and sends nothing (#3773).
+- **What it cannot close.** The hub updates its roster when it *delivers* a
+  frame, and the room reads frames later, off a spool. If Mallory takes the id
+  between Ada's Hello arriving and the room reading it, the room notes
+  Mallory's principal beside Ada's Hello. If Mallory then sends again after Ada
+  does, every later check agrees, and the policy sees Ada's proven key beside
+  Mallory's principal.
+- **What closes it on a `Mesh` hub.** Peer ids bound to a device key
+  (`KeyedPeerId`, #3781), checked by `LinkAdmission.keyed()`, so a connection
+  can announce only an id its key proves. A `Mesh` runs that check on every
+  link before the duplicate-link tiebreak.
+- **What stays open on a `MuxServerLoom`.** Its `RoomHubSeam` has no such
+  hook: its `RoomAuthorizer` sees a peer id and a room name, never a
+  principal, so keyed ids cannot be enforced there (#3790). A hub that stamps
+  each delivered frame with the principal of its link (#3808) narrows it, so a
+  reader gets a frame's own principal rather than a roster read.
+
 ## The contract
 
 ```kotlin
 sealed interface Rendezvous {
-    data class New(val pattern: Pattern) : Rendezvous        // host a new session
-    data class Existing(val tag: Tag) : Rendezvous           // join an existing one
+    val selfId: PeerId?                                       // this session's id; null = the loom's own
+    data class New(val pattern: Pattern, val chosenId: ChosenHostId?) : Rendezvous     // host; selfId = chosenId?.id
+    data class Existing(val tag: Tag, override val selfId: PeerId? = null) : Rendezvous     // join
 }
+
+// A host's chosen id names what a client too old to read it is told; there is no default.
+data class ChosenHostId(val id: PeerId, val oldClients: OldClients)   // OldClients = Refuse(payload) | TellNothing
 
 interface Loom {
     suspend fun weave(rendezvous: Rendezvous): Seam           // the ONE abstract method
@@ -242,6 +277,17 @@ the type system won't catch:
   peers are added when they connect and removed when they disconnect. This makes
   `peers.value.size > 1` a reliable sentinel for "at least one remote peer is
   connected" — a pattern used by diagnostic and handshake tooling.
+- **A chosen `Rendezvous.selfId` is the seam's id at both ends.** The woven
+  seam presents it, and the far side lists it and reads frames from it. One
+  loom can so weave each session as its own identity, as personas need (#3954).
+  Every fabric honours a chosen id except Multipeer, which is
+  being removed rather than moved (#4187). A
+  `MuxServerLoom`'s rooms share one link per client, so from protocol 16
+  the hub tells each client a room's chosen id on that link before admitting
+  it, and refuses a client too old to read it into such a room. The client
+  says it can read one in a HELLO, its link's first frame, and the hub
+  answers that once and never unprompted. A later hub feature is a new
+  capability bit in the HELLO, never a longer body for any other frame.
 - **`incoming` is single-collection.** One `Flow<Swatch>` carries *all* peers'
   frames, in send order, delivered to **one** collector. Collect it once per
   `Seam`. If multiple consumers need it, wrap it with `shareIn`/`MutableSharedFlow`
@@ -704,12 +750,11 @@ the room roster — no explicit client identification step is needed.
 
 - **M=3 voter mesh is proven under simulation; M=1 is proven over real sockets
   (`ServerClusterE2ETest`).** Real-socket M>1 E2E is a follow-up (see #545).
-- **Cross-server resume degrades to fresh-join** (see #532). Each server's
-  reconnect window registry is in-memory and per-room-instance *and* each mints
-  its own `RoomId`, so a `ResumeToken` issued by server-A names a room server-B
-  does not serve: failover always produces a terminal `ResumeResult.Refused`
-  (`RejectCode.ResumeTokenInvalid`) and the client fresh-joins the new server.
-  This is correct and fast; it costs a re-snapshot on the client's Raft log.
+- **Cross-server resume is a fresh join** (see #532). Each server keeps its
+  seats in memory, per room instance, and mints its own `RoomId`, so server-B
+  holds no seat for the client's device key. After failover the client
+  fresh-joins server-B, and that join is the membership. This is correct and
+  fast; it costs a re-snapshot on the client's Raft log.
 - **The `CoroutineScope.clusterClient()` production path** (relay-room, full
   reconnect wiring) requires a stable client identity derived from the `Loom`'s
   `Seam.selfId`. The current production entry point is `clusterClientWithNode()`
@@ -732,8 +777,8 @@ module over `:kuilt-core`, not part of the transport contract):
 - **Role assignment** (host vs. joiner) — not a `Loom`/`Seam` concern; `Room`
   carries it.
 - **Membership and the full join → active → leave → rejoin lifecycle**, the
-  admit/identify handshake, reconnect, resume tokens, and the host-loss terminal
-  state — all `kuilt-session` (see [usage.md](usage.md#the-membership-layer-kuilt-session)).
+  admit/identify handshake, reconnect and key-bound return, and the host-loss
+  terminal state — all `kuilt-session` (see [usage.md](usage.md#the-membership-layer-kuilt-session)).
 
 Genuinely out of scope for kuilt at every layer:
 
@@ -750,7 +795,7 @@ kuilt-core         the contract + InMemoryLoom + MuxSeam + NamedMux + CompositeL
   │     ├── kuilt-game  turn-based game facade (TurnSequencer / SpeculativeSequencer)  → kuilt-raft + kuilt-session
   │     ├── kuilt-heddle  fair-share ledger for a pooled resource  → kuilt-raft + kuilt-quilter + kuilt-crdt
   │     └── kuilt-cluster  server-cluster facade (ServerCluster / ClusterClient / VoterMesh)  → kuilt-raft + kuilt-session + kuilt-websocket (JVM/Android)
-  ├── kuilt-session     membership/room layer (admit, roster, roles, resume)  → kuilt-core + kuilt-liveness + kuilt-quilter
+  ├── kuilt-session     membership/room layer (admit, roster, roles, resume)  → kuilt-core + kuilt-liveness + kuilt-quilter + kuilt-identity
   ├── kuilt-gossip      partial-mesh broadcast overlay (GossipSeam)  → kuilt-core + kuilt-liveness
   ├── kuilt-stream      length-prefix framing: a byte stream becomes a Connection  → kuilt-core
   │     └── kuilt-tcp   raw TCP fabric (JVM/Android)            → kuilt-stream
@@ -761,24 +806,30 @@ kuilt-core         the contract + InMemoryLoom + MuxSeam + NamedMux + CompositeL
   ├── kuilt-webrtc      WebRTC data-channel fabric (wasmJs)    → kuilt-core
   └── kuilt-mdns        Bonjour discovery → WebSocket session  → kuilt-core + kuilt-websocket
 
-kuilt-crdt           delta-state CRDT zoo — plain value types, depends on NO other kuilt module
+kuilt-crdt           delta-state CRDT zoo — plain value types  → kuilt-math (which depends on NO other kuilt module)
   ├── kuilt-quilter    live replication of a CRDT over a Seam (Quilter)  → kuilt-crdt + kuilt-core
   ├── kuilt-bolt       write-only op archive kept beside a live replica  → kuilt-crdt
   └── kuilt-deal       fair card dealing + fair-random (SRA / commit-reveal)  → kuilt-crdt + kuilt-core
 
 kuilt-store          durable key→bytes storage (DurableStore) — depends on NO other kuilt module
+  └── kuilt-identity  one key per device, named by a did:key; revocations and the key stores' grants kept in a DurableStore  → kuilt-store
 
 kuilt-seal           public-key sealed boxes (SealedBox) — depends on NO other kuilt module
+
+kuilt-base           KuiltVersion, the running kuilt's version — depends on nothing, and NO kuilt
+                     module depends on it: a consumer declares it (#3464)
 
 kuilt-bom            Gradle/Maven platform constraining every module to one aligned version (not a code module)
 ```
 
 Four roots, and that is the point. `kuilt-core` carries the networking contract;
 `kuilt-crdt` carries data types that need no network at all; `kuilt-store` carries
-"keep these bytes safe" and `kuilt-seal` "keep these bytes secret", and each knows
-about none of the others. Each depends on no other kuilt
-module and can be used entirely on its own. Everything else hangs off one of the
-four, and the arrow only ever points *down* — nothing points back into a root. Keeping `kuilt-core` free of fabric imports is what
+"keep these bytes safe", and `kuilt-seal` "keep these bytes secret", and each knows
+about none of the others. Each can be used entirely on its own: none depends on
+another root (`kuilt-crdt` depends only on `kuilt-math`, which is dependency-free).
+`kuilt-base` sits outside the tree on purpose. Every snapshot stamps a new version
+into it, so on native and wasm anything compiled against it would recompile on every
+snapshot; it is a leaf that only a consumer who reads the version declares. Everything else hangs off one of the four, and the arrow only ever points *down* — nothing points back into a root. Keeping `kuilt-core` free of fabric imports is what
 lets the whole boundary be build-enforced when consumed as a composite build or a
 published artifact.
 

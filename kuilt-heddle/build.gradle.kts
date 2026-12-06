@@ -23,13 +23,28 @@ tasks.withType<Test>().configureEach {
 }
 
 kotlin {
+    // The control plane reads ledger state no consumer should (the relocation fence's finals and
+    // the edge projections behind them). Those declarations live in :kuilt-heddle-core behind
+    // @HeddleInternalApi, because `internal` cannot cross the module boundary.
+    // It also asks its ledger's Quilter whether a waiter is running on one of the replicator's
+    // writes (#3820), which :kuilt-quilter gates behind @QuilterInternalApi for the same reason.
+    compilerOptions {
+        optIn.add("us.tractat.kuilt.heddle.HeddleInternalApi")
+        optIn.add("us.tractat.kuilt.quilter.QuilterInternalApi")
+    }
     sourceSets {
         commonMain.dependencies {
+            api(project(":kuilt-heddle-core"))
             api(project(":kuilt-crdt"))
             api(project(":kuilt-core"))
             api(project(":kuilt-raft"))
-            implementation(project(":kuilt-quilter"))
-            implementation(project(":kuilt-liveness"))
+            // MonotonicMillis (heddleStatic's and heddleGoverned's `replicationClock`) and QuilterConfig
+            // (HeddleConfig.quilter) are on the public surface, so kuilt-quilter is an api dep.
+            api(project(":kuilt-quilter"))
+            implementation(project(":kuilt-math"))
+            // `api`: HeddleConfig.heartbeat is a HeartbeatConfig, and HeddleNode.partitionEvents a
+            // Flow<PartitionEvent>.
+            api(project(":kuilt-liveness"))
             implementation(libs.kotlinx.serialization.core)
             implementation(libs.kotlinx.serialization.cbor)
             implementation(libs.kotlinx.coroutines.core)
@@ -39,7 +54,9 @@ kotlin {
         commonTest.dependencies {
             implementation(project(":kuilt-test"))
             implementation(project(":kuilt-raft-test"))
-            implementation(project(":kuilt-conformance"))
+            // No :kuilt-conformance (#4132): nothing here uses it since the ledger moved to
+            // :kuilt-heddle-core, and it put identity, session and store on this test classpath,
+            // so a change to any of them re-ran every heddle test.
             implementation(libs.kotlinx.serialization.json)
         }
         jvmTest.dependencies {

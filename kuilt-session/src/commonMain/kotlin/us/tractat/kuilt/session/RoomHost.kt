@@ -9,7 +9,9 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import us.tractat.kuilt.core.Loom
 import us.tractat.kuilt.core.Pattern
+import us.tractat.kuilt.identity.DeviceKeyStore
 import us.tractat.kuilt.liveness.HeartbeatConfig
+import us.tractat.kuilt.session.admit.HostAdmission
 import kotlin.time.Clock
 import kotlin.time.Instant
 
@@ -46,7 +48,7 @@ public interface RoomHost : AutoCloseable {
 
 /**
  * Transport-agnostic single-room [RoomHost] over any [Loom]. Opens one host session
- * via [SeamRoomFactory.host], hands the live [Room] to `onRoom` exactly once, then
+ * via [SeamHostRoomFactory.host], hands the live [Room] to `onRoom` exactly once, then
  * suspends until cancelled (leaving the room cleanly on the way out).
  *
  * Constructed with an [us.tractat.kuilt.core.InMemoryLoom] it is the in-memory host
@@ -59,6 +61,11 @@ public interface RoomHost : AutoCloseable {
  *
  * @param loom the [Loom] to host over.
  * @param pattern the session [Pattern] (session name) to advertise.
+ * @param deviceKeyStore this device's key store, handed to the [SeamHostRoomFactory] the host builds.
+ *   Required: see [SeamRoomFactory] for why, and what to pass.
+ * @param actAs who the hosted room speaks as, read once when [start] hosts it: see [ActAs]. Required;
+ *   a device with no personas passes `{ ActAs.Device }`.
+ * @param admission decides who the hosted room lets in: see [RoomFactory.host].
  * @param clock time source for partition detection; defaults to wall-clock
  *   [kotlin.time.Clock.System]. Inject a virtual clock in tests.
  * @param heartbeatConfig partition-detection timing.
@@ -66,6 +73,9 @@ public interface RoomHost : AutoCloseable {
 public class LoomRoomHost(
     private val loom: Loom,
     private val pattern: Pattern,
+    private val deviceKeyStore: DeviceKeyStore,
+    private val actAs: () -> ActAs,
+    private val admission: HostAdmission,
     private val clock: () -> Instant = { Clock.System.now() },
     private val heartbeatConfig: HeartbeatConfig = HeartbeatConfig(),
 ) : RoomHost {
@@ -78,8 +88,15 @@ public class LoomRoomHost(
             started = true
         }
         coroutineScope {
-            val factory = SeamRoomFactory(loom = loom, scope = this, clock = clock, heartbeatConfig = heartbeatConfig)
-            val room: Room = factory.host(pattern)
+            val factory = SeamHostRoomFactory(
+                loom = loom,
+                scope = this,
+                clock = clock,
+                deviceKeyStore = deviceKeyStore,
+                actAs = actAs,
+                heartbeatConfig = heartbeatConfig,
+            )
+            val room: Room = factory.host(pattern, admission = admission)
             try {
                 onRoom(room)
                 awaitCancellation()

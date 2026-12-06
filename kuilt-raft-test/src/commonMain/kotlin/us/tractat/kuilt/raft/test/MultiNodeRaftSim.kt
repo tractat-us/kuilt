@@ -101,7 +101,6 @@ import us.tractat.kuilt.raft.RaftNode
 import us.tractat.kuilt.raft.RaftRole
 import us.tractat.kuilt.raft.RaftStorage
 import us.tractat.kuilt.raft.RaftTraceEvent
-import us.tractat.kuilt.raft.RaftTransport
 import us.tractat.kuilt.raft.raftNode
 import kotlin.random.Random
 import kotlin.test.assertTrue
@@ -118,17 +117,36 @@ import kotlin.time.Duration.Companion.seconds
  * @param nodeScope Scope for node coroutines — pass [TestScope.backgroundScope] so the infinite
  *   heartbeat/election loops are cancelled at test teardown without
  *   [kotlinx.coroutines.test.UncompletedCoroutinesError].
- * @param baseConfig Timing parameters for every node. [RaftConfig.random] is **overridden per node**
- *   (`Random(baseSeed + nodeIndex)`) to ensure distinct election timeouts and guarantee convergence.
+ * @param baseConfig Timing parameters for every node. [RaftConfig.random] is **overridden per node
+ *   and per start** (`Random(simNodeSeed(baseSeed, nodeIndex, start))`, see below) to ensure
+ *   distinct election timeouts and guarantee convergence.
  *   Must have [RaftConfig.expectVirtualTime] `= true` for tests running under a
  *   [kotlinx.coroutines.test.TestDispatcher]. Defaults to [MULTI_NODE_SIM_BASE_CONFIG].
  * @param baseSeed Seed from which per-node [Random]s are derived. Change to explore different
  *   election orderings; the default [MULTI_NODE_SIM_SEED] is stable across runs.
  * @param maxPayloadBytes Optional payload cap forwarded to [MultiNodeRaftNetwork] — forces
  *   InstallSnapshot chunking in tests that exercise the snapshot-transfer path.
- * @param nodeFactory Override to wire a custom [RaftNode] implementation. The default wires
- *   [CoroutineScope.raftNode] with a per-node seeded config. Parameters: `(id, transport,
- *   storage, childScope)`.
+ * @param nodeFactory Override to wire a custom [RaftNode] implementation. It is called once per
+ *   start of a node, at construction and again on every [restart], with a [NodeStart] carrying the
+ *   node's id, transport, storage and scope, the start count, and that start's seeded
+ *   [NodeStart.random]. The default wires [CoroutineScope.raftNode] with
+ *   `baseConfig.copy(random = start.random)`; a custom factory seeds [RaftConfig.random] from
+ *   [NodeStart.random] the same way, and then derives exactly as a default node would.
+ *
+ * ## A restart is a new process, so it gets a new seed
+ *
+ * The sim seeds a node's first start with `baseSeed + nodeIndex`, and its `k`-th restart with a
+ * seed that differs from every earlier one (`simNodeSeed`). It never reuses one, and it picks the
+ * seed itself, so no factory can pick a wrong one (#3659).
+ * A [us.tractat.kuilt.raft.ClientIdentity.Auto] node mints its client id from
+ * [RaftConfig.random], and the library promises that id changes on restart; in production it does,
+ * because the process draws from fresh entropy. Reseeding a restart with its first seed brings the
+ * old id back, and the restarted node's first forward reuses the old incarnation's
+ * `(clientId, requestId)` with different bytes, which the leader refuses with
+ * [us.tractat.kuilt.raft.RequestIdConflictException] (#3425).
+ *
+ * The seed stays a pure function of `baseSeed`, the node's index and its start count — no clock,
+ * no entropy — so one `baseSeed` replays the same run, restarts included, on every target.
  */
 public class MultiNodeRaftSim(
     public val nodeIds: List<NodeId>,
@@ -137,8 +155,7 @@ public class MultiNodeRaftSim(
     private val baseConfig: RaftConfig = MULTI_NODE_SIM_BASE_CONFIG,
     private val baseSeed: Long = MULTI_NODE_SIM_SEED,
     maxPayloadBytes: Int? = null,
-    private val nodeFactory: (NodeId, RaftTransport, RaftStorage, CoroutineScope) -> RaftNode =
-        defaultNodeFactory(nodeIds, baseConfig, baseSeed),
+    private val nodeFactory: (NodeStart) -> RaftNode = defaultNodeFactory(nodeIds, baseConfig),
 ) {
     /** The in-process channel network shared by all nodes. Use to inject partitions or raw messages. */
     public val network: MultiNodeRaftNetwork = MultiNodeRaftNetwork(maxPayloadBytes)
@@ -147,6 +164,9 @@ public class MultiNodeRaftSim(
     public val storages: Map<NodeId, InMemoryRaftStorage> = nodeIds.associateWith { InMemoryRaftStorage() }
 
     private val scopes: MutableMap<NodeId, CoroutineScope> = mutableMapOf()
+
+    /** How many times each node has been started, so the next [NodeStart] gets the next seed. */
+    private val starts: MutableMap<NodeId, Int> = mutableMapOf()
 
     /** Live node map — entries are removed on [crash] and re-added on [restart]. */
     public val nodes: MutableMap<NodeId, RaftNode> = mutableMapOf()
@@ -170,7 +190,10 @@ public class MultiNodeRaftSim(
     private fun startNode(id: NodeId) {
         val child = CoroutineScope(nodeScope.coroutineContext + Job(nodeScope.coroutineContext[Job]))
         scopes[id] = child
-        val node = nodeFactory(id, network.transport(id), storages.getValue(id), child)
+        val start = starts[id] ?: 0
+        starts[id] = start + 1
+        val seed = simNodeSeed(baseSeed, nodeIds.indexOf(id), start)
+        val node = nodeFactory(NodeStart(id, network.transport(id), storages.getValue(id), child, Random(seed), start))
         nodes[id] = node
         collectTrace(id, node)
         collectStateMachine(id, node)
@@ -215,11 +238,16 @@ public class MultiNodeRaftSim(
 
     // ── Cluster mutation ─────────────────────────────────────────────────────
 
-    /** Cancel node [id]'s coroutine scope, simulating a crash. Use [restart] to bring it back up. */
+    /**
+     * Cancel node [id]'s coroutine scope, simulating a crash, and take it off the [network]: sends to
+     * it are dropped until [restart], so no peer parks on an inbox nobody drains (#3910). Use
+     * [restart] to bring it back up.
+     */
     public fun crash(id: NodeId) {
         scopes[id]?.cancel()
         scopes.remove(id)
         nodes.remove(id)
+        network.unregister(id)
     }
 
     /** Restart a previously [crash]ed node using its durable [storages] entry. */
@@ -557,9 +585,9 @@ public const val MULTI_NODE_SIM_SEED: Long = 485L
  * Fast timing config for [MultiNodeRaftSim] tests — elections fire in single-digit virtual ms,
  * so a 3-node leader election completes in ≤ 20 ms of virtual time.
  *
- * [RaftConfig.random] is left as [Random.Default] here; [MultiNodeRaftSim] overrides it per-node
- * with `Random(baseSeed + nodeIndex)` so each node draws a distinct election timeout and
- * symmetry-breaking works correctly. The [RaftConfig.expectVirtualTime] flag suppresses the
+ * [RaftConfig.random] is left as [Random.Default] here; [MultiNodeRaftSim] overrides it per node
+ * and per start (`baseSeed + nodeIndex` on a first start, a fresh seed on each restart) so each node
+ * draws a distinct election timeout and symmetry-breaking works correctly. The [RaftConfig.expectVirtualTime] flag suppresses the
  * real-dispatcher guard for tests running under a [kotlinx.coroutines.test.TestDispatcher].
  *
  * **Never use this config in production** — fast timings are meaningless on real networks and
@@ -706,15 +734,29 @@ public fun raftSimTest(
 
 // ── Private factory ──────────────────────────────────────────────────────────
 
-private fun defaultNodeFactory(
-    nodeIds: List<NodeId>,
-    baseConfig: RaftConfig,
-    baseSeed: Long,
-): (NodeId, RaftTransport, RaftStorage, CoroutineScope) -> RaftNode {
+/**
+ * The seed of node [nodeIndex]'s [start]-th start (`0` is the first) in a sim seeded with
+ * [baseSeed]: a pure function of the three, so a sim replays identically on every target.
+ *
+ * A first start keeps `baseSeed + nodeIndex`, the seed the sim has always given it, so no
+ * first-start trajectory moved. Each restart steps by [RESTART_SEED_STRIDE]: for every `start` up to
+ * a million, `start * RESTART_SEED_STRIDE` lies more than 10^12 from zero modulo 2^64, so a
+ * restart's seed lands on no earlier start's seed of the same node and on no other node's seed in
+ * any sim with fewer nodes than that. The multiply wraps on overflow; Kotlin's [Long] wraps the
+ * same way on every target, and only distinctness matters here.
+ */
+internal fun simNodeSeed(baseSeed: Long, nodeIndex: Int, start: Int): Long {
+    require(nodeIndex >= 0) { "nodeIndex must be non-negative, was $nodeIndex" }
+    require(start >= 0) { "start must be non-negative, was $start" }
+    return baseSeed + nodeIndex + start * RESTART_SEED_STRIDE
+}
+
+/** The 64-bit golden-ratio constant: odd, so multiplying by it is a bijection on [Long]. */
+private const val RESTART_SEED_STRIDE: Long = -0x61c8864680b583ebL
+
+private fun defaultNodeFactory(nodeIds: List<NodeId>, baseConfig: RaftConfig): (NodeStart) -> RaftNode {
     val clusterConfig = ClusterConfig(voters = nodeIds.toSet())
-    return { id, transport, storage, childScope ->
-        val nodeIndex = nodeIds.indexOf(id).toLong()
-        val nodeConfig = baseConfig.copy(random = Random(baseSeed + nodeIndex))
-        childScope.raftNode(clusterConfig, transport, storage, nodeConfig)
+    return { start ->
+        start.scope.raftNode(clusterConfig, start.transport, start.storage, baseConfig.copy(random = start.random))
     }
 }

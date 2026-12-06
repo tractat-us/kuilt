@@ -7,15 +7,16 @@
 // - Show declarations: true
 
 // Library unique name: <us.tractat.kuilt:kuilt-conformance>
-final enum class us.tractat.kuilt.conformance.lattice/OpKind : kotlin/Enum<us.tractat.kuilt.conformance.lattice/OpKind> { // us.tractat.kuilt.conformance.lattice/OpKind|null[0]
-    enum entry ASSERT // us.tractat.kuilt.conformance.lattice/OpKind.ASSERT|null[0]
-    enum entry RETIRE // us.tractat.kuilt.conformance.lattice/OpKind.RETIRE|null[0]
+final enum class us.tractat.kuilt.conformance/TwoPersonaRole : kotlin/Enum<us.tractat.kuilt.conformance/TwoPersonaRole> { // us.tractat.kuilt.conformance/TwoPersonaRole|null[0]
+    enum entry PersonaA // us.tractat.kuilt.conformance/TwoPersonaRole.PersonaA|null[0]
+    enum entry PersonaB // us.tractat.kuilt.conformance/TwoPersonaRole.PersonaB|null[0]
+    enum entry Unrelated // us.tractat.kuilt.conformance/TwoPersonaRole.Unrelated|null[0]
 
-    final val entries // us.tractat.kuilt.conformance.lattice/OpKind.entries|#static{}entries[0]
-        final fun <get-entries>(): kotlin.enums/EnumEntries<us.tractat.kuilt.conformance.lattice/OpKind> // us.tractat.kuilt.conformance.lattice/OpKind.entries.<get-entries>|<get-entries>#static(){}[0]
+    final val entries // us.tractat.kuilt.conformance/TwoPersonaRole.entries|#static{}entries[0]
+        final fun <get-entries>(): kotlin.enums/EnumEntries<us.tractat.kuilt.conformance/TwoPersonaRole> // us.tractat.kuilt.conformance/TwoPersonaRole.entries.<get-entries>|<get-entries>#static(){}[0]
 
-    final fun valueOf(kotlin/String): us.tractat.kuilt.conformance.lattice/OpKind // us.tractat.kuilt.conformance.lattice/OpKind.valueOf|valueOf#static(kotlin.String){}[0]
-    final fun values(): kotlin/Array<us.tractat.kuilt.conformance.lattice/OpKind> // us.tractat.kuilt.conformance.lattice/OpKind.values|values#static(){}[0]
+    final fun valueOf(kotlin/String): us.tractat.kuilt.conformance/TwoPersonaRole // us.tractat.kuilt.conformance/TwoPersonaRole.valueOf|valueOf#static(kotlin.String){}[0]
+    final fun values(): kotlin/Array<us.tractat.kuilt.conformance/TwoPersonaRole> // us.tractat.kuilt.conformance/TwoPersonaRole.values|values#static(){}[0]
 }
 
 final enum class us.tractat.kuilt.conformance/WireRejectionMode : kotlin/Enum<us.tractat.kuilt.conformance/WireRejectionMode> { // us.tractat.kuilt.conformance/WireRejectionMode|null[0]
@@ -29,12 +30,92 @@ final enum class us.tractat.kuilt.conformance/WireRejectionMode : kotlin/Enum<us
     final fun values(): kotlin/Array<us.tractat.kuilt.conformance/WireRejectionMode> // us.tractat.kuilt.conformance/WireRejectionMode.values|values#static(){}[0]
 }
 
-abstract fun interface <#A: kotlin/Any?> us.tractat.kuilt.conformance.lattice/CrdtCompactor { // us.tractat.kuilt.conformance.lattice/CrdtCompactor|null[0]
-    abstract fun compactOnce(#A, us.tractat.kuilt.crdt/VersionVector, us.tractat.kuilt.crdt/VersionVector, us.tractat.kuilt.crdt/VersionVector): us.tractat.kuilt.conformance.lattice/CompactionStep<#A>? // us.tractat.kuilt.conformance.lattice/CrdtCompactor.compactOnce|compactOnce(1:0;us.tractat.kuilt.crdt.VersionVector;us.tractat.kuilt.crdt.VersionVector;us.tractat.kuilt.crdt.VersionVector){}[0]
+abstract fun interface us.tractat.kuilt.conformance/PassPlanter { // us.tractat.kuilt.conformance/PassPlanter|null[0]
+    abstract suspend fun plant(us.tractat.kuilt.identity/AdmissionProof, us.tractat.kuilt.identity/DidKey, kotlin.collections/List<kotlin/ByteArray>): kotlin.collections/List<us.tractat.kuilt.identity/Grant> // us.tractat.kuilt.conformance/PassPlanter.plant|plant(us.tractat.kuilt.identity.AdmissionProof;us.tractat.kuilt.identity.DidKey;kotlin.collections.List<kotlin.ByteArray>){}[0]
 }
 
-abstract fun interface <#A: kotlin/Any?> us.tractat.kuilt.conformance.lattice/OperationGenerator { // us.tractat.kuilt.conformance.lattice/OperationGenerator|null[0]
-    abstract fun applyRandomOp(#A, kotlin/Int, kotlin.random/Random): #A // us.tractat.kuilt.conformance.lattice/OperationGenerator.applyRandomOp|applyRandomOp(1:0;kotlin.Int;kotlin.random.Random){}[0]
+abstract fun interface us.tractat.kuilt.conformance/PersonaKeyStoreBackup { // us.tractat.kuilt.conformance/PersonaKeyStoreBackup|null[0]
+    abstract suspend fun restore() // us.tractat.kuilt.conformance/PersonaKeyStoreBackup.restore|restore(){}[0]
+}
+
+abstract fun interface us.tractat.kuilt.conformance/RenewalLossRig { // us.tractat.kuilt.conformance/RenewalLossRig|null[0]
+    abstract suspend fun newDevice(): us.tractat.kuilt.conformance/RenewalLosingDevice // us.tractat.kuilt.conformance/RenewalLossRig.newDevice|newDevice(){}[0]
+}
+
+abstract fun interface us.tractat.kuilt.conformance/ReusedIdRig { // us.tractat.kuilt.conformance/ReusedIdRig|null[0]
+    abstract suspend fun newDevice(): us.tractat.kuilt.conformance/ReusedIdDevice // us.tractat.kuilt.conformance/ReusedIdRig.newDevice|newDevice(){}[0]
+}
+
+abstract interface us.tractat.kuilt.conformance/PersonaKeyStoreFixture { // us.tractat.kuilt.conformance/PersonaKeyStoreFixture|null[0]
+    abstract fun failNextWrite() // us.tractat.kuilt.conformance/PersonaKeyStoreFixture.failNextWrite|failNextWrite(){}[0]
+    abstract suspend fun damageKey(us.tractat.kuilt.identity/PersonaKeyHandle) // us.tractat.kuilt.conformance/PersonaKeyStoreFixture.damageKey|damageKey(us.tractat.kuilt.identity.PersonaKeyHandle){}[0]
+    abstract suspend fun newStore(): us.tractat.kuilt.identity/DeviceKeyStore // us.tractat.kuilt.conformance/PersonaKeyStoreFixture.newStore|newStore(){}[0]
+    abstract suspend fun reopen(): us.tractat.kuilt.identity/DeviceKeyStore // us.tractat.kuilt.conformance/PersonaKeyStoreFixture.reopen|reopen(){}[0]
+    abstract suspend fun snapshot(): us.tractat.kuilt.conformance/PersonaKeyStoreBackup // us.tractat.kuilt.conformance/PersonaKeyStoreFixture.snapshot|snapshot(){}[0]
+}
+
+abstract interface us.tractat.kuilt.conformance/PlantedPassRig { // us.tractat.kuilt.conformance/PlantedPassRig|null[0]
+    abstract suspend fun hostPass(us.tractat.kuilt.identity/DidKey, us.tractat.kuilt.identity/GrantScope): us.tractat.kuilt.identity/Grant // us.tractat.kuilt.conformance/PlantedPassRig.hostPass|hostPass(us.tractat.kuilt.identity.DidKey;us.tractat.kuilt.identity.GrantScope){}[0]
+    abstract suspend fun newDevice(us.tractat.kuilt.conformance/PassPlanter): us.tractat.kuilt.conformance/ReturnDevice // us.tractat.kuilt.conformance/PlantedPassRig.newDevice|newDevice(us.tractat.kuilt.conformance.PassPlanter){}[0]
+    abstract suspend fun strangerPass(us.tractat.kuilt.identity/DidKey, us.tractat.kuilt.identity/GrantScope): us.tractat.kuilt.identity/Grant // us.tractat.kuilt.conformance/PlantedPassRig.strangerPass|strangerPass(us.tractat.kuilt.identity.DidKey;us.tractat.kuilt.identity.GrantScope){}[0]
+}
+
+abstract interface us.tractat.kuilt.conformance/RenewalLosingDevice : us.tractat.kuilt.conformance/ReturnDevice { // us.tractat.kuilt.conformance/RenewalLosingDevice|null[0]
+    abstract val deliveredPasses // us.tractat.kuilt.conformance/RenewalLosingDevice.deliveredPasses|{}deliveredPasses[0]
+        abstract fun <get-deliveredPasses>(): kotlin.collections/List<us.tractat.kuilt.identity/Grant> // us.tractat.kuilt.conformance/RenewalLosingDevice.deliveredPasses.<get-deliveredPasses>|<get-deliveredPasses>(){}[0]
+    abstract val lostRenewals // us.tractat.kuilt.conformance/RenewalLosingDevice.lostRenewals|{}lostRenewals[0]
+        abstract fun <get-lostRenewals>(): kotlin.collections/List<us.tractat.kuilt.identity/Grant> // us.tractat.kuilt.conformance/RenewalLosingDevice.lostRenewals.<get-lostRenewals>|<get-lostRenewals>(){}[0]
+
+    abstract fun loseRenewals() // us.tractat.kuilt.conformance/RenewalLosingDevice.loseRenewals|loseRenewals(){}[0]
+}
+
+abstract interface us.tractat.kuilt.conformance/ReturnDevice { // us.tractat.kuilt.conformance/ReturnDevice|null[0]
+    abstract val heals // us.tractat.kuilt.conformance/ReturnDevice.heals|{}heals[0]
+        abstract fun <get-heals>(): kotlin/Int // us.tractat.kuilt.conformance/ReturnDevice.heals.<get-heals>|<get-heals>(){}[0]
+
+    abstract suspend fun drop() // us.tractat.kuilt.conformance/ReturnDevice.drop|drop(){}[0]
+    abstract suspend fun impostor(): us.tractat.kuilt.session/RoomFactory // us.tractat.kuilt.conformance/ReturnDevice.impostor|impostor(){}[0]
+    abstract suspend fun kill(kotlin/Boolean = ...) // us.tractat.kuilt.conformance/ReturnDevice.kill|kill(kotlin.Boolean){}[0]
+    abstract suspend fun launch(kotlin/Boolean = ...): us.tractat.kuilt.session/RoomFactory // us.tractat.kuilt.conformance/ReturnDevice.launch|launch(kotlin.Boolean){}[0]
+    abstract suspend fun launchBeside(): us.tractat.kuilt.session/RoomFactory // us.tractat.kuilt.conformance/ReturnDevice.launchBeside|launchBeside(){}[0]
+    abstract suspend fun restore() // us.tractat.kuilt.conformance/ReturnDevice.restore|restore(){}[0]
+}
+
+abstract interface us.tractat.kuilt.conformance/ReusedIdDevice : us.tractat.kuilt.conformance/ReturnDevice { // us.tractat.kuilt.conformance/ReusedIdDevice|null[0]
+    abstract suspend fun launchBesideAs(us.tractat.kuilt.core/PeerId): us.tractat.kuilt.session/RoomFactory // us.tractat.kuilt.conformance/ReusedIdDevice.launchBesideAs|launchBesideAs(us.tractat.kuilt.core.PeerId){}[0]
+}
+
+abstract interface us.tractat.kuilt.conformance/TwoPersonaRig { // us.tractat.kuilt.conformance/TwoPersonaRig|null[0]
+    abstract val asPersonaA // us.tractat.kuilt.conformance/TwoPersonaRig.asPersonaA|{}asPersonaA[0]
+        abstract fun <get-asPersonaA>(): us.tractat.kuilt.session/RoomFactory // us.tractat.kuilt.conformance/TwoPersonaRig.asPersonaA.<get-asPersonaA>|<get-asPersonaA>(){}[0]
+    abstract val asPersonaB // us.tractat.kuilt.conformance/TwoPersonaRig.asPersonaB|{}asPersonaB[0]
+        abstract fun <get-asPersonaB>(): us.tractat.kuilt.session/RoomFactory // us.tractat.kuilt.conformance/TwoPersonaRig.asPersonaB.<get-asPersonaB>|<get-asPersonaB>(){}[0]
+    abstract val hostOne // us.tractat.kuilt.conformance/TwoPersonaRig.hostOne|{}hostOne[0]
+        abstract fun <get-hostOne>(): us.tractat.kuilt.session/RoomFactory // us.tractat.kuilt.conformance/TwoPersonaRig.hostOne.<get-hostOne>|<get-hostOne>(){}[0]
+    abstract val hostTwo // us.tractat.kuilt.conformance/TwoPersonaRig.hostTwo|{}hostTwo[0]
+        abstract fun <get-hostTwo>(): us.tractat.kuilt.session/RoomFactory // us.tractat.kuilt.conformance/TwoPersonaRig.hostTwo.<get-hostTwo>|<get-hostTwo>(){}[0]
+    abstract val joinOne // us.tractat.kuilt.conformance/TwoPersonaRig.joinOne|{}joinOne[0]
+        abstract fun <get-joinOne>(): us.tractat.kuilt.core/Tag // us.tractat.kuilt.conformance/TwoPersonaRig.joinOne.<get-joinOne>|<get-joinOne>(){}[0]
+    abstract val joinTwo // us.tractat.kuilt.conformance/TwoPersonaRig.joinTwo|{}joinTwo[0]
+        abstract fun <get-joinTwo>(): us.tractat.kuilt.core/Tag // us.tractat.kuilt.conformance/TwoPersonaRig.joinTwo.<get-joinTwo>|<get-joinTwo>(){}[0]
+    abstract val patternOne // us.tractat.kuilt.conformance/TwoPersonaRig.patternOne|{}patternOne[0]
+        abstract fun <get-patternOne>(): us.tractat.kuilt.core/Pattern // us.tractat.kuilt.conformance/TwoPersonaRig.patternOne.<get-patternOne>|<get-patternOne>(){}[0]
+    abstract val patternTwo // us.tractat.kuilt.conformance/TwoPersonaRig.patternTwo|{}patternTwo[0]
+        abstract fun <get-patternTwo>(): us.tractat.kuilt.core/Pattern // us.tractat.kuilt.conformance/TwoPersonaRig.patternTwo.<get-patternTwo>|<get-patternTwo>(){}[0]
+    abstract val personaA // us.tractat.kuilt.conformance/TwoPersonaRig.personaA|{}personaA[0]
+        abstract fun <get-personaA>(): us.tractat.kuilt.identity/PersonaId // us.tractat.kuilt.conformance/TwoPersonaRig.personaA.<get-personaA>|<get-personaA>(){}[0]
+    abstract val personaB // us.tractat.kuilt.conformance/TwoPersonaRig.personaB|{}personaB[0]
+        abstract fun <get-personaB>(): us.tractat.kuilt.identity/PersonaId // us.tractat.kuilt.conformance/TwoPersonaRig.personaB.<get-personaB>|<get-personaB>(){}[0]
+    abstract val unrelated // us.tractat.kuilt.conformance/TwoPersonaRig.unrelated|{}unrelated[0]
+        abstract fun <get-unrelated>(): us.tractat.kuilt.session/RoomFactory // us.tractat.kuilt.conformance/TwoPersonaRig.unrelated.<get-unrelated>|<get-unrelated>(){}[0]
+
+    abstract fun heals(us.tractat.kuilt.conformance/TwoPersonaRole): kotlin/Int // us.tractat.kuilt.conformance/TwoPersonaRig.heals|heals(us.tractat.kuilt.conformance.TwoPersonaRole){}[0]
+    abstract fun sentAsA(): kotlin.collections/List<kotlin/ByteArray> // us.tractat.kuilt.conformance/TwoPersonaRig.sentAsA|sentAsA(){}[0]
+    abstract fun sentAsB(): kotlin.collections/List<kotlin/ByteArray> // us.tractat.kuilt.conformance/TwoPersonaRig.sentAsB|sentAsB(){}[0]
+    abstract fun sentByUnrelated(): kotlin.collections/List<kotlin/ByteArray> // us.tractat.kuilt.conformance/TwoPersonaRig.sentByUnrelated|sentByUnrelated(){}[0]
+    abstract suspend fun drop(us.tractat.kuilt.conformance/TwoPersonaRole) // us.tractat.kuilt.conformance/TwoPersonaRig.drop|drop(us.tractat.kuilt.conformance.TwoPersonaRole){}[0]
+    abstract suspend fun heldByTheDevice(): kotlin.collections/List<us.tractat.kuilt.identity/Grant> // us.tractat.kuilt.conformance/TwoPersonaRig.heldByTheDevice|heldByTheDevice(){}[0]
+    abstract suspend fun restore(us.tractat.kuilt.conformance/TwoPersonaRole) // us.tractat.kuilt.conformance/TwoPersonaRig.restore|restore(us.tractat.kuilt.conformance.TwoPersonaRole){}[0]
 }
 
 sealed interface us.tractat.kuilt.conformance/CancelledCallerFixture { // us.tractat.kuilt.conformance/CancelledCallerFixture|null[0]
@@ -70,6 +151,80 @@ sealed interface us.tractat.kuilt.conformance/DepartureFixture { // us.tractat.k
         final fun equals(kotlin/Any?): kotlin/Boolean // us.tractat.kuilt.conformance/DepartureFixture.NoLeaveSignal.equals|equals(kotlin.Any?){}[0]
         final fun hashCode(): kotlin/Int // us.tractat.kuilt.conformance/DepartureFixture.NoLeaveSignal.hashCode|hashCode(){}[0]
         final fun toString(): kotlin/String // us.tractat.kuilt.conformance/DepartureFixture.NoLeaveSignal.toString|toString(){}[0]
+    }
+}
+
+sealed interface us.tractat.kuilt.conformance/DeviceKeyStoreFixture { // us.tractat.kuilt.conformance/DeviceKeyStoreFixture|null[0]
+    abstract suspend fun open(kotlin.time/Clock, kotlin.coroutines/SuspendFunction0<kotlin/Unit>): us.tractat.kuilt.identity/DeviceKeyStore // us.tractat.kuilt.conformance/DeviceKeyStoreFixture.open|open(kotlin.time.Clock;kotlin.coroutines.SuspendFunction0<kotlin.Unit>){}[0]
+
+    sealed interface KeyWriteInterruption { // us.tractat.kuilt.conformance/DeviceKeyStoreFixture.KeyWriteInterruption|null[0]
+        final class AtomicMedium : us.tractat.kuilt.conformance/DeviceKeyStoreFixture.KeyWriteInterruption { // us.tractat.kuilt.conformance/DeviceKeyStoreFixture.KeyWriteInterruption.AtomicMedium|null[0]
+            constructor <init>(kotlin/String) // us.tractat.kuilt.conformance/DeviceKeyStoreFixture.KeyWriteInterruption.AtomicMedium.<init>|<init>(kotlin.String){}[0]
+
+            final val reason // us.tractat.kuilt.conformance/DeviceKeyStoreFixture.KeyWriteInterruption.AtomicMedium.reason|{}reason[0]
+                final fun <get-reason>(): kotlin/String // us.tractat.kuilt.conformance/DeviceKeyStoreFixture.KeyWriteInterruption.AtomicMedium.reason.<get-reason>|<get-reason>(){}[0]
+        }
+
+        final class LeftResidue : us.tractat.kuilt.conformance/DeviceKeyStoreFixture.KeyWriteInterruption { // us.tractat.kuilt.conformance/DeviceKeyStoreFixture.KeyWriteInterruption.LeftResidue|null[0]
+            constructor <init>(kotlin.coroutines/SuspendFunction0<kotlin/ByteArray?>) // us.tractat.kuilt.conformance/DeviceKeyStoreFixture.KeyWriteInterruption.LeftResidue.<init>|<init>(kotlin.coroutines.SuspendFunction0<kotlin.ByteArray?>){}[0]
+
+            final val residue // us.tractat.kuilt.conformance/DeviceKeyStoreFixture.KeyWriteInterruption.LeftResidue.residue|{}residue[0]
+                final fun <get-residue>(): kotlin.coroutines/SuspendFunction0<kotlin/ByteArray?> // us.tractat.kuilt.conformance/DeviceKeyStoreFixture.KeyWriteInterruption.LeftResidue.residue.<get-residue>|<get-residue>(){}[0]
+        }
+    }
+
+    sealed interface UnreadableKey { // us.tractat.kuilt.conformance/DeviceKeyStoreFixture.UnreadableKey|null[0]
+        final class CannotOccur : us.tractat.kuilt.conformance/DeviceKeyStoreFixture.UnreadableKey { // us.tractat.kuilt.conformance/DeviceKeyStoreFixture.UnreadableKey.CannotOccur|null[0]
+            constructor <init>(kotlin/String) // us.tractat.kuilt.conformance/DeviceKeyStoreFixture.UnreadableKey.CannotOccur.<init>|<init>(kotlin.String){}[0]
+
+            final val reason // us.tractat.kuilt.conformance/DeviceKeyStoreFixture.UnreadableKey.CannotOccur.reason|{}reason[0]
+                final fun <get-reason>(): kotlin/String // us.tractat.kuilt.conformance/DeviceKeyStoreFixture.UnreadableKey.CannotOccur.reason.<get-reason>|<get-reason>(){}[0]
+        }
+
+        final class Rigged : us.tractat.kuilt.conformance/DeviceKeyStoreFixture.UnreadableKey { // us.tractat.kuilt.conformance/DeviceKeyStoreFixture.UnreadableKey.Rigged|null[0]
+            constructor <init>(kotlin.coroutines/SuspendFunction0<kotlin/Unit>) // us.tractat.kuilt.conformance/DeviceKeyStoreFixture.UnreadableKey.Rigged.<init>|<init>(kotlin.coroutines.SuspendFunction0<kotlin.Unit>){}[0]
+
+            final val restore // us.tractat.kuilt.conformance/DeviceKeyStoreFixture.UnreadableKey.Rigged.restore|{}restore[0]
+                final fun <get-restore>(): kotlin.coroutines/SuspendFunction0<kotlin/Unit> // us.tractat.kuilt.conformance/DeviceKeyStoreFixture.UnreadableKey.Rigged.restore.<get-restore>|<get-restore>(){}[0]
+        }
+    }
+
+    final class Durable : us.tractat.kuilt.conformance/DeviceKeyStoreFixture { // us.tractat.kuilt.conformance/DeviceKeyStoreFixture.Durable|null[0]
+        constructor <init>(kotlin.coroutines/SuspendFunction2<kotlin.time/Clock, kotlin.coroutines/SuspendFunction0<kotlin/Unit>, us.tractat.kuilt.identity/DeviceKeyStore>, kotlin.coroutines/SuspendFunction0<kotlin/Unit>, kotlin.coroutines/SuspendFunction0<us.tractat.kuilt.identity/DidKey>, kotlin.coroutines/SuspendFunction0<kotlin/Unit>, kotlin.coroutines/SuspendFunction0<us.tractat.kuilt.conformance/DeviceKeyStoreFixture.KeyWriteInterruption>, kotlin.coroutines/SuspendFunction0<kotlin/Unit>, kotlin.coroutines/SuspendFunction0<us.tractat.kuilt.conformance/DeviceKeyStoreFixture.UnreadableKey>, kotlin.coroutines/SuspendFunction0<us.tractat.kuilt.conformance/DeviceKeyStoreFixture.UnreadableGrants>) // us.tractat.kuilt.conformance/DeviceKeyStoreFixture.Durable.<init>|<init>(kotlin.coroutines.SuspendFunction2<kotlin.time.Clock,kotlin.coroutines.SuspendFunction0<kotlin.Unit>,us.tractat.kuilt.identity.DeviceKeyStore>;kotlin.coroutines.SuspendFunction0<kotlin.Unit>;kotlin.coroutines.SuspendFunction0<us.tractat.kuilt.identity.DidKey>;kotlin.coroutines.SuspendFunction0<kotlin.Unit>;kotlin.coroutines.SuspendFunction0<us.tractat.kuilt.conformance.DeviceKeyStoreFixture.KeyWriteInterruption>;kotlin.coroutines.SuspendFunction0<kotlin.Unit>;kotlin.coroutines.SuspendFunction0<us.tractat.kuilt.conformance.DeviceKeyStoreFixture.UnreadableKey>;kotlin.coroutines.SuspendFunction0<us.tractat.kuilt.conformance.DeviceKeyStoreFixture.UnreadableGrants>){}[0]
+
+        final val clearKey // us.tractat.kuilt.conformance/DeviceKeyStoreFixture.Durable.clearKey|{}clearKey[0]
+            final fun <get-clearKey>(): kotlin.coroutines/SuspendFunction0<kotlin/Unit> // us.tractat.kuilt.conformance/DeviceKeyStoreFixture.Durable.clearKey.<get-clearKey>|<get-clearKey>(){}[0]
+        final val corruptGrants // us.tractat.kuilt.conformance/DeviceKeyStoreFixture.Durable.corruptGrants|{}corruptGrants[0]
+            final fun <get-corruptGrants>(): kotlin.coroutines/SuspendFunction0<kotlin/Unit> // us.tractat.kuilt.conformance/DeviceKeyStoreFixture.Durable.corruptGrants.<get-corruptGrants>|<get-corruptGrants>(){}[0]
+        final val corruptKey // us.tractat.kuilt.conformance/DeviceKeyStoreFixture.Durable.corruptKey|{}corruptKey[0]
+            final fun <get-corruptKey>(): kotlin.coroutines/SuspendFunction0<kotlin/Unit> // us.tractat.kuilt.conformance/DeviceKeyStoreFixture.Durable.corruptKey.<get-corruptKey>|<get-corruptKey>(){}[0]
+        final val interruptKeyWrite // us.tractat.kuilt.conformance/DeviceKeyStoreFixture.Durable.interruptKeyWrite|{}interruptKeyWrite[0]
+            final fun <get-interruptKeyWrite>(): kotlin.coroutines/SuspendFunction0<us.tractat.kuilt.conformance/DeviceKeyStoreFixture.KeyWriteInterruption> // us.tractat.kuilt.conformance/DeviceKeyStoreFixture.Durable.interruptKeyWrite.<get-interruptKeyWrite>|<get-interruptKeyWrite>(){}[0]
+        final val makeGrantsUnreadable // us.tractat.kuilt.conformance/DeviceKeyStoreFixture.Durable.makeGrantsUnreadable|{}makeGrantsUnreadable[0]
+            final fun <get-makeGrantsUnreadable>(): kotlin.coroutines/SuspendFunction0<us.tractat.kuilt.conformance/DeviceKeyStoreFixture.UnreadableGrants> // us.tractat.kuilt.conformance/DeviceKeyStoreFixture.Durable.makeGrantsUnreadable.<get-makeGrantsUnreadable>|<get-makeGrantsUnreadable>(){}[0]
+        final val makeKeyUnreadable // us.tractat.kuilt.conformance/DeviceKeyStoreFixture.Durable.makeKeyUnreadable|{}makeKeyUnreadable[0]
+            final fun <get-makeKeyUnreadable>(): kotlin.coroutines/SuspendFunction0<us.tractat.kuilt.conformance/DeviceKeyStoreFixture.UnreadableKey> // us.tractat.kuilt.conformance/DeviceKeyStoreFixture.Durable.makeKeyUnreadable.<get-makeKeyUnreadable>|<get-makeKeyUnreadable>(){}[0]
+        final val plantMismatchedKey // us.tractat.kuilt.conformance/DeviceKeyStoreFixture.Durable.plantMismatchedKey|{}plantMismatchedKey[0]
+            final fun <get-plantMismatchedKey>(): kotlin.coroutines/SuspendFunction0<us.tractat.kuilt.identity/DidKey> // us.tractat.kuilt.conformance/DeviceKeyStoreFixture.Durable.plantMismatchedKey.<get-plantMismatchedKey>|<get-plantMismatchedKey>(){}[0]
+
+        final suspend fun open(kotlin.time/Clock, kotlin.coroutines/SuspendFunction0<kotlin/Unit>): us.tractat.kuilt.identity/DeviceKeyStore // us.tractat.kuilt.conformance/DeviceKeyStoreFixture.Durable.open|open(kotlin.time.Clock;kotlin.coroutines.SuspendFunction0<kotlin.Unit>){}[0]
+    }
+
+    final class KeepsNothing : us.tractat.kuilt.conformance/DeviceKeyStoreFixture { // us.tractat.kuilt.conformance/DeviceKeyStoreFixture.KeepsNothing|null[0]
+        constructor <init>(kotlin.coroutines/SuspendFunction2<kotlin.time/Clock, kotlin.coroutines/SuspendFunction0<kotlin/Unit>, us.tractat.kuilt.identity/DeviceKeyStore>) // us.tractat.kuilt.conformance/DeviceKeyStoreFixture.KeepsNothing.<init>|<init>(kotlin.coroutines.SuspendFunction2<kotlin.time.Clock,kotlin.coroutines.SuspendFunction0<kotlin.Unit>,us.tractat.kuilt.identity.DeviceKeyStore>){}[0]
+
+        final suspend fun open(kotlin.time/Clock, kotlin.coroutines/SuspendFunction0<kotlin/Unit>): us.tractat.kuilt.identity/DeviceKeyStore // us.tractat.kuilt.conformance/DeviceKeyStoreFixture.KeepsNothing.open|open(kotlin.time.Clock;kotlin.coroutines.SuspendFunction0<kotlin.Unit>){}[0]
+    }
+
+    final class UnreadableGrants { // us.tractat.kuilt.conformance/DeviceKeyStoreFixture.UnreadableGrants|null[0]
+        constructor <init>(kotlin.coroutines/SuspendFunction0<kotlin/Unit>, kotlin.coroutines/SuspendFunction0<kotlin/Unit>, kotlin.coroutines/SuspendFunction0<kotlin/Boolean>) // us.tractat.kuilt.conformance/DeviceKeyStoreFixture.UnreadableGrants.<init>|<init>(kotlin.coroutines.SuspendFunction0<kotlin.Unit>;kotlin.coroutines.SuspendFunction0<kotlin.Unit>;kotlin.coroutines.SuspendFunction0<kotlin.Boolean>){}[0]
+
+        final val probe // us.tractat.kuilt.conformance/DeviceKeyStoreFixture.UnreadableGrants.probe|{}probe[0]
+            final fun <get-probe>(): kotlin.coroutines/SuspendFunction0<kotlin/Unit> // us.tractat.kuilt.conformance/DeviceKeyStoreFixture.UnreadableGrants.probe.<get-probe>|<get-probe>(){}[0]
+        final val probeWrite // us.tractat.kuilt.conformance/DeviceKeyStoreFixture.UnreadableGrants.probeWrite|{}probeWrite[0]
+            final fun <get-probeWrite>(): kotlin.coroutines/SuspendFunction0<kotlin/Unit> // us.tractat.kuilt.conformance/DeviceKeyStoreFixture.UnreadableGrants.probeWrite.<get-probeWrite>|<get-probeWrite>(){}[0]
+        final val restore // us.tractat.kuilt.conformance/DeviceKeyStoreFixture.UnreadableGrants.restore|{}restore[0]
+            final fun <get-restore>(): kotlin.coroutines/SuspendFunction0<kotlin/Boolean> // us.tractat.kuilt.conformance/DeviceKeyStoreFixture.UnreadableGrants.restore.<get-restore>|<get-restore>(){}[0]
     }
 }
 
@@ -164,6 +319,20 @@ sealed interface us.tractat.kuilt.conformance/JoinerRosterOrigin { // us.tractat
     }
 }
 
+sealed interface us.tractat.kuilt.conformance/MediumFault { // us.tractat.kuilt.conformance/MediumFault|null[0]
+    final class Broken : us.tractat.kuilt.conformance/MediumFault { // us.tractat.kuilt.conformance/MediumFault.Broken|null[0]
+        constructor <init>(kotlin.coroutines/SuspendFunction0<us.tractat.kuilt.store/DurableStore>) // us.tractat.kuilt.conformance/MediumFault.Broken.<init>|<init>(kotlin.coroutines.SuspendFunction0<us.tractat.kuilt.store.DurableStore>){}[0]
+
+        final suspend fun heal(): us.tractat.kuilt.store/DurableStore // us.tractat.kuilt.conformance/MediumFault.Broken.heal|heal(){}[0]
+    }
+
+    final object NoMediumToBreak : us.tractat.kuilt.conformance/MediumFault { // us.tractat.kuilt.conformance/MediumFault.NoMediumToBreak|null[0]
+        final fun equals(kotlin/Any?): kotlin/Boolean // us.tractat.kuilt.conformance/MediumFault.NoMediumToBreak.equals|equals(kotlin.Any?){}[0]
+        final fun hashCode(): kotlin/Int // us.tractat.kuilt.conformance/MediumFault.NoMediumToBreak.hashCode|hashCode(){}[0]
+        final fun toString(): kotlin/String // us.tractat.kuilt.conformance/MediumFault.NoMediumToBreak.toString|toString(){}[0]
+    }
+}
+
 sealed interface us.tractat.kuilt.conformance/ObligationDeclaration { // us.tractat.kuilt.conformance/ObligationDeclaration|null[0]
     sealed interface NotApplicable : us.tractat.kuilt.conformance/ObligationDeclaration { // us.tractat.kuilt.conformance/ObligationDeclaration.NotApplicable|null[0]
         abstract val reason // us.tractat.kuilt.conformance/ObligationDeclaration.NotApplicable.reason|{}reason[0]
@@ -216,6 +385,90 @@ sealed interface us.tractat.kuilt.conformance/ObligationDeclaration { // us.trac
     }
 }
 
+sealed interface us.tractat.kuilt.conformance/PassPlanting { // us.tractat.kuilt.conformance/PassPlanting|null[0]
+    final class Supported : us.tractat.kuilt.conformance/PassPlanting { // us.tractat.kuilt.conformance/PassPlanting.Supported|null[0]
+        constructor <init>(us.tractat.kuilt.conformance/PlantedPassRig) // us.tractat.kuilt.conformance/PassPlanting.Supported.<init>|<init>(us.tractat.kuilt.conformance.PlantedPassRig){}[0]
+
+        final val rig // us.tractat.kuilt.conformance/PassPlanting.Supported.rig|{}rig[0]
+            final fun <get-rig>(): us.tractat.kuilt.conformance/PlantedPassRig // us.tractat.kuilt.conformance/PassPlanting.Supported.rig.<get-rig>|<get-rig>(){}[0]
+
+        final fun component1(): us.tractat.kuilt.conformance/PlantedPassRig // us.tractat.kuilt.conformance/PassPlanting.Supported.component1|component1(){}[0]
+        final fun copy(us.tractat.kuilt.conformance/PlantedPassRig = ...): us.tractat.kuilt.conformance/PassPlanting.Supported // us.tractat.kuilt.conformance/PassPlanting.Supported.copy|copy(us.tractat.kuilt.conformance.PlantedPassRig){}[0]
+        final fun equals(kotlin/Any?): kotlin/Boolean // us.tractat.kuilt.conformance/PassPlanting.Supported.equals|equals(kotlin.Any?){}[0]
+        final fun hashCode(): kotlin/Int // us.tractat.kuilt.conformance/PassPlanting.Supported.hashCode|hashCode(){}[0]
+        final fun toString(): kotlin/String // us.tractat.kuilt.conformance/PassPlanting.Supported.toString|toString(){}[0]
+    }
+
+    final class Unsupported : us.tractat.kuilt.conformance/PassPlanting { // us.tractat.kuilt.conformance/PassPlanting.Unsupported|null[0]
+        constructor <init>(kotlin/String) // us.tractat.kuilt.conformance/PassPlanting.Unsupported.<init>|<init>(kotlin.String){}[0]
+
+        final val trackingUrl // us.tractat.kuilt.conformance/PassPlanting.Unsupported.trackingUrl|{}trackingUrl[0]
+            final fun <get-trackingUrl>(): kotlin/String // us.tractat.kuilt.conformance/PassPlanting.Unsupported.trackingUrl.<get-trackingUrl>|<get-trackingUrl>(){}[0]
+
+        final fun component1(): kotlin/String // us.tractat.kuilt.conformance/PassPlanting.Unsupported.component1|component1(){}[0]
+        final fun copy(kotlin/String = ...): us.tractat.kuilt.conformance/PassPlanting.Unsupported // us.tractat.kuilt.conformance/PassPlanting.Unsupported.copy|copy(kotlin.String){}[0]
+        final fun equals(kotlin/Any?): kotlin/Boolean // us.tractat.kuilt.conformance/PassPlanting.Unsupported.equals|equals(kotlin.Any?){}[0]
+        final fun hashCode(): kotlin/Int // us.tractat.kuilt.conformance/PassPlanting.Unsupported.hashCode|hashCode(){}[0]
+        final fun toString(): kotlin/String // us.tractat.kuilt.conformance/PassPlanting.Unsupported.toString|toString(){}[0]
+    }
+}
+
+sealed interface us.tractat.kuilt.conformance/PersonaFixture { // us.tractat.kuilt.conformance/PersonaFixture|null[0]
+    final class Supported : us.tractat.kuilt.conformance/PersonaFixture { // us.tractat.kuilt.conformance/PersonaFixture.Supported|null[0]
+        constructor <init>(us.tractat.kuilt.conformance/PersonaHarness) // us.tractat.kuilt.conformance/PersonaFixture.Supported.<init>|<init>(us.tractat.kuilt.conformance.PersonaHarness){}[0]
+
+        final val harness // us.tractat.kuilt.conformance/PersonaFixture.Supported.harness|{}harness[0]
+            final fun <get-harness>(): us.tractat.kuilt.conformance/PersonaHarness // us.tractat.kuilt.conformance/PersonaFixture.Supported.harness.<get-harness>|<get-harness>(){}[0]
+
+        final fun component1(): us.tractat.kuilt.conformance/PersonaHarness // us.tractat.kuilt.conformance/PersonaFixture.Supported.component1|component1(){}[0]
+        final fun copy(us.tractat.kuilt.conformance/PersonaHarness = ...): us.tractat.kuilt.conformance/PersonaFixture.Supported // us.tractat.kuilt.conformance/PersonaFixture.Supported.copy|copy(us.tractat.kuilt.conformance.PersonaHarness){}[0]
+        final fun equals(kotlin/Any?): kotlin/Boolean // us.tractat.kuilt.conformance/PersonaFixture.Supported.equals|equals(kotlin.Any?){}[0]
+        final fun hashCode(): kotlin/Int // us.tractat.kuilt.conformance/PersonaFixture.Supported.hashCode|hashCode(){}[0]
+        final fun toString(): kotlin/String // us.tractat.kuilt.conformance/PersonaFixture.Supported.toString|toString(){}[0]
+    }
+
+    final class Unsupported : us.tractat.kuilt.conformance/PersonaFixture { // us.tractat.kuilt.conformance/PersonaFixture.Unsupported|null[0]
+        constructor <init>(kotlin/String) // us.tractat.kuilt.conformance/PersonaFixture.Unsupported.<init>|<init>(kotlin.String){}[0]
+
+        final val trackingUrl // us.tractat.kuilt.conformance/PersonaFixture.Unsupported.trackingUrl|{}trackingUrl[0]
+            final fun <get-trackingUrl>(): kotlin/String // us.tractat.kuilt.conformance/PersonaFixture.Unsupported.trackingUrl.<get-trackingUrl>|<get-trackingUrl>(){}[0]
+
+        final fun component1(): kotlin/String // us.tractat.kuilt.conformance/PersonaFixture.Unsupported.component1|component1(){}[0]
+        final fun copy(kotlin/String = ...): us.tractat.kuilt.conformance/PersonaFixture.Unsupported // us.tractat.kuilt.conformance/PersonaFixture.Unsupported.copy|copy(kotlin.String){}[0]
+        final fun equals(kotlin/Any?): kotlin/Boolean // us.tractat.kuilt.conformance/PersonaFixture.Unsupported.equals|equals(kotlin.Any?){}[0]
+        final fun hashCode(): kotlin/Int // us.tractat.kuilt.conformance/PersonaFixture.Unsupported.hashCode|hashCode(){}[0]
+        final fun toString(): kotlin/String // us.tractat.kuilt.conformance/PersonaFixture.Unsupported.toString|toString(){}[0]
+    }
+}
+
+sealed interface us.tractat.kuilt.conformance/RenewalLoss { // us.tractat.kuilt.conformance/RenewalLoss|null[0]
+    final class Supported : us.tractat.kuilt.conformance/RenewalLoss { // us.tractat.kuilt.conformance/RenewalLoss.Supported|null[0]
+        constructor <init>(us.tractat.kuilt.conformance/RenewalLossRig) // us.tractat.kuilt.conformance/RenewalLoss.Supported.<init>|<init>(us.tractat.kuilt.conformance.RenewalLossRig){}[0]
+
+        final val rig // us.tractat.kuilt.conformance/RenewalLoss.Supported.rig|{}rig[0]
+            final fun <get-rig>(): us.tractat.kuilt.conformance/RenewalLossRig // us.tractat.kuilt.conformance/RenewalLoss.Supported.rig.<get-rig>|<get-rig>(){}[0]
+
+        final fun component1(): us.tractat.kuilt.conformance/RenewalLossRig // us.tractat.kuilt.conformance/RenewalLoss.Supported.component1|component1(){}[0]
+        final fun copy(us.tractat.kuilt.conformance/RenewalLossRig = ...): us.tractat.kuilt.conformance/RenewalLoss.Supported // us.tractat.kuilt.conformance/RenewalLoss.Supported.copy|copy(us.tractat.kuilt.conformance.RenewalLossRig){}[0]
+        final fun equals(kotlin/Any?): kotlin/Boolean // us.tractat.kuilt.conformance/RenewalLoss.Supported.equals|equals(kotlin.Any?){}[0]
+        final fun hashCode(): kotlin/Int // us.tractat.kuilt.conformance/RenewalLoss.Supported.hashCode|hashCode(){}[0]
+        final fun toString(): kotlin/String // us.tractat.kuilt.conformance/RenewalLoss.Supported.toString|toString(){}[0]
+    }
+
+    final class Unsupported : us.tractat.kuilt.conformance/RenewalLoss { // us.tractat.kuilt.conformance/RenewalLoss.Unsupported|null[0]
+        constructor <init>(kotlin/String) // us.tractat.kuilt.conformance/RenewalLoss.Unsupported.<init>|<init>(kotlin.String){}[0]
+
+        final val trackingUrl // us.tractat.kuilt.conformance/RenewalLoss.Unsupported.trackingUrl|{}trackingUrl[0]
+            final fun <get-trackingUrl>(): kotlin/String // us.tractat.kuilt.conformance/RenewalLoss.Unsupported.trackingUrl.<get-trackingUrl>|<get-trackingUrl>(){}[0]
+
+        final fun component1(): kotlin/String // us.tractat.kuilt.conformance/RenewalLoss.Unsupported.component1|component1(){}[0]
+        final fun copy(kotlin/String = ...): us.tractat.kuilt.conformance/RenewalLoss.Unsupported // us.tractat.kuilt.conformance/RenewalLoss.Unsupported.copy|copy(kotlin.String){}[0]
+        final fun equals(kotlin/Any?): kotlin/Boolean // us.tractat.kuilt.conformance/RenewalLoss.Unsupported.equals|equals(kotlin.Any?){}[0]
+        final fun hashCode(): kotlin/Int // us.tractat.kuilt.conformance/RenewalLoss.Unsupported.hashCode|hashCode(){}[0]
+        final fun toString(): kotlin/String // us.tractat.kuilt.conformance/RenewalLoss.Unsupported.toString|toString(){}[0]
+    }
+}
+
 sealed interface us.tractat.kuilt.conformance/RestartFixture { // us.tractat.kuilt.conformance/RestartFixture|null[0]
     abstract val store // us.tractat.kuilt.conformance/RestartFixture.store|{}store[0]
         abstract fun <get-store>(): us.tractat.kuilt.store/DurableStore // us.tractat.kuilt.conformance/RestartFixture.store.<get-store>|<get-store>(){}[0]
@@ -232,6 +485,90 @@ sealed interface us.tractat.kuilt.conformance/RestartFixture { // us.tractat.kui
 
         final val store // us.tractat.kuilt.conformance/RestartFixture.KeepsNothing.store|{}store[0]
             final fun <get-store>(): us.tractat.kuilt.store/DurableStore // us.tractat.kuilt.conformance/RestartFixture.KeepsNothing.store.<get-store>|<get-store>(){}[0]
+    }
+}
+
+sealed interface us.tractat.kuilt.conformance/ReturnFixture { // us.tractat.kuilt.conformance/ReturnFixture|null[0]
+    final class Supported : us.tractat.kuilt.conformance/ReturnFixture { // us.tractat.kuilt.conformance/ReturnFixture.Supported|null[0]
+        constructor <init>(us.tractat.kuilt.conformance/ReturnHarness) // us.tractat.kuilt.conformance/ReturnFixture.Supported.<init>|<init>(us.tractat.kuilt.conformance.ReturnHarness){}[0]
+
+        final val harness // us.tractat.kuilt.conformance/ReturnFixture.Supported.harness|{}harness[0]
+            final fun <get-harness>(): us.tractat.kuilt.conformance/ReturnHarness // us.tractat.kuilt.conformance/ReturnFixture.Supported.harness.<get-harness>|<get-harness>(){}[0]
+
+        final fun component1(): us.tractat.kuilt.conformance/ReturnHarness // us.tractat.kuilt.conformance/ReturnFixture.Supported.component1|component1(){}[0]
+        final fun copy(us.tractat.kuilt.conformance/ReturnHarness = ...): us.tractat.kuilt.conformance/ReturnFixture.Supported // us.tractat.kuilt.conformance/ReturnFixture.Supported.copy|copy(us.tractat.kuilt.conformance.ReturnHarness){}[0]
+        final fun equals(kotlin/Any?): kotlin/Boolean // us.tractat.kuilt.conformance/ReturnFixture.Supported.equals|equals(kotlin.Any?){}[0]
+        final fun hashCode(): kotlin/Int // us.tractat.kuilt.conformance/ReturnFixture.Supported.hashCode|hashCode(){}[0]
+        final fun toString(): kotlin/String // us.tractat.kuilt.conformance/ReturnFixture.Supported.toString|toString(){}[0]
+    }
+
+    final class Unsupported : us.tractat.kuilt.conformance/ReturnFixture { // us.tractat.kuilt.conformance/ReturnFixture.Unsupported|null[0]
+        constructor <init>(kotlin/String) // us.tractat.kuilt.conformance/ReturnFixture.Unsupported.<init>|<init>(kotlin.String){}[0]
+
+        final val trackingUrl // us.tractat.kuilt.conformance/ReturnFixture.Unsupported.trackingUrl|{}trackingUrl[0]
+            final fun <get-trackingUrl>(): kotlin/String // us.tractat.kuilt.conformance/ReturnFixture.Unsupported.trackingUrl.<get-trackingUrl>|<get-trackingUrl>(){}[0]
+
+        final fun component1(): kotlin/String // us.tractat.kuilt.conformance/ReturnFixture.Unsupported.component1|component1(){}[0]
+        final fun copy(kotlin/String = ...): us.tractat.kuilt.conformance/ReturnFixture.Unsupported // us.tractat.kuilt.conformance/ReturnFixture.Unsupported.copy|copy(kotlin.String){}[0]
+        final fun equals(kotlin/Any?): kotlin/Boolean // us.tractat.kuilt.conformance/ReturnFixture.Unsupported.equals|equals(kotlin.Any?){}[0]
+        final fun hashCode(): kotlin/Int // us.tractat.kuilt.conformance/ReturnFixture.Unsupported.hashCode|hashCode(){}[0]
+        final fun toString(): kotlin/String // us.tractat.kuilt.conformance/ReturnFixture.Unsupported.toString|toString(){}[0]
+    }
+}
+
+sealed interface us.tractat.kuilt.conformance/ReusedIdLaunch { // us.tractat.kuilt.conformance/ReusedIdLaunch|null[0]
+    final class Supported : us.tractat.kuilt.conformance/ReusedIdLaunch { // us.tractat.kuilt.conformance/ReusedIdLaunch.Supported|null[0]
+        constructor <init>(us.tractat.kuilt.conformance/ReusedIdRig) // us.tractat.kuilt.conformance/ReusedIdLaunch.Supported.<init>|<init>(us.tractat.kuilt.conformance.ReusedIdRig){}[0]
+
+        final val rig // us.tractat.kuilt.conformance/ReusedIdLaunch.Supported.rig|{}rig[0]
+            final fun <get-rig>(): us.tractat.kuilt.conformance/ReusedIdRig // us.tractat.kuilt.conformance/ReusedIdLaunch.Supported.rig.<get-rig>|<get-rig>(){}[0]
+
+        final fun component1(): us.tractat.kuilt.conformance/ReusedIdRig // us.tractat.kuilt.conformance/ReusedIdLaunch.Supported.component1|component1(){}[0]
+        final fun copy(us.tractat.kuilt.conformance/ReusedIdRig = ...): us.tractat.kuilt.conformance/ReusedIdLaunch.Supported // us.tractat.kuilt.conformance/ReusedIdLaunch.Supported.copy|copy(us.tractat.kuilt.conformance.ReusedIdRig){}[0]
+        final fun equals(kotlin/Any?): kotlin/Boolean // us.tractat.kuilt.conformance/ReusedIdLaunch.Supported.equals|equals(kotlin.Any?){}[0]
+        final fun hashCode(): kotlin/Int // us.tractat.kuilt.conformance/ReusedIdLaunch.Supported.hashCode|hashCode(){}[0]
+        final fun toString(): kotlin/String // us.tractat.kuilt.conformance/ReusedIdLaunch.Supported.toString|toString(){}[0]
+    }
+
+    final class Unsupported : us.tractat.kuilt.conformance/ReusedIdLaunch { // us.tractat.kuilt.conformance/ReusedIdLaunch.Unsupported|null[0]
+        constructor <init>(kotlin/String) // us.tractat.kuilt.conformance/ReusedIdLaunch.Unsupported.<init>|<init>(kotlin.String){}[0]
+
+        final val trackingUrl // us.tractat.kuilt.conformance/ReusedIdLaunch.Unsupported.trackingUrl|{}trackingUrl[0]
+            final fun <get-trackingUrl>(): kotlin/String // us.tractat.kuilt.conformance/ReusedIdLaunch.Unsupported.trackingUrl.<get-trackingUrl>|<get-trackingUrl>(){}[0]
+
+        final fun component1(): kotlin/String // us.tractat.kuilt.conformance/ReusedIdLaunch.Unsupported.component1|component1(){}[0]
+        final fun copy(kotlin/String = ...): us.tractat.kuilt.conformance/ReusedIdLaunch.Unsupported // us.tractat.kuilt.conformance/ReusedIdLaunch.Unsupported.copy|copy(kotlin.String){}[0]
+        final fun equals(kotlin/Any?): kotlin/Boolean // us.tractat.kuilt.conformance/ReusedIdLaunch.Unsupported.equals|equals(kotlin.Any?){}[0]
+        final fun hashCode(): kotlin/Int // us.tractat.kuilt.conformance/ReusedIdLaunch.Unsupported.hashCode|hashCode(){}[0]
+        final fun toString(): kotlin/String // us.tractat.kuilt.conformance/ReusedIdLaunch.Unsupported.toString|toString(){}[0]
+    }
+}
+
+sealed interface us.tractat.kuilt.conformance/TwoPersonaCapture { // us.tractat.kuilt.conformance/TwoPersonaCapture|null[0]
+    final class Supported : us.tractat.kuilt.conformance/TwoPersonaCapture { // us.tractat.kuilt.conformance/TwoPersonaCapture.Supported|null[0]
+        constructor <init>(us.tractat.kuilt.conformance/TwoPersonaRig) // us.tractat.kuilt.conformance/TwoPersonaCapture.Supported.<init>|<init>(us.tractat.kuilt.conformance.TwoPersonaRig){}[0]
+
+        final val rig // us.tractat.kuilt.conformance/TwoPersonaCapture.Supported.rig|{}rig[0]
+            final fun <get-rig>(): us.tractat.kuilt.conformance/TwoPersonaRig // us.tractat.kuilt.conformance/TwoPersonaCapture.Supported.rig.<get-rig>|<get-rig>(){}[0]
+
+        final fun component1(): us.tractat.kuilt.conformance/TwoPersonaRig // us.tractat.kuilt.conformance/TwoPersonaCapture.Supported.component1|component1(){}[0]
+        final fun copy(us.tractat.kuilt.conformance/TwoPersonaRig = ...): us.tractat.kuilt.conformance/TwoPersonaCapture.Supported // us.tractat.kuilt.conformance/TwoPersonaCapture.Supported.copy|copy(us.tractat.kuilt.conformance.TwoPersonaRig){}[0]
+        final fun equals(kotlin/Any?): kotlin/Boolean // us.tractat.kuilt.conformance/TwoPersonaCapture.Supported.equals|equals(kotlin.Any?){}[0]
+        final fun hashCode(): kotlin/Int // us.tractat.kuilt.conformance/TwoPersonaCapture.Supported.hashCode|hashCode(){}[0]
+        final fun toString(): kotlin/String // us.tractat.kuilt.conformance/TwoPersonaCapture.Supported.toString|toString(){}[0]
+    }
+
+    final class Unsupported : us.tractat.kuilt.conformance/TwoPersonaCapture { // us.tractat.kuilt.conformance/TwoPersonaCapture.Unsupported|null[0]
+        constructor <init>(kotlin/String) // us.tractat.kuilt.conformance/TwoPersonaCapture.Unsupported.<init>|<init>(kotlin.String){}[0]
+
+        final val trackingUrl // us.tractat.kuilt.conformance/TwoPersonaCapture.Unsupported.trackingUrl|{}trackingUrl[0]
+            final fun <get-trackingUrl>(): kotlin/String // us.tractat.kuilt.conformance/TwoPersonaCapture.Unsupported.trackingUrl.<get-trackingUrl>|<get-trackingUrl>(){}[0]
+
+        final fun component1(): kotlin/String // us.tractat.kuilt.conformance/TwoPersonaCapture.Unsupported.component1|component1(){}[0]
+        final fun copy(kotlin/String = ...): us.tractat.kuilt.conformance/TwoPersonaCapture.Unsupported // us.tractat.kuilt.conformance/TwoPersonaCapture.Unsupported.copy|copy(kotlin.String){}[0]
+        final fun equals(kotlin/Any?): kotlin/Boolean // us.tractat.kuilt.conformance/TwoPersonaCapture.Unsupported.equals|equals(kotlin.Any?){}[0]
+        final fun hashCode(): kotlin/Int // us.tractat.kuilt.conformance/TwoPersonaCapture.Unsupported.hashCode|hashCode(){}[0]
+        final fun toString(): kotlin/String // us.tractat.kuilt.conformance/TwoPersonaCapture.Unsupported.toString|toString(){}[0]
     }
 }
 
@@ -283,29 +620,6 @@ abstract class <#A: kotlin/Any?> us.tractat.kuilt.conformance/DurableStoreFilena
 
     // Targets: [wasmJs]
     final fun theLegacyOverlapACaseFoldingFilesystemExposesIsExactlyTheDocumentedOne(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/DurableStoreFilenameConformanceSuite.theLegacyOverlapACaseFoldingFilesystemExposesIsExactlyTheDocumentedOne|theLegacyOverlapACaseFoldingFilesystemExposesIsExactlyTheDocumentedOne(){}[0]
-}
-
-abstract class <#A: us.tractat.kuilt.crdt/Quilted<#A>> us.tractat.kuilt.conformance.lattice/CompactableLatticeLawSuite : us.tractat.kuilt.conformance.lattice/LatticeLawSuite<#A> { // us.tractat.kuilt.conformance.lattice/CompactableLatticeLawSuite|null[0]
-    constructor <init>() // us.tractat.kuilt.conformance.lattice/CompactableLatticeLawSuite.<init>|<init>(){}[0]
-
-    abstract val compactionFloors // us.tractat.kuilt.conformance.lattice/CompactableLatticeLawSuite.compactionFloors|{}compactionFloors[0]
-        abstract fun <get-compactionFloors>(): us.tractat.kuilt.conformance.lattice/CompactionFloors // us.tractat.kuilt.conformance.lattice/CompactableLatticeLawSuite.compactionFloors.<get-compactionFloors>|<get-compactionFloors>(){}[0]
-
-    final fun compactionIsReachedAndBigEnoughToDiscriminate() // us.tractat.kuilt.conformance.lattice/CompactableLatticeLawSuite.compactionIsReachedAndBigEnoughToDiscriminate|compactionIsReachedAndBigEnoughToDiscriminate(){}[0]
-}
-
-abstract class <#A: us.tractat.kuilt.crdt/Quilted<#A>> us.tractat.kuilt.conformance.lattice/LatticeLawSuite { // us.tractat.kuilt.conformance.lattice/LatticeLawSuite|null[0]
-    constructor <init>() // us.tractat.kuilt.conformance.lattice/LatticeLawSuite.<init>|<init>(){}[0]
-
-    abstract fun newHarness(): us.tractat.kuilt.conformance.lattice/LatticeLawHarness<#A> // us.tractat.kuilt.conformance.lattice/LatticeLawSuite.newHarness|newHarness(){}[0]
-    final fun associativeJoinLawsHoldOverEveryShortWord() // us.tractat.kuilt.conformance.lattice/LatticeLawSuite.associativeJoinLawsHoldOverEveryShortWord|associativeJoinLawsHoldOverEveryShortWord(){}[0]
-    final fun associativeJoinLawsHoldOverLowerSeeds() // us.tractat.kuilt.conformance.lattice/LatticeLawSuite.associativeJoinLawsHoldOverLowerSeeds|associativeJoinLawsHoldOverLowerSeeds(){}[0]
-    final fun associativeJoinLawsHoldOverUpperSeeds() // us.tractat.kuilt.conformance.lattice/LatticeLawSuite.associativeJoinLawsHoldOverUpperSeeds|associativeJoinLawsHoldOverUpperSeeds(){}[0]
-    final fun convergesAcrossSeeds() // us.tractat.kuilt.conformance.lattice/LatticeLawSuite.convergesAcrossSeeds|convergesAcrossSeeds(){}[0]
-    final fun convergesAtSeedZero() // us.tractat.kuilt.conformance.lattice/LatticeLawSuite.convergesAtSeedZero|convergesAtSeedZero(){}[0]
-    final fun decodedStateJoinsIdenticallyToTheOriginal() // us.tractat.kuilt.conformance.lattice/LatticeLawSuite.decodedStateJoinsIdenticallyToTheOriginal|decodedStateJoinsIdenticallyToTheOriginal(){}[0]
-    final fun generatorIsNotVacuous() // us.tractat.kuilt.conformance.lattice/LatticeLawSuite.generatorIsNotVacuous|generatorIsNotVacuous(){}[0]
-    final fun joinCommutesAbsorbsAndIsIdempotent() // us.tractat.kuilt.conformance.lattice/LatticeLawSuite.joinCommutesAbsorbsAndIsIdempotent|joinCommutesAbsorbsAndIsIdempotent(){}[0]
 }
 
 abstract class <#A: us.tractat.kuilt.crdt/Quilted<#A>> us.tractat.kuilt.conformance/QuiltedConformanceSuite { // us.tractat.kuilt.conformance/QuiltedConformanceSuite|null[0]
@@ -380,6 +694,162 @@ abstract class us.tractat.kuilt.conformance/ConnectionSendConformanceSuite { // 
     final fun sendIntoADeadLinkLeavesACancelledCallerCancelled(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/ConnectionSendConformanceSuite.sendIntoADeadLinkLeavesACancelledCallerCancelled|sendIntoADeadLinkLeavesACancelledCallerCancelled(){}[0]
 }
 
+abstract class us.tractat.kuilt.conformance/DeviceKeyStoreConformanceSuite : us.tractat.kuilt.conformance/PersonaKeyStoreConformanceSuite { // us.tractat.kuilt.conformance/DeviceKeyStoreConformanceSuite|null[0]
+    constructor <init>() // us.tractat.kuilt.conformance/DeviceKeyStoreConformanceSuite.<init>|<init>(){}[0]
+
+    abstract suspend fun newFixture(): us.tractat.kuilt.conformance/DeviceKeyStoreFixture // us.tractat.kuilt.conformance/DeviceKeyStoreConformanceSuite.newFixture|newFixture(){}[0]
+
+    // Targets: [apple]
+    final fun aClearedKeyStartsAsANewDevice() // us.tractat.kuilt.conformance/DeviceKeyStoreConformanceSuite.aClearedKeyStartsAsANewDevice|aClearedKeyStartsAsANewDevice(){}[0]
+
+    // Targets: [apple]
+    final fun aCorruptKeyIsReplacedNotFatal() // us.tractat.kuilt.conformance/DeviceKeyStoreConformanceSuite.aCorruptKeyIsReplacedNotFatal|aCorruptKeyIsReplacedNotFatal(){}[0]
+
+    // Targets: [apple]
+    final fun aForgetRacingAFirstKeyLeavesTheStoreConsistent() // us.tractat.kuilt.conformance/DeviceKeyStoreConformanceSuite.aForgetRacingAFirstKeyLeavesTheStoreConsistent|aForgetRacingAFirstKeyLeavesTheStoreConsistent(){}[0]
+
+    // Targets: [apple]
+    final fun aForgottenStoreIsAStrangerAfterARestart() // us.tractat.kuilt.conformance/DeviceKeyStoreConformanceSuite.aForgottenStoreIsAStrangerAfterARestart|aForgottenStoreIsAStrangerAfterARestart(){}[0]
+
+    // Targets: [apple]
+    final fun aForgottenStoreIsAStrangerAtOnce() // us.tractat.kuilt.conformance/DeviceKeyStoreConformanceSuite.aForgottenStoreIsAStrangerAtOnce|aForgottenStoreIsAStrangerAtOnce(){}[0]
+
+    // Targets: [apple]
+    final fun aFreshPassReplacesOneDatedBeyondTheAllowance() // us.tractat.kuilt.conformance/DeviceKeyStoreConformanceSuite.aFreshPassReplacesOneDatedBeyondTheAllowance|aFreshPassReplacesOneDatedBeyondTheAllowance(){}[0]
+
+    // Targets: [apple]
+    final fun aFreshPassReplacesOnlyItsOwnSubjectsPostDatedPass() // us.tractat.kuilt.conformance/DeviceKeyStoreConformanceSuite.aFreshPassReplacesOnlyItsOwnSubjectsPostDatedPass|aFreshPassReplacesOnlyItsOwnSubjectsPostDatedPass(){}[0]
+
+    // Targets: [apple]
+    final fun aKeyIsMadeOnceAndSignsUnderItsOwnName() // us.tractat.kuilt.conformance/DeviceKeyStoreConformanceSuite.aKeyIsMadeOnceAndSignsUnderItsOwnName|aKeyIsMadeOnceAndSignsUnderItsOwnName(){}[0]
+
+    // Targets: [apple]
+    final fun aKeyThatFailsItsSelfTestIsReplaced() // us.tractat.kuilt.conformance/DeviceKeyStoreConformanceSuite.aKeyThatFailsItsSelfTestIsReplaced|aKeyThatFailsItsSelfTestIsReplaced(){}[0]
+
+    // Targets: [apple]
+    final fun aRestartKeepsTheKeyOrForgetsIt() // us.tractat.kuilt.conformance/DeviceKeyStoreConformanceSuite.aRestartKeepsTheKeyOrForgetsIt|aRestartKeepsTheKeyOrForgetsIt(){}[0]
+
+    // Targets: [apple]
+    final fun anInterruptedKeyWriteLeavesTheStoreReadable() // us.tractat.kuilt.conformance/DeviceKeyStoreConformanceSuite.anInterruptedKeyWriteLeavesTheStoreReadable|anInterruptedKeyWriteLeavesTheStoreReadable(){}[0]
+
+    // Targets: [apple]
+    final fun anOlderRenewalNeverDisplacesTheHeldPass() // us.tractat.kuilt.conformance/DeviceKeyStoreConformanceSuite.anOlderRenewalNeverDisplacesTheHeldPass|anOlderRenewalNeverDisplacesTheHeldPass(){}[0]
+
+    // Targets: [apple]
+    final fun anUnreadableKeyIsRefusedNotReplaced() // us.tractat.kuilt.conformance/DeviceKeyStoreConformanceSuite.anUnreadableKeyIsRefusedNotReplaced|anUnreadableKeyIsRefusedNotReplaced(){}[0]
+
+    // Targets: [apple]
+    final fun concurrentFirstCallsAgreeOnOneKey() // us.tractat.kuilt.conformance/DeviceKeyStoreConformanceSuite.concurrentFirstCallsAgreeOnOneKey|concurrentFirstCallsAgreeOnOneKey(){}[0]
+
+    // Targets: [apple]
+    final fun corruptGrantsAreDroppedNotFatal() // us.tractat.kuilt.conformance/DeviceKeyStoreConformanceSuite.corruptGrantsAreDroppedNotFatal|corruptGrantsAreDroppedNotFatal(){}[0]
+
+    // Targets: [apple]
+    final fun distinctFixturesAreDistinctDevices() // us.tractat.kuilt.conformance/DeviceKeyStoreConformanceSuite.distinctFixturesAreDistinctDevices|distinctFixturesAreDistinctDevices(){}[0]
+
+    // Targets: [apple]
+    final fun forgetErasesPersonaPasses() // us.tractat.kuilt.conformance/DeviceKeyStoreConformanceSuite.forgetErasesPersonaPasses|forgetErasesPersonaPasses(){}[0]
+
+    // Targets: [apple]
+    final fun forgetGrantsErasesOnlyThePassesNamingThePersona() // us.tractat.kuilt.conformance/DeviceKeyStoreConformanceSuite.forgetGrantsErasesOnlyThePassesNamingThePersona|forgetGrantsErasesOnlyThePassesNamingThePersona(){}[0]
+
+    // Targets: [apple]
+    final fun forgettingTwiceIsHarmless() // us.tractat.kuilt.conformance/DeviceKeyStoreConformanceSuite.forgettingTwiceIsHarmless|forgettingTwiceIsHarmless(){}[0]
+
+    // Targets: [apple]
+    final fun grantsSurviveARestartOrAreForgotten() // us.tractat.kuilt.conformance/DeviceKeyStoreConformanceSuite.grantsSurviveARestartOrAreForgotten|grantsSurviveARestartOrAreForgotten(){}[0]
+
+    // Targets: [apple]
+    final fun keepingAPassDropsTheHeldPassesThatHaveRunOut() // us.tractat.kuilt.conformance/DeviceKeyStoreConformanceSuite.keepingAPassDropsTheHeldPassesThatHaveRunOut|keepingAPassDropsTheHeldPassesThatHaveRunOut(){}[0]
+
+    // Targets: [apple]
+    final fun keepsTheNewestGrantPerIssuerAndScope() // us.tractat.kuilt.conformance/DeviceKeyStoreConformanceSuite.keepsTheNewestGrantPerIssuerAndScope|keepsTheNewestGrantPerIssuerAndScope(){}[0]
+
+    // Targets: [apple]
+    final fun keepsTheNewestGrantPerIssuerScopeAndSubject() // us.tractat.kuilt.conformance/DeviceKeyStoreConformanceSuite.keepsTheNewestGrantPerIssuerScopeAndSubject|keepsTheNewestGrantPerIssuerScopeAndSubject(){}[0]
+
+    // Targets: [apple]
+    final fun twoStoresOverOneMediumAreOneDevice() // us.tractat.kuilt.conformance/DeviceKeyStoreConformanceSuite.twoStoresOverOneMediumAreOneDevice|twoStoresOverOneMediumAreOneDevice(){}[0]
+
+    // Targets: [apple]
+    final fun unreadableGrantsAreRefusedNotRewritten() // us.tractat.kuilt.conformance/DeviceKeyStoreConformanceSuite.unreadableGrantsAreRefusedNotRewritten|unreadableGrantsAreRefusedNotRewritten(){}[0]
+
+    // Targets: [wasmJs]
+    final fun aClearedKeyStartsAsANewDevice(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/DeviceKeyStoreConformanceSuite.aClearedKeyStartsAsANewDevice|aClearedKeyStartsAsANewDevice(){}[0]
+
+    // Targets: [wasmJs]
+    final fun aCorruptKeyIsReplacedNotFatal(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/DeviceKeyStoreConformanceSuite.aCorruptKeyIsReplacedNotFatal|aCorruptKeyIsReplacedNotFatal(){}[0]
+
+    // Targets: [wasmJs]
+    final fun aForgetRacingAFirstKeyLeavesTheStoreConsistent(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/DeviceKeyStoreConformanceSuite.aForgetRacingAFirstKeyLeavesTheStoreConsistent|aForgetRacingAFirstKeyLeavesTheStoreConsistent(){}[0]
+
+    // Targets: [wasmJs]
+    final fun aForgottenStoreIsAStrangerAfterARestart(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/DeviceKeyStoreConformanceSuite.aForgottenStoreIsAStrangerAfterARestart|aForgottenStoreIsAStrangerAfterARestart(){}[0]
+
+    // Targets: [wasmJs]
+    final fun aForgottenStoreIsAStrangerAtOnce(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/DeviceKeyStoreConformanceSuite.aForgottenStoreIsAStrangerAtOnce|aForgottenStoreIsAStrangerAtOnce(){}[0]
+
+    // Targets: [wasmJs]
+    final fun aFreshPassReplacesOneDatedBeyondTheAllowance(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/DeviceKeyStoreConformanceSuite.aFreshPassReplacesOneDatedBeyondTheAllowance|aFreshPassReplacesOneDatedBeyondTheAllowance(){}[0]
+
+    // Targets: [wasmJs]
+    final fun aFreshPassReplacesOnlyItsOwnSubjectsPostDatedPass(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/DeviceKeyStoreConformanceSuite.aFreshPassReplacesOnlyItsOwnSubjectsPostDatedPass|aFreshPassReplacesOnlyItsOwnSubjectsPostDatedPass(){}[0]
+
+    // Targets: [wasmJs]
+    final fun aKeyIsMadeOnceAndSignsUnderItsOwnName(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/DeviceKeyStoreConformanceSuite.aKeyIsMadeOnceAndSignsUnderItsOwnName|aKeyIsMadeOnceAndSignsUnderItsOwnName(){}[0]
+
+    // Targets: [wasmJs]
+    final fun aKeyThatFailsItsSelfTestIsReplaced(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/DeviceKeyStoreConformanceSuite.aKeyThatFailsItsSelfTestIsReplaced|aKeyThatFailsItsSelfTestIsReplaced(){}[0]
+
+    // Targets: [wasmJs]
+    final fun aRestartKeepsTheKeyOrForgetsIt(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/DeviceKeyStoreConformanceSuite.aRestartKeepsTheKeyOrForgetsIt|aRestartKeepsTheKeyOrForgetsIt(){}[0]
+
+    // Targets: [wasmJs]
+    final fun anInterruptedKeyWriteLeavesTheStoreReadable(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/DeviceKeyStoreConformanceSuite.anInterruptedKeyWriteLeavesTheStoreReadable|anInterruptedKeyWriteLeavesTheStoreReadable(){}[0]
+
+    // Targets: [wasmJs]
+    final fun anOlderRenewalNeverDisplacesTheHeldPass(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/DeviceKeyStoreConformanceSuite.anOlderRenewalNeverDisplacesTheHeldPass|anOlderRenewalNeverDisplacesTheHeldPass(){}[0]
+
+    // Targets: [wasmJs]
+    final fun anUnreadableKeyIsRefusedNotReplaced(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/DeviceKeyStoreConformanceSuite.anUnreadableKeyIsRefusedNotReplaced|anUnreadableKeyIsRefusedNotReplaced(){}[0]
+
+    // Targets: [wasmJs]
+    final fun concurrentFirstCallsAgreeOnOneKey(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/DeviceKeyStoreConformanceSuite.concurrentFirstCallsAgreeOnOneKey|concurrentFirstCallsAgreeOnOneKey(){}[0]
+
+    // Targets: [wasmJs]
+    final fun corruptGrantsAreDroppedNotFatal(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/DeviceKeyStoreConformanceSuite.corruptGrantsAreDroppedNotFatal|corruptGrantsAreDroppedNotFatal(){}[0]
+
+    // Targets: [wasmJs]
+    final fun distinctFixturesAreDistinctDevices(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/DeviceKeyStoreConformanceSuite.distinctFixturesAreDistinctDevices|distinctFixturesAreDistinctDevices(){}[0]
+
+    // Targets: [wasmJs]
+    final fun forgetErasesPersonaPasses(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/DeviceKeyStoreConformanceSuite.forgetErasesPersonaPasses|forgetErasesPersonaPasses(){}[0]
+
+    // Targets: [wasmJs]
+    final fun forgetGrantsErasesOnlyThePassesNamingThePersona(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/DeviceKeyStoreConformanceSuite.forgetGrantsErasesOnlyThePassesNamingThePersona|forgetGrantsErasesOnlyThePassesNamingThePersona(){}[0]
+
+    // Targets: [wasmJs]
+    final fun forgettingTwiceIsHarmless(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/DeviceKeyStoreConformanceSuite.forgettingTwiceIsHarmless|forgettingTwiceIsHarmless(){}[0]
+
+    // Targets: [wasmJs]
+    final fun grantsSurviveARestartOrAreForgotten(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/DeviceKeyStoreConformanceSuite.grantsSurviveARestartOrAreForgotten|grantsSurviveARestartOrAreForgotten(){}[0]
+
+    // Targets: [wasmJs]
+    final fun keepingAPassDropsTheHeldPassesThatHaveRunOut(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/DeviceKeyStoreConformanceSuite.keepingAPassDropsTheHeldPassesThatHaveRunOut|keepingAPassDropsTheHeldPassesThatHaveRunOut(){}[0]
+
+    // Targets: [wasmJs]
+    final fun keepsTheNewestGrantPerIssuerAndScope(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/DeviceKeyStoreConformanceSuite.keepsTheNewestGrantPerIssuerAndScope|keepsTheNewestGrantPerIssuerAndScope(){}[0]
+
+    // Targets: [wasmJs]
+    final fun keepsTheNewestGrantPerIssuerScopeAndSubject(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/DeviceKeyStoreConformanceSuite.keepsTheNewestGrantPerIssuerScopeAndSubject|keepsTheNewestGrantPerIssuerScopeAndSubject(){}[0]
+
+    // Targets: [wasmJs]
+    final fun twoStoresOverOneMediumAreOneDevice(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/DeviceKeyStoreConformanceSuite.twoStoresOverOneMediumAreOneDevice|twoStoresOverOneMediumAreOneDevice(){}[0]
+
+    // Targets: [wasmJs]
+    final fun unreadableGrantsAreRefusedNotRewritten(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/DeviceKeyStoreConformanceSuite.unreadableGrantsAreRefusedNotRewritten|unreadableGrantsAreRefusedNotRewritten(){}[0]
+}
+
 abstract class us.tractat.kuilt.conformance/DiscoverySourceConformanceSuite { // us.tractat.kuilt.conformance/DiscoverySourceConformanceSuite|null[0]
     constructor <init>() // us.tractat.kuilt.conformance/DiscoverySourceConformanceSuite.<init>|<init>(){}[0]
 
@@ -419,8 +889,12 @@ abstract class us.tractat.kuilt.conformance/DiscoverySourceConformanceSuite { //
 abstract class us.tractat.kuilt.conformance/DurableStoreConformanceSuite { // us.tractat.kuilt.conformance/DurableStoreConformanceSuite|null[0]
     constructor <init>() // us.tractat.kuilt.conformance/DurableStoreConformanceSuite.<init>|<init>(){}[0]
 
+    abstract suspend fun faultMedium(us.tractat.kuilt.store/DurableStore): us.tractat.kuilt.conformance/MediumFault // us.tractat.kuilt.conformance/DurableStoreConformanceSuite.faultMedium|faultMedium(us.tractat.kuilt.store.DurableStore){}[0]
     abstract suspend fun newStore(): us.tractat.kuilt.store/DurableStore // us.tractat.kuilt.conformance/DurableStoreConformanceSuite.newStore|newStore(){}[0]
     abstract suspend fun restart(us.tractat.kuilt.store/DurableStore): us.tractat.kuilt.conformance/RestartFixture // us.tractat.kuilt.conformance/DurableStoreConformanceSuite.restart|restart(us.tractat.kuilt.store.DurableStore){}[0]
+
+    // Targets: [apple]
+    final fun aDeleteThatFailsThrowsAnException() // us.tractat.kuilt.conformance/DurableStoreConformanceSuite.aDeleteThatFailsThrowsAnException|aDeleteThatFailsThrowsAnException(){}[0]
 
     // Targets: [apple]
     final fun aKeyThatLooksLikeAPathIsJustAKey() // us.tractat.kuilt.conformance/DurableStoreConformanceSuite.aKeyThatLooksLikeAPathIsJustAKey|aKeyThatLooksLikeAPathIsJustAKey(){}[0]
@@ -432,7 +906,13 @@ abstract class us.tractat.kuilt.conformance/DurableStoreConformanceSuite { // us
     final fun aLongKeyIsStillAKey() // us.tractat.kuilt.conformance/DurableStoreConformanceSuite.aLongKeyIsStillAKey|aLongKeyIsStillAKey(){}[0]
 
     // Targets: [apple]
+    final fun aReadThatFailsIsNotAnAbsence() // us.tractat.kuilt.conformance/DurableStoreConformanceSuite.aReadThatFailsIsNotAnAbsence|aReadThatFailsIsNotAnAbsence(){}[0]
+
+    // Targets: [apple]
     final fun aSecondWriteReplacesTheFirstWhole() // us.tractat.kuilt.conformance/DurableStoreConformanceSuite.aSecondWriteReplacesTheFirstWhole|aSecondWriteReplacesTheFirstWhole(){}[0]
+
+    // Targets: [apple]
+    final fun aWriteThatFailsThrowsAnException() // us.tractat.kuilt.conformance/DurableStoreConformanceSuite.aWriteThatFailsThrowsAnException|aWriteThatFailsThrowsAnException(){}[0]
 
     // Targets: [apple]
     final fun anEmptyValueIsAValueAndNotAnAbsence() // us.tractat.kuilt.conformance/DurableStoreConformanceSuite.anEmptyValueIsAValueAndNotAnAbsence|anEmptyValueIsAValueAndNotAnAbsence(){}[0]
@@ -471,6 +951,9 @@ abstract class us.tractat.kuilt.conformance/DurableStoreConformanceSuite { // us
     final fun writtenBytesComeBackExactly() // us.tractat.kuilt.conformance/DurableStoreConformanceSuite.writtenBytesComeBackExactly|writtenBytesComeBackExactly(){}[0]
 
     // Targets: [wasmJs]
+    final fun aDeleteThatFailsThrowsAnException(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/DurableStoreConformanceSuite.aDeleteThatFailsThrowsAnException|aDeleteThatFailsThrowsAnException(){}[0]
+
+    // Targets: [wasmJs]
     final fun aKeyThatLooksLikeAPathIsJustAKey(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/DurableStoreConformanceSuite.aKeyThatLooksLikeAPathIsJustAKey|aKeyThatLooksLikeAPathIsJustAKey(){}[0]
 
     // Targets: [wasmJs]
@@ -480,7 +963,13 @@ abstract class us.tractat.kuilt.conformance/DurableStoreConformanceSuite { // us
     final fun aLongKeyIsStillAKey(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/DurableStoreConformanceSuite.aLongKeyIsStillAKey|aLongKeyIsStillAKey(){}[0]
 
     // Targets: [wasmJs]
+    final fun aReadThatFailsIsNotAnAbsence(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/DurableStoreConformanceSuite.aReadThatFailsIsNotAnAbsence|aReadThatFailsIsNotAnAbsence(){}[0]
+
+    // Targets: [wasmJs]
     final fun aSecondWriteReplacesTheFirstWhole(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/DurableStoreConformanceSuite.aSecondWriteReplacesTheFirstWhole|aSecondWriteReplacesTheFirstWhole(){}[0]
+
+    // Targets: [wasmJs]
+    final fun aWriteThatFailsThrowsAnException(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/DurableStoreConformanceSuite.aWriteThatFailsThrowsAnException|aWriteThatFailsThrowsAnException(){}[0]
 
     // Targets: [wasmJs]
     final fun anEmptyValueIsAValueAndNotAnAbsence(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/DurableStoreConformanceSuite.anEmptyValueIsAValueAndNotAnAbsence|anEmptyValueIsAValueAndNotAnAbsence(){}[0]
@@ -559,6 +1048,82 @@ abstract class us.tractat.kuilt.conformance/MeshConformanceSuite { // us.tractat
 
     // Targets: [wasmJs]
     final fun sendToRoutesToExactlyOnePeer(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/MeshConformanceSuite.sendToRoutesToExactlyOnePeer|sendToRoutesToExactlyOnePeer(){}[0]
+}
+
+abstract class us.tractat.kuilt.conformance/PersonaKeyStoreConformanceSuite { // us.tractat.kuilt.conformance/PersonaKeyStoreConformanceSuite|null[0]
+    abstract suspend fun newPersonaFixture(): us.tractat.kuilt.conformance/PersonaKeyStoreFixture // us.tractat.kuilt.conformance/PersonaKeyStoreConformanceSuite.newPersonaFixture|newPersonaFixture(){}[0]
+
+    // Targets: [apple]
+    final fun concurrentSignNextInOneProcessNeverSharesASeq() // us.tractat.kuilt.conformance/PersonaKeyStoreConformanceSuite.concurrentSignNextInOneProcessNeverSharesASeq|concurrentSignNextInOneProcessNeverSharesASeq(){}[0]
+
+    // Targets: [apple]
+    final fun damagedKeyRecordIsRefusedListedKeptAndForgettable() // us.tractat.kuilt.conformance/PersonaKeyStoreConformanceSuite.damagedKeyRecordIsRefusedListedKeptAndForgettable|damagedKeyRecordIsRefusedListedKeptAndForgettable(){}[0]
+
+    // Targets: [apple]
+    final fun deviceKeyIsUntouchedByPersonaKeys() // us.tractat.kuilt.conformance/PersonaKeyStoreConformanceSuite.deviceKeyIsUntouchedByPersonaKeys|deviceKeyIsUntouchedByPersonaKeys(){}[0]
+
+    // Targets: [apple]
+    final fun failedHeadWriteReturnsNoStatement() // us.tractat.kuilt.conformance/PersonaKeyStoreConformanceSuite.failedHeadWriteReturnsNoStatement|failedHeadWriteReturnsNoStatement(){}[0]
+
+    // Targets: [apple]
+    final fun forgetErasesEveryPersonaKeyAndHead() // us.tractat.kuilt.conformance/PersonaKeyStoreConformanceSuite.forgetErasesEveryPersonaKeyAndHead|forgetErasesEveryPersonaKeyAndHead(){}[0]
+
+    // Targets: [apple]
+    final fun forgettingOneHandleLeavesTheOthers() // us.tractat.kuilt.conformance/PersonaKeyStoreConformanceSuite.forgettingOneHandleLeavesTheOthers|forgettingOneHandleLeavesTheOthers(){}[0]
+
+    // Targets: [apple]
+    final fun headAndKeyRestoreTogether() // us.tractat.kuilt.conformance/PersonaKeyStoreConformanceSuite.headAndKeyRestoreTogether|headAndKeyRestoreTogether(){}[0]
+
+    // Targets: [apple]
+    final fun keyReadsBackAfterReopenAndSignsForTheSameName() // us.tractat.kuilt.conformance/PersonaKeyStoreConformanceSuite.keyReadsBackAfterReopenAndSignsForTheSameName|keyReadsBackAfterReopenAndSignsForTheSameName(){}[0]
+
+    // Targets: [apple]
+    final fun newKeyHasAFreshRandomHandle() // us.tractat.kuilt.conformance/PersonaKeyStoreConformanceSuite.newKeyHasAFreshRandomHandle|newKeyHasAFreshRandomHandle(){}[0]
+
+    // Targets: [apple]
+    final fun sealingKeyIsDistinctFromTheSigningKey() // us.tractat.kuilt.conformance/PersonaKeyStoreConformanceSuite.sealingKeyIsDistinctFromTheSigningKey|sealingKeyIsDistinctFromTheSigningKey(){}[0]
+
+    // Targets: [apple]
+    final fun signNextRefusesALayoutThatIsNotAPersonaStatement() // us.tractat.kuilt.conformance/PersonaKeyStoreConformanceSuite.signNextRefusesALayoutThatIsNotAPersonaStatement|signNextRefusesALayoutThatIsNotAPersonaStatement(){}[0]
+
+    // Targets: [apple]
+    final fun signNextTakesConsecutiveSeqAndChainsPrev() // us.tractat.kuilt.conformance/PersonaKeyStoreConformanceSuite.signNextTakesConsecutiveSeqAndChainsPrev|signNextTakesConsecutiveSeqAndChainsPrev(){}[0]
+
+    // Targets: [wasmJs]
+    final fun concurrentSignNextInOneProcessNeverSharesASeq(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/PersonaKeyStoreConformanceSuite.concurrentSignNextInOneProcessNeverSharesASeq|concurrentSignNextInOneProcessNeverSharesASeq(){}[0]
+
+    // Targets: [wasmJs]
+    final fun damagedKeyRecordIsRefusedListedKeptAndForgettable(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/PersonaKeyStoreConformanceSuite.damagedKeyRecordIsRefusedListedKeptAndForgettable|damagedKeyRecordIsRefusedListedKeptAndForgettable(){}[0]
+
+    // Targets: [wasmJs]
+    final fun deviceKeyIsUntouchedByPersonaKeys(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/PersonaKeyStoreConformanceSuite.deviceKeyIsUntouchedByPersonaKeys|deviceKeyIsUntouchedByPersonaKeys(){}[0]
+
+    // Targets: [wasmJs]
+    final fun failedHeadWriteReturnsNoStatement(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/PersonaKeyStoreConformanceSuite.failedHeadWriteReturnsNoStatement|failedHeadWriteReturnsNoStatement(){}[0]
+
+    // Targets: [wasmJs]
+    final fun forgetErasesEveryPersonaKeyAndHead(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/PersonaKeyStoreConformanceSuite.forgetErasesEveryPersonaKeyAndHead|forgetErasesEveryPersonaKeyAndHead(){}[0]
+
+    // Targets: [wasmJs]
+    final fun forgettingOneHandleLeavesTheOthers(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/PersonaKeyStoreConformanceSuite.forgettingOneHandleLeavesTheOthers|forgettingOneHandleLeavesTheOthers(){}[0]
+
+    // Targets: [wasmJs]
+    final fun headAndKeyRestoreTogether(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/PersonaKeyStoreConformanceSuite.headAndKeyRestoreTogether|headAndKeyRestoreTogether(){}[0]
+
+    // Targets: [wasmJs]
+    final fun keyReadsBackAfterReopenAndSignsForTheSameName(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/PersonaKeyStoreConformanceSuite.keyReadsBackAfterReopenAndSignsForTheSameName|keyReadsBackAfterReopenAndSignsForTheSameName(){}[0]
+
+    // Targets: [wasmJs]
+    final fun newKeyHasAFreshRandomHandle(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/PersonaKeyStoreConformanceSuite.newKeyHasAFreshRandomHandle|newKeyHasAFreshRandomHandle(){}[0]
+
+    // Targets: [wasmJs]
+    final fun sealingKeyIsDistinctFromTheSigningKey(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/PersonaKeyStoreConformanceSuite.sealingKeyIsDistinctFromTheSigningKey|sealingKeyIsDistinctFromTheSigningKey(){}[0]
+
+    // Targets: [wasmJs]
+    final fun signNextRefusesALayoutThatIsNotAPersonaStatement(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/PersonaKeyStoreConformanceSuite.signNextRefusesALayoutThatIsNotAPersonaStatement|signNextRefusesALayoutThatIsNotAPersonaStatement(){}[0]
+
+    // Targets: [wasmJs]
+    final fun signNextTakesConsecutiveSeqAndChainsPrev(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/PersonaKeyStoreConformanceSuite.signNextTakesConsecutiveSeqAndChainsPrev|signNextTakesConsecutiveSeqAndChainsPrev(){}[0]
 }
 
 abstract class us.tractat.kuilt.conformance/PrincipalAttestationConformanceSuite { // us.tractat.kuilt.conformance/PrincipalAttestationConformanceSuite|null[0]
@@ -896,7 +1461,8 @@ abstract class us.tractat.kuilt.conformance/RoomConformanceSuite { // us.tractat
     open val memberInboxCapacity // us.tractat.kuilt.conformance/RoomConformanceSuite.memberInboxCapacity|{}memberInboxCapacity[0]
         open fun <get-memberInboxCapacity>(): kotlin/Int // us.tractat.kuilt.conformance/RoomConformanceSuite.memberInboxCapacity.<get-memberInboxCapacity>|<get-memberInboxCapacity>(){}[0]
 
-    abstract fun newResumeHarness(kotlinx.coroutines.test/TestScope): us.tractat.kuilt.conformance/RoomConformanceSuite.ResumeHarness // us.tractat.kuilt.conformance/RoomConformanceSuite.newResumeHarness|newResumeHarness(kotlinx.coroutines.test.TestScope){}[0]
+    abstract fun newReturnHarness(kotlinx.coroutines.test/TestScope): us.tractat.kuilt.conformance/ReturnFixture // us.tractat.kuilt.conformance/RoomConformanceSuite.newReturnHarness|newReturnHarness(kotlinx.coroutines.test.TestScope){}[0]
+    abstract suspend fun newPersonaHarness(kotlinx.coroutines.test/TestScope): us.tractat.kuilt.conformance/PersonaFixture // us.tractat.kuilt.conformance/RoomConformanceSuite.newPersonaHarness|newPersonaHarness(kotlinx.coroutines.test.TestScope){}[0]
     open fun newHarness(kotlinx.coroutines/CoroutineScope): us.tractat.kuilt.conformance/RoomConformanceSuite.RoomHarness // us.tractat.kuilt.conformance/RoomConformanceSuite.newHarness|newHarness(kotlinx.coroutines.CoroutineScope){}[0]
 
     sealed interface FaultInjection { // us.tractat.kuilt.conformance/RoomConformanceSuite.FaultInjection|null[0]
@@ -927,33 +1493,8 @@ abstract class us.tractat.kuilt.conformance/RoomConformanceSuite { // us.tractat
         }
     }
 
-    final class ResumeHarness { // us.tractat.kuilt.conformance/RoomConformanceSuite.ResumeHarness|null[0]
-        constructor <init>(us.tractat.kuilt.session/RoomFactory, us.tractat.kuilt.session/RoomFactory, kotlin.coroutines/SuspendFunction2<us.tractat.kuilt.session.partition/ResumeToken, us.tractat.kuilt.session.partition/ResumeResult.HostVerdict, us.tractat.kuilt.session.partition/ResumeToken>, kotlin/Function0<kotlin.collections/List<us.tractat.kuilt.session.partition/ResumeResult.HostVerdict>>, kotlin/Function0<kotlin/Int>) // us.tractat.kuilt.conformance/RoomConformanceSuite.ResumeHarness.<init>|<init>(us.tractat.kuilt.session.RoomFactory;us.tractat.kuilt.session.RoomFactory;kotlin.coroutines.SuspendFunction2<us.tractat.kuilt.session.partition.ResumeToken,us.tractat.kuilt.session.partition.ResumeResult.HostVerdict,us.tractat.kuilt.session.partition.ResumeToken>;kotlin.Function0<kotlin.collections.List<us.tractat.kuilt.session.partition.ResumeResult.HostVerdict>>;kotlin.Function0<kotlin.Int>){}[0]
-
-        final val hostFactory // us.tractat.kuilt.conformance/RoomConformanceSuite.ResumeHarness.hostFactory|{}hostFactory[0]
-            final fun <get-hostFactory>(): us.tractat.kuilt.session/RoomFactory // us.tractat.kuilt.conformance/RoomConformanceSuite.ResumeHarness.hostFactory.<get-hostFactory>|<get-hostFactory>(){}[0]
-        final val hostVerdicts // us.tractat.kuilt.conformance/RoomConformanceSuite.ResumeHarness.hostVerdicts|{}hostVerdicts[0]
-            final fun <get-hostVerdicts>(): kotlin/Function0<kotlin.collections/List<us.tractat.kuilt.session.partition/ResumeResult.HostVerdict>> // us.tractat.kuilt.conformance/RoomConformanceSuite.ResumeHarness.hostVerdicts.<get-hostVerdicts>|<get-hostVerdicts>(){}[0]
-        final val joinerFactory // us.tractat.kuilt.conformance/RoomConformanceSuite.ResumeHarness.joinerFactory|{}joinerFactory[0]
-            final fun <get-joinerFactory>(): us.tractat.kuilt.session/RoomFactory // us.tractat.kuilt.conformance/RoomConformanceSuite.ResumeHarness.joinerFactory.<get-joinerFactory>|<get-joinerFactory>(){}[0]
-        final val prepare // us.tractat.kuilt.conformance/RoomConformanceSuite.ResumeHarness.prepare|{}prepare[0]
-            final fun <get-prepare>(): kotlin.coroutines/SuspendFunction2<us.tractat.kuilt.session.partition/ResumeToken, us.tractat.kuilt.session.partition/ResumeResult.HostVerdict, us.tractat.kuilt.session.partition/ResumeToken> // us.tractat.kuilt.conformance/RoomConformanceSuite.ResumeHarness.prepare.<get-prepare>|<get-prepare>(){}[0]
-        final val resumeRequests // us.tractat.kuilt.conformance/RoomConformanceSuite.ResumeHarness.resumeRequests|{}resumeRequests[0]
-            final fun <get-resumeRequests>(): kotlin/Function0<kotlin/Int> // us.tractat.kuilt.conformance/RoomConformanceSuite.ResumeHarness.resumeRequests.<get-resumeRequests>|<get-resumeRequests>(){}[0]
-
-        final fun component1(): us.tractat.kuilt.session/RoomFactory // us.tractat.kuilt.conformance/RoomConformanceSuite.ResumeHarness.component1|component1(){}[0]
-        final fun component2(): us.tractat.kuilt.session/RoomFactory // us.tractat.kuilt.conformance/RoomConformanceSuite.ResumeHarness.component2|component2(){}[0]
-        final fun component3(): kotlin.coroutines/SuspendFunction2<us.tractat.kuilt.session.partition/ResumeToken, us.tractat.kuilt.session.partition/ResumeResult.HostVerdict, us.tractat.kuilt.session.partition/ResumeToken> // us.tractat.kuilt.conformance/RoomConformanceSuite.ResumeHarness.component3|component3(){}[0]
-        final fun component4(): kotlin/Function0<kotlin.collections/List<us.tractat.kuilt.session.partition/ResumeResult.HostVerdict>> // us.tractat.kuilt.conformance/RoomConformanceSuite.ResumeHarness.component4|component4(){}[0]
-        final fun component5(): kotlin/Function0<kotlin/Int> // us.tractat.kuilt.conformance/RoomConformanceSuite.ResumeHarness.component5|component5(){}[0]
-        final fun copy(us.tractat.kuilt.session/RoomFactory = ..., us.tractat.kuilt.session/RoomFactory = ..., kotlin.coroutines/SuspendFunction2<us.tractat.kuilt.session.partition/ResumeToken, us.tractat.kuilt.session.partition/ResumeResult.HostVerdict, us.tractat.kuilt.session.partition/ResumeToken> = ..., kotlin/Function0<kotlin.collections/List<us.tractat.kuilt.session.partition/ResumeResult.HostVerdict>> = ..., kotlin/Function0<kotlin/Int> = ...): us.tractat.kuilt.conformance/RoomConformanceSuite.ResumeHarness // us.tractat.kuilt.conformance/RoomConformanceSuite.ResumeHarness.copy|copy(us.tractat.kuilt.session.RoomFactory;us.tractat.kuilt.session.RoomFactory;kotlin.coroutines.SuspendFunction2<us.tractat.kuilt.session.partition.ResumeToken,us.tractat.kuilt.session.partition.ResumeResult.HostVerdict,us.tractat.kuilt.session.partition.ResumeToken>;kotlin.Function0<kotlin.collections.List<us.tractat.kuilt.session.partition.ResumeResult.HostVerdict>>;kotlin.Function0<kotlin.Int>){}[0]
-        final fun equals(kotlin/Any?): kotlin/Boolean // us.tractat.kuilt.conformance/RoomConformanceSuite.ResumeHarness.equals|equals(kotlin.Any?){}[0]
-        final fun hashCode(): kotlin/Int // us.tractat.kuilt.conformance/RoomConformanceSuite.ResumeHarness.hashCode|hashCode(){}[0]
-        final fun toString(): kotlin/String // us.tractat.kuilt.conformance/RoomConformanceSuite.ResumeHarness.toString|toString(){}[0]
-    }
-
     final class RoomHarness { // us.tractat.kuilt.conformance/RoomConformanceSuite.RoomHarness|null[0]
-        constructor <init>(us.tractat.kuilt.session/RoomFactory, us.tractat.kuilt.session/RoomFactory, us.tractat.kuilt.conformance/RoomConformanceSuite.FaultInjection, kotlin/Function0<kotlin.time/Instant>, kotlin/Function1<kotlin/Long, kotlin/Unit>) // us.tractat.kuilt.conformance/RoomConformanceSuite.RoomHarness.<init>|<init>(us.tractat.kuilt.session.RoomFactory;us.tractat.kuilt.session.RoomFactory;us.tractat.kuilt.conformance.RoomConformanceSuite.FaultInjection;kotlin.Function0<kotlin.time.Instant>;kotlin.Function1<kotlin.Long,kotlin.Unit>){}[0]
+        constructor <init>(us.tractat.kuilt.session/RoomFactory, us.tractat.kuilt.session/RoomFactory, us.tractat.kuilt.conformance/RoomConformanceSuite.FaultInjection, kotlin/Function0<kotlin.time/Instant>, kotlin/Function1<kotlin/Long, kotlin/Unit>, kotlin/Function0<us.tractat.kuilt.identity/PersonaCache>) // us.tractat.kuilt.conformance/RoomConformanceSuite.RoomHarness.<init>|<init>(us.tractat.kuilt.session.RoomFactory;us.tractat.kuilt.session.RoomFactory;us.tractat.kuilt.conformance.RoomConformanceSuite.FaultInjection;kotlin.Function0<kotlin.time.Instant>;kotlin.Function1<kotlin.Long,kotlin.Unit>;kotlin.Function0<us.tractat.kuilt.identity.PersonaCache>){}[0]
 
         final val advanceClock // us.tractat.kuilt.conformance/RoomConformanceSuite.RoomHarness.advanceClock|{}advanceClock[0]
             final fun <get-advanceClock>(): kotlin/Function1<kotlin/Long, kotlin/Unit> // us.tractat.kuilt.conformance/RoomConformanceSuite.RoomHarness.advanceClock.<get-advanceClock>|<get-advanceClock>(){}[0]
@@ -965,23 +1506,86 @@ abstract class us.tractat.kuilt.conformance/RoomConformanceSuite { // us.tractat
             final fun <get-hostFactory>(): us.tractat.kuilt.session/RoomFactory // us.tractat.kuilt.conformance/RoomConformanceSuite.RoomHarness.hostFactory.<get-hostFactory>|<get-hostFactory>(){}[0]
         final val joinerFactory // us.tractat.kuilt.conformance/RoomConformanceSuite.RoomHarness.joinerFactory|{}joinerFactory[0]
             final fun <get-joinerFactory>(): us.tractat.kuilt.session/RoomFactory // us.tractat.kuilt.conformance/RoomConformanceSuite.RoomHarness.joinerFactory.<get-joinerFactory>|<get-joinerFactory>(){}[0]
+        final val newPersonaCache // us.tractat.kuilt.conformance/RoomConformanceSuite.RoomHarness.newPersonaCache|{}newPersonaCache[0]
+            final fun <get-newPersonaCache>(): kotlin/Function0<us.tractat.kuilt.identity/PersonaCache> // us.tractat.kuilt.conformance/RoomConformanceSuite.RoomHarness.newPersonaCache.<get-newPersonaCache>|<get-newPersonaCache>(){}[0]
 
         final fun component1(): us.tractat.kuilt.session/RoomFactory // us.tractat.kuilt.conformance/RoomConformanceSuite.RoomHarness.component1|component1(){}[0]
         final fun component2(): us.tractat.kuilt.session/RoomFactory // us.tractat.kuilt.conformance/RoomConformanceSuite.RoomHarness.component2|component2(){}[0]
         final fun component3(): us.tractat.kuilt.conformance/RoomConformanceSuite.FaultInjection // us.tractat.kuilt.conformance/RoomConformanceSuite.RoomHarness.component3|component3(){}[0]
         final fun component4(): kotlin/Function0<kotlin.time/Instant> // us.tractat.kuilt.conformance/RoomConformanceSuite.RoomHarness.component4|component4(){}[0]
         final fun component5(): kotlin/Function1<kotlin/Long, kotlin/Unit> // us.tractat.kuilt.conformance/RoomConformanceSuite.RoomHarness.component5|component5(){}[0]
-        final fun copy(us.tractat.kuilt.session/RoomFactory = ..., us.tractat.kuilt.session/RoomFactory = ..., us.tractat.kuilt.conformance/RoomConformanceSuite.FaultInjection = ..., kotlin/Function0<kotlin.time/Instant> = ..., kotlin/Function1<kotlin/Long, kotlin/Unit> = ...): us.tractat.kuilt.conformance/RoomConformanceSuite.RoomHarness // us.tractat.kuilt.conformance/RoomConformanceSuite.RoomHarness.copy|copy(us.tractat.kuilt.session.RoomFactory;us.tractat.kuilt.session.RoomFactory;us.tractat.kuilt.conformance.RoomConformanceSuite.FaultInjection;kotlin.Function0<kotlin.time.Instant>;kotlin.Function1<kotlin.Long,kotlin.Unit>){}[0]
+        final fun component6(): kotlin/Function0<us.tractat.kuilt.identity/PersonaCache> // us.tractat.kuilt.conformance/RoomConformanceSuite.RoomHarness.component6|component6(){}[0]
+        final fun copy(us.tractat.kuilt.session/RoomFactory = ..., us.tractat.kuilt.session/RoomFactory = ..., us.tractat.kuilt.conformance/RoomConformanceSuite.FaultInjection = ..., kotlin/Function0<kotlin.time/Instant> = ..., kotlin/Function1<kotlin/Long, kotlin/Unit> = ..., kotlin/Function0<us.tractat.kuilt.identity/PersonaCache> = ...): us.tractat.kuilt.conformance/RoomConformanceSuite.RoomHarness // us.tractat.kuilt.conformance/RoomConformanceSuite.RoomHarness.copy|copy(us.tractat.kuilt.session.RoomFactory;us.tractat.kuilt.session.RoomFactory;us.tractat.kuilt.conformance.RoomConformanceSuite.FaultInjection;kotlin.Function0<kotlin.time.Instant>;kotlin.Function1<kotlin.Long,kotlin.Unit>;kotlin.Function0<us.tractat.kuilt.identity.PersonaCache>){}[0]
         final fun equals(kotlin/Any?): kotlin/Boolean // us.tractat.kuilt.conformance/RoomConformanceSuite.RoomHarness.equals|equals(kotlin.Any?){}[0]
         final fun hashCode(): kotlin/Int // us.tractat.kuilt.conformance/RoomConformanceSuite.RoomHarness.hashCode|hashCode(){}[0]
         final fun toString(): kotlin/String // us.tractat.kuilt.conformance/RoomConformanceSuite.RoomHarness.toString|toString(){}[0]
     }
 
     // Targets: [apple]
-    final fun aTokenMintedForAnotherRoomIsRefused() // us.tractat.kuilt.conformance/RoomConformanceSuite.aTokenMintedForAnotherRoomIsRefused|aTokenMintedForAnotherRoomIsRefused(){}[0]
+    final fun aDifferentKeyOnAPartitionedIdReleasesTheSeat() // us.tractat.kuilt.conformance/RoomConformanceSuite.aDifferentKeyOnAPartitionedIdReleasesTheSeat|aDifferentKeyOnAPartitionedIdReleasesTheSeat(){}[0]
+
+    // Targets: [apple]
+    final fun aJoinerPresentingTheHostsKeyGetsAJoinerSeat() // us.tractat.kuilt.conformance/RoomConformanceSuite.aJoinerPresentingTheHostsKeyGetsAJoinerSeat|aJoinerPresentingTheHostsKeyGetsAJoinerSeat(){}[0]
+
+    // Targets: [apple]
+    final fun aLostRenewalPushedOutOfTheHostsRecordIsVetted() // us.tractat.kuilt.conformance/RoomConformanceSuite.aLostRenewalPushedOutOfTheHostsRecordIsVetted|aLostRenewalPushedOutOfTheHostsRecordIsVetted(){}[0]
+
+    // Targets: [apple]
+    final fun aLostRenewalRevokedSinceItWasSignedIsVetted() // us.tractat.kuilt.conformance/RoomConformanceSuite.aLostRenewalRevokedSinceItWasSignedIsVetted|aLostRenewalRevokedSinceItWasSignedIsVetted(){}[0]
+
+    // Targets: [apple]
+    final fun aPartitionedIdTakenUnderAnotherKeyRefusesTheMembersReturn() // us.tractat.kuilt.conformance/RoomConformanceSuite.aPartitionedIdTakenUnderAnotherKeyRefusesTheMembersReturn|aPartitionedIdTakenUnderAnotherKeyRefusesTheMembersReturn(){}[0]
+
+    // Targets: [apple]
+    final fun aPassTheHostDidNotSignIsIgnored() // us.tractat.kuilt.conformance/RoomConformanceSuite.aPassTheHostDidNotSignIsIgnored|aPassTheHostDidNotSignIsIgnored(){}[0]
+
+    // Targets: [apple]
+    final fun aPlantedGoodPassLetsTheDeviceInUnvetted() // us.tractat.kuilt.conformance/RoomConformanceSuite.aPlantedGoodPassLetsTheDeviceInUnvetted|aPlantedGoodPassLetsTheDeviceInUnvetted(){}[0]
+
+    // Targets: [apple]
+    final fun aProcessUnderASupersededIdEndsSuperseded() // us.tractat.kuilt.conformance/RoomConformanceSuite.aProcessUnderASupersededIdEndsSuperseded|aProcessUnderASupersededIdEndsSuperseded(){}[0]
+
+    // Targets: [apple]
+    final fun aReadmittedJoinerDropsAPeerWhoLeftDuringTheOutage() // us.tractat.kuilt.conformance/RoomConformanceSuite.aReadmittedJoinerDropsAPeerWhoLeftDuringTheOutage|aReadmittedJoinerDropsAPeerWhoLeftDuringTheOutage(){}[0]
+
+    // Targets: [apple]
+    final fun aRenewalTheLinkLostStillLetsTheDeviceBackUnvetted() // us.tractat.kuilt.conformance/RoomConformanceSuite.aRenewalTheLinkLostStillLetsTheDeviceBackUnvetted|aRenewalTheLinkLostStillLetsTheDeviceBackUnvetted(){}[0]
+
+    // Targets: [apple]
+    final fun aReturnAfterTheLostRenewalRanOutIsVetted() // us.tractat.kuilt.conformance/RoomConformanceSuite.aReturnAfterTheLostRenewalRanOutIsVetted|aReturnAfterTheLostRenewalRanOutIsVetted(){}[0]
+
+    // Targets: [apple]
+    final fun aReturnAfterTheSeatWentIsReadmitted() // us.tractat.kuilt.conformance/RoomConformanceSuite.aReturnAfterTheSeatWentIsReadmitted|aReturnAfterTheSeatWentIsReadmitted(){}[0]
+
+    // Targets: [apple]
+    final fun aSecondLiveProcessGetsAnAdditionalSeat() // us.tractat.kuilt.conformance/RoomConformanceSuite.aSecondLiveProcessGetsAnAdditionalSeat|aSecondLiveProcessGetsAnAdditionalSeat(){}[0]
+
+    // Targets: [apple]
+    final fun anAwayJoinerHearsASupersedeThroughItsRosterRebuild() // us.tractat.kuilt.conformance/RoomConformanceSuite.anAwayJoinerHearsASupersedeThroughItsRosterRebuild|anAwayJoinerHearsASupersedeThroughItsRosterRebuild(){}[0]
+
+    // Targets: [apple]
+    final fun anotherKeyUnderTheIdGainsNothingFromALostRenewal() // us.tractat.kuilt.conformance/RoomConformanceSuite.anotherKeyUnderTheIdGainsNothingFromALostRenewal|anotherKeyUnderTheIdGainsNothingFromALostRenewal(){}[0]
 
     // Targets: [apple]
     final fun broadcastDeliversRoomFrameTaggedWithSender() // us.tractat.kuilt.conformance/RoomConformanceSuite.broadcastDeliversRoomFrameTaggedWithSender|broadcastDeliversRoomFrameTaggedWithSender(){}[0]
+
+    // Targets: [apple]
+    final fun channelStateTornAfterLeave() // us.tractat.kuilt.conformance/RoomConformanceSuite.channelStateTornAfterLeave|channelStateTornAfterLeave(){}[0]
+
+    // Targets: [apple]
+    final fun differentKeyOnLiveIdIsRefused() // us.tractat.kuilt.conformance/RoomConformanceSuite.differentKeyOnLiveIdIsRefused|differentKeyOnLiveIdIsRefused(){}[0]
+
+    // Targets: [apple]
+    final fun everyMemberSeesMemberPersona() // us.tractat.kuilt.conformance/RoomConformanceSuite.everyMemberSeesMemberPersona|everyMemberSeesMemberPersona(){}[0]
+
+    // Targets: [apple]
+    final fun expiredGrantIsVetted() // us.tractat.kuilt.conformance/RoomConformanceSuite.expiredGrantIsVetted|expiredGrantIsVetted(){}[0]
+
+    // Targets: [apple]
+    final fun grantForAnotherRoomIsIgnored() // us.tractat.kuilt.conformance/RoomConformanceSuite.grantForAnotherRoomIsIgnored|grantForAnotherRoomIsIgnored(){}[0]
+
+    // Targets: [apple]
+    final fun grantForAnotherSubjectIsIgnored() // us.tractat.kuilt.conformance/RoomConformanceSuite.grantForAnotherSubjectIsIgnored|grantForAnotherSubjectIsIgnored(){}[0]
 
     // Targets: [apple]
     final fun hostFactoryAssignsHostRole() // us.tractat.kuilt.conformance/RoomConformanceSuite.hostFactoryAssignsHostRole|hostFactoryAssignsHostRole(){}[0]
@@ -1035,6 +1639,9 @@ abstract class us.tractat.kuilt.conformance/RoomConformanceSuite { // us.tractat
     final fun joinerLearnsHostRoomIdOnAdmission() // us.tractat.kuilt.conformance/RoomConformanceSuite.joinerLearnsHostRoomIdOnAdmission|joinerLearnsHostRoomIdOnAdmission(){}[0]
 
     // Targets: [apple]
+    final fun joinerNamingARoomIsNotAdmittedByAHostWithNoRoomKey() // us.tractat.kuilt.conformance/RoomConformanceSuite.joinerNamingARoomIsNotAdmittedByAHostWithNoRoomKey|joinerNamingARoomIsNotAdmittedByAHostWithNoRoomKey(){}[0]
+
+    // Targets: [apple]
     final fun leaveDoesNotMintACancellationWhenTeardownIsSlow() // us.tractat.kuilt.conformance/RoomConformanceSuite.leaveDoesNotMintACancellationWhenTeardownIsSlow|leaveDoesNotMintACancellationWhenTeardownIsSlow(){}[0]
 
     // Targets: [apple]
@@ -1065,25 +1672,31 @@ abstract class us.tractat.kuilt.conformance/RoomConformanceSuite { // us.tractat
     final fun partitionedAndRecoveredFireOnLivenessTransitions() // us.tractat.kuilt.conformance/RoomConformanceSuite.partitionedAndRecoveredFireOnLivenessTransitions|partitionedAndRecoveredFireOnLivenessTransitions(){}[0]
 
     // Targets: [apple]
+    final fun personaPassAdmitsASecondDeviceOfThatPersona() // us.tractat.kuilt.conformance/RoomConformanceSuite.personaPassAdmitsASecondDeviceOfThatPersona|personaPassAdmitsASecondDeviceOfThatPersona(){}[0]
+
+    // Targets: [apple]
+    final fun processRebuiltInsideWindowRestores() // us.tractat.kuilt.conformance/RoomConformanceSuite.processRebuiltInsideWindowRestores|processRebuiltInsideWindowRestores(){}[0]
+
+    // Targets: [apple]
+    final fun processRebuiltWithFreshIdRestores() // us.tractat.kuilt.conformance/RoomConformanceSuite.processRebuiltWithFreshIdRestores|processRebuiltWithFreshIdRestores(){}[0]
+
+    // Targets: [apple]
     final fun rejoinAfterLeaveWorks() // us.tractat.kuilt.conformance/RoomConformanceSuite.rejoinAfterLeaveWorks|rejoinAfterLeaveWorks(){}[0]
 
     // Targets: [apple]
-    final fun resumeAfterLeaveIsLocalWindowClosed() // us.tractat.kuilt.conformance/RoomConformanceSuite.resumeAfterLeaveIsLocalWindowClosed|resumeAfterLeaveIsLocalWindowClosed(){}[0]
-
-    // Targets: [apple]
-    final fun resumeExpiredHasExactCode() // us.tractat.kuilt.conformance/RoomConformanceSuite.resumeExpiredHasExactCode|resumeExpiredHasExactCode(){}[0]
-
-    // Targets: [apple]
-    final fun resumeInvalidTokenHasExactCode() // us.tractat.kuilt.conformance/RoomConformanceSuite.resumeInvalidTokenHasExactCode|resumeInvalidTokenHasExactCode(){}[0]
-
-    // Targets: [apple]
-    final fun resumeNotYetOpenHasExactCode() // us.tractat.kuilt.conformance/RoomConformanceSuite.resumeNotYetOpenHasExactCode|resumeNotYetOpenHasExactCode(){}[0]
-
-    // Targets: [apple]
-    final fun resumeSuccessIsAcknowledged() // us.tractat.kuilt.conformance/RoomConformanceSuite.resumeSuccessIsAcknowledged|resumeSuccessIsAcknowledged(){}[0]
-
-    // Targets: [apple]
     final fun resumeWithinWindowFiresResumed() // us.tractat.kuilt.conformance/RoomConformanceSuite.resumeWithinWindowFiresResumed|resumeWithinWindowFiresResumed(){}[0]
+
+    // Targets: [apple]
+    final fun returnInsideGrantNoVetting() // us.tractat.kuilt.conformance/RoomConformanceSuite.returnInsideGrantNoVetting|returnInsideGrantNoVetting(){}[0]
+
+    // Targets: [apple]
+    final fun returnRestoresHeldSeatSameId() // us.tractat.kuilt.conformance/RoomConformanceSuite.returnRestoresHeldSeatSameId|returnRestoresHeldSeatSameId(){}[0]
+
+    // Targets: [apple]
+    final fun revokedPersonaDeviceKeyIsRefusedOnceAnyDeviceCarriedTheRevocation() // us.tractat.kuilt.conformance/RoomConformanceSuite.revokedPersonaDeviceKeyIsRefusedOnceAnyDeviceCarriedTheRevocation|revokedPersonaDeviceKeyIsRefusedOnceAnyDeviceCarriedTheRevocation(){}[0]
+
+    // Targets: [apple]
+    final fun revokedSubjectIsVetted() // us.tractat.kuilt.conformance/RoomConformanceSuite.revokedSubjectIsVetted|revokedSubjectIsVetted(){}[0]
 
     // Targets: [apple]
     final fun rosterIsEmptyBeforeAnyHandshake() // us.tractat.kuilt.conformance/RoomConformanceSuite.rosterIsEmptyBeforeAnyHandshake|rosterIsEmptyBeforeAnyHandshake(){}[0]
@@ -1091,11 +1704,80 @@ abstract class us.tractat.kuilt.conformance/RoomConformanceSuite { // us.tractat
     // Targets: [apple]
     final fun theTeardownFaultReallyFires() // us.tractat.kuilt.conformance/RoomConformanceSuite.theTeardownFaultReallyFires|theTeardownFaultReallyFires(){}[0]
 
+    // Targets: [apple]
+    final fun twoPersonasOnOneDeviceSendNothingInCommon() // us.tractat.kuilt.conformance/RoomConformanceSuite.twoPersonasOnOneDeviceSendNothingInCommon|twoPersonasOnOneDeviceSendNothingInCommon(){}[0]
+
+    // Targets: [apple]
+    final fun twoPersonasOnOneDeviceSendNothingInCommonAcrossReconnect() // us.tractat.kuilt.conformance/RoomConformanceSuite.twoPersonasOnOneDeviceSendNothingInCommonAcrossReconnect|twoPersonasOnOneDeviceSendNothingInCommonAcrossReconnect(){}[0]
+
+    // Targets: [apple]
+    final fun untrustedIssuerIsIgnored() // us.tractat.kuilt.conformance/RoomConformanceSuite.untrustedIssuerIsIgnored|untrustedIssuerIsIgnored(){}[0]
+
     // Targets: [wasmJs]
-    final fun aTokenMintedForAnotherRoomIsRefused(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/RoomConformanceSuite.aTokenMintedForAnotherRoomIsRefused|aTokenMintedForAnotherRoomIsRefused(){}[0]
+    final fun aDifferentKeyOnAPartitionedIdReleasesTheSeat(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/RoomConformanceSuite.aDifferentKeyOnAPartitionedIdReleasesTheSeat|aDifferentKeyOnAPartitionedIdReleasesTheSeat(){}[0]
+
+    // Targets: [wasmJs]
+    final fun aJoinerPresentingTheHostsKeyGetsAJoinerSeat(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/RoomConformanceSuite.aJoinerPresentingTheHostsKeyGetsAJoinerSeat|aJoinerPresentingTheHostsKeyGetsAJoinerSeat(){}[0]
+
+    // Targets: [wasmJs]
+    final fun aLostRenewalPushedOutOfTheHostsRecordIsVetted(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/RoomConformanceSuite.aLostRenewalPushedOutOfTheHostsRecordIsVetted|aLostRenewalPushedOutOfTheHostsRecordIsVetted(){}[0]
+
+    // Targets: [wasmJs]
+    final fun aLostRenewalRevokedSinceItWasSignedIsVetted(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/RoomConformanceSuite.aLostRenewalRevokedSinceItWasSignedIsVetted|aLostRenewalRevokedSinceItWasSignedIsVetted(){}[0]
+
+    // Targets: [wasmJs]
+    final fun aPartitionedIdTakenUnderAnotherKeyRefusesTheMembersReturn(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/RoomConformanceSuite.aPartitionedIdTakenUnderAnotherKeyRefusesTheMembersReturn|aPartitionedIdTakenUnderAnotherKeyRefusesTheMembersReturn(){}[0]
+
+    // Targets: [wasmJs]
+    final fun aPassTheHostDidNotSignIsIgnored(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/RoomConformanceSuite.aPassTheHostDidNotSignIsIgnored|aPassTheHostDidNotSignIsIgnored(){}[0]
+
+    // Targets: [wasmJs]
+    final fun aPlantedGoodPassLetsTheDeviceInUnvetted(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/RoomConformanceSuite.aPlantedGoodPassLetsTheDeviceInUnvetted|aPlantedGoodPassLetsTheDeviceInUnvetted(){}[0]
+
+    // Targets: [wasmJs]
+    final fun aProcessUnderASupersededIdEndsSuperseded(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/RoomConformanceSuite.aProcessUnderASupersededIdEndsSuperseded|aProcessUnderASupersededIdEndsSuperseded(){}[0]
+
+    // Targets: [wasmJs]
+    final fun aReadmittedJoinerDropsAPeerWhoLeftDuringTheOutage(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/RoomConformanceSuite.aReadmittedJoinerDropsAPeerWhoLeftDuringTheOutage|aReadmittedJoinerDropsAPeerWhoLeftDuringTheOutage(){}[0]
+
+    // Targets: [wasmJs]
+    final fun aRenewalTheLinkLostStillLetsTheDeviceBackUnvetted(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/RoomConformanceSuite.aRenewalTheLinkLostStillLetsTheDeviceBackUnvetted|aRenewalTheLinkLostStillLetsTheDeviceBackUnvetted(){}[0]
+
+    // Targets: [wasmJs]
+    final fun aReturnAfterTheLostRenewalRanOutIsVetted(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/RoomConformanceSuite.aReturnAfterTheLostRenewalRanOutIsVetted|aReturnAfterTheLostRenewalRanOutIsVetted(){}[0]
+
+    // Targets: [wasmJs]
+    final fun aReturnAfterTheSeatWentIsReadmitted(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/RoomConformanceSuite.aReturnAfterTheSeatWentIsReadmitted|aReturnAfterTheSeatWentIsReadmitted(){}[0]
+
+    // Targets: [wasmJs]
+    final fun aSecondLiveProcessGetsAnAdditionalSeat(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/RoomConformanceSuite.aSecondLiveProcessGetsAnAdditionalSeat|aSecondLiveProcessGetsAnAdditionalSeat(){}[0]
+
+    // Targets: [wasmJs]
+    final fun anAwayJoinerHearsASupersedeThroughItsRosterRebuild(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/RoomConformanceSuite.anAwayJoinerHearsASupersedeThroughItsRosterRebuild|anAwayJoinerHearsASupersedeThroughItsRosterRebuild(){}[0]
+
+    // Targets: [wasmJs]
+    final fun anotherKeyUnderTheIdGainsNothingFromALostRenewal(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/RoomConformanceSuite.anotherKeyUnderTheIdGainsNothingFromALostRenewal|anotherKeyUnderTheIdGainsNothingFromALostRenewal(){}[0]
 
     // Targets: [wasmJs]
     final fun broadcastDeliversRoomFrameTaggedWithSender(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/RoomConformanceSuite.broadcastDeliversRoomFrameTaggedWithSender|broadcastDeliversRoomFrameTaggedWithSender(){}[0]
+
+    // Targets: [wasmJs]
+    final fun channelStateTornAfterLeave(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/RoomConformanceSuite.channelStateTornAfterLeave|channelStateTornAfterLeave(){}[0]
+
+    // Targets: [wasmJs]
+    final fun differentKeyOnLiveIdIsRefused(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/RoomConformanceSuite.differentKeyOnLiveIdIsRefused|differentKeyOnLiveIdIsRefused(){}[0]
+
+    // Targets: [wasmJs]
+    final fun everyMemberSeesMemberPersona(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/RoomConformanceSuite.everyMemberSeesMemberPersona|everyMemberSeesMemberPersona(){}[0]
+
+    // Targets: [wasmJs]
+    final fun expiredGrantIsVetted(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/RoomConformanceSuite.expiredGrantIsVetted|expiredGrantIsVetted(){}[0]
+
+    // Targets: [wasmJs]
+    final fun grantForAnotherRoomIsIgnored(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/RoomConformanceSuite.grantForAnotherRoomIsIgnored|grantForAnotherRoomIsIgnored(){}[0]
+
+    // Targets: [wasmJs]
+    final fun grantForAnotherSubjectIsIgnored(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/RoomConformanceSuite.grantForAnotherSubjectIsIgnored|grantForAnotherSubjectIsIgnored(){}[0]
 
     // Targets: [wasmJs]
     final fun hostFactoryAssignsHostRole(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/RoomConformanceSuite.hostFactoryAssignsHostRole|hostFactoryAssignsHostRole(){}[0]
@@ -1149,6 +1831,9 @@ abstract class us.tractat.kuilt.conformance/RoomConformanceSuite { // us.tractat
     final fun joinerLearnsHostRoomIdOnAdmission(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/RoomConformanceSuite.joinerLearnsHostRoomIdOnAdmission|joinerLearnsHostRoomIdOnAdmission(){}[0]
 
     // Targets: [wasmJs]
+    final fun joinerNamingARoomIsNotAdmittedByAHostWithNoRoomKey(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/RoomConformanceSuite.joinerNamingARoomIsNotAdmittedByAHostWithNoRoomKey|joinerNamingARoomIsNotAdmittedByAHostWithNoRoomKey(){}[0]
+
+    // Targets: [wasmJs]
     final fun leaveDoesNotMintACancellationWhenTeardownIsSlow(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/RoomConformanceSuite.leaveDoesNotMintACancellationWhenTeardownIsSlow|leaveDoesNotMintACancellationWhenTeardownIsSlow(){}[0]
 
     // Targets: [wasmJs]
@@ -1179,31 +1864,46 @@ abstract class us.tractat.kuilt.conformance/RoomConformanceSuite { // us.tractat
     final fun partitionedAndRecoveredFireOnLivenessTransitions(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/RoomConformanceSuite.partitionedAndRecoveredFireOnLivenessTransitions|partitionedAndRecoveredFireOnLivenessTransitions(){}[0]
 
     // Targets: [wasmJs]
+    final fun personaPassAdmitsASecondDeviceOfThatPersona(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/RoomConformanceSuite.personaPassAdmitsASecondDeviceOfThatPersona|personaPassAdmitsASecondDeviceOfThatPersona(){}[0]
+
+    // Targets: [wasmJs]
+    final fun processRebuiltInsideWindowRestores(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/RoomConformanceSuite.processRebuiltInsideWindowRestores|processRebuiltInsideWindowRestores(){}[0]
+
+    // Targets: [wasmJs]
+    final fun processRebuiltWithFreshIdRestores(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/RoomConformanceSuite.processRebuiltWithFreshIdRestores|processRebuiltWithFreshIdRestores(){}[0]
+
+    // Targets: [wasmJs]
     final fun rejoinAfterLeaveWorks(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/RoomConformanceSuite.rejoinAfterLeaveWorks|rejoinAfterLeaveWorks(){}[0]
 
     // Targets: [wasmJs]
-    final fun resumeAfterLeaveIsLocalWindowClosed(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/RoomConformanceSuite.resumeAfterLeaveIsLocalWindowClosed|resumeAfterLeaveIsLocalWindowClosed(){}[0]
-
-    // Targets: [wasmJs]
-    final fun resumeExpiredHasExactCode(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/RoomConformanceSuite.resumeExpiredHasExactCode|resumeExpiredHasExactCode(){}[0]
-
-    // Targets: [wasmJs]
-    final fun resumeInvalidTokenHasExactCode(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/RoomConformanceSuite.resumeInvalidTokenHasExactCode|resumeInvalidTokenHasExactCode(){}[0]
-
-    // Targets: [wasmJs]
-    final fun resumeNotYetOpenHasExactCode(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/RoomConformanceSuite.resumeNotYetOpenHasExactCode|resumeNotYetOpenHasExactCode(){}[0]
-
-    // Targets: [wasmJs]
-    final fun resumeSuccessIsAcknowledged(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/RoomConformanceSuite.resumeSuccessIsAcknowledged|resumeSuccessIsAcknowledged(){}[0]
-
-    // Targets: [wasmJs]
     final fun resumeWithinWindowFiresResumed(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/RoomConformanceSuite.resumeWithinWindowFiresResumed|resumeWithinWindowFiresResumed(){}[0]
+
+    // Targets: [wasmJs]
+    final fun returnInsideGrantNoVetting(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/RoomConformanceSuite.returnInsideGrantNoVetting|returnInsideGrantNoVetting(){}[0]
+
+    // Targets: [wasmJs]
+    final fun returnRestoresHeldSeatSameId(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/RoomConformanceSuite.returnRestoresHeldSeatSameId|returnRestoresHeldSeatSameId(){}[0]
+
+    // Targets: [wasmJs]
+    final fun revokedPersonaDeviceKeyIsRefusedOnceAnyDeviceCarriedTheRevocation(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/RoomConformanceSuite.revokedPersonaDeviceKeyIsRefusedOnceAnyDeviceCarriedTheRevocation|revokedPersonaDeviceKeyIsRefusedOnceAnyDeviceCarriedTheRevocation(){}[0]
+
+    // Targets: [wasmJs]
+    final fun revokedSubjectIsVetted(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/RoomConformanceSuite.revokedSubjectIsVetted|revokedSubjectIsVetted(){}[0]
 
     // Targets: [wasmJs]
     final fun rosterIsEmptyBeforeAnyHandshake(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/RoomConformanceSuite.rosterIsEmptyBeforeAnyHandshake|rosterIsEmptyBeforeAnyHandshake(){}[0]
 
     // Targets: [wasmJs]
     final fun theTeardownFaultReallyFires(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/RoomConformanceSuite.theTeardownFaultReallyFires|theTeardownFaultReallyFires(){}[0]
+
+    // Targets: [wasmJs]
+    final fun twoPersonasOnOneDeviceSendNothingInCommon(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/RoomConformanceSuite.twoPersonasOnOneDeviceSendNothingInCommon|twoPersonasOnOneDeviceSendNothingInCommon(){}[0]
+
+    // Targets: [wasmJs]
+    final fun twoPersonasOnOneDeviceSendNothingInCommonAcrossReconnect(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/RoomConformanceSuite.twoPersonasOnOneDeviceSendNothingInCommonAcrossReconnect|twoPersonasOnOneDeviceSendNothingInCommonAcrossReconnect(){}[0]
+
+    // Targets: [wasmJs]
+    final fun untrustedIssuerIsIgnored(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/RoomConformanceSuite.untrustedIssuerIsIgnored|untrustedIssuerIsIgnored(){}[0]
 }
 
 abstract class us.tractat.kuilt.conformance/RoomFanoutIsolationConformanceSuite { // us.tractat.kuilt.conformance/RoomFanoutIsolationConformanceSuite|null[0]
@@ -1279,10 +1979,12 @@ abstract class us.tractat.kuilt.conformance/SeamConformanceSuite { // us.tractat
     final fun joinerRosterOriginIsDeclaredAndHonest() // us.tractat.kuilt.conformance/SeamConformanceSuite.joinerRosterOriginIsDeclaredAndHonest|joinerRosterOriginIsDeclaredAndHonest(){}[0]
     final suspend fun (kotlinx.coroutines.test/TestScope).connectedPair(kotlin.coroutines/SuspendFunction3<kotlinx.coroutines/CoroutineScope, us.tractat.kuilt.core/Seam, us.tractat.kuilt.core/Seam, kotlin/Unit>) // us.tractat.kuilt.conformance/SeamConformanceSuite.connectedPair|connectedPair@kotlinx.coroutines.test.TestScope(kotlin.coroutines.SuspendFunction3<kotlinx.coroutines.CoroutineScope,us.tractat.kuilt.core.Seam,us.tractat.kuilt.core.Seam,kotlin.Unit>){}[0]
     open fun blankPeerIdDeclaration(): us.tractat.kuilt.conformance/ObligationDeclaration // us.tractat.kuilt.conformance/SeamConformanceSuite.blankPeerIdDeclaration|blankPeerIdDeclaration(){}[0]
+    open fun chosenSelfIdGap(): kotlin/String? // us.tractat.kuilt.conformance/SeamConformanceSuite.chosenSelfIdGap|chosenSelfIdGap(){}[0]
     open fun duplicatePeerIdDeclaration(): us.tractat.kuilt.conformance/ObligationDeclaration // us.tractat.kuilt.conformance/SeamConformanceSuite.duplicatePeerIdDeclaration|duplicatePeerIdDeclaration(){}[0]
     open fun flushFixture(): us.tractat.kuilt.conformance/FlushFixture // us.tractat.kuilt.conformance/SeamConformanceSuite.flushFixture|flushFixture(){}[0]
     open fun joinHandshakeFramesAtHost(): kotlin/Int // us.tractat.kuilt.conformance/SeamConformanceSuite.joinHandshakeFramesAtHost|joinHandshakeFramesAtHost(){}[0]
     open fun joinTag(): us.tractat.kuilt.core/Tag // us.tractat.kuilt.conformance/SeamConformanceSuite.joinTag|joinTag(){}[0]
+    open fun joinTag(us.tractat.kuilt.core/PeerId): us.tractat.kuilt.core/Tag // us.tractat.kuilt.conformance/SeamConformanceSuite.joinTag|joinTag(us.tractat.kuilt.core.PeerId){}[0]
     open fun membershipDrainDeclaration(): us.tractat.kuilt.conformance/ObligationDeclaration // us.tractat.kuilt.conformance/SeamConformanceSuite.membershipDrainDeclaration|membershipDrainDeclaration(){}[0]
     open fun midSessionDeathDeclaration(): us.tractat.kuilt.conformance/ObligationDeclaration // us.tractat.kuilt.conformance/SeamConformanceSuite.midSessionDeathDeclaration|midSessionDeathDeclaration(){}[0]
     open fun newLoomPair(kotlinx.coroutines.test/TestScope): kotlin/Pair<us.tractat.kuilt.core/Loom, us.tractat.kuilt.core/Loom> // us.tractat.kuilt.conformance/SeamConformanceSuite.newLoomPair|newLoomPair(kotlinx.coroutines.test.TestScope){}[0]
@@ -1318,6 +2020,9 @@ abstract class us.tractat.kuilt.conformance/SeamConformanceSuite { // us.tractat
 
     // Targets: [apple]
     final fun cancellingAFlushLeavesTheSeamAndItsFramesAlone() // us.tractat.kuilt.conformance/SeamConformanceSuite.cancellingAFlushLeavesTheSeamAndItsFramesAlone|cancellingAFlushLeavesTheSeamAndItsFramesAlone(){}[0]
+
+    // Targets: [apple]
+    final fun chosenSelfIdIsHonouredAtBothEnds() // us.tractat.kuilt.conformance/SeamConformanceSuite.chosenSelfIdIsHonouredAtBothEnds|chosenSelfIdIsHonouredAtBothEnds(){}[0]
 
     // Targets: [apple]
     final fun closeDoesNotReportFailureAsCancellation() // us.tractat.kuilt.conformance/SeamConformanceSuite.closeDoesNotReportFailureAsCancellation|closeDoesNotReportFailureAsCancellation(){}[0]
@@ -1455,6 +2160,9 @@ abstract class us.tractat.kuilt.conformance/SeamConformanceSuite { // us.tractat
     final fun cancellingAFlushLeavesTheSeamAndItsFramesAlone(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/SeamConformanceSuite.cancellingAFlushLeavesTheSeamAndItsFramesAlone|cancellingAFlushLeavesTheSeamAndItsFramesAlone(){}[0]
 
     // Targets: [wasmJs]
+    final fun chosenSelfIdIsHonouredAtBothEnds(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/SeamConformanceSuite.chosenSelfIdIsHonouredAtBothEnds|chosenSelfIdIsHonouredAtBothEnds(){}[0]
+
+    // Targets: [wasmJs]
     final fun closeDoesNotReportFailureAsCancellation(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/SeamConformanceSuite.closeDoesNotReportFailureAsCancellation|closeDoesNotReportFailureAsCancellation(){}[0]
 
     // Targets: [wasmJs]
@@ -1588,66 +2296,6 @@ abstract class us.tractat.kuilt.conformance/WireCodecConformanceSuite { // us.tr
     final fun theHarnessProvesAtLeastOneObligation() // us.tractat.kuilt.conformance/WireCodecConformanceSuite.theHarnessProvesAtLeastOneObligation|theHarnessProvesAtLeastOneObligation(){}[0]
 }
 
-final class <#A: kotlin/Any?> us.tractat.kuilt.conformance.lattice/CompactionStep { // us.tractat.kuilt.conformance.lattice/CompactionStep|null[0]
-    constructor <init>(#A, kotlin/Int) // us.tractat.kuilt.conformance.lattice/CompactionStep.<init>|<init>(1:0;kotlin.Int){}[0]
-
-    final val droppedCount // us.tractat.kuilt.conformance.lattice/CompactionStep.droppedCount|{}droppedCount[0]
-        final fun <get-droppedCount>(): kotlin/Int // us.tractat.kuilt.conformance.lattice/CompactionStep.droppedCount.<get-droppedCount>|<get-droppedCount>(){}[0]
-    final val state // us.tractat.kuilt.conformance.lattice/CompactionStep.state|{}state[0]
-        final fun <get-state>(): #A // us.tractat.kuilt.conformance.lattice/CompactionStep.state.<get-state>|<get-state>(){}[0]
-}
-
-final class <#A: kotlin/Any?> us.tractat.kuilt.conformance.lattice/LatticeOp { // us.tractat.kuilt.conformance.lattice/LatticeOp|null[0]
-    constructor <init>(kotlin/String, us.tractat.kuilt.conformance.lattice/OpKind, kotlin/Function3<#A, kotlin/Int, kotlin.random/Random, #A>) // us.tractat.kuilt.conformance.lattice/LatticeOp.<init>|<init>(kotlin.String;us.tractat.kuilt.conformance.lattice.OpKind;kotlin.Function3<1:0,kotlin.Int,kotlin.random.Random,1:0>){}[0]
-
-    final val apply // us.tractat.kuilt.conformance.lattice/LatticeOp.apply|{}apply[0]
-        final fun <get-apply>(): kotlin/Function3<#A, kotlin/Int, kotlin.random/Random, #A> // us.tractat.kuilt.conformance.lattice/LatticeOp.apply.<get-apply>|<get-apply>(){}[0]
-    final val kind // us.tractat.kuilt.conformance.lattice/LatticeOp.kind|{}kind[0]
-        final fun <get-kind>(): us.tractat.kuilt.conformance.lattice/OpKind // us.tractat.kuilt.conformance.lattice/LatticeOp.kind.<get-kind>|<get-kind>(){}[0]
-    final val name // us.tractat.kuilt.conformance.lattice/LatticeOp.name|{}name[0]
-        final fun <get-name>(): kotlin/String // us.tractat.kuilt.conformance.lattice/LatticeOp.name.<get-name>|<get-name>(){}[0]
-
-    final fun toString(): kotlin/String // us.tractat.kuilt.conformance.lattice/LatticeOp.toString|toString(){}[0]
-}
-
-final class <#A: us.tractat.kuilt.crdt/Quilted<#A>> us.tractat.kuilt.conformance.lattice/LatticeLawHarness { // us.tractat.kuilt.conformance.lattice/LatticeLawHarness|null[0]
-    constructor <init>(#A, kotlin.collections/List<us.tractat.kuilt.conformance.lattice/LatticeOp<#A>>, kotlinx.serialization/KSerializer<#A>, kotlin.collections/List<kotlin.collections/List<kotlin/String>> = ..., us.tractat.kuilt.conformance.lattice/VacuityFloors = ..., kotlin/Int = ..., kotlin/Int = ..., us.tractat.kuilt.conformance.lattice/CrdtCompactor<#A>? = ...) // us.tractat.kuilt.conformance.lattice/LatticeLawHarness.<init>|<init>(1:0;kotlin.collections.List<us.tractat.kuilt.conformance.lattice.LatticeOp<1:0>>;kotlinx.serialization.KSerializer<1:0>;kotlin.collections.List<kotlin.collections.List<kotlin.String>>;us.tractat.kuilt.conformance.lattice.VacuityFloors;kotlin.Int;kotlin.Int;us.tractat.kuilt.conformance.lattice.CrdtCompactor<1:0>?){}[0]
-    constructor <init>(#A, us.tractat.kuilt.conformance.lattice/OperationGenerator<#A>, kotlinx.serialization/KSerializer<#A>, kotlin/Int = ..., kotlin/Int = ...) // us.tractat.kuilt.conformance.lattice/LatticeLawHarness.<init>|<init>(1:0;us.tractat.kuilt.conformance.lattice.OperationGenerator<1:0>;kotlinx.serialization.KSerializer<1:0>;kotlin.Int;kotlin.Int){}[0]
-
-    final val alphabet // us.tractat.kuilt.conformance.lattice/LatticeLawHarness.alphabet|{}alphabet[0]
-        final fun <get-alphabet>(): kotlin.collections/List<us.tractat.kuilt.conformance.lattice/LatticeOp<#A>> // us.tractat.kuilt.conformance.lattice/LatticeLawHarness.alphabet.<get-alphabet>|<get-alphabet>(){}[0]
-    final val compactionCoverage // us.tractat.kuilt.conformance.lattice/LatticeLawHarness.compactionCoverage|{}compactionCoverage[0]
-        final fun <get-compactionCoverage>(): us.tractat.kuilt.conformance.lattice/CompactionCoverage // us.tractat.kuilt.conformance.lattice/LatticeLawHarness.compactionCoverage.<get-compactionCoverage>|<get-compactionCoverage>(){}[0]
-    final val compactor // us.tractat.kuilt.conformance.lattice/LatticeLawHarness.compactor|{}compactor[0]
-        final fun <get-compactor>(): us.tractat.kuilt.conformance.lattice/CrdtCompactor<#A>? // us.tractat.kuilt.conformance.lattice/LatticeLawHarness.compactor.<get-compactor>|<get-compactor>(){}[0]
-    final val criticalShapes // us.tractat.kuilt.conformance.lattice/LatticeLawHarness.criticalShapes|{}criticalShapes[0]
-        final fun <get-criticalShapes>(): kotlin.collections/List<kotlin.collections/List<kotlin/String>> // us.tractat.kuilt.conformance.lattice/LatticeLawHarness.criticalShapes.<get-criticalShapes>|<get-criticalShapes>(){}[0]
-    final val floors // us.tractat.kuilt.conformance.lattice/LatticeLawHarness.floors|{}floors[0]
-        final fun <get-floors>(): us.tractat.kuilt.conformance.lattice/VacuityFloors // us.tractat.kuilt.conformance.lattice/LatticeLawHarness.floors.<get-floors>|<get-floors>(){}[0]
-    final val gen // us.tractat.kuilt.conformance.lattice/LatticeLawHarness.gen|{}gen[0]
-        final fun <get-gen>(): us.tractat.kuilt.conformance.lattice/OperationGenerator<#A> // us.tractat.kuilt.conformance.lattice/LatticeLawHarness.gen.<get-gen>|<get-gen>(){}[0]
-    final val initial // us.tractat.kuilt.conformance.lattice/LatticeLawHarness.initial|{}initial[0]
-        final fun <get-initial>(): #A // us.tractat.kuilt.conformance.lattice/LatticeLawHarness.initial.<get-initial>|<get-initial>(){}[0]
-    final val opsPerReplica // us.tractat.kuilt.conformance.lattice/LatticeLawHarness.opsPerReplica|{}opsPerReplica[0]
-        final fun <get-opsPerReplica>(): kotlin/Int // us.tractat.kuilt.conformance.lattice/LatticeLawHarness.opsPerReplica.<get-opsPerReplica>|<get-opsPerReplica>(){}[0]
-    final val replicaCount // us.tractat.kuilt.conformance.lattice/LatticeLawHarness.replicaCount|{}replicaCount[0]
-        final fun <get-replicaCount>(): kotlin/Int // us.tractat.kuilt.conformance.lattice/LatticeLawHarness.replicaCount.<get-replicaCount>|<get-replicaCount>(){}[0]
-    final val serializer // us.tractat.kuilt.conformance.lattice/LatticeLawHarness.serializer|{}serializer[0]
-        final fun <get-serializer>(): kotlinx.serialization/KSerializer<#A> // us.tractat.kuilt.conformance.lattice/LatticeLawHarness.serializer.<get-serializer>|<get-serializer>(){}[0]
-
-    final fun checkVacuityFloors(kotlin.ranges/LongRange): us.tractat.kuilt.conformance.lattice/VacuityReport // us.tractat.kuilt.conformance.lattice/LatticeLawHarness.checkVacuityFloors|checkVacuityFloors(kotlin.ranges.LongRange){}[0]
-    final fun measureVacuity(kotlin.ranges/LongRange): us.tractat.kuilt.conformance.lattice/VacuityReport // us.tractat.kuilt.conformance.lattice/LatticeLawHarness.measureVacuity|measureVacuity(kotlin.ranges.LongRange){}[0]
-    final fun run(kotlin/Long): #A // us.tractat.kuilt.conformance.lattice/LatticeLawHarness.run|run(kotlin.Long){}[0]
-    final fun runAssociativeLaws(kotlin/Long) // us.tractat.kuilt.conformance.lattice/LatticeLawHarness.runAssociativeLaws|runAssociativeLaws(kotlin.Long){}[0]
-    final fun runAssociativeLawsSeeds(kotlin.ranges/LongRange) // us.tractat.kuilt.conformance.lattice/LatticeLawHarness.runAssociativeLawsSeeds|runAssociativeLawsSeeds(kotlin.ranges.LongRange){}[0]
-    final fun runCodecLaws(kotlin/Long): us.tractat.kuilt.conformance.lattice/CodecReport // us.tractat.kuilt.conformance.lattice/LatticeLawHarness.runCodecLaws|runCodecLaws(kotlin.Long){}[0]
-    final fun runCodecLawsSeeds(kotlin.ranges/LongRange): us.tractat.kuilt.conformance.lattice/CodecReport // us.tractat.kuilt.conformance.lattice/LatticeLawHarness.runCodecLawsSeeds|runCodecLawsSeeds(kotlin.ranges.LongRange){}[0]
-    final fun runExhaustiveSmall(): kotlin/Int // us.tractat.kuilt.conformance.lattice/LatticeLawHarness.runExhaustiveSmall|runExhaustiveSmall(){}[0]
-    final fun runOtherJoinLaws(kotlin/Long) // us.tractat.kuilt.conformance.lattice/LatticeLawHarness.runOtherJoinLaws|runOtherJoinLaws(kotlin.Long){}[0]
-    final fun runOtherJoinLawsSeeds(kotlin.ranges/LongRange) // us.tractat.kuilt.conformance.lattice/LatticeLawHarness.runOtherJoinLawsSeeds|runOtherJoinLawsSeeds(kotlin.ranges.LongRange){}[0]
-    final fun runSeeds(kotlin.ranges/LongRange): kotlin.collections/List<#A> // us.tractat.kuilt.conformance.lattice/LatticeLawHarness.runSeeds|runSeeds(kotlin.ranges.LongRange){}[0]
-}
-
 final class <#A: us.tractat.kuilt.crdt/Quilted<#A>> us.tractat.kuilt.conformance/RetirementReAssertion { // us.tractat.kuilt.conformance/RetirementReAssertion|null[0]
     constructor <init>(kotlin/String, #A, #A, #A, kotlin/Function1<#A, kotlin/Boolean>) // us.tractat.kuilt.conformance/RetirementReAssertion.<init>|<init>(kotlin.String;1:0;1:0;1:0;kotlin.Function1<1:0,kotlin.Boolean>){}[0]
 
@@ -1661,103 +2309,6 @@ final class <#A: us.tractat.kuilt.crdt/Quilted<#A>> us.tractat.kuilt.conformance
         final fun <get-shows>(): kotlin/Function1<#A, kotlin/Boolean> // us.tractat.kuilt.conformance/RetirementReAssertion.shows.<get-shows>|<get-shows>(){}[0]
     final val subject // us.tractat.kuilt.conformance/RetirementReAssertion.subject|{}subject[0]
         final fun <get-subject>(): kotlin/String // us.tractat.kuilt.conformance/RetirementReAssertion.subject.<get-subject>|<get-subject>(){}[0]
-}
-
-final class us.tractat.kuilt.conformance.lattice/CodecReport { // us.tractat.kuilt.conformance.lattice/CodecReport|null[0]
-    constructor <init>(kotlin/Int, kotlin/Long, kotlin/Long, kotlin/Long, kotlin/Long, kotlin/Long) // us.tractat.kuilt.conformance.lattice/CodecReport.<init>|<init>(kotlin.Int;kotlin.Long;kotlin.Long;kotlin.Long;kotlin.Long;kotlin.Long){}[0]
-
-    final val absorbingJoinPairs // us.tractat.kuilt.conformance.lattice/CodecReport.absorbingJoinPairs|{}absorbingJoinPairs[0]
-        final fun <get-absorbingJoinPairs>(): kotlin/Long // us.tractat.kuilt.conformance.lattice/CodecReport.absorbingJoinPairs.<get-absorbingJoinPairs>|<get-absorbingJoinPairs>(){}[0]
-    final val distinctEncodings // us.tractat.kuilt.conformance.lattice/CodecReport.distinctEncodings|{}distinctEncodings[0]
-        final fun <get-distinctEncodings>(): kotlin/Long // us.tractat.kuilt.conformance.lattice/CodecReport.distinctEncodings.<get-distinctEncodings>|<get-distinctEncodings>(){}[0]
-    final val distinctStates // us.tractat.kuilt.conformance.lattice/CodecReport.distinctStates|{}distinctStates[0]
-        final fun <get-distinctStates>(): kotlin/Long // us.tractat.kuilt.conformance.lattice/CodecReport.distinctStates.<get-distinctStates>|<get-distinctStates>(){}[0]
-    final val joinPairs // us.tractat.kuilt.conformance.lattice/CodecReport.joinPairs|{}joinPairs[0]
-        final fun <get-joinPairs>(): kotlin/Long // us.tractat.kuilt.conformance.lattice/CodecReport.joinPairs.<get-joinPairs>|<get-joinPairs>(){}[0]
-    final val seeds // us.tractat.kuilt.conformance.lattice/CodecReport.seeds|{}seeds[0]
-        final fun <get-seeds>(): kotlin/Int // us.tractat.kuilt.conformance.lattice/CodecReport.seeds.<get-seeds>|<get-seeds>(){}[0]
-    final val states // us.tractat.kuilt.conformance.lattice/CodecReport.states|{}states[0]
-        final fun <get-states>(): kotlin/Long // us.tractat.kuilt.conformance.lattice/CodecReport.states.<get-states>|<get-states>(){}[0]
-
-    final fun plus(us.tractat.kuilt.conformance.lattice/CodecReport): us.tractat.kuilt.conformance.lattice/CodecReport // us.tractat.kuilt.conformance.lattice/CodecReport.plus|plus(us.tractat.kuilt.conformance.lattice.CodecReport){}[0]
-    final fun toString(): kotlin/String // us.tractat.kuilt.conformance.lattice/CodecReport.toString|toString(){}[0]
-}
-
-final class us.tractat.kuilt.conformance.lattice/CompactionCoverage { // us.tractat.kuilt.conformance.lattice/CompactionCoverage|null[0]
-    constructor <init>(kotlin/Int = ..., kotlin/Int = ..., kotlin/Int = ..., kotlin/Int = ...) // us.tractat.kuilt.conformance.lattice/CompactionCoverage.<init>|<init>(kotlin.Int;kotlin.Int;kotlin.Int;kotlin.Int){}[0]
-
-    final val postMergeMaxDroppedInOneStep // us.tractat.kuilt.conformance.lattice/CompactionCoverage.postMergeMaxDroppedInOneStep|{}postMergeMaxDroppedInOneStep[0]
-        final fun <get-postMergeMaxDroppedInOneStep>(): kotlin/Int // us.tractat.kuilt.conformance.lattice/CompactionCoverage.postMergeMaxDroppedInOneStep.<get-postMergeMaxDroppedInOneStep>|<get-postMergeMaxDroppedInOneStep>(){}[0]
-    final val postMergeRunsWithCompaction // us.tractat.kuilt.conformance.lattice/CompactionCoverage.postMergeRunsWithCompaction|{}postMergeRunsWithCompaction[0]
-        final fun <get-postMergeRunsWithCompaction>(): kotlin/Int // us.tractat.kuilt.conformance.lattice/CompactionCoverage.postMergeRunsWithCompaction.<get-postMergeRunsWithCompaction>|<get-postMergeRunsWithCompaction>(){}[0]
-    final val preMergeRunsWithTwoOrMoreCompacting // us.tractat.kuilt.conformance.lattice/CompactionCoverage.preMergeRunsWithTwoOrMoreCompacting|{}preMergeRunsWithTwoOrMoreCompacting[0]
-        final fun <get-preMergeRunsWithTwoOrMoreCompacting>(): kotlin/Int // us.tractat.kuilt.conformance.lattice/CompactionCoverage.preMergeRunsWithTwoOrMoreCompacting.<get-preMergeRunsWithTwoOrMoreCompacting>|<get-preMergeRunsWithTwoOrMoreCompacting>(){}[0]
-    final val runs // us.tractat.kuilt.conformance.lattice/CompactionCoverage.runs|{}runs[0]
-        final fun <get-runs>(): kotlin/Int // us.tractat.kuilt.conformance.lattice/CompactionCoverage.runs.<get-runs>|<get-runs>(){}[0]
-
-    final fun toString(): kotlin/String // us.tractat.kuilt.conformance.lattice/CompactionCoverage.toString|toString(){}[0]
-}
-
-final class us.tractat.kuilt.conformance.lattice/CompactionFloors { // us.tractat.kuilt.conformance.lattice/CompactionFloors|null[0]
-    constructor <init>(kotlin/Int, kotlin/Int, kotlin/Int) // us.tractat.kuilt.conformance.lattice/CompactionFloors.<init>|<init>(kotlin.Int;kotlin.Int;kotlin.Int){}[0]
-
-    final val postMergeMaxDroppedInOneStep // us.tractat.kuilt.conformance.lattice/CompactionFloors.postMergeMaxDroppedInOneStep|{}postMergeMaxDroppedInOneStep[0]
-        final fun <get-postMergeMaxDroppedInOneStep>(): kotlin/Int // us.tractat.kuilt.conformance.lattice/CompactionFloors.postMergeMaxDroppedInOneStep.<get-postMergeMaxDroppedInOneStep>|<get-postMergeMaxDroppedInOneStep>(){}[0]
-    final val postMergeRunsWithCompaction // us.tractat.kuilt.conformance.lattice/CompactionFloors.postMergeRunsWithCompaction|{}postMergeRunsWithCompaction[0]
-        final fun <get-postMergeRunsWithCompaction>(): kotlin/Int // us.tractat.kuilt.conformance.lattice/CompactionFloors.postMergeRunsWithCompaction.<get-postMergeRunsWithCompaction>|<get-postMergeRunsWithCompaction>(){}[0]
-    final val preMergeRunsWithTwoOrMoreCompacting // us.tractat.kuilt.conformance.lattice/CompactionFloors.preMergeRunsWithTwoOrMoreCompacting|{}preMergeRunsWithTwoOrMoreCompacting[0]
-        final fun <get-preMergeRunsWithTwoOrMoreCompacting>(): kotlin/Int // us.tractat.kuilt.conformance.lattice/CompactionFloors.preMergeRunsWithTwoOrMoreCompacting.<get-preMergeRunsWithTwoOrMoreCompacting>|<get-preMergeRunsWithTwoOrMoreCompacting>(){}[0]
-}
-
-final class us.tractat.kuilt.conformance.lattice/VacuityFloors { // us.tractat.kuilt.conformance.lattice/VacuityFloors|null[0]
-    constructor <init>(kotlin/Double = ..., kotlin/Double = ..., kotlin/Double = ..., kotlin/Double = ..., kotlin/Boolean = ...) // us.tractat.kuilt.conformance.lattice/VacuityFloors.<init>|<init>(kotlin.Double;kotlin.Double;kotlin.Double;kotlin.Double;kotlin.Boolean){}[0]
-
-    final val concurrentPairs // us.tractat.kuilt.conformance.lattice/VacuityFloors.concurrentPairs|{}concurrentPairs[0]
-        final fun <get-concurrentPairs>(): kotlin/Double // us.tractat.kuilt.conformance.lattice/VacuityFloors.concurrentPairs.<get-concurrentPairs>|<get-concurrentPairs>(){}[0]
-    final val effectiveRetireSteps // us.tractat.kuilt.conformance.lattice/VacuityFloors.effectiveRetireSteps|{}effectiveRetireSteps[0]
-        final fun <get-effectiveRetireSteps>(): kotlin/Double // us.tractat.kuilt.conformance.lattice/VacuityFloors.effectiveRetireSteps.<get-effectiveRetireSteps>|<get-effectiveRetireSteps>(){}[0]
-    final val maxNoOpSteps // us.tractat.kuilt.conformance.lattice/VacuityFloors.maxNoOpSteps|{}maxNoOpSteps[0]
-        final fun <get-maxNoOpSteps>(): kotlin/Double // us.tractat.kuilt.conformance.lattice/VacuityFloors.maxNoOpSteps.<get-maxNoOpSteps>|<get-maxNoOpSteps>(){}[0]
-    final val strictAncestorPairs // us.tractat.kuilt.conformance.lattice/VacuityFloors.strictAncestorPairs|{}strictAncestorPairs[0]
-        final fun <get-strictAncestorPairs>(): kotlin/Double // us.tractat.kuilt.conformance.lattice/VacuityFloors.strictAncestorPairs.<get-strictAncestorPairs>|<get-strictAncestorPairs>(){}[0]
-    final val totalOrder // us.tractat.kuilt.conformance.lattice/VacuityFloors.totalOrder|{}totalOrder[0]
-        final fun <get-totalOrder>(): kotlin/Boolean // us.tractat.kuilt.conformance.lattice/VacuityFloors.totalOrder.<get-totalOrder>|<get-totalOrder>(){}[0]
-
-    final object Companion { // us.tractat.kuilt.conformance.lattice/VacuityFloors.Companion|null[0]
-        final val DEFAULT // us.tractat.kuilt.conformance.lattice/VacuityFloors.Companion.DEFAULT|{}DEFAULT[0]
-            final fun <get-DEFAULT>(): us.tractat.kuilt.conformance.lattice/VacuityFloors // us.tractat.kuilt.conformance.lattice/VacuityFloors.Companion.DEFAULT.<get-DEFAULT>|<get-DEFAULT>(){}[0]
-        final val NOTHING_TO_RETIRE // us.tractat.kuilt.conformance.lattice/VacuityFloors.Companion.NOTHING_TO_RETIRE|{}NOTHING_TO_RETIRE[0]
-            final fun <get-NOTHING_TO_RETIRE>(): us.tractat.kuilt.conformance.lattice/VacuityFloors // us.tractat.kuilt.conformance.lattice/VacuityFloors.Companion.NOTHING_TO_RETIRE.<get-NOTHING_TO_RETIRE>|<get-NOTHING_TO_RETIRE>(){}[0]
-    }
-}
-
-final class us.tractat.kuilt.conformance.lattice/VacuityReport { // us.tractat.kuilt.conformance.lattice/VacuityReport|null[0]
-    constructor <init>(kotlin/Long, kotlin/Long, kotlin/Long, kotlin/Int, kotlin/Int, kotlin/Int, us.tractat.kuilt.conformance.lattice/VacuityFloors) // us.tractat.kuilt.conformance.lattice/VacuityReport.<init>|<init>(kotlin.Long;kotlin.Long;kotlin.Long;kotlin.Int;kotlin.Int;kotlin.Int;us.tractat.kuilt.conformance.lattice.VacuityFloors){}[0]
-
-    final val concurrentPairs // us.tractat.kuilt.conformance.lattice/VacuityReport.concurrentPairs|{}concurrentPairs[0]
-        final fun <get-concurrentPairs>(): kotlin/Long // us.tractat.kuilt.conformance.lattice/VacuityReport.concurrentPairs.<get-concurrentPairs>|<get-concurrentPairs>(){}[0]
-    final val concurrentRate // us.tractat.kuilt.conformance.lattice/VacuityReport.concurrentRate|{}concurrentRate[0]
-        final fun <get-concurrentRate>(): kotlin/Double // us.tractat.kuilt.conformance.lattice/VacuityReport.concurrentRate.<get-concurrentRate>|<get-concurrentRate>(){}[0]
-    final val effectiveRetireRate // us.tractat.kuilt.conformance.lattice/VacuityReport.effectiveRetireRate|{}effectiveRetireRate[0]
-        final fun <get-effectiveRetireRate>(): kotlin/Double // us.tractat.kuilt.conformance.lattice/VacuityReport.effectiveRetireRate.<get-effectiveRetireRate>|<get-effectiveRetireRate>(){}[0]
-    final val effectiveRetireSteps // us.tractat.kuilt.conformance.lattice/VacuityReport.effectiveRetireSteps|{}effectiveRetireSteps[0]
-        final fun <get-effectiveRetireSteps>(): kotlin/Int // us.tractat.kuilt.conformance.lattice/VacuityReport.effectiveRetireSteps.<get-effectiveRetireSteps>|<get-effectiveRetireSteps>(){}[0]
-    final val floors // us.tractat.kuilt.conformance.lattice/VacuityReport.floors|{}floors[0]
-        final fun <get-floors>(): us.tractat.kuilt.conformance.lattice/VacuityFloors // us.tractat.kuilt.conformance.lattice/VacuityReport.floors.<get-floors>|<get-floors>(){}[0]
-    final val noOpRate // us.tractat.kuilt.conformance.lattice/VacuityReport.noOpRate|{}noOpRate[0]
-        final fun <get-noOpRate>(): kotlin/Double // us.tractat.kuilt.conformance.lattice/VacuityReport.noOpRate.<get-noOpRate>|<get-noOpRate>(){}[0]
-    final val noOpSteps // us.tractat.kuilt.conformance.lattice/VacuityReport.noOpSteps|{}noOpSteps[0]
-        final fun <get-noOpSteps>(): kotlin/Int // us.tractat.kuilt.conformance.lattice/VacuityReport.noOpSteps.<get-noOpSteps>|<get-noOpSteps>(){}[0]
-    final val pairs // us.tractat.kuilt.conformance.lattice/VacuityReport.pairs|{}pairs[0]
-        final fun <get-pairs>(): kotlin/Long // us.tractat.kuilt.conformance.lattice/VacuityReport.pairs.<get-pairs>|<get-pairs>(){}[0]
-    final val steps // us.tractat.kuilt.conformance.lattice/VacuityReport.steps|{}steps[0]
-        final fun <get-steps>(): kotlin/Int // us.tractat.kuilt.conformance.lattice/VacuityReport.steps.<get-steps>|<get-steps>(){}[0]
-    final val strictAncestorPairs // us.tractat.kuilt.conformance.lattice/VacuityReport.strictAncestorPairs|{}strictAncestorPairs[0]
-        final fun <get-strictAncestorPairs>(): kotlin/Long // us.tractat.kuilt.conformance.lattice/VacuityReport.strictAncestorPairs.<get-strictAncestorPairs>|<get-strictAncestorPairs>(){}[0]
-    final val strictAncestorRate // us.tractat.kuilt.conformance.lattice/VacuityReport.strictAncestorRate|{}strictAncestorRate[0]
-        final fun <get-strictAncestorRate>(): kotlin/Double // us.tractat.kuilt.conformance.lattice/VacuityReport.strictAncestorRate.<get-strictAncestorRate>|<get-strictAncestorRate>(){}[0]
-
-    final fun toString(): kotlin/String // us.tractat.kuilt.conformance.lattice/VacuityReport.toString|toString(){}[0]
 }
 
 final class us.tractat.kuilt.conformance/DelayedWovenLoom : us.tractat.kuilt.core/Loom { // us.tractat.kuilt.conformance/DelayedWovenLoom|null[0]
@@ -1834,6 +2385,61 @@ final class us.tractat.kuilt.conformance/MatrixEntry { // us.tractat.kuilt.confo
     final fun toString(): kotlin/String // us.tractat.kuilt.conformance/MatrixEntry.toString|toString(){}[0]
 }
 
+final class us.tractat.kuilt.conformance/PersonaHarness { // us.tractat.kuilt.conformance/PersonaHarness|null[0]
+    constructor <init>(us.tractat.kuilt.session/RoomFactory, us.tractat.kuilt.core/Pattern, us.tractat.kuilt.core/Tag, us.tractat.kuilt.session/RoomFactory, us.tractat.kuilt.session/RoomFactory, us.tractat.kuilt.identity/PersonaId, us.tractat.kuilt.identity/DidKey, us.tractat.kuilt.session/RoomFactory, us.tractat.kuilt.identity/DidKey, kotlin.coroutines/SuspendFunction0<kotlin/Unit>, kotlin/Function0<us.tractat.kuilt.identity/PersonaCache>, us.tractat.kuilt.conformance/TwoPersonaCapture) // us.tractat.kuilt.conformance/PersonaHarness.<init>|<init>(us.tractat.kuilt.session.RoomFactory;us.tractat.kuilt.core.Pattern;us.tractat.kuilt.core.Tag;us.tractat.kuilt.session.RoomFactory;us.tractat.kuilt.session.RoomFactory;us.tractat.kuilt.identity.PersonaId;us.tractat.kuilt.identity.DidKey;us.tractat.kuilt.session.RoomFactory;us.tractat.kuilt.identity.DidKey;kotlin.coroutines.SuspendFunction0<kotlin.Unit>;kotlin.Function0<us.tractat.kuilt.identity.PersonaCache>;us.tractat.kuilt.conformance.TwoPersonaCapture){}[0]
+
+    final val deviceFactory // us.tractat.kuilt.conformance/PersonaHarness.deviceFactory|{}deviceFactory[0]
+        final fun <get-deviceFactory>(): us.tractat.kuilt.session/RoomFactory // us.tractat.kuilt.conformance/PersonaHarness.deviceFactory.<get-deviceFactory>|<get-deviceFactory>(){}[0]
+    final val hostFactory // us.tractat.kuilt.conformance/PersonaHarness.hostFactory|{}hostFactory[0]
+        final fun <get-hostFactory>(): us.tractat.kuilt.session/RoomFactory // us.tractat.kuilt.conformance/PersonaHarness.hostFactory.<get-hostFactory>|<get-hostFactory>(){}[0]
+    final val hostPattern // us.tractat.kuilt.conformance/PersonaHarness.hostPattern|{}hostPattern[0]
+        final fun <get-hostPattern>(): us.tractat.kuilt.core/Pattern // us.tractat.kuilt.conformance/PersonaHarness.hostPattern.<get-hostPattern>|<get-hostPattern>(){}[0]
+    final val joinTag // us.tractat.kuilt.conformance/PersonaHarness.joinTag|{}joinTag[0]
+        final fun <get-joinTag>(): us.tractat.kuilt.core/Tag // us.tractat.kuilt.conformance/PersonaHarness.joinTag.<get-joinTag>|<get-joinTag>(){}[0]
+    final val newPersonaCache // us.tractat.kuilt.conformance/PersonaHarness.newPersonaCache|{}newPersonaCache[0]
+        final fun <get-newPersonaCache>(): kotlin/Function0<us.tractat.kuilt.identity/PersonaCache> // us.tractat.kuilt.conformance/PersonaHarness.newPersonaCache.<get-newPersonaCache>|<get-newPersonaCache>(){}[0]
+    final val persona // us.tractat.kuilt.conformance/PersonaHarness.persona|{}persona[0]
+        final fun <get-persona>(): us.tractat.kuilt.identity/PersonaId // us.tractat.kuilt.conformance/PersonaHarness.persona.<get-persona>|<get-persona>(){}[0]
+    final val personaFactory // us.tractat.kuilt.conformance/PersonaHarness.personaFactory|{}personaFactory[0]
+        final fun <get-personaFactory>(): us.tractat.kuilt.session/RoomFactory // us.tractat.kuilt.conformance/PersonaHarness.personaFactory.<get-personaFactory>|<get-personaFactory>(){}[0]
+    final val personaKey // us.tractat.kuilt.conformance/PersonaHarness.personaKey|{}personaKey[0]
+        final fun <get-personaKey>(): us.tractat.kuilt.identity/DidKey // us.tractat.kuilt.conformance/PersonaHarness.personaKey.<get-personaKey>|<get-personaKey>(){}[0]
+    final val revokeSibling // us.tractat.kuilt.conformance/PersonaHarness.revokeSibling|{}revokeSibling[0]
+        final fun <get-revokeSibling>(): kotlin.coroutines/SuspendFunction0<kotlin/Unit> // us.tractat.kuilt.conformance/PersonaHarness.revokeSibling.<get-revokeSibling>|<get-revokeSibling>(){}[0]
+    final val siblingFactory // us.tractat.kuilt.conformance/PersonaHarness.siblingFactory|{}siblingFactory[0]
+        final fun <get-siblingFactory>(): us.tractat.kuilt.session/RoomFactory // us.tractat.kuilt.conformance/PersonaHarness.siblingFactory.<get-siblingFactory>|<get-siblingFactory>(){}[0]
+    final val siblingKey // us.tractat.kuilt.conformance/PersonaHarness.siblingKey|{}siblingKey[0]
+        final fun <get-siblingKey>(): us.tractat.kuilt.identity/DidKey // us.tractat.kuilt.conformance/PersonaHarness.siblingKey.<get-siblingKey>|<get-siblingKey>(){}[0]
+    final val twoPersonas // us.tractat.kuilt.conformance/PersonaHarness.twoPersonas|{}twoPersonas[0]
+        final fun <get-twoPersonas>(): us.tractat.kuilt.conformance/TwoPersonaCapture // us.tractat.kuilt.conformance/PersonaHarness.twoPersonas.<get-twoPersonas>|<get-twoPersonas>(){}[0]
+}
+
+final class us.tractat.kuilt.conformance/ReturnHarness { // us.tractat.kuilt.conformance/ReturnHarness|null[0]
+    constructor <init>(us.tractat.kuilt.session/RoomFactory, us.tractat.kuilt.core/Pattern, us.tractat.kuilt.core/Tag, us.tractat.kuilt.liveness/HeartbeatConfig, us.tractat.kuilt.liveness/HeartbeatConfig, us.tractat.kuilt.conformance/PassPlanting, us.tractat.kuilt.conformance/ReusedIdLaunch, us.tractat.kuilt.conformance/RenewalLoss, kotlin/Function0<us.tractat.kuilt.identity/PersonaCache>, kotlin.coroutines/SuspendFunction0<us.tractat.kuilt.conformance/ReturnDevice>, kotlin.coroutines/SuspendFunction0<us.tractat.kuilt.session/RoomFactory>) // us.tractat.kuilt.conformance/ReturnHarness.<init>|<init>(us.tractat.kuilt.session.RoomFactory;us.tractat.kuilt.core.Pattern;us.tractat.kuilt.core.Tag;us.tractat.kuilt.liveness.HeartbeatConfig;us.tractat.kuilt.liveness.HeartbeatConfig;us.tractat.kuilt.conformance.PassPlanting;us.tractat.kuilt.conformance.ReusedIdLaunch;us.tractat.kuilt.conformance.RenewalLoss;kotlin.Function0<us.tractat.kuilt.identity.PersonaCache>;kotlin.coroutines.SuspendFunction0<us.tractat.kuilt.conformance.ReturnDevice>;kotlin.coroutines.SuspendFunction0<us.tractat.kuilt.session.RoomFactory>){}[0]
+
+    final val hostFactory // us.tractat.kuilt.conformance/ReturnHarness.hostFactory|{}hostFactory[0]
+        final fun <get-hostFactory>(): us.tractat.kuilt.session/RoomFactory // us.tractat.kuilt.conformance/ReturnHarness.hostFactory.<get-hostFactory>|<get-hostFactory>(){}[0]
+    final val hostHeartbeat // us.tractat.kuilt.conformance/ReturnHarness.hostHeartbeat|{}hostHeartbeat[0]
+        final fun <get-hostHeartbeat>(): us.tractat.kuilt.liveness/HeartbeatConfig // us.tractat.kuilt.conformance/ReturnHarness.hostHeartbeat.<get-hostHeartbeat>|<get-hostHeartbeat>(){}[0]
+    final val hostPattern // us.tractat.kuilt.conformance/ReturnHarness.hostPattern|{}hostPattern[0]
+        final fun <get-hostPattern>(): us.tractat.kuilt.core/Pattern // us.tractat.kuilt.conformance/ReturnHarness.hostPattern.<get-hostPattern>|<get-hostPattern>(){}[0]
+    final val joinTag // us.tractat.kuilt.conformance/ReturnHarness.joinTag|{}joinTag[0]
+        final fun <get-joinTag>(): us.tractat.kuilt.core/Tag // us.tractat.kuilt.conformance/ReturnHarness.joinTag.<get-joinTag>|<get-joinTag>(){}[0]
+    final val joinerHeartbeat // us.tractat.kuilt.conformance/ReturnHarness.joinerHeartbeat|{}joinerHeartbeat[0]
+        final fun <get-joinerHeartbeat>(): us.tractat.kuilt.liveness/HeartbeatConfig // us.tractat.kuilt.conformance/ReturnHarness.joinerHeartbeat.<get-joinerHeartbeat>|<get-joinerHeartbeat>(){}[0]
+    final val newPersonaCache // us.tractat.kuilt.conformance/ReturnHarness.newPersonaCache|{}newPersonaCache[0]
+        final fun <get-newPersonaCache>(): kotlin/Function0<us.tractat.kuilt.identity/PersonaCache> // us.tractat.kuilt.conformance/ReturnHarness.newPersonaCache.<get-newPersonaCache>|<get-newPersonaCache>(){}[0]
+    final val passPlanting // us.tractat.kuilt.conformance/ReturnHarness.passPlanting|{}passPlanting[0]
+        final fun <get-passPlanting>(): us.tractat.kuilt.conformance/PassPlanting // us.tractat.kuilt.conformance/ReturnHarness.passPlanting.<get-passPlanting>|<get-passPlanting>(){}[0]
+    final val renewalLoss // us.tractat.kuilt.conformance/ReturnHarness.renewalLoss|{}renewalLoss[0]
+        final fun <get-renewalLoss>(): us.tractat.kuilt.conformance/RenewalLoss // us.tractat.kuilt.conformance/ReturnHarness.renewalLoss.<get-renewalLoss>|<get-renewalLoss>(){}[0]
+    final val reusedIdLaunch // us.tractat.kuilt.conformance/ReturnHarness.reusedIdLaunch|{}reusedIdLaunch[0]
+        final fun <get-reusedIdLaunch>(): us.tractat.kuilt.conformance/ReusedIdLaunch // us.tractat.kuilt.conformance/ReturnHarness.reusedIdLaunch.<get-reusedIdLaunch>|<get-reusedIdLaunch>(){}[0]
+
+    final suspend fun hostTab(): us.tractat.kuilt.session/RoomFactory // us.tractat.kuilt.conformance/ReturnHarness.hostTab|hostTab(){}[0]
+    final suspend fun newDevice(): us.tractat.kuilt.conformance/ReturnDevice // us.tractat.kuilt.conformance/ReturnHarness.newDevice|newDevice(){}[0]
+}
+
 final class us.tractat.kuilt.conformance/SampleEvidenceReport { // us.tractat.kuilt.conformance/SampleEvidenceReport|null[0]
     constructor <init>(kotlin/Int, kotlin/Int) // us.tractat.kuilt.conformance/SampleEvidenceReport.<init>|<init>(kotlin.Int;kotlin.Int){}[0]
 
@@ -1891,6 +2497,8 @@ final class us.tractat.kuilt.conformance/SeamCapabilities { // us.tractat.kuilt.
 final object us.tractat.kuilt.conformance/CapabilityGaps { // us.tractat.kuilt.conformance/CapabilityGaps|null[0]
     final const val BLANK_PEER_ID // us.tractat.kuilt.conformance/CapabilityGaps.BLANK_PEER_ID|{}BLANK_PEER_ID[0]
         final fun <get-BLANK_PEER_ID>(): kotlin/String // us.tractat.kuilt.conformance/CapabilityGaps.BLANK_PEER_ID.<get-BLANK_PEER_ID>|<get-BLANK_PEER_ID>(){}[0]
+    final const val CHOSEN_SELF_ID // us.tractat.kuilt.conformance/CapabilityGaps.CHOSEN_SELF_ID|{}CHOSEN_SELF_ID[0]
+        final fun <get-CHOSEN_SELF_ID>(): kotlin/String // us.tractat.kuilt.conformance/CapabilityGaps.CHOSEN_SELF_ID.<get-CHOSEN_SELF_ID>|<get-CHOSEN_SELF_ID>(){}[0]
     final const val DUPLICATE_PEER_ID // us.tractat.kuilt.conformance/CapabilityGaps.DUPLICATE_PEER_ID|{}DUPLICATE_PEER_ID[0]
         final fun <get-DUPLICATE_PEER_ID>(): kotlin/String // us.tractat.kuilt.conformance/CapabilityGaps.DUPLICATE_PEER_ID.<get-DUPLICATE_PEER_ID>|<get-DUPLICATE_PEER_ID>(){}[0]
     final const val FLUSH // us.tractat.kuilt.conformance/CapabilityGaps.FLUSH|{}FLUSH[0]
@@ -1914,7 +2522,6 @@ final object us.tractat.kuilt.conformance/CapabilityGaps { // us.tractat.kuilt.c
 final const val us.tractat.kuilt.conformance/DISTINCT_SAMPLE_FLOOR // us.tractat.kuilt.conformance/DISTINCT_SAMPLE_FLOOR|{}DISTINCT_SAMPLE_FLOOR[0]
     final fun <get-DISTINCT_SAMPLE_FLOOR>(): kotlin/Int // us.tractat.kuilt.conformance/DISTINCT_SAMPLE_FLOOR.<get-DISTINCT_SAMPLE_FLOOR>|<get-DISTINCT_SAMPLE_FLOOR>(){}[0]
 
-final fun <#A: kotlin/Any?> us.tractat.kuilt.conformance.lattice/defaultCriticalShapes(kotlin.collections/List<us.tractat.kuilt.conformance.lattice/LatticeOp<#A>>): kotlin.collections/List<kotlin.collections/List<kotlin/String>> // us.tractat.kuilt.conformance.lattice/defaultCriticalShapes|defaultCriticalShapes(kotlin.collections.List<us.tractat.kuilt.conformance.lattice.LatticeOp<0:0>>){0§<kotlin.Any?>}[0]
 final fun <#A: kotlin/Any?> us.tractat.kuilt.conformance/canonicalDigest(kotlinx.serialization/KSerializer<#A>, #A): kotlin/Long // us.tractat.kuilt.conformance/canonicalDigest|canonicalDigest(kotlinx.serialization.KSerializer<0:0>;0:0){0§<kotlin.Any?>}[0]
 final fun <#A: us.tractat.kuilt.crdt/Quilted<#A>> us.tractat.kuilt.conformance/checkSampleEvidenceFloor(kotlin.collections/List<#A>): us.tractat.kuilt.conformance/SampleEvidenceReport // us.tractat.kuilt.conformance/checkSampleEvidenceFloor|checkSampleEvidenceFloor(kotlin.collections.List<0:0>){0§<us.tractat.kuilt.crdt.Quilted<0:0>>}[0]
 final fun us.tractat.kuilt.conformance/renderMatrix(kotlin.collections/List<us.tractat.kuilt.conformance/MatrixEntry>): kotlin/String // us.tractat.kuilt.conformance/renderMatrix|renderMatrix(kotlin.collections.List<us.tractat.kuilt.conformance.MatrixEntry>){}[0]

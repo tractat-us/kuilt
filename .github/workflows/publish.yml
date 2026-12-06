@@ -51,6 +51,10 @@ jobs:
     # NOT tag pushes: tags are Maven Central releases (the maven-central job below).
     if: github.event_name != 'push' || github.ref == 'refs/heads/main'
     runs-on: macos-latest    # cinterop-bearing Apple targets require a Mac host — see header
+    # 30: with the run number out of every cache key but `:kuilt-base`'s (#3464), a snapshot
+    # stages in about 9 min (run 43733885157: 10 compiles executed). That is about 3x headroom.
+    # A cold cache (all ~350 compiles) took 25-30 min, so a timeout here after a cache wipe is
+    # expected once, and the next run is warm. The stamp-invariance check in ci.yml keeps it so.
     timeout-minutes: 30
     # Job-level override of the workflow default (contents: read). issues: write
     # lets the failure-alert step below open/refresh the "publish broken" issue.
@@ -68,7 +72,7 @@ jobs:
       - name: Set up JDK 25
         uses: actions/setup-java@v6
         with:
-          java-version: '25.0.5+8.0.LTS'
+          java-version: '25.0.5+100000002.0.LTS'
           distribution: 'temurin'
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v6
@@ -219,7 +223,10 @@ jobs:
   maven-central:
     if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.release_to_central)
     runs-on: macos-latest    # same cinterop constraint as the publish job — Apple klibs need a Mac host
-    timeout-minutes: 30
+    # 60, deliberately above the snapshot job's 30: a release runs rarely, on a tag whose
+    # version is new, and may meet a cold cache. A cold staging build took 25-30 min (#3464), and
+    # a timed-out release costs far more than a long one.
+    timeout-minutes: 60
     permissions:
       contents: write       # create the GitHub Release
       pull-requests: write
@@ -236,7 +243,7 @@ jobs:
       - name: Set up JDK 25
         uses: actions/setup-java@v6
         with:
-          java-version: '25.0.5+8.0.LTS'
+          java-version: '25.0.5+100000002.0.LTS'
           distribution: 'temurin'
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v6

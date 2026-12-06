@@ -269,8 +269,8 @@ fixture could not be made non-nullable the same way, and its row says what it do
 The general lesson `newDiscontinuousBolt` encodes is worth carrying to any new property here: **a
 conformance property is only as strong as the weakest failure the reference implementation can
 reach.** And a fixture free to choose its own configuration will, left alone, choose the one in which
-the failure cannot occur — so say in the hook's contract which configurations are legitimate, and
-where the suite can *check* the configuration rather than describe it, take the fixture's **inputs**
+the failure cannot occur. So say in the hook's contract which configurations are legitimate. Where
+the suite can *check* the configuration rather than describe it, take the fixture's **inputs**
 and derive the answer instead of accepting a derived one: `DiscontinuousFixture` and
 `BackwardsJumpFixture` both take `AppendResult.Written` evidence, so a mid-hole cursor and a forward
 "backwards" jump are values their constructors cannot be handed.

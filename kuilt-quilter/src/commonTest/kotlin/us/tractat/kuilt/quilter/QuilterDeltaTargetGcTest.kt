@@ -36,12 +36,6 @@ private val DELTA_TARGET_CONFIG = QuilterConfig(expectVirtualTime = true)
 
 private val MSG_SER = QuiltMessage.serializer(GCounter.serializer())
 
-/** Wraps a real seam but lets tests override [us.tractat.kuilt.core.Seam.peers]. */
-private class ControllablePeersSeam(
-    private val delegate: us.tractat.kuilt.core.Seam,
-    override val peers: MutableStateFlow<Set<PeerId>>,
-) : us.tractat.kuilt.core.Seam by delegate
-
 class QuilterDeltaTargetGcTest {
 
     /**
@@ -63,7 +57,7 @@ class QuilterDeltaTargetGcTest {
         // A sees B plus a phantom C that never acks (no real Quilter behind it).
         val phantomC = PeerId("c-phantom")
         val controlledPeers = MutableStateFlow(loom.peers.value + phantomC)
-        val seamA = ControllablePeersSeam(rawSeamA, controlledPeers)
+        val seamA = PeersOverrideSeam(rawSeamA, controlledPeers)
 
         val repA = Quilter(
             replica = ReplicaId(rawSeamA.selfId.value),
@@ -73,6 +67,8 @@ class QuilterDeltaTargetGcTest {
             scope = backgroundScope,
             config = DELTA_TARGET_CONFIG,
             deltaTargets = { peers -> peers.filterTo(mutableSetOf()) { it == seamB.selfId } },
+            clock = MonotonicMillis { testScheduler.currentTime },
+            random = Random(1),
         )
         Quilter(
             replica = ReplicaId(seamB.selfId.value),
@@ -81,6 +77,8 @@ class QuilterDeltaTargetGcTest {
             messageSerializer = MSG_SER,
             scope = backgroundScope,
             config = DELTA_TARGET_CONFIG,
+            clock = MonotonicMillis { testScheduler.currentTime },
+            random = Random(2),
         )
 
         repA.apply(repA.state.value.inc(repA.replica, 1L))
@@ -113,7 +111,7 @@ class QuilterDeltaTargetGcTest {
 
         val phantomC = PeerId("c-phantom")
         val controlledPeers = MutableStateFlow(loom.peers.value + phantomC)
-        val seamA = ControllablePeersSeam(rawSeamA, controlledPeers)
+        val seamA = PeersOverrideSeam(rawSeamA, controlledPeers)
 
         val config = QuilterConfig(antiEntropyInterval = 50.milliseconds, expectVirtualTime = true)
 
@@ -126,6 +124,7 @@ class QuilterDeltaTargetGcTest {
             config = config,
             deltaTargets = { peers -> peers.filterTo(mutableSetOf()) { it == seamB.selfId } },
             random = Random(7),
+            clock = MonotonicMillis { testScheduler.currentTime },
         )
         Quilter(
             replica = ReplicaId(seamB.selfId.value),
@@ -134,6 +133,8 @@ class QuilterDeltaTargetGcTest {
             messageSerializer = MSG_SER,
             scope = backgroundScope,
             config = config,
+            clock = MonotonicMillis { testScheduler.currentTime },
+            random = Random(3),
         )
 
         val updates = 50

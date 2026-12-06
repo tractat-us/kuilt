@@ -27,6 +27,7 @@ import us.tractat.kuilt.core.Loom
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.SeamState
 import us.tractat.kuilt.core.Tag
+import us.tractat.kuilt.identity.DeviceKeyStore
 import us.tractat.kuilt.raft.ClientId
 import us.tractat.kuilt.raft.ClientIdentity
 import us.tractat.kuilt.raft.ClusterConfig
@@ -41,6 +42,7 @@ import us.tractat.kuilt.raft.RaftRole
 import us.tractat.kuilt.raft.RaftTransport
 import us.tractat.kuilt.raft.raftNode
 import us.tractat.kuilt.session.Room
+import us.tractat.kuilt.session.ActAs
 import us.tractat.kuilt.session.SeamRoomFactory
 import us.tractat.kuilt.session.partition.EndpointSelector
 import us.tractat.kuilt.session.partition.RoundRobinEndpointSelector
@@ -70,12 +72,9 @@ private val log = KotlinLogging.logger("us.tractat.kuilt.cluster.ClusterClient")
  * ## Failover model (S3a API contract; S3b wires the production path)
  *
  * On transport tear the underlying [ServerClusterReconnect] advances to the next
- * endpoint. When it presents the previous [us.tractat.kuilt.session.partition.ResumeToken]
- * to the new server, the response is a terminal
- * [us.tractat.kuilt.session.partition.ResumeResult.Refused] (proven by #532; the code is
- * `RejectCode.ResumeTokenInvalid`, since each server mints its own `RoomId` and keeps its
- * reconnect windows in memory), so a cross-server resume always degrades to fresh-join.
- * `ClusterClient` treats that refusal as a fall-back-to-fresh-join signal, **not** an error.
+ * endpoint. The new server holds no seat for the client's device key — each server keeps its seats
+ * and reconnect windows in memory — so it admits the client as a new member: a cross-server
+ * reconnect is always a fresh join, **not** an error.
  *
  * @see clusterClientWithNode for the test / caller-managed-transport construction path.
  */
@@ -223,10 +222,10 @@ public data class ClusterEndpoints(
  *
  * ## Cross-server resume
  *
- * A cross-server failover always requires a fresh join (proven by #532): each server's
- * reconnect-window registry is in-memory and per-room-instance and its `RoomId` is its own, so a
- * terminal `ResumeResult.Refused` is the invariable response. This extension therefore always performs a plain `loom.join()`
- * on every reconnect — there is no optimistic resume attempt at the Seam level.
+ * A cross-server failover is always a fresh join (#532): each server keeps its seats and its
+ * reconnect windows in memory, per room instance, so the next server holds no seat for the client's
+ * device key. This extension therefore always performs a plain `loom.join()` on every reconnect:
+ * there is no attempt to restore a seat at the Seam level.
  *
  * ## Dispatcher injection
  *
@@ -239,6 +238,18 @@ public data class ClusterEndpoints(
  * @param clientNodeId Stable [NodeId] for this client — must be in [ClusterConfig.learners].
  * @param clusterConfig Full cluster membership (voters + this learner).
  * @param raftConfig Raft timing and dedup configuration.
+ * @param deviceKeyStore This client's device key store. **Required**: see
+ *   [us.tractat.kuilt.session.SeamRoomFactory] for why, and what to pass. Every room the reconnect
+ *   loop joins, on any endpoint, is this one device, so they all share it.
+ * @param actAs Who this client speaks as, on every join the reconnect loop makes: see
+ *   [us.tractat.kuilt.session.ActAs]. **Required**, and a value rather than a provider: a client is
+ *   one learner for its whole life, so a failover never rejoins as someone else. A device with no
+ *   personas passes `ActAs.Device`.
+ * @param deviceId This client's device id, the app's own. **Required**, beside [deviceKeyStore]: every
+ *   join the reconnect loop makes sends it, and each server records it as the member's
+ *   `MemberIdentity.deviceId`. Read once per join, so a reconnect after the id changed sends the new
+ *   one; see [us.tractat.kuilt.session.SeamRoomFactory]. A client acting as a persona sends the
+ *   persona's own `localDeviceId` instead and never calls this.
  * @param identity How this client obtains its Raft §8 dedup id. [ClientIdentity.Auto] (default)
  *   mints a per-incarnation id; pass [ClientIdentity.Durable] with a stable [ClientId] and its
  *   persisted floor for cross-crash exactly-once. **The floor is what makes a restart survivable:**
@@ -262,6 +273,9 @@ public fun CoroutineScope.clusterClient(
     clientNodeId: NodeId,
     clusterConfig: ClusterConfig,
     raftConfig: RaftConfig,
+    deviceKeyStore: DeviceKeyStore,
+    actAs: ActAs,
+    deviceId: () -> String,
     identity: ClientIdentity = ClientIdentity.Auto,
     clock: () -> Instant,
 ): ClusterClient {
@@ -273,6 +287,9 @@ public fun CoroutineScope.clusterClient(
         clientNodeId = clientNodeId,
         clusterConfig = clusterConfig,
         raftConfig = raftConfig,
+        deviceKeyStore = deviceKeyStore,
+        actAs = actAs,
+        deviceId = deviceId,
         identity = identity,
         clock = clock,
     )
@@ -315,8 +332,8 @@ public fun CoroutineScope.clusterClient(
  * room and swaps the [ManagedSeam] — the [RoutedRaftTransport] and [RaftNode] live untouched across
  * failover.
  *
- * Cross-server resume is always a terminal [us.tractat.kuilt.session.partition.ResumeResult.Refused]
- * per #532 so fresh-join (no resume attempt) is used on every reconnect.
+ * A cross-server reconnect is always a fresh join (#532): the next server holds no seat for the
+ * client, so no restore is attempted.
  */
 internal fun buildClusterClient(
     scope: CoroutineScope,
@@ -325,6 +342,9 @@ internal fun buildClusterClient(
     clientNodeId: NodeId,
     clusterConfig: ClusterConfig,
     raftConfig: RaftConfig,
+    deviceKeyStore: DeviceKeyStore,
+    actAs: ActAs,
+    deviceId: () -> String,
     identity: ClientIdentity,
     clock: () -> Instant,
 ): ClusterClient {
@@ -353,7 +373,7 @@ internal fun buildClusterClient(
     // Reconnect loop: join (Room) → swap channel → await tear → leave → rotate → re-join → repeat.
     // It is the only owner of the room it joined, so every way it can end leaves that room.
     val reconnectLoop = scope.launch {
-        val factory = SeamRoomFactory(loom = loom, scope = scope, clock = clock)
+        val factory = SeamRoomFactory(loom = loom, scope = scope, clock = clock, deviceKeyStore = deviceKeyStore, actAs = { actAs }, deviceId = deviceId)
         var room: Room? = null
         try {
             while (true) {

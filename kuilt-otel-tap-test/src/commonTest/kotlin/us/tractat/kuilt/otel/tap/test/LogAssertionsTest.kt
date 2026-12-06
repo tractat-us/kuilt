@@ -23,6 +23,9 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.seconds
+import kotlinx.coroutines.test.TestScope
+import us.tractat.kuilt.quilter.MonotonicMillis
+import kotlin.random.Random
 
 /**
  * The in-test peer helpers — [awaitLog] and [dumpingOnFailure] — over an in-memory
@@ -60,8 +63,8 @@ class LogAssertionsTest {
         exporter.export(record(2, "ready to serve requests"))
 
         val loom = InMemoryLoom()
-        host = installLogTap(loom, exporter, backgroundScope, config)
-        val tap = LogTapClient(loom.join(InMemoryTag("p")), backgroundScope, config).also { client = it }
+        host = installLogTap(loom, exporter, backgroundScope, config, clock = virtualClock, random = Random(1))
+        val tap = LogTapClient(loom.join(InMemoryTag("p")), backgroundScope, config, clock = virtualClock, random = Random(2)).also { client = it }
 
         val match = tap.awaitLogBodyContaining(5.seconds, "ready to serve")
 
@@ -75,8 +78,8 @@ class LogAssertionsTest {
         exporter.export(record(2, "beta"))
 
         val loom = InMemoryLoom()
-        host = installLogTap(loom, exporter, backgroundScope, config)
-        val tap = LogTapClient(loom.join(InMemoryTag("p")), backgroundScope, config).also { client = it }
+        host = installLogTap(loom, exporter, backgroundScope, config, clock = virtualClock, random = Random(1))
+        val tap = LogTapClient(loom.join(InMemoryTag("p")), backgroundScope, config, clock = virtualClock, random = Random(2)).also { client = it }
 
         val failure = assertFailsWith<AssertionError> {
             tap.awaitLog(5.seconds) { it.body == "gamma" }
@@ -95,8 +98,8 @@ class LogAssertionsTest {
         exporter.export(record(2, "second line"))
 
         val loom = InMemoryLoom()
-        host = installLogTap(loom, exporter, backgroundScope, config)
-        val tap = LogTapClient(loom.join(InMemoryTag("p")), backgroundScope, config).also { client = it }
+        host = installLogTap(loom, exporter, backgroundScope, config, clock = virtualClock, random = Random(1))
+        val tap = LogTapClient(loom.join(InMemoryTag("p")), backgroundScope, config, clock = virtualClock, random = Random(2)).also { client = it }
 
         val dumped = mutableListOf<String>()
         val failure = assertFailsWith<AssertionError> {
@@ -124,7 +127,7 @@ class LogAssertionsTest {
             quilterConfig = QuilterConfig(expectVirtualTime = true),
         )
         val loom = InMemoryLoom()
-        val tap = LogTapClient(loom.join(InMemoryTag("orphan")), backgroundScope, orphanConfig)
+        val tap = LogTapClient(loom.join(InMemoryTag("orphan")), backgroundScope, orphanConfig, clock = virtualClock, random = Random(1))
             .also { client = it }
 
         val dumped = mutableListOf<String>()
@@ -145,8 +148,8 @@ class LogAssertionsTest {
         exporter.export(record(1, "x"))
 
         val loom = InMemoryLoom()
-        host = installLogTap(loom, exporter, backgroundScope, config)
-        val tap = LogTapClient(loom.join(InMemoryTag("p")), backgroundScope, config).also { client = it }
+        host = installLogTap(loom, exporter, backgroundScope, config, clock = virtualClock, random = Random(1))
+        val tap = LogTapClient(loom.join(InMemoryTag("p")), backgroundScope, config, clock = virtualClock, random = Random(2)).also { client = it }
 
         val dumped = mutableListOf<String>()
         val result = tap.dumpingOnFailure(emit = { dumped += it }) { 42 }
@@ -157,3 +160,6 @@ class LogAssertionsTest {
         )
     }
 }
+
+/** The tap's replicators read the test's virtual time, never the machine's (#3623). */
+private val TestScope.virtualClock: MonotonicMillis get() = MonotonicMillis { testScheduler.currentTime }

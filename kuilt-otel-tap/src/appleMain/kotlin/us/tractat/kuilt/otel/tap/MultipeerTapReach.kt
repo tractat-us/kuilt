@@ -1,9 +1,14 @@
+@file:OptIn(ExperimentalVersionOverloading::class, us.tractat.kuilt.quilter.QuilterInternalApi::class)
+
 package us.tractat.kuilt.otel.tap
 
 import kotlinx.coroutines.CoroutineScope
 import us.tractat.kuilt.multipeer.MultipeerPeerLinkFactory
 import us.tractat.kuilt.otel.WarpLogRecordExporter
 import us.tractat.kuilt.otel.WarpMetricExporter
+import us.tractat.kuilt.quilter.MonotonicMillis
+import us.tractat.kuilt.quilter.checkReplicationTimeUnderTestDispatcher
+import kotlin.random.Random
 
 /**
  * Reach a real iPhone's captured logs from a nearby Mac, **encrypted end to end**.
@@ -38,6 +43,14 @@ import us.tractat.kuilt.otel.WarpMetricExporter
  *   fabric-agnostic gate the plain path uses, unchanged). The offering side must hold
  *   [LogTapAdmission.Verify] or [LogTapAdmission.Open]; [LogTapAdmission.Present] is the puller's
  *   role.
+ * @param clock the monotonic clock the replicator times peer eviction and its stale-digest skip
+ *   on. Never pass a wall clock: a wall-clock step would move eviction. Production leaves the
+ *   default, [MonotonicMillis.System]. Under a `TestDispatcher` this call throws
+ *   while this is still the default, so a test must pass
+ *   `MonotonicMillis { testScheduler.currentTime }`.
+ * @param random the RNG the replicator draws its anti-entropy peer from. Production leaves the
+ *   default, [kotlin.random.Random.Default]. Under a `TestDispatcher` this call throws
+ *   while this is still the default, so a test must pass a seeded `Random(seed)`.
  */
 public suspend fun installMultipeerLogTap(
     factory: MultipeerPeerLinkFactory,
@@ -45,7 +58,19 @@ public suspend fun installMultipeerLogTap(
     scope: CoroutineScope,
     config: LogTapConfig = LogTapConfig(),
     admission: LogTapAdmission = LogTapAdmission.Open,
-): LogTapHost = installLogTap(factory, exporter, scope, config, admission)
+    @IntroducedAt("0.7.9") clock: MonotonicMillis = MonotonicMillis.System,
+    @IntroducedAt("0.7.9") random: Random = Random.Default,
+): LogTapHost {
+    checkReplicationTimeUnderTestDispatcher(
+        scope = scope,
+        entryPoint = "installMultipeerLogTap",
+        clockParameter = "clock",
+        clock = clock,
+        randomParameter = "random",
+        random = random,
+    )
+    return installLogTap(factory, exporter, scope, config, admission, clock, random)
+}
 
 /**
  * Reach a real iPhone's converged metric buffer from a nearby Mac over the same DTLS-encrypted
@@ -71,6 +96,14 @@ public suspend fun installMultipeerLogTap(
  *   fabric-agnostic gate the log path and the plain path use, unchanged). The offering side must
  *   hold [LogTapAdmission.Verify] or [LogTapAdmission.Open]; [LogTapAdmission.Present] is the
  *   puller's role.
+ * @param clock the monotonic clock the replicator times peer eviction and its stale-digest skip
+ *   on. Never pass a wall clock: a wall-clock step would move eviction. Production leaves the
+ *   default, [MonotonicMillis.System]. Under a `TestDispatcher` this call throws
+ *   while this is still the default, so a test must pass
+ *   `MonotonicMillis { testScheduler.currentTime }`.
+ * @param random the RNG the replicator draws its anti-entropy peer from. Production leaves the
+ *   default, [kotlin.random.Random.Default]. Under a `TestDispatcher` this call throws
+ *   while this is still the default, so a test must pass a seeded `Random(seed)`.
  */
 public suspend fun installMultipeerMetricTap(
     factory: MultipeerPeerLinkFactory,
@@ -78,4 +111,16 @@ public suspend fun installMultipeerMetricTap(
     scope: CoroutineScope,
     config: MetricTapConfig = MetricTapConfig(),
     admission: LogTapAdmission = LogTapAdmission.Open,
-): MetricTapHost = installMetricTap(factory, exporter, scope, config, admission)
+    @IntroducedAt("0.7.9") clock: MonotonicMillis = MonotonicMillis.System,
+    @IntroducedAt("0.7.9") random: Random = Random.Default,
+): MetricTapHost {
+    checkReplicationTimeUnderTestDispatcher(
+        scope = scope,
+        entryPoint = "installMultipeerMetricTap",
+        clockParameter = "clock",
+        clock = clock,
+        randomParameter = "random",
+        random = random,
+    )
+    return installMetricTap(factory, exporter, scope, config, admission, clock, random)
+}

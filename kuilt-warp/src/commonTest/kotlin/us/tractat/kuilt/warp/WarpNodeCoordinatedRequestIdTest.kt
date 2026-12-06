@@ -9,6 +9,7 @@ import kotlinx.coroutines.delay
 import us.tractat.kuilt.core.InMemoryLoom
 import us.tractat.kuilt.core.Pattern
 import us.tractat.kuilt.core.PeerId
+import us.tractat.kuilt.quilter.MonotonicMillis
 import us.tractat.kuilt.quilter.QuilterConfig
 import us.tractat.kuilt.raft.RaftRole
 import us.tractat.kuilt.raft.test.raftSimTest
@@ -62,6 +63,7 @@ class WarpNodeCoordinatedRequestIdTest {
             },
             raftNode = leader,
             epoch = 0L,
+            replicationClock = MonotonicMillis { testScheduler.currentTime },
         )
 
         warp.enqueue(first, CoordinationKind.Coordinated)

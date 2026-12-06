@@ -4,6 +4,7 @@ import kotlinx.coroutines.flow.StateFlow
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.SeamState
 import us.tractat.kuilt.session.Room
+import us.tractat.kuilt.session.admit.HostAdmission
 
 /**
  * The elected host is the peer with the lowest [PeerId] value among those currently connected.
@@ -20,6 +21,26 @@ import us.tractat.kuilt.session.Room
  */
 public fun electHost(peers: Set<PeerId>): PeerId =
     requireNotNull(peers.minByOrNull { it.value }) { "electHost requires a non-empty peer set" }
+
+/**
+ * The elected host when peers carry an election priority: the peer with the highest priority, and
+ * among peers tied at the top, the lowest [PeerId] value, which is [electHost]'s rule for a set
+ * where every priority is equal. A peer missing from [priorities] counts as 0.
+ *
+ * Pure and deterministic like [electHost]: the answer depends on what [peers] and [priorities] hold,
+ * never on the order they were built in, so every peer holding the same two inputs elects the same
+ * host. An entry for a peer not in [peers] is ignored.
+ *
+ * An app biased the old rule by choosing a low peer id. A peer id derived from a key cannot be
+ * chosen, so the priority is the lever instead. [us.tractat.kuilt.session.SeamRoomFactory.electLobby]
+ * takes it and tells every peer its own.
+ *
+ * @sample us.tractat.kuilt.session.election.electHostWithPrioritySample
+ */
+public fun electHost(peers: Set<PeerId>, priorities: Map<PeerId, Int>): PeerId =
+    requireNotNull(
+        peers.minWithOrNull(compareByDescending<PeerId> { priorities[it] ?: 0 }.thenBy { it.value }),
+    ) { "electHost requires a non-empty peer set" }
 
 /** Thrown by [ElectionLobby.start] when this peer is not the currently-elected host. */
 public class NotElectedHostException(message: String) : Exception(message)
@@ -112,7 +133,27 @@ public interface ElectionLobby {
      */
     public val peers: StateFlow<Set<PeerId>>
 
-    /** The elected host — `electHost(peers)` — reactive. Every peer computes the same value. */
+    /**
+     * The election priority each peer has announced, this peer's own included. The lobby tells every
+     * peer it sees its own priority, the one given to
+     * [us.tractat.kuilt.session.SeamRoomFactory.electLobby], and records the first priority each peer
+     * tells it while that peer stays. A peer that leaves is forgotten, so one that comes back under the
+     * same id is heard afresh. A peer missing here counts as 0: either its announcement has not arrived
+     * yet, or it runs a build from before the priority and never sends one.
+     *
+     * So a peer that has joined but not yet announced can still move [host] when its priority lands.
+     * A peer from before the priority never gets an entry here.
+     */
+    public val priorities: StateFlow<Map<PeerId, Int>>
+
+    /**
+     * The elected host, `electHost(peers, priorities)`, reactive: the highest priority, and the lowest
+     * peer id among peers tied at it. Every peer computes the same value once it holds the same peers
+     * and priorities.
+     *
+     * An announcement can only raise a peer above the 0 it counted as, so one arriving never makes
+     * this peer the host. Only a peer leaving does that.
+     */
     public val host: StateFlow<PeerId>
 
     /**
@@ -133,11 +174,15 @@ public interface ElectionLobby {
      * this peer's pings and never acknowledges, so this keeps retrying until that member calls [leave],
      * goes silent, or this call is cancelled. An app that wants a limit sets its own.
      *
+     * [admission] decides who the adopted room lets in, as it does for
+     * [us.tractat.kuilt.session.RoomFactory.host]. It is asked here, on the call only the elected host
+     * makes, so a member waiting in [awaitRoom] never supplies a policy it would not use.
+     *
      * @throws NotElectedHostException if this peer is not currently [host].
      * @throws LobbyTornException if the underlying seam tears mid-election, or a member drains away or
      *   goes silent (co-electors permanently gone). Terminal and retryable.
      */
-    public suspend fun start(memberName: String? = null): Room
+    public suspend fun start(memberName: String? = null, admission: HostAdmission): Room
 
     /**
      * Await the session as a member: suspend until the elected host freezes the lobby, acknowledge it,
@@ -153,6 +198,22 @@ public interface ElectionLobby {
      * It **does** suspend indefinitely while the lobby is simply empty or still weaving in, or while
      * the elected host is alive and has not called [start] — waiting is what a lobby is for, and is not
      * a collapse. An app that wants a limit sets its own: cancel this call, then [leave].
+     *
+     * The joiner sends this device's id, which the lobby reads once from its
+     * [us.tractat.kuilt.session.SeamRoomFactory]'s device-id provider when this is called (a lobby
+     * acting as a persona sends the persona's own id and reads no provider), and the host
+     * records it as the member's [us.tractat.kuilt.session.MemberIdentity.deviceId], exactly as
+     * [us.tractat.kuilt.session.SeamRoomFactory.join] sends it (#3868). Who the room speaks as, its
+     * [us.tractat.kuilt.session.ActAs], was fixed when the lobby was made, and this call does not read
+     * the factory's provider again. The key for that choice is read here, at the same moment as the id:
+     * the device store's key for [us.tractat.kuilt.session.ActAs.Device], the persona's key on this
+     * device for [us.tractat.kuilt.session.ActAs.Persona]. So the room adopted later proves the key that
+     * went with that id. A wipe while this waits — `DeviceKeyStore.forget` and a new id — does not reach
+     * the room: it joins as the old device, which is why a wipe ends every room and lobby on the store
+     * first.
+     *
+     * @throws IllegalArgumentException if that id is empty or could not be signed into a key proof (an
+     *   unpaired surrogate, or UTF-8 longer than 65 535 bytes), before the election runs.
      */
     public suspend fun awaitRoom(memberName: String? = null): ElectionOutcome
 

@@ -14,6 +14,7 @@
 
 package us.tractat.kuilt.quilter
 
+import kotlin.random.Random
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.serializer
@@ -52,6 +53,8 @@ private fun wireRgaWithGc(
         messageSerializer = RGA_MSG_SER,
         scope = scope,
         config = RGA_REP_CFG,
+        clock = virtualClock(scope),
+        random = Random(1),
     )
     RgaGcCoordinator(
         state = replicator.state,

@@ -30,7 +30,13 @@ This file is generated from the repository by `.github/scripts/llms-txt.py` — 
 - [Fabrics](https://raw.githubusercontent.com/tractat-us/kuilt/main/docs/agent-cookbook/fabrics.md)
 - [Discovery](https://raw.githubusercontent.com/tractat-us/kuilt/main/docs/agent-cookbook/fabrics.md#discovery)
 - [Your own transport](https://raw.githubusercontent.com/tractat-us/kuilt/main/docs/agent-cookbook/fabrics.md#your-own-transport)
+- [A Mac and an iPhone in one room](https://raw.githubusercontent.com/tractat-us/kuilt/main/docs/agent-cookbook/fabrics.md#a-mac-and-an-iphone-in-one-room)
 - [A cancelled dial](https://raw.githubusercontent.com/tractat-us/kuilt/main/docs/agent-cookbook/fabrics.md#a-cancelled-dial)
+- [Proving the device's key on every dial](https://raw.githubusercontent.com/tractat-us/kuilt/main/docs/agent-cookbook/fabrics.md#proving-the-devices-key-on-every-dial)
+- [Checking a device's key at the server](https://raw.githubusercontent.com/tractat-us/kuilt/main/docs/agent-cookbook/fabrics.md#checking-a-devices-key-at-the-server)
+- [A hub that proves a persona](https://raw.githubusercontent.com/tractat-us/kuilt/main/docs/agent-cookbook/fabrics.md#a-hub-that-proves-a-persona)
+- [Dialling a hub as a persona](https://raw.githubusercontent.com/tractat-us/kuilt/main/docs/agent-cookbook/fabrics.md#dialling-a-hub-as-a-persona)
+- [A hub id only its own key can claim](https://raw.githubusercontent.com/tractat-us/kuilt/main/docs/agent-cookbook/fabrics.md#a-hub-id-only-its-own-key-can-claim)
 - [Sending to yourself](https://raw.githubusercontent.com/tractat-us/kuilt/main/docs/agent-cookbook/fabrics.md#sending-to-yourself)
 - [Payload limits](https://raw.githubusercontent.com/tractat-us/kuilt/main/docs/agent-cookbook/fabrics.md#payload-limits)
 - [Long-lived pumps](https://raw.githubusercontent.com/tractat-us/kuilt/main/docs/agent-cookbook/fabrics.md#long-lived-pumps)
@@ -38,7 +44,31 @@ This file is generated from the repository by `.github/scripts/llms-txt.py` — 
 - [Durable storage](https://raw.githubusercontent.com/tractat-us/kuilt/main/docs/agent-cookbook/fabrics.md#durable-storage)
 - [A host-minted certificate](https://raw.githubusercontent.com/tractat-us/kuilt/main/docs/agent-cookbook/fabrics.md#a-host-minted-certificate)
 - [Heddle](https://raw.githubusercontent.com/tractat-us/kuilt/main/docs/agent-cookbook/heddle.md)
-- [Fair share & placement](https://raw.githubusercontent.com/tractat-us/kuilt/main/docs/agent-cookbook/heddle.md#fair-share--placement)
+- [Which engine: one process or many peers](https://raw.githubusercontent.com/tractat-us/kuilt/main/docs/agent-cookbook/heddle.md#which-engine-one-process-or-many-peers)
+- [A fair-share queue in one process](https://raw.githubusercontent.com/tractat-us/kuilt/main/docs/agent-cookbook/heddle.md#a-fair-share-queue-in-one-process)
+- [Waiting your turn for a slot](https://raw.githubusercontent.com/tractat-us/kuilt/main/docs/agent-cookbook/heddle.md#waiting-your-turn-for-a-slot)
+- [Loading the tree from a config file](https://raw.githubusercontent.com/tractat-us/kuilt/main/docs/agent-cookbook/heddle.md#loading-the-tree-from-a-config-file)
+- [A minimal editor, end to end](https://raw.githubusercontent.com/tractat-us/kuilt/main/docs/agent-cookbook/heddle.md#a-minimal-editor-end-to-end)
+- [Editing the tree as a document](https://raw.githubusercontent.com/tractat-us/kuilt/main/docs/agent-cookbook/heddle.md#editing-the-tree-as-a-document)
+- [An app's own settings on each node](https://raw.githubusercontent.com/tractat-us/kuilt/main/docs/agent-cookbook/heddle.md#an-apps-own-settings-on-each-node)
+- [Changing the tree while work runs](https://raw.githubusercontent.com/tractat-us/kuilt/main/docs/agent-cookbook/heddle.md#changing-the-tree-while-work-runs)
+- [Showing an admin what an edit changes](https://raw.githubusercontent.com/tractat-us/kuilt/main/docs/agent-cookbook/heddle.md#showing-an-admin-what-an-edit-changes)
+- [Previewing a change to the tree](https://raw.githubusercontent.com/tractat-us/kuilt/main/docs/agent-cookbook/heddle.md#previewing-a-change-to-the-tree)
+- [Children your app attaches while running](https://raw.githubusercontent.com/tractat-us/kuilt/main/docs/agent-cookbook/heddle.md#children-your-app-attaches-while-running)
+- [Capping and pausing a group](https://raw.githubusercontent.com/tractat-us/kuilt/main/docs/agent-cookbook/heddle.md#capping-and-pausing-a-group)
+- [Who goes next, and why not me](https://raw.githubusercontent.com/tractat-us/kuilt/main/docs/agent-cookbook/heddle.md#who-goes-next-and-why-not-me)
+- [Has anything changed since the last pass](https://raw.githubusercontent.com/tractat-us/kuilt/main/docs/agent-cookbook/heddle.md#has-anything-changed-since-the-last-pass)
+- [Charging work started elsewhere](https://raw.githubusercontent.com/tractat-us/kuilt/main/docs/agent-cookbook/heddle.md#charging-work-started-elsewhere)
+- [Handing back a reservation early](https://raw.githubusercontent.com/tractat-us/kuilt/main/docs/agent-cookbook/heddle.md#handing-back-a-reservation-early)
+- [Surviving a restart](https://raw.githubusercontent.com/tractat-us/kuilt/main/docs/agent-cookbook/heddle.md#surviving-a-restart)
+- [Refusals and limits](https://raw.githubusercontent.com/tractat-us/kuilt/main/docs/agent-cookbook/heddle.md#refusals-and-limits)
+- [Fair share across peers](https://raw.githubusercontent.com/tractat-us/kuilt/main/docs/agent-cookbook/heddle.md#fair-share-across-peers)
+- [Waiting for holdings on a node](https://raw.githubusercontent.com/tractat-us/kuilt/main/docs/agent-cookbook/heddle.md#waiting-for-holdings-on-a-node)
+- [Telling an idle scheduler from a stuck one](https://raw.githubusercontent.com/tractat-us/kuilt/main/docs/agent-cookbook/heddle.md#telling-an-idle-scheduler-from-a-stuck-one)
+- [Repairing a reweight on a static cluster](https://raw.githubusercontent.com/tractat-us/kuilt/main/docs/agent-cookbook/heddle.md#repairing-a-reweight-on-a-static-cluster)
+- [Minting quota and reshaping with agreement](https://raw.githubusercontent.com/tractat-us/kuilt/main/docs/agent-cookbook/heddle.md#minting-quota-and-reshaping-with-agreement)
+- [Weighted lanes over warp](https://raw.githubusercontent.com/tractat-us/kuilt/main/docs/agent-cookbook/heddle.md#weighted-lanes-over-warp)
+- [The bare policy and allocator](https://raw.githubusercontent.com/tractat-us/kuilt/main/docs/agent-cookbook/heddle.md#the-bare-policy-and-allocator)
 - [Otel](https://raw.githubusercontent.com/tractat-us/kuilt/main/docs/agent-cookbook/otel.md)
 - [Telemetry & log capture](https://raw.githubusercontent.com/tractat-us/kuilt/main/docs/agent-cookbook/otel.md#telemetry--log-capture)
 - [Reporting a failure that will be retried](https://raw.githubusercontent.com/tractat-us/kuilt/main/docs/agent-cookbook/otel.md#reporting-a-failure-that-will-be-retried)
@@ -47,6 +77,7 @@ This file is generated from the repository by `.github/scripts/llms-txt.py` — 
 - [Scaling to many peers](https://raw.githubusercontent.com/tractat-us/kuilt/main/docs/agent-cookbook/replication.md#scaling-to-many-peers)
 - [Dealing cards nobody can peek at](https://raw.githubusercontent.com/tractat-us/kuilt/main/docs/agent-cookbook/replication.md#dealing-cards-nobody-can-peek-at)
 - [Sealed boxes](https://raw.githubusercontent.com/tractat-us/kuilt/main/docs/agent-cookbook/replication.md#sealed-boxes)
+- [Counting past what a Long holds](https://raw.githubusercontent.com/tractat-us/kuilt/main/docs/agent-cookbook/replication.md#counting-past-what-a-long-holds)
 - [Dedup](https://raw.githubusercontent.com/tractat-us/kuilt/main/docs/agent-cookbook/replication.md#dedup)
 - [Archiving what the live replica forgets](https://raw.githubusercontent.com/tractat-us/kuilt/main/docs/agent-cookbook/replication.md#archiving-what-the-live-replica-forgets)
 - [Session](https://raw.githubusercontent.com/tractat-us/kuilt/main/docs/agent-cookbook/session.md)
@@ -55,6 +86,7 @@ This file is generated from the repository by `.github/scripts/llms-txt.py` — 
 - [Per-member frames](https://raw.githubusercontent.com/tractat-us/kuilt/main/docs/agent-cookbook/session.md#per-member-frames)
 - [A last frame before leaving](https://raw.githubusercontent.com/tractat-us/kuilt/main/docs/agent-cookbook/session.md#a-last-frame-before-leaving)
 - [Host election & the lobby](https://raw.githubusercontent.com/tractat-us/kuilt/main/docs/agent-cookbook/session.md#host-election--the-lobby)
+- [Device identity & return](https://raw.githubusercontent.com/tractat-us/kuilt/main/docs/agent-cookbook/session.md#device-identity--return)
 - [Warp](https://raw.githubusercontent.com/tractat-us/kuilt/main/docs/agent-cookbook/warp.md)
 - [Where a task may run (location eligibility)](https://raw.githubusercontent.com/tractat-us/kuilt/main/docs/agent-cookbook/warp.md#where-a-task-may-run-location-eligibility)
 - [Code mobility](https://raw.githubusercontent.com/tractat-us/kuilt/main/docs/agent-cookbook/warp.md#code-mobility)
@@ -74,6 +106,19 @@ This file is generated from the repository by `.github/scripts/llms-txt.py` — 
 - [Multipath](https://raw.githubusercontent.com/tractat-us/kuilt/main/Writerside/topics/multipath.md)
 - [Composing a Seam](https://raw.githubusercontent.com/tractat-us/kuilt/main/Writerside/topics/composing-a-seam.md)
 - [Scaling to many peers](https://raw.githubusercontent.com/tractat-us/kuilt/main/Writerside/topics/partial-mesh.md)
+
+## Guide: Recognising Devices
+
+- [Recognising a device that comes back](https://raw.githubusercontent.com/tractat-us/kuilt/main/Writerside/topics/identity.md)
+- [Letting devices back in](https://raw.githubusercontent.com/tractat-us/kuilt/main/Writerside/topics/identity-rooms.md)
+- [One person, many names](https://raw.githubusercontent.com/tractat-us/kuilt/main/Writerside/topics/identity-personas.md)
+- [The same name on every device](https://raw.githubusercontent.com/tractat-us/kuilt/main/Writerside/topics/identity-personas-devices.md): One person, many names
+- [Removing a lost device](https://raw.githubusercontent.com/tractat-us/kuilt/main/Writerside/topics/identity-personas-revocation.md): One person, many names
+- [A name for one afternoon](https://raw.githubusercontent.com/tractat-us/kuilt/main/Writerside/topics/identity-personas-throwaway.md): One person, many names
+- [Keeping the device key](https://raw.githubusercontent.com/tractat-us/kuilt/main/Writerside/topics/identity-key-stores.md)
+- [Proving a device to a server](https://raw.githubusercontent.com/tractat-us/kuilt/main/Writerside/topics/identity-server-proof.md)
+- [Signing your own messages](https://raw.githubusercontent.com/tractat-us/kuilt/main/Writerside/topics/identity-app-signatures.md)
+- [What identity protects](https://raw.githubusercontent.com/tractat-us/kuilt/main/Writerside/topics/identity-security.md)
 
 ## Guide: Consensus
 
@@ -121,6 +166,25 @@ This file is generated from the repository by `.github/scripts/llms-txt.py` — 
 - [Logs](https://raw.githubusercontent.com/tractat-us/kuilt/main/Writerside/topics/otel-logs.md)
 - [Capturing](https://raw.githubusercontent.com/tractat-us/kuilt/main/Writerside/topics/log-capture.md): Logs
 
+## Guide: Scheduling
+
+- [Sharing a busy machine](https://raw.githubusercontent.com/tractat-us/kuilt/main/Writerside/topics/scheduling.md)
+- [Fair share in one program](https://raw.githubusercontent.com/tractat-us/kuilt/main/Writerside/topics/heddle-local.md)
+- [Showing who goes next](https://raw.githubusercontent.com/tractat-us/kuilt/main/Writerside/topics/heddle-local-preview.md): Fair share in one program
+- [Explaining a wait](https://raw.githubusercontent.com/tractat-us/kuilt/main/Writerside/topics/heddle-local-explain.md): Fair share in one program
+- [Is it fair right now?](https://raw.githubusercontent.com/tractat-us/kuilt/main/Writerside/topics/heddle-local-shares.md): Fair share in one program
+- [Letting an admin reshape the tree](https://raw.githubusercontent.com/tractat-us/kuilt/main/Writerside/topics/heddle-local-editor.md): Fair share in one program
+- [How the next turn is chosen](https://raw.githubusercontent.com/tractat-us/kuilt/main/Writerside/topics/heddle-local-turns.md): Fair share in one program
+- [Embedding Heddle](https://raw.githubusercontent.com/tractat-us/kuilt/main/Writerside/topics/heddle-embedding.md)
+- [Waiting your turn in a coroutine program](https://raw.githubusercontent.com/tractat-us/kuilt/main/Writerside/topics/heddle-local-pool.md): Embedding Heddle
+- [Fair share with Heddle](https://raw.githubusercontent.com/tractat-us/kuilt/main/Writerside/topics/heddle.md)
+- [Inside Heddle](https://raw.githubusercontent.com/tractat-us/kuilt/main/Writerside/topics/heddle-accounting.md): Fair share with Heddle
+- [Waiting for budget on a peer](https://raw.githubusercontent.com/tractat-us/kuilt/main/Writerside/topics/heddle-waiting.md): Fair share with Heddle
+- [Changing the budget and the teams](https://raw.githubusercontent.com/tractat-us/kuilt/main/Writerside/topics/heddle-changes.md): Fair share with Heddle
+- [What Heddle promises](https://raw.githubusercontent.com/tractat-us/kuilt/main/Writerside/topics/heddle-guarantees.md)
+- [How Heddle is verified](https://raw.githubusercontent.com/tractat-us/kuilt/main/Writerside/topics/heddle-verification.md)
+- [Where the ideas come from](https://raw.githubusercontent.com/tractat-us/kuilt/main/Writerside/topics/heddle-lineage.md)
+
 ## Guide: Testing
 
 - [Testing](https://raw.githubusercontent.com/tractat-us/kuilt/main/Writerside/topics/testing.md)
@@ -136,19 +200,20 @@ This file is generated from the repository by `.github/scripts/llms-txt.py` — 
 - [Following a job](https://raw.githubusercontent.com/tractat-us/kuilt/main/Writerside/topics/warp-jobs.md): Warp
 - [Planning the work](https://raw.githubusercontent.com/tractat-us/kuilt/main/Writerside/topics/warp-planning.md): Warp
 - [The compiler node](https://raw.githubusercontent.com/tractat-us/kuilt/main/Writerside/topics/warp-compiler.md): Warp
-- [Fair share with Heddle](https://raw.githubusercontent.com/tractat-us/kuilt/main/Writerside/topics/heddle.md)
-- [Inside Heddle](https://raw.githubusercontent.com/tractat-us/kuilt/main/Writerside/topics/heddle-accounting.md): Fair share with Heddle
 
 ## Modules: Contract & core
 
+- [kuilt-base](https://raw.githubusercontent.com/tractat-us/kuilt/main/kuilt-base/module.md): KuiltVersion, the version of the kuilt that is running, in a module with no dependencies of its own. Declare it directly: no other kuilt module brings it.
 - [kuilt-core](https://raw.githubusercontent.com/tractat-us/kuilt/main/kuilt-core/module.md): The kuilt contract — Loom, Seam and Swatch — with the InMemoryLoom reference fabric, MuxSeam channel multiplexing and CompositeLoom multipath bonding.
 
 ## Modules: Libraries layered on the contract
 
+- [kuilt-math](https://raw.githubusercontent.com/tractat-us/kuilt/main/kuilt-math/module.md): Overflow-safe integer arithmetic for Kotlin Multiplatform: Long operations that answer null instead of wrapping, an exact 128-bit integer, and a multiply-then-divide with the rounding chosen by the caller.
 - [kuilt-crdt](https://raw.githubusercontent.com/tractat-us/kuilt/main/kuilt-crdt/module.md): Delta-state CRDTs — counters, sets, registers, maps, sequences and JSON — as plain serializable values, usable with any transport or none at all.
 - [kuilt-quilter](https://raw.githubusercontent.com/tractat-us/kuilt/main/kuilt-quilter/module.md): Live CRDT replication over a kuilt Seam: delta exchange, causal garbage collection and anti-entropy.
 - [kuilt-store](https://raw.githubusercontent.com/tractat-us/kuilt/main/kuilt-store/module.md): Durable key-to-bytes storage for Kotlin Multiplatform: a write returns only once the bytes will survive a crash, with a crash-safe implementation per platform.
 - [kuilt-seal](https://raw.githubusercontent.com/tractat-us/kuilt/main/kuilt-seal/module.md): Sealed boxes for Kotlin Multiplatform: encrypt bytes to a recipient's public key so only its holder can read them, on each platform's own cryptography.
+- [kuilt-identity](https://raw.githubusercontent.com/tractat-us/kuilt/main/kuilt-identity/module.md): Device identity for Kotlin Multiplatform: one key per device, did:key names, and signed grants that let a device come back to a room.
 - [kuilt-bolt](https://raw.githubusercontent.com/tractat-us/kuilt/main/kuilt-bolt/module.md): Write-only history archive kept beside a live CRDT replica, so a server can keep a year of edits while the phone feeding it keeps an hour.
 - [kuilt-raft](https://raw.githubusercontent.com/tractat-us/kuilt/main/kuilt-raft/module.md): Raft consensus over a kuilt Seam: leader election, log replication, snapshots, dynamic membership, linearizable reads and leadership transfer.
 - [kuilt-cluster](https://raw.githubusercontent.com/tractat-us/kuilt/main/kuilt-cluster/module.md): Server-cluster facade over kuilt-raft: a voter core with a learner periphery, learner-to-leader forwarding, and cross-relay failover.
@@ -156,8 +221,10 @@ This file is generated from the repository by `.github/scripts/llms-txt.py` — 
 - [kuilt-deal](https://tractat-us.github.io/kuilt/api/kuilt-deal/index.html): Cryptographically fair card dealing and dealer-less random seed agreement over a kuilt Seam.
 - [kuilt-gossip](https://raw.githubusercontent.com/tractat-us/kuilt/main/kuilt-gossip/module.md): Partial-mesh overlay for a kuilt Seam: broadcast floods to a few neighbours rather than everyone, so large sessions scale.
 - [kuilt-heddle](https://raw.githubusercontent.com/tractat-us/kuilt/main/kuilt-heddle/module.md): Fair-share scheduling of one pooled resource across peers with no central referee, and it keeps working while the network is partitioned.
+- [kuilt-heddle-core](https://raw.githubusercontent.com/tractat-us/kuilt/main/kuilt-heddle-core/module.md): A whole fair-share scheduler in one process (LocalHeddle): weighted groups from a config file, a lease per free slot charged at its real cost, and a snapshot across restarts, with no network, Raft or coroutines.
+- [kuilt-heddle-coroutines](https://raw.githubusercontent.com/tractat-us/kuilt/main/kuilt-heddle-coroutines/module.md): Wait your turn for a slot: a coroutine front door over LocalHeddle that suspends until fair share grants a slot, charges the time the work held it, even when the work fails, and hands the slot back when a waiter gives up.
 - [kuilt-liveness](https://tractat-us.github.io/kuilt/api/kuilt-liveness/index.html): Peer-liveness detection over a kuilt Seam: heartbeats, partition events and reachability.
-- [kuilt-session](https://tractat-us.github.io/kuilt/api/kuilt-session/index.html): Membership-aware Room over a kuilt Loom: admit/identify handshake, roster, reconnect tokens and partition detection.
+- [kuilt-session](https://raw.githubusercontent.com/tractat-us/kuilt/main/kuilt-session/module.md): Membership-aware Room over a kuilt Loom: admit/identify handshake, roster, key-bound return and partition detection.
 - [kuilt-stream](https://raw.githubusercontent.com/tractat-us/kuilt/main/kuilt-stream/module.md): Wraps a byte stream as a kuilt Connection, with length-prefix framing and oversize protection.
 
 ## Modules: Fabrics & discovery
@@ -197,6 +264,8 @@ This file is generated from the repository by `.github/scripts/llms-txt.py` — 
 - [kuilt-test](https://tractat-us.github.io/kuilt/api/kuilt-test/index.html): Shared test utilities and fakes for kuilt, built on kuilt-core.
 - [kuilt-session-test](https://tractat-us.github.io/kuilt/api/kuilt-session-test/index.html): Session test support (FakeRoomFactory, …) for kuilt.
 - [kuilt-raft-test](https://tractat-us.github.io/kuilt/api/kuilt-raft-test/index.html): Raft test harness (FakeRaftNode, …) for kuilt.
+- [kuilt-identity-test](https://raw.githubusercontent.com/tractat-us/kuilt/main/kuilt-identity-test/module.md): Test support for kuilt-identity: a fake key scheme that never waits on WebCrypto, for room tests on virtual time.
+- [kuilt-crdt-test](https://raw.githubusercontent.com/tractat-us/kuilt/main/kuilt-crdt-test/module.md): Lattice-law TCK for kuilt CRDTs: bind any Quilted type and check that every replica converges, whatever order the merges arrive in.
 - [kuilt-deal-test](https://tractat-us.github.io/kuilt/api/kuilt-deal-test/index.html): Conformance TCK for kuilt CommutativeScheme implementations.
 - [kuilt-gossip-test](https://tractat-us.github.io/kuilt/api/kuilt-gossip-test/index.html): Gossip test support for kuilt: a started in-memory star of GossipSeams, with a handle for admitting a fresh client mid-test.
 - [kuilt-warp-test](https://raw.githubusercontent.com/tractat-us/kuilt/main/kuilt-warp-test/module.md): Warp test infrastructure: the sandboxed-WASM conformance TCK and a deterministic virtual-time multi-node simulator.

@@ -1,3 +1,26 @@
+public abstract interface class us/tractat/kuilt/session/ActAs {
+}
+
+public final class us/tractat/kuilt/session/ActAs$Device : us/tractat/kuilt/session/ActAs {
+	public static final field INSTANCE Lus/tractat/kuilt/session/ActAs$Device;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/session/ActAs$Ephemeral : us/tractat/kuilt/session/ActAs {
+	public fun <init> (Lus/tractat/kuilt/identity/EphemeralPersona;)V
+	public final fun getPersona ()Lus/tractat/kuilt/identity/EphemeralPersona;
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/session/ActAs$Persona : us/tractat/kuilt/session/ActAs {
+	public fun <init> (Lus/tractat/kuilt/identity/StoredPersona;Lus/tractat/kuilt/identity/PersonaStore;)V
+	public final fun getPersona ()Lus/tractat/kuilt/identity/StoredPersona;
+	public final fun getPersonas ()Lus/tractat/kuilt/identity/PersonaStore;
+	public fun toString ()Ljava/lang/String;
+}
+
 public abstract interface class us/tractat/kuilt/session/AdmissionFailure {
 }
 
@@ -17,6 +40,30 @@ public final class us/tractat/kuilt/session/AdmissionFailure$Rejected : us/tract
 
 public final class us/tractat/kuilt/session/AdmissionFailure$TimedOut : us/tractat/kuilt/session/AdmissionFailure {
 	public static final field INSTANCE Lus/tractat/kuilt/session/AdmissionFailure$TimedOut;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public abstract interface class us/tractat/kuilt/session/AdoptRole {
+}
+
+public final class us/tractat/kuilt/session/AdoptRole$Host : us/tractat/kuilt/session/AdoptRole {
+	public synthetic fun <init> (Lus/tractat/kuilt/session/admit/HostAdmission;Ljava/lang/String;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public synthetic fun <init> (Lus/tractat/kuilt/session/admit/HostAdmission;Ljava/lang/String;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Lus/tractat/kuilt/session/admit/HostAdmission;
+	public final fun component2-khmOKoI ()Ljava/lang/String;
+	public final fun copy-0YezCcE (Lus/tractat/kuilt/session/admit/HostAdmission;Ljava/lang/String;)Lus/tractat/kuilt/session/AdoptRole$Host;
+	public static synthetic fun copy-0YezCcE$default (Lus/tractat/kuilt/session/AdoptRole$Host;Lus/tractat/kuilt/session/admit/HostAdmission;Ljava/lang/String;ILjava/lang/Object;)Lus/tractat/kuilt/session/AdoptRole$Host;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getAdmission ()Lus/tractat/kuilt/session/admit/HostAdmission;
+	public final fun getRoomId-khmOKoI ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/session/AdoptRole$Joiner : us/tractat/kuilt/session/AdoptRole {
+	public static final field INSTANCE Lus/tractat/kuilt/session/AdoptRole$Joiner;
 	public fun equals (Ljava/lang/Object;)Z
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
@@ -60,6 +107,15 @@ public final class us/tractat/kuilt/session/FramesLost : java/lang/RuntimeExcept
 	public final fun getMember-PaHlmAU ()Ljava/lang/String;
 }
 
+public abstract interface class us/tractat/kuilt/session/HostRoomFactory {
+	public abstract fun host-wILaFhk (Lus/tractat/kuilt/core/Pattern;Ljava/lang/String;Ljava/lang/String;Lus/tractat/kuilt/session/admit/HostAdmission;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public static synthetic fun host-wILaFhk$default (Lus/tractat/kuilt/session/HostRoomFactory;Lus/tractat/kuilt/core/Pattern;Ljava/lang/String;Ljava/lang/String;Lus/tractat/kuilt/session/admit/HostAdmission;Lkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
+}
+
+public final class us/tractat/kuilt/session/HostRoomFactory$DefaultImpls {
+	public static synthetic fun host-wILaFhk$default (Lus/tractat/kuilt/session/HostRoomFactory;Lus/tractat/kuilt/core/Pattern;Ljava/lang/String;Ljava/lang/String;Lus/tractat/kuilt/session/admit/HostAdmission;Lkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
+}
+
 public abstract interface class us/tractat/kuilt/session/LeaveReason {
 }
 
@@ -83,6 +139,24 @@ public final class us/tractat/kuilt/session/LeaveReason$Normal : us/tractat/kuil
 
 public final class us/tractat/kuilt/session/LeaveReason$PartitionExpired : us/tractat/kuilt/session/LeaveReason {
 	public static final field INSTANCE Lus/tractat/kuilt/session/LeaveReason$PartitionExpired;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/session/LeaveReason$Superseded : us/tractat/kuilt/session/LeaveReason {
+	public synthetic fun <init> (Ljava/lang/String;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1-PaHlmAU ()Ljava/lang/String;
+	public final fun copy-ngToHgY (Ljava/lang/String;)Lus/tractat/kuilt/session/LeaveReason$Superseded;
+	public static synthetic fun copy-ngToHgY$default (Lus/tractat/kuilt/session/LeaveReason$Superseded;Ljava/lang/String;ILjava/lang/Object;)Lus/tractat/kuilt/session/LeaveReason$Superseded;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getBy-PaHlmAU ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/session/LeaveReason$Unobserved : us/tractat/kuilt/session/LeaveReason {
+	public static final field INSTANCE Lus/tractat/kuilt/session/LeaveReason$Unobserved;
 	public fun equals (Ljava/lang/Object;)Z
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
@@ -112,25 +186,29 @@ public final class us/tractat/kuilt/session/Liveness$Partitioned : us/tractat/ku
 }
 
 public final class us/tractat/kuilt/session/LoomRoomHost : us/tractat/kuilt/session/RoomHost {
-	public fun <init> (Lus/tractat/kuilt/core/Loom;Lus/tractat/kuilt/core/Pattern;Lkotlin/jvm/functions/Function0;Lus/tractat/kuilt/liveness/HeartbeatConfig;)V
-	public synthetic fun <init> (Lus/tractat/kuilt/core/Loom;Lus/tractat/kuilt/core/Pattern;Lkotlin/jvm/functions/Function0;Lus/tractat/kuilt/liveness/HeartbeatConfig;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun <init> (Lus/tractat/kuilt/core/Loom;Lus/tractat/kuilt/core/Pattern;Lus/tractat/kuilt/identity/DeviceKeyStore;Lkotlin/jvm/functions/Function0;Lus/tractat/kuilt/session/admit/HostAdmission;Lkotlin/jvm/functions/Function0;Lus/tractat/kuilt/liveness/HeartbeatConfig;)V
+	public synthetic fun <init> (Lus/tractat/kuilt/core/Loom;Lus/tractat/kuilt/core/Pattern;Lus/tractat/kuilt/identity/DeviceKeyStore;Lkotlin/jvm/functions/Function0;Lus/tractat/kuilt/session/admit/HostAdmission;Lkotlin/jvm/functions/Function0;Lus/tractat/kuilt/liveness/HeartbeatConfig;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public fun close ()V
 	public fun start (Lkotlin/jvm/functions/Function2;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 }
 
 public final class us/tractat/kuilt/session/Member {
-	public synthetic fun <init> (Ljava/lang/String;Lus/tractat/kuilt/session/MemberIdentity;Lus/tractat/kuilt/session/Liveness;Ljava/lang/String;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
-	public synthetic fun <init> (Ljava/lang/String;Lus/tractat/kuilt/session/MemberIdentity;Lus/tractat/kuilt/session/Liveness;Ljava/lang/String;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public synthetic fun <init> (Ljava/lang/String;Lus/tractat/kuilt/session/MemberIdentity;Ljava/lang/String;Lus/tractat/kuilt/session/Liveness;Ljava/lang/String;Lus/tractat/kuilt/identity/PersonaId;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public synthetic fun <init> (Ljava/lang/String;Lus/tractat/kuilt/session/MemberIdentity;Ljava/lang/String;Lus/tractat/kuilt/session/Liveness;Ljava/lang/String;Lus/tractat/kuilt/identity/PersonaId;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun component1-PaHlmAU ()Ljava/lang/String;
 	public final fun component2 ()Lus/tractat/kuilt/session/MemberIdentity;
-	public final fun component3 ()Lus/tractat/kuilt/session/Liveness;
-	public final fun component4-ZHFmWLQ ()Ljava/lang/String;
-	public final fun copy-WvCJmoM (Ljava/lang/String;Lus/tractat/kuilt/session/MemberIdentity;Lus/tractat/kuilt/session/Liveness;Ljava/lang/String;)Lus/tractat/kuilt/session/Member;
-	public static synthetic fun copy-WvCJmoM$default (Lus/tractat/kuilt/session/Member;Ljava/lang/String;Lus/tractat/kuilt/session/MemberIdentity;Lus/tractat/kuilt/session/Liveness;Ljava/lang/String;ILjava/lang/Object;)Lus/tractat/kuilt/session/Member;
+	public final fun component3-UjzFoJQ ()Ljava/lang/String;
+	public final fun component4 ()Lus/tractat/kuilt/session/Liveness;
+	public final fun component5-ZHFmWLQ ()Ljava/lang/String;
+	public final fun component6 ()Lus/tractat/kuilt/identity/PersonaId;
+	public final fun copy-o-DaUyo (Ljava/lang/String;Lus/tractat/kuilt/session/MemberIdentity;Ljava/lang/String;Lus/tractat/kuilt/session/Liveness;Ljava/lang/String;Lus/tractat/kuilt/identity/PersonaId;)Lus/tractat/kuilt/session/Member;
+	public static synthetic fun copy-o-DaUyo$default (Lus/tractat/kuilt/session/Member;Ljava/lang/String;Lus/tractat/kuilt/session/MemberIdentity;Ljava/lang/String;Lus/tractat/kuilt/session/Liveness;Ljava/lang/String;Lus/tractat/kuilt/identity/PersonaId;ILjava/lang/Object;)Lus/tractat/kuilt/session/Member;
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getId-PaHlmAU ()Ljava/lang/String;
 	public final fun getIdentity ()Lus/tractat/kuilt/session/MemberIdentity;
+	public final fun getKey-UjzFoJQ ()Ljava/lang/String;
 	public final fun getLiveness ()Lus/tractat/kuilt/session/Liveness;
+	public final fun getPersona ()Lus/tractat/kuilt/identity/PersonaId;
 	public final fun getPrincipal-ZHFmWLQ ()Ljava/lang/String;
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
@@ -145,7 +223,6 @@ public final class us/tractat/kuilt/session/MemberIdentity {
 	public final fun copy (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Lus/tractat/kuilt/session/MemberIdentity;
 	public static synthetic fun copy$default (Lus/tractat/kuilt/session/MemberIdentity;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Lus/tractat/kuilt/session/MemberIdentity;
 	public fun equals (Ljava/lang/Object;)Z
-	public final fun getDedupKey ()Ljava/lang/String;
 	public final fun getDeviceId ()Ljava/lang/String;
 	public final fun getDisplayName ()Ljava/lang/String;
 	public final fun getSessionId ()Ljava/lang/String;
@@ -199,12 +276,15 @@ public final class us/tractat/kuilt/session/MembershipEvent$HostLost : us/tracta
 }
 
 public final class us/tractat/kuilt/session/MembershipEvent$Joined : us/tractat/kuilt/session/MembershipEvent {
-	public fun <init> (Lus/tractat/kuilt/session/Member;)V
+	public fun <init> (Lus/tractat/kuilt/session/Member;Lus/tractat/kuilt/session/ReturningMark;)V
+	public synthetic fun <init> (Lus/tractat/kuilt/session/Member;Lus/tractat/kuilt/session/ReturningMark;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun component1 ()Lus/tractat/kuilt/session/Member;
-	public final fun copy (Lus/tractat/kuilt/session/Member;)Lus/tractat/kuilt/session/MembershipEvent$Joined;
-	public static synthetic fun copy$default (Lus/tractat/kuilt/session/MembershipEvent$Joined;Lus/tractat/kuilt/session/Member;ILjava/lang/Object;)Lus/tractat/kuilt/session/MembershipEvent$Joined;
+	public final fun component2 ()Lus/tractat/kuilt/session/ReturningMark;
+	public final fun copy (Lus/tractat/kuilt/session/Member;Lus/tractat/kuilt/session/ReturningMark;)Lus/tractat/kuilt/session/MembershipEvent$Joined;
+	public static synthetic fun copy$default (Lus/tractat/kuilt/session/MembershipEvent$Joined;Lus/tractat/kuilt/session/Member;Lus/tractat/kuilt/session/ReturningMark;ILjava/lang/Object;)Lus/tractat/kuilt/session/MembershipEvent$Joined;
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getMember ()Lus/tractat/kuilt/session/Member;
+	public final fun getReturning ()Lus/tractat/kuilt/session/ReturningMark;
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
 }
@@ -259,6 +339,17 @@ public final class us/tractat/kuilt/session/MembershipEvent$Partitioned : us/tra
 	public final fun getLocalFabric ()Lus/tractat/kuilt/core/FabricAvailability;
 	public final fun getPeerId-PaHlmAU ()Ljava/lang/String;
 	public final fun getReason ()Lus/tractat/kuilt/session/ReconnectReason;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/session/MembershipEvent$Readmitted : us/tractat/kuilt/session/MembershipEvent {
+	public synthetic fun <init> (Ljava/lang/String;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1-PaHlmAU ()Ljava/lang/String;
+	public final fun copy-ngToHgY (Ljava/lang/String;)Lus/tractat/kuilt/session/MembershipEvent$Readmitted;
+	public static synthetic fun copy-ngToHgY$default (Lus/tractat/kuilt/session/MembershipEvent$Readmitted;Ljava/lang/String;ILjava/lang/Object;)Lus/tractat/kuilt/session/MembershipEvent$Readmitted;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getPeerId-PaHlmAU ()Ljava/lang/String;
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
 }
@@ -333,6 +424,17 @@ public final class us/tractat/kuilt/session/ReservedRoomPrefix : java/lang/Illeg
 	public final fun getPrefix ()Lus/tractat/kuilt/session/RoomFramePrefix;
 }
 
+public final class us/tractat/kuilt/session/ReturningMark {
+	public synthetic fun <init> (Ljava/lang/String;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1-dd4KoI4 ()Ljava/lang/String;
+	public final fun copy-qXB0Wbk (Ljava/lang/String;)Lus/tractat/kuilt/session/ReturningMark;
+	public static synthetic fun copy-qXB0Wbk$default (Lus/tractat/kuilt/session/ReturningMark;Ljava/lang/String;ILjava/lang/Object;)Lus/tractat/kuilt/session/ReturningMark;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getPreviousId-dd4KoI4 ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
 public abstract interface class us/tractat/kuilt/session/Room {
 	public abstract fun broadcast ([BLkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public abstract fun channel (Ljava/lang/String;)Lus/tractat/kuilt/core/Seam;
@@ -342,7 +444,6 @@ public abstract interface class us/tractat/kuilt/session/Room {
 	public abstract fun getIncoming ()Lkotlinx/coroutines/flow/Flow;
 	public abstract fun getLocalFabric ()Lkotlinx/coroutines/flow/StateFlow;
 	public fun getMaxPayloadBytes ()Ljava/lang/Integer;
-	public abstract fun getResumeToken ()Lus/tractat/kuilt/session/partition/ResumeToken;
 	public abstract fun getRole ()Lkotlinx/coroutines/flow/StateFlow;
 	public abstract fun getRoomId ()Lkotlinx/coroutines/flow/StateFlow;
 	public abstract fun getRoster ()Lkotlinx/coroutines/flow/StateFlow;
@@ -350,7 +451,6 @@ public abstract interface class us/tractat/kuilt/session/Room {
 	public abstract fun incomingFrom-ngToHgY (Ljava/lang/String;)Lkotlinx/coroutines/flow/Flow;
 	public abstract fun leave (Lus/tractat/kuilt/session/LeaveReason;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public static synthetic fun leave$default (Lus/tractat/kuilt/session/Room;Lus/tractat/kuilt/session/LeaveReason;Lkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
-	public abstract fun resume (Lus/tractat/kuilt/session/partition/ResumeToken;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public abstract fun sendTo-PW_baCY (Ljava/lang/String;[BLkotlin/coroutines/Continuation;)Ljava/lang/Object;
 }
 
@@ -366,15 +466,12 @@ public final class us/tractat/kuilt/session/RoomChannel {
 	public final fun getCHANNEL_PREFIX ()B
 }
 
-public abstract interface class us/tractat/kuilt/session/RoomFactory {
-	public abstract fun host-_oCq2W8 (Lus/tractat/kuilt/core/Pattern;Ljava/lang/String;Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
-	public static synthetic fun host-_oCq2W8$default (Lus/tractat/kuilt/session/RoomFactory;Lus/tractat/kuilt/core/Pattern;Ljava/lang/String;Ljava/lang/String;Lkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
+public abstract interface class us/tractat/kuilt/session/RoomFactory : us/tractat/kuilt/session/HostRoomFactory {
 	public abstract fun join (Lus/tractat/kuilt/core/Tag;Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public static synthetic fun join$default (Lus/tractat/kuilt/session/RoomFactory;Lus/tractat/kuilt/core/Tag;Ljava/lang/String;Lkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
 }
 
 public final class us/tractat/kuilt/session/RoomFactory$DefaultImpls {
-	public static synthetic fun host-_oCq2W8$default (Lus/tractat/kuilt/session/RoomFactory;Lus/tractat/kuilt/core/Pattern;Ljava/lang/String;Ljava/lang/String;Lkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
 	public static synthetic fun join$default (Lus/tractat/kuilt/session/RoomFactory;Lus/tractat/kuilt/core/Tag;Ljava/lang/String;Lkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
 }
 
@@ -411,23 +508,44 @@ public abstract interface class us/tractat/kuilt/session/RoomHost : java/lang/Au
 
 public final class us/tractat/kuilt/session/RoomReplicatorKt {
 	public static final fun RoomReplicator (Lus/tractat/kuilt/session/Room;Ljava/lang/String;Lus/tractat/kuilt/crdt/Quilted;Lkotlinx/serialization/KSerializer;Lkotlinx/coroutines/CoroutineScope;Lus/tractat/kuilt/quilter/QuilterConfig;)Lus/tractat/kuilt/quilter/Quilter;
+	public static final fun RoomReplicator (Lus/tractat/kuilt/session/Room;Ljava/lang/String;Lus/tractat/kuilt/crdt/Quilted;Lkotlinx/serialization/KSerializer;Lkotlinx/coroutines/CoroutineScope;Lus/tractat/kuilt/quilter/QuilterConfig;Lus/tractat/kuilt/quilter/MonotonicMillis;Lkotlin/random/Random;)Lus/tractat/kuilt/quilter/Quilter;
 	public static synthetic fun RoomReplicator$default (Lus/tractat/kuilt/session/Room;Ljava/lang/String;Lus/tractat/kuilt/crdt/Quilted;Lkotlinx/serialization/KSerializer;Lkotlinx/coroutines/CoroutineScope;Lus/tractat/kuilt/quilter/QuilterConfig;ILjava/lang/Object;)Lus/tractat/kuilt/quilter/Quilter;
+	public static synthetic fun RoomReplicator$default (Lus/tractat/kuilt/session/Room;Ljava/lang/String;Lus/tractat/kuilt/crdt/Quilted;Lkotlinx/serialization/KSerializer;Lkotlinx/coroutines/CoroutineScope;Lus/tractat/kuilt/quilter/QuilterConfig;Lus/tractat/kuilt/quilter/MonotonicMillis;Lkotlin/random/Random;ILjava/lang/Object;)Lus/tractat/kuilt/quilter/Quilter;
+}
+
+public final class us/tractat/kuilt/session/SeamHostRoomFactory : us/tractat/kuilt/session/HostRoomFactory {
+	public static final field Companion Lus/tractat/kuilt/session/SeamHostRoomFactory$Companion;
+	public synthetic fun <init> (Lus/tractat/kuilt/core/Loom;Lkotlinx/coroutines/CoroutineScope;Lkotlin/jvm/functions/Function0;Lus/tractat/kuilt/identity/DeviceKeyStore;Lkotlin/jvm/functions/Function0;Lus/tractat/kuilt/liveness/HeartbeatConfig;JILkotlin/jvm/functions/Function3;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public synthetic fun <init> (Lus/tractat/kuilt/core/Loom;Lkotlinx/coroutines/CoroutineScope;Lkotlin/jvm/functions/Function0;Lus/tractat/kuilt/identity/DeviceKeyStore;Lkotlin/jvm/functions/Function0;Lus/tractat/kuilt/liveness/HeartbeatConfig;JILkotlin/jvm/functions/Function3;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun host-wILaFhk (Lus/tractat/kuilt/core/Pattern;Ljava/lang/String;Ljava/lang/String;Lus/tractat/kuilt/session/admit/HostAdmission;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+}
+
+public final class us/tractat/kuilt/session/SeamHostRoomFactory$Companion {
+	public final fun derivedPeerId-0V5uKhE (Lus/tractat/kuilt/session/ActAs;Lus/tractat/kuilt/core/Pattern;Lus/tractat/kuilt/core/Loom;)Ljava/lang/String;
+	public final fun systemClock-HOFDmpg (Lus/tractat/kuilt/core/Loom;Lkotlinx/coroutines/CoroutineScope;Lus/tractat/kuilt/identity/DeviceKeyStore;Lkotlin/jvm/functions/Function0;Lus/tractat/kuilt/liveness/HeartbeatConfig;JILkotlin/jvm/functions/Function3;)Lus/tractat/kuilt/session/SeamHostRoomFactory;
+	public static synthetic fun systemClock-HOFDmpg$default (Lus/tractat/kuilt/session/SeamHostRoomFactory$Companion;Lus/tractat/kuilt/core/Loom;Lkotlinx/coroutines/CoroutineScope;Lus/tractat/kuilt/identity/DeviceKeyStore;Lkotlin/jvm/functions/Function0;Lus/tractat/kuilt/liveness/HeartbeatConfig;JILkotlin/jvm/functions/Function3;ILjava/lang/Object;)Lus/tractat/kuilt/session/SeamHostRoomFactory;
 }
 
 public final class us/tractat/kuilt/session/SeamRoomFactory : us/tractat/kuilt/session/RoomFactory {
 	public static final field Companion Lus/tractat/kuilt/session/SeamRoomFactory$Companion;
-	public synthetic fun <init> (Lus/tractat/kuilt/core/Loom;Lkotlinx/coroutines/CoroutineScope;Lkotlin/jvm/functions/Function0;Lus/tractat/kuilt/liveness/HeartbeatConfig;JILkotlin/jvm/functions/Function3;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
-	public synthetic fun <init> (Lus/tractat/kuilt/core/Loom;Lkotlinx/coroutines/CoroutineScope;Lkotlin/jvm/functions/Function0;Lus/tractat/kuilt/liveness/HeartbeatConfig;JILkotlin/jvm/functions/Function3;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
-	public final fun adopt-gmi5Iy8 (Lus/tractat/kuilt/core/Seam;Lus/tractat/kuilt/session/SessionRole;Ljava/lang/String;Ljava/lang/String;Lkotlin/jvm/functions/Function1;Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
-	public static synthetic fun adopt-gmi5Iy8$default (Lus/tractat/kuilt/session/SeamRoomFactory;Lus/tractat/kuilt/core/Seam;Lus/tractat/kuilt/session/SessionRole;Ljava/lang/String;Ljava/lang/String;Lkotlin/jvm/functions/Function1;Ljava/lang/String;Lkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
-	public final fun electLobby (Lus/tractat/kuilt/core/Pattern;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
-	public fun host-_oCq2W8 (Lus/tractat/kuilt/core/Pattern;Ljava/lang/String;Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public synthetic fun <init> (Lus/tractat/kuilt/core/Loom;Lkotlinx/coroutines/CoroutineScope;Lkotlin/jvm/functions/Function0;Lus/tractat/kuilt/identity/DeviceKeyStore;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function0;Lus/tractat/kuilt/liveness/HeartbeatConfig;JILkotlin/jvm/functions/Function3;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public synthetic fun <init> (Lus/tractat/kuilt/core/Loom;Lkotlinx/coroutines/CoroutineScope;Lkotlin/jvm/functions/Function0;Lus/tractat/kuilt/identity/DeviceKeyStore;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function0;Lus/tractat/kuilt/liveness/HeartbeatConfig;JILkotlin/jvm/functions/Function3;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun adopt (Lus/tractat/kuilt/core/Seam;Lus/tractat/kuilt/session/AdoptRole;Ljava/lang/String;Ljava/lang/String;Lkotlin/jvm/functions/Function1;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public static synthetic fun adopt$default (Lus/tractat/kuilt/session/SeamRoomFactory;Lus/tractat/kuilt/core/Seam;Lus/tractat/kuilt/session/AdoptRole;Ljava/lang/String;Ljava/lang/String;Lkotlin/jvm/functions/Function1;Lkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
+	public final fun electLobby (Lus/tractat/kuilt/core/Pattern;ILkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public fun host-wILaFhk (Lus/tractat/kuilt/core/Pattern;Ljava/lang/String;Ljava/lang/String;Lus/tractat/kuilt/session/admit/HostAdmission;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public fun join (Lus/tractat/kuilt/core/Tag;Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public final fun join-Tn8Bw9k (Lus/tractat/kuilt/core/Tag;Ljava/lang/String;Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 }
 
 public final class us/tractat/kuilt/session/SeamRoomFactory$Companion {
-	public final fun systemClock-gwCluXo (Lus/tractat/kuilt/core/Loom;Lkotlinx/coroutines/CoroutineScope;Lus/tractat/kuilt/liveness/HeartbeatConfig;JILkotlin/jvm/functions/Function3;)Lus/tractat/kuilt/session/SeamRoomFactory;
-	public static synthetic fun systemClock-gwCluXo$default (Lus/tractat/kuilt/session/SeamRoomFactory$Companion;Lus/tractat/kuilt/core/Loom;Lkotlinx/coroutines/CoroutineScope;Lus/tractat/kuilt/liveness/HeartbeatConfig;JILkotlin/jvm/functions/Function3;ILjava/lang/Object;)Lus/tractat/kuilt/session/SeamRoomFactory;
+	public final fun derivedPeerId-0V5uKhE (Lus/tractat/kuilt/session/ActAs;Lus/tractat/kuilt/core/Pattern;Lus/tractat/kuilt/core/Loom;)Ljava/lang/String;
+	public final fun derivedPeerId-0V5uKhE (Lus/tractat/kuilt/session/ActAs;Lus/tractat/kuilt/core/Tag;Lus/tractat/kuilt/core/Loom;)Ljava/lang/String;
+	public final fun systemClock-zIkEtRU (Lus/tractat/kuilt/core/Loom;Lkotlinx/coroutines/CoroutineScope;Lus/tractat/kuilt/identity/DeviceKeyStore;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function0;Lus/tractat/kuilt/liveness/HeartbeatConfig;JILkotlin/jvm/functions/Function3;)Lus/tractat/kuilt/session/SeamRoomFactory;
+	public static synthetic fun systemClock-zIkEtRU$default (Lus/tractat/kuilt/session/SeamRoomFactory$Companion;Lus/tractat/kuilt/core/Loom;Lkotlinx/coroutines/CoroutineScope;Lus/tractat/kuilt/identity/DeviceKeyStore;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function0;Lus/tractat/kuilt/liveness/HeartbeatConfig;JILkotlin/jvm/functions/Function3;ILjava/lang/Object;)Lus/tractat/kuilt/session/SeamRoomFactory;
+}
+
+public abstract interface annotation class us/tractat/kuilt/session/SessionInternalApi : java/lang/annotation/Annotation {
 }
 
 public final class us/tractat/kuilt/session/SessionRole : java/lang/Enum {
@@ -438,8 +556,78 @@ public final class us/tractat/kuilt/session/SessionRole : java/lang/Enum {
 	public static fun values ()[Lus/tractat/kuilt/session/SessionRole;
 }
 
+public abstract interface class us/tractat/kuilt/session/admit/AdmissionDecision {
+}
+
+public final class us/tractat/kuilt/session/admit/AdmissionDecision$Admit : us/tractat/kuilt/session/admit/AdmissionDecision {
+	public fun <init> (Lus/tractat/kuilt/session/admit/GrantTerms;)V
+	public final fun component1 ()Lus/tractat/kuilt/session/admit/GrantTerms;
+	public final fun copy (Lus/tractat/kuilt/session/admit/GrantTerms;)Lus/tractat/kuilt/session/admit/AdmissionDecision$Admit;
+	public static synthetic fun copy$default (Lus/tractat/kuilt/session/admit/AdmissionDecision$Admit;Lus/tractat/kuilt/session/admit/GrantTerms;ILjava/lang/Object;)Lus/tractat/kuilt/session/admit/AdmissionDecision$Admit;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getGrant ()Lus/tractat/kuilt/session/admit/GrantTerms;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/session/admit/AdmissionDecision$Reject : us/tractat/kuilt/session/admit/AdmissionDecision {
+	public fun <init> (Lus/tractat/kuilt/session/admit/RejectCode;)V
+	public final fun component1 ()Lus/tractat/kuilt/session/admit/RejectCode;
+	public final fun copy (Lus/tractat/kuilt/session/admit/RejectCode;)Lus/tractat/kuilt/session/admit/AdmissionDecision$Reject;
+	public static synthetic fun copy$default (Lus/tractat/kuilt/session/admit/AdmissionDecision$Reject;Lus/tractat/kuilt/session/admit/RejectCode;ILjava/lang/Object;)Lus/tractat/kuilt/session/admit/AdmissionDecision$Reject;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getCode ()Lus/tractat/kuilt/session/admit/RejectCode;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public abstract interface class us/tractat/kuilt/session/admit/AdmissionPolicy {
+	public static final field Companion Lus/tractat/kuilt/session/admit/AdmissionPolicy$Companion;
+	public abstract fun decide (Lus/tractat/kuilt/session/admit/AdmissionRequest;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+}
+
+public final class us/tractat/kuilt/session/admit/AdmissionPolicy$Companion {
+	public final fun open-LRDsOJo (J)Lus/tractat/kuilt/session/admit/AdmissionPolicy;
+	public static synthetic fun open-LRDsOJo$default (Lus/tractat/kuilt/session/admit/AdmissionPolicy$Companion;JILjava/lang/Object;)Lus/tractat/kuilt/session/admit/AdmissionPolicy;
+}
+
+public final class us/tractat/kuilt/session/admit/AdmissionRequest {
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Lus/tractat/kuilt/identity/PersonaId;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Lus/tractat/kuilt/identity/PersonaId;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun getDeviceId ()Ljava/lang/String;
+	public final fun getDisplayName ()Ljava/lang/String;
+	public final fun getKey-UjzFoJQ ()Ljava/lang/String;
+	public final fun getPersona ()Lus/tractat/kuilt/identity/PersonaId;
+	public final fun getPrincipal-ZHFmWLQ ()Ljava/lang/String;
+	public fun toString ()Ljava/lang/String;
+}
+
 public abstract interface class us/tractat/kuilt/session/admit/AdmitMessage {
 	public static final field Companion Lus/tractat/kuilt/session/admit/AdmitMessage$Companion;
+}
+
+public final class us/tractat/kuilt/session/admit/AdmitMessage$Challenge : us/tractat/kuilt/session/admit/AdmitMessage {
+	public static final field Companion Lus/tractat/kuilt/session/admit/AdmitMessage$Challenge$Companion;
+	public fun <init> ([B)V
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getStatement ()[B
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final synthetic class us/tractat/kuilt/session/admit/AdmitMessage$Challenge$$serializer : kotlinx/serialization/internal/GeneratedSerializer {
+	public static final field INSTANCE Lus/tractat/kuilt/session/admit/AdmitMessage$Challenge$$serializer;
+	public final fun childSerializers ()[Lkotlinx/serialization/KSerializer;
+	public synthetic fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Ljava/lang/Object;
+	public final fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Lus/tractat/kuilt/session/admit/AdmitMessage$Challenge;
+	public final fun getDescriptor ()Lkotlinx/serialization/descriptors/SerialDescriptor;
+	public synthetic fun serialize (Lkotlinx/serialization/encoding/Encoder;Ljava/lang/Object;)V
+	public final fun serialize (Lkotlinx/serialization/encoding/Encoder;Lus/tractat/kuilt/session/admit/AdmitMessage$Challenge;)V
+	public fun typeParametersSerializers ()[Lkotlinx/serialization/KSerializer;
+}
+
+public final class us/tractat/kuilt/session/admit/AdmitMessage$Challenge$Companion {
+	public final fun serializer ()Lkotlinx/serialization/KSerializer;
 }
 
 public final class us/tractat/kuilt/session/admit/AdmitMessage$Companion {
@@ -452,15 +640,17 @@ public final class us/tractat/kuilt/session/admit/AdmitMessage$Companion {
 
 public final class us/tractat/kuilt/session/admit/AdmitMessage$Farewell : us/tractat/kuilt/session/admit/AdmitMessage {
 	public static final field Companion Lus/tractat/kuilt/session/admit/AdmitMessage$Farewell$Companion;
-	public fun <init> (Ljava/lang/String;Z)V
-	public synthetic fun <init> (Ljava/lang/String;ZILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun <init> (Ljava/lang/String;ZLjava/lang/String;)V
+	public synthetic fun <init> (Ljava/lang/String;ZLjava/lang/String;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun component1 ()Ljava/lang/String;
 	public final fun component2 ()Z
-	public final fun copy (Ljava/lang/String;Z)Lus/tractat/kuilt/session/admit/AdmitMessage$Farewell;
-	public static synthetic fun copy$default (Lus/tractat/kuilt/session/admit/AdmitMessage$Farewell;Ljava/lang/String;ZILjava/lang/Object;)Lus/tractat/kuilt/session/admit/AdmitMessage$Farewell;
+	public final fun component3 ()Ljava/lang/String;
+	public final fun copy (Ljava/lang/String;ZLjava/lang/String;)Lus/tractat/kuilt/session/admit/AdmitMessage$Farewell;
+	public static synthetic fun copy$default (Lus/tractat/kuilt/session/admit/AdmitMessage$Farewell;Ljava/lang/String;ZLjava/lang/String;ILjava/lang/Object;)Lus/tractat/kuilt/session/admit/AdmitMessage$Farewell;
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getExpired ()Z
 	public final fun getPeerId ()Ljava/lang/String;
+	public final fun getSupersededBy ()Ljava/lang/String;
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
 }
@@ -488,20 +678,49 @@ public final class us/tractat/kuilt/session/admit/AdmitMessage$Goodbye : us/trac
 	public fun toString ()Ljava/lang/String;
 }
 
+public final class us/tractat/kuilt/session/admit/AdmitMessage$GrantRenewal : us/tractat/kuilt/session/admit/AdmitMessage {
+	public static final field Companion Lus/tractat/kuilt/session/admit/AdmitMessage$GrantRenewal$Companion;
+	public fun <init> ([B)V
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getGrant ()[B
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final synthetic class us/tractat/kuilt/session/admit/AdmitMessage$GrantRenewal$$serializer : kotlinx/serialization/internal/GeneratedSerializer {
+	public static final field INSTANCE Lus/tractat/kuilt/session/admit/AdmitMessage$GrantRenewal$$serializer;
+	public final fun childSerializers ()[Lkotlinx/serialization/KSerializer;
+	public synthetic fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Ljava/lang/Object;
+	public final fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Lus/tractat/kuilt/session/admit/AdmitMessage$GrantRenewal;
+	public final fun getDescriptor ()Lkotlinx/serialization/descriptors/SerialDescriptor;
+	public synthetic fun serialize (Lkotlinx/serialization/encoding/Encoder;Ljava/lang/Object;)V
+	public final fun serialize (Lkotlinx/serialization/encoding/Encoder;Lus/tractat/kuilt/session/admit/AdmitMessage$GrantRenewal;)V
+	public fun typeParametersSerializers ()[Lkotlinx/serialization/KSerializer;
+}
+
+public final class us/tractat/kuilt/session/admit/AdmitMessage$GrantRenewal$Companion {
+	public final fun serializer ()Lkotlinx/serialization/KSerializer;
+}
+
 public final class us/tractat/kuilt/session/admit/AdmitMessage$Hello : us/tractat/kuilt/session/admit/AdmitMessage {
 	public static final field Companion Lus/tractat/kuilt/session/admit/AdmitMessage$Hello$Companion;
-	public fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/Integer;)V
-	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/Integer;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public static final field JOINER_NONCE_SIZE I
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/Integer;Ljava/lang/String;[BILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/Integer;Ljava/lang/String;[BLkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun component1 ()Ljava/lang/String;
 	public final fun component2 ()Ljava/lang/String;
 	public final fun component3 ()Ljava/lang/String;
 	public final fun component4 ()Ljava/lang/String;
 	public final fun component5 ()Ljava/lang/Integer;
-	public final fun copy (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/Integer;)Lus/tractat/kuilt/session/admit/AdmitMessage$Hello;
-	public static synthetic fun copy$default (Lus/tractat/kuilt/session/admit/AdmitMessage$Hello;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/Integer;ILjava/lang/Object;)Lus/tractat/kuilt/session/admit/AdmitMessage$Hello;
+	public final fun component6-tRT31r8 ()Ljava/lang/String;
+	public final fun component7 ()[B
+	public final fun copy-Zlxf07w (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/Integer;Ljava/lang/String;[B)Lus/tractat/kuilt/session/admit/AdmitMessage$Hello;
+	public static synthetic fun copy-Zlxf07w$default (Lus/tractat/kuilt/session/admit/AdmitMessage$Hello;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/Integer;Ljava/lang/String;[BILjava/lang/Object;)Lus/tractat/kuilt/session/admit/AdmitMessage$Hello;
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getDeviceId ()Ljava/lang/String;
 	public final fun getDisplayName ()Ljava/lang/String;
+	public final fun getJoinerNonce ()[B
+	public final fun getKey-tRT31r8 ()Ljava/lang/String;
 	public final fun getProtocolVersion ()Ljava/lang/Integer;
 	public final fun getSessionId ()Ljava/lang/String;
 	public final fun getTargetRoom ()Ljava/lang/String;
@@ -553,19 +772,52 @@ public final class us/tractat/kuilt/session/admit/AdmitMessage$Paused$Companion 
 	public final fun serializer ()Lkotlinx/serialization/KSerializer;
 }
 
+public final class us/tractat/kuilt/session/admit/AdmitMessage$Proof : us/tractat/kuilt/session/admit/AdmitMessage {
+	public static final field Companion Lus/tractat/kuilt/session/admit/AdmitMessage$Proof$Companion;
+	public fun <init> ([BLjava/util/List;Ljava/util/List;)V
+	public synthetic fun <init> ([BLjava/util/List;Ljava/util/List;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getGrants ()Ljava/util/List;
+	public final fun getPersonaStatements ()Ljava/util/List;
+	public final fun getStatement ()[B
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final synthetic class us/tractat/kuilt/session/admit/AdmitMessage$Proof$$serializer : kotlinx/serialization/internal/GeneratedSerializer {
+	public static final field INSTANCE Lus/tractat/kuilt/session/admit/AdmitMessage$Proof$$serializer;
+	public final fun childSerializers ()[Lkotlinx/serialization/KSerializer;
+	public synthetic fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Ljava/lang/Object;
+	public final fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Lus/tractat/kuilt/session/admit/AdmitMessage$Proof;
+	public final fun getDescriptor ()Lkotlinx/serialization/descriptors/SerialDescriptor;
+	public synthetic fun serialize (Lkotlinx/serialization/encoding/Encoder;Ljava/lang/Object;)V
+	public final fun serialize (Lkotlinx/serialization/encoding/Encoder;Lus/tractat/kuilt/session/admit/AdmitMessage$Proof;)V
+	public fun typeParametersSerializers ()[Lkotlinx/serialization/KSerializer;
+}
+
+public final class us/tractat/kuilt/session/admit/AdmitMessage$Proof$Companion {
+	public final fun serializer ()Lkotlinx/serialization/KSerializer;
+}
+
 public final class us/tractat/kuilt/session/admit/AdmitMessage$Reject : us/tractat/kuilt/session/admit/AdmitMessage {
 	public static final field Companion Lus/tractat/kuilt/session/admit/AdmitMessage$Reject$Companion;
-	public fun <init> (Ljava/lang/String;Ljava/lang/String;)V
-	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
-	public fun <init> (Ljava/lang/String;Lus/tractat/kuilt/session/admit/RejectCode;)V
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;[BLjava/lang/String;Ljava/lang/Boolean;)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;[BLjava/lang/String;Ljava/lang/Boolean;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun <init> (Ljava/lang/String;Lus/tractat/kuilt/session/admit/RejectCode;[B)V
 	public final fun component1 ()Ljava/lang/String;
 	public final fun component2 ()Ljava/lang/String;
-	public final fun copy (Ljava/lang/String;Ljava/lang/String;)Lus/tractat/kuilt/session/admit/AdmitMessage$Reject;
-	public static synthetic fun copy$default (Lus/tractat/kuilt/session/admit/AdmitMessage$Reject;Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Lus/tractat/kuilt/session/admit/AdmitMessage$Reject;
+	public final fun component3 ()[B
+	public final fun component4 ()Ljava/lang/String;
+	public final fun component5 ()Ljava/lang/Boolean;
+	public final fun copy (Ljava/lang/String;Ljava/lang/String;[BLjava/lang/String;Ljava/lang/Boolean;)Lus/tractat/kuilt/session/admit/AdmitMessage$Reject;
+	public static synthetic fun copy$default (Lus/tractat/kuilt/session/admit/AdmitMessage$Reject;Ljava/lang/String;Ljava/lang/String;[BLjava/lang/String;Ljava/lang/Boolean;ILjava/lang/Object;)Lus/tractat/kuilt/session/admit/AdmitMessage$Reject;
 	public fun equals (Ljava/lang/Object;)Z
+	public final fun getAnswers ()[B
 	public final fun getCode ()Lus/tractat/kuilt/session/admit/RejectCode;
 	public final fun getCodeId ()Ljava/lang/String;
 	public final fun getReason ()Ljava/lang/String;
+	public final fun getRetryable ()Ljava/lang/Boolean;
+	public final fun getSupersededBy ()Ljava/lang/String;
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
 }
@@ -583,45 +835,7 @@ public final synthetic class us/tractat/kuilt/session/admit/AdmitMessage$Reject$
 
 public final class us/tractat/kuilt/session/admit/AdmitMessage$Reject$Companion {
 	public final fun serializer ()Lkotlinx/serialization/KSerializer;
-}
-
-public final class us/tractat/kuilt/session/admit/AdmitMessage$Resume : us/tractat/kuilt/session/admit/AdmitMessage {
-	public static final field Companion Lus/tractat/kuilt/session/admit/AdmitMessage$Resume$Companion;
-	public fun <init> (Ljava/lang/String;Ljava/lang/String;J)V
-	public final fun component1 ()Ljava/lang/String;
-	public final fun component2 ()Ljava/lang/String;
-	public final fun component3 ()J
-	public final fun copy (Ljava/lang/String;Ljava/lang/String;J)Lus/tractat/kuilt/session/admit/AdmitMessage$Resume;
-	public static synthetic fun copy$default (Lus/tractat/kuilt/session/admit/AdmitMessage$Resume;Ljava/lang/String;Ljava/lang/String;JILjava/lang/Object;)Lus/tractat/kuilt/session/admit/AdmitMessage$Resume;
-	public fun equals (Ljava/lang/Object;)Z
-	public final fun getIssuedAt ()J
-	public final fun getTokenPeerId ()Ljava/lang/String;
-	public final fun getTokenRoomId ()Ljava/lang/String;
-	public fun hashCode ()I
-	public fun toString ()Ljava/lang/String;
-}
-
-public final synthetic class us/tractat/kuilt/session/admit/AdmitMessage$Resume$$serializer : kotlinx/serialization/internal/GeneratedSerializer {
-	public static final field INSTANCE Lus/tractat/kuilt/session/admit/AdmitMessage$Resume$$serializer;
-	public final fun childSerializers ()[Lkotlinx/serialization/KSerializer;
-	public synthetic fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Ljava/lang/Object;
-	public final fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Lus/tractat/kuilt/session/admit/AdmitMessage$Resume;
-	public final fun getDescriptor ()Lkotlinx/serialization/descriptors/SerialDescriptor;
-	public synthetic fun serialize (Lkotlinx/serialization/encoding/Encoder;Ljava/lang/Object;)V
-	public final fun serialize (Lkotlinx/serialization/encoding/Encoder;Lus/tractat/kuilt/session/admit/AdmitMessage$Resume;)V
-	public fun typeParametersSerializers ()[Lkotlinx/serialization/KSerializer;
-}
-
-public final class us/tractat/kuilt/session/admit/AdmitMessage$Resume$Companion {
-	public final fun serializer ()Lkotlinx/serialization/KSerializer;
-}
-
-public final class us/tractat/kuilt/session/admit/AdmitMessage$ResumeAck : us/tractat/kuilt/session/admit/AdmitMessage {
-	public static final field INSTANCE Lus/tractat/kuilt/session/admit/AdmitMessage$ResumeAck;
-	public fun equals (Ljava/lang/Object;)Z
-	public fun hashCode ()I
-	public final fun serializer ()Lkotlinx/serialization/KSerializer;
-	public fun toString ()Ljava/lang/String;
+	public final fun superseded (Ljava/lang/String;[B)Lus/tractat/kuilt/session/admit/AdmitMessage$Reject;
 }
 
 public final class us/tractat/kuilt/session/admit/AdmitMessage$Unpaused : us/tractat/kuilt/session/admit/AdmitMessage {
@@ -653,19 +867,37 @@ public final class us/tractat/kuilt/session/admit/AdmitMessage$Unpaused$Companio
 
 public final class us/tractat/kuilt/session/admit/AdmitMessage$Welcome : us/tractat/kuilt/session/admit/AdmitMessage {
 	public static final field Companion Lus/tractat/kuilt/session/admit/AdmitMessage$Welcome$Companion;
-	public fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V
-	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Lus/tractat/kuilt/session/admit/ReturnKind;[BLjava/lang/String;[BLjava/lang/String;Ljava/lang/String;[BLjava/util/List;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Lus/tractat/kuilt/session/admit/ReturnKind;[BLjava/lang/String;[BLjava/lang/String;Ljava/lang/String;[BLjava/util/List;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun component1 ()Ljava/lang/String;
+	public final fun component10 ()[B
+	public final fun component11 ()Ljava/lang/String;
+	public final fun component12 ()Ljava/lang/String;
+	public final fun component13 ()[B
+	public final fun component14 ()Ljava/util/List;
 	public final fun component2 ()Ljava/lang/String;
 	public final fun component3 ()Ljava/lang/String;
-	public final fun component4 ()Ljava/lang/String;
+	public final fun component4-UjzFoJQ ()Ljava/lang/String;
 	public final fun component5 ()Ljava/lang/String;
-	public final fun copy (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Lus/tractat/kuilt/session/admit/AdmitMessage$Welcome;
-	public static synthetic fun copy$default (Lus/tractat/kuilt/session/admit/AdmitMessage$Welcome;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Lus/tractat/kuilt/session/admit/AdmitMessage$Welcome;
+	public final fun component6 ()Ljava/lang/String;
+	public final fun component7 ()Lus/tractat/kuilt/session/admit/ReturnKind;
+	public final fun component8 ()[B
+	public final fun component9 ()Ljava/lang/String;
+	public final fun copy-ynM3DhY (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Lus/tractat/kuilt/session/admit/ReturnKind;[BLjava/lang/String;[BLjava/lang/String;Ljava/lang/String;[BLjava/util/List;)Lus/tractat/kuilt/session/admit/AdmitMessage$Welcome;
+	public static synthetic fun copy-ynM3DhY$default (Lus/tractat/kuilt/session/admit/AdmitMessage$Welcome;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Lus/tractat/kuilt/session/admit/ReturnKind;[BLjava/lang/String;[BLjava/lang/String;Ljava/lang/String;[BLjava/util/List;ILjava/lang/Object;)Lus/tractat/kuilt/session/admit/AdmitMessage$Welcome;
 	public fun equals (Ljava/lang/Object;)Z
+	public final fun getAnswers ()[B
 	public final fun getAssignedPeerId ()Ljava/lang/String;
 	public final fun getDeviceId ()Ljava/lang/String;
 	public final fun getDisplayName ()Ljava/lang/String;
+	public final fun getGrant ()[B
+	public final fun getHostPersonaStatements ()Ljava/util/List;
+	public final fun getHostWelcome ()[B
+	public final fun getKey-UjzFoJQ ()Ljava/lang/String;
+	public final fun getMembership ()Ljava/lang/String;
+	public final fun getPersona ()Ljava/lang/String;
+	public final fun getPreviousPeerId ()Ljava/lang/String;
+	public final fun getReturnKind ()Lus/tractat/kuilt/session/admit/ReturnKind;
 	public final fun getRoomId ()Ljava/lang/String;
 	public final fun getSessionId ()Ljava/lang/String;
 	public fun hashCode ()I
@@ -687,6 +919,37 @@ public final class us/tractat/kuilt/session/admit/AdmitMessage$Welcome$Companion
 	public final fun serializer ()Lkotlinx/serialization/KSerializer;
 }
 
+public final class us/tractat/kuilt/session/admit/GrantReach : java/lang/Enum {
+	public static final field AnyRoomOfIssuer Lus/tractat/kuilt/session/admit/GrantReach;
+	public static final field ThisRoom Lus/tractat/kuilt/session/admit/GrantReach;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lus/tractat/kuilt/session/admit/GrantReach;
+	public static fun values ()[Lus/tractat/kuilt/session/admit/GrantReach;
+}
+
+public final class us/tractat/kuilt/session/admit/GrantTerms {
+	public synthetic fun <init> (JLus/tractat/kuilt/session/admit/GrantReach;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public synthetic fun <init> (JLus/tractat/kuilt/session/admit/GrantReach;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1-UwyO8pc ()J
+	public final fun component2 ()Lus/tractat/kuilt/session/admit/GrantReach;
+	public final fun copy-VtjQ1oo (JLus/tractat/kuilt/session/admit/GrantReach;)Lus/tractat/kuilt/session/admit/GrantTerms;
+	public static synthetic fun copy-VtjQ1oo$default (Lus/tractat/kuilt/session/admit/GrantTerms;JLus/tractat/kuilt/session/admit/GrantReach;ILjava/lang/Object;)Lus/tractat/kuilt/session/admit/GrantTerms;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getReach ()Lus/tractat/kuilt/session/admit/GrantReach;
+	public final fun getReadmitFor-UwyO8pc ()J
+	public fun hashCode ()I
+	public final fun notAfter (J)J
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/session/admit/HostAdmission {
+	public fun <init> (Lus/tractat/kuilt/session/admit/AdmissionPolicy;Lus/tractat/kuilt/identity/RevocationList;Lus/tractat/kuilt/identity/PersonaCache;)V
+	public final fun getPersonas ()Lus/tractat/kuilt/identity/PersonaCache;
+	public final fun getPolicy ()Lus/tractat/kuilt/session/admit/AdmissionPolicy;
+	public final fun getRevocations ()Lus/tractat/kuilt/identity/RevocationList;
+	public fun toString ()Ljava/lang/String;
+}
+
 public final class us/tractat/kuilt/session/admit/ProtocolVersion {
 	public static final field CURRENT I
 	public static final field INSTANCE Lus/tractat/kuilt/session/admit/ProtocolVersion;
@@ -701,8 +964,21 @@ public abstract interface class us/tractat/kuilt/session/admit/RejectCode {
 	public fun getRetryable ()Z
 }
 
+public final class us/tractat/kuilt/session/admit/RejectCode$AdmissionPolicyFailed : us/tractat/kuilt/session/admit/RejectCode {
+	public static final field INSTANCE Lus/tractat/kuilt/session/admit/RejectCode$AdmissionPolicyFailed;
+	public fun getId ()Ljava/lang/String;
+	public fun getRetryable ()Z
+}
+
+public final class us/tractat/kuilt/session/admit/RejectCode$BadProof : us/tractat/kuilt/session/admit/RejectCode {
+	public static final field INSTANCE Lus/tractat/kuilt/session/admit/RejectCode$BadProof;
+	public fun getId ()Ljava/lang/String;
+	public fun getRetryable ()Z
+}
+
 public final class us/tractat/kuilt/session/admit/RejectCode$Companion {
 	public final fun fromId (Ljava/lang/String;)Lus/tractat/kuilt/session/admit/RejectCode;
+	public final fun fromWire (Ljava/lang/String;Ljava/lang/Boolean;)Lus/tractat/kuilt/session/admit/RejectCode;
 	public final fun getUnspecified ()Lus/tractat/kuilt/session/admit/RejectCode$Unknown;
 }
 
@@ -710,26 +986,32 @@ public final class us/tractat/kuilt/session/admit/RejectCode$DefaultImpls {
 	public static fun getRetryable (Lus/tractat/kuilt/session/admit/RejectCode;)Z
 }
 
+public final class us/tractat/kuilt/session/admit/RejectCode$HostFailed : us/tractat/kuilt/session/admit/RejectCode {
+	public static final field INSTANCE Lus/tractat/kuilt/session/admit/RejectCode$HostFailed;
+	public fun getId ()Ljava/lang/String;
+	public fun getRetryable ()Z
+}
+
+public final class us/tractat/kuilt/session/admit/RejectCode$KeyConflict : us/tractat/kuilt/session/admit/RejectCode {
+	public static final field INSTANCE Lus/tractat/kuilt/session/admit/RejectCode$KeyConflict;
+	public fun getId ()Ljava/lang/String;
+	public fun getRetryable ()Z
+}
+
+public final class us/tractat/kuilt/session/admit/RejectCode$PersonaUnproven : us/tractat/kuilt/session/admit/RejectCode {
+	public static final field INSTANCE Lus/tractat/kuilt/session/admit/RejectCode$PersonaUnproven;
+	public fun getId ()Ljava/lang/String;
+	public fun getRetryable ()Z
+}
+
+public final class us/tractat/kuilt/session/admit/RejectCode$ProofTooLarge : us/tractat/kuilt/session/admit/RejectCode {
+	public static final field INSTANCE Lus/tractat/kuilt/session/admit/RejectCode$ProofTooLarge;
+	public fun getId ()Ljava/lang/String;
+	public fun getRetryable ()Z
+}
+
 public final class us/tractat/kuilt/session/admit/RejectCode$ProtocolMismatch : us/tractat/kuilt/session/admit/RejectCode {
 	public static final field INSTANCE Lus/tractat/kuilt/session/admit/RejectCode$ProtocolMismatch;
-	public fun getId ()Ljava/lang/String;
-	public fun getRetryable ()Z
-}
-
-public final class us/tractat/kuilt/session/admit/RejectCode$ResumeTokenInvalid : us/tractat/kuilt/session/admit/RejectCode {
-	public static final field INSTANCE Lus/tractat/kuilt/session/admit/RejectCode$ResumeTokenInvalid;
-	public fun getId ()Ljava/lang/String;
-	public fun getRetryable ()Z
-}
-
-public final class us/tractat/kuilt/session/admit/RejectCode$ResumeWindowExpired : us/tractat/kuilt/session/admit/RejectCode {
-	public static final field INSTANCE Lus/tractat/kuilt/session/admit/RejectCode$ResumeWindowExpired;
-	public fun getId ()Ljava/lang/String;
-	public fun getRetryable ()Z
-}
-
-public final class us/tractat/kuilt/session/admit/RejectCode$ResumeWindowNotYetOpen : us/tractat/kuilt/session/admit/RejectCode {
-	public static final field INSTANCE Lus/tractat/kuilt/session/admit/RejectCode$ResumeWindowNotYetOpen;
 	public fun getId ()Ljava/lang/String;
 	public fun getRetryable ()Z
 }
@@ -740,11 +1022,19 @@ public final class us/tractat/kuilt/session/admit/RejectCode$RoomMismatch : us/t
 	public fun getRetryable ()Z
 }
 
+public final class us/tractat/kuilt/session/admit/RejectCode$Superseded : us/tractat/kuilt/session/admit/RejectCode {
+	public static final field INSTANCE Lus/tractat/kuilt/session/admit/RejectCode$Superseded;
+	public fun getId ()Ljava/lang/String;
+	public fun getRetryable ()Z
+}
+
 public final class us/tractat/kuilt/session/admit/RejectCode$Unknown : us/tractat/kuilt/session/admit/RejectCode {
-	public fun <init> (Ljava/lang/String;)V
+	public fun <init> (Ljava/lang/String;Z)V
+	public synthetic fun <init> (Ljava/lang/String;ZILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun component1 ()Ljava/lang/String;
-	public final fun copy (Ljava/lang/String;)Lus/tractat/kuilt/session/admit/RejectCode$Unknown;
-	public static synthetic fun copy$default (Lus/tractat/kuilt/session/admit/RejectCode$Unknown;Ljava/lang/String;ILjava/lang/Object;)Lus/tractat/kuilt/session/admit/RejectCode$Unknown;
+	public final fun component2 ()Z
+	public final fun copy (Ljava/lang/String;Z)Lus/tractat/kuilt/session/admit/RejectCode$Unknown;
+	public static synthetic fun copy$default (Lus/tractat/kuilt/session/admit/RejectCode$Unknown;Ljava/lang/String;ZILjava/lang/Object;)Lus/tractat/kuilt/session/admit/RejectCode$Unknown;
 	public fun equals (Ljava/lang/Object;)Z
 	public fun getId ()Ljava/lang/String;
 	public fun getRetryable ()Z
@@ -752,25 +1042,46 @@ public final class us/tractat/kuilt/session/admit/RejectCode$Unknown : us/tracta
 	public fun toString ()Ljava/lang/String;
 }
 
+public final class us/tractat/kuilt/session/admit/RejectCode$UnsupportedAlgorithm : us/tractat/kuilt/session/admit/RejectCode {
+	public static final field INSTANCE Lus/tractat/kuilt/session/admit/RejectCode$UnsupportedAlgorithm;
+	public fun getId ()Ljava/lang/String;
+	public fun getRetryable ()Z
+}
+
+public final class us/tractat/kuilt/session/admit/ReturnKind : java/lang/Enum {
+	public static final field Companion Lus/tractat/kuilt/session/admit/ReturnKind$Companion;
+	public static final field Restored Lus/tractat/kuilt/session/admit/ReturnKind;
+	public static final field Returning Lus/tractat/kuilt/session/admit/ReturnKind;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lus/tractat/kuilt/session/admit/ReturnKind;
+	public static fun values ()[Lus/tractat/kuilt/session/admit/ReturnKind;
+}
+
+public final class us/tractat/kuilt/session/admit/ReturnKind$Companion {
+	public final fun serializer ()Lkotlinx/serialization/KSerializer;
+}
+
 public abstract interface class us/tractat/kuilt/session/election/ElectionLobby {
 	public abstract fun awaitRoom (Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public static synthetic fun awaitRoom$default (Lus/tractat/kuilt/session/election/ElectionLobby;Ljava/lang/String;Lkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
 	public abstract fun getHost ()Lkotlinx/coroutines/flow/StateFlow;
 	public abstract fun getPeers ()Lkotlinx/coroutines/flow/StateFlow;
+	public abstract fun getPriorities ()Lkotlinx/coroutines/flow/StateFlow;
 	public abstract fun getSelfId-PaHlmAU ()Ljava/lang/String;
 	public abstract fun getState ()Lkotlinx/coroutines/flow/StateFlow;
 	public abstract fun leave (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
-	public abstract fun start (Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
-	public static synthetic fun start$default (Lus/tractat/kuilt/session/election/ElectionLobby;Ljava/lang/String;Lkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
+	public abstract fun start (Ljava/lang/String;Lus/tractat/kuilt/session/admit/HostAdmission;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public static synthetic fun start$default (Lus/tractat/kuilt/session/election/ElectionLobby;Ljava/lang/String;Lus/tractat/kuilt/session/admit/HostAdmission;Lkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
 }
 
 public final class us/tractat/kuilt/session/election/ElectionLobby$DefaultImpls {
 	public static synthetic fun awaitRoom$default (Lus/tractat/kuilt/session/election/ElectionLobby;Ljava/lang/String;Lkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
-	public static synthetic fun start$default (Lus/tractat/kuilt/session/election/ElectionLobby;Ljava/lang/String;Lkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
+	public static synthetic fun start$default (Lus/tractat/kuilt/session/election/ElectionLobby;Ljava/lang/String;Lus/tractat/kuilt/session/admit/HostAdmission;Lkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
 }
 
 public final class us/tractat/kuilt/session/election/ElectionLobbyKt {
 	public static final fun electHost (Ljava/util/Set;)Ljava/lang/String;
+	public static final fun electHost (Ljava/util/Set;Ljava/util/Map;)Ljava/lang/String;
 }
 
 public abstract interface class us/tractat/kuilt/session/election/ElectionOutcome {
@@ -906,6 +1217,33 @@ public final class us/tractat/kuilt/session/election/LobbyMessage$FreezeAck$Comp
 	public final fun serializer ()Lkotlinx/serialization/KSerializer;
 }
 
+public final class us/tractat/kuilt/session/election/LobbyMessage$Priority : us/tractat/kuilt/session/election/LobbyMessage {
+	public static final field Companion Lus/tractat/kuilt/session/election/LobbyMessage$Priority$Companion;
+	public fun <init> (I)V
+	public final fun component1 ()I
+	public final fun copy (I)Lus/tractat/kuilt/session/election/LobbyMessage$Priority;
+	public static synthetic fun copy$default (Lus/tractat/kuilt/session/election/LobbyMessage$Priority;IILjava/lang/Object;)Lus/tractat/kuilt/session/election/LobbyMessage$Priority;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getPriority ()I
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final synthetic class us/tractat/kuilt/session/election/LobbyMessage$Priority$$serializer : kotlinx/serialization/internal/GeneratedSerializer {
+	public static final field INSTANCE Lus/tractat/kuilt/session/election/LobbyMessage$Priority$$serializer;
+	public final fun childSerializers ()[Lkotlinx/serialization/KSerializer;
+	public synthetic fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Ljava/lang/Object;
+	public final fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Lus/tractat/kuilt/session/election/LobbyMessage$Priority;
+	public final fun getDescriptor ()Lkotlinx/serialization/descriptors/SerialDescriptor;
+	public synthetic fun serialize (Lkotlinx/serialization/encoding/Encoder;Ljava/lang/Object;)V
+	public final fun serialize (Lkotlinx/serialization/encoding/Encoder;Lus/tractat/kuilt/session/election/LobbyMessage$Priority;)V
+	public fun typeParametersSerializers ()[Lkotlinx/serialization/KSerializer;
+}
+
+public final class us/tractat/kuilt/session/election/LobbyMessage$Priority$Companion {
+	public final fun serializer ()Lkotlinx/serialization/KSerializer;
+}
+
 public final class us/tractat/kuilt/session/election/LobbyMessage$Reopen : us/tractat/kuilt/session/election/LobbyMessage {
 	public static final field Companion Lus/tractat/kuilt/session/election/LobbyMessage$Reopen$Companion;
 	public fun <init> (J)V
@@ -951,7 +1289,7 @@ public final class us/tractat/kuilt/session/partition/DefaultJoinerReconnectCont
 	public fun getEvents ()Lkotlinx/coroutines/flow/SharedFlow;
 	public fun onPeerRecovered-t5-yf_A (Ljava/lang/String;J)V
 	public fun onPeerUnresponsive-t5-yf_A (Ljava/lang/String;J)V
-	public fun tryResume (Lus/tractat/kuilt/session/partition/ResumeToken;JLkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public fun tryResume (Lus/tractat/kuilt/session/partition/ProvenResume;JLkotlin/coroutines/Continuation;)Ljava/lang/Object;
 }
 
 public final class us/tractat/kuilt/session/partition/DefaultJoinerReconnectController$Companion {
@@ -966,7 +1304,7 @@ public abstract interface class us/tractat/kuilt/session/partition/JoinerReconne
 	public abstract fun getEvents ()Lkotlinx/coroutines/flow/SharedFlow;
 	public abstract fun onPeerRecovered-t5-yf_A (Ljava/lang/String;J)V
 	public abstract fun onPeerUnresponsive-t5-yf_A (Ljava/lang/String;J)V
-	public abstract fun tryResume (Lus/tractat/kuilt/session/partition/ResumeToken;JLkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public abstract fun tryResume (Lus/tractat/kuilt/session/partition/ProvenResume;JLkotlin/coroutines/Continuation;)Ljava/lang/Object;
 }
 
 public abstract interface class us/tractat/kuilt/session/partition/JoinerReconnectEvent {
@@ -1015,54 +1353,27 @@ public final class us/tractat/kuilt/session/partition/JoinerReconnectEvent$Windo
 	public fun toString ()Ljava/lang/String;
 }
 
+public final class us/tractat/kuilt/session/partition/ProvenResume {
+	public final fun getKey-UjzFoJQ ()Ljava/lang/String;
+	public final fun getPeerId-PaHlmAU ()Ljava/lang/String;
+	public final fun getRoomId-XMDR_v8 ()Ljava/lang/String;
+	public fun toString ()Ljava/lang/String;
+}
+
 public abstract interface class us/tractat/kuilt/session/partition/ResumeResult {
 }
 
 public abstract interface class us/tractat/kuilt/session/partition/ResumeResult$HostVerdict : us/tractat/kuilt/session/partition/ResumeResult {
 }
 
-public abstract interface class us/tractat/kuilt/session/partition/ResumeResult$JoinerOutcome : us/tractat/kuilt/session/partition/ResumeResult {
-}
-
-public final class us/tractat/kuilt/session/partition/ResumeResult$Refused : us/tractat/kuilt/session/partition/ResumeResult$JoinerOutcome {
-	public fun <init> (Ljava/lang/String;Lus/tractat/kuilt/session/admit/RejectCode;)V
-	public final fun component1 ()Ljava/lang/String;
-	public final fun component2 ()Lus/tractat/kuilt/session/admit/RejectCode;
-	public final fun copy (Ljava/lang/String;Lus/tractat/kuilt/session/admit/RejectCode;)Lus/tractat/kuilt/session/partition/ResumeResult$Refused;
-	public static synthetic fun copy$default (Lus/tractat/kuilt/session/partition/ResumeResult$Refused;Ljava/lang/String;Lus/tractat/kuilt/session/admit/RejectCode;ILjava/lang/Object;)Lus/tractat/kuilt/session/partition/ResumeResult$Refused;
-	public fun equals (Ljava/lang/Object;)Z
-	public final fun getCode ()Lus/tractat/kuilt/session/admit/RejectCode;
-	public final fun getMessage ()Ljava/lang/String;
-	public fun hashCode ()I
-	public fun toString ()Ljava/lang/String;
-}
-
-public final class us/tractat/kuilt/session/partition/ResumeResult$Success : us/tractat/kuilt/session/partition/ResumeResult$HostVerdict, us/tractat/kuilt/session/partition/ResumeResult$JoinerOutcome {
+public final class us/tractat/kuilt/session/partition/ResumeResult$Success : us/tractat/kuilt/session/partition/JoinerOutcome, us/tractat/kuilt/session/partition/ResumeResult$HostVerdict {
 	public static final field INSTANCE Lus/tractat/kuilt/session/partition/ResumeResult$Success;
 	public fun equals (Ljava/lang/Object;)Z
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
 }
 
-public final class us/tractat/kuilt/session/partition/ResumeResult$TimedOut : us/tractat/kuilt/session/partition/ResumeResult$JoinerOutcome {
-	public static final field INSTANCE Lus/tractat/kuilt/session/partition/ResumeResult$TimedOut;
-	public fun equals (Ljava/lang/Object;)Z
-	public fun hashCode ()I
-	public fun toString ()Ljava/lang/String;
-}
-
-public final class us/tractat/kuilt/session/partition/ResumeResult$TokenInvalid : us/tractat/kuilt/session/partition/ResumeResult$HostVerdict {
-	public fun <init> (Ljava/lang/String;)V
-	public final fun component1 ()Ljava/lang/String;
-	public final fun copy (Ljava/lang/String;)Lus/tractat/kuilt/session/partition/ResumeResult$TokenInvalid;
-	public static synthetic fun copy$default (Lus/tractat/kuilt/session/partition/ResumeResult$TokenInvalid;Ljava/lang/String;ILjava/lang/Object;)Lus/tractat/kuilt/session/partition/ResumeResult$TokenInvalid;
-	public fun equals (Ljava/lang/Object;)Z
-	public final fun getReason ()Ljava/lang/String;
-	public fun hashCode ()I
-	public fun toString ()Ljava/lang/String;
-}
-
-public final class us/tractat/kuilt/session/partition/ResumeResult$WindowClosed : us/tractat/kuilt/session/partition/ResumeResult$HostVerdict, us/tractat/kuilt/session/partition/ResumeResult$JoinerOutcome {
+public final class us/tractat/kuilt/session/partition/ResumeResult$WindowClosed : us/tractat/kuilt/session/partition/JoinerOutcome, us/tractat/kuilt/session/partition/ResumeResult$HostVerdict {
 	public static final field INSTANCE Lus/tractat/kuilt/session/partition/ResumeResult$WindowClosed;
 	public fun equals (Ljava/lang/Object;)Z
 	public fun hashCode ()I
@@ -1076,22 +1387,8 @@ public final class us/tractat/kuilt/session/partition/ResumeResult$WindowNotYetO
 	public fun toString ()Ljava/lang/String;
 }
 
-public final class us/tractat/kuilt/session/partition/ResumeToken {
-	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;JLkotlin/jvm/internal/DefaultConstructorMarker;)V
-	public final fun component1-PaHlmAU ()Ljava/lang/String;
-	public final fun component2-XMDR_v8 ()Ljava/lang/String;
-	public final fun component3 ()J
-	public final fun copy-MipkIqI (Ljava/lang/String;Ljava/lang/String;J)Lus/tractat/kuilt/session/partition/ResumeToken;
-	public static synthetic fun copy-MipkIqI$default (Lus/tractat/kuilt/session/partition/ResumeToken;Ljava/lang/String;Ljava/lang/String;JILjava/lang/Object;)Lus/tractat/kuilt/session/partition/ResumeToken;
-	public fun equals (Ljava/lang/Object;)Z
-	public final fun getIssuedAt ()J
-	public final fun getPeerId-PaHlmAU ()Ljava/lang/String;
-	public final fun getRoomId-XMDR_v8 ()Ljava/lang/String;
-	public fun hashCode ()I
-	public fun toString ()Ljava/lang/String;
-}
-
 public final class us/tractat/kuilt/session/partition/RoomId {
+	public static final field Companion Lus/tractat/kuilt/session/partition/RoomId$Companion;
 	public static final synthetic fun box-impl (Ljava/lang/String;)Lus/tractat/kuilt/session/partition/RoomId;
 	public static fun constructor-impl (Ljava/lang/String;)Ljava/lang/String;
 	public fun equals (Ljava/lang/Object;)Z
@@ -1105,6 +1402,21 @@ public final class us/tractat/kuilt/session/partition/RoomId {
 	public final synthetic fun unbox-impl ()Ljava/lang/String;
 }
 
+public final synthetic class us/tractat/kuilt/session/partition/RoomId$$serializer : kotlinx/serialization/internal/GeneratedSerializer {
+	public static final field INSTANCE Lus/tractat/kuilt/session/partition/RoomId$$serializer;
+	public final fun childSerializers ()[Lkotlinx/serialization/KSerializer;
+	public synthetic fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Ljava/lang/Object;
+	public final fun deserialize-J0_-_Ao (Lkotlinx/serialization/encoding/Decoder;)Ljava/lang/String;
+	public final fun getDescriptor ()Lkotlinx/serialization/descriptors/SerialDescriptor;
+	public synthetic fun serialize (Lkotlinx/serialization/encoding/Encoder;Ljava/lang/Object;)V
+	public final fun serialize-imhO4aQ (Lkotlinx/serialization/encoding/Encoder;Ljava/lang/String;)V
+	public fun typeParametersSerializers ()[Lkotlinx/serialization/KSerializer;
+}
+
+public final class us/tractat/kuilt/session/partition/RoomId$Companion {
+	public final fun serializer ()Lkotlinx/serialization/KSerializer;
+}
+
 public final class us/tractat/kuilt/session/partition/RoundRobinEndpointSelector : us/tractat/kuilt/session/partition/EndpointSelector {
 	public fun <init> ()V
 	public fun <init> (I)V
@@ -1116,11 +1428,8 @@ public final class us/tractat/kuilt/session/partition/ServerClusterReconnect {
 	public fun <init> (Ljava/util/List;Lus/tractat/kuilt/session/partition/EndpointSelector;)V
 	public synthetic fun <init> (Ljava/util/List;Lus/tractat/kuilt/session/partition/EndpointSelector;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun advanceEndpoint ()V
-	public final fun clearToken ()V
 	public final fun connect (Lus/tractat/kuilt/core/Loom;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public final fun currentEndpoint ()Lus/tractat/kuilt/core/Tag;
 	public final fun onTransportTear ()V
-	public final fun pendingToken ()Lus/tractat/kuilt/session/partition/ResumeToken;
-	public final fun setToken (Lus/tractat/kuilt/session/partition/ResumeToken;)V
 }
 

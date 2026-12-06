@@ -45,6 +45,7 @@ public final class us/tractat/kuilt/warp/test/MultiNodeWarpSim {
 	public final fun getQuilterConfig ()Lus/tractat/kuilt/quilter/QuilterConfig;
 	public final fun getSeams ()Ljava/util/Map;
 	public final fun getVirtualClock ()Lkotlin/jvm/functions/Function0;
+	public final fun getVirtualReplicationClock ()Lus/tractat/kuilt/quilter/MonotonicMillis;
 	public final fun node (I)Lus/tractat/kuilt/warp/WarpNode;
 	public final fun peer-5rZ9Wqc (I)Ljava/lang/String;
 	public final fun recordExecution-vaGe-4Y (Ljava/lang/String;Ljava/lang/String;)V

@@ -1,4 +1,4 @@
-@file:OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+@file:OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class, us.tractat.kuilt.identity.test.TestOnlyKeyScheme::class)
 
 package us.tractat.kuilt.session
 
@@ -17,11 +17,16 @@ import us.tractat.kuilt.core.Pattern
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.RoomAuthorizer
 import us.tractat.kuilt.core.fabric.hubMesh
+import us.tractat.kuilt.identity.RevocationList
+import us.tractat.kuilt.identity.test.fakeKeyStore
+import us.tractat.kuilt.identity.test.fakePersonaCache
 import us.tractat.kuilt.liveness.HeartbeatConfig
+import us.tractat.kuilt.session.admit.AdmissionPolicy
+import us.tractat.kuilt.session.admit.HostAdmission
+import us.tractat.kuilt.session.partition.ProvenResume
 import us.tractat.kuilt.session.partition.JoinerReconnectController
 import us.tractat.kuilt.session.partition.JoinerReconnectEvent
 import us.tractat.kuilt.session.partition.ResumeResult
-import us.tractat.kuilt.session.partition.ResumeToken
 import us.tractat.kuilt.session.partition.RoomId
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import us.tractat.kuilt.test.assertAll
@@ -65,7 +70,7 @@ class HostReconnectControllerInjectionTest {
             )
         }
 
-        override suspend fun tryResume(token: ResumeToken, at: Long): ResumeResult.HostVerdict =
+        override suspend fun tryResume(resume: ProvenResume, at: Long): ResumeResult.HostVerdict =
             ResumeResult.WindowNotYetOpen
 
         // Honest rather than a stub: this policy owns no timer and never emits a `WindowExpired`,
@@ -99,9 +104,11 @@ class HostReconnectControllerInjectionTest {
                 memberName = "table-7",
                 scope = backgroundScope,
                 clock = clock,
+                device = RoomDevice.of(fakeKeyStore(0), actAs = ActAs.Device),
                 heartbeatConfig = fastConfig,
                 roomId = RoomId("room-1"),
                 reconnectControllerFactory = { _, _, _ -> spy },
+                admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), fakePersonaCache()),
             ).also { it.start() }
 
             val (serverConn, clientConn) = connectionPair()
@@ -114,6 +121,7 @@ class HostReconnectControllerInjectionTest {
                 memberName = "client",
                 scope = backgroundScope,
                 clock = clock,
+                device = RoomDevice.of(fakeKeyStore(1), actAs = ActAs.Device),
                 heartbeatConfig = fastConfig,
                 roomId = null,
             ).also { it.start() }

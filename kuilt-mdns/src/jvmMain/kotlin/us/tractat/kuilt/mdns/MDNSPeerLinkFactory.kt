@@ -90,9 +90,11 @@ public class MDNSPeerLinkFactory(
         )
 
     /**
-     * Establishes a [Seam]:
+     * Establishes a [Seam], presenting [Rendezvous.selfId] when the rendezvous chooses one and
+     * [selfPeerId] otherwise:
      * - [Rendezvous.New] — registers the local peer via mDNS, then suspends until the first
-     *   remote peer connects via WebSocket.
+     *   remote peer connects via WebSocket. The record's TXT names the id the seam presents, since
+     *   that record is how a joiner learns who it reached.
      * - [Rendezvous.Existing] — joins an existing session described by an [MDNSAdvertisement].
      *
      * @throws IllegalArgumentException if the tag is not an [MDNSAdvertisement].
@@ -100,8 +102,8 @@ public class MDNSPeerLinkFactory(
     override suspend fun weave(rendezvous: Rendezvous): Seam =
         when (rendezvous) {
             is Rendezvous.New -> {
-                registerMDNS(rendezvous.pattern)
-                serverFactory.host(rendezvous.pattern)
+                registerMDNS(rendezvous.pattern, presenting = rendezvous.selfId ?: selfPeerId)
+                serverFactory.weave(rendezvous)
             }
             is Rendezvous.Existing -> {
                 val advertisement = rendezvous.tag
@@ -111,12 +113,13 @@ public class MDNSPeerLinkFactory(
                 // Self-discovery guard (#1489). JmDNS returns a device's OWN advertisement to its
                 // own browser, so a symmetric advertise+browse peer can be handed its own record to
                 // join — dialing itself (the #1466 recipe, one transport up). Refuse it: joining self
-                // yields a self-connection whose remote resolves to selfPeerId. Consumers should
+                // yields a self-connection whose remote is the id it presents. Consumers should
                 // self-filter the discovery flow (see MDNSServiceDiscoverer.discoveries); this is the
                 // fail-fast backstop where both ids are in scope.
-                require(advertisement.serverPeerId != selfPeerId) {
+                val presenting = rendezvous.selfId ?: selfPeerId
+                require(advertisement.serverPeerId != presenting) {
                     "MDNSPeerLinkFactory refuses to dial itself: advertisement.serverPeerId == " +
-                        "selfPeerId (${selfPeerId.value}). Filter self from the discovery flow before joining."
+                        "the joiner's own id (${presenting.value}). Filter self from the discovery flow before joining."
                 }
                 val wsAdvertisement =
                     WebSocketAdvertisement(
@@ -128,7 +131,7 @@ public class MDNSPeerLinkFactory(
                     httpClient = httpClientFactory(),
                     dispatcher = dispatcher,
                     selfPeerId = selfPeerId,
-                ).join(wsAdvertisement)
+                ).weave(Rendezvous.Existing(wsAdvertisement, selfId = rendezvous.selfId))
             }
         }
 
@@ -148,7 +151,7 @@ public class MDNSPeerLinkFactory(
      */
     public val selfPeerId: PeerId get() = serverFactory.selfPeerId
 
-    private suspend fun registerMDNS(pattern: Pattern) =
+    private suspend fun registerMDNS(pattern: Pattern, presenting: PeerId) =
         withContext(Dispatchers.IO) {
             val a =
                 MDNSServiceAdvertiser(
@@ -156,7 +159,7 @@ public class MDNSPeerLinkFactory(
                     jmdns = jmdns,
                     displayName = pattern.sessionName,
                     port = port,
-                    selfId = serverFactory.selfPeerId,
+                    selfId = presenting,
                     wsPath = wsPath,
                     // Default-on room-bound admission (#1189): advertise the host's
                     // room identity when the Pattern declared one; null = permissive.

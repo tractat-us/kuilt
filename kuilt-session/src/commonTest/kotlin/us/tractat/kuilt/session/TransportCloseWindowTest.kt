@@ -1,4 +1,4 @@
-@file:OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+@file:OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class, us.tractat.kuilt.identity.test.TestOnlyKeyScheme::class)
 
 package us.tractat.kuilt.session
 
@@ -15,9 +15,15 @@ import us.tractat.kuilt.core.Pattern
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.RoomAuthorizer
 import us.tractat.kuilt.core.fabric.hubMesh
+import us.tractat.kuilt.identity.RevocationList
+import us.tractat.kuilt.identity.test.fakeKeyStore
+import us.tractat.kuilt.identity.test.fakePersonaCache
 import us.tractat.kuilt.liveness.HeartbeatConfig
+import us.tractat.kuilt.session.admit.AdmissionPolicy
+import us.tractat.kuilt.session.admit.HostAdmission
 import us.tractat.kuilt.session.partition.RoomId
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
+import us.tractat.kuilt.test.assertAll
 import us.tractat.kuilt.test.fabric.InMemoryConnectionSource
 import us.tractat.kuilt.test.fabric.connectionPair
 import kotlin.coroutines.ContinuationInterceptor
@@ -39,6 +45,9 @@ class TransportCloseWindowTest {
     @Test
     fun `host opens reconnect window on joiner transport close`() =
         runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+            // A joiner that reconnects is the same device, so it reuses joinerDevice.
+            val hostDevice = RoomDevice.of(fakeKeyStore(0), actAs = ActAs.Device)
+            val joinerDevice = RoomDevice.of(fakeKeyStore(1), actAs = ActAs.Device)
             val dispatcher = coroutineContext[ContinuationInterceptor]!!
             val clock: () -> Instant = { Instant.fromEpochMilliseconds(0L) }
 
@@ -58,8 +67,10 @@ class TransportCloseWindowTest {
                 memberName = "table-7",
                 scope = backgroundScope,
                 clock = clock,
+                device = hostDevice,
                 heartbeatConfig = fastConfig,
                 roomId = RoomId("room-1"),
+                admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), fakePersonaCache()),
             ).also { it.start() }
 
             val (serverConn, clientConn) = connectionPair()
@@ -72,6 +83,7 @@ class TransportCloseWindowTest {
                 memberName = "client",
                 scope = backgroundScope,
                 clock = clock,
+                device = joinerDevice,
                 heartbeatConfig = fastConfig,
                 roomId = null,
             ).also { it.start() }
@@ -91,6 +103,9 @@ class TransportCloseWindowTest {
     @Test
     fun `host reconnect window honors heartbeatConfig reconnectWindow`() =
         runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+            // A joiner that reconnects is the same device, so it reuses joinerDevice.
+            val hostDevice = RoomDevice.of(fakeKeyStore(2), actAs = ActAs.Device)
+            val joinerDevice = RoomDevice.of(fakeKeyStore(3), actAs = ActAs.Device)
             val dispatcher = coroutineContext[ContinuationInterceptor]!!
             val clock: () -> Instant = { Instant.fromEpochMilliseconds(0L) }
 
@@ -110,8 +125,10 @@ class TransportCloseWindowTest {
                 memberName = "table-7",
                 scope = backgroundScope,
                 clock = clock,
+                device = hostDevice,
                 heartbeatConfig = fastConfig,
                 roomId = RoomId("room-1"),
+                admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), fakePersonaCache()),
             ).also { it.start() }
 
             val (serverConn, clientConn) = connectionPair()
@@ -124,6 +141,7 @@ class TransportCloseWindowTest {
                 memberName = "client",
                 scope = backgroundScope,
                 clock = clock,
+                device = joinerDevice,
                 heartbeatConfig = fastConfig,
                 roomId = null,
             ).also { it.start() }
@@ -145,6 +163,9 @@ class TransportCloseWindowTest {
     @Test
     fun `joiner resumes within the window after transport close`() =
         runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+            // A joiner that reconnects is the same device, so it reuses joinerDevice.
+            val hostDevice = RoomDevice.of(fakeKeyStore(4), actAs = ActAs.Device)
+            val joinerDevice = RoomDevice.of(fakeKeyStore(5), actAs = ActAs.Device)
             val dispatcher = coroutineContext[ContinuationInterceptor]!!
             var clockMs = 0L
             val clock: () -> Instant = { Instant.fromEpochMilliseconds(clockMs) }
@@ -165,8 +186,10 @@ class TransportCloseWindowTest {
                 memberName = "table-7",
                 scope = backgroundScope,
                 clock = clock,
+                device = hostDevice,
                 heartbeatConfig = fastConfig,
                 roomId = RoomId("room-1"),
+                admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), fakePersonaCache()),
             ).also { it.start() }
 
             val client = PeerId("client")
@@ -180,13 +203,13 @@ class TransportCloseWindowTest {
                 memberName = "client",
                 scope = backgroundScope,
                 clock = clock,
+                device = joinerDevice,
                 heartbeatConfig = fastConfig,
                 roomId = null,
             ).also { it.start() }
 
             hostRoom.roster.first { it.size == 1 }
             joinerRoom1.roster.first { it.isNotEmpty() }
-            val token = joinerRoom1.resumeToken!!
 
             // Drop, then reconnect a fresh transport with the SAME PeerId.
             clientMesh1.close()
@@ -202,22 +225,32 @@ class TransportCloseWindowTest {
                 memberName = "client",
                 scope = backgroundScope,
                 clock = clock,
+                device = joinerDevice,
                 heartbeatConfig = fastConfig,
                 roomId = null,
             ).also { it.start() }
 
             val hostResumed = async { hostRoom.events.filterIsInstance<MembershipEvent.Resumed>().first() }
 
+            // The rebuilt room's Hello is enough (#3212): it proves the key the held seat was admitted
+            // under, and the host restores that seat through the window. No `resume` call — and one
+            // made now finds the window already spent on this restore.
             joinerRoom2.roster.first { it.isNotEmpty() }
-            val result = joinerRoom2.resume(token)
+            val resumed = hostResumed.await()
 
-            assertIs<us.tractat.kuilt.session.partition.ResumeResult.Success>(result)
-            assertIs<MembershipEvent.Resumed>(hostResumed.await())
+            assertAll(
+                { assertEquals(client, resumed.peerId) },
+                { assertEquals(listOf(client), hostRoom.roster.value.map { it.id }, "one seat, restored") },
+                { assertEquals(Liveness.Connected, hostRoom.roster.value.single().liveness) },
+            )
         }
 
     @Test
     fun `reconnect does not re-emit Joined for an already-admitted peer`() =
         runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+            // A joiner that reconnects is the same device, so it reuses joinerDevice.
+            val hostDevice = RoomDevice.of(fakeKeyStore(6), actAs = ActAs.Device)
+            val joinerDevice = RoomDevice.of(fakeKeyStore(7), actAs = ActAs.Device)
             val dispatcher = coroutineContext[ContinuationInterceptor]!!
             var clockMs = 0L
             val clock: () -> Instant = { Instant.fromEpochMilliseconds(clockMs) }
@@ -238,8 +271,10 @@ class TransportCloseWindowTest {
                 memberName = "table-7",
                 scope = backgroundScope,
                 clock = clock,
+                device = hostDevice,
                 heartbeatConfig = fastConfig,
                 roomId = RoomId("room-1"),
+                admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), fakePersonaCache()),
             ).also { it.start() }
 
             val client = PeerId("client")
@@ -253,13 +288,13 @@ class TransportCloseWindowTest {
                 memberName = "client",
                 scope = backgroundScope,
                 clock = clock,
+                device = joinerDevice,
                 heartbeatConfig = fastConfig,
                 roomId = null,
             ).also { it.start() }
 
             hostRoom.roster.first { it.size == 1 }
             joinerRoom1.roster.first { it.isNotEmpty() }
-            val token = joinerRoom1.resumeToken!!
 
             // Collect ALL host events from this point through the whole reconnect flow.
             val hostEvents = mutableListOf<MembershipEvent>()
@@ -279,6 +314,7 @@ class TransportCloseWindowTest {
                 memberName = "client",
                 scope = backgroundScope,
                 clock = clock,
+                device = joinerDevice,
                 heartbeatConfig = fastConfig,
                 roomId = null,
             ).also { it.start() }
@@ -286,7 +322,7 @@ class TransportCloseWindowTest {
             // Fresh SeamRoom re-broadcasts Hello on Woven → host sees Hello from an
             // already-admitted PeerId → re-admit path.
             joinerRoom2.roster.first { it.isNotEmpty() }
-            joinerRoom2.resume(token)
+            joinerRoom2.sayHelloAgain()
 
             // Let the re-admit / resume frames settle.
             repeat(4) { clockMs += 100L; advanceTimeBy(100L) }
@@ -301,6 +337,9 @@ class TransportCloseWindowTest {
     @Test
     fun `window expires to Left PartitionExpired when no resume`() =
         runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+            // A joiner that reconnects is the same device, so it reuses joinerDevice.
+            val hostDevice = RoomDevice.of(fakeKeyStore(8), actAs = ActAs.Device)
+            val joinerDevice = RoomDevice.of(fakeKeyStore(9), actAs = ActAs.Device)
             val dispatcher = coroutineContext[ContinuationInterceptor]!!
             var clockMs = 0L
             val clock: () -> Instant = { Instant.fromEpochMilliseconds(clockMs) }
@@ -321,8 +360,10 @@ class TransportCloseWindowTest {
                 memberName = "table-7",
                 scope = backgroundScope,
                 clock = clock,
+                device = hostDevice,
                 heartbeatConfig = fastConfig,
                 roomId = RoomId("room-1"),
+                admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), fakePersonaCache()),
             ).also { it.start() }
 
             val (serverConn, clientConn) = connectionPair()
@@ -335,11 +376,13 @@ class TransportCloseWindowTest {
                 memberName = "client",
                 scope = backgroundScope,
                 clock = clock,
+                device = joinerDevice,
                 heartbeatConfig = fastConfig,
                 roomId = null,
             ).also { it.start() }
 
             hostRoom.roster.first { it.size == 1 }
+            val heldWhileAdmitted = hostRoom.heldMembershipCount()
 
             val left = async {
                 hostRoom.events.filterIsInstance<MembershipEvent.Left>().first()
@@ -352,5 +395,11 @@ class TransportCloseWindowTest {
             repeat(8) { clockMs += 100L; advanceTimeBy(100L) }
 
             assertEquals(LeaveReason.PartitionExpired, left.await().reason)
+            // The expired member's membership id goes with it (#3215): the host holds one per
+            // current member, so a fabric minting a fresh id per connection cannot grow the map.
+            assertAll(
+                { assertEquals(1, heldWhileAdmitted, "precondition: the admitted member's membership id is held") },
+                { assertEquals(0, hostRoom.heldMembershipCount(), "an expired member's membership id must be pruned") },
+            )
         }
 }

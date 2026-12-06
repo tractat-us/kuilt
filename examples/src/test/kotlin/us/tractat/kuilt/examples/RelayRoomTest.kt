@@ -12,6 +12,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeout
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Pattern
+import us.tractat.kuilt.identity.InMemoryDeviceKeyStore
+import us.tractat.kuilt.identity.PersonaCache
+import us.tractat.kuilt.identity.RevocationList
 import us.tractat.kuilt.raft.ClusterConfig
 import us.tractat.kuilt.raft.Committed
 import us.tractat.kuilt.raft.InMemoryRaftStorage
@@ -19,7 +22,10 @@ import us.tractat.kuilt.raft.NodeId
 import us.tractat.kuilt.raft.RaftConfig
 import us.tractat.kuilt.raft.SeamRaftTransport
 import us.tractat.kuilt.raft.raftNode
+import us.tractat.kuilt.session.ActAs
 import us.tractat.kuilt.session.SeamRoomFactory
+import us.tractat.kuilt.session.admit.AdmissionPolicy
+import us.tractat.kuilt.session.admit.HostAdmission
 import us.tractat.kuilt.websocket.KtorClientLoom
 import us.tractat.kuilt.websocket.KtorRoomHost
 import us.tractat.kuilt.websocket.WebSocketAdvertisement
@@ -95,6 +101,9 @@ class RelayRoomTest {
                 path = serverPath,
                 serverPeerId = serverPeerId,
                 pattern = roomPattern,
+                deviceKeyStore = InMemoryDeviceKeyStore(),
+                actAs = { ActAs.Device },
+                admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), PersonaCache.inMemory(64)),
             )
 
             // Carries the learner ClusterConfig from the server's onRoom callback to the
@@ -164,7 +173,13 @@ class RelayRoomTest {
                 // scope terminates room background coroutines (runMainLoop, runPeersWatcher, etc.)
                 // and the node's actor loop, so the outer coroutineScope can complete cleanly.
                 val clientScope = CoroutineScope(coroutineContext + Job())
-                val clientRoom = SeamRoomFactory.systemClock(loom = clientLoom, scope = clientScope)
+                val clientRoom = SeamRoomFactory.systemClock(
+                    loom = clientLoom,
+                    scope = clientScope,
+                    deviceKeyStore = InMemoryDeviceKeyStore(),
+                    actAs = { ActAs.Device },
+                    deviceId = { "test-device" },
+                )
                     .join(
                         WebSocketAdvertisement(
                             url = "ws://localhost$serverPath",

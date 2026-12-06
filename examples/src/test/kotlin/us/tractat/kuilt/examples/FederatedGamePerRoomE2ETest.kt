@@ -50,6 +50,7 @@ import us.tractat.kuilt.game.gameNode
 import us.tractat.kuilt.game.gameNodeRoom
 import us.tractat.kuilt.game.gameNodeRoomFederated
 import us.tractat.kuilt.gossip.starOverlay
+import us.tractat.kuilt.quilter.MonotonicMillis
 import us.tractat.kuilt.quilter.QuilterConfig
 import us.tractat.kuilt.raft.Committed
 import us.tractat.kuilt.raft.NodeId
@@ -176,6 +177,8 @@ class FederatedGamePerRoomE2ETest {
                 val directory = attachmentDirectory(
                     self = PeerId(id.value), interServerSeam = directorySeam, scope = scope,
                     clock = clock, config = QuilterConfig(expectVirtualTime = true),
+                    replicationClock = MonotonicMillis { testScheduler.currentTime },
+                    replicationRandom = Random(300L + i),
                 )
                 // A per-server room loom for this server's local players (empty here — the core
                 // consensus + failover is the proof; the directory + attachment are wired to
@@ -243,7 +246,7 @@ class FederatedGamePerRoomE2ETest {
         runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
             val dispatcher = testDispatcher()
             val ids = listOf(NodeId("s1"), NodeId("s2"), NodeId("s3"))
-            val fed = backgroundScope.federation(ids, dispatcher, increasingMillisClock())
+            val fed = backgroundScope.federation(ids, dispatcher, increasingMillisClock(), MonotonicMillis { testScheduler.currentTime })
             val servers = hostGame(fed, gameId)
 
             // Elect a leader, THEN attach the player behind a server that is NOT the leader — so its
@@ -277,7 +280,7 @@ class FederatedGamePerRoomE2ETest {
         runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
             val dispatcher = testDispatcher()
             val ids = listOf(NodeId("s1"), NodeId("s2"), NodeId("s3"))
-            val fed = backgroundScope.federation(ids, dispatcher, increasingMillisClock())
+            val fed = backgroundScope.federation(ids, dispatcher, increasingMillisClock(), MonotonicMillis { testScheduler.currentTime })
             val servers = hostGame(fed, gameId)
 
             val leaderId = awaitLeaderId(ids, servers)
@@ -305,7 +308,7 @@ class FederatedGamePerRoomE2ETest {
         val gameB = "game-B"
 
         // ONE shared core; both games ride it, isolated only by per-game channel + room.
-        val fed = backgroundScope.federation(ids, dispatcher, increasingMillisClock())
+        val fed = backgroundScope.federation(ids, dispatcher, increasingMillisClock(), MonotonicMillis { testScheduler.currentTime })
         val serversA = hostGame(fed, gameA)
         val serversB = hostGame(fed, gameB)
 
@@ -357,7 +360,7 @@ class FederatedGamePerRoomE2ETest {
         runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
             val dispatcher = testDispatcher()
             val ids = listOf(NodeId("s1"), NodeId("s2"), NodeId("s3"))
-            val fed = backgroundScope.federation(ids, dispatcher, increasingMillisClock())
+            val fed = backgroundScope.federation(ids, dispatcher, increasingMillisClock(), MonotonicMillis { testScheduler.currentTime })
             val servers = hostGame(fed, gameId)
 
             val leaderId = awaitLeaderId(ids, servers)
@@ -489,7 +492,7 @@ class FederatedGamePerRoomE2ETest {
         runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
             val dispatcher = testDispatcher()
             val ids = listOf(NodeId("s1"), NodeId("s2"), NodeId("s3"))
-            val fed = backgroundScope.federation(ids, dispatcher, increasingMillisClock())
+            val fed = backgroundScope.federation(ids, dispatcher, increasingMillisClock(), MonotonicMillis { testScheduler.currentTime })
             val servers = hostGame(fed, gameId)
 
             // Elect a leader; place P2 behind a server that will SURVIVE the kill (not the leader).
@@ -642,7 +645,8 @@ class FederatedGamePerRoomE2ETest {
             }
             return MuxClientLoom(
                 base = base,
-                baseRendezvous = Rendezvous.New(Pattern(peerId.value)),
+                // A hub client joins its base; it hosts nothing.
+                baseRendezvous = Rendezvous.Existing(InMemoryTag(peerId.value)),
                 scope = scope,
                 nameOf = { rv ->
                     when (rv) {
@@ -680,6 +684,7 @@ class FederatedGamePerRoomE2ETest {
         ids: List<NodeId>,
         dispatcher: CoroutineContext,
         clock: () -> Long,
+        replicationClock: MonotonicMillis,
     ): Federation {
         val coreSeams = interServerMesh(ids, dispatcher, this)
         val members = ids.mapIndexed { i, id ->
@@ -695,6 +700,8 @@ class FederatedGamePerRoomE2ETest {
                 scope = scope,
                 clock = clock,
                 directoryConfig = QuilterConfig(expectVirtualTime = true),
+                replicationClock = replicationClock,
+                replicationRandom = Random(300L + i),
             )
             val fabric = ServerRoomFabric(PeerId(id.value), scope, dispatcher, Random(100L + i))
             id to ServerInfra(id, scope, coreMux, overlay, fabric)

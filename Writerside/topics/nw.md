@@ -91,15 +91,25 @@ all rather than an error.
 
 ## Running it from a Mac desktop app
 
-The fabric is not phones-only. A **macOS JVM** can host and join through the same
-`nwHost`/`nwJoin` calls: on the JVM they bridge to a bundled native library
-(`libkuilt.dylib`) that drives the real Network.framework binding underneath.
+The fabric is not phones-only. A Mac app on the JVM can join the same rooms as
+an iPhone, with the same line of code: `appleNwLoom(serviceType, roomKey)`
+exists on the JVM too. Ask the loom whether it can run before you use it:
+
+<!-- verbatim from kuilt-nw/src/commonSamples/kotlin/us/tractat/kuilt/nw/samples/NwLoomSamples.kt#electOneLobbyOnDesktopAndPhone -->
+```kotlin
+val loom = appleNwLoom("_kuilt._tcp", roomCode)
+if (loom.availability() is FabricAvailability.Unavailable) return null
+return roomFactoryOver(loom).electLobby(Pattern("quick-play", roomKey = roomCode), priority = 0)
+```
+
+Underneath, the JVM loom drives a bundled native library (`libkuilt.dylib`)
+that runs the same Network.framework code the phone does.
 
 This works on Apple-silicon macOS and nowhere else. On any other JVM — Linux,
-Windows, Intel Macs — the library does not load, `availability()` reports the
-fabric unavailable, and the calls fail fast with an actionable message. Use the
-mDNS or WebSocket fabrics for cross-platform LAN there. Probe
-`NwNativeLib.jvmAvailability()` first if you want to branch gracefully.
+Windows, Intel Macs — you still get a loom, but its `availability()` reports
+`Unavailable` with the reason, and hosting or joining on it fails fast with an
+`IllegalStateException`. Check the availability first and offer the mDNS or
+WebSocket fabrics there instead.
 
 ## When two devices see each other but never connect
 

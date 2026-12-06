@@ -2,8 +2,6 @@ package us.tractat.kuilt.heddle
 
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.atomicfu.atomic
-import kotlinx.atomicfu.locks.reentrantLock
-import kotlinx.atomicfu.locks.withLock
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
@@ -69,9 +67,14 @@ internal sealed interface ControlCommand {
      * CLOSING. [witness] is the proposer's observed drain witness for [edge] (its counter slots),
      * carried so the committed RETIRED patch ships the drained counters — a governed projection has
      * empty counters, so without it a laggard would transiently false-fire [LedgerConflict.ClosureViolation].
+     * A witness carrying forgotten edges does not decode ([ReplicatedLedgerSerializer]), so the entry
+     * reads as unreadable rather than reaching the projection's `piece`.
      */
     @Serializable
-    data class Retire(val edge: AttachmentId, val witness: EntitlementLedger? = null) : ControlCommand
+    data class Retire(
+        val edge: AttachmentId,
+        @Serializable(with = ReplicatedLedgerSerializer::class) val witness: EntitlementLedger? = null,
+    ) : ControlCommand
 
     /**
      * Reconcile the budget stranded on RETIRED inbound edges of [child] onto its single live inbound
@@ -192,7 +195,10 @@ internal data class ControlEnvelope(
 public sealed interface ControlOutcome {
     /**
      * The Raft log index this act committed at, [NOT_COMMITTED] for an act refused before it reached
-     * the log, or [COMMIT_UNKNOWN] when this peer cannot say ([Indeterminate]).
+     * the log, or [COMMIT_UNKNOWN] when this peer cannot say ([Indeterminate]). A mint refused because
+     * an earlier run under a reused incarnation holds its key answers [NOT_COMMITTED] if it was refused
+     * before proposing, and otherwise its own entry's index: it was written there, and deduped against
+     * the key the earlier entry holds.
      */
     public val index: Long
 
@@ -255,9 +261,23 @@ public sealed interface ControlConflict {
      * **locally** because the edge is not drained (retiring a non-drained edge would strand its
      * outstanding entitlement, since a RETIRED edge is no longer on the live lineage the data plane
      * drains through). Also any act a peer refuses because it has already halted at a log entry it
-     * cannot read. The [reason] is a diagnostic string.
+     * cannot read, and a mint whose key an earlier run under a reused incarnation already used
+     * (`heddleGoverned`'s `incarnation`). The [reason] is a diagnostic string.
      */
     public data class Refused(public val reason: String) : ControlConflict
+
+    /**
+     * A [ControlCommand.Prepare] or [ControlCommand.Activate] that would leave [parent]'s children
+     * with a weight set a pick cannot do arithmetic on: a product of their weights would leave
+     * `Long`, and every pick at [parent] would then throw, or the set is so fine that one full lease
+     * can carry a child past its ceiling before a rebase is due, where the ledger's virtual-time
+     * reads saturate (#3353).
+     * Any denominator above 30,719 is, at any lease size, since the rule is sized for the largest
+     * lease, [LocalHeddle.MAX_RESERVATION]; staying below it is necessary, not sufficient. A
+     * `Prepare` is refused when [edge]'s own weight fails alone; an `Activate` when it fails beside the children already
+     * active at [parent]. Every peer decides it on the same log-pure state, so every peer refuses.
+     */
+    public data class WeightBudget(public val parent: GroupId, public val edge: AttachmentId) : ControlConflict
 }
 
 /**
@@ -268,10 +288,24 @@ public sealed interface ControlConflict {
  * Publication is one-directional: the accept/refuse **decision** is made upstream against the
  * control plane's own log-pure projection, never against whatever the Quilter has gossip-merged. A
  * rejected act is never published, so it never enters any Quilter and never gossips out.
+ *
+ * Two halves, because the control plane writes holding its lock and nothing a consumer wrote may run
+ * under it (#4165): [write] changes the ledger and resumes nobody, and [publish] shows the ledger's
+ * collectors what changed, with no lock held, after every apply.
  */
-internal fun interface ControlLedgerSink {
-    /** Publish an approved control patch into the data-plane replicated ledger. */
-    fun publish(patch: Patch<EntitlementLedger>)
+internal interface ControlLedgerSink {
+    /**
+     * Write an approved control patch into the data-plane replicated ledger. Called under the control
+     * lock, so it publishes nothing: a collector it resumed would run under that lock.
+     */
+    fun write(patch: Patch<EntitlementLedger>)
+
+    /**
+     * Publish what this apply wrote: [write]'s patches, and the charges [ControlBarrierSink.quiesce]
+     * re-homed, which reach the same ledger. Called after every apply, with no lock held, before the
+     * apply's other effects, so a caller its completion resumes reads what its act wrote.
+     */
+    fun publish()
 }
 
 /**
@@ -345,19 +379,28 @@ private val logger = KotlinLogging.logger("us.tractat.kuilt.heddle.HeddleControl
  *
  * ## Exactly-once
  *
- * Each act carries a [ControlEnvelope.requestKey] unique per logical act and stable across a retry
- * (`self#incarnation#seq`, plus a per-run nonce on the two acts that move the write gate, below). The
- * apply loop dedups on it ([applied]), and a mint derives its [MintId] from it — so a distinct act
- * never collides (no silent mint loss) and a retry never double-mints.
+ * Each act carries a [ControlEnvelope.requestKey] unique per logical act and stable across a retry:
+ * `self#incarnation#seq` for a mint, and the same plus a per-run [runNonce] for every other act
+ * (#3057). The apply loop dedups on it ([applied]), and a mint derives its [MintId] from it — so a
+ * distinct act never collides (no silent mint loss) and a retry never double-mints.
  * [submit] retries on [LeadershipLostException] reusing the same key + Raft `requestId`, and can be
  * bounded by a timeout.
  *
- * **[incarnation] must be fresh per process incarnation.** The requestKey's restart-safety rests
- * entirely on it: two runs that reuse the same [incarnation] regenerate colliding keys, so a new act
- * would hit the [applied] dedup and silently vanish behind a stale outcome. The node cannot
- * self-generate this without durable storage or true entropy, so the caller injects it ([heddleGoverned])
- * — a boot id, a persisted monotonic epoch, or a UUID. Never derive it from a test-seedable `Random`.
- * Nothing checks this: it is a plain caller-supplied `String`, and a reused value is not detected.
+ * **[incarnation] must be fresh per process incarnation, for the sake of mints.** A mint's key is
+ * `self#incarnation#seq` with no nonce, so that its [MintId] — and with it the ledger — is the same
+ * in two identical runs. Two runs that reuse the same [incarnation] therefore draw the same mint
+ * keys. The node cannot self-generate this without durable storage or true entropy, so the caller
+ * injects it ([heddleGoverned]) — a boot id, a persisted monotonic epoch, or a UUID. Never derive it
+ * from a test-seedable `Random`. Every other act carries [runNonce], so reuse cannot touch it.
+ *
+ * Reuse is caught where it can be seen, and refused with a [ControlConflict.Refused] naming the key,
+ * logged as an error: a mint whose freshly drawn key is already in [applied], and a waiting mint
+ * whose key is first applied by an entry carrying a different command, or by one [raft] proves this
+ * run did not propose ([RaftNode.mayHaveProposed], #3731). The second catches an *identical* mint
+ * issued at the same sequence number before replay reaches the earlier entry, since a new process
+ * draws a new `ClientIdentity.Auto` client id. Under a durable client id, or a [RaftNode] that keeps
+ * the default, Raft cannot tell the runs apart, and that identical mint is resolved by the earlier
+ * entry and mints once. That errs toward too little supply, never too much.
  *
  * ## The write gate moves here, not in the caller
  *
@@ -372,9 +415,10 @@ private val logger = KotlinLogging.logger("us.tractat.kuilt.heddle.HeddleControl
  * The gate must open only on *this run's* enroll, and a run's own acts cannot be recognised by the
  * `self#incarnation#` prefix: that rests on [incarnation] being fresh, which nothing enforces, and a
  * reused one would let replay open the gate of a node that never enrolled. For the same reason these
- * two acts get [gateNonce] in their key, so an older run's act cannot share a key with this run's even
- * under a reused [incarnation]. Without it, the normal boot (enroll first, sequence number 0, replay
- * still behind) would be resolved by the old entry, opening the gate with later barriers unreplayed.
+ * two acts carry [runNonce] in their key, as every act but a mint now does, so an older run's act
+ * cannot share a key with this run's even under a reused [incarnation]. Without it, the normal boot
+ * (enroll first, sequence number 0, replay still behind) would be resolved by the old entry, opening
+ * the gate with later barriers unreplayed.
  *
  * ## The log is dedicated to this control plane, and an entry it cannot read stops it
  *
@@ -393,6 +437,10 @@ private val logger = KotlinLogging.logger("us.tractat.kuilt.heddle.HeddleControl
  * @param barrier the seam the §6.2 step-2 peer-local quiesce barrier runs on ([ControlBarrierSink]).
  *   Required, never defaulted: it gates a functional code path (the fence's whole safety argument),
  *   and a silent no-op default would have a peer answer a barrier it never actually applied.
+ * @param gateMoved called each time [writeGateClosedBecause] changes, after the apply that moved it
+ *   and with no lock held: the data plane's retry signal for a wait that watches the gate (#3807).
+ *   Required, never defaulted, for the reason [barrier] is: a no-op would leave a waiter queued past
+ *   a `depart` it must be refused at.
  * @param initial the projection's initial state — the same ledger the data-plane node bootstraps from.
  * @param nextIndex the first log index to replay from — `1` for a fresh node ([RaftNode.committedFrom]
  *   replays from the start with no gap; replay-0 `committed` would miss an act committed before subscription).
@@ -404,11 +452,12 @@ internal class HeddleControlPlane(
     private val sink: ControlLedgerSink,
     private val membership: ControlMembershipSink,
     private val barrier: ControlBarrierSink,
+    private val gateMoved: () -> Unit,
     initial: EntitlementLedger,
     private val incarnation: String,
     nextIndex: Long = 1L,
 ) {
-    private val lock = reentrantLock()
+    private val lock = ControlLock()
 
     /** The log-pure control-state projection — mutated ONLY by [applyEntry], in index order. */
     private var projection: EntitlementLedger = initial
@@ -445,13 +494,14 @@ internal class HeddleControlPlane(
     /**
      * Fresh per instance and never derived from a seedable generator: the same requirement as
      * [incarnation], met here without trusting a caller. It only has to tell one run of this replica
-     * from another, so it reaches nothing but the two gate-moving keys. [MintId]s stay derived from
-     * keys without it, which keeps a ledger's contents reproducible between runs.
+     * from another, so it goes on every key except a mint's (#3057). None of those acts lands a key
+     * in the ledger, so nothing stops being reproducible. A mint's [MintId] is derived from its key,
+     * so a mint keeps `self#incarnation#seq` and a ledger's contents stay reproducible between runs.
      */
-    private val gateNonce: String = Random.nextLong().toULong().toString(radix = 16).padStart(16, '0')
+    private val runNonce: String = Random.nextLong().toULong().toString(radix = 16).padStart(16, '0')
 
     /** In-flight local submits awaiting their committed outcome, keyed by requestKey. */
-    private val pending = HashMap<String, CompletableDeferred<ControlOutcome>>()
+    private val pending = HashMap<String, PendingAct>()
 
     /**
      * Dedup table: requestKey → the outcome it applied at (exactly-once under retry / re-commit).
@@ -494,6 +544,9 @@ internal class HeddleControlPlane(
 
     /** Why this peer's write gate is closed, or `null` when it is open (see the class KDoc). */
     val writeGateClosedBecause: GateClosed.Reason? get() = closedBecause.value
+
+    /** Whether this thread is inside the control lock: a test's witness. */
+    fun isLockHeldByThisThreadForTest(): Boolean = lock.isHeldByThisThread()
 
     /** The log-order control state as applied so far — test/inspection support (never the Quilter). */
     fun projectionSnapshot(): EntitlementLedger = lock.withLock { projection }
@@ -561,34 +614,36 @@ internal class HeddleControlPlane(
      */
     suspend fun submit(command: ControlCommand, timeout: Duration? = null): ControlOutcome {
         val movesGate = movesOwnGate(command)
-        val deferred = CompletableDeferred<ControlOutcome>()
+        val deferred = CompletableDeferred<Resolution>()
         // One step against [latch], which holds the same lock: a call either sees the halt here and
         // writes nothing, or is registered in time for the latch to release it. Split in two, a call
         // could pass the check and then register after the latch, with nothing left to complete it.
         val (key, requestId) = lock.withLock {
             halt()?.let { return refusedAsHalted(it) }
             val base = "${self.value}#$incarnation#$seq"
-            val k = if (movesGate) "$base#$gateNonce" else base
+            val k = if (command is ControlCommand.Mint) base else "$base#$runNonce"
             if (movesGate) ownGateActs += k
             val r = seq
             seq++
-            applied[k]?.let { return it }
-            pending[k] = deferred
+            // This instance has never issued [k], so an applied entry under it is an earlier run's,
+            // under a reused incarnation. Only a mint's key can meet one, since the rest carry the nonce.
+            applied[k]?.let { prior -> return refusedAsReused(k, prior.index, ControlOutcome.NOT_COMMITTED) }
+            pending[k] = PendingAct(command, deferred)
             k to r
         }
         try {
             val bytes = ControlLogCodec.encode(ControlEnvelope(key, command, self))
             // The timeout spans BOTH the propose and the apply-await, so a leader *crash* (a forwarded
             // proposal that never commits and never rejects) surfaces instead of hanging forever.
-            return if (timeout == null) {
-                proposeWithRetry(bytes, requestId)
-                deferred.await()
-            } else {
-                withTimeout(timeout) {
-                    proposeWithRetry(bytes, requestId)
-                    deferred.await()
+            suspend fun proposeAndAwait(): ControlOutcome {
+                val own = proposeWithRetry(bytes, requestId)
+                return when (val resolution = deferred.await()) {
+                    is Resolution.Decided -> resolution.outcome
+                    // Written at its own index, and deduped there against the key the older entry holds.
+                    is Resolution.KeyHeldBy -> refusedAsReused(key, resolution.heldAt, own.index)
                 }
             }
+            return if (timeout == null) proposeAndAwait() else withTimeout(timeout) { proposeAndAwait() }
         } finally {
             lock.withLock { pending.remove(key) }
         }
@@ -601,12 +656,12 @@ internal class HeddleControlPlane(
         else -> false
     }
 
-    private suspend fun proposeWithRetry(bytes: ByteArray, requestId: Long) {
+    /** Propose [bytes] and return the entry it committed as. */
+    private suspend fun proposeWithRetry(bytes: ByteArray, requestId: Long): LogEntry {
         var attempts = 0
         while (true) {
             try {
-                raft.propose(bytes, requestId)
-                return
+                return raft.propose(bytes, requestId)
             } catch (e: LeadershipLostException) {
                 // A forwarded proposal was rejected by a stepping-down leader; retry on the next leader
                 // with the SAME requestId (Raft §8 dedup) and requestKey (apply-side dedup) — exactly-once.
@@ -628,6 +683,44 @@ internal class HeddleControlPlane(
         )
 
     /**
+     * Refuse an act whose [key] an earlier run of this replica already used, which only a reused
+     * [incarnation] can cause (#3057), and log it as the caller bug it is. [heldAt] is the index of
+     * the entry holding the key, and [index] what the answer reports: [ControlOutcome.NOT_COMMITTED]
+     * when the act was never proposed, or the index of the act's own entry when it was, since that
+     * entry is deduped against the key held at [heldAt]. Either way the act never takes effect. No
+     * throwable exists to attach: nothing failed.
+     */
+    private fun refusedAsReused(key: String, heldAt: Long, index: Long): ControlOutcome {
+        val reason = "request key $key is already held by the entry at index $heldAt, written by an earlier " +
+            "run under the reused incarnation \"$incarnation\": this act never takes effect. " +
+            "Each process incarnation needs a fresh incarnation value"
+        logger.error { "[heddle:${self.value}] REFUSED a control act: $reason" }
+        return ControlOutcome.Conflict(index, ControlConflict.Refused(reason))
+    }
+
+    /**
+     * Complete the call waiting on [envelope]'s key, if this instance has one, with [outcome]. The
+     * waiting call is resolved by the first entry under its key. When that entry carries a different
+     * command, or [fromThisRun] is `false` because Raft can prove it was proposed under a client id
+     * this instance never held, it is an earlier run's, under a reused incarnation. The call is then
+     * told the key is held rather than handed someone else's outcome, and [submit] refuses it at its
+     * own entry's index. Only a mint can get here that way, since every other key carries the nonce.
+     *
+     * [fromThisRun] is [RaftNode.mayHaveProposed], so it tells an identical mint apart only when a
+     * new run means a new client id: [ClientIdentity.Auto][us.tractat.kuilt.raft.ClientIdentity.Auto]
+     * on the engine. Under a durable id, or a [RaftNode] that keeps the default, it is always `true`,
+     * and an identical mint is resolved by the earlier run's entry and mints once (#3731). Called
+     * under [lock].
+     */
+    private fun completePending(envelope: ControlEnvelope, outcome: ControlOutcome, fromThisRun: Boolean) {
+        val waiting = pending[envelope.requestKey] ?: return
+        val ours = fromThisRun && waiting.command == envelope.command
+        val resolution = if (ours) Resolution.Decided(outcome) else Resolution.KeyHeldBy(outcome.index)
+        // After release: the call resumes inline on a dispatcher that does not dispatch.
+        lock.afterRelease { waiting.deferred.complete(resolution) }
+    }
+
+    /**
      * Apply one delivered committed entry, in log order, or stop at it (see the class KDoc).
      *
      * [ControlLogCodec] sorts the entry two ways:
@@ -644,6 +737,7 @@ internal class HeddleControlPlane(
      */
     private fun applyEntry(entry: LogEntry) {
         if (halt() != null) return
+        val gateBefore = closedBecause.value
         val decoded = ControlLogCodec.decode(entry.command)
         if (decoded is ControlEntry.Unreadable) {
             logger.error {
@@ -653,11 +747,16 @@ internal class HeddleControlPlane(
             }
         }
         lock.withLock {
+            // First, so it runs first once the lock is let go: whatever the effects queued after it
+            // resume reads the ledger this apply wrote.
+            lock.afterRelease(sink::publish)
             when (decoded) {
                 is ControlEntry.Unreadable -> latch(entry.index, decoded.version)
-                is ControlEntry.Act -> applyAct(decoded.envelope, entry.index)
+                is ControlEntry.Act -> applyAct(decoded.envelope, entry.index, raft.mayHaveProposed(entry))
             }
         }
+        // Outside the lock, so a waiter's retry never runs inside an apply.
+        if (closedBecause.value != gateBefore) gateMoved()
     }
 
     /**
@@ -668,11 +767,12 @@ internal class HeddleControlPlane(
         val reason = GateClosed.Reason.UnreadableControlEntry(index, version)
         closedBecause.value = reason
         val outcome = ControlOutcome.Indeterminate(reason)
-        pending.values.forEach { it.complete(outcome) }
+        val waiting = pending.values.map { it.deferred }
+        lock.afterRelease { waiting.forEach { it.complete(Resolution.Decided(outcome)) } }
     }
 
     /** Apply one readable act. Called under [lock]. */
-    private fun applyAct(envelope: ControlEnvelope, index: Long) {
+    private fun applyAct(envelope: ControlEnvelope, index: Long, fromThisRun: Boolean) {
         // Advance the roster's applied index for every act — it is the prefix marker `enrolledAt`
         // answers against, so it must track the delivered log, not just the roster acts.
         //
@@ -687,7 +787,7 @@ internal class HeddleControlPlane(
         val prior = applied[envelope.requestKey]
         if (prior != null) {
             // A retry that still committed a second entry — never apply twice; hand back the first outcome.
-            pending[envelope.requestKey]?.complete(prior)
+            completePending(envelope, prior, fromThisRun)
             return
         }
         val outcome = decideAndApply(envelope, index)
@@ -696,7 +796,7 @@ internal class HeddleControlPlane(
         if (ownGateActs.remove(envelope.requestKey) && outcome is ControlOutcome.Applied) {
             closedBecause.value = if (envelope.command is ControlCommand.Depart) GateClosed.Reason.Departed else null
         }
-        pending[envelope.requestKey]?.complete(outcome)
+        completePending(envelope, outcome, fromThisRun)
     }
 
     /**
@@ -758,19 +858,27 @@ internal class HeddleControlPlane(
             is ControlCommand.Prepare -> {
                 val patch = projection.prepare(command.record)
                 when {
-                    patch != null -> {
-                        apply(patch)
-                        ControlOutcome.Applied(index)
-                    }
                     // Id already known with the SAME record — an idempotent no-op, applied.
-                    projection.record(command.record.id) == command.record -> ControlOutcome.Applied(index)
+                    patch == null && projection.record(command.record.id) == command.record ->
+                        ControlOutcome.Applied(index)
                     // Id already bound to a DIFFERENT record (or a divergent set) — refuse, don't lie Applied.
-                    else -> ControlOutcome.Conflict(
+                    // First-wins answers before the budget: this act could not apply at any weight.
+                    patch == null -> ControlOutcome.Conflict(
                         index,
                         ControlConflict.Refused(
                             "prepare: id ${command.record.id.value} already bound to a different record",
                         ),
                     )
+                    // A weight that fails alone fails beside any siblings, so the edge never enters
+                    // the projection to be activated (#3353).
+                    !weightFitsTheBudget(command.record.weight) -> ControlOutcome.Conflict(
+                        index,
+                        ControlConflict.WeightBudget(command.record.parent, command.record.id),
+                    )
+                    else -> {
+                        apply(patch)
+                        ControlOutcome.Applied(index)
+                    }
                 }
             }
 
@@ -791,14 +899,19 @@ internal class HeddleControlPlane(
                             )
                         } else {
                             val patch = projection.activate(command.edge)
-                            if (patch == null) {
-                                ControlOutcome.Conflict(
+                            when {
+                                patch == null -> ControlOutcome.Conflict(
                                     index,
                                     ControlConflict.Refused("activate refused (retired/divergent) ${command.edge.value}"),
                                 )
-                            } else {
-                                apply(patch)
-                                ControlOutcome.Applied(index)
+                                // After the lifecycle gate, so a closed edge is refused for being closed.
+                                // On the projection, never the gossip-merged ledger, so every peer agrees.
+                                !projection.activationFitsTheBudget(command.edge) ->
+                                    ControlOutcome.Conflict(index, ControlConflict.WeightBudget(record.parent, command.edge))
+                                else -> {
+                                    apply(patch)
+                                    ControlOutcome.Applied(index)
+                                }
                             }
                         }
                     }
@@ -819,7 +932,10 @@ internal class HeddleControlPlane(
                 // Gated on the log-order lifecycle being CLOSING (the projection has no data-plane
                 // counters, so its `outstanding` is 0 — the drain condition is enforced pre-propose by
                 // GovernedHeddleNode.retire against the data-plane view, since drain is a data-plane fact).
-                val patch = projection.retire(command.edge)
+                // CLOSING is checked here, not left to the ledger: its `retire` also takes an unused
+                // PREPARED edge (#3198), and a logged Retire over one must stay refused, or a build
+                // before that change and one after it would decide this index differently.
+                val patch = if (projection.lifecycle(command.edge) == Lifecycle.CLOSING) projection.retire(command.edge) else null
                 if (patch == null) {
                     ControlOutcome.Conflict(
                         index,
@@ -830,7 +946,7 @@ internal class HeddleControlPlane(
                     // Publish the lifecycle→RETIRED bump enriched with the proposer's carried drain witness,
                     // so a laggard that gets RETIRED before the draining deltas doesn't false-fire ClosureViolation.
                     val published = command.witness?.let { patch.delta.piece(it) } ?: patch.delta
-                    sink.publish(Patch(published))
+                    sink.write(Patch(published))
                     ControlOutcome.Applied(index)
                 }
             }
@@ -857,20 +973,25 @@ internal class HeddleControlPlane(
                     fence = fence.quiesced(command.edge, index)
                     // Step 2, on EVERY applied Quiesce — idempotent ones included. A restarted peer
                     // replays the log, re-runs the barrier, and re-acks; that re-ack is what raises a
-                    // final recovered by anti-entropy after the crash (§6.5 residual 2). Same lock
-                    // order as `sink.publish`: control lock, then node lock, never the reverse.
+                    // final recovered by anti-entropy after the crash (§6.5 residual 2). Under the
+                    // control lock, then the node's, never the reverse; what it re-homes is published
+                    // by `sink.publish` once the apply lets go.
                     val finals = barrier.quiesce(command.edge)
                     // Proposing suspends, so it cannot happen inside the apply loop. The ack rides its
                     // own act; a peer that fails to get it committed simply leaves the fence open,
-                    // which refuses the Reconcile — the safe direction.
-                    scope.launch {
-                        val outcome = runCatchingCancellable {
-                            submit(ControlCommand.QuiesceAck(command.edge, self, finals))
-                        }
-                        outcome.onFailure { e ->
-                            logger.warn(e) {
-                                "[heddle:${self.value}] failed to submit QuiesceAck for ${command.edge.value} — " +
-                                    "the fence stays open and any Reconcile for that edge is refused until it lands"
+                    // which refuses the Reconcile — the safe direction. Launched once the apply lets go
+                    // of the lock, so on a dispatcher that does not dispatch it starts holding none.
+                    val edge = command.edge
+                    lock.afterRelease {
+                        scope.launch {
+                            val outcome = runCatchingCancellable {
+                                submit(ControlCommand.QuiesceAck(edge, self, finals))
+                            }
+                            outcome.onFailure { e ->
+                                logger.warn(e) {
+                                    "[heddle:${self.value}] failed to submit QuiesceAck for ${edge.value} — " +
+                                        "the fence stays open and any Reconcile for that edge is refused until it lands"
+                                }
                             }
                         }
                     }
@@ -912,8 +1033,10 @@ internal class HeddleControlPlane(
                 roster.enroll(command.replica)?.let { roster = it }
                 // Fired even when the fold did not change: a peer that restarts is ALREADY enrolled,
                 // and its re-enroll is precisely the act that must re-attach its detector (#1652).
-                // Same lock order as `sink.publish` — control lock, then node lock, never the reverse.
-                membership.enrolled(command.replica)
+                // After release, so the node attaches the detector, and moves `unreachable`, with no
+                // lock held; before the completion, so the enroll's caller resumes to it done.
+                val enrolled = command.replica
+                lock.afterRelease { membership.enrolled(enrolled) }
                 ControlOutcome.Applied(index)
             }
 
@@ -1020,7 +1143,7 @@ internal class HeddleControlPlane(
                 // future retire gates keep working); the derived counters go to the data-plane sink,
                 // and to the fence's own relocation accumulator so the NEXT move sees them.
                 fence = fence.relocated(move.patch)
-                sink.publish(Patch(move.patch))
+                sink.write(Patch(move.patch))
                 ControlOutcome.Applied(index)
             }
         }
@@ -1029,7 +1152,23 @@ internal class HeddleControlPlane(
     /** Apply an approved patch to the log-pure projection and publish it for data-plane replication. */
     private fun apply(patch: Patch<EntitlementLedger>) {
         projection = projection.piece(patch.delta)
-        sink.publish(patch)
+        sink.write(patch)
+    }
+
+    /** A local call awaiting its act's outcome, with the [command] it proposed so a different entry under its key is caught. */
+    private class PendingAct(val command: ControlCommand, val deferred: CompletableDeferred<Resolution>)
+
+    /** What the apply loop tells a waiting call. */
+    private sealed interface Resolution {
+        /** The entry under its key was its own act, and decided [outcome]. */
+        class Decided(val outcome: ControlOutcome) : Resolution
+
+        /**
+         * The entry at [heldAt] took its key and is not this run's: a different act, or the same act
+         * proposed by an earlier run under a reused incarnation (the Raft node ruled the entry out as
+         * its own).
+         */
+        class KeyHeldBy(val heldAt: Long) : Resolution
     }
 
     private companion object {

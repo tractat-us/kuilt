@@ -25,6 +25,7 @@ import us.tractat.kuilt.core.InMemoryLoom
 import us.tractat.kuilt.core.InMemoryTag
 import us.tractat.kuilt.core.Pattern
 import us.tractat.kuilt.core.PeerId
+import us.tractat.kuilt.quilter.MonotonicMillis
 import us.tractat.kuilt.quilter.QuilterConfig
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import us.tractat.kuilt.test.assertAll
@@ -88,9 +89,9 @@ class WarpNodeEligibilityTest {
         val executedBy = mutableMapOf<TaskId, MutableList<PeerId>>()
         val lock = reentrantLock()
 
-        val nodeA = WarpNode(seamA.selfId, seamA, seamA.rosterSnapshot(), backgroundScope, ELIG_QUILTER_CONFIG, eligClock(testScheduler), registry = trackingRegistry(seamA.selfId, executedBy, lock), epoch = 0L)
-        val nodeB = WarpNode(seamB.selfId, seamB, seamB.rosterSnapshot(), backgroundScope, ELIG_QUILTER_CONFIG, eligClock(testScheduler), registry = trackingRegistry(seamB.selfId, executedBy, lock), epoch = 0L)
-        val nodeC = WarpNode(seamC.selfId, seamC, seamC.rosterSnapshot(), backgroundScope, ELIG_QUILTER_CONFIG, eligClock(testScheduler), registry = trackingRegistry(seamC.selfId, executedBy, lock), epoch = 0L)
+        val nodeA = WarpNode(seamA.selfId, seamA, seamA.rosterSnapshot(), backgroundScope, ELIG_QUILTER_CONFIG, eligClock(testScheduler), registry = trackingRegistry(seamA.selfId, executedBy, lock), epoch = 0L, replicationClock = MonotonicMillis { testScheduler.currentTime })
+        val nodeB = WarpNode(seamB.selfId, seamB, seamB.rosterSnapshot(), backgroundScope, ELIG_QUILTER_CONFIG, eligClock(testScheduler), registry = trackingRegistry(seamB.selfId, executedBy, lock), epoch = 0L, replicationClock = MonotonicMillis { testScheduler.currentTime })
+        val nodeC = WarpNode(seamC.selfId, seamC, seamC.rosterSnapshot(), backgroundScope, ELIG_QUILTER_CONFIG, eligClock(testScheduler), registry = trackingRegistry(seamC.selfId, executedBy, lock), epoch = 0L, replicationClock = MonotonicMillis { testScheduler.currentTime })
 
         drainElig()
 
@@ -128,9 +129,9 @@ class WarpNodeEligibilityTest {
         val executedBy = mutableMapOf<TaskId, MutableList<PeerId>>()
         val lock = reentrantLock()
 
-        val nodeA = WarpNode(seamA.selfId, seamA, seamA.rosterSnapshot(), backgroundScope, ELIG_QUILTER_CONFIG, eligClock(testScheduler), registry = trackingRegistry(seamA.selfId, executedBy, lock), epoch = 0L)
-        val nodeB = WarpNode(seamB.selfId, seamB, seamB.rosterSnapshot(), backgroundScope, ELIG_QUILTER_CONFIG, eligClock(testScheduler), registry = trackingRegistry(seamB.selfId, executedBy, lock), epoch = 0L)
-        val nodeC = WarpNode(seamC.selfId, seamC, seamC.rosterSnapshot(), backgroundScope, ELIG_QUILTER_CONFIG, eligClock(testScheduler), registry = trackingRegistry(seamC.selfId, executedBy, lock), epoch = 0L)
+        val nodeA = WarpNode(seamA.selfId, seamA, seamA.rosterSnapshot(), backgroundScope, ELIG_QUILTER_CONFIG, eligClock(testScheduler), registry = trackingRegistry(seamA.selfId, executedBy, lock), epoch = 0L, replicationClock = MonotonicMillis { testScheduler.currentTime })
+        val nodeB = WarpNode(seamB.selfId, seamB, seamB.rosterSnapshot(), backgroundScope, ELIG_QUILTER_CONFIG, eligClock(testScheduler), registry = trackingRegistry(seamB.selfId, executedBy, lock), epoch = 0L, replicationClock = MonotonicMillis { testScheduler.currentTime })
+        val nodeC = WarpNode(seamC.selfId, seamC, seamC.rosterSnapshot(), backgroundScope, ELIG_QUILTER_CONFIG, eligClock(testScheduler), registry = trackingRegistry(seamC.selfId, executedBy, lock), epoch = 0L, replicationClock = MonotonicMillis { testScheduler.currentTime })
 
         drainElig()
         nodeA.advertiseCapabilities(gpuUsEast)
@@ -183,9 +184,9 @@ class WarpNodeEligibilityTest {
         val executedBy = mutableMapOf<TaskId, MutableList<PeerId>>()
         val lock = reentrantLock()
 
-        val nodeA = WarpNode(seamA.selfId, seamA, seamA.rosterSnapshot(), backgroundScope, ELIG_QUILTER_CONFIG, eligClock(testScheduler), registry = trackingRegistry(seamA.selfId, executedBy, lock), epoch = 0L)
-        val nodeB = WarpNode(seamB.selfId, seamB, seamB.rosterSnapshot(), backgroundScope, ELIG_QUILTER_CONFIG, eligClock(testScheduler), registry = trackingRegistry(seamB.selfId, executedBy, lock), epoch = 0L)
-        val nodeC = WarpNode(seamC.selfId, seamC, seamC.rosterSnapshot(), backgroundScope, ELIG_QUILTER_CONFIG, eligClock(testScheduler), registry = trackingRegistry(seamC.selfId, executedBy, lock), epoch = 0L)
+        val nodeA = WarpNode(seamA.selfId, seamA, seamA.rosterSnapshot(), backgroundScope, ELIG_QUILTER_CONFIG, eligClock(testScheduler), registry = trackingRegistry(seamA.selfId, executedBy, lock), epoch = 0L, replicationClock = MonotonicMillis { testScheduler.currentTime })
+        val nodeB = WarpNode(seamB.selfId, seamB, seamB.rosterSnapshot(), backgroundScope, ELIG_QUILTER_CONFIG, eligClock(testScheduler), registry = trackingRegistry(seamB.selfId, executedBy, lock), epoch = 0L, replicationClock = MonotonicMillis { testScheduler.currentTime })
+        val nodeC = WarpNode(seamC.selfId, seamC, seamC.rosterSnapshot(), backgroundScope, ELIG_QUILTER_CONFIG, eligClock(testScheduler), registry = trackingRegistry(seamC.selfId, executedBy, lock), epoch = 0L, replicationClock = MonotonicMillis { testScheduler.currentTime })
 
         drainElig()
 
@@ -239,8 +240,8 @@ class WarpNodeEligibilityTest {
         val executedBy = mutableMapOf<TaskId, MutableList<PeerId>>()
         val lock = reentrantLock()
 
-        val nodeA = WarpNode(seamA.selfId, seamA, seamA.rosterSnapshot(), backgroundScope, ELIG_QUILTER_CONFIG, eligClock(testScheduler), registry = trackingRegistry(seamA.selfId, executedBy, lock), epoch = 0L)
-        val nodeB = WarpNode(seamB.selfId, seamB, seamB.rosterSnapshot(), backgroundScope, ELIG_QUILTER_CONFIG, eligClock(testScheduler), registry = trackingRegistry(seamB.selfId, executedBy, lock), epoch = 0L)
+        val nodeA = WarpNode(seamA.selfId, seamA, seamA.rosterSnapshot(), backgroundScope, ELIG_QUILTER_CONFIG, eligClock(testScheduler), registry = trackingRegistry(seamA.selfId, executedBy, lock), epoch = 0L, replicationClock = MonotonicMillis { testScheduler.currentTime })
+        val nodeB = WarpNode(seamB.selfId, seamB, seamB.rosterSnapshot(), backgroundScope, ELIG_QUILTER_CONFIG, eligClock(testScheduler), registry = trackingRegistry(seamB.selfId, executedBy, lock), epoch = 0L, replicationClock = MonotonicMillis { testScheduler.currentTime })
 
         drainElig()
         // Capabilities advertised but irrelevant to Anywhere tasks.

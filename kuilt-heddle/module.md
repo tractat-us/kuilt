@@ -16,142 +16,60 @@ The name is a weaver's word: a *heddle* is the part of a loom that lifts one set
 of threads so another can cross. Here it lifts one group's claim so another's can
 pass through — the same fair-share idea, mechanical instead of computational.
 
-## What this phase ships
+## The ledger and the policy
 
-The ledger's data layer — the shared tally and its order-independent merge rule —
-plus the **economics** that ride on top: who may spend what (derived *holdings*),
-the conserving operations that move entitlement around (granting, returning,
-transferring, spending), and an integrity report that flags tampering.
+The tally itself — the ledger, its merge rule and lifecycle, the scheduling policy, and the
+`FairShareAllocator` loop that drives it — lives in **`:kuilt-heddle-core`**, which this module
+re-exports, so a consumer of `:kuilt-heddle` needs no second dependency. Read that module's
+documentation for what the ledger keeps, how it merges, and how the next child is picked. This
+module adds what it takes to run all of that between peers.
 
-Safety lives in one place: before it moves anything, an operation checks feasibility
-against the peer's own complete copy and either returns a small patch to merge in or
-refuses — so no honest peer ever spends beyond its share, with no coordination. The
-integrity report is a **diagnostic, not a gate**: on a fully-shared copy it reads the
-same everywhere, but while a hand-off is still propagating it can momentarily flag a
-multi-hop transfer that has not yet caught up; that clears itself as copies reconcile.
-Don't block work on the report being empty — block on the operation refusing.
-
-Every edge also carries a **lifecycle** — `prepared → active → closing → retired` —
-kept as a max-register that only ever climbs. Preparing an edge creates it without
-letting entitlement cross; activating it opens delegation; closing it stops *new*
-delegation while still letting entitlement drain back out; retiring it is allowed only
-once the edge has fully drained, after which nothing crosses it again and its history
-stays queryable forever. Because merging takes the higher state, closure always wins
-over a lagging peer still trying to activate — a closed edge can never be resurrected.
-Changing a child's weight or parent is not a mutation: it mints a **new** generation
-(a new edge id) and drains the old one, so old history is never overwritten. Two peers
-that concurrently activate different inbound edges for one child surface a reported
-`DualActiveInbound` conflict — not a silently-picked winner — and delegation across
-either is refused until the control plane resolves it.
-
-## How the tally is kept
-
-The library is built entirely from the conflict-free replicated data types in
-`:kuilt-crdt` — grow-only counters (`GCounter`) and grow-only maps. Everything is
-a value in a *join-semilattice*: merging two copies (`piece`) takes the
-least-upper-bound, so merging is idempotent, commutative, and associative, and any
-two peers that have seen the same set of updates — in any order, with any repeats —
-compute exactly the same ledger. Nothing is ever resolved by a wall clock or by
-who-merged-first.
-
-Fairness state lives on the **edge** between a parent group and a child group — an
-immutable *attachment generation* (`AttachmentRecord`) — not on the child itself.
-For each edge the ledger keeps a small set of monotone counters:
-
-| Counter | Meaning |
-|---------|---------|
-| `issued` | entitlement delegated down across this edge |
-| `returned` | entitlement handed back up across this edge |
-| `leafSpent` | service charged where this edge is the final edge of the spending path |
-| `rollupSpent` | service charged where this edge is a strict prefix of the spending path |
-
-A peer's spendable authority is always **derived** from these counters (subtracting
-only slots that peer itself wrote), never stored — which is what makes the local
-"can I spend?" check safe with zero coordination. Root supply enters through
-`minted`, keyed by a unique `MintId` so two independently-recorded mints union
-rather than collide. Peer-to-peer hand-offs at one path live in `transfers`.
-
-`piece` is just the componentwise join of all of these: grow-only union for the
-immutable topology and mints, per-edge counter max for the accounting, and a nested
-per-row max for transfers. A finite product of semilattices is a semilattice, so the
-whole ledger inherits the three merge laws for free.
+If every worker you schedule lives in one program, you do not need this module at all:
+`:kuilt-heddle-core`'s `LocalHeddle` is the whole scheduler in one process, with leases, reloads
+and a snapshot to survive a restart, and no `Seam` or Raft underneath.
 
 ## Types at a glance
 
-- `GroupId` / `AttachmentId` / `MintId` / `PathKey` — opaque, stably-serialized
-  identifiers; a `PathKey` names an entitlement path by its final edge, with a
-  `ROOT` sentinel for the root path.
-- `Weight` — a positive integer ratio; sibling shares are compared by exact
-  cross-multiplication, never floating point, so every peer orders them identically.
-- `ServiceUnits` — a non-negative quantity of service, with overflow-checked
-  arithmetic.
-- `AttachmentRecord` / `MintRecord` — the immutable facts the ledger unions. A
-  `MintRecord` names the root it was minted at, so supply is creditable at that
-  group and nowhere else: merging two separately bootstrapped ledgers cannot
-  count either one's mint twice.
-- `Lifecycle` — an edge's `PREPARED → ACTIVE → CLOSING → RETIRED` state, merged by
-  taking the higher one so closure always dominates activation.
-- `LedgerConflict` — the surfaced integrity/topology faults, including
-  `DualActiveInbound` (a child with two active inbound generations),
-  `ClosureViolation` (entitlement crossing a retired generation), `LineageCycle`
-  (inbound edges that loop instead of reaching a root), `OrphanedTransferPath`
-  (a peer-to-peer hand-off the topology moved out from under, which conservation
-  is structurally blind to), `MultipleRoots` (supply minted at more than one root —
-  two bootstraps merged into one ledger), `ConservationViolation` (the global
-  backstop: more service charged than supply ever minted) and
-  `FrozenCarriedHandoff` (a hand-off frozen on a replaced generation, naming the
-  peer whose fence ack the blocked move is waiting on — the one report here that
-  names a peer as the *cause* rather than as a party to the fault).
-- `EdgeSummary` — the parent-facing projection of one edge (`issued`/`returned`/
-  `spent` and the derived `outstanding`).
-- `EntitlementLedger` — the replicated `Quilted` state itself.
-- `HeddlePolicy` — the pure EEVDF scheduling policy. `HeddlePolicy.pick(edges, config,
-  localHoldings)` decides which child to delegate the next quantum to: among the
-  children that both want service (`Demand`) and are not running ahead of their fair
-  share, it serves the one whose next grant finishes soonest in virtual time, breaking
-  ties by a stable identity so every replica picks the same winner. No wall clock, no
-  randomness, no floating point — so partitioned peers stay consistent.
-- `Demand` — how much more service a child could usefully take right now. Advisory
-  only: it can be stale or lost and the worst outcome is entitlement briefly parked in
-  the wrong pocket; it can never authorize a spend.
-- `Rational` — an exact `numerator/denominator` value over `Long`, the type the policy
-  reasons in. Virtual times are compared by exact cross-multiplication (never `Double`),
-  which is what makes a scheduling decision bit-identical on every platform.
+- `FairShareExecution` — the spend surface both nodes share (`reserve`/`complete`/`cancel`/
+  `earmarked`), so code that only spends, such as `:kuilt-warp-heddle`'s admission gate, takes
+  either node.
+- `ReserveOutcome` / `ScheduleOutcome` / `GateClosed` — what a spend call did. `reserve` answers
+  `Reserved` or `NoHoldings`; `schedule` answers `Delegated` or `NothingToDelegate`, or
+  `WeightBudget` when the parent's children cannot be ordered at all, or `LifetimeExhausted`
+  when the first grant would carry the picked edge's effective issuance past the lifetime
+  watermark on this peer's view, `Long.MAX_VALUE` less `LocalHeddle.LIFETIME_HEADROOM`
+  (#3475). Nothing is published then, and no call throws at the counter. No position stops a
+  pick: a pick compares the full 128-bit position. Nothing rebases a busy parent (#3472), so a
+  long-running one passes the ceiling past which the ledger's virtual-time reads saturate, and
+  `boundMetrics` reports how far its peak child stands against it; no pick depends on it. Only a
+  governed node adds `GateClosed`, with a `Reason`, when this peer may not author entitlement at
+  all. `ReservationResult` is what `HeddleNode.withReservation` answers: `Ran` with the block's
+  value, or `Unreservable` / `NodeClosed` when the wait could never end in a reservation, and the
+  timed form's `TimedReservationResult` adds `TimedOut`. `AwaitReserveOutcome` and
+  `TimedReserveOutcome` are the same for `HeddleNode.awaitReserve`, with `Reserved` in place of
+  `Ran`.
 - `HeddleNode` / `heddleStatic` — the node that runs the tally, demand board, reservations,
   and liveness over a `Seam`, and its fixed-roster bootstrap (see below).
 - `GovernedHeddleNode` / `heddleGoverned` — the same node with runtime supply creation and
   reshapes serialized through `kuilt-raft`; its control calls return a `ControlOutcome`
   (`Applied` / `Conflict` / `Indeterminate`) so an overlapping reshape's loser surfaces, never
   silently drops.
-- `HeddleConfig` — the node's policy caps, the §8.2 bound cap, the demand-staleness window,
-  and the injected replication/liveness/RNG knobs.
+- `HeddleConfig` — the pick policy, `maxHoldingsPerPeer` (the per-peer cap the §8.2 worst case
+  is built from), the demand-staleness window, and the injected replication/liveness/RNG knobs.
+- `ControlOutcome` / `ControlConflict` — what a governed control call did: `Applied`, `Conflict`
+  with a `DualInbound`, `WeightBudget` or `Refused` reason, or `Indeterminate` when the peer stopped
+  at an unreadable entry with the call in flight.
+- `ReconcileOwnOutcome` — what `HeddleNode.reconcileOwn` did: `Repaired`, `NothingToRepair`,
+  `NoRetiredEdge` / `NoLiveEdge` (not yet seen here, call again), or `TwoLiveEdges` / `CrossParent`
+  / `Refused`, which write nothing and need an operator.
+- `RevocationSeam` / `RevocationOutcome` — the reclamation seam a governed node exposes as
+  `revocation`; every call answers `NotShipped` today.
 - `DemandBoard` — one peer's advertised appetite across the edges it serves; the value
   carried in that peer's slot of the presence-style demand board.
 - `ReservationId` — the handle a leaf earmark is completed against.
 - `BoundMetrics` — the three consistent pieces of the temporary fairness-error bound at a
   parent (§8.2): the configured worst case, the current state-dependent bound, and the
   fairness gap actually observed.
-
-Arithmetic that would exceed `Long` throws rather than wrapping: a fair-share
-tally that silently overflowed would be worse than one that stopped.
-
-## Deciding who runs next
-
-Fairness state is kept per edge, but the *decision* — which child to hand the next
-quantum to — is a separate, **pure** step: `HeddlePolicy.pick`. It reads only the
-parent's immediate children (their `EdgeSummary`, their advertised `Demand`, and the
-immutable weight/virtual-time origin from the `AttachmentRecord`) and returns a single
-`Grant`, or `null` when nobody is both eligible and demanding.
-
-The rule is *earliest eligible virtual deadline first* (EEVDF): each child has a
-virtual time that advances as it is granted service (so a hoarder is charged the moment
-it is issued entitlement, not only when it spends); a child is *eligible* when it is not
-ahead of the weighted-mean of its siblings; among the eligible, the one whose next grant
-would finish soonest wins. A freshly created child starts level with its siblings — no
-credit for the parent's whole past — and an idle child that wakes is clamped forward to
-the current front, so neither can bank an unfair head start (design §7, §10.5–6). Every
-comparison is exact integer arithmetic on `Rational`, so the same inputs produce the
-same pick on JVM, Android, iOS, macOS, and wasmJs.
 
 ## Running it over a network
 
@@ -173,6 +91,23 @@ What a node does for you:
 - **Hands out and charges for work.** `schedule(parent)` runs allocation rounds, delegating
   this peer's share down toward the children that want it. Leaf work `reserve`s a slice,
   runs, then `complete`s it — and completing the same reservation twice charges exactly once.
+- **Lets work wait its turn.** `withReservation(leaf, maximumCost) { id -> … }` is `reserve` that
+  waits instead of answering "no holdings": once this peer's own scheduling, a merge, or a
+  finished reservation at that leaf frees enough, it runs the block with the reservation, and
+  settles it when the block ends. The block completes it at what the work cost, or cancels it
+  if the work never ran; one left open, because the block returned, threw or was cancelled, is
+  charged its whole `maximumCost`, so failing never makes work free. Waiters at one leaf are
+  served first come, first served, so a small late request never slips past a big early one. It
+  answers at once, without running the block, when the leaf cannot be reserved against on this
+  peer's view of the tree (`AwaitReserveOutcome.Unreservable`) or the node has shut down or lost
+  its seam (`NodeClosed`). To give up after a while, pass a `timeout`: the call then answers
+  `TimedOut` holding nothing. `awaitReserve` is the same wait handing the id to the caller, for an
+  id that must outlive a block. The caller then owns it, and a cancel landing while the answer
+  crosses a `withContext`, an `async`/`await` or a `withTimeoutOrNull` drops it, earmarked for
+  good, so prefer `withReservation`. A `GovernedHeddleNode` has both too, and waits on its write
+  gate as well: before its own enroll applies it waits, and after a `depart` or an unreadable
+  control entry it answers `GateClosed`, to every waiter at once. Neither limits anything across
+  peers: each peer's waiters wait on that peer's own holdings.
 - **Notices when a peer goes quiet.** It distinguishes a temporary split from a real crash
   and reports it (`partitionEvents`). It deliberately does **not** claw back a crashed peer's
   share: a wrong reclaim would let two peers spend the same units, so a crashed peer's share
@@ -180,6 +115,14 @@ What a node does for you:
 - **Publishes how far off fair it could be.** `boundMetrics(parent)` reports the worst-case,
   current, and actually-observed fairness gap, so a consumer never claims tighter fairness
   than it can prove while peers are still reconciling.
+- **Lets a static peer repair its own row.** Reweighting a group that has children of its own,
+  after work ran under it, leaves that work charged through the old edge, and the group's
+  holdings read negative. `reconcileOwn(child)` moves this peer's own share of the retired edges
+  onto the live one. Every peer calls it for itself: each moves only the slots it wrote, so the
+  repairs join in any order, across a partition, and the ledger validates clean once every peer
+  that spent through the old edge has called it. Repair after a restart only once the peer has
+  caught up on its own earlier writes. A governed node has no such call; `reconcile` does it
+  through the log.
 
 ## Creating supply and reshaping at runtime
 
@@ -198,6 +141,25 @@ and nothing else does:
   second comes back as a **structured conflict** (`ControlConflict.DualInbound`) for the operator
   to resolve — never a silent overwrite, never a coin-flip on a timestamp. Reshapes that don't
   touch the same child don't wait on each other at all.
+- **A weight the scheduler cannot do sums on is turned away.** Each pick multiplies the weights
+  of a parent's children together, so a big enough weight, or a big enough mix of them, leaves a
+  64-bit number and every pick there would fail. A weight set too fine for one full lease is
+  turned away too: keep every weight's denominator at or below 30,719; a finer weight set is
+  refused when it is applied. The limit holds at any lease size, because it is sized for the
+  largest lease, `MAX_RESERVATION`, and no grant is larger. It is necessary, not sufficient:
+  several fine weights whose denominators share no factor are refused below it too. Past it, one
+  lease charged a little under its size used to leave a child where no rebase was due, and the
+  next lease overflowed, and the parent stopped for good. `prepare` refuses such a weight on its own,
+  and `activate` refuses one that only fails beside its siblings, each answering
+  `ControlConflict.WeightBudget`. Every peer decides it from the same log, so every peer refuses.
+  `heddleStatic` checks the same weights in its starting tree and in `prepare` and `activate`,
+  which answer `false`. But a static peer checks only what it can see itself, so two peers
+  activating siblings at once can still add up past the limit together. `schedule` catches that
+  when it reads the tree: it answers `WeightBudget` for the parent and hands nothing out there.
+- **Upgrading.** Durable state that holds a weight set this now refuses, a governed log with
+  such a `Prepare` or a `LocalHeddle` snapshot, needs those edges closed before the upgrade, or a
+  fresh log, because a replay refuses them. `LocalHeddle.restore` does not check the budget, so a
+  restored parent over it keeps running, but a new sibling there is refused.
 - **The everyday path is untouched.** Handing out and charging for work — `schedule`, `reserve`,
   `complete` — never goes through the agreement step, at any rate. That is the whole point:
   agreement appears only at the two rare moments that need it.
@@ -223,12 +185,35 @@ and nothing else does:
 - **The agreed record has to be heddle's alone.** An entry heddle did not write stops the group the
   same way, because a peer cannot tell it from an act it has lost the means to read. So give the
   agreement step a Raft node of its own: one proposal from anything else on that node stops everyone.
+  Leave that node on its default `ClientIdentity.Auto`: heddle replays its record from the start on
+  every boot and restarts its request serials, which a `ClientIdentity.Durable` cannot describe.
 - **A saved record from v0.7.3 does not carry over.** Its `Mint` and `Prepare` entries no longer
   read, so a peer stops at the first one. Start a fresh record. There is no migrator: this is the
   accepted price of a reader that never guesses, not a gap waiting to be filled.
+- **A reused `incarnation` can cost a mint, never double one.** Every act but a mint carries a
+  per-run nonce in its idempotency key, so a reused `incarnation` cannot touch it (#3057). A mint's
+  key carries none, because its ledger id derives from the key. A mint under a reused key is
+  refused with `ControlConflict.Refused`, and logged as an error, when the key is already applied,
+  or is first applied by a different act or by an entry the Raft node proves this run did not
+  propose (`RaftNode.mayHaveProposed`, #3731). Where the Raft node cannot tell runs apart, an
+  identical mint is answered by the earlier entry and mints once: too little supply, never too
+  much.
+- **A call that gave up may still land.** Each control call waits for its act to be agreed, and a
+  `timeout` or a cancellation stops only the wait. The act can still be agreed afterwards, and it
+  takes effect when it is — an `enroll` or `depart` included, which opens or closes the spend gate
+  then. So read before you resubmit (a second `mint` is a second mint), and never re-issue `enroll`
+  or `depart` just to repair the gate.
+- **Budget stranded by a race can be brought home.** Retiring an edge checks locally that it has
+  drained, and a peer's grant still in flight can slip past that check, leaving budget stranded on
+  the retired edge. `reconcile(child)` moves it, with the service already charged through it and any
+  hand-offs made on it, onto the child's live edge. First every enrolled peer promises never to write
+  the old edge again (`quiesce`), and the amount is worked out from those recorded promises, so a
+  peer with a stale view cannot move a wrong one. Expect to call it twice; `pendingAcks(edge)` shows
+  who it is still waiting for, and a peer that is down holds it up, on purpose.
 
 `heddleGoverned` returns a `GovernedHeddleNode`: the same data-plane calls as `HeddleNode` plus
-`mint`/`prepare`/`activate`/`close`/`retire` and `enroll`/`depart`, each of which returns a
+`mint`/`prepare`/`activate`/`close`/`retire`, `quiesce`/`reconcile` and `enroll`/`depart`, each of
+which returns a
 `ControlOutcome` — `Applied` when it took effect, `Conflict` carrying the structured reason when it
 was refused, or `Indeterminate` when the peer stopped at an unreadable entry with the call still in
 flight, so the act may yet land and must not be retried blindly (`enrolledReplicas()` reads back the
@@ -236,5 +221,14 @@ agreed list). Reclaiming a
 crashed peer's stranded share is a fenced control-plane act whose seam is **defined but not yet
 shipped** (`revocation`): a wrong reclaim would let two peers spend the same units, so v1 leaves the
 share safely stranded.
+
+## Further reading
+
+The guide teaches this module in four pages:
+[Fair share with Heddle](https://tractat-us.github.io/kuilt/guide/heddle.html),
+[Waiting for budget on a peer](https://tractat-us.github.io/kuilt/guide/heddle-waiting.html),
+[Changing the budget and the teams](https://tractat-us.github.io/kuilt/guide/heddle-changes.html),
+and, for an audit, [What Heddle promises](https://tractat-us.github.io/kuilt/guide/heddle-guarantees.html),
+which states each guarantee beside the test that pins it.
 
 See `docs/heddle-design.md` and `docs/heddle-ledger-design.md` for the full model.

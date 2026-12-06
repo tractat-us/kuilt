@@ -1,3 +1,5 @@
+@file:OptIn(us.tractat.kuilt.identity.test.TestOnlyKeyScheme::class)
+
 package us.tractat.kuilt.session.partition
 
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -9,6 +11,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runTest
 import us.tractat.kuilt.core.PeerId
+import us.tractat.kuilt.identity.test.fakeDidKey
 import us.tractat.kuilt.test.assertAll
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -31,6 +34,10 @@ class JoinerReconnectControllerTest {
 
     // Clock always returns 0; virtual time is advanced via testScheduler.
     private val fixedClock: () -> Long = { 0L }
+
+    // The controller never reads who proved what (the room checks it first, #3159, #3165), so any key will do.
+    private val keyA = fakeDidKey(1)
+    private val keyB = fakeDidKey(2)
 
     private fun controller(scope: kotlinx.coroutines.CoroutineScope) =
         DefaultJoinerReconnectController(
@@ -109,7 +116,7 @@ class JoinerReconnectControllerTest {
             ctrl.onPeerUnresponsive(peerA, at = 0L)
             testScheduler.advanceTimeBy(1) // flush WindowOpened
 
-            val token = ResumeToken(peerId = peerA, roomId = sessionId, issuedAt = 30_000L)
+            val token = ProvenResume(peerId = peerA, roomId = sessionId, key = keyA)
             val result = ctrl.tryResume(token, at = 30_000L)
 
             testScheduler.advanceUntilIdle()
@@ -130,7 +137,7 @@ class JoinerReconnectControllerTest {
             ctrl.onPeerUnresponsive(peerA, at = 0L)
             testScheduler.advanceTimeBy(1)
 
-            val token = ResumeToken(peerId = peerA, roomId = sessionId, issuedAt = 1L)
+            val token = ProvenResume(peerId = peerA, roomId = sessionId, key = keyA)
             ctrl.tryResume(token, at = 1L)
 
             val secondResult = ctrl.tryResume(token, at = 2L)
@@ -150,7 +157,7 @@ class JoinerReconnectControllerTest {
             testScheduler.advanceTimeBy(windowMs)
             testScheduler.runCurrent()
 
-            val token = ResumeToken(peerId = peerA, roomId = sessionId, issuedAt = windowMs + 1L)
+            val token = ProvenResume(peerId = peerA, roomId = sessionId, key = keyA)
             val result = ctrl.tryResume(token, at = windowMs + 1L)
             assertIs<ResumeResult.WindowClosed>(result)
         }
@@ -267,7 +274,7 @@ class JoinerReconnectControllerTest {
             ctrl.onPeerRecovered(peerA, at = 1L)
             testScheduler.advanceTimeBy(1)
 
-            val token = ResumeToken(peerId = peerA, roomId = sessionId, issuedAt = 2L)
+            val token = ProvenResume(peerId = peerA, roomId = sessionId, key = keyA)
             assertEquals(
                 ResumeResult.Success,
                 ctrl.tryResume(token, at = 2L),
@@ -323,7 +330,7 @@ class JoinerReconnectControllerTest {
             ctrl.expire(peerA, at = 1_000L)
             testScheduler.advanceTimeBy(1)
 
-            val token = ResumeToken(peerId = peerA, roomId = sessionId, issuedAt = 1_001L)
+            val token = ProvenResume(peerId = peerA, roomId = sessionId, key = keyA)
             val result = ctrl.tryResume(token, at = 1_001L)
             assertIs<ResumeResult.WindowClosed>(result)
         }
@@ -331,17 +338,16 @@ class JoinerReconnectControllerTest {
     // ── Session mismatch ──────────────────────────────────────────────────────
 
     @Test
-    fun `mismatched RoomId returns TokenInvalid with session-mismatch reason`() =
+    fun `mismatched RoomId returns WindowClosed`() =
         runTest {
             val ctrl = controller(backgroundScope)
             ctrl.onPeerUnresponsive(peerA, at = 0L)
             testScheduler.advanceTimeBy(1)
 
-            val token = ResumeToken(peerId = peerA, roomId = otherSession, issuedAt = 1L)
+            val token = ProvenResume(peerId = peerA, roomId = otherSession, key = keyA)
             val result = ctrl.tryResume(token, at = 1L)
 
-            assertIs<ResumeResult.TokenInvalid>(result)
-            assertEquals("session-mismatch", result.reason)
+            assertEquals(ResumeResult.WindowClosed, result)
         }
 
     @Test
@@ -352,11 +358,11 @@ class JoinerReconnectControllerTest {
             testScheduler.advanceTimeBy(1)
 
             // Wrong session — should bounce.
-            val badToken = ResumeToken(peerId = peerA, roomId = otherSession, issuedAt = 1L)
+            val badToken = ProvenResume(peerId = peerA, roomId = otherSession, key = keyA)
             ctrl.tryResume(badToken, at = 1L)
 
             // Correct session — window must still be open.
-            val goodToken = ResumeToken(peerId = peerA, roomId = sessionId, issuedAt = 2L)
+            val goodToken = ProvenResume(peerId = peerA, roomId = sessionId, key = keyA)
             val result = ctrl.tryResume(goodToken, at = 2L)
             assertIs<ResumeResult.Success>(result)
         }
@@ -368,7 +374,7 @@ class JoinerReconnectControllerTest {
         runTest {
             val ctrl = controller(backgroundScope)
 
-            val token = ResumeToken(peerId = peerA, roomId = sessionId, issuedAt = 0L)
+            val token = ProvenResume(peerId = peerA, roomId = sessionId, key = keyA)
             val result = ctrl.tryResume(token, at = 0L)
             assertIs<ResumeResult.WindowNotYetOpen>(result)
         }
@@ -384,7 +390,7 @@ class JoinerReconnectControllerTest {
     fun `a window that never opened is distinguishable from one that expired`() =
         runTest {
             val ctrl = controller(backgroundScope)
-            val token = ResumeToken(peerId = peerA, roomId = sessionId, issuedAt = 0L)
+            val token = ProvenResume(peerId = peerA, roomId = sessionId, key = keyA)
 
             val neverOpened = ctrl.tryResume(token, at = 0L)
 
@@ -414,7 +420,7 @@ class JoinerReconnectControllerTest {
             ctrl.expire(peerA, at = 1_000L)
             testScheduler.advanceTimeBy(1)
 
-            val tokenB = ResumeToken(peerId = peerB, roomId = sessionId, issuedAt = 1_001L)
+            val tokenB = ProvenResume(peerId = peerB, roomId = sessionId, key = keyB)
             val result = ctrl.tryResume(tokenB, at = 1_001L)
             assertIs<ResumeResult.Success>(result)
         }
@@ -440,6 +446,183 @@ class JoinerReconnectControllerTest {
                 { assertEquals(setOf(peerA, peerB), expired.map { it.peerId }.toSet()) },
             )
         }
+
+    // ── Calls ordered by their instant (#3673) ────────────────────────────────
+    //
+    // The fixture's clock reads 0, so a window opened at `at` expires at virtual `at + windowMs`.
+
+    /** A call for an ended membership arrives after the newer window opened, and changes nothing. */
+    @Test
+    fun `an older open is ignored while the held window is live`() =
+        runTest {
+            val ctrl = controller(backgroundScope)
+            val events = collect(ctrl)
+
+            ctrl.onPeerUnresponsive(peerA, at = 200L)
+            testScheduler.runCurrent()
+            ctrl.onPeerUnresponsive(peerA, at = 100L)
+            testScheduler.advanceTimeBy(150L + windowMs)
+            testScheduler.runCurrent()
+            val byOlderDeadline = events.map { it.normalised() }
+            testScheduler.advanceTimeBy(100L)
+            testScheduler.runCurrent()
+
+            assertAll(
+                { assertEquals(listOf(opened(200L)), byOlderDeadline, "the older open neither replaced nor expired it") },
+                { assertEquals(listOf(opened(200L), expired(200L)), events.map { it.normalised() }, "the held window expires at its own deadline") },
+            )
+        }
+
+    /** As above, with both opens launched before either runs: the older one is still the later to land. */
+    @Test
+    fun `two opens where the older lands last keep the newer window`() =
+        runTest {
+            val ctrl = controller(backgroundScope)
+            val events = collect(ctrl)
+
+            ctrl.onPeerUnresponsive(peerA, at = 200L)
+            ctrl.onPeerUnresponsive(peerA, at = 100L)
+            testScheduler.advanceTimeBy(250L + windowMs)
+            testScheduler.runCurrent()
+
+            assertEquals(listOf(opened(200L), expired(200L)), events.map { it.normalised() })
+        }
+
+    /**
+     * Once the held window has finished, an older `at` is not a stale call it must be protected from:
+     * it is what a wall clock that stepped back reports for the next drop. Refused, that drop would get
+     * no window, so nothing would ever expire its seat.
+     */
+    @Test
+    fun `an older open after a disarmed window opens one`() =
+        runTest {
+            val ctrl = controller(backgroundScope)
+            val events = collect(ctrl)
+
+            ctrl.onPeerUnresponsive(peerA, at = 200L)
+            testScheduler.runCurrent()
+            ctrl.onPeerRecovered(peerA, at = 300L)
+            testScheduler.runCurrent()
+            ctrl.onPeerUnresponsive(peerA, at = 100L)
+            testScheduler.advanceTimeBy(150L + windowMs)
+            testScheduler.runCurrent()
+
+            assertEquals(listOf(opened(200L), opened(100L), expired(100L)), events.map { it.normalised() })
+        }
+
+    @Test
+    fun `an older open after a resumed window opens one`() =
+        runTest {
+            val ctrl = controller(backgroundScope)
+            val token = ProvenResume(peerId = peerA, roomId = sessionId, key = keyA)
+
+            ctrl.onPeerUnresponsive(peerA, at = 200L)
+            testScheduler.runCurrent()
+            val first = ctrl.tryResume(token, at = 250L)
+            ctrl.onPeerUnresponsive(peerA, at = 100L)
+            testScheduler.runCurrent()
+            val second = ctrl.tryResume(token, at = 260L)
+
+            assertAll(
+                { assertEquals(ResumeResult.Success, first, "rig: the first window was spent on a resume") },
+                { assertEquals(ResumeResult.Success, second, "the next drop has a window of its own") },
+            )
+        }
+
+    /** A recovery older than the held window is about an earlier episode, and leaves it armed. */
+    @Test
+    fun `an older recovery leaves the window armed`() =
+        runTest {
+            val ctrl = controller(backgroundScope)
+            val events = collect(ctrl)
+
+            ctrl.onPeerUnresponsive(peerA, at = 200L)
+            testScheduler.runCurrent()
+            ctrl.onPeerRecovered(peerA, at = 100L)
+            testScheduler.advanceTimeBy(250L + windowMs)
+            testScheduler.runCurrent()
+
+            assertEquals(listOf(opened(200L), expired(200L)), events.map { it.normalised() })
+        }
+
+    /**
+     * A detector reports a recovery only after at least one poll past the drop it recovers from, so a
+     * recovery at the window's own instant is about the episode before it: a late frame's recovery,
+     * then a transport close at the same instant, whose two calls land in the other order.
+     */
+    @Test
+    fun `a recovery at the window's own instant leaves it armed`() =
+        runTest {
+            val ctrl = controller(backgroundScope)
+            val events = collect(ctrl)
+
+            ctrl.onPeerUnresponsive(peerA, at = 100L)
+            ctrl.onPeerRecovered(peerA, at = 100L)
+            testScheduler.advanceTimeBy(150L + windowMs)
+            testScheduler.runCurrent()
+
+            assertEquals(listOf(opened(100L), expired(100L)), events.map { it.normalised() })
+        }
+
+    /**
+     * An open at a live window's own instant is that episode again: the window is not re-armed or
+     * announced again, and keeps its deadline.
+     */
+    @Test
+    fun `an open at a live window's own instant is ignored`() =
+        runTest {
+            val ctrl = controller(backgroundScope)
+            val events = collect(ctrl)
+
+            ctrl.onPeerUnresponsive(peerA, at = 100L)
+            testScheduler.runCurrent()
+            ctrl.onPeerUnresponsive(peerA, at = 100L)
+            testScheduler.advanceTimeBy(150L + windowMs)
+            testScheduler.runCurrent()
+
+            assertEquals(listOf(opened(100L), expired(100L)), events.map { it.normalised() })
+        }
+
+    /**
+     * Once a window is spent, a drop at its instant opens one: a clock that did not move between two
+     * drops reports both at the same instant (`JoinerReconnectTest`'s repeated tears, on a fixed
+     * clock), so the room can return a second time.
+     */
+    @Test
+    fun `an open at a spent window's own instant opens one`() =
+        runTest {
+            val ctrl = controller(backgroundScope)
+            val token = ProvenResume(peerId = peerA, roomId = sessionId, key = keyA)
+
+            ctrl.onPeerUnresponsive(peerA, at = 100L)
+            testScheduler.runCurrent()
+            val first = ctrl.tryResume(token, at = 100L)
+            ctrl.onPeerUnresponsive(peerA, at = 100L)
+            testScheduler.runCurrent()
+            val second = ctrl.tryResume(token, at = 100L)
+
+            assertAll(
+                { assertEquals(ResumeResult.Success, first, "rig: the window was spent on a resume") },
+                { assertEquals(ResumeResult.Success, second, "the second drop has a window of its own") },
+            )
+        }
+
+    private fun kotlinx.coroutines.test.TestScope.collect(ctrl: JoinerReconnectController): MutableList<JoinerReconnectEvent> {
+        val events = mutableListOf<JoinerReconnectEvent>()
+        backgroundScope.launch { ctrl.events.collect { events += it } }
+        testScheduler.runCurrent()
+        return events
+    }
+
+    private fun opened(at: Long) = "opened($at)"
+
+    private fun expired(detectedAt: Long) = "expired($detectedAt)"
+
+    private fun JoinerReconnectEvent.normalised(): String = when (this) {
+        is JoinerReconnectEvent.WindowOpened -> opened(detectedAt)
+        is JoinerReconnectEvent.WindowExpired -> expired(detectedAt)
+        is JoinerReconnectEvent.Resumed -> "resumed"
+    }
 
     // ── Default constant ──────────────────────────────────────────────────────
 

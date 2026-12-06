@@ -68,6 +68,7 @@ class WarpContestedSettleTest {
                     strategy = ClaimStrategy.RingWithIntent(),
                     registry = sim.trackedEchoRegistry(id),
                     epoch = 0L,
+                    replicationClock = sim.virtualReplicationClock,
                 )
             },
         ) { sim ->

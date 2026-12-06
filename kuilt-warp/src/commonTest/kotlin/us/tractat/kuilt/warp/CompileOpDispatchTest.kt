@@ -11,6 +11,7 @@ import us.tractat.kuilt.core.InMemoryLoom
 import us.tractat.kuilt.core.InMemoryTag
 import us.tractat.kuilt.core.Pattern
 import us.tractat.kuilt.core.PeerId
+import us.tractat.kuilt.quilter.MonotonicMillis
 import us.tractat.kuilt.quilter.QuilterConfig
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import us.tractat.kuilt.test.assertAll
@@ -76,6 +77,7 @@ class CompileOpDispatchTest {
                 quilterConfig = COMPILE_CONFIG, clock = compileClock(testScheduler), strategy = ClaimStrategy.Ring,
                 registry = OpRegistry(), lazyFetch = lfC, target = Target.Jvm,
                 epoch = 0L,
+                replicationClock = MonotonicMillis { testScheduler.currentTime },
             )
             compilerNode.registerCompiler { source, target, _ -> fakeCompile(source, target) }
             val weakNode = WarpNode(
@@ -83,6 +85,7 @@ class CompileOpDispatchTest {
                 quilterConfig = COMPILE_CONFIG, clock = compileClock(testScheduler), strategy = ClaimStrategy.Ring,
                 registry = OpRegistry(), lazyFetch = lfW, target = Target.Jvm,
                 epoch = 0L,
+                replicationClock = MonotonicMillis { testScheduler.currentTime },
             )
 
             // Phase 1 — interpret: the weak node runs a task on the raw bobbin.
@@ -132,6 +135,7 @@ class CompileOpDispatchTest {
                 quilterConfig = COMPILE_CONFIG, clock = compileClock(testScheduler),
                 registry = OpRegistry(), // no lazyFetch ⇒ cannot fetch sources or publish variants
                 epoch = 0L,
+                replicationClock = MonotonicMillis { testScheduler.currentTime },
             )
             assertFailsWith<IllegalStateException> {
                 node.registerCompiler { source, _, _ -> source }

@@ -1,4 +1,4 @@
-@file:OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+@file:OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class, us.tractat.kuilt.identity.test.TestOnlyKeyScheme::class)
 
 package us.tractat.kuilt.session
 
@@ -32,7 +32,12 @@ import us.tractat.kuilt.core.SeamState
 import us.tractat.kuilt.core.Swatch
 import us.tractat.kuilt.core.fabric.Connection
 import us.tractat.kuilt.core.fabric.peerMesh
+import us.tractat.kuilt.identity.RevocationList
+import us.tractat.kuilt.identity.test.fakeKeyStore
+import us.tractat.kuilt.identity.test.fakePersonaCache
 import us.tractat.kuilt.liveness.HeartbeatConfig
+import us.tractat.kuilt.session.admit.AdmissionPolicy
+import us.tractat.kuilt.session.admit.HostAdmission
 import us.tractat.kuilt.session.partition.RoomId
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import us.tractat.kuilt.test.assertAll
@@ -94,7 +99,7 @@ class DrainingGenerationReconnectTest {
 
             h.hostRoom.roster.first { it.size == 1 }
             h.joinerRoom.roster.first { it.isNotEmpty() }
-            assertNotNull(h.joinerRoom.resumeToken)
+            assertNotNull(h.joinerRoom.roomId.value)
             assertEquals(1, h.dials(), "precondition: one base dial to join")
 
             val resumed = async {
@@ -111,9 +116,14 @@ class DrainingGenerationReconnectTest {
             assertTrue(h.reweaves() >= 1, "the roster drop must have started a re-weave (re-weaves: ${h.reweaves()})")
             assertEquals(1, h.dials(), "the first re-weave must have reused the draining generation")
             assertFalse(resumed.isCompleted, "nothing can have resumed over the dying generation")
-            assertTrue(
-                h.firstBase().deadBroadcasts >= 1,
-                "the rig fired: the Resume went out on the dying generation while its Torn was held",
+            // The rig fired: a resume flight began on the dying generation while its Torn was held,
+            // and is waiting there for a host the drained roster no longer lists. It sends nothing:
+            // a Resume goes to the host alone (#3165), so the old receipt — a frame broadcast into
+            // the dead generation — cannot exist any more.
+            assertAll(
+                { assertTrue(h.joinerRoom.hasPendingResume(), "a resume flight must be waiting on the dying generation") },
+                { assertEquals(1, h.joinerRoom.resumeFlightsStarted(), "exactly that one flight has begun") },
+                { assertEquals(0, h.firstBase().deadBroadcasts, "nothing may be broadcast into the dead generation") },
             )
 
             // The dying generation now tears.
@@ -141,7 +151,7 @@ class DrainingGenerationReconnectTest {
 
             h.hostRoom.roster.first { it.size == 1 }
             h.joinerRoom.roster.first { it.isNotEmpty() }
-            assertNotNull(h.joinerRoom.resumeToken)
+            assertNotNull(h.joinerRoom.roomId.value)
             assertEquals(1, h.dials(), "precondition: one base dial to join")
 
             val resumed = async {
@@ -151,14 +161,15 @@ class DrainingGenerationReconnectTest {
             h.cutFirstLink()
             runCurrent()
 
-            // The rig fired: the tear landed before the wait for Woven saw a value, so no Resume went
-            // out on the dying generation. Were it to land during the flight instead, that is the
-            // first test's interleaving, and this test would no longer pin `first { Woven }`.
+            // The rig fired: the tear landed before the wait for Woven saw a value, so no resume flight
+            // began on the dying generation — the one flight is the fresh generation's. Were it to land
+            // during the flight instead, that is the first test's interleaving (two flights), and this
+            // test would no longer pin `first { Woven }`.
             assertAll(
                 {
                     assertEquals(
-                        0,
-                        h.firstBase().deadBroadcasts,
+                        1,
+                        h.joinerRoom.resumeFlightsStarted(),
                         "the tear must land before the machine sees the dying generation Woven",
                     )
                 },
@@ -185,7 +196,7 @@ class DrainingGenerationReconnectTest {
 
             h.hostRoom.roster.first { it.size == 1 }
             h.joinerRoom.roster.first { it.isNotEmpty() }
-            assertNotNull(h.joinerRoom.resumeToken)
+            assertNotNull(h.joinerRoom.roomId.value)
 
             val resumed = async {
                 h.joinerRoom.events.first { it is MembershipEvent.Resumed || it is MembershipEvent.HostLost }
@@ -253,8 +264,10 @@ class DrainingGenerationReconnectTest {
             memberName = "table-7",
             scope = backgroundScope,
             clock = { Instant.fromEpochMilliseconds(0L) },
+            device = RoomDevice.of(fakeKeyStore(0), actAs = ActAs.Device),
             heartbeatConfig = config,
             roomId = RoomId("room-1"),
+            admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), fakePersonaCache()),
         ).also { it.start() }
 
         val clientId = PeerId("client")
@@ -283,6 +296,7 @@ class DrainingGenerationReconnectTest {
             memberName = "client",
             scope = backgroundScope,
             clock = { Instant.fromEpochMilliseconds(0L) },
+            device = RoomDevice.of(fakeKeyStore(1), actAs = ActAs.Device),
             heartbeatConfig = config,
             roomId = null,
             reweave = {

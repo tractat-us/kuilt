@@ -32,15 +32,17 @@ public class FakeLoom : Loom {
         TransportCapability(roles = emptySet(), availability = FabricAvailability.Available)
 
     override suspend fun weave(rendezvous: Rendezvous): FakeSeam =
-        when (rendezvous) {
-            is Rendezvous.New -> seam(rendezvous.pattern.sessionName)
-            is Rendezvous.Existing -> seam(rendezvous.tag.sessionName)
-        }
+        seam(
+            rendezvous.selfId ?: when (rendezvous) {
+                is Rendezvous.New -> PeerId(rendezvous.pattern.sessionName)
+                is Rendezvous.Existing -> PeerId(rendezvous.tag.sessionName)
+            },
+        )
 
-    private fun seam(displayName: String): FakeSeam =
+    private fun seam(selfId: PeerId): FakeSeam =
         FakeSeam(
-            selfId = PeerId(displayName),
-            initialPeers = setOf(PeerId(displayName)),
+            selfId = selfId,
+            initialPeers = setOf(selfId),
             initialState = SeamState.Woven,
         )
 }

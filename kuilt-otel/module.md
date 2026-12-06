@@ -21,14 +21,16 @@ Every signal is stored as a **CRDT**. Spans are full `SpanRecord` values in an
 Metrics are mergeable counters. Logs are an ordered append-only sequence.
 Merging the same saved snapshot again is idempotent: it does not add another copy.
 
-Retrying `export()` is different from merging a snapshot. A span write may land
-even when the call fails or is cancelled. Either way the call removes a freshly
-stamped span from memory, so a retry in the same process holds one copy, and with
-no retry that span is gone from memory. After a restart, recovery can read a landed
-write. Retrying the original unstamped span then mints a new stamp and adds another
-value with the same span id. Rollback affects live memory, not a write that already
-landed. Retrying a metric increment adds it again; a log record whose id was
-already exported is skipped.
+Retrying `export()` is different from merging a snapshot. A span shows in
+`snapshot()` only once its writes have landed, so a peer never holds a span the
+store might lack. A failed or cancelled export shows nothing and leaves nothing in
+memory, stamped or not, so the caller's retry is the span's only copy. (Earlier
+versions kept a failed export's unstamped or explicitly stamped span in memory,
+and the next write saved it.) A span write may still land after the call failed or
+was cancelled. After a restart, recovery can read it, and retrying the original
+unstamped span then mints a new stamp and adds another value with the same span
+id. Retrying a metric increment adds it again; a log record whose id was already
+exported is skipped.
 
 ## Quick start
 
@@ -77,14 +79,46 @@ Read `WarpTelemetry.health` to see whether each buffer is making progress. Logs 
 record counts (`ExporterHealth`); spans and metrics expose `PersistenceHealth` through
 observable `health` flows. Its `acknowledged` counter advances once a complete local
 persistence turn succeeds, even if that turn needs several store calls. Reads and calls
-that do no store IO do not advance it.
+that do no store IO do not advance it. For metrics a turn is one metric kind's write, so a
+`WarpMetricExporter.record` batch counts one turn per kind it touched. A batch the store
+partly refuses moves both `acknowledged` and `failed`.
 
 `failed` counts failed turns. `outstandingFailures` stays nonzero until the same work
 succeeds: a healthy sum write cannot hide a failing histogram, and a successful metric
-clear cannot prove writes work. A failed startup read or decode sets `recoveryFailed`
-for the instance's lifetime; `lastFailure` retains the latest cause after recovery.
+clear cannot prove writes work. A failed read or decode of saved state sets
+`recoveryFailed` for the instance's lifetime, whether it failed in `recover()` or when a
+later turn retried a refused read; `lastFailure` retains the latest cause after recovery.
+Bad bytes start the log and span buffers fresh. A store that refuses the read instead
+makes every log or span turn fail, and write nothing, until a later read succeeds. That
+keeps the records and spans on disk the read would have found. Log turns retry the read
+on a window that doubles up to 63 turns, so a long outage costs one store read per 64 log
+turns; `recover()` always reads. Span turns (`export`, `merge` and `clear`) retry on the
+same window, so a long outage reads the whole span blob once per 64 turns. A span turn that
+read stops, or that skips the read inside the window, counts in `failed`, and the first span
+write that lands resolves it. Metrics do the
+same for each metric kind on its own: a refused read of the histograms fails the
+histogram turns, and a batch's sums still write. Each kind retries its read on the same
+doubling window as the logs, counted in that kind's own turns, so a refused histogram read
+backs off the histograms alone and a turn that writes only sums spends none of it. A batch refused for an overflow spends one as well, since it would have read the kind; it still counts no turn on `health`. A
+skipped turn fails exactly as a refused read does. A metric exporter nobody recovered reads
+each kind before its first write.
+
+The span clock is counted as its own work. While the store refuses the clock's read, a span
+turn still saves its span, without a causal stamp, and skips the clock. Its turns retry
+the clock's read on the same doubling window, and a turn inside the window skips the read
+and counts as a refused one would. That turn counts
+twice: `acknowledged` for the span and `failed` for the clock. A clock refused forever
+therefore keeps `outstandingFailures` above zero however many spans land. The first turn
+that writes the clock clears those failures, unless that turn wanted a stamp the clock
+could not give. A clock with no stamps left (`ClockTick.Exhausted`) is that case: each
+export that wanted a stamp saves its span without one and counts a clock failure, though
+the clock's write lands. A clear, or a span that carries its own stamp, wants no stamp, so
+it is not counted, and its clock write clears those failures. A refused clock write fails
+the whole turn, since the span write comes after it and is never made.
 A failed turn may still have saved its data, and a cancelled turn counts as neither
-acknowledged nor failed. These are local persistence signals, not confirmation of delivery to a backend.
+acknowledged nor failed; a cancelled metric batch keeps the turns of the kinds it had
+already written. "Cancelled" means the caller was cancelled. When the store cancels
+its own call instead, say on its own timeout, a log turn counts as `failed`. These are local persistence signals, not confirmation of delivery to a backend.
 The combined getter reads each exporter in turn, so it is not an atomic snapshot
 across signals during concurrent activity.
 
@@ -113,12 +147,98 @@ interface with a crash-safe implementation per platform. It lives in its own mod
 **`kuilt-store`**, because a durable key→bytes store has nothing to do with telemetry;
 see that module's documentation for the durability contract and the four backends.
 
+## kuilt-otel on a server
+
+On a phone, kuilt-otel is the safety net for a train tunnel. A server rarely loses
+its network. It does crash, restart and get redeployed, and a deploy can take the
+last few seconds of metrics with it. On a server kuilt-otel plays a smaller part:
+a copy of your metrics on disk, kept beside the OpenTelemetry SDK you already run.
+That copy survives the restart and reaches the collector later.
+
+It is not where a busy server should count each request. The SDK already does that
+in memory, cheaply. Let the SDK add up the numbers, and let kuilt keep what the SDK
+hands over. `KuiltMetricExporter`, in `kuilt-otel-sdk`, is the bridge between the two.
+
+### The promise, and what it costs
+
+`WarpMetricExporter` returns `MetricExportResult.Success` only once the update is
+**durably written** to its `DurableStore`. That is the whole contract. It says
+nothing about the collector, which hears about the update on a later drain.
+
+The result says what a retry may send. A `Refused` is an overflow: the whole call
+was refused before anything was applied, and the same call may be refused again until
+that series is cleared or evicted. A
+`Partial` lists in `uncounted` exactly the updates of a metric kind the store would
+not let it read. Those were not applied, so recording just that list again counts
+each once. Every other update of a `Partial` was counted. A refused write means
+"not yet on disk", not "not counted": the change stays in memory and the next
+successful write of that kind carries it, so retrying it counts it twice.
+
+A `merge*` call or `clear()` returns a plain `MetricWriteResult`, `Success` or
+`Failure(cause)`. A merge is a join and a clear a delete, so calling either again is
+always safe.
+
+The promise has a price. Each write re-encodes every series of its kind. A single
+call such as `incrementSum` is one write. Hand many changes over at once with
+`WarpMetricExporter.record`, a list of `MetricUpdate`s, and you pay one write per
+metric kind the list touches, under the same promise (#3284). `KuiltMetricExporter`
+records each SDK export that way, so an export of N counter points is one write of
+the sums, not N. Every UpDownCounter series is still in every export, moved or not.
+That is why kuilt-otel belongs behind
+the SDK's periodic reader, which hands it one batch every few seconds, and not in
+a request's hot path.
+
+### What a collector receives
+
+A number can travel two ways: as a running total since the start, or as the change
+since the last report. OpenTelemetry calls this choice *temporality*, and the two
+values are **cumulative** and **delta**. kuilt takes counter deltas in and sends
+totals out.
+
+Going in, `KuiltMetricExporter` asks the SDK for delta temporality on counters,
+because `incrementSum` *adds* what it is given; a running total would be added again
+on every collection. It asks for cumulative on UpDownCounters, which become gauges:
+a gauge holds a level, and a delta would store the change since the last collection
+instead. Gauges and histograms stay delta. A sum that arrives the other way, from a
+reader that picks its own temporality, is dropped with a warning. The SDK sets
+temporality per reader, so registering the bridge on a reader of its own leaves your
+existing OTLP exporter as it was.
+
+Going out, `WarpOtlpBridge.drain` renders each series from its CRDT, and the OTLP
+encoders in `kuilt-otel-otlp` (JSON and protobuf alike) put it on the wire like this:
+
+| `MetricKind` | Stored as | OTLP point | Temporality |
+|---|---|---|---|
+| `SUM`, `incrementSum` | `GCounter` | monotonic `Sum`, integer | cumulative |
+| `SUM`, `incrementSumDouble` | `GCounterDouble` | monotonic `Sum`, double | cumulative |
+| `GAUGE` | `LWWRegister<Double>` | `Gauge` | none — a level |
+| `CARDINALITY` | `HyperLogLog` | `Gauge`, the integer estimate | none — a level |
+| `EXPONENTIAL_HISTOGRAM` | `DDSketch` | `ExponentialHistogram` | cumulative |
+
+A collector should expect four things of those points:
+
+- **The start time is zero.** Sums and histograms carry `startTimeUnixNano = 0`,
+  OTLP's "unknown start", so nothing on the wire marks where a series began.
+- **The time is the drain's, not the update's.** Every point is stamped with the
+  bridge's clock when the drain runs.
+- **An unchanged series is not re-sent.** A drain sends a series only when its value
+  differs from the last one the edge recorded for it. A steady total produces no new
+  points, and a gap between points does not mean a gap in counting.
+- **A total already includes every peer it has merged.** A `GCounter` adds up each
+  replica's own slot, so two replicas that gossip their metrics and drain the same
+  series both send the combined total. Adding their totals together counts the shared
+  increments twice.
+
+If you implement `OtlpEdge` yourself, the same rules apply: `MetricPoint.Sum`,
+`MetricPoint.DoubleSum` and `MetricPoint.ExponentialHistogram` are running totals,
+so send them as cumulative.
+
 ## What's here
 
 | Type | What it does |
 |---|---|
 | `WarpSpanExporter` | Span buffer of full `SpanRecord` values (ORSet). Snapshot merge is idempotent; export retries can mint another causal stamp. |
-| `WarpMetricExporter` | CRDT-backed metric buffer: sums (GCounter), gauges (LWWRegister), cardinality (HyperLogLog). |
+| `WarpMetricExporter` | CRDT-backed metric buffer: sums (GCounter, GCounterDouble), gauges (LWWRegister), cardinality (HyperLogLog), exponential histograms (DDSketch). `Success` means durably written. |
 | `WarpLogRecordExporter` | CRDT-backed log buffer (Rga). Ordered, idempotent export + merge. |
 | `WarpTelemetry` | Facade that composes all exporters under one surface. |
 | `WarpTelemetry.clear` | The supported reset: empties every signal's buffer and its persisted state on a **live** instance — no restart, no per-platform directory delete. Logs and spans suppress what they drop, so a peer cannot re-merge it back; metrics forget only locally (a monotonic join has no merge-safe forget). |
@@ -129,15 +249,12 @@ see that module's documentation for the durability contract and the four backend
 | `SpanRecord` | OTLP-shaped span data model. |
 | `LogRecord` | OTLP-shaped log-record data model with optional trace correlation. |
 | `MetricKey` | Identity of one metric time series (name + kind + label set). |
-| `MetricKind` | SUM / GAUGE / CARDINALITY. |
+| `MetricKind` | SUM / GAUGE / CARDINALITY / EXPONENTIAL_HISTOGRAM. |
 | `ExportResult` | Typed result of span/log `export()` / `merge()`. |
-| `MetricExportResult` | Typed result of metric mutations. |
+| `MetricExportResult` | Typed result of `record` and the single-point metric mutators: `Success`, `Refused` (an overflow; nothing applied), or `Partial`, whose `uncounted` is exactly the updates a retry may send again. |
+| `MetricWriteResult` | Typed result of the idempotent `merge*` calls and metric `clear()`: `Success` or `Failure(cause)`. |
 | `BufferPolicy` | Span/log bounded-buffer eviction strategy (spans log each drop; log records count them on `ExporterHealth`). |
 | `MetricBufferPolicy` | Metric bounded-buffer eviction strategy (always logs what it drops). |
-
-## Deferred (follow-up PRs)
-
-- **Histogram metrics** — DDSketch or t-digest for merge-able quantile estimates.
 
 ## Honest limits
 
@@ -159,7 +276,8 @@ see that module's documentation for the durability contract and the four backend
   duration (a counter compresses losslessly).
 - **For logs, the total settles on the export path and still grows on the gossip path.**
   `WarpLogRecordExporter` persists its op-log in segments of `DEFAULT_LOG_SEGMENT_OPS`
-  operations, so one export rewrites one segment rather than the whole log; it then
+  operations, so one export rewrites one segment rather than the whole log (the exception
+  follows a refused merge, below); it then
   periodically drops everything outside the retained window from memory and deletes any
   sealed segment that durably written suppression state fully covers. A device fed only by its own
   `WarpLogRecordExporter.export` calls therefore holds O(`DEFAULT_MAX_LOG_RECORDS`) ops and
@@ -172,13 +290,16 @@ see that module's documentation for the durability contract and the four backend
   is suppressed by an explicit compaction record instead. *In memory* that is one bodiless
   `(id -> id)` pair per element. *On disk it is not bodiless at all:* nothing prunes a
   compaction record, so a segment carrying one is pinned, and a pinned segment is retained
-  **entire** — every record it holds, bodies included, permanently. Two shapes reach it. A
+  **entire** — every record it holds, bodies included, permanently. Three shapes reach it. A
   sealed segment that happened to be active when a pass minted one keeps its full
   `DEFAULT_LOG_SEGMENT_OPS` operations (~123 KB at the defaults) forever. And
-  `WarpLogRecordExporter.merge` persists the peer's op-log verbatim under a key of its own,
+  `WarpLogRecordExporter.merge` persists the remote's op-log verbatim under a key of its own,
   so merging from a peer that has itself windowed a foreign author's records — which is any
   peer in a steady-state mesh — pins that peer's whole log: megabytes per merge at the
-  default `DEFAULT_MAX_LOG_RECORDS`. So the gossip path is growth, not a bound, and a replica
+  default `DEFAULT_MAX_LOG_RECORDS`. And the first merge after a failed one persists this
+  replica's whole merged log instead of the remote's, so the stranded ops reach disk. Until
+  that merge lands, a local export of one of the stranded records persists the same whole log
+  first, pinned on the same terms. So the gossip path is growth, not a bound, and a replica
   that gossips accumulates it for as long as the process lives. Bounding it needs the same
   causal-stability argument tombstone collection does; consolidation — rewriting a pinned
   segment's compaction record forward so the segment can go — was considered and declined,

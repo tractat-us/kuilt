@@ -17,6 +17,7 @@ import us.tractat.kuilt.crdt.GCounter
 import us.tractat.kuilt.crdt.Patch
 import us.tractat.kuilt.crdt.ReplicaId
 import us.tractat.kuilt.liveness.HeartbeatConfig
+import us.tractat.kuilt.quilter.MonotonicMillis
 import us.tractat.kuilt.quilter.QuilterConfig
 import us.tractat.kuilt.raft.LeadershipLostException
 import us.tractat.kuilt.raft.LogEntry
@@ -70,7 +71,7 @@ class HeddleControlPlaneTest {
         val sink = RecordingSink()
         val plane = HeddleControlPlane(
             raft = fake, self = ReplicaId("solo"), scope = backgroundScope,
-            sink = sink, membership = NO_REMONITOR, barrier = NO_BARRIER, initial = EntitlementLedger.ZERO, incarnation = "boot-1",
+            sink = sink, membership = NO_REMONITOR, gateMoved = {}, barrier = NO_BARRIER, initial = EntitlementLedger.ZERO, incarnation = "boot-1",
         )
         val c = GroupId("c")
         val eA = AttachmentId("eA")
@@ -223,14 +224,14 @@ class HeddleControlPlaneTest {
         val holder = ReplicaId("acme")
 
         // Incarnation A mints 100.
-        val a = HeddleControlPlane(fake, ReplicaId("solo"), backgroundScope, durable, NO_REMONITOR, NO_BARRIER, EntitlementLedger.ZERO, "boot-A")
+        val a = HeddleControlPlane(fake, ReplicaId("solo"), backgroundScope, durable, NO_REMONITOR, NO_BARRIER, {}, EntitlementLedger.ZERO, "boot-A")
         assertIs<ControlOutcome.Applied>(a.submit(ControlCommand.Mint(root, holder, 100L)))
         assertEquals(100L, durable.snapshot().mintedTotal())
 
         // "Restart": a fresh control plane with a FRESH injected incarnation over the same log/ledger,
         // replaying the committed log, then minting 40. A reused incarnation would regenerate `#0` and
         // max-collide the 40 into the 100 (a lost mint); a fresh incarnation keeps them distinct.
-        val b = HeddleControlPlane(fake, ReplicaId("solo"), backgroundScope, durable, NO_REMONITOR, NO_BARRIER, EntitlementLedger.ZERO, "boot-B")
+        val b = HeddleControlPlane(fake, ReplicaId("solo"), backgroundScope, durable, NO_REMONITOR, NO_BARRIER, {}, EntitlementLedger.ZERO, "boot-B")
         runCurrent() // let B replay the committed mint
         assertIs<ControlOutcome.Applied>(b.submit(ControlCommand.Mint(root, holder, 40L)))
         assertEquals(140L, durable.snapshot().mintedTotal(), "the second mint must not collide with the first")
@@ -253,7 +254,7 @@ class HeddleControlPlaneTest {
             entry
         }
         val sink = RecordingSink()
-        val plane = HeddleControlPlane(fake, ReplicaId("solo"), backgroundScope, sink, NO_REMONITOR, NO_BARRIER, EntitlementLedger.ZERO, "boot-3")
+        val plane = HeddleControlPlane(fake, ReplicaId("solo"), backgroundScope, sink, NO_REMONITOR, NO_BARRIER, {}, EntitlementLedger.ZERO, "boot-3")
 
         val outcome = plane.submit(ControlCommand.Mint(root, ReplicaId("acme"), 100L))
         assertIs<ControlOutcome.Applied>(outcome)
@@ -271,7 +272,7 @@ class HeddleControlPlaneTest {
             val fake = FakeRaftNode(selfId = NodeId("solo"), initialRole = RaftRole.Leader)
             val sink = RecordingSink()
             val plane = HeddleControlPlane(
-                fake, ReplicaId("solo"), backgroundScope, sink, NO_REMONITOR, NO_BARRIER,
+                fake, ReplicaId("solo"), backgroundScope, sink, NO_REMONITOR, NO_BARRIER, {},
                 EntitlementLedger.ZERO, "boot-one-root",
             )
             val acme = ReplicaId("acme")
@@ -327,7 +328,7 @@ class HeddleControlPlaneTest {
             val fake = FakeRaftNode(selfId = NodeId("solo"), initialRole = RaftRole.Leader)
             val sink = RecordingSink()
             val plane = HeddleControlPlane(
-                fake, ReplicaId("solo"), backgroundScope, sink, NO_REMONITOR, NO_BARRIER,
+                fake, ReplicaId("solo"), backgroundScope, sink, NO_REMONITOR, NO_BARRIER, {},
                 twoRooted, "boot-two-rooted",
             )
             // Neither incumbent is privileged, and neither is a third root. Submitted outside
@@ -367,7 +368,7 @@ class HeddleControlPlaneTest {
     fun submitTimeoutSurfacesLeaderCrash() = runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
         val fake = FakeRaftNode(selfId = NodeId("solo"), initialRole = RaftRole.Leader)
         fake.proposeBehavior = { awaitCancellation() } // a forwarded proposal that never commits (leader crash)
-        val plane = HeddleControlPlane(fake, ReplicaId("solo"), backgroundScope, RecordingSink(), NO_REMONITOR, NO_BARRIER, EntitlementLedger.ZERO, "boot-4")
+        val plane = HeddleControlPlane(fake, ReplicaId("solo"), backgroundScope, RecordingSink(), NO_REMONITOR, NO_BARRIER, {}, EntitlementLedger.ZERO, "boot-4")
         assertFailsWith<TimeoutCancellationException> {
             plane.submit(ControlCommand.Mint(root, ReplicaId("acme"), 100L), timeout = 1.seconds)
         }
@@ -386,7 +387,7 @@ class HeddleControlPlaneTest {
         val clock: () -> Instant = { Instant.fromEpochMilliseconds(testScheduler.currentTime) }
 
         val governed = backgroundScope.heddleGoverned(
-            seam = seam, self = self, raft = counting, root = root, clock = clock, config = config(seed = 7),
+            seam = seam, self = self, raft = counting, root = root, clock = clock, replicationClock = MonotonicMillis { testScheduler.currentTime }, config = config(seed = 7),
             incarnation = "boot-msg", epoch = 0L,
         )
 
@@ -436,7 +437,7 @@ class HeddleControlPlaneTest {
         val self = ReplicaId(seam.selfId.value)
         val governed = backgroundScope.heddleGoverned(
             seam = seam, self = self, raft = fake, root = root,
-            clock = { Instant.fromEpochMilliseconds(testScheduler.currentTime) }, config = config(seed = 9),
+            clock = { Instant.fromEpochMilliseconds(testScheduler.currentTime) }, replicationClock = MonotonicMillis { testScheduler.currentTime }, config = config(seed = 9),
             incarnation = "boot-revoke", epoch = 0L,
         )
         assertEquals(RevocationOutcome.NotShipped, governed.revocation.revoke(self, root))
@@ -449,7 +450,7 @@ class HeddleControlPlaneTest {
     @Test
     fun prepareConflictingRecordIsRefusedNotSilentlyApplied() = runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
         val fake = FakeRaftNode(selfId = NodeId("solo"), initialRole = RaftRole.Leader)
-        val plane = HeddleControlPlane(fake, ReplicaId("solo"), backgroundScope, RecordingSink(), NO_REMONITOR, NO_BARRIER, EntitlementLedger.ZERO, "boot-prep")
+        val plane = HeddleControlPlane(fake, ReplicaId("solo"), backgroundScope, RecordingSink(), NO_REMONITOR, NO_BARRIER, {}, EntitlementLedger.ZERO, "boot-prep")
         val id = AttachmentId("e")
         val rec = AttachmentRecord(id, root, GroupId("c"), Weight.ONE)
         val differentRec = AttachmentRecord(id, GroupId("otherParent"), GroupId("c"), Weight.ONE)
@@ -470,7 +471,7 @@ class HeddleControlPlaneTest {
     @Test
     fun activateAndCloseOfMissingOrRetiredEdgeAreRefused() = runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
         val fake = FakeRaftNode(selfId = NodeId("solo"), initialRole = RaftRole.Leader)
-        val plane = HeddleControlPlane(fake, ReplicaId("solo"), backgroundScope, RecordingSink(), NO_REMONITOR, NO_BARRIER, EntitlementLedger.ZERO, "boot-refuse")
+        val plane = HeddleControlPlane(fake, ReplicaId("solo"), backgroundScope, RecordingSink(), NO_REMONITOR, NO_BARRIER, {}, EntitlementLedger.ZERO, "boot-refuse")
         val unknown = AttachmentId("never-prepared")
 
         // Activate/Close of an edge the projection has never seen: refused, not applied.
@@ -497,6 +498,35 @@ class HeddleControlPlaneTest {
     }
 
     // ═══════════════════════════════════════════════════════════════════════════
+    // #3198: a governed Retire is gated on CLOSING in log order, whatever the ledger's own
+    // `retire` admits. The ledger may retire an unused PREPARED edge; a logged Retire over one
+    // was refused before that, and must stay refused, or two builds decide one index differently.
+    // ═══════════════════════════════════════════════════════════════════════════
+    @Test
+    fun aGovernedRetireOfAPreparedEdgeIsRefused() = runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+        val fake = FakeRaftNode(selfId = NodeId("solo"), initialRole = RaftRole.Leader)
+        val sink = RecordingSink()
+        val plane = HeddleControlPlane(fake, ReplicaId("solo"), backgroundScope, sink, NO_REMONITOR, NO_BARRIER, {}, EntitlementLedger.ZERO, "boot-prepared")
+        val prepared = AttachmentId("prepared")
+        val active = AttachmentId("active")
+        assertIs<ControlOutcome.Applied>(plane.submit(ControlCommand.Prepare(AttachmentRecord(prepared, root, GroupId("p"), Weight.ONE))))
+        assertIs<ControlOutcome.Applied>(plane.submit(ControlCommand.Prepare(AttachmentRecord(active, root, GroupId("a"), Weight.ONE))))
+        assertIs<ControlOutcome.Applied>(plane.submit(ControlCommand.Activate(active)))
+        val before = plane.projectionSnapshot()
+
+        val retirePrepared = plane.submit(ControlCommand.Retire(prepared, witness = null))
+        val retireActive = plane.submit(ControlCommand.Retire(active, witness = null))
+        assertAll(
+            { assertEquals(Lifecycle.PREPARED, before.lifecycle(prepared), "the rig: the edge is PREPARED in log order") },
+            { assertEquals(Lifecycle.ACTIVE, before.lifecycle(active), "the rig: the edge is ACTIVE in log order") },
+            { assertIs<ControlConflict.Refused>(assertIs<ControlOutcome.Conflict>(retirePrepared).conflict) },
+            { assertIs<ControlConflict.Refused>(assertIs<ControlOutcome.Conflict>(retireActive).conflict) },
+            { assertEquals(Lifecycle.PREPARED, plane.projectionSnapshot().lifecycle(prepared), "the refused retire left the projection PREPARED") },
+            { assertEquals(Lifecycle.PREPARED, sink.snapshot().lifecycle(prepared), "no RETIRED patch reached the data plane") },
+        )
+    }
+
+    // ═══════════════════════════════════════════════════════════════════════════
     // FIX 1: governed retire's advisory drain gate — a drained CLOSING edge retires;
     // a non-drained edge is refused LOCALLY (retiring it would strand entitlement).
     // ═══════════════════════════════════════════════════════════════════════════
@@ -508,7 +538,7 @@ class HeddleControlPlaneTest {
         val self = ReplicaId(seam.selfId.value)
         val governed = backgroundScope.heddleGoverned(
             seam = seam, self = self, raft = fake, root = root,
-            clock = { Instant.fromEpochMilliseconds(testScheduler.currentTime) }, config = config(seed = 11),
+            clock = { Instant.fromEpochMilliseconds(testScheduler.currentTime) }, replicationClock = MonotonicMillis { testScheduler.currentTime }, config = config(seed = 11),
             incarnation = "boot-retire", epoch = 0L,
         )
         assertIs<ControlOutcome.Applied>(governed.enroll(self))
@@ -661,7 +691,7 @@ class HeddleControlPlaneTest {
         val p3 = ReplicaId("p3")
         val plane = HeddleControlPlane(
             raft = fake, self = p3, scope = backgroundScope, sink = sink, membership = NO_REMONITOR,
-            barrier = ControlBarrierSink { edge -> sink.snapshot().baseFinalsOn(edge, p3) },
+            gateMoved = {}, barrier = ControlBarrierSink { edge -> sink.snapshot().baseFinalsOn(edge, p3) },
             initial = EntitlementLedger.ZERO, incarnation = "boot-reloc-gate",
         )
         val child = GroupId("g")
@@ -723,7 +753,7 @@ class HeddleControlPlaneTest {
         val sink = RecordingSink()
         val plane = HeddleControlPlane(
             raft = fake, self = solo, scope = backgroundScope, sink = sink, membership = NO_REMONITOR,
-            barrier = NO_BARRIER, initial = EntitlementLedger.ZERO, incarnation = "boot-ack-gate",
+            gateMoved = {}, barrier = NO_BARRIER, initial = EntitlementLedger.ZERO, incarnation = "boot-ack-gate",
         )
         val edge = AttachmentId("e")
         assertIs<ControlOutcome.Applied>(plane.submit(ControlCommand.Enroll(solo)))
@@ -774,7 +804,7 @@ class HeddleControlPlaneTest {
         val self = ReplicaId(seam.selfId.value)
         val governed = backgroundScope.heddleGoverned(
             seam = seam, self = self, raft = fake, root = root,
-            clock = { Instant.fromEpochMilliseconds(testScheduler.currentTime) }, config = config(seed = 13),
+            clock = { Instant.fromEpochMilliseconds(testScheduler.currentTime) }, replicationClock = MonotonicMillis { testScheduler.currentTime }, config = config(seed = 13),
             incarnation = "boot-reconcile-fence", epoch = 0L,
         )
         val outcome = governed.reconcile(GroupId("anything"))
@@ -806,7 +836,7 @@ class HeddleControlPlaneTest {
         val self = ReplicaId(seam.selfId.value)
         val governed = backgroundScope.heddleGoverned(
             seam = seam, self = self, raft = fake, root = root,
-            clock = { Instant.fromEpochMilliseconds(testScheduler.currentTime) }, config = config(seed = 17),
+            clock = { Instant.fromEpochMilliseconds(testScheduler.currentTime) }, replicationClock = MonotonicMillis { testScheduler.currentTime }, config = config(seed = 17),
             incarnation = "boot-neutral-stale", epoch = 0L,
         )
 
@@ -838,8 +868,8 @@ class HeddleControlPlaneTest {
     // #1752: the scheduler's seat bump, end to end, and the policy actually reading
     // what it wrote. The first generation under a parent that has never run is seated
     // at the origin, which IS that parent's virtual-time origin. A LATER joiner is
-    // seated at the front it is joining — as an exact Rational, since a Gauge floor
-    // never has to be rounded to ⌈V⌉ (§7.2, #1688) — and is then *scheduled* from
+    // seated at the front it is joining — on its own grid of ticks, rounded up once
+    // (§7.2, #1688, #3313) — and is then *scheduled* from
     // there, which is the half a gauge-blind read path would get wrong.
     // ═══════════════════════════════════════════════════════════════════════════
     @Test
@@ -850,7 +880,7 @@ class HeddleControlPlaneTest {
         val self = ReplicaId(seam.selfId.value)
         val governed = backgroundScope.heddleGoverned(
             seam = seam, self = self, raft = fake, root = root,
-            clock = { Instant.fromEpochMilliseconds(testScheduler.currentTime) }, config = config(seed = 19),
+            clock = { Instant.fromEpochMilliseconds(testScheduler.currentTime) }, replicationClock = MonotonicMillis { testScheduler.currentTime }, config = config(seed = 19),
             incarnation = "boot-neutral-origin", epoch = 0L,
         )
         assertIs<ControlOutcome.Applied>(governed.enroll(self))
@@ -858,42 +888,41 @@ class HeddleControlPlaneTest {
         // origin-read joiner would claim, so the last phase below can tell the two reads apart.
         assertIs<ControlOutcome.Applied>(governed.mint(self, 200L))
 
-        // The first generation. Scheduled with nothing advertised, so the seat bump runs but no
-        // grant does — the stored gauge is the seat itself, not a later `delegate` checkpoint.
+        // The first generation. Scheduled with nothing advertised, the call has nothing to grant,
+        // so it writes nothing: a seat lands only with the grant it was taken for (#3353).
         val first = AttachmentId("first")
         assertNull(governed.parentVirtualTime(root), "a parent with no active children has no front")
         assertIs<ControlOutcome.Applied>(governed.prepare(AttachmentRecord(first, root, GroupId("leaf"), Weight.ONE)))
         assertIs<ControlOutcome.Applied>(governed.activate(first))
-        governed.schedule(root)
-        assertEquals(
-            Gauge(Rational.ZERO, folded = 0L),
-            governed.ledger.value.gauge(first),
-            "the first generation is seated at the parent's origin — there was no front to join",
-        )
+        assertEquals(ScheduleOutcome.NothingToDelegate, governed.schedule(root), "nothing is advertised yet")
+        assertNull(governed.ledger.value.gauge(first), "an idle schedule writes no seat")
 
-        // Now let it render service, so the parent's front advances past the origin.
+        // Every `delegate` checkpoint writes the gross position at the new issuance with that
+        // issuance as its fold, so `ticks − folded · 16` reads back the seat, in ticks, whatever has
+        // been granted since. The positions here stay far below 2⁶³, so the low word is the whole.
+        fun seatOf(edge: AttachmentId): Long {
+            val gauge = assertNotNull(governed.ledger.value.gauge(edge), "${edge.value} is seated")
+            check(gauge.ticksHigh == 0L) { "the rig: a position this small has no high word" }
+            return gauge.ticksLow - gauge.folded * 16L
+        }
+
+        // Now let it render service, so the parent's front advances past the origin. Its first grant
+        // seats it, at the parent's origin: there was no front to join.
         governed.advertise(first, Demand(targetOutstanding = 100L, maximumUsefulGrant = 100L))
         governed.schedule(root)
         assertEquals(100L, governed.ledger.value.edge(first)?.issued, "first runs to its target")
+        assertEquals(0L, seatOf(first), "the first generation is seated at the parent's origin")
         val front = assertNotNull(governed.parentVirtualTime(root))
         assertTrue(front > Rational.ZERO, "the parent has rendered service, so its front has advanced, was $front")
 
-        // A second generation joins. It is unseated until the scheduler bumps it, and the bump takes
-        // the front with the joiner itself excluded — which, `first` being the only other active
-        // edge, is exactly `first`'s virtual service at that moment. Again scheduled with nothing
-        // newly advertised for it, so the gauge read back is the seat and not a checkpoint.
+        // A second generation joins. It is unseated until a grant at the parent seats it, and the
+        // seat takes the front with the joiner itself excluded — which, `first` being the only other
+        // active edge, is exactly `first`'s virtual service at that moment.
         val second = AttachmentId("second")
         assertIs<ControlOutcome.Applied>(governed.prepare(AttachmentRecord(second, root, GroupId("leaf2"), Weight.ONE)))
         assertIs<ControlOutcome.Applied>(governed.activate(second))
         assertNull(governed.ledger.value.gauge(second), "a freshly activated edge carries no seat yet")
-
         val joiningFront = assertNotNull(governed.ledger.value.virtualService(first))
-        governed.schedule(root)
-        assertEquals(
-            Gauge(joiningFront, folded = 0L),
-            governed.ledger.value.gauge(second),
-            "a joiner is seated at the front it is joining, exactly — never at 0, and never at a rounded ⌈V⌉",
-        )
 
         // And the policy reads that seat. Both siblings now compete at equal weight for the last
         // 100 units. Seated level they interleave and `first` takes about half; a read path blind
@@ -903,6 +932,11 @@ class HeddleControlPlaneTest {
         governed.advertise(first, hungrier)
         governed.advertise(second, hungrier)
         governed.schedule(root)
+        assertEquals(
+            onTheUnitGrid(joiningFront),
+            seatOf(second),
+            "a joiner is seated at the front it is joining, exactly — never at 0, and never at a rounded ⌈V⌉",
+        )
         assertTrue(
             assertNotNull(governed.ledger.value.edge(first)).issued > 100L,
             "first must win some of the last round — a gauge-blind read would give it all to second " +
@@ -931,7 +965,7 @@ class HeddleControlPlaneTest {
     fun twoProposersOfOneIdAreOrderedFirstWinsAndDoNotStarveTheChild() = runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
         val fake = FakeRaftNode(selfId = NodeId("solo"), initialRole = RaftRole.Leader)
         val plane = HeddleControlPlane(
-            fake, ReplicaId("solo"), backgroundScope, RecordingSink(), NO_REMONITOR, NO_BARRIER, EntitlementLedger.ZERO, "boot-two-fronts",
+            fake, ReplicaId("solo"), backgroundScope, RecordingSink(), NO_REMONITOR, NO_BARRIER, {}, EntitlementLedger.ZERO, "boot-two-fronts",
         )
         val id = AttachmentId("contested")
         val child = GroupId("c")
@@ -994,7 +1028,7 @@ class HeddleControlPlaneTest {
         val fake = FakeRaftNode(selfId = NodeId("solo"), initialRole = RaftRole.Leader)
         val sink = RecordingSink()
         val plane = HeddleControlPlane(
-            fake, ReplicaId("solo"), backgroundScope, sink, NO_REMONITOR, NO_BARRIER, EntitlementLedger.ZERO, "boot-1717",
+            fake, ReplicaId("solo"), backgroundScope, sink, NO_REMONITOR, NO_BARRIER, {}, EntitlementLedger.ZERO, "boot-1717",
         )
 
         assertIs<ControlOutcome.Applied>(plane.submit(ControlCommand.Mint(root, ReplicaId("acme"), 100L)))
@@ -1030,6 +1064,59 @@ class HeddleControlPlaneTest {
         )
     }
 
+    /**
+     * `gateMoved` is the only wake a governed `awaitReserve` gets when its gate opens with no ledger
+     * change, as on a restarted peer whose holdings merged in before its enroll applied (#3807). So it
+     * fires once for each of the three moves (this run's enroll opening the gate, its depart closing
+     * it, an unreadable entry latching it) and on no act that leaves the gate where it was. The hook
+     * records the gate it reads, which shows it runs after the apply that moved it.
+     */
+    @Test
+    fun gateMovedFiresOnceForEachMoveOfTheGateAndOnNothingElse() = runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+        val fake = FakeRaftNode(selfId = NodeId("solo"), initialRole = RaftRole.Leader)
+        val self = ReplicaId("solo")
+        val acme = ReplicaId("acme")
+        val seen = mutableListOf<GateClosed.Reason?>()
+        lateinit var plane: HeddleControlPlane
+        plane = HeddleControlPlane(
+            fake, self, backgroundScope, RecordingSink(), NO_REMONITOR, NO_BARRIER,
+            { seen += plane.writeGateClosedBecause }, EntitlementLedger.ZERO, "boot-gate-moved",
+        )
+        fun moves(): List<GateClosed.Reason?> = seen.toList()
+
+        assertIs<ControlOutcome.Applied>(plane.submit(ControlCommand.Mint(root, acme, 100L)))
+        assertIs<ControlOutcome.Applied>(plane.submit(ControlCommand.Enroll(acme)))
+        val beforeEnroll = moves()
+        assertIs<ControlOutcome.Applied>(plane.submit(ControlCommand.Enroll(self)))
+        val afterEnroll = moves()
+        assertIs<ControlOutcome.Applied>(plane.submit(ControlCommand.Enroll(self)))
+        assertIs<ControlOutcome.Applied>(plane.submit(ControlCommand.Mint(root, acme, 50L)))
+        val whileOpen = moves()
+        assertIs<ControlOutcome.Applied>(plane.submit(ControlCommand.Depart(self)))
+        val afterDepart = moves()
+        assertIs<ControlOutcome.Applied>(plane.submit(ControlCommand.Mint(root, acme, 25L)))
+        val whileDeparted = moves()
+        val bytes = byteArrayOf(0xFF.toByte(), 0x00, 0x42)
+        assertIs<ControlEntry.Unreadable>(ControlLogCodec.decode(bytes), "rig: the codec cannot read it")
+        val unreadable = fake.pushCommitted(bytes)
+        runCurrent()
+        val afterLatch = moves()
+        fake.pushCommitted(bytes)
+        runCurrent()
+
+        val latched = GateClosed.Reason.UnreadableControlEntry(unreadable.index, ControlLogCodec.UNTAGGED_VERSION)
+        assertAll(
+            { assertEquals(emptyList(), beforeEnroll, "a mint and another replica's enroll leave the gate awaiting enrollment") },
+            { assertEquals(listOf(null), afterEnroll, "this run's enroll opens the gate, once") },
+            { assertEquals(afterEnroll, whileOpen, "a second enroll and a mint leave the gate open") },
+            { assertEquals(listOf(null, GateClosed.Reason.Departed), afterDepart, "the depart closes it, once") },
+            { assertEquals(afterDepart, whileDeparted, "a mint after the depart leaves it closed") },
+            { assertEquals(listOf(null, GateClosed.Reason.Departed, latched), afterLatch, "the unreadable entry latches it, once") },
+            { assertEquals(afterLatch, moves(), "nothing after the latch moves it") },
+            { assertEquals(latched, plane.writeGateClosedBecause, "rig: the plane latched") },
+        )
+    }
+
     // ─────────────────────────────────────────────────────────────────────────────
     // harness helpers
     // ─────────────────────────────────────────────────────────────────────────────
@@ -1044,7 +1131,7 @@ class HeddleControlPlaneTest {
     )
 
     private fun plane(raft: RaftNode, id: NodeId, sink: ControlLedgerSink, scope: CoroutineScope) =
-        HeddleControlPlane(raft, ReplicaId(id.value), scope, sink, NO_REMONITOR, NO_BARRIER, EntitlementLedger.ZERO, "inc-${id.value}")
+        HeddleControlPlane(raft, ReplicaId(id.value), scope, sink, NO_REMONITOR, NO_BARRIER, {}, EntitlementLedger.ZERO, "inc-${id.value}")
 
     /**
      * A plane whose §6.2 barrier answers from its **own** data-plane view for its **own** replica —
@@ -1055,7 +1142,7 @@ class HeddleControlPlaneTest {
         return HeddleControlPlane(
             raft, replica, scope, sink, NO_REMONITOR,
             ControlBarrierSink { edge -> sink.snapshot().baseFinalsOn(edge, replica) },
-            EntitlementLedger.ZERO, "inc-${id.value}",
+            {}, EntitlementLedger.ZERO, "inc-${id.value}",
         )
     }
 
@@ -1080,7 +1167,9 @@ class HeddleControlPlaneTest {
     private class RecordingSink : ControlLedgerSink {
         private val lock = reentrantLock()
         private val state = MutableStateFlow(EntitlementLedger.ZERO)
-        override fun publish(patch: Patch<EntitlementLedger>) {
+        override fun publish() = Unit
+
+        override fun write(patch: Patch<EntitlementLedger>) {
             lock.withLock { state.value = state.value.piece(patch.delta) }
         }
         /** Simulate gossip merging state ahead of the log order (independent transport). */
@@ -1107,4 +1196,11 @@ class HeddleControlPlaneTest {
             return delegate.readIndex()
         }
     }
+}
+
+/** [v] at weight one in ticks of 1/16 unit, where a seat stores it (#3353). Exact: [v] is on the grid. */
+private fun onTheUnitGrid(v: Rational): Long {
+    val ticks = v * Rational.of(16L)
+    check(ticks.denominator == 1L) { "$v is off the 1/16-unit grid" }
+    return ticks.numerator
 }

@@ -100,7 +100,9 @@ kotlin {
     sourceSets {
         commonMain.dependencies {
             api(project(":kuilt-core"))  // public API returns Seam from weave() — expose the contract transitively
-            implementation(project(":kuilt-session"))
+            api(project(":kuilt-session"))  // NwRoomHost is a RoomHost and takes a HostAdmission
+            // `DeviceKeyStore` is in the room host's public constructor, so consumers must see it (#3208).
+            api(project(":kuilt-identity"))
             implementation(project(":kuilt-stream"))
             implementation(libs.kotlinx.coroutines.core)
             implementation(libs.kotlinx.atomicfu)
@@ -117,6 +119,8 @@ kotlin {
         commonTest.dependencies {
             implementation(project(":kuilt-test"))
             implementation(project(":kuilt-conformance"))
+            // Fake device keys for the rooms these tests build: no WebCrypto wait on wasmJs.
+            implementation(project(":kuilt-identity-test"))
             implementation(libs.kotlinx.coroutines.test)
         }
         // Mirror the manual appleMain wiring for the test compilations so any

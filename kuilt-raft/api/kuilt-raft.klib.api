@@ -127,6 +127,7 @@ abstract interface us.tractat.kuilt.raft/RaftNode { // us.tractat.kuilt.raft/Raf
     abstract suspend fun propose(kotlin/ByteArray): us.tractat.kuilt.raft/LogEntry // us.tractat.kuilt.raft/RaftNode.propose|propose(kotlin.ByteArray){}[0]
     abstract suspend fun propose(kotlin/ByteArray, kotlin/Long): us.tractat.kuilt.raft/LogEntry // us.tractat.kuilt.raft/RaftNode.propose|propose(kotlin.ByteArray;kotlin.Long){}[0]
     open fun cancelTransfer() // us.tractat.kuilt.raft/RaftNode.cancelTransfer|cancelTransfer(){}[0]
+    open fun mayHaveProposed(us.tractat.kuilt.raft/LogEntry): kotlin/Boolean // us.tractat.kuilt.raft/RaftNode.mayHaveProposed|mayHaveProposed(us.tractat.kuilt.raft.LogEntry){}[0]
     open suspend fun awaitLeadership() // us.tractat.kuilt.raft/RaftNode.awaitLeadership|awaitLeadership(){}[0]
     open suspend fun changeMembership(us.tractat.kuilt.raft/ClusterConfig): us.tractat.kuilt.raft/ClusterConfig // us.tractat.kuilt.raft/RaftNode.changeMembership|changeMembership(us.tractat.kuilt.raft.ClusterConfig){}[0]
     open suspend fun readIndex(): kotlin/Long // us.tractat.kuilt.raft/RaftNode.readIndex|readIndex(){}[0]

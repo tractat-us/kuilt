@@ -1,4 +1,4 @@
-@file:OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+@file:OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class, us.tractat.kuilt.identity.test.TestOnlyKeyScheme::class)
 
 package us.tractat.kuilt.session.election
 
@@ -14,8 +14,14 @@ import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Rendezvous
 import us.tractat.kuilt.core.InMemoryTag
 import us.tractat.kuilt.core.Seam
+import us.tractat.kuilt.identity.RevocationList
+import us.tractat.kuilt.identity.test.fakeKeyStore
+import us.tractat.kuilt.identity.test.fakePersonaCache
 import us.tractat.kuilt.liveness.HeartbeatPartitionDetector
+import us.tractat.kuilt.session.ActAs
 import us.tractat.kuilt.session.SeamRoomFactory
+import us.tractat.kuilt.session.admit.AdmissionPolicy
+import us.tractat.kuilt.session.admit.HostAdmission
 import us.tractat.kuilt.test.FakeSeam
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import us.tractat.kuilt.test.assertAll
@@ -36,16 +42,22 @@ import kotlin.time.Instant
  * waiting in `awaitRoom` was torn as unreachable about 6 s later.
  */
 class LobbyHeartbeatTest {
+    /** The number the next fake device gets: every store made in a test is a new device, so no two
+     * rooms share a key unless a test hands one store to both. */
+    private var nextDevice = 0
+
     private val ping = HeartbeatPartitionDetector.PING_PREFIX.encodeToByteArray()
 
     private fun TestScope.lobbyOver(seam: Seam): SeamElectionLobby {
         val clock = { Instant.fromEpochMilliseconds(testScheduler.currentTime) }
         return SeamElectionLobby(
             seam = seam,
-            factory = SeamRoomFactory(InMemoryLoom(), backgroundScope, clock = clock),
+            factory = SeamRoomFactory(InMemoryLoom(), backgroundScope, clock = clock, deviceKeyStore = fakeKeyStore(nextDevice++), actAs = { ActAs.Device }, deviceId = { "test-device" }),
             scope = backgroundScope,
             clock = clock,
             roomKey = null,
+            actAs = ActAs.Device,
+            priority = 0,
         )
     }
 
@@ -68,7 +80,7 @@ class LobbyHeartbeatTest {
             runCurrent()
             assertFalse(outcome.isCompleted, "a host that is alive and waiting must not read as unreachable")
 
-            val hostRoom = hostLobby.start()
+            val hostRoom = hostLobby.start(admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), fakePersonaCache()))
             val memberOutcome = outcome.await()
             assertAll(
                 { assertIs<ElectionOutcome.Adopted>(memberOutcome, "the wait ends in the room the host opened") },
@@ -144,7 +156,7 @@ class LobbyHeartbeatTest {
             val lobby = lobbyOver(seam)
             var endedAt = -1L
             val started = backgroundScope.async {
-                runCatchingForTest { lobby.start() }.also { endedAt = testScheduler.currentTime }
+                runCatchingForTest { lobby.start(admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), fakePersonaCache())) }.also { endedAt = testScheduler.currentTime }
             }
             runCurrent()
 
@@ -186,7 +198,7 @@ class LobbyHeartbeatTest {
             val goes = PeerId("peer-c")
             val seam = FakeSeam(selfId = self, initialPeers = setOf(self, stays, goes))
             val lobby = lobbyOver(seam)
-            val started = backgroundScope.async { runCatchingForTest { lobby.start() } }
+            val started = backgroundScope.async { runCatchingForTest { lobby.start(admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), fakePersonaCache())) } }
             runCurrent()
 
             seam.removePeer(goes)
@@ -235,7 +247,7 @@ class LobbyHeartbeatTest {
             runCurrent()
             assertEquals(hostLobby.selfId, memberLobby.host.value, "rig: the second peer is the member")
 
-            val started = backgroundScope.async { runCatchingForTest { hostLobby.start() } }
+            val started = backgroundScope.async { runCatchingForTest { hostLobby.start(admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), fakePersonaCache())) } }
             // Several freeze timeouts, and far past the 6 s a silent member would take to be lost.
             advanceTimeBy(60.seconds)
             runCurrent()
@@ -290,7 +302,7 @@ class LobbyHeartbeatTest {
             val member = PeerId("peer-b")
             val seam = FakeSeam(selfId = self, initialPeers = setOf(self, member))
             val lobby = lobbyOver(seam)
-            val started = backgroundScope.async { runCatchingForTest { lobby.start() } }
+            val started = backgroundScope.async { runCatchingForTest { lobby.start(admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), fakePersonaCache())) } }
             runCurrent()
 
             val ended = started.await()
@@ -312,14 +324,17 @@ class LobbyHeartbeatTest {
             e
         }
 
-    /** A [Seam] whose send to [wedged] never returns, the way a stuck link's can. */
+    /**
+     * A [Seam] whose send to [wedged] never returns, the way a stuck link's can. [wedgedSends] counts
+     * the pongs among them: the lobby's priority announcement to that peer wedges too, but is not a pong.
+     */
     private class WedgedSendSeam(private val delegate: FakeSeam, private val wedged: PeerId) : Seam by delegate {
         var wedgedSends: Int = 0
             private set
 
         override suspend fun sendTo(peer: PeerId, payload: ByteArray) {
             if (peer == wedged) {
-                wedgedSends++
+                if (payload.decodeToString().startsWith(HeartbeatPartitionDetector.PONG_PREFIX)) wedgedSends++
                 awaitCancellation()
             }
             delegate.sendTo(peer, payload)

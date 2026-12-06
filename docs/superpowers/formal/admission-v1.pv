@@ -1,0 +1,258 @@
+(*
+  admission-v1.pv — the SHIPPED key-proving admission exchange and DeviceProof v1, as the code has
+  them on main (#3990, part of #3987). This file is the positive control for admission-v2.pv: it
+  must prove what v1 is meant to give, and each planted weakening below must produce an attack.
+
+  Sources it follows, read 2026-12-02:
+    kuilt-identity  Challenge.kt, AdmissionProof.kt, DeviceProof.kt, DeviceProofGate.kt, ProofNonces.kt
+    kuilt-session   admit/KeyAdmission.kt, SeamRoom.kt (challengeJoiner, handleProof, answerChallenge)
+
+  The exchange (KeyAdmission.kt):
+    joiner -> host : Hello(key, joinerNonce, targetRoom, deviceId)            unsigned
+    host -> joiner : Challenge = sign_host(hostKey, room, hostPeer, joinerPeer, joinerNonce, hostNonce)
+    joiner -> host : Proof     = sign_joiner(room, hostKey, sender, joinerPeer, deviceId, hostNonce, "")
+    host -> joiner : Welcome(answers = joinerNonce, ...)                       unsigned
+
+  DeviceProof v1 (DeviceProofGate.kt):
+    server -> device : nonce (ProofNonces.issue)
+    device -> server : sign_device(subject, audience, resource, nonce, "")  + the path it was sent on
+    server           : audience configured, resource == path, nonce its own and fresh, signature
+                       under the subject, then the nonce is spent once.
+
+  ATTACKER (Dolev-Yao): owns the one public channel `c`. Every frame is (sender peer id, payload),
+  and the attacker writes any sender it likes, so a peer id authenticates nothing. It reads, drops,
+  reorders, replays and forges any frame it can build.
+
+  ABSTRACTIONS, each one widening what the attacker can do:
+  - Every device key can be compromised at any time: each device runs a process that leaks its
+    private key, after an event Compromised(pk). Every lemma excuses only the compromise of the key
+    it is about, never of another key.
+  - The attacker picks every honest participant's parameters: which peer id a device uses, which
+    room it hosts or targets, which device id it sends, and which audience and path a device dials.
+  - Each host session is one room on one device, and one device may host any number of rooms
+    concurrently under the same key, as the shipped code allows (one key per device, every room).
+  - ECDSA's duplicate-signature key selection is given to the attacker: from any signature it can
+    compute a second public key the signature also verifies under (altpk), for which nobody holds
+    the private key. DeviceProof.kt signs its subject for exactly this reason.
+  - The joiner answers EVERY challenge that echoes its nonce, names it, and verifies under the key
+    it names (KeyAdmission.answerChallenge), including a co-joiner's stray one.
+
+  ASSUMPTIONS, which narrow the attacker and are stated, not hidden:
+  - Signatures are unforgeable without the private key (symbolic model), and the length-prefixed
+    layouts with distinct ASCII tags are injective and never confused with each other: each layout
+    is its own constructor here.
+  - Nonces from the CSPRNG never repeat.
+  - ProofNonces' spent set works: a nonce is accepted at most once. It is modelled as a one-shot
+    token per issued nonce; the SPEND_ONCE switch removes it. Expiry, ttl, capacity and the secret's
+    epochs are out of scope (they are time, and ProofNonces' own tests cover them).
+  - The admission timeout, Reject frames, passes (Grant) and the returning-device path are left out:
+    none of them changes who signed what.
+
+  SWITCHES: each `letfun` below is one reading of the code. `true` is the shipped behaviour except
+  where a line says otherwise. run.sh flips them one at a time into scratch copies.
+*)
+
+(* ---------------- switches ---------------- *)
+letfun SIGN_ROOM          = true.   (* proof carries the room id *)
+letfun SIGN_HOST_KEY      = true.   (* proof carries the host's key *)
+letfun SIGN_HOST_PEER     = true.   (* proof carries the host peer id (the fabric sender) *)
+letfun SIGN_JOINER_PEER   = true.   (* proof carries the joiner peer id *)
+letfun SIGN_HOST_NONCE    = true.   (* proof carries the challenge's host nonce *)
+letfun JOINER_CHECKS_NONCE = true.  (* joiner answers only a challenge echoing its latest nonce *)
+letfun JOINER_CHECKS_TARGET = false.(* NOT shipped: joiner refuses a challenge for another room than its Hello targeted *)
+letfun DP_SIGN_SUBJECT    = true.   (* device proof signs its subject key *)
+letfun DP_SIGN_AUDIENCE   = true.   (* device proof signs its audience *)
+letfun DP_SIGN_RESOURCE   = true.   (* device proof signs its resource path *)
+letfun SPEND_ONCE         = true.   (* ProofNonces spends a nonce once *)
+
+(* ---------------- primitives ---------------- *)
+free c: channel.
+
+type skey.
+type pkey.
+type nonce.
+type peer.
+type room.
+
+(* Private: the attacker gets a key only by compromising a device, so every key the attacker
+   uses is one whose Compromised event fired. Devices are unbounded, so this costs it nothing. *)
+fun pk(skey): pkey [private].
+fun sign(bitstring, skey): bitstring.
+(* ECDSA duplicate-signature key selection: a second key the same signature verifies under. *)
+fun altpk(bitstring): pkey.
+reduc forall m: bitstring, k: skey; verify(sign(m, k), m, pk(k)) = true;
+      forall m: bitstring, k: skey; verify(sign(m, k), m, altpk(sign(m, k))) = true.
+
+const anyRoom: room.        (* Hello.targetRoom = null: admitted anywhere *)
+const noRoom: room.         (* a field left out of a signed layout *)
+const noKey: pkey.
+const noPeer: peer.
+const noNonce: nonce.
+const noText: bitstring.
+
+(* Layouts: distinct tags, so distinct constructors. *)
+fun hello1(pkey, nonce, room, bitstring): bitstring [data].
+fun challenge1(pkey, room, peer, peer, nonce, nonce): bitstring [data].
+fun proof1(room, pkey, peer, peer, bitstring, nonce): bitstring [data].
+fun welcome1(nonce): bitstring [data].
+fun dproof1(pkey, bitstring, bitstring, nonce): bitstring [data].
+
+(* ---------------- events ---------------- *)
+event Compromised(pkey).
+(* host key, room, host peer, joiner peer, joiner nonce, host nonce *)
+event HostChallenges(pkey, room, peer, peer, nonce, nonce).
+(* joiner key, room, host key, host peer, joiner peer, host nonce *)
+event JoinerProves(pkey, room, pkey, peer, peer, nonce).
+event HostAdmits(pkey, room, pkey, peer, peer, nonce).
+(* joiner key, host key, the joiner nonce of the Hello it sent, host nonce *)
+event JoinerAnswers(pkey, pkey, nonce, nonce).
+(* joiner key, the room its Hello targeted, the room it was welcomed to, host key, joiner nonce *)
+event JoinerWelcomed(pkey, room, room, pkey, nonce).
+event JoinerInRoom(room, room).
+(* subject, audience, resource, nonce *)
+event DeviceSigns(pkey, bitstring, bitstring, nonce).
+event ServerAccepts(pkey, bitstring, bitstring, nonce).
+
+(* ---------------- lemmas ---------------- *)
+
+(* A1 host side, injective agreement: every admission is of a proof the joiner made, for this room,
+   this host, this challenge, and no proof admits twice. *)
+query jk: pkey, r: room, hk: pkey, hp: peer, jp: peer, nH: nonce;
+  inj-event(HostAdmits(jk, r, hk, hp, jp, nH)) ==>
+    inj-event(JoinerProves(jk, r, hk, hp, jp, nH)) || event(Compromised(jk)).
+
+(* A1h the same, excusing the host's key as well: what holds against the network alone, while
+   both devices keep their keys. A field that A1 needs and A1h does not protects the joiner only
+   when the HOST's key has been stolen. *)
+query jk: pkey, r: room, hk: pkey, hp: peer, jp: peer, nH: nonce;
+  inj-event(HostAdmits(jk, r, hk, hp, jp, nH)) ==>
+    inj-event(JoinerProves(jk, r, hk, hp, jp, nH)) || event(Compromised(jk)) || event(Compromised(hk)).
+
+(* A2 freshness: one challenge admits at most once, in any room or host session. A1's injectivity
+   says this per joiner; A2 says it with nothing about the joiner in the premise. *)
+query jk: pkey, jk2: pkey, r: room, r2: room, hk: pkey, hk2: pkey, hp: peer, hp2: peer,
+      jp: peer, jp2: peer, nH: nonce, i: time, j: time;
+  event(HostAdmits(jk, r, hk, hp, jp, nH))@i && event(HostAdmits(jk2, r2, hk2, hp2, jp2, nH))@j ==> i = j.
+
+(* A3 joiner side, agreement on the challenge: every proof the joiner signs answers a challenge the
+   named host key signed, for this room, this joiner and this host nonce. Not injective, and not
+   meant to be: the joiner answers every challenge frame, so one challenge delivered twice is
+   signed twice (A3i). The host spends a challenge on its first proof (A1, A2), so that is harmless. *)
+query jk: pkey, r: room, hk: pkey, hp: peer, hp2: peer, jp: peer, nJ: nonce, nH: nonce;
+  event(JoinerProves(jk, r, hk, hp, jp, nH)) ==>
+    event(HostChallenges(hk, r, hp2, jp, nJ, nH)) || event(Compromised(hk)).
+
+(* A3n the joiner's freshness: a challenge the joiner answers was made for THIS Hello, the one
+   carrying its own joiner nonce, not an old challenge replayed at it. *)
+query jk: pkey, r: room, hk: pkey, hp: peer, jp: peer, nJ: nonce, nH: nonce;
+  event(JoinerAnswers(jk, hk, nJ, nH)) ==>
+    event(HostChallenges(hk, r, hp, jp, nJ, nH)) || event(Compromised(hk)).
+
+(* A3i the injective form. Expected FALSE in v1, benign: a replayed challenge frame. *)
+query jk: pkey, r: room, hk: pkey, hp: peer, hp2: peer, jp: peer, nJ: nonce, nH: nonce;
+  inj-event(JoinerProves(jk, r, hk, hp, jp, nH)) ==>
+    inj-event(HostChallenges(hk, r, hp2, jp, nJ, nH)) || event(Compromised(hk)).
+
+(* A4 joiner side, on the admission itself: a joiner that is Welcomed was admitted by that host.
+   Expected FALSE in v1: the Welcome is unsigned and its nonce public. *)
+query jk: pkey, t: room, r: room, hk: pkey, hp: peer, jp: peer, nJ: nonce, nH: nonce;
+  event(JoinerWelcomed(jk, t, r, hk, nJ)) ==>
+    event(HostAdmits(jk, r, hk, hp, jp, nH)) || event(Compromised(hk)).
+
+(* A5 joiner side, the room it asked for: a joiner whose Hello named a room is Welcomed only into
+   that room. Expected FALSE in v1: targetRoom rides unsigned and the joiner never compares. *)
+query t: room, r: room; event(JoinerInRoom(t, r)) ==> t = r.
+
+(* D1 DeviceProof v1: a server proves a key only on a proof that device made out to this audience,
+   this path and this nonce, and never twice. *)
+query k: pkey, a: bitstring, res: bitstring, n: nonce;
+  inj-event(ServerAccepts(k, a, res, n)) ==>
+    inj-event(DeviceSigns(k, a, res, n)) || event(Compromised(k)).
+
+(* S1-S3 the rigs fire: reachability queries whose wanted verdict is FALSE, meaning the event IS
+   reached. A lemma about an event no run reaches would be true for nothing. *)
+query jk: pkey, r: room, hk: pkey, hp: peer, jp: peer, nH: nonce; event(HostAdmits(jk, r, hk, hp, jp, nH)).
+query jk: pkey, t: room, r: room, hk: pkey, nJ: nonce; event(JoinerWelcomed(jk, t, r, hk, nJ)).
+query k: pkey, a: bitstring, res: bitstring, n: nonce; event(ServerAccepts(k, a, res, n)).
+
+(* ---------------- processes ---------------- *)
+
+let Joiner(skJ: skey, jp: peer, did: bitstring, tgt: room) =
+  new nJ: nonce;
+  out(c, (jp, hello1(pk(skJ), nJ, tgt, did)));
+  ! in(c, (hs: peer, chl: bitstring, chsig: bitstring));
+    let challenge1(hk: pkey, r: room, hpc: peer, =jp, nJc: nonce, nH: nonce) = chl in
+    if JOINER_CHECKS_NONCE = false || nJc = nJ then
+    if verify(chsig, chl, hk) = true then
+    if JOINER_CHECKS_TARGET = false || tgt = anyRoom || tgt = r then
+    let pr = proof1(
+        if SIGN_ROOM then r else noRoom,
+        if SIGN_HOST_KEY then hk else noKey,
+        if SIGN_HOST_PEER then hs else noPeer,
+        if SIGN_JOINER_PEER then jp else noPeer,
+        did,
+        if SIGN_HOST_NONCE then nH else noNonce) in
+    event JoinerProves(pk(skJ), r, hk, hs, jp, nH);
+    event JoinerAnswers(pk(skJ), hk, nJ, nH);
+    out(c, (jp, pr, sign(pr, skJ)));
+    in(c, (=hs, w: bitstring));
+    let welcome1(=nJ) = w in
+    event JoinerWelcomed(pk(skJ), tgt, r, hk, nJ);
+    if tgt <> anyRoom then event JoinerInRoom(tgt, r).
+
+let Host(skH: skey, hp: peer, r: room) =
+  ! in(c, (jp: peer, hm: bitstring));
+    let hello1(jk: pkey, nJ: nonce, tgt: room, did: bitstring) = hm in
+    if tgt = anyRoom || tgt = r then
+    new nH: nonce;
+    let chl = challenge1(pk(skH), r, hp, jp, nJ, nH) in
+    event HostChallenges(pk(skH), r, hp, jp, nJ, nH);
+    out(c, (hp, chl, sign(chl, skH)));
+    in(c, (=jp, pr: bitstring, prsig: bitstring));
+    let proof1(pr_r: room, pr_hk: pkey, pr_hp: peer, pr_jp: peer, =did, pr_n: nonce) = pr in
+    if pr_r = (if SIGN_ROOM then r else noRoom) then
+    if pr_hk = (if SIGN_HOST_KEY then pk(skH) else noKey) then
+    if pr_hp = (if SIGN_HOST_PEER then hp else noPeer) then
+    if pr_jp = (if SIGN_JOINER_PEER then jp else noPeer) then
+    if pr_n = (if SIGN_HOST_NONCE then nH else noNonce) then
+    if verify(prsig, pr, jk) = true then
+    event HostAdmits(jk, r, pk(skH), hp, jp, nH);
+    out(c, (hp, welcome1(nJ))).
+
+let Device(skD: skey) =
+  ! in(c, (aud: bitstring, res: bitstring, n: nonce));
+    let dp = dproof1(
+        if DP_SIGN_SUBJECT then pk(skD) else noKey,
+        if DP_SIGN_AUDIENCE then aud else noText,
+        if DP_SIGN_RESOURCE then res else noText,
+        n) in
+    event DeviceSigns(pk(skD), aud, res, n);
+    out(c, (pk(skD), aud, res, dp, sign(dp, skD))).
+
+(* One acceptor per issued nonce: the spent set. Unlike DeviceProofGate, a request that fails a
+   check also ends the acceptor. For agreement that costs the attacker nothing: a failed check
+   outputs nothing, so any attack that succeeds after failed attempts succeeds without them.
+   SPEND_ONCE = false replicates the acceptor, which is a spent set that forgets. *)
+let Accept(aud: bitstring, n: nonce) =
+  in(c, (subj: pkey, path: bitstring, dp: bitstring, sig: bitstring));
+  let dproof1(dp_k: pkey, dp_a: bitstring, dp_r: bitstring, =n) = dp in
+  if dp_k = (if DP_SIGN_SUBJECT then subj else noKey) then
+  if dp_a = (if DP_SIGN_AUDIENCE then aud else noText) then
+  if dp_r = (if DP_SIGN_RESOURCE then path else noText) then
+  if verify(sig, dp, subj) = true then
+  event ServerAccepts(subj, aud, path, n).
+
+(* One server, at audience `aud`, issuing nonces. *)
+let Server(aud: bitstring) =
+  ! ( new n: nonce;
+      out(c, n);
+      if SPEND_ONCE then Accept(aud, n) else ! Accept(aud, n) ).
+
+process
+    ( ! new skD: skey;
+        out(c, pk(skD));
+        ( ( ! in(c, (jp: peer, did: bitstring, tgt: room)); Joiner(skD, jp, did, tgt) )
+        | ( ! in(c, (hp: peer, r: room)); Host(skD, hp, r) )
+        | Device(skD)
+        | ( event Compromised(pk(skD)); out(c, skD) ) ) )
+  | ( ! new aud: bitstring; out(c, aud); Server(aud) )

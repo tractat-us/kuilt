@@ -68,6 +68,7 @@ class QuilterAntiEntropyReconcileTest {
             scope = backgroundScope,
             config = config,
             random = Random(42),
+            clock = MonotonicMillis { testScheduler.currentTime },
         )
         val repB = Quilter(
             replica = ReplicaId(seamB.selfId.value),
@@ -76,6 +77,8 @@ class QuilterAntiEntropyReconcileTest {
             messageSerializer = MSG_SER,
             scope = backgroundScope,
             config = config,
+            clock = MonotonicMillis { testScheduler.currentTime },
+            random = Random(1),
         )
 
         testScheduler.advanceUntilIdle() // settle the join handshake (empty full-state)

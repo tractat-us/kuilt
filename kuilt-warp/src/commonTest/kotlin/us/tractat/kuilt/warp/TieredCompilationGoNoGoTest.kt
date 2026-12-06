@@ -11,6 +11,7 @@ import us.tractat.kuilt.core.InMemoryLoom
 import us.tractat.kuilt.core.InMemoryTag
 import us.tractat.kuilt.core.Pattern
 import us.tractat.kuilt.core.PeerId
+import us.tractat.kuilt.quilter.MonotonicMillis
 import us.tractat.kuilt.quilter.QuilterConfig
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import us.tractat.kuilt.test.assertAll
@@ -72,12 +73,14 @@ class TieredCompilationGoNoGoTest {
                 quilterConfig = GNG_CONFIG, clock = gngClock(testScheduler), strategy = ClaimStrategy.Ring,
                 registry = OpRegistry(), lazyFetch = lfC, target = Target.Jvm,
                 epoch = 0L,
+                replicationClock = MonotonicMillis { testScheduler.currentTime },
             )
             val weakNode = WarpNode(
                 selfId = seamW.selfId, seam = seamW, rosterFlow = roster, scope = backgroundScope,
                 quilterConfig = GNG_CONFIG, clock = gngClock(testScheduler), strategy = ClaimStrategy.Ring,
                 registry = OpRegistry(), lazyFetch = lfW, target = Target.Jvm,
                 epoch = 0L,
+                replicationClock = MonotonicMillis { testScheduler.currentTime },
             )
 
             // Phase 1 — interpret: the weak node runs a task on the raw bobbin.

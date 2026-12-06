@@ -1,6 +1,7 @@
 package us.tractat.kuilt.crdt
 
 import kotlinx.serialization.Serializable
+import us.tractat.kuilt.math.Int128
 
 /**
  * An explicit-bucket histogram: you choose the bucket boundaries up front —
@@ -59,8 +60,19 @@ public class Histogram private constructor(
     private val negativeSum: GCounterDouble,
 ) : Quilted<Histogram> {
 
-    /** Total number of recorded values. Always equals `bucketCounts.sum()`. */
-    public val count: Long get() = buckets.values.sumOf { it.value }
+    /**
+     * Total number of recorded values. Always equals `bucketCounts.sum()`.
+     *
+     * Summed exactly across every bucket and replica, so it is answered whenever the total fits in
+     * a `Long`, and refused when it does not.
+     *
+     * @throws ArithmeticException if the total does not fit in a `Long` (#3343).
+     */
+    public val count: Long
+        get() {
+            val exact = buckets.values.fold(Int128.ZERO) { sum, bucket -> sum + bucket.exactValue }
+            return exact.toLongOrNull() ?: throw ArithmeticException("Histogram count $exact does not fit in a Long")
+        }
 
     /** The sum of all recorded values (for the mean), computed replica-order-deterministically. */
     public val sum: Double get() = positiveSum.value - negativeSum.value
@@ -69,6 +81,8 @@ public class Histogram private constructor(
      * Per-bucket counts as a dense list of size `boundaries.size + 1` — bucket
      * `i` in the OTLP upper-inclusive convention (see class docs). This is the
      * `bucket_counts` array of an OTLP `HistogramDataPoint`.
+     *
+     * @throws ArithmeticException if a bucket's count, summed across replicas, does not fit in a `Long` (#3318).
      */
     public val bucketCounts: List<Long>
         get() = List(boundaries.size + 1) { index -> buckets[index]?.value ?: 0L }
@@ -84,6 +98,7 @@ public class Histogram private constructor(
      * As with [GCounter], two peers must never share a [ReplicaId].
      *
      * @throws IllegalArgumentException if [value] is NaN or infinite.
+     * @throws ArithmeticException if [replica]'s slot in the bucket would pass [Long.MAX_VALUE] (#3318).
      */
     public fun record(replica: ReplicaId, value: Double): Patch<Histogram> {
         require(value.isFinite()) { "Histogram values must be finite, was $value" }
@@ -136,7 +151,9 @@ public class Histogram private constructor(
         return result
     }
 
-    override fun toString(): String = "Histogram(boundaries=$boundaries, counts=$bucketCounts, sum=$sum)"
+    // Exact counts, not [bucketCounts]: a histogram whose counts do not fit in a `Long` must still print.
+    override fun toString(): String =
+        "Histogram(boundaries=$boundaries, counts=${List(boundaries.size + 1) { buckets[it]?.exactValue ?: Int128.ZERO }}, sum=$sum)"
 
     /** Bucket index for [value]: the first `i` with `value <= boundaries[i]`, else the overflow bucket. */
     private fun bucketIndex(value: Double): Int {

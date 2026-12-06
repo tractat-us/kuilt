@@ -74,7 +74,7 @@ class PeerMeshConformanceTest : SeamConformanceSuite() {
     private class PeerMeshLoom(private val self: PeerId, private val conn: Connection) : Loom {
         override suspend fun weave(rendezvous: Rendezvous): Seam =
             peerMesh(
-                selfId = self,
+                selfId = rendezvous.selfId ?: self,
                 connections = listOf(conn),
                 dispatcher = requireNotNull(currentCoroutineContext()[ContinuationInterceptor]) {
                     "weave/handshake: no dispatcher (ContinuationInterceptor) in coroutine context"

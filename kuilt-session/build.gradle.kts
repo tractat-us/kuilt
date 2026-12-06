@@ -33,24 +33,64 @@ tasks.withType<Test>().configureEach {
         // is a restricted method: JDK 24+ prints a native-access warning on stderr for it (#2842).
         // Same argument, same scope.
         jvmArgs("--enable-native-access=ALL-UNNAMED")
+        // A probe drives thousands of iterations through INFO/DEBUG production logging, and captured
+        // stdout lands in the results XML: `ProvenRestoreConcurrencyTest` wrote 1.37 GB of it (#3686).
+        // The console gets WARN and above; the rest goes to the last ~40 MB of a rolling file outside
+        // `test-results/`. The config file's header says why, and where the log ends up.
+        val stressLogDir = layout.buildDirectory.dir("reports/tests/concurrency-stress-logs/$name").get().asFile
+        val stressLogConfig = rootProject.file("gradle/concurrency-stress-logback.xml")
+        // An input, so an edit to it re-runs the probes instead of reading as UP-TO-DATE.
+        inputs.file(stressLogConfig).withPathSensitivity(PathSensitivity.NONE)
+        systemProperty("logback.configurationFile", stressLogConfig.path)
+        systemProperty("kuilt.stress.logDir", stressLogDir.path)
+        // The rolling appender always appends, so a previous run's tail would otherwise lead this one's.
+        doFirst { stressLogDir.deleteRecursively() }
     }
 }
 
 kotlin {
+    // The module that declares @SessionInternalApi is the one place it is not a warning sign.
+    compilerOptions {
+        optIn.add("us.tractat.kuilt.session.SessionInternalApi")
+        // The admit exchange signs and checks the identity module's protocol-only statements
+        // (`Challenge`, `AdmissionProof`) in the room's own `KeyScheme` (#3211).
+        optIn.add("us.tractat.kuilt.identity.IdentityInternalApi")
+    }
     sourceSets {
         commonMain.dependencies {
             api(project(":kuilt-core"))
-            implementation(project(":kuilt-liveness"))
-            implementation(project(":kuilt-crdt"))
-            implementation(project(":kuilt-quilter"))
+            // `api`: `:kuilt-identity` types are in this module's public surface — `AdmissionRequest.key`
+            // is a `DidKey`, `HostAdmission.revocations` a `RevocationList`, and `DeviceKeyStore` sits in
+            // `SeamRoomFactory`'s public constructor — so a consumer writing an `AdmissionPolicy` or
+            // building a factory needs them on its compile classpath (#3208).
+            api(project(":kuilt-identity"))
+            // `api`: `RoomReplicator` returns a `Quilter` and takes its `QuilterConfig` and its
+            // `MonotonicMillis` clock (#3623), so a consumer calling it must name those types.
+            api(project(":kuilt-quilter"))
+            // `api`: `LoomRoomHost`, `SeamRoomFactory` and `SeamHostRoomFactory` take a `HeartbeatConfig`.
+            api(project(":kuilt-liveness"))
+            // `api`: `RoomReplicator` takes a `Quilted`, and `MemberMetadata.set` a `ReplicaId`.
+            api(project(":kuilt-crdt"))
             implementation(libs.kotlin.logging)
             implementation(libs.kotlinx.atomicfu)
             implementation(libs.kotlinx.coroutines.core)
             implementation(libs.kotlinx.serialization.core)
             implementation(libs.kotlinx.serialization.cbor)
+            // The platform CSPRNG behind each Hello's joiner nonce, a challenge's host nonce and a
+            // seat's membership id (#3210, #3215) — the same source `:kuilt-otel-tap` mints its join
+            // codes from.
+            implementation(libs.kotlincrypto.random.crypto.rand)
         }
         commonTest.dependencies {
             implementation(project(":kuilt-test"))
+            // `fakeKeyStore(n)`: rooms in tests sign and check with a scheme that never waits on
+            // WebCrypto, so wasmJs room tests stay on virtual time (#3280).
+            implementation(project(":kuilt-identity-test"))
+            // The WireCodecConformanceSuite TCK, for the Hello's fixed-width joiner nonce (#3210).
+            // `:kuilt-conformance` api's THIS module in its main source set, so the edge is
+            // :kuilt-session main -> :kuilt-conformance main -> :kuilt-session test, with no cycle:
+            // the same shape as `:kuilt-core`'s test dependency on it.
+            implementation(project(":kuilt-conformance"))
             implementation(project(":kuilt-crdt"))
             implementation(project(":kuilt-quilter"))
             implementation(libs.kotlinx.coroutines.test)
@@ -61,7 +101,9 @@ kotlin {
         // throws NoClassDefFoundError: org/slf4j/LoggerFactory and poisons every test that
         // merely constructs a replicator. Mirrors :kuilt-crdt (raft issue #222).
         jvmTest.dependencies {
-            runtimeOnly(libs.logback)
+            // Compile scope, not runtimeOnly: `RoomKeyMismatchRedactionTest` reads what the room
+            // actually logged through a Logback `ListAppender` (#4122).
+            implementation(libs.logback)
             // `DebugProbes`, which `runConcurrencyStress` installs to dump *coroutine* stacks on a
             // hang (#1784) — a thread dump shows only threads, and a suspended coroutine has none.
             implementation(libs.kotlinx.coroutines.debug)

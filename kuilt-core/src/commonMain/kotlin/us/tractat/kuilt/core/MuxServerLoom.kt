@@ -1,5 +1,6 @@
 package us.tractat.kuilt.core
 
+import kotlinx.atomicfu.atomic
 import kotlinx.atomicfu.locks.reentrantLock
 import kotlinx.atomicfu.locks.withLock
 import kotlinx.coroutines.CoroutineScope
@@ -10,6 +11,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.yield
@@ -69,7 +71,34 @@ import kotlin.time.Duration.Companion.seconds
  * resume (re-emitting tags after a drop) lives in a separate concern; this [Loom] handles only
  * the server-side re-association.
  *
+ * "Same identity" means the same self-asserted [PeerId], not the same authenticated principal. The
+ * loom trusts its authenticator's mapping of an id to a link, and [authorizer] never sees a
+ * principal, so a connection attested as someone else that announces a live peer's id takes that
+ * id over, its unicast traffic included. See [RoomHubSeam] for what that does and does not promise,
+ * and what will close it (#3790).
+ *
  * [join] throws [UnsupportedOperationException] — this is a server-only [Loom].
+ *
+ * ## A room hosted as a chosen id (protocol 16)
+ *
+ * [host] honours [Rendezvous.selfId]: the room presents as the id it chose. Every room on a
+ * connection shares its link, whose handshake named this loom's [selfId], so the hub tells each
+ * client that reads it the room's id before admitting it ([HubControl]): a [MuxClientLoom] at
+ * protocol 16 or later. It tells such a client the id of a room hosted as this loom's own id too,
+ * which undoes what an earlier room of the same name, hosted as a chosen id, told it. A room hosted
+ * as a chosen id refuses a client that has not said it reads one: a client older than 16, or a
+ * plain [NamedMux]. A room hosted as this loom's own id admits those exactly as before 16.
+ *
+ * Whoever chooses the id also chooses what such a client is told ([ChosenHostId.oldClients]). On
+ * [ChosenHostId.OldClients.Refuse] the room sends it the refusal's bytes, once per link, on that
+ * room's channel only, once every other check has passed; it never closes the link, which carries
+ * the client's other rooms. On [ChosenHostId.OldClients.TellNothing] it says nothing, and the client
+ * waits out its own deadline.
+ *
+ * A client says it reads one in a HELLO, its link's first frame, and the hub answers that HELLO with
+ * its own, once, before reading the link's next frame. The hub never sends one unprompted, so a link
+ * whose client says nothing carries exactly the frames it carried before 16. A HELLO anywhere but
+ * first is ignored, and so is a control type this build does not know.
  *
  * ## Lifecycle
  *
@@ -177,6 +206,27 @@ public class MuxServerLoom(
         private val senderLock = reentrantLock()
         private val senders = mutableMapOf<String, OutboundSender>()
 
+        /**
+         * Whether this link's client said it reads a room's chosen id: its [HubControl.Hello], the
+         * link's first frame, carried [HubCapability.ROOM_IDS]. The [readLoop] reads in order, so it
+         * is settled by the time a room first sees a frame from this link.
+         */
+        private val readsRoomIds = atomic(false)
+
+        /**
+         * Take the client's [hello], the link's first frame, and answer it with this hub's, inline on
+         * the [readLoop] so the answer is on the link ahead of every [HubControl.RoomId] and room frame.
+         *
+         * The answer's send is guarded as [RoomHubSeam]'s `introduce` is: a link tearing as it is
+         * answered is the loom's to deregister, and a throw here would end the read loop instead, which
+         * on Kotlin/Native ends the process. `runCatchingCancellable` rethrows this coroutine's own
+         * cancellation, and a link's send is not one that mints one.
+         */
+        suspend fun greet(hello: HubControl.Hello) {
+            if (HubCapability.ROOM_IDS in hello.capabilities) readsRoomIds.value = true
+            runCatchingCancellable { rawSeam.broadcast(HubControl.encode(HubControl.Hello.THIS_BUILD)) }
+        }
+
         /** Idempotent: the outbound sender for [channelName] on this connection. */
         fun senderFor(channelName: String): OutboundSender = senderLock.withLock {
             senders.getOrPut(channelName) {
@@ -198,6 +248,14 @@ public class MuxServerLoom(
                     override val maxPayloadBytes: Int?
                         get() = rawSeam.maxPayloadBytes
                             ?.let { (it - NamedFrame.headerBytesFor(nameBytes)).coerceAtLeast(0) }
+
+                    /** On this link, not the room's channel: a [HubControl.RoomId] naming the room. */
+                    override val wire: SpokeWire
+                        get() = if (readsRoomIds.value) {
+                            SpokeWire.ReadsRoomIds { word -> rawSeam.broadcast(HubControl.encode(word)) }
+                        } else {
+                            SpokeWire.Legacy
+                        }
                 }
             }
         }
@@ -227,6 +285,14 @@ public class MuxServerLoom(
 
     /** Snapshot of every pump this loom has launched into its owned scope — for lifecycle tests. */
     internal val backgroundJobsForTest: List<Job> get() = lock.withLock { launchedJobs.toList() }
+
+    private val _framesRead = MutableStateFlow(0)
+
+    /**
+     * How many frames every [readLoop] has read, control frames and frames for no room included —
+     * for tests that must show the hub read the frame they assert it ignored.
+     */
+    internal val framesReadForTest: StateFlow<Int> = _framesRead.asStateFlow()
 
     /**
      * Handshake one accepted connection, then read it exactly once: each inbound frame is
@@ -293,7 +359,18 @@ public class MuxServerLoom(
             // buffered frames: synchronous authorizer work must not extend the admitting caller's
             // handshake timeout. Cancellation at this dispatch boundary still deregisters the record.
             yield()
+            var first = true
             record.rawSeam.incoming.collect { frame ->
+                _framesRead.update { it + 1 }
+                val isFirst = first
+                first = false
+                if (HubControl.isControl(frame)) {
+                    // A Hello counts only as the link's first frame; every other control frame, a
+                    // late Hello included, is skipped with no reply.
+                    val hello = HubControl.decode(frame) as? HubControl.Hello
+                    if (isFirst && hello != null) record.greet(hello)
+                    return@collect
+                }
                 val name = NamedFrame.decodeName(frame) ?: return@collect
                 val room = lock.withLock { rooms[name] } ?: return@collect
                 room.deliver(connPeerId, NamedFrame.strip(frame), record.senderFor(name), principal)
@@ -343,8 +420,24 @@ public class MuxServerLoom(
     override fun capability(): TransportCapability =
         TransportCapability(roles = emptySet(), availability = FabricAvailability.Available)
 
+    /**
+     * Hosts [Rendezvous.New]'s room as its [Rendezvous.New.chosenId], or as this loom's [selfId] when
+     * it chooses none. A room hosted as a chosen id admits only a client at protocol 16 or later, and
+     * sends an older one the chosen id's [ChosenHostId.oldClients] refusal; see [RoomHubSeam].
+     *
+     * @throws IllegalArgumentException if the session name does not encode to 1..255 UTF-8 bytes, the
+     *   names a [NamedMux] channel can carry. An empty name is the hub link's own control frames'.
+     * @throws IllegalStateException if the room is open already as a different id, or as the same
+     *   chosen id telling old clients something else. Hosting is idempotent per room, and one room
+     *   cannot present two ids or refuse old clients two ways.
+     */
     override suspend fun weave(rendezvous: Rendezvous): Seam = when (rendezvous) {
-        is Rendezvous.New -> roomFor(rendezvous.pattern.sessionName)
+        is Rendezvous.New -> roomFor(
+            channelName = rendezvous.pattern.sessionName,
+            roomId = rendezvous.chosenId?.id ?: selfId,
+            // A room hosted as this loom's own id refuses no client, so it has nothing to tell one.
+            oldClients = rendezvous.chosenId?.oldClients ?: ChosenHostId.OldClients.TellNothing,
+        )
         is Rendezvous.Existing -> throw UnsupportedOperationException(
             "MuxServerLoom is a server-only Loom — use a client-side Loom to join",
         )
@@ -355,15 +448,28 @@ public class MuxServerLoom(
      * request and again on the first request after it closes. Connections register lazily — as
      * each demuxed frame for [channelName] arrives, [readLoop] pushes it into this room, which
      * admits the peer on its first frame.
+     *
+     * A repeat host of an open room must host it as the same id, and a room hosted as a chosen id
+     * must also tell old clients the same thing: one room cannot refuse them two ways. A room hosted
+     * as this loom's own id refuses no client, so what it would tell one is not compared.
      */
-    private fun roomFor(channelName: String): RoomHubSeam = lock.withLock {
-        rooms.getOrPut(channelName) {
-            RoomHubSeam(
-                channelName = channelName,
-                selfId = selfId,
-                authorizer = authorizer,
-                onClose = ::forget,
-            )
+    private fun roomFor(channelName: String, roomId: PeerId, oldClients: ChosenHostId.OldClients): RoomHubSeam {
+        // Built before anything else, so a name or id the room could never tell a client fails here,
+        // at host, rather than as a silent refusal of every client later.
+        val word = HubControl.RoomId(channelName, roomId)
+        return lock.withLock {
+            val room = rooms.getOrPut(channelName) {
+                RoomHubSeam(roomId = word, linkId = selfId, oldClients = oldClients, authorizer = authorizer, onClose = ::forget)
+            }
+            check(room.selfId == roomId) {
+                "room \"$channelName\" is open as ${room.selfId.value}, so it cannot be hosted as ${roomId.value}: " +
+                    "close it before hosting it as another id"
+            }
+            check(roomId == selfId || room.oldClients == oldClients) {
+                "room \"$channelName\" is open as ${roomId.value} telling old clients ${room.oldClients}, so it " +
+                    "cannot be hosted telling them $oldClients: close it before changing what they are told"
+            }
+            room
         }
     }
 

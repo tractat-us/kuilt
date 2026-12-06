@@ -43,6 +43,17 @@ fabric module.
 
 [raft-guide]: https://tractat-us.github.io/kuilt/guide/
 
+### Devices that come back, people with many names
+
+A phone that drops off the Wi-Fi should get its seat back without a prompt.
+Each device keeps a key that never leaves it, and proves it on the way back in.
+
+A person is more than one device, though. They can hold several
+[personas][personas], names that every device they own can use and that no
+room can link to each other. There is no sign-up and no account server.
+
+[personas]: https://tractat-us.github.io/kuilt/guide/identity-personas.html
+
 ### Logs and metrics that outlive being offline
 
 When something goes wrong on a phone with no signal, the evidence is usually
@@ -129,13 +140,14 @@ Replace `<version>` with the latest release shown on the Maven Central badge at 
 |--------|---------|-------------------|
 | `kuilt-crdt` | all | Delta-state CRDT zoo (`GCounter`, `ORSet`, `LWWMap`, `Rga`, `JsonCrdt`, `EphemeralMap`, …). Plain value types — no network needed. Live replication over a `Seam` is `kuilt-quilter`'s `Quilter`. |
 | `kuilt-store` | all | Put some bytes somewhere they will still be after a restart (`DurableStore`, `StoreKey`): a write returns only once the bytes are committed. `InMemoryDurableStore` everywhere (not crash-safe — tests); `FileChannelDurableStore` on JVM/Android, `NSFileManagerDurableStore` on iOS/macOS, `IndexedDbDurableStore` on wasmJs. |
+| `kuilt-seal` | all | Lock some bytes so only one recipient can open them (`SealedBox.seal`/`open` to a `SealPublicKey`): the sender needs no secret and cannot read the box afterwards. P-256 ECDH + HKDF-SHA-256 + AES-256-GCM over each platform's own crypto. |
 | `kuilt-bolt` | all | Write-only history archive kept beside a live replica (`Bolt`, `BoltDecorator`): a server can keep a year of edits while the phone that fed it keeps an hour. `InMemoryBolt` everywhere; memory-mapped files on JVM/Android (`MappedBolt`) and Apple (`PosixMappedBolt`). |
 | `kuilt-gossip` | all | Partial-mesh overlay (`GossipSeam`): each peer gossips with ~k neighbours so broadcast and GC scale O(k), not O(N), for large sessions. |
 | `kuilt-deal` | all | Cryptographically fair card dealing (`DealSession`, `SraScheme`) + dealer-less fair-random seed agreement (`FairRandom`). |
 | `kuilt-game` | all | Turn-based game facade over `kuilt-raft`: `TurnSequencer` + `IndexedAction` + `SpeculativeSequencer` (optimistic apply + rollback). |
 | `kuilt-raft` | all | Raft consensus — leader election, log replication, snapshots, dynamic membership, linearizable reads, leadership transfer. |
-| `kuilt-session` | all | Membership-aware `Room` (`SeamRoom`): handshake, roster, reconnect tokens, partition detection. |
-| `kuilt-heddle` | all | Fair-share scheduling of a pooled resource across peers, with no central referee: each group gets the slice it was promised, an idle group lends its share to a busy one, and it survives a partition. |
+| `kuilt-identity` | all | Recognise a device when it comes back: one key per device that never leaves it (`DeviceKeyStore`), its public `did:key` name (`DidKey`), signed passes back into a room (`Grant`, `GrantTrust`, `RevocationList`), a one-time proof of the key for a server (`DeviceProof`, `ProofNonces`, `DeviceProofGate`), and personas: names a person uses from every device, which no room can link (`PersonaStore`, `PersonaId`, `EphemeralPersona`). See the [Recognising Devices guide](https://tractat-us.github.io/kuilt/guide/identity.html). |
+| `kuilt-session` | all | Membership-aware `Room` (`SeamRoom`): handshake, roster, key-bound return, partition detection, and joining as a persona (`ActAs`). |
 
 **Fabrics**
 
@@ -154,12 +166,21 @@ Replace `<version>` with the latest release shown on the Maven Central badge at 
 |--------|-------------------|
 | `kuilt-conformance` | `SeamConformanceSuite` — verifies any fabric impl with one subclass. |
 | `kuilt-test` | Shared fakes and test utilities built on `kuilt-core`. |
+| `kuilt-crdt-test` | `LatticeLawSuite` — checks that your own shared data type ends up the same on every device, whatever order the changes arrive in. |
 
 **Observability**
 
 | Module | Targets | What it gives you |
 |--------|---------|-------------------|
 | `kuilt-otel` | all | Offline-first OpenTelemetry exporter: record traces, metrics, and logs on any device and have them reconcile when connectivity returns. Syncing saved state twice never counts it twice, though retrying a failed export can (`WarpTelemetry`, `WarpOtlpBridge`). See the [Observability guide](https://tractat-us.github.io/kuilt/guide/observability.html). |
+
+**Scheduling** — beta: built and heavily tested; the API can still change between releases.
+
+| Module | Targets | What it gives you |
+|--------|---------|-------------------|
+| `kuilt-heddle-core` | all | A whole weighted fair-share scheduler in one process, with no network: lease a slot, charge its real cost, preview and explain the next picks, and survive a restart (`LocalHeddle`). See the [Scheduling guide](https://tractat-us.github.io/kuilt/guide/scheduling.html). |
+| `kuilt-heddle-coroutines` | all | Wait your turn for a slot: a caller waits until its group's fair share comes round, then runs (`FairSharePool.withSlot`). The group is charged the time the job took, even if it failed. A caller that gives up just as its turn comes never leaves a slot lost. |
+| `kuilt-heddle` | all | The same fair share across peers with no central referee: a mergeable ledger each peer spends from locally, plus a Raft control plane for supply and tree changes. |
 
 **Playground** — pre-1.0, outside the stability surface; API may change, not for production.
 
@@ -206,6 +227,9 @@ The full documentation suite is published to GitHub Pages on every push to `main
   — the offline-first OpenTelemetry exporter (`kuilt-otel`): record on any device,
   survive being offline, and deliver to your dashboard. Syncing saved state twice never
   counts it twice; retrying a failed export can.
+- **[Scheduling](https://tractat-us.github.io/kuilt/guide/scheduling.html)**
+  — fair-share scheduling with Heddle (`kuilt-heddle-core`, `kuilt-heddle`): in one
+  program or across peers, with an embedding guide and the tests behind each promise.
 - **[Playground → Warp](https://tractat-us.github.io/kuilt/guide/warp.html)**
   — the coordination-free distributed scheduler (`kuilt-warp`) and the research behind it.
 - **[llms.txt](https://tractat-us.github.io/kuilt/llms.txt)** — everything above as one

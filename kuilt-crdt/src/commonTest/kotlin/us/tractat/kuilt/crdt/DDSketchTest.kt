@@ -11,6 +11,8 @@ import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class DDSketchTest {
@@ -351,6 +353,84 @@ class DDSketchTest {
             { assertEquals(2L, sketch.positiveBuckets.values.sum()) },
             { assertEquals(1L, sketch.negativeBuckets.values.sum()) },
             { assertEquals(3L, sketch.count) },
+        )
+    }
+
+    // ── Counts past Long.MAX_VALUE (#3343) ───────────────────────────────────
+
+    /**
+     * Two buckets whose counts each fit, one in each sign's store, that add up to one past
+     * [Long.MAX_VALUE]: the count is refused rather than wrapped, and so is a quantile, which ranks
+     * against it. Before the fix [DDSketch.count] read [Long.MIN_VALUE] and the quantile reported
+     * an empty sketch.
+     */
+    @Test
+    fun aCountPastLongMaxValueAcrossBucketsIsRefusedNotWrapped() {
+        val empty = DDSketch.empty()
+        val index = empty.adding(r1, 10.0).positiveBuckets.keys.single()
+        val sketch = empty.piece(empty.addBuckets(r1, mapOf(index to Long.MAX_VALUE), mapOf(index to 1L), 0L).delta)
+        assertAll(
+            { assertEquals(mapOf(index to Long.MAX_VALUE), sketch.positiveBuckets, "the rig: each bucket fits") },
+            { assertEquals(mapOf(index to 1L), sketch.negativeBuckets, "the rig: each bucket fits") },
+            { assertFailsWith<ArithmeticException> { sketch.count } },
+            { assertNull(sketch.countOrNull(), "countOrNull answers null where count throws (#3403)") },
+            { assertFailsWith<ArithmeticException> { sketch.quantile(0.5) } },
+            { assertTrue("count=9223372036854775808" in sketch.toString(), sketch.toString()) },
+        )
+    }
+
+    /** The boundary on the other side: buckets and zeros adding up to exactly [Long.MAX_VALUE] are answered. */
+    @Test
+    fun aCountOfExactlyLongMaxValueAcrossBucketsIsAnswered() {
+        val empty = DDSketch.empty()
+        val ten = empty.adding(r1, 10.0)
+        val index = ten.positiveBuckets.keys.single()
+        val sketch = empty.piece(
+            empty.addBuckets(r1, mapOf(index to Long.MAX_VALUE - 2L), mapOf(index to 1L), zeroCount = 1L).delta,
+        )
+        assertAll(
+            { assertEquals(Long.MAX_VALUE, sketch.count) },
+            { assertEquals(Long.MAX_VALUE, sketch.countOrNull(), "countOrNull answers what count does (#3403)") },
+            { assertEquals(ten.quantile(1.0), sketch.quantile(1.0), "the top value is 10's bucket") },
+        )
+    }
+
+    /**
+     * [DDSketch.addOrNull] answers `null` where [DDSketch.add] throws because this replica's slot
+     * for the value — its bucket, the zero counter, or the overflow counter — is already at
+     * [Long.MAX_VALUE] (#3354), and the same patch where it is not.
+     */
+    @Test
+    fun addOrNullAnswersNullForAFullSlot() {
+        val empty = DDSketch.empty()
+        val index = empty.adding(r1, 10.0).positiveBuckets.keys.single()
+        val top = empty.adding(r1, DDSketch.DEFAULT_MAX_INDEXED_VALUE).positiveBuckets.keys.single()
+        val full = empty.piece(
+            empty.addBuckets(r1, mapOf(index to Long.MAX_VALUE, top + 1 to Long.MAX_VALUE - 1L), emptyMap(), Long.MAX_VALUE).delta,
+        )
+        // The overflow slot full while the positive top slot is empty: only negative values reached it,
+        // so a positive overflowing value is refused by the overflow slot alone.
+        val crossSign = empty.piece(empty.addBuckets(r1, emptyMap(), mapOf(top + 1 to Long.MAX_VALUE), 0L).delta)
+        assertAll(
+            { assertEquals(Long.MAX_VALUE, crossSign.negativeBuckets[top], "the rig: the negative top slot is full") },
+            { assertEquals(Long.MAX_VALUE, crossSign.overflowCount, "the rig: the overflow slot is full") },
+            { assertTrue(crossSign.positiveBuckets.isEmpty(), "the rig: the positive top slot is empty") },
+            { assertNull(crossSign.addOrNull(r1, 1e30), "the overflow slot, across signs") },
+            { assertNotNull(crossSign.addOrNull(r1, 10.0), "the control: a value that does not overflow fits") },
+            { assertEquals(Long.MAX_VALUE, full.positiveBuckets[index], "the rig: 10's slot is full") },
+            { assertEquals(Long.MAX_VALUE, full.zeroCount, "the rig: the zero slot is full") },
+            { assertEquals(Long.MAX_VALUE - 1L, full.overflowCount, "the rig: the overflow slot is one short") },
+            { assertNull(full.addOrNull(r1, 10.0), "the bucket slot") },
+            { assertNull(full.addOrNull(r1, 0.0), "the zero slot") },
+            { assertFailsWith<ArithmeticException> { full.add(r1, 10.0) } },
+            {
+                assertEquals(
+                    full.add(r1, 1e30),
+                    full.addOrNull(r1, 1e30),
+                    "the control: the overflow slot takes one more, and both give the same patch",
+                )
+            },
+            { assertNotNull(full.addOrNull(r2, 10.0), "another replica's slot is its own") },
         )
     }
 

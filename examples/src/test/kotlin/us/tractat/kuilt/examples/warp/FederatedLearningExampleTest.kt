@@ -24,6 +24,7 @@ import us.tractat.kuilt.core.Pattern
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.crdt.ReplicaId
+import us.tractat.kuilt.quilter.MonotonicMillis
 import us.tractat.kuilt.quilter.QuilterConfig
 import us.tractat.kuilt.raft.test.raftSimTest
 import us.tractat.kuilt.warp.BobbinHash
@@ -147,6 +148,7 @@ class FederatedLearningExampleTest {
                 scope = backgroundScope,
                 quilterConfig = cfg,
                 clock = { Instant.fromEpochMilliseconds(testScheduler.currentTime) },
+                replicationClock = MonotonicMillis { testScheduler.currentTime },
                 strategy = ClaimStrategy.Ring,
                 registry = deviceRegistry(creel, hash, runtimes[i], batches.getValue(owners[i])),
                 raftNode = checkNotNull(sim.nodes[id]),
@@ -226,7 +228,7 @@ class FederatedLearningExampleTest {
         // throwaway `ServerSocket(0).use { it.localPort }` and re-binding the number is a TOCTOU:
         // the probe closes before Netty binds, so another process on a loaded box can take the port
         // in that window (`BindException: Address already in use` — #1590). Binding 0 has no window.
-        val server = embeddedServer(Netty, port = 0) {
+        val server = embeddedServer(Netty, port = 0, host = "127.0.0.1") {
             serverLoom = KtorServerLoom(this, path, selfPeerId = relayId)
         }
         server.start(wait = false)
@@ -240,7 +242,7 @@ class FederatedLearningExampleTest {
                 val (relaySeam, clientSeam) = coroutineScope {
                     val serverSeam = async { serverLoom.nextLink() }
                     val clientSeam = KtorClientLoom(httpClient = httpClient, selfPeerId = clientId).join(
-                        WebSocketAdvertisement(url = "ws://localhost:$port$path", serverPeerId = relayId, sessionName = "fl-client"),
+                        WebSocketAdvertisement(url = "ws://127.0.0.1:$port$path", serverPeerId = relayId, sessionName = "fl-client"),
                     )
                     serverSeam.await() to clientSeam
                 }

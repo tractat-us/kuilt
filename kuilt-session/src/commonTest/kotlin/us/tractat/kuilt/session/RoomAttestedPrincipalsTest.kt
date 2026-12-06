@@ -1,3 +1,5 @@
+@file:OptIn(us.tractat.kuilt.identity.test.TestOnlyKeyScheme::class)
+
 package us.tractat.kuilt.session
 
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -10,6 +12,11 @@ import us.tractat.kuilt.core.InMemoryTag
 import us.tractat.kuilt.core.Pattern
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Principal
+import us.tractat.kuilt.identity.RevocationList
+import us.tractat.kuilt.identity.test.fakeKeyStore
+import us.tractat.kuilt.identity.test.fakePersonaCache
+import us.tractat.kuilt.session.admit.AdmissionPolicy
+import us.tractat.kuilt.session.admit.HostAdmission
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import us.tractat.kuilt.test.fabric.InMemoryRoomFabric
 import kotlin.coroutines.ContinuationInterceptor
@@ -40,11 +47,18 @@ class RoomAttestedPrincipalsTest {
             val fabric = InMemoryRoomFabric(backgroundScope, dispatcher, random = Random(42L))
             val principal = Principal("device-x")
 
-            val hostFactory = SeamRoomFactory(fabric.serverLoom, backgroundScope, clock = zeroClock)
-            val hostRoom = hostFactory.host(Pattern("room"))
+            val hostFactory = SeamRoomFactory(
+                fabric.serverLoom,
+                backgroundScope,
+                clock = zeroClock,
+                deviceKeyStore = fakeKeyStore(0),
+                actAs = { ActAs.Device },
+                deviceId = { "device-0" },
+            )
+            val hostRoom = hostFactory.host(Pattern("room"), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), fakePersonaCache()))
 
             val joinerLoom = fabric.clientLoom(PeerId("joiner"), Random(1L), principal = principal)
-            val joinerFactory = SeamRoomFactory(joinerLoom, backgroundScope, clock = zeroClock)
+            val joinerFactory = SeamRoomFactory(joinerLoom, backgroundScope, clock = zeroClock, deviceKeyStore = fakeKeyStore(1), actAs = { ActAs.Device }, deviceId = { "device-1" })
             joinerFactory.join(InMemoryTag("room"))
 
             val admitted = hostRoom.roster.first { it.isNotEmpty() }.single()
@@ -60,7 +74,7 @@ class RoomAttestedPrincipalsTest {
     @Test
     fun `a non-roster room reports an empty attested-principals roster`(): TestResult = runTest {
         val mesh = InMemoryLoom()
-        val hostRoom = SeamRoomFactory(mesh, backgroundScope, zeroClock).host(Pattern("server"))
+        val hostRoom = SeamRoomFactory(mesh, backgroundScope, zeroClock, fakeKeyStore(2), actAs = { ActAs.Device }, deviceId = { "device-2" }).host(Pattern("server"), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), fakePersonaCache()))
         assertTrue(
             hostRoom.attestedPrincipals.value.isEmpty(),
             "a seam with no PrincipalRoster carries an empty attested-principals roster",

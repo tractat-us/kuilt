@@ -4,20 +4,6 @@ plugins {
     alias(libs.plugins.kover)
 }
 
-// `*Probe` — the measuring instruments, gated by -Plattice.vacuity.breakdown=true
-// (`VacuityBreakdownProbe`). A probe asserts nothing about any binding, so it is off by default and
-// costs a normal run nothing; every number it produces is target-independent (the pool builder is
-// seeded), which is why it lives on the JVM alone.
-//
-// ⚠ EXCLUDED at the task level, not skipped from inside the test (#2621). The probe used to read
-// `System.getProperty("lattice.vacuity.breakdown")` and `return` when it was absent, and a `@Test`
-// that returns early reports **passed**, not `skipped` — so the results XML said the same thing
-// whether the probe had cross-checked all 152 arms against the shipped harness or had done
-// nothing — measured: `time="0.011"` self-skipping against `time="1.481"` doing the work, and the
-// XML row is identical. The JVM alternative that reports honestly is a JUnit assumption; task-level
-// exclusion is preferred here because it is the mechanism every other gated probe in this repo now
-// uses, needs no test-framework dependency, and makes an un-run probe *absent* from the XML rather
-// than present.
 // Every `*ConcurrencyTest` in this module is a real-threaded probe (the name is the contract,
 // mirroring :kuilt-core and :kuilt-nw — deliberately not an enumeration, which is what went stale
 // there as probes were added). They race dedicated OS threads rather than coroutines, so sibling
@@ -25,14 +11,10 @@ plugins {
 // under -Pconcurrency.stress.tests=true, on a dedicated CI runner with no co-scheduled test forks
 // (the `concurrency-probes` job in ci.yml). See #1158.
 val runConcurrencyStress = providers.gradleProperty("concurrency.stress.tests").orNull == "true"
-val runVacuityBreakdown = providers.gradleProperty("lattice.vacuity.breakdown").orNull == "true"
 tasks.withType<Test>().configureEach {
-    // Apply each exclusion only when its flag is OFF. With the flag ON the exclusion is absent, so a
+    // Apply the exclusion only when its flag is OFF. With the flag ON the exclusion is absent, so a
     // command-line `--tests "*ConcurrencyTest"` include filter runs them (a build-defined exclude
     // would otherwise win over the include and match nothing).
-    if (!runVacuityBreakdown) {
-        filter { excludeTestsMatching("*Probe") }
-    }
     if (!runConcurrencyStress) {
         filter { excludeTestsMatching("*ConcurrencyTest") }
     } else {
@@ -52,6 +34,9 @@ tasks.withType<Test>().configureEach {
 // every fabric adapter can subclass SeamConformanceSuite from its own test
 // source set. It therefore exposes kotlin-test / coroutines-test as `api`.
 kotlin {
+    // DeviceKeyStoreConformanceSuite checks that a store's key signs for its name with the raw
+    // DeviceKey.sign, which is @IdentityInternalApi (#3600).
+    compilerOptions { optIn.add("us.tractat.kuilt.identity.IdentityInternalApi") }
     sourceSets {
         commonMain.dependencies {
             api(project(":kuilt-core"))
@@ -60,13 +45,23 @@ kotlin {
             api(project(":kuilt-raft"))
             api(project(":kuilt-crdt"))
             api(project(":kuilt-store"))
+            // DeviceKeyStoreConformanceSuite: every device-key store, in :kuilt-identity or a
+            // consumer's, subclasses it. :kuilt-identity's own tests reach back here test-only.
+            api(project(":kuilt-identity"))
+            // RoomConformanceSuite's default harness builds its rooms on fake device keys, so the
+            // suite stays on virtual time on wasmJs, where a real key waits on WebCrypto.
+            implementation(project(":kuilt-identity-test"))
             api(project(":kuilt-test"))
-            // The lattice-law harness asserts byte-level canonicality of encoded CRDT
-            // states (#1957), so it needs a concrete BinaryFormat. CBOR matches Quilter's
-            // default wire format. `implementation`, not `api`: Cbor appears only inside
-            // LatticeLawHarness's private members, so no consumer of this module needs
-            // it on their compile classpath (KSerializer itself comes from
-            // serialization-core, already api-transitive via :kuilt-crdt).
+            // The lattice-law TCK moved to :kuilt-crdt-test (#4132). `api`, so a consumer that
+            // reached `us.tractat.kuilt.conformance.lattice` through this module still compiles.
+            // It costs nothing in build time: :kuilt-crdt-test depends only on :kuilt-crdt, which
+            // this module already exports. In-repo bindings depend on :kuilt-crdt-test directly,
+            // so they do not inherit identity, session, raft and store on their test classpath.
+            api(project(":kuilt-crdt-test"))
+            // canonicalDigest hashes a value's canonical CBOR encoding. `implementation`, not
+            // `api`: Cbor appears only inside its body, so no consumer of this module needs it on
+            // their compile classpath (KSerializer itself comes from serialization-core, already
+            // api-transitive via :kuilt-crdt).
             implementation(libs.kotlinx.serialization.cbor)
             // This module intentionally ships a kotlin-test-based suite in MAIN
             // (not commonTest) so other modules' tests can subclass it. That means
@@ -78,6 +73,9 @@ kotlin {
             // DelayedWovenSeam's close-once latch (#2328). `implementation`: the atomic is private,
             // so no consumer of this module sees it.
             implementation(libs.kotlinx.atomicfu)
+            // PersonaKeyStoreConformanceSuite checks each `prev` against SHA-256 of the layout before
+            // it, computed here rather than through the store's own (internal) hash.
+            implementation(libs.kotlincrypto.hash.sha2)
         }
         // JVM & Android resolve kotlin.test.Test via a JUnit typealias — supply it.
         jvmMain.dependencies { api(kotlin("test-junit")) }

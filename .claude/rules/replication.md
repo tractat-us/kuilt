@@ -1,6 +1,8 @@
 ---
 paths:
+  - "kuilt-math/**"
   - "kuilt-crdt/**"
+  - "kuilt-crdt-test/**"
   - "kuilt-quilter/**"
   - "kuilt-gossip/**"
   - "kuilt-gossip-test/**"

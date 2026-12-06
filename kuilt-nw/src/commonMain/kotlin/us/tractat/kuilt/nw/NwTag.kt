@@ -13,6 +13,10 @@ import us.tractat.kuilt.core.Tag
  * derived (see [NwPsk]), so anyone holding it can both join the session and decrypt
  * its traffic. Treat it like a password, not a name — never log or advertise it.
  *
+ * The joiner's room names it as its target, so the host's room must carry the same code in
+ * [us.tractat.kuilt.core.Pattern.roomKey] ([NwRoomHost] requires one): a host that declares no
+ * room signs no target, and the joiner refuses it (#4086).
+ *
  * [sessionName] and [peerKey] retain their base meaning: the human-readable session
  * name and this peer's stable identity within the transport.
  */

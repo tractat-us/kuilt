@@ -13,9 +13,11 @@ import us.tractat.kuilt.core.InMemoryTag
 import us.tractat.kuilt.core.Pattern
 import us.tractat.kuilt.crdt.BoundedCounter
 import us.tractat.kuilt.crdt.ReplicaId
+import us.tractat.kuilt.quilter.MonotonicMillis
 import us.tractat.kuilt.quilter.Quilter
 import us.tractat.kuilt.quilter.QuilterConfig
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
+import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
@@ -68,11 +70,16 @@ class SeatReservationTest {
             val seamNorth = loom.host(Pattern("seat-reservation"))
             val seamSouth = loom.join(InMemoryTag("south"))
 
+            val virtualTime = MonotonicMillis { testScheduler.currentTime }
             val northCounter = Quilter(
                 seamNorth, initialPool(), BoundedCounter.serializer(), backgroundScope, config = replicatorCfg,
+                clock = virtualTime,
+                random = Random(seed = 1),
             )
             val southCounter = Quilter(
                 seamSouth, initialPool(), BoundedCounter.serializer(), backgroundScope, config = replicatorCfg,
+                clock = virtualTime,
+                random = Random(seed = 2),
             )
 
             delay(1) // let collectors subscribe under StandardTestDispatcher
@@ -102,11 +109,16 @@ class SeatReservationTest {
             val seamNorth = loom.host(Pattern("seat-reservation-deny"))
             val seamSouth = loom.join(InMemoryTag("south"))
 
+            val virtualTime = MonotonicMillis { testScheduler.currentTime }
             val northCounter = Quilter(
                 seamNorth, initialPool(), BoundedCounter.serializer(), backgroundScope, config = replicatorCfg,
+                clock = virtualTime,
+                random = Random(seed = 1),
             )
             val southCounter = Quilter(
                 seamSouth, initialPool(), BoundedCounter.serializer(), backgroundScope, config = replicatorCfg,
+                clock = virtualTime,
+                random = Random(seed = 2),
             )
 
             delay(1) // let collectors subscribe under StandardTestDispatcher
@@ -134,11 +146,16 @@ class SeatReservationTest {
             val seamNorth = loom.host(Pattern("seat-reservation-transfer"))
             val seamSouth = loom.join(InMemoryTag("south"))
 
+            val virtualTime = MonotonicMillis { testScheduler.currentTime }
             val northCounter = Quilter(
                 seamNorth, initialPool(), BoundedCounter.serializer(), backgroundScope, config = replicatorCfg,
+                clock = virtualTime,
+                random = Random(seed = 1),
             )
             val southCounter = Quilter(
                 seamSouth, initialPool(), BoundedCounter.serializer(), backgroundScope, config = replicatorCfg,
+                clock = virtualTime,
+                random = Random(seed = 2),
             )
 
             delay(1) // let collectors subscribe under StandardTestDispatcher

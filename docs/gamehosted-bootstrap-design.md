@@ -149,8 +149,8 @@ layering is deliberate (the composer is the primitive; `gameHosted` is the sugar
 At the time this document was written, the `Connection`-yielding accept path had no equivalent of
 `KtorServerLoom`'s `principalExtractor`, and the MVP relied on the mesh's peer-id handshake
 (`MeshHello`) for identity with no host-verified attestation. That gap is now closed:
-`KtorConnectionSource` carries the same `principalExtractor: (ApplicationCall) -> Principal?`
-shape; the extracted principal rides the accepted `Connection` (`Connection.withPrincipal`), is
+`KtorConnectionSource` carries the same `principalExtractor` shape — `(ApplicationCall) -> Principal?`
+when it landed, `suspend (ApplicationCall) -> Principal?` since #3779, so it can check a signature; the extracted principal rides the accepted `Connection` (`Connection.withPrincipal`), is
 verified against the `MeshHello`-claimed `PeerId` by a `LinkAdmission` policy inside `Mesh.addLink`
 (threaded via `hostedOverlay(admission)` / `gameHosted(admission)`), and lands on the hub's
 `PrincipalRoster` (`GameSession.attestedPrincipals` / `principalFor`). Open by default: no

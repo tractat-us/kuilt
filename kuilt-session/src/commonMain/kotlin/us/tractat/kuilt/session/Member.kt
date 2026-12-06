@@ -1,6 +1,8 @@
 package us.tractat.kuilt.session
 
 import us.tractat.kuilt.core.PeerId
+import us.tractat.kuilt.identity.DidKey
+import us.tractat.kuilt.identity.PersonaId
 import kotlin.time.Instant
 
 /**
@@ -13,33 +15,80 @@ import kotlin.time.Instant
  * [identity] is *self-asserted* by the peer in its `Hello`; [principal] is the
  * host's *verified* identity for the connection (when the fabric authenticates it —
  * see [PrincipalAttested]). It is `null` for unauthenticated connections and on the
- * joiner side (a joiner does not verify the host).
+ * joiner side: a joiner has no fabric attestation of the host's principal. That is about the
+ * principal only — the host's [key] is proved to a joiner, as below.
+ *
+ * [key] is the member's device key: one per device, from its
+ * [DeviceKeyStore][us.tractat.kuilt.identity.DeviceKeyStore], the same across every room and peer
+ * id that device ever has, so an app can recognise a device again by it. On the host it is the key
+ * the member named in its `Hello`; on a joiner it is the key the host's `Welcome` carried.
+ *
+ * **What is proved, and by whom (#3211).** The host admits a joiner only once it has signed a proof
+ * under the key its `Hello` named, so on the host every member's key is **verified**. On a joiner the
+ * host's own entry is verified too: the host signed the challenge under that key. Every *other*
+ * member's key on a joiner's roster is **host-asserted** — the host says so in its `Welcome`, and the
+ * joiner has only the host's word for it.
+ *
+ * **The key binds the handshake, not later frames.** On a `Mesh`, a link that later takes a member's
+ * peer id sends frames under that member's key, so do not treat the key as proof of who sent a
+ * frame. A `HostedOverlay` deployment should use a binding `LinkAdmission` until #2387 lands.
+ * [principal] has the same limit: on a hub it is the principal of whichever attested link held
+ * the member's id when the host took its `Hello`, and a link authenticated as someone else can take
+ * the id over afterwards (#3790; see `RoomHubSeam`).
+ *
+ * **Not unique.** One device may hold several seats under one key (two tabs of one browser), so a
+ * roster can name a key more than once; never look a member up by its key alone.
+ *
+ * [persona] is the persona the member joined as, or `null` when it joined as its device (personas
+ * Task 5.2). A member joining as a persona signs its persona into its proof and shows the host the
+ * statements that make [key] one of that persona's keys now; the host admits it only when they do,
+ * and then names the persona to every member. So on the host it is **checked against what the joiner
+ * showed and what the host's persona cache holds** ([HostAdmission.personas][us.tractat.kuilt.session.admit.HostAdmission.personas]):
+ * a revocation of [key] or a retirement the host has merged for a persona it holds refuses it, even
+ * when this joiner left it out. A room pins every persona it admits until the pass it issues it runs
+ * out, and a revocation it heard pins the persona for good, so the revocation is never forgotten
+ * (#4109, #4159). On every
+ * other member it is **host-asserted**, like a member's [key]. It is how
+ * an app recognises a *person* rather than a device: one person's phone and laptop are two keys of one
+ * persona, and a key can be replaced, so merge a player's rows across rooms on `persona ?: key`. A
+ * host acting as a persona proves it in the `Welcome` it signs, and a joiner's roster then names it.
+ *
+ * @sample us.tractat.kuilt.session.samplePeopleInRoom
  */
 public data class Member(
     val id: PeerId,
     val identity: MemberIdentity,
+    val key: DidKey,
     val liveness: Liveness,
     val principal: Principal? = null,
+    val persona: PersonaId? = null,
 )
 
 /**
- * Stable identity for a room member, used for dedup across reconnects.
+ * What a member says about itself: its display name and the ids its `Hello` carried.
  *
- * [deviceId] is a hardware-stable identifier (preferred for dedup — survives app restart).
- * [sessionId] is a session-scoped identifier minted at join time (fallback when
- * [deviceId] is absent, e.g. on platforms that don't expose a stable hardware id).
+ * All of it is self-asserted, and none of it recognises a returning member. The member's device
+ * [Member.key] does that, through the host's table of which key holds which seat (#3159).
+ *
+ * [deviceId] is the id the joiner sends for its device, which every joiner a [SeamRoomFactory] builds
+ * sends except one acting as an ephemeral persona (`ActAs.Ephemeral`), which sends none. A room acting
+ * as the device sends the app's own id, read from the factory's required provider
+ * (#3868). A room acting as a persona sends the persona's
+ * [us.tractat.kuilt.identity.StoredPersona.localDeviceId] instead, random per persona, so one device
+ * shows a different id under each persona (personas Decided 16). That keeps personas apart only at
+ * kuilt's layer: an app that puts one id of its own for the device in its own frames, tokens or seat
+ * keys links its personas above kuilt, whatever this field says. Such an app reads the persona's
+ * `localDeviceId` instead. The joiner's key signs [deviceId] into the
+ * admission proof, which binds the id to that key, and the host records it here. A host's own
+ * [deviceId] is never sent, so it is null on every joiner's roster; it is null too for a joiner whose
+ * `Hello` carried none, as an ephemeral persona's does. [sessionId] is minted by the joiner when it
+ * joins.
  */
 public data class MemberIdentity(
     val displayName: String,
     val sessionId: String,
     val deviceId: String? = null,
-) {
-    /**
-     * The stable key used for reconnect dedup. Prefers [deviceId] when present,
-     * falls back to [sessionId].
-     */
-    val dedupKey: String get() = deviceId ?: sessionId
-}
+)
 
 /**
  * The liveness state of an admitted member.

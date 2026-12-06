@@ -1,4 +1,4 @@
-@file:OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+@file:OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class, us.tractat.kuilt.identity.test.TestOnlyKeyScheme::class)
 
 package us.tractat.kuilt.session
 
@@ -24,12 +24,17 @@ import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.SeamState
 import us.tractat.kuilt.core.Swatch
 import us.tractat.kuilt.core.TransportCapability
+import us.tractat.kuilt.identity.RevocationList
+import us.tractat.kuilt.identity.test.fakeKeyStore
+import us.tractat.kuilt.identity.test.fakePersonaCache
 import us.tractat.kuilt.liveness.HeartbeatConfig
+import us.tractat.kuilt.session.admit.AdmissionPolicy
 import us.tractat.kuilt.session.admit.AdmitMessage
+import us.tractat.kuilt.session.admit.HostAdmission
+import us.tractat.kuilt.session.partition.ProvenResume
 import us.tractat.kuilt.session.partition.JoinerReconnectController
 import us.tractat.kuilt.session.partition.JoinerReconnectEvent
 import us.tractat.kuilt.session.partition.ResumeResult
-import us.tractat.kuilt.session.partition.ResumeToken
 import us.tractat.kuilt.test.FaultySeam
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import us.tractat.kuilt.test.assertAll
@@ -497,7 +502,7 @@ class AdmitFanOutOrderingTest {
             )
         }
 
-        override suspend fun tryResume(token: ResumeToken, at: Long): ResumeResult.HostVerdict =
+        override suspend fun tryResume(resume: ProvenResume, at: Long): ResumeResult.HostVerdict =
             ResumeResult.WindowNotYetOpen
 
         // Honest rather than a stub: this policy owns no timer and never emits a `WindowExpired`,
@@ -593,25 +598,26 @@ class AdmitFanOutOrderingTest {
     private suspend fun TestScope.starWithDoomedBystander(mintLimit: Int = Int.MAX_VALUE): DoomedStar {
         val loom = InMemoryLoom()
         val clock: () -> Instant = { Instant.fromEpochMilliseconds(testScheduler.currentTime) }
-        val hostFactory = SeamRoomFactory(loom, backgroundScope, clock, hostConfig)
-        val joinerFactory = SeamRoomFactory(loom, backgroundScope, clock, joinerConfig)
+        val hostFactory = SeamRoomFactory(loom, backgroundScope, clock, fakeKeyStore(0), actAs = { ActAs.Device }, deviceId = { "device-0" }, hostConfig)
+        // Each joiner is its own device: one factory, and one key, each.
+        fun joinerDevice(index: Int) = SeamRoomFactory(loom, backgroundScope, clock, fakeKeyStore(index), actAs = { ActAs.Device }, deviceId = { "device-$index" }, joinerConfig)
 
         var doomedId: PeerId? = null
         val hostSeam = TimeoutMintingSeam(loom.host(Pattern("Host")), mintLimit) { doomedId }
-        val hostRoom = hostFactory.adopt(hostSeam, SessionRole.Host)
+        val hostRoom = hostFactory.adopt(hostSeam, AdoptRole.Host(HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), fakePersonaCache())))
 
         // `Room.roster` excludes self, so a fully-formed four-peer session reads 3 everywhere. Joins
         // are awaited one at a time so `admittedById`'s insertion order — and therefore the fan-out's
         // recipient order — is the order asserted on above, not whichever Hello happened to land first.
-        val doomedRoom = joinerFactory.join(InMemoryTag("Doomed"))
+        val doomedRoom = joinerDevice(1).join(InMemoryTag("Doomed"))
         doomedId = doomedRoom.selfId
         hostRoom.roster.first { it.size == 1 }
 
-        val healthyRoom = joinerFactory.join(InMemoryTag("Healthy"))
+        val healthyRoom = joinerDevice(4).join(InMemoryTag("Healthy"))
         hostRoom.roster.first { it.size == 2 }
 
         val droppedLink = FaultySeam(loom.join(InMemoryTag("Dropped")), backgroundScope)
-        val droppedRoom = joinerFactory.adopt(droppedLink, SessionRole.Joiner)
+        val droppedRoom = joinerDevice(5).adopt(droppedLink, AdoptRole.Joiner)
         hostRoom.roster.first { it.size == 3 }
         healthyRoom.roster.first { it.size == 3 }
         droppedRoom.roster.first { it.size == 3 }
@@ -653,16 +659,20 @@ class AdmitFanOutOrderingTest {
             loom,
             backgroundScope,
             clock,
+            fakeKeyStore(2),
+            actAs = { ActAs.Device },
+            deviceId = { "device-2" },
             reconnectWindow?.let { hostConfig.copy(reconnectWindow = it) } ?: hostConfig,
             reconnectControllerFactory = hostReconnectController?.let { build -> { _, _, _ -> build() } },
         )
-        val joinerFactory = SeamRoomFactory(loom, backgroundScope, clock, joinerConfig)
+        // Each joiner is its own device: one factory, and one key, each.
+        fun joinerDevice(index: Int) = SeamRoomFactory(loom, backgroundScope, clock, fakeKeyStore(index), actAs = { ActAs.Device }, deviceId = { "device-$index" }, joinerConfig)
 
         val hostSeam = StallingSeam(loom.host(Pattern("Host")), stall)
-        val hostRoom = hostFactory.adopt(hostSeam, SessionRole.Host)
+        val hostRoom = hostFactory.adopt(hostSeam, AdoptRole.Host(HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), fakePersonaCache())))
         val droppedLink = FaultySeam(loom.join(InMemoryTag("Dropped")), backgroundScope)
-        val droppedRoom = joinerFactory.adopt(droppedLink, SessionRole.Joiner)
-        val bystanderRoom = joinerFactory.join(InMemoryTag("Bystander"))
+        val droppedRoom = joinerDevice(3).adopt(droppedLink, AdoptRole.Joiner)
+        val bystanderRoom = joinerDevice(6).join(InMemoryTag("Bystander"))
 
         hostRoom.roster.first { it.size == 2 }
         droppedRoom.roster.first { it.size == 2 }

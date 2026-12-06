@@ -7,6 +7,37 @@ public final class us/tractat/kuilt/core/ActiveSeamSlot {
 	public final fun release (Lus/tractat/kuilt/core/Seam;)V
 }
 
+public final class us/tractat/kuilt/core/ChosenHostId {
+	public synthetic fun <init> (Ljava/lang/String;Lus/tractat/kuilt/core/ChosenHostId$OldClients;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1-PaHlmAU ()Ljava/lang/String;
+	public final fun component2 ()Lus/tractat/kuilt/core/ChosenHostId$OldClients;
+	public final fun copy-t5-yf_A (Ljava/lang/String;Lus/tractat/kuilt/core/ChosenHostId$OldClients;)Lus/tractat/kuilt/core/ChosenHostId;
+	public static synthetic fun copy-t5-yf_A$default (Lus/tractat/kuilt/core/ChosenHostId;Ljava/lang/String;Lus/tractat/kuilt/core/ChosenHostId$OldClients;ILjava/lang/Object;)Lus/tractat/kuilt/core/ChosenHostId;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getId-PaHlmAU ()Ljava/lang/String;
+	public final fun getOldClients ()Lus/tractat/kuilt/core/ChosenHostId$OldClients;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public abstract interface class us/tractat/kuilt/core/ChosenHostId$OldClients {
+}
+
+public final class us/tractat/kuilt/core/ChosenHostId$OldClients$Refuse : us/tractat/kuilt/core/ChosenHostId$OldClients {
+	public fun <init> ([B)V
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getPayload ()[B
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/core/ChosenHostId$OldClients$TellNothing : us/tractat/kuilt/core/ChosenHostId$OldClients {
+	public static final field INSTANCE Lus/tractat/kuilt/core/ChosenHostId$OldClients$TellNothing;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
 public abstract interface class us/tractat/kuilt/core/CloseReason {
 }
 
@@ -408,14 +439,19 @@ public final class us/tractat/kuilt/core/RelayFirstHopKt {
 }
 
 public abstract interface class us/tractat/kuilt/core/Rendezvous {
+	public abstract fun getSelfId-dd4KoI4 ()Ljava/lang/String;
 }
 
 public final class us/tractat/kuilt/core/Rendezvous$Existing : us/tractat/kuilt/core/Rendezvous {
 	public fun <init> (Lus/tractat/kuilt/core/Tag;)V
+	public synthetic fun <init> (Lus/tractat/kuilt/core/Tag;Ljava/lang/String;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public synthetic fun <init> (Lus/tractat/kuilt/core/Tag;Ljava/lang/String;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun component1 ()Lus/tractat/kuilt/core/Tag;
-	public final fun copy (Lus/tractat/kuilt/core/Tag;)Lus/tractat/kuilt/core/Rendezvous$Existing;
-	public static synthetic fun copy$default (Lus/tractat/kuilt/core/Rendezvous$Existing;Lus/tractat/kuilt/core/Tag;ILjava/lang/Object;)Lus/tractat/kuilt/core/Rendezvous$Existing;
+	public final fun component2-dd4KoI4 ()Ljava/lang/String;
+	public final fun copy-yKKOF7M (Lus/tractat/kuilt/core/Tag;Ljava/lang/String;)Lus/tractat/kuilt/core/Rendezvous$Existing;
+	public static synthetic fun copy-yKKOF7M$default (Lus/tractat/kuilt/core/Rendezvous$Existing;Lus/tractat/kuilt/core/Tag;Ljava/lang/String;ILjava/lang/Object;)Lus/tractat/kuilt/core/Rendezvous$Existing;
 	public fun equals (Ljava/lang/Object;)Z
+	public fun getSelfId-dd4KoI4 ()Ljava/lang/String;
 	public final fun getTag ()Lus/tractat/kuilt/core/Tag;
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
@@ -423,11 +459,15 @@ public final class us/tractat/kuilt/core/Rendezvous$Existing : us/tractat/kuilt/
 
 public final class us/tractat/kuilt/core/Rendezvous$New : us/tractat/kuilt/core/Rendezvous {
 	public fun <init> (Lus/tractat/kuilt/core/Pattern;)V
+	public fun <init> (Lus/tractat/kuilt/core/Pattern;Lus/tractat/kuilt/core/ChosenHostId;)V
 	public final fun component1 ()Lus/tractat/kuilt/core/Pattern;
-	public final fun copy (Lus/tractat/kuilt/core/Pattern;)Lus/tractat/kuilt/core/Rendezvous$New;
-	public static synthetic fun copy$default (Lus/tractat/kuilt/core/Rendezvous$New;Lus/tractat/kuilt/core/Pattern;ILjava/lang/Object;)Lus/tractat/kuilt/core/Rendezvous$New;
+	public final fun component2 ()Lus/tractat/kuilt/core/ChosenHostId;
+	public final fun copy (Lus/tractat/kuilt/core/Pattern;Lus/tractat/kuilt/core/ChosenHostId;)Lus/tractat/kuilt/core/Rendezvous$New;
+	public static synthetic fun copy$default (Lus/tractat/kuilt/core/Rendezvous$New;Lus/tractat/kuilt/core/Pattern;Lus/tractat/kuilt/core/ChosenHostId;ILjava/lang/Object;)Lus/tractat/kuilt/core/Rendezvous$New;
 	public fun equals (Ljava/lang/Object;)Z
+	public final fun getChosenId ()Lus/tractat/kuilt/core/ChosenHostId;
 	public final fun getPattern ()Lus/tractat/kuilt/core/Pattern;
+	public fun getSelfId-dd4KoI4 ()Ljava/lang/String;
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
 }
@@ -569,6 +609,7 @@ public final class us/tractat/kuilt/core/Tag$DefaultImpls {
 }
 
 public final class us/tractat/kuilt/core/TestDispatcherGuardKt {
+	public static final fun checkNoRealTimeUnderTestDispatcher (Lkotlinx/coroutines/CoroutineScope;Ljava/lang/String;Ljava/util/List;)V
 	public static final fun checkNotUnderTestDispatcher (Lkotlinx/coroutines/CoroutineScope;Ljava/lang/String;Ljava/lang/String;ZZ)V
 }
 
@@ -579,12 +620,18 @@ public final class us/tractat/kuilt/core/TieredSeamKt {
 
 public final class us/tractat/kuilt/core/TransportCapability {
 	public fun <init> (Ljava/util/Set;Lus/tractat/kuilt/core/FabricAvailability;)V
+	public fun <init> (Ljava/util/Set;Lus/tractat/kuilt/core/FabricAvailability;Z)V
+	public synthetic fun <init> (Ljava/util/Set;Lus/tractat/kuilt/core/FabricAvailability;ZILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun component1 ()Ljava/util/Set;
 	public final fun component2 ()Lus/tractat/kuilt/core/FabricAvailability;
+	public final fun component3 ()Z
 	public final fun copy (Ljava/util/Set;Lus/tractat/kuilt/core/FabricAvailability;)Lus/tractat/kuilt/core/TransportCapability;
+	public final fun copy (Ljava/util/Set;Lus/tractat/kuilt/core/FabricAvailability;Z)Lus/tractat/kuilt/core/TransportCapability;
 	public static synthetic fun copy$default (Lus/tractat/kuilt/core/TransportCapability;Ljava/util/Set;Lus/tractat/kuilt/core/FabricAvailability;ILjava/lang/Object;)Lus/tractat/kuilt/core/TransportCapability;
+	public static synthetic fun copy$default (Lus/tractat/kuilt/core/TransportCapability;Ljava/util/Set;Lus/tractat/kuilt/core/FabricAvailability;ZILjava/lang/Object;)Lus/tractat/kuilt/core/TransportCapability;
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getAvailability ()Lus/tractat/kuilt/core/FabricAvailability;
+	public final fun getKeyedPeerIds ()Z
 	public final fun getRoles ()Ljava/util/Set;
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;

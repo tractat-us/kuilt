@@ -20,7 +20,9 @@ public interface FairShareExecution {
      * Earmark up to [maximumCost] service units against this peer's holdings at leaf [leaf]
      * (design §4.4). The earmark is local state, not replicated. Returns
      * [ReserveOutcome.Reserved] carrying the [ReservationId] to complete against;
-     * [ReserveOutcome.NoHoldings] when available holdings at [leaf] cannot cover it; or
+     * [ReserveOutcome.NoHoldings] when available holdings at [leaf] cannot cover it, when [leaf]
+     * cannot be reserved against at all, or, on a [HeddleNode], while a caller waits in
+     * [HeddleNode.awaitReserve] at [leaf], since a reserve never jumps that queue; or
      * [GateClosed] when this peer may not author entitlement at all — only a governed node, before
      * its own `enroll(self)` applies or after it departs (issue #1892).
      */
@@ -33,7 +35,11 @@ public interface FairShareExecution {
      */
     public fun complete(id: ReservationId, actualCost: Long)
 
-    /** Cancel reservation [id] — a completion charging zero service (design §4.4). */
+    /**
+     * Cancel reservation [id] — a completion charging zero service (design §4.4). It is for work
+     * that never ran. Work that held its earmark settles with [complete] at what it cost, however it
+     * ended, since a cancel of work that ran is charged nothing and its siblings pay for the ride.
+     */
     public fun cancel(id: ReservationId)
 
     /**

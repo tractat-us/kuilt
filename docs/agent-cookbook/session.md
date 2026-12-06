@@ -8,8 +8,8 @@ picking favourites — which device is in charge when a room full of devices fir
 
 ## Rejoin & reconnect
 
-**Intent:** a per-game / per-session id both peers agree on — to key a durable `(session, device) → seat` record, scope a log, or name a table.
-**Primitive:** `Room.roomId` (`us.tractat.kuilt.session`). Agreed in the admit handshake at zero extra traffic — don't mint your own and replicate it over a side channel, and don't use the host's peer id, which names the *device* and repeats across every room it hosts.
+**Intent:** a per-game / per-session id both peers agree on — to scope a log or name a table.
+**Primitive:** `Room.roomId` (`us.tractat.kuilt.session`). Agreed in the admit handshake at zero extra traffic — don't mint your own and replicate it over a side channel, and don't use the host's peer id, which repeats across every room that host runs. It names the session, not a device: to name a *device* across rooms and launches, use `Member.key` ([below](#device-identity--return)), never `selfId`, which can change on every relaunch. And keep no `(session, device) → seat` record of your own: the seat is the host's, keyed by the device key, as the rejoin entry below says.
 
 <!-- verbatim from kuilt-session/src/commonSamples/kotlin/us/tractat/kuilt/session/AgentCookbookSamples.kt#perSessionIdSample -->
 ```kotlin
@@ -17,14 +17,14 @@ public suspend fun perSessionIdSample(room: Room) {
     // Null means "this joiner is not admitted yet", not "this room has no id" — so wait for the
     // value rather than sampling it. A host is non-null immediately and this returns at once.
     val id: RoomId = room.roomId.filterNotNull().first()
-    // Safe as a durable key — a fresh room means a fresh id, including two games in a row from one
-    // device and the games either side of an app kill.
-    println("seat record key: ${id.value}/${room.selfId.value}")
+    // Both peers read the same value, and a fresh room means a fresh id, so it scopes this game's
+    // log or names its table. Pair it with no peer id: selfId names this process, not the device.
+    println("log scope: ${id.value}")
 }
 ```
 
 **Intent:** the room's identity is decided *outside* kuilt — a lobby code, an invite link, a matchmaker-assigned game id — and every member must read back that exact value.
-**Primitive:** `RoomFactory.host(pattern, roomId = …)`. Note what this is **not**: supplying an id does not make a *host restart* resumable. A restarted host has no roster and no reconnect-window registry, so a `ResumeToken` it accepts on identity grounds still cannot complete — cold-start rejoin is [#1593](https://github.com/tractat-us/kuilt/issues/1593), and reusing an id does not solve it.
+**Primitive:** `RoomFactory.host(pattern, roomId = …, admission = …)`. Note what this is **not**: supplying an id does not make a *host restart* resumable. A restarted host has no roster and no reconnect-window registry, so a device that comes back to it is admitted as a new member, and reusing an id does not change that.
 
 <!-- verbatim from kuilt-session/src/commonSamples/kotlin/us/tractat/kuilt/session/AgentCookbookSamples.kt#callerSuppliedRoomIdSample -->
 ```kotlin
@@ -32,75 +32,144 @@ public suspend fun callerSuppliedRoomIdSample(
     factory: RoomFactory,
     pattern: Pattern,
     lobbyCode: String,
+    admission: HostAdmission,
 ): RoomId {
-    val room = factory.host(pattern, roomId = RoomId(lobbyCode))
+    val room = factory.host(pattern, roomId = RoomId(lobbyCode), admission = admission)
     // Read back off the room, not off the variable you passed in: the room is the thing joiners
     // agree with, and on a joiner this same property is how you learn the value at all.
     return room.roomId.value ?: error("a host room knows its id at construction")
 }
 ```
 
-**Intent:** rejoin / reconnect after a dropped connection; "hold the slot open" for a grace window.
-**Primitive:** `ResumeToken` (`us.tractat.kuilt.session.partition`) presented to `Room.resume` — `Room.resumeToken` mints it, `Room` is the whole public surface. (`SeamRoom`, which this entry used to name, is `internal`; `SeamRoomFactory` builds it.) Don't re-track the grace window yourself.
+**Intent:** rejoin / reconnect after a dropped connection; "hold the slot open" for a grace window; get a phone the system killed back into its seat when the user reopens the app.
+**Primitive:** none to call — keep the `Room`, and give the factory this device's `DeviceKeyStore`. A joiner built by `SeamRoomFactory` says Hello again after a tear, and the device key its `Hello` proves restores the held seat, unless the device was revoked since it was admitted. Then only a Hello under the seat's own peer id releases it: on a pass issued at or after the revocation the device comes back at once, unvetted, and otherwise it goes to the host's `AdmissionPolicy` as a newcomer and the seat is let go only if the policy admits it. An app relaunched after a kill normally says Hello under a new peer id, since a peer id belongs to one process, so a lost phone found and reopened never gets its revoked seat back: it comes in on a later pass or as a newcomer, and the old seat ends when its hold does, whatever the policy says ([Device identity & return](#device-identity--return)). There is no token and no `resume` call. (`SeamRoom` is `internal`; `SeamRoomFactory` builds it.) Don't re-track the grace window yourself, and don't keep a `(room, device) → seat` record: the host keeps it, keyed by the device key.
 
-Keep the existing room. After a transport tear, a joiner built by `SeamRoomFactory` attempts
-resume automatically within the reconnect window; the explicit call below is for manual control.
-This requires a loom that heals the **same seam instance** the room already holds, with the
-**same `selfId`**. `MuxClientLoom` and `NwLoom` provide that stable handle. The host keys the held seat by
-`token.peerId`, so a new transport identity cannot take it over.
+| Away for… | What happens | What the host and the other members see |
+|---|---|---|
+| less than the host holds the seat (`HeartbeatConfig.reconnectWindow`, 60 s by default, counted from when the host noticed the drop) | the same membership comes back, whether the link healed or the app was killed and reopened | under the same peer id, `Resumed` if the host had noticed the drop, otherwise nothing at all; under a new id while the old seat is partitioned, `Left(old, LeaveReason.Superseded(by = new))` then `Joined(new)`; while the old seat is still connected, a second seat, the old one leaving later |
+| longer, but inside the pass its host gave it (`GrantTerms.readmitFor`, an hour by default with `AdmissionPolicy.open()`: a device away up to `readmitFor` after its last contact always gets back in, and up to one and a half times it, depending on when it dropped: 60 to 90 minutes with `open()`, whose pass lasts 90 minutes and is renewed every 30 while the device stays connected. A renewal that fails to sign or to send is tried again, more often as the device's pass nears its end, and one the link took and then lost costs nothing: the host lets the device back in on the last pass it signed it, until a host restart or 256 later departures make it forget) | admitted afresh without the host's `AdmissionPolicy` being asked, and the room stays in session; it says `Readmitted` for itself and rebuilds its roster | `Left(old, PartitionExpired)` earlier, then `Joined(new, ReturningMark(previousId))`, naming the id the device last held while the host remembers it |
+| longer than the pass | the same, except that the policy decides it as a newcomer | `Left(old, PartitionExpired)` earlier, then `Joined` with no mark |
+| any time at all, when the host is a `KtorRoomHost`, which builds a fresh room, with a fresh `roomId`, for each connection | a new room, so the seat the old room holds never comes back. The device is let in unvetted only on a `GrantReach.AnyRoomOfIssuer` pass, which every room of the host trusts; a `ThisRoom` pass names the old room's id, so the policy decides it as a newcomer. A renewal the old link lost is not honoured | the new room's `Joined(new, ReturningMark(null))` on a pass, or `Joined` with no mark; the old room's seat ends when its hold does |
+
+The app makes no call between the drop and the return. The return rows of `RoomConformanceSuite`
+check that every room comes back by itself, through its own reconnect, inside a bounded wait. After
+an app kill, the launch's ordinary `join` over the same store is the whole of it:
+
+<!-- verbatim from kuilt-session/src/commonSamples/kotlin/us/tractat/kuilt/session/AgentCookbookSamples.kt#returnIsAutomaticSample -->
+```kotlin
+public suspend fun returnIsAutomaticSample(
+    loom: Loom,
+    scope: CoroutineScope,
+    clock: () -> Instant,
+    keyStore: DeviceKeyStore,
+    deviceId: () -> String,
+    tag: Tag,
+): Room {
+    // One store per device, opened once at launch and shared by every room: it IS the device. In an
+    // app that is DeviceKeyStore.platform(…); a fresh InMemoryDeviceKeyStore() every launch makes a
+    // new device every launch, and nothing comes back. Beside it, the app's own id for the device,
+    // read at every join, so a join after the app minted a new id sends the new one.
+    val factory = SeamRoomFactory(loom = loom, scope = scope, clock = clock, deviceKeyStore = keyStore, actAs = { ActAs.Device }, deviceId = deviceId)
+    // The first join and the join after an app kill are the same call. A torn link needs none: keep
+    // the room, and on a loom that heals its seam in place it says Hello again by itself.
+    return factory.join(tag, memberName = "Ada")
+}
+```
+
+Remembering *which* room to rejoin after a kill is the app's: kuilt keeps the key, not the `Tag`.
+
+Keep the existing room. After a transport tear, a joiner built by `SeamRoomFactory` says Hello
+again automatically within the reconnect window. This requires a loom that heals the **same seam
+instance** the room already holds, with the **same `selfId`**. `MuxClientLoom` and `NwLoom` provide
+that stable handle. The host keys the held seat by peer id and device key, so another device's key
+cannot take it over. If the seat was already gone, the Hello is admitted afresh and the room stays in
+session, as a new membership: it hears `Readmitted` rather than `Resumed`, and rebuilds its roster
+from the host's answer, so a peer who left while it was away leaves its roster too, with
+`LeaveReason.Unobserved`. A restore rebuilds the same way.
 
 A loom that returns a new seam on each join leaves the old room's seam torn: reconnect ends in
-`HostLost`, and a later `resume` on that room returns `WindowClosed` without asking the host.
-Rebuilding the room sends `Hello` for fresh admission; it does not restore the held seat.
-Presenting a saved token when rebuilding is the separate
-[cold-start rejoin gap (#1593)](https://github.com/tractat-us/kuilt/issues/1593).
+`HostLost`. Rebuilding the room needs no token. Its `Hello` proves the device key the held seat was admitted
+under, and a host still holding that seat under the same peer id restores it. A rebuilt room under a
+new peer id takes the old seat over while its member is partitioned: every member present sees
+`Left(old, LeaveReason.Superseded(by = new))` then `Joined(new)`, and the new member keeps the old one's
+identity. A member that was away hears `Joined(new)` on its return and drops `old` as `Unobserved`. Beside a connected seat, such as a second browser tab, it gets a seat of its own, so one key
+may hold several seats.
 
-<!-- verbatim from kuilt-session/src/commonSamples/kotlin/us/tractat/kuilt/session/AgentCookbookSamples.kt#resumeAfterDropSample -->
+**A peer id belongs to one process, so never reuse a superseded one under the same key.** While the
+new id holds the seat, the host refuses every Hello from the old id under that key as superseded,
+and the room behind it ends with `Left(self, LeaveReason.Superseded(by = new))`, at once and without
+an admission timeout. The host cannot tell the old process from a new one reusing its id, so both
+are told, admitted before or not. Once the new id's seat is gone, the old id is admitted like any
+other. Nothing expires on a timer.
+
+<!-- verbatim from kuilt-session/src/commonSamples/kotlin/us/tractat/kuilt/session/AgentCookbookSamples.kt#watchTheReturnSample -->
 ```kotlin
-public suspend fun resumeAfterDropSample(room: Room): Boolean {
-    // After the admit handshake the joiner holds a reconnect credential — save it.
-    val token: ResumeToken = room.resumeToken ?: return false
-    // Keep this room: its loom must heal the SAME seam with the SAME selfId (e.g. MuxClientLoom).
-    // SeamRoomFactory joiners attempt resume automatically after a tear; this is manual control.
-    // Once that seam is usable again, present the token within the host's reconnect window.
-    return when (val outcome = room.resume(token)) {
-        ResumeResult.Success -> false // back in the room; state resync follows
-        // The host answered, and said no. WHY is in the code, never in the message: an elapsed
-        // window and a token for another room are terminal, a window the host has not opened
-        // yet is not. See classifyRejectCodeSample.
-        is ResumeResult.Refused -> outcome.code.retryable
-        // No reply within resumeTimeout, or the seam tore under the Resume: the host is unreachable now.
-        ResumeResult.TimedOut -> true
-        // We never asked: this room is already over (left, or the host was lost), or the frame
-        // could not be sent. Re-join fresh.
-        ResumeResult.WindowClosed -> false
+public suspend fun watchTheReturnSample(room: Room) {
+    room.events.collect { event ->
+        when (event) {
+            // The link to the host dropped: the room is saying Hello again until the window closes.
+            is MembershipEvent.Partitioned -> Unit
+            // This room's own seat came back; state resync follows.
+            is MembershipEvent.Resumed -> Unit
+            // The seat was gone, so the host admitted this room afresh: still in session, but a new
+            // membership. Drop what was tied to the old seat. The roster rebuilds as Joined/Left.
+            is MembershipEvent.Readmitted -> Unit
+            // The host went quiet and came back with no tear: no Hello was needed, the seat is as it was.
+            is MembershipEvent.Recovered -> Unit
+            // The window closed, or the host refused the Hello. WHY is in the reason's code.
+            // See classifyRejectCodeSample.
+            is MembershipEvent.HostLost -> Unit
+            else -> Unit
+        }
     }
 }
 ```
 
-Those four arms are the whole of `ResumeResult.JoinerOutcome`. The host's own verdicts —
-`WindowNotYetOpen`, `TokenInvalid` — are the other half of the hierarchy (`ResumeResult.HostVerdict`)
-and never travel to a joiner as values; they arrive as the `RejectCode` on `Refused`. Branching on
-one here is a **compile error**, which is how this entry stopped being able to advertise a
-discrimination the API does not offer (#2364). Until then it listed both, the sample compiled, and a
-consumer reading `WindowClosed -> // grace window elapsed` acted on a value that also meant "wrong
-room" and "the host hasn't noticed your drop yet" — the last of which is *transient*, and re-joining
-fresh is the wrong move for it.
+On the host, and on every other member, the same return reads as one of three shapes. Tell a
+member who came back from a stranger by them, never by a display name:
+
+<!-- verbatim from kuilt-session/src/commonSamples/kotlin/us/tractat/kuilt/session/AgentCookbookSamples.kt#whoCameBackSample -->
+```kotlin
+public suspend fun whoCameBackSample(room: Room) {
+    room.events.collect { event ->
+        when (event) {
+            // The same seat under the same peer id: nothing on anyone's screen needs to change.
+            is MembershipEvent.Resumed -> Unit
+            is MembershipEvent.Left -> when (event.reason) {
+                // The same device under a new peer id, which joins next. Move whatever you keyed on
+                // event.peerId over to the reason's `by`: that Joined is not a stranger. On this
+                // room's own id it means another process of this device took the seat: this room is over.
+                is LeaveReason.Superseded -> Unit // "Ada is back"
+                else -> Unit // gone
+            }
+            // A new membership. Marked when the device came back on the pass its host gave it, after
+            // its seat was let go: move whatever you keyed on the mark's `previousId` over to
+            // event.member.id (it is null once the host has forgotten the old id). Unmarked, it is a
+            // newcomer the host's admission policy let in.
+            is MembershipEvent.Joined -> when (event.returning) {
+                null -> Unit // a stranger
+                else -> Unit // "Ada is back", on her pass
+            }
+            else -> Unit
+        }
+    }
+}
+```
 
 **Intent:** decide whether a host's *refusal* is worth retrying, instead of string-matching the reason.
-**Primitive:** `RejectCode` on `ResumeResult.Refused` / `FailureReason.Refused` / `AdmissionFailure.Rejected` (`us.tractat.kuilt.session.admit`) — branch on the code and treat anything unrecognised as retryable. The same classifier serves an in-flight resume and a session that already ended.
+**Primitive:** `RejectCode` on `FailureReason.Refused` / `AdmissionFailure.Rejected` (`us.tractat.kuilt.session.admit`) — branch on the code and treat anything unrecognised as retryable. The same classifier serves a refused admission and a reconnect the host refused.
 
 <!-- verbatim from kuilt-session/src/commonSamples/kotlin/us/tractat/kuilt/session/AgentCookbookSamples.kt#classifyRejectCodeSample -->
 ```kotlin
 public fun classifyRejectCodeSample(reason: FailureReason.Refused): Boolean =
     when (reason.code) {
-        // Terminal: the window closed, the credential can never validate here, or the two peers
-        // speak incompatible protocol versions (retrying a version you don't support is futile).
-        RejectCode.ResumeWindowExpired, RejectCode.ResumeTokenInvalid,
+        // Terminal: the wrong room, a protocol version the host can't speak, a key proof that
+        // failed, or another device holding this peer id. The same Hello fails the same way.
         RejectCode.RoomMismatch, RejectCode.ProtocolMismatch,
+        RejectCode.BadProof, RejectCode.KeyConflict,
         -> false
-        // Transient: the host hasn't opened the window yet (the fast-reconnect race).
-        RejectCode.ResumeWindowNotYetOpen -> true
+        // Transient: the host could not do its own half of the exchange this time.
+        RejectCode.HostFailed -> true
         // Anything else, including a code this build has never heard of.
         else -> reason.code.retryable
     }
@@ -238,11 +307,13 @@ public suspend fun reapNeverPairedRoomSample(
 ```
 
 **Intent:** hold a dropped peer's **seat** open for a grace window instead of evicting it — "keep the slot", "reserved", "reconnect window", "don't kick them yet".
-**Primitive:** `JoinerReconnectController` (`:kuilt-session`, `us.tractat.kuilt.session.partition`). It *is* the server-side seat-hold: `onPeerUnresponsive` opens the timed window, `onPeerRecovered` closes it when the peer comes back on its own, `tryResume` validates the returning peer's `ResumeToken` (right room, window still open, token not already used), and `events` reports `WindowOpened` / `Resumed` / `WindowExpired`. A `SeamRoom` host wires one for you — reach for this directly only when you own the host loop. Don't keep your own `pendingSeats` / `disconnectedAt` map.
+**Primitive:** `JoinerReconnectController` (`:kuilt-session`, `us.tractat.kuilt.session.partition`). It *is* the server-side seat-hold: `onPeerUnresponsive` opens the timed window, `onPeerRecovered` closes it when the peer comes back on its own, `tryResume` restores the seat for a returning peer the room has already proven, a `ProvenResume` (right room, window still open, not already spent), and `events` reports `WindowOpened` / `Resumed` / `WindowExpired`. A `SeamRoom` host wires one for you — reach for this directly only when you own the host loop. Don't keep your own `pendingSeats` / `disconnectedAt` map.
 
 > **If you implement this interface yourself, echo the detection instant.** Every `WindowOpened` and `WindowExpired` you emit must carry, as `detectedAt`, the exact `at` you were handed in `onPeerUnresponsive` for the drop that opened the window — unchanged, including on a later announcement that extends that same window. It names *which partition episode* the deadline is for, and the room drops any announcement whose episode is not the one it currently holds; a freshly-read clock would name *when you announced*, which is precisely the ambiguity it exists to remove, and every one of your refinements would be discarded (look for `room.window.stale-episode` at `debug`). Nothing checks this at compile time.
 
-> **And disarm on `onPeerRecovered`.** Most peers come back without ever presenting a token — a blip is restored by the liveness detector alone, so `tryResume` is never reached and `onPeerRecovered` is the only thing that tells you the seat is occupied again. A `WindowExpired` you emit afterwards is not cosmetic: the room fans it out as an authoritative `Farewell`, so a healthy member is evicted from every roster but the host's, with no re-admit path behind it. Close the window there; do not route it through `expire`, which *is* an expiry. The room refuses such an expiry anyway (`windowExpired.suppressed … reason=recovered` at `info` is the tell), but that is a backstop, not the contract.
+> **You never see a forged resume.** A `ProvenResume` has an `internal` constructor, and the room builds one only after its own check: the joiner proved the device key that seat was admitted under (#3159), and the seat is a current member's. Don't check it yourself. The room reads `WindowNotYetOpen` as a seat still held and restores it anyway, and any other refusal as a seat that is gone.
+
+> **And disarm on `onPeerRecovered`.** Most peers come back without ever being restored — a blip is restored by the liveness detector alone, so `tryResume` is never reached and `onPeerRecovered` is the only thing that tells you the seat is occupied again. A `WindowExpired` you emit afterwards is not cosmetic: the room fans it out as an authoritative `Farewell`, so a healthy member is evicted from every roster but the host's, with no re-admit path behind it. Close the window there; do not route it through `expire`, which *is* an expiry. The room refuses such an expiry anyway (`windowExpired.suppressed … reason=recovered` at `info` is the tell), but that is a backstop, not the contract.
 
 <!-- verbatim from kuilt-session/src/commonSamples/kotlin/us/tractat/kuilt/session/AgentCookbookSamples.kt#holdTheSeatOpenSample -->
 ```kotlin
@@ -284,7 +355,8 @@ strategy per role. Where the two surfaces can differ, the level is the one to tr
 handling. Two corollaries worth spelling out:
 
 - **Don't key the un-grey on `Recovered` vs `Resumed`.** They differ by role and by recovery path,
-  so either one alone leaves a real case hanging. The level clears on both.
+  so either one alone leaves a real case hanging, and a joiner admitted afresh hears `Readmitted`
+  instead of either. The level clears on all three.
 - **A later `WindowOpened` for the same peer supersedes an earlier one.** A dropped link can
   re-open (refresh) its window, and the host also fans out its own authoritative deadline — so hold
   the latest `expiresAt` rather than assuming the first is final. Reading `windowExpiresAt` off the
@@ -302,7 +374,10 @@ public suspend fun observePausedPeersSample(room: Room) {
             // this one (a more authoritative deadline arrived), so keep the latest, not the first.
             is MembershipEvent.WindowOpened -> Unit
             is MembershipEvent.Recovered -> Unit // it returned inside the window — un-grey it
-            is MembershipEvent.Left -> Unit // gone for good: Normal (clean) or PartitionExpired
+            // Gone for good: Normal (clean), PartitionExpired, or Unobserved (it left while this room's
+            // link was down). Superseded(by) is the same device back under a new peer id: move
+            // whatever you keep by peer id over to `by`, not delete it.
+            is MembershipEvent.Left -> Unit
             else -> Unit
         }
     }
@@ -313,9 +388,9 @@ public suspend fun observePausedPeersSample(room: Room) {
 > Liveness is detected locally, which is enough on a mesh but blind on a star — so the host
 > also fans out an authoritative `AdmitMessage.Paused` / `Unpaused`, and a `Farewell` when a
 > window expires (#1557). Receipt is idempotent: a peer that detects the drop itself *and*
-> receives the fan-out emits one event, not two. A peer that returns through `Room.resume` emits
-> `Resumed` on the host and on itself; every other member sees `Recovered` (#2908). The exception is
-> a peer re-admitted by a fresh `Hello` under the same id, which they keep holding as paused (#3026).
+> receives the fan-out emits one event, not two. A peer that says `Hello` again and proves the same
+> key gets its held seat back: the host emits `Resumed` once per partition, the peer emits it for
+> itself, and every other member hears one `Unpaused` and sees `Recovered` (#2908, #3215). If its seat was already released, they hear `Farewell` and then `Welcome`.
 
 **Intent:** the same pause/resume presence, but your session is a **game** bootstrapped over a room — "how do I know a player dropped?" should have one answer for a game and a room, not two.
 **Primitive:** `RoomGameSession.presence` + `RoomGameSession.roster` (`:kuilt-game`). Bootstrap the game with `gameOverRoom(adoptedRoom)` and it returns a `RoomGameSession` whose `presence` **is** `room.events` and whose `roster` **is** `room.roster` — the exact `MembershipEvent` + `Member.liveness` vocabulary above. Don't hand-wire a `room.events` → game-presence adapter (and don't infer presence from Raft roster churn — that is where a "premature Resumed" lives). Presence here is **link liveness**: a `Resumed` a few seconds after a drop can be a legitimate link heal, so layer human "seated / away" state on top. `gameOverRoom` owns the room — tear both down with `RoomGameSession.close`, never `room.leave()`. See the compiled `sampleGameOverRoom` (`kuilt-game/src/commonSamples/kotlin/us/tractat/kuilt/game/GameSamples.kt`).
@@ -452,20 +527,28 @@ public suspend fun flushThenLeaveSample(
 ## Host election & the lobby
 
 **Intent:** several peers are connected and one of them has to host — and then that one walks out before the session starts.
-**Primitive:** `SeamRoomFactory.electLobby(pattern)` → `ElectionLobby` (`:kuilt-session`). Every peer computes the same `electHost(peers)`; the elected one calls `start()`, the rest call `awaitRoom()`.
+**Primitive:** `SeamRoomFactory.electLobby(pattern, priority)` → `ElectionLobby` (`:kuilt-session`). Every peer computes the same `electHost(peers, priorities)`; the elected one calls `start()`, the rest call `awaitRoom()`.
+
+**Choosing who hosts is the `priority`, not the peer id.** Apps used to bias the election by giving the peer that should host a low peer id. A peer id derived from a key cannot be chosen, so `electLobby` takes a required `priority`: the highest one hosts, and among peers tied at it the lowest id hosts, as before. Pass 0, the neutral value, everywhere you have no preference. Each lobby tells every peer its priority (`ElectionLobby.priorities`); a peer that has not yet, or runs a build from before `ProtocolVersion` 10, counts as 0. An announcement only ever raises a peer, so it never makes you the host; only a peer leaving does. A peer that leaves is forgotten, so one that returns under the same id is heard afresh. **A nonzero priority in a room with a v9 peer elects nobody until that peer leaves:** the v9 peer elects by id alone, the room never splits, but `start()` keeps retrying, and nothing tells an app before admission that a peer runs v9. Every in-repo caller passes 0, which both rules agree on.
+
+<!-- verbatim from kuilt-session/src/commonSamples/kotlin/us/tractat/kuilt/session/election/ElectionPrioritySamples.kt#electLobbyWithPrioritySample -->
+```kotlin
+public suspend fun electLobbyWithPrioritySample(factory: SeamRoomFactory, onMains: Boolean): ElectionLobby =
+    factory.electLobby(Pattern("table-7"), priority = if (onMains) 1 else 0)
+```
 
 `awaitRoom()` returns a sealed **`ElectionOutcome`**, not a bare `Room`, and the case that catches people is `BecameHost`: the peer that was hosting left the roster, so this peer is now the elected host — the seam is healthy and the other members are still parked on it. **The recovery is `start()` on the SAME lobby.** Re-running `electLobby(...)` starts a second lobby beside this one: on most looms that is a *fresh* seam, which strands them, and `NwLoom`, which holds one session, answers with this same seam for both lobbies to read; `leave()` first closes the shared seam and collapses them (#1483).
 
 <!-- verbatim from kuilt-session/src/commonSamples/kotlin/us/tractat/kuilt/session/AgentCookbookSamples.kt#handleEveryElectionOutcomeSample -->
 ```kotlin
-public suspend fun handleEveryElectionOutcomeSample(lobby: ElectionLobby): Room? =
+public suspend fun handleEveryElectionOutcomeSample(lobby: ElectionLobby, admission: HostAdmission): Room? =
     when (val outcome = lobby.awaitRoom(memberName = "Player 2")) {
         is ElectionOutcome.Adopted -> outcome.room
         // The hosting peer left and this peer is now the elected host, with the co-members still
         // parked in their own awaitRoom on the SAME seam — so they ack this freeze round at once.
         // Re-running electLobby(...) would start a SECOND lobby beside this one, which strands them on
         // most looms; calling leave() first would close the shared seam and collapse them.
-        ElectionOutcome.BecameHost -> lobby.start(memberName = "Player 2")
+        ElectionOutcome.BecameHost -> lobby.start(memberName = "Player 2", admission = admission)
         // A genuine mid-2PC collapse: the co-electors are gone. Retryable — leave this lobby, then
         // re-run electLobby(...). A lobby left open stays on the mesh and can hold a host's start().
         is ElectionOutcome.Torn -> {
@@ -478,3 +561,892 @@ public suspend fun handleEveryElectionOutcomeSample(lobby: ElectionLobby): Room?
 `awaitRoom` suspends indefinitely while the lobby is simply empty or still weaving in, or while the elected host is alive and has not called `start()` — that is a lobby doing its job, not a collapse, and the weave-in case is why `host == selfId` on its own does **not** mean you were promoted (during weave-in you are momentarily the lowest id you can see). An app that wants a limit sets its own: cancel the call, then `leave()`.
 
 **Abandoning a lobby requires `leave()`.** A lobby left open stays on the mesh, and it answers its peers' heartbeat pings until its own election collapses. So a host's `start()`, which has no overall bound, keeps retrying for an acknowledgement from a member that has walked away without leaving.
+
+## Device identity & return
+
+**Intent:** recognise a device when it comes back — a phone that dropped off the Wi-Fi, an app that was closed and reopened — and you are reaching for a device id the device tells you, a token you mint and hand out, or a hand-rolled public-key fingerprint.
+**Primitive:** `DeviceKeyStore` (`us.tractat.kuilt.identity`, `:kuilt-identity`). A device is recognised only if it comes back with the same key, so the key has to outlive the app; this is where it lives. `deviceKey()` makes the key on the first call and returns the same one on every call after, concurrent first calls included. `keepGrant` keeps the newest grant per host and scope — an older one from the same host for the same scope is ignored, while a pass into another room from the same host, or one from another host, sits beside it — and `grants()` reads them back. A grant issued at the same instant as the held one is ignored too, so a replayed or reordered copy cannot displace it. A room keeps passes itself: the renewals its host sends while the device stays connected through `keepGrant`, and the pass on the `Welcome` answering the device's own latest Hello through `keepFreshGrant` (`@IdentityInternalApi`), which also gives up a held pass dated more than `GrantTrust.CLOCK_SKEW_ALLOWANCE_MILLIS` after it — one the host would refuse as `NotYetValid`. An app calls `keepGrant` only outside a room. Do not hand-roll a key file or a "remember this device" token beside it. Take the store as a parameter: `InMemoryDeviceKeyStore()` keeps everything in memory and forgets it with the process, which is right for tests and for an app that has chosen not to be recognised; a platform store keeps the key across launches (below). Keeping a pass also drops the held passes that ran out, judged by the store's clock, and `InMemoryDeviceKeyStore()` and `fakeKeyStore(index)` read the system clock, which calls a pass dated in virtual time long expired: a test on virtual time that holds passes in more than one slot builds `InMemoryDeviceKeyStore(clock)` or `fakeKeyStore(index, clock)` on a clock reading that time.
+
+<!-- verbatim from kuilt-identity/src/commonSamples/kotlin/us/tractat/kuilt/identity/IdentitySamples.kt#sampleDeviceKeyStore -->
+```kotlin
+internal suspend fun sampleDeviceKeyStore() {
+    // One store per device. This one forgets with the process; a platform store keeps the key on disk.
+    val store: DeviceKeyStore = InMemoryDeviceKeyStore()
+
+    // The key is made on first use, and every call after returns the same one.
+    val me = store.deviceKey()
+    check(store.deviceKey().id == me.id)
+
+    // A host lets this device back in; the device keeps the newest pass per host and scope.
+    val host = DeviceKey.generate()
+    val now = 1_700_000_000_000L
+    val first = Grant.issue(host, me.id, GrantScope.AnyRoomOfIssuer, issuedAt = now, notAfter = now + 3_600_000)
+    val renewed = Grant.issue(host, me.id, GrantScope.AnyRoomOfIssuer, issuedAt = now + 1_800_000, notAfter = now + 5_400_000)
+    store.keepGrant(renewed)
+    store.keepGrant(first) // older than the one held from this host: ignored
+    check(store.grants() == listOf(renewed))
+}
+```
+
+**The app's own device id goes on the factory, beside the key store.** A `SeamRoomFactory` that joins takes a required `deviceId: () -> String` and reads it once at every `join`, joiner `adopt` and lobby `awaitRoom`, so every join names its device and a join after the app minted a new id (an account wipe) sends the new one. The host records it as the member's `MemberIdentity.deviceId`. A room acting as a persona (`ActAs`, below) sends the persona's own id instead and does not call the provider, and one acting as an ephemeral persona sends no id at all. An empty id is refused like an unsignable one, because a proof signs `""` exactly as it signs no id. Do not hand-roll a wrapper that makes every client factory pass one, or a guard against building a factory outside it: the constructor already refuses to build one without it. A device that only hosts — a server, a relay — builds a `SeamHostRoomFactory`, which takes no device id and has no `join`.
+
+<!-- verbatim from kuilt-session/src/commonSamples/kotlin/us/tractat/kuilt/session/AgentCookbookSamples.kt#returnIsAutomaticSample -->
+```kotlin
+// One store per device, opened once at launch and shared by every room: it IS the device. In an
+// app that is DeviceKeyStore.platform(…); a fresh InMemoryDeviceKeyStore() every launch makes a
+// new device every launch, and nothing comes back. Beside it, the app's own id for the device,
+// read at every join, so a join after the app minted a new id sends the new one.
+val factory = SeamRoomFactory(loom = loom, scope = scope, clock = clock, deviceKeyStore = keyStore, actAs = { ActAs.Device }, deviceId = deviceId)
+```
+
+**Keeping it across launches:** `DeviceKeyStore.platform(appId, …)`, one per platform. Do not hand-roll a key file, a PKCS#8 export or a "device id" saved to preferences. On the desktop JVM it is `DeviceKeyStore.platform("my-app", directory)` (a `FileDeviceKeyStore` over `directory/my-app`): the key is a JWK file only this user can read, read back with a sign-then-verify self-test, and the grants sit beside it. A damaged key file — truncated, edited, or two halves of different keys — is moved aside to `device-key.jwk.refused-<n>` and replaced with a new key and one warning in the log, never a throw, so the app carries on as a new device; `forget()` (below) is how to start again on purpose. A key file that is there but cannot be read — no permission, a link loop, an I/O error — throws `IOException` instead: that is not damage, and replacing it would change the device's identity over a passing fault. Two `platform` calls, or two processes, over one directory are one device. kuilt does not pick the directory: pass one that outlives the app and never travels to another machine, because a copied key makes two machines one device — `%LOCALAPPDATA%` on Windows (never the roaming `%APPDATA%`), `$XDG_STATE_HOME` on Linux, and on macOS `~/Library/Application Support/<app>` (see the macOS trade below).
+
+On iOS and macOS it is `DeviceKeyStore.platform("my-app")`, and each picks its own place. On iOS the key is a Keychain item (service `us.tractat.kuilt.identity.my-app`) kept `AfterFirstUnlockThisDeviceOnly` and never synced, so iCloud Keychain and a restored backup never carry it to another phone; a restored phone is a new device, on purpose. On macOS the key is a `0600` JWK file in `~/Library/Application Support/my-app/kuilt-identity`, not the Keychain. Both read the key back with the same self-test and replace a damaged one with a warning, never a throw; a Keychain that cannot answer yet (before the first unlock after a restart) or a key file that cannot be read throws `IllegalStateException` and keeps the key. The grants sit in Application Support on both.
+
+**The macOS trade, for this store and the desktop JVM one alike:** Time Machine backs up Application Support and Migration Assistant copies it to a new Mac, which is then the same device as the old one until one of them calls `forget()`. Excluding the folder from Time Machine (`tmutil addexclusion`, or `NSURLIsExcludedFromBackupKey`) stops a migration from that backup carrying the key, but also loses the key when this same Mac is restored from it, and does not stop a direct Mac-to-Mac migration. kuilt's macOS store does not exclude it; an app that would rather a restore make a new device can.
+
+On Android it is `DeviceKeyStore.platform("my-app", context)`, from API 31, kuilt's `minSdk`. The key is an Android Keystore key under the alias `kuilt-identity-my-app`, made for signing alone, so its private half never leaves the Keystore and kuilt never sees it; the grants sit in `context.noBackupFilesDir/kuilt-identity-my-app`. Neither travels with a backup or a phone-to-phone transfer, so a restored phone is a new device, on purpose. Each launch signs a fixed message and checks it under the name the key's certificate gives. A key not on P-256, one that fails the check, or one the Keystore blames (permanently invalidated, not found, corrupted) is deleted and replaced, with one warning carrying the Keystore's error. A failure the Keystore says will pass — transient, or a wait for the user — throws `IllegalStateException` and keeps the key, however long it lasts. Any other failure, a system error included and every failure below Android 13, throws and keeps the key too, until the Keystore has been failing for an hour with no good read in between; then the key is replaced. "No key" from the Keystore is a first launch, and a key is made at once.
+
+In the browser (wasmJs) it is `DeviceKeyStore.platform("my-app")`. The key is a WebCrypto P-256 key made non-extractable, so the page can sign with it and no script, kuilt's included, can export its private half; the `CryptoKeyPair` itself is kept by structured clone in the IndexedDB database `kuilt-identity-my-app`, with the grants beside it. Every tab and worker of the origin shares it and is one device; a Web Lock of the database's name orders first-key creation across tabs. Clearing the site's data, or `forget()`, is how to start again, and another browser profile or a private window is another device. Each load signs a fixed message and checks it under the name the stored public half gives; a record that is not a non-extractable ECDSA P-256 pair, or fails that check, is overwritten with a new key and one warning. A database that cannot answer — upgraded by a newer page (`VersionError`), a closing connection, a full disk — throws `IllegalStateException` and keeps the key. It needs a secure context (`https:` or `localhost`).
+
+<!-- verbatim from kuilt-identity/src/commonSamples/kotlin/us/tractat/kuilt/identity/IdentitySamples.kt#sampleDeviceKeyStoreRemembers -->
+```kotlin
+internal suspend fun sampleDeviceKeyStoreRemembers(openAtLaunch: suspend () -> DeviceKeyStore) {
+    // At launch the app opens its platform store, e.g. DeviceKeyStore.platform("my-app", dir) on the desktop.
+    val today = openAtLaunch()
+    val me = today.deviceKey()
+    val host = DeviceKey.generate()
+    val now = 1_700_000_000_000L
+    val pass = Grant.issue(host, me.id, GrantScope.Room("table-7"), issuedAt = now, notAfter = now + 3_600_000)
+    today.keepGrant(pass)
+
+    // The app is closed, and opened again tomorrow: the same device, still holding its pass.
+    val tomorrow = openAtLaunch()
+    check(tomorrow.deviceKey().id == me.id)
+    check(tomorrow.grants() == listOf(pass))
+}
+```
+
+**Making the device a stranger again:** `DeviceKeyStore.forget()`. For account deletion, or an app that wants this device unrecognisable from here on, and you are reaching for deleting the key file, the Keychain item, the Keystore alias or the IndexedDB record yourself. Do not: every store caches the key it read, so a store held in your dependency graph would keep handing the old key to the next room, and the grants you left behind name the old key. A room and a `DeviceProofDialer` present only a pass naming the key their proof is signed by, so a leftover grant is never shown beside the new key; erasing them anyway is defence in depth, and leaves nothing on the device naming the old key. `forget()` erases the grants (every issuer, every scope), then the key and anything the store set aside, such as a refused key file; it returns only once the erase is committed, and the next `deviceKey()` makes a new key with a new `DidKey`. It is idempotent, so a wipe cut short by a kill simply runs it again, and it takes the lock a first `deviceKey()` takes, so a key being made while it runs is either erased or made after it. End every room built on the store first: a `DeviceKey` already handed out, and another store open over the same medium, keep the old key until they are reopened, and a room still ending can keep a fresh pass naming the old key after the erase.
+
+<!-- verbatim from kuilt-identity/src/commonSamples/kotlin/us/tractat/kuilt/identity/IdentitySamples.kt#sampleForgetDevice -->
+```kotlin
+internal suspend fun sampleForgetDevice(openAtLaunch: suspend () -> DeviceKeyStore) {
+    val store = openAtLaunch()
+    val before = store.deviceKey()
+    val host = DeviceKey.generate()
+    val now = 1_700_000_000_000L
+    store.keepGrant(Grant.issue(host, before.id, GrantScope.AnyRoomOfIssuer, issuedAt = now, notAfter = now + 3_600_000))
+
+    // The person deletes their account. End every room built on this store first, then forget.
+    store.forget()
+    store.forget() // safe to run again: a wipe cut short by a kill simply runs it once more
+
+    // From here on this device is a stranger: a new key, and no pass from any host, now and after a restart.
+    check(store.deviceKey().id != before.id)
+    val nextLaunch = openAtLaunch()
+    check(nextLaunch.deviceKey().id != before.id)
+    check(nextLaunch.grants().isEmpty())
+}
+```
+
+**Passes for the device and each of its personas:** `DeviceKeyStore.keepGrant`, `grants()` and `forgetGrants(persona, keys)`. You want one host to let back in both the device and the persona it plays as, and you are reaching for a pass map per profile, or a second store per persona. One store holds them all: it keeps the newest pass per issuer, scope and subject, so a persona's pass never replaces the device's, and two personas' passes never replace each other. A pass issued in a persona's name is kept per device that signed it, so a revoked or stale sibling's later pass sits beside a good sibling's rather than replacing it, and the room presents both. A room presents only the passes naming who it acts as (`ActAs`), and a `DeviceProofDialer` only the device's. When a persona is retired its passes are void: `PersonaStore.merge` calls `forgetGrants(persona, keys)` as it takes the retirement in, with every key the persona has had, dropping every pass to or from the persona or one of those keys, and `forget()` still erases every pass there is.
+
+<!-- verbatim from kuilt-identity/src/commonSamples/kotlin/us/tractat/kuilt/identity/IdentitySamples.kt#samplePassesPerPersona -->
+```kotlin
+internal suspend fun samplePassesPerPersona(store: DeviceKeyStore, persona: PersonaId, personasKey: DidKey) {
+    val host = DeviceKey.generate()
+    val now = 1_700_000_000_000L
+    val room = GrantScope.Room("table-7")
+
+    // One host lets the device back in, the persona, and the persona's key on this device, which is
+    // what a room acting as the persona keeps. One pass per issuer, scope and subject: none replaces another.
+    // None of them expires, so keeping one never drops another for having run out.
+    val devicesPass = Grant.issue(host, store.deviceKey().id, room, issuedAt = now, notAfter = Grant.NO_EXPIRY)
+    val personasPass = Grant.issue(host, GrantAuthority.Key(host.id), GrantSubject.Persona(persona), room, now, Grant.NO_EXPIRY)
+    val personaKeysPass = Grant.issue(host, personasKey, room, issuedAt = now, notAfter = Grant.NO_EXPIRY)
+    listOf(devicesPass, personasPass, personaKeysPass).forEach { store.keepGrant(it) }
+    check(store.grants().size == 3)
+
+    // The persona is retired, which voids its passes. PersonaStore.merge drops them for you when it
+    // takes in the retirement, naming every key the persona has had; this is the call it makes.
+    store.forgetGrants(persona, keys = setOf(personasKey))
+    check(store.grants() == listOf(devicesPass))
+}
+```
+
+**Writing your own store** — a Secure Enclave key, an app's own vault: subclass `DeviceKeyStoreConformanceSuite` (`:kuilt-conformance`) rather than writing its tests by hand. Your fixture states once whether the store `KeepsNothing` across a restart or is `Durable`; a `Durable` store supplies one hook per damage it must survive (a corrupt key, a key that fails its self-test, a cleared key, a crash mid-write, unreadable grants) and one that puts the key out of reach without damaging it, and the suite checks that the declared arm is the true one. The suite also checks that `forget()` reaches the medium a reopen reads, not just the store's memory. Damage must be *replaced*; a key the medium cannot read right now — a Keychain locked before first unlock — must be *refused* with a throw, or the device becomes a new one on every launch the condition lasts. The two hooks for states a medium may never reach answer with two arms — `UnreadableKey.Rigged`/`CannotOccur`, `KeyWriteInterruption.LeftResidue`/`AtomicMedium` — and the arm that claims the state carries a probe the suite checks, so a hook that does nothing reds. The store takes a `beforeKeyIsMade` hook, called each time it is about to make a key, which is how the suite counts keys and forces concurrent first calls to overlap. Every store also keeps persona keys, so the suite extends `PersonaKeyStoreConformanceSuite` and takes a second fixture from `newPersonaFixture()`: one whose reopen shares the persona keys' medium even where the device key `KeepsNothing`, with hooks to back it up, fail one write and damage one key.
+
+<!-- verbatim from kuilt-identity/src/commonTest/kotlin/us/tractat/kuilt/identity/InMemoryDeviceKeyStoreConformanceTest.kt#InMemoryDeviceKeyStoreConformanceTest -->
+```kotlin
+class InMemoryDeviceKeyStoreConformanceTest : DeviceKeyStoreConformanceSuite() {
+    override suspend fun newFixture(): DeviceKeyStoreFixture =
+        DeviceKeyStoreFixture.KeepsNothing { clock, beforeKeyIsMade -> InMemoryDeviceKeyStore.gatedBy(clock, beforeKeyIsMade) }
+
+    override suspend fun newPersonaFixture(): PersonaKeyStoreFixture = object : PersonaKeyStoreFixture {
+        private val medium = InMemoryDeviceKeyStore.Medium()
+
+        override suspend fun newStore(): DeviceKeyStore = InMemoryDeviceKeyStore.over(medium)
+
+        override suspend fun reopen(): DeviceKeyStore = InMemoryDeviceKeyStore.over(medium)
+
+        override suspend fun snapshot(): PersonaKeyStoreBackup {
+            val records = medium.snapshot()
+            return PersonaKeyStoreBackup { medium.restore(records) }
+        }
+
+        override fun failNextWrite() = medium.failNextWrite()
+
+        override suspend fun damageKey(handle: PersonaKeyHandle) = medium.damage(handle)
+    }
+}
+```
+
+**The name:** `DidKey`. The public name of one device's P-256 key, as a W3C `did:key` (always `did:key:zDn…`). One key has exactly one name, so comparing names compares keys, and `verify` checks a signature against it. Read a name that came from outside with `DidKey.parse`: building one, or decoding one with its serializer, where it travels as a plain string, checks only the syntax, and `parse` also checks the point is on the curve. That check is not optional decoration — the JVM's decoder accepts a point that is not on P-256, so without it a name for no key at all would decode there and be refused elsewhere. `verify` goes through the same check and answers `false` on a bad signature or a bad key; it throws only `IllegalStateException`, when this platform's cryptographic provider cannot run at all.
+
+<!-- verbatim from kuilt-identity/src/commonSamples/kotlin/us/tractat/kuilt/identity/IdentitySamples.kt#sampleParseDidKey -->
+```kotlin
+internal suspend fun sampleParseDidKey() {
+    // A device's name, as it arrives from somewhere you do not control: a peer, a QR code, a saved file.
+    val received = "did:key:zDnaerDaTF5BXEavCrfRZEk316dpbLsfPDZ3WJ5hRTPFU2169"
+    val device = DidKey.parse(received) // syntax, and that the key really is a point on P-256
+    check(device.value == received)
+    check(device.compressedPoint().size == 33)
+
+    // Well-formed but naming no key at all: refused the same way on every platform.
+    val noSuchKey = "did:key:zDnaeQRy3dcKsKa1zmKtVKsTy3m2HYoQnFnfKuxD6HfSTQgYg"
+    val refused = try {
+        DidKey.parse(noSuchKey)
+        false
+    } catch (_: IllegalArgumentException) {
+        true
+    }
+    check(refused)
+}
+```
+
+**The key behind the name:** `DeviceKey`. Its `id` is the `DidKey`. An app signs with `signApp(context, message)`, and `id.verifyApp(context, message, signature)` checks it — ECDSA on P-256 over SHA-256, as 64 raw `r ‖ s` bytes. The `context` names what the signature is for, so one made for `"chess/move"` is refused for `"chess/resign"`. Do not reach for the raw `sign`: it is `@IdentityInternalApi`, because kuilt's own admission statements are raw signatures, and an app signing bytes a peer handed it could be made to sign one. `signApp` signs under an `app/<context>` prefix no kuilt statement can start with, and refuses a `kuilt` or `kuilt/…` context. `DeviceKey` is an interface with no accessor for the private half, so a key a hardware or browser store will not hand out still fits. `DeviceKey.generate()` makes one in memory, which is gone with the process: do not hand-roll keeping it, since keeping it is `DeviceKeyStore`'s job.
+
+<!-- verbatim from kuilt-identity/src/commonSamples/kotlin/us/tractat/kuilt/identity/IdentitySamples.kt#sampleDeviceKeySigns -->
+```kotlin
+internal suspend fun sampleDeviceKeySigns() {
+    // This device's key. A real app gets it from a key store, so it is the same key tomorrow.
+    val key = DeviceKey.generate()
+
+    // The app signs its own bytes under a context naming what they are for; anyone holding only the
+    // device's public name can check the signature.
+    val move = "move 12: e4".encodeToByteArray()
+    val signature = key.signApp("chess/move", move)
+    check(key.id.verifyApp("chess/move", move, signature))
+
+    // A signature proves this key, this context and this message, nothing else.
+    val someoneElse = DeviceKey.generate()
+    check(!someoneElse.id.verifyApp("chess/move", move, signature))
+    check(!key.id.verifyApp("chess/resign", move, signature))
+    check(!key.id.verifyApp("chess/move", "move 12: d4".encodeToByteArray(), signature))
+
+    // "kuilt" is kuilt's own context, so no app signature can pass for one of its statements.
+    val refused = try {
+        key.signApp("kuilt/admit-proof", move)
+        false
+    } catch (_: IllegalArgumentException) {
+        true
+    }
+    check(refused)
+}
+```
+
+**Proving the key to a server, before any room:** `DeviceProof`. Do not hand-roll a signed query parameter, a "sign this challenge" endpoint, or a proof under a `signApp` context of your own for a request that carries only a URL, such as a browser's WebSocket upgrade. A proof under an app context is one any app's own `signApp` call could mint; a `DeviceProof` is a kuilt statement, tagged `kuilt/device-proof`, so it never decodes as a room's admission proof, a challenge or a grant, nor they as it. `DeviceProof.sign(device, audience, resource, nonce)` signs the device's own key, the `audience` (the origin being dialled, `scheme://host[:port]` with `ws` as `http` and `wss` as `https`), the `resource` (the request path, no query) and the server's `nonce`. Take the audience from the URL you dial, never from anything the server sends: a hostile server relaying a real server's nonce then gets a proof made out to itself. `wire` travels in the query, base64url; the server reads it with `DeviceProof.decode`, `null` on anything malformed, and `isSignedBySubject()` checks the signature under the `subject` it names and no other key. That proves the device holds the key, and nothing more: whether the server knows that key is a pass's question (`GrantTrust`, below). Fetch a fresh nonce for every dial; checking that a nonce is the server's own and spending it once is not this statement's job. On the client, [`DeviceProofDialer`](fabrics.md#proving-the-devices-key-on-every-dial) fetches, signs and puts both in the query on every dial, as a loom's `weft`.
+
+<!-- verbatim from kuilt-identity/src/commonSamples/kotlin/us/tractat/kuilt/identity/IdentitySamples.kt#sampleDeviceProof -->
+```kotlin
+internal suspend fun sampleDeviceProof() {
+    // The device, about to dial wss://boards.example/board. It fetched a fresh nonce from the server first.
+    val device = DeviceKey.generate()
+    val nonce = "a nonce the server served".encodeToByteArray()
+
+    // The audience comes from the URL being dialled, wss mapped to https, never from the server's answer.
+    val proof = DeviceProof.sign(device, audience = "https://boards.example", resource = "/board", nonce = nonce)
+    val sent: ByteArray = proof.wire // base64url, in the query
+
+    // The server reads it back, and checks the origin and path it answers on, and its own nonce.
+    val received = checkNotNull(DeviceProof.decode(sent))
+    check(received.audience == "https://boards.example" && received.resource == "/board")
+    check(received.nonce.contentEquals(nonce))
+
+    // It proves the device holds the key it names, and nothing more: whether the server knows that
+    // key is a pass's question.
+    check(received.subject == device.id && received.isSignedBySubject())
+
+    // Change one byte of the signature, and it no longer proves the key.
+    val edited = sent.copyOf().also { it[it.size - 1] = (it[it.size - 1] + 1).toByte() }
+    check(DeviceProof.decode(edited)?.isSignedBySubject() == false)
+}
+```
+
+**The server's nonces, spent once:** `ProofNonces`. Do not hand-roll a table of issued nonces, a timestamp nonce with no record of spends, or a "seen" set with no bound. A table of issued nonces is state an anonymous flood fills for free. `ProofNonces.create()` makes one per server process, with a 32-byte secret from the platform's CSPRNG that never leaves it. `issue()` returns a 41-byte nonce that carries its own time and a MAC under that secret, so the server keeps no record of handing it out. `check(nonce)` answers `NonceCheck.Unknown` for one this instance did not issue (another process's, one from before a restart), `Expired` once its 60 s are up, or `Fresh`. Only a `Fresh` can be spent. `spend(fresh)` answers `Spent` once and `Replayed` for every spend after, from any thread. Spend only after the proof's signature checks out, so someone who saw the nonce in flight cannot burn it with a bad signature. The spent set holds at most 65 536 live entries; a full set answers `Overloaded` (back off) rather than forget a live one, and frees each slot as its nonce runs out. The instance keeps its own time on a monotonic `TimeSource`, read through a high-water mark so even a source that steps back never reads earlier than before, so no clock step, back, or forward and back again, lets a spent nonce in twice. It also reads the wall `Clock`, and when the two disagree by more than the ttl (a clock change, or a sleep the time source did not count) it draws a new secret: every outstanding nonce is then `Unknown`, and a `Fresh` checked before is `Expired` at its spend. In a test, pass `timeSource` and `clock` to `create` and move them together, unless the step is what you are testing. One process is the scope: behind a load balancer, route the nonce fetch and the dial to the same instance.
+
+<!-- verbatim from kuilt-identity/src/commonSamples/kotlin/us/tractat/kuilt/identity/IdentitySamples.kt#sampleProofNonces -->
+```kotlin
+internal suspend fun sampleProofNonces() {
+    // One per server process, made at start-up. Its secret never leaves it, and it keeps its own time.
+    val nonces = ProofNonces.create() // 60 s each, at most 65 536 spent ones kept
+
+    // A device asks for a nonce, and the server keeps no record of handing it out.
+    val served = nonces.issue()
+
+    // The device dials with a proof over it. The server checks the nonce is its own and fresh…
+    val fresh = nonces.check(served)
+    check(fresh is NonceCheck.Fresh)
+    // …checks the proof's signature (not shown), and only then spends the nonce.
+    check(nonces.spend(fresh) == NonceSpend.Spent)
+
+    // The same proof again is a replay, whoever sends it. A minute on, it is Expired instead,
+    // and if the wall clock and the server's own time come to disagree by more than the ttl, the
+    // server draws a new secret, so it is Unknown: either way the device fetches another.
+    val again = nonces.check(served)
+    check(again is NonceCheck.Fresh && nonces.spend(again) == NonceSpend.Replayed)
+}
+```
+
+**The server's check, in one call:** `DeviceProofGate`. Do not hand-roll the sequence of `DeviceProof.decode`, an origin check, `ProofNonces.check`, `isSignedBySubject`, `spend` and `GrantTrust.verify`: the order is the security. Build one gate per server from its own `DeviceKeyStore` (never a bare host key: the store's key is the one issuer it trusts), the `RevocationList` and `PersonaCache` its rooms use (`PersonaCache.inMemory(bound)` or `PersonaCache.open(store, bound)`), the origins it answers on as `https://host[:port]` (configured, never read from `Host`), the `ProofNonces` its nonce route issues from, and the `roomId` a `GrantScope.Room` pass must name. `verify(proof, pass, resource, now)` takes the proof's wire bytes, the decoded pass or `null`, the request path, and the wall clock in epoch ms, which only the pass check reads. It answers the first failure, in order: `Malformed`, `WrongAudience`, `UnknownNonce`, `ExpiredNonce`, `BadSignature`, then the spend's `Replayed`, `ExpiredNonce` or `Overloaded`. Nothing before the signature touches the spent set, so a garbage signature from someone who saw the nonce cannot burn it. A good proof is `DeviceProofVerdict.Proven(key, pass, claimed)`, with `pass` the `GrantVerdict` for the key, or `null` when none came, and `claimed` the persona the proof names, unjudged (below). **Proven is not known:** a revoked, expired, foreign or absent pass still proves the key, and only `pass == GrantVerdict.Valid` means the server knows the device; treat the rest as newcomers. Only the gate can build a `Proven`. In a test, build the gate on `fakeKeyStore` (`:kuilt-identity-test`) and the nonces on the test scheduler's `timeSource`, and it runs on virtual time on wasmJs too.
+
+<!-- verbatim from kuilt-identity/src/commonSamples/kotlin/us/tractat/kuilt/identity/IdentitySamples.kt#sampleDeviceProofGate -->
+```kotlin
+internal suspend fun sampleDeviceProofGate() {
+    // The server, made once at start-up: its own key store, its rooms' revocations and persona
+    // graphs, the origins it answers on, the nonces its nonce route serves, and the room a pass must
+    // cover here.
+    val server = InMemoryDeviceKeyStore() // a real server keeps its key with DeviceKeyStore.platform
+    val personas = PersonaCache.inMemory(bound = 500) // PersonaCache.open on a real server
+    val nonces = ProofNonces.create()
+    val gate = DeviceProofGate(server, RevocationList.inMemory(), personas, setOf("https://boards.example"), nonces, roomId = "board-1")
+    val now = 1_700_000_000_000L // epoch ms, from your clock: read only to check a pass
+
+    // A device the server let in once, holding the pass it was given.
+    val device = DeviceKey.generate()
+    val pass = Grant.issue(server.deviceKey(), device.id, GrantScope.AnyRoomOfIssuer, issuedAt = now, notAfter = Grant.NO_EXPIRY)
+
+    // It fetches a nonce, signs a proof for the URL it dials, and dials with both in the query.
+    val proof = DeviceProof.sign(device, audience = "https://boards.example", resource = "/board", nonce = nonces.issue())
+    val verdict = gate.verify(proof.wire, pass, resource = "/board", now = now)
+    check(verdict is DeviceProofVerdict.Proven && verdict.key == device.id)
+    check(verdict.pass == GrantVerdict.Valid) // only Valid means the server knows the device
+
+    // The same proof again is a replay: a device fetches a fresh nonce for every dial.
+    check(gate.verify(proof.wire, pass, resource = "/board", now = now) == DeviceProofVerdict.Replayed)
+
+    // A device with no pass still proves its key, and is a newcomer: the app decides.
+    val stranger = DeviceKey.generate()
+    val knock = DeviceProof.sign(stranger, audience = "https://boards.example", resource = "/board", nonce = nonces.issue())
+    val unknown = gate.verify(knock.wire, pass = null, resource = "/board", now = now)
+    check(unknown is DeviceProofVerdict.Proven && unknown.pass == null)
+}
+```
+
+**Proving a persona to a server, before any room:** `DeviceProof.sign(key, audience, resource, nonce, persona)` and `DeviceProofGate(store, revocations, personas, audiences, nonces, roomId)`. Do not put a persona id in the query beside a device proof, and do not trust the id a device names: an endorsement carries no signature from the key it endorses, so anyone can make a persona that lists a stranger's key. The five-argument `sign` writes a version 2 proof that signs the persona with the subject, audience, path and nonce, so nobody on the way can move it into another persona (the four-argument `sign` still writes version 1, which servers not yet upgraded read). The URL carries the proof and the pass alone, about 800 of a request line's 4,096 bytes; the persona's graph goes in the first frame after the upgrade, or comes from the server's cache. Judging takes two steps, because the graph arrives after the nonce is spent. At the upgrade, `verify` proves the key, spends the nonce and records the persona as `Proven.claimed`, unjudged. When the first frame arrives, `judgePersona(proven, presented, now)` merges `presented` over the cache's graph of that persona and answers `PersonaVerdict.Proven` only when the graph holds the key `isValid` now, never `hasAuthority`. Otherwise it answers `Unproven(key, claimed)`, a refusal, distinct from a device that dialled as itself (`claimed == null`). A revocation in the cache counts whether or not the device presents it. Statements past `DeviceProofGate.MAX_PRESENTED_BYTES` (256 KiB) are `TooLarge`, refused unread. The gate never writes the cache: once the app admits the device, it merges the statements itself, and later dials present nothing. A pass to a persona is judged in `PersonaVerdict.Proven.pass`, against the cache alone, so it is good only for a persona the server holds.
+
+<!-- verbatim from kuilt-identity/src/commonSamples/kotlin/us/tractat/kuilt/identity/DeviceProofSamples.kt#samplePersonaDeviceProofGate -->
+```kotlin
+internal suspend fun samplePersonaDeviceProofGate(server: DeviceKeyStore, phone: DeviceKeyStore, secureRandom: Random) {
+    // The server's gate reads the persona graphs its rooms keep, and never writes them.
+    val personas = PersonaCache.inMemory(bound = 500) // PersonaCache.open on a real server
+    val nonces = ProofNonces.create()
+    val gate = DeviceProofGate(server, RevocationList.inMemory(), personas, setOf("https://boards.example"), nonces, roomId = "board-1")
+    val now = 1_700_000_000_000L
+
+    val key = phone.newPersonaKey()
+    val graph = incept(key, recovery = emptyList(), random = secureRandom)
+
+    // First dial. At the upgrade the gate proves the key and spends the nonce; the persona the
+    // proof claims is recorded, not yet judged.
+    val first = DeviceProof.sign(key, audience = "https://boards.example", resource = "/board", nonce = nonces.issue(), persona = graph.persona)
+    val upgraded = gate.verify(first.wire, pass = null, resource = "/board", now = now)
+    check(upgraded is DeviceProofVerdict.Proven && upgraded.claimed == graph.persona)
+
+    // The server knows nothing of the persona, so the phone sends its graph in the first frame, and
+    // the gate judges the claim against it. A claim the graph does not back is Unproven: a refusal.
+    val judged = gate.judgePersona(upgraded, presented = graph.statements, now = now)
+    check(judged is PersonaVerdict.Proven && judged.persona == graph.persona)
+
+    // The app admits it, and caches the persona: that is the app's call, never the gate's.
+    personas.merge(graph.persona, graph.statements, presenterAdmitted = true, now = now)
+
+    // Later dials present nothing, and the cache decides, revocations it heard included.
+    val later = DeviceProof.sign(key, audience = "https://boards.example", resource = "/board", nonce = nonces.issue(), persona = graph.persona)
+    val again = gate.verify(later.wire, pass = null, resource = "/board", now = now)
+    check(again is DeviceProofVerdict.Proven && gate.judgePersona(again, presented = emptyList(), now = now) is PersonaVerdict.Proven)
+}
+```
+
+**A pass to come back:** `Grant`. Do not hand-roll a "remember this device" cookie or a signed blob that lets an *already-admitted* device back in. A grant is not an invite: it names the key of a device the host has already let in once, so a newcomer has nothing to put in it. `Grant.issue(host, subject, scope, issuedAt, notAfter)` is the host's signed statement that the device with key `subject` may return to `GrantScope.Room(roomId)`, or to `GrantScope.AnyRoomOfIssuer`, until `notAfter` (`Grant.NO_EXPIRY` for never). Times are epoch milliseconds you pass in; a grant never reads a clock. `wire` is what the device keeps and presents, and `Grant.decode(wire)` reads it back, `null` on anything malformed. A grant is not a secret, since it is useless without the subject's key. `isSignedByIssuer` checks the signature and nothing else: whether the issuer, subject, room and expiry are right for this room now is `GrantTrust`'s job, below.
+
+<!-- verbatim from kuilt-identity/src/commonSamples/kotlin/us/tractat/kuilt/identity/IdentitySamples.kt#sampleIssueGrant -->
+```kotlin
+internal suspend fun sampleIssueGrant() {
+    val host = DeviceKey.generate() // the host's own key
+    val phone = DeviceKey.generate() // the device being let in
+    val now = 1_700_000_000_000L // epoch ms, from your clock: a grant never reads one
+
+    // On admitting the phone, the host signs it a pass back into this room for the next hour.
+    val grant = Grant.issue(host, phone.id, GrantScope.Room("table-7"), issuedAt = now, notAfter = now + 3_600_000)
+    val kept: ByteArray = grant.wire // what the phone stores, and presents when it returns
+
+    // When the phone comes back, the host reads the pass and checks it signed exactly these terms.
+    val presented = checkNotNull(Grant.decode(kept))
+    check(presented.isSignedByIssuer() && presented.issuer == GrantAuthority.Key(host.id))
+    check(presented.subject == GrantSubject.Key(phone.id) && presented.scope == GrantScope.Room("table-7"))
+    check(now + 60_000 < presented.notAfter) // a minute later, still good
+
+    // Damage it — here the last byte of the signature — and it is no longer the host's pass.
+    val edited = kept.copyOf().also { it[it.size - 1] = (it[it.size - 1] + 1).toByte() }
+    check(Grant.decode(edited)?.isSignedByIssuer() == false)
+}
+```
+
+**A pass for a person, not a device:** `GrantSubject.Persona`. Do not keep a list of a person's device keys beside each pass, or issue one pass per device. `Grant.issue(key, authority, subject, scope, issuedAt, notAfter)` names who issued it, a `GrantAuthority`, and who it lets back in, a `GrantSubject`. The authority is `GrantAuthority.Key(key.id)` for a host acting as itself, or `GrantAuthority.Persona(persona, key.id)` for a host acting as its persona, and `key` must be the authority's signer. The subject is `GrantSubject.Key(deviceKey)` or `GrantSubject.Persona(persona)`. The five-argument `issue` above is the key-to-key case. `issue` writes a key-to-key pass as version 1, which a build from before personas still reads, and a pass naming a persona as version 2; `decode` reads both. `GrantTrust` checks both kinds: see *Is a persona's pass good here*, below. A room does all of this for you: hosting under `ActAs.Persona`, it issues each joiner that declared protocol 13 a pass in its persona's name, to the joiner's persona when the joiner was admitted as one, and keeps a departed member's seat under that persona, so any valid device of it comes back on the pass. Issue one by hand only outside a room.
+
+<!-- verbatim from kuilt-identity/src/commonSamples/kotlin/us/tractat/kuilt/identity/IdentitySamples.kt#sampleIssuePersonaGrant -->
+```kotlin
+internal suspend fun sampleIssuePersonaGrant() {
+    // The host hosts as its persona, from one of that persona's devices.
+    val hostDevice = DeviceKey.generate()
+    val sealing = PersonaSealingKey(DeviceKey.generate().id.compressedPoint())
+    val hostPersona = Inception.create(hostDevice.asStatementSigner(), sealing, recoveryKeys = emptyList()).persona
+    // The person being let in, named by persona rather than by the device they came in on.
+    val guest = Inception.create(DeviceKey.generate().asStatementSigner(), sealing, recoveryKeys = emptyList()).persona
+    val now = 1_700_000_000_000L
+
+    // A pass from the host's persona, signed by this device, to every device of the guest's persona.
+    val pass = Grant.issue(
+        hostDevice,
+        GrantAuthority.Persona(hostPersona, signer = hostDevice.id),
+        GrantSubject.Persona(guest),
+        GrantScope.AnyRoomOfIssuer,
+        issuedAt = now,
+        notAfter = Grant.NO_EXPIRY, // cut off through a revocation rather than run out
+    )
+    val presented = checkNotNull(Grant.decode(pass.wire))
+    check(presented.issuer == GrantAuthority.Persona(hostPersona, hostDevice.id) && presented.isSignedByIssuer())
+    check(presented.subject == GrantSubject.Persona(guest))
+}
+```
+
+**Is this pass good here, now:** `GrantTrust`. Do not hand-roll the checks on a presented grant, or a second list of voided passes beside them. `GrantTrust(hostKey, revocations).verify(grant, subject, roomId, now)` answers `GrantVerdict.Valid` or the first thing wrong, always in this order: `UntrustedIssuer` (not this host's key — the only issuer a host trusts, so a pass from before a host change lands here), `BadSignature`, `WrongSubject` (the grant names another key than the one the presenter *proved* it holds — pass the proven key, never a claimed one), `WrongScope` (a `Room` pass for another room; `AnyRoomOfIssuer` is good in every room the host runs), `Revoked`, `NotYetValid` (`issuedAt` more than `GrantTrust.CLOCK_SKEW_ALLOWANCE_MILLIS`, five minutes, past `now`: issued while the host's clock ran ahead), `Expired` (`now >= notAfter`; a `Grant.NO_EXPIRY` pass never expires). It reads no clock, and never throws on a bad grant. To void the passes a device holds, `RevocationList.revoke(subject, notBefore)`: every grant issued to that key before the cutoff is `Revoked`, and one issued at or after it works. **Pick a cutoff later than every grant you mean to stop, not the clock now:** a grant issued in the same millisecond has `issuedAt == notBefore` and stays good, which under virtual time is the usual case. Use `now + 1`, or the later of that and the latest `issuedAt` you gave the device plus one, which also catches a grant issued while the clock ran ahead and was then set back. With only the clock, such a pass is `NotYetValid` until its date comes within the allowance, and from then on it works again. A `NotYetValid` pass sends the device through ordinary admission, which the policy may refuse. The fresh pass on that admission's `Welcome` then replaces the bad one: the room keeps it with `DeviceKeyStore.keepFreshGrant`, which gives up a held grant dated beyond the allowance past it. A renewal never does, so a replayed or late copy cannot displace the pass held. Revoking stops a return on an old pass, and is not a ban: a revoked device that knocks again is a newcomer, which the admission policy decides (below). It does not remove a device that is in the room now. One cutoff per subject, and `revoke` keeps the later one, so a replayed or reordered call cannot move it earlier. `revoke(GrantSubject.Persona(id), notBefore)` records a persona's cutoff; a key and a persona have separate cutoffs, and `notBefore(GrantSubject)` reads either. `GrantTrust` reads the cutoff of the pass's subject, a key or a persona, and for a pass to a persona the presenting key's cutoff too. `RevocationList.inMemory()` forgets everything with the process — after a restart a revoked device returns on its old pass, the dangerous direction — while losing the host key is the safe one: every grant becomes `UntrustedIssuer`. A real host keeps them with `RevocationList.open(store)`, below.
+
+<!-- verbatim from kuilt-identity/src/commonSamples/kotlin/us/tractat/kuilt/identity/IdentitySamples.kt#sampleGrantTrust -->
+```kotlin
+internal suspend fun sampleGrantTrust() {
+    val host = DeviceKey.generate() // the host's own key: the only issuer it trusts
+    val phone = DeviceKey.generate() // a device the host let in once
+    val revocations = RevocationList.inMemory()
+    val trust = GrantTrust(host.id, revocations)
+    val now = 1_700_000_000_000L // epoch ms, from your clock: the check never reads one
+
+    // The phone comes back with the pass the host gave it, having proved it holds `phone`'s key.
+    val pass = Grant.issue(host, phone.id, GrantScope.Room("table-7"), issuedAt = now, notAfter = now + 3_600_000)
+    check(trust.verify(pass, phone.id, "table-7", now + 60_000) == GrantVerdict.Valid)
+
+    // The first thing wrong is the answer: another room, another device, too late.
+    check(trust.verify(pass, phone.id, "table-8", now + 60_000) == GrantVerdict.WrongScope)
+    check(trust.verify(pass, host.id, "table-7", now + 60_000) == GrantVerdict.WrongSubject)
+    check(trust.verify(pass, phone.id, "table-7", now + 3_600_000) == GrantVerdict.Expired)
+
+    // Too early: a pass dated more than five minutes past the clock, issued while it ran ahead.
+    val postDated = Grant.issue(host, phone.id, GrantScope.Room("table-7"), issuedAt = now + 600_000, notAfter = now + 3_600_000)
+    check(trust.verify(postDated, phone.id, "table-7", now) == GrantVerdict.NotYetValid)
+
+    // The phone is lost: revoke it. A pass issued exactly at the cutoff stays good, so the cutoff is
+    // one past the clock, or one issued in this same millisecond would slip through.
+    val lostAt = now + 120_000
+    val sameMillisecond = Grant.issue(host, phone.id, GrantScope.Room("table-7"), issuedAt = lostAt, notAfter = lostAt + 3_600_000)
+    revocations.revoke(phone.id, notBefore = lostAt + 1)
+    check(trust.verify(pass, phone.id, "table-7", lostAt + 60_000) == GrantVerdict.Revoked)
+    check(trust.verify(sameMillisecond, phone.id, "table-7", lostAt + 60_000) == GrantVerdict.Revoked)
+
+    // A fresh pass, issued after the cutoff, works again.
+    val fresh = Grant.issue(host, phone.id, GrantScope.Room("table-7"), issuedAt = lostAt + 120_000, notAfter = lostAt + 3_720_000)
+    check(trust.verify(fresh, phone.id, "table-7", lostAt + 180_000) == GrantVerdict.Valid)
+}
+```
+
+**Is a persona's pass good here:** `GrantHost` and `GrantPresenter`. Do not hand-roll a list of a person's device keys beside each pass, or trust a pass because the device that signed it once spoke for the persona. `GrantTrust(GrantHost.Persona(persona), revocations, cache)` is a host hosting as its persona, with its own `PersonaCache`: it trusts a pass in that persona's name (`GrantAuthority.Persona`) only while `cache.graph(persona)?.isValid(signer)` holds at the check, so a sibling revoked since, a retired persona and a persona the cache has never heard of are all `UntrustedIssuer`. The cache must hold the host's own persona. `verify(grant, presenter, roomId, now)` takes a `GrantPresenter`: `Key(key)` for a device presenting as itself, or `PersonaKey(key, persona)` for one presenting as a persona. A presenter carries no graph: the trust reads its own cache at every check, so a revocation that reached the host after the `Hello` still counts. A pass to a persona (`GrantSubject.Persona`) is `Valid` only for a `PersonaKey` presenting as that persona whose key the cache holds valid now; as a bare `Key`, as another persona, from a revoked device, or from a retired persona, it is `WrongSubject`. It is also `Revoked` when the presenter's own key was revoked before it was issued, so revoking one of a guest's devices stops that device returning on the guest's persona pass (failing closed, pending a ruling). A host hosting as its key is `GrantHost.Key(key)`, with its cache, and trusts a pass it issued to a persona on the same terms. The `GrantTrust(hostKey, revocations)` and `verify(grant, subject, …)` forms are the two `Key` arms over an empty cache: they trust key passes only. The order of the checks is unchanged, and `NotYetValid`'s five minutes also cover the drift between two of a persona's devices' clocks.
+
+<!-- verbatim from kuilt-identity/src/commonSamples/kotlin/us/tractat/kuilt/identity/IdentitySamples.kt#samplePersonaGrantTrust -->
+```kotlin
+internal suspend fun samplePersonaGrantTrust() {
+    // The host hosts as its persona from this device; the guest comes back from a device of hers.
+    val sealing = PersonaSealingKey(DeviceKey.generate().id.compressedPoint())
+    val hostDevice = DeviceKey.generate()
+    val host = Inception.create(hostDevice.asStatementSigner(), sealing, recoveryKeys = emptyList())
+    val guestDevice = DeviceKey.generate()
+    val guest = Inception.create(guestDevice.asStatementSigner(), sealing, recoveryKeys = emptyList())
+    val now = 1_700_000_000_000L
+
+    // The host's cache holds its own persona and every guest it admitted, and answers who speaks for each.
+    val cache = PersonaCache.inMemory(bound = 500, KeyScheme.P256)
+    cache.merge(host.persona, listOf(host), presenterAdmitted = true, now = now)
+    cache.merge(guest.persona, listOf(guest), presenterAdmitted = true, now = now)
+    val trust = GrantTrust(GrantHost.Persona(host.persona), RevocationList.inMemory(), cache)
+
+    // A pass in the host's persona's name, to every device of the guest's persona.
+    val pass = Grant.issue(
+        hostDevice,
+        GrantAuthority.Persona(host.persona, hostDevice.id),
+        GrantSubject.Persona(guest.persona),
+        GrantScope.Room("table-7"),
+        issuedAt = now,
+        notAfter = Grant.NO_EXPIRY,
+    )
+    // The guest's device presents as her persona; the cache, read at the check, says whether it speaks for her.
+    val asGuest = GrantPresenter.PersonaKey(guestDevice.id, guest.persona)
+    check(trust.verify(pass, asGuest, "table-7", now) == GrantVerdict.Valid)
+
+    // The same device presenting as its key alone is not the persona the pass names.
+    check(trust.verify(pass, GrantPresenter.Key(guestDevice.id), "table-7", now) == GrantVerdict.WrongSubject)
+
+    // Revoking the persona voids every pass to it issued before the cutoff, on every device of hers.
+    trust.revocations.revoke(GrantSubject.Persona(guest.persona), notBefore = now + 1)
+    check(trust.verify(pass, asGuest, "table-7", now) == GrantVerdict.Revoked)
+}
+```
+
+**Revocations that survive a restart:** `RevocationList.open(store, key)`. Do not hand-roll a file of revoked keys beside an in-memory list. `open` reads the list the host last wrote under `key` (`RevocationList.DEFAULT_STORE_KEY` by default) from a `DurableStore` the app supplies, and every `revoke` on it writes the whole list back and returns once the write is committed. Concurrent revokes write one at a time, and a cancelled one still waits for its write to return, so an older list cannot land on a newer one, unless a write that *threw* commits later anyway; only a later revoke whose write commits after it repairs that. The price is that `revoke` is not cancellable while its write runs. If a write throws, `revoke` throws, the cutoff still holds in this process, and calling `revoke` again writes it. Open one list per key per process. Nothing under the key opens an empty list, which is also what a lost store looks like: every revocation is forgotten. Damaged bytes under the key make `open` throw `IllegalStateException` naming the key, rather than start from nothing. A list holding keys alone is stored as builds from before personas wrote it, so the host can roll back to one; its first persona revocation moves it to a layout those builds refuse to open.
+
+<!-- verbatim from kuilt-identity/src/commonSamples/kotlin/us/tractat/kuilt/identity/IdentitySamples.kt#sampleDurableRevocations -->
+```kotlin
+internal suspend fun sampleDurableRevocations() {
+    // The host app's store: a file, a directory, IndexedDB. In memory here.
+    val store: DurableStore = InMemoryDurableStore()
+    val lostPhone = DeviceKey.generate().id
+    val now = 1_700_000_000_000L
+
+    // Revoke through a list opened on the store: `revoke` returns once the list is written.
+    val revocations = RevocationList.open(store)
+    revocations.revoke(lostPhone, notBefore = now + 1) // one past the clock, as for any revocation
+
+    // The host restarts. The list it opens holds the revocation, so the lost phone's old pass stays void.
+    val afterRestart = RevocationList.open(store)
+    check(afterRestart.notBefore(lostPhone) == now + 1)
+}
+```
+
+**Who gets in, and for how long:** `AdmissionPolicy` (`us.tractat.kuilt.session.admit`). Do not hand-roll an "is this joiner allowed" callback, an allow-list check, or a per-member expiry map beside the room. A policy answers `AdmissionDecision.Admit(GrantTerms(readmitFor, reach))` — the pass the newcomer gets: a device away up to `readmitFor` after its last contact always gets back in on it, and up to one and a half times it, depending on when it dropped, whether or not the last renewal reached it (a renewal that fails to sign or to send is tried again, closing in on the end of the pass the device was last sent, and one the link lost is honoured from the host's record of the departure, until a host restart or 256 later departures); the pass lasts one and a half times `readmitFor` and is renewed every half of it while the device stays connected (`Duration.INFINITE` for never expiring), in `GrantReach.ThisRoom` or `AnyRoomOfIssuer` — or `AdmissionDecision.Reject(code)`. **The joiner sees the code's `id` and its `retryable`:** your own `RejectCode` arrives as `RejectCode.Unknown(id, retryable)`, so a terminal one stays terminal and a reconnecting device stops saying Hello. It sees newcomers only: a device whose seat is held, or that returns inside its pass, gets back in without asking it, unless the device was revoked since it was admitted. A return on a pass is a new membership, and its `MembershipEvent.Joined` carries a `ReturningMark` naming the id the device last held, on the host and on every member present. A revoked device's seat is released only by a Hello under that seat's own id: at once when the device holds a pass issued at or after the cutoff, and otherwise only once the policy admits it as a newcomer. Under a new id the revoked seat is never released or taken over, and ends when its hold does. **Revoking is not banning:** it voids the passes a key was issued before the cutoff, so a device holding no later one knocks again as a newcomer and the policy decides it like any other. A revocation cannot be undone, so a policy that refuses every revoked key bans it for good. Refuse on the app's own blocked set instead, which it can undo, and keep that set across restarts as you keep the revocations: a forgotten block lets a revoked device back in as a newcomer. To keep a device out from its next return, block it *and* revoke it: blocking alone leaves a held seat or a pass it holds working, and revoking alone only sends it back to this policy. Neither removes a device that is in the room now. Decide on `request.key`, the key the joiner proved; `displayName` is unverified. `request.principal` is the link's transport-attested principal, the value `Member.principal` will carry: gate on it to admit only an authenticated account, and expect `null` on a link nothing authenticated. The room reads it once, when it takes the joiner's Hello. If the id's link is attested as someone else before the room acts on your answer, the room does not ask your policy, or acts on no part of its answer, admit or refusal, and ends that attempt with nothing sent: the joiner gets back in by saying Hello again. It vouches for the link, not the peer id: a hub maps an id to whichever attested link last announced it, so on a hub `request.principal` is whoever held the joiner's id when the room took its Hello, which a link authenticated as someone else can be (#3790). Until a hub stamps each frame with its link's principal (#3808), bind the key to the principal in the policy if the two must agree. `AdmissionPolicy.open(readmitFor = 1.hours)` admits everyone, and checks its term when built rather than on a joiner's admission. `HostAdmission(policy, revocations, personas)` is what every host entry point takes — `RoomFactory.host(…, admission = …)`, `AdoptRole.Host(admission)`, `ElectionLobby.start(…, admission = …)` — and it takes no host key, since the room checks passes against its own. A second tab of a device already in the room is a newcomer too: it gets a membership of its own. A policy that throws refuses that joiner with the retryable `RejectCode.AdmissionPolicyFailed`; one still deciding when the joiner's challenge runs out is cancelled, and the joiner's own admit deadline ends the attempt.
+
+<!-- verbatim from kuilt-session/src/commonSamples/kotlin/us/tractat/kuilt/session/AgentCookbookSamples.kt#hostAdmissionSample -->
+```kotlin
+public suspend fun hostAdmissionSample(
+    friends: Set<DidKey>,
+    blocked: StateFlow<Set<DidKey>>,
+    store: DurableStore,
+): HostAdmission {
+    // RejectCode is open. The joiner does not know this code, so it arrives as
+    // RejectCode.Unknown("not-welcome", retryable = false), and a reconnecting device stops knocking.
+    val notWelcome = object : RejectCode {
+        override val id: String = "not-welcome"
+        override val retryable: Boolean = false
+    }
+    // The room checks returning passes against this list. Kept in the store, since a friend's pass
+    // never expires: an in-memory list forgets on restart, and the voided passes work again.
+    val revocations = RevocationList.open(store)
+    val policy = AdmissionPolicy { request ->
+        // `key` is the device key the joiner proved it holds. `displayName` is only its say-so.
+        when {
+            // The app's blocked set, never the revocations: a revocation cannot be taken back, so
+            // refusing every revoked key here would ban it for good.
+            request.key in blocked.value -> AdmissionDecision.Reject(notWelcome)
+            request.key in friends -> AdmissionDecision.Admit(GrantTerms(Duration.INFINITE, GrantReach.AnyRoomOfIssuer))
+            else -> AdmissionDecision.Admit(GrantTerms(readmitFor = 1.hours))
+        }
+    }
+    // What the room has heard of the personas its joiners act as, kept for the same reason: a cache
+    // that forgets on restart lets a device someone revoked from their persona back in.
+    val personas = PersonaCache.open(store, bound = 1024)
+    return HostAdmission(policy, revocations, personas)
+}
+```
+
+**Testing your policy without a room:** `admissionRequest(key, displayName, deviceId, principal)` (`us.tractat.kuilt.session.test`, in `:kuilt-session-test`). In production only the room builds an `AdmissionRequest`, after the joiner has proved it holds `key`, so its constructor is kept for kuilt's own modules behind `@SessionInternalApi`. Do not stand up a room, or a fake handshake, to unit-test `decide`. This factory builds the request the room would build, with no proof checked, so it is gated by `@AdmissionTestApi` (`RequiresOptIn` at `ERROR`, no stability promise): opt in on the test class, never module-wide in production code.
+
+<!-- verbatim from kuilt-session-test/src/commonSamples/kotlin/us/tractat/kuilt/session/test/AdmissionSamples.kt#admissionPolicyTestSample -->
+```kotlin
+@OptIn(AdmissionTestApi::class)
+public suspend fun admissionPolicyTestSample(blocked: DidKey, stranger: DidKey): List<AdmissionDecision> {
+    // Your policy, as your app would hand it to the room. Decide on the key; the name is say-so.
+    val blockedList = setOf(blocked)
+    val policy = AdmissionPolicy { request ->
+        if (request.key in blockedList) {
+            AdmissionDecision.Reject(RejectCode.Unknown("blocked"))
+        } else {
+            AdmissionDecision.Admit(GrantTerms(readmitFor = 1.hours))
+        }
+    }
+    // The requests the room would build once each joiner had proved its key.
+    return listOf(
+        policy.decide(admissionRequest(blocked, displayName = "Mallory")),
+        policy.decide(admissionRequest(stranger, displayName = "Ada", deviceId = "phone-1")),
+    )
+}
+```
+
+**The key on a roster:** `Member.key`. A room proves every key at the door: the host challenges each joiner and admits it only once it has signed a proof under the key its Hello named, and the host signs its own challenge too. So on the host every member's key is verified, and on a joiner the host's own entry is; every *other* entry on a joiner's roster is host-asserted, carried on the host's Welcome. Do not hand-roll a second handshake to "check" a key the room already proved. Two limits, both stated in `Member`'s KDoc. **The key binds the handshake, not later frames:** on a `Mesh`, a link that later takes a member's peer id (#2387) sends frames under that member's key, so a `HostedOverlay` deployment should use a binding `LinkAdmission` until #2387 lands. **A key is not unique:** two tabs of one browser share one key and hold two seats, so never look a member up by its key alone.
+
+**Revoking a device from a room you host:** `HostAdmission.revocations`. Do not keep a second "lost devices" list beside the room, or end a lost phone's membership by hand. Revoke the key in the list the room's `HostAdmission` holds, the one it checks every returning device against. One cutoff voids two things, each by its own date: every **pass** issued to that key before the cutoff, by the pass's `issuedAt`, and every **seat** whose membership was admitted before it, by the admission instant, which a seat taken over under a new id keeps. When the device next says Hello:
+
+- **Holding only passes issued before the cutoff**, it goes to your `AdmissionPolicy` as a newcomer. When the Hello claims a voided seat's own peer id, that seat is let go only if the policy admits the device; a policy that refuses, fails or stalls leaves the seat as it was, held until its hold runs out.
+- **Holding a pass issued at or after the cutoff**, which a later admission gave it, it comes back on that pass without asking the policy, marked as returning. When the Hello claims a voided seat's own peer id, that seat is let go first.
+- **Under a new peer id**, which is what an app relaunched after a kill normally sends, a voided seat is never let go or taken over. The device is decided as if that seat were not there, and the seat ends when its hold does, whatever the policy says. So a lost phone that is found and reopened gets in, if it does, as a new member, and its old seat runs out beside it.
+
+A device in the room now keeps its seat, but its pass is no longer renewed, so it runs out. Revoking is not a ban: a device the policy admits again gets a fresh pass, dated after the cutoff, that works. To keep it out, refuse it in the policy too: every Hello it sends is then refused, and a seat it still held ends when its hold does. `RoomConformanceSuite.revokedSubjectIsVetted` pins the newcomer and the fresh-pass outcomes. In `:kuilt-session`, `HostAdmissionPolicyTest` pins the seat (`aRevokedDevicesHeldSeatGoesToThePolicy`, `aRevokedDevicesHeldSeatStaysHeldWhenThePolicyRefuses`, `aRevokedDevicesPartitionedSeatIsNotTakenOverUnderANewId`), `ReturningAdmissionTest.aRevokedSeatIsReleasedForAPassIssuedAfterTheCutoff` the pass dated after it, and `GrantIssueTest.revokedPresentMemberStopsReceivingRefreshes` the device still in the room.
+
+<!-- verbatim from kuilt-session/src/commonSamples/kotlin/us/tractat/kuilt/session/AgentCookbookSamples.kt#revokeALostDeviceSample -->
+```kotlin
+public suspend fun revokeALostDeviceSample(admission: HostAdmission, lost: DidKey, clock: () -> Instant) {
+    // One past the clock, so a pass issued in this same millisecond is void too.
+    admission.revocations.revoke(lost, notBefore = clock().toEpochMilliseconds() + 1)
+}
+```
+
+**A persona's name, read and checked:** `PersonaId` and `PersonaStatement`. One face a person shows to rooms, the same on every device they own, and you are reaching for parsing a "profile id" off the wire by hand, a hash of a public key, or a hand-rolled check of a signed record saying which keys speak for someone. A persona is named by its first statement, the `Inception`: `PersonaId` is `persona:z` followed by base58btc of the SHA-256 of that statement's signed bytes, so no one can pick a name another persona has. `PersonaId.parse` reads a name from outside, `null` for anything else. `PersonaStatement.decode` reads a statement's bytes back, `null` on anything malformed, and `verifiedSigners()` answers which keys signed it: empty when no signature by the proposer checks out, since such a statement is evidence of nothing, while a bad co-signature drops only itself. The proposer is judged by key, so a garbage copy of its signature listed beside a good one changes nothing. The hash covers the signed layout and not the signatures, so every copy of one statement has one name. Do not mint a persona with `Inception.create`: it is `@IdentityInternalApi` and does not store the first key's chain head before the statement leaves the device.
+
+<!-- verbatim from kuilt-identity/src/commonSamples/kotlin/us/tractat/kuilt/identity/IdentitySamples.kt#sampleCheckInception -->
+```kotlin
+internal suspend fun sampleCheckInception(name: String, wire: ByteArray): Boolean {
+    // A persona's name, as it arrives from outside: a peer, a QR code, a saved file. Anything else is null.
+    val persona = PersonaId.parse(name) ?: return false
+
+    // Its first statement, as bytes from a peer: null on anything malformed.
+    val inception = PersonaStatement.decode(wire) as? Inception ?: return false
+
+    // The inception founds the persona its own hash names, and its first key must have signed it.
+    // verifiedSigners() is empty when no signature by the proposer checks out.
+    return inception.persona == persona && inception.firstKey in inception.verifiedSigners()
+}
+```
+
+**A persona's key, and the chain it signs:** `PersonaKeyStore`, which every `DeviceKeyStore` is. Each persona a device holds has its own key, kept under a random local handle, and you are reaching for a key file per profile, a "last seq" counter saved beside it, or a hash chain of what the key signed. `newPersonaKey()` makes one, with a separate sealing key; `personaKey(handle)` reads it back. `PersonaDeviceKey.signNext(compose, wire)` hands `compose` the next seq and the hash of the last layout, signs what it returns (persona statements only), and keeps the wire form as the key's head, `lastSigned()`, in one write before it returns. A crash or a failed write keeps nothing, and a restore never rewinds the head without the key: either the head is written with the key record, or the key is never rewritten and the head is kept where no backup restores it alone (each store's KDoc says which, and any path it leaves open). `DeviceKeyStore.forget()` erases every persona key with the device key. Test a store of your own with `DeviceKeyStoreConformanceSuite`, which runs the persona properties too, over the fixture its `newPersonaFixture()` returns.
+
+<!-- verbatim from kuilt-identity/src/commonSamples/kotlin/us/tractat/kuilt/identity/PersonaKeySamples.kt#samplePersonaKeyStore -->
+```kotlin
+internal suspend fun samplePersonaKeyStore() {
+    // Every DeviceKeyStore keeps one persona key per persona, under a random local handle. An app
+    // uses a platform store; this one forgets with the process.
+    val store: DeviceKeyStore = InMemoryDeviceKeyStore()
+    val key = store.newPersonaKey()
+    check(key.lastSigned() == null)
+
+    // signNext hands compose the next seq and the hash of the last layout, signs what compose
+    // returns, and keeps the wire form as the key's head before returning it.
+    val first = key.signNext(
+        compose = { seq, prev -> personaLayout(seq, prev) },
+        wire = { layout, signature -> layout + signature.value },
+    )
+    check(first.signature.signer == key.id)
+    check(key.lastSigned().contentEquals(first.layout + first.signature.value))
+
+    // The same handle, read back, is the same key with the same head.
+    val again = checkNotNull(store.personaKey(key.handle))
+    check(again.id == key.id && again.lastSigned().contentEquals(key.lastSigned()))
+
+    // Forgetting the handle erases the key and its head.
+    store.forgetPersonaKey(key.handle)
+    check(store.personaKey(key.handle) == null && store.personaKeyHandles().isEmpty())
+
+    // Forgetting the device erases every persona key with the device key and its grants.
+    store.newPersonaKey()
+    store.forget()
+    check(store.personaKeyHandles().isEmpty())
+}
+```
+
+**Which of a persona's devices still count:** `PersonaGraph`. A persona's devices add and remove each other by signing statements, those statements reach each device in any order, and you are reaching for a hand-merged list of "valid keys", a check for a device that signed two things at once, or a queue of statements whose parents have not arrived yet. `PersonaGraph.of(inception, scheme)` starts the graph; `merge(statements, scheme)` takes in more and returns a `PersonaMerge` whose `graph.validKeys` answers the question, by the persona's rules, the same on every device that holds the same statements. `endorsementsNotBy(myDevices)` and `newForks` are the news to show the person. The graph stores each statement as its layout and its proposer's smallest good signature, and discards every other entry, so a stranger's co-signature changes nothing. A statement whose context has not arrived waits in `held`, never judged, at most `MAX_HELD` of them. To sign the next statement, `authorityContext(myKey)` is the context to sign from and `hasAuthority(myKey)` says whether what you sign there will count; the context always names the inception, so its being non-empty says nothing.
+
+<!-- verbatim from kuilt-identity/src/commonSamples/kotlin/us/tractat/kuilt/identity/PersonaGraphSamples.kt#samplePersonaGraph -->
+```kotlin
+internal suspend fun samplePersonaGraph(inception: Inception, received: List<ByteArray>, myDevices: Set<DidKey>): Pair<Map<DidKey, DeviceRank>, List<String>> {
+    // A persona's graph starts from its inception, whose first key is its first device.
+    val graph = checkNotNull(PersonaGraph.of(inception, KeyScheme.P256))
+    check(graph.validKeys == mapOf(inception.firstKey to DeviceRank.Trusted))
+
+    // Statements arrive as bytes, from another device or a room, in any order.
+    val merge = graph.merge(received.mapNotNull { PersonaStatement.decode(it) }, KeyScheme.P256)
+
+    // News for the person: a device none of theirs added, or a key that signed two things at once.
+    val news = merge.endorsementsNotBy(myDevices).map { "a new device was added: ${it.key.value}" } +
+        merge.newForks.map { "something odd happened on ${it.key.value}" }
+
+    // Which of my devices still count?
+    return merge.graph.validKeys to news
+}
+```
+
+**Writing to a persona:** `PersonaStore.endorse` and the writes on `PersonaGraph`. You are minting a persona, adding a device to it, or removing one, and you are reaching for a "last seq" bumped by hand, a statement signed from whatever the device last saw, or a check that a revocation does not cut off the device signing it. `PersonaStore.mint(random, recovery)` mints the persona. Add a device through the store: `endorse(persona, by, key, sealingKey, rank)` signs as a device, through the key's `signNext`, so the statement is the key's head before it leaves, and keeps it; `endorseAsRecovery` signs as a recovery method. Both read the store's own graph and recovery index, so an endorsement of a key the persona commits as a passkey is refused with no index for you to pass. `revoke` on the `PersonaGraph`, and `revokeAsRecovery`, sign the same way; merge what they return into the store. Each returns `PersonaWrite.Written` with the statement to send, or `Refused` with a reason and nothing signed: an ordinary device, a retired persona, a stale graph, an endorsement of a passkey's key. To retire a persona, call `PersonaStore.retire` or `retireAsRecovery` (*Retiring a persona*, below), never `retire` on the graph: merging a retirement erases the persona's passes, and with them the only record of which hosts to tell. A revocation always keeps the writer's own chain: revoking the first key extends `keep` through the writer's own parent, and a revocation that would cut the writer off is refused.
+
+<!-- verbatim from kuilt-identity/src/commonSamples/kotlin/us/tractat/kuilt/identity/PersonaWritesSamples.kt#samplePersonaWrites -->
+```kotlin
+internal suspend fun samplePersonaWrites(durable: DurableStore, keys: DeviceKeyStore, secureRandom: Random, recoveryKey: DidKey): PersonaGraph {
+    // A persona starts with this device's key and a recovery method: one written-down key.
+    val personas = PersonaStore.open(durable, keys, KeyScheme.P256)
+    val phone = personas.mint(secureRandom, recovery = listOf(RecoveryKeySource { RecordedRecovery.P256(recoveryKey) }))
+
+    // The phone adds a laptop. The store signs through the key, which keeps it as its head first,
+    // reads this device's recovery index so it never endorses a passkey's key, and keeps the result.
+    val laptop = keys.newPersonaKey()
+    when (val write = personas.endorse(phone.id, by = phone.key, key = laptop.id, sealingKey = laptop.sealingKey, rank = DeviceRank.Trusted)) {
+        is PersonaWrite.Written -> check(personas.graph(phone.id)?.isValid(laptop.id) == true)
+        is PersonaWrite.Refused -> error(write.reason)
+    }
+
+    // The laptop replaces the phone. Revoking the first key keeps the laptop's own chain, always.
+    val graph = checkNotNull(personas.graph(phone.id))
+    val replaced = graph.revoke(by = laptop, key = phone.key.id) as PersonaWrite.Written
+    val after = personas.merge(phone.id, listOf(replaced.statement)).graph
+    check(!after.isValid(phone.key.id) && after.isValid(laptop.id))
+
+    // A device cannot retire a persona that has a recovery method: only the method can. Retire
+    // through the store, which reads the hosts to tell before the retirement erases the passes.
+    check(personas.retire(phone.id, by = laptop) is RetirementOutcome.Refused)
+    return after
+}
+```
+
+**A host's record of other people's personas:** `PersonaCache`. Joiners present their persona's statements, and you are reaching for a per-person list of keys, a cache of what each joiner brought, or a map of every persona anyone ever presented. `PersonaCache.open(store, bound, scheme)` keeps one `PersonaGraph` per persona, across restarts. `merge(persona, statements, presenterAdmitted, now)` caches a persona only once you admitted a device presenting it or issued it a pass that has not run out, so throwaway personas buy nothing; `now` is the time on the clock you judge passes by. `presenterAdmitted` is about the device in front of you: from a joiner you refuse it is `false` even when its persona holds a pass, and then only the revocations and retirements that stand are taken. `recordPassIssuedTo(persona, notAfter)` pins that persona's entry until the latest pass recorded for it has run out, by `GrantTrust.CLOCK_SKEW_ALLOWANCE_MILLIS`. A persona holding a standing revocation, or a standing reveal of a passkey's key that kills an endorsement, is pinned by it for good, and a retired persona keeps a tombstone that is never evicted. Everything else, a persona whose last pass has lapsed included, is evicted least recently admitted first past `bound`. Throwaway personas under an open policy therefore cannot push a revocation out, and leave the cache once their passes lapse, so long as the passes expire: on terms with no expiry (`GrantTerms(Duration.INFINITE)`, a pass of `Grant.NO_EXPIRY`) every persona a room admits is pinned forever. `revocationCap` counts every entry the bound can never evict: a standing revocation or reveal, a tombstone, and a pass with no expiry, whatever else the entry holds, so retiring a revoked persona keeps it counted. Reaching the cap logs a warning each time and evicts nothing. To ask whether a key speaks for a persona now, use `graph(persona)?.isValid(key)`, never `hasAuthority`, which a revoked device keeps in its own context.
+
+<!-- verbatim from kuilt-identity/src/commonSamples/kotlin/us/tractat/kuilt/identity/PersonaCacheSamples.kt#samplePersonaCache -->
+```kotlin
+internal suspend fun samplePersonaCache(store: DurableStore, persona: PersonaId, presented: List<ByteArray>, key: DidKey, admitted: Boolean, now: Long, passNotAfter: Long): Boolean {
+    // One cache per host, kept across restarts; at most 500 personas beyond the ones it never evicts.
+    val cache = PersonaCache.open(store, bound = 500, KeyScheme.P256)
+
+    // A joiner presents the persona it acts as and its statements. Admitted, they are cached; refused,
+    // only the revocations and retirements that stand reach a persona already cached.
+    cache.merge(persona, presented.mapNotNull { PersonaStatement.decode(it) }, presenterAdmitted = admitted, now = now)
+
+    // A pass you issue the persona pins its entry until the pass runs out (its Grant.notAfter), so
+    // news of the persona is kept while the pass may come back. `now` is the clock you judge passes by.
+    if (admitted) cache.recordPassIssuedTo(persona, passNotAfter)
+
+    // Does this key speak for the persona now? Ask isValid, never hasAuthority, a writer's question.
+    return cache.graph(persona)?.isValid(key) == true
+}
+```
+
+**A room that remembers what a persona's devices told it:** `HostAdmission.personas`. A guest revoked her stolen laptop from her phone, the phone has been in your room since, and the laptop comes back showing statements that never mention the revocation; you are reaching for a "revoked keys" set beside the room, or a re-check of every member's persona on a timer. Pass the host's `PersonaCache` as the third argument of `HostAdmission(policy, revocations, personas)`, kept as you keep the revocations. The room judges every persona joiner on what it shows beside what the cache holds of that persona, so a revocation or retirement the host has merged for a persona it holds refuses a key whose own statements leave it out (`RejectCode.PersonaUnproven`). The room issues a pass to every persona it admits, and a pass pins that persona's cache entry until it runs out, on the room's clock, so a room's cache evicts an admitted persona only once its last pass has lapsed, and a revocation it heard pins its persona for good (#4159). The room reads the cache when it decides the seat, never at the Hello, and judges again if a merge changed the entry meanwhile. Nothing is cached before it is judged: a joiner's standing revocations and retirements go in once its proof is judged, before the policy decides it, and the rest of what it showed only once it is admitted. The room refuses a cache that checks signatures in another key scheme than its device's; in a test on `fakeKeyStore`, build it with `fakePersonaCache()`.
+
+<!-- verbatim from kuilt-session/src/commonSamples/kotlin/us/tractat/kuilt/session/AgentCookbookSamples.kt#hostAdmissionSample -->
+```kotlin
+    // What the room has heard of the personas its joiners act as, kept for the same reason: a cache
+    // that forgets on restart lets a device someone revoked from their persona back in.
+    val personas = PersonaCache.open(store, bound = 1024)
+    return HostAdmission(policy, revocations, personas)
+```
+
+**A device's personas:** `PersonaStore`. You want an identity with no sign-up, a device id per persona, a list of the personas this device holds, or the graphs kept across launches, and you are reaching for a map from profile to key file, a device id copied into every profile, or a sweep that deletes key files no profile names. `PersonaStore.open(durable, keys, scheme)` reads them back. `mint(random)` makes a persona whose first key is this device's, and its `StoredPersona.localDeviceId` is the device id to send as it: random, and never shared with another persona. Write through the store (`endorse`), and merge every other write and every statement another device sends through `merge(persona, statements)`, so the next launch has it. A key another device endorsed joins with `adopt(key, graph)`, at the next generation when this device held the persona before. A key no persona names is `pending`, never deleted for being missing; `reclaimPending` is the only delete. Each change is written whole before it is visible, so a failed write changes nothing and a retry redoes it.
+
+<!-- verbatim from kuilt-identity/src/commonSamples/kotlin/us/tractat/kuilt/identity/PersonaStoreSamples.kt#samplePersonaStore -->
+```kotlin
+internal suspend fun samplePersonaStore(durable: DurableStore, keys: DeviceKeyStore, secureRandom: Random): StoredPersona {
+    // One store per device: which persona each key is for, and each persona's graph.
+    val personas = PersonaStore.open(durable, keys, KeyScheme.P256)
+
+    // An identity with no sign-up: a new persona, its first key made on this device.
+    val me = personas.mint(secureRandom)
+
+    // The device id to send as this persona: random, and never shared with another persona.
+    val other = personas.mint(secureRandom)
+    check(me.localDeviceId != other.localDeviceId)
+
+    // Write through the store: it keeps every write, so the next launch reads it back.
+    val laptop = keys.newPersonaKey()
+    check(personas.endorse(me.id, by = me.key, key = laptop.id, sealingKey = laptop.sealingKey, rank = DeviceRank.Trusted) is PersonaWrite.Written)
+
+    val nextLaunch = PersonaStore.open(durable, keys, KeyScheme.P256)
+    check(nextLaunch.graph(me.id)?.isValid(laptop.id) == true)
+    return nextLaunch.personas().single { it.id == me.id }
+}
+```
+
+**A mint that threw is finished by the next one:** call `mint` again, and do not check for or dedupe the persona yourself. A mint can throw after its key signed the persona's first statement, when the store's last write fails. The next `mint` finishes that persona on the same key, so the device ends with one persona, not two. A mint with recovery methods writes them to the store first, a passkey's rpId and credential id included, before its key signs. Its retry finishes with those and asks no source, so a passkey is made once even across a crash or a page reload. Before that first write lands nothing is kept, so pass the same source objects to every retry. A passkey source keeps what it made, and a new one would make a second passkey. A mint with no recovery methods keeps nothing first. Retried with recovery sources that commit to something else, it throws `UnfinishedMintException`, naming the key and the persona: mint with the first call's recovery, or `reclaimPending(handle)` and mint anew. A key the store cannot read just now throws `UnreadableMintKeyException`, which names it the same way, and every mint throws it until the key reads, across a reopen too when its mint kept recovery methods. `pending` leaves out a key whose mint kept its methods, since the next mint finishes it, so the handle the exception names is the way out when the key never reads back. `reclaimPending(handle)` erases the key and drops what its mint kept, so the next mint asks its sources again, and a passkey source may make a second passkey: the first is a stray the browser still lists. A forget that runs meanwhile wins: the mint throws. `forgetPersonas` and `forgetAll` erase its key and what it kept, so the next mint makes a new key and asks its sources again. A `forget` of another persona erases neither, so the next mint finishes the same key. A process that dies first leaves the key to the next `open`, which binds it with the methods its mint kept.
+
+<!-- verbatim from kuilt-identity/src/commonSamples/kotlin/us/tractat/kuilt/identity/PersonaStoreSamples.kt#sampleRetryMint -->
+```kotlin
+internal suspend fun sampleRetryMint(personas: PersonaStore, secureRandom: Random, recovery: List<RecoveryKeySource>): StoredPersona {
+    // A mint whose write failed is finished by the next mint, on the same key: never a second persona.
+    // Pass the same source objects to every retry: a passkey source keeps the passkey it made, so a
+    // retry whose first write never landed commits that passkey rather than making another.
+    return try {
+        personas.mint(secureRandom, recovery)
+    } catch (unfinished: UnfinishedMintException) {
+        // An earlier mint with no recovery methods signed a persona and failed to keep it.
+        // Mint again with that call's recovery to finish it, or erase its key and mint anew.
+        personas.reclaimPending(unfinished.handle)
+        personas.mint(secureRandom, recovery)
+    }
+}
+```
+
+**Forgetting a persona, and the recovery methods that serve only it:** `PersonaStore.forget`, `forgetAll` and the recovery index. You want to delete one profile from this device, wipe everything when someone deletes their account, or ask which passkey nothing else needs once a board is gone, and you are reaching for a loop deleting key files, an account deletion that misses the passes, or a list of recovery keys written into a statement. `mint` notes on this device which recovery method serves which persona, in the same write as the persona: a `RecordedRecovery.P256` key, or a `RecordedRecovery.Passkey` with its rpId, which `PersonaStore.endorse` reads to refuse an endorsement of the passkey's key; no statement carries it. `recordRecovery(persona, recorded)` notes one the mint did not make. A passkey's rpId must be the one the persona commits, byte for byte, or it throws `PasskeyNotCommittedException`. A P-256 key must be one the persona commits as a P-256 key, and it never replaces a passkey recorded under the same key, which would drop its rpId; either refusal is an `IllegalArgumentException`. A passkey is never kept without its rpId, and one an earlier build kept that way is not read back. `recoveryMethodsServingOnly(persona)` answers the ones no other persona here shares, so ask before forgetting. `forget(persona)` erases every key this device had for the persona with its head, the passes naming it, its graph, its device id and its index entry, and tells no one; a retired persona leaves its `tombstone`. `forgetPersonas()` does that for every persona, erases the keys no persona names, and keeps the device key and the passes key hosts gave the device itself. `forgetAll()` erases every persona and the device key with them (`DeviceKeyStore.forget`). Each marks the store before it erases anything, so the next `open` finishes one a crash cut short; one the key store refuses there keeps its mark and hides only its persona. End the rooms built on the store first. A host's `PersonaCache` and `RevocationList` live in their own store entries; delete those too.
+
+<!-- verbatim from kuilt-identity/src/commonSamples/kotlin/us/tractat/kuilt/identity/PersonaStoreSamples.kt#sampleForgetPersona -->
+```kotlin
+internal suspend fun sampleForgetPersona(durable: DurableStore, keys: DeviceKeyStore, secureRandom: Random, recoveryKey: DidKey) {
+    val personas = PersonaStore.open(durable, keys, KeyScheme.P256)
+    // A written-down key is not a passkey, so it has no rpId. Each mint notes on this device alone
+    // which recovery method serves which persona, in the same write as the persona itself.
+    val recovery = listOf(RecoveryKeySource { RecordedRecovery.P256(recoveryKey) })
+    val board = personas.mint(secureRandom, recovery)
+    val home = personas.mint(secureRandom, recovery)
+    check(personas.recoveryMethods(home.id) == listOf(RecordedRecovery.P256(recoveryKey)))
+
+    // Before forgetting: what serves this persona and nothing else, for the app to offer to remove.
+    check(personas.recoveryMethodsServingOnly(board.id).isEmpty()) // the key serves home too
+
+    // Forget one persona: its keys, passes, graph and device id go, and no one is told.
+    personas.forget(board.id)
+    check(personas.graph(board.id) == null)
+
+    // Deleting the account: every persona, and the device key with them.
+    personas.forgetAll()
+    check(personas.personas().isEmpty())
+}
+```
+
+<!-- verbatim from kuilt-identity/src/commonSamples/kotlin/us/tractat/kuilt/identity/PersonaStoreSamples.kt#sampleForgetPersonas -->
+```kotlin
+internal suspend fun sampleForgetPersonas(durable: DurableStore, keys: DeviceKeyStore, secureRandom: Random) {
+    val personas = PersonaStore.open(durable, keys, KeyScheme.P256)
+    personas.mint(secureRandom)
+    personas.mint(secureRandom)
+    val device = keys.deviceKey().id
+
+    // End every room acting as a persona first. Then every persona goes, and the device stays.
+    personas.forgetPersonas()
+    check(personas.personas().isEmpty())
+    check(keys.deviceKey().id == device)
+}
+```
+
+**Retiring a persona:** `PersonaStore.retire` and `retireAsRecovery` → `RetirementOutcome`. You want to end a persona for good when its board is deleted, so no key speaks for it again and every pass it holds or issued is void, and you are reaching for a "deleted" flag of your own, a list of servers to notify kept by hand, or deleting its passes yourself. `retire(persona, by)` signs with one of this device's keys for a persona that commits no recovery method; one that commits one is retired only by `retireAsRecovery(persona, by)`, so a stolen device cannot. Either completes on this device alone, with no host reachable: the retirement is kept, the passes naming the persona or its keys are erased, and the persona stays held, retired, so a room acting as it still carries the retirement to a host. `Retired` names the hosts to tell, the issuer of every pass the persona held, read before those passes are erased, so keep the list until each has heard: nothing on the device can answer it again. A host that never hears still admits a device holding an unexpired pass from it. It also names the recovery methods nothing else here needs. `Refused` means nothing was signed: the persona was retired already, or the signer had no authority. An ephemeral persona is never retired; it ends with its process. `forget` it afterwards to keep only its `tombstone`. End the rooms acting as the persona first, as for `forget`: a pass a room keeps mid-retirement is erased without its host named. And a call that throws once the retirement is kept, from the erase or a crash, loses the hosts: a retry is `Refused`, and the next `open` erases the passes they are read from (#4177 tracks keeping them).
+
+<!-- verbatim from kuilt-identity/src/commonSamples/kotlin/us/tractat/kuilt/identity/PersonaStoreSamples.kt#sampleRetirePersona -->
+```kotlin
+internal suspend fun sampleRetirePersona(personas: PersonaStore, secureRandom: Random, recoveryKey: StatementSigner): RetirementOutcome.Retired {
+    // A board's owner holds a persona protected by a recovery method from the start.
+    val board = personas.mint(secureRandom, listOf(RecoveryKeySource { RecordedRecovery.P256(recoveryKey.key) }))
+
+    // Deleting the board retires its persona: on this device alone, with no host reachable. Only the
+    // recovery method can, so a stolen device cannot.
+    check(personas.retire(board.id, by = board.key) is RetirementOutcome.Refused)
+    val retired = personas.retireAsRecovery(board.id, by = recoveryKey) as RetirementOutcome.Retired
+
+    // What next: show the tombstone to each host that let the persona in (joining as it carries it),
+    // and offer to remove the recovery methods nothing else needs.
+    check(retired.recoveryMethodsToOffer == listOf(recoveryKey.key))
+
+    // Forgetting a retired persona keeps its tombstone, to show a host that has not heard.
+    personas.forget(board.id)
+    check(personas.tombstone(board.id)?.isRetired == true)
+    return retired
+}
+```
+
+**Protecting a board with Touch ID or a passkey:** `BrowserPasskeys` (wasmJs). You want a browser board's owner to be able to recover or retire its persona with a passkey, and you are reaching for a WebAuthn wrapper of your own, a passkey's rpId recorded by hand after the mint, or a passkey on a LAN-IP or `localhost` board. Ask `BrowserPasskeys.availability(rpId)` first: a passkey's signature counts only from the origin `https://<rpId>`, so an IP address, `localhost`, an insecure page or a page on another origin each answer why not. Pass `recoveryKeySource(rpId, userName)` to `PersonaStore.mint`: the browser makes one ES256 passkey, the inception commits to it under its rpId, and the store records the rpId and the credential id in the same write, so the guard against endorsing the passkey's key never waits on a call you might forget. To sign later, `BrowserPasskey(recorded)` rebuilds it from `recoveryMethods`, and is the `StatementSigner` that `retireAsRecovery` and `endorseAsRecovery` take. **The rpId must be dedicated to persona signing and never used for ordinary logins**: a login and a statement signature are the same touch over a challenge the page picks, and no verifier can tell them apart.
+
+<!-- verbatim from kuilt-identity/src/wasmJsTest/kotlin/us/tractat/kuilt/identity/BrowserPasskeysSamples.kt#sampleProtectABoardWithAPasskey -->
+```kotlin
+internal suspend fun sampleProtectABoardWithAPasskey(personas: PersonaStore, secureRandom: Random): RetirementOutcome? {
+    // The rpId is the board's own domain, kept for persona signing alone: never for ordinary logins.
+    val rpId = "board.example"
+    // Offer a passkey only where its signatures will count: not on an IP or localhost, and only from https://board.example.
+    if (BrowserPasskeys.availability(rpId) != PasskeyAvailability.Available) return null
+
+    // The mint makes the passkey (the browser asks the person), commits to it under its rpId, and
+    // records the rpId and the credential id with the persona, so nothing is left to record by hand.
+    val board = personas.mint(secureRandom, listOf(BrowserPasskeys.recoveryKeySource(rpId, userName = "Ada's board")))
+
+    // Later, deleting the board: the passkey, rebuilt from the record, retires the persona.
+    val passkey = BrowserPasskey(personas.recoveryMethods(board.id).filterIsInstance<RecordedRecovery.Passkey>().single())
+    return personas.retireAsRecovery(board.id, by = passkey)
+}
+```
+
+**Joining as a persona, or as the device:** `ActAs`. You want a room to speak as one of the person's personas, or as the plain device when they have chosen none, and you are reaching for a second factory per profile, a key swapped into the store before a join, or a "current profile" read deep inside the room. Every room entry point takes a required `actAs: () -> ActAs`: `SeamRoomFactory`, `SeamHostRoomFactory`, `LoomRoomHost`, `KtorRoomHost`, `NwRoomHost` and `MultipeerRoomHost`, and `clusterClient` takes one `ActAs` value for its learner's life. There is no default, so a room never chooses for the app; a device with no personas passes `{ ActAs.Device }`. The factory reads it once at each `host`, `join`, `adopt` and `electLobby`, before the election decides who hosts, and the room keeps that answer for its whole life, through every reconnect and readmission. Change the setting and the next room follows it; a room already running never does. `ActAs.Persona(stored, personas)` signs the room's admission with the persona's key on this device, the `StoredPersona.key` from `PersonaStore`, so the host sees that key and not the device's. It names the persona in that signature and shows the host, beside it, the statements from `personas` that make the key one of the persona's now, at most 16 KiB of them. The host admits the key only when those statements hold it valid for that persona, and refuses `RejectCode.PersonaUnproven`, `RejectCode.UnsupportedAlgorithm` when a statement is signed with an algorithm the host cannot check, or, past 256 KiB, `RejectCode.ProofTooLarge`. It judges what the joiner showed beside what the host's persona cache, `HostAdmission.personas`, already holds of that persona, so a revocation or retirement the host has merged for a persona it holds refuses a key whose own statements leave it out. Such a room keeps the pass the host hands it beside the device's own, since the store holds one pass per signing device, scope and subject (a persona host's devices each keep their own), and it presents only the passes naming the persona or its key. It never answers a host older than protocol 11, which could not check the persona. A host acting as a persona proves it in the `Welcome` it signs. A room acting as a persona also sends the persona's own device id, `StoredPersona.localDeviceId`, and never calls the factory's `deviceId` provider, so a host sees a different id under each persona. Do not hand-roll a device id per profile, or pass the persona's id through `deviceId`: the room picks it. An app that puts one id of its own for the device in its own frames, tokens or seat keys links its personas above kuilt; send `localDeviceId` there too.
+
+<!-- verbatim from kuilt-session/src/commonSamples/kotlin/us/tractat/kuilt/session/ActAsSamples.kt#sampleActAs -->
+```kotlin
+public suspend fun sampleActAs(
+    loom: Loom,
+    scope: CoroutineScope,
+    clock: () -> Instant,
+    keyStore: DeviceKeyStore,
+    deviceId: () -> String,
+    personas: PersonaStore,
+    playingAs: () -> StoredPersona?,
+    tag: Tag,
+): Room {
+    val factory = SeamRoomFactory(
+        loom = loom,
+        scope = scope,
+        clock = clock,
+        deviceKeyStore = keyStore,
+        // Required: a room never picks for the app. A device with no personas passes { ActAs.Device }.
+        actAs = { playingAs()?.let { ActAs.Persona(it, personas) } ?: ActAs.Device },
+        deviceId = deviceId,
+    )
+    return factory.join(tag, memberName = "Ada")
+}
+```
+
+**A throwaway room, nothing saved:** `EphemeralPersona` and `ActAs.Ephemeral`. You want a one-off board, a demo or a guest who leaves no trace, and you are reaching for a persona minted into the device's `PersonaStore` and forgotten after, a key the store makes and erases, a random device id per room, or a flag that stops the room keeping its pass. `EphemeralPersona.mint(secureRandom)` makes a persona in memory only: a new key and an inception, written nowhere. Pass it as `actAs = { ActAs.Ephemeral(guest) }`. The room signs with that key and shows a host the inception, so the host admits it as a persona like any other, under whatever `AdmissionPolicy` it runs, and its roster shows no device id: the factory's `deviceId` provider is never called. The room keeps no pass a host hands it and reads none from the store, so nothing on the device changes. Once its seat is gone it comes back on the last pass the host signed it, while the host's record of its departure keeps that, and is vetted as a newcomer after. Hosting, it issues passes as its one key and keeps nothing of itself in the host's persona cache. Its key reaches a room only as a plain `DeviceKey`, never the `PersonaDeviceKey` that `endorse`, `revoke` and the other writes take, so nothing can add a device to it or write to it after its inception. When the process ends it is gone. Two mints share nothing, so mint one per room that should not be linked: one persona in two rooms is one person to a host that sees both. Nothing stays on *this* device, but a host may keep it: a host whose `PersonaCache` is opened over a `DurableStore` pins every persona it issues a pass to until that pass runs out, and an ephemeral joiner's inception is no exception, so it sits in that host's store at least that long, and after it while the cache's bound has room (#4159). The factory still needs its `DeviceKeyStore`, whose key scheme the persona must have been minted in.
+
+<!-- verbatim from kuilt-session/src/commonSamples/kotlin/us/tractat/kuilt/session/ActAsSamples.kt#sampleEphemeralRoom -->
+```kotlin
+public suspend fun sampleEphemeralRoom(
+    loom: Loom,
+    scope: CoroutineScope,
+    clock: () -> Instant,
+    keyStore: DeviceKeyStore,
+    deviceId: () -> String,
+    guest: EphemeralPersona,
+    tag: Tag,
+): Room {
+    val factory = SeamRoomFactory(
+        loom = loom,
+        scope = scope,
+        clock = clock,
+        deviceKeyStore = keyStore,
+        // Signs with the guest's in-memory key. The deviceId provider is never called.
+        actAs = { ActAs.Ephemeral(guest) },
+        deviceId = deviceId,
+    )
+    return factory.join(tag, memberName = "Guest")
+}
+```
+
+**A persona's own peer id in each room:** `SeamRoomFactory.derivedPeerId(actAs, tag, loom)` (and `(actAs, pattern, loom)` for a host or lobby). You want two personas on one phone to show a host nothing in common, and you are reaching for a loom per persona, a random peer id per room you then have to save, or a hash of the persona and the room name of your own. A room acting as a persona or an ephemeral persona already presents an id derived from its key on this device and the dialled tag or pattern: `kp-` and about 22 base58 characters, the same after a restart, different in every room and for every persona. Every fabric presents it except Multipeer, which shows its own id (#4187). The factory's one loom weaves each id, so switching persona needs no new loom. `derivedPeerId` is a companion function, so read it before the join, or before any factory exists, to configure with it; pass the loom the factory is built with. Over a loom whose ids are keyed (`TransportCapability.keyedPeerIds`), a `KtorHubLinkLoom` built with `keyedHub = true`, directly or under a `MuxClientLoom`, the id is that `kp-` id as the label of a `KeyedPeerId` under the persona's key, which a keyed hub admits; the hub link loom's weft must dial as the same persona. Declare it only for a hub that keys ids: on a mesh hub every spoke sees every other spoke's id, so the shared key ties the persona's rooms there together. `ActAs.Device` derives nothing, `derivedPeerId` returns `null`, and the room keeps the id the app gave its loom. A WebSocket host acting as a persona advertises `KtorRoomHost.advertisedPeerId(actAs)`, not its `serverPeerId`: a client signs the id it was told into its proof, so it is refused under any other. Pass `join(tag, memberName, peerId)` to present an id of your own instead, such as a `KeyedPeerId` under a label you chose; an explicit id always wins, and it links whatever it is shared between.
+
+<!-- verbatim from kuilt-session/src/commonSamples/kotlin/us/tractat/kuilt/session/ActAsSamples.kt#sampleDerivedPeerId -->
+```kotlin
+public suspend fun sampleDerivedPeerId(loom: Loom, factory: SeamRoomFactory, persona: ActAs.Persona, tag: Tag): Room {
+    val peerId = checkNotNull(SeamRoomFactory.derivedPeerId(persona, tag, loom)) { "a persona always derives an id" }
+    println("joining ${tag.sessionName} as $peerId")
+    // The factory's actAs provider must answer `persona` at this join for the room to present peerId.
+    val room = factory.join(tag, memberName = "Ada")
+    if (room.selfId != peerId) {
+        // A fabric that shows its own id instead, as Multipeer does: leave, so no room is left behind.
+        room.leave()
+        error("${tag.sessionName} presents ${room.selfId}, not $peerId")
+    }
+    return room
+}
+```
+
+**Recognising a person, not a device:** `Member.persona`. You want one row per player, and you are about to key a scoreboard on `member.key` or on the display name, so the same person on a phone and a laptop counts twice and a person whose key was replaced becomes a stranger. A member admitted as a persona carries it on every roster entry: the host checked it, and every other member hears it from the host, as it hears the key. Merge rows on `member.persona ?: member.key`, which keeps a member admitted as its device a person of its own. The host's own entry on a joiner's roster names no persona yet.
+
+<!-- verbatim from kuilt-session/src/commonSamples/kotlin/us/tractat/kuilt/session/ActAsSamples.kt#samplePeopleInRoom -->
+```kotlin
+public fun samplePeopleInRoom(room: Room): Collection<List<Member>> =
+    room.roster.value.groupBy { member -> member.persona ?: member.key }.values
+```
+
+That is the whole of it: a store per device that keeps its key (in memory, on the desktop JVM, on iOS, on macOS, on Android and in the browser), the key and its name, the pass and its check, the revocations, the policy, and the room's proof of each key at admission. A device whose seat the host still holds gets it back with no call from the app ([Rejoin & reconnect](#rejoin--reconnect)). Once the seat is gone, the pass the room issued with every admission, and renewed while the member stayed connected, lets the device back in without asking the policy until it runs out or its key is revoked; then the policy decides it as a newcomer.

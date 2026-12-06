@@ -7,16 +7,27 @@ import kotlin.jvm.JvmInline
  * Identity of one replica (peer) in a CRDT. Used to namespace [Dot]s so every
  * operation gets a globally-unique name with no coordination and no clock.
  *
- * **Precondition — uniqueness across all replicas.** A `ReplicaId` identifies
- * **one logical replica for its entire lifetime**. Two replicas (peers) MUST
- * have distinct `ReplicaId`s. Reusing the same value for two peers — even
- * across sessions — corrupts every causal CRDT: their dots collide, making
- * the merge treat two unrelated events as the same event, producing wrong
- * results with no runtime error.
+ * **Two replicas must never mint under one id at once.** A causal CRDT names each
+ * new event `(id, n + 1)`, where `n` is the highest seq the object being mutated
+ * already holds for this id (for a [DotContext], its gap-free high-water; see
+ * [DotContext.nextDot]). Nothing outside the object records how far an id has
+ * counted. So an id may be used again, after a restart or in a later session,
+ * if and only if both of these hold:
  *
- * Choose a stable identifier (a UUID, device serial, or similar) at replica
- * creation and keep it for the peer's lifetime. Never derive a `ReplicaId`
- * from a counter that can wrap or restart.
+ * 1. At most one live holder mints under the id at a time.
+ * 2. The new holder starts from a state that already contains every event ever
+ *    minted under the id, in every object it will mint from, and mints nothing
+ *    before that state has landed.
+ *
+ * Break either and two different events get the same name. The merge takes them
+ * for one event, so its result depends on the order merges happen in: peers
+ * diverge silently and permanently, with no runtime error.
+ *
+ * The safe default is a fresh unique id (a UUID) for each holder. Reuse one only
+ * when the state it resumes from is known to be complete, such as a document
+ * persisted after every mutation and restored before the next. Never derive an id
+ * from a counter that can wrap or restart. A `Quilter`'s replica id (in
+ * `kuilt-quilter`) is stricter still: it must never be reused at all.
  *
  * Implements [Comparable] so that serializers can emit entries in a canonical,
  * delivery-order-independent order (lexicographic on [value]).

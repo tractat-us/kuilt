@@ -6,8 +6,10 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers // ALLOW-realDispatcher: the guard's NEGATIVE case — `checkNotUnderTestDispatcher` must not fire when the scope is not a TestDispatcher, so the scope handed to it has to be a real one. It is a structural argument only: nothing is launched in it, so there is no virtual-clock decoupling.
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
+import us.tractat.kuilt.test.assertAll
 import kotlin.test.Test
 import kotlin.test.assertFailsWith
+import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 class TestDispatcherGuardTest {
@@ -57,6 +59,58 @@ class TestDispatcherGuardTest {
                 expectVirtualTime = true,
             )
         }
+
+    @Test
+    fun realTimeCheck_namesEverySource_underTestDispatcher() =
+        runTest(UnconfinedTestDispatcher()) {
+            val diagnostic = realTimeUnderTestDispatcherDiagnostic(
+                scope = backgroundScope,
+                typeName = "Widget",
+                realTimeSources = listOf("clock is real.", "random is real."),
+            )
+            assertNotNull(diagnostic, "a real-time source under a TestDispatcher must be reported")
+            assertAll(
+                { assertTrue("Widget" in diagnostic, "names the type: $diagnostic") },
+                { assertTrue("clock is real." in diagnostic, "names the first source: $diagnostic") },
+                { assertTrue("random is real." in diagnostic, "names the second source: $diagnostic") },
+                { assertTrue("expectVirtualTime" in diagnostic, "says the opt-out does not apply: $diagnostic") },
+            )
+        }
+
+    @Test
+    fun realTimeCheck_isSilent_whenNoSourceIsReal() =
+        runTest(UnconfinedTestDispatcher()) {
+            // The check always throws, so a false positive would throw here.
+            checkNoRealTimeUnderTestDispatcher(
+                scope = backgroundScope,
+                typeName = "Widget",
+                realTimeSources = emptyList(),
+            )
+        }
+
+    @Test
+    fun realTimeCheck_throws_whenASourceIsReal() =
+        runTest(UnconfinedTestDispatcher()) {
+            val ex = assertFailsWith<IllegalStateException> {
+                checkNoRealTimeUnderTestDispatcher(
+                    scope = backgroundScope,
+                    typeName = "Widget",
+                    realTimeSources = listOf("clock is real."),
+                )
+            }
+            assertTrue("clock is real." in ex.message.orEmpty(), "names the source: ${ex.message}")
+        }
+
+    @Test
+    fun realTimeCheck_isSilent_whenScopeUsesNonTestDispatcher() {
+        // Same structural argument as guard_doesNothing_whenScopeUsesNonTestDispatcher: nothing is
+        // launched in this scope. The check always throws, so a false positive would throw.
+        checkNoRealTimeUnderTestDispatcher(
+            scope = CoroutineScope(Dispatchers.Unconfined),
+            typeName = "Widget",
+            realTimeSources = listOf("clock is real."),
+        )
+    }
 
     @Test
     fun guard_doesNothing_whenScopeUsesNonTestDispatcher() {

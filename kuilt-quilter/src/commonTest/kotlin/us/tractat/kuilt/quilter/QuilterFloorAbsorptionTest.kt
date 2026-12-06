@@ -5,6 +5,7 @@
 
 package us.tractat.kuilt.quilter
 
+import kotlin.random.Random
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
@@ -63,6 +64,8 @@ class QuilterFloorAbsorptionTest {
             messageSerializer = messageSerializer,
             scope = scope,
             config = QuilterConfig(expectVirtualTime = true),
+            clock = virtualClock(scope),
+            random = Random(1),
         )
         RgaGcCoordinator(
             state = replicator.state,

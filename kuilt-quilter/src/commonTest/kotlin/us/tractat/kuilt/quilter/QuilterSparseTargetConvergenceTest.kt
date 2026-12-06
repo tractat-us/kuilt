@@ -84,6 +84,7 @@ class QuilterSparseTargetConvergenceTest {
             // Only B is in the delta-target set — C/D/E excluded from GC pressure.
             deltaTargets = { peers -> peers.filterTo(mutableSetOf()) { it == seamB.selfId } },
             random = Random(42),
+            clock = MonotonicMillis { testScheduler.currentTime },
         )
         val repB = Quilter(
             replica = ReplicaId(seamB.selfId.value),
@@ -92,6 +93,8 @@ class QuilterSparseTargetConvergenceTest {
             messageSerializer = SPARSE_MSG_SER,
             scope = backgroundScope,
             config = config,
+            clock = MonotonicMillis { testScheduler.currentTime },
+            random = Random(1),
         )
         val repC = Quilter(
             replica = ReplicaId(seamC.selfId.value),
@@ -100,6 +103,8 @@ class QuilterSparseTargetConvergenceTest {
             messageSerializer = SPARSE_MSG_SER,
             scope = backgroundScope,
             config = config,
+            clock = MonotonicMillis { testScheduler.currentTime },
+            random = Random(2),
         )
         val repD = Quilter(
             replica = ReplicaId(seamD.selfId.value),
@@ -108,6 +113,8 @@ class QuilterSparseTargetConvergenceTest {
             messageSerializer = SPARSE_MSG_SER,
             scope = backgroundScope,
             config = config,
+            clock = MonotonicMillis { testScheduler.currentTime },
+            random = Random(3),
         )
         val repE = Quilter(
             replica = ReplicaId(seamE.selfId.value),
@@ -116,6 +123,8 @@ class QuilterSparseTargetConvergenceTest {
             messageSerializer = SPARSE_MSG_SER,
             scope = backgroundScope,
             config = config,
+            clock = MonotonicMillis { testScheduler.currentTime },
+            random = Random(4),
         )
 
         testScheduler.advanceUntilIdle() // settle join handshakes
@@ -175,6 +184,7 @@ class QuilterSparseTargetConvergenceTest {
                     config = config,
                     deltaTargets = { peers -> peers.filterTo(mutableSetOf()) { it == seamB.selfId } },
                     random = Random(seed),
+                    clock = MonotonicMillis { testScheduler.currentTime },
                 )
                 val repB = Quilter(
                     replica = ReplicaId(seamB.selfId.value),
@@ -183,6 +193,8 @@ class QuilterSparseTargetConvergenceTest {
                     messageSerializer = SPARSE_MSG_SER,
                     scope = backgroundScope,
                     config = config,
+                    clock = MonotonicMillis { testScheduler.currentTime },
+                    random = Random(5),
                 )
                 val repC = Quilter(
                     replica = ReplicaId(seamC.selfId.value),
@@ -191,6 +203,8 @@ class QuilterSparseTargetConvergenceTest {
                     messageSerializer = SPARSE_MSG_SER,
                     scope = backgroundScope,
                     config = config,
+                    clock = MonotonicMillis { testScheduler.currentTime },
+                    random = Random(6),
                 )
 
                 testScheduler.advanceUntilIdle()

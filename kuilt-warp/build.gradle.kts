@@ -14,6 +14,12 @@ tasks.withType<Test>().configureEach {
 }
 
 kotlin {
+    // WarpNode writes its replicators under its own lock without publishing, reads their
+    // unpublished state there, and publishes once it lets go (#4165): `Quilter.writeWithoutPublishing`,
+    // `current` and `publish`, which :kuilt-quilter gates behind @QuilterInternalApi.
+    compilerOptions {
+        optIn.add("us.tractat.kuilt.quilter.QuilterInternalApi")
+    }
     sourceSets {
         commonMain.dependencies {
             api(project(":kuilt-core"))
@@ -32,7 +38,7 @@ kotlin {
         commonTest.dependencies {
             implementation(project(":kuilt-test"))
             implementation(project(":kuilt-raft-test"))
-            implementation(project(":kuilt-conformance"))
+            implementation(project(":kuilt-crdt-test"))
             implementation(libs.kotlinx.coroutines.test)
         }
         jvmTest.dependencies {

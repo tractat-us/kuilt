@@ -183,8 +183,32 @@ arriving every 60 s. Each of these was traced and survives:
 - **`cancelFullStateRetry(sender)`** fires on every inbound frame in `dispatch`, digests included.
 - **The push-back heal** (`onFullState`) is *preserved through the chain*, and is worth
   naming because a future refactor could break it invisibly: on a mismatch the receiver requests, the
-  sender ships, and the receiver then sees `merged == current && msg.state != current` and pushes its
-  own state back. Both heal directions still work.
+  sender ships, and the receiver then sees `merged == current && msg.state != current` and answers.
+  Both heal directions still work. Since #3629 that answer is the receiver's digests with the grant
+  armed, not its whole state, because the receiver asked for the state that landed behind: on a
+  lagged link under churn the whole state landed behind in turn and the pair bounced whole states.
+  When the digest shows the sender's gap, the heal takes one more hop: the sender's request, then
+  the state. When it does not, the heal waits for the next digest exchange on that pair, or for the
+  sender's dominated-digest backstop. Two things hide a gap. A gap in the receiver's own deltas is
+  asked for by `Resend`, whose answer is broadcast and can be lost the same way the original was.
+  And the receiver's vector can understate what it holds, when a replica's writes reached it inside
+  a third peer's whole state. A behind state nobody asked for, such as a first contact, still draws
+  the whole state at once (#828).
+
+  That whole state is a `StateReply` when the sender has sent the receiver a `VectorDigest`, and a
+  plain `FullState` otherwise, since an older build drops the unknown variant. It is the same
+  state, so #828's heal is unchanged. The difference is the hop after it: a `StateReply` that lands
+  behind *its* receiver draws that receiver's digests with the grant armed, never a whole state.
+  Without it, two lagged peers that both write bounced whole states from first contact for as long
+  as the writes outpaced the link, since no request starts that chain (224 whole states against
+  20 requests over two minutes on `QuilterSolicitedFullStateTest`'s rig, 30 after). On a FIFO
+  link, once each side's announcement has landed, a chain between current peers now ends by its
+  third whole state: an unasked `FullState`, a plain push-back if it landed before the receiver
+  had seen a `VectorDigest` from its sender, and a `StateReply`. On a fabric that reorders, or
+  with an announcement lost, peers not yet latched bounce plain states as they did before, until
+  a digest lands; that is never worse than before. The request answer, the first contact, its retries and the unproven-peer fallback
+  all stay plain `FullState`; a peer's send slot sends a plain one whenever a request is owed, so a
+  `StateReply` never stands in for a request's answer.
 - **Sender-side GC.** The match branch's ack drives `onAck` → `ackedThrough` →
   `recomputeUniversalAck` → `gcPendingDeltas` identically. (That ack is also why a converged round
   is two frames rather than one — see the cost table's footnote.)

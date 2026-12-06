@@ -5,6 +5,7 @@
 
 package us.tractat.kuilt.quilter
 
+import kotlin.random.Random
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -35,6 +36,8 @@ private fun makeReplicator(scope: CoroutineScope): Quilter<GCounter> {
         messageSerializer = QuiltMessage.serializer(GCounter.serializer()),
         scope = scope,
         config = TEST_CONFIG,
+        clock = virtualClock(scope),
+        random = Random(1),
     )
 }
 
@@ -63,6 +66,8 @@ class QuilterCloseTest : CloseableLifecycleConformanceSuite() {
             messageSerializer = QuiltMessage.serializer(GCounter.serializer()),
             scope = backgroundScope,
             config = TEST_CONFIG,
+            clock = MonotonicMillis { testScheduler.currentTime },
+            random = Random(2),
         )
         // Sanity: background jobs are active before the seam is torn.
         assertTrue(replicator.backgroundJobsForTest.all { it.isActive })
@@ -89,6 +94,8 @@ class QuilterCloseTest : CloseableLifecycleConformanceSuite() {
             messageSerializer = QuiltMessage.serializer(GCounter.serializer()),
             scope = backgroundScope,
             config = TEST_CONFIG,
+            clock = MonotonicMillis { testScheduler.currentTime },
+            random = Random(3),
         )
         replicator.close()
         assertFailsWith<IllegalStateException> {

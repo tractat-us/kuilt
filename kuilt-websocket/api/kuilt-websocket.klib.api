@@ -7,6 +7,28 @@
 // - Show declarations: true
 
 // Library unique name: <us.tractat.kuilt:kuilt-websocket>
+final enum class us.tractat.kuilt.websocket/HubCloseCode : kotlin/Enum<us.tractat.kuilt.websocket/HubCloseCode> { // us.tractat.kuilt.websocket/HubCloseCode|null[0]
+    enum entry Busy // us.tractat.kuilt.websocket/HubCloseCode.Busy|null[0]
+    enum entry GraphMalformed // us.tractat.kuilt.websocket/HubCloseCode.GraphMalformed|null[0]
+    enum entry GraphTimeout // us.tractat.kuilt.websocket/HubCloseCode.GraphTimeout|null[0]
+    enum entry GraphTooLarge // us.tractat.kuilt.websocket/HubCloseCode.GraphTooLarge|null[0]
+    enum entry PersonaUnproven // us.tractat.kuilt.websocket/HubCloseCode.PersonaUnproven|null[0]
+
+    final val code // us.tractat.kuilt.websocket/HubCloseCode.code|{}code[0]
+        final fun <get-code>(): kotlin/Short // us.tractat.kuilt.websocket/HubCloseCode.code.<get-code>|<get-code>(){}[0]
+    final val entries // us.tractat.kuilt.websocket/HubCloseCode.entries|#static{}entries[0]
+        final fun <get-entries>(): kotlin.enums/EnumEntries<us.tractat.kuilt.websocket/HubCloseCode> // us.tractat.kuilt.websocket/HubCloseCode.entries.<get-entries>|<get-entries>#static(){}[0]
+    final val reason // us.tractat.kuilt.websocket/HubCloseCode.reason|{}reason[0]
+        final fun <get-reason>(): kotlin/String // us.tractat.kuilt.websocket/HubCloseCode.reason.<get-reason>|<get-reason>(){}[0]
+
+    final fun valueOf(kotlin/String): us.tractat.kuilt.websocket/HubCloseCode // us.tractat.kuilt.websocket/HubCloseCode.valueOf|valueOf#static(kotlin.String){}[0]
+    final fun values(): kotlin/Array<us.tractat.kuilt.websocket/HubCloseCode> // us.tractat.kuilt.websocket/HubCloseCode.values|values#static(){}[0]
+
+    final object Companion { // us.tractat.kuilt.websocket/HubCloseCode.Companion|null[0]
+        final fun fromCode(kotlin/Short): us.tractat.kuilt.websocket/HubCloseCode? // us.tractat.kuilt.websocket/HubCloseCode.Companion.fromCode|fromCode(kotlin.Short){}[0]
+    }
+}
+
 final enum class us.tractat.kuilt.websocket/NetworkReachability : kotlin/Enum<us.tractat.kuilt.websocket/NetworkReachability> { // us.tractat.kuilt.websocket/NetworkReachability|null[0]
     enum entry Indeterminate // us.tractat.kuilt.websocket/NetworkReachability.Indeterminate|null[0]
     enum entry Reachable // us.tractat.kuilt.websocket/NetworkReachability.Reachable|null[0]
@@ -24,6 +46,56 @@ abstract interface us.tractat.kuilt.websocket/ConnectivityObserver { // us.tract
         abstract fun <get-reachability>(): kotlinx.coroutines.flow/StateFlow<us.tractat.kuilt.websocket/NetworkReachability?> // us.tractat.kuilt.websocket/ConnectivityObserver.reachability.<get-reachability>|<get-reachability>(){}[0]
 }
 
+final class us.tractat.kuilt.websocket/DeviceProofDialer { // us.tractat.kuilt.websocket/DeviceProofDialer|null[0]
+    constructor <init>(us.tractat.kuilt.identity/DeviceKeyStore, us.tractat.kuilt.identity/DidKey, kotlin/String, kotlin.coroutines/SuspendFunction1<kotlin/String, kotlin/ByteArray>) // us.tractat.kuilt.websocket/DeviceProofDialer.<init>|<init>(us.tractat.kuilt.identity.DeviceKeyStore;us.tractat.kuilt.identity.DidKey;kotlin.String;kotlin.coroutines.SuspendFunction1<kotlin.String,kotlin.ByteArray>){}[0]
+
+    final suspend fun dialContext(kotlin/String): us.tractat.kuilt.websocket/WebSocketDialContext // us.tractat.kuilt.websocket/DeviceProofDialer.dialContext|dialContext(kotlin.String){}[0]
+    final suspend fun hubDialContext(kotlin/String, us.tractat.kuilt.session/ActAs, kotlin/String): us.tractat.kuilt.websocket/HubDialContext // us.tractat.kuilt.websocket/DeviceProofDialer.hubDialContext|hubDialContext(kotlin.String;us.tractat.kuilt.session.ActAs;kotlin.String){}[0]
+}
+
+final class us.tractat.kuilt.websocket/HubDialContext { // us.tractat.kuilt.websocket/HubDialContext|null[0]
+    constructor <init>(us.tractat.kuilt.websocket/WebSocketDialContext, us.tractat.kuilt.core/PeerId) // us.tractat.kuilt.websocket/HubDialContext.<init>|<init>(us.tractat.kuilt.websocket.WebSocketDialContext;us.tractat.kuilt.core.PeerId){}[0]
+
+    final val dialContext // us.tractat.kuilt.websocket/HubDialContext.dialContext|{}dialContext[0]
+        final fun <get-dialContext>(): us.tractat.kuilt.websocket/WebSocketDialContext // us.tractat.kuilt.websocket/HubDialContext.dialContext.<get-dialContext>|<get-dialContext>(){}[0]
+    final val peerId // us.tractat.kuilt.websocket/HubDialContext.peerId|{}peerId[0]
+        final fun <get-peerId>(): us.tractat.kuilt.core/PeerId // us.tractat.kuilt.websocket/HubDialContext.peerId.<get-peerId>|<get-peerId>(){}[0]
+    final val sendsPersonaGraph // us.tractat.kuilt.websocket/HubDialContext.sendsPersonaGraph|{}sendsPersonaGraph[0]
+        final fun <get-sendsPersonaGraph>(): kotlin/Boolean // us.tractat.kuilt.websocket/HubDialContext.sendsPersonaGraph.<get-sendsPersonaGraph>|<get-sendsPersonaGraph>(){}[0]
+
+    final fun toString(): kotlin/String // us.tractat.kuilt.websocket/HubDialContext.toString|toString(){}[0]
+}
+
+final class us.tractat.kuilt.websocket/HubLinkRefusedException : kotlin/Exception { // us.tractat.kuilt.websocket/HubLinkRefusedException|null[0]
+    constructor <init>(us.tractat.kuilt.websocket/HubCloseCode) // us.tractat.kuilt.websocket/HubLinkRefusedException.<init>|<init>(us.tractat.kuilt.websocket.HubCloseCode){}[0]
+
+    final val code // us.tractat.kuilt.websocket/HubLinkRefusedException.code|{}code[0]
+        final fun <get-code>(): us.tractat.kuilt.websocket/HubCloseCode // us.tractat.kuilt.websocket/HubLinkRefusedException.code.<get-code>|<get-code>(){}[0]
+}
+
+final class us.tractat.kuilt.websocket/KeyedPeerId { // us.tractat.kuilt.websocket/KeyedPeerId|null[0]
+    constructor <init>(us.tractat.kuilt.identity/DidKey, kotlin/String) // us.tractat.kuilt.websocket/KeyedPeerId.<init>|<init>(us.tractat.kuilt.identity.DidKey;kotlin.String){}[0]
+
+    final val key // us.tractat.kuilt.websocket/KeyedPeerId.key|{}key[0]
+        final fun <get-key>(): us.tractat.kuilt.identity/DidKey // us.tractat.kuilt.websocket/KeyedPeerId.key.<get-key>|<get-key>(){}[0]
+    final val label // us.tractat.kuilt.websocket/KeyedPeerId.label|{}label[0]
+        final fun <get-label>(): kotlin/String // us.tractat.kuilt.websocket/KeyedPeerId.label.<get-label>|<get-label>(){}[0]
+    final val peerId // us.tractat.kuilt.websocket/KeyedPeerId.peerId|{}peerId[0]
+        final fun <get-peerId>(): us.tractat.kuilt.core/PeerId // us.tractat.kuilt.websocket/KeyedPeerId.peerId.<get-peerId>|<get-peerId>(){}[0]
+
+    final fun equals(kotlin/Any?): kotlin/Boolean // us.tractat.kuilt.websocket/KeyedPeerId.equals|equals(kotlin.Any?){}[0]
+    final fun hashCode(): kotlin/Int // us.tractat.kuilt.websocket/KeyedPeerId.hashCode|hashCode(){}[0]
+    final fun toString(): kotlin/String // us.tractat.kuilt.websocket/KeyedPeerId.toString|toString(){}[0]
+
+    final object Companion { // us.tractat.kuilt.websocket/KeyedPeerId.Companion|null[0]
+        final const val SEPARATOR // us.tractat.kuilt.websocket/KeyedPeerId.Companion.SEPARATOR|{}SEPARATOR[0]
+            final fun <get-SEPARATOR>(): kotlin/Char // us.tractat.kuilt.websocket/KeyedPeerId.Companion.SEPARATOR.<get-SEPARATOR>|<get-SEPARATOR>(){}[0]
+
+        final suspend fun parse(us.tractat.kuilt.core/PeerId): us.tractat.kuilt.websocket/KeyedPeerId // us.tractat.kuilt.websocket/KeyedPeerId.Companion.parse|parse(us.tractat.kuilt.core.PeerId){}[0]
+        final suspend fun parseOrNull(us.tractat.kuilt.core/PeerId): us.tractat.kuilt.websocket/KeyedPeerId? // us.tractat.kuilt.websocket/KeyedPeerId.Companion.parseOrNull|parseOrNull(us.tractat.kuilt.core.PeerId){}[0]
+    }
+}
+
 final class us.tractat.kuilt.websocket/KtorClientLoom : us.tractat.kuilt.core/Loom { // us.tractat.kuilt.websocket/KtorClientLoom|null[0]
     constructor <init>(io.ktor.client/HttpClient, kotlinx.coroutines/CoroutineDispatcher = ..., us.tractat.kuilt.core/PeerId = ..., kotlin.coroutines/SuspendFunction0<us.tractat.kuilt.websocket/WebSocketDialContext> = ..., us.tractat.kuilt.websocket/ConnectivityObserver = ..., us.tractat.kuilt.core/DeliveryPolicy = ...) // us.tractat.kuilt.websocket/KtorClientLoom.<init>|<init>(io.ktor.client.HttpClient;kotlinx.coroutines.CoroutineDispatcher;us.tractat.kuilt.core.PeerId;kotlin.coroutines.SuspendFunction0<us.tractat.kuilt.websocket.WebSocketDialContext>;us.tractat.kuilt.websocket.ConnectivityObserver;us.tractat.kuilt.core.DeliveryPolicy){}[0]
 
@@ -34,8 +106,15 @@ final class us.tractat.kuilt.websocket/KtorClientLoom : us.tractat.kuilt.core/Lo
     final suspend fun weave(us.tractat.kuilt.core/Rendezvous): us.tractat.kuilt.core/Seam // us.tractat.kuilt.websocket/KtorClientLoom.weave|weave(us.tractat.kuilt.core.Rendezvous){}[0]
 }
 
+final class us.tractat.kuilt.websocket/KtorHubLinkLoom : us.tractat.kuilt.core/Loom { // us.tractat.kuilt.websocket/KtorHubLinkLoom|null[0]
+    constructor <init>(io.ktor.client/HttpClient, kotlinx.coroutines/CoroutineDispatcher, kotlin.coroutines/SuspendFunction0<us.tractat.kuilt.websocket/HubDialContext>, kotlin.random/Random = ..., us.tractat.kuilt.core/DeliveryPolicy = ..., kotlin/Boolean = ...) // us.tractat.kuilt.websocket/KtorHubLinkLoom.<init>|<init>(io.ktor.client.HttpClient;kotlinx.coroutines.CoroutineDispatcher;kotlin.coroutines.SuspendFunction0<us.tractat.kuilt.websocket.HubDialContext>;kotlin.random.Random;us.tractat.kuilt.core.DeliveryPolicy;kotlin.Boolean){}[0]
+
+    final fun capability(): us.tractat.kuilt.core/TransportCapability // us.tractat.kuilt.websocket/KtorHubLinkLoom.capability|capability(){}[0]
+    final suspend fun weave(us.tractat.kuilt.core/Rendezvous): us.tractat.kuilt.core/Seam // us.tractat.kuilt.websocket/KtorHubLinkLoom.weave|weave(us.tractat.kuilt.core.Rendezvous){}[0]
+}
+
 final class us.tractat.kuilt.websocket/KtorMeshClientLoom : us.tractat.kuilt.core/Loom { // us.tractat.kuilt.websocket/KtorMeshClientLoom|null[0]
-    constructor <init>(io.ktor.client/HttpClient, kotlinx.coroutines/CoroutineDispatcher = ..., us.tractat.kuilt.core/PeerId = ..., kotlin.random/Random = ..., us.tractat.kuilt.core/DeliveryPolicy = ...) // us.tractat.kuilt.websocket/KtorMeshClientLoom.<init>|<init>(io.ktor.client.HttpClient;kotlinx.coroutines.CoroutineDispatcher;us.tractat.kuilt.core.PeerId;kotlin.random.Random;us.tractat.kuilt.core.DeliveryPolicy){}[0]
+    constructor <init>(io.ktor.client/HttpClient, kotlinx.coroutines/CoroutineDispatcher = ..., us.tractat.kuilt.core/PeerId = ..., kotlin.random/Random = ..., us.tractat.kuilt.core/DeliveryPolicy = ..., kotlin.coroutines/SuspendFunction0<us.tractat.kuilt.websocket/WebSocketDialContext> = ...) // us.tractat.kuilt.websocket/KtorMeshClientLoom.<init>|<init>(io.ktor.client.HttpClient;kotlinx.coroutines.CoroutineDispatcher;us.tractat.kuilt.core.PeerId;kotlin.random.Random;us.tractat.kuilt.core.DeliveryPolicy;kotlin.coroutines.SuspendFunction0<us.tractat.kuilt.websocket.WebSocketDialContext>){}[0]
 
     final val selfPeerId // us.tractat.kuilt.websocket/KtorMeshClientLoom.selfPeerId|{}selfPeerId[0]
         final fun <get-selfPeerId>(): us.tractat.kuilt.core/PeerId // us.tractat.kuilt.websocket/KtorMeshClientLoom.selfPeerId.<get-selfPeerId>|<get-selfPeerId>(){}[0]
@@ -95,11 +174,20 @@ final class us.tractat.kuilt.websocket/WebSocketDialContext { // us.tractat.kuil
     final fun toString(): kotlin/String // us.tractat.kuilt.websocket/WebSocketDialContext.toString|toString(){}[0]
 }
 
+final object us.tractat.kuilt.websocket/HubPrincipal { // us.tractat.kuilt.websocket/HubPrincipal|null[0]
+    final const val SEPARATOR // us.tractat.kuilt.websocket/HubPrincipal.SEPARATOR|{}SEPARATOR[0]
+        final fun <get-SEPARATOR>(): kotlin/Char // us.tractat.kuilt.websocket/HubPrincipal.SEPARATOR.<get-SEPARATOR>|<get-SEPARATOR>(){}[0]
+
+    final fun of(us.tractat.kuilt.identity/GrantPresenter): us.tractat.kuilt.core/Principal // us.tractat.kuilt.websocket/HubPrincipal.of|of(us.tractat.kuilt.identity.GrantPresenter){}[0]
+    final suspend fun parse(us.tractat.kuilt.core/Principal): us.tractat.kuilt.identity/GrantPresenter? // us.tractat.kuilt.websocket/HubPrincipal.parse|parse(us.tractat.kuilt.core.Principal){}[0]
+}
+
 final object us.tractat.kuilt.websocket/UnobservedConnectivity : us.tractat.kuilt.websocket/ConnectivityObserver { // us.tractat.kuilt.websocket/UnobservedConnectivity|null[0]
     final val reachability // us.tractat.kuilt.websocket/UnobservedConnectivity.reachability|{}reachability[0]
         final fun <get-reachability>(): kotlinx.coroutines.flow/StateFlow<us.tractat.kuilt.websocket/NetworkReachability?> // us.tractat.kuilt.websocket/UnobservedConnectivity.reachability.<get-reachability>|<get-reachability>(){}[0]
 }
 
+final fun (us.tractat.kuilt.core.fabric/LinkAdmission.Companion).us.tractat.kuilt.websocket/keyed(): us.tractat.kuilt.core.fabric/LinkAdmission // us.tractat.kuilt.websocket/keyed|keyed@us.tractat.kuilt.core.fabric.LinkAdmission.Companion(){}[0]
 final fun us.tractat.kuilt.websocket/webSocketLoomJoin(io.ktor.client/HttpClient, us.tractat.kuilt.core/PeerId = ..., us.tractat.kuilt.core/DeliveryPolicy = ..., kotlinx.coroutines/CoroutineDispatcher = ..., kotlin.coroutines/SuspendFunction0<us.tractat.kuilt.websocket/WebSocketDialContext> = ..., us.tractat.kuilt.websocket/ConnectivityObserver = ...): us.tractat.kuilt.websocket/KtorClientLoom // us.tractat.kuilt.websocket/webSocketLoomJoin|webSocketLoomJoin(io.ktor.client.HttpClient;us.tractat.kuilt.core.PeerId;us.tractat.kuilt.core.DeliveryPolicy;kotlinx.coroutines.CoroutineDispatcher;kotlin.coroutines.SuspendFunction0<us.tractat.kuilt.websocket.WebSocketDialContext>;us.tractat.kuilt.websocket.ConnectivityObserver){}[0]
 final fun us.tractat.kuilt.websocket/webSocketMeshLoomJoin(io.ktor.client/HttpClient, us.tractat.kuilt.core/PeerId = ..., us.tractat.kuilt.core/DeliveryPolicy = ..., kotlinx.coroutines/CoroutineDispatcher = ..., kotlin.random/Random = ...): us.tractat.kuilt.websocket/KtorMeshClientLoom // us.tractat.kuilt.websocket/webSocketMeshLoomJoin|webSocketMeshLoomJoin(io.ktor.client.HttpClient;us.tractat.kuilt.core.PeerId;us.tractat.kuilt.core.DeliveryPolicy;kotlinx.coroutines.CoroutineDispatcher;kotlin.random.Random){}[0]
 final suspend fun (io.ktor.client/HttpClient).us.tractat.kuilt.websocket/ownedWebSocketSession(kotlin/String, kotlin/Function1<io.ktor.client.request/HttpRequestBuilder, kotlin/Unit> = ...): io.ktor.client.plugins.websocket/DefaultClientWebSocketSession // us.tractat.kuilt.websocket/ownedWebSocketSession|ownedWebSocketSession@io.ktor.client.HttpClient(kotlin.String;kotlin.Function1<io.ktor.client.request.HttpRequestBuilder,kotlin.Unit>){}[0]

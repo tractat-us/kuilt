@@ -1,3 +1,5 @@
+@file:OptIn(us.tractat.kuilt.identity.test.TestOnlyKeyScheme::class)
+
 package us.tractat.kuilt.session
 
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -9,6 +11,11 @@ import kotlinx.coroutines.withTimeout
 import us.tractat.kuilt.core.InMemoryTag
 import us.tractat.kuilt.core.Pattern
 import us.tractat.kuilt.core.PeerId
+import us.tractat.kuilt.identity.RevocationList
+import us.tractat.kuilt.identity.test.fakeKeyStore
+import us.tractat.kuilt.identity.test.fakePersonaCache
+import us.tractat.kuilt.session.admit.AdmissionPolicy
+import us.tractat.kuilt.session.admit.HostAdmission
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import us.tractat.kuilt.test.assertAll
 import us.tractat.kuilt.test.fabric.InMemoryRoomFabric
@@ -43,13 +50,20 @@ class MultiRoomIsolationTest {
             val fabric = InMemoryRoomFabric(backgroundScope, dispatcher, random = Random(42L))
 
             // Two rooms hosted over the SAME server loom.
-            val hostFactory = SeamRoomFactory(fabric.serverLoom, backgroundScope, clock = zeroClock)
-            val room1 = hostFactory.host(Pattern("room-1"))
-            val room2 = hostFactory.host(Pattern("room-2"))
+            val hostFactory = SeamRoomFactory(
+                fabric.serverLoom,
+                backgroundScope,
+                clock = zeroClock,
+                deviceKeyStore = fakeKeyStore(0),
+                actAs = { ActAs.Device },
+                deviceId = { "device-0" },
+            )
+            val room1 = hostFactory.host(Pattern("room-1"), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), fakePersonaCache()))
+            val room2 = hostFactory.host(Pattern("room-2"), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), fakePersonaCache()))
 
             // A joiner that targets ONLY room-1.
             val joinerLoom = fabric.clientLoom(PeerId("joiner"), Random(1L))
-            val joinerFactory = SeamRoomFactory(joinerLoom, backgroundScope, clock = zeroClock)
+            val joinerFactory = SeamRoomFactory(joinerLoom, backgroundScope, clock = zeroClock, deviceKeyStore = fakeKeyStore(1), actAs = { ActAs.Device }, deviceId = { "device-1" })
             val joinerRoom = joinerFactory.join(InMemoryTag("room-1"))
 
             // Await the admit handshake into room-1 on both ends, deterministically.

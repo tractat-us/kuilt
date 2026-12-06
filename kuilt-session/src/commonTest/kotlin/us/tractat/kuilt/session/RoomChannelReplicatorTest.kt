@@ -1,6 +1,7 @@
 @file:OptIn(
     kotlinx.coroutines.ExperimentalCoroutinesApi::class,
     kotlinx.serialization.ExperimentalSerializationApi::class,
+    us.tractat.kuilt.identity.test.TestOnlyKeyScheme::class,
 )
 
 package us.tractat.kuilt.session
@@ -21,13 +22,20 @@ import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.Swatch
 import us.tractat.kuilt.crdt.GCounter
 import us.tractat.kuilt.crdt.ReplicaId
+import us.tractat.kuilt.identity.RevocationList
+import us.tractat.kuilt.identity.test.fakeKeyStore
+import us.tractat.kuilt.identity.test.fakePersonaCache
+import us.tractat.kuilt.quilter.MonotonicMillis
 import us.tractat.kuilt.quilter.QuiltMessage
 import us.tractat.kuilt.quilter.Quilter
 import us.tractat.kuilt.quilter.QuilterConfig
+import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
+import us.tractat.kuilt.session.admit.AdmissionPolicy
+import us.tractat.kuilt.session.admit.HostAdmission
 
 /**
  * Integration: a [Quilter] running over [Room.channel] converges correctly
@@ -61,7 +69,7 @@ class RoomChannelReplicatorTest {
     private val replicatorConfig = QuilterConfig(expectVirtualTime = true)
     private val messageSer = QuiltMessage.serializer(GCounter.serializer())
 
-    private fun gcounterReplicator(room: Room, scope: CoroutineScope): Quilter<GCounter> =
+    private fun gcounterReplicator(room: Room, scope: CoroutineScope, clock: MonotonicMillis, random: Random): Quilter<GCounter> =
         Quilter(
             replica = ReplicaId(room.selfId.value),
             seam = room.channel("crdt-test"),
@@ -69,6 +77,8 @@ class RoomChannelReplicatorTest {
             messageSerializer = messageSer,
             scope = scope,
             config = replicatorConfig,
+            clock = clock,
+            random = random,
         )
 
     private fun collectIncoming(seam: Seam, scope: CoroutineScope): Pair<MutableList<Swatch>, Job> {
@@ -98,15 +108,16 @@ class RoomChannelReplicatorTest {
         runTest(UnconfinedTestDispatcher()) {
             val loom = InMemoryLoom()
             val testClock: () -> kotlin.time.Instant = { kotlin.time.Instant.fromEpochMilliseconds(0L) }
-            val hostRoom = SeamRoomFactory(loom, backgroundScope, testClock).host(Pattern("Alice"))
-            val joinerRoom = SeamRoomFactory(loom, backgroundScope, testClock).join(InMemoryTag("Bob"))
+            val hostRoom = SeamRoomFactory(loom, backgroundScope, testClock, fakeKeyStore(0), actAs = { ActAs.Device }, deviceId = { "device-0" }).host(Pattern("Alice"), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), fakePersonaCache()))
+            val joinerRoom = SeamRoomFactory(loom, backgroundScope, testClock, fakeKeyStore(1), actAs = { ActAs.Device }, deviceId = { "device-1" }).join(InMemoryTag("Bob"))
 
             // Wait for admit handshake on both sides
             hostRoom.roster.first { it.size == 1 }
             joinerRoom.roster.first { it.isNotEmpty() }
 
-            val repHost = gcounterReplicator(hostRoom, backgroundScope)
-            val repJoiner = gcounterReplicator(joinerRoom, backgroundScope)
+            val virtualTime = MonotonicMillis { testScheduler.currentTime }
+            val repHost = gcounterReplicator(hostRoom, backgroundScope, virtualTime, Random(1))
+            val repJoiner = gcounterReplicator(joinerRoom, backgroundScope, virtualTime, Random(2))
 
             repHost.apply(repHost.state.value.inc(repHost.replica, 3L))
             repJoiner.apply(repJoiner.state.value.inc(repJoiner.replica, 5L))
@@ -134,7 +145,7 @@ class RoomChannelReplicatorTest {
         runTest(UnconfinedTestDispatcher()) {
             val loom = InMemoryLoom()
             val testClock: () -> kotlin.time.Instant = { kotlin.time.Instant.fromEpochMilliseconds(0L) }
-            val hostRoom = SeamRoomFactory(loom, backgroundScope, testClock).host(Pattern("Alice"))
+            val hostRoom = SeamRoomFactory(loom, backgroundScope, testClock, fakeKeyStore(2), actAs = { ActAs.Device }, deviceId = { "device-2" }).host(Pattern("Alice"), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), fakePersonaCache()))
 
             // Connect a raw seam that never sends Hello (never admitted)
             val unadmitted = loom.join(InMemoryTag("Unadmitted"))
@@ -149,7 +160,8 @@ class RoomChannelReplicatorTest {
 
             // After running the replicator and applying a mutation, the unadmitted peer
             // still must not appear — replicator uses channel.peers to target sends.
-            val rep = gcounterReplicator(hostRoom, backgroundScope)
+            val virtualTime = MonotonicMillis { testScheduler.currentTime }
+            val rep = gcounterReplicator(hostRoom, backgroundScope, virtualTime, Random(1))
             rep.apply(rep.state.value.inc(rep.replica, 7L))
             testScheduler.advanceUntilIdle()
 
@@ -177,7 +189,7 @@ class RoomChannelReplicatorTest {
         runTest(UnconfinedTestDispatcher()) {
             val loom = InMemoryLoom()
             val testClock: () -> kotlin.time.Instant = { kotlin.time.Instant.fromEpochMilliseconds(0L) }
-            val hostRoom = SeamRoomFactory(loom, backgroundScope, testClock).host(Pattern("Alice"))
+            val hostRoom = SeamRoomFactory(loom, backgroundScope, testClock, fakeKeyStore(3), actAs = { ActAs.Device }, deviceId = { "device-3" }).host(Pattern("Alice"), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), fakePersonaCache()))
 
             // Connect a raw seam that never sends Hello (never admitted).
             val unadmitted = loom.join(InMemoryTag("Unadmitted"))
@@ -185,7 +197,8 @@ class RoomChannelReplicatorTest {
             // Start collecting all frames arriving on the unadmitted seam's transport channel.
             val (rawFrames, collectJob) = collectIncoming(unadmitted, backgroundScope)
 
-            val rep = gcounterReplicator(hostRoom, backgroundScope)
+            val virtualTime = MonotonicMillis { testScheduler.currentTime }
+            val rep = gcounterReplicator(hostRoom, backgroundScope, virtualTime, Random(1))
             rep.apply(rep.state.value.inc(rep.replica, 7L))
             testScheduler.advanceUntilIdle()
             collectJob.cancel()

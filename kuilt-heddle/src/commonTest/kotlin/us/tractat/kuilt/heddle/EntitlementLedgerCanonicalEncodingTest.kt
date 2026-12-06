@@ -10,6 +10,8 @@ import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.builtins.MapSerializer
+import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.cbor.Cbor
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.crdt.GCounter
@@ -97,7 +99,7 @@ class EntitlementLedgerCanonicalEncodingTest {
     /** Every arm, merged both ways round, so a field that escapes canonical ordering names itself. */
     @Test
     fun everyFieldEncodesTheSameWhicheverOrderItsOperandsMerged() {
-        assertEquals(20, arms.size, "16 fields, the records' inner set, and each of the 3 matrices' inner rows")
+        assertEquals(20, arms.size, "the 16 joinable fields (forgotten has its own test), the records' inner set, and each of the 3 matrices' inner rows")
         assertAll(
             *arms.map { arm ->
                 {
@@ -107,6 +109,42 @@ class EntitlementLedgerCanonicalEncodingTest {
                     assertEquals(hex(forward), hex(backward), "${arm.name}: the merge order reached the wire")
                 }
             }.toTypedArray(),
+        )
+    }
+
+    /**
+     * The seventeenth component, `forgotten`, at each of its levels. It cannot ride the arms above:
+     * two different folds do not merge, since forgetting is one writer's act (#3192), so no fold of
+     * operands can build it. The same fold is built instead from maps whose entries were inserted in
+     * opposite orders, which is the order a merge would otherwise have handed the encoder.
+     */
+    @Test
+    fun theForgottenFoldEncodesTheSameWhicheverOrderItsEntriesWereInserted() {
+        fun <K, V> inserted(keys: List<K>, value: (K) -> V): Map<K, V> = keys.associateWithTo(LinkedHashMap(), value)
+
+        fun folded(forward: Boolean): EntitlementLedger {
+            fun <T> order(list: List<T>) = if (forward) list else list.reversed()
+            return EntitlementLedger.of(
+                forgottenOutflow = inserted(order(PARENTS)) { inserted(order(DONORS)) { 1L } },
+                forgottenLeafSpend = inserted(order(DONORS)) { 2L },
+                forgottenGenerationFloor = 3L,
+            )
+        }
+
+        val forward = folded(forward = true)
+        val backward = folded(forward = false)
+        val plain = MapSerializer(GroupId.serializer(), Long.serializer())
+        assertAll(
+            {
+                assertNotEquals(
+                    Cbor.encodeToByteArray(plain, inserted(PARENTS) { 1L }).toHexString(),
+                    Cbor.encodeToByteArray(plain, inserted(PARENTS.reversed()) { 1L }).toHexString(),
+                    "the rig: the two insertion orders reach a plain encoder",
+                )
+            },
+            { assertEquals(forward, backward, "the folds themselves disagree, so bytes prove nothing") },
+            { assertEquals(hex(forward), hex(backward), "the insertion order reached the wire") },
+            { assertEquals(forward, Cbor.decodeFromByteArray(serializer, Cbor.encodeToByteArray(serializer, forward)), "a fold round-trips") },
         )
     }
 
@@ -262,10 +300,11 @@ class EntitlementLedgerCanonicalEncodingTest {
         val EDGES = COLLIDING.map(::AttachmentId)
         val MINTS = COLLIDING.map(::MintId)
         val DONORS = COLLIDING.map(::ReplicaId)
+        val PARENTS = COLLIDING.map(::GroupId)
         val DONOR = ReplicaId("r")
         val COUNTER = GCounter.of(ReplicaId("r") to 1L)
         val MINT = MintRecord(GroupId("root"), ReplicaId("r"), 1L)
-        val GAUGE = Gauge(Rational.of(1L), 1L)
+        val GAUGE = Gauge(folded = 1L, ticksHigh = 1L, ticksLow = 16L)
 
         fun recordOf(edge: AttachmentId, child: String): AttachmentRecord =
             AttachmentRecord(edge, GroupId("root"), GroupId(child), Weight.of(1L))
@@ -294,13 +333,13 @@ class EntitlementLedgerCanonicalEncodingTest {
             "617201ffff624242bf66636f756e7473bf617201ffffff6c6c65616652656c6f634f7574bf624161bf66636f756e7473" +
             "bf617201ffff624242bf66636f756e7473bf617201ffffff6d726f6c6c757052656c6f63496ebf624161bf66636f756e" +
             "7473bf617201ffff624242bf66636f756e7473bf617201ffffff6e726f6c6c757052656c6f634f7574bf624161bf6663" +
-            "6f756e7473bf617201ffff624242bf66636f756e7473bf617201ffffff66676175676573bf624161bf65666c6f6f72bf" +
-            "696e756d657261746f72016b64656e6f6d696e61746f7201ff66666f6c64656401ff624242bf65666c6f6f72bf696e75" +
-            "6d657261746f72016b64656e6f6d696e61746f7201ff66666f6c64656401ffff6f7472616e7366657252656c6f63496e" +
-            "bf60bf624161bf66636f756e7473bf617201ffff624242bf66636f756e7473bf617201ffffff624161bf6172bf66636f" +
-            "756e7473bf617201ffffff624242bf6172bf66636f756e7473bf617201ffffffff707472616e7366657252656c6f634f" +
-            "7574bf60bf624161bf66636f756e7473bf617201ffff624242bf66636f756e7473bf617201ffffff624161bf6172bf66" +
-            "636f756e7473bf617201ffffff624242bf6172bf66636f756e7473bf617201ffffffffff"
+            "6f756e7473bf617201ffff624242bf66636f756e7473bf617201ffffff66676175676573bf624161bf66666f6c646564" +
+            "01697469636b734869676801687469636b734c6f7710ff624242bf66666f6c64656401697469636b7348696768016874" +
+            "69636b734c6f7710ffff6f7472616e7366657252656c6f63496ebf60bf624161bf66636f756e7473bf617201ffff6242" +
+            "42bf66636f756e7473bf617201ffffff624161bf6172bf66636f756e7473bf617201ffffff624242bf6172bf66636f75" +
+            "6e7473bf617201ffffffff707472616e7366657252656c6f634f7574bf60bf624161bf66636f756e7473bf617201ffff" +
+            "624242bf66636f756e7473bf617201ffffff624161bf6172bf66636f756e7473bf617201ffffff624242bf6172bf6663" +
+            "6f756e7473bf617201ffffffffff"
     }
 }
 

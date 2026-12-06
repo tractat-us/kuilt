@@ -25,6 +25,7 @@ import us.tractat.kuilt.heddle.HeddleNode
 import us.tractat.kuilt.heddle.PolicyConfig
 import us.tractat.kuilt.heddle.Weight
 import us.tractat.kuilt.heddle.heddleStatic
+import us.tractat.kuilt.quilter.MonotonicMillis
 import us.tractat.kuilt.quilter.QuilterConfig
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import us.tractat.kuilt.test.assertAll
@@ -108,11 +109,18 @@ class EligibilityLedgerOrthogonalityTest {
     private fun recordingRegistry(recorder: Recorder) =
         OpRegistry().also { r -> r.register(echoOp, Op { args -> recorder.add(TaskId(args.decodeToString())); args }) }
 
-    private fun CoroutineScope.fairShareNode(seam: Seam, clock: () -> Instant, mint: Long, seed: Int): HeddleNode {
+    private fun CoroutineScope.fairShareNode(
+        seam: Seam,
+        clock: () -> Instant,
+        replicationClock: MonotonicMillis,
+        mint: Long,
+        seed: Int,
+    ): HeddleNode {
         val self = ReplicaId(seam.selfId.value)
         val node = heddleStatic(
             seam = seam, self = self, root = root, mint = mapOf(self to mint),
             topology = threeToOneTopology(), clock = clock, config = heddleConfig(seed), epoch = 0L,
+            replicationClock = replicationClock,
         )
         node.advertise(eA, hungry)
         node.advertise(eB, hungry)
@@ -126,7 +134,7 @@ class EligibilityLedgerOrthogonalityTest {
      *  peer advertises a matching capability so the same tasks stay eligible. */
     private suspend fun TestScope.runLaneWorkload(clock: () -> Instant, seed: Int, affinity: Affinity): Outcome {
         val heddleSeam = InMemoryLoom().host(Pattern("h8-orthogonality-heddle-$seed-${affinity.hashCode()}"))
-        val heddle = backgroundScope.fairShareNode(heddleSeam, clock, mint = 40L, seed = seed)
+        val heddle = backgroundScope.fairShareNode(heddleSeam, clock, MonotonicMillis { testScheduler.currentTime }, mint = 40L, seed = seed)
         val holdingsA = heddle.ledger.value.holdings(laneA, heddle.self)
         val holdingsB = heddle.ledger.value.holdings(laneB, heddle.self)
 
@@ -138,6 +146,7 @@ class EligibilityLedgerOrthogonalityTest {
             quilterConfig = warpQuilterConfig, clock = clock, strategy = ClaimStrategy.Ring,
             registry = recordingRegistry(recorder), admissionControl = HeddleAdmissionControl(heddle),
             epoch = 0L,
+            replicationClock = MonotonicMillis { testScheduler.currentTime },
         )
         if (affinity != Affinity.Anywhere) {
             node.advertiseCapabilities(gpuUsEast)

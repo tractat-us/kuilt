@@ -145,7 +145,8 @@ witness** (fix 2). Overflow-checked adds throughout.
   r) return null`; delta bumps `returned(edge)[r] += amount`. `−` at child, `+` at parent.
 - **`transfer(group, from, to, amount)`** — `from != to`; `if amount > holdings(group, from)
   return null`; append to `from`'s own row `transfers[pathKey(group)][from][to] += amount`.
-- **`spend(r, group, amount)`** — `require isLeaf(group)`; `if amount > holdings(group, r)
+- **`spend(r, group, amount)`** — `require isLeaf(group)` (no `ACTIVE` child edge; see
+  `activeChildren` below); `if amount > holdings(group, r)
   return null`; `leafSpent(inbound(group))[r] += amount` and `rollupSpent(e)[r] += amount`
   for each strict-prefix edge `e`. One atomic patch. `cancel = spend(0)` (no-op);
   `actualCost > maximumCost` rejected, never recorded. (`reserve`/`complete` are the H4
@@ -190,6 +191,8 @@ A finite product of semilattices is a semilattice, so
 `GCounter` delta carries the resulting absolute slot value, so re-delivering any patch is
 absorbed idempotently by max — **duplicate-delivery idempotence comes from the lattice, not
 event ids.** No component decrements; `outstanding`/`holdings` are derived and may fall.
+The one exception is a single writer's forgetting of retired edges, and of prepared edges
+its topology does not want (see `holdings` below), which removes slots and is therefore not a join; `piece` refuses a delta that carries it.
 
 ## `holdings(group, r)`
 
@@ -206,9 +209,34 @@ holdings(group, r) =
 
 Every subtracted term reads a slot **only `r` writes**, so `r`'s local `null`-check is
 sound with zero coordination (the `BoundedCounter` exclusive-slot discipline, per path).
-Cost O(fan-out) — asymptotically free next to the EEVDF selection loop, which already scans
-every child `EdgeSummary` per pick (so candidate B's stored-aggregate optimization was
-rejected as buying ~nothing).
+
+**Retired children are pre-summed in a derived index (#3173, Task L0).** A child edge stays in
+`childEdges(group)` after it retires, and its net inflow is its spend, so the sum cannot skip
+it. The fan-out is not free once retired history builds up. At 5,000 active and 50,000 retired
+children, `holdings(lane)` took 7.4 ms on JVM and 165 ms on macOS debug while it scanned every
+edge. With the index it takes 112 µs and 1.7 ms. The ledger keeps the retired children's net
+inflow pre-summed per parent and replica in an index that is **derived and never replicated**:
+it is recomputed from this state's own slots, never encoded, and outside `equals`. The
+non-retired children are still summed one by one. That is why it is not candidate B (see *How
+this was chosen*). B's aggregates were stored lattice slots, shipped in patches, so under honest
+partial delivery they drifted from the sum they defined. This one cannot drift: every state
+derives it from the very slots it sums.
+`validate()` builds its own copy from scratch, so a defect in how `piece` carries the index
+forward cannot hide from the diagnostic.
+
+**A single writer can forget retired leaf edges (#3192, design §5.5).** The index makes reads
+fast, but every retired edge is still stored. So a ledger can fold a finished leaf's edge into
+a seventeenth encoded component, `forgotten`, and drop the edge's slots. It folds three things:
+per parent and replica, the `effIssued − returned` term this formula subtracts; per replica,
+the edge's effective leaf spend, which conservation sums; and the highest generation forgotten,
+since the generation floor is a single global maximum. `holdings` subtracts the parent's
+`forgotten` entry beside the index's. This *is* a stored aggregate, so it is candidate B's
+shape, and it is sound only because nothing ships it. Forgetting is not a join: `piece`
+refuses a fold that is not the receiver's own, so a ledger with no fold cannot take one, and
+`:kuilt-heddle` refuses at decode any replicated ledger that carries one. The ledger half
+shipped in #3357. The single-writer `LocalHeddle` forgets in the swap that retires an edge, so
+an engine's ledger keeps a retired edge only while its books are still open. Forgetting between
+peers is tracked by #3332.
 
 **Quarantine — narrower than "in the `validate()` conflict set".** An earlier draft of this
 section said `holdings` returns 0 whenever any edge on `group`'s lineage appears in the
@@ -254,7 +282,21 @@ mixed-version pair of peers cannot exchange a mint, and a persisted log or snaps
 older version does not decode. The version handling that implies is a deliberate human call.
 
 `edge(id) = EdgeSummary(effIssued(id), returned(id).value, effLeafSpent(id)+effRollupSpent(id))`
-— a per-edge read, at effective values. `activeChildren(g)` = summaries of `childEdges(g)`.
+— a per-edge read, at effective values. `activeChildren(g)` = summaries of the
+`ACTIVE` edges among `childEdges(g)`, sorted by id. Prepared, closing and retired
+children are not scheduling candidates.
+
+`isLeaf(g)` = `activeChildren(g)` is empty: no `ACTIVE` child edge (design §5.2). It reads the
+same edges, so a group the allocator descends into can never also be charged, and the leaf
+predicate never refuses one it does not descend into (#3191). Such a group can still be
+uncharged for other reasons: the root has no edge to charge, and a quarantined lineage holds
+nothing. It is not `childEdges(g)` is empty. A reload that turns a group into a lane closes its
+children, and they stay `CLOSING` while their open work drains. The lane must be chargeable at
+once, since nothing can be delegated across a closing edge, so nothing else could use what it
+holds. Afterwards it keeps its retired children's records for good. A reverted add can leave a
+`PREPARED` child for good, and across peers a crashed peer's stranded earmarks can keep a child
+`CLOSING` forever. Charging a group while a child drains is sound because `holdings` subtracts
+every child's net inflow whatever its lifecycle.
 
 ## `validate(): List<LedgerConflict>` (fix 3)
 

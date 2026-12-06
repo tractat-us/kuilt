@@ -16,9 +16,15 @@ import us.tractat.kuilt.core.InMemoryLoom
 import us.tractat.kuilt.core.InMemoryTag
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Pattern
+import us.tractat.kuilt.identity.InMemoryDeviceKeyStore
+import us.tractat.kuilt.identity.PersonaCache
+import us.tractat.kuilt.identity.RevocationList
 import us.tractat.kuilt.raft.NodeId
 import us.tractat.kuilt.raft.RaftConfig
+import us.tractat.kuilt.session.ActAs
 import us.tractat.kuilt.session.SeamRoomFactory
+import us.tractat.kuilt.session.admit.AdmissionPolicy
+import us.tractat.kuilt.session.admit.HostAdmission
 import us.tractat.kuilt.websocket.KtorClientLoom
 import us.tractat.kuilt.websocket.KtorRoomHost
 import us.tractat.kuilt.websocket.WebSocketAdvertisement
@@ -65,6 +71,9 @@ class ServerClusterOverlayE2ETest {
                 path = serverPath,
                 serverPeerId = serverPeerId,
                 pattern = roomPattern,
+                deviceKeyStore = InMemoryDeviceKeyStore(),
+                actAs = { ActAs.Device },
+                admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), PersonaCache.inMemory(64)),
             )
             val clientLoom = KtorClientLoom(createClient { install(WebSockets) })
 
@@ -82,7 +91,13 @@ class ServerClusterOverlayE2ETest {
 
                 // ── Client joins ────────────────────────────────────────────────
                 val clientScope = CoroutineScope(coroutineContext + Job())
-                val clientRoom = SeamRoomFactory.systemClock(loom = clientLoom, scope = clientScope)
+                val clientRoom = SeamRoomFactory.systemClock(
+                    loom = clientLoom,
+                    scope = clientScope,
+                    deviceKeyStore = InMemoryDeviceKeyStore(),
+                    actAs = { ActAs.Device },
+                    deviceId = { "test-device" },
+                )
                     .join(
                         WebSocketAdvertisement(
                             url = "ws://localhost$serverPath",
@@ -146,6 +161,9 @@ class ServerClusterOverlayE2ETest {
                 path = "/ws/overlay-overload",
                 serverPeerId = serverPeerId,
                 pattern = Pattern("overlay-overload-room"),
+                deviceKeyStore = InMemoryDeviceKeyStore(),
+                actAs = { ActAs.Device },
+                admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), PersonaCache.inMemory(64)),
             )
 
             coroutineScope {

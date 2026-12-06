@@ -1,4 +1,4 @@
-@file:OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+@file:OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class, us.tractat.kuilt.identity.test.TestOnlyKeyScheme::class)
 
 package us.tractat.kuilt.session
 
@@ -20,7 +20,12 @@ import us.tractat.kuilt.core.Rendezvous
 import us.tractat.kuilt.core.RoomAuthorizer
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.fabric.hubMesh
+import us.tractat.kuilt.identity.RevocationList
+import us.tractat.kuilt.identity.test.fakeKeyStore
+import us.tractat.kuilt.identity.test.fakePersonaCache
 import us.tractat.kuilt.liveness.HeartbeatConfig
+import us.tractat.kuilt.session.admit.AdmissionPolicy
+import us.tractat.kuilt.session.admit.HostAdmission
 import us.tractat.kuilt.session.partition.RoomId
 import us.tractat.kuilt.test.FaultySeam
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
@@ -628,10 +633,10 @@ class WindowLevelTest {
      * The mid-flight assertion is a vacuity guard, not decoration: without it a run in which the
      * level was never set at all would pass for the wrong reason.
      *
-     * The clearing path is [SeamRoom.handleResumeAck] and nothing else — the detector the resume
+     * The clearing path is `SeamRoom.closeReconnect` and nothing else — the detector the resume
      * restarts is fresh, so it never fires the `PeerRecovered` that [SeamRoom.markRecovered] needs.
-     * An episode that completes **without** a `ResumeAck` therefore leaves this level pinned; see
-     * #1637, whose no-op-resume path must clear it explicitly.
+     * An episode that completes **without** the host's `Welcome` closing it would therefore leave
+     * this level pinned (#1637).
      */
     @Test
     fun aResumedJoinerShowsItsHostConnectedAgain() =
@@ -789,13 +794,14 @@ class WindowLevelTest {
 
     private suspend fun TestScope.hostFaultedPair(): HostFaultedPair {
         val loom = InMemoryLoom()
-        val factory = SeamRoomFactory(loom, backgroundScope, virtualClock(), fastConfig)
+        // One factory per device: the host and the joiner each have their own key.
+        fun device(index: Int) = SeamRoomFactory(loom, backgroundScope, virtualClock(), fakeKeyStore(index), actAs = { ActAs.Device }, deviceId = { "device-$index" }, fastConfig)
         // Fault the HOST's link so its own detector times out on the joiner. `adopt` with
         // SessionRole.Host still mints a RoomId, so the reconnect controller exists — the
         // characterization test above depends on that.
         val faultedLink = FaultySeam(loom.host(Pattern("Host")), backgroundScope)
-        val hostRoom = factory.adopt(faultedLink, SessionRole.Host)
-        val joinerRoom = factory.join(InMemoryTag("Joiner"))
+        val hostRoom = device(0).adopt(faultedLink, AdoptRole.Host(HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), fakePersonaCache())))
+        val joinerRoom = device(1).join(InMemoryTag("Joiner"))
         hostRoom.roster.first { it.size == 1 }
         joinerRoom.roster.first { it.size == 1 }
         return HostFaultedPair(hostRoom, faultedLink, joinerRoom.selfId)
@@ -806,10 +812,10 @@ class WindowLevelTest {
 
     private suspend fun TestScope.joinerFaultedPair(): JoinerFaultedPair {
         val loom = InMemoryLoom()
-        val factory = SeamRoomFactory(loom, backgroundScope, virtualClock(), fastConfig)
-        val hostRoom = factory.host(Pattern("Host"))
+        fun device(index: Int) = SeamRoomFactory(loom, backgroundScope, virtualClock(), fakeKeyStore(index), actAs = { ActAs.Device }, deviceId = { "device-$index" }, fastConfig)
+        val hostRoom = device(0).host(Pattern("Host"), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), fakePersonaCache()))
         val faultedLink = FaultySeam(loom.join(InMemoryTag("Joiner")), backgroundScope)
-        val joinerRoom = factory.adopt(faultedLink, SessionRole.Joiner)
+        val joinerRoom = device(1).adopt(faultedLink, AdoptRole.Joiner)
         hostRoom.roster.first { it.size == 1 }
         joinerRoom.roster.first { it.size == 1 }
         return JoinerFaultedPair(joinerRoom, faultedLink, hostRoom.selfId)
@@ -898,8 +904,10 @@ class WindowLevelTest {
             memberName = "table-7",
             scope = backgroundScope,
             clock = clock,
+            device = RoomDevice.of(fakeKeyStore(0), actAs = ActAs.Device),
             heartbeatConfig = fastConfig,
             roomId = RoomId("room-1"),
+            admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), fakePersonaCache()),
         ).also { it.start() }
 
         val clientId = PeerId("client")
@@ -922,6 +930,7 @@ class WindowLevelTest {
             memberName = "client",
             scope = backgroundScope,
             clock = clock,
+            device = RoomDevice.of(fakeKeyStore(1), actAs = ActAs.Device),
             heartbeatConfig = fastConfig,
             roomId = null,
             reweave = { gate.await(); muxClient.join(tag) },
@@ -935,13 +944,14 @@ class WindowLevelTest {
     private suspend fun TestScope.mesh(hostConfig: HeartbeatConfig, joinerConfig: HeartbeatConfig): Mesh {
         val loom = InMemoryLoom()
         val clock = virtualClock()
-        val hostFactory = SeamRoomFactory(loom, backgroundScope, clock, hostConfig)
-        val joinerFactory = SeamRoomFactory(loom, backgroundScope, clock, joinerConfig)
+        val hostFactory = SeamRoomFactory(loom, backgroundScope, clock, fakeKeyStore(2), actAs = { ActAs.Device }, deviceId = { "device-2" }, hostConfig)
+        // The two joiners are two devices: one factory, and one key, each.
+        fun joinerDevice(index: Int) = SeamRoomFactory(loom, backgroundScope, clock, fakeKeyStore(index), actAs = { ActAs.Device }, deviceId = { "device-$index" }, joinerConfig)
 
-        val hostRoom = hostFactory.host(Pattern("Host"))
+        val hostRoom = hostFactory.host(Pattern("Host"), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), fakePersonaCache()))
         val droppedLink = FaultySeam(loom.join(InMemoryTag("Dropped")), backgroundScope)
-        val droppedRoom = joinerFactory.adopt(droppedLink, SessionRole.Joiner)
-        val bystander = joinerFactory.join(InMemoryTag("Bystander"))
+        val droppedRoom = joinerDevice(3).adopt(droppedLink, AdoptRole.Joiner)
+        val bystander = joinerDevice(4).join(InMemoryTag("Bystander"))
 
         hostRoom.roster.first { it.size == 2 }
         droppedRoom.roster.first { it.size == 2 }

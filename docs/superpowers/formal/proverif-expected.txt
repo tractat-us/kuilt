@@ -1,0 +1,67 @@
+# Expected ProVerif 2.05 verdicts, checked by check-proverif.sh. One letter per query, in the order
+# the queries appear in the model: T true, F false (an attack trace), ? cannot be proved.
+# The S queries are reachability controls: for them F, "reached", is the wanted verdict.
+#
+# admission-v1.pv: A1 A1h A2 A3 A3n A3i A4 A5 D1 S1 S2 S3
+admission-v1.pv shipped TTTTTFFFTFFF
+admission-v1.pv SIGN_ROOM=false FTTTTFFFTFFF
+admission-v1.pv SIGN_HOST_KEY=false FFTTTFFFTFFF
+admission-v1.pv SIGN_HOST_PEER=false FFTTTFFFTFFF
+admission-v1.pv SIGN_JOINER_PEER=false FTTTTFFFTFFF
+admission-v1.pv SIGN_HOST_NONCE=false FFTTTFFFTFFF
+admission-v1.pv JOINER_CHECKS_NONCE=false TTTTFFFFTFFF
+admission-v1.pv JOINER_CHECKS_TARGET=true TTTTTFFTTFFF
+admission-v1.pv DP_SIGN_SUBJECT=false TTTTTFFFFFFF
+admission-v1.pv DP_SIGN_AUDIENCE=false TTTTTFFFFFFF
+admission-v1.pv DP_SIGN_RESOURCE=false TTTTTFFFFFFF
+admission-v1.pv SPEND_ONCE=false TTTTTFFFFFFF
+#
+# admission-v2.pv: B1 B1h B2 B3 B4 B5 B6 BR D2 S1 S2 S3 S4 S5
+admission-v2.pv shipped FTTTFFFTTFFFFF
+admission-v2.pv PERSONA_IN_CHALLENGE=false FFTFFFFTTFFFFF
+admission-v2.pv PERSONA_IN_PROOF=false FFTTFFFTTFFFFF
+admission-v2.pv HOST_PERSONA_IN_PROOF=true TTTTFFFTTFFFFF
+admission-v2.pv REVOCATION_AT_DECISION=false FTTTFFFFTFFFFF
+admission-v2.pv WELCOME_SIGNED=true FTTTTFTTTFFFFF
+admission-v2.pv WELCOME_SIGNED=true,WELCOME_SIGNS_MEMBERSHIP=false FTTTTFFTTFFFFF
+admission-v2.pv WELCOME_SIGNED=true,WELCOME_SIGNS_GRANT=false FTTTTFFTTFFFFF
+admission-v2.pv JOINER_CHECKS_TARGET=true FTTTFTFTTFFFFF
+admission-v2.pv HOST_PERSONA_IN_PROOF=true,SIGN_ROOM=false FTTTFFFTTFFFFF
+admission-v2.pv HOST_PERSONA_IN_PROOF=true,SIGN_HOST_KEY=false FFTTFFFTTFFFFF
+admission-v2.pv HOST_PERSONA_IN_PROOF=true,SIGN_HOST_NONCE=false FFTTFFFTTFFFFF
+admission-v2.pv HOST_PERSONA_IN_PROOF=true,PERSONA_IN_CHALLENGE=false TTTFFFFTTFFFFF
+admission-v2.pv HOST_PERSONA_IN_PROOF=true,PERSONA_IN_PROOF=false FFTTFFFTTFFFFF
+admission-v2.pv HOST_PERSONA_IN_PROOF=true,WELCOME_SIGNED=true,JOINER_CHECKS_TARGET=true TTTTTTTTTFFFFF
+admission-v2.pv DP_SIGN_PERSONA=false FTTTFFFTFFFFFF
+admission-v2.pv DP_SIGN_SUBJECT=false FTTTFFFTFFFFFF
+admission-v2.pv DP_SIGN_AUDIENCE=false FTTTFFFTFFFFFF
+admission-v2.pv DP_SIGN_RESOURCE=false FTTTFFFTFFFFFF
+#
+# passkey-recovery.pv: R1h R1 R2 S1 S2
+# shipped is the verifier since #4021: wall 1.3's amended ruling plus ruling K1, `origin` must be
+# https://<rpId>, with an attacker page on another origin that may claim the rpId.
+passkey-recovery.pv shipped TTTFF
+passkey-recovery.pv LAYOUT_HASH_CHECKED=false FFTFF
+passkey-recovery.pv AUTH_SCOPES_RP=false TFTFF
+passkey-recovery.pv RP_ID_CHECKED=false,AUTH_SCOPES_RP=false FFTFF
+passkey-recovery.pv SPC_ENABLED=true,TYPE_CHECKED=false TTTFF
+passkey-recovery.pv ATTACKER_ON_SIGN_ORIGIN=true FFTFF
+# ORIGIN_IS_RP=false is the verifier before #4021, wall 1.3's amended ruling alone. Its first row is
+# the positive control and must keep finding the origin attack (K1). ATTACKER_ON_RP=false is the
+# ruling's "dedicated rpId", which no verifier can check. Each row keeps the verdict it had when
+# ORIGIN_IS_RP=false was the default.
+passkey-recovery.pv ORIGIN_IS_RP=false FFTFF
+passkey-recovery.pv ORIGIN_IS_RP=false,ATTACKER_ON_RP=false TTTFT
+passkey-recovery.pv ORIGIN_IS_RP=false,LAYOUT_HASH_CHECKED=false,ATTACKER_ON_RP=false FFTFT
+passkey-recovery.pv ORIGIN_IS_RP=false,PERSONA_IN_LAYOUT=false,ATTACKER_ON_RP=false FFTFT
+passkey-recovery.pv ORIGIN_IS_RP=false,ORIGIN_COMMITTED=true TFTFF
+passkey-recovery.pv ORIGIN_IS_RP=false,DOMAIN_SEP=true FFTFF
+passkey-recovery.pv ORIGIN_IS_RP=false,DOMAIN_SEP=true,ATTACKER_ON_RP=false TTTFT
+passkey-recovery.pv ORIGIN_IS_RP=false,RP_ID_CHECKED=false FFTFF
+passkey-recovery.pv ORIGIN_IS_RP=false,RP_ID_CHECKED=false,ATTACKER_ON_RP=false TTTFT
+passkey-recovery.pv ORIGIN_IS_RP=false,AUTH_SCOPES_RP=false,ATTACKER_ON_RP=false TFTFF
+passkey-recovery.pv ORIGIN_IS_RP=false,RP_ID_CHECKED=false,AUTH_SCOPES_RP=false,ATTACKER_ON_RP=false FFTFF
+passkey-recovery.pv ORIGIN_IS_RP=false,SPC_ENABLED=true,ATTACKER_ON_RP=false TTTFF
+passkey-recovery.pv ORIGIN_IS_RP=false,SPC_ENABLED=true,TYPE_CHECKED=false,ATTACKER_ON_RP=false FFTFF
+passkey-recovery.pv ORIGIN_IS_RP=false,UP_CHECKED=false FFFFF
+passkey-recovery.pv ORIGIN_IS_RP=false,UP_CHECKED=false,ATTACKER_ON_RP=false TTTFT

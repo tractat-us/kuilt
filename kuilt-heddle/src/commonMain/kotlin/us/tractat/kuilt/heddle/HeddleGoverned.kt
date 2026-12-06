@@ -1,3 +1,5 @@
+@file:OptIn(ExperimentalVersionOverloading::class, us.tractat.kuilt.quilter.QuilterInternalApi::class)
+
 package us.tractat.kuilt.heddle
 
 import kotlinx.coroutines.CoroutineScope
@@ -6,6 +8,8 @@ import kotlinx.coroutines.flow.StateFlow
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.runCatchingCancellable
 import us.tractat.kuilt.crdt.ReplicaId
+import us.tractat.kuilt.quilter.MonotonicMillis
+import us.tractat.kuilt.quilter.checkReplicationTimeUnderTestDispatcher
 import us.tractat.kuilt.liveness.PartitionEvent
 import us.tractat.kuilt.raft.RaftNode
 import kotlin.time.Duration
@@ -94,17 +98,31 @@ import kotlin.time.Instant
  * @param clock the injected wall clock, used for demand TTL and liveness timing.
  * @param config the policy caps, §8.2 bound cap, TTL, and replication/liveness/RNG knobs.
  * @param incarnation a token that MUST be **fresh on every process incarnation** of this peer — a boot
- *   id, a persisted monotonic epoch, or a UUID. It namespaces the per-act idempotency keys, so restart
- *   safety rests on it: reusing a value across restarts would regenerate colliding keys and a new act
- *   could silently vanish behind the dedup table. It is a required injected dependency precisely because
- *   the node cannot self-generate restart-uniqueness without durable storage or true entropy — never
- *   pass a value derived from a test-seedable `Random`. Nothing detects a reused value. The write gate
- *   is safe under one (its own acts carry a per-run nonce); other acts can still vanish as described.
+ *   id, a persisted monotonic epoch, or a UUID — **for the sake of [GovernedHeddleNode.mint]**. It
+ *   namespaces the per-act idempotency keys. Every act but a mint also carries a per-run nonce, so
+ *   reuse cannot touch it (#3057). A mint's key carries none, because its ledger id derives from the
+ *   key and must be the same in two identical runs; so a reused value regenerates mint keys. A mint
+ *   that draws one is refused with a [ControlConflict.Refused] naming the key, and logged as an
+ *   error, when its key is already applied, or is first applied by a different act or by an entry
+ *   [raft] proves this run did not propose ([RaftNode.mayHaveProposed]). That last one catches a mint
+ *   *identical* to the earlier run's, issued at the same sequence number before replay, because a
+ *   new process draws a new `ClientIdentity.Auto` client id (#3731). What reuse still costs, under a
+ *   `ClientIdentity.Durable` id or a [raft] that keeps the default: that identical mint is answered
+ *   with the earlier run's outcome and mints once — too little supply, never too much. It is a
+ *   required injected dependency precisely because the node cannot
+ *   self-generate restart-uniqueness without durable storage or true entropy — never pass a value
+ *   derived from a test-seedable `Random`.
  * @param epoch the **numeric** sibling of [incarnation]: same required per-boot discipline, but it must
  *   be a strictly-increasing `Long` (a persisted monotonic boot counter) because it seeds the *ordering*
  *   of the demand-board clock rather than the *uniqueness* of a dedup key. A restarted peer's demand
  *   out-clocks its dead incarnation's by this epoch, closing the TTL-timing-dependent restart window on
  *   the ephemeral demand board (#1666). Must be in `[0, 2^31)`.
+ * @param replicationClock the monotonic time the replicated ledger's Quilter times peer eviction, the
+ *   dominated-digest backstop and its stale-digest skip on. Separate from [clock], which is wall time
+ *   for demand TTL and liveness: **never pass a wall clock here**, since a wall-clock step would move
+ *   those decisions. Production leaves the default, `MonotonicMillis.System`. Under a
+ *   `TestDispatcher` this call throws while this is still the default,
+ *   so a test must pass `MonotonicMillis { testScheduler.currentTime }`.
  * @sample us.tractat.kuilt.heddle.sampleHeddleGoverned
  */
 public fun CoroutineScope.heddleGoverned(
@@ -116,14 +134,24 @@ public fun CoroutineScope.heddleGoverned(
     config: HeddleConfig,
     incarnation: String,
     epoch: Long,
+    @IntroducedAt("0.7.9") replicationClock: MonotonicMillis = MonotonicMillis.System,
 ): GovernedHeddleNode {
     val initialLedger = EntitlementLedger.bootstrap(root, emptyMap(), nonce = GOVERNED_GENESIS_NONCE)
+    checkReplicationTimeUnderTestDispatcher(
+        scope = this,
+        entryPoint = "heddleGoverned",
+        clockParameter = "replicationClock",
+        clock = replicationClock,
+        randomParameter = "HeddleConfig.random",
+        random = config.random,
+    )
     val node = HeddleNode(
         scope = this,
         seam = seam,
         self = self,
         initialLedger = initialLedger,
         clock = clock,
+        replicationClock = replicationClock,
         config = config,
         epoch = epoch,
     )
@@ -134,6 +162,7 @@ public fun CoroutineScope.heddleGoverned(
         sink = node.asControlSink(),
         membership = node.asMembershipSink(),
         barrier = node.asBarrierSink(),
+        gateMoved = node::gateMoved,
         initial = initialLedger,
         incarnation = incarnation,
     )
@@ -194,7 +223,10 @@ public class GovernedHeddleNode internal constructor(
      *   enrollment to have landed before the first write is what makes it **structural**.
      *
      * While closed, [reserve] and [schedule] — the two entry points through which this node authors
-     * a counter slot — answer [GateClosed], naming why. They used to answer `null` and `0`, which
+     * a counter slot at once — answer [GateClosed], naming why. The four that wait for a slot, both
+     * [awaitReserve]s and both [withReservation]s, are entry points too: they wait while the gate is
+     * awaiting this run's enroll, and answer [GateClosed] for any other reason. [reserve] and
+     * [schedule] used to answer `null` and `0`, which
      * already meant "no holdings" and "nothing to delegate", so a consumer that forgot to enroll got
      * a scheduler that silently did nothing (issue #1892). Reads, [advertise] (an ephemeral, advisory
      * board that authorizes nothing), and every control verb stay open, so a peer can mint, reshape
@@ -220,7 +252,11 @@ public class GovernedHeddleNode internal constructor(
     /** The replicated entitlement ledger as converged on this peer (the gossip-merged data-plane view). */
     public val ledger: StateFlow<EntitlementLedger> get() = node.ledger
 
-    /** Peer-liveness signals (design §8.1); the node takes no ledger action on either. */
+    /**
+     * Peer-liveness signals (design §8.1); the node takes no ledger action on either. An event is
+     * announced only after [unreachable] reflects it, and an event from a detector that no longer
+     * watches its peer is never announced (see [HeddleNode.partitionEvents]).
+     */
     public val partitionEvents: Flow<PartitionEvent> get() = node.partitionEvents
 
     /** Peers currently flagged unresponsive or lost by the liveness detectors. */
@@ -238,6 +274,96 @@ public class GovernedHeddleNode internal constructor(
             else -> GateClosed(self, reason)
         }
 
+    /**
+     * Suspend until this peer can earmark [maximumCost] at leaf [leaf], as [HeddleNode.awaitReserve]
+     * does, with the write gate as one more thing to wait for. It is the timed form with no bound, and
+     * never answers [TimedReserveOutcome.TimedOut].
+     */
+    public suspend fun awaitReserve(leaf: GroupId, maximumCost: Long): GovernedAwaitReserveOutcome =
+        when (val outcome = awaitReserve(leaf, maximumCost, Duration.INFINITE)) {
+            is GovernedAwaitReserveOutcome -> outcome
+            TimedReserveOutcome.TimedOut -> error("an unbounded awaitReserve timed out")
+        }
+
+    /**
+     * [HeddleNode.awaitReserve], waiting at most [timeout], on a node with a write gate.
+     *
+     * **Waiting for enrollment is waiting.** A call that arrives before this run's own [enroll]`(self)`
+     * has applied queues at [leaf], as one that finds the leaf short does, and tries again when the
+     * enroll applies, within [timeout]. A gate closed for any other reason, a [depart] or a control
+     * entry this peer cannot read, answers [GateClosed] at once, and every waiter queued when it
+     * closes is answered it too. The gate is read on every try, under the node's lock, but it is
+     * written under the control plane's, so a [depart] can apply between that read and the earmark,
+     * as it can for [reserve]: a waiter granted in that window holds a slot taken after the
+     * departure. Keeping that from happening is [depart]'s obligation, not this call's: call it after
+     * quiescing local work.
+     *
+     * Everything else is the static node's: one first-come queue per leaf, [timeout] bounding only the
+     * wait, and the id to [complete] or [cancel] exactly once. Prefer [withReservation].
+     *
+     * @throws IllegalArgumentException when [maximumCost] is not positive, before anything waits.
+     */
+    public suspend fun awaitReserve(leaf: GroupId, maximumCost: Long, timeout: Duration): GovernedTimedReserveOutcome =
+        node.awaitReserve(leaf, maximumCost, timeout, ::readGate)
+
+    /**
+     * Run [block] with a reservation of [maximumCost] at [leaf], waiting for it as [awaitReserve]
+     * does, and settle it when [block] ends: [ReservationResult.Ran] with what [block] returned, or,
+     * without running it, what [awaitReserve] answers instead. It is the timed form with no bound.
+     */
+    public suspend fun <T> withReservation(
+        leaf: GroupId,
+        maximumCost: Long,
+        block: suspend (ReservationId) -> T,
+    ): GovernedReservationResult<T> =
+        when (val result = withReservation(leaf, maximumCost, Duration.INFINITE, block)) {
+            is GovernedReservationResult -> result
+            TimedReserveOutcome.TimedOut -> error("an unbounded withReservation timed out")
+        }
+
+    /**
+     * [HeddleNode.withReservation] on a node with a write gate: waits at most [timeout] as
+     * [awaitReserve] does, then runs [block] with the id and settles it once [block] ends, as the static
+     * node's does: an id [block] left unsettled, on return, throw or cancellation, is charged
+     * [maximumCost]. A gate that closes while [block] runs does not cut it short: the reservation was
+     * taken while the gate was open.
+     *
+     * @throws IllegalArgumentException when [maximumCost] is not positive, before anything waits.
+     * @throws IllegalStateException from the charge that settles the id, on a node whose seam has
+     *   torn.
+     * @sample us.tractat.kuilt.heddle.sampleGovernedWithReservation
+     */
+    public suspend fun <T> withReservation(
+        leaf: GroupId,
+        maximumCost: Long,
+        timeout: Duration,
+        block: suspend (ReservationId) -> T,
+    ): GovernedTimedReservationResult<T> {
+        // No suspension between the wait returning and the `try`, so a cancel cannot land between them.
+        val id = when (val outcome = awaitReserve(leaf, maximumCost, timeout)) {
+            is ReserveOutcome.Reserved -> outcome.id
+            TimedReserveOutcome.TimedOut -> return TimedReserveOutcome.TimedOut
+            is AwaitReserveOutcome.Unreservable -> return outcome
+            AwaitReserveOutcome.NodeClosed -> return AwaitReserveOutcome.NodeClosed
+            is GateClosed -> return outcome
+        }
+        return node.settling(id, maximumCost, block)
+    }
+
+    /** How many callers wait in [awaitReserve] on this node: a test's witness. */
+    internal val waitersForTest: Int get() = node.waitersForTest
+
+    /** Which of the control lock, the node's and the replicator's this thread holds, as `control=… node=… replicator=…`: a test's witness. */
+    internal val locksHeldForTest: String
+        get() = "control=${control.isLockHeldByThisThreadForTest()} ${node.locksHeldForTest}"
+
+    /** The write gate as a waiter's try reads it: shut for good, waiting for this run's enroll, or open. */
+    private fun readGate(): GateReading = when (val reason = control.writeGateClosedBecause) {
+        null -> GateReading.Open
+        GateClosed.Reason.AwaitingEnrollment -> GateReading.NotYet
+        GateClosed.Reason.Departed, is GateClosed.Reason.UnreadableControlEntry -> GateReading.Shut(GateClosed(self, reason))
+    }
+
     /** Complete reservation [id], charging [actualCost] ([HeddleNode.complete]). */
     override fun complete(id: ReservationId, actualCost: Long): Unit = node.complete(id, actualCost)
 
@@ -252,13 +378,12 @@ public class GovernedHeddleNode internal constructor(
 
     /**
      * Run allocation rounds at [parent], delegating holdings toward demand ([HeddleNode.schedule]).
-     * Answers [ScheduleOutcome.Delegated] with the grant count, [ScheduleOutcome.NothingToDelegate]
-     * when the gate is open but no holdings move, or [GateClosed] — delegating nothing — while the
-     * [isWritable] boot gate is closed.
+     * Answers what [HeddleNode.schedule] answers while the gate is open, or [GateClosed] —
+     * delegating nothing — while the [isWritable] boot gate is closed.
      */
     public fun schedule(parent: GroupId): ScheduleOutcome =
         when (val reason = control.writeGateClosedBecause) {
-            null -> scheduleOutcomeOf(node.schedule(parent))
+            null -> node.schedule(parent)
             else -> GateClosed(self, reason)
         }
 
@@ -271,7 +396,12 @@ public class GovernedHeddleNode internal constructor(
      * evidence that [parent] has no children, and nothing needs it to be: seating is the
      * scheduler's [Gauge] bump, not something a caller carries into a record (issue #1752).
      */
+    @Deprecated("A Rational read sticks at the ceiling once nothing rebases (design §7.1); read parentVirtualTimeWide(parent), a VirtualTime, instead.", ReplaceWith("parentVirtualTimeWide(parent)"))
+    @Suppress("DEPRECATION")
     public fun parentVirtualTime(parent: GroupId): Rational? = node.parentVirtualTime(parent)
+
+    /** [parentVirtualTime] as a [VirtualTime], exact and never held (design §7.1). */
+    public fun parentVirtualTimeWide(parent: GroupId): VirtualTime? = node.parentVirtualTimeWide(parent)
 
     // ── control plane (design §9 — serialized through the Raft log) ──────────────────
 
@@ -316,6 +446,11 @@ public class GovernedHeddleNode internal constructor(
      * The log still orders two concurrent proposals for one id **first-wins**, answering the loser
      * with a [ControlConflict.Refused] naming the bound id — that is about the record's *intent*
      * (its parent, child and weight), which two honest proposers can still disagree on.
+     *
+     * A record whose weight, alone under its parent, would put a product a pick forms out of `Long`,
+     * or is too fine for one full lease (any denominator above 30,719 is, at any lease size), is
+     * refused with a [ControlConflict.WeightBudget] (#3353), so it
+     * never reaches the ledger.
      */
     public suspend fun prepare(record: AttachmentRecord, timeout: Duration? = null): ControlOutcome =
         control.submit(ControlCommand.Prepare(record), timeout)
@@ -324,7 +459,9 @@ public class GovernedHeddleNode internal constructor(
      * Open delegation across [edge], serialized through the log (design §9 #2). The **reshape
      * serialization point**: if the log-order state already gives [edge]'s child a live inbound
      * generation, this act loses and returns [ControlOutcome.Conflict] with a
-     * [ControlConflict.DualInbound].
+     * [ControlConflict.DualInbound]. It is refused with a [ControlConflict.WeightBudget] when
+     * [edge]'s weight, beside the children already active at its parent in log order, would put a
+     * product a pick forms out of `Long`, or make the set too fine for one full lease (#3353).
      */
     public suspend fun activate(edge: AttachmentId, timeout: Duration? = null): ControlOutcome =
         control.submit(ControlCommand.Activate(edge), timeout)
@@ -340,6 +477,8 @@ public class GovernedHeddleNode internal constructor(
      * retiring a non-drained edge would strand its outstanding entitlement, because a RETIRED edge
      * drops off the live lineage the data plane drains through. Once past the local drain check, the
      * committed retire is gated purely on the **log-order** lifecycle being CLOSING — a deterministic apply.
+     * A PREPARED edge is refused here even though [EntitlementLedger.retire] takes an unused one (#3198):
+     * a retire already in a log over a PREPARED edge was refused when it committed, and stays refused.
      *
      * **The local drain check is advisory, and a missed race strands entitlement.** If a peer's in-flight
      * `delegate` has not yet merged into this proposer's view, the check reads `outstanding == 0`, the retire
@@ -350,8 +489,9 @@ public class GovernedHeddleNode internal constructor(
      * [LedgerConflict.PersistentNegativeHoldings] / [LedgerConflict.PerEdgeSafety] with zero real overspend
      * (issue #1665). The strand does **not** self-heal. [reconcile] re-homes it onto the child's live lineage
      * through the log — net inflow *and* any service already spent *through* the stranded edge — restoring
-     * conservation and clearing the conflicts. Only a **transfer-tangled** strand stays carved out. Until
-     * reconciled it is the same safe stranding class as a crashed peer's holdings (§8.1).
+     * conservation and clearing the conflicts. Hand-offs made on the strand move with it; [reconcile] lists
+     * the strands it refuses rather than move wrongly. Until reconciled it is the same safe stranding class
+     * as a crashed peer's holdings (§8.1).
      */
     public suspend fun retire(edge: AttachmentId, timeout: Duration? = null): ControlOutcome {
         // Advisory local drain gate: refuse only a *clear* drain violation (outstanding > 0 in the
@@ -440,10 +580,12 @@ public class GovernedHeddleNode internal constructor(
      * edge; a RETIRED inbound edge that does not share the live edge's **parent** (§5.2's telescoping
      * precondition — reparenting across parents stays legal, re-homing a strand across one does not);
      * no RETIRED inbound edge; a barrier not yet open; a barrier still missing acks; nothing left
-     * stranded (already reconciled); or a **transfer-tangled** strand, where a replica's acked finals
-     * leave it net-negative on the edge and re-homing faithfully would have to move transfer rows too
-     * (out of scope). A refusal leaves the conflicts standing — safe and recoverable — never a silent
-     * conservation break.
+     * stranded (already reconciled); a replica whose acked finals show it returned more than it was
+     * issued on a fenced edge; fenced edges that together cannot cover what was charged through them;
+     * or a hand-off an earlier move carried whose donor has not acked
+     * (`EntitlementLedger.relocationPatch` states each precondition). Hand-offs are not a refusal on
+     * their own: the transfer rows on a fenced edge move with the strand (#2366). A refusal leaves the
+     * conflicts standing — safe and recoverable — never a silent conservation break.
      */
     public suspend fun reconcile(child: GroupId, timeout: Duration? = null): ControlOutcome {
         // §9 #3 leader-authority courtesy check — cheap, and it keeps recovery driven from a node that
@@ -542,6 +684,15 @@ public class GovernedHeddleNode internal constructor(
     public val revocation: RevocationSeam get() = control.revocation
 }
 
-/** Lift [HeddleNode.schedule]'s grant count into a [ScheduleOutcome]; zero grants is its own arm. */
-private fun scheduleOutcomeOf(grants: Int): ScheduleOutcome =
-    if (grants == 0) ScheduleOutcome.NothingToDelegate else ScheduleOutcome.Delegated(grants)
+/** A governed node's write gate as [HeddleNode]'s wait reads it on every try. */
+internal sealed interface GateReading {
+
+    /** The gate is open: try as the static node does. */
+    data object Open : GateReading
+
+    /** This run's own enroll has not applied yet: wait, as a short leaf does, and retry when it does. */
+    data object NotYet : GateReading
+
+    /** Closed by a departure or an unreadable entry: answer [answer], at once and to every waiter. */
+    class Shut(val answer: GateClosed) : GateReading
+}

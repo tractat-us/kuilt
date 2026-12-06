@@ -22,6 +22,239 @@ package us.tractat.kuilt.session.admit
  * *definitionally* incapable of relaying — exactly the population this bump exists to exclude. A
  * version-less peer is locked out of rooms, and that is the intended cost.
  *
+ * ## Version 3 — the device key (#3210)
+ *
+ * Version 3 adds the joiner's device key and a fresh joiner nonce to the Hello, a key to every
+ * Welcome, and the Challenge and Proof frames that prove the key. A v2 peer sends no key, so it
+ * cannot take part in that proof, and the spec rules out mixed versions: v2 is refused like every
+ * older peer. A Hello that declares v3 but omits the key or the nonce is refused with the same
+ * [RejectCode.ProtocolMismatch], by the same host-side gate.
+ *
+ * ## Version 4 — the key must be proved (#3211)
+ *
+ * Version 4 sends the Challenge and Proof frames that version 3 only defined: a host admits a joiner
+ * only once it has answered the host's signed challenge with a proof signed by the key its Hello
+ * named. A v3 joiner sends no proof, so a v3 joiner admitted by a v4 host would wait out its deadline
+ * instead of hearing why; the gate refuses it with [RejectCode.ProtocolMismatch] instead.
+ *
+ * ## Version 5 — a proven key restores its held seat (#3212)
+ *
+ * Version 5 decides every verified proof against the seats the host holds: the same peer id under
+ * the same key gets its seat back, marked on the direct Welcome as [ReturnKind.Restored], and the
+ * same peer id under a different key is refused [RejectCode.KeyConflict] while that seat's member
+ * is connected. A v4 joiner reads neither, so the gate refuses it.
+ *
+ * ## Version 6 — a known key under a new peer id supersedes its old seat (#3213)
+ *
+ * Version 6 lets a proven key under a new peer id take over that key's **partitioned** seat: the old
+ * member leaves with [us.tractat.kuilt.session.LeaveReason.Superseded], and every other member is
+ * sent a [AdmitMessage.Farewell] whose `supersededBy` names the new id, ahead of its roster Welcome.
+ * The superseded member is sent the same Farewell and ends its room rather than saying Hello again.
+ * A v5 member would read that Farewell as a clean leave and, if superseded, reconnect, so the gate
+ * refuses it.
+ *
+ * ## Version 7 — a return is a Hello, and every answer names its Hello (#3215)
+ *
+ * Version 7 retires the `Resume` and `ResumeAck` frames: a joiner coming back after a dropped link
+ * says Hello again, and its device key proves the seat is its own. The direct Welcome and every
+ * Reject carry the nonce of the Hello they answer, so a joiner acts only on an answer to its latest
+ * Hello, and the direct Welcome carries the id of the membership it admits, so a returning joiner
+ * can tell its own seat from a fresh admission. The rest of the admission burst, a Welcome per
+ * existing member and the host's intro, carries the same nonce (#3615), so a joiner drops a late
+ * frame of a burst answering an older Hello and rebuilds its roster only on the latest burst. A v6
+ * joiner reads neither, so it would still take an answer to an older Hello as the answer to its
+ * latest one; the gate refuses it.
+ *
+ * The burst's nonce arrived after the rest of v7, under the same number: #3641 added
+ * [AdmitMessage.Welcome.answers] to the bootstrap Welcomes and the host intro without a bump. No
+ * release tag carries the earlier form (v0.7.6 speaks v2), so no peer in the field speaks it.
+ *
+ * **A Hello from a superseded id, under the key that was superseded, is refused, not challenged.**
+ * While the id that took the seat over is seated, the host answers it with a [AdmitMessage.Reject]
+ * that names it, under [RejectCode.Superseded], whose `supersededBy` names the successor (Decided
+ * 32). Under any other key the id is challenged and decided like any Hello. The host remembers at
+ * most 64 superseded ids, oldest forgotten first, and a forgotten id is challenged too. Because the
+ * refusal names the Hello, a joiner acts on it with or without an identified host: a superseded
+ * process whose link has healed, and a new process of the same device reusing the id, both end with
+ * `Left(self, Superseded(by))`. This arrived after the rest of v7, under the same number, like the
+ * burst's nonce above.
+ *
+ * **One answer may name no Hello.** A host older than v7 cannot name one, and what it sends a v7
+ * Hello is [RejectCode.ProtocolMismatch]. So before its first admission a joiner acts on a
+ * `ProtocolMismatch` that names no Hello, and fails the join with it; ignoring it would turn the old
+ * host's answer into an admit timeout. Every other code, and the same code once the joiner has been
+ * admitted (a reconnect included), counts only when it names the latest Hello.
+ *
+ * ## Version 8 — a pass back in, and a refusal's retryability (#3221)
+ *
+ * Version 8 has the host issue every member it admits a pass back in: a signed grant on the direct
+ * Welcome ([AdmitMessage.Welcome.grant]), renewed while the member stays connected
+ * ([AdmitMessage.GrantRenewal]). Every Reject also says whether its code is retryable
+ * ([AdmitMessage.Reject.retryable]), so an app's own terminal refusal stays terminal at a joiner that
+ * does not know the code (Decided 25). A v7 joiner keeps no pass, and retries a refusal its host
+ * meant as final until its deadline, so the gate refuses it.
+ *
+ * ## Version 9 — a device inside its pass comes back unvetted (#3222)
+ *
+ * Version 9 reads the pass. A joiner puts in its [AdmitMessage.Proof] the passes it holds from the
+ * challenging host that are good in the room the challenge named, and a host that finds one good lets a device whose seat is gone back in
+ * without asking its admission policy. The direct Welcome and its roster copy say so
+ * ([ReturnKind.Returning]) and name the id the device last held ([AdmitMessage.Welcome.previousPeerId]),
+ * so every member present hears the same device return. A v8 joiner sends no pass, and is vetted on
+ * every return its host meant to let it skip, so the gate refuses it.
+ *
+ * ## Version 10 — the lobby carries an election priority (#3951)
+ *
+ * Version 10 adds a lobby frame, [us.tractat.kuilt.session.election.LobbyMessage.Priority], in which
+ * each peer of an election lobby tells the others the priority it was given, so the highest priority
+ * hosts. The frame travels before any admission, so this gate never sees it, and nothing a joiner
+ * sends to be admitted changed. A v9 peer drops the frame and elects by peer id alone; a v10 lobby
+ * counts a peer that sent none as priority 0, so the two agree whenever every priority is 0. When one
+ * is not, the lobby elects nobody until the v9 peer leaves, and this gate, which runs only after the
+ * election, cannot help. v9 stays admitted: the personas epic keeps [MIN_SUPPORTED] at 9 (Decided 30).
+ *
+ * ## Version 11 — a joiner admitted as a persona (personas Task 5.2)
+ *
+ * Version 11 lets a joiner be admitted as one of its personas. The host's challenge is the signed
+ * version-2 `Challenge`, which echoes the target room the joiner's Hello named, inside the signed
+ * bytes; the joiner answers with a version-2 `AdmissionProof`, which signs the persona it asks to be
+ * admitted as, and shows beside it, in [AdmitMessage.Proof.personaStatements], the statements that
+ * make its key one of that persona's keys now. The host admits it as that persona only when they
+ * do ([RejectCode.PersonaUnproven]), refuses a persona's list over 256 KiB unread
+ * ([RejectCode.ProofTooLarge]), and names the persona on the member's every Welcome
+ * ([AdmitMessage.Welcome.persona]), so every member's roster carries it.
+ *
+ * A joiner refuses a version-2 challenge whose signed target is not the one its own Hello named,
+ * since the Hello's target travels unsigned (ProVerif finding F4). It answers a version-1 challenge
+ * as before when it joins as its device, and never when it joins as a persona, which a version-1
+ * exchange cannot carry.
+ *
+ * So **F4 is not enforced for `ActAs.Device` against an active attacker until version 1 is
+ * dropped.** The Hello's protocol version travels unsigned too: an attacker on the path can rewrite
+ * a v11 device joiner's Hello to say v10, draw a version-1 challenge, which signs no target, and the
+ * joiner answers it. A persona joiner is safe, since it never answers version 1.
+ *
+ * A v9 or v10 joiner still gets the version-1 challenge it reads, and is admitted as before: the
+ * personas epic keeps [MIN_SUPPORTED] at 9 (Decided 30), and its last wire change drops version 1.
+ * A host refuses a v11 Hello whose target is too long to echo (more than 65 534 bytes of UTF-8)
+ * with [RejectCode.RoomMismatch]. A v11 joiner must answer a version-2 challenge with a version-2
+ * proof, or the host refuses it with [RejectCode.BadProof].
+ *
+ * ## Version 12 — a host proves its persona in the Welcome (personas Task 5.3)
+ *
+ * Version 12 has the host sign the direct [AdmitMessage.Welcome] to a joiner that declared 12 or
+ * later ([AdmitMessage.Welcome.hostWelcome]), with the key that signed its challenge, over the room,
+ * both keys, both personas and both nonces (ProVerif finding F3). Before it, the `Welcome` was
+ * unsigned and answered a nonce the `Hello` sends in the clear, so anyone who could forge a frame on
+ * the joiner's link could tell it it was admitted. A host acting as a persona shows its own persona
+ * statements beside it ([AdmitMessage.Welcome.hostPersonaStatements]), under the joiner's 16 KiB
+ * budget and 256 KiB ceiling (spec Decided 32), and only once the joiner's proof has verified, so a
+ * `Hello` never gets a graph back. The host intro names the host's persona, so every member's roster
+ * shows it.
+ *
+ * A joiner that answered a version-2 challenge refuses a direct `Welcome` the challenge key did not
+ * sign, and, from a host acting as a persona, one whose statements do not hold that key valid for the
+ * persona now. A refused `Welcome` is dropped, never answered: the joiner keeps waiting, so a forged
+ * one cannot end a join. A version-1 exchange keeps the unsigned `Welcome` (Decided 30).
+ *
+ * The host also refuses a version-2 proof naming another host persona than its own, with
+ * [RejectCode.BadProof] (F1).
+ *
+ * A v11 joiner is challenged with version 2, as before, and admitted on the unsigned `Welcome`, which
+ * is all it reads. A v12 joiner never meets a v11 host: that host refuses a Hello declaring 12 with
+ * [RejectCode.ProtocolMismatch]. A joiner's Hello is unsigned, so an attacker on the path can rewrite
+ * a v12 Hello to say 11 and draw an unsigned `Welcome`; the v12 joiner refuses it after its version-2
+ * challenge, so that rewrite costs the join, not the check.
+ *
+ * A rewrite to 9 or 10 is another matter. It draws a version-1 challenge, which a device joiner
+ * answers, and a version-1 exchange keeps the unsigned `Welcome` (Decided 30), which that joiner
+ * accepts. So **F3 is not enforced for `ActAs.Device` against an active attacker until version 1 is
+ * dropped**, as F4 is not (see Version 11 above). A persona joiner is safe, since it never answers
+ * version 1.
+ *
+ * A signed `Welcome` admits once: the joiner takes it only against the challenge that answered its
+ * latest Hello, only when it signs the nonce it answers, and only the first time for that Hello from
+ * that sender. A challenge for a Hello that sender's `Welcome` already admitted, such as the host's own
+ * replayed, goes unanswered, so it cannot make the exchange new. One recorded from an earlier exchange
+ * cannot be replayed under a later Hello. A host that cannot sign a `Welcome`
+ * refuses the joiner with [RejectCode.HostFailed] before it seats it.
+ *
+ * ## Version 13 — a persona hosts, and the signed Welcome covers what rides beside it (personas Task 5.5)
+ *
+ * Three changes ride this bump.
+ *
+ * - **The signed `Welcome` covers its outer fields** (spec § Crypto agility A9, #4094). To a joiner
+ *   that declared 13 or later, the host signs [AdmitMessage.Welcome.hostWelcome] as version 2: the
+ *   seven fields of version 1, then the membership, the return kind, the previous peer id, and the
+ *   SHA-256 digest of the pass the `Welcome` carries, or none. The joiner refuses a version-2
+ *   challenge's direct `Welcome` that is not signed as version 2, or whose outer fields differ from
+ *   the signed ones, so nobody on the path can flip a joiner between resumed and readmitted, nor
+ *   strip or swap its pass. A v12 joiner still gets version 1, which is all it reads. Because the
+ *   membership and the pass are made only once the seat is decided, a version-2 `Welcome` is signed
+ *   then, after seating, rather than before it as version 1 is. A host that cannot sign it refuses
+ *   the joiner with a retryable [RejectCode.HostFailed], as for version 1, and first releases a seat
+ *   it had just announced, so the other members hear it leave.
+ * - **A new reject code**, [RejectCode.UnsupportedAlgorithm] (spec § A1): a host refusing a persona
+ *   joiner whose proof fails and holds a statement with a key or signature in an algorithm this build
+ *   cannot read says so. An older peer reads it as [RejectCode.Unknown], terminal.
+ * - **A persona hosts.** A host acting as a persona issues passes in the persona's name, signed by
+ *   the device hosting now ([us.tractat.kuilt.identity.GrantAuthority.Persona]), and to a member
+ *   admitted as a persona it issues a pass naming the persona
+ *   ([us.tractat.kuilt.identity.GrantSubject.Persona]), so any valid device of either comes back on
+ *   it. A joiner that declared 12 cannot keep a pass naming its persona, nor one in a persona's name,
+ *   so a host issues it the pass to its key, as itself, that it always has.
+ *
+ * As with version 12, a v13 joiner never meets a v12 host, which refuses a Hello declaring 13 with
+ * [RejectCode.ProtocolMismatch], and a rewrite of a v13 Hello down to 12 draws a version-1 signed
+ * `Welcome`, which the v13 joiner refuses.
+ *
+ * ## Version 14 — a hub link proves a persona (personas Task 7.2)
+ *
+ * Nothing a room's joiner sends or reads changes. The wire that changes is a hub link's: a device
+ * dialling a hub as a persona proves its key with a `DeviceProof` that names the persona, then sends
+ * the persona's statements as the link's first frame, before its `MeshHello`, and the hub's
+ * principal for the link carries the persona with the key. The bump records that change on this line,
+ * as every wire change in the personas epic does. It gates nothing on a hub link: a hub link speaks
+ * no admission protocol, and the only version on it is the mesh wire's own. A v13 joiner is still
+ * admitted, and a v14 joiner still meets a v13 host only to be refused with
+ * [RejectCode.ProtocolMismatch], as each bump before it.
+ *
+ * ## Version 15 — a hub tells a persona dialer to back off (personas Task 7.2)
+ *
+ * Again nothing a room's joiner sends or reads changes. A hub proving personas gains a close code,
+ * `Busy` (4503), for a persona link it judged nothing of: one whose proof it refused for holding as
+ * many spent nonces as it can, which closed `PersonaUnproven` (4403) at version 14, and one whose
+ * graph frame came but waited past the hub's deadline for a judgement permit, which closed
+ * `GraphTimeout` (4408). A dialer reads it as "back off and dial again", where 4403 said its persona
+ * failed. Like version 14 it gates nothing on a hub link. A v14 joiner is still admitted.
+ *
+ * ## Version 16 — a hub room presents its chosen id (#3954)
+ *
+ * Again nothing a room's joiner sends or reads changes. A hub link gains control frames, mux frames
+ * with an empty channel name. Each end of a hub link sends one HELLO, `00 01` and a capability
+ * bitset, `00 01 01` at 16: a `MuxClientLoom`'s mux sends its own before its first room frame and
+ * never waits for an answer, and a `MuxServerLoom` answers a HELLO that is a link's first frame once,
+ * before any other frame it sends there. Bit 0 says the client reads a room's chosen id, and the hub
+ * then tells it the id each room presents as before admitting it, so the client presents the hub
+ * under that id rather than under the server's own. A peer older than 16 drops a control frame
+ * unread, and the hub sends none to a client that sent no HELLO, so a room hosted as the server's
+ * own id works with an older client byte for byte as before.
+ *
+ * Later hub features grow the same way: a new capability bit, and a new control type if the feature
+ * needs bytes, sent only to a peer whose HELLO set the bit. Unknown bits, trailing bytes and unknown
+ * types are ignored, never refused, so a v17 peer and a v16 one read each other's HELLO.
+ *
+ * **A client older than 16 is refused by a room hosted as a chosen id.** It cannot say it reads the
+ * room's id, so the hub does not admit it rather than let it credit the room's frames to the wrong id.
+ * The refusal is silent, as an authorizer's is, so an older `SeamRoom` joiner of such a room waits
+ * out its admit deadline, until a later slice of the personas epic sends it a typed refusal on the
+ * room's channel. It is not a link close: the client's other rooms on the same link stay live. That
+ * is a hub-link refusal, not an admission one: like versions 14 and 15, 16 gates nothing at
+ * admission, and an older joiner of any room it reaches is still admitted.
+ *
+ * Every later change to what a joiner must send to be admitted, or must read to be admitted on the
+ * terms its host meant, bumps this line again, and so does each wire change in the personas epic.
+ *
  * ## The limit of this gate, stated plainly
  *
  * The gate lives **host-side**, in `SeamRoom.handleAdmitFrame`. A **pre-#1569 host** has no gate at
@@ -30,13 +263,13 @@ package us.tractat.kuilt.session.admit
  */
 public object ProtocolVersion {
     /** The protocol version this build stamps into every [AdmitMessage.Hello] it sends. */
-    public const val CURRENT: Int = 2
+    public const val CURRENT: Int = 16
 
     /** Oldest declared version this build will admit. */
-    public const val MIN_SUPPORTED: Int = 2
+    public const val MIN_SUPPORTED: Int = 9
 
     /** Newest declared version this build will admit. */
-    public const val MAX_SUPPORTED: Int = 2
+    public const val MAX_SUPPORTED: Int = 16
 
     /**
      * Whether a joiner's declared [version] is one this host can admit.
@@ -46,4 +279,33 @@ public object ProtocolVersion {
      */
     public fun isSupported(version: Int?): Boolean =
         version != null && version in MIN_SUPPORTED..MAX_SUPPORTED
+
+    /**
+     * The first version whose joiner is challenged with the version-2 `Challenge` and answers with the
+     * version-2 `AdmissionProof` (see Version 11 above). An older joiner is challenged with version 1,
+     * the only one it reads.
+     */
+    internal const val SIGNED_PERSONAS: Int = 11
+
+    /** Whether a joiner that declared [version] is challenged with the version-2 `Challenge`. */
+    internal fun challengesV2(version: Int?): Boolean = version != null && version >= SIGNED_PERSONAS
+
+    /**
+     * The first version whose joiner the host sends a signed direct `Welcome`, with its persona
+     * statements beside it (see Version 12 above). An older joiner reads neither.
+     */
+    internal const val SIGNED_WELCOME: Int = 12
+
+    /** Whether a joiner that declared [version] is sent a signed direct `Welcome`. */
+    internal fun signsWelcome(version: Int?): Boolean = version != null && version >= SIGNED_WELCOME
+
+    /**
+     * The first version whose joiner the host sends a version-2 signed `Welcome`, which signs its
+     * outer fields too, and whose joiner keeps a pass naming its persona or issued in a persona's
+     * name (see Version 13 above). A v12 joiner gets version 1 and passes to its key, as itself.
+     */
+    internal const val PERSONA_HOSTS: Int = 13
+
+    /** Whether a joiner that declared [version] is sent a version-2 signed `Welcome` and persona passes. */
+    internal fun personaHosts(version: Int?): Boolean = version != null && version >= PERSONA_HOSTS
 }

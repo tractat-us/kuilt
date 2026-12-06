@@ -51,6 +51,14 @@ import kotlin.time.Duration.Companion.seconds
  * and it is a [PrincipalRoster]: host-verified principals attached to admitted connections (via
  * [us.tractat.kuilt.core.withPrincipal]) are observable per peer, maintained atomically with the
  * link set.
+ *
+ * **A principal vouches for a link, not for a peer id** (#3790). A peer id is whatever a link's
+ * `MeshHello` says, and a second link announcing a live peer's id contends for it in dedup. Its
+ * winner holds the id, and [attestedPrincipals] then names the winner's principal, or none
+ * (#2387). So a link attested as a different principal can take an id over. To refuse that, give
+ * the mesh a [LinkAdmission] that binds an id to the principal it may be announced under; #3781's
+ * key-bound ids make the id itself prove its key. That binding is a mesh's alone: a
+ * [us.tractat.kuilt.core.RoomHubSeam] has no admission hook that sees a principal.
  */
 public interface Mesh : Seam, PrincipalRoster {
     /**
@@ -200,9 +208,6 @@ private const val NONCE_BYTES = 16
 
 /** Length of the leading wire-version field, in bytes. */
 private const val VERSION_BYTES = 1
-
-/** Hex-encode [this] for use in the canonical link-nonce comparison string. */
-private fun ByteArray.toHex(): String = joinToString("") { (it.toInt() and 0xff).toString(16).padStart(2, '0') }
 
 /**
  * A handshaked link: the remote peer, its conn, the canonical link nonce both ends agree on, and
@@ -606,7 +611,7 @@ private suspend fun closeBestEffort(conn: Connection) {
 
 /** Order-independent link identity from the two endpoint nonces — identical on both ends. */
 private fun canonicalLinkNonce(a: ByteArray, b: ByteArray): String {
-    val (lo, hi) = listOf(a.toHex(), b.toHex()).sorted()
+    val (lo, hi) = listOf(a.toHexString(), b.toHexString()).sorted()
     return "$lo:$hi"
 }
 
@@ -947,6 +952,12 @@ private class MeshSeam(
      * produces a drain has already put the loser in [draining], so from the instant this returns the
      * loser's frames are attributed and bypass the ordering hold, while [links] — the one map the
      * send path reads — names only the winner.
+     *
+     * Whichever link wins, the roster names its principal, **whatever principal the other carried**,
+     * and the winner may carry none. Nothing here checks that the two links were authenticated as the same
+     * principal: the mesh trusts its authenticator's mapping of an id to a link, so a second attested
+     * principal that announces a live peer's id can take it over (#3790). The binding is the
+     * [LinkAdmission]'s to make, before this lottery; see [Mesh].
      */
     private fun admitOrReject(link: Link): Admission = lock.withLock {
         if (state.value is SeamState.Torn) return@withLock Admission.Refused

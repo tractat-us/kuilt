@@ -1,22 +1,28 @@
 package us.tractat.kuilt.heddle
 
-import kotlinx.atomicfu.locks.reentrantLock
-import kotlinx.atomicfu.locks.withLock
+import io.github.oshai.kotlinlogging.KotlinLogging
+import kotlinx.coroutines.CoroutineName
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
-import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.yield
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.cbor.Cbor
 import us.tractat.kuilt.core.NamedMux
 import us.tractat.kuilt.core.PeerId
+import us.tractat.kuilt.core.PumpVerdict
 import us.tractat.kuilt.core.Seam
+import us.tractat.kuilt.core.SeamState
 import us.tractat.kuilt.core.Swatch
+import us.tractat.kuilt.core.pumpIn
 import us.tractat.kuilt.core.runCatchingCancellable
 import us.tractat.kuilt.crdt.EphemeralMap
 import us.tractat.kuilt.crdt.EphemeralMapTracker
@@ -27,8 +33,12 @@ import us.tractat.kuilt.liveness.HeartbeatPartitionDetector
 import us.tractat.kuilt.liveness.PartitionEvent
 import us.tractat.kuilt.quilter.MonotonicMillis
 import us.tractat.kuilt.quilter.Quilter
+import kotlin.concurrent.Volatile
 import kotlin.jvm.JvmInline
+import kotlin.time.Duration
 import kotlin.time.Instant
+
+private val logger = KotlinLogging.logger("us.tractat.kuilt.heddle.HeddleNode")
 
 /** Identity of one local reservation — a leaf earmark awaiting completion (design §4.4). */
 @JvmInline
@@ -64,9 +74,10 @@ public value class ReservationId internal constructor(public val value: String)
  *
  * The node is correct under a genuinely multi-threaded dispatcher. Its local mutable
  * state — the reservation table, per-leaf earmarks, the self demand slot, and the demand
- * clock — is guarded by one [reentrantLock][kotlinx.atomicfu.locks.reentrantLock] (no
- * suspend call is made while it is held; the [Quilter] mutators it calls under the lock
- * are synchronous). The replicated ledger and the demand tracker each carry their own
+ * clock — is guarded by one reentrant lock of the node's own (no suspend call is made while it
+ * is held; the [Quilter] mutators it calls under the lock are synchronous). A ledger write
+ * under it is published only once its outermost hold lets go, so no collector of [ledger]
+ * runs under it (#4128). The replicated ledger and the demand tracker each carry their own
  * synchronization. There is **no** `limitedParallelism(1)` confinement.
  *
  * Construct via [heddleStatic] (design §9); the constructor is internal.
@@ -81,6 +92,14 @@ public class HeddleNode internal constructor(
     public val self: ReplicaId,
     initialLedger: EntitlementLedger,
     private val clock: () -> Instant,
+    /**
+     * The monotonic time the ledger's [Quilter] times peer eviction, the dominated-digest backstop and
+     * its stale-digest skip on. Kept apart from [clock], the wall clock the demand board and the
+     * liveness detectors read: a wall clock can step, and a step would move those Quilter decisions
+     * with it (#3623). Required here so every internal caller chooses; the public front doors default
+     * it to [MonotonicMillis.System].
+     */
+    replicationClock: MonotonicMillis,
     private val config: HeddleConfig,
     /**
      * A per-process-boot **epoch** that seeds the high bits of this peer's demand-board clock,
@@ -95,6 +114,13 @@ public class HeddleNode internal constructor(
      */
     epoch: Long,
 ) : FairShareExecution {
+    init {
+        // First, so nothing has been launched on the scope when it throws. A replicated ledger never
+        // holds a fold (design §5.5); every ledger a peer sends is refused with one, by
+        // [ReplicatedLedgerSerializer], and this is the same rule for the one this node starts from.
+        require(!initialLedger.hasForgotten()) { "a replicated ledger never carries forgotten edges: forgetting is one writer's act" }
+    }
+
     // ── channels over the one physical seam (byte-frugal String namespace) ──────────
     private val peersFlow: StateFlow<Set<PeerId>> = seam.peers
     private val mux = NamedMux(seam, scope)
@@ -102,15 +128,19 @@ public class HeddleNode internal constructor(
     private val demandSeam: Seam = mux.channel(DEMAND_CHANNEL)
     private val livenessSeam: Seam = mux.channel(LIVENESS_CHANNEL)
 
-    private val ledgerQuilter: Quilter<EntitlementLedger> = Quilter(
-        seam = ledgerSeam,
-        initial = initialLedger,
-        valueSerializer = EntitlementLedger.serializer(),
-        scope = scope,
-        replica = self,
-        config = config.quilter,
-        clock = MonotonicMillis { clock().toEpochMilliseconds() },
-        random = config.random,
+    private val ledgerReplicator = LedgerReplicator(
+        Quilter(
+            seam = ledgerSeam,
+            initial = initialLedger,
+            valueSerializer = ReplicatedLedgerSerializer,
+            scope = scope,
+            replica = self,
+            config = config.quilter,
+            clock = replicationClock,
+            // The only reader of [HeddleConfig.random] in a node, so its one seeded generator is never
+            // drawn from under two different locks.
+            random = config.random,
+        ),
     )
 
     /**
@@ -119,7 +149,7 @@ public class HeddleNode internal constructor(
      * / [validate][EntitlementLedger.validate] off the latest value; collect the flow to
      * observe convergence.
      */
-    public val ledger: StateFlow<EntitlementLedger> get() = ledgerQuilter.state
+    public val ledger: StateFlow<EntitlementLedger> get() = ledgerReplicator.state
 
     // ── demand board: an EphemeralMap broadcast best-effort, aged out by local time ──
     private val demandSerializer = EphemeralMap.serializer(DemandBoard.serializer())
@@ -134,7 +164,9 @@ public class HeddleNode internal constructor(
     private val _partitionEvents = MutableSharedFlow<PartitionEvent>(extraBufferCapacity = 64)
 
     /**
-     * Peer-liveness signals as they are detected (design §8.1). A
+     * Peer-liveness signals as the node applies them (design §8.1). An event is announced only
+     * after [unreachable] reflects it, and an event from a detector that no longer watches its
+     * peer is never announced (#3672). A
      * [PartitionEvent.PeerUnresponsive] is a recoverable partition; a
      * [PartitionEvent.PeerLost] is a crash. **The node takes no ledger action on either**
      * — stranding a crashed peer's holdings is the safe choice (a wrong reclaim is an
@@ -142,13 +174,62 @@ public class HeddleNode internal constructor(
      */
     public val partitionEvents: Flow<PartitionEvent> get() = _partitionEvents.asSharedFlow()
 
-    private val _unreachable = MutableStateFlow<Set<ReplicaId>>(emptySet())
+    /**
+     * Who is unreachable as the node holds it, versioned: changed only under [lock], and published
+     * to [unreachable] once [lock] lets go ([NodeLock]; #4165).
+     */
+    private var unreachableNow = Versioned(0L, emptySet<ReplicaId>())
 
-    /** Peers currently flagged unresponsive or lost by the liveness detectors. */
-    public val unreachable: StateFlow<Set<ReplicaId>> get() = _unreachable.asStateFlow()
+    /** What [unreachable] shows: written only by [lock]'s publication, keeping the higher version. */
+    private val unreachablePublished = MutableStateFlow(unreachableNow)
+
+    private val unreachableView: StateFlow<Set<ReplicaId>> = VersionedValue(unreachablePublished)
+
+    /**
+     * Peers currently flagged unresponsive or lost by the liveness detectors. Published once the
+     * node's lock lets go, so a collector an update resumes inline runs holding no lock of the node's
+     * (#4165).
+     */
+    public val unreachable: StateFlow<Set<ReplicaId>> get() = unreachableView
+
+    /** Whether a hold of the node's lock wrote the ledger since the last publication took it. Under [lock]. */
+    private var ledgerWritten = false
+
+    /** Has the next publication of [lock] publish the ledger. Fails outside [lock]. */
+    private fun markLedgerWritten() {
+        lock.checkHeld()
+        ledgerWritten = true
+    }
+
+    /** Moves who is unreachable to [next], published once [lock] lets go. Fails outside [lock]. */
+    private fun moveUnreachable(next: Set<ReplicaId>) {
+        lock.checkHeld()
+        unreachableNow = unreachableNow.moveTo(next)
+    }
 
     // ── local mutable state (single-lock guarded) ───────────────────────────────────
-    private val lock = reentrantLock()
+    private val lock = NodeLock(
+        snapshot = {
+            val wrote = ledgerWritten
+            ledgerWritten = false
+            NodePublication(ledgerWritten = wrote, unreachable = unreachableNow)
+        },
+        publish = { publication ->
+            if (publication.ledgerWritten) {
+                beforeLedgerPublishForTest?.invoke()
+                ledgerReplicator.publish()
+            }
+            unreachablePublished.publishNewer(publication.unreachable)
+        },
+    )
+
+    /**
+     * Runs on the thread that lets go of the node's outermost hold after a ledger write, before it
+     * publishes: the window in which [HeddleNode.ledger] lags what the node holds (#4128).
+     */
+    @Volatile
+    internal var beforeLedgerPublishForTest: (() -> Unit)? = null
+
     private val reservations = HashMap<ReservationId, Reservation>()
     private val earmarks = HashMap<GroupId, Long>()
     private val selfDemand = HashMap<AttachmentId, Demand>()
@@ -161,22 +242,18 @@ public class HeddleNode internal constructor(
     private val detectors = HashMap<PeerId, HeartbeatPartitionDetector>()
 
     /**
-     * The §10.6 wake clamps this peer has computed, and the demanding-state each was derived
-     * from (design §7.2; issue #1695). Both are keyed by attachment id across the whole tree and
-     * are **scheduler-local** — never replicated, never in the ledger: a divergent offset
-     * reorders one peer's grants but can never create entitlement. Written and read only under
-     * [lock], from [settleJoiners]/[policyEdges].
-     *
-     * [demandingObserved] is what makes the clamp an *edge* detector rather than a level one:
-     * `false` means this peer has seen the child not competing, so the next round in which it
-     * competes is a wake. An id that is *absent* has never been observed and is therefore never
-     * treated as a wake — a first observation carries no evidence the child was ever idle, and
-     * forfeiting a deficit accrued under some other peer's scheduling would be a penalty this
-     * peer has no standing to impose. Seating a genuinely new generation is the seat bump's job
-     * ([settleJoiners]), not the clamp's.
+     * The scheduler: the policy loop, the seat bump and the §10.6 wake clamps, with the clamp state
+     * it keeps between rounds (design §7.2; issues #1695, #1752). Not thread-safe by itself, so it
+     * is called only under [lock].
      */
-    private val wakeOffsets = HashMap<AttachmentId, Rational>()
-    private val demandingObserved = HashMap<AttachmentId, Boolean>()
+    private val allocator = FairShareAllocator(self, config.policy)
+
+    /** The allocator's view of [ledgerReplicator]: it reads the converged ledger and writes through it. */
+    private val ledgerCell = object : LedgerCell {
+        override val current: EntitlementLedger get() = ledgerReplicator.current
+        override fun mutateOrSkip(transform: (EntitlementLedger) -> Patch<EntitlementLedger>?): Boolean =
+            ledgerReplicator.mutateOrSkip(transform)
+    }
 
     /**
      * Peers whose detector reached the terminal [PartitionEvent.PeerLost] state — the only ones a
@@ -186,11 +263,13 @@ public class HeddleNode internal constructor(
     private val lostPeers = HashSet<ReplicaId>()
 
     /**
-     * Edges this peer has been told, through the committed control log, that it must never author a
-     * slot on again — the §6.2 step-2 barrier mark ([quiesceLocally]). **Local, in-memory, and
-     * deliberately not replicated:** it is a promise this incarnation made, and a restart replays the
-     * log to restore it before the boot gate lets any mutator run
-     * (`GovernedHeddleNode.isWritable`, relocation design §6.5 residual 3).
+     * Edges this peer must never author a slot on again. On a governed node the committed control
+     * log says so — the §6.2 step-2 barrier mark ([quiesceLocally]). On a static node this peer
+     * marks them itself, once [reconcileOwn] has drained its own rows there. **Local, in-memory, and
+     * deliberately not replicated:** it is a promise this incarnation made. A governed restart
+     * replays the log to restore it before the boot gate lets any mutator run
+     * (`GovernedHeddleNode.isWritable`, relocation design §6.5 residual 3). A static restart loses it,
+     * together with every reservation that could have needed it.
      *
      * Written and read only under [lock], which is what makes the mark atomic with respect to
      * [complete] — the whole defeat of the barrier-vs-completion race.
@@ -208,25 +287,18 @@ public class HeddleNode internal constructor(
      */
     private val bufferedCharges = ArrayList<BufferedCharge>()
 
+    /**
+     * The callers suspended in [awaitReserve], one first-in-first-out queue per leaf; a leaf with no
+     * waiter has no entry. A waiter stays queued until its own call ends, so the head of a queue is
+     * always the caller whose turn it is. Under [lock].
+     */
+    private val waiters = HashMap<GroupId, ArrayDeque<Waiter>>()
+
+    /** The node's scope's job, or `null` for a scope that has none and so can never be cancelled. */
+    private val scopeJob: Job? = scope.coroutineContext[Job]
+
     private val selfPeer = PeerId(self.value)
     private val scopeRef = scope
-
-    init {
-        // Demand board: single-collect our channel, fold each frame into the local TTL tracker.
-        scope.launch {
-            demandSeam.incoming.collect { swatch ->
-                val update = runCatchingCancellable {
-                    Cbor.decodeFromByteArray(demandSerializer, swatch.toByteArray())
-                }.getOrNull() ?: return@collect
-                lock.withLock { demandTracker.received(update) }
-            }
-        }
-        // Liveness: single-collect the liveness channel; fan out to per-peer detectors.
-        scope.launch { livenessSeam.incoming.collect { rawLiveness.emit(it) } }
-        scope.launch {
-            peersFlow.collect { peers -> reconcileDetectors(peers) }
-        }
-    }
 
     // ─────────────────────────────────────────────────────────────────────────────
     // Topology — the strict-drain lifecycle transitions, applied through the Quilter so
@@ -253,19 +325,144 @@ public class HeddleNode internal constructor(
      *
      * **The record carries no seat** (issue #1752), so nothing about *when* it is prepared decides
      * where the child starts competing: [schedule]'s seat bump writes the [Gauge] at the front the
-     * edge is actually joining, on every peer that still sees it unseated.
+     * edge is actually joining, on every peer that grants at the parent while it still sees it
+     * unseated.
+     *
+     * **A weight a pick cannot do arithmetic on is refused** (#3353): `false` when [record]'s weight,
+     * alone under its parent, would put a product a pick forms out of `Long`, or is too fine for one
+     * full lease (any denominator above 30,719 is, at any lease size), as
+     * [GovernedHeddleNode.prepare][GovernedHeddleNode.prepare] answers a
+     * [ControlConflict.WeightBudget].
      */
     public fun prepare(record: AttachmentRecord): Boolean =
-        applyIfPresent { it.prepare(record) }
+        applyIfPresent { if (weightFitsTheBudget(record.weight)) it.prepare(record) else null }
 
-    /** Open delegation across [edge] ([EntitlementLedger.activate]); returns whether it applied. */
-    public fun activate(edge: AttachmentId): Boolean = applyIfPresent { it.activate(edge) }
+    /**
+     * Open delegation across [edge] ([EntitlementLedger.activate]); returns whether it applied.
+     *
+     * `false` as well when [edge]'s weight, beside the children already active at its parent on
+     * this peer's view, would put a product a pick forms out of `Long`, or make the set too fine for
+     * one full lease (#3353). The view is local:
+     * a sibling another peer activated concurrently is not in it, which is why only the governed
+     * path's log order makes this check the same on every peer.
+     */
+    public fun activate(edge: AttachmentId): Boolean =
+        applyIfPresent { if (it.activationFitsTheBudget(edge)) it.activate(edge) else null }
 
     /** Stop new delegation across [edge] ([EntitlementLedger.close]); returns whether it applied. */
     public fun close(edge: AttachmentId): Boolean = applyIfPresent { it.close(edge) }
 
-    /** Retire a drained [edge] ([EntitlementLedger.retire]); returns whether it applied. */
+    /**
+     * Retire a drained [edge] ([EntitlementLedger.retire]); returns whether it applied. A CLOSING
+     * edge with nothing outstanding retires, and so does a PREPARED one that carries no history
+     * (#3198), without a close first, so its child never has a second live inbound edge.
+     *
+     * **One proposer per edge, as for [prepare].** The check reads this peer's view only. If
+     * another peer [activate]s the edge concurrently and delegates down it before this retire
+     * reaches it, the lifecycle register's join is RETIRED with units outstanding on the edge: a
+     * [LedgerConflict.ClosureViolation], and the units stranded off the live lineage. A
+     * `close` here followed by this `retire` has the same race today, against a delegation
+     * another peer made before the close reached it. Nothing on this ungoverned path serializes
+     * the two, so one peer decides an edge's lifecycle. The governed path does serialize them,
+     * and [GovernedHeddleNode.retire][GovernedHeddleNode.retire] stays CLOSING-only in log order.
+     */
     public fun retire(edge: AttachmentId): Boolean = applyIfPresent { it.retire(edge) }
+
+    /**
+     * Re-home **this peer's own** share of what [child]'s retired inbound edges carried onto its live
+     * inbound edge, so a reweight of an internal group does not leave [child]'s holdings negative
+     * (#3649). Each peer calls it for itself, as it calls [schedule]. Once every peer that spent
+     * through the old edge has, the ledger validates clean.
+     *
+     * **Why every peer can call it on its own: one writer per row.** Every counter slot of the
+     * ledger is keyed by the replica that writes it, and on a static node that replica is its only
+     * writer: there is no control plane to write the relocation families. The move reads only
+     * `self`'s base slots on the retired edges and writes only `self`-keyed slots: it drains `self`'s
+     * slots on the old edges and credits `self`'s relocation slots on the live one. Two peers' moves
+     * touch disjoint slots and join without conflict, in any order and across a partition, and no
+     * peer derives another's row from a gossip view of it. `HeddleNodeReconcileOwnPropertyTest`
+     * pins that on three peers.
+     *
+     * **Read, publish, then mark, in one locked section.** Once the move is published, or found
+     * already made, the retired edges are marked locally unwritable, the mark the governed barrier
+     * uses. A reservation captured across one and completed afterwards then charges the live edge
+     * instead of the drained one. No completion can run between the read and the mark, because both
+     * hold the node lock. A refused move marks nothing.
+     *
+     * **A restart forgets the marks, and every reservation with them,** so nothing left after it can
+     * charge a retired edge. What a restart can break is the read. A static node boots from its mint
+     * and recovers its own earlier writes by anti-entropy, so a restarted peer that calls this before
+     * they have come back reads stale finals and moves too little. The writes that arrive later sit
+     * on the drained edge and the ledger stays in conflict. This is the cross-incarnation gap of the
+     * relocation design, §6.5 residual 2, on the static path; `HeddleNodeReconcileOwnTest` pins what
+     * it leaves.
+     *
+     * Every retired edge into [child] must hang off the live edge's parent, because a move conserves
+     * only within one parent; otherwise nothing moves and the answer is
+     * [ReconcileOwnOutcome.CrossParent]. Calling it again is harmless and answers
+     * [ReconcileOwnOutcome.NothingToRepair].
+     *
+     * [GovernedHeddleNode] does not expose this: there every relocation goes through the control
+     * log, with [GovernedHeddleNode.reconcile].
+     *
+     * @sample us.tractat.kuilt.heddle.sampleReconcileOwn
+     */
+    public fun reconcileOwn(child: GroupId): ReconcileOwnOutcome = lock.withLock {
+        // Flush first: a buffered charge waiting for a live edge may still cross an edge of this
+        // strand that is not yet marked, and the finals read below must include it.
+        flushBufferedCharges()
+        var decision: OwnRelocation? = null
+        ledgerReplicator.mutateOrSkip { s -> ownRelocation(s, child).also { decision = it }.patch }
+        val made = checkNotNull(decision) { "mutateOrSkip ran no transform" }
+        // Under the lock still, so no completion runs between the read above and this mark.
+        if (made.outcome is ReconcileOwnOutcome.Repaired || made.outcome == ReconcileOwnOutcome.NothingToRepair) {
+            quiescedEdges += made.strand
+        }
+        made.outcome
+    }
+
+    /** What [ownRelocation] decided: the answer, the patch to publish if any, and the strand it read. */
+    private class OwnRelocation(
+        val outcome: ReconcileOwnOutcome,
+        val patch: Patch<EntitlementLedger>? = null,
+        val strand: List<AttachmentId> = emptyList(),
+    )
+
+    /** [reconcileOwn]'s decision on [s], a pure read: it marks nothing and writes nothing. */
+    private fun ownRelocation(s: EntitlementLedger, child: GroupId): OwnRelocation {
+        val retired = s.retiredInboundEdges(child).sorted()
+        if (retired.isEmpty()) return OwnRelocation(ReconcileOwnOutcome.NoRetiredEdge)
+        val liveEdges = s.liveInboundEdges(child)
+        val live = when (liveEdges.size) {
+            0 -> return OwnRelocation(ReconcileOwnOutcome.NoLiveEdge)
+            1 -> liveEdges.single()
+            else -> return OwnRelocation(ReconcileOwnOutcome.TwoLiveEdges(liveEdges))
+        }
+        // `liveInboundEdges` keeps only an edge whose record names the child, so the record is there.
+        val liveParent = checkNotNull(s.record(live)) { "live edge $live has no record" }.parent
+        // So does `retiredInboundEdges`. Any retired edge from another parent refuses the whole move,
+        // as the governed reconcile does, so `NothingToRepair` never hides a strand left standing.
+        val foreign = retired
+            .associateWith { e -> checkNotNull(s.record(e)) { "retired edge $e has no record" }.parent }
+            .filterValues { it != liveParent }
+        if (foreign.isNotEmpty()) return OwnRelocation(ReconcileOwnOutcome.CrossParent(liveParent, foreign))
+        val finals = retired.associateWith { edge -> mapOf(self to s.baseFinalsOn(edge, self)) }
+        return when (val move = s.relocationPatch(live, finals)) {
+            is Relocation.Moved -> {
+                val moved = move.patch
+                fun delta(family: CounterFamily): Long = moved.storedSlot(family, live, self) - s.storedSlot(family, live, self)
+                val repaired = ReconcileOwnOutcome.Repaired(
+                    onto = live,
+                    from = retired,
+                    credit = delta(CounterFamily.ISSUED_RELOC_IN),
+                    spent = delta(CounterFamily.LEAF_RELOC_IN) + delta(CounterFamily.ROLLUP_RELOC_IN),
+                )
+                OwnRelocation(repaired, Patch(moved), retired)
+            }
+            Relocation.Nothing -> OwnRelocation(ReconcileOwnOutcome.NothingToRepair, strand = retired)
+            is Relocation.Refused -> OwnRelocation(ReconcileOwnOutcome.Refused(move.reason))
+        }
+    }
 
     /**
      * The sink the H5 [HeddleControlPlane] uses to **publish an already-approved** control patch
@@ -274,14 +471,23 @@ public class HeddleNode internal constructor(
      * this only replicates a patch the log already ordered and admitted, so a rejected act never
      * reaches the Quilter. Applied under the node lock, keeping lock ordering uniform with
      * [schedule]/[applyIfPresent]. `internal` — only [heddleGoverned] wires it.
+     *
+     * The control plane writes holding its control lock, so [ControlLedgerSink.write] publishes
+     * nothing ([NodeLock.withLockDeferred]), and [ControlLedgerSink.publish], which the control plane
+     * calls once it has let its lock go, publishes the write (#4165). So the ledger's collectors run
+     * with no lock held here too.
      */
-    internal fun asControlSink(): ControlLedgerSink = ControlLedgerSink { patch ->
-        lock.withLock {
-            ledgerQuilter.mutate { patch }
+    internal fun asControlSink(): ControlLedgerSink = object : ControlLedgerSink {
+        override fun write(patch: Patch<EntitlementLedger>) = lock.withLockDeferred {
+            ledgerReplicator.mutate(patch)
             // An Activate published here may be exactly the live inbound generation a buffered
             // charge was waiting for (§6.2 step 2.1), so retry them while the lock is already held.
             flushBufferedCharges()
         }
+
+        // Marked written whatever the writes left: another thread's hold may have taken the mark
+        // and not yet published, and this call must not return before its writes show.
+        override fun publish() = lock.withLock { markLedgerWritten() }
     }
 
     /**
@@ -303,13 +509,17 @@ public class HeddleNode internal constructor(
      */
     internal fun asBarrierSink(): ControlBarrierSink = ControlBarrierSink { edge -> quiesceLocally(edge) }
 
-    /** [asBarrierSink]'s body: mark, then read, atomically with respect to every local mutator. */
-    private fun quiesceLocally(edge: AttachmentId): SlotFinals = lock.withLock {
+    /**
+     * [asBarrierSink]'s body: mark, then read, atomically with respect to every local mutator. The
+     * control plane calls it holding its lock, so a charge it re-homes publishes nothing here: the
+     * control plane's [ControlLedgerSink.publish] publishes it once the apply lets go (#4165).
+     */
+    private fun quiesceLocally(edge: AttachmentId): SlotFinals = lock.withLockDeferred {
         quiescedEdges += edge
         // Any charge already buffered may now re-home differently; retry before declaring finals so
         // the declaration covers everything this peer has actually written.
         flushBufferedCharges()
-        ledger.value.baseFinalsOn(edge, self)
+        ledgerReplicator.current.baseFinalsOn(edge, self)
     }
 
     /**
@@ -324,9 +534,19 @@ public class HeddleNode internal constructor(
     // ─────────────────────────────────────────────────────────────────────────────
     // Scheduling — one or more EEVDF allocation rounds at [parent], delegating this
     // peer's holdings down toward demanding children. Pure and bounded: each grant
-    // reduces this peer's holdings at [parent], so the loop terminates. Returns the
-    // number of quanta delegated.
+    // reduces this peer's holdings at [parent], so the loop terminates. Answers a
+    // ScheduleOutcome: what was delegated, or why nothing could be.
     // ─────────────────────────────────────────────────────────────────────────────
+
+    /**
+     * The parents whose last [schedule] answered [ScheduleOutcome.WeightBudget], so the warning
+     * fires once per transition into that state rather than on every call. Under [lock].
+     */
+    private val overBudgetParents = HashSet<GroupId>()
+
+    /** How many times [schedule] has warned of a parent entering the weight-budget state: a test's witness. */
+    internal var weightBudgetWarningsForTest: Int = 0
+        private set
 
     /**
      * Run allocation rounds at [parent] until nothing more can be delegated: build the
@@ -335,40 +555,81 @@ public class HeddleNode internal constructor(
      * round (design §7.3). A bad local decision only misplaces entitlement — it can never
      * create any, so partitioned peers may schedule divergently and still converge on heal.
      *
-     * @return the count of grants applied this call.
+     * The rounds are [FairShareAllocator.schedule]'s; this node supplies the replicated ledger,
+     * the live demand board, and this peer's **earmark at [parent]**. Units reserved at [parent]
+     * (as a leaf) via [reserve] must not be delegated down [parent]'s children, or a later
+     * [complete] — which charges the captured path *ungated*, relying on the earmark to have kept
+     * the units — would overspend and drive holdings negative (the "one unforgivable failure",
+     * design §10.1/§10.7). This is the only holdings-reducing path the node exposes (there is no
+     * public `delegate`/`transfer`), so that subtraction closes the leak entirely. The earmark is
+     * read once, under [lock], which [reserve] and [complete] also hold, so it cannot move during
+     * the rounds.
+     *
+     * **Nothing rebases a busy parent** (#3472). Each child's position is stored wide and only ever
+     * counts up from the edge's start, and a pick orders it wide. The position ceiling is where the
+     * ledger's virtual-time reads stop being exact, and only those: a long-running parent passes
+     * it, and its picks are unaffected. [boundMetrics] reports the peak effective position as a
+     * fraction of its ceiling. A weight set so fine that one full lease could carry a child past
+     * its ceiling is refused before it is active ([prepare], [activate]), and no grant is larger
+     * than [LocalHeddle.MAX_RESERVATION], the lease that limit is sized for (#3353).
+     *
+     * A long-idle child that comes back demanding to a node that never saw it idle, after a restart,
+     * is clamped as a waker, the restart rule (design §7.2): to the front, past it by what its edge
+     * still has outstanding, so the grants it holds unspent stay counted as its service (#3721). No
+     * position refuses a pick: a pick orders the full 128-bit position, however many schedulers
+     * granted it at once. A refused call writes nothing and leaves the wake clamps as they were, and
+     * a call with nothing to grant writes nothing either ([FairShareAllocator.schedule]).
+     *
+     * @return [ScheduleOutcome.Delegated] with the count of grants applied this call,
+     *   [ScheduleOutcome.NothingToDelegate] when none was,
+     *   [ScheduleOutcome.WeightBudget] when [parent]'s children cannot be ordered, or
+     *   [ScheduleOutcome.LifetimeExhausted] when the first grant would carry its edge's effective
+     *   issuance past the lifetime watermark on this peer's view (#3475): nothing is published, and
+     *   a refusal met after grants answers `Delegated` and keeps them, so the next call answers it.
+     *   Never [GateClosed]: a static node has no write gate. `complete` charges at most what was
+     *   reserved, so only a grant moves the lifetime counters, and this node checks each grant on
+     *   its own view. Partitioned peers that grant one edge before their writes merge can carry
+     *   the merged issuance past the watermark: their unmerged grants are absorbed while those on
+     *   one edge total at most [LocalHeddle.LIFETIME_HEADROOM], and past `Long` the merged sum
+     *   throws when read, never wraps. A grant here is bounded by the quantum and the holdings it
+     *   is drawn from, not by [LocalHeddle.MAX_RESERVATION], so the headroom is a total, not a
+     *   count of grants.
+     *
+     * A parent that starts answering [ScheduleOutcome.WeightBudget] is also logged, once, at
+     * `warn`, naming its active edges and their weights, so a caller that discards the outcome
+     * still sees it. It logs again only after some call there answers anything else.
      */
-    public fun schedule(parent: GroupId): Int = lock.withLock {
-        // §7.2/§10.6/#1752 first: seat the newborns and clamp the wakers, against one front over
-        // the set neither of them is in, *before* anyone is served — so a joiner meets the front it
-        // is rejoining rather than one it helped set.
-        settleJoiners(parent)
-        var grants = 0
-        while (grants < MAX_ROUNDS_PER_CALL) {
-            // One pick, inside the Quilter's lock, on the state the grant lands on. Nothing
-            // delegable ⇒ mutateOrSkip publishes nothing and answers false (#2090). This used to
-            // peek on `ledger.value` first, solely so a barren round would not enter the Quilter
-            // and broadcast an empty delta — which meant running the policy twice per grant, the
-            // peek deciding against a state an inbound delta may already have moved past.
-            val applied = ledgerQuilter.mutateOrSkip { s ->
-                pickOne(s, parent)?.let { grant -> s.delegate(self, grant.attachment, grant.amount) }
+    public fun schedule(parent: GroupId): ScheduleOutcome = lock.withLock {
+        val outcome = allocator.schedule(parent, ledgerCell, earmarked = earmarks[parent] ?: 0L, demand = ::liveDemand)
+            .toScheduleOutcome()
+        if (outcome !is ScheduleOutcome.WeightBudget) {
+            overBudgetParents.remove(parent)
+        } else if (overBudgetParents.add(parent)) {
+            weightBudgetWarningsForTest++
+            val s = ledgerReplicator.current
+            val edges = s.activeChildren(parent).joinToString { c -> "${c.attachment.value} (${s.record(c.attachment)?.weight})" }
+            logger.warn {
+                "heddle: no pick at ${parent.value} can be computed, its active children's weights put a " +
+                    "pick's sums out of Long or are too fine for one full lease; nothing is delegated there " +
+                    "until one closes. Active: $edges"
             }
-            if (!applied) break
-            grants++
         }
-        grants
+        outcome
     }
 
     /**
      * [parent]'s **current virtual time** `V` on this peer (design §7.2; issue #1688) — a
      * **diagnostic** read of this view's front. `null` when [parent] has no active children in
-     * *this peer's view* and there is therefore no front to take.
+     * *this peer's view* and there is therefore no front to take, and `null` too when their
+     * weights fail the weight budget, where [schedule] answers
+     * [ScheduleOutcome.WeightBudget].
      *
      * **Nothing has to be done with this value any more, and that is the point** (issue #1752).
      * It used to be the number a caller rounded into a newborn's record, which made a local
      * reading of a possibly-partial view into every peer's permanent fact — a `null` was then
      * genuinely dangerous, because "no children" and "this peer has not merged the children yet"
      * wear one face and only the first licenses seating at the origin (#1713). Seating is now
-     * [schedule]'s [settleJoiners] bump into the replicated [Gauge], written by every peer that
+     * [schedule]'s seat bump into the replicated [Gauge], written by every peer that grants while it
      * still sees an edge unseated and resolved by `max`, so a low reading is absorbed rather than
      * frozen and there is nothing here to get irrecoverably wrong.
      *
@@ -378,8 +639,13 @@ public class HeddleNode internal constructor(
      *
      * @see prepare for the divergence hazard of two peers preparing one id on the ungoverned path.
      */
+    @Deprecated("A Rational read sticks at the ceiling once nothing rebases (design §7.1); read parentVirtualTimeWide(parent), a VirtualTime, instead.", ReplaceWith("parentVirtualTimeWide(parent)"))
     public fun parentVirtualTime(parent: GroupId): Rational? =
-        lock.withLock { HeddlePolicy.front(policyEdges(ledger.value, parent)) }
+        lock.withLock { @Suppress("DEPRECATION") allocator.virtualTime(ledgerReplicator.current, parent, demand = ::liveDemand) }
+
+    /** [parentVirtualTime] as a [VirtualTime], exact and never held (design §7.1). */
+    public fun parentVirtualTimeWide(parent: GroupId): VirtualTime? =
+        lock.withLock { allocator.virtualTimeWide(ledgerReplicator.current, parent, demand = ::liveDemand) }
 
     /**
      * The current §8.2 bound metrics at [parent], from the merged ledger, the roster (live
@@ -388,13 +654,22 @@ public class HeddleNode internal constructor(
      */
     public fun boundMetrics(parent: GroupId): BoundMetrics {
         val s = ledger.value
+        var peak = 0.0
         val demanding = lock.withLock {
             val live = demandTracker.live()
+            // Under the lock: the peak reads the allocator's wake clamps, which only the lock guards.
+            peak = allocator.peakPositionFraction(s, parent)
             s.activeChildren(parent)
                 .mapNotNullTo(HashSet()) { c -> c.attachment.takeIf { foldDemand(live, it).targetOutstanding > 0L } }
         }
-        return BoundMetrics.at(s, parent, roster(), demanding, config)
+        return BoundMetrics.at(s, parent, roster(), demanding, config, peakPositionFraction = peak)
     }
+
+    /**
+     * This node's scheduler-local wake memory, a copy: a test's witness that two peers saw different
+     * idle-and-return sightings while their ledgers converged (#3376).
+     */
+    internal val allocatorMemoryForTest: AllocatorMemory get() = lock.withLock { allocator.memory }
 
     // ─────────────────────────────────────────────────────────────────────────────
     // Reservations — leaf earmark → completion, with local single-writer idempotence.
@@ -404,29 +679,392 @@ public class HeddleNode internal constructor(
      * Earmark up to [maximumCost] service units against this peer's holdings at leaf
      * [leaf], returning [ReserveOutcome.Reserved] with a [ReservationId] to complete against,
      * or [ReserveOutcome.NoHoldings] if the peer's *available* holdings (holdings minus
-     * outstanding earmarks) at [leaf] cannot cover it — or [leaf] is not a reservable leaf.
+     * outstanding earmarks) at [leaf] cannot cover it — or [leaf] is not a reservable leaf: it has an
+     * ACTIVE child edge ([EntitlementLedger.isLeaf]), or its lineage is quarantined.
      * A static node has no write gate, so it never answers [GateClosed]. The earmark is **local state, not replicated** (design §4.4): the reserved
      * units simply stay `outstanding` on the leaf edge until spent, which the accounting
      * already charges. A crashed peer strands its earmarks (design §8.1).
+     *
+     * **It never jumps a queue.** While an [awaitReserve] waits at [leaf], this answers
+     * [ReserveOutcome.NoHoldings] whatever is available, so a stream of small reserves cannot starve
+     * the larger request at the head of the line: a reserve is a waiter that will not wait.
      */
     override fun reserve(leaf: GroupId, maximumCost: Long): ReserveOutcome {
         require(maximumCost > 0L) { "maximumCost must be positive, was $maximumCost" }
         return lock.withLock {
-            val s = ledger.value
-            // Reject a non-leaf group up front (else every completion would throw), and
-            // capture the entitlement path NOW, while the topology is valid (design §4.4):
-            // the completion charges these exact captured edges, never a later recompute.
-            if (!s.isLeaf(leaf)) return@withLock ReserveOutcome.NoHoldings
-            // quarantined lineage → refuse
-            val captured = s.lineageOf(leaf) ?: return@withLock ReserveOutcome.NoHoldings
-            if (captured.isEmpty()) return@withLock ReserveOutcome.NoHoldings // a root leaf has no edge to charge
-            val available = s.holdings(leaf, self) - (earmarks[leaf] ?: 0L)
-            if (available < maximumCost) return@withLock ReserveOutcome.NoHoldings
-            val id = ReservationId("$self#${reservationSeq++}")
-            reservations[id] = Reservation(leaf, maximumCost, captured)
-            earmarks[leaf] = (earmarks[leaf] ?: 0L) + maximumCost
-            ReserveOutcome.Reserved(id)
+            if (leaf in waiters) return@withLock ReserveOutcome.NoHoldings
+            when (val attempt = attempt(leaf, maximumCost)) {
+                is Attempt.Taken -> ReserveOutcome.Reserved(attempt.id)
+                Attempt.Short, is Attempt.Refused -> ReserveOutcome.NoHoldings
+            }
         }
+    }
+
+    /**
+     * Take an earmark of [maximumCost] at [leaf] on the current ledger, or say why not: the group
+     * cannot be reserved against at all, or it can and its available holdings fall short. The one
+     * place a reservation is made: [reserve] calls it when nobody waits at [leaf], and an
+     * [awaitReserve] caller calls it on its own coroutine when it is the head of [leaf]'s queue.
+     * Always under [lock].
+     */
+    private fun attempt(leaf: GroupId, maximumCost: Long): Attempt {
+        val s = ledgerReplicator.current
+        // Reject a group with an ACTIVE child up front: its holdings are the allocator's to
+        // hand down (`schedule`), and work reserved there would bypass the split. This is the
+        // predicate `spend` gates on, and it is false exactly when `activeChildren` (the
+        // allocator's descent) is non-empty, so the two cannot disagree (#3191). Then
+        // capture the entitlement path NOW, while the topology is valid (design §4.4):
+        // the completion charges these exact captured edges, never a later recompute.
+        if (!s.isLeaf(leaf)) return Attempt.Refused(AwaitReserveOutcome.Reason.HasActiveChildren)
+        // quarantined lineage → refuse
+        val captured = s.lineageOf(leaf) ?: return Attempt.Refused(AwaitReserveOutcome.Reason.NoLiveLineage)
+        // no inbound edge to charge: the root, or a group this peer has not heard of
+        if (captured.isEmpty()) return Attempt.Refused(AwaitReserveOutcome.Reason.NoInboundEdge)
+        val available = s.holdings(leaf, self) - (earmarks[leaf] ?: 0L)
+        if (available < maximumCost) return Attempt.Short
+        val id = ReservationId("$self#${reservationSeq++}")
+        reservations[id] = Reservation(leaf, maximumCost, captured)
+        earmarks[leaf] = (earmarks[leaf] ?: 0L) + maximumCost
+        return Attempt.Taken(id)
+    }
+
+    /** What [attempt] found. */
+    private sealed interface Attempt {
+        class Taken(val id: ReservationId) : Attempt
+        object Short : Attempt
+        class Refused(val reason: AwaitReserveOutcome.Reason) : Attempt
+    }
+
+    /**
+     * Wait for holdings at [leaf], earmark [maximumCost] there, run [block] with the reservation's
+     * id, and settle it once [block] ends. Answers [ReservationResult.Ran] with what [block] returned,
+     * or, without running it, what [awaitReserve] answers instead of a reservation. **Prefer it to
+     * [awaitReserve]:** the node holds the id for the block's whole life, so no cancel and no timeout
+     * anywhere around the call can drop a reservation it made.
+     *
+     * [block] completes the reservation with what the work cost ([complete]), or cancels it
+     * ([cancel]) when the work never ran. One still open when [block] ends, by returning, throwing or
+     * being cancelled, is completed here at the whole [maximumCost], and the throwable or the
+     * cancellation goes on to the caller: a block cannot run work and then dodge its charge by
+     * failing, as `FairSharePool.withSlot` in `:kuilt-heddle-coroutines` charges a block that fails. Settling twice is a no-op, so one that [block] settled, at any cost or by a
+     * cancel, is charged only what [block] said. That last charge never suspends, so it runs from a
+     * cancelled caller too. It can throw: on a node whose seam has torn the replicator refuses the
+     * charge with [IllegalStateException], which then replaces the block's own throwable.
+     *
+     * It is the timed form with no bound, and never answers [TimedReserveOutcome.TimedOut].
+     *
+     * @throws IllegalArgumentException when [maximumCost] is not positive, before anything waits.
+     * @throws IllegalStateException from the charge that settles the id, on a node whose seam has
+     *   torn.
+     * @sample us.tractat.kuilt.heddle.sampleWithReservation
+     */
+    public suspend fun <T> withReservation(leaf: GroupId, maximumCost: Long, block: suspend (ReservationId) -> T): ReservationResult<T> =
+        when (val result = withReservation(leaf, maximumCost, Duration.INFINITE, block)) {
+            is ReservationResult -> result
+            TimedReserveOutcome.TimedOut -> error("an unbounded withReservation timed out")
+        }
+
+    /**
+     * [withReservation] that waits at most [timeout] for the reservation: [TimedReserveOutcome.TimedOut]
+     * when it passes with nothing taken, and [block] never runs. The timeout bounds the wait only, as
+     * the timed [awaitReserve]'s does; [block] runs for as long as it takes.
+     *
+     * @throws IllegalArgumentException when [maximumCost] is not positive, before anything waits.
+     * @throws IllegalStateException from the charge that settles the id, on a node whose seam has
+     *   torn.
+     * @sample us.tractat.kuilt.heddle.sampleWithReservationFor
+     */
+    public suspend fun <T> withReservation(
+        leaf: GroupId,
+        maximumCost: Long,
+        timeout: Duration,
+        block: suspend (ReservationId) -> T,
+    ): TimedReservationResult<T> {
+        // No suspension between the wait returning and the `try`, so a cancel cannot land between them.
+        val id = when (val outcome = awaitReserve(leaf, maximumCost, timeout)) {
+            is ReserveOutcome.Reserved -> outcome.id
+            TimedReserveOutcome.TimedOut -> return TimedReserveOutcome.TimedOut
+            is AwaitReserveOutcome.Unreservable -> return outcome
+            AwaitReserveOutcome.NodeClosed -> return AwaitReserveOutcome.NodeClosed
+        }
+        return settling(id, maximumCost, block)
+    }
+
+    /** Run [block] with reservation [id] and settle it at [maximumCost] if [block] did not: both nodes' [withReservation]. */
+    internal suspend fun <T> settling(id: ReservationId, maximumCost: Long, block: suspend (ReservationId) -> T): ReservationResult.Ran<T> {
+        // No catch and no NonCancellable: complete never suspends, so it runs even once cancelled.
+        try {
+            return ReservationResult.Ran(block(id))
+        } finally {
+            complete(id, maximumCost)
+        }
+    }
+
+    /**
+     * Suspend until this peer can earmark [maximumCost] at leaf [leaf], and answer
+     * [ReserveOutcome.Reserved] with the id to [complete] or [cancel], as [reserve] does. Where
+     * [reserve] answers `NoHoldings` and leaves the caller to poll, this waits. It is the timed
+     * form with no bound, so everything said there holds here, and it never answers
+     * [TimedReserveOutcome.TimedOut].
+     *
+     * The caller owns the id it is handed, and a cancel can drop it on the way back to the caller
+     * (see the timed form). [withReservation] owns it instead, and is the safe default.
+     *
+     * @throws IllegalArgumentException when [maximumCost] is not positive, before anything waits.
+     * @sample us.tractat.kuilt.heddle.sampleAwaitReserve
+     */
+    public suspend fun awaitReserve(leaf: GroupId, maximumCost: Long): AwaitReserveOutcome =
+        when (val outcome = awaitReserve(leaf, maximumCost, Duration.INFINITE)) {
+            is AwaitReserveOutcome -> outcome
+            TimedReserveOutcome.TimedOut -> error("an unbounded awaitReserve timed out")
+        }
+
+    /**
+     * Wait at most [timeout] until this peer can earmark [maximumCost] at leaf [leaf], and answer
+     * [ReserveOutcome.Reserved] with the id to [complete] or [cancel], or
+     * [TimedReserveOutcome.TimedOut] once [timeout] has passed with nothing taken. A [timeout] of
+     * zero or less never waits: it tries once when nobody waits at [leaf], and answers `TimedOut`
+     * untried when someone does, since trying would jump their queue.
+     *
+     * **It waits, then reserves.** The caller queues, suspends until something may have freed
+     * holdings, and then makes the reservation itself, on its own coroutine, the same way [reserve]
+     * does; if the holdings still fall short it waits again. Nothing reserves on a waiter's behalf,
+     * so a reservation can only ever be handed to the caller that made it, and the timeout bounds
+     * only the waiting: it is never in force while the reservation is made.
+     *
+     * **What wakes it.** The [ledger] changing: this peer's own [schedule] delegating down to
+     * [leaf], or a merge bringing in a delegation this peer had not seen, as when a restarted peer's
+     * earlier writes come back by anti-entropy. Another peer's [schedule] never raises this peer's
+     * holdings, since each peer delegates only its own. And a local [complete] or [cancel] releasing
+     * an earmark at [leaf], which the ledger never shows.
+     *
+     * **First come, first served at one leaf.** The waiters at [leaf] form one queue, and only its
+     * head tries to reserve: while the head's request cannot be covered, nobody behind it is, however
+     * small, and [reserve] answers `NoHoldings` there too. A waiter leaves the queue only when its call
+     * ends, so the head keeps its turn from the moment it is woken until it has tried; a head that
+     * leaves, by reserving, timing out, failing or being cancelled, wakes the waiter behind it.
+     * Waiters at different leaves do not wait on one another.
+     *
+     * **When it does not wait.** It answers [AwaitReserveOutcome.Unreservable] when [leaf] cannot be
+     * reserved against as this peer sees the tree: it has an active child, no live lineage
+     * (quarantined, or its edge not active yet), or no inbound edge at all (the root, or a group
+     * this peer has not heard of yet). A queued waiter is answered the same once it is the head and
+     * the tree has changed under it. It answers [AwaitReserveOutcome.NodeClosed] once the node's
+     * scope is cancelled or the seam under it tears. A request larger than this leaf will ever hold
+     * is not refused: it waits, and holds up the queue behind it, so size requests to what the tree
+     * hands down.
+     *
+     * **A reservation can be dropped after this returns.** The call itself drops nothing: a cancelled
+     * waiter leaves the queue before it has reserved anything, and a reservation is returned with no
+     * suspension after it is made. But the caller's code between this return and the line that keeps
+     * the id may suspend, and a cancel landing there drops the id, which then stays earmarked for
+     * good. Every scope boundary that resumes the caller is such a point: `withContext` onto another
+     * dispatcher, `async { … }.await()`, and `withTimeoutOrNull` or `withTimeout` around the call,
+     * whose own timeout can also fire there. A `try`/`finally` in the caller that cancels the id it
+     * got does not help, since the id never reached it. [withReservation] has none of these points,
+     * so use it unless the id must outlive a block; otherwise keep the id from inside the boundary,
+     * as `sampleAwaitReserveWithin` does.
+     *
+     * **No reservation is made under a writer's lock.** A write to the ledger, this node's own or a
+     * merge from another peer, is published only once it has let go of the node's lock and the
+     * replicator's (#4128), and a governed node's control-plane write only once it has let go of the
+     * control lock too (#4165). So a collector of [ledger] that a write resumes, and every wake that
+     * collector sends, runs with no lock held, on any dispatcher. A woken waiter also yields
+     * before it reserves, so on a dispatcher that dispatches, or an immediate one such as
+     * `Dispatchers.Main.immediate`, it never runs inside another call either. On
+     * `Dispatchers.Unconfined` or `UnconfinedTestDispatcher` it can: a waiter, or a fresh call from a
+     * collector of [ledger], is answered inside the call whose write woke it, after that write has let
+     * go of every lock. The timer runs on the node's scope, so [timeout] is measured by that scope's
+     * dispatcher, and it is cancelled when the call ends.
+     *
+     * No cross-peer limit: two peers' waiters at one leaf each wait on their own holdings, and a
+     * concurrency ceiling across peers is not something this node keeps.
+     *
+     * @throws IllegalArgumentException when [maximumCost] is not positive, before anything waits.
+     * @sample us.tractat.kuilt.heddle.sampleAwaitReserveFor
+     * @sample us.tractat.kuilt.heddle.sampleAwaitReserveWithin
+     */
+    public suspend fun awaitReserve(leaf: GroupId, maximumCost: Long, timeout: Duration): TimedReserveOutcome =
+        when (val outcome = awaitReserve(leaf, maximumCost, timeout) { GateReading.Open }) {
+            is TimedReserveOutcome -> outcome
+            is GateClosed -> error("a static HeddleNode has no write gate, yet awaitReserve answered $outcome")
+        }
+
+    /**
+     * The one wait behind both nodes' [awaitReserve]: the static node's with a [gate] that is always
+     * open, a governed node's with its write gate. [gate] is read under [lock] on every try, after the
+     * node-closed check: [GateReading.NotYet] waits as a short leaf does, and [GateReading.Shut]
+     * answers any woken waiter, head or not, so with [gateMoved] it drains the whole queue.
+     */
+    internal suspend fun awaitReserve(
+        leaf: GroupId,
+        maximumCost: Long,
+        timeout: Duration,
+        gate: () -> GateReading,
+    ): GovernedTimedReserveOutcome {
+        require(maximumCost > 0L) { "maximumCost must be positive, was $maximumCost" }
+        val waiter = Waiter(leaf, maximumCost)
+        when (val arrival = lock.withLock { arrive(waiter, gate(), expired = !timeout.isPositive()) }) {
+            is Turn.Over -> return arrival.outcome
+            Turn.Wait -> Unit
+        }
+        val timer = if (timeout.isInfinite()) null else expireAfter(waiter, timeout)
+        try {
+            while (true) {
+                waiter.receive()
+                // Off the waker's stack before reserving. A wake sent from a write's caller resumes
+                // this inline on an immediate dispatcher; `yield` dispatches there, so the reservation,
+                // and whatever the caller does with it, runs after that write has returned.
+                yield()
+                when (val turn = lock.withLock { take(waiter, gate()) }) {
+                    is Turn.Over -> {
+                        if (turn.outcome is ReserveOutcome.Reserved) afterReservedForTest?.invoke()
+                        return turn.outcome
+                    }
+                    Turn.Wait -> Unit
+                }
+            }
+        } finally {
+            // Every way out leaves the queue here, so the head's turn passes to the next waiter
+            // whether this call reserved, timed out, threw or was cancelled.
+            timer?.cancel()
+            if (lock.withLock { leave(waiter) }) reservableMayHaveChanged(waiter.leaf)
+        }
+    }
+
+    /**
+     * Called in [awaitReserve] after a waiter's try has reserved and before the call returns: a test
+     * opens the window between the two there, with no lock held.
+     */
+    internal var afterReservedForTest: (() -> Unit)? = null
+
+    /** Which of the node's lock and the replicator's this thread holds, as `node=… replicator=…`: a test's witness. */
+    internal val locksHeldForTest: String
+        get() = "node=${lock.isHeldByThisThread()} replicator=${ledgerReplicator.isLockHeldByThisThread()}"
+
+    /** How many callers wait in [awaitReserve] on this node: a test's witness. */
+    internal val waitersForTest: Int get() = lock.withLock { waiters.values.sumOf { it.size } }
+
+    /**
+     * Turns on the replicator's publication oracle ([Quilter.checkEveryPublication]) for a test on
+     * real threads, where the node's dispatcher leaves it off (#4128).
+     */
+    internal fun checkEveryLedgerPublicationForTest(onCheck: (isTheJoin: Boolean) -> Unit) =
+        ledgerReplicator.checkEveryPublication(onCheck)
+
+    /**
+     * Whether nothing will serve a wait any more: the node's scope is cancelled, or the seam the ledger
+     * rides has torn, after which the replicator closes itself and no write reaches the ledger. Each
+     * signal wakes every waiter once it holds ([wakeEveryWaiter]), and is true before that wake, so a
+     * waiter queued before it is woken and one arriving after it is answered. Under [lock].
+     */
+    private fun nodeClosed(): Boolean = scopeJob?.isActive == false || ledgerSeam.state.value is SeamState.Torn
+
+    /**
+     * A new caller: answered at once when the node is closed, when nobody waits at its leaf and the
+     * leaf can answer now, or when its timeout has already passed; queued otherwise. Under [lock].
+     */
+    private fun arrive(waiter: Waiter, gate: GateReading, expired: Boolean): Turn {
+        if (nodeClosed()) return Turn.Over(AwaitReserveOutcome.NodeClosed)
+        if (gate is GateReading.Shut) return Turn.Over(gate.answer)
+        if (gate == GateReading.Open && waiter.leaf !in waiters) {
+            when (val attempt = attempt(waiter.leaf, waiter.maximumCost)) {
+                is Attempt.Taken -> return Turn.Over(ReserveOutcome.Reserved(attempt.id))
+                is Attempt.Refused -> return Turn.Over(AwaitReserveOutcome.Unreservable(waiter.leaf, attempt.reason))
+                Attempt.Short -> Unit
+            }
+        }
+        if (expired) return Turn.Over(TimedReserveOutcome.TimedOut)
+        waiters.getOrPut(waiter.leaf) { ArrayDeque() }.addLast(waiter)
+        return Turn.Wait
+    }
+
+    /**
+     * A woken waiter's try: at the head of its queue it reserves, as [reserve] would; behind the head
+     * it only notices that it has timed out. It does not leave the queue, which its call's `finally`
+     * does. Under [lock].
+     */
+    private fun take(waiter: Waiter, gate: GateReading): Turn {
+        if (nodeClosed()) return Turn.Over(AwaitReserveOutcome.NodeClosed)
+        if (gate is GateReading.Shut) return Turn.Over(gate.answer)
+        if (gate == GateReading.Open && waiters[waiter.leaf]?.firstOrNull() === waiter) {
+            when (val attempt = attempt(waiter.leaf, waiter.maximumCost)) {
+                is Attempt.Taken -> return Turn.Over(ReserveOutcome.Reserved(attempt.id))
+                is Attempt.Refused -> return Turn.Over(AwaitReserveOutcome.Unreservable(waiter.leaf, attempt.reason))
+                Attempt.Short -> Unit
+            }
+        }
+        return if (waiter.expired) Turn.Over(TimedReserveOutcome.TimedOut) else Turn.Wait
+    }
+
+    /** [waiter] leaves its queue, answering whether it was the head, so the turn has passed on. Under [lock]. */
+    private fun leave(waiter: Waiter): Boolean {
+        val queue = waiters[waiter.leaf] ?: return false
+        val wasHead = queue.firstOrNull() === waiter
+        queue.remove(waiter)
+        if (queue.isEmpty()) waiters.remove(waiter.leaf)
+        return wasHead
+    }
+
+    /**
+     * Something changed that might let a reservation at [leaf] succeed now: wake the head of its queue
+     * to try again. **The one place a retry is raised.** Its callers today are a ledger change (for
+     * every leaf with a waiter), a local [complete] or [cancel] at [leaf], and a head leaving its
+     * queue, which hands the next waiter its turn. It carries no reason, because the woken head only
+     * retries [attempt] and waits again if that still falls short; so a further limit enforced inside
+     * [attempt], such as a ceiling across peers, plugs in by calling this when its own condition eases,
+     * with no change to the queue or the timeout. Called with no lock held, so the wake never runs
+     * inside a write.
+     */
+    private fun reservableMayHaveChanged(leaf: GroupId) {
+        lock.withLock { waiters[leaf]?.firstOrNull() }?.wake()
+    }
+
+    /**
+     * A governed node's write gate moved: raise [reservableMayHaveChanged] at every leaf with a waiter.
+     * A head answered by a shut gate leaves and wakes the next, so the whole queue is answered. With no
+     * lock held.
+     */
+    internal fun gateMoved() {
+        lock.withLock { waiters.keys.toList() }.forEach(::reservableMayHaveChanged)
+    }
+
+    /** Mark [waiter] timed out after [timeout] on the node's scope, and wake it to notice. */
+    private fun expireAfter(waiter: Waiter, timeout: Duration): Job =
+        scopeRef.launch(CoroutineName("heddle.awaitReserve.timeout")) {
+            delay(timeout)
+            lock.withLock { waiter.expired = true }
+            waiter.wake()
+        }
+
+    /** The node has closed ([nodeClosed]): wake every waiter, each of which then answers `NodeClosed`. With no lock held. */
+    private fun wakeEveryWaiter() {
+        lock.withLock { waiters.values.flatten() }.forEach { it.wake() }
+    }
+
+    /**
+     * One caller in [awaitReserve]. Compared by identity, so a waiter that leaves removes only itself.
+     * [wake] is conflated, so a wake sent while the waiter is busy trying is kept for its next wait
+     * rather than lost.
+     */
+    private class Waiter(val leaf: GroupId, val maximumCost: Long) {
+        private val wakes = Channel<Unit>(Channel.CONFLATED)
+
+        /** Whether the waiter's timeout has passed. Under [lock]. */
+        var expired = false
+
+        /** Wake the waiter to look again. Never suspends; sent only with no lock held. */
+        fun wake() {
+            wakes.trySend(Unit)
+        }
+
+        suspend fun receive() = wakes.receive()
+    }
+
+    /** How a turn in [awaitReserve] ended: with an answer, or with more waiting. */
+    private sealed interface Turn {
+        class Over(val outcome: GovernedTimedReserveOutcome) : Turn
+        object Wait : Turn
     }
 
     /**
@@ -446,8 +1084,8 @@ public class HeddleNode internal constructor(
      *
      * **The one exception to "charge the captured path": a quiesced edge** (issue #1693;
      * `heddle-design.md` §10 invariant 4 as weakened by §4.4). If the captured path names an edge
-     * this peer has applied a `Quiesce` for, the charge re-homes to that edge's child's **live**
-     * inbound generation. That is not a rewrite of history — a quiesced edge is drained by
+     * this peer has quiesced — by applying a `Quiesce`, or by draining its own rows there with
+     * [reconcileOwn] — the charge re-homes to that edge's child's **live** inbound generation. That is not a rewrite of history — a quiesced edge is drained by
      * construction, so re-homing the completion is the same conserving move the recovery performs,
      * taken at charge time. Charging the dead edge instead is exactly the straggler that would leave
      * a permanently unclearable per-edge-safety violation on it. If no live inbound exists yet, the
@@ -456,15 +1094,24 @@ public class HeddleNode internal constructor(
      * @throws IllegalArgumentException if [actualCost] is out of range (state untouched).
      */
     override fun complete(id: ReservationId, actualCost: Long) {
-        lock.withLock {
-            val reservation = reservations[id] ?: return
-            require(actualCost in 0L..reservation.maximumCost) {
-                "actualCost $actualCost must be in 0..${reservation.maximumCost}"
+        var released: GroupId? = null
+        try {
+            lock.withLock {
+                val reservation = reservations[id] ?: return
+                require(actualCost in 0L..reservation.maximumCost) {
+                    "actualCost $actualCost must be in 0..${reservation.maximumCost}"
+                }
+                if (actualCost > 0L) charge(reservation.capturedPath, actualCost)
+                reservations.remove(id)
+                earmarks[reservation.leaf] = (earmarks[reservation.leaf] ?: 0L) - reservation.maximumCost
+                released = reservation.leaf
+                flushBufferedCharges()
             }
-            if (actualCost > 0L) charge(reservation.capturedPath, actualCost)
-            reservations.remove(id)
-            earmarks[reservation.leaf] = (earmarks[reservation.leaf] ?: 0L) - reservation.maximumCost
-            flushBufferedCharges()
+        } finally {
+            // The released earmark is the one change the ledger never shows (#3559), raised once the
+            // lock is let go, so a waiter never runs inside this call; and raised even when a buffered
+            // charge's retry throws after the release, or the waiter would sleep on a freed earmark.
+            released?.let(::reservableMayHaveChanged)
         }
     }
 
@@ -473,14 +1120,14 @@ public class HeddleNode internal constructor(
      * re-home has nowhere to land yet. Always called under [lock].
      */
     private fun charge(capturedPath: List<AttachmentId>, amount: Long) {
-        val path = rehomedPath(ledger.value, capturedPath)
+        val path = rehomedPath(ledgerReplicator.current, capturedPath)
         if (path == null) {
             bufferedCharges += BufferedCharge(capturedPath, amount)
             return
         }
         // A refusal here is an invariant violation, not an outcome — but it must still not
         // publish anything on its way to the throw (#2090).
-        val charged = ledgerQuilter.mutateOrSkip { s -> s.spendCaptured(self, path, amount) }
+        val charged = ledgerReplicator.mutateOrSkip { s -> s.spendCaptured(self, path, amount) }
         check(charged) { "spendCaptured returned null for captured path $path — charge lost" }
     }
 
@@ -506,17 +1153,27 @@ public class HeddleNode internal constructor(
 
     /**
      * Retry every buffered charge, keeping the ones that still have nowhere to re-home to. Always
-     * called under [lock], from [complete], [quiesceLocally], and the control sink's publish — the
-     * three moments at which a live inbound generation can newly exist for a buffered charge.
+     * called under [lock], from [complete], [quiesceLocally], [reconcileOwn] and the control sink's
+     * write: the moments at which a live inbound generation can newly exist for a buffered charge,
+     * or a strand's finals are about to be read.
      */
     private fun flushBufferedCharges() {
+        beforeFlushForTest?.invoke()
         if (bufferedCharges.isEmpty()) return
         val retry = bufferedCharges.toList()
         bufferedCharges.clear()
         for (pending in retry) charge(pending.capturedPath, pending.amount)
     }
 
-    /** Cancel reservation [id] — a completion charging zero service (design §4.4). */
+    /** Called under [lock] at the start of every [flushBufferedCharges]; a throw rigs a buffered charge's retry failing. */
+    internal var beforeFlushForTest: (() -> Unit)? = null
+
+    /**
+     * Cancel reservation [id] — a completion charging zero service (design §4.4). It is for work
+     * that never ran. Work that held its earmark settles with [complete] at what it cost, however it
+     * ended: a cancel of work that ran is charged nothing, so the service it used is a free ride its
+     * siblings pay for.
+     */
     override fun cancel(id: ReservationId): Unit = complete(id, 0L)
 
     /**
@@ -559,203 +1216,10 @@ public class HeddleNode internal constructor(
     // ─────────────────────────────────────────────────────────────────────────────
 
     /**
-     * Build the policy input at [parent] from [s] + live demand and run one [HeddlePolicy.pick].
-     *
-     * The schedulable holdings subtract this peer's **earmark at [parent]**: units reserved at
-     * [parent] (as a leaf) via [reserve] must not be delegated down [parent]'s children, or a
-     * later [complete] — which charges the captured path *ungated*, relying on the earmark to
-     * have kept the units — would overspend and drive holdings negative (the "one unforgivable
-     * failure", design §10.1/§10.7). This is the only holdings-reducing path the node exposes
-     * (there is no public `delegate`/`transfer`), so this subtraction closes the leak entirely.
-     * Always called under [lock] (both [schedule] call sites hold it), so the [earmarks] read is
-     * race-free.
-     *
-     * **An unseated edge is not a candidate** (issue #1752). [settleJoiners] seats every active
-     * child before the first pick, but it and each pick are separate transactions, and [lock] does
-     * not cover the Quilter's *inbound* merge — so a remote `Activate` can put a fresh, gauge-absent
-     * edge into [s] partway through the loop. Such an edge reads `ev = baseIssued / w = 0`, which
-     * makes it maximally eligible; and if it won, [EntitlementLedger.delegate] would write its
-     * checkpoint at that origin, [EntitlementLedger.seat] would then refuse it forever (a gauge
-     * exists), and the componentwise join could never lift a floor that is already the minimum. One
-     * merge landing at the wrong instant would hand a child permanent lifetime credit. Deferring it
-     * to the next [schedule] costs one round and cannot.
+     * One edge's folded **live** demand, for the allocator. Reads [demandTracker] afresh on every
+     * call, so a slot that has aged out is never served. Always called under [lock].
      */
-    private fun pickOne(s: EntitlementLedger, parent: GroupId): Grant? {
-        val localHoldings = s.holdings(parent, self) - (earmarks[parent] ?: 0L)
-        if (localHoldings <= 0L) return null
-        val edges = policyEdges(s, parent).filter { it.gauge != null }
-        if (edges.isEmpty()) return null
-        return HeddlePolicy.pick(edges, config.policy, localHoldings)
-    }
-
-    /**
-     * The policy's view of [parent]'s active children in [s]: each edge's immutable record, its
-     * parent-facing summary, the folded **live** demand, and this peer's stored §10.6 wake clamp.
-     * An edge whose record has diverged is dropped — the policy refuses inconsistent inputs
-     * rather than schedule against them. Always called under [lock] (the [demandTracker] and
-     * [wakeOffsets] reads need it).
-     */
-    private fun policyEdges(s: EntitlementLedger, parent: GroupId): List<PolicyEdge> {
-        val live = demandTracker.live()
-        return s.activeChildren(parent).mapNotNull { summary ->
-            val record = s.record(summary.attachment) ?: return@mapNotNull null
-            PolicyEdge(
-                record = record,
-                summary = summary,
-                demand = foldDemand(live, summary.attachment),
-                gauge = s.gauge(summary.attachment),
-                baseIssued = s.baseIssuance(summary.attachment),
-                virtualOffset = wakeOffsets[summary.attachment] ?: Rational.ZERO,
-            )
-        }
-    }
-
-    /**
-     * Seat the **newborns** and clamp the **wakers** under [parent] — the two kinds of joiner —
-     * against a single front taken over the set neither of them is in.
-     *
-     * **One front, one exclusion set, and that is the whole point** (issue #1752). Both joiners are
-     * measured against "where the competing set is right now", and each is, in its own way, reading
-     * from further back than that: a newborn carries no [Gauge] and so reads from its own origin,
-     * the furthest back anything can read, while a waker is still carrying the stale virtual service
-     * it slept on and this round's clamp has not been computed yet. Leave *either* in and it drags
-     * the front down to meet itself; leave both in and they average each other's staleness and both
-     * bank the difference. Seating them in two passes over two fronts is the same defect wearing a
-     * schedule: with a runner at `ev = 200` and a waker at `0`, a seat-then-clamp order seats a
-     * newborn at `100` and then clamps the waker to `mean(200, 100) = 150`, when both belong at
-     * `200`. The newborn's share of that is **permanent** — it is frozen into a [Gauge.floor] the
-     * join only ever ratchets up — which is exactly the §10.5 lifetime credit the seat exists to
-     * deny. [HeddlePolicy.front]'s KDoc states the rule; this is the one place that has to honour it.
-     *
-     * **A `null` front means every active child is a joiner**, i.e. nobody is left to be level with,
-     * and the seat bump then writes [Rational.ZERO]. That is not a guess: [EntitlementLedger.seat]
-     * stores `max(front, baseIssued / w)`, so a zero front seats an edge exactly where it already
-     * reads, pinning it without moving it. Pinning is the point — it stops a sibling that happens to
-     * be served first from becoming the front the *others* are then seated behind, which is how a
-     * cohort of newborns would otherwise be split by nothing but pick order. And if this view is
-     * merely stale rather than genuinely empty, the componentwise join repairs it: a better-informed
-     * peer's higher floor wins the `max`, so the low reading is absorbed rather than frozen. A
-     * `null` front leaves the wakers unclamped, which is the same judgement in the other direction —
-     * there is no one to be clamped *to*.
-     *
-     * Called under [lock] from [schedule]; publishes at most one patch.
-     */
-    private fun settleJoiners(parent: GroupId) {
-        val s = ledger.value
-        val edges = policyEdges(s, parent)
-        forgetDepartedChildren(edges, s, parent)
-        if (edges.isEmpty()) return
-
-        val unseated = edges.filter { it.gauge == null }.mapTo(HashSet()) { it.record.id }
-        val wakers = edges
-            .filter { HeddlePolicy.isDemanding(it) && demandingObserved[it.record.id] == false }
-            .mapTo(HashSet()) { it.record.id }
-        val joiners = HashSet(unseated).apply { addAll(wakers) }
-        val front = if (joiners.isEmpty()) null else HeddlePolicy.front(edges, excluding = joiners)
-
-        if (unseated.isNotEmpty()) {
-            val seatAt = front ?: Rational.ZERO
-            ledgerQuilter.mutateOrSkip { state -> seatPatch(state, unseated, seatAt) }
-        }
-        if (front != null) clampWakers(edges, wakers, front)
-        for (edge in edges) demandingObserved[edge.record.id] = HeddlePolicy.isDemanding(edge)
-    }
-
-    /**
-     * One patch seating each of [unseated] at [front]. [EntitlementLedger.seat] refuses an edge that
-     * already carries a gauge, so an id whose seat arrived between the front being read and this
-     * patch being built is simply skipped rather than re-seated.
-     */
-    private fun seatPatch(
-        s: EntitlementLedger,
-        unseated: Set<AttachmentId>,
-        front: Rational,
-    ): Patch<EntitlementLedger>? {
-        var seated: EntitlementLedger? = null
-        for (id in unseated.sorted()) {
-            val patch = s.seat(id, front) ?: continue
-            seated = seated?.piece(patch.delta) ?: patch.delta
-        }
-        return seated?.let(::Patch)
-    }
-
-    /**
-     * Forget the clamp state of edges that have left [parent]'s active set. Entries for other
-     * parents are untouched — both maps are keyed by attachment id across the whole tree.
-     */
-    private fun forgetDepartedChildren(edges: List<PolicyEdge>, s: EntitlementLedger, parent: GroupId) {
-        val present = edges.mapTo(HashSet()) { it.record.id }
-        val departed = demandingObserved.keys.filterTo(HashSet()) { id ->
-            id !in present && s.record(id)?.parent == parent
-        }
-        demandingObserved.keys.removeAll(departed)
-        wakeOffsets.keys.removeAll(departed)
-    }
-
-    /**
-     * Enforce §10.6 — "no unlimited idle credit" — for [parent]'s children (issue #1695).
-     *
-     * Every child that this peer has previously observed **not** competing and that competes now
-     * has crossed the idle→demand edge the design §7.2 clamp is defined on. Each such waker is
-     * clamped forward to [HeddlePolicy.front] — the front of the set it is rejoining — so it
-     * re-enters level with the children that kept running instead of spending the whole idle
-     * interval in one burst. The clamp is a *forward* offset only: it can never advance a child's
-     * turn, only give one up.
-     *
-     * All wakers are excluded from the front together, not just each from its own: two siblings
-     * waking in the same round would otherwise average each other's stale virtual service into
-     * the front and both keep the credit. A `null` front means nothing survived the exclusion —
-     * every **active** child under [parent] is a waker, so nobody ran ahead of anybody and there
-     * is nothing to clamp to. Surviving children that are merely *idle* do not produce a `null`:
-     * [HeddlePolicy.front] falls back to the maximum effective virtual service across them, the
-     * bound that can only ever give a turn up (§7.2).
-     *
-     * **The stored offset is joined with `max`, never replaced** (issue #1714). [HeddlePolicy.front]
-     * is a weighted mean over whoever is competing *right now*, and that mean is not monotone
-     * across wake cycles: a child that woke into a busy front, ran, and slept again can re-wake
-     * beside a starved sibling and compute a *smaller* offset than the one it is already carrying
-     * — handing back credit the earlier clamp forfeited and dropping its effective virtual service.
-     * Joining keeps the promise made two paragraphs up (a forward offset can only give a turn up)
-     * across every wake, and it is the same invariant CFS/EEVDF hold by materialising vruntime so
-     * it never decreases. The join is a high-water mark, not a sum, so a long-lived child cannot
-     * accumulate an unbounded penalty; and the one-directional stance of §10.5 — credit forbidden,
-     * a sliver of penalty merely undesirable — is what makes keeping the larger offset the safe
-     * side when the front genuinely regresses. Nothing else lowers a stored offset: an edge is
-     * forgotten only when it leaves the active set, which
-     * [EntitlementLedger.activate][EntitlementLedger.activate] makes permanent (closure dominance,
-     * §10.10), so a cleared clamp can never come back to an edge that will compete again.
-     *
-     * The demanding state is sampled **once per scheduling round, at entry**, before any grant
-     * lands. Sampling again after the loop would mark a child that its own grants had just
-     * satisfied as "idle", making the next round a spurious wake for it.
-     *
-     * **§10.6 is therefore enforced only modulo that sampling** (issue #1715). §7.2 defines the
-     * clamp on an idle→demand *event* this peer has actually observed, and sampling once per
-     * [schedule] entry cannot see a window that opens and closes between two samples.
-     * Single-peer that is exactly right: the front moves only on this peer's own grants, all of
-     * which land after the entry sample, so an idle interval between rounds banks nothing. The
-     * escape is multi-peer — a child may idle and re-demand between this peer's rounds while
-     * *another* peer's grants advance its siblings, so this peer sees demanding→demanding and does
-     * not clamp. Accepted by design: the resulting catch-up burst is capped by this peer's holdings
-     * and the §8.2 caps, any peer that did observe the window clamps independently, and wake
-     * offsets are scheduler-local anyway, so divergence between peers is already tolerated.
-     *
-     * Called under [lock] from [schedule].
-     */
-    private fun clampWakers(edges: List<PolicyEdge>, wakers: Set<AttachmentId>, front: Rational) {
-        for (edge in edges) {
-            if (edge.record.id !in wakers) continue
-            val computed = HeddlePolicy.wakeOffset(
-                front = front,
-                vRaw = HeddlePolicy.virtualService(edge),
-                weight = edge.record.weight,
-                sleeperCredit = config.policy.sleeperCredit,
-            )
-            // Join, never replace: the front is not monotone across wake cycles (#1714).
-            val carried = wakeOffsets[edge.record.id] ?: Rational.ZERO
-            wakeOffsets[edge.record.id] = Rational.max(carried, computed)
-        }
-    }
+    private fun liveDemand(edge: AttachmentId): Demand = foldDemand(demandTracker.live(), edge)
 
     /** Fold the live slots' demand for [edge] by taking the most optimistic appetite (design §6). */
     private fun foldDemand(live: Map<ReplicaId, DemandBoard>, edge: AttachmentId): Demand {
@@ -784,7 +1248,49 @@ public class HeddleNode internal constructor(
      * there, once.
      */
     private fun applyIfPresent(op: (EntitlementLedger) -> Patch<EntitlementLedger>?): Boolean =
-        lock.withLock { ledgerQuilter.mutateOrSkip(op) }
+        lock.withLock { ledgerReplicator.mutateOrSkip(op) }
+
+    /**
+     * The node's only handle on its [Quilter]. The replicator is private to this class, so no code in
+     * the node can write the ledger except through [mutate] and [mutateOrSkip], and each runs under
+     * [lock] and then the replicator's lock, and publishes nothing there: it marks [lock] dirty, and
+     * [lock] publishes once its outermost hold lets go ([NodeLock]; #4128). So a collector of the
+     * ledger that a write resumes runs with neither lock held, on any dispatcher, and a new writer
+     * cannot publish under [lock], since it has no other way in. A governed node's control plane
+     * writes holding its own lock too, so its writes publish once that lock lets go ([asControlSink];
+     * #4165).
+     */
+    private inner class LedgerReplicator(private val quilter: Quilter<EntitlementLedger>) {
+        val state: StateFlow<EntitlementLedger> get() = quilter.state
+
+        /** Whether this thread is inside the replicator's lock: [locksHeldForTest]'s witness. */
+        fun isLockHeldByThisThread(): Boolean = quilter.isLockHeldByThisThread()
+
+        /** [Quilter.checkEveryPublication], for [checkEveryLedgerPublicationForTest]. */
+        fun checkEveryPublication(onCheck: (isTheJoin: Boolean) -> Unit) = quilter.checkEveryPublication(onCheck)
+
+        /**
+         * The ledger with this node's own writes in it, published or not. Read it under [lock], where
+         * [state] can lag a write the same hold made: that write is published only once [lock] lets go.
+         */
+        val current: EntitlementLedger get() = quilter.current
+
+        fun mutate(patch: Patch<EntitlementLedger>): Unit = lock.withLock {
+            markLedgerWritten()
+            quilter.writeWithoutPublishing { quilter.mutate { patch } }
+        }
+
+        fun mutateOrSkip(transform: (EntitlementLedger) -> Patch<EntitlementLedger>?): Boolean = lock.withLock {
+            markLedgerWritten()
+            quilter.writeWithoutPublishing { quilter.mutateOrSkip(transform) }
+        }
+
+        /**
+         * Publishes what this node wrote, and starts the sends it left. With no lock held: neither the
+         * node's nor the replicator's ([NodeLock]), nor a governed node's control lock (#4165).
+         */
+        fun publish(): Unit = quilter.publish()
+    }
 
     /**
      * The replica roster for the §8.2 bound: every peer visible on the seam, plus self, plus
@@ -796,7 +1302,7 @@ public class HeddleNode internal constructor(
     private fun roster(): Set<ReplicaId> {
         val rs = peersFlow.value.mapTo(HashSet()) { ReplicaId(it.value) }
         rs += self
-        rs += _unreachable.value
+        rs += unreachable.value
         return rs
     }
 
@@ -864,29 +1370,79 @@ public class HeddleNode internal constructor(
             )
             detectors[peer] = fresh
             lostPeers -= replica
+            // In the same section as the registration, so a detector's event is judged against
+            // a state that already includes this clear (#3672). Published once the lock lets go.
+            moveUnreachable(unreachableNow.value - replica)
             fresh
         }
-        _unreachable.update { it - replica }
         detector.start(scopeRef)
         scopeRef.launch {
-            detector.events.collect { event ->
-                _partitionEvents.emit(event)
-                applyLivenessEvent(event)
-            }
+            detector.events.collect { event -> onDetectorEvent(event, detector) }
         }
     }
 
-    private fun applyLivenessEvent(event: PartitionEvent) {
+    /**
+     * What the collector of [detector] does with each [event] it takes: apply it, and announce it
+     * on [partitionEvents] only if it was applied. A refused event came from a detector that no
+     * longer watches its peer, so it is not news about the peer.
+     */
+    private suspend fun onDetectorEvent(event: PartitionEvent, detector: HeartbeatPartitionDetector) {
+        if (applyLivenessEvent(event, detector)) _partitionEvents.emit(event)
+    }
+
+    /** The detector now watching [peer], or `null` if none is. */
+    internal fun detectorForTest(peer: PeerId): HeartbeatPartitionDetector? = lock.withLock { detectors[peer] }
+
+    /**
+     * Hand [event] to the node as if [detector]'s collector had taken it: the pair a collector that
+     * lost its thread between taking an event and acting on it would hand over late (#3672).
+     */
+    internal suspend fun handleDetectorEventForTest(event: PartitionEvent, detector: HeartbeatPartitionDetector) =
+        onDetectorEvent(event, detector)
+
+    /**
+     * Runs after the node's locked section about a liveness event and before anything after it:
+     * the point where a collector on a multi-threaded dispatcher can lose its thread (#3672).
+     */
+    internal var afterLivenessDecisionForTest: ((PartitionEvent) -> Unit)? = null
+
+    /**
+     * Apply [event], taken by [detector]'s collector, and say whether it was applied (#3672).
+     *
+     * **One locked section decides all of it**, because each half is a decision about the same
+     * peer. It checks that [detector] still watches the peer, and only then records a Lost peer
+     * and moves [unreachable]. Split, the gap between them let an enrollment land: it saw the
+     * Lost peer, attached a fresh detector and cleared the peer, and the late write then marked it
+     * unreachable behind a healthy detector that, reporting only transitions, would never clear it.
+     *
+     * The check refuses an event from a detector [remonitorOnEnrollment] has replaced. It guards
+     * an ordering the detector's contract allows: a [HeartbeatPartitionDetector] can report
+     * `PeerUnresponsive(TransportClosed)` after its own `PeerLost`, because the two come from
+     * separate jobs, and that event would reach a peer already watched by a new detector. It is
+     * unreachable today only because a [PerPeerLivenessSeam]'s `incoming` never completes, so
+     * the transport-closed report never fires here. [detectors] is written only under [lock],
+     * and [attachDetector] registers a detector before starting it.
+     */
+    private fun applyLivenessEvent(event: PartitionEvent, detector: HeartbeatPartitionDetector): Boolean {
         val r = ReplicaId(event.peerId.value)
-        // Remember the terminal transition: only a Lost peer is eligible for enrollment-driven
-        // re-monitoring, and its detector can never report anything again.
-        if (event is PartitionEvent.PeerLost) lock.withLock { lostPeers += r }
-        _unreachable.update { current ->
-            when (event) {
-                is PartitionEvent.PeerRecovered -> current - r
-                is PartitionEvent.PeerUnresponsive, is PartitionEvent.PeerLost -> current + r
-            }
+        val applied = lock.withLock {
+            if (detectors[event.peerId] !== detector) return@withLock false
+            // Remember the terminal transition: only a Lost peer is eligible for enrollment-driven
+            // re-monitoring, and its detector can never report anything again.
+            if (event is PartitionEvent.PeerLost) lostPeers += r
+            val current = unreachableNow.value
+            // Published once the lock lets go, before this returns, so the event is announced after
+            // [unreachable] shows it (#3672).
+            moveUnreachable(
+                when (event) {
+                    is PartitionEvent.PeerRecovered -> current - r
+                    is PartitionEvent.PeerUnresponsive, is PartitionEvent.PeerLost -> current + r
+                },
+            )
+            true
         }
+        afterLivenessDecisionForTest?.invoke(event)
+        return applied
     }
 
     /**
@@ -916,8 +1472,55 @@ public class HeddleNode internal constructor(
 
         /** NamedMux channel carrying liveness heartbeats (design §8.1). */
         internal const val LIVENESS_CHANNEL: String = "heddle.liveness"
+    }
 
-        /** Hard ceiling on grants per [schedule] call — a safety stop, never reached in practice. */
-        private const val MAX_ROUNDS_PER_CALL: Int = 100_000
+    /** Called in the ledger wake, after its `yield` and before it wakes anyone: a test reads the locks held there. */
+    internal var beforeLedgerWakeForTest: (() -> Unit)? = null
+
+    // Last in the class body, so every field the collectors read is filled before any of them
+    // runs (#2482).
+    init {
+        // Demand board: single-collect our channel, fold each frame into the local TTL tracker.
+        scope.launch {
+            demandSeam.incoming.collect { swatch ->
+                val update = runCatchingCancellable {
+                    Cbor.decodeFromByteArray(demandSerializer, swatch.toByteArray())
+                }.getOrNull() ?: return@collect
+                lock.withLock { demandTracker.received(update) }
+            }
+        }
+        // Liveness: single-collect the liveness channel; fan out to per-peer detectors.
+        scope.launch { livenessSeam.incoming.collect { rawLiveness.emit(it) } }
+        scope.launch {
+            peersFlow.collect { peers -> reconcileDetectors(peers) }
+        }
+        // awaitReserve's ledger wake: a merged delegation, or this peer's own schedule, can cover a
+        // waiting head at any leaf (#3559). Nothing in the body throws; a failure here is the flow's.
+        ledger.pumpIn(
+            scope,
+            onFailure = { half, failure ->
+                logger.error(failure) { "heddle: the awaitReserve ledger wake failed ($half): $failure" }
+                PumpVerdict.CONTINUE
+            },
+            name = "heddle.awaitReserve",
+        ) {
+            // Off the writer's stack first. On an immediate dispatcher (`Dispatchers.Main.immediate`)
+            // a write made on the scope's own thread resumes this collector inline, once the write has
+            // let go of every lock (#4128). `yield` dispatches there, so the wakes go out once the
+            // writer's call has returned, as a woken waiter's own `yield` would also ensure.
+            yield()
+            beforeLedgerWakeForTest?.invoke()
+            lock.withLock { waiters.keys.toList() }.forEach(::reservableMayHaveChanged)
+        }
+        // A torn ledger seam closes the replicator, so nothing will move the ledger again (#3559).
+        scope.launch(CoroutineName("heddle.awaitReserve.torn")) {
+            ledgerSeam.state.first { it is SeamState.Torn }
+            wakeEveryWaiter()
+        }
+        // Last: on a scope already complete the handler runs here, at once.
+        scopeJob?.invokeOnCompletion { wakeEveryWaiter() }
     }
 }
+
+/** What a [HeddleNode]'s lock publishes as its outermost hold lets go ([NodeLock]). */
+private class NodePublication(val ledgerWritten: Boolean, val unreachable: Versioned<Set<ReplicaId>>)

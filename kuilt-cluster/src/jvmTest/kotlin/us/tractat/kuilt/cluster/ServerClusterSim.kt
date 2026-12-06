@@ -1,3 +1,5 @@
+@file:OptIn(us.tractat.kuilt.identity.test.TestOnlyKeyScheme::class)
+
 package us.tractat.kuilt.cluster
 
 import kotlinx.coroutines.Job
@@ -15,16 +17,18 @@ import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
 import us.tractat.kuilt.core.PeerId
+import us.tractat.kuilt.identity.test.fakeDidKey
+import us.tractat.kuilt.quilter.MonotonicMillis
 import us.tractat.kuilt.quilter.QuilterConfig
 import us.tractat.kuilt.raft.ClusterConfig
 import us.tractat.kuilt.raft.NodeId
 import us.tractat.kuilt.raft.RaftNode
 import us.tractat.kuilt.raft.raftNode
 import us.tractat.kuilt.raft.test.MULTI_NODE_SIM_BASE_CONFIG
-import us.tractat.kuilt.raft.test.MULTI_NODE_SIM_SEED
 import us.tractat.kuilt.raft.test.MultiNodeRaftSim
 import us.tractat.kuilt.raft.test.RAFT_SIM_WEDGE_BACKSTOP
 import us.tractat.kuilt.raft.test.dumpOnWedge
+import us.tractat.kuilt.identity.DidKey
 import us.tractat.kuilt.session.LeaveReason
 import us.tractat.kuilt.session.Liveness
 import us.tractat.kuilt.session.Member
@@ -151,14 +155,9 @@ internal fun serverClusterSimTest(
         nodeIds = all,
         scope = this,
         nodeScope = backgroundScope,
-        nodeFactory = { id, transport, storage, childScope ->
-            val config = if (id in voters) voterConfig else voterConfig.copy(learners = setOf(id))
-            childScope.raftNode(
-                config,
-                transport,
-                storage,
-                MULTI_NODE_SIM_BASE_CONFIG.copy(random = Random(MULTI_NODE_SIM_SEED + all.indexOf(id))),
-            )
+        nodeFactory = { start ->
+            val config = if (start.id in voters) voterConfig else voterConfig.copy(learners = setOf(start.id))
+            start.scope.raftNode(config, start.transport, start.storage, MULTI_NODE_SIM_BASE_CONFIG.copy(random = start.random))
         },
     )
     val self = PeerId(voters.first().value)
@@ -174,6 +173,8 @@ internal fun serverClusterSimTest(
             scope = backgroundScope,
             clock = { 0L },
             directoryConfig = QuilterConfig(expectVirtualTime = true),
+            replicationClock = MonotonicMillis { testScheduler.currentTime },
+            replicationRandom = Random(1),
         ),
         serverScope = backgroundScope,
         learnerRemoval = learnerRemoval,
@@ -246,7 +247,7 @@ internal class ControlledRoomHost(
     fun newestRoom(id: NodeId): FakeRoom? = connections[id]?.lastOrNull()?.room
 
     override suspend fun start(onRoom: suspend (Room) -> Unit): Unit = coroutineScope {
-        fun admit(id: NodeId) {
+        suspend fun admit(id: NodeId) {
             val room = roomFor(id)
             val admission = launch {
                 try {
@@ -284,10 +285,15 @@ internal class ControlledRoomHost(
         }
     }
 
+    /** Each node's fake device key, numbered in the order nodes first connect; a node that comes back keeps its key. */
+    private val keys = mutableMapOf<NodeId, DidKey>()
+
+    private fun keyOf(id: NodeId): DidKey = synchronized(keys) { keys.getOrPut(id) { fakeDidKey(keys.size) } }
+
     private fun roomFor(id: NodeId): FakeRoom = FakeRoom(
         selfId = self,
         initialRoster = setOf(
-            Member(PeerId(id.value), MemberIdentity(displayName = id.value, sessionId = id.value), Liveness.Connected),
+            Member(PeerId(id.value), MemberIdentity(displayName = id.value, sessionId = id.value), keyOf(id), Liveness.Connected),
         ),
     )
 

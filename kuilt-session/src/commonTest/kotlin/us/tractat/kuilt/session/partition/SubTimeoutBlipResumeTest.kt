@@ -1,4 +1,4 @@
-@file:OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+@file:OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class, us.tractat.kuilt.identity.test.TestOnlyKeyScheme::class)
 
 package us.tractat.kuilt.session.partition
 
@@ -14,13 +14,20 @@ import us.tractat.kuilt.core.InMemoryLoom
 import us.tractat.kuilt.core.InMemoryTag
 import us.tractat.kuilt.core.Pattern
 import us.tractat.kuilt.core.Rendezvous
+import us.tractat.kuilt.identity.RevocationList
+import us.tractat.kuilt.identity.test.fakeKeyStore
+import us.tractat.kuilt.identity.test.fakePersonaCache
 import us.tractat.kuilt.liveness.HeartbeatConfig
+import us.tractat.kuilt.session.ActAs
+import us.tractat.kuilt.session.AdoptRole
 import us.tractat.kuilt.session.FailureReason
 import us.tractat.kuilt.session.Liveness
 import us.tractat.kuilt.session.MembershipEvent
 import us.tractat.kuilt.session.Room
 import us.tractat.kuilt.session.SeamRoomFactory
 import us.tractat.kuilt.session.SessionRole
+import us.tractat.kuilt.session.admit.AdmissionPolicy
+import us.tractat.kuilt.session.admit.HostAdmission
 import us.tractat.kuilt.test.Direction
 import us.tractat.kuilt.test.FaultySeam
 import us.tractat.kuilt.test.FlakyLifecycleSeam
@@ -119,7 +126,7 @@ class SubTimeoutBlipResumeTest {
     )
 
     @Test
-    fun `a blip shorter than the host timeout completes as a local no-op resume`() =
+    fun `a blip shorter than the host timeout is restored by its re-Hello`() =
         runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
             var nowMs = 0L
             val clock = { Instant.fromEpochMilliseconds(nowMs) }
@@ -130,8 +137,11 @@ class SubTimeoutBlipResumeTest {
             }
 
             val h = blipHarness(clock, fastConfig)
-            val recovered = backgroundScope.async {
-                h.joinerRoom.events.filterIsInstance<MembershipEvent.Recovered>().first()
+            val resumed = backgroundScope.async {
+                h.joinerRoom.events.filterIsInstance<MembershipEvent.Resumed>().first()
+            }
+            val hostResumed = backgroundScope.async {
+                h.hostRoom.events.filterIsInstance<MembershipEvent.Resumed>().first()
             }
             val hostLost = backgroundScope.async {
                 h.joinerRoom.events.filterIsInstance<MembershipEvent.HostLost>().first()
@@ -149,25 +159,24 @@ class SubTimeoutBlipResumeTest {
 
             assertAll(
                 {
-                    assertTrue(
-                        recovered.isCompleted,
-                        "a blip the host never observed must close its own arc with Recovered(hostId)",
+                    // #3159 Task 1.7: the host still held the seat as connected, so the re-Hello's
+                    // Welcome names the membership the joiner held (#3215) and the joiner closes the
+                    // arc as a real resume does. The old dwell closed it with Recovered(hostId); there
+                    // is no dwell any more.
+                    assertEquals(
+                        h.joinerRoom.selfId,
+                        resumed.takeIf { it.isCompleted }?.getCompleted()?.peerId,
+                        "a blip the host never observed is restored by the re-Hello",
                     )
                 },
                 {
-                    // The arc opened on the HOST (Partitioned(hostId) + WindowOpened(hostId)), so an
-                    // edge-keying consumer can only match a closing edge that names the host —
-                    // which Resumed(selfId), the real-resume edge, does not.
-                    assertEquals(
-                        hostId,
-                        recovered.takeIf { it.isCompleted }?.getCompleted()?.peerId,
-                        "the closing edge must name the host the arc opened on",
-                    )
+                    // #3215: Resumed is once per partition, and the host saw none, so it says nothing.
+                    assertFalse(hostResumed.isCompleted, "the host restored a connected seat, which it does not announce")
                 },
                 {
                     // The level, not just the edge: onReconnectStarted pinned the host Partitioned,
                     // and a roster left saying that about a demonstrably reachable host is exactly
-                    // the #1723 failure this callback exists to avoid.
+                    // the #1723 failure.
                     assertEquals(
                         Liveness.Connected,
                         h.joinerRoom.roster.value.single { it.id == hostId }.liveness,
@@ -351,16 +360,20 @@ private suspend fun TestScope.blipHarness(
     val hostLink = FlakyLifecycleSeam(base.weave(Rendezvous.New(Pattern("s"))), backgroundScope)
     val joinerPath = FaultySeam(base.weave(Rendezvous.Existing(InMemoryTag("s"))), backgroundScope)
     val joinerLink = FlakyLifecycleSeam(joinerPath, backgroundScope)
-    val factory = SeamRoomFactory(
+    // One factory per device: the host and the joiner each have their own key.
+    fun device(index: Int) = SeamRoomFactory(
         loom = base,
         scope = backgroundScope,
         clock = clock,
+        deviceKeyStore = fakeKeyStore(index),
+        actAs = { ActAs.Device },
+        deviceId = { "device-$index" },
         heartbeatConfig = config,
     )
-    val hostRoom = factory.adopt(hostLink, SessionRole.Host, memberName = "Host")
-    val joinerRoom = factory.adopt(
+    val hostRoom = device(0).adopt(hostLink, AdoptRole.Host(HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), fakePersonaCache())), memberName = "Host")
+    val joinerRoom = device(1).adopt(
         joinerLink,
-        SessionRole.Joiner,
+        AdoptRole.Joiner,
         memberName = "Joiner",
         reweave = { joinerLink },
     )

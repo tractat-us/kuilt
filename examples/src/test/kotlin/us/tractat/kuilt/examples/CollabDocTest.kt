@@ -18,9 +18,11 @@ import us.tractat.kuilt.crdt.MVRegister
 import us.tractat.kuilt.crdt.ORMap
 import us.tractat.kuilt.crdt.ReplicaId
 import us.tractat.kuilt.crdt.piece
+import us.tractat.kuilt.quilter.MonotonicMillis
 import us.tractat.kuilt.quilter.Quilter
 import us.tractat.kuilt.quilter.QuilterConfig
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
+import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
@@ -62,12 +64,15 @@ class CollabDocTest {
             val seamAlice = loom.host(Pattern("collab-doc"))
             val seamBob = loom.join(InMemoryTag("bob"))
 
+            val virtualTime = MonotonicMillis { testScheduler.currentTime }
             val aliceDoc = Quilter(
                 seamAlice,
                 JsonCrdt.empty(ReplicaId(seamAlice.selfId.value)),
                 JsonCrdt.serializer(),
                 backgroundScope,
                 config = replicatorCfg,
+                clock = virtualTime,
+                random = Random(seed = 1),
             )
             val bobDoc = Quilter(
                 seamBob,
@@ -75,6 +80,8 @@ class CollabDocTest {
                 JsonCrdt.serializer(),
                 backgroundScope,
                 config = replicatorCfg,
+                clock = virtualTime,
+                random = Random(seed = 2),
             )
 
             delay(1) // let collectors subscribe under StandardTestDispatcher
@@ -103,12 +110,15 @@ class CollabDocTest {
             val seamAlice = loom.host(Pattern("nested-doc"))
             val seamBob = loom.join(InMemoryTag("bob"))
 
+            val virtualTime = MonotonicMillis { testScheduler.currentTime }
             val aliceDoc = Quilter(
                 seamAlice,
                 JsonCrdt.empty(ReplicaId(seamAlice.selfId.value)),
                 JsonCrdt.serializer(),
                 backgroundScope,
                 config = replicatorCfg,
+                clock = virtualTime,
+                random = Random(seed = 1),
             )
             val bobDoc = Quilter(
                 seamBob,
@@ -116,6 +126,8 @@ class CollabDocTest {
                 JsonCrdt.serializer(),
                 backgroundScope,
                 config = replicatorCfg,
+                clock = virtualTime,
+                random = Random(seed = 2),
             )
 
             delay(1) // let collectors subscribe under StandardTestDispatcher

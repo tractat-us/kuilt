@@ -54,6 +54,8 @@ if (file("../kuilt").exists()) includeBuild("../kuilt")
 
 When the `kuilt/` directory is absent (CI, temporary worktrees), Gradle falls back to the published artifact automatically. `includeBuild` is only a local development shortcut.
 
+Each kuilt jar names the commit that built it in an `SCM-Revision` manifest line, so with `includeBuild` your JVM tests re-run after every kuilt commit unless each of your projects adds `normalization { runtimeClasspath { metaInf { ignoreAttribute("SCM-Revision") } } }`.
+
 ## Test utilities
 
 These are the two you reach for first when testing code built on kuilt:
@@ -67,5 +69,6 @@ testImplementation("us.tractat.kuilt:kuilt-conformance:VERSION") // SeamConforma
 `kuilt-conformance` includes `SeamConformanceSuite`, which verifies that a `Loom` implementation follows the kuilt contract. See [Connections](fabrics.md) for usage.
 
 Several libraries ship their own test-support module too — `kuilt-raft-test`,
-`kuilt-session-test`, `kuilt-gossip-test`, `kuilt-deal-test` — published on the
-same version line, so the BOM covers them.
+`kuilt-session-test`, `kuilt-gossip-test`, `kuilt-deal-test`, `kuilt-crdt-test` — published on the
+same version line, so the BOM covers them. `kuilt-crdt-test` checks that a shared data type of your
+own ends up the same on every device, whatever order the changes arrive in.

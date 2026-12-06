@@ -46,5 +46,8 @@ class QuilterSamplesRunTest {
     fun quilterSparseDeltaTargetsHolds(): TestResult = sampleQuilterSparseDeltaTargets()
 
     @Test
+    fun forwardDefaultClockHolds(): TestResult = sampleForwardDefaultClock()
+
+    @Test
     fun voteTallyHolds(): TestResult = sampleVoteTally()
 }

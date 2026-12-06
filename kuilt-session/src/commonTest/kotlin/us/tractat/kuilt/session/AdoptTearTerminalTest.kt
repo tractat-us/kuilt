@@ -1,4 +1,4 @@
-@file:OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+@file:OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class, us.tractat.kuilt.identity.test.TestOnlyKeyScheme::class)
 
 package us.tractat.kuilt.session
 
@@ -13,7 +13,12 @@ import us.tractat.kuilt.core.InMemoryLoom
 import us.tractat.kuilt.core.InMemoryTag
 import us.tractat.kuilt.core.Pattern
 import us.tractat.kuilt.core.Rendezvous
+import us.tractat.kuilt.identity.RevocationList
+import us.tractat.kuilt.identity.test.fakeKeyStore
+import us.tractat.kuilt.identity.test.fakePersonaCache
 import us.tractat.kuilt.liveness.HeartbeatConfig
+import us.tractat.kuilt.session.admit.AdmissionPolicy
+import us.tractat.kuilt.session.admit.HostAdmission
 import us.tractat.kuilt.test.FlakyLifecycleLoom
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -102,10 +107,14 @@ class AdoptTearTerminalTest {
             }
 
             val loom = FlakyLifecycleLoom(InMemoryLoom(), backgroundScope)
-            val factory = SeamRoomFactory(
+            // One factory per device: the host and the joiner each have their own key.
+            fun device(index: Int) = SeamRoomFactory(
                 loom = loom,
                 scope = backgroundScope,
                 clock = clock,
+                deviceKeyStore = fakeKeyStore(index),
+                actAs = { ActAs.Device },
+                deviceId = { "device-$index" },
                 heartbeatConfig = fastConfig,
             )
 
@@ -113,8 +122,8 @@ class AdoptTearTerminalTest {
             // current `adopt` overload wires NO reweave.
             val hostSeam = loom.weave(Rendezvous.New(Pattern("s")))
             val joinerSeam = loom.weave(Rendezvous.Existing(InMemoryTag("s")))
-            val hostRoom = factory.adopt(hostSeam, SessionRole.Host, memberName = "Host")
-            val joinerRoom = factory.adopt(joinerSeam, SessionRole.Joiner, memberName = "Joiner")
+            val hostRoom = device(0).adopt(hostSeam, AdoptRole.Host(HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), fakePersonaCache())), memberName = "Host")
+            val joinerRoom = device(1).adopt(joinerSeam, AdoptRole.Joiner, memberName = "Joiner")
 
             hostRoom.roster.first { it.size == 1 }
             joinerRoom.roster.first { it.isNotEmpty() }
@@ -180,19 +189,23 @@ class AdoptTearTerminalTest {
             }
 
             val loom = FlakyLifecycleLoom(InMemoryLoom(), backgroundScope)
-            val factory = SeamRoomFactory(
+            // One factory per device: the host and the joiner each have their own key.
+            fun device(index: Int) = SeamRoomFactory(
                 loom = loom,
                 scope = backgroundScope,
                 clock = clock,
+                deviceKeyStore = fakeKeyStore(index),
+                actAs = { ActAs.Device },
+                deviceId = { "device-$index" },
                 heartbeatConfig = fastConfig,
             )
 
             val hostSeam = loom.weave(Rendezvous.New(Pattern("s")))
             val joinerSeam = loom.weave(Rendezvous.Existing(InMemoryTag("s")))
-            val hostRoom = factory.adopt(hostSeam, SessionRole.Host, memberName = "Host")
+            val hostRoom = device(0).adopt(hostSeam, AdoptRole.Host(HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), fakePersonaCache())), memberName = "Host")
             // The fix: adopt the self-healing seam WITH reweave = { seam }.
             val joinerRoom =
-                factory.adopt(joinerSeam, SessionRole.Joiner, memberName = "Joiner", reweave = { joinerSeam })
+                device(1).adopt(joinerSeam, AdoptRole.Joiner, memberName = "Joiner", reweave = { joinerSeam })
 
             hostRoom.roster.first { it.size == 1 }
             joinerRoom.roster.first { it.isNotEmpty() }
@@ -248,18 +261,22 @@ class AdoptTearTerminalTest {
             }
 
             val loom = FlakyLifecycleLoom(InMemoryLoom(), backgroundScope)
-            val factory = SeamRoomFactory(
+            // One factory per device: the host and the joiner each have their own key.
+            fun device(index: Int) = SeamRoomFactory(
                 loom = loom,
                 scope = backgroundScope,
                 clock = clock,
+                deviceKeyStore = fakeKeyStore(index),
+                actAs = { ActAs.Device },
+                deviceId = { "device-$index" },
                 heartbeatConfig = fastConfig,
             )
 
             val hostSeam = loom.weave(Rendezvous.New(Pattern("s")))
             val joinerSeam = loom.weave(Rendezvous.Existing(InMemoryTag("s")))
-            val hostRoom = factory.adopt(hostSeam, SessionRole.Host, memberName = "Host")
+            val hostRoom = device(0).adopt(hostSeam, AdoptRole.Host(HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), fakePersonaCache())), memberName = "Host")
             val joinerRoom =
-                factory.adopt(joinerSeam, SessionRole.Joiner, memberName = "Joiner", reweave = { joinerSeam })
+                device(1).adopt(joinerSeam, AdoptRole.Joiner, memberName = "Joiner", reweave = { joinerSeam })
 
             hostRoom.roster.first { it.size == 1 }
             joinerRoom.roster.first { it.isNotEmpty() }

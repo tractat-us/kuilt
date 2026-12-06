@@ -1,4 +1,4 @@
-@file:OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+@file:OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class, us.tractat.kuilt.identity.test.TestOnlyKeyScheme::class)
 
 package us.tractat.kuilt.session
 
@@ -12,7 +12,12 @@ import us.tractat.kuilt.core.InMemoryLoom
 import us.tractat.kuilt.core.InMemoryTag
 import us.tractat.kuilt.core.Pattern
 import us.tractat.kuilt.core.PeerId
+import us.tractat.kuilt.identity.RevocationList
+import us.tractat.kuilt.identity.test.fakeKeyStore
+import us.tractat.kuilt.identity.test.fakePersonaCache
 import us.tractat.kuilt.liveness.HeartbeatConfig
+import us.tractat.kuilt.session.admit.AdmissionPolicy
+import us.tractat.kuilt.session.admit.HostAdmission
 import us.tractat.kuilt.test.FaultySeam
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import us.tractat.kuilt.test.assertAll
@@ -162,12 +167,13 @@ class LivenessRouteGateTest {
         runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
             val loom = InMemoryLoom()
             val clock: () -> Instant = { Instant.fromEpochMilliseconds(testScheduler.currentTime) }
-            val slowFactory = SeamRoomFactory(loom, backgroundScope, clock, slowConfig)
-            val fastFactory = SeamRoomFactory(loom, backgroundScope, clock, fastConfig)
+            // One factory per device, each with its own key; the host and the dropped joiner share a config.
+            fun slowDevice(index: Int) = SeamRoomFactory(loom, backgroundScope, clock, fakeKeyStore(index), actAs = { ActAs.Device }, deviceId = { "device-$index" }, slowConfig)
+            val fastFactory = SeamRoomFactory(loom, backgroundScope, clock, fakeKeyStore(1), actAs = { ActAs.Device }, deviceId = { "device-1" }, fastConfig)
 
-            val hostRoom = slowFactory.host(Pattern("Mesh"))
+            val hostRoom = slowDevice(0).host(Pattern("Mesh"), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), fakePersonaCache()))
             val droppedLink = FaultySeam(loom.join(InMemoryTag("Dropped")), backgroundScope)
-            val droppedRoom = slowFactory.adopt(droppedLink, SessionRole.Joiner)
+            val droppedRoom = slowDevice(2).adopt(droppedLink, AdoptRole.Joiner)
             val bystander = fastFactory.join(InMemoryTag("Bystander"))
 
             hostRoom.roster.first { it.size == 2 }
@@ -228,8 +234,8 @@ class LivenessRouteGateTest {
         val clock: () -> Instant = { Instant.fromEpochMilliseconds(testScheduler.currentTime) }
         val fabric = InMemoryRoomFabric(backgroundScope, dispatcher, random = Random(0L))
 
-        val hostFactory = SeamRoomFactory(fabric.serverLoom, backgroundScope, clock, fastConfig)
-        val hostRoom = hostFactory.host(Pattern(ROOM))
+        val hostFactory = SeamRoomFactory(fabric.serverLoom, backgroundScope, clock, fakeKeyStore(2), actAs = { ActAs.Device }, deviceId = { "device-2" }, fastConfig)
+        val hostRoom = hostFactory.host(Pattern(ROOM), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), fakePersonaCache()))
 
         val aLoom = fabric.clientLoom(PeerId("joiner-a"), Random(1L))
         val bLoom = fabric.clientLoom(PeerId("joiner-b"), Random(2L))
@@ -237,10 +243,10 @@ class LivenessRouteGateTest {
         // assert what its `peers` set actually contains.
         val aSeam = aLoom.join(InMemoryTag(ROOM))
         val bSeam = bLoom.join(InMemoryTag(ROOM))
-        val aRoom = SeamRoomFactory(aLoom, backgroundScope, clock, fastConfig)
-            .adopt(aSeam, SessionRole.Joiner)
-        val bRoom = SeamRoomFactory(bLoom, backgroundScope, clock, fastConfig)
-            .adopt(bSeam, SessionRole.Joiner)
+        val aRoom = SeamRoomFactory(aLoom, backgroundScope, clock, fakeKeyStore(3), actAs = { ActAs.Device }, deviceId = { "device-3" }, fastConfig)
+            .adopt(aSeam, AdoptRole.Joiner)
+        val bRoom = SeamRoomFactory(bLoom, backgroundScope, clock, fakeKeyStore(4), actAs = { ActAs.Device }, deviceId = { "device-4" }, fastConfig)
+            .adopt(bSeam, AdoptRole.Joiner)
 
         hostRoom.roster.first { it.size == 2 }
         aRoom.roster.first { it.size == 2 }

@@ -16,9 +16,11 @@ import us.tractat.kuilt.core.Rendezvous
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.SeamState
 import us.tractat.kuilt.crdt.ReplicaId
+import us.tractat.kuilt.quilter.MonotonicMillis
 import us.tractat.kuilt.quilter.QuilterConfig
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import us.tractat.kuilt.test.assertAll
+import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -46,6 +48,8 @@ class PatchworkSessionSeamTearTest {
         scope = backgroundScope,
         clock = clock,
         quilterConfig = QuilterConfig(expectVirtualTime = true),
+        replicationClock = MonotonicMillis { testScheduler.currentTime },
+        replicationRandom = Random(seed = 0),
     )
 
     @Test

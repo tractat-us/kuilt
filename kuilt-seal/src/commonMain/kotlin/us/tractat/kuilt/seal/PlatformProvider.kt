@@ -64,7 +64,7 @@ private suspend fun selfTested(): Algorithms = try {
     val backward = two.privateKey.sharedSecretGenerator().generateSharedSecretToByteArray(one.publicKey)
     check(forward.contentEquals(backward)) { "ECDH agreed different secrets in each direction" }
     val point = one.publicKey.encodeToByteArray(EC.PublicKey.Format.RAW)
-    check(point.size == SealPublicKey.ENCODED_SIZE && point[0] == 0x04.toByte()) {
+    check(point.size == P256_ENCODED_SIZE && point[0] == P256_TAG) {
         "provider encodes a P-256 public key as ${point.size} bytes, not the 65-byte SEC 1 form"
     }
     val keyBytes = algorithms.hkdf.secretDerivation(SHA256, 32.bytes, salt = ByteArray(0), info = ByteArray(0))

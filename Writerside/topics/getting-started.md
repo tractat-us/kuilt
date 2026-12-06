@@ -143,5 +143,10 @@ fun `chat messages converge`() = runTest {
 }
 ```
 
+Give each replicator in a test the test's clock and a fixed seed:
+`clock = MonotonicMillis { testScheduler.currentTime }` and
+`random = Random(seed = 1)`. Without them, `Quilter` stops with an error
+that names both, since a test that reads the real clock does not repeat.
+
 `InMemoryLoom` is a conforming fabric, so tests written against it can run
 unchanged with a real loom.

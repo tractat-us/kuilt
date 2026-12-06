@@ -1,4 +1,4 @@
-@file:OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+@file:OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class, us.tractat.kuilt.identity.test.TestOnlyKeyScheme::class)
 
 package us.tractat.kuilt.session
 
@@ -28,8 +28,13 @@ import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.SeamState
 import us.tractat.kuilt.core.Swatch
 import us.tractat.kuilt.core.TransportCapability
+import us.tractat.kuilt.identity.RevocationList
+import us.tractat.kuilt.identity.test.fakeKeyStore
+import us.tractat.kuilt.identity.test.fakePersonaCache
 import us.tractat.kuilt.liveness.HeartbeatConfig
 import us.tractat.kuilt.liveness.HeartbeatPartitionDetector
+import us.tractat.kuilt.session.admit.AdmissionPolicy
+import us.tractat.kuilt.session.admit.HostAdmission
 import us.tractat.kuilt.test.fabric.InMemoryRoomFabric
 import kotlin.coroutines.ContinuationInterceptor
 import kotlin.random.Random
@@ -254,8 +259,8 @@ internal suspend fun TestScope.relayStar(
     val fabric = InMemoryRoomFabric(backgroundScope, dispatcher, random = Random(0L))
 
     val hostWire = WireTapSeam(fabric.serverLoom.host(Pattern(ROOM)), backgroundScope)
-    val hostRoom = SeamRoomFactory(fabric.serverLoom, hostRoomScope, clock, relayHeartbeat)
-        .adopt(hostWire, SessionRole.Host)
+    val hostRoom = SeamRoomFactory(fabric.serverLoom, hostRoomScope, clock, fakeKeyStore(0), actAs = { ActAs.Device }, deviceId = { "device-0" }, relayHeartbeat)
+        .adopt(hostWire, AdoptRole.Host(HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), fakePersonaCache())))
     val host = observe(hostRoom, hostWire)
 
     val joiners = mutableListOf<StarMember>()
@@ -264,8 +269,8 @@ internal suspend fun TestScope.relayStar(
         // `adopt` (rather than `join`) so the harness keeps the spoke's own seam handle and can tap
         // it — mirroring LivenessRouteGateTest.star().
         val wire = WireTapSeam(loom.join(InMemoryTag(ROOM)), backgroundScope)
-        val room = SeamRoomFactory(loom, backgroundScope, clock, relayHeartbeat)
-            .adopt(wire, SessionRole.Joiner)
+        val room = SeamRoomFactory(loom, backgroundScope, clock, fakeKeyStore(index + 1), actAs = { ActAs.Device }, deviceId = { "test-device" }, relayHeartbeat)
+            .adopt(wire, AdoptRole.Joiner)
         joiners += observe(room, wire)
         // Await THIS spoke's admission before starting the next, so admission order is loop order.
         hostRoom.roster.first { it.size == index + 1 }
@@ -370,14 +375,15 @@ internal const val MESH_CHANNEL = "mesh-data"
 internal suspend fun TestScope.meshTrio(): MeshTrio {
     val clock: () -> Instant = { Instant.fromEpochMilliseconds(testScheduler.currentTime) }
     val loom = InMemoryLoom()
-    val factory = SeamRoomFactory(loom, backgroundScope, clock, relayHeartbeat)
+    // One factory per device, each with its own key store, so the three rooms are three devices.
+    fun device(index: Int) = SeamRoomFactory(loom, backgroundScope, clock, fakeKeyStore(index), actAs = { ActAs.Device }, deviceId = { "device-$index" }, relayHeartbeat)
 
-    val hostRoom = factory.host(Pattern(ROOM))
-    val originRoom = factory.join(InMemoryTag("origin"))
+    val hostRoom = device(2).host(Pattern(ROOM), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), fakePersonaCache()))
+    val originRoom = device(3).join(InMemoryTag("origin"))
     hostRoom.roster.first { it.size == 1 }
 
     val subjectWire = WireTapSeam(loom.join(InMemoryTag("subject")), backgroundScope)
-    val subjectRoom = factory.adopt(subjectWire, SessionRole.Joiner)
+    val subjectRoom = device(4).adopt(subjectWire, AdoptRole.Joiner)
     val subject = observe(subjectRoom, subjectWire)
 
     hostRoom.roster.first { it.size == 2 }

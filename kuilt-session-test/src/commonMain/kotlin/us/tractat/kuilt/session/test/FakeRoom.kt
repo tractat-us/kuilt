@@ -24,6 +24,7 @@ import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Principal
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.SeamState
+import us.tractat.kuilt.core.SeamStateGate
 import us.tractat.kuilt.core.Spool
 import us.tractat.kuilt.core.Swatch
 import us.tractat.kuilt.session.FailureReason
@@ -39,8 +40,6 @@ import us.tractat.kuilt.session.Room
 import us.tractat.kuilt.session.RoomFrame
 import us.tractat.kuilt.session.RoomFramePrefix
 import us.tractat.kuilt.session.SessionRole
-import us.tractat.kuilt.session.partition.ResumeResult
-import us.tractat.kuilt.session.partition.ResumeToken
 import us.tractat.kuilt.session.partition.RoomId
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.minutes
@@ -79,7 +78,7 @@ internal fun mintFakeRoomId(selfId: PeerId): RoomId = RoomId("${selfId.value}-ro
  *
  * ```kotlin
  * val room = FakeRoom()
- * room.addMember(Member(PeerId("alice"), identity("alice"), Liveness.Connected))
+ * room.addMember(Member(PeerId("alice"), identity("alice"), DeviceKey.generate().id, Liveness.Connected))
  * room.deliver(PeerId("alice"), byteArrayOf(1, 2, 3))
  * val frame = room.incoming.first()
  * ```
@@ -115,7 +114,6 @@ public class FakeRoom(
     override val selfId: PeerId = PeerId("self"),
     initialRole: SessionRole = SessionRole.Host,
     initialRoster: Set<Member> = emptySet(),
-    initialResumeToken: ResumeToken? = null,
     public val channelPolicy: DeliveryPolicy = DeliveryPolicy.Reliable,
     /**
      * The [RoomId] this room reports, mirroring the shape a real room has: a host is born knowing
@@ -184,10 +182,14 @@ public class FakeRoom(
      */
     private val _rosterPeers = MutableStateFlow(initialRoster.mapTo(mutableSetOf()) { it.id } + selfId)
 
-    /** Seam state forwarded to channel views. Use [tearSeam] to simulate transport closure. */
-    // ALLOW-bareSeamState: one writer. [tearSeam] is the only site that writes it, and it is driven
-    // by the test rather than by a transport callback, so there is no concurrent second writer.
-    private val _seamState = MutableStateFlow<SeamState>(SeamState.Woven)
+    /**
+     * Seam state forwarded to channel views. [tearSeam] tears it to simulate a transport closure, and
+     * [leave] tears it because a room that has left reads `Torn` on every view (#3129).
+     *
+     * A [SeamStateGate] because there are two writers, and whichever tears first must win: a leave
+     * after a transport tear must not overwrite the reason the tear published.
+     */
+    private val seamGate = SeamStateGate(SeamState.Woven)
 
     private val eventsChannel = Channel<MembershipEvent>(
         capacity = DeliveryPolicy.DEFAULT_CAPACITY,
@@ -348,9 +350,6 @@ public class FakeRoom(
         _roomId.value = roomId
     }
 
-    private var _resumeToken: ResumeToken? = initialResumeToken
-    override val resumeToken: ResumeToken? get() = _resumeToken
-
     private val _broadcasts = mutableListOf<ByteArray>()
     private val _directed = mutableListOf<Pair<PeerId, ByteArray>>()
     /**
@@ -369,16 +368,6 @@ public class FakeRoom(
 
     /** Accepted raw and channel (peer, payload) pairs, in call order. */
     public val directed: List<Pair<PeerId, ByteArray>> get() = _directed.toList()
-
-    /**
-     * Configurable result returned by [resume]. Defaults to [ResumeResult.Success].
-     *
-     * Typed [ResumeResult.JoinerOutcome], the half of the hierarchy a real `Room.resume` can
-     * produce (#2364) — so a fake cannot hand a consumer a host-side verdict no room would ever
-     * return, and a test that wants a *refusal* has to state the
-     * [us.tractat.kuilt.session.admit.RejectCode] it is refusing with.
-     */
-    public var resumeResult: ResumeResult.JoinerOutcome = ResumeResult.Success
 
     /**
      * Optional hook invoked after [broadcast] is recorded (and the left-check passes).
@@ -418,8 +407,6 @@ public class FakeRoom(
         _directed.add(peer to bytes)
     }
 
-    override suspend fun resume(token: ResumeToken): ResumeResult.JoinerOutcome = resumeResult
-
     /**
      * What [flush] answers while this room is live. Defaults to [FlushOutcome.Drained], since this fake
      * records a send before returning and holds no queue. Set it to drive a consumer's other paths, in
@@ -439,6 +426,15 @@ public class FakeRoom(
         _roster.value = emptySet()
         _rosterPeers.value = setOf(selfId)
         inboxLock.withLock { memberInboxes.values.toList().also { memberInboxes.clear() } }.forEach { it.close() }
+        // Last, as the real room closes its seam last: a reader woken by the Torn already reads the
+        // empty roster. The reason maps as the real room maps it.
+        seamGate.tear(
+            when (reason) {
+                is LeaveReason.Error -> CloseReason.Error(RuntimeException(reason.message))
+                is LeaveReason.Normal, is LeaveReason.PartitionExpired, is LeaveReason.Superseded, is LeaveReason.Unobserved,
+                -> CloseReason.Normal
+            },
+        )
     }
 
     // ── Test-driver helpers ───────────────────────────────────────────────────
@@ -447,7 +443,7 @@ public class FakeRoom(
      * Add [member] to the roster and emit [MembershipEvent.Joined].
      *
      * ```kotlin
-     * room.addMember(Member(PeerId("alice"), identity("alice"), Liveness.Connected))
+     * room.addMember(Member(PeerId("alice"), identity("alice"), DeviceKey.generate().id, Liveness.Connected))
      * ```
      */
     public suspend fun addMember(member: Member) {
@@ -608,11 +604,6 @@ public class FakeRoom(
         _role.value = newRole
     }
 
-    /** Update [resumeToken]. */
-    public fun setResumeToken(token: ResumeToken?) {
-        _resumeToken = token
-    }
-
     // ── channel ───────────────────────────────────────────────────────────────
 
     /**
@@ -625,12 +616,13 @@ public class FakeRoom(
     override fun channel(id: String): Seam = channelViews.getOrPut(id) { FakeChannelSeam(id) }
 
     /**
-     * Transition the seam state to [SeamState.Torn]. Channel views forward [state] from
-     * [_seamState], so tearing the seam winds down any [us.tractat.kuilt.crdt.replicator.Quilter]
-     * subscribed to the channel.
+     * Transition the seam state to [SeamState.Torn]. Channel views forward their state from this
+     * room's seam, so tearing the seam winds down any [us.tractat.kuilt.crdt.replicator.Quilter]
+     * subscribed to the channel. A no-op once the seam is torn, by this or by [leave]: the first
+     * reason stands.
      */
     public fun tearSeam(reason: CloseReason = CloseReason.Normal) {
-        _seamState.value = SeamState.Torn(reason)
+        seamGate.tear(reason)
     }
 
     /**
@@ -659,13 +651,13 @@ public class FakeRoom(
      *   bounded [Spool] (policy from [FakeRoom.channelPolicy]).
      * - `broadcast`/`sendTo` record arbitrary payloads through the room's private recording helpers,
      *   bypassing raw-send prefix refusal (no channel framing added — the fake is not a protocol layer).
-     * - `state` forwards [_seamState].
+     * - `state` forwards the room's seam state, which [tearSeam] and [leave] tear.
      * - `close` is a no-op — the [FakeRoom] owns the lifecycle.
      */
     public inner class FakeChannelSeam(public val id: String) : Seam {
         override val selfId: PeerId get() = this@FakeRoom.selfId
         override val peers: StateFlow<Set<PeerId>> get() = _rosterPeers.asStateFlow()
-        override val state: StateFlow<SeamState> get() = _seamState.asStateFlow()
+        override val state: StateFlow<SeamState> get() = seamGate.state
 
         private val spool = Spool<Swatch>(channelPolicy)
         override val incoming: Flow<Swatch> = spool.incoming

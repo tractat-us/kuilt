@@ -7,6 +7,7 @@
 
 package us.tractat.kuilt.quilter
 
+import kotlin.random.Random
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
@@ -43,6 +44,7 @@ class QuilterChaosTest {
         scope = scope,
         config = config,
         clock = clock,
+        random = Random(1),
     )
 
     /**
@@ -136,6 +138,8 @@ class QuilterChaosTest {
             messageSerializer = gSetSer,
             scope = backgroundScope,
             config = QuilterConfig(expectVirtualTime = true),
+            clock = MonotonicMillis { testScheduler.currentTime },
+            random = Random(2),
         )
         val repB = Quilter(
             replica = ReplicaId(rawB.selfId.value),
@@ -144,6 +148,8 @@ class QuilterChaosTest {
             messageSerializer = gSetSer,
             scope = backgroundScope,
             config = QuilterConfig(expectVirtualTime = true),
+            clock = MonotonicMillis { testScheduler.currentTime },
+            random = Random(3),
         )
 
         // 10 ops per peer — multiple of window=5, so both reorder buffers flush completely
@@ -552,6 +558,7 @@ class QuilterChaosTest {
             scope = backgroundScope,
             config = config,
             clock = clock,
+            random = Random(4),
         )
         val repB = gcounterReplicator(rawB, backgroundScope, config, clock)
 

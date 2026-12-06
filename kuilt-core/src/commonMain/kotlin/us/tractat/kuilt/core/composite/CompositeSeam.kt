@@ -219,8 +219,9 @@ internal class CompositeSeam(
     // under the lock, act after releasing).
     private val lock = reentrantLock()
 
-    // Minted once from the initial set; never recomputed, so it survives ply churn.
-    override val selfId: PeerId = mintCompositeId(initial)
+    // The rendezvous's chosen id, or else minted once from the initial set; never recomputed, so it
+    // survives ply churn.
+    override val selfId: PeerId = rendezvous.selfId ?: mintCompositeId(initial)
 
     // Terminal-latching state holder. The rollup pump feeds derived aggregates through update():
     // a fully-degraded composite (empty OR every ply torn) publishes recoverable Weaving and reverts
@@ -584,7 +585,7 @@ internal class CompositeSeam(
         // Roles are read from the Loom HERE, once, and captured onto the handle — the fold never calls
         // back into this consumer-authored method. Static by contract, so once is enough (#1712).
         val roles = loom.capability().roles
-        val seam = loom.weave(rendezvous)
+        val seam = loom.weave(rendezvous.forPly(id))
         if (!attachPly(id, seam, roles)) discardOrphanedPly(id, seam)
     }
 

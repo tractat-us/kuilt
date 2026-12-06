@@ -26,6 +26,7 @@ import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.test.TestResult
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
+import us.tractat.kuilt.core.ChosenHostId
 import us.tractat.kuilt.core.FabricAvailability
 import us.tractat.kuilt.core.FlushOutcome
 import us.tractat.kuilt.core.InMemoryTag
@@ -34,6 +35,7 @@ import us.tractat.kuilt.core.Pattern
 import us.tractat.kuilt.core.PayloadTooLarge
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.PeerNotConnected
+import us.tractat.kuilt.core.Rendezvous
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.SeamState
 import us.tractat.kuilt.core.Swatch
@@ -248,6 +250,30 @@ public abstract class SeamConformanceSuite {
 
     /** The advertisement the joiner uses. Defaults to the in-memory tag. */
     public open fun joinTag(): Tag = InMemoryTag("joiner")
+
+    /**
+     * The advertisement the joiner uses to reach a host woven as [hostId], for
+     * [chosenSelfIdIsHonouredAtBothEnds]. Defaults to [joinTag].
+     *
+     * Override it where the advertisement names the host's id, as a WebSocket advertisement's
+     * server peer id or a Bonjour service name does: the host there presents [hostId], so a tag
+     * still naming the loom's own id would send the joiner to nobody.
+     */
+    public open fun joinTag(hostId: PeerId): Tag = joinTag()
+
+    /**
+     * Whether this harness's looms honour a [Rendezvous.selfId] the caller chooses, and if not, the
+     * URL tracking the gap. `null` means they do, and [chosenSelfIdIsHonouredAtBothEnds] runs.
+     *
+     * The default is `null`: every fabric honours a chosen id except Multipeer, whose joiner invites
+     * from the browser that discovered its host, and that browser carries the loom's own id.
+     * Multipeer's harnesses declare [CapabilityGaps.CHOSEN_SELF_ID] instead of moving, because the
+     * module is being removed (#4187). The rendezvous contract gives a loom no way to decline the id
+     * it was given, so no new harness should declare it. A gap is still checked the other way: a
+     * harness whose ends already present their chosen ids fails until it clears the gap. The hook
+     * goes with the last harness that declares one.
+     */
+    public open fun chosenSelfIdGap(): String? = null
 
     /**
      * How many frames this harness's **own join path** has already delivered into the HOST's
@@ -527,11 +553,18 @@ public abstract class SeamConformanceSuite {
      */
     protected suspend fun TestScope.connectedPair(
         block: suspend CoroutineScope.(host: Seam, joiner: Seam) -> Unit,
+    ): Unit = wovenPair(Rendezvous.New(Pattern("host")), Rendezvous.Existing(joinTag()), block)
+
+    /** [connectedPair], weaving the host as [hostRendezvous] and the joiner as [joinerRendezvous]. */
+    private suspend fun TestScope.wovenPair(
+        hostRendezvous: Rendezvous,
+        joinerRendezvous: Rendezvous,
+        block: suspend CoroutineScope.(host: Seam, joiner: Seam) -> Unit,
     ) {
         val (hostLoom, joinerLoom) = newLoomPair(this)
         coroutineScope {
-            val hostDeferred = async { hostLoom.host(Pattern("host")) }
-            val joinerDeferred = async { joinerLoom.join(joinTag()) }
+            val hostDeferred = async { hostLoom.weave(hostRendezvous) }
+            val joinerDeferred = async { joinerLoom.weave(joinerRendezvous) }
             val host = hostDeferred.await()
             val joiner = joinerDeferred.await()
             // Continuous contract monitor (#1490): a LIVE seam must include its own selfId in its roster
@@ -686,8 +719,9 @@ public abstract class SeamConformanceSuite {
             val joinerFrames = receivedByJoiner.await()
 
             // The reverse collector starts only after the forward direction has settled, so each
-            // direction gets its own trajectory — the sequencing `incomingCompletesWhenSeamCloses`
-            // adopted for the same reason. Distinct payloads keep a cross-direction leak visible.
+            // direction gets its own trajectory — the sequencing #2601 gave
+            // `incomingCompletesWhenSeamCloses` while its waits still had virtual budgets. Distinct
+            // payloads keep a cross-direction leak visible.
             val receivedByHost = async { host.incoming.drop(joinHandshakeFramesAtHost()).take(1).toList() }
 
             val toHost = byteArrayOf(40, 50, 60)
@@ -1564,75 +1598,62 @@ public abstract class SeamConformanceSuite {
     // whose ends share one spool object — but no in-tree harness does, because `incoming` is
     // single-collection per seam by contract (ADR-034).
     //
-    // **`withTimeoutOrNull`, not `withTimeout` (#2601).** The bound is unchanged; what changed is
-    // what a breach reports. `withTimeout` cancels the collector and the raw
-    // `TimeoutCancellationException` escapes `await()` — a red that names no end, which was
-    // tolerable while there was only one. With two collectors, `null` plus a named assertion is the
-    // difference between "something hung" and "the joiner's flow never terminated". The virtual-
-    // time caveat is identical either way: this body runs on `runTest`'s clock, so the 5 s is
-    // virtual and bounds the *trajectory*, not the host. That caveat is not academic — see the
-    // collector-ordering comment in the body, which is there because it bit this obligation once.
+    // **Unbounded, and `runTest`'s wall-clock ceiling is the backstop (#3519).** Each end's wait used
+    // to sit inside `withTimeoutOrNull(5.seconds)` so a breach could name the end that hung (#2601).
+    // That bound was VIRTUAL: once the collector parks and nothing else is queued, the scheduler jumps
+    // the clock to it. A fabric whose reader completes `incoming` on its own thread after `close()`
+    // returns therefore read `null` in a few ms of real time while it was working fine — the shape
+    // #3483 fixed in `incomingCompletesOnInjectedMidSessionDeath`, and the reason the other waits in
+    // this suite that a real-IO harness answers on the wall clock are unbounded too (see that
+    // obligation, `flushDeclarationIsHonest` and `wovenSeamCapabilityIsHonest`).
+    // `IncomingCompletesWallClockRigTest` forces the losing side on each end, and reds if a bound
+    // returns first.
+    //
+    // **What that costs.** A flow that never terminates now reds through the 30 s backstop as a bare
+    // `UncompletedCoroutinesError`, and that red NAMES NO END: `runTest` dumps the parked coroutines
+    // only when debug probes are installed, which this module does for its stress probes alone. And
+    // a fabric that completes `incoming` only when a virtual timer more than 5 s out fires — a slow
+    // close-handshake timeout, say — used to red here, because the window expired first; now the
+    // scheduler advances to that timer, the flow completes, and the obligation passes. Both are
+    // given up, as #3516 gave them up for the mid-session-death obligation. There is no wall-clock
+    // bound to keep the name on: this body runs inside `runTest`, and a real-time wait here would
+    // mean a production dispatcher in a conformance body, which every in-memory harness would pay
+    // for without becoming any stricter.
 
     internal suspend fun runIncomingCompletesWhenSeamCloses(scope: TestScope) {
         if (!capabilities().terminatesIncomingOnClose) return
         scope.connectedPair { host, joiner ->
-            // **The two collectors are started SEQUENTIALLY, and that is load-bearing (#2601).**
-            // The obvious shape — start both, close both, await both — is wrong on a real-IO
-            // harness, and it reds one: `NwBridgeLoopbackConformanceTest` runs real TLS-PSK sockets
-            // through `libkuilt.dylib` with its weave on a real dispatcher, precisely because (its
-            // own KDoc) a virtual-clock bound "would fast-forward past the real socket connect". So
-            // while `hostCollecting.await()` suspends on a real callback, `runTest` finds nothing to
-            // run and advances VIRTUAL time — spending the joiner collector's whole 5 s budget
-            // before `joiner.close()` is ever called. The joiner arm then reds on a seam that was
-            // still live and had never been asked to close: a measurement bug wearing a defect's
-            // clothes, and it is invisible on every in-memory harness because there the host's await
-            // returns without the clock moving at all.
+            // **Each collector is PARKED on `incoming` before its end's `close()`.** That is the
+            // consumer's shape — a `Quilter` is already collecting when the seam closes — and it
+            // needs `UNDISPATCHED`: a plain `async` under `runTest` is only queued, and a `close()`
+            // that never suspends (the in-memory reference's) would tear the seam before the
+            // collector ran, leaving the obligation to test a late collector on a drained spool.
             //
-            // Starting the joiner's collector only after the host arm has settled gives each end its
-            // own budget, and leaves the host arm's preconditions byte-identical to the host-only
-            // form. If the host's close already completed the joiner's flow remotely — conforming,
-            // and what a role-split fabric does — the late collection sees an already-closed spool
-            // and returns immediately, which is a pass.
-            val hostCollecting = async { withTimeoutOrNull(5.seconds) { host.incoming.toList() } }
+            // **The two ends run SEQUENTIALLY (#2601)**, host first, which leaves the host arm's
+            // preconditions byte-identical to the host-only form. If the host's close already
+            // completed the joiner's flow remotely — conforming, and what a role-split fabric does —
+            // the joiner's collector meets an already-closed spool and returns at once, a pass.
+            //
+            // The awaits ARE the completion assertions: each returns only once its end's `incoming`
+            // has completed.
+            val hostCollecting = async(start = CoroutineStart.UNDISPATCHED) { host.incoming.toList() }
             host.close()
-            val hostFrames = hostCollecting.await()
+            hostCollecting.await()
 
-            val joinerCollecting = async { withTimeoutOrNull(5.seconds) { joiner.incoming.toList() } }
+            val joinerCollecting = async(start = CoroutineStart.UNDISPATCHED) { joiner.incoming.toList() }
             joiner.close()
-            val joinerFrames = joinerCollecting.await()
+            joinerCollecting.await()
 
-            assertAll(
-                {
-                    assertNotNull(
-                        hostFrames,
-                        "the HOST's incoming must COMPLETE once the seam is Torn — a consumer that " +
-                            "self-cleans via onCompletion never runs otherwise",
-                    )
-                },
-                {
-                    assertNotNull(
-                        joinerFrames,
-                        "the JOINER's incoming must COMPLETE once the seam is Torn too — a role-split " +
-                            "fabric ships a different Seam on each end, so the host's termination proves " +
-                            "nothing about this one (#2601), and the leak lands on the joining device " +
-                            "while the host tears down looking healthy",
-                    )
-                },
-                { assertIs<SeamState.Torn>(host.state.value, "host state must be Torn after close()") },
-                // There is deliberately NO `assertIs<Torn>(joiner.state.value)` arm here, and the
-                // asymmetry is tracked rather than silent: it would duplicate the claim
-                // `closeDrivesStateTornNormal` owns, and reporting one defect as reds on two rows is
-                // exactly the diagnosability #2601 asks a per-row split to preserve. That is a
-                // permanent reason, not the #2372 hold it used to also carry: the channel view now
-                // latches its own `Torn`, so the arm would pass — it still belongs on the row that
-                // owns the claim, added there by #2601 and not here.
-            )
+            // There is deliberately NO `assertIs<Torn>(joiner.state.value)` arm here: it would
+            // duplicate the claim `closeDrivesStateTornNormal` owns, and reporting one defect as reds
+            // on two rows is exactly the diagnosability #2601 asks a per-row split to preserve.
+            assertIs<SeamState.Torn>(host.state.value, "host state must be Torn after close()")
         }
     }
 
     @Test
     public fun incomingCompletesWhenSeamCloses(): TestResult =
-        runTest { runIncomingCompletesWhenSeamCloses(this) }
+        runTest(timeout = TEST_WEDGE_BACKSTOP) { runIncomingCompletesWhenSeamCloses(this) }
 
     // ── (13) send on a Torn seam throws IllegalStateException ────────────────
     //
@@ -2540,31 +2561,43 @@ public abstract class SeamConformanceSuite {
 
     @Test
     public fun incomingCompletesOnInjectedMidSessionDeath(): TestResult =
-        runTest {
-            connectedPair { host, joiner ->
-                // Read the declaration BEFORE injecting: a harness whose fabric answers a death
-                // differently on purpose (ObligationDeclaration.NotApplicable.ContractDiffers) can
-                // inject, but this obligation is not the one that holds for it — the DEVIATION is
-                // asserted by midSessionDeathDeclarationIsHonest instead. Injecting first and skipping
-                // after would perform a destructive drop for nothing.
-                if (midSessionDeathDeclaration() !is ObligationDeclaration.Proven) return@connectedPair
-                val injected = injectMidSessionDeath(host, joiner)
-                if (!injected) return@connectedPair // meta-test reds on Proven-without-injection.
+        runTest(timeout = TEST_WEDGE_BACKSTOP) { runIncomingCompletesOnInjectedMidSessionDeath(this) }
 
-                // Both symmetric ends must reach Torn on the injected transport death (bounded — no
-                // unbounded advance) AND both `incoming` flows must complete (a late collector on the
-                // drained spool terminates). The suspend collection happens first; the terminal-state
-                // checks are batched through assertAll so both failures surface at once.
-                val hostTorn = withTimeout(5.seconds) { host.state.first { it is SeamState.Torn } }
-                withTimeout(5.seconds) { host.incoming.toList() }
-                val joinerTorn = withTimeout(5.seconds) { joiner.state.first { it is SeamState.Torn } }
-                withTimeout(5.seconds) { joiner.incoming.toList() }
+    internal suspend fun runIncomingCompletesOnInjectedMidSessionDeath(scope: TestScope): Unit =
+        scope.connectedPair { host, joiner ->
+            // Read the declaration BEFORE injecting: a harness whose fabric answers a death
+            // differently on purpose (ObligationDeclaration.NotApplicable.ContractDiffers) can
+            // inject, but this obligation is not the one that holds for it — the DEVIATION is
+            // asserted by midSessionDeathDeclarationIsHonest instead. Injecting first and skipping
+            // after would perform a destructive drop for nothing.
+            if (midSessionDeathDeclaration() !is ObligationDeclaration.Proven) return@connectedPair
+            val injected = injectMidSessionDeath(host, joiner)
+            if (!injected) return@connectedPair // meta-test reds on Proven-without-injection.
 
-                assertAll(
-                    { assertIs<SeamState.Torn>(hostTorn, "host must latch Torn on injected mid-session transport death") },
-                    { assertIs<SeamState.Torn>(joinerTorn, "joiner must latch Torn on injected mid-session transport death") },
-                )
-            }
+            // Both symmetric ends must reach Torn on the injected transport death AND both `incoming`
+            // flows must complete (a late collector on the drained spool terminates). The suspend
+            // collection happens first; the terminal-state checks are batched through assertAll so
+            // both failures surface at once.
+            //
+            // **Unbounded, and `runTest`'s wall-clock ceiling is the backstop (#3483).** Each wait used
+            // to sit inside `withTimeout(5.seconds)`, which is VIRTUAL time here: once this coroutine
+            // parks and nothing else is queued, the scheduler jumps the clock to the bound. A real-IO
+            // harness delivers the death on the wall clock — `WebSocketConformanceTest`'s client seam
+            // tears only when its reader thread sees the socket close, a few ms after the rig cuts
+            // the accepted connection (#4087) — so the bound fired in ~16 ms of real time on a fabric that was working
+            // fine, whenever the client had not torn before the wait began. That race moved with JIT
+            // warmth and load, which made it look like test ordering.
+            // `MidSessionDeathWallClockRigTest` forces the losing side, and reds if a bound returns on the
+            // joiner's `state` wait.
+            val hostTorn = host.state.first { it is SeamState.Torn }
+            host.incoming.toList()
+            val joinerTorn = joiner.state.first { it is SeamState.Torn }
+            joiner.incoming.toList()
+
+            assertAll(
+                { assertIs<SeamState.Torn>(hostTorn, "host must latch Torn on injected mid-session transport death") },
+                { assertIs<SeamState.Torn>(joinerTorn, "joiner must latch Torn on injected mid-session transport death") },
+            )
         }
 
     // ── (13c) a membership drain shrinks peers WITHOUT tearing the survivor ───
@@ -2694,11 +2727,12 @@ public abstract class SeamConformanceSuite {
             val injected = injectSelfDial(host, joiner)
             if (!injected) return@connectedPair // meta-test reds on Proven-without-injection.
 
-            // **The two probes run SEQUENTIALLY, and that is load-bearing (#2601)** — the same trap
-            // `runIncomingCompletesWhenSeamCloses` records. Each probe spends a 2 s *virtual* window
-            // waiting for an echo that must never arrive, so running them concurrently on a real-IO
-            // harness lets the first `broadcast`'s suspension on a real socket fast-forward the clock
-            // through the second window before its `broadcast` is reached. That failure is a false
+            // **The two probes run SEQUENTIALLY, and that is load-bearing (#2601)** — the trap
+            // `runIncomingCompletesWhenSeamCloses` hit while it still had virtual bounds (until
+            // #3519). Each probe spends a 2 s *virtual* window waiting for an echo that must never
+            // arrive, so running them concurrently on a real-IO harness lets the first `broadcast`'s
+            // suspension on a real socket fast-forward the clock through the second window before
+            // its `broadcast` is reached. That failure is a false
             // GREEN, not a flake: an unspent window returns `null`, which is this arm's PASS. Giving
             // each end its own window costs virtual time and nothing else, and leaves the host arms
             // byte-identical to the host-only form.
@@ -3408,6 +3442,79 @@ public abstract class SeamConformanceSuite {
             )
         }
 
+    // ── (21) a peer id chosen through the rendezvous is the one the far side sees ──
+    //
+    // `Rendezvous.selfId` lets one loom weave each session as its own identity (#3954): a device
+    // joining one room as two personas must not show the same peer id in both. The near end's
+    // `selfId` alone proves little, since a loom can echo the value it was handed and put its own on
+    // the wire. So the far end is the witness: each side must list the other's CHOSEN id in its
+    // roster and attribute the other's broadcast to it.
+    //
+    // Honest limit, as in [broadcastFromHostDeliversToJoinedPeer]: the awaits are unbounded, so a
+    // loom that keeps its own id on the wire wedges to `runTest`'s backstop rather than failing a
+    // named assertion. The selfId arms are checked first, and fail by name.
+    //
+    // A declared gap still weaves, and binds the other way, as [payloadBudgetGap] does: a harness
+    // whose two ends already present their chosen ids has outgrown its gap and fails until it
+    // clears it, so the gap cannot outlive the migration that needs it. That reverse arm reads only
+    // the near ends' `selfId`, so clearing the gap is what puts the far-end checks on the fabric.
+
+    internal suspend fun runChosenSelfIdIsHonoured(scope: TestScope) {
+        val gap = chosenSelfIdGap()
+        scope.wovenPair(
+            Rendezvous.New(Pattern("host"), ChosenHostId(CHOSEN_HOST_ID, ChosenHostId.OldClients.TellNothing)),
+            Rendezvous.Existing(joinTag(CHOSEN_HOST_ID), selfId = CHOSEN_JOINER_ID),
+        ) { host, joiner ->
+            if (gap != null) {
+                assertAll(
+                    { assertFalse(gap.isBlank(), GAP_NEEDS_A_URL) },
+                    {
+                        assertFalse(
+                            host.selfId == CHOSEN_HOST_ID && joiner.selfId == CHOSEN_JOINER_ID,
+                            "both ends present the ids their rendezvous chose, so this harness has outgrown " +
+                                "its gap: delete its chosenSelfIdGap() override and let the far-end checks run",
+                        )
+                    },
+                )
+                return@wovenPair
+            }
+            assertAll(
+                { assertEquals(CHOSEN_HOST_ID, host.selfId, "the host must present the id its rendezvous chose") },
+                { assertEquals(CHOSEN_JOINER_ID, joiner.selfId, "the joiner must present the id its rendezvous chose") },
+            )
+            host.peers.first { CHOSEN_JOINER_ID in it }
+            joiner.peers.first { CHOSEN_HOST_ID in it }
+
+            val atJoiner = async { joiner.incoming.take(1).toList() }
+            host.broadcast(byteArrayOf(1))
+            val joinerFrames = atJoiner.await()
+            val atHost = async { host.incoming.drop(joinHandshakeFramesAtHost()).take(1).toList() }
+            joiner.broadcast(byteArrayOf(2))
+            val hostFrames = atHost.await()
+
+            assertAll(
+                {
+                    assertEquals(
+                        CHOSEN_HOST_ID,
+                        joinerFrames.firstOrNull()?.sender,
+                        "the joiner must see the host's broadcast as sent by the host's chosen id",
+                    )
+                },
+                {
+                    assertEquals(
+                        CHOSEN_JOINER_ID,
+                        hostFrames.firstOrNull()?.sender,
+                        "the host must see the joiner's broadcast as sent by the joiner's chosen id",
+                    )
+                },
+            )
+        }
+    }
+
+    @Test
+    public fun chosenSelfIdIsHonouredAtBothEnds(): TestResult =
+        runTest { runChosenSelfIdIsHonoured(this) }
+
     // ── (20) an unpublished payload budget must be declared, not silently absent ──
     //
     // The accountability analog of [midSessionDeathObligationIsTrackedWhenUnproven], and the reason
@@ -3437,6 +3544,10 @@ public abstract class SeamConformanceSuite {
         }
 
     private companion object {
+        /** The ids [runChosenSelfIdIsHonoured] chooses: neither is any loom's own default. */
+        val CHOSEN_HOST_ID = PeerId("kp-chosen-host")
+        val CHOSEN_JOINER_ID = PeerId("kp-chosen-joiner")
+
         /** Non-uniform fill for the at-budget payload, so a truncation cannot pass as a zero-fill. */
         const val PAYLOAD_FILL_MODULUS = 251
 

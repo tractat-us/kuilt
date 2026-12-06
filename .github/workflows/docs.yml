@@ -70,7 +70,7 @@ jobs:
       - name: Set up JDK 25
         uses: actions/setup-java@v6
         with:
-          java-version: '25.0.5+8.0.LTS'
+          java-version: '25.0.5+100000002.0.LTS'
           distribution: 'temurin'
 
       - name: Setup Gradle
@@ -205,6 +205,8 @@ jobs:
       - name: Open or reuse a tracking issue
         env:
           GH_TOKEN: ${{ github.token }}
+          # This job checks nothing out, so gh cannot read the repository from a .git directory.
+          GH_REPO: ${{ github.repository }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           set -euo pipefail

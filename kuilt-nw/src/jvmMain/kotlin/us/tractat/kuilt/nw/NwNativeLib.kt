@@ -198,7 +198,7 @@ internal interface NwNativeLib : Library {
          *
          * Bumped to `2` for the `nw_set_connection_closed_state_callback` export (#1539): the bridge now
          * registers that callback at construction, so a stale dylib lacking the symbol must fail the fast
-         * ABI check ([NwFabric] `createRuntime`) rather than the later JNA `UnsatisfiedLinkError`.
+         * ABI check ([openBridge]) rather than the later JNA `UnsatisfiedLinkError`.
          */
         const val EXPECTED_PROTOCOL_VERSION: Int = 2
 

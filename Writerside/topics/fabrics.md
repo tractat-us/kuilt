@@ -163,11 +163,18 @@ Keep real-network smoke tests in a separate test that is opt-in (e.g. `-Pmy.fabr
 When your product needs room semantics (identified members, host role,
 reconnect behavior), add `kuilt-session`.
 
-`SeamRoomFactory` wraps any `Loom` and produces `Room`s with an admit/identify handshake, a roster of admitted members, reconnect tokens, and partition detection:
+`SeamRoomFactory` wraps any `Loom` and produces `Room`s with an admit/identify handshake, a roster of admitted members, key-bound return, and partition detection:
 
+<!-- verbatim from kuilt-session/src/commonSamples/kotlin/us/tractat/kuilt/session/AgentCookbookSamples.kt#roomTourSample -->
 ```kotlin
-val factory: RoomFactory = SeamRoomFactory(loom, scope)
-val room: Room = factory.host(Pattern(sessionName = "alice", maxPeers = 4))
+// The store holds this device's key. Every room the factory makes shares it. This device only
+// hosts, so it needs no device id; one that joins builds a SeamRoomFactory, which needs one.
+val factory: HostRoomFactory = SeamHostRoomFactory.systemClock(loom, scope, deviceKeyStore, actAs = { ActAs.Device })
+val room: Room = factory.host(
+    Pattern(sessionName = "alice", maxPeers = 4),
+    // Who gets in: this lets everyone in. Write your own AdmissionPolicy to decide.
+    admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), PersonaCache.inMemory(64)),
+)
 
 scope.launch { room.roster.collect { members -> render(members) } }
 scope.launch { room.events.collect { event -> handle(event) } }

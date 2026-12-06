@@ -176,7 +176,7 @@ class WarpLogRecordExporterConcurrencyTest {
     )
 
     /** Segment numbers resident in [store] that the on-disk index does not name at all. */
-    private suspend fun orphanedSegments(store: RecordingStore): Set<Int> {
+    private suspend fun orphanedSegments(store: RecordingStore): Set<Long> {
         // A missing index is a broken fixture, not a clean result. Every exporter here writes one
         // on its very first batch, so its absence means no batch ever landed — and returning
         // "no orphans" for that would green this assertion on precisely the store state it exists
@@ -187,7 +187,7 @@ class WarpLogRecordExporterConcurrencyTest {
         val named = index.sealedSegments.toSet() + index.active + index.retired
         return store.keys()
             .filter { it.startsWith(SEGMENT_KEY_PREFIX_FOR_TEST) }
-            .map { it.substringAfterLast('.').toInt() }
+            .map { it.substringAfterLast('.').toLong() }
             .toSet() - named
     }
 
@@ -383,7 +383,9 @@ class WarpLogRecordExporterConcurrencyTest {
     // in-memory log can, straight through `snapshot()`.
 
     /**
-     * A store whose **first** [write] parks: it completes [entered], then awaits [release].
+     * A store whose **first segment** [write] parks: it completes [entered], then awaits [release].
+     * A segment write, because the index write claiming a turn's ids lands before the turn mints
+     * (#3452), and a turn parked there has nothing in the log to see.
      *
      * That holds exactly one turn open inside its commit, on a real thread, so a test can start a
      * second turn and look at what it has done by the time it settles.
@@ -403,7 +405,8 @@ class WarpLogRecordExporterConcurrencyTest {
         override suspend fun read(key: StoreKey): ByteArray? = backing.read(key)
 
         override suspend fun write(key: StoreKey, bytes: ByteArray) {
-            val park = lock.withLock { if (parkTaken) false else true.also { parkTaken = true } }
+            val segment = key.name.startsWith(SEGMENT_KEY_PREFIX_FOR_TEST)
+            val park = lock.withLock { if (parkTaken || !segment) false else true.also { parkTaken = true } }
             if (park) {
                 entered.complete(Unit)
                 release.await()
@@ -488,7 +491,7 @@ class WarpLogRecordExporterConcurrencyTest {
         private const val FOREIGN_ID_BASE = 1_000
 
         /** The segment number a fresh exporter opens on — the first key a merge-path pass rewrites. */
-        private const val ACTIVE_SEGMENT = 0
+        private const val ACTIVE_SEGMENT = 0L
 
         /** How long the parked-turn test lets a second export run before looking at the log. */
         private const val SETTLE_MILLIS = 500L

@@ -5,6 +5,7 @@
 
 package us.tractat.kuilt.quilter
 
+import kotlin.random.Random
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -44,6 +45,8 @@ class QuilterCustomReplicaIdTest {
             messageSerializer = gcounterSer,
             scope = scope,
             config = QuilterConfig(expectVirtualTime = true),
+            clock = virtualClock(scope),
+            random = Random(1),
         )
 
     /**

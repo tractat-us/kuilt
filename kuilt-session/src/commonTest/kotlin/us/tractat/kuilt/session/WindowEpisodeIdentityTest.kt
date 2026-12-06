@@ -1,4 +1,4 @@
-@file:OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+@file:OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class, us.tractat.kuilt.identity.test.TestOnlyKeyScheme::class)
 
 package us.tractat.kuilt.session
 
@@ -14,11 +14,16 @@ import us.tractat.kuilt.core.InMemoryLoom
 import us.tractat.kuilt.core.InMemoryTag
 import us.tractat.kuilt.core.Pattern
 import us.tractat.kuilt.core.PeerId
+import us.tractat.kuilt.identity.RevocationList
+import us.tractat.kuilt.identity.test.fakeKeyStore
+import us.tractat.kuilt.identity.test.fakePersonaCache
 import us.tractat.kuilt.liveness.HeartbeatConfig
+import us.tractat.kuilt.session.admit.AdmissionPolicy
+import us.tractat.kuilt.session.admit.HostAdmission
+import us.tractat.kuilt.session.partition.ProvenResume
 import us.tractat.kuilt.session.partition.JoinerReconnectController
 import us.tractat.kuilt.session.partition.JoinerReconnectEvent
 import us.tractat.kuilt.session.partition.ResumeResult
-import us.tractat.kuilt.session.partition.ResumeToken
 import us.tractat.kuilt.test.FaultySeam
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import us.tractat.kuilt.test.assertAll
@@ -141,7 +146,7 @@ class WindowEpisodeIdentityTest {
             expiriesDelivered++
         }
 
-        override suspend fun tryResume(token: ResumeToken, at: Long): ResumeResult.HostVerdict =
+        override suspend fun tryResume(resume: ProvenResume, at: Long): ResumeResult.HostVerdict =
             ResumeResult.WindowNotYetOpen
 
         override fun onPeerRecovered(peerId: PeerId, at: Long) {
@@ -161,14 +166,17 @@ class WindowEpisodeIdentityTest {
                 loom,
                 backgroundScope,
                 clock,
+                fakeKeyStore(0),
+                actAs = { ActAs.Device },
+                deviceId = { "device-0" },
                 fastConfig,
                 reconnectControllerFactory = { _, _, _ -> policy },
             )
-            val joinerFactory = SeamRoomFactory(loom, backgroundScope, clock, fastConfig)
+            val joinerFactory = SeamRoomFactory(loom, backgroundScope, clock, fakeKeyStore(1), actAs = { ActAs.Device }, deviceId = { "device-1" }, fastConfig)
 
-            val host = hostFactory.host(Pattern("Host"))
+            val host = hostFactory.host(Pattern("Host"), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), fakePersonaCache()))
             val droppedLink = FaultySeam(loom.join(InMemoryTag("Dropped")), backgroundScope)
-            val droppedRoom = joinerFactory.adopt(droppedLink, SessionRole.Joiner)
+            val droppedRoom = joinerFactory.adopt(droppedLink, AdoptRole.Joiner)
             host.roster.first { it.size == 1 }
             droppedRoom.roster.first { it.size == 1 }
             val dropped = droppedRoom.selfId
@@ -316,15 +324,19 @@ class WindowEpisodeIdentityTest {
                 loom,
                 backgroundScope,
                 clock,
+                fakeKeyStore(2),
+                actAs = { ActAs.Device },
+                deviceId = { "device-2" },
                 fastConfig,
                 reconnectControllerFactory = { _, _, _ -> policy },
             )
-            val joinerFactory = SeamRoomFactory(loom, backgroundScope, clock, fastConfig)
+            // The two joiners are two devices: one factory, and one key, each.
+            fun joinerDevice(index: Int) = SeamRoomFactory(loom, backgroundScope, clock, fakeKeyStore(index), actAs = { ActAs.Device }, deviceId = { "device-$index" }, fastConfig)
 
-            val host = hostFactory.host(Pattern("Host"))
+            val host = hostFactory.host(Pattern("Host"), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), fakePersonaCache()))
             val droppedLink = FaultySeam(loom.join(InMemoryTag("Dropped")), backgroundScope)
-            val droppedRoom = joinerFactory.adopt(droppedLink, SessionRole.Joiner)
-            val bystander = joinerFactory.join(InMemoryTag("Bystander"))
+            val droppedRoom = joinerDevice(3).adopt(droppedLink, AdoptRole.Joiner)
+            val bystander = joinerDevice(13).join(InMemoryTag("Bystander"))
             host.roster.first { it.size == 2 }
             bystander.roster.first { it.size == 2 }
             val dropped = droppedRoom.selfId
@@ -488,15 +500,19 @@ class WindowEpisodeIdentityTest {
                 loom,
                 backgroundScope,
                 clock,
+                fakeKeyStore(4),
+                actAs = { ActAs.Device },
+                deviceId = { "device-4" },
                 fastConfig,
                 reconnectControllerFactory = { _, _, _ -> policy },
             )
-            val joinerFactory = SeamRoomFactory(loom, backgroundScope, clock, fastConfig)
+            // The two joiners are two devices: one factory, and one key, each.
+            fun joinerDevice(index: Int) = SeamRoomFactory(loom, backgroundScope, clock, fakeKeyStore(index), actAs = { ActAs.Device }, deviceId = { "device-$index" }, fastConfig)
 
-            val host = hostFactory.host(Pattern("Host"))
+            val host = hostFactory.host(Pattern("Host"), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), fakePersonaCache()))
             val droppedLink = FaultySeam(loom.join(InMemoryTag("Dropped")), backgroundScope)
-            val droppedRoom = joinerFactory.adopt(droppedLink, SessionRole.Joiner)
-            val bystander = joinerFactory.join(InMemoryTag("Bystander"))
+            val droppedRoom = joinerDevice(5).adopt(droppedLink, AdoptRole.Joiner)
+            val bystander = joinerDevice(15).join(InMemoryTag("Bystander"))
             host.roster.first { it.size == 2 }
             bystander.roster.first { it.size == 2 }
             val dropped = droppedRoom.selfId

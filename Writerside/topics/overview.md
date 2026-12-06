@@ -31,6 +31,17 @@ They need one agreed sequence of moves.
 [Consensus](raft.md) keeps that sequence. Use it where the group must agree
 before anyone acts.
 
+## Know who came back
+
+Halfway through the game, a phone drops off the Wi-Fi. When it returns, it
+should get its own seat back, with nothing to tap.
+
+[Recognising Devices](identity.md) gives each device a key that never leaves
+it. A device that proves it still holds the key gets its seat back.
+
+A person can also play under more than one name, from every device they own.
+[Personas](identity-personas.md) keep those names apart, with no sign-up.
+
 ## Find out what happened
 
 When an app goes wrong on a phone with no signal, you still need the story.
@@ -46,7 +57,9 @@ Use the parts you need on their own. See
 [how connections work](contract.md), [choose a connection](fabrics.md), or
 [browse the modules](modules.md) when you are ready to build.
 
+[Scheduling](scheduling.md) shares a busy machine between teams.
+Heddle gives each team its fair share, in one program or across many devices.
+
 In the **Playground**, we explore what else these parts can do.
 [Warp](warp.md) shares a pile of work across devices.
-[Heddle](heddle.md) gives each team its fair share of that work.
-These parts work today, but their APIs can still change.
+It works today, but its API can still change.

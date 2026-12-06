@@ -28,7 +28,7 @@ class SealedBoxTest {
         val opened = SealedBox.open(recipient, sealed, associatedData)
         assertAll(
             { assertContentEquals(plaintext, opened) },
-            { assertEquals(plaintext.size + SealedBox.OVERHEAD, sealed.size) },
+            { assertEquals(plaintext.size + SealedBox.overhead(recipient.publicKey), sealed.size) },
         )
     }
 
@@ -39,7 +39,7 @@ class SealedBoxTest {
         val opened = SealedBox.open(recipient, sealed, ByteArray(0))
         assertAll(
             { assertContentEquals(ByteArray(0), opened) },
-            { assertEquals(SealedBox.OVERHEAD, sealed.size) },
+            { assertEquals(SealedBox.overhead(recipient.publicKey), sealed.size) },
         )
     }
 
@@ -91,7 +91,7 @@ class SealedBoxTest {
     fun aTruncatedBoxIsMalformed() = runTest {
         val recipient = SealPrivateKey.generate()
         val failure = assertFailsWith<SealedBoxException> {
-            SealedBox.open(recipient, ByteArray(SealedBox.OVERHEAD - 1) { 1 }, associatedData)
+            SealedBox.open(recipient, ByteArray(SealedBox.overhead(recipient.publicKey) - 1) { 1 }, associatedData)
         }
         assertEquals(SealedBoxException.Reason.MALFORMED, failure.reason)
     }
@@ -127,7 +127,7 @@ class SealedBoxTest {
         val encoded = key.encoded()
         val decoded = SealPublicKey.decode(encoded)
         assertAll(
-            { assertEquals(SealPublicKey.ENCODED_SIZE, encoded.size) },
+            { assertEquals(P256_ENCODED_SIZE, encoded.size) },
             { assertEquals(0x04.toByte(), encoded[0]) },
             { assertEquals(key, decoded) },
             { assertEquals(key.hashCode(), decoded.hashCode()) },
@@ -196,7 +196,7 @@ class SealedBoxTest {
             e
         }
         assertAll(
-            { assertEquals(SealPublicKey.ENCODED_SIZE, withPlatformRandom.publicKey.encoded().size) },
+            { assertEquals(P256_ENCODED_SIZE, withPlatformRandom.publicKey.encoded().size) },
             { assertTrue(refusal?.message.orEmpty().contains("setDefaultRandom"), "generate accepted a seeded random: $refusal") },
         )
     }
@@ -221,7 +221,7 @@ class SealedBoxTest {
 
     @Test
     fun badPublicKeyBytesAreRejected() = runTest {
-        val notOnCurve = ByteArray(SealPublicKey.ENCODED_SIZE).also { it[0] = 0x04; it[64] = 7 }
+        val notOnCurve = ByteArray(P256_ENCODED_SIZE).also { it[0] = 0x04; it[64] = 7 }
         val wrongLength = decodeFailure(ByteArray(64))
         val offCurve = decodeFailure(notOnCurve)
         assertAll(
@@ -303,7 +303,7 @@ class SealedBoxTest {
         e
     }
 
-    private fun ByteArray.ephemeralKey(): ByteArray = copyOfRange(1, 1 + SealPublicKey.ENCODED_SIZE)
+    private fun ByteArray.ephemeralKey(): ByteArray = copyOfRange(1, 1 + P256_ENCODED_SIZE)
 
-    private fun ByteArray.nonce(): ByteArray = copyOfRange(1 + SealPublicKey.ENCODED_SIZE, 1 + SealPublicKey.ENCODED_SIZE + 12)
+    private fun ByteArray.nonce(): ByteArray = copyOfRange(1 + P256_ENCODED_SIZE, 1 + P256_ENCODED_SIZE + 12)
 }

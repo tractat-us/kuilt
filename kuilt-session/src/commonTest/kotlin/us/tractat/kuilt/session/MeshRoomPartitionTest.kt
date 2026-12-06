@@ -1,3 +1,5 @@
+@file:OptIn(us.tractat.kuilt.identity.test.TestOnlyKeyScheme::class)
+
 package us.tractat.kuilt.session
 
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -12,7 +14,12 @@ import us.tractat.kuilt.core.InMemoryTag
 import us.tractat.kuilt.core.Pattern
 import us.tractat.kuilt.core.Rendezvous
 import us.tractat.kuilt.core.Seam
+import us.tractat.kuilt.identity.RevocationList
+import us.tractat.kuilt.identity.test.fakeKeyStore
+import us.tractat.kuilt.identity.test.fakePersonaCache
 import us.tractat.kuilt.liveness.HeartbeatConfig
+import us.tractat.kuilt.session.admit.AdmissionPolicy
+import us.tractat.kuilt.session.admit.HostAdmission
 import us.tractat.kuilt.session.election.ElectionOutcome
 import us.tractat.kuilt.session.election.SeamElectionLobby
 import us.tractat.kuilt.session.election.electHost
@@ -57,10 +64,14 @@ class MeshRoomPartitionTest {
             }
 
             val faulty = FaultyLoom(InMemoryLoom(), backgroundScope)
+            var nextDevice = 0 // each lobby below is a new device
             fun factory() = SeamRoomFactory(
                 loom = faulty,
                 scope = backgroundScope,
                 clock = clock,
+                deviceKeyStore = fakeKeyStore(nextDevice++),
+                actAs = { ActAs.Device },
+                deviceId = { "test-device" },
                 heartbeatConfig = fastHeartbeat,
             )
             fun lobby(seam: Seam) = SeamElectionLobby(
@@ -69,6 +80,8 @@ class MeshRoomPartitionTest {
                 scope = backgroundScope,
                 clock = clock,
                 roomKey = null,
+                actAs = ActAs.Device,
+                priority = 0,
             )
 
             // Weave a 3-peer mesh (links[0..2] in weave order = peer-1..peer-3 on InMemoryLoom).
@@ -85,7 +98,7 @@ class MeshRoomPartitionTest {
             val memberLobbies = lobbies.filter { it.selfId != electedHost }
 
             val memberRooms = memberLobbies.map { async { it.awaitRoom(memberName = it.selfId.value) } }
-            val hostRoom = hostLobby.start(memberName = "Host")
+            val hostRoom = hostLobby.start(memberName = "Host", admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), fakePersonaCache()))
             memberRooms.map { assertIs<ElectionOutcome.Adopted>(it.await()).room }
 
             // Host admitted both members → detectors are running for each.

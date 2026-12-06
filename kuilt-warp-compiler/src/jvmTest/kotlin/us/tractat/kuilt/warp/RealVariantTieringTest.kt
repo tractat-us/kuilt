@@ -12,6 +12,7 @@ import us.tractat.kuilt.core.InMemoryLoom
 import us.tractat.kuilt.core.InMemoryTag
 import us.tractat.kuilt.core.Pattern
 import us.tractat.kuilt.core.PeerId
+import us.tractat.kuilt.quilter.MonotonicMillis
 import us.tractat.kuilt.quilter.QuilterConfig
 import us.tractat.kuilt.test.assertAll
 import us.tractat.kuilt.test.drainAntiEntropy
@@ -136,6 +137,7 @@ class RealVariantTieringTest {
                     quilterConfig = REAL_VARIANT_CONFIG, clock = realVariantClock(testScheduler),
                     strategy = ClaimStrategy.Ring, registry = OpRegistry(), lazyFetch = lfC, target = Target.Jvm,
                     epoch = 0L,
+                    replicationClock = MonotonicMillis { testScheduler.currentTime },
                 )
                 compilerNode.registerBinaryenCompiler(optimizer)
                 val weakNode = WarpNode(
@@ -143,6 +145,7 @@ class RealVariantTieringTest {
                     quilterConfig = REAL_VARIANT_CONFIG, clock = realVariantClock(testScheduler),
                     strategy = ClaimStrategy.Ring, registry = OpRegistry(), lazyFetch = lfW, target = Target.Jvm,
                     epoch = 0L,
+                    replicationClock = MonotonicMillis { testScheduler.currentTime },
                 )
 
                 // Phase 1 — interpret: the weak node runs a reverse task on the raw bobbin.

@@ -2,6 +2,7 @@ package us.tractat.kuilt.core
 
 import kotlinx.atomicfu.atomic
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.ExperimentalForInheritanceCoroutinesApi
 import kotlinx.coroutines.awaitCancellation
@@ -16,6 +17,7 @@ import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 
 /**
  * A client [Loom] that weaves **one** base fabric and serves many logical sessions as
@@ -31,11 +33,43 @@ import kotlinx.coroutines.sync.withLock
  * [Seam] in a [NamedMux]. Every [weave] thereafter returns `namedMux.channel(nameOf(rendezvous))`
  * — so [host] and [join] for the same logical tag (mapped through [nameOf]) land on the **same**
  * channel name. Concurrent first-weaves are serialised by an internal [Mutex]; the base weaves
- * exactly once.
+ * exactly once per identity (below).
+ *
+ * ## One base per identity
+ *
+ * A channel is a view of its base, so it presents the base's id and the far side reads its frames
+ * as the base's. A [weave] whose [Rendezvous.selfId] chooses an id therefore gets a channel over a
+ * base woven as that id: the first weave as an identity weaves [baseRendezvous] with
+ * [Rendezvous.selfId] set to it, and later weaves as that identity share it. A weave that chooses
+ * no id runs as [baseRendezvous]'s own identity, the id it chooses or else the base loom's.
+ *
+ * So two identities never share a link. That is the point rather than the cost: a device joining
+ * one room as two personas, or two rooms as one persona each, must not show the far side one
+ * socket carrying both, or the ids it chose to keep apart are joined at the transport. A persona's
+ * peer id is derived per room, so for personas this means **one socket per room**: the sharing this
+ * loom exists for applies only to the sessions woven as one identity.
+ *
+ * A chosen identity's base lives as long as its channels: closing the last channel woven as that
+ * identity closes its base, so a room left leaves no socket behind. The identity a weave gets when
+ * it chooses none, [baseRendezvous]'s own, keeps its base until [closeBase], as it always has.
+ *
+ * Over a hosting base ([baseRendezvous] a [Rendezvous.New]), each chosen identity **hosts its own
+ * session** on [base], and tells old clients nothing ([ChosenHostId.OldClients.TellNothing]): a base
+ * is a link, never a hub room, so no client too old to read a chosen id dials it. A base loom that
+ * holds one hosted session at a time, as `InMemoryLoom` does, then refuses the second identity's
+ * weave. The client of a hub joins its base ([Rendezvous.Existing]) rather than hosting it.
  *
  * Each returned channel is a **stable, resumable handle**: weaving the same name twice returns
  * the same [Seam], and closing it ([Seam.close]) tears down only that channel — the base stays
  * live for the others (per-channel close).
+ *
+ * ## A hub room's chosen id (protocol 16)
+ *
+ * This loom is the client of a [MuxServerLoom] hub, and its mux speaks the hub link's control frames
+ * ([HubControl]), which a plain [NamedMux] does not. Before its first channel frame it says on the
+ * link that it reads a room's chosen id, and a channel then presents the hub as the id the hub names
+ * for that room: in [Seam.peers], as the sender of its frames, and as a [Seam.sendTo] target. A hub
+ * hosting a room as an id its rendezvous chose admits only a client that has said so.
  *
  * ## Resume — heal every channel over one re-established base
  *
@@ -44,6 +78,19 @@ import kotlinx.coroutines.sync.withLock
  * transparently — callers keep the same [Seam] instances and the same stable [Seam.selfId], so a
  * server can re-associate each per-channel membership by [PeerId]. One re-established base heals
  * all channels; no fan-out of N reconnections.
+ *
+ * A handle keeps the id its room presented as into the fresh generation (#4179). The hub tells a
+ * room's chosen id only in answer to a channel's frame, and a resumed session may first need to
+ * send to the room by that id: a joiner waits for its host to be in [Seam.peers] before it says
+ * anything. So a resumed channel opens with the id its room last presented as, provisionally:
+ *
+ * - it applies only while the fresh base's one far side is the base peer that said it, so a fresh
+ *   base that reaches a hub of another id, or a link with several far sides, drops it at once;
+ * - the hub's next word for the room replaces it, its own id included, which the hub sends ahead of
+ *   admitting this end to the room again;
+ * - and a hub of the same id that no longer hosts the room says nothing, so the id stays presented
+ *   on that handle until the handle closes or the hub hosts the room again. A send to it reaches the
+ *   hub, which drops a frame for a room it does not host, so a joiner's resume runs out its window.
  *
  * A handle's observable surfaces heal asymmetrically, by design: [Seam.selfId] is frozen across
  * resumes, [Seam.state] and [Seam.peers] **follow** the handle onto the fresh generation (a flow
@@ -70,17 +117,23 @@ public class MuxClientLoom(
     /** Serialises base (re-)weaving and channel-handle bookkeeping. */
     private val lock = Mutex()
 
-    /** The active [NamedMux] generation over the current base, or `null` before the first weave. */
-    private var generation: NamedMux? = null
+    /** The active [NamedMux] generation over each identity's current base, absent before its first weave. */
+    private val generations = mutableMapOf<PeerId?, NamedMux>()
 
-    /** Stable per-name handles. Survive base re-weaves — each re-points to the current generation. */
-    private val handles = mutableMapOf<String, ResumableChannel>()
+    /**
+     * Stable handles, per identity and channel name. Survive base re-weaves — each re-points to its
+     * identity's current generation.
+     */
+    private val handles = mutableMapOf<Handle, ResumableChannel>()
+
+    /** Which base a channel rides: the identity it presents, and its name on that base's mux. */
+    private data class Handle(val identity: PeerId?, val name: String)
 
     override suspend fun weave(rendezvous: Rendezvous): Seam {
-        val name = nameOf(rendezvous)
+        val key = Handle(identity = rendezvous.selfId ?: baseRendezvous.selfId, name = nameOf(rendezvous))
         return lock.withLock {
-            val mux = ensureGeneration()
-            handles.getOrPut(name) { ResumableChannel(name) }.also { it.repointTo(mux.channel(name)) }
+            val mux = ensureGeneration(key.identity)
+            handles.getOrPut(key) { ResumableChannel(key) }.also { it.repointTo(mux.channel(key.name)) }
         }
     }
 
@@ -103,21 +156,60 @@ public class MuxClientLoom(
     override fun capability(): TransportCapability = base.capability()
 
     /**
-     * Closes the current base fabric, tearing down the single shared socket. The next [weave]
-     * re-weaves the base and heals every channel handle onto it.
+     * Closes every current base fabric, tearing down the shared socket of each identity. The next
+     * [weave] as an identity re-weaves its base and heals that identity's channel handles onto it.
      */
     public suspend fun closeBase(reason: CloseReason = CloseReason.Normal): Unit =
-        lock.withLock { generation?.closeBase(reason) }
+        lock.withLock { generations.values.forEach { it.closeBase(reason) } }
 
-    /** Returns the live generation, re-weaving the base if absent or torn. Caller holds [lock]. */
-    private suspend fun ensureGeneration(): NamedMux {
-        val live = generation
-        if (live != null && live.baseState.value !is SeamState.Torn) return live
-        val freshBase = base.weave(baseRendezvous)
-        val fresh = NamedMux(freshBase, scope)
-        handles.forEach { (name, handle) -> handle.repointTo(fresh.channel(name)) }
-        generation = fresh
+    /**
+     * Let go of [handle] once its channel has closed. When it was the last channel woven as a chosen
+     * identity, that identity's base closes and its generation is forgotten, so the next weave as it
+     * weaves a fresh base. The default identity's base is the caller's to close ([closeBase]).
+     */
+    private suspend fun release(key: Handle, handle: ResumableChannel) {
+        if (key.identity == baseRendezvous.selfId) return
+        val emptied = lock.withLock {
+            if (handles[key] === handle) handles.remove(key)
+            if (handles.keys.any { it.identity == key.identity }) null else generations.remove(key.identity)
+        }
+        emptied?.closeBase(CloseReason.Normal)
+    }
+
+    /**
+     * Returns [identity]'s live generation, re-weaving its base if absent or torn. Caller holds
+     * [lock]. A `null` identity weaves [baseRendezvous] as it stands.
+     */
+    private suspend fun ensureGeneration(identity: PeerId?): NamedMux {
+        val previous = generations[identity]
+        if (previous != null && previous.baseState.value !is SeamState.Torn) return previous
+        val freshBase = base.weave(baseRendezvousAs(identity))
+        val fresh = NamedMux(freshBase, scope, HubLinkFraming)
+        // Handles of this identity exist only while its generation does ([release]), so with no
+        // previous generation there is nothing to repoint.
+        if (previous != null) {
+            handles.forEach { (key, handle) ->
+                if (key.identity == identity) handle.repointTo(fresh.resumedChannel(key.name, previous))
+            }
+        }
+        generations[identity] = fresh
         return fresh
+    }
+
+    /**
+     * [baseRendezvous] woven as [identity]. The default identity weaves it as it stands. Another
+     * hosts or joins as that id, and a hosting base tells old clients nothing
+     * ([ChosenHostId.OldClients.TellNothing]): a base is a link, never a hub room, so no client too old
+     * to read a chosen id dials it.
+     */
+    private fun baseRendezvousAs(identity: PeerId?): Rendezvous {
+        // Only the default identity can be null (a weave choosing none runs as the base's own), so
+        // the null test decides nothing the second one does not; it is the smart cast below needs.
+        if (identity == null || identity == baseRendezvous.selfId) return baseRendezvous
+        return when (val own = baseRendezvous) {
+            is Rendezvous.New -> own.copy(chosenId = ChosenHostId(identity, ChosenHostId.OldClients.TellNothing))
+            is Rendezvous.Existing -> own.copy(selfId = identity)
+        }
     }
 
     /**
@@ -144,7 +236,12 @@ public class MuxClientLoom(
      * intentionally *not* made following: its "completes on `Torn`" termination is load-bearing for
      * downstream `onCompletion` cleanup (a following `incoming` would break it).
      */
-    private inner class ResumableChannel(private val name: String) : Seam {
+    private inner class ResumableChannel(private val key: Handle) : Seam {
+        private val name: String get() = key.name
+
+        /** Flipped by the first [close], so the handle is let go of once. */
+        private val released = atomic(false)
+
         /** The current generation's channel, published so [state]/[peers] follow every re-point. */
         private val delegate = MutableStateFlow<Seam?>(null)
         private val frozenSelfId = atomic<PeerId?>(null)
@@ -246,6 +343,16 @@ public class MuxClientLoom(
             current().sendTo(peer, payload)
         }
 
-        override suspend fun close(reason: CloseReason): Unit = current().close(reason)
+        override suspend fun close(reason: CloseReason) {
+            try {
+                current().close(reason)
+            } finally {
+                // Shielded, and in a finally: a close that throws or is cancelled must still let the
+                // base go, or the socket outlives its rooms.
+                if (released.compareAndSet(expect = false, update = true)) {
+                    withContext(NonCancellable) { release(key, this@ResumableChannel) }
+                }
+            }
+        }
     }
 }

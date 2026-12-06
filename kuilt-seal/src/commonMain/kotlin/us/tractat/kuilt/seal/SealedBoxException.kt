@@ -13,12 +13,19 @@ public class SealedBoxException internal constructor(
     detail: String? = null,
 ) : Exception(if (detail == null) reason.summary else "${reason.summary} ($detail)") {
 
-    /** Why a [SealedBox] operation failed. */
+    /**
+     * Why a [SealedBox] operation failed.
+     *
+     * Entries may be added in a later version, so match on this with an `else` branch.
+     */
     public enum class Reason(internal val summary: String) {
-        /** The sealed bytes are too short to hold a header, a nonce and a tag. */
+        /** The sealed bytes are empty, or too short for their version's header, nonce and tag. */
         MALFORMED("sealed box is malformed"),
 
-        /** The sealed bytes start with a format version this build does not read. */
+        /**
+         * The sealed bytes start with a format version this build does not read. A box a later build
+         * sealed in a version added since is refused this way, whatever its length.
+         */
         UNSUPPORTED_VERSION("sealed box has an unsupported format version"),
 
         /**

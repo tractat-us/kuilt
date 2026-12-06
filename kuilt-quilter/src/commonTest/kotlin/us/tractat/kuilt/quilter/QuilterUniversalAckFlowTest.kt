@@ -11,6 +11,7 @@
 
 package us.tractat.kuilt.quilter
 
+import kotlin.random.Random
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
@@ -38,13 +39,9 @@ private fun gcounterRep(seam: Seam, scope: kotlinx.coroutines.CoroutineScope, co
         messageSerializer = MSG_SER,
         scope = scope,
         config = config,
+        clock = virtualClock(scope),
+        random = Random(1),
     )
-
-/** Wraps a real seam but lets tests override [Seam.peers]. */
-private class ControllableSeam(
-    private val delegate: Seam,
-    override val peers: MutableStateFlow<Set<PeerId>>,
-) : Seam by delegate
 
 class QuilterUniversalAckFlowTest {
 
@@ -87,7 +84,7 @@ class QuilterUniversalAckFlowTest {
         val seamB = loom.join(InMemoryTag("b"))
 
         val controlledPeers = MutableStateFlow(loom.peers.value)
-        val seamA = ControllableSeam(rawSeamA, controlledPeers)
+        val seamA = PeersOverrideSeam(rawSeamA, controlledPeers)
 
         val repA = gcounterRep(seamA, backgroundScope)
         gcounterRep(seamB, backgroundScope)
@@ -130,7 +127,7 @@ class QuilterUniversalAckFlowTest {
 
         // Give A a controllable peers view so we can drop C without closing the seam.
         val controlledPeers = MutableStateFlow(loom.peers.value)
-        val seamA = ControllableSeam(rawSeamA, controlledPeers)
+        val seamA = PeersOverrideSeam(rawSeamA, controlledPeers)
 
         val seamB = loom.join(InMemoryTag("b"))
         val seamC = loom.join(InMemoryTag("c"))
@@ -143,6 +140,7 @@ class QuilterUniversalAckFlowTest {
             scope = backgroundScope,
             config = config,
             clock = clock,
+            random = Random(2),
         )
         gcounterRep(seamB, backgroundScope, config)
         gcounterRep(seamC, backgroundScope, config)

@@ -1,6 +1,8 @@
 package us.tractat.kuilt.crdt
 
 import kotlinx.serialization.Serializable
+import us.tractat.kuilt.math.Int128
+import us.tractat.kuilt.math.plusOrNull
 import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.exp
@@ -89,13 +91,33 @@ public class DDSketch private constructor(
 
     private val lnGamma: Double get() = ln(gamma)
 
-    /** Total number of recorded values (bucketed + zeros). */
+    /**
+     * Total number of recorded values (bucketed + zeros).
+     *
+     * Summed exactly across every bucket and replica, so it is answered whenever the total fits in
+     * a `Long`, and refused when it does not.
+     *
+     * @throws ArithmeticException if the total does not fit in a `Long` (#3343). [countOrNull]
+     *   answers `null` instead.
+     */
     public val count: Long
-        get() = positive.values.sumOf { it.value } +
-            negative.values.sumOf { it.value } +
-            zeros.value
+        get() = countOrNull()
+            ?: throw ArithmeticException("DDSketch count $exactCount does not fit in a Long")
 
-    /** Number of recorded values whose magnitude was below [minIndexedValue] (including exact zeros). */
+    /**
+     * [count], or `null` where [count] would throw because the total does not fit in a `Long`.
+     *
+     * The same exact sum as [count] — every bucket of both signs and the zero counter, over every
+     * replica, in an [Int128] — so a caller asking whether a sketch's total fits gets exactly the
+     * answer [count] would give, without catching.
+     */
+    public fun countOrNull(): Long? = exactCount.toLongOrNull()
+
+    /**
+     * Number of recorded values whose magnitude was below [minIndexedValue] (including exact zeros).
+     *
+     * @throws ArithmeticException if the count, summed across replicas, does not fit in a `Long` (#3318).
+     */
     public val zeroCount: Long get() = zeros.value
 
     /**
@@ -103,16 +125,26 @@ public class DDSketch private constructor(
      * was clamped into the top bucket. These values are included in [count] and
      * in the top bucket; this counter makes the clamp observable — a non-zero
      * value means the configured range is too narrow for the data.
+     *
+     * @throws ArithmeticException if the count, summed across replicas, does not fit in a `Long` (#3318).
      */
     public val overflowCount: Long get() = overflows.value
 
     /** Number of distinct buckets currently held (positive + negative stores). */
     public val bucketCount: Int get() = positive.size + negative.size
 
-    /** Per-bucket counts for positive values, keyed by bucket index `⌈log_γ v⌉`. */
+    /**
+     * Per-bucket counts for positive values, keyed by bucket index `⌈log_γ v⌉`.
+     *
+     * @throws ArithmeticException if a bucket's count, summed across replicas, does not fit in a `Long` (#3318).
+     */
     public val positiveBuckets: Map<Int, Long> get() = positive.mapValues { (_, c) -> c.value }
 
-    /** Per-bucket counts for negative values, keyed by bucket index `⌈log_γ |v|⌉` (mirrored store). */
+    /**
+     * Per-bucket counts for negative values, keyed by bucket index `⌈log_γ |v|⌉` (mirrored store).
+     *
+     * @throws ArithmeticException if a bucket's count, summed across replicas, does not fit in a `Long` (#3318).
+     */
     public val negativeBuckets: Map<Int, Long> get() = negative.mapValues { (_, c) -> c.value }
 
     /**
@@ -126,24 +158,128 @@ public class DDSketch private constructor(
      * As with [GCounter], two peers must never share a [ReplicaId].
      *
      * @throws IllegalArgumentException if [value] is NaN or infinite.
+     * @throws ArithmeticException if [replica]'s slot in the bucket, or in the zero or overflow
+     *   counter, would pass [Long.MAX_VALUE] (#3318). [addOrNull] answers `null` instead.
      */
-    public fun add(replica: ReplicaId, value: Double): Patch<DDSketch> {
+    public fun add(replica: ReplicaId, value: Double): Patch<DDSketch> =
+        addOrNull(replica, value) ?: throw ArithmeticException(
+            "DDSketch: replica $replica's slot for $value, in its bucket or in the zero or overflow counter, is already at Long.MAX_VALUE",
+        )
+
+    /**
+     * [add], or `null` when [replica]'s slot in the bucket, or in the zero or overflow counter, is
+     * already at [Long.MAX_VALUE].
+     *
+     * For a caller that has to refuse a whole batch before applying any of it, such as a metric
+     * exporter: it asks first, rather than catching an exception part-way (#3354).
+     *
+     * @throws IllegalArgumentException if [value] is NaN or infinite.
+     */
+    public fun addOrNull(replica: ReplicaId, value: Double): Patch<DDSketch>? {
         require(value.isFinite()) { "DDSketch values must be finite, was $value" }
         val magnitude = abs(value)
         if (magnitude < minIndexedValue) {
-            return Patch(delta(zeros = zeros.inc(replica).delta))
+            return zeros.incOrNull(replica, 1L)?.let { Patch(delta(zeros = it)) }
         }
         val overflowing = magnitude > maxIndexedValue
         val index = bucketIndex(if (overflowing) maxIndexedValue else magnitude)
         val store = if (value > 0.0) positive else negative
-        val cell = mapOf(index to (store[index] ?: GCounter.ZERO).inc(replica).delta)
+        val cell = mapOf(index to ((store[index] ?: GCounter.ZERO).incOrNull(replica, 1L) ?: return null))
+        val overflowCell = if (overflowing) overflows.incOrNull(replica, 1L) ?: return null else GCounter.ZERO
         return Patch(
             delta(
                 positive = if (value > 0.0) cell else emptyMap(),
                 negative = if (value > 0.0) emptyMap() else cell,
-                overflows = if (overflowing) overflows.inc(replica).delta else GCounter.ZERO,
+                overflows = overflowCell,
             ),
         )
+    }
+
+    /**
+     * Record counts that were **already bucketed** elsewhere, as observed by [replica]: [positive]
+     * and [negative] map a bucket index — in this sketch's own indices, the keys of
+     * [positiveBuckets] and [negativeBuckets] — to how many values fell in it, and [zeroCount]
+     * counts the values that were zero.
+     *
+     * This is the weighted twin of [add]. Adding `n` to a bucket here leaves the sketch exactly as
+     * `n` calls to [add] with values from that bucket would: each touched cell is this replica's
+     * [GCounter] slot, incremented by the count with `inc(by)`. So successive calls **add**, which
+     * is what a stream of per-interval bucket deltas needs, where [piece] — a join — would keep only
+     * the larger of two deltas. A re-delivered patch is still absorbed idempotently, as with [add].
+     *
+     * Indices outside the indexable range clamp the way [add] clamps a value, at bucket
+     * granularity: a bucket below the one holding [minIndexedValue] counts as zeros, and a bucket
+     * above the one holding [maxIndexedValue] lands in that top bucket and is counted in
+     * [overflowCount]. The two edge buckets themselves are kept as given, since a bucket count
+     * cannot say which side of the threshold its values were on.
+     *
+     * A count of zero is skipped, so it creates no empty cell; the patch for an all-zero call is
+     * empty. The receiver is unchanged; apply with [piece].
+     *
+     * Counts that clamp onto one cell are added together first, and that sum is checked as well:
+     * counts that each fit can still fold past [Long.MAX_VALUE] (#3354).
+     *
+     * @throws IllegalArgumentException if any count, or [zeroCount], is negative.
+     * @throws ArithmeticException if [replica]'s slot in a bucket, or in the zero or overflow
+     *   counter, would pass [Long.MAX_VALUE] (#3318), or the counts folding onto one cell add up
+     *   past it (#3354). [addBucketsOrNull] answers `null` instead.
+     */
+    public fun addBuckets(
+        replica: ReplicaId,
+        positive: Map<Int, Long>,
+        negative: Map<Int, Long>,
+        zeroCount: Long,
+    ): Patch<DDSketch> =
+        addBucketsOrNull(replica, positive, negative, zeroCount) ?: throw ArithmeticException(
+            "DDSketch: replica $replica's slot in a bucket, or in the zero or overflow counter, cannot take " +
+                "these counts without passing Long.MAX_VALUE",
+        )
+
+    /**
+     * [addBuckets], or `null` when [replica]'s slot in a bucket, or in the zero or overflow counter,
+     * would pass [Long.MAX_VALUE], or the counts folding onto one cell add up past it.
+     *
+     * For a caller that has to refuse a whole batch before applying any of it, such as a metric
+     * exporter: it asks first, rather than catching an exception part-way (#3354).
+     *
+     * @throws IllegalArgumentException if any count, or [zeroCount], is negative.
+     */
+    public fun addBucketsOrNull(
+        replica: ReplicaId,
+        positive: Map<Int, Long>,
+        negative: Map<Int, Long>,
+        zeroCount: Long,
+    ): Patch<DDSketch>? {
+        require(zeroCount >= 0L) { "DDSketch zeroCount must not be negative, was $zeroCount" }
+        positive.forEach { (index, n) -> require(n >= 0L) { "DDSketch positive bucket $index count must not be negative, was $n" } }
+        negative.forEach { (index, n) -> require(n >= 0L) { "DDSketch negative bucket $index count must not be negative, was $n" } }
+        val lowest = bucketIndex(minIndexedValue)
+        val highest = bucketIndex(maxIndexedValue)
+        var toZeros = zeroCount
+        var toOverflow = 0L
+        // Fold each sign's counts onto the indices `add` could have produced, then increment once
+        // per cell. Every fold is checked: `null` means a fold passed Long.MAX_VALUE.
+        fun clamped(buckets: Map<Int, Long>): Map<Int, Long>? {
+            val out = LinkedHashMap<Int, Long>()
+            for ((index, n) in buckets) {
+                if (n == 0L) continue
+                if (index < lowest) {
+                    toZeros = toZeros.plusOrNull(n) ?: return null
+                    continue
+                }
+                if (index > highest) toOverflow = toOverflow.plusOrNull(n) ?: return null
+                val cell = minOf(index, highest)
+                out[cell] = (out[cell] ?: 0L).plusOrNull(n) ?: return null
+            }
+            return out
+        }
+        fun cells(store: Map<Int, GCounter>, counts: Map<Int, Long>): Map<Int, GCounter>? =
+            counts.mapValues { (index, n) -> (store[index] ?: GCounter.ZERO).incOrNull(replica, n) ?: return null }
+        val positiveCells = cells(this.positive, clamped(positive) ?: return null) ?: return null
+        val negativeCells = cells(this.negative, clamped(negative) ?: return null) ?: return null
+        val zeroCell = if (toZeros > 0L) zeros.incOrNull(replica, toZeros) ?: return null else GCounter.ZERO
+        val overflowCell = if (toOverflow > 0L) overflows.incOrNull(replica, toOverflow) ?: return null else GCounter.ZERO
+        return Patch(delta(positive = positiveCells, negative = negativeCells, zeros = zeroCell, overflows = overflowCell))
     }
 
     /**
@@ -156,13 +292,22 @@ public class DDSketch private constructor(
      * the exact quantile's magnitude lies within the indexable range.
      * `quantile(0.0)` is the minimum estimate, `quantile(1.0)` the maximum.
      *
+     * The walk sums bucket counts in a `Long`. It cannot wrap because every slot is non-negative,
+     * which [GCounter] enforces, decoding included (#3397): each partial sum is then at most
+     * [count], which has to fit for the walk to start.
+     *
      * @throws IllegalArgumentException if [q] is outside `[0, 1]` or the sketch is empty.
+     * @throws ArithmeticException if [count] does not fit in a `Long` (#3343).
      */
     public fun quantile(q: Double): Double {
         require(q in 0.0..1.0) { "quantile must be in [0, 1], was $q" }
         val n = count
         require(n > 0L) { "quantile of an empty DDSketch" }
-        val rank = q * (n - 1)
+        // The rank as a whole number, `⌊q·(n−1)⌋`: a running count passes `q·(n−1)` exactly when it
+        // passes its floor. Compared as a Double, a count near 2⁶³ rounds to the rank it should pass
+        // and the walk ran out of buckets (#3343). `q·(n−1)` itself can round past `n−1` there, so
+        // it is clamped to the last value's rank.
+        val rank = minOf((q * (n - 1)).toLong(), n - 1)
         var cumulative = 0L
         for ((index, counter) in negative.entries.sortedByDescending { it.key }) {
             cumulative += counter.value
@@ -229,11 +374,20 @@ public class DDSketch private constructor(
         return result
     }
 
+    // Exact counts, not [count]/[zeroCount]/[overflowCount]: a sketch whose counts do not fit in a
+    // `Long` must still print.
     override fun toString(): String =
-        "DDSketch(α=$relativeAccuracy, count=$count, buckets=$bucketCount, " +
-            "zeros=$zeroCount, overflows=$overflowCount)"
+        "DDSketch(α=$relativeAccuracy, count=$exactCount, buckets=$bucketCount, " +
+            "zeros=${zeros.exactValue}, overflows=${overflows.exactValue})"
+
+    private val exactCount: Int128
+        get() = (positive.values + negative.values + zeros).fold(Int128.ZERO) { sum, c -> sum + c.exactValue }
 
     // ── Private helpers ───────────────────────────────────────────────────────
+
+    /** The delta of [GCounter.inc], or `null` where `inc` would throw because the slot would pass [Long.MAX_VALUE]. */
+    private fun GCounter.incOrNull(replica: ReplicaId, by: Long): GCounter? =
+        if (count(replica).plusOrNull(by) == null) null else inc(replica, by).delta
 
     /** Bucket index for a magnitude within the indexable range: `⌈log_γ m⌉`. */
     private fun bucketIndex(magnitude: Double): Int = ceil(ln(magnitude) / lnGamma).toInt()

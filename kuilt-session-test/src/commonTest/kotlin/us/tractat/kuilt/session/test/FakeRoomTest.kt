@@ -1,3 +1,5 @@
+@file:OptIn(us.tractat.kuilt.identity.test.TestOnlyKeyScheme::class)
+
 package us.tractat.kuilt.session.test
 
 import kotlinx.coroutines.CoroutineDispatcher
@@ -13,9 +15,12 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import us.tractat.kuilt.core.CloseReason
 import us.tractat.kuilt.core.FabricAvailability
 import us.tractat.kuilt.core.PeerId
+import us.tractat.kuilt.core.SeamState
 import us.tractat.kuilt.core.runCatchingCancellable
+import us.tractat.kuilt.identity.test.fakeDidKey
 import us.tractat.kuilt.session.FailureReason
 import us.tractat.kuilt.session.LeaveReason
 import us.tractat.kuilt.session.Liveness
@@ -29,8 +34,6 @@ import us.tractat.kuilt.session.RoomFramePrefix
 import us.tractat.kuilt.session.ReservedRoomPrefix
 import us.tractat.kuilt.session.SeamRoomFactory
 import us.tractat.kuilt.session.SessionRole
-import us.tractat.kuilt.session.partition.ResumeResult
-import us.tractat.kuilt.session.partition.ResumeToken
 import us.tractat.kuilt.session.partition.RoomId
 import us.tractat.kuilt.test.assertAll
 import kotlin.coroutines.CoroutineContext
@@ -170,12 +173,6 @@ class FakeRoomTest {
         assertTrue(room.roster.value.isEmpty())
     }
 
-    @Test
-    fun `default resumeToken is null`() = runTest {
-        val room = FakeRoom()
-        assertNull(room.resumeToken)
-    }
-
     // ── Room identity (#1594) ────────────────────────────────────────────────
 
     /**
@@ -232,19 +229,16 @@ class FakeRoomTest {
 
     @Test
     fun `custom constructor args are respected`() = runTest {
-        val token = ResumeToken(PeerId("p"), RoomId("r"), issuedAt = 0L)
         val alice = member(PeerId("alice"))
         val room = FakeRoom(
             selfId = PeerId("alice"),
             initialRole = SessionRole.Joiner,
             initialRoster = setOf(alice),
-            initialResumeToken = token,
         )
         assertAll(
             { assertEquals(PeerId("alice"), room.selfId) },
             { assertEquals(SessionRole.Joiner, room.role.value) },
             { assertEquals(setOf(alice), room.roster.value) },
-            { assertEquals(token, room.resumeToken) },
         )
     }
 
@@ -474,23 +468,6 @@ class FakeRoomTest {
         )
     }
 
-    // ── resume ────────────────────────────────────────────────────────────────
-
-    @Test
-    fun `resume returns Success by default`() = runTest {
-        val room = FakeRoom()
-        val token = ResumeToken(PeerId("self"), RoomId("r"), issuedAt = 0L)
-        assertIs<ResumeResult.Success>(room.resume(token))
-    }
-
-    @Test
-    fun `resume returns overridden result`() = runTest {
-        val room = FakeRoom()
-        room.resumeResult = ResumeResult.WindowClosed
-        val token = ResumeToken(PeerId("self"), RoomId("r"), issuedAt = 0L)
-        assertIs<ResumeResult.WindowClosed>(room.resume(token))
-    }
-
     // ── leave ─────────────────────────────────────────────────────────────────
 
     @Test
@@ -498,6 +475,60 @@ class FakeRoomTest {
         val room = FakeRoom()
         room.leave()
         room.leave() // must not throw
+    }
+
+    /**
+     * A room that has left reads Torn on its channel views, as the real room does (#3129): a view
+     * already held and a view first minted after the leave both read it, with the leave's reason.
+     */
+    @Test
+    fun `leave tears every channel view`() = runTest {
+        val room = FakeRoom()
+        val held = room.channel("held")
+        val before = held.state.value
+        room.leave()
+        assertAll(
+            { assertEquals(SeamState.Woven, before, "rig: the view is live before the leave") },
+            { assertEquals(SeamState.Torn(CloseReason.Normal), held.state.value, "a view held across the leave") },
+            {
+                assertEquals(
+                    SeamState.Torn(CloseReason.Normal),
+                    room.channel("minted-after").state.value,
+                    "a view first minted after the leave",
+                )
+            },
+        )
+    }
+
+    /** An error leave tears with an error, as the real room maps `LeaveReason.Error` onto `CloseReason.Error`. */
+    @Test
+    fun `an error leave tears with an error reason`() = runTest {
+        val room = FakeRoom()
+        room.leave(LeaveReason.Error("boom"))
+        val state = assertIs<SeamState.Torn>(room.channel("c").state.value)
+        assertIs<CloseReason.Error>(state.reason, "got ${state.reason}")
+    }
+
+    /** Losing the host ends the room, so it tears it too. */
+    @Test
+    fun `hostLost tears every channel view`() = runTest {
+        val room = FakeRoom(initialRole = SessionRole.Joiner)
+        val view = room.channel("c")
+        backgroundScope.launch { room.events.collect { } }
+        room.hostLost(AT)
+        val state = assertIs<SeamState.Torn>(view.state.value)
+        assertIs<CloseReason.Error>(state.reason, "host loss leaves with an error, got ${state.reason}")
+    }
+
+    /** Torn is terminal: a later leave does not overwrite the reason a transport tear already published. */
+    @Test
+    fun `a leave after tearSeam keeps the first reason`() = runTest {
+        val room = FakeRoom()
+        val view = room.channel("c")
+        val tear = CloseReason.Error(IllegalStateException("transport"))
+        room.tearSeam(tear)
+        room.leave()
+        assertEquals(SeamState.Torn(tear), view.state.value)
     }
 
     @Test
@@ -536,29 +567,13 @@ class FakeRoomTest {
         assertFailsWith<IllegalArgumentException> { room.addMember(member(PeerId("self"))) }
     }
 
-    // ── role / resumeToken helpers ────────────────────────────────────────────
+    // ── role helpers ────────────────────────────────────────────
 
     @Test
     fun `setRole updates role flow`() = runTest {
         val room = FakeRoom(initialRole = SessionRole.Host)
         room.setRole(SessionRole.Joiner)
         assertEquals(SessionRole.Joiner, room.role.value)
-    }
-
-    @Test
-    fun `setResumeToken updates resumeToken`() = runTest {
-        val room = FakeRoom()
-        val token = ResumeToken(PeerId("self"), RoomId("r"), issuedAt = 42L)
-        room.setResumeToken(token)
-        assertEquals(token, room.resumeToken)
-    }
-
-    @Test
-    fun `setResumeToken to null clears resumeToken`() = runTest {
-        val token = ResumeToken(PeerId("self"), RoomId("r"), issuedAt = 0L)
-        val room = FakeRoom(initialResumeToken = token)
-        room.setResumeToken(null)
-        assertNull(room.resumeToken)
     }
 
     // ── localFabric ──────────────────────────────────────────────────────────
@@ -971,13 +986,23 @@ class FakeRoomTest {
 
     // ── helpers ───────────────────────────────────────────────────────────────
 
+    /**
+     * A member with a fixed key: [FakeRoom] never reads keys, and a fixed one keeps two `member(alice)`
+     * calls equal, as the roster tests that add the same member twice expect.
+     */
     private fun member(
         id: PeerId,
         liveness: Liveness = Liveness.Connected,
     ) = Member(
         id = id,
         identity = MemberIdentity(displayName = id.value, sessionId = id.value),
+        key = fakeDidKey(MEMBER_DEVICE),
         liveness = liveness,
     )
+
+    private companion object {
+        /** The one fake device every [member] is keyed as. */
+        const val MEMBER_DEVICE = 0
+    }
 }
 

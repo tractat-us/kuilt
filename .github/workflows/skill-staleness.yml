@@ -1,8 +1,9 @@
 name: skill-staleness
 
 # Producer-side freshness check for the agent-facing docs: the always-loaded
-# `.claude/skills/kuilt-primitives/SKILL.md`, and each family's pair of
-# `docs/agent-cookbook/<family>.md` + `.claude/rules/<family>.md` (#2769).
+# `.claude/skills/kuilt-primitives/SKILL.md`, and each family's
+# `docs/agent-cookbook/<family>.md` + `.claude/rules/<family>.md` + the skill's
+# `reference/<family>.md` or `reference/<family>/` (#2769, #3601).
 #
 # WHY THIS EXISTS
 #   The skill is how a coding agent in a CONSUMER repo discovers what kuilt already
@@ -18,7 +19,7 @@ name: skill-staleness
 #   conflate them:
 #
 #     canonical vs library   "does the skill describe what we ship today?"
-#                            → CLAUDE.md's same-PR rule, plus THIS job
+#                            → the same-PR rule in .claude/rules/conventions/docs-sync.md, plus THIS job
 #     vendored vs canonical  "is the consumer's copy current?"
 #                            → the consumer's own daily sync-PR workflow
 #
@@ -77,10 +78,13 @@ name: skill-staleness
 #   itself up by, so a shared title would have one arm closing the other's issue
 #   and re-opening it on the next run, forever.
 #
-#   The newer of the family's two files counts. `docs/agent-cookbook/<family>.md`
-#   is where a route's compiled snippet lands and `.claude/rules/<family>.md` is
-#   where its convention does, and touching either is an honest record that
-#   somebody looked at what moved.
+#   The newest of the family's files counts. `docs/agent-cookbook/<family>.md`
+#   is where a route's compiled snippet lands, `.claude/rules/<family>.md` is
+#   where its convention does, and the skill's `reference/<family>.md` (or its
+#   `reference/<family>/` sections) is where its route row does. Touching any of
+#   them is an honest record that somebody looked at what moved. The reference
+#   files count only here, never in the skill arm's SKILL.md timestamp, where one
+#   family's row would clear all seven.
 #
 # WHY THE FAMILY → MODULES MAP IS READ, NOT LISTED
 #   Same reason the module list above is derived: it is already written down, in
@@ -165,6 +169,17 @@ jobs:
           fi
           echo "Watching ${#PATHS[@]} published commonMain trees across ${#MODULES[@]} modules."
 
+          # The 1,024-character description cap. A producer's CI does not run drift-census,
+          # so this job holds it; the overrun is named in the issue the next step opens.
+          DESC_LEN=$(ruby -ryaml -e 'puts YAML.safe_load(File.read(ARGV[0])[/\A---\n(.*?)\n---/m, 1])["description"].to_s.length' "$SKILL")
+          echo "desc_len=$DESC_LEN" >> "$GITHUB_OUTPUT"
+          if [ "$DESC_LEN" -gt 1024 ]; then
+            echo "desc_over=yes" >> "$GITHUB_OUTPUT"
+            echo "::warning::SKILL.md description: $DESC_LEN characters, over 1,024"
+          else
+            echo "desc_over=no" >> "$GITHUB_OUTPUT"
+          fi
+
           SKILL_TS=$(git log -1 --format=%ct -- "$SKILL")
           SRC_TS=$(git log -1 --format=%ct -- "${PATHS[@]}")
           echo "skill=$SKILL_TS src=$SRC_TS"
@@ -212,7 +227,7 @@ jobs:
           set -eu
           TITLE="kuilt-primitives skill is behind the library"
           LABEL="skill-stale"
-          BODY="Published \`src/commonMain\` last moved **${DAYS} days** after \`.claude/skills/kuilt-primitives/SKILL.md\` was last updated. The budget is 7 days (see CLAUDE.md, \"The \`kuilt-primitives\` skill is part of the public surface\").
+          BODY="Published \`src/commonMain\` last moved **${DAYS} days** after \`.claude/skills/kuilt-primitives/SKILL.md\` was last updated. The budget is 7 days (see .claude/rules/conventions/kuilt-primitives.md, \"The \`kuilt-primitives\` skill is part of the public surface\").
 
           Modules whose published source moved since the skill did:
 
@@ -221,11 +236,11 @@ jobs:
           **This is a proxy, not a verdict.** The job cannot tell a new *primitive* from an internal refactor, so the answer may legitimately be \"nothing to route\" — in which case a one-line touch of the skill is the honest way to record that someone looked.
 
           What to check:
-          1. Did any of those modules gain a **public** primitive a consumer would otherwise hand-roll? If so it needs a STOP-list route and the \`description\` trigger phrases that reach it — and that \`description\` is a FIXED budget, so adding a trigger there means removing one (#2662) — plus a section in that module's family page, \`docs/agent-cookbook/<family>.md\`, with a row pointing at it from the \`docs/agent-cookbook.md\` index.
+          1. Did any of those modules gain a **public** primitive a consumer would otherwise hand-roll? If so it needs a route row in its family's \`.claude/skills/kuilt-primitives/reference/<family>.md\` and the \`description\` trigger phrases that reach it — and that \`description\` is a FIXED budget, so adding a trigger there means removing one (#2662) — plus a section in that module's family page, \`docs/agent-cookbook/<family>.md\`, with a row pointing at it from the \`docs/agent-cookbook.md\` index.
           2. Did any **routed** symbol get renamed, made \`internal\`, or removed? A route naming the wrong symbol is worse than no route — it is confident, and the agent trusts it over its own reading.
           3. Does the frontmatter still parse? The \`description\` is one long unquoted YAML scalar, so a bare \`: \` inside it breaks the block and the skill stops loading (#2541).
 
-          Consumers vendor this file and refresh it on a daily sync, so whatever is here propagates outward unreviewed.
+          Consumers vendor this skill directory and refresh it on a daily sync, so whatever is here propagates outward unreviewed.
 
           - Run: ${RUN_URL}"
 
@@ -250,6 +265,32 @@ jobs:
             echo "Opening new tracking issue"
             gh issue create --title "$TITLE" --label "$LABEL" --body "$BODY" \
               || gh issue create --title "$TITLE" --body "$BODY"
+          fi
+
+      # The description cap has its own issue and title, so a stale skill and an oversized
+      # description close independently of each other.
+      - name: Open or close the description-cap issue
+        if: ${{ !cancelled() && steps.check.outcome == 'success' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          OVER: ${{ steps.check.outputs.desc_over }}
+          LEN: ${{ steps.check.outputs.desc_len }}
+        run: |
+          set -eu
+          TITLE="kuilt-primitives SKILL.md description is over 1,024 characters"
+          EXISTING=$(gh issue list --state open --search "\"$TITLE\" in:title" \
+            --json number,title \
+            --jq "map(select(.title == \"$TITLE\")) | .[0].number // empty")
+          if [ "$OVER" = yes ]; then
+            BODY="SKILL.md description: ${LEN} characters, over 1,024. Trim a trigger or two; consumers vendor this file and the cap holds there. Run: ${RUN_URL}"
+            if [ -n "$EXISTING" ]; then
+              gh issue comment "$EXISTING" --body "$BODY"
+            else
+              gh issue create --title "$TITLE" --body "$BODY"
+            fi
+          elif [ -n "$EXISTING" ]; then
+            gh issue close "$EXISTING" --comment "The description is ${LEN} characters, within the cap — closing. Run: ${RUN_URL}"
           fi
 
       # Close it when the skill catches up. Unlike publish.yml's alert — where a
@@ -312,6 +353,7 @@ jobs:
           # a second literal here is the wrong place to make it silently.
           MAX_DAYS: '7'
           LABEL: skill-stale
+          SKILL_DIR: .claude/skills/kuilt-primitives
         run: |
           set -euo pipefail
 
@@ -404,6 +446,19 @@ jobs:
             else
               echo "::warning::$COOK does not exist, so this family has no cookbook page for a route to land in; falling back to $RULE's own date."
             fi
+            # The family's routes in the skill (#3601): `reference/<family>.md`, or the
+            # `reference/<family>/` directory once a family is split by section. Either
+            # is where a new row for this family lands, so touching it counts. These
+            # never feed the skill arm's shared SKILL.md timestamp above, which would
+            # let one family's row clear the check for all seven.
+            REF="$SKILL_DIR/reference/$FAMILY.md"
+            REF_DIR="$SKILL_DIR/reference/$FAMILY"
+            REF_TS=$(git log -1 --format=%ct -- "$REF" "$REF_DIR")
+            if [ -n "$REF_TS" ]; then
+              [ "$REF_TS" -gt "$DOC_TS" ] && DOC_TS=$REF_TS
+            else
+              echo "::warning::$FAMILY has no $REF or $REF_DIR/, so the skill routes nothing for it; verifySkillReferences should have refused that."
+            fi
 
             DAYS=0
             STALE=no
@@ -436,7 +491,7 @@ jobs:
                 | grep -v '^$' | cut -d/ -f1 | sort -u | sed 's/^/- `:/;s/$/`/'
             )
 
-            BODY="\`$FAMILY\`'s published \`src/commonMain\` last moved **${DAYS} days** after the newer of \`$COOK\` and \`$RULE\`. The budget is ${MAX_DAYS} days (see CLAUDE.md, \"The \`kuilt-primitives\` skill is part of the public surface\").
+            BODY="\`$FAMILY\`'s published \`src/commonMain\` last moved **${DAYS} days** after the newest of \`$COOK\`, \`$RULE\` and \`$REF\` (or \`$REF_DIR/\`). The budget is ${MAX_DAYS} days (see .claude/rules/conventions/kuilt-primitives.md, \"The \`kuilt-primitives\` skill is part of the public surface\").
 
             Modules in this family whose published source moved since its docs did:
 
@@ -445,7 +500,7 @@ jobs:
             **This is a proxy, not a verdict.** The job cannot tell a new *primitive* from an internal refactor, so the answer may legitimately be \"nothing to route\" — in which case a one-line touch of \`$COOK\` is the honest way to record that someone looked.
 
             What to check:
-            1. Did any of those modules gain a **public** primitive a consumer would otherwise hand-roll? If so it needs a section in \`$COOK\` quoting a compiled snippet, and a row pointing at it from the \`docs/agent-cookbook.md\` index. If an agent should be routed to it before it opens any file, it also needs a STOP-list route in \`.claude/skills/kuilt-primitives/SKILL.md\` — whose \`description\` is a FIXED budget, so adding a trigger there means removing one (#2662).
+            1. Did any of those modules gain a **public** primitive a consumer would otherwise hand-roll? If so it needs a section in \`$COOK\` quoting a compiled snippet, and a row pointing at it from the \`docs/agent-cookbook.md\` index. If an agent should be routed to it before it opens any file, it also needs a route row in \`$REF\`, and the trigger phrases that reach it in \`$SKILL_DIR/SKILL.md\`'s \`description\` — a FIXED budget, so adding a trigger there means removing one (#2662).
             2. Did any **routed** symbol get renamed, made \`internal\`, or removed? A route naming the wrong symbol is worse than no route — it is confident, and the agent trusts it over its own reading.
             3. Did a convention move? \`$RULE\` is loaded only for a session editing the paths it claims, so a rule about a module that has since changed family is loaded for nobody, and nothing says so.
 

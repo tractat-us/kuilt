@@ -22,6 +22,9 @@ import us.tractat.kuilt.cluster.clusterClient
 import us.tractat.kuilt.cluster.serverCluster
 import us.tractat.kuilt.core.Pattern
 import us.tractat.kuilt.core.PeerId
+import us.tractat.kuilt.identity.InMemoryDeviceKeyStore
+import us.tractat.kuilt.identity.PersonaCache
+import us.tractat.kuilt.identity.RevocationList
 import us.tractat.kuilt.raft.ClientId
 import us.tractat.kuilt.raft.AutoSerialRefusedException
 import us.tractat.kuilt.raft.ClientIdCollisionException
@@ -30,6 +33,9 @@ import us.tractat.kuilt.raft.ClusterConfig
 import us.tractat.kuilt.raft.Committed
 import us.tractat.kuilt.raft.NodeId
 import us.tractat.kuilt.raft.RaftConfig
+import us.tractat.kuilt.session.ActAs
+import us.tractat.kuilt.session.admit.AdmissionPolicy
+import us.tractat.kuilt.session.admit.HostAdmission
 import us.tractat.kuilt.test.assertAll
 import us.tractat.kuilt.websocket.KtorClientLoom
 import us.tractat.kuilt.websocket.KtorRoomHost
@@ -106,6 +112,9 @@ class ClusterClientDurableRestartE2ETest {
             path = path,
             serverPeerId = serverPeerId,
             pattern = Pattern("durable-restart-room"),
+            deviceKeyStore = InMemoryDeviceKeyStore(),
+            actAs = { ActAs.Device },
+            admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), PersonaCache.inMemory(64)),
         )
         coroutineScope {
             val serverScope = CoroutineScope(coroutineContext + Job())
@@ -159,6 +168,9 @@ class ClusterClientDurableRestartE2ETest {
         clientNodeId = clientNodeId,
         clusterConfig = clusterConfig,
         raftConfig = raftCfg,
+        deviceKeyStore = InMemoryDeviceKeyStore(),
+        actAs = ActAs.Device,
+        deviceId = { "test-device" },
         identity = ClientIdentity.Durable(clientId, issuedThrough = floor),
         clock = { Clock.System.now() },
     )

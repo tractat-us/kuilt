@@ -21,6 +21,7 @@ import us.tractat.kuilt.crdt.Patch
 import us.tractat.kuilt.crdt.Rga
 import us.tractat.kuilt.gossip.GossipSeam
 import us.tractat.kuilt.liveness.HeartbeatConfig
+import us.tractat.kuilt.quilter.MonotonicMillis
 import us.tractat.kuilt.quilter.Quilter
 import us.tractat.kuilt.quilter.QuilterConfig
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
@@ -227,8 +228,8 @@ class HostedHubReplicationTest {
                 random = Random(910L + i),
                 clock = { Instant.fromEpochMilliseconds(0) },
             ).also { it.start(scope) }
-            val reconSession = scope.gameJoin(reconGossip, raftConfig = fastRaftConfig(seed = 900L + i))
-            return chatQuilter(reconSession, scope, chatConfig, Random(920L + i))
+            val reconSession = scope.gameJoin(reconGossip, raftConfig = fastRaftConfig(seed = 900L + i), presenceClock = MonotonicMillis { test.testScheduler.currentTime }, presenceRandom = Random(900L + i))
+            return chatQuilter(reconSession, scope, MonotonicMillis { test.testScheduler.currentTime }, chatConfig, Random(920L + i))
         }
     }
 
@@ -263,10 +264,12 @@ class HostedHubReplicationTest {
                 raftConfig = fastRaftConfig(seed = 1L),
                 livenessConfig = livenessConfig,
                 clock = clock,
+                presenceClock = MonotonicMillis { testScheduler.currentTime },
+                presenceRandom = Random(1L),
             )
         }
         val joinDeferreds = star.clients.mapIndexed { i, client ->
-            async { backgroundScope.gameJoin(client, raftConfig = fastRaftConfig(seed = (i + 2).toLong())) }
+            async { backgroundScope.gameJoin(client, raftConfig = fastRaftConfig(seed = (i + 2).toLong()), presenceClock = MonotonicMillis { testScheduler.currentTime }, presenceRandom = Random(i + 2)) }
         }
         advanceTimeBy(2000)
         runCurrent()
@@ -274,9 +277,9 @@ class HostedHubReplicationTest {
         val hostSession = hostDeferred.await()
         val clientSessions = joinDeferreds.map { it.await() }
 
-        val hostChat = chatQuilter(hostSession, backgroundScope, chatConfig, Random(700L))
+        val hostChat = chatQuilter(hostSession, backgroundScope, MonotonicMillis { testScheduler.currentTime }, chatConfig, Random(700L))
         val clientChats = clientSessions.mapIndexed { i, session ->
-            chatQuilter(session, backgroundScope, chatConfig, Random(710L + i))
+            chatQuilter(session, backgroundScope, MonotonicMillis { testScheduler.currentTime }, chatConfig, Random(710L + i))
         }
         advanceTimeBy(300)
         runCurrent()
@@ -289,6 +292,7 @@ class HostedHubReplicationTest {
     private fun chatQuilter(
         session: GameSession,
         scope: CoroutineScope,
+        clock: MonotonicMillis,
         config: QuilterConfig = QuilterConfig(expectVirtualTime = true),
         random: Random = Random(700L),
     ): Quilter<Rga<String>> =
@@ -298,6 +302,7 @@ class HostedHubReplicationTest {
             valueSerializer = Rga.wireSerializer(String.serializer()),
             scope = scope,
             config = config,
+            clock = clock,
             random = random,
         )
 

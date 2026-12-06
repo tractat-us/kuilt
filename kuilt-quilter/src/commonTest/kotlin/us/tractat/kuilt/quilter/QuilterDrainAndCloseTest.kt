@@ -5,6 +5,7 @@
 
 package us.tractat.kuilt.quilter
 
+import kotlin.random.Random
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -91,6 +92,8 @@ private fun counterQuilter(seam: Seam, scope: CoroutineScope) = Quilter(
     messageSerializer = messageSerializer(),
     scope = scope,
     config = QuilterConfig(expectVirtualTime = true),
+    clock = virtualClock(scope),
+    random = Random(1),
 )
 
 private fun Quilter<GCounter>.write() = apply(state.value.inc(replica))

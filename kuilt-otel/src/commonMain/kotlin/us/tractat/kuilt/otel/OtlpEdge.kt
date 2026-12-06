@@ -14,6 +14,17 @@ import kotlinx.io.bytestring.ByteString
  * on `:kuilt-otel`; they should not need to depend on `:kuilt-core` just to wire up
  * a backend.
  *
+ * A throw from any of these methods fails that signal's leg of the drain and no other, and a
+ * `CancellationException` this edge mints at a live caller, from its own `withTimeout` say, is
+ * reported the same way: as that leg's [SignalFailure] (#3392).
+ *
+ * A send can fail after delivering part of its batch: an edge that splits a batch into several
+ * requests stops at the first one refused. It throws all the same, so [WarpOtlpBridge] reports
+ * that signal as failed with a count of 0, although the collector holds the part that went
+ * through. Such an edge tries to record the delivered part in its digest before it throws, so the
+ * next drain sends only the rest. That write can fail too: the edge then throws the send's own
+ * failure with the write's attached as suppressed, and the next drain resends the delivered part.
+ *
  * ## Implementations
  *
  * - A Ktor HTTP client that POSTs to `POST /v1/traces` (OTLP/HTTP protobuf).
@@ -32,9 +43,8 @@ public interface OtlpEdge {
      * The bridge subtracts this set from its local CRDT snapshot to compute the
      * delta: only spans absent from the digest are sent over the wire.
      *
-     * Throws on connectivity failure; [WarpOtlpBridge] wraps the call with
-     * [runCatchingCancellable] and reports the exception, tagged [OtlpSignal.SPANS], in a
-     * [DrainResult.Partial] or [DrainResult.Failure].
+     * Throws on connectivity failure; [WarpOtlpBridge] reports the exception, tagged
+     * [OtlpSignal.SPANS], in a [DrainResult.Partial] or [DrainResult.Failure].
      */
     public suspend fun digest(): SpanDigest
 
@@ -55,9 +65,8 @@ public interface OtlpEdge {
      *
      * [spans] is non-empty when called by the bridge (an empty delta is never sent).
      *
-     * Throws on send failure; [WarpOtlpBridge] wraps the call with
-     * [runCatchingCancellable] and reports the exception, tagged [OtlpSignal.SPANS], in a
-     * [DrainResult.Partial] or [DrainResult.Failure].
+     * Throws on send failure; [WarpOtlpBridge] reports the exception, tagged
+     * [OtlpSignal.SPANS], in a [DrainResult.Partial] or [DrainResult.Failure].
      */
     public suspend fun send(spans: Set<SpanRecord>, links: List<SpanLink> = emptyList())
 
@@ -83,6 +92,26 @@ public interface OtlpEdge {
      * points whose value-hash differs from [metricDigest].
      */
     public suspend fun sendMetrics(points: Set<MetricPoint>) {}
+
+    /**
+     * Forget what this edge recorded for every series not in [live]: the series the producer
+     * still holds. Without it, a series dropped by the `maxMetrics` cap or a `clear()` stays in the
+     * edge's record forever, so under attribute churn the record grows with every series ever sent.
+     *
+     * [WarpOtlpBridge] calls it once per drain that has any metric point to offer, after
+     * [sendMetrics] succeeds (or is skipped as up to date), with the key of every point it rendered.
+     * A drain with no metric points at all prunes nothing; the next drain that has one does.
+     *
+     * The record is per producer: an edge whose record two producers share would have each prune
+     * the other's series, and then resend them on every drain.
+     *
+     * A throw fails that drain's metrics leg like any other edge failure. The points [sendMetrics]
+     * already delivered in that drain are then reported as `metricPointsSent = 0`, though the
+     * collector has them.
+     *
+     * The default does nothing, for an edge that keeps no record.
+     */
+    public suspend fun retainMetrics(live: Set<MetricKey>) {}
 }
 
 /**

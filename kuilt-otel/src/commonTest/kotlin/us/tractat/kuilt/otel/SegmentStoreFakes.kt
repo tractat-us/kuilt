@@ -250,6 +250,9 @@ internal class RefuseSegmentWritesStore(private val backing: DurableStore) : Dur
 
     fun refuseSegmentWrites(): Unit = lock.withLock { refusing = true }
 
+    /** End the outage: segment writes are accepted again. */
+    fun acceptSegmentWrites(): Unit = lock.withLock { refusing = false }
+
     /** How many segment writes have been refused — a precondition guard, never an assertion. */
     fun refusedWrites(): Int = lock.withLock { refused }
 
@@ -258,6 +261,40 @@ internal class RefuseSegmentWritesStore(private val backing: DurableStore) : Dur
     override suspend fun write(key: StoreKey, bytes: ByteArray) {
         val refuse = lock.withLock {
             val refuse = refusing && key.name.startsWith(SEGMENT_KEY_PREFIX_FOR_TEST)
+            if (refuse) refused++
+            refuse
+        }
+        if (refuse) throw IllegalStateException("simulated quota refusal of a ${bytes.size}-byte write to $key")
+        backing.write(key, bytes)
+    }
+
+    override suspend fun delete(key: StoreKey): Unit = backing.delete(key)
+}
+
+/**
+ * Delegates to [backing], but once [refuseLargeWrites] is called it throws on every write of more
+ * than [maxBytes] bytes and accepts every smaller one.
+ *
+ * [RefuseSegmentWritesStore] splits by key, which is the size split while every segment is about
+ * `segmentOps`-sized. A whole-log adopt is not: it is a segment key holding the whole log, so
+ * telling it apart from the active-segment write takes its size. That is the shape
+ * `IndexedDbDurableStore` under quota pressure has, refusing the large write and taking the small.
+ */
+internal class RefuseLargeWritesStore(private val backing: DurableStore, private val maxBytes: Int) : DurableStore {
+    private val lock = reentrantLock()
+    private var refusing = false
+    private var refused = 0
+
+    fun refuseLargeWrites(): Unit = lock.withLock { refusing = true }
+
+    /** How many writes have been refused — a precondition guard, never an assertion. */
+    fun refusedWrites(): Int = lock.withLock { refused }
+
+    override suspend fun read(key: StoreKey): ByteArray? = backing.read(key)
+
+    override suspend fun write(key: StoreKey, bytes: ByteArray) {
+        val refuse = lock.withLock {
+            val refuse = refusing && bytes.size > maxBytes
             if (refuse) refused++
             refuse
         }
@@ -347,7 +384,7 @@ internal const val LOG_KEY_PREFIX_FOR_TEST: String = "otel.logs"
 internal const val SEGMENT_KEY_PREFIX_FOR_TEST: String = "otel.logs.seg."
 
 /** Segment key `n`, duplicated here because the production helper is private. */
-internal fun segmentKeyForTest(number: Int): String = "$SEGMENT_KEY_PREFIX_FOR_TEST$number"
+internal fun segmentKeyForTest(number: Long): String = "$SEGMENT_KEY_PREFIX_FOR_TEST$number"
 
 private val indexCbor = Cbor { alwaysUseByteString = true }
 

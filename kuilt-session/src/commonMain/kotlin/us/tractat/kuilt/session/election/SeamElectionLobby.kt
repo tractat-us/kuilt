@@ -17,6 +17,8 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.getAndUpdate
 import kotlinx.coroutines.flow.map
@@ -43,7 +45,9 @@ import us.tractat.kuilt.liveness.PartitionEvent
 import us.tractat.kuilt.session.PerPeerSeam
 import us.tractat.kuilt.session.Room
 import us.tractat.kuilt.session.SeamRoomFactory
-import us.tractat.kuilt.session.SessionRole
+import us.tractat.kuilt.session.ActAs
+import us.tractat.kuilt.session.AdoptRole
+import us.tractat.kuilt.session.admit.HostAdmission
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
@@ -69,6 +73,17 @@ private class PromotedToHostSignal(val roster: Set<PeerId>) :
  *
  * That collector also answers every heartbeat ping (see [answerPing]), so a peer's detector reads this
  * lobby as alive for as long as it is, whichever role it is in and however long its user takes to act.
+ *
+ * [actAs] is who this device speaks as, read once from the factory's provider when the lobby is made,
+ * before the election decides its role: [start] hosts as it, and [awaitRoom] joins as it.
+ *
+ * [priority] is this peer's election priority. The lobby tells every peer it sees (see [announce]) and
+ * records the first priority each peer tells it in [priorities]; [host] and every role check in here
+ * elect over the two with [electHost]. A peer that never announces counts as 0, so a build from before
+ * the priority, which elects by peer id alone, agrees with this one whenever every priority is 0. When
+ * one is not, the two can name different hosts, and neither can commit: a host needs every member's
+ * acknowledgement, and each peer acknowledges only the host it elects. So a nonzero priority in a room
+ * with a v9 peer elects nobody until that peer leaves. It never splits the room.
  */
 internal class SeamElectionLobby(
     private val seam: Seam,
@@ -76,6 +91,8 @@ internal class SeamElectionLobby(
     private val scope: CoroutineScope,
     private val clock: () -> Instant,
     private val roomKey: String?,
+    private val actAs: ActAs,
+    private val priority: Int,
     private val freezeTimeout: Duration = 10.seconds,
     private val commitTimeout: Duration = 10.seconds,
 ) : ElectionLobby {
@@ -91,19 +108,33 @@ internal class SeamElectionLobby(
     private val everHadCoMembers = MutableStateFlow(false)
     private val everSawAnotherHost = MutableStateFlow(false)
 
+    init {
+        require(priority >= 0) { "an election priority is never negative, got $priority" }
+    }
+
+    // Each present peer's first announced priority, this peer's own from the start. First wins while a
+    // peer stays, so a value only ever replaces the 0 a silent peer counted as, and is never lowered;
+    // [onRosterChange] forgets a peer that leaves. Written with `update`, an atomic compare-and-set,
+    // and read from anywhere.
+    private val _priorities = MutableStateFlow(mapOf(selfId to priority))
+    override val priorities: StateFlow<Map<PeerId, Int>> = _priorities.asStateFlow()
+
+    /** The host over [roster] and the priorities heard so far. Every role check elects through this. */
+    private fun elect(roster: Set<PeerId>): PeerId = electHost(roster, _priorities.value)
+
     /** Latch the two history bits [hostLeftSignal] needs. Monotone; safe to call from any emission. */
-    private fun recordLobbyHistory(roster: Set<PeerId>) {
+    private fun recordLobbyHistory(roster: Set<PeerId>, heard: Map<PeerId, Int>) {
         if (roster.size > 1) everHadCoMembers.value = true
-        if (electHost(roster) != selfId) everSawAnotherHost.value = true
+        if (electHost(roster, heard) != selfId) everSawAnotherHost.value = true
     }
 
     override val host: StateFlow<PeerId> =
-        seam.peers
+        combine(seam.peers, _priorities) { roster, heard -> roster to heard }
             // Piggyback on the eager collector `stateIn` already runs for the lobby's whole life,
             // rather than adding a second one with its own teardown.
-            .onEach { recordLobbyHistory(it) }
-            .map { electHost(it) }
-            .stateIn(scope, SharingStarted.Eagerly, electHost(seam.peers.value))
+            .onEach { (roster, heard) -> recordLobbyHistory(roster, heard) }
+            .map { (roster, heard) -> electHost(roster, heard) }
+            .stateIn(scope, SharingStarted.Eagerly, electHost(seam.peers.value, _priorities.value))
 
     override val state: StateFlow<SeamState> = seam.state
 
@@ -126,7 +157,14 @@ internal class SeamElectionLobby(
     private val pongsInFlight = MutableStateFlow<Set<PeerId>>(emptySet())
     private val answersPings = MutableStateFlow(true)
 
+    // The peers this lobby has told its priority on sight, and those whose first announcement it has
+    // answered. Declared above [collectorJob] for the same reason as [pongsInFlight].
+    private val announcedTo = MutableStateFlow<Set<PeerId>>(emptySet())
+    private val answered = MutableStateFlow<Set<PeerId>>(emptySet())
+
     private val collectorJob: Job = scope.launch {
+        // A child of the collector, so it ends with it at adoption and at [leave].
+        launch { seam.peers.collect { onRosterChange() } }
         seam.incoming.collect { swatch ->
             rawIncoming.emit(swatch)
             val sender = swatch.sender ?: return@collect
@@ -135,7 +173,55 @@ internal class SeamElectionLobby(
                 return@collect
             }
             val msg = LobbyMessage.decode(swatch.toByteArray()) ?: return@collect
+            if (msg is LobbyMessage.Priority) {
+                hearPriority(sender, msg.priority)
+                return@collect
+            }
             _lobbyMessages.emit(sender to msg)
+        }
+    }
+
+    /**
+     * Forget every peer that has left, then tell each peer present and not yet told this lobby's
+     * priority. A peer that leaves and comes back under the same id, as a relaunched app does once its
+     * peer id is derived, is a new lobby with a priority of its own: forgetting it on the way out is
+     * what lets this lobby record that priority, answer its first announcement, and tell it this
+     * lobby's again on the way back in.
+     *
+     * Reads the live roster rather than the emitted one, so an emission handled late cannot forget a
+     * peer that is already back. A leave and a return between two emissions are conflated into none,
+     * and nothing is forgotten; a peer gone that briefly keeps the priority it had.
+     */
+    private fun CoroutineScope.onRosterChange() {
+        val present = seam.peers.value
+        answered.update { it intersect present }
+        _priorities.update { heard -> heard.filterKeys { it == selfId || it in present } }
+        val told = announcedTo.getAndUpdate { present - selfId }
+        (present - selfId - told).sortedBy { it.value }.forEach { announce(it) }
+    }
+
+    /**
+     * Record [sender]'s first priority, and answer that first one with this lobby's own: an
+     * announcement sent on sight can reach a peer whose lobby is not listening yet, and the answer
+     * covers it. Later announcements from the same peer change nothing and get no answer while it
+     * stays, so two lobbies exchange at most two frames each way per stay ([onRosterChange] forgets a
+     * peer that leaves).
+     */
+    private fun CoroutineScope.hearPriority(sender: PeerId, heard: Int) {
+        if (sender == selfId) return
+        _priorities.update { if (sender in it) it else it + (sender to heard) }
+        if (sender in answered.getAndUpdate { it + sender }) return
+        announce(sender)
+    }
+
+    /**
+     * Send this lobby's priority to [peer], off the collector's path for the reason [answerPing] gives:
+     * a send can stall on a wedged link, and the collector carries `Freeze` and `Commit`.
+     */
+    private fun CoroutineScope.announce(peer: PeerId) {
+        launch {
+            runCatchingCancellable { seam.sendTo(peer, LobbyMessage.encode(LobbyMessage.Priority(priority))) }
+                .onFailure { logger.debug { "lobby.priority.failed self=${selfId.value} to=${peer.value}: $it" } }
         }
     }
 
@@ -173,7 +259,7 @@ internal class SeamElectionLobby(
         }
     }
 
-    override suspend fun start(memberName: String?): Room {
+    override suspend fun start(memberName: String?, admission: HostAdmission): Room {
         // Host collapse (the transport-tear watcher in guardElection handles a fabric that latches Torn;
         // startElection itself handles the membership-drain case where the seam stays Woven).
         answersPings.value = true
@@ -184,7 +270,9 @@ internal class SeamElectionLobby(
             guardElection(collapseSignals = listOf(membersLostSignal())) {
                 runHostElection()
             }
-            adoptAfterCommit(SessionRole.Host, memberName)
+            adoptAfterCommit { reweave ->
+                factory.adoptHost(seam, AdoptRole.Host(admission), memberName = memberName, roomKey = roomKey, reweave = reweave, actAs = actAs)
+            }
         } catch (e: LobbyTornException) {
             stopAnsweringPings()
             throw e
@@ -206,19 +294,20 @@ internal class SeamElectionLobby(
 
     /** Run the host freeze round until it commits (broadcasting `Commit`); adoption is the caller's job. */
     private suspend fun runHostElection() {
-        // Read electHost(peers.value) rather than `host.value`: `host` is a stateIn-derived view of
+        // Read elect(peers.value) rather than `host.value`: `host` is a stateIn-derived view of
         // the same roster and is at least one collector hop behind it, so a peer that has just been
         // told it was promoted (hostLeftSignal decides from `peers`) would otherwise race its own
         // documented BecameHost recovery and get NotElectedHostException.
-        if (electHost(peers.value) != selfId) {
-            throw NotElectedHostException("not the elected host: host=${electHost(peers.value)}, self=$selfId")
+        if (elect(peers.value) != selfId) {
+            throw NotElectedHostException("not the elected host: host=${elect(peers.value)}, self=$selfId")
         }
         var everHadMembers = false
         while (true) {
-            // Re-check role each attempt: a lower-id peer may have appeared between retries.
-            if (electHost(peers.value) != selfId) {
+            // Re-check role each attempt: a lower-id peer, or a higher priority, may have appeared
+            // between retries.
+            if (elect(peers.value) != selfId) {
                 throw NotElectedHostException(
-                    "lost host election mid-start: host=${electHost(peers.value)}, self=$selfId",
+                    "lost host election mid-start: host=${elect(peers.value)}, self=$selfId",
                 )
             }
             val roster = peers.value
@@ -293,6 +382,10 @@ internal class SeamElectionLobby(
         }
 
     override suspend fun awaitRoom(memberName: String?): ElectionOutcome {
+        // Read once, before the election, so an id no proof could sign is refused here rather than
+        // after the freeze round (#3211), and the room adopts with the id and the key read together
+        // now (#3868): a wipe while this waits cannot pair the old id with the new key.
+        val joining = factory.joiningDevice(actAs)
         answersPings.value = true
         return try {
             guardElection(
@@ -308,7 +401,11 @@ internal class SeamElectionLobby(
             }
             // Adoption OUTSIDE guardElection (finding #1): once the Commit is received the race is over,
             // so the became-host/tear collapse signals can no longer cancel adoptRoom mid-commit.
-            ElectionOutcome.Adopted(adoptAfterCommit(SessionRole.Joiner, memberName))
+            ElectionOutcome.Adopted(
+                adoptAfterCommit { reweave ->
+                    factory.adoptJoiner(seam, memberName = memberName, roomKey = roomKey, reweave = reweave, joining = joining)
+                },
+            )
         } catch (e: PromotedToHostSignal) {
             logger.info { "lobby.awaitRoom.promoted self=${selfId.value} roster=${e.roster.map { it.value }} → BecameHost (recovery: start() on this lobby)" }
             ElectionOutcome.BecameHost
@@ -366,15 +463,17 @@ internal class SeamElectionLobby(
      * make, reactively — see [ElectionLobby.host].
      */
     private fun hostLeftSignal(): suspend () -> Throwable = {
+        // Keyed on `peers` alone: an announcement can only raise another peer, so it never makes this
+        // peer the host, and only a peer leaving can promote it.
         val roster = peers.first { current ->
-            recordLobbyHistory(current)
+            recordLobbyHistory(current, _priorities.value)
             when {
                 // Membership drain (#1466): the roster held co-electors and now holds none. Gated on
                 // the history latch so a lobby nobody has joined YET keeps waiting rather than
                 // aborting — an empty lobby is a lobby doing its job.
                 (current - selfId).isEmpty() -> everHadCoMembers.value
                 // Promotion (#1483): some other peer was the elected host, and now this peer is.
-                electHost(current) == selfId -> everSawAnotherHost.value
+                elect(current) == selfId -> everSawAnotherHost.value
                 else -> false
             }
         }
@@ -396,7 +495,12 @@ internal class SeamElectionLobby(
                     msg is LobbyMessage.Freeze &&
                         msg.hostId != selfId.value &&
                         sender.value == msg.hostId &&
-                        PeerId(msg.hostId) == host.value &&
+                        // Elected now rather than `host.value`, which is a collector hop behind. The
+                        // host's Priority frame usually lands first, but `announce` sends it from a
+                        // coroutine of its own, so its Freeze can overtake it. This member then skips
+                        // that Freeze as not from its host, and the host's round times out and
+                        // freezes again, by when the priority has landed: a delay, never a wrong ack.
+                        PeerId(msg.hostId) == elect(peers.value) &&
                         selfId.value in msg.roster
                 }
                 .second as LobbyMessage.Freeze
@@ -576,7 +680,7 @@ internal class SeamElectionLobby(
     }
 
     /**
-     * Adopt the committed seam as [role] — run OUTSIDE [guardElection] so no collapse watcher can cancel
+     * Adopt the committed seam through [adopt] — run OUTSIDE [guardElection] so no collapse watcher can cancel
      * it mid-commit (finding #1: cancelling [adoptRoom] after it latched `adopted` but before/while
      * [SeamRoomFactory.adopt] ran wedged the lobby — `adopted == true` with no Room, `leave()` a no-op, a
      * live orphaned seam, and any retry hitting `check(!adopted)`). By the time this runs the 2PC has
@@ -584,17 +688,18 @@ internal class SeamElectionLobby(
      * we adopt is surfaced as a clean retryable [LobbyTornException]; a tear *during* the fast, now
      * uncancellable adopt is handled by the room's own `runTornWatcher` (a born-dead room), not a wedge.
      */
-    private suspend fun adoptAfterCommit(role: SessionRole, memberName: String?): Room {
+    private suspend fun adoptAfterCommit(adopt: suspend (reweave: suspend () -> Seam) -> Room): Room {
         (seam.state.value as? SeamState.Torn)?.let { throw LobbyTornException(it.reason) }
-        return adoptRoom(role, memberName)
+        return adoptRoom(adopt)
     }
 
     /**
-     * Stop the lobby's `incoming` collector, then adopt the seam as [role]. Cancel-and-join guarantees
+     * Stop the lobby's `incoming` collector, then adopt the seam through [adopt], in the role the
+     * caller chose (the host with its admission, a member with the device id it read). Cancel-and-join guarantees
      * the lobby collector has fully stopped before the room starts its own collector (single-collection).
      * Callable at most once.
      */
-    private suspend fun adoptRoom(role: SessionRole, memberName: String?): Room =
+    private suspend fun adoptRoom(adopt: suspend (reweave: suspend () -> Seam) -> Room): Room =
         adoptMutex.withLock {
             check(!adopted) { "lobby already adopted a room" }
             adopted = true
@@ -610,7 +715,7 @@ internal class SeamElectionLobby(
             // attemptReconnect. Without a reweave that lane ends at HostLost(Unrecoverable) with no
             // WindowOpened; with it, a path that returns inside the window resumes the same room instead
             // of collapsing it and forcing a re-election. A tear past the window still ends terminal.
-            factory.adopt(seam, role, memberName = memberName, roomKey = roomKey, reweave = { seam })
+            adopt { seam }
         }
 
     private companion object {

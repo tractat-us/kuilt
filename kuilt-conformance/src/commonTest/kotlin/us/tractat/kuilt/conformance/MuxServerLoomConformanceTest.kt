@@ -5,7 +5,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.TestScope
 import us.tractat.kuilt.core.InMemoryTag
 import us.tractat.kuilt.core.Loom
-import us.tractat.kuilt.core.NamedMux
+import us.tractat.kuilt.core.MuxClientLoom
 import us.tractat.kuilt.core.Pattern
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Rendezvous
@@ -93,7 +93,7 @@ class MuxServerLoomConformanceTest : SeamConformanceSuite() {
      * underlying connection and [SeamConformanceSuite.peersDrainWithoutTearOnInjectedMembershipDrain]
      * then observes the hub deregister the peer while staying Woven. What cannot be shown is
      * [SeamConformanceSuite.survivorStopsAdvertisingADepartedPeer], because that obligation departs by
-     * closing the **joiner seam this harness hands back**, which is a `NamedMux` *channel view*.
+     * closing the **joiner seam this harness hands back**, a `MuxClientLoom` channel over a `NamedMux` *channel view*.
      *
      * **The reason changed under #2372 and the flag did not, which is the interesting part.** It used
      * to be that a closed view never reached [us.tractat.kuilt.core.SeamState.Torn] at all, so the
@@ -173,7 +173,7 @@ class MuxServerLoomConformanceTest : SeamConformanceSuite() {
      * believing it; [ObligationDeclaration] states what the arm still cannot detect.
      */
     /**
-     * Depart the client by closing its **base seam**, not the `NamedMux` channel view this harness
+     * Depart the client by closing its **base seam**, not the `MuxClientLoom` channel this harness
      * hands back as the joiner — the stimulus [midSessionDeathDeclaration]'s reason actually names,
      * and the same one [injectMembershipDrain] performs.
      *
@@ -215,7 +215,7 @@ class MuxServerLoomConformanceTest : SeamConformanceSuite() {
  *
  * [serverLoom] is the `MuxServerLoom` from the packaged [InMemoryRoomFabric] double; its
  * `host(pattern)` returns the `RoomHubSeam` under test. [clientLoom] connects one client over a
- * fresh in-memory connection, wraps it in a [NamedMux], announces on the room's channel so the
+ * fresh in-memory connection, dials it through a `MuxClientLoom`, announces on the room's channel so the
  * hub admits it, and returns that channel view.
  *
  * @param testScope owns the server's accept pump, per-connection read loops, and the client's mux
@@ -228,6 +228,12 @@ internal class RoomHubLoomPair(private val testScope: TestScope?) {
     private var fabric: InMemoryRoomFabric? = null
 
     /**
+     * The hubs [serverLoom] wove, by room name, so the joiner waits on the very hub the suite hosted.
+     * Hosting the name again would not do: a room hosted as a chosen id refuses a host as any other.
+     */
+    private val hosted = mutableMapOf<String, Seam>()
+
+    /**
      * The client's raw multi-channel seam — the transport *under* the returned channel view.
      * Closing it is how the harness injects a membership drain; the channel view's own `close`
      * is per-channel and invisible to the server.
@@ -236,7 +242,8 @@ internal class RoomHubLoomPair(private val testScope: TestScope?) {
         private set
 
     val serverLoom: Loom = object : Loom {
-        override suspend fun weave(rendezvous: Rendezvous): Seam = fabric().serverLoom.weave(rendezvous)
+        override suspend fun weave(rendezvous: Rendezvous): Seam =
+            fabric().serverLoom.weave(rendezvous).also { hosted[rendezvousName(rendezvous)] = it }
     }
 
     val clientLoom: Loom = object : Loom {
@@ -246,16 +253,22 @@ internal class RoomHubLoomPair(private val testScope: TestScope?) {
             }
             val name = rendezvousName(rendezvous)
             val f = fabric()
-            // `host` is idempotent per room name, so this resolves the SAME RoomHubSeam the
-            // suite's own `host()` call returns — the hub whose roster we wait on below.
-            val room = f.serverLoom.host(Pattern(name))
+            // The SAME RoomHubSeam the suite's own `host()` returned, the hub whose roster we wait on
+            // below. A suite that never hosted it gets it from `host`, which is idempotent per name.
+            val room = hosted[name] ?: f.serverLoom.host(Pattern(name))
 
-            val base = f.clientSeam(CLIENT, Random(99L)).also { clientBase = it }
-            val channel = NamedMux(base, scope.backgroundScope).channel(name)
+            val clientId = rendezvous.selfId ?: CLIENT
+            // A MuxClientLoom over this one link, as a real client of the hub is: its mux reads the
+            // id a room hosted as a chosen id presents as, which a plain NamedMux does not.
+            val link = object : Loom {
+                override suspend fun weave(rendezvous: Rendezvous): Seam =
+                    f.clientSeam(clientId, Random(99L)).also { clientBase = it }
+            }
+            val channel = MuxClientLoom(link, rendezvous, scope.backgroundScope) { name }.weave(rendezvous)
             // A hub admits a connection on its FIRST frame for that room. Announce, then wait on
             // the hub's observable roster so `join()` returns a genuinely-admitted member.
             channel.broadcast(byteArrayOf())
-            room.peers.first { CLIENT in it }
+            room.peers.first { clientId in it }
             return channel
         }
     }

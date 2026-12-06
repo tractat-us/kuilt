@@ -3,7 +3,8 @@
 Follow [kuilt's voice](voice.md): a concrete story, compact prose, a little wit.
 These checks catch density; the voice guide sets the editorial target.
 
-Vale gates the README and all `Writerside/topics/*.md` in the required
+Vale gates the README, all `Writerside/topics/*.md` and every module's
+`module.md` (the API reference's module pages) in the required
 `doc-citations` CI job, including docs-only changes.
 
 ## Limits
@@ -11,8 +12,8 @@ Vale gates the README and all `Writerside/topics/*.md` in the required
 | Level | Pages | Maximum grade | Words per sentence |
 | --- | --- | ---: | ---: |
 | Entry | Overview, Warp, Heddle | 7 | 25 |
-| Practical | Install, getting started, quick start, connections, fabrics, shared data, consensus, observability, testing | 11 | 40 |
-| Technical | Other guide topics, new topics by default, README body | 13 | 60 |
+| Practical | Install, getting started, quick start, connections, fabrics, shared data, consensus, recognising devices, observability, testing | 11 | 40 |
+| Technical | Other guide topics, new topics by default, README body, module pages | 13 | 60 |
 
 README and practical-guide **opening body paragraphs** also have grade-7 and
 25-word limits. This covers paragraphs before the first subheading, excluding
@@ -20,7 +21,8 @@ lists, tables, and callouts. Entry pages flag a short list of specialist terms.
 
 Edit tiers in [`.vale.ini`](../.vale.ini) and rules in
 [`.vale/styles`](../.vale/styles). Add new entry pages to the Entry section.
-Design archives, internal plans, and generated API docs are outside this gate.
+Design archives, internal plans, and the API docs generated from KDoc are
+outside this gate; the module pages beside them are inside it.
 
 The grade limits leave room for natural rhythm and compact prose. Sentence
 limits and the entry jargon checks still apply.
@@ -47,7 +49,7 @@ Install **Vale 3.22.0** on your PATH. CI pins and checksum-verifies that release
 No style download or `vale sync` is needed. From the repository root:
 
 ```sh
-vale --no-global README.md Writerside/topics
+vale --no-global README.md Writerside/topics */module.md
 python3 .github/scripts/test-vale.py
 python3 .github/scripts/readability.py
 ```

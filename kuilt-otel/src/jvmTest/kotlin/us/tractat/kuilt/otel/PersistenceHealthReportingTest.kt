@@ -18,6 +18,9 @@ class PersistenceHealthReportingTest {
         capturingLogsOf("us.tractat.kuilt.otel.WarpSpanExporter") { lines ->
             store.refusedReads = setOf(key)
             exporter.recover()
+            // The read heals, so the next export's retried read lands and its write is the refusal
+            // under test: a refused read alone writes nothing (#3390).
+            store.refusedReads = emptySet()
             store.refusedWrites = setOf(key)
             repeat(2) { assertIs<ExportResult.Failure>(exporter.export(healthSpan())) }
             assertAll(
@@ -41,9 +44,9 @@ class PersistenceHealthReportingTest {
         val exporter = WarpMetricExporter(ReplicaId("report"), store)
         capturingLogsOf("us.tractat.kuilt.otel.WarpMetricExporter") { lines ->
             store.refusedWrites = setOf(StoreKey("otel.metrics.sums"))
-            assertIs<MetricExportResult.Failure>(exporter.incrementSum(key))
-            assertEquals(MetricExportResult.Success, exporter.clear())
-            assertIs<MetricExportResult.Failure>(exporter.incrementSum(key))
+            assertIs<MetricExportResult.Partial>(exporter.incrementSum(key))
+            assertEquals(MetricWriteResult.Success, exporter.clear())
+            assertIs<MetricExportResult.Partial>(exporter.incrementSum(key))
             assertAll(
                 { assertEquals(2, store.writeFailures) },
                 { assertEquals(1L, exporter.health.value.acknowledged) },

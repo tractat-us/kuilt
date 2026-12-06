@@ -88,6 +88,68 @@ publishing {
     }
 }
 
+// ── Provenance: which commit built this jar (#3576) ──────────────────────────────────────────────
+//
+// Every published JVM class jar (`jvmJar`, or `jar` in a plain Kotlin/JVM module) and every sources
+// jar carries, in `META-INF/MANIFEST.MF`:
+//
+//   Implementation-Version: the version it was published at (the tag, minus the `v`, on a release)
+//   SCM-Revision:           the full commit SHA it was built from, or `unknown` outside git
+//
+// `SCM-Revision` is the name Apache Maven's own cookbook gives the source-control revision in a
+// manifest. `Implementation-Build`, the other common choice, also reads as a build number, which
+// this is not. `-Pkuilt.sourceRevision=<sha>` overrides what git says, for a build from a source
+// tarball that knows its commit.
+//
+// Not the klib-producing archives (`wasmJsJar`, `allMetadataJar`): a downstream klib compile reads
+// those bytes as they are, with no runtime-classpath normalization to ignore an attribute, so a
+// per-commit manifest there would recompile every wasm and metadata dependent on every commit.
+// The AAR gets the same two attributes in its own `META-INF/MANIFEST.MF`, at the AAR's root and
+// not inside its `classes.jar`, which AGP builds without a Gradle `Jar` task (#3584, below).
+//
+// Both values change more often than the code (#3464): the version on every snapshot, the revision
+// on every commit. They may reach these archives, and `writeAarProvenance` (which writes the AAR's
+// manifest), and nothing else. A test task reads every jar on its runtime classpath, manifest
+// included, so the root build tells runtime-classpath normalization to ignore both attributes (see
+// "Stamp invariance" there).
+val sourceRevision: Provider<String> = providers.gradleProperty("kuilt.sourceRevision")
+    .orElse(
+        providers.of(SourceRevision::class.java) {
+            parameters.rootDirectory.set(rootProject.layout.projectDirectory)
+        },
+    )
+
+// `org.gradle.jvm.tasks.Jar`, not the default-imported `org.gradle.api.tasks.bundling.Jar`: the
+// bundling one is a SUBCLASS, and the Kotlin plugin registers its sources jars as the base type, so
+// filtering on the default import silently skips every sources jar.
+tasks.withType<org.gradle.jvm.tasks.Jar>()
+    .matching { it.name == "jvmJar" || it.name == "jar" || it.name.endsWith("sourcesJar", ignoreCase = true) }
+    .configureEach {
+        manifest.attributes(
+            mapOf(
+                "Implementation-Version" to project.version.toString(),
+                SourceRevision.ATTRIBUTE to sourceRevision,
+            ),
+        )
+    }
+
+// The published AAR (#3584). Only `bundleReleaseAar`, the one the `androidRelease` publication
+// ships: matching every `BundleAar` would also stamp `bundle<Variant>LocalLintAar`, which a
+// dependent module's lint reads, and lint would then lose its cache on every commit. No compile,
+// test or lint task reads the release AAR; only its publication tasks (module metadata, signing,
+// publish) and `assembleRelease` do, so the stamp reaches the published file and no task that
+// builds or checks the code.
+plugins.withId("com.android.library") {
+    val aarProvenance = tasks.register<WriteAarProvenance>("writeAarProvenance") {
+        libraryVersion.set(project.version.toString())
+        revision.set(sourceRevision)
+        outputDirectory.set(layout.buildDirectory.dir("generated/aar-provenance"))
+    }
+    tasks.withType<Zip>().matching { it.name == "bundleReleaseAar" }.configureEach {
+        from(aarProvenance)
+    }
+}
+
 // Per-module POM description. Maven Central rejects publications without one, and
 // this text is what a reader sees in Central's search results and on aggregators
 // like klibs.io — so every module earns a line saying what it actually does, in
@@ -102,11 +164,18 @@ publishing {
 // configuration until it says what it is.
 fun moduleDescription(module: String): String = when (module) {
     // ── Contract & core ──────────────────────────────────────────────────────
+    "kuilt-base" ->
+        "KuiltVersion, the version of the kuilt that is running, in a module with no " +
+            "dependencies of its own. Declare it directly: no other kuilt module brings it."
     "kuilt-core" ->
         "The kuilt contract — Loom, Seam and Swatch — with the InMemoryLoom reference fabric, " +
             "MuxSeam channel multiplexing and CompositeLoom multipath bonding."
 
     // ── Libraries layered on the contract ────────────────────────────────────
+    "kuilt-math" ->
+        "Overflow-safe integer arithmetic for Kotlin Multiplatform: Long operations that answer " +
+            "null instead of wrapping, an exact 128-bit integer, and a multiply-then-divide with " +
+            "the rounding chosen by the caller."
     "kuilt-crdt" ->
         "Delta-state CRDTs — counters, sets, registers, maps, sequences and JSON — as plain " +
             "serializable values, usable with any transport or none at all."
@@ -119,6 +188,9 @@ fun moduleDescription(module: String): String = when (module) {
     "kuilt-seal" ->
         "Sealed boxes for Kotlin Multiplatform: encrypt bytes to a recipient's public key so only " +
             "its holder can read them, on each platform's own cryptography."
+    "kuilt-identity" ->
+        "Device identity for Kotlin Multiplatform: one key per device, did:key names, and signed " +
+            "grants that let a device come back to a room."
     "kuilt-bolt" ->
         "Write-only history archive kept beside a live CRDT replica, so a server can keep a " +
             "year of edits while the phone feeding it keeps an hour."
@@ -140,11 +212,19 @@ fun moduleDescription(module: String): String = when (module) {
     "kuilt-heddle" ->
         "Fair-share scheduling of one pooled resource across peers with no central referee, " +
             "and it keeps working while the network is partitioned."
+    "kuilt-heddle-core" ->
+        "A whole fair-share scheduler in one process (LocalHeddle): weighted groups from a config " +
+            "file, a lease per free slot charged at its real cost, and a snapshot across restarts, " +
+            "with no network, Raft or coroutines."
+    "kuilt-heddle-coroutines" ->
+        "Wait your turn for a slot: a coroutine front door over LocalHeddle that suspends until " +
+            "fair share grants a slot, charges the time the work held it, even when the work fails, " +
+            "and hands the slot back when a waiter gives up."
     "kuilt-liveness" ->
         "Peer-liveness detection over a kuilt Seam: heartbeats, partition events and reachability."
     "kuilt-session" ->
-        "Membership-aware Room over a kuilt Loom: admit/identify handshake, roster, reconnect " +
-            "tokens and partition detection."
+        "Membership-aware Room over a kuilt Loom: admit/identify handshake, roster, key-bound " +
+            "return and partition detection."
     "kuilt-stream" ->
         "Wraps a byte stream as a kuilt Connection, with length-prefix framing and oversize " +
             "protection."
@@ -213,6 +293,10 @@ fun moduleDescription(module: String): String = when (module) {
     "kuilt-test" -> "Shared test utilities and fakes for kuilt, built on kuilt-core."
     "kuilt-session-test" -> "Session test support (FakeRoomFactory, …) for kuilt."
     "kuilt-raft-test" -> "Raft test harness (FakeRaftNode, …) for kuilt."
+    "kuilt-identity-test" -> "Test support for kuilt-identity: a fake key scheme that never waits on WebCrypto, for room tests on virtual time."
+    "kuilt-crdt-test" ->
+        "Lattice-law TCK for kuilt CRDTs: bind any Quilted type and check that every replica " +
+            "converges, whatever order the merges arrive in."
     "kuilt-deal-test" -> "Conformance TCK for kuilt CommutativeScheme implementations."
     "kuilt-gossip-test" ->
         "Gossip test support for kuilt: a started in-memory star of GossipSeams, with a handle " +

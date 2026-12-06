@@ -7,6 +7,7 @@ import kotlinx.coroutines.test.TestCoroutineScheduler
 import kotlinx.coroutines.test.runTest
 import us.tractat.kuilt.core.InMemoryLoom
 import us.tractat.kuilt.core.Pattern
+import us.tractat.kuilt.quilter.MonotonicMillis
 import us.tractat.kuilt.quilter.QuilterConfig
 import us.tractat.kuilt.raft.RaftRole
 import us.tractat.kuilt.raft.test.FakeRaftNode
@@ -60,6 +61,7 @@ class WarpNodeCoordinatedEnqueueConcurrencyTest {
             coordinatedExecutor = { taskId -> "coord-${taskId.value}" },
             raftNode = FakeRaftNode(initialRole = RaftRole.Leader),
             epoch = 0L,
+            replicationClock = MonotonicMillis { testScheduler.currentTime },
         )
 
         val expected = (0 until THREADS).flatMap { t ->

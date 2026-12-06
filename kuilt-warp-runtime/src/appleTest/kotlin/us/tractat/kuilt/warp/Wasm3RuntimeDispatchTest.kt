@@ -27,6 +27,7 @@ import kotlinx.coroutines.test.runTest
 import us.tractat.kuilt.core.InMemoryLoom
 import us.tractat.kuilt.core.InMemoryTag
 import us.tractat.kuilt.core.Pattern
+import us.tractat.kuilt.quilter.MonotonicMillis
 import us.tractat.kuilt.quilter.QuilterConfig
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import us.tractat.kuilt.test.assertAll
@@ -79,12 +80,14 @@ class Wasm3RuntimeDispatchTest {
                 scope = backgroundScope, quilterConfig = C3_QUILTER_CONFIG,
                 clock = c3Clock(testScheduler), registry = registryWith(wasm3SquareOp()),
                 epoch = 0L,
+                replicationClock = MonotonicMillis { testScheduler.currentTime },
             )
             val nodeB = WarpNode(
                 selfId = seamB.selfId, seam = seamB, rosterFlow = seamB.rosterSnapshot(),
                 scope = backgroundScope, quilterConfig = C3_QUILTER_CONFIG,
                 clock = c3Clock(testScheduler), registry = registryWith(wasm3SquareOp()),
                 epoch = 0L,
+                replicationClock = MonotonicMillis { testScheduler.currentTime },
             )
 
             val input = 5
