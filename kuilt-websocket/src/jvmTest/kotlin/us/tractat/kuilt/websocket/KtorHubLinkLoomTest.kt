@@ -30,6 +30,8 @@ import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
+import us.tractat.kuilt.core.InMemoryLoom
+import us.tractat.kuilt.core.MuxClientLoom
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Principal
 import us.tractat.kuilt.core.PrincipalRoster
@@ -55,6 +57,7 @@ import us.tractat.kuilt.identity.PersonaStore
 import us.tractat.kuilt.identity.ProofNonces
 import us.tractat.kuilt.identity.RevocationList
 import us.tractat.kuilt.session.ActAs
+import us.tractat.kuilt.session.SeamRoomFactory
 import us.tractat.kuilt.store.InMemoryDurableStore
 import us.tractat.kuilt.test.assertAll
 import us.tractat.kuilt.websocket.DeviceProofDialer.Companion.WIRE_BASE64
@@ -171,6 +174,96 @@ class KtorHubLinkLoomTest {
                     { assertEquals(emptyList<GrantPresenter>(), rig.newcomers, "the persona's pass let it in") },
                 )
             } finally {
+                hub.close()
+            }
+        }
+
+    /**
+     * A room acting as a persona, joined over a `MuxClientLoom` over this loom, presents its derived id
+     * as the label under the persona's key, and the keyed hub admits each room's link as the persona
+     * with that key (#3954, 5c). Two rooms are two links under one key, with two labels, each the
+     * plain id the persona derives for that room. No id is passed to the join: the loom saying its ids
+     * are keyed is what keys them, and a room presenting the plain `kp-` id is refused by this hub.
+     */
+    @Test
+    fun aPersonaRoomOverAMuxIsOnTheKeyedHubUnderItsDerivedLabel() =
+        testApplication {
+            val rig = Rig.create(this)
+            val phone = rig.phone()
+            val persona = phone.persona()
+            rig.knowsAndAdmits(phone, persona)
+            val hub = rig.personaHub(this)
+            val rooms = CoroutineScope(currentCoroutineContext() + Job())
+            try {
+                val link = phone.loom(rig, HUB_URL) { dialer -> dialer.hubDialContext(HUB_URL, persona, LABEL) }
+                val loom = MuxClientLoom(link, rig.rendezvous(HUB_URL), rooms) { rv ->
+                    when (rv) {
+                        is Rendezvous.New -> rv.pattern.sessionName
+                        is Rendezvous.Existing -> rv.tag.sessionName
+                    }
+                }
+                val factory = SeamRoomFactory(loom, rooms, { Clock.System.now() }, phone.store, actAs = { persona }, deviceId = { "the-phone" })
+                val tableA = WebSocketAdvertisement(url = HUB_URL, serverPeerId = HUB_ID, sessionName = "table-a")
+                val tableB = WebSocketAdvertisement(url = HUB_URL, serverPeerId = HUB_ID, sessionName = "table-b")
+                val key = persona.persona.key.id
+                fun underKey(tag: WebSocketAdvertisement) =
+                    KeyedPeerId(key, assertNotNull(SeamRoomFactory.derivedPeerId(persona, tag, InMemoryLoom())).value).peerId
+
+                val inA = withTimeout(TIMEOUT) { factory.join(tableA, memberName = "Ada") }
+                val inB = withTimeout(TIMEOUT) { factory.join(tableB, memberName = "Ada") }
+                val roster = withTimeoutOrNull(TIMEOUT) { hub.roster.attestedPrincipals.first { it.keys.containsAll(setOf(inA.selfId, inB.selfId)) } }
+                val asPersona = HubPrincipal.of(GrantPresenter.PersonaKey(key, persona.persona.id))
+
+                assertAll(
+                    { assertTrue(link.capability().keyedPeerIds, "rig: the hub link says its ids are keyed") },
+                    { assertEquals(underKey(tableA), inA.selfId, "room A presents its derived id under the persona's key") },
+                    { assertEquals(underKey(tableB), inB.selfId, "room B presents its own") },
+                    { assertEquals(SeamRoomFactory.derivedPeerId(persona, tableA, loom), inA.selfId, "the id known before the join") },
+                    { assertNotEquals(inA.selfId, inB.selfId, "two rooms, two labels") },
+                    { assertEquals(asPersona, roster?.get(inA.selfId), "the keyed hub admits room A's link as the persona with its key") },
+                    { assertEquals(asPersona, roster?.get(inB.selfId), "and room B's") },
+                )
+                inB.leave()
+                inA.leave()
+            } finally {
+                rooms.cancel()
+                hub.close()
+            }
+        }
+
+    /** An explicit id still wins over the derived one on a keyed hub, and is admitted under its label. */
+    @Test
+    fun anExplicitIdStillWinsOnTheKeyedHub() =
+        testApplication {
+            val rig = Rig.create(this)
+            val phone = rig.phone()
+            val persona = phone.persona()
+            rig.knowsAndAdmits(phone, persona)
+            val hub = rig.personaHub(this)
+            val rooms = CoroutineScope(currentCoroutineContext() + Job())
+            try {
+                val link = phone.loom(rig, HUB_URL) { dialer -> dialer.hubDialContext(HUB_URL, persona, LABEL) }
+                val loom = MuxClientLoom(link, rig.rendezvous(HUB_URL), rooms) { rv ->
+                    when (rv) {
+                        is Rendezvous.New -> rv.pattern.sessionName
+                        is Rendezvous.Existing -> rv.tag.sessionName
+                    }
+                }
+                val factory = SeamRoomFactory(loom, rooms, { Clock.System.now() }, phone.store, actAs = { persona }, deviceId = { "the-phone" })
+                val table = WebSocketAdvertisement(url = HUB_URL, serverPeerId = HUB_ID, sessionName = "table")
+                val explicit = KeyedPeerId(persona.persona.key.id, "tab-9").peerId
+
+                val joined = withTimeout(TIMEOUT) { factory.join(table, memberName = "Ada", peerId = explicit) }
+                val roster = withTimeoutOrNull(TIMEOUT) { hub.roster.attestedPrincipals.first { explicit in it } }
+
+                assertAll(
+                    { assertNotEquals(SeamRoomFactory.derivedPeerId(persona, table, loom), explicit, "rig: not the derived id") },
+                    { assertEquals(explicit, joined.selfId, "the room presents the explicit id") },
+                    { assertEquals(HubPrincipal.of(GrantPresenter.PersonaKey(persona.persona.key.id, persona.persona.id)), roster?.get(explicit), "and the hub admits it") },
+                )
+                joined.leave()
+            } finally {
+                rooms.cancel()
                 hub.close()
             }
         }

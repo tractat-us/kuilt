@@ -146,7 +146,9 @@ public class CompositeLoom(
                 FabricAvailability.Unknown("no ply available; some unknown")
             else -> FabricAvailability.Unavailable("no ply available")
         }
-        return TransportCapability(roles, availability)
+        // Keyed when any ply is: a ply weaves as `<composite id>.<ply id>` (plyPeerId), which stays
+        // keyed under the composite's key, and a ply that does not key ids takes a keyed id as any other.
+        return TransportCapability(roles, availability, keyedPeerIds = caps.any { it.keyedPeerIds })
     }
 }
 

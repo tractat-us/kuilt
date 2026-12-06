@@ -47,7 +47,9 @@ import kotlin.random.Random
  * [HubDialContext.peerId], in the `?peer=` query and the `MeshHello` alike; the dial keeps its proof
  * and its first frame. The loom takes the id as given, so on a keyed hub (one admitting by [keyed]),
  * which refuses a link announcing an id under any key but the one its proof names, the chosen id
- * must be a [KeyedPeerId] under that key.
+ * must be a [KeyedPeerId] under that key. A room acting as a persona chooses one on its own: the
+ * loom says its ids are keyed ([capability]), so the room presents its derived id as a label under
+ * the persona's key. For that to be admitted, [weft] must dial as the persona the room acts as.
  *
  * **A dial goes only where its proof is made out to.** The weft's proof names the origin and path it
  * was signed for, and [weave] refuses, before the upgrade, an advertisement whose URL is any other:
@@ -86,10 +88,19 @@ public class KtorHubLinkLoom(
     private val random: Random = Random.Default,
     private val policy: DeliveryPolicy = DeliveryPolicy.Reliable,
 ) : Loom {
+    /**
+     * A relay and data link, available by construction, whose ids are keyed
+     * ([TransportCapability.keyedPeerIds]): every dial proves a device key, and a keyed hub admits
+     * only an id under it. So a room acting as a persona over this loom, directly or through a
+     * `MuxClientLoom`, presents its derived id as the label of a [KeyedPeerId] under the persona's
+     * key, which is the key a dial as that persona proves. The loom cannot tell a keyed hub from any
+     * other before it dials, so it says this on every hub; a hub that admits any id admits a keyed one.
+     */
     override fun capability(): TransportCapability =
         TransportCapability(
             roles = setOf(TransportRole.ServerRelay, TransportRole.Data),
             availability = FabricAvailability.Available,
+            keyedPeerIds = true,
         )
 
     /**

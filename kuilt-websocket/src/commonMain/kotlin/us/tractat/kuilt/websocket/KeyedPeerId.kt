@@ -1,9 +1,14 @@
+@file:OptIn(IdentityInternalApi::class) // the keyed id's format, written once in :kuilt-identity
+
 package us.tractat.kuilt.websocket
 
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Principal
 import us.tractat.kuilt.core.fabric.LinkAdmission
 import us.tractat.kuilt.identity.DidKey
+import us.tractat.kuilt.identity.IdentityInternalApi
+import us.tractat.kuilt.identity.KEYED_PEER_ID_SEPARATOR
+import us.tractat.kuilt.identity.keyedPeerIdValue
 
 /**
  * A hub peer id that belongs to one device key: `<did:key>/<label>`.
@@ -18,7 +23,9 @@ import us.tractat.kuilt.identity.DidKey
  * one of them, as for any duplicate. A label is never empty and never contains [SEPARATOR], so the
  * key and the label always split back apart the one way. A [DidKey] contains no `/` either.
  *
- * Keyed ids are for hub links. A room's peer ids stay self-chosen.
+ * Keyed ids are for hub links. A room acting as a persona over a loom whose ids are keyed
+ * (`TransportCapability.keyedPeerIds`, which [KtorHubLinkLoom] says) presents one on its own: its
+ * derived `kp-…` id as the label under the persona's key. Otherwise a room's ids are self-chosen.
  *
  * @sample us.tractat.kuilt.websocket.sampleKeyedPeerId
  */
@@ -28,13 +35,11 @@ public class KeyedPeerId(
     /** The device's own name for this link, such as a tab. Not empty; contains no [SEPARATOR]. */
     public val label: String,
 ) {
-    init {
-        require(label.isNotEmpty()) { "a KeyedPeerId's label is empty" }
-        require(SEPARATOR !in label) { "a KeyedPeerId's label contains '$SEPARATOR': $label" }
-    }
+    /** Checked here: an empty label, or one containing [SEPARATOR], throws [IllegalArgumentException]. */
+    private val value: String = keyedPeerIdValue(key, label)
 
     /** The id to announce, `<did:key>/<label>`. */
-    public val peerId: PeerId get() = PeerId("${key.value}$SEPARATOR$label")
+    public val peerId: PeerId get() = PeerId(value)
 
     override fun equals(other: Any?): Boolean =
         other is KeyedPeerId && other.key == key && other.label == label
@@ -45,7 +50,7 @@ public class KeyedPeerId(
 
     public companion object {
         /** What separates the key from the label. */
-        public const val SEPARATOR: Char = '/'
+        public const val SEPARATOR: Char = KEYED_PEER_ID_SEPARATOR
 
         /**
          * The keyed id [peerId] names: its `did:key` up to the first [SEPARATOR], then its label.
