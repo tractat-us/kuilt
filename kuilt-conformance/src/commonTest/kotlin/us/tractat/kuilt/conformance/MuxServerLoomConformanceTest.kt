@@ -5,7 +5,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.TestScope
 import us.tractat.kuilt.core.InMemoryTag
 import us.tractat.kuilt.core.Loom
-import us.tractat.kuilt.core.NamedMux
+import us.tractat.kuilt.core.MuxClientLoom
 import us.tractat.kuilt.core.Pattern
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Rendezvous
@@ -99,7 +99,7 @@ class MuxServerLoomConformanceTest : SeamConformanceSuite() {
      * underlying connection and [SeamConformanceSuite.peersDrainWithoutTearOnInjectedMembershipDrain]
      * then observes the hub deregister the peer while staying Woven. What cannot be shown is
      * [SeamConformanceSuite.survivorStopsAdvertisingADepartedPeer], because that obligation departs by
-     * closing the **joiner seam this harness hands back**, which is a `NamedMux` *channel view*.
+     * closing the **joiner seam this harness hands back**, a `MuxClientLoom` channel over a `NamedMux` *channel view*.
      *
      * **The reason changed under #2372 and the flag did not, which is the interesting part.** It used
      * to be that a closed view never reached [us.tractat.kuilt.core.SeamState.Torn] at all, so the
@@ -179,7 +179,7 @@ class MuxServerLoomConformanceTest : SeamConformanceSuite() {
      * believing it; [ObligationDeclaration] states what the arm still cannot detect.
      */
     /**
-     * Depart the client by closing its **base seam**, not the `NamedMux` channel view this harness
+     * Depart the client by closing its **base seam**, not the `MuxClientLoom` channel this harness
      * hands back as the joiner — the stimulus [midSessionDeathDeclaration]'s reason actually names,
      * and the same one [injectMembershipDrain] performs.
      *
@@ -221,7 +221,7 @@ class MuxServerLoomConformanceTest : SeamConformanceSuite() {
  *
  * [serverLoom] is the `MuxServerLoom` from the packaged [InMemoryRoomFabric] double; its
  * `host(pattern)` returns the `RoomHubSeam` under test. [clientLoom] connects one client over a
- * fresh in-memory connection, wraps it in a [NamedMux], announces on the room's channel so the
+ * fresh in-memory connection, dials it through a `MuxClientLoom`, announces on the room's channel so the
  * hub admits it, and returns that channel view.
  *
  * @param testScope owns the server's accept pump, per-connection read loops, and the client's mux

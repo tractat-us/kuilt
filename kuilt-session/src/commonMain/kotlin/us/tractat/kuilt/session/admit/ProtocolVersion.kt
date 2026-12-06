@@ -230,15 +230,18 @@ package us.tractat.kuilt.session.admit
  *
  * ## Version 16 — a hub room presents its chosen id (#3954)
  *
- * Again nothing a room's joiner sends or reads changes. A hub link gains control frames: a client's
- * mux says, before its first room frame, that it reads a room's chosen id, and a `MuxServerLoom`
- * hosting a room as an id its rendezvous chose tells each such client that id before admitting it,
- * so the client presents the hub under it rather than under the server's own id. A control frame is
- * a mux frame with an empty channel name, which a v15 peer drops unread, so a room hosted as the
- * server's own id works with a v15 client exactly as before. A room hosted as a chosen id refuses a
- * client that has not said it reads one, as no v15 client can, rather than let it credit the room's
- * frames to the wrong id. Like versions 14 and 15 it gates nothing at admission: a v15 joiner is
- * still admitted.
+ * Again nothing a room's joiner sends or reads changes. A hub link gains control frames: a
+ * `MuxClientLoom`'s mux says, before its first room frame, that it reads a room's chosen id, and a
+ * `MuxServerLoom` tells each such client the id a room presents as before admitting it, so the client
+ * presents the hub under a room's chosen id rather than under the server's own. A control frame is a
+ * mux frame with an empty channel name, which a v15 peer drops unread, so a room hosted as the
+ * server's own id works with a v15 client exactly as before.
+ *
+ * **A v15 client is refused by a room hosted as a chosen id.** It cannot say it reads the room's id,
+ * so the hub does not admit it rather than let it credit the room's frames to the wrong id. The
+ * refusal is silent, as an authorizer's is, so a v15 `SeamRoom` joiner of such a room waits out its
+ * admit deadline. That is a hub-link refusal, not an admission one: like versions 14 and 15, 16 gates
+ * nothing at admission, and a v15 joiner of any room it reaches is still admitted.
  *
  * Every later change to what a joiner must send to be admitted, or must read to be admitted on the
  * terms its host meant, bumps this line again, and so does each wire change in the personas epic.
