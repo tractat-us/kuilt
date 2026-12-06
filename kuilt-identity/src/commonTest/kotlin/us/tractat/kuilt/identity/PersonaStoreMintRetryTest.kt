@@ -8,6 +8,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import us.tractat.kuilt.crdt.Dot
 import us.tractat.kuilt.identity.test.FakeKeyScheme
 import us.tractat.kuilt.identity.test.TestOnlyKeyScheme
 import us.tractat.kuilt.store.DurableStore
@@ -517,6 +518,7 @@ class PersonaStoreMintRetryTest {
         val namedAfterReclaim = bytesName(method)
         val fresh = Counting(source(recoveryKey()))
         val minted = store.mint(Random(4), listOf(fresh))
+        val handlesAfter = handles()
         assertAll(
             { assertEquals(planned, refused.handle, "the refusal names the planned key") },
             { assertEquals(planned, again.handle, "every mint is held up by it") },
@@ -524,7 +526,7 @@ class PersonaStoreMintRetryTest {
             { assertEquals(emptyList(), plansAfterReclaim, "reclaiming it drops its plan") },
             { assertFalse(namedAfterReclaim, "and the plan's method is gone from the bytes") },
             { assertEquals(1, fresh.asks, "so the next mint asks its sources again") },
-            { assertEquals(listOf(minted.key.handle), handles(), "on a new key") },
+            { assertEquals(listOf(minted.key.handle), handlesAfter, "on a new key") },
         )
     }
 
@@ -556,14 +558,17 @@ class PersonaStoreMintRetryTest {
         val planned = planOnAnUnsignedKey(RecordedRecovery.Passkey(method, "a.example", byteArrayOf(4)))
         val namedBefore = bytesName(method)
         open().forgetPersonas()
-        val reopened = open()
+        val plansAfter = keptPlans()
+        val namedAfter = bytesName(method)
+        val handlesAfter = handles()
+        val personasAfter = open().personas()
         assertAll(
             { assertTrue(namedBefore, "the rig: the plan's method was on disk") },
-            { assertEquals(emptyList(), keptPlans(), "no plan is kept") },
-            { assertFalse(bytesName(method), "the plan's method is gone from the bytes") },
-            { assertFalse(planned in handles(), "the planned key is erased") },
-            { assertFalse(held.key.handle in handles()) },
-            { assertEquals(emptyList(), reopened.personas()) },
+            { assertEquals(emptyList(), plansAfter, "no plan is kept") },
+            { assertFalse(namedAfter, "the plan's method is gone from the bytes") },
+            { assertFalse(planned in handlesAfter, "the planned key is erased") },
+            { assertFalse(held.key.handle in handlesAfter) },
+            { assertEquals(emptyList(), personasAfter) },
         )
     }
 
@@ -588,11 +593,14 @@ class PersonaStoreMintRetryTest {
         val store = open()
         val plansBefore = keptPlans()
         store.forget(held.id)
+        val plansAfter = keptPlans()
+        val namedAfter = bytesName(method)
+        val handlesAfter = handles()
         assertAll(
             { assertEquals(listOf(planned), plansBefore, "the rig: the open kept the plan, the key unbound") },
-            { assertEquals(emptyList(), keptPlans(), "the forget dropped the plan") },
-            { assertFalse(bytesName(method), "the plan's method is gone from the bytes") },
-            { assertFalse(planned in handles(), "the key that signed for the persona is erased") },
+            { assertEquals(emptyList(), plansAfter, "the forget dropped the plan") },
+            { assertFalse(namedAfter, "the plan's method is gone from the bytes") },
+            { assertFalse(planned in handlesAfter, "the key that signed for the persona is erased") },
         )
     }
 
