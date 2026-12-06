@@ -117,6 +117,7 @@ persona's devices can host the next game and still let the same guests back in.
 
 The admission exchange is a signed challenge and proof. The host signs a challenge naming the room,
 the joiner signs a proof under the key its hello named, and the host seats the joiner only on a
-proof that checks. A pass is a `Grant` from `:kuilt-identity`, signed by the host's own key, and a
-host trusts no other issuer's. The host checks a presented pass's fields before its signature, and
+proof that checks. A pass is a `Grant` from `:kuilt-identity`, signed by the host's own key, or,
+for a host acting as a persona, by any device that speaks for that persona when the pass is checked.
+A host trusts no other issuer's. The host checks a presented pass's fields before its signature, and
 checks at most a few signatures for any one proof, since anyone sent a challenge can answer it.
