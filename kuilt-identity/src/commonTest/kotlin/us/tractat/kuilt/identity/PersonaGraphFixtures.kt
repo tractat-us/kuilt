@@ -111,13 +111,21 @@ internal class FakePasskey(
 
 /**
  * Holds in this store a new persona whose first key is a fresh one from [keys] and whose inception
- * commits a passkey over [passkey] under each of [rpIds]: what no public mint makes yet (#3958), so
- * it is adopted here as a foreign inception would be.
+ * commits a passkey over [passkey] under each of [rpIds], and each of [p256] as a P-256 key. It is
+ * adopted here as a foreign inception would be, so nothing is recorded in its recovery index: a test
+ * that records a method by hand ([PersonaStore.recordRecovery]) needs a persona that commits it.
  */
-internal suspend fun PersonaStore.holdPasskeyPersona(keys: DeviceKeyStore, passkey: DidKey, rpIds: List<String>, scheme: KeyScheme): StoredPersona {
+internal suspend fun PersonaStore.holdPasskeyPersona(
+    keys: DeviceKeyStore,
+    passkey: DidKey,
+    rpIds: List<String>,
+    scheme: KeyScheme,
+    p256: List<DidKey> = emptyList(),
+): StoredPersona {
     val first = keys.newPersonaKey()
     val salt = Random(4105).nextBytes(Inception.SALT_SIZE)
-    val commitments = rpIds.map { Commitment.of(CommittedKey(passkey, SignatureKind.WebAuthn, it), salt) }
+    val commitments = rpIds.map { Commitment.of(CommittedKey(passkey, SignatureKind.WebAuthn, it), salt) } +
+        p256.map { Commitment.of(CommittedKey(it, SignatureKind.P256, rpId = ""), salt) }
     val layout = Inception.layout(first.id, first.sealingKey, commitments, salt)
     val signed = first.signNext(compose = { _, _ -> layout }, wire = { l, s -> PersonaStatementCodec.wire(l, listOf(s)) })
     val inception = PersonaStatement.decode(PersonaStatementCodec.wire(signed.layout, listOf(signed.signature))) as Inception

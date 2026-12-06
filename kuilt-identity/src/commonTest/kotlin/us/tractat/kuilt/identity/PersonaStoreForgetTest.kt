@@ -48,11 +48,11 @@ class PersonaStoreForgetTest {
     fun methodServingTwoPersonasIsNotOnlyEither() = runTest {
         val store = open()
         val shared = method()
-        val a = store.holdPasskeyPersona(keys, shared, listOf("a.example"), scheme)
-        val b = store.mint(Random(2))
         val onlyA = method()
+        val a = store.holdPasskeyPersona(keys, shared, listOf("a.example"), scheme, p256 = listOf(onlyA))
+        // The mint records b's one method itself.
+        val b = store.mint(Random(2), listOf(RecoveryKeySource { RecordedRecovery.P256(shared) }))
         store.recordRecovery(a.id, RecordedRecovery.Passkey(shared, "a.example", byteArrayOf(1, 2, 3)))
-        store.recordRecovery(b.id, RecordedRecovery.P256(shared))
         store.recordRecovery(a.id, RecordedRecovery.P256(onlyA))
         val reopened = open()
         assertAll(
@@ -105,8 +105,8 @@ class PersonaStoreForgetTest {
     fun aPasskeysRpIdIsKeptAndReplaced() = runTest {
         val store = open()
         val passkey = method()
-        val a = store.holdPasskeyPersona(keys, passkey, listOf("a.example", "b.example"), scheme)
         val p256 = method()
+        val a = store.holdPasskeyPersona(keys, passkey, listOf("a.example", "b.example"), scheme, p256 = listOf(p256))
         store.recordRecovery(a.id, RecordedRecovery.Passkey(passkey, "a.example", byteArrayOf(1)))
         store.recordRecovery(a.id, RecordedRecovery.P256(p256))
         val reopened = open()
@@ -170,7 +170,8 @@ class PersonaStoreForgetTest {
     @Test
     fun forgetDropsEveryGenerationsKeyHeadAndLocalDeviceId() = runTest {
         val x = PersonaStore.open(InMemoryDurableStore(), keysOver(), scheme)
-        val minted = x.mint(Random(1))
+        val recovery = method()
+        val minted = x.mint(Random(1), listOf(RecoveryKeySource { RecordedRecovery.P256(recovery) }))
         val y = open()
         val y1 = keys.newPersonaKey()
         written(x.endorse(minted.id, minted.key, y1.id, y1.sealingKey, DeviceRank.Trusted))
@@ -179,7 +180,7 @@ class PersonaStoreForgetTest {
         val y2 = keys.newPersonaKey()
         written(x.endorse(minted.id, minted.key, y2.id, y2.sealingKey, DeviceRank.Trusted))
         val second = assertNotNull(y.adopt(y2, assertNotNull(x.graph(minted.id))))
-        y.recordRecovery(minted.id, RecordedRecovery.P256(method()))
+        y.recordRecovery(minted.id, RecordedRecovery.P256(recovery))
         val other = y.mint(Random(2))
         val before = keys.personaKeyHandles().toSet()
         val host = scheme.generate()
@@ -217,12 +218,14 @@ class PersonaStoreForgetTest {
     @Test
     fun forgetKeepsARetiredPersonasTombstone() = runTest {
         val store = open()
-        val p = store.mint(Random(1))
+        // A persona with a recovery method, which the mint records, is retired by that method only.
+        val recovery = scheme.generate()
+        val p = store.mint(Random(1), listOf(RecoveryKeySource { RecordedRecovery.P256(recovery.id) }))
         val sibling = scheme.generate().id
         written(store.endorse(p.id, p.key, sibling, newSealingKey(), DeviceRank.Ordinary))
-        val retirement = written(assertNotNull(store.graph(p.id)).retire(p.key))
+        val retirement = written(assertNotNull(store.graph(p.id)).retireAsRecovery(recovery.asStatementSigner()))
         store.merge(p.id, listOf(retirement))
-        store.recordRecovery(p.id, RecordedRecovery.P256(method()))
+        val indexBefore = store.recoveryMethods(p.id)
 
         store.forget(p.id)
 
@@ -236,6 +239,7 @@ class PersonaStoreForgetTest {
             { assertNull(reopened.graph(p.id), "the graph is gone") },
             { assertEquals(emptyList(), reopened.personas()) },
             { assertEquals(emptyList(), handles, "the key is gone") },
+            { assertEquals(listOf<RecordedRecovery>(RecordedRecovery.P256(recovery.id)), indexBefore, "rig: the index held a method") },
             { assertEquals(emptyList(), reopened.recoveryMethods(p.id), "and the index") },
         )
     }
@@ -308,8 +312,8 @@ class PersonaStoreForgetTest {
     @Test
     fun aFailedForgetWriteChangesNothingAndARetryRedoesIt() = runTest {
         val store = open()
-        val p = store.mint(Random(1))
-        store.recordRecovery(p.id, RecordedRecovery.P256(method()))
+        val recovery = method()
+        val p = store.mint(Random(1), listOf(RecoveryKeySource { RecordedRecovery.P256(recovery) }))
         val bytesBefore = durable.peek()
         durable.failNextWrite()
 
@@ -372,9 +376,9 @@ class PersonaStoreForgetTest {
     @Test
     fun forgetAllLeavesNothingNamingAnyPersona() = runTest {
         val store = open()
-        val a = store.mint(Random(1))
+        val recovery = method()
+        val a = store.mint(Random(1), listOf(RecoveryKeySource { RecordedRecovery.P256(recovery) }))
         val b = store.mint(Random(2))
-        store.recordRecovery(a.id, RecordedRecovery.P256(method()))
         store.merge(b.id, listOf(written(assertNotNull(store.graph(b.id)).retire(b.key))))
         store.forget(b.id)
         durable.failNextWrite()
@@ -458,9 +462,9 @@ class PersonaStoreForgetTest {
     @Test
     fun forgetPersonasKeepsTheDeviceAndItsKeyHostPass() = runTest {
         val store = open()
-        val a = store.mint(Random(1))
+        val recovery = method()
+        val a = store.mint(Random(1), listOf(RecoveryKeySource { RecordedRecovery.P256(recovery) }))
         val b = store.mint(Random(2))
-        store.recordRecovery(a.id, RecordedRecovery.P256(method()))
         durable.failNextWrite()
         runCatchingIse { store.mint(Random(3)) }
         val pendingHandle = store.pending().single()
@@ -698,7 +702,9 @@ class PersonaStoreForgetTest {
     fun aForgetTheKeyStoreRefusesAtOpenHidesOnlyItsPersona() = runTest {
         val store = open()
         val p = store.mint(Random(1))
-        val other = store.mint(Random(2))
+        val otherRecovery = method()
+        // Adopted, so its index starts empty and recording its method below is a real write.
+        val other = store.holdPasskeyPersona(keys, otherRecovery, rpIds = emptyList(), scheme, p256 = listOf(otherRecovery))
         keys.failNextForgetPersonaKey = true
         val crash = runCatchingIse { store.forget(p.id) }
         keys.failNextForgetPersonaKey = true
@@ -706,7 +712,7 @@ class PersonaStoreForgetTest {
         val first = open()
         val firstPersonas = first.personas().map { it.id }
         val stillKept = keys.personaKeyHandles().toSet()
-        first.recordRecovery(other.id, RecordedRecovery.P256(method()))
+        first.recordRecovery(other.id, RecordedRecovery.P256(otherRecovery))
         val second = open()
         val after = keys.personaKeyHandles()
 

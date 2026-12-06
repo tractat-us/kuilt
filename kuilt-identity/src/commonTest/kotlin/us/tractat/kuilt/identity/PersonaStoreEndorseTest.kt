@@ -80,8 +80,8 @@ class PersonaStoreEndorseTest {
     fun recordRecoveryRefusesAnRpIdThePersonaDoesNotCommit() = runTest {
         val store = open()
         val k = keys.newPersonaKey()
-        val p = store.holdPasskeyPersona(keys, k.id, listOf("a.example"), scheme)
         val other = keys.newPersonaKey().id
+        val p = store.holdPasskeyPersona(keys, k.id, listOf("a.example"), scheme, p256 = listOf(other))
         val refusals = listOf(
             assertFailsWith<PasskeyNotCommittedException>("another case") { store.recordRecovery(p.id, RecordedRecovery.Passkey(k.id, "A.example", null)) },
             assertFailsWith<PasskeyNotCommittedException>("another rpId") { store.recordRecovery(p.id, RecordedRecovery.Passkey(k.id, "b.example", null)) },
