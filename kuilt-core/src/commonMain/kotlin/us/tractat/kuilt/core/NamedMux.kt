@@ -30,8 +30,8 @@ import kotlinx.coroutines.flow.StateFlow
  * for a mesh, where any peer could otherwise rename itself on every channel.
  *
  * Over a link to a [MuxServerLoom] hub, build a [MuxClientLoom] instead. Its mux says on the link
- * that it reads a room's chosen id ([HubControl.ReadsRoomIds]), and takes the hub's word for the id a
- * room presents as. A hub refuses a mux that has not said so, this one included, into a room hosted
+ * that it reads a room's chosen id ([HubControl.Hello]), and takes the hub's word for the id a room
+ * presents as. A hub refuses a mux that has not said so, this one included, into a room hosted
  * as an id its rendezvous chose, as it refuses a client older than 16. A room hosted as the server's
  * own id admits this mux exactly as before 16.
  *
@@ -145,13 +145,27 @@ private open class NamedChannelFraming(key: String) : ChannelFraming {
 /**
  * Name framing over a link to a [MuxServerLoom] hub (protocol 16), which only [MuxClientLoom] builds.
  *
- * Adds the hub's control frames ([HubControl]) to [NamedFraming]: the mux says it reads a room's
- * chosen id before its first channel frame, and a channel presents its hub as the id the hub names
- * for that room. A link has one far side, the hub, so taking a peer's word for its id here renames
- * nobody but the hub.
+ * Adds the hub's control frames ([HubControl]) to [NamedFraming]: the mux sends its
+ * [HubControl.Hello] before its first channel frame, and a channel presents its hub as the id the
+ * hub names for that room.
+ *
+ * **A hub link has exactly one far side, and a word is honoured only while the base has one.** Over
+ * a base with two or more far sides, a mesh a [MuxClientLoom] can also be built over, any of them
+ * could rename itself on a channel, so a [HubControl.RoomId] is ignored there ([MuxBase]'s view
+ * checks the roster on every read, not only when the word arrives).
+ *
+ * The [HubControl.Hello] goes out whatever the roster, because it says only what this end reads,
+ * and every peer that is not a hub drops it unread. Gating it on the roster would make whether a hub
+ * learns it depend on when the base first published the hub, and a hub that never hears it refuses
+ * this client from every room hosted as a chosen id.
+ *
+ * The hub's own [HubControl.Hello] is skipped, as every control frame but [HubControl.RoomId] is:
+ * at 16 nothing here reads it. A later reader must take it from the base's single collection at the
+ * [MuxBase] level, ahead of any channel, because a channel view subscribes to a `replay = 0` share
+ * and the hub answers before any room frame, so a view opened after the answer arrived never sees it.
  */
 internal object HubLinkFraming : MuxFraming<String> {
-    override fun preamble(): List<ByteArray> = listOf(HubControl.encode(HubControl.ReadsRoomIds))
+    override fun preamble(): List<ByteArray> = listOf(HubControl.encode(HubControl.Hello.THIS_BUILD))
 
     override fun forKey(key: String): ChannelFraming = object : NamedChannelFraming(key) {
         override fun presentedAs(swatch: Swatch): PeerId? =
