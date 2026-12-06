@@ -645,7 +645,8 @@ class FederatedGamePerRoomE2ETest {
             }
             return MuxClientLoom(
                 base = base,
-                baseRendezvous = Rendezvous.New(Pattern(peerId.value)),
+                // A hub client joins its base; it hosts nothing.
+                baseRendezvous = Rendezvous.Existing(InMemoryTag(peerId.value)),
                 scope = scope,
                 nameOf = { rv ->
                     when (rv) {

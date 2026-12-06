@@ -89,7 +89,7 @@ class HubRoomIdTest {
     fun aResumedHandleReachesARoomHostedAsAChosenIdBeforeTheHubSaysItAgain() =
         runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
             val hub = Hub(this)
-            val room = hub.loom.weave(Rendezvous.New(Pattern(TABLE), selfId = CHOSEN))
+            val room = hub.loom.weave(Rendezvous.New(Pattern(TABLE), ChosenHostId(CHOSEN, ChosenHostId.OldClients.TellNothing)))
             val loom = resumableClient { hub }
             val handle = loom.join(InMemoryTag(TABLE))
             handle.broadcast(byteArrayOf(1))
@@ -124,7 +124,7 @@ class HubRoomIdTest {
     fun theHubsNextWordReplacesACarriedRoomId() =
         runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
             val hub = Hub(this)
-            val chosenRoom = hub.loom.weave(Rendezvous.New(Pattern(TABLE), selfId = CHOSEN))
+            val chosenRoom = hub.loom.weave(Rendezvous.New(Pattern(TABLE), ChosenHostId(CHOSEN, ChosenHostId.OldClients.TellNothing)))
             val loom = resumableClient { hub }
             val handle = loom.join(InMemoryTag(TABLE))
             handle.broadcast(byteArrayOf(1))
@@ -157,7 +157,7 @@ class HubRoomIdTest {
         runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
             val first = Hub(this)
             val second = Hub(this, selfId = OTHER_HUB)
-            val room = first.loom.weave(Rendezvous.New(Pattern(TABLE), selfId = CHOSEN))
+            val room = first.loom.weave(Rendezvous.New(Pattern(TABLE), ChosenHostId(CHOSEN, ChosenHostId.OldClients.TellNothing)))
             var dials = 0
             val loom = resumableClient { if (dials++ == 1) second else first }
             val handle = loom.join(InMemoryTag(TABLE))
@@ -182,7 +182,7 @@ class HubRoomIdTest {
     fun aRoomHostedAsAChosenIdIsPresentedUnderItAtTheClient() =
         runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
             val hub = Hub(this)
-            val room = hub.loom.weave(Rendezvous.New(Pattern(TABLE), selfId = CHOSEN))
+            val room = hub.loom.weave(Rendezvous.New(Pattern(TABLE), ChosenHostId(CHOSEN, ChosenHostId.OldClients.TellNothing)))
             val client = hub.client(ADA, seed = 1L).channel(TABLE)
 
             client.broadcast(byteArrayOf(9))
@@ -213,7 +213,7 @@ class HubRoomIdTest {
     fun aClientThatCannotReadARoomsIdIsRefusedOnlyByARoomHostedAsOne() =
         runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
             val hub = Hub(this)
-            val chosenRoom = hub.loom.weave(Rendezvous.New(Pattern(TABLE), selfId = CHOSEN))
+            val chosenRoom = hub.loom.weave(Rendezvous.New(Pattern(TABLE), ChosenHostId(CHOSEN, ChosenHostId.OldClients.TellNothing)))
             val ownRoom = hub.loom.weave(Rendezvous.New(Pattern(LOBBY)))
             val legacy = hub.link(ADA, seed = 2L)
             val plain = NamedMux(hub.link(BOB, seed = 5L), backgroundScope)
@@ -231,6 +231,43 @@ class HubRoomIdTest {
         }
 
     /**
+     * An old client refused by a room hosted as a chosen id is sent that id's refusal on the room's
+     * channel, once, while the same link joins a room hosted as the server's own id and stays up. The
+     * link sends on the chosen room twice, so a second refusal would show; every frame the link
+     * receives up to the own room's broadcast is read, so a refusal on another channel would too.
+     */
+    @Test
+    fun anOldClientIsSentTheRefusalOnTheRoomsChannelOnceAndKeepsItsOtherRooms() =
+        runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+            val hub = Hub(this)
+            val chosenRoom = hub.loom.weave(Rendezvous.New(Pattern(TABLE), ChosenHostId(CHOSEN, ChosenHostId.OldClients.Refuse(REFUSAL))))
+            val ownRoom = hub.loom.weave(Rendezvous.New(Pattern(LOBBY)))
+            val legacy = hub.link(ADA, seed = 7L)
+            val received = async { legacy.incoming.takeUntilRoomFrame(LOBBY) }
+
+            repeat(2) { legacy.broadcast(NamedFrame.encode(TABLE.encodeToByteArray(), byteArrayOf(1))) }
+            legacy.broadcast(NamedFrame.encode(LOBBY.encodeToByteArray(), byteArrayOf(1)))
+            within("the server's own room to admit it") { ownRoom.peers.first { ADA in it } }
+            ownRoom.broadcast(byteArrayOf(2))
+            val frames = within("the own room's frame at the client") { received.await() }
+
+            assertAll(
+                {
+                    assertEquals(
+                        listOf(
+                            NamedFrame.encode(TABLE.encodeToByteArray(), REFUSAL).toList(),
+                            NamedFrame.encode(LOBBY.encodeToByteArray(), byteArrayOf(2)).toList(),
+                        ),
+                        frames,
+                        "one refusal, on the chosen room's channel, then the own room's frame",
+                    )
+                },
+                { assertEquals(setOf(CHOSEN), chosenRoom.peers.value, "the chosen-id room refused it") },
+                { assertEquals(SeamState.Woven, legacy.state.value, "the link is not closed") },
+            )
+        }
+
+    /**
      * A room's chosen id is told only to a client its authorizer admits. The client here says it
      * reads room ids, is refused by the chosen-id room's authorizer, then joins the server's own
      * room. Every frame its link carries up to the own room's first is read: the own room's id is
@@ -240,7 +277,7 @@ class HubRoomIdTest {
     fun aRoomsIdIsNotToldToAClientItsAuthorizerRefuses() =
         runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
             val hub = Hub(this, authorizer = { _, room -> room != TABLE })
-            val chosenRoom = hub.loom.weave(Rendezvous.New(Pattern(TABLE), selfId = CHOSEN))
+            val chosenRoom = hub.loom.weave(Rendezvous.New(Pattern(TABLE), ChosenHostId(CHOSEN, ChosenHostId.OldClients.TellNothing)))
             val ownRoom = hub.loom.weave(Rendezvous.New(Pattern(LOBBY)))
             val link = hub.link(ADA, seed = 4L)
 
@@ -288,7 +325,7 @@ class HubRoomIdTest {
     fun aRoomHostedAgainAsTheServersOwnIdIsPresentedUnderItAgain() =
         runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
             val hub = Hub(this)
-            val chosenRoom = hub.loom.weave(Rendezvous.New(Pattern(TABLE), selfId = CHOSEN))
+            val chosenRoom = hub.loom.weave(Rendezvous.New(Pattern(TABLE), ChosenHostId(CHOSEN, ChosenHostId.OldClients.TellNothing)))
             val client = hub.client(ADA, seed = 6L).channel(TABLE)
             client.broadcast(byteArrayOf(1))
             within("the chosen-id room to admit the client") { chosenRoom.peers.first { ADA in it } }
@@ -313,12 +350,41 @@ class HubRoomIdTest {
     fun aRoomOpenAsOneIdCannotBeHostedAsAnother() =
         runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
             val hub = Hub(this)
-            hub.loom.weave(Rendezvous.New(Pattern(TABLE), selfId = CHOSEN))
+            hub.loom.weave(Rendezvous.New(Pattern(TABLE), ChosenHostId(CHOSEN, ChosenHostId.OldClients.TellNothing)))
 
             assertFailsWith<IllegalStateException> { hub.loom.weave(Rendezvous.New(Pattern(TABLE))) }
-            val again = hub.loom.weave(Rendezvous.New(Pattern(TABLE), selfId = CHOSEN))
+            val again = hub.loom.weave(Rendezvous.New(Pattern(TABLE), ChosenHostId(CHOSEN, ChosenHostId.OldClients.TellNothing)))
 
             assertEquals(CHOSEN, again.selfId, "hosting it as the same id is still idempotent")
+        }
+
+    /**
+     * A room open as a chosen id cannot be hosted again telling old clients something else: it would
+     * keep the first answer and quietly break the second host's. A room hosted as the server's own id
+     * refuses no client, so its repeat host may say anything; that arm is the control.
+     */
+    @Test
+    fun aRoomOpenAsAChosenIdCannotBeHostedTellingOldClientsSomethingElse() =
+        runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+            val hub = Hub(this)
+            val refusing = ChosenHostId(CHOSEN, ChosenHostId.OldClients.Refuse(REFUSAL))
+            hub.loom.weave(Rendezvous.New(Pattern(TABLE), refusing))
+            hub.loom.weave(Rendezvous.New(Pattern(LOBBY)))
+
+            // Sequential rather than in `assertAll`: a weave suspends, and `assertAll`'s arms cannot.
+            assertFailsWith<IllegalStateException> {
+                hub.loom.weave(Rendezvous.New(Pattern(TABLE), ChosenHostId(CHOSEN, ChosenHostId.OldClients.TellNothing)))
+            }
+            assertFailsWith<IllegalStateException> {
+                hub.loom.weave(Rendezvous.New(Pattern(TABLE), ChosenHostId(CHOSEN, ChosenHostId.OldClients.Refuse(byteArrayOf(9)))))
+            }
+            val again = hub.loom.weave(Rendezvous.New(Pattern(TABLE), refusing.copy(oldClients = ChosenHostId.OldClients.Refuse(REFUSAL.copyOf()))))
+            val own = hub.loom.weave(Rendezvous.New(Pattern(LOBBY), ChosenHostId(SERVER, ChosenHostId.OldClients.Refuse(REFUSAL))))
+
+            assertAll(
+                { assertEquals(CHOSEN, again.selfId, "the same refusal, by content, is still idempotent") },
+                { assertEquals(SERVER, own.selfId, "a room hosted as the server's own id ignores what old clients are told") },
+            )
         }
 
     /**
@@ -334,7 +400,7 @@ class HubRoomIdTest {
 
             // Sequential rather than in `assertAll`: a weave suspends, and `assertAll`'s arms cannot.
             assertFailsWith<IllegalArgumentException> { hub.loom.weave(Rendezvous.New(Pattern(""))) }
-            assertFailsWith<IllegalArgumentException> { hub.loom.weave(Rendezvous.New(Pattern(""), selfId = CHOSEN)) }
+            assertFailsWith<IllegalArgumentException> { hub.loom.weave(Rendezvous.New(Pattern(""), ChosenHostId(CHOSEN, ChosenHostId.OldClients.TellNothing))) }
             assertFailsWith<IllegalArgumentException> { hub.loom.weave(Rendezvous.New(Pattern(tooLong))) }
             assertEquals(SERVER, hub.loom.weave(Rendezvous.New(Pattern(TABLE))).selfId, "control: a valid name is hosted")
         }
@@ -352,7 +418,20 @@ class HubRoomIdTest {
         return words
     }
 
+    /** Every frame, as bytes, up to and including the first on [room]'s channel. */
+    private suspend fun kotlinx.coroutines.flow.Flow<Swatch>.takeUntilRoomFrame(room: String): List<List<Byte>> {
+        val frames = mutableListOf<List<Byte>>()
+        first { frame ->
+            frames += frame.toByteArray().toList()
+            NamedFrame.decodeName(frame) == room
+        }
+        return frames
+    }
+
     private companion object {
+        /** What the chosen-id room tells an old client: any bytes a room frame is not. */
+        val REFUSAL = byteArrayOf(0x61, 0x72, 0x65, 0x66)
+
         /** A 16 client's HELLO, hand-encoded: `00 01 01`, the empty name, type 1, bit 0. */
         val HELLO_16 = byteArrayOf(0x00, 0x01, 0x01)
         val WAIT = 5.seconds

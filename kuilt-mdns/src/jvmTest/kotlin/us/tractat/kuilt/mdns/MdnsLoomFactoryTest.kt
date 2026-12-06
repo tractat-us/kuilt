@@ -13,6 +13,7 @@ import kotlinx.coroutines.Dispatchers // ALLOW-realDispatcher: the delegate unde
 import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import us.tractat.kuilt.core.ChosenHostId
 import us.tractat.kuilt.core.CloseReason
 import us.tractat.kuilt.core.Pattern
 import us.tractat.kuilt.core.PeerId
@@ -113,7 +114,7 @@ class MdnsLoomFactoryTest {
         val hostSeam = runBlocking {
             withTimeout(WINDOW) {
                 val hosting = async {
-                    hostLoom.weave(Rendezvous.New(Pattern("mdns-loom-factory"), selfId = chosenId))
+                    hostLoom.weave(Rendezvous.New(Pattern("mdns-loom-factory"), ChosenHostId(chosenId, ChosenHostId.OldClients.TellNothing)))
                         .also { openSeams += it }
                 }
                 val tag = fixture.advertisement(chosenId, "/ws/chosen-host")

@@ -5,6 +5,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import us.tractat.kuilt.core.ChosenHostId
 import us.tractat.kuilt.core.InMemoryLoom
 import us.tractat.kuilt.core.InMemoryTag
 import us.tractat.kuilt.core.Loom
@@ -171,7 +172,7 @@ internal class TieredLoomPair(private val testScope: TestScope?) {
             // FIRST weave on each loom ⇒ both mint `peer-1` ⇒ the two tiers are the same node.
             val local = roomLoom.weave(rendezvous)
             // The peer tier presents the room tier's id, whether the rendezvous chose it or not.
-            val peer = coreLoom.weave(Rendezvous.New(Pattern("core-mesh"), selfId = local.selfId))
+            val peer = coreLoom.weave(Rendezvous.New(Pattern("core-mesh"), ChosenHostId(local.selfId, ChosenHostId.OldClients.TellNothing)))
             // Burn the core loom's counter so the sibling's id cannot collide with the room
             // member's — the disjointness `tieredSeam` assumes. Same device as TieredSeamTest.
             coreLoom.join(InMemoryTag("burn-1")).close()

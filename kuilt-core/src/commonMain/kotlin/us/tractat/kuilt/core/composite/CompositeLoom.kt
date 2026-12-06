@@ -14,7 +14,7 @@ import us.tractat.kuilt.core.PlyId
 import us.tractat.kuilt.core.Rendezvous
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.TransportCapability
-import us.tractat.kuilt.core.withSelfId
+import us.tractat.kuilt.core.renameChosenId
 import kotlin.coroutines.CoroutineContext
 
 /**
@@ -156,9 +156,8 @@ public class CompositeLoom(
  */
 internal fun plyPeerId(composite: PeerId, ply: PlyId): PeerId = PeerId("${composite.value}.${ply.value}")
 
-/** The rendezvous ply [id] weaves: this one, with a chosen id carried down as [plyPeerId]. */
-internal fun Rendezvous.forPly(id: PlyId): Rendezvous =
-    when (val chosen = selfId) {
-        null -> this
-        else -> withSelfId(plyPeerId(chosen, id))
-    }
+/**
+ * The rendezvous ply [id] weaves: this one, with a chosen id carried down as [plyPeerId]. A host's
+ * word to old clients goes down with it, since a ply may be a hub that has some.
+ */
+internal fun Rendezvous.forPly(id: PlyId): Rendezvous = renameChosenId { chosen -> plyPeerId(chosen, id) }

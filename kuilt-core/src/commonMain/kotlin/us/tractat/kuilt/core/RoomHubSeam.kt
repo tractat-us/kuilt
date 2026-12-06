@@ -144,8 +144,15 @@ internal sealed interface SpokeWire {
  * of the same name, hosted as a chosen id, told the same link.
  *
  * A spoke that cannot read the id ([SpokeWire.Legacy]) is refused by a room whose [selfId] is not
- * [linkId], structurally and silently as an authorizer denial is: admitted, it would credit the
- * room's frames to [linkId]. A room whose [selfId] is [linkId] admits it exactly as before 16.
+ * [linkId], structurally as an authorizer denial is: admitted, it would credit the room's frames to
+ * [linkId]. A room whose [selfId] is [linkId] admits it exactly as before 16.
+ *
+ * What the refused spoke is told is [oldClients], chosen by whoever chose the room's id. On
+ * [ChosenHostId.OldClients.Refuse] the room sends it the refusal's payload through the spoke's own
+ * [OutboundSender], so on this room's channel and no other, once per link: a later frame from the
+ * same link is refused with nothing said. Its link is never closed, since it carries the spoke's other
+ * rooms. On [ChosenHostId.OldClients.TellNothing] the refusal is silent, and the spoke waits out its
+ * own deadline.
  *
  * Both happen only once every other check has admitted the spoke, so a room's id is told only to a
  * client the room would have, and the checks run again as the spoke registers. A spoke whose own id
@@ -156,6 +163,9 @@ internal sealed interface SpokeWire {
  *   it presents as: [channelName] and [selfId]. Built, and so checked, before the hub exists.
  * @param linkId the peer id the spokes' links know this hub by: the [MuxServerLoom]'s own. Equal to
  *   [selfId] for a hub built through the public constructor.
+ * @param oldClients what a spoke that cannot read [selfId] is told when this room refuses it: only
+ *   ever sent by a room whose [selfId] is not [linkId]. [ChosenHostId.OldClients.TellNothing] for a
+ *   hub built through the public constructor, which refuses no such spoke.
  * @param authorizer required authorization policy — invoked on first frame from each
  *   connection. Use [RoomAuthorizer.AllowAll] for open-access rooms and in tests.
  * @param onClose internal-constructor only; not part of the public API. Told this hub on every [close],
@@ -167,6 +177,7 @@ internal sealed interface SpokeWire {
 public class RoomHubSeam internal constructor(
     private val roomId: HubControl.RoomId,
     private val linkId: PeerId,
+    internal val oldClients: ChosenHostId.OldClients,
     private val authorizer: RoomAuthorizer,
     private val onClose: (RoomHubSeam) -> Unit,
 ) : Seam, PrincipalRoster {
@@ -181,7 +192,13 @@ public class RoomHubSeam internal constructor(
         channelName: String,
         selfId: PeerId,
         authorizer: RoomAuthorizer,
-    ) : this(HubControl.RoomId(channelName, selfId), linkId = selfId, authorizer, onClose = {})
+    ) : this(
+        HubControl.RoomId(channelName, selfId),
+        linkId = selfId,
+        oldClients = ChosenHostId.OldClients.TellNothing,
+        authorizer = authorizer,
+        onClose = {},
+    )
 
     /** The room name, matching the [NamedMux] channel tag clients use. */
     internal val channelName: String get() = roomId.room
@@ -213,6 +230,13 @@ public class RoomHubSeam internal constructor(
      * same critical sections, and an entry outlives only the connection it describes.
      */
     private val principals = mutableMapOf<PeerId, Principal>()
+
+    /**
+     * The links whose spoke this room has sent its [oldClients] refusal, by sender identity, so each
+     * is sent it once. Guarded by [lock]. A sender is one link's handle for this room's channel, so it
+     * leaves at that link's [deregister], and the set empties at [close].
+     */
+    private val refusedOldClients = mutableSetOf<OutboundSender>()
 
     private val _attestedPrincipals = MutableStateFlow<Map<PeerId, Principal>>(emptyMap())
     override val attestedPrincipals: StateFlow<Map<PeerId, Principal>> = _attestedPrincipals.asStateFlow()
@@ -386,12 +410,38 @@ public class RoomHubSeam internal constructor(
      * `runCatchingCancellable` rethrows this coroutine's own cancellation, and a link's send is not
      * one that mints one.
      *
-     * A spoke that does not ([SpokeWire.Legacy]) is told nothing, and this is the one place that
-     * decides whether it is admitted: only to a room presenting as the id its link knows the hub by.
+     * A spoke that does not ([SpokeWire.Legacy]) is told nothing on the link's control channel, and
+     * this is the one place that decides whether it is admitted: only to a room presenting as the id
+     * its link knows the hub by. Any other room refuses it, telling it [oldClients] ([refuseOldClient]).
      */
     private suspend fun introduce(sender: OutboundSender): Boolean = when (val wire = sender.wire) {
-        SpokeWire.Legacy -> selfId == linkId
+        SpokeWire.Legacy -> selfId == linkId || refuseOldClient(sender)
         is SpokeWire.ReadsRoomIds -> runCatchingCancellable { wire.announce(roomId) }.isSuccess
+    }
+
+    /**
+     * Refuse [sender]'s spoke, which cannot read this room's id, sending it the [oldClients] refusal
+     * if there is one and this link has not been sent it yet. Always `false`: the spoke is refused
+     * whatever it is told.
+     *
+     * Sent on this room's channel, through [sender], and best-effort as [broadcast] is: a link tearing
+     * as it is refused is the loom's to deregister. Whether to send is decided in the same critical
+     * section that records it, so a refusal is never *decided* after [close] collapsed the room. The
+     * send itself runs outside [lock], so a close racing it can still let that one refusal out, which
+     * is harmless: the spoke is refused either way.
+     *
+     * The `!closed` term is reachable only on a multi-threaded dispatcher. [deliver] checks [closed]
+     * under [lock] just before calling here, with no suspension point between, so on a single-threaded
+     * one no [close] can run in between and no test there can make the term matter.
+     */
+    private suspend fun refuseOldClient(sender: OutboundSender): Boolean {
+        val payload = when (val told = oldClients) {
+            ChosenHostId.OldClients.TellNothing -> return false
+            is ChosenHostId.OldClients.Refuse -> told.payload
+        }
+        val first = lock.withLock { !closed && refusedOldClients.add(sender) }
+        if (first) runCatchingCancellable { sender.send(payload) }
+        return false
     }
 
     /**
@@ -403,6 +453,7 @@ public class RoomHubSeam internal constructor(
      */
     internal fun deregister(connPeerId: PeerId, sender: OutboundSender) {
         lock.withLock {
+            refusedOldClients.remove(sender)
             if (registered[connPeerId] === sender) {
                 registered.remove(connPeerId)
                 _peers.update { it - connPeerId }
@@ -464,6 +515,7 @@ public class RoomHubSeam internal constructor(
             closed = true
             registered.clear()
             principals.clear()
+            refusedOldClients.clear()
             _peers.value = setOf(selfId)
             _attestedPrincipals.value = emptyMap()
         }

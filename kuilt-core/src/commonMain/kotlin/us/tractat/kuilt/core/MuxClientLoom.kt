@@ -54,8 +54,10 @@ import kotlinx.coroutines.withContext
  * it chooses none, [baseRendezvous]'s own, keeps its base until [closeBase], as it always has.
  *
  * Over a hosting base ([baseRendezvous] a [Rendezvous.New]), each chosen identity **hosts its own
- * session** on [base]. A base loom that holds one hosted session at a time, as `InMemoryLoom` does,
- * then refuses the second identity's weave.
+ * session** on [base], and tells old clients nothing ([ChosenHostId.OldClients.TellNothing]): a base
+ * is a link, never a hub room, so no client too old to read a chosen id dials it. A base loom that
+ * holds one hosted session at a time, as `InMemoryLoom` does, then refuses the second identity's
+ * weave. The client of a hub joins its base ([Rendezvous.Existing]) rather than hosting it.
  *
  * Each returned channel is a **stable, resumable handle**: weaving the same name twice returns
  * the same [Seam], and closing it ([Seam.close]) tears down only that channel — the base stays
@@ -181,7 +183,7 @@ public class MuxClientLoom(
     private suspend fun ensureGeneration(identity: PeerId?): NamedMux {
         val previous = generations[identity]
         if (previous != null && previous.baseState.value !is SeamState.Torn) return previous
-        val freshBase = base.weave(baseRendezvous.withSelfId(identity))
+        val freshBase = base.weave(baseRendezvousAs(identity))
         val fresh = NamedMux(freshBase, scope, HubLinkFraming)
         // Handles of this identity exist only while its generation does ([release]), so with no
         // previous generation there is nothing to repoint.
@@ -192,6 +194,22 @@ public class MuxClientLoom(
         }
         generations[identity] = fresh
         return fresh
+    }
+
+    /**
+     * [baseRendezvous] woven as [identity]. The default identity weaves it as it stands. Another
+     * hosts or joins as that id, and a hosting base tells old clients nothing
+     * ([ChosenHostId.OldClients.TellNothing]): a base is a link, never a hub room, so no client too old
+     * to read a chosen id dials it.
+     */
+    private fun baseRendezvousAs(identity: PeerId?): Rendezvous {
+        // Only the default identity can be null (a weave choosing none runs as the base's own), so
+        // the null test decides nothing the second one does not; it is the smart cast below needs.
+        if (identity == null || identity == baseRendezvous.selfId) return baseRendezvous
+        return when (val own = baseRendezvous) {
+            is Rendezvous.New -> own.copy(chosenId = ChosenHostId(identity, ChosenHostId.OldClients.TellNothing))
+            is Rendezvous.Existing -> own.copy(selfId = identity)
+        }
     }
 
     /**
