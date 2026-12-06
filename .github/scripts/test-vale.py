@@ -46,6 +46,14 @@ class ReadabilityGateTest(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("Technical.Grade", checks)
 
+    def test_module_pages_are_technical(self):
+        # The Dokka module pages: Technical's limits, no opening gate.
+        code, checks = self.lint("kuilt-anything/module.md", DENSE)
+        self.assertEqual(code, 1)
+        self.assertIn("Technical.Grade", checks)
+        self.assertEqual(self.lint("kuilt-anything/module.md", TECHNICAL)[0], 0)
+        self.assertEqual(self.lint("kuilt-anything/module.md", f"# Title\n\n{MODERATE}\n")[0], 0)
+
     def test_practical_guide_has_its_own_limit(self):
         # Grade 11.85: above the practical limit, below the technical limit.
         code, checks = self.lint("Writerside/topics/getting-started.md", TECHNICAL)
