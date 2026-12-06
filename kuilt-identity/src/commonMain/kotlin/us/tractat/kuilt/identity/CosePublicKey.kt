@@ -65,3 +65,36 @@ internal object CosePublicKey {
     private const val ODD: Byte = 0x03
     private const val UNCOMPRESSED: Byte = 0x04
 }
+
+/** A passkey as its creation reports it: its WebAuthn credential id and its key. */
+internal class AttestedCredential(val credentialId: ByteArray, val key: DidKey)
+
+/**
+ * The credential a passkey's creation attested in [authenticatorData] (WebAuthn §6.1), when it was
+ * made for [rpId]: the rpId hash is `SHA-256(rpId)`, user presence (`0x01`) and attested credential
+ * data (`0x40`) are set, the credential id is 1 to [RecordedRecovery.MAX_CREDENTIAL_ID] bytes, and its
+ * key is [CosePublicKey]'s one shape. Nothing may follow the key unless the extensions flag (`0x80`)
+ * is set. `null` otherwise; never throws.
+ */
+internal fun attestedCredentialOrNull(authenticatorData: ByteArray, rpId: String): AttestedCredential? {
+    val data = authenticatorData
+    if (data.size < CREDENTIAL_ID_AT) return null
+    if (!data.copyOfRange(0, RP_ID_HASH_SIZE).contentEquals(Sha256.digest(rpId.encodeToByteArray()))) return null
+    val flags = data[RP_ID_HASH_SIZE].toInt() and 0xFF
+    if (flags and USER_PRESENT == 0 || flags and ATTESTED == 0) return null
+    val idSize = Layout.u16At(data, CREDENTIAL_ID_LENGTH_AT)
+    if (idSize !in 1..RecordedRecovery.MAX_CREDENTIAL_ID || data.size - CREDENTIAL_ID_AT < idSize) return null
+    val credentialId = data.copyOfRange(CREDENTIAL_ID_AT, CREDENTIAL_ID_AT + idSize)
+    val read = CosePublicKey.decodeP256(data, CREDENTIAL_ID_AT + idSize) ?: return null
+    if (flags and EXTENSIONS == 0 && read.end != data.size) return null
+    return AttestedCredential(credentialId, read.key)
+}
+
+private const val RP_ID_HASH_SIZE = 32
+private const val USER_PRESENT = 0x01
+private const val ATTESTED = 0x40
+private const val EXTENSIONS = 0x80
+
+/** The rpId hash, the flags, the 4-byte counter and the 16-byte AAGUID come before the credential id's length. */
+private const val CREDENTIAL_ID_LENGTH_AT = 32 + 1 + 4 + 16
+private const val CREDENTIAL_ID_AT = CREDENTIAL_ID_LENGTH_AT + 2
