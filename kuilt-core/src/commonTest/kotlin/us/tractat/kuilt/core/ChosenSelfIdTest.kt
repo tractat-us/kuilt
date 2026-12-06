@@ -33,12 +33,14 @@ class ChosenSelfIdTest {
     @Test
     fun aMintedOrdinalSkipsAnIdAlreadyChosen() = runTest {
         val mesh = InMemoryLoom()
-        val chosen = mesh.weave(Rendezvous.New(Pattern("room"), selfId = PeerId("peer-1")))
-        val minted = mesh.join(InMemoryTag("room"))
+        val chosen = mesh.weave(Rendezvous.New(Pattern("room"), selfId = PeerId("peer-2")))
+        val first = mesh.join(InMemoryTag("room"))
+        val second = mesh.join(InMemoryTag("room"))
 
         assertAll(
-            { assertEquals(PeerId("peer-1"), chosen.selfId) },
-            { assertEquals(PeerId("peer-2"), minted.selfId, "the counter must not mint an id already live") },
+            { assertEquals(PeerId("peer-2"), chosen.selfId) },
+            { assertEquals(PeerId("peer-1"), first.selfId) },
+            { assertEquals(PeerId("peer-3"), second.selfId, "the counter must not mint an id already live") },
         )
     }
 
