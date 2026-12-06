@@ -1,0 +1,94 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 560" font-family="-apple-system,BlinkMacSystemFont,Segoe UI,Roboto,sans-serif">
+  <style>
+    .title{fill:#e5e7eb;font-size:19px;font-weight:700}
+    .sub{fill:#7f848e;font-size:12.5px}
+    .zone{font-size:11px;font-weight:700;letter-spacing:.5px}
+    .lane{font-size:12.5px;font-weight:700;fill:#c3c9d4}
+    .day{font-size:11px;fill:#7f848e;font-weight:700}
+    .sl{font-size:12px;font-weight:700}
+    .d{font-size:10px;fill:#9aa0ab}
+    .is{fill:#6b7280;font-size:11px;font-style:italic}
+    .ctx{stroke:#61afef;stroke-width:1.5;fill:none;stroke-dasharray:6 4;marker-end:url(#b)}
+    .kill{stroke:#e06c75;stroke-width:1.6;fill:none;marker-end:url(#r)}
+  </style>
+  <marker id="b" markerWidth="10" markerHeight="10" refX="7" refY="4" orient="auto"><path d="M0 0 L8 4 L0 8 z" fill="#61afef"/></marker>
+  <marker id="r" markerWidth="10" markerHeight="10" refX="7" refY="4" orient="auto"><path d="M0 0 L8 4 L0 8 z" fill="#e06c75"/></marker>
+  <rect fill="#161a22" width="880" height="560"/>
+  <text class="title" x="36" y="34">A stolen trusted tablet, and a forged race</text>
+  <text class="sub" x="36" y="54">Maya revokes the tablet on Monday. On Thursday the thief revokes her laptop, claiming to have seen only what came before the theft.</text>
+
+  <!-- ===== panel 1: as built ===== -->
+  <rect x="24" y="74" width="832" height="222" rx="14" fill="#1a1e27" stroke="#2c3442"/>
+  <text class="zone" x="44" y="98" fill="#e06c75">AS BUILT: NO WITNESS, NO CLOCK</text>
+
+  <text class="day" x="200" y="122">before the theft</text>
+  <text class="day" x="350" y="122">Monday</text>
+  <text class="day" x="510" y="122">Thursday</text>
+  <line x1="300" y1="110" x2="300" y2="280" stroke="#3a4658" stroke-dasharray="2 4"/>
+  <text class="is" x="250" y="292">tablet stolen</text>
+
+  <text class="lane" x="44" y="158">Maya's laptop</text>
+  <line x1="44" y1="168" x2="640" y2="168" stroke="#262d3a"/>
+  <text class="lane" x="44" y="238">stolen tablet</text>
+  <line x1="44" y1="248" x2="640" y2="248" stroke="#262d3a"/>
+
+  <circle cx="230" cy="168" r="7" fill="#3a4658"/>
+  <circle cx="230" cy="248" r="7" fill="#3a4658"/>
+  <text class="d" x="160" y="200">both trusted, each has seen the other</text>
+
+  <rect x="330" y="140" width="130" height="50" rx="9" fill="#1b212c" stroke="#3a4658"/>
+  <text class="sl" x="342" y="160" fill="#c3c9d4">revoke tablet</text>
+  <text class="d" x="342" y="177">saw everything so far</text>
+
+  <rect x="490" y="220" width="130" height="50" rx="9" fill="#2a1a1d" stroke="#e06c75"/>
+  <text class="sl" x="502" y="240" fill="#e06c75">revoke laptop</text>
+  <text class="d" x="502" y="257">saw only pre-theft</text>
+  <path class="ctx" d="M490 236 C400 236 300 248 240 248"/>
+  <text class="is" x="356" y="232">its context stops here</text>
+
+  <rect x="660" y="120" width="180" height="160" rx="11" fill="#2a1a1d" stroke="#e06c75"/>
+  <text class="sl" x="674" y="142" fill="#e06c75">What the graph sees</text>
+  <text class="d" x="674" y="162">Two revocations, neither of</text>
+  <text class="d" x="674" y="176">which saw the other. With no</text>
+  <text class="d" x="674" y="190">clock they look simultaneous,</text>
+  <text class="d" x="674" y="204">so both stand.</text>
+  <text class="sl" x="674" y="228" fill="#e5e7eb">No valid device left:</text>
+  <text class="sl" x="674" y="244" fill="#e5e7eb">destroyed, not kept.</text>
+  <text class="d" x="674" y="266">The thief is revoked too.</text>
+
+  <!-- ===== panel 2: planned ===== -->
+  <rect x="24" y="314" width="832" height="200" rx="14" fill="#1a1e27" stroke="#2c3442"/>
+  <text class="zone" x="44" y="338" fill="#98c379">PLANNED: WITH A WITNESS</text>
+
+  <text class="lane" x="44" y="378">Maya's laptop</text>
+  <line x1="44" y1="388" x2="640" y2="388" stroke="#262d3a"/>
+  <text class="lane" x="44" y="428">witness</text>
+  <line x1="44" y1="438" x2="640" y2="438" stroke="#262d3a"/>
+  <text class="lane" x="44" y="478">stolen tablet</text>
+  <line x1="44" y1="488" x2="640" y2="488" stroke="#262d3a"/>
+
+  <rect x="330" y="364" width="130" height="40" rx="9" fill="#1b212c" stroke="#3a4658"/>
+  <text class="sl" x="342" y="389" fill="#c3c9d4">revoke tablet</text>
+  <rect x="350" y="424" width="90" height="28" rx="7" fill="#16201a" stroke="#98c379"/>
+  <text class="sl" x="362" y="443" fill="#98c379">receipt 7</text>
+  <line x1="395" y1="404" x2="395" y2="424" stroke="#98c379"/>
+
+  <rect x="490" y="464" width="130" height="40" rx="9" fill="#2a1a1d" stroke="#e06c75"/>
+  <text class="sl" x="502" y="489" fill="#e06c75">revoke laptop</text>
+  <rect x="510" y="424" width="90" height="28" rx="7" fill="#16201a" stroke="#98c379"/>
+  <text class="sl" x="522" y="443" fill="#98c379">receipt 12</text>
+  <line x1="555" y1="452" x2="555" y2="464" stroke="#98c379"/>
+  <path d="M440 438 H510" stroke="#7f848e" stroke-width="1" stroke-dasharray="3 3"/>
+  <text class="is" x="430" y="470">past the grace window</text>
+
+  <rect x="660" y="350" width="180" height="150" rx="11" fill="#16201a" stroke="#98c379"/>
+  <text class="sl" x="674" y="372" fill="#98c379">What the graph sees</text>
+  <text class="d" x="674" y="392">The witness numbered the</text>
+  <text class="d" x="674" y="406">laptop's revocation first, and</text>
+  <text class="d" x="674" y="420">the forgery long after it.</text>
+  <text class="sl" x="674" y="446" fill="#e5e7eb">The late forgery counts</text>
+  <text class="sl" x="674" y="462" fill="#e5e7eb">against nobody.</text>
+  <text class="d" x="674" y="484">The laptop stays valid.</text>
+
+  <text class="sub" x="36" y="540">As built, a recovery method made with the persona also answers: nothing revokes it, so it revokes the thief and adds a new device.</text>
+</svg>
