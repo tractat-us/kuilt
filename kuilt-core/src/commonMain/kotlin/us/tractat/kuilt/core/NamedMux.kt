@@ -161,7 +161,9 @@ private open class NamedChannelFraming(key: String) : ChannelFraming {
  * **A hub link has exactly one far side, and a word is honoured only while the base has one.** Over
  * a base with two or more far sides, a mesh a [MuxClientLoom] can also be built over, any of them
  * could rename itself on a channel, so a [HubControl.RoomId] is ignored there ([MuxBase]'s view
- * checks the roster on every read, not only when the word arrives).
+ * checks the roster on every read, not only when the word arrives). A word a resumed channel carries
+ * from an earlier base ([NamedMux.resumedChannel]) is held to the same rule, against the base peer
+ * that said it.
  *
  * The [HubControl.Hello] goes out whatever the roster, because it says only what this end reads,
  * and every peer that is not a hub drops it unread. Gating it on the roster would make whether a hub
