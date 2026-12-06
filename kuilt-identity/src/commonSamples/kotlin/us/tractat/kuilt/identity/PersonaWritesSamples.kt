@@ -23,7 +23,8 @@ internal suspend fun samplePersonaWrites(durable: DurableStore, keys: DeviceKeyS
     val after = personas.merge(phone.id, listOf(replaced.statement)).graph
     check(!after.isValid(phone.key.id) && after.isValid(laptop.id))
 
-    // A device cannot retire a persona that has a recovery method: only the method can.
-    check(after.retire(by = laptop) is PersonaWrite.Refused)
+    // A device cannot retire a persona that has a recovery method: only the method can. Retire
+    // through the store, which reads the hosts to tell before the retirement erases the passes.
+    check(personas.retire(phone.id, by = laptop) is RetirementOutcome.Refused)
     return after
 }
