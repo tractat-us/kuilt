@@ -122,31 +122,81 @@ class PersonaStoreMintRetryTest {
         )
     }
 
+    /**
+     * A mint with recovery methods keeps its plan before its key signs, so its retry finishes it with
+     * the methods the first call's sources gave, and asks no source: the retry's own sources are not
+     * asked at all, even ones that would give other methods. A passkey source asked again would make a
+     * second passkey (#3958).
+     */
     @Test
-    fun aRetryWithOtherRecoveryThrowsAndTheFirstRecoveryFinishesIt() = runTest {
+    fun aRetryFinishesWithTheKeptMethodsAndAsksNoSource() = runTest {
         val store = open()
         val method = recoveryKey()
-        val stranger = recoveryKey()
-        durable.failNextWrite()
+        val stranger = Counting(source(recoveryKey()))
+        durable.failWriteAfter(1)
         assertFailsWith<IllegalStateException> { store.mint(Random(1), listOf(source(method))) }
         val failed = handles().single()
         val first = incepted(failed)
-        val other = assertFailsWith<UnfinishedMintException> { store.mint(Random(2), listOf(source(stranger))) }
-        val none = assertFailsWith<UnfinishedMintException> { store.mint(Random(3)) }
-        val pendingAfterRefusals = store.pending()
-        val handlesAfterRefusals = handles()
-        val retried = store.mint(Random(4), listOf(source(method)))
+        val retried = store.mint(Random(2), listOf(stranger))
         val graph = store.graph(first) ?: fail("no graph")
         val handlesAfterRetry = handles()
+        val reopened = open()
         assertAll(
-            { assertEquals(failed, other.handle) },
-            { assertEquals(first, other.persona) },
-            { assertEquals(first, none.persona, "an empty recovery does not match an inception with a commitment") },
-            { assertEquals(listOf(failed), pendingAfterRefusals, "a refused retry keeps it unfinished") },
-            { assertEquals(listOf(failed), handlesAfterRefusals, "and makes no key") },
-            { assertEquals(first, retried.id, "the first call's recovery finishes it") },
+            { assertEquals(1, durable.failures, "the rig: the write after the plan's failed") },
+            { assertEquals(first, retried.id, "the first call's plan finishes it") },
+            { assertEquals(0, stranger.asks, "the retry asked no source") },
             { assertTrue(graph.namesARecoveryMethod(method)) },
-            { assertEquals(listOf(failed), handlesAfterRetry) },
+            { assertEquals(listOf<RecordedRecovery>(RecordedRecovery.P256(method)), store.recoveryMethods(first)) },
+            { assertEquals(listOf(failed), handlesAfterRetry, "no second key") },
+            { assertEquals(listOf(first), reopened.personas().map { it.id }) },
+        )
+    }
+
+    /**
+     * A crash after the key signed the inception and before the persona's write: the next [open]
+     * binds the persona from its inception, with the methods the plan kept (#3958). The throw lands
+     * right after the key's commit, so the plan is the only place the methods are.
+     */
+    @Test
+    fun aMintCutShortAfterItsKeySignedKeepsItsMethodsAcrossAReopen() = runTest {
+        val failing = FailingSign(keys, medium)
+        failing.after = true
+        val passkey = RecordedRecovery.Passkey(recoveryKey(), "a.example", byteArrayOf(7, 7))
+        assertFailsWith<IllegalStateException> { open(failing).mint(Random(1), listOf(RecoveryKeySource { passkey })) }
+        val first = incepted(handles().single())
+        val next = open()
+        val pendingAfterReopen = next.pending()
+        val reopenedAgain = open()
+        assertAll(
+            { assertEquals(listOf(first), next.personas().map { it.id }, "the rig: open binds it from its inception") },
+            { assertEquals(listOf<RecordedRecovery>(passkey), next.recoveryMethods(first), "with its passkey, rpId and credential id") },
+            { assertEquals(listOf<RecordedRecovery>(passkey), reopenedAgain.recoveryMethods(first), "written back, so the next open has it too") },
+            { assertEquals(emptyList(), pendingAfterReopen) },
+        )
+    }
+
+    /**
+     * A crash after the plan was kept and before the key signed: the next process's mint finishes it
+     * on the same key with the kept methods, and asks its own sources nothing (#3958).
+     */
+    @Test
+    fun aMintCutShortBeforeItsKeySignedIsFinishedAfterAReopenWithoutAskingAgain() = runTest {
+        val failing = FailingSign(keys, medium)
+        failing.before = true
+        val passkey = RecordedRecovery.Passkey(recoveryKey(), "a.example", byteArrayOf(8))
+        assertFailsWith<IllegalStateException> { open(failing).mint(Random(1), listOf(RecoveryKeySource { passkey })) }
+        val bare = handles().single()
+        val headAfterCrash = keys.personaKey(bare)?.lastSigned()
+        val fresh = Counting(RecoveryKeySource { RecordedRecovery.Passkey(recoveryKey(), "a.example", byteArrayOf(9)) })
+        val next = open()
+        val minted = next.mint(Random(2), listOf(fresh))
+        val handlesAfter = handles()
+        assertAll(
+            { assertNull(headAfterCrash, "the rig: the key never signed") },
+            { assertEquals(bare, minted.key.handle, "finished on the key the first process made") },
+            { assertEquals(0, fresh.asks, "no source asked again: no second passkey") },
+            { assertEquals(listOf<RecordedRecovery>(passkey), next.recoveryMethods(minted.id)) },
+            { assertEquals(listOf(bare), handlesAfter, "no second key") },
         )
     }
 
@@ -262,7 +312,11 @@ class PersonaStoreMintRetryTest {
         )
     }
 
-    /** A retry waiting on its recovery source while a forget erases its key, as on a passkey prompt. */
+    /**
+     * A retry waiting on its recovery source while a forget erases its key, as on a passkey prompt.
+     * The first mint's plan write is the one that fails, so the key signed nothing and no plan was
+     * kept: the retry asks its source again, and waits there.
+     */
     private suspend fun TestScope.retryRacing(forget: suspend (PersonaStore) -> Unit, forgetFirst: GatedListing? = null) {
         val listing = forgetFirst ?: GatedListing(keys)
         val store = open(listing)
@@ -270,7 +324,7 @@ class PersonaStoreMintRetryTest {
         durable.failNextWrite()
         assertFailsWith<IllegalStateException> { store.mint(Random(1), listOf(prompt)) }
         val failed = handles().single()
-        val first = incepted(failed)
+        val headAfterFailure = keys.personaKey(failed)?.lastSigned()
         if (forgetFirst != null) forgetFirst.arm()
         val forgetting = if (forgetFirst != null) async { forget(store) } else null
         runCurrent()
@@ -288,12 +342,13 @@ class PersonaStoreMintRetryTest {
         val handlesAfter = handles()
         val reopened = reopened()
         assertAll(
+            { assertNull(headAfterFailure, "the rig: the first mint's key signed nothing") },
             { assertTrue(promptWaited, "the rig: the retry was waiting on its recovery source") },
             { assertTrue(forgetFirst == null || forgetFirst.waited, "the rig: the forget had marked the store before the retry read its key") },
             { assertFalse(failed in handlesAfterForget, "the rig: the forget erased the key") },
             { assertTrue("forget" in refused.message.orEmpty(), refused.message) },
-            { assertFalse(first in personasAfterRetry, "the retry does not bring back a forgotten persona") },
-            { assertNotEquals(first, fresh.id, "the next mint makes a new one") },
+            { assertEquals(emptyList(), personasAfterRetry, "the retry binds nothing to the erased key") },
+            { assertNotEquals(failed, fresh.key.handle, "the next mint makes a new key") },
             { assertEquals(listOf(fresh.key.handle), handlesAfter.filter { it != failed }) },
             { assertEquals(listOf(fresh.id), reopened) },
         )
@@ -457,25 +512,32 @@ class PersonaStoreMintRetryTest {
         )
     }
 
-    /** A durable store whose next write can be made to fail, changing nothing. */
+    /**
+     * A durable store whose next write, or the one after [failWriteAfter]'s count of good ones, can
+     * be made to fail, changing nothing. A mint with recovery methods writes twice: its pending plan,
+     * then the persona.
+     */
     private class FailingWrites : DurableStore {
         private val inner = InMemoryDurableStore()
-        private var failNext = false
+        private var goodBeforeFailure = -1
         var failures = 0
             private set
 
-        fun failNextWrite() {
-            failNext = true
+        fun failNextWrite() = failWriteAfter(0)
+
+        fun failWriteAfter(goodWrites: Int) {
+            goodBeforeFailure = goodWrites
         }
 
         override suspend fun read(key: StoreKey): ByteArray? = inner.read(key)
 
         override suspend fun write(key: StoreKey, bytes: ByteArray) {
-            if (failNext) {
-                failNext = false
+            if (goodBeforeFailure == 0) {
+                goodBeforeFailure = -1
                 failures++
                 throw IllegalStateException("the test store refused a write")
             }
+            if (goodBeforeFailure > 0) goodBeforeFailure--
             inner.write(key, bytes)
         }
 
@@ -510,6 +572,17 @@ class PersonaStoreMintRetryTest {
 
         companion object {
             const val AFTER = "thrown from outside the store, after the commit"
+        }
+    }
+
+    /** [inner], counting how often it is asked: a passkey source asked twice makes two passkeys. */
+    private class Counting(private val inner: RecoveryKeySource) : RecoveryKeySource {
+        var asks = 0
+            private set
+
+        override suspend fun methodFor(salt: ByteArray): RecordedRecovery {
+            asks++
+            return inner.methodFor(salt)
         }
     }
 

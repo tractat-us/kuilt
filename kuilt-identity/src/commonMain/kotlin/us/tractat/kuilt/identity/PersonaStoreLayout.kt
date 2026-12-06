@@ -1,13 +1,18 @@
 package us.tractat.kuilt.identity
 
+import io.github.oshai.kotlinlogging.KotlinLogging
+
+private val logger = KotlinLogging.logger("us.tractat.kuilt.identity.PersonaStoreLayout")
+
 /**
  * The bytes a [PersonaStore] keeps in its [DurableStore][us.tractat.kuilt.store.DurableStore]: what
  * a restarted device reads back, so a format every later version must read.
  *
- * Version 3, which [encode] writes: the ASCII magic `KPS`, a version byte (`0x03`), a flags byte, a
+ * Version 4, which [encode] writes: the ASCII magic `KPS`, a version byte (`0x04`), a flags byte, a
  * 4-byte big-endian record count, one record per persona sorted by persona id, then a 4-byte
- * tombstone count and one tombstone per retired persona this device forgot, sorted by persona id. The
- * flags byte is `0x00`; `0x01` while a [PersonaStore.forgetAll] is under way, when both counts are 0
+ * tombstone count and one tombstone per retired persona this device forgot, sorted by persona id,
+ * then a 4-byte count of pending mints and one per mint under way, sorted by handle. The flags byte
+ * is `0x00`; `0x01` while a [PersonaStore.forgetAll] is under way, when all three counts are 0
  * ([wiping]); or `0x02` while a [PersonaStore.forgetPersonas] is under way. Each record:
  *
  * | Field | Bytes |
@@ -27,20 +32,35 @@ package us.tractat.kuilt.identity
  * are sorted by `did:key`, with no repeats. A tombstone is its statements, written as judged
  * statements are: exactly one inception, sorted by hash.
  *
- * `PersonaStoreLayoutGoldenTest` holds fixed bytes of versions 2 and 3: held, being forgotten, a
- * tombstone, both marks, and in version 3 a passkey's rpId.
+ * A pending mint is a [PersonaStore.mint] with recovery methods whose key has not been bound yet:
+ * the key's 32-character handle, the inception's [Inception.SALT_SIZE]-byte salt, and a 4-byte count
+ * of at least 1 and then each method, written as a record's are, in the order the mint's sources gave
+ * them, with no two equal. Its handle is no record's. The mint writes it before its key signs the
+ * inception and drops it in the write that binds the key, so a crash or a reload between the two
+ * loses no passkey's rpId or credential id ([PendingMint]).
+ *
+ * `PersonaStoreLayoutGoldenTest` holds fixed bytes of versions 2, 3 and 4: held, being forgotten, a
+ * tombstone, both marks, in version 3 a passkey's rpId, and in version 4 a pending mint.
  *
  * A [RecordedRecovery.P256] method is written with neither field; a [RecordedRecovery.Passkey] with
  * its rpId, and its credential id when it has one. Earlier builds also wrote a method with a credential
  * id and no rpId: a passkey kept without the rpId the writer's guard reads (#4105). [decode] skips
- * such a method, and only it, rather than refuse the store: nothing the type can hold says what it
- * was, and a store read short by one recovery record forgets no persona. The app records the passkey
- * again with its rpId.
+ * such a method in a record, and only it, with a warning naming the persona and the method, rather
+ * than refuse the store: nothing the type can hold says what it was, and a store read short by one
+ * recovery record forgets no persona. The app records the passkey again with its rpId. A pending
+ * mint holding one is no store at all, since no build wrote that shape there.
  *
- * Version 2 is version 3 without the rpIds; [decode] reads its methods as having none, so a version 2
- * method with a credential id is skipped as above, and one without is a P-256 method. Version 1, which the first build of
- * [PersonaStore] wrote, also has no flags byte, no state, no recovery index and no tombstones;
- * [decode] reads it as a store with none.
+ * **What the bytes cannot tell apart.** A method written with neither field reads as
+ * [RecordedRecovery.P256]. Every version 3 and 4 writer writes a passkey with its rpId, so there it is
+ * one. But version 2 never kept an rpId, and earlier version 3 builds could keep a passkey with
+ * neither field, and such a passkey reads back as a P-256 method: the layout holds nothing that says
+ * otherwise, so [decode] does not guess. Neither format shipped in a release.
+ *
+ * Version 3 is version 4 without the pending mints. Version 2 is version 3 without the rpIds; [decode]
+ * reads its methods as having none, so a version 2 method with a credential id is skipped as above,
+ * and one without is a P-256 method. Version 1, which the first build of [PersonaStore] wrote, also
+ * has no flags byte, no state, no recovery index and no tombstones; [decode] reads it as a store with
+ * none.
  *
  * The persona's id is not stored: it is the hash of the one inception among the judged statements.
  *
@@ -52,7 +72,8 @@ internal object PersonaStoreLayout {
     private val MAGIC = byteArrayOf('K'.code.toByte(), 'P'.code.toByte(), 'S'.code.toByte())
     private const val VERSION_1: Byte = 0x01
     private const val VERSION_2: Byte = 0x02
-    private const val VERSION: Byte = 0x03
+    private const val VERSION_3: Byte = 0x03
+    private const val VERSION: Byte = 0x04
     private const val NO_FLAGS: Byte = 0x00
     private const val FLAG_WIPING: Byte = 0x01
     private const val FLAG_CLEARING: Byte = 0x02
@@ -86,8 +107,20 @@ internal object PersonaStoreLayout {
         val persona: PersonaId get() = statements.filterIsInstance<Inception>().single().persona
     }
 
-    /** A whole store: its records and tombstones, or neither while [wiping]; [clearing] under a forgetPersonas mark. */
-    class Decoded(val records: List<Record>, val tombstones: List<Tombstone>, val wiping: Boolean, val clearing: Boolean)
+    /** A mint under way on the key under [handle]: the [plan] its inception will sign, or already signed. */
+    class PendingMint(val handle: PersonaKeyHandle, val plan: MintPlan)
+
+    /**
+     * A whole store: its records, tombstones and pending mints, or none while [wiping]; [clearing]
+     * under a forgetPersonas mark.
+     */
+    class Decoded(
+        val records: List<Record>,
+        val tombstones: List<Tombstone>,
+        val wiping: Boolean,
+        val clearing: Boolean,
+        val pending: List<PendingMint> = emptyList(),
+    )
 
     /** The bytes of a store a [PersonaStore.forgetAll] is under way on. They name no persona. */
     fun wiping(): ByteArray = Output().apply {
@@ -95,9 +128,10 @@ internal object PersonaStoreLayout {
         bytes(byteArrayOf(VERSION, FLAG_WIPING))
         u32(0)
         u32(0)
+        u32(0)
     }.toByteArray()
 
-    fun encode(records: List<Record>, tombstones: List<Tombstone>, clearing: Boolean = false): ByteArray {
+    fun encode(records: List<Record>, tombstones: List<Tombstone>, clearing: Boolean = false, pending: List<PendingMint> = emptyList()): ByteArray {
         val out = Output()
         out.bytes(MAGIC)
         out.bytes(byteArrayOf(VERSION, if (clearing) FLAG_CLEARING else NO_FLAGS))
@@ -112,38 +146,49 @@ internal object PersonaStoreLayout {
             out.statements(record.judged.sortedBy { it.hash })
             out.statements(record.held)
             out.bytes(byteArrayOf(if (record.forgetting) FORGETTING else HELD))
-            val recovery = record.recovery.sortedBy { it.method.value }
-            out.u32(recovery.size)
-            for (r in recovery) {
-                out.bytes(r.method.compressedPoint())
-                when (r) {
-                    is RecordedRecovery.P256 -> out.bytes(byteArrayOf(ABSENT, ABSENT))
-                    is RecordedRecovery.Passkey -> {
-                        val id = r.credentialId
-                        if (id == null) {
-                            out.bytes(byteArrayOf(ABSENT))
-                        } else {
-                            out.bytes(byteArrayOf(PRESENT))
-                            out.u32(id.size)
-                            out.bytes(id)
-                        }
-                        val text = StatementCodec.text(r.rpId)
-                        out.bytes(byteArrayOf(PRESENT))
-                        out.bytes(Layout.u16(text.size))
-                        out.bytes(text)
-                    }
-                }
-            }
+            out.methods(record.recovery.sortedBy { it.method.value })
         }
         out.u32(tombstones.size)
         for (tombstone in tombstones.sortedBy { it.persona.value }) out.statements(tombstone.statements.sortedBy { it.hash })
+        out.u32(pending.size)
+        for (mint in pending.sortedBy { it.handle.value }) {
+            check(mint.plan.methods.isNotEmpty()) { "a pending mint is kept only for a mint with recovery methods" }
+            out.ascii(mint.handle.value)
+            out.bytes(mint.plan.salt)
+            out.methods(mint.plan.methods)
+        }
         return out.toByteArray()
+    }
+
+    /** [methods] behind their 4-byte count, each its point, its credential id field and its rpId field. */
+    private fun Output.methods(methods: List<RecordedRecovery>) {
+        u32(methods.size)
+        for (r in methods) {
+            bytes(r.method.compressedPoint())
+            when (r) {
+                is RecordedRecovery.P256 -> bytes(byteArrayOf(ABSENT, ABSENT))
+                is RecordedRecovery.Passkey -> {
+                    val id = r.credentialId
+                    if (id == null) {
+                        bytes(byteArrayOf(ABSENT))
+                    } else {
+                        bytes(byteArrayOf(PRESENT))
+                        u32(id.size)
+                        bytes(id)
+                    }
+                    val text = StatementCodec.text(r.rpId)
+                    bytes(byteArrayOf(PRESENT))
+                    bytes(Layout.u16(text.size))
+                    bytes(text)
+                }
+            }
+        }
     }
 
     fun decode(bytes: ByteArray): Decoded? {
         val input = Input(bytes)
         if (!input.take(MAGIC.size).contentEquals(MAGIC)) return null
-        val version = input.take(1).singleOrNull()?.takeIf { it == VERSION || it == VERSION_2 || it == VERSION_1 } ?: return null
+        val version = input.take(1).singleOrNull()?.takeIf { it in VERSION_1..VERSION } ?: return null
         val v2 = version != VERSION_1
         val flags = if (v2) input.take(1).singleOrNull() ?: return null else NO_FLAGS
         if (flags != NO_FLAGS && flags != FLAG_WIPING && flags != FLAG_CLEARING) return null
@@ -172,9 +217,31 @@ internal object PersonaStoreLayout {
                 tombstones += tombstone
             }
         }
+        val pending = ArrayList<PendingMint>()
+        if (version >= VERSION) {
+            val pendingCount = input.u32() ?: return null
+            repeat(pendingCount) {
+                val mint = input.pendingMint() ?: return null
+                if (pending.isNotEmpty() && mint.handle.value <= pending.last().handle.value) return null
+                if (mint.handle in handles) return null
+                pending += mint
+            }
+        }
         val wiping = flags == FLAG_WIPING
-        if (wiping && (records.isNotEmpty() || tombstones.isNotEmpty())) return null
-        return if (input.atEnd) Decoded(records, tombstones, wiping, clearing = flags == FLAG_CLEARING) else null
+        if (wiping && (records.isNotEmpty() || tombstones.isNotEmpty() || pending.isNotEmpty())) return null
+        return if (input.atEnd) Decoded(records, tombstones, wiping, clearing = flags == FLAG_CLEARING, pending) else null
+    }
+
+    /** One pending mint: a handle, a salt, and at least one method, no two equal and none skipped; or `null`. */
+    private fun Input.pendingMint(): PendingMint? {
+        val handle = hex()?.let(::PersonaKeyHandle) ?: return null
+        if (remaining < Inception.SALT_SIZE) return null
+        val salt = take(Inception.SALT_SIZE)
+        val count = u32() ?: return null
+        val methods = ArrayList<RecordedRecovery>()
+        repeat(count) { methods += method(withRpId = true)?.recorded ?: return null }
+        if (methods.isEmpty() || methods.distinct().size != methods.size) return null
+        return PendingMint(handle, MintPlan(salt, methods))
     }
 
     private fun Input.record(version: Byte): Record? {
@@ -197,7 +264,7 @@ internal object PersonaStoreLayout {
             FORGETTING -> true
             else -> return null
         }
-        val recovery = recovery(withRpIds = version == VERSION) ?: return null
+        val recovery = recovery(persona, withRpIds = version >= VERSION_3) ?: return null
         return Record(localDeviceId, current, generation, former, judged, held, forgetting, recovery)
     }
 
@@ -210,47 +277,69 @@ internal object PersonaStoreLayout {
     }
 
     /**
-     * The recovery index; each method's rpId follows its credential id [withRpIds], as version 3
-     * writes it. A method with a credential id and no rpId, which earlier builds wrote, is skipped.
+     * [persona]'s recovery index; each method's rpId follows its credential id [withRpIds], as version
+     * 3 writes it. A method with a credential id and no rpId, which earlier builds wrote, is skipped,
+     * with a warning naming [persona] and the method.
      */
-    private fun Input.recovery(withRpIds: Boolean): List<RecordedRecovery>? {
+    private fun Input.recovery(persona: PersonaId, withRpIds: Boolean): List<RecordedRecovery>? {
         val count = u32() ?: return null
         val out = ArrayList<RecordedRecovery>()
         val read = ArrayList<DidKey>()
         repeat(count) {
-            if (remaining < POINT_SIZE) return null
-            val method = try {
-                DidKey.ofCompressedPoint(take(POINT_SIZE))
-            } catch (_: IllegalArgumentException) {
-                return null
-            }
-            val credentialId = when (take(1).singleOrNull()) {
-                ABSENT -> null
-                PRESENT -> {
-                    val size = u32() ?: return null
-                    if (size !in 1..RecordedRecovery.MAX_CREDENTIAL_ID || size > remaining) return null
-                    take(size)
-                }
-                else -> return null
-            }
-            val rpId = if (!withRpIds) {
-                null
+            val method = method(withRpIds) ?: return null
+            read += method.key
+            val recorded = method.recorded
+            if (recorded != null) {
+                out += recorded
             } else {
-                when (val field = rpId() ?: return null) {
-                    RpIdField.Absent -> null
-                    is RpIdField.Present -> field.rpId
+                logger.warn {
+                    "persona ${persona.value}: a recovery method ${method.key.value} kept with a credential id and no rpId, " +
+                        "as an earlier build wrote a passkey, is not read back; record the passkey again with its rpId"
                 }
-            }
-            read += method
-            when {
-                rpId != null -> out += RecordedRecovery.Passkey(method, rpId, credentialId)
-                credentialId == null -> out += RecordedRecovery.P256(method)
-                // A passkey kept without its rpId: nothing the type holds says what it was.
-                else -> Unit
             }
         }
         if (read.zipWithNext().any { (a, b) -> a.value >= b.value }) return null
         return out
+    }
+
+    /** A method as read: its [key], and what it records, `null` for a passkey kept without its rpId. */
+    private class ReadMethod(val key: DidKey, val recorded: RecordedRecovery?)
+
+    /**
+     * The next method: its point, its credential id field, and its rpId field [withRpId]; or `null`
+     * when any is damaged. A credential id with no rpId reads with nothing recorded, since nothing the
+     * type holds says what it was; neither field reads as a P-256 method.
+     */
+    private fun Input.method(withRpId: Boolean): ReadMethod? {
+        if (remaining < POINT_SIZE) return null
+        val key = try {
+            DidKey.ofCompressedPoint(take(POINT_SIZE))
+        } catch (_: IllegalArgumentException) {
+            return null
+        }
+        val credentialId = when (take(1).singleOrNull()) {
+            ABSENT -> null
+            PRESENT -> {
+                val size = u32() ?: return null
+                if (size !in 1..RecordedRecovery.MAX_CREDENTIAL_ID || size > remaining) return null
+                take(size)
+            }
+            else -> return null
+        }
+        val rpId = if (!withRpId) {
+            null
+        } else {
+            when (val field = rpId() ?: return null) {
+                RpIdField.Absent -> null
+                is RpIdField.Present -> field.rpId
+            }
+        }
+        val recorded = when {
+            rpId != null -> RecordedRecovery.Passkey(key, rpId, credentialId)
+            credentialId == null -> RecordedRecovery.P256(key)
+            else -> null
+        }
+        return ReadMethod(key, recorded)
     }
 
     /** A recovery method's rpId field as read: [Absent] for a method that is not a passkey, or [Present]. */

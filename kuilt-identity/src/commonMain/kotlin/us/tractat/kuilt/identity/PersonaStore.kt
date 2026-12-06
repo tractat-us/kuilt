@@ -298,7 +298,7 @@ public class PersonaStore private constructor(
         }
         val epoch = erases.epoch
         val key = keys.newPersonaKey()
-        return holding(key.handle, unfinishedOnThrow = true) { inceptOn(key, epoch, random, recovery) }
+        return holding(key.handle, unfinishedOnThrow = true) { inceptOn(key, epoch, planMint(key.id, recovery, random)) }
     }
 
     /**
@@ -307,7 +307,12 @@ public class PersonaStore private constructor(
      * [epoch] is [Erases.epoch] before the key was read. No lock is held across a key store call.
      */
     private suspend fun finishMint(handle: PersonaKeyHandle, epoch: Long, random: Random, recovery: List<RecoveryKeySource>): StoredPersona? {
-        val key = readUnfinished(handle) { keys.personaKey(handle) } ?: return null
+        val key = readUnfinished(handle) { keys.personaKey(handle) }
+        if (key == null) {
+            // The key is gone, so its plan finishes nothing.
+            if (handle in state.value.pending) change { current -> current.withoutPending(listOf(handle)) to Unit }
+            return null
+        }
         if (state.value.ownerOf(handle) != null) {
             // The app adopted the key since, so the persona is held: done, whatever the key signed after.
             return change<StoredPersona?> { current ->
@@ -315,21 +320,27 @@ public class PersonaStore private constructor(
                 current to current.entries.values.firstOrNull { handle in it.handles }?.let { finished(it, current) }
             }
         }
-        val head = readUnfinished(handle) { key.lastSigned() } ?: return inceptOn(key, epoch, random, recovery)
+        // The plan the first call kept, so no source is asked again: a passkey source would make a second passkey.
+        val recorded = state.value.pending[handle]
+        val head = readUnfinished(handle) { key.lastSigned() }
+            ?: return inceptOn(key, epoch, recorded ?: planMint(key.id, recovery, random))
         val inception = PersonaStatement.decode(head) as? Inception
         if (inception == null || inception.firstKey != key.id) {
             logger.warn { "persona key ${handle.value} of a mint that threw signed something other than an inception; it stays pending" }
             return null
         }
-        val methods = methodsCommittedBy(inception, recovery) ?: throw UnfinishedMintException(handle, inception.persona)
+        val methods = recorded?.takeIf { it.matches(inception) }?.methods?.asIndex()
+            ?: methodsCommittedBy(inception, recovery)
+            ?: throw UnfinishedMintException(handle, inception.persona)
         val graph = PersonaGraph.of(inception, scheme)
             ?: throw IllegalStateException("kuilt-identity: the inception persona key ${handle.value} signed does not verify in $scheme")
         return change<StoredPersona?> { current ->
             erases.checkNoForgetSince(epoch, MINT)
-            val entry = current.entries[graph.persona]
+            val done = current.withoutPending(listOf(handle))
+            val entry = done.entries[graph.persona]
                 ?: return@change Entry(graph, newLocalDeviceId(), Generation(handle, 1), former = emptyList(), recovery = methods)
-                    .let { current.with(it, key) to it.stored(key) }
-            current to finished(entry, current)
+                    .let { done.with(it, key) to it.stored(key) }
+            done to finished(entry, done)
         }
     }
 
@@ -347,14 +358,28 @@ public class PersonaStore private constructor(
         return entry.stored(currentKey)
     }
 
-    /** [incept] on [key], and the persona written here: a mint's last two steps. */
-    private suspend fun inceptOn(key: PersonaDeviceKey, epoch: Long, random: Random, recovery: List<RecoveryKeySource>): StoredPersona {
-        val incepted = inceptWithMethods(key, recovery, random, scheme)
+    /**
+     * [plan] incepted on [key], and the persona written here: a mint's last three steps.
+     *
+     * A plan with recovery methods is kept here first, as a pending mint on [key]'s handle, before
+     * the key signs: from then on a crash, a reload or a throw loses none of its methods. [open] binds
+     * the key with them when the key holds the inception, and the next [mint] finishes it with them
+     * when it does not; neither asks a source again. The write that holds the persona drops the
+     * pending mint. A plan with none keeps nothing first: it has nothing to lose.
+     */
+    private suspend fun inceptOn(key: PersonaDeviceKey, epoch: Long, plan: MintPlan): StoredPersona {
+        if (plan.methods.isNotEmpty()) {
+            change { current ->
+                erases.checkNoForgetSince(epoch, MINT)
+                current.withPending(key.handle, plan) to Unit
+            }
+        }
+        val incepted = inceptFrom(key, plan, scheme)
         return change { current ->
             erases.checkNoForgetSince(epoch, MINT)
             // The methods go in with the inception, so no passkey this persona commits is ever held unrecorded.
             val entry = Entry(incepted.graph, newLocalDeviceId(), Generation(key.handle, 1), former = emptyList(), recovery = incepted.methods)
-            current.with(entry, key) to entry.stored(key)
+            current.withoutPending(listOf(key.handle)).with(entry, key) to entry.stored(key)
         }
     }
 
@@ -788,8 +813,10 @@ public class PersonaStore private constructor(
             val base = entry?.graph ?: current.tombstones[graph.persona]
             val merged = base?.merge(graph.statements + graph.held, scheme)?.graph ?: graph
             if (!merged.isValid(held.id)) return@change current to null
+            // A pending mint on this key made this inception: its methods are this persona's.
+            val planned = current.pending[key.handle]?.takeIf { it.matches(merged.inceptionStatement) }?.methods?.asIndex().orEmpty()
             val next = when {
-                entry == null -> Entry(merged, newLocalDeviceId(), Generation(key.handle, 1), former = emptyList())
+                entry == null -> Entry(merged, newLocalDeviceId(), Generation(key.handle, 1), former = emptyList(), recovery = planned)
                 entry.current.handle == key.handle -> entry.withGraph(merged)
                 else -> entry.copy(
                     graph = merged,
@@ -797,7 +824,7 @@ public class PersonaStore private constructor(
                     former = (entry.former + entry.current.handle - key.handle).distinct(),
                 )
             }
-            current.with(next, held) to next.stored(held)
+            current.withoutPending(listOf(key.handle)).with(next, held) to next.stored(held)
         }
     }
 
@@ -827,6 +854,8 @@ public class PersonaStore private constructor(
         val owner = state.value.ownerOf(handle)
         require(owner == null) { "persona key ${handle.value} is bound to ${owner?.value}; it is not pending" }
         erases.reclaim(handle)
+        // After the erase, so a crash between the two leaves a plan whose key is gone, which the next mint drops.
+        if (handle in state.value.pending) change { current -> current.withoutPending(listOf(handle)) to Unit }
     }
 
     override fun toString(): String = "PersonaStore(${state.value.entries.size} personas)"
@@ -842,10 +871,12 @@ public class PersonaStore private constructor(
         // The unbound keys first, so a pass issued to one the graph does not hold goes with the rest.
         val unbound = unboundKeysNaming(persona)
         keys.forgetGrants(persona, marked.keysOf(persona) + unbound.map { it.id })
-        (entry.handles + unbound.map { it.handle }).distinct().forEach { erase(it) }
+        val erased = (entry.handles + unbound.map { it.handle }).distinct()
+        erased.forEach { erase(it) }
         change(whileMarked = true) { current ->
             val now = current.entries[persona]?.takeIf { it.forgetting } ?: return@change current to Unit
-            current.without(now, tombstone = if (now.graph.isRetired) now.graph.tombstone(scheme) else null) to Unit
+            // A pending mint on an erased key, one whose inception was this persona's, goes with it.
+            current.without(now, tombstone = if (now.graph.isRetired) now.graph.tombstone(scheme) else null).withoutPending(erased) to Unit
         }
     }
 
@@ -874,14 +905,16 @@ public class PersonaStore private constructor(
         }
         state.value.entries.keys.toList().forEach { finishForgetting(it) }
         val bound = state.value.boundHandles()
-        for (handle in keys.personaKeyHandles().filter { it !in bound }) {
+        val erased = keys.personaKeyHandles().filter { it !in bound }
+        for (handle in erased) {
             val key = readKey(handle)
             val head = key?.let { headOf(it) }
             if (key != null && head != null) keys.forgetGrants(head.persona, setOf(key.id))
             erase(handle)
         }
         change(whileMarked = true) { current ->
-            if (current.clearing && current.entries.isEmpty()) current.cleared() to Unit else current to Unit
+            // Every persona is gone, so is every pending mint: an erased key's, and one a listing missed.
+            if (current.clearing && current.entries.isEmpty()) current.cleared().withoutPending(current.pending.keys + erased) to Unit else current to Unit
         }
     }
 
@@ -1100,8 +1133,10 @@ public class PersonaStore private constructor(
         val tombstones: Map<PersonaId, PersonaGraph>,
         val wiping: Boolean = false,
         val clearing: Boolean = false,
+        /** The plan of each mint with recovery methods whose key is not bound yet, by the key's handle. */
+        val pending: Map<PersonaKeyHandle, MintPlan> = emptyMap(),
     ) {
-        val isEmpty: Boolean get() = entries.isEmpty() && tombstones.isEmpty() && !wiping && !clearing
+        val isEmpty: Boolean get() = entries.isEmpty() && tombstones.isEmpty() && pending.isEmpty() && !wiping && !clearing
 
         /** [persona]'s entry, unless it is not here or is being forgotten. */
         fun held(persona: PersonaId): Entry? = entries[persona]?.takeUnless { it.forgetting }
@@ -1109,25 +1144,33 @@ public class PersonaStore private constructor(
         fun with(entry: Entry, key: PersonaDeviceKey? = null): State {
             val all = (entries + (entry.persona to entry)).toList().sortedBy { it.first.value }.toMap()
             val heldKeys = if (key == null) keys else keys + (key.handle to key)
-            return State(all, heldKeys, tombstones, wiping, clearing)
+            return State(all, heldKeys, tombstones, wiping, clearing, pending)
         }
 
         /** This state without [entry] or its keys, and with [tombstone] kept when there is one. */
         fun without(entry: Entry, tombstone: PersonaGraph?): State {
             val kept = if (tombstone == null) tombstones else (tombstones + (entry.persona to tombstone)).toList().sortedBy { it.first.value }.toMap()
-            return State(entries - entry.persona, keys - entry.handles.toSet(), kept, wiping, clearing)
+            return State(entries - entry.persona, keys - entry.handles.toSet(), kept, wiping, clearing, pending)
         }
+
+        /** This state with [plan] kept as the pending mint on [handle]; itself when it is kept already. */
+        fun withPending(handle: PersonaKeyHandle, plan: MintPlan): State =
+            if (pending[handle] == plan) this else State(entries, keys, tombstones, wiping, clearing, pending + (handle to plan))
+
+        /** This state without a pending mint on any of [handles]; itself when there is none. */
+        fun withoutPending(handles: Collection<PersonaKeyHandle>): State =
+            if (handles.none { it in pending }) this else State(entries, keys, tombstones, wiping, clearing, pending - handles.toSet())
 
         /** This state with every persona marked as being forgotten, under a [forgetPersonas] mark. */
         fun clearingAll(): State =
             if (clearing && entries.values.all { it.forgetting }) {
                 this
             } else {
-                State(entries.mapValues { it.value.copy(forgetting = true) }, keys, tombstones, wiping, clearing = true)
+                State(entries.mapValues { it.value.copy(forgetting = true) }, keys, tombstones, wiping, clearing = true, pending)
             }
 
         /** This state with the [forgetPersonas] mark lifted. */
-        fun cleared(): State = State(entries, keys, tombstones, wiping, clearing = false)
+        fun cleared(): State = State(entries, keys, tombstones, wiping, clearing = false, pending)
 
         fun ownerOf(handle: PersonaKeyHandle): PersonaId? = entries.values.firstOrNull { handle in it.handles }?.persona
 
@@ -1158,6 +1201,7 @@ public class PersonaStore private constructor(
                 entries.values.map { it.record() },
                 tombstones.values.map { graph -> PersonaStoreLayout.Tombstone(graph.statements.map { it as PersonaScopedStatement }) },
                 clearing,
+                pending.map { (handle, plan) -> PersonaStoreLayout.PendingMint(handle, plan) },
             )
         }
 
@@ -1234,7 +1278,8 @@ public class PersonaStore private constructor(
                     ?: throw unchecked(key, tombstone.persona, scheme)
                 tombstones[graph.persona] = graph
             }
-            val opened = Opening(entries, tombstones, keys, scheme)
+            val pending = decoded?.pending.orEmpty().associate { it.handle to it.plan }
+            val opened = Opening(entries, tombstones, pending, keys, scheme)
             opened.catchUp()
             val state = opened.state(clearing = decoded?.clearing == true)
             if (bytes == null && state.isEmpty) return PersonaStore(store, key, keys, scheme, state)
@@ -1243,6 +1288,9 @@ public class PersonaStore private constructor(
             // A merge that retired a persona erases its passes after its write; finish one a crash cut short.
             state.entries.values.filter { it.graph.isRetired }.forEach { keys.forgetGrants(it.persona, state.keysOf(it.persona)) }
             val opening = PersonaStore(store, key, keys, scheme, state)
+            // A mint with recovery methods a crash cut short before its key signed: the next mint
+            // finishes it with the methods it kept, so no source is asked again.
+            opening.busyLock.withLock { opening.unfinished += state.pending.keys }
             // A forget or forgetPersonas a crash cut short: finish it, each on its own.
             with(opening) {
                 if (state.clearing) {
@@ -1298,6 +1346,7 @@ public class PersonaStore private constructor(
     private class Opening(
         private val entries: LinkedHashMap<PersonaId, Entry>,
         private val tombstones: Map<PersonaId, PersonaGraph>,
+        private val pending: Map<PersonaKeyHandle, MintPlan>,
         private val keys: DeviceKeyStore,
         private val scheme: KeyScheme,
     ) {
@@ -1325,19 +1374,36 @@ public class PersonaStore private constructor(
                 when {
                     entry != null -> claim(entry, key, head)
                     head is Inception -> PersonaGraph.of(head, scheme)?.let { graph ->
-                        entries[graph.persona] = Entry(graph, newLocalDeviceId(), Generation(key.handle, 1), former = emptyList())
+                        entries[graph.persona] = Entry(graph, newLocalDeviceId(), Generation(key.handle, 1), former = emptyList(), recovery = plannedFor(key.handle, head))
                         readable[key.handle] = key
                     }
                 }
             }
         }
 
-        fun state(clearing: Boolean): State = State(
-            entries.toList().sortedBy { it.first.value }.toMap(),
-            readable.toMap(),
-            tombstones.toList().sortedBy { it.first.value }.toMap(),
-            clearing = clearing,
-        )
+        /**
+         * The recovery methods the pending mint on [handle] kept for [inception], the inception its key
+         * signed: what [mint] would have written with it. None when there is no pending mint, or one
+         * that did not make this inception, which no build writes and which is logged.
+         */
+        private fun plannedFor(handle: PersonaKeyHandle, inception: Inception): List<RecordedRecovery> {
+            val plan = pending[handle] ?: return emptyList()
+            if (plan.matches(inception)) return plan.methods.asIndex()
+            logger.warn { "the pending mint on persona key ${handle.value} is not the inception it signed; persona ${inception.persona.value} is held with no recovery methods" }
+            return emptyList()
+        }
+
+        /** The state opened: a pending mint whose key is bound now is done, and is dropped. */
+        fun state(clearing: Boolean): State {
+            val bound = entries.values.flatMap { it.handles }.toSet()
+            return State(
+                entries.toList().sortedBy { it.first.value }.toMap(),
+                readable.toMap(),
+                tombstones.toList().sortedBy { it.first.value }.toMap(),
+                clearing = clearing,
+                pending = pending.filterKeys { it !in bound },
+            )
+        }
 
         /**
          * Binds [key], whose last statement [head] is about [entry]'s persona, to it: as the current

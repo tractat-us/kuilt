@@ -76,18 +76,64 @@ internal class Incepted(val graph: PersonaGraph, val methods: List<RecordedRecov
 /** These methods as a recovery index keeps them: one per key, the first given, in `did:key` order. */
 internal fun List<RecordedRecovery>.asIndex(): List<RecordedRecovery> = distinctBy { it.method }.sortedBy { it.method.value }
 
+/**
+ * What an inception will commit to, decided before any key signs it: its [salt] and the recovery
+ * [methods] the sources gave for that salt, in the order given, with no repeats. A [PersonaStore]
+ * keeps one per mint under way ([PersonaStoreLayout.PendingMint]), so a mint a crash or a reload cuts
+ * short is finished with the methods it asked for, and no source is asked twice.
+ */
+internal class MintPlan(salt: ByteArray, methods: List<RecordedRecovery>) {
+    private val saltBytes: ByteArray = salt.copyOf()
+
+    val methods: List<RecordedRecovery> = methods.distinct()
+
+    init {
+        require(saltBytes.size == Inception.SALT_SIZE) { "an inception's salt is ${Inception.SALT_SIZE} bytes, not ${saltBytes.size}" }
+    }
+
+    /** A copy of the salt. */
+    val salt: ByteArray get() = saltBytes.copyOf()
+
+    /** The commitments the inception carries, as its layout orders them. */
+    fun commitments(): List<Commitment> = methods.map { Commitment.of(it.committedKey(), saltBytes) }.distinct().sorted()
+
+    /** Whether [inception] is the one this plan makes: its salt, and exactly these commitments. */
+    fun matches(inception: Inception): Boolean = inception.salt.contentEquals(saltBytes) && inception.recoveryCommitments == commitments()
+
+    override fun equals(other: Any?): Boolean = other is MintPlan && saltBytes.contentEquals(other.saltBytes) && methods == other.methods
+
+    override fun hashCode(): Int = 31 * saltBytes.contentHashCode() + methods.hashCode()
+
+    override fun toString(): String = "MintPlan(${methods.size} methods)"
+}
+
+/**
+ * A salt from [random], and the method each of [recovery] gives for it: the plan [first]'s inception
+ * will sign.
+ *
+ * @throws IllegalArgumentException when a source gives [first]'s own key: the first key is a device,
+ *   never a recovery method.
+ */
+internal suspend fun planMint(first: DidKey, recovery: List<RecoveryKeySource>, random: Random): MintPlan {
+    val salt = random.nextBytes(Inception.SALT_SIZE)
+    val methods = recovery.map { source -> source.methodFor(salt.copyOf()) }
+    require(methods.none { it.method == first }) { "the first key ${first.value} is a device, never a recovery method" }
+    return MintPlan(salt, methods)
+}
+
 /** [incept], keeping the methods the sources gave, so a store can record them with the inception. */
 internal suspend fun inceptWithMethods(
     first: PersonaDeviceKey,
     recovery: List<RecoveryKeySource>,
     random: Random,
     scheme: KeyScheme,
-): Incepted {
-    val salt = random.nextBytes(Inception.SALT_SIZE)
-    val methods = recovery.map { source -> source.methodFor(salt.copyOf()) }
-    require(methods.none { it.method == first.id }) { "the first key ${first.id.value} is a device, never a recovery method" }
-    val commitments = methods.map { Commitment.of(it.committedKey(), salt) }
-    val layout = Inception.layout(first.id, first.sealingKey, commitments, salt)
+): Incepted = inceptFrom(first, planMint(first.id, recovery, random), scheme)
+
+/** The inception [plan] decided, signed through [first] as [incept] signs one. */
+internal suspend fun inceptFrom(first: PersonaDeviceKey, plan: MintPlan, scheme: KeyScheme): Incepted {
+    require(plan.methods.none { it.method == first.id }) { "the first key ${first.id.value} is a device, never a recovery method" }
+    val salt = plan.salt
+    val layout = Inception.layout(first.id, first.sealingKey, plan.commitments(), salt)
     val signed = first.signNext(
         compose = { seq, prev ->
             require(seq == 1L && prev == null) { "persona key ${first.handle.value} has signed before, at seq ${seq - 1}; a key incepts one persona" }
@@ -99,7 +145,7 @@ internal suspend fun inceptWithMethods(
         ?: throw IllegalStateException("kuilt-identity: the inception persona key ${first.handle.value} signed does not decode")
     val graph = PersonaGraph.of(inception, scheme)
         ?: throw IllegalStateException("kuilt-identity: the inception persona key ${first.handle.value} signed does not verify in $scheme")
-    return Incepted(graph, methods.asIndex())
+    return Incepted(graph, plan.methods.asIndex())
 }
 
 /**

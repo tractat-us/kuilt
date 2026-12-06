@@ -36,9 +36,10 @@ class PersonaStorePasskeyRecoveryTest {
     private fun refusedAsPasskey(write: PersonaWrite<*>): Boolean = (write as? PersonaWrite.Refused)?.reason.orEmpty().contains("passkey")
 
     /**
-     * The mint's one write holds the persona and its passkey's rpId together: no window in which the
-     * persona is held and the guard is blind. The guard then refuses to endorse the passkey's key with
-     * no `recordRecovery` call at all, here and after a reopen. The control endorses another key.
+     * The mint writes twice: its plan, before the key signs, and then the persona with its passkey's
+     * rpId together, so there is no window in which the persona is held and the guard is blind. The
+     * guard then refuses to endorse the passkey's key with no `recordRecovery` call at all, here and
+     * after a reopen. The control endorses another key.
      */
     @Test
     fun mintRecordsAPasskeysRpIdInTheInceptionsWrite() = runTest {
@@ -54,7 +55,7 @@ class PersonaStorePasskeyRecoveryTest {
         val other = keys.newPersonaKey()
         val control = store.endorse(p.id, p.key, other.id, other.sealingKey, DeviceRank.Trusted)
         assertAll(
-            { assertEquals(1, mintWrites, "the mint writes the store once") },
+            { assertEquals(2, mintWrites, "the mint writes its plan, then the persona and its methods in one write") },
             { assertTrue(graph.committedAsPasskey(passkey.key, setOf("a.example")), "rig: the inception commits the passkey under its rpId") },
             {
                 assertEquals(
@@ -83,21 +84,30 @@ class PersonaStorePasskeyRecoveryTest {
     }
 
     /**
-     * A mint whose write failed and is finished by the next one records the passkey too: the retry
-     * path writes the same index as the first.
+     * A mint whose persona write failed after its key signed is finished by the next one, which
+     * records the passkey the first call's source gave, from the plan that call kept. The retry here
+     * passes a fresh source, as an app that rebuilt its sources would, and it is never asked: asking
+     * it would make a second passkey.
      */
     @Test
     fun aFinishedMintRecordsItsPasskey() = runTest {
         val store = open()
         val passkey = FakePasskey(3, "a.example")
-        val sources = listOf(passkeySource(passkey, "a.example"))
-        durable.failNextWrite()
-        assertFailsWith<IllegalStateException> { store.mint(Random(3), sources) }
-        val p = store.mint(Random(4), sources)
+        durable.failWriteAfter(1)
+        val failure = assertFailsWith<IllegalStateException> { store.mint(Random(3), listOf(passkeySource(passkey, "a.example"))) }
+        val unfinished = store.pending().single()
+        var freshAsks = 0
+        val fresh = RecoveryKeySource {
+            freshAsks++
+            RecordedRecovery.Passkey(FakePasskey(30, "a.example").key, "a.example", byteArrayOf(3))
+        }
+        val p = store.mint(Random(4), listOf(fresh))
         val read = open().recoveryMethods(p.id)
         assertAll(
-            { assertEquals(1, durable.failures, "rig: the first mint's write failed") },
-            { assertEquals(listOf("a.example"), read.map { (it as? RecordedRecovery.Passkey)?.rpId }) },
+            { assertEquals(1, durable.failures, "rig: the first mint's persona write failed: ${failure.message}") },
+            { assertEquals(unfinished, p.key.handle, "the retry finished the first call's persona, on its key") },
+            { assertEquals(0, freshAsks, "and asked no source again") },
+            { assertEquals(listOf<RecordedRecovery>(RecordedRecovery.Passkey(passkey.key, "a.example", byteArrayOf(9, 9))), read) },
         )
     }
 
@@ -184,27 +194,28 @@ class PersonaStorePasskeyRecoveryTest {
         assertEquals(null, first.lastSigned(), "the key signed nothing")
     }
 
-    /** A durable store that counts its writes, and whose next write can be made to fail. */
+    /** A durable store that counts its writes, and whose write after [failWriteAfter]'s count of good ones can be made to fail. */
     private class CountingWrites : DurableStore {
         private val inner = InMemoryDurableStore()
-        private var failNext = false
+        private var goodBeforeFailure = -1
         var writes = 0
             private set
         var failures = 0
             private set
 
-        fun failNextWrite() {
-            failNext = true
+        fun failWriteAfter(goodWrites: Int) {
+            goodBeforeFailure = goodWrites
         }
 
         override suspend fun read(key: StoreKey): ByteArray? = inner.read(key)
 
         override suspend fun write(key: StoreKey, bytes: ByteArray) {
-            if (failNext) {
-                failNext = false
+            if (goodBeforeFailure == 0) {
+                goodBeforeFailure = -1
                 failures++
                 throw IllegalStateException("the test store refused a write")
             }
+            if (goodBeforeFailure > 0) goodBeforeFailure--
             writes++
             inner.write(key, bytes)
         }
