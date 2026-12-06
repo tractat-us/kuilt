@@ -95,7 +95,9 @@ class PersonaStorePasskeyRecoveryTest {
         val passkey = FakePasskey(3, "a.example")
         durable.failWriteAfter(1)
         val failure = assertFailsWith<IllegalStateException> { store.mint(Random(3), listOf(passkeySource(passkey, "a.example"))) }
-        val unfinished = store.pending().single()
+        // A key whose mint kept its plan is the next mint's, not pending: read it off the key store.
+        val unfinished = keys.personaKeyHandles().single()
+        val pendingAfterFailure = store.pending()
         var freshAsks = 0
         val fresh = RecoveryKeySource {
             freshAsks++
@@ -105,6 +107,7 @@ class PersonaStorePasskeyRecoveryTest {
         val read = open().recoveryMethods(p.id)
         assertAll(
             { assertEquals(1, durable.failures, "rig: the first mint's persona write failed: ${failure.message}") },
+            { assertEquals(emptyList(), pendingAfterFailure, "a planned key is not pending") },
             { assertEquals(unfinished, p.key.handle, "the retry finished the first call's persona, on its key") },
             { assertEquals(0, freshAsks, "and asked no source again") },
             { assertEquals(listOf<RecordedRecovery>(RecordedRecovery.Passkey(passkey.key, "a.example", byteArrayOf(9, 9))), read) },
