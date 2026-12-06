@@ -196,8 +196,9 @@ Three more limits, said plainly:
 - **Unlinkable at kuilt's layer, not below it.** A persona hides nothing about an IP address, a
   network's advertised name, Bluetooth identifiers or timing. The id a device uses on the
   connection itself is no giveaway: each persona works out its own for each room from its key, the
-  same every visit, so two personas on one phone show a host two strangers. An app that hands rooms
-  an id of its own, though, links every persona it hands that id to.
+  same every visit, so two personas on one phone show a host two strangers. That holds on every
+  fabric but Multipeer, which shows the device's own id whatever the room asks for (#4187). An app
+  that hands rooms an id of its own, though, links every persona it hands that id to.
 - **Recovery methods are fixed when the persona is minted.** Adding or replacing one later takes a
   sentence this version does not have yet, the amendment, which is planned alongside witnesses.
   Until then a lost passkey cannot be replaced, and the persona carries on without recovery.
