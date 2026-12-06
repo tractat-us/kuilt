@@ -1,5 +1,6 @@
 package us.tractat.kuilt.core
 
+import kotlinx.atomicfu.atomic
 import kotlinx.atomicfu.locks.reentrantLock
 import kotlinx.atomicfu.locks.withLock
 import kotlinx.coroutines.CoroutineScope
@@ -9,9 +10,10 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.shareIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 /**
  * The per-channel framing strategy: how one channel view wraps outbound payloads and
@@ -37,11 +39,25 @@ internal interface ChannelFraming {
 
     /** True iff [swatch] is framed for this channel. */
     fun belongsTo(swatch: Swatch): Boolean
+
+    /**
+     * The id this channel's far side says it presents as here, when [swatch] is that word, or
+     * `null` for every other frame. A hub room hosted as a chosen id says it ([HubControl.RoomId]);
+     * a framing whose channels have no such word answers `null` always.
+     */
+    fun presentedAs(swatch: Swatch): PeerId? = null
 }
 
 /** Maps a channel key [K] to the [ChannelFraming] used by that channel's view. */
-internal fun interface MuxFraming<K> {
+internal interface MuxFraming<K> {
     fun forKey(key: K): ChannelFraming
+
+    /**
+     * Frames the mux puts on its base, once, before its first channel frame: what this end reads,
+     * said to whoever reads the link ([HubControl.ReadsRoomIds]). Empty for a framing that says
+     * nothing.
+     */
+    val preamble: List<ByteArray> get() = emptyList()
 }
 
 /**
@@ -72,6 +88,24 @@ internal class MuxBase<K>(
 
     private val lock = reentrantLock()
     private val channels = mutableMapOf<K, Seam>()
+
+    /**
+     * Whether [MuxFraming.preamble] is on the base. Set only once every preamble frame is sent, under
+     * [preambleLock], so a send that finds it unset waits for the one sending it rather than racing
+     * past: a link carries the preamble ahead of every channel frame or not at all.
+     */
+    private val preambleSent = atomic(framing.preamble.isEmpty())
+    private val preambleLock = Mutex()
+
+    /** Put [MuxFraming.preamble] on the base if it is not there yet. Called before every channel send. */
+    private suspend fun sendPreamble() {
+        if (preambleSent.value) return
+        preambleLock.withLock {
+            if (preambleSent.value) return
+            framing.preamble.forEach { delegate.broadcast(it) }
+            preambleSent.value = true
+        }
+    }
 
     /**
      * Returns the [Seam] view for [key], creating it on first request. Idempotent and
@@ -146,11 +180,26 @@ internal class MuxBase<K>(
         private val gate = SeamStateGate(delegate.state.value)
         private val _peers = MutableStateFlow(delegate.peers.value)
 
+        /**
+         * Who a base peer presents as on this channel, by its base id ([ChannelFraming.presentedAs]).
+         * Applied to [peers], to the sender of every frame [incoming] delivers, and to [sendTo]'s
+         * target. Guarded by [viewLock].
+         */
+        private var presented = mapOf<PeerId, PeerId>()
+
         init {
             // Subscribe before channel() returns: a first send can receive an immediate reply.
+            //
+            // One collector reads both this channel's frames and the word on who its far side
+            // presents as, so the word is applied before any frame the far side sent after it.
             scope.launch(start = CoroutineStart.UNDISPATCHED) {
-                sharedIncoming.filter { swatch -> framing.belongsTo(swatch) }.collect { swatch ->
-                    spool.deliver(framing.strip(swatch))
+                sharedIncoming.collect { swatch ->
+                    val presentedAs = framing.presentedAs(swatch)
+                    if (presentedAs != null) {
+                        swatch.sender?.let { present(it, presentedAs) }
+                    } else if (framing.belongsTo(swatch)) {
+                        spool.deliver(relabel(framing.strip(swatch)))
+                    }
                 }
                 spool.close()
             }
@@ -191,7 +240,34 @@ internal class MuxBase<K>(
 
         /** Mirror the base's roster, but never resurrect one this view has already collapsed. */
         private fun mirrorPeers(next: Set<PeerId>) = viewLock.withLock {
-            if (!torn) _peers.value = next
+            if (!torn) _peers.value = next.mapTo(mutableSetOf()) { presented[it] ?: it }
+        }
+
+        /**
+         * Take [basePeer]'s word that it presents as [id] on this channel, and re-mirror the roster.
+         *
+         * Refused, and the word dropped, when [id] is this view's own id or another base peer's: a
+         * peer may choose the id it presents, as it may choose the id it dials as, but not take one
+         * that is already somebody's here. A word from a peer that is not on the base is dropped too.
+         */
+        private fun present(basePeer: PeerId, id: PeerId) = viewLock.withLock {
+            val base = delegate.peers.value
+            if (basePeer !in base || id == delegate.selfId || (id in base && id != basePeer)) return@withLock
+            if (presented.any { (other, presentedId) -> other != basePeer && presentedId == id }) return@withLock
+            presented = presented + (basePeer to id)
+            if (!torn) _peers.value = base.mapTo(mutableSetOf()) { presented[it] ?: it }
+        }
+
+        /** [swatch], credited to the id its sender presents as on this channel. */
+        private fun relabel(swatch: Swatch): Swatch {
+            val sender = swatch.sender ?: return swatch
+            val id = viewLock.withLock { presented[sender] } ?: return swatch
+            return swatch.copy(sender = id)
+        }
+
+        /** The base peer behind [peer], which is [peer] itself unless a base peer presents as it. */
+        private fun basePeerOf(peer: PeerId): PeerId = viewLock.withLock {
+            presented.entries.firstOrNull { it.value == peer }?.key ?: peer
         }
 
         /**
@@ -315,6 +391,7 @@ internal class MuxBase<K>(
         override suspend fun broadcast(payload: ByteArray) {
             checkLive()
             try {
+                sendPreamble()
                 delegate.broadcast(framing.wrap(payload))
             } finally {
                 latchIfBaseTorn()
@@ -324,7 +401,8 @@ internal class MuxBase<K>(
         override suspend fun sendTo(peer: PeerId, payload: ByteArray) {
             checkLive()
             try {
-                delegate.sendTo(peer, framing.wrap(payload))
+                sendPreamble()
+                delegate.sendTo(basePeerOf(peer), framing.wrap(payload))
             } finally {
                 latchIfBaseTorn()
             }
