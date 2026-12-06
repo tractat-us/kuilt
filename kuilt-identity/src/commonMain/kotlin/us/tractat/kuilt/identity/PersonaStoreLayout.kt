@@ -131,7 +131,19 @@ internal object PersonaStoreLayout {
         u32(0)
     }.toByteArray()
 
+    /**
+     * The version 4 bytes of a store.
+     *
+     * @throws IllegalStateException when [pending] holds a mint on a key a record holds, or two on one
+     *   key: [decode] refuses both, so bytes written with either would lock every persona on the
+     *   device out at the next open. Refused here, before the bytes land.
+     */
     fun encode(records: List<Record>, tombstones: List<Tombstone>, clearing: Boolean = false, pending: List<PendingMint> = emptyList()): ByteArray {
+        val bound = records.flatMap { it.former + it.current }.toSet()
+        check(pending.none { it.handle in bound }) {
+            "a pending mint on a bound persona key: ${pending.filter { it.handle in bound }.map { it.handle.value }}; the write that binds a key drops its plan"
+        }
+        check(pending.map { it.handle }.distinct().size == pending.size) { "two pending mints on one persona key" }
         val out = Output()
         out.bytes(MAGIC)
         out.bytes(byteArrayOf(VERSION, if (clearing) FLAG_CLEARING else NO_FLAGS))

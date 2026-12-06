@@ -291,11 +291,14 @@ public class PersonaStore private constructor(
      * [RecoveryKeySource] asks, gives the same passkey to the retry, if the app passes the same source
      * object; across a reload that passkey is a stray the browser still lists.
      *
-     * **A forget that runs while a mint is under way wins.** [forget], [forgetPersonas] and
-     * [forgetAll] may erase the key a mint is working on; the mint then throws, keeps nothing, and the
-     * next mint makes a new key. Any forget that overlaps the mint refuses it, a forget of a persona
-     * the mint has nothing to do with included, and the caller pays a retry. A [forget] of a persona
-     * this device does not hold does nothing, and refuses nothing.
+     * **A forget that runs while a mint is under way wins.** Any forget that overlaps the mint
+     * refuses it, a forget of a persona the mint has nothing to do with included, and the caller pays
+     * a retry. What the retry finds depends on the forget. [forgetPersonas] and [forgetAll] erase the
+     * key the mint was working on, with its plan, so the next mint makes a new key and asks its
+     * sources again. A [forget] of another persona erases neither, so the next mint finishes the same
+     * key as any mint that threw: with its plan when the refusal came after the plan's write, and
+     * otherwise asking its sources again. A [forget] of a persona this device does not hold does
+     * nothing, and refuses nothing.
      *
      * [random] draws the inception's salt; pass a cryptographically secure source outside a test.
      *
@@ -303,7 +306,8 @@ public class PersonaStore private constructor(
      *   inception that does not commit to [recovery]. Nothing is made, and that mint stays
      *   unfinished: mint again with its recovery, or [reclaimPending] its key.
      * @throws UnreadableMintKeyException when an earlier mint's key cannot be read. That mint stays
-     *   unfinished: [reclaimPending] its key, or mint again once the key store reads it.
+     *   unfinished, and every mint throws this until the key reads, across a reopen too when that
+     *   mint kept a plan: [reclaimPending] its key, or mint again once the key store reads it.
      * @throws IllegalArgumentException as [incept] does.
      * @throws IllegalStateException as [incept] does, when this store cannot be written, or when a
      *   forget ran meanwhile.
@@ -346,11 +350,16 @@ public class PersonaStore private constructor(
         val inception = PersonaStatement.decode(head) as? Inception
         if (inception == null || inception.firstKey != key.id) {
             logger.warn { "persona key ${handle.value} of a mint that threw signed something other than an inception; it stays pending" }
+            // No mint finishes this key now, so its plan goes, and the key is listed as pending.
+            if (recorded != null) change { current -> current.withoutPending(listOf(handle)) to Unit }
             return null
         }
-        val methods = recorded?.takeIf { it.matches(inception) }?.methods?.asIndex()
-            ?: methodsCommittedBy(inception, recovery)
-            ?: throw UnfinishedMintException(handle, inception.persona)
+        // A kept plan is never second-guessed by asking the sources: as open binds one, so does this.
+        val methods = if (recorded != null) {
+            methodsPlannedFor(handle, recorded, inception)
+        } else {
+            methodsCommittedBy(inception, recovery) ?: throw UnfinishedMintException(handle, inception.persona)
+        }
         val graph = PersonaGraph.of(inception, scheme)
             ?: throw IllegalStateException("kuilt-identity: the inception persona key ${handle.value} signed does not verify in $scheme")
         return change<StoredPersona?> { current ->
@@ -832,10 +841,12 @@ public class PersonaStore private constructor(
             val base = entry?.graph ?: current.tombstones[graph.persona]
             val merged = base?.merge(graph.statements + graph.held, scheme)?.graph ?: graph
             if (!merged.isValid(held.id)) return@change current to null
-            // A pending mint on this key made this inception: its methods are this persona's.
-            val planned = current.pending[key.handle]?.takeIf { it.matches(merged.inceptionStatement) }?.methods?.asIndex().orEmpty()
             val next = when {
-                entry == null -> Entry(merged, newLocalDeviceId(), Generation(key.handle, 1), former = emptyList(), recovery = planned)
+                // A pending mint on this key made this inception: its methods are this persona's.
+                entry == null -> {
+                    val planned = current.pending[key.handle]?.let { methodsPlannedFor(key.handle, it, merged.inceptionStatement) }.orEmpty()
+                    Entry(merged, newLocalDeviceId(), Generation(key.handle, 1), former = emptyList(), recovery = planned)
+                }
                 entry.current.handle == key.handle -> entry.withGraph(merged)
                 else -> entry.copy(
                     graph = merged,
@@ -852,19 +863,30 @@ public class PersonaStore private constructor(
      * [mint] whose last write failed, keys made for an [adopt] not yet called, and keys a reinstall
      * left behind whose last statement says nothing this store can bind them by.
      *
+     * A key whose [mint] kept its plan is left out: the next mint finishes it with that plan and asks
+     * no source, where reclaiming it would drop the plan and have the next mint ask again, a passkey
+     * source making a second passkey.
+     *
      * Each stays until the app, after its own check, calls [reclaimPending].
      */
     public suspend fun pending(): List<PersonaKeyHandle> {
         val listed = keys.personaKeyHandles()
-        val bound = state.value.boundHandles()
+        val current = state.value
+        val bound = current.boundHandles()
         val working = busyLock.withLock { busy.toSet() }
-        return listed.filter { it !in bound && it !in working }
+        return listed.filter { it !in bound && it !in working && it !in current.pending }
     }
 
     /**
      * Erases the key under [handle], with its head, from [keys]: the only way this store deletes a
      * key. Call it on a [pending] handle once the app has checked it holds nothing to keep. The key of
      * a [mint] that threw is one, and the next mint then makes a new key instead of finishing it.
+     *
+     * It also takes the handle an [UnreadableMintKeyException] names, which [pending] leaves out when
+     * that mint kept its plan: the way out when the key never reads back, since until then every
+     * [mint] tries to finish it first and throws. The plan goes with the key, so the next mint asks
+     * its sources again, and a passkey source may make a second passkey: the first is a stray the
+     * browser still lists.
      *
      * @throws IllegalArgumentException when a persona here names [handle].
      * @throws IllegalStateException when a [mint], [adopt] or another reclaim is working on [handle].
@@ -1244,7 +1266,13 @@ public class PersonaStore private constructor(
          * into its persona's graph, and a key no persona names is bound when its last statement is an
          * inception it signed (a new persona) or a statement it signed about a persona held here
          * (another of that persona's keys). Every other such key is [pending], and so is one whose last
-         * statement is about a persona this device keeps a [tombstone] of. A key that does not read
+         * statement is about a persona this device keeps a [tombstone] of.
+         *
+         * A [mint] a crash cut short is caught up with by its kept plan. A key that signed its
+         * inception is bound with the recovery methods the plan kept, never with none, and the plan is
+         * dropped; a plan that did not make that inception, which no build writes, binds it with none
+         * and logs a warning. A key that never signed keeps its plan and is left to the next [mint],
+         * which finishes it with that plan and asks no source; [pending] leaves it out. A key that does not read
          * back is left as it is: one damaged record hides only its own persona. Every pass naming a
          * retired persona or one of its keys is erased from [keys] ([DeviceKeyStore.forgetGrants]), finishing a [merge] a
          * crash cut short.
@@ -1353,6 +1381,18 @@ public class PersonaStore private constructor(
 
         private fun newLocalDeviceId(): String = CryptographyRandom.Default.nextBytes(LOCAL_DEVICE_ID_BYTES).toHexString()
 
+        /**
+         * The recovery methods [plan], the pending mint on [handle], kept for [inception], the inception
+         * its key signed: what [mint] would have written with it. None, logged, when the plan did not
+         * make this inception, which no build writes: the sources are not asked instead, since a passkey
+         * source asked again would make a second passkey.
+         */
+        private fun methodsPlannedFor(handle: PersonaKeyHandle, plan: MintPlan, inception: Inception): List<RecordedRecovery> {
+            if (plan.matches(inception)) return plan.methods.asIndex()
+            logger.warn { "the pending mint on persona key ${handle.value} is not the inception it signed; persona ${inception.persona.value} is held with no recovery methods" }
+            return emptyList()
+        }
+
         private const val LOCAL_DEVICE_ID_BYTES = 16
 
         /** The calls [Erases.checkNoForgetSince] refuses, as its message names them. */
@@ -1405,12 +1445,8 @@ public class PersonaStore private constructor(
          * signed: what [mint] would have written with it. None when there is no pending mint, or one
          * that did not make this inception, which no build writes and which is logged.
          */
-        private fun plannedFor(handle: PersonaKeyHandle, inception: Inception): List<RecordedRecovery> {
-            val plan = pending[handle] ?: return emptyList()
-            if (plan.matches(inception)) return plan.methods.asIndex()
-            logger.warn { "the pending mint on persona key ${handle.value} is not the inception it signed; persona ${inception.persona.value} is held with no recovery methods" }
-            return emptyList()
-        }
+        private fun plannedFor(handle: PersonaKeyHandle, inception: Inception): List<RecordedRecovery> =
+            pending[handle]?.let { methodsPlannedFor(handle, it, inception) }.orEmpty()
 
         /** The state opened: a pending mint whose key is bound now is done, and is dropped. */
         fun state(clearing: Boolean): State {
