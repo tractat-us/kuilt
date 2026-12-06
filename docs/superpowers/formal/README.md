@@ -187,7 +187,8 @@ Known gaps:
 
 Two ProVerif models check the key-proving admission exchange and `DeviceProof` against an attacker
 who owns the network and may steal any device's key (#3990, part of #3987).
-`admission-v1.pv` is the exchange as it ships, read from the source, and is the positive control.
+`admission-v1.pv` is the exchange as it shipped until protocol 17 dropped version 1 (personas Task
+10.1), read from the source, and is the positive control.
 `admission-v2.pv` is the exchange as the personas spec changes it: Challenge and proof v2 (task
 5.1), a joiner admitted as a persona (5.2), the host's persona in the Welcome (5.3), `DeviceProof`
 v2 (7.1), and the membership and pass a signed Welcome covers (5.5, spec § A9). Gradle never builds them.
@@ -235,7 +236,8 @@ that moved. A row takes about a second; the whole file takes about 15 seconds.
 - **A host goes on only for a Hello naming no room or its own room**, and signs its own room
   (`admission-v2.pv`'s `Host`). Since #4086 a keyless host still challenges a Hello that names a
   room, but signs no target, so the joiner's F4 check refuses it. With `JOINER_CHECKS_TARGET` on
-  this is equivalent to the model's host for B5. Older Hellos (v1 challenge) are out of the model.
+  this is equivalent to the model's host for B5. Since protocol 17 a host challenges a Hello in
+  version 2 alone, so no v1 challenge is left for the model to leave out.
 - **The assumptions narrow it**, and are stated, not hidden: signatures are unforgeable; layouts
   with distinct tags are never confused; nonces never repeat; `ProofNonces` spends a nonce once.
   Time, expiry, passes and the returning-device path are left out.
@@ -323,11 +325,11 @@ Known gaps:
   signatures, the returning-device path, and timing (ttl, expiry, the admission timeout) are out
   of scope.
 - An endorsement by a stolen trusted device is the graph rules' problem, and out of scope here.
-- A 13→12 downgrade of the Hello. The protocol version is not signed, so a path can rewrite a
-  joiner's 13 to 12, and the host then answers with a version 1 `HostWelcome`. The model has one
-  Welcome version per run and does not see this. The joiner refuses it: a v13 joiner's
-  `checkWelcome` accepts only version 2 (`WelcomeV2Test`), so the downgrade costs the joiner its
-  admission, not the binding.
+- A downgrade of the Hello. The protocol version is not signed, so a path can rewrite it. Since
+  protocol 17 a host admits 17 alone and refuses any other with `ProtocolMismatch`, and signs no
+  version 1 `HostWelcome`; a joiner's `checkWelcome` accepts only version 2 all the same
+  (`WelcomeV2Test`). So the rewrite costs the joiner its admission, not the binding. The model has
+  one Welcome version per run and does not see this.
 
 ## A passkey signing recovery statements (ProVerif)
 
