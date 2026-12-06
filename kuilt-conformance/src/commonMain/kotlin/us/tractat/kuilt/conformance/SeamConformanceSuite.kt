@@ -266,7 +266,10 @@ public abstract class SeamConformanceSuite {
      *
      * The default is the gap on #3954, which adds the chosen id to [Rendezvous] and moves the
      * fabrics onto it a few at a time. It is the migration's scaffolding, not a place a fabric may
-     * rest: the rendezvous contract gives a loom no way to decline the id it was given.
+     * rest: the rendezvous contract gives a loom no way to decline the id it was given. A gap is
+     * still checked the other way: a harness whose ends already present their chosen ids fails
+     * until it clears the gap. The last fabric slice of #3954 makes the default `null`, then
+     * removes the hook or makes it required.
      */
     public open fun chosenSelfIdGap(): String? = CapabilityGaps.CHOSEN_SELF_ID
 
@@ -3448,13 +3451,31 @@ public abstract class SeamConformanceSuite {
     // Honest limit, as in [broadcastFromHostDeliversToJoinedPeer]: the awaits are unbounded, so a
     // loom that keeps its own id on the wire wedges to `runTest`'s backstop rather than failing a
     // named assertion. The selfId arms are checked first, and fail by name.
+    //
+    // A declared gap still weaves, and binds the other way, as [payloadBudgetGap] does: a harness
+    // whose two ends already present their chosen ids has outgrown its gap and fails until it
+    // clears it, so the gap cannot outlive the migration that needs it. That reverse arm reads only
+    // the near ends' `selfId`, so clearing the gap is what puts the far-end checks on the fabric.
 
     internal suspend fun runChosenSelfIdIsHonoured(scope: TestScope) {
-        if (chosenSelfIdGap() != null) return
+        val gap = chosenSelfIdGap()
         scope.wovenPair(
             Rendezvous.New(Pattern("host"), selfId = CHOSEN_HOST_ID),
             Rendezvous.Existing(joinTag(CHOSEN_HOST_ID), selfId = CHOSEN_JOINER_ID),
         ) { host, joiner ->
+            if (gap != null) {
+                assertAll(
+                    { assertFalse(gap.isBlank(), GAP_NEEDS_A_URL) },
+                    {
+                        assertFalse(
+                            host.selfId == CHOSEN_HOST_ID && joiner.selfId == CHOSEN_JOINER_ID,
+                            "both ends present the ids their rendezvous chose, so this harness has outgrown " +
+                                "its gap: override chosenSelfIdGap() to null and let the far-end checks run",
+                        )
+                    },
+                )
+                return@wovenPair
+            }
             assertAll(
                 { assertEquals(CHOSEN_HOST_ID, host.selfId, "the host must present the id its rendezvous chose") },
                 { assertEquals(CHOSEN_JOINER_ID, joiner.selfId, "the joiner must present the id its rendezvous chose") },
