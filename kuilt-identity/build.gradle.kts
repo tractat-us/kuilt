@@ -281,6 +281,8 @@ if (runWebAuthnTests) {
     tasks.named<KotlinJsTest>("wasmJsBrowserPasskeyTest") {
         description = "Runs BrowserPasskeys against Chrome with a CDP virtual authenticator (#3958)."
         dependsOn(assembleKarmaPasskeyConfig)
+        // The launcher is what adds the authenticator, so an edit to it must rerun the test.
+        inputs.files(assembleKarmaPasskeyConfig).withPropertyName("karmaPasskeyConfig")
         // The build-wide browser-test mutex, as for the WebKit run: each task writes the same karma.conf.js.
         usesService(gradle.sharedServices.registrations.getByName("browserTestSerializer").service)
         useKarma {
