@@ -71,6 +71,12 @@ class MuxServerLoomConformanceTest : SeamConformanceSuite() {
     override fun joinTag(): Tag = InMemoryTag(ROOM)
 
     /**
+     * The hub presents the id its rendezvous chose, and tells the joiner's mux so on the link
+     * (protocol 16); the joiner's base dials as the joiner's chosen id.
+     */
+    override fun chosenSelfIdGap(): String? = null
+
+    /**
      * `securesTransport = false`: the harness runs over in-process connections — nothing is on a
      * wire. (The production `MuxServerLoom` inherits whatever its `ConnectionSource` provides.)
      *
@@ -228,6 +234,12 @@ internal class RoomHubLoomPair(private val testScope: TestScope?) {
     private var fabric: InMemoryRoomFabric? = null
 
     /**
+     * The hubs [serverLoom] wove, by room name, so the joiner waits on the very hub the suite hosted.
+     * Hosting the name again would not do: a room hosted as a chosen id refuses a host as any other.
+     */
+    private val hosted = mutableMapOf<String, Seam>()
+
+    /**
      * The client's raw multi-channel seam — the transport *under* the returned channel view.
      * Closing it is how the harness injects a membership drain; the channel view's own `close`
      * is per-channel and invisible to the server.
@@ -236,7 +248,8 @@ internal class RoomHubLoomPair(private val testScope: TestScope?) {
         private set
 
     val serverLoom: Loom = object : Loom {
-        override suspend fun weave(rendezvous: Rendezvous): Seam = fabric().serverLoom.weave(rendezvous)
+        override suspend fun weave(rendezvous: Rendezvous): Seam =
+            fabric().serverLoom.weave(rendezvous).also { hosted[rendezvousName(rendezvous)] = it }
     }
 
     val clientLoom: Loom = object : Loom {
@@ -246,16 +259,17 @@ internal class RoomHubLoomPair(private val testScope: TestScope?) {
             }
             val name = rendezvousName(rendezvous)
             val f = fabric()
-            // `host` is idempotent per room name, so this resolves the SAME RoomHubSeam the
-            // suite's own `host()` call returns — the hub whose roster we wait on below.
-            val room = f.serverLoom.host(Pattern(name))
+            // The SAME RoomHubSeam the suite's own `host()` returned, the hub whose roster we wait on
+            // below. A suite that never hosted it gets it from `host`, which is idempotent per name.
+            val room = hosted[name] ?: f.serverLoom.host(Pattern(name))
 
-            val base = f.clientSeam(CLIENT, Random(99L)).also { clientBase = it }
+            val clientId = rendezvous.selfId ?: CLIENT
+            val base = f.clientSeam(clientId, Random(99L)).also { clientBase = it }
             val channel = NamedMux(base, scope.backgroundScope).channel(name)
             // A hub admits a connection on its FIRST frame for that room. Announce, then wait on
             // the hub's observable roster so `join()` returns a genuinely-admitted member.
             channel.broadcast(byteArrayOf())
-            room.peers.first { CLIENT in it }
+            room.peers.first { clientId in it }
             return channel
         }
     }
