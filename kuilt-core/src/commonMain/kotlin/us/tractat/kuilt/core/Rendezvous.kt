@@ -18,9 +18,9 @@ package us.tractat.kuilt.core
  * and present another.
  *
  * **The promise is being rolled out fabric by fabric (#3954).** `:kuilt-core`'s looms, the test
- * looms, and the WebSocket and TCP looms keep it now. Until the last fabric is moved, a loom that has not been moved yet still
- * presents its own id; `SeamConformanceSuite.chosenSelfIdGap` names which harnesses are still
- * waiting, and the suite fails a harness whose gap it has outgrown.
+ * looms, and the WebSocket and TCP looms keep it now. Until the last fabric is moved, a loom that
+ * has not been moved yet still presents its own id; `SeamConformanceSuite.chosenSelfIdGap` names
+ * which harnesses are still waiting, and the suite fails a harness whose gap it has outgrown.
  */
 public sealed interface Rendezvous {
     /** The peer id the woven [Seam] presents, or `null` for the loom's own. See [Rendezvous]. */
