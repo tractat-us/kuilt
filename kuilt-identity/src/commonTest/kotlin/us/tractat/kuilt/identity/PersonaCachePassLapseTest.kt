@@ -14,6 +14,7 @@ import us.tractat.kuilt.store.InMemoryDurableStore
 import us.tractat.kuilt.test.assertAll
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -204,14 +205,10 @@ class PersonaCachePassLapseTest {
         return assertNotNull(store.read(PersonaCache.DEFAULT_STORE_KEY), "the rig: the pass was written")
     }
 
-    private suspend fun opensAs(bytes: ByteArray): Result<PersonaCache> {
+    private suspend fun openOver(bytes: ByteArray): PersonaCache {
         val store = InMemoryDurableStore()
         store.write(PersonaCache.DEFAULT_STORE_KEY, bytes)
-        return try {
-            Result.success(PersonaCache.open(store, bound = 2, scheme))
-        } catch (refused: IllegalStateException) {
-            Result.failure(refused)
-        }
+        return PersonaCache.open(store, bound = 2, scheme)
     }
 
     /** A version this build does not know, here `0x03`, is refused, never read as a version it does. */
@@ -219,13 +216,13 @@ class PersonaCachePassLapseTest {
     fun anUnknownLayoutVersionIsRefused() = runTest {
         val bytes = onePassBytes()
         val unknown = bytes.copyOf().also { it[3] = 0x03 }
-        val opened = opensAs(bytes)
-        val refused = opensAs(unknown)
+        val opened = openOver(bytes).graph(incept(1).persona)
+        val refused = assertFailsWith<IllegalStateException> { openOver(unknown) }
         assertAll(
             { assertEquals(0x02.toByte(), bytes[3], "the rig: this build writes version 2") },
-            { assertTrue(opened.isSuccess, "the control: the bytes as written open") },
+            { assertNull(opened, "the control: the bytes as written open, holding a pass and no entry") },
             { assertNull(PersonaCacheLayout.decode(unknown), "version 3 does not decode") },
-            { assertTrue(refused.exceptionOrNull()?.message.orEmpty().contains("not a persona cache"), "and the cache refuses to open it: $refused") },
+            { assertTrue(refused.message.orEmpty().contains("not a persona cache"), "and the cache refuses to open it: $refused") },
         )
     }
 
@@ -234,13 +231,14 @@ class PersonaCachePassLapseTest {
     fun aVersionTwoCacheCutInsideANotAfterIsRefused() = runTest {
         val bytes = onePassBytes()
         val cut = bytes.copyOf(44)
-        val opened = opensAs(bytes)
-        val refused = opensAs(cut)
+        val opened = PersonaCacheLayout.decode(bytes)
+        val persona = incept(1).persona
+        val refused = assertFailsWith<IllegalStateException> { openOver(cut) }
         assertAll(
             { assertEquals(3 + 1 + 4 + StatementHash.SIZE + 8 + 4, bytes.size, "the rig: one pass and no entries, so offset 44 is inside the notAfter") },
-            { assertTrue(opened.isSuccess, "the control: the whole bytes open") },
+            { assertEquals(mapOf(persona to T0 + HOUR), opened?.first, "the control: the whole bytes decode to the pass") },
             { assertNull(PersonaCacheLayout.decode(cut), "the cut bytes do not decode") },
-            { assertTrue(refused.exceptionOrNull()?.message.orEmpty().contains("not a persona cache"), "and the cache refuses to open them: $refused") },
+            { assertTrue(refused.message.orEmpty().contains("not a persona cache"), "and the cache refuses to open them: $refused") },
         )
     }
 
