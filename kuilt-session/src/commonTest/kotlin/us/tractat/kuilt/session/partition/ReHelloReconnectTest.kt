@@ -27,6 +27,7 @@ import us.tractat.kuilt.identity.test.fakePersonaCache
 import us.tractat.kuilt.liveness.HeartbeatConfig
 import us.tractat.kuilt.liveness.HeartbeatPartitionDetector
 import us.tractat.kuilt.session.ActAs
+import us.tractat.kuilt.session.signedBy
 import us.tractat.kuilt.session.AdmissionFailure
 import us.tractat.kuilt.session.AdmitTap
 import us.tractat.kuilt.session.AdoptRole

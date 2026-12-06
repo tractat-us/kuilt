@@ -607,7 +607,7 @@ class ResumeAckAfterHostLostTest {
         runCurrent()
         // The host admits the joiner: its own Welcome, naming that Hello and the membership, identifies
         // the host.
-        seam.deliver(restoredWelcome(seam).copy(returnKind = null))
+        seam.deliver(restoredWelcome(seam, returnKind = null))
         runCurrent()
         assertNotNull(room.roomId.value, "precondition: the joiner was admitted")
         return room
@@ -655,13 +655,13 @@ class ResumeAckAfterHostLostTest {
      * admitted under (#3215), so it closes a reconnect only when that Hello is the latest the joiner
      * minted; delivered after a newer one, it is stale.
      */
-    private suspend fun restoredWelcome(seam: ScriptedSeam) = AdmitMessage.Welcome(
+    private suspend fun restoredWelcome(seam: ScriptedSeam, returnKind: ReturnKind? = ReturnKind.Restored) = AdmitMessage.Welcome(
         assignedPeerId = joinerId.value,
         displayName = "joiner",
         sessionId = joinerId.value,
         key = fakeDidKey(0),
         roomId = ROOM,
-        returnKind = ReturnKind.Restored,
+        returnKind = returnKind,
         answers = latestNonce(seam),
         membership = MEMBERSHIP,
     ).signedBy(TEST_DEVICE_B, ROOM, ByteArray(Challenge.NONCE_SIZE) { 7 })
