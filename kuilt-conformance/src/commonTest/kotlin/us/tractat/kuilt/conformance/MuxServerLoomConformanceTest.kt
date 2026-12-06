@@ -71,12 +71,6 @@ class MuxServerLoomConformanceTest : SeamConformanceSuite() {
     override fun joinTag(): Tag = InMemoryTag(ROOM)
 
     /**
-     * The hub presents the id its rendezvous chose, and tells the joiner's mux so on the link
-     * (protocol 16); the joiner's base dials as the joiner's chosen id.
-     */
-    override fun chosenSelfIdGap(): String? = null
-
-    /**
      * `securesTransport = false`: the harness runs over in-process connections — nothing is on a
      * wire. (The production `MuxServerLoom` inherits whatever its `ConnectionSource` provides.)
      *

@@ -42,10 +42,6 @@ class WebRTCConformanceTest : SeamConformanceSuite() {
     override fun blankPeerIdDeclaration(): ObligationDeclaration =
         ObligationDeclaration.Gap(CapabilityGaps.BLANK_PEER_ID)
 
-    /** Presents the id a rendezvous chooses, at both ends (#3954). */
-    override fun chosenSelfIdGap(): String? = null
-
-
     private companion object {
         /**
          * An ICE agent with a working candidate pair — the reading that folds to

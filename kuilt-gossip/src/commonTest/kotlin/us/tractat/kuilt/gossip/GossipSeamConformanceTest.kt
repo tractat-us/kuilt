@@ -254,8 +254,9 @@ internal fun gossipLoomPair(
 /**
  * Weaves a [peerMesh] over one [Connection] and wraps it in a started [GossipSeam].
  *
- * [Rendezvous] is ignored: this loom owns exactly one end of one link, so its role is fixed at
- * construction and `host()` and `join()` would build the same seam. Same shape as
+ * The [Rendezvous] picks only the id: the seam presents its [Rendezvous.selfId] when it names one,
+ * and this loom's own id otherwise. Its role is fixed at construction, since this loom owns exactly
+ * one end of one link, so `host()` and `join()` build the same seam. Same shape as
  * `PeerMeshConformanceTest`'s loom. The suite still drives the two ends concurrently, which is what
  * the `peerMesh` handshake under each of them needs.
  *
@@ -290,7 +291,7 @@ internal class GossipLoom(
     override suspend fun weave(rendezvous: Rendezvous): Seam {
         val scope = testScope ?: error("GossipLoom.weave needs a TestScope — use newLoomPair(testScope)")
         val base = peerMesh(
-            selfId = self,
+            selfId = rendezvous.selfId ?: self,
             connections = listOf(conn),
             dispatcher = requireNotNull(currentCoroutineContext()[ContinuationInterceptor]) {
                 "weave/handshake: no dispatcher (ContinuationInterceptor) in coroutine context"

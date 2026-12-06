@@ -45,6 +45,12 @@ class MultipeerConformanceTest : SeamConformanceSuite() {
     override fun blankPeerIdDeclaration(): ObligationDeclaration =
         ObligationDeclaration.Gap(CapabilityGaps.BLANK_PEER_ID)
 
+    /**
+     * Multipeer does not honour a chosen [us.tractat.kuilt.core.Rendezvous.selfId]: a joiner invites
+     * from the browser that discovered its host, and that browser carries the loom's own id. The
+     * module is being removed rather than moved (#4187).
+     */
+    override fun chosenSelfIdGap(): String = CapabilityGaps.CHOSEN_SELF_ID
 
     companion object {
         private const val HOST_DISPLAY_NAME = "conformance-host"

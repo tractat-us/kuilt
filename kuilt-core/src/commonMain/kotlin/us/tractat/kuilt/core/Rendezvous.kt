@@ -17,12 +17,11 @@ package us.tractat.kuilt.core
  * far side sees frames from it under that id. A loom that keeps it does not take the id quietly
  * and present another.
  *
- * **The promise is being rolled out fabric by fabric (#3954).** `:kuilt-core`'s looms, the test
- * looms, and the WebSocket, TCP, mDNS, Network.framework, Nearby and WebRTC looms keep it now.
- * Multipeer does not yet: a joiner invites from the browser that discovered its host, and that
- * browser carries the loom's own id. Until the last fabric is moved, a loom that has not been moved
- * yet still presents its own id; `SeamConformanceSuite.chosenSelfIdGap` names which harnesses are
- * still waiting, and the suite fails a harness whose gap it has outgrown.
+ * **Every fabric keeps it except Multipeer (#4187).** A Multipeer joiner invites from the browser
+ * that discovered its host, and that browser carries the loom's own id, so a Multipeer seam still
+ * presents its own id. That module is being removed rather than moved; Network.framework replaces
+ * it. `SeamConformanceSuite.chosenSelfIdIsHonouredAtBothEnds` holds every other fabric's harness
+ * to the promise at both ends.
  */
 public sealed interface Rendezvous {
     /** The peer id the woven [Seam] presents, or `null` for the loom's own. See [Rendezvous]. */

@@ -41,9 +41,6 @@ class ControllableLoomConformanceTest : SeamConformanceSuite() {
 
     override fun newLoomPair(): Pair<Loom, Loom> = loom to loom
 
-    /** Presents the id a rendezvous chooses, at both ends (#3954). */
-    override fun chosenSelfIdGap(): String? = null
-
     /**
      * `securesTransport = false`: an in-process mesh — nothing is on a wire.
      *
