@@ -145,6 +145,12 @@ public class NwUnreachableException(message: String) : Exception(message)
  * browser on that binding, which are the first seam's. Only a consumer-authored [NwApi] can reach this, since
  * this module's own factories build one binding per loom.
  *
+ * ## An unavailable binding
+ * A loom whose binding reports [FabricAvailability.Unavailable] — the JVM's `appleNwLoom` anywhere but
+ * macOS-arm64 — refuses every weave with an [IllegalStateException] carrying the reason, before anything
+ * listens or browses. That is the same exception type as a second rendezvous above, so tell the two apart by
+ * [availability] before weaving rather than by the exception.
+ *
  * ## Scope
  * Background collectors (the seam's three loops + this loom's discovery/dial loop) run on
  * `CoroutineScope(currentCoroutineContext() + SupervisorJob())`, inheriting the caller's dispatcher
