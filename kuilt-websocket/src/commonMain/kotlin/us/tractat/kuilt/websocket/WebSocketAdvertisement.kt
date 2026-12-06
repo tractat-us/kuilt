@@ -11,8 +11,9 @@ import us.tractat.kuilt.core.Tag
  * without any in-band handshake.
  *
  * @property url WebSocket endpoint URL, e.g. `ws://192.168.1.1:8080/live/session`.
- * @property serverPeerId The server's [PeerId] for this endpoint. Must match the
- *   `selfPeerId` the corresponding [KtorServerLoom] was constructed with.
+ * @property serverPeerId The server's [PeerId] for this endpoint. Must match the id the
+ *   corresponding [KtorServerLoom]'s weave presents: the one its rendezvous chose, or else the
+ *   `selfPeerId` it was constructed with.
  * @property sessionName Human-readable name for the local peer.
  * @property roomKey The stable room identity this joiner targets, matched against the
  *   host's room before admission. Defaults to `null` (**permissive**) — a WebSocket relay
