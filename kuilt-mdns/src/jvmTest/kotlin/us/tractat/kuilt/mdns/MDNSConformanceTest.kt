@@ -16,6 +16,7 @@ import us.tractat.kuilt.conformance.SeamCapabilities
 import us.tractat.kuilt.conformance.SeamConformanceSuite
 import us.tractat.kuilt.core.CloseReason
 import us.tractat.kuilt.core.Loom
+import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Rendezvous
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.SeamState
@@ -182,11 +183,19 @@ class MDNSConformanceTest : SeamConformanceSuite() {
      * this to a [us.tractat.kuilt.websocket.WebSocketAdvertisement] and connects
      * via [HttpClient] over the real Netty socket.
      */
-    override fun joinTag(): Tag =
+    override fun joinTag(): Tag = advertisement(hostFactory.selfPeerId)
+
+    /** The record's TXT names the host's id, so a host woven as [hostId] is advertised as [hostId]. */
+    override fun joinTag(hostId: PeerId): Tag = advertisement(hostId)
+
+    /** Presents the id a rendezvous chooses, at both ends (#3954). */
+    override fun chosenSelfIdGap(): String? = null
+
+    private fun advertisement(serverPeerId: PeerId): Tag =
         MDNSAdvertisement(
             host = "127.0.0.1",
             port = port,
-            serverPeerId = hostFactory.selfPeerId,
+            serverPeerId = serverPeerId,
             sessionName = "host",
             wsPath = hostWsPath,
         )

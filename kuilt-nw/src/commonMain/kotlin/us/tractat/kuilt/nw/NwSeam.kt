@@ -1058,7 +1058,7 @@ internal class NwSeam(
         // SAME `Rendezvous.New` service name; ADR-005 (#2416) gives each peer its own instance name, so
         // the pre-dial filter now catches self even before TXT resolves and this guard is the backstop
         // rather than the workhorse. It still fires where the loom's `selfId` and the advertiser's TXT id
-        // diverge (the JVM bridge, #2419). It must NEVER be registered:
+        // diverge (an older JVM bridge build, whose dylib published its own UUID). It must NEVER be registered:
         // registering self puts `selfId` in `registry`, and when that connection later fails,
         // `connectionClosedLoop` evicts its peer — self — dropping this peer from its own roster
         // (`peers → {theOtherPeer}`, `state` stays `Woven`, no `Torn`), which silently wedges every
@@ -1111,24 +1111,23 @@ internal class NwSeam(
             // self case say so; this makes the general case say so too, which is ADR-005's `peerEndpoint[B]
             // = C` sibling — B's endpoint is recorded under C, so C is reported settled while un-connected
             // and its redialer parks. Deliberately a WARNING and NOT a guard: ADR-005 rejects guarding here
-            // (the endpoint-id and PeerId spaces do not coincide on the JVM bridge, #2419, so a guard would
-            // refuse a legitimate endpoint), and removes the ambiguity at the source instead. Bounded — at
-            // most one line per connection resolution.
+            // (the endpoint-id and PeerId spaces did not coincide on an older JVM bridge build, so a guard
+            // would refuse a legitimate endpoint), and removes the ambiguity at the source instead. Bounded —
+            // at most one line per connection resolution.
             //
-            // KNOWN FALSE POSITIVE, stated in the message rather than suppressed: on the JVM bridge BOTH
-            // operands are wrong in the same direction — `BridgeNwApi` cannot marshal `identityResolved`
-            // across the ABI so it defaults to `true`, and the endpoint-id space is the dylib's selfId
-            // space while `remoteId` is the loom's — so EVERY healthy bridge connection trips this. There
-            // is no sound way to tell the two apart from here (that is exactly what #2419 would fix), and a
-            // heuristic that guessed could hide a REAL mismatch on the Apple path, where this line is the
-            // incident. So the caveat is carried in the text: a reader on the bridge sees at once that it
-            // is expected there, and a reader on a device sees a warning that means what it says.
+            // KNOWN FALSE POSITIVE, stated in the message rather than suppressed: a peer on an older JVM
+            // bridge build advertises a TXT id from its dylib's own UUID space while it answers as its
+            // loom's id, so every healthy connection to one trips this. Since #3954 `RealNwApi` publishes
+            // the name the loom advertises, which is the loom's id, so a current bridge peer no longer does.
+            // There is no sound way to tell the old case apart from here, and a heuristic that guessed could
+            // hide a REAL mismatch on the Apple path, where this line is the incident. So the caveat is
+            // carried in the text.
             if (dialled.identityResolved && dialled.id != remoteId.value) {
                 log.warn {
                     "nw.seam.dialled-mismatch connId=${connId.value} self=${selfId.value} " +
                         "dialled=${dialled.id} answered=${remoteId.value} → recorded peerEndpoint" +
                         "[${remoteId.value}]=${dialled.id}; the dial resolved to a different device " +
-                        "(#2416) — EXPECTED on the JVM bridge until #2419 threads one selfId across the ABI"
+                        "(#2416) — EXPECTED when the dialled peer runs an older JVM bridge build"
                 }
             }
         }

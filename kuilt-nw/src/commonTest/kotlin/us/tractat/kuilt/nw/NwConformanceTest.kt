@@ -133,6 +133,9 @@ class NwConformanceTest : SeamConformanceSuite() {
      */
     override fun payloadBudgetGap(): String? = null
 
+    /** Presents the id a rendezvous chooses, at both ends (#3954). */
+    override fun chosenSelfIdGap(): String? = null
+
     /**
      * Drop every live link the radio holds, so both seams observe their remote go away with no
      * `Seam.close()` anywhere. This does **not** prove
