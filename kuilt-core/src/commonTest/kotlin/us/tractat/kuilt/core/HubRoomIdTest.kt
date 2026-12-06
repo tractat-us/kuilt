@@ -210,12 +210,11 @@ class HubRoomIdTest {
             val hub = Hub(this)
             val tooLong = "r".repeat(NamedFrame.MAX_NAME_BYTES + 1)
 
-            assertAll(
-                { assertFailsWith<IllegalArgumentException> { hub.loom.weave(Rendezvous.New(Pattern(""))) } },
-                { assertFailsWith<IllegalArgumentException> { hub.loom.weave(Rendezvous.New(Pattern(""), selfId = CHOSEN)) } },
-                { assertFailsWith<IllegalArgumentException> { hub.loom.weave(Rendezvous.New(Pattern(tooLong))) } },
-                { assertEquals(SERVER, hub.loom.weave(Rendezvous.New(Pattern(TABLE))).selfId, "control: a valid name is hosted") },
-            )
+            // Sequential rather than in `assertAll`: a weave suspends, and `assertAll`'s arms cannot.
+            assertFailsWith<IllegalArgumentException> { hub.loom.weave(Rendezvous.New(Pattern(""))) }
+            assertFailsWith<IllegalArgumentException> { hub.loom.weave(Rendezvous.New(Pattern(""), selfId = CHOSEN)) }
+            assertFailsWith<IllegalArgumentException> { hub.loom.weave(Rendezvous.New(Pattern(tooLong))) }
+            assertEquals(SERVER, hub.loom.weave(Rendezvous.New(Pattern(TABLE))).selfId, "control: a valid name is hosted")
         }
 
     private suspend fun <T> within(what: String, block: suspend () -> T): T =
