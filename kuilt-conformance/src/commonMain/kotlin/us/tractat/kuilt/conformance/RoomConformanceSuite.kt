@@ -73,6 +73,7 @@ import us.tractat.kuilt.session.SeamRoomFactory
 import us.tractat.kuilt.session.SessionRole
 import us.tractat.kuilt.session.admit.AdmissionDecision
 import us.tractat.kuilt.session.admit.AdmissionPolicy
+import us.tractat.kuilt.session.admit.AdmitMessage
 import us.tractat.kuilt.session.admit.GrantTerms
 import us.tractat.kuilt.session.admit.HostAdmission
 import us.tractat.kuilt.session.admit.RejectCode
@@ -2359,39 +2360,153 @@ public abstract class RoomConformanceSuite {
             val rig = h.twoPersonas.rigOrDeclaredGap(obligation) ?: return@runTest
             val rooms = mutableListOf<Room>()
             try {
-                val hostOne = rig.hostOne.host(rig.patternOne, memberName = "One", admission = h.openAdmission()).also { rooms += it }
-                val hostTwo = rig.hostTwo.host(rig.patternTwo, memberName = "Two", admission = h.openAdmission()).also { rooms += it }
-                val a = rig.asPersonaA.join(rig.joinOne).also { rooms += it }
-                val cOne = rig.unrelated.join(rig.joinOne).also { rooms += it }
-                val b = rig.asPersonaB.join(rig.joinTwo).also { rooms += it }
-                val cTwo = rig.unrelated.join(rig.joinTwo).also { rooms += it }
-                val seenOne = hostOne.awaitRoster("room one admits A and the unrelated device") { r -> r.any { it.id == a.selfId } && r.any { it.id == cOne.selfId } }
-                val seenTwo = hostTwo.awaitRoster("room two admits B and the unrelated device") { r -> r.any { it.id == b.selfId } && r.any { it.id == cTwo.selfId } }
-                val delivered = listOf(hostOne to a, hostOne to cOne, hostTwo to b, hostTwo to cTwo).map { (host, member) ->
-                    member.broadcast(TWO_PERSONA_APP_FRAME)
-                    host.awaitHeld(member.selfId, 1, "the app frame of ${member.selfId}").single().payload
-                }
+                val seated = seatTwoPersonas(h, rig, rooms)
                 val sentA = rig.sentAsA()
                 val sentB = rig.sentAsB()
                 val sentC = rig.sentByUnrelated()
-                assertAll(
-                    { assertTrue(rig.personaA != rig.personaB, "rig: the two personas are two, got ${rig.personaA.value} twice") },
-                    { assertEquals(rig.personaA, seenOne.single { it.id == a.selfId }.persona, "rig: room one admitted A as persona A") },
-                    { assertEquals(rig.personaB, seenTwo.single { it.id == b.selfId }.persona, "rig: room two admitted B as persona B") },
-                    { assertNotNull(seenOne.single { it.id == cOne.selfId }.persona, "rig: the unrelated device acts as a persona of its own") },
-                    { assertTrue(delivered.all { it.contentEquals(TWO_PERSONA_APP_FRAME) }, "rig: every member's app frame reached its host") },
-                    { assertTrue(sentA.isNotEmpty() && sentB.isNotEmpty() && sentC.isNotEmpty(), "rig: every role's capture holds frames: ${captureSizes(sentA, sentB, sentC)}") },
-                )
-                val shared = SharedRuns.of(sentA, sentB, sentC)
-                assertTrue(
-                    shared.spans.isEmpty(),
-                    "two personas on one device sent ${shared.spans.size} span(s) in common that the unrelated device never sent " +
-                        "(${captureSizes(sentA, sentB, sentC)}; ${shared.counts()}):\n" + shared.spans.joinToString("\n"),
-                )
+                assertAll(*seated.rigFired(rig), { assertTrue(sentA.isNotEmpty() && sentB.isNotEmpty() && sentC.isNotEmpty(), "rig: every role's capture holds frames: ${captureSizes(sentA, sentB, sentC)}") })
+                assertNothingInCommon(sentA, sentB, sentC, phase = "")
             } finally {
                 rooms.asReversed().forEach { it.leave() }
             }
         }
+
+    /**
+     * Two personas on one device send nothing that links them **across a reconnect** either (#4206):
+     * [twoPersonasOnOneDeviceSendNothingInCommon]'s rig and comparison, with each joiner's link dropped
+     * and healed once it is seated. A reconnect is where a persona presents the passes it holds, and the
+     * device's one key store holds A's pass and B's side by side, so it is where a pass, or any byte of
+     * one, could follow the device from one persona to the other.
+     *
+     * After the app frames, A's link drops, its host holds A's seat partitioned, the link comes back
+     * and A's own re-weave brings it in again: a Hello, the host's challenge, and a Proof with the passes
+     * A presents. Then B's the same way, then the unrelated device's in both rooms, so it sends every
+     * constant a returning persona sends and the comparison counts them as framing. Everything each role
+     * sent, admission and return together, is then compared as the admission row compares it, so a span
+     * B sends on the way back in that A sent at any point reds, whichever phase A sent it in.
+     *
+     * Before comparing, the row asserts its rig fired, the admission row's preconditions and these:
+     * - each role's room healed its own link, so the return was its own reconnect;
+     * - each role sent a Proof after its drop, and A's and B's each carried a pass, so the way back in
+     *   presented passes and a leaked one would have had somewhere to go;
+     * - when B's link dropped, the device's store held a pass naming persona A or A's key, so B had A's
+     *   pass to hand when it presented its own.
+     */
+    @Test
+    public fun twoPersonasOnOneDeviceSendNothingInCommonAcrossReconnect(): TestResult =
+        runTest(timeout = TEST_WEDGE_BACKSTOP) {
+            val obligation = "two personas on one device send nothing in common across reconnect"
+            val h = personaHarnessOrDeclaredGap(obligation) ?: return@runTest
+            val rig = h.twoPersonas.rigOrDeclaredGap(obligation) ?: return@runTest
+            val rooms = mutableListOf<Room>()
+            try {
+                val seated = seatTwoPersonas(h, rig, rooms)
+                val aKey = seated.seenOne.single { it.id == seated.a.selfId }.key
+                val bKey = seated.seenTwo.single { it.id == seated.b.selfId }.key
+                val beforeA = rig.sentAsA().size
+                val beforeB = rig.sentAsB().size
+                val beforeC = rig.sentByUnrelated().size
+                rig.reconnect(TwoPersonaRole.PersonaA, listOf(seated.hostOne to seated.a))
+                val heldAtB = rig.heldByTheDevice()
+                rig.reconnect(TwoPersonaRole.PersonaB, listOf(seated.hostTwo to seated.b))
+                rig.reconnect(TwoPersonaRole.Unrelated, listOf(seated.hostOne to seated.cOne, seated.hostTwo to seated.cTwo))
+                runCurrent()
+                val sentA = rig.sentAsA()
+                val sentB = rig.sentAsB()
+                val sentC = rig.sentByUnrelated()
+                val backA = sentA.drop(beforeA).proofs()
+                val backB = sentB.drop(beforeB).proofs()
+                val backC = sentC.drop(beforeC).proofs()
+                fun Grant.names(persona: PersonaId, key: DidKey) = subject == GrantSubject.Persona(persona) || subject == GrantSubject.Key(key)
+                val heldPasses = heldAtB.joinToString { "${it.subject}" }
+                assertAll(
+                    *seated.rigFired(rig),
+                    { assertTrue(rig.heals(TwoPersonaRole.PersonaA) >= 1, "rig: A's room healed its own link (heals ${rig.heals(TwoPersonaRole.PersonaA)})") },
+                    { assertTrue(rig.heals(TwoPersonaRole.PersonaB) >= 1, "rig: B's room healed its own link (heals ${rig.heals(TwoPersonaRole.PersonaB)})") },
+                    { assertTrue(rig.heals(TwoPersonaRole.Unrelated) >= 2, "rig: the unrelated device's rooms each healed their link (heals ${rig.heals(TwoPersonaRole.Unrelated)})") },
+                    { assertTrue(heldAtB.any { it.names(rig.personaA, aKey) }, "rig: the device's store held a pass naming persona A when B's link dropped; it held [$heldPasses]") },
+                    { assertTrue(heldAtB.any { it.names(rig.personaB, bKey) }, "rig: and one naming persona B, for B to present; it held [$heldPasses]") },
+                    { assertTrue(backA.any { it.grants.isNotEmpty() }, "rig: A sent a Proof presenting a pass on its way back in (${backA.size} Proof(s): $backA)") },
+                    { assertTrue(backB.any { it.grants.isNotEmpty() }, "rig: B sent a Proof presenting a pass on its way back in (${backB.size} Proof(s): $backB)") },
+                    { assertTrue(backC.size >= 2, "rig: the unrelated device sent a Proof on its way back into each room (${backC.size} Proof(s))") },
+                )
+                assertNothingInCommon(sentA, sentB, sentC, phase = " across a reconnect")
+            } finally {
+                rooms.asReversed().forEach { it.leave() }
+            }
+        }
+
+    /** Every room a two-persona row seats, and what each host's roster showed once it had. */
+    private class TwoPersonaSeating(
+        val hostOne: Room,
+        val hostTwo: Room,
+        val a: Room,
+        val cOne: Room,
+        val b: Room,
+        val cTwo: Room,
+        val seenOne: Set<Member>,
+        val seenTwo: Set<Member>,
+        val delivered: List<ByteArray>,
+    ) {
+        /** The preconditions every two-persona row asserts before it compares: each host admitted its persona as it. */
+        fun rigFired(rig: TwoPersonaRig): Array<() -> Unit> = arrayOf(
+            { assertTrue(rig.personaA != rig.personaB, "rig: the two personas are two, got ${rig.personaA.value} twice") },
+            { assertEquals(rig.personaA, seenOne.single { it.id == a.selfId }.persona, "rig: room one admitted A as persona A") },
+            { assertEquals(rig.personaB, seenTwo.single { it.id == b.selfId }.persona, "rig: room two admitted B as persona B") },
+            { assertNotNull(seenOne.single { it.id == cOne.selfId }.persona, "rig: the unrelated device acts as a persona of its own") },
+            { assertTrue(delivered.all { it.contentEquals(TWO_PERSONA_APP_FRAME) }, "rig: every member's app frame reached its host") },
+        )
+    }
+
+    /**
+     * Hosts both rooms, joins A to room one, B to room two and the unrelated device to both, waits for
+     * each host to admit its two, and has each member send [TWO_PERSONA_APP_FRAME] to its host. Every
+     * room it opens is added to [rooms], for the row to leave.
+     */
+    private suspend fun seatTwoPersonas(h: PersonaHarness, rig: TwoPersonaRig, rooms: MutableList<Room>): TwoPersonaSeating {
+        val hostOne = rig.hostOne.host(rig.patternOne, memberName = "One", admission = h.openAdmission()).also { rooms += it }
+        val hostTwo = rig.hostTwo.host(rig.patternTwo, memberName = "Two", admission = h.openAdmission()).also { rooms += it }
+        val a = rig.asPersonaA.join(rig.joinOne).also { rooms += it }
+        val cOne = rig.unrelated.join(rig.joinOne).also { rooms += it }
+        val b = rig.asPersonaB.join(rig.joinTwo).also { rooms += it }
+        val cTwo = rig.unrelated.join(rig.joinTwo).also { rooms += it }
+        val seenOne = hostOne.awaitRoster("room one admits A and the unrelated device") { r -> r.any { it.id == a.selfId } && r.any { it.id == cOne.selfId } }
+        val seenTwo = hostTwo.awaitRoster("room two admits B and the unrelated device") { r -> r.any { it.id == b.selfId } && r.any { it.id == cTwo.selfId } }
+        val delivered = listOf(hostOne to a, hostOne to cOne, hostTwo to b, hostTwo to cTwo).map { (host, member) ->
+            member.broadcast(TWO_PERSONA_APP_FRAME)
+            host.awaitHeld(member.selfId, 1, "the app frame of ${member.selfId}").single().payload
+        }
+        return TwoPersonaSeating(hostOne, hostTwo, a, cOne, b, cTwo, seenOne, seenTwo, delivered)
+    }
+
+    /**
+     * Drops [role]'s links, waits for each host in [seats] to hold its member's seat partitioned, restores
+     * them, and waits for each host to see its member connected again and each member to see its host.
+     */
+    private suspend fun TwoPersonaRig.reconnect(role: TwoPersonaRole, seats: List<Pair<Room, Room>>) {
+        drop(role)
+        seats.forEach { (host, member) ->
+            host.awaitRoster("the host holds $role's seat Partitioned") { r -> r.any { it.id == member.selfId && it.liveness is Liveness.Partitioned } }
+        }
+        restore(role)
+        seats.forEach { (host, member) ->
+            host.awaitRoster("the host sees $role's seat Connected again") { r -> r.any { it.id == member.selfId && it.liveness == Liveness.Connected } }
+            member.awaitRoster("$role's room sees its host connected again") { r -> r.any { it.id != member.selfId && it.liveness == Liveness.Connected } }
+        }
+    }
+
+    /** The Proofs among these frames, as a room sent them. */
+    private fun List<ByteArray>.proofs(): List<AdmitMessage.Proof> = mapNotNull { AdmitMessage.decode(it) as? AdmitMessage.Proof }
+
+    /** Fails naming every span A's and B's frames share that the unrelated device's do not, as [SharedRuns] judges. */
+    private fun assertNothingInCommon(sentA: List<ByteArray>, sentB: List<ByteArray>, sentC: List<ByteArray>, phase: String) {
+        val shared = SharedRuns.of(sentA, sentB, sentC)
+        assertTrue(
+            shared.spans.isEmpty(),
+            "two personas on one device sent ${shared.spans.size} span(s) in common$phase that the unrelated device never sent " +
+                "(${captureSizes(sentA, sentB, sentC)}; ${shared.counts()}):\n" + shared.spans.joinToString("\n"),
+        )
+    }
 
     /** The two-persona rig, or `null` after asserting the harness's declared gap names an issue (personas Task 6.5). */
     private fun TwoPersonaCapture.rigOrDeclaredGap(obligation: String): TwoPersonaRig? =
