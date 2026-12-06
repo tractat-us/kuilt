@@ -107,6 +107,12 @@ every byte each one puts on the wire. Any stretch of bytes the two personas
 share that the unrelated device did not also send is a thread a stranger could
 pull, and it fails the test.
 
+A second test, `twoPersonasOnOneDeviceSendNothingInCommonAcrossReconnect`,
+then drops each device's connection and lets it come back. Coming back is when
+a persona shows its host the passes it holds, and the device keeps every
+persona's passes in one store. The test checks that the bytes stay apart on the
+way back in too.
+
 ## Where to go next {id="next"}
 
 - [The same name on every device](identity-personas-devices.md): adding a

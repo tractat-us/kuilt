@@ -169,6 +169,17 @@ jobs:
           fi
           echo "Watching ${#PATHS[@]} published commonMain trees across ${#MODULES[@]} modules."
 
+          # The 1,024-character description cap. A producer's CI does not run drift-census,
+          # so this job holds it; the overrun is named in the issue the next step opens.
+          DESC_LEN=$(ruby -ryaml -e 'puts YAML.safe_load(File.read(ARGV[0])[/\A---\n(.*?)\n---/m, 1])["description"].to_s.length' "$SKILL")
+          echo "desc_len=$DESC_LEN" >> "$GITHUB_OUTPUT"
+          if [ "$DESC_LEN" -gt 1024 ]; then
+            echo "desc_over=yes" >> "$GITHUB_OUTPUT"
+            echo "::warning::SKILL.md description: $DESC_LEN characters, over 1,024"
+          else
+            echo "desc_over=no" >> "$GITHUB_OUTPUT"
+          fi
+
           SKILL_TS=$(git log -1 --format=%ct -- "$SKILL")
           SRC_TS=$(git log -1 --format=%ct -- "${PATHS[@]}")
           echo "skill=$SKILL_TS src=$SRC_TS"
@@ -254,6 +265,32 @@ jobs:
             echo "Opening new tracking issue"
             gh issue create --title "$TITLE" --label "$LABEL" --body "$BODY" \
               || gh issue create --title "$TITLE" --body "$BODY"
+          fi
+
+      # The description cap has its own issue and title, so a stale skill and an oversized
+      # description close independently of each other.
+      - name: Open or close the description-cap issue
+        if: ${{ !cancelled() && steps.check.outcome == 'success' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          OVER: ${{ steps.check.outputs.desc_over }}
+          LEN: ${{ steps.check.outputs.desc_len }}
+        run: |
+          set -eu
+          TITLE="kuilt-primitives SKILL.md description is over 1,024 characters"
+          EXISTING=$(gh issue list --state open --search "\"$TITLE\" in:title" \
+            --json number,title \
+            --jq "map(select(.title == \"$TITLE\")) | .[0].number // empty")
+          if [ "$OVER" = yes ]; then
+            BODY="SKILL.md description: ${LEN} characters, over 1,024. Trim a trigger or two; consumers vendor this file and the cap holds there. Run: ${RUN_URL}"
+            if [ -n "$EXISTING" ]; then
+              gh issue comment "$EXISTING" --body "$BODY"
+            else
+              gh issue create --title "$TITLE" --body "$BODY"
+            fi
+          elif [ -n "$EXISTING" ]; then
+            gh issue close "$EXISTING" --comment "The description is ${LEN} characters, within the cap — closing. Run: ${RUN_URL}"
           fi
 
       # Close it when the skill catches up. Unlike publish.yml's alert — where a

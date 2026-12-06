@@ -7,6 +7,18 @@
 // - Show declarations: true
 
 // Library unique name: <us.tractat.kuilt:kuilt-conformance>
+final enum class us.tractat.kuilt.conformance/TwoPersonaRole : kotlin/Enum<us.tractat.kuilt.conformance/TwoPersonaRole> { // us.tractat.kuilt.conformance/TwoPersonaRole|null[0]
+    enum entry PersonaA // us.tractat.kuilt.conformance/TwoPersonaRole.PersonaA|null[0]
+    enum entry PersonaB // us.tractat.kuilt.conformance/TwoPersonaRole.PersonaB|null[0]
+    enum entry Unrelated // us.tractat.kuilt.conformance/TwoPersonaRole.Unrelated|null[0]
+
+    final val entries // us.tractat.kuilt.conformance/TwoPersonaRole.entries|#static{}entries[0]
+        final fun <get-entries>(): kotlin.enums/EnumEntries<us.tractat.kuilt.conformance/TwoPersonaRole> // us.tractat.kuilt.conformance/TwoPersonaRole.entries.<get-entries>|<get-entries>#static(){}[0]
+
+    final fun valueOf(kotlin/String): us.tractat.kuilt.conformance/TwoPersonaRole // us.tractat.kuilt.conformance/TwoPersonaRole.valueOf|valueOf#static(kotlin.String){}[0]
+    final fun values(): kotlin/Array<us.tractat.kuilt.conformance/TwoPersonaRole> // us.tractat.kuilt.conformance/TwoPersonaRole.values|values#static(){}[0]
+}
+
 final enum class us.tractat.kuilt.conformance/WireRejectionMode : kotlin/Enum<us.tractat.kuilt.conformance/WireRejectionMode> { // us.tractat.kuilt.conformance/WireRejectionMode|null[0]
     enum entry ReturningNull // us.tractat.kuilt.conformance/WireRejectionMode.ReturningNull|null[0]
     enum entry Throwing // us.tractat.kuilt.conformance/WireRejectionMode.Throwing|null[0]
@@ -97,9 +109,13 @@ abstract interface us.tractat.kuilt.conformance/TwoPersonaRig { // us.tractat.ku
     abstract val unrelated // us.tractat.kuilt.conformance/TwoPersonaRig.unrelated|{}unrelated[0]
         abstract fun <get-unrelated>(): us.tractat.kuilt.session/RoomFactory // us.tractat.kuilt.conformance/TwoPersonaRig.unrelated.<get-unrelated>|<get-unrelated>(){}[0]
 
+    abstract fun heals(us.tractat.kuilt.conformance/TwoPersonaRole): kotlin/Int // us.tractat.kuilt.conformance/TwoPersonaRig.heals|heals(us.tractat.kuilt.conformance.TwoPersonaRole){}[0]
     abstract fun sentAsA(): kotlin.collections/List<kotlin/ByteArray> // us.tractat.kuilt.conformance/TwoPersonaRig.sentAsA|sentAsA(){}[0]
     abstract fun sentAsB(): kotlin.collections/List<kotlin/ByteArray> // us.tractat.kuilt.conformance/TwoPersonaRig.sentAsB|sentAsB(){}[0]
     abstract fun sentByUnrelated(): kotlin.collections/List<kotlin/ByteArray> // us.tractat.kuilt.conformance/TwoPersonaRig.sentByUnrelated|sentByUnrelated(){}[0]
+    abstract suspend fun drop(us.tractat.kuilt.conformance/TwoPersonaRole) // us.tractat.kuilt.conformance/TwoPersonaRig.drop|drop(us.tractat.kuilt.conformance.TwoPersonaRole){}[0]
+    abstract suspend fun heldByTheDevice(): kotlin.collections/List<us.tractat.kuilt.identity/Grant> // us.tractat.kuilt.conformance/TwoPersonaRig.heldByTheDevice|heldByTheDevice(){}[0]
+    abstract suspend fun restore(us.tractat.kuilt.conformance/TwoPersonaRole) // us.tractat.kuilt.conformance/TwoPersonaRig.restore|restore(us.tractat.kuilt.conformance.TwoPersonaRole){}[0]
 }
 
 sealed interface us.tractat.kuilt.conformance/CancelledCallerFixture { // us.tractat.kuilt.conformance/CancelledCallerFixture|null[0]
@@ -1692,6 +1708,9 @@ abstract class us.tractat.kuilt.conformance/RoomConformanceSuite { // us.tractat
     final fun twoPersonasOnOneDeviceSendNothingInCommon() // us.tractat.kuilt.conformance/RoomConformanceSuite.twoPersonasOnOneDeviceSendNothingInCommon|twoPersonasOnOneDeviceSendNothingInCommon(){}[0]
 
     // Targets: [apple]
+    final fun twoPersonasOnOneDeviceSendNothingInCommonAcrossReconnect() // us.tractat.kuilt.conformance/RoomConformanceSuite.twoPersonasOnOneDeviceSendNothingInCommonAcrossReconnect|twoPersonasOnOneDeviceSendNothingInCommonAcrossReconnect(){}[0]
+
+    // Targets: [apple]
     final fun untrustedIssuerIsIgnored() // us.tractat.kuilt.conformance/RoomConformanceSuite.untrustedIssuerIsIgnored|untrustedIssuerIsIgnored(){}[0]
 
     // Targets: [wasmJs]
@@ -1879,6 +1898,9 @@ abstract class us.tractat.kuilt.conformance/RoomConformanceSuite { // us.tractat
 
     // Targets: [wasmJs]
     final fun twoPersonasOnOneDeviceSendNothingInCommon(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/RoomConformanceSuite.twoPersonasOnOneDeviceSendNothingInCommon|twoPersonasOnOneDeviceSendNothingInCommon(){}[0]
+
+    // Targets: [wasmJs]
+    final fun twoPersonasOnOneDeviceSendNothingInCommonAcrossReconnect(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/RoomConformanceSuite.twoPersonasOnOneDeviceSendNothingInCommonAcrossReconnect|twoPersonasOnOneDeviceSendNothingInCommonAcrossReconnect(){}[0]
 
     // Targets: [wasmJs]
     final fun untrustedIssuerIsIgnored(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/RoomConformanceSuite.untrustedIssuerIsIgnored|untrustedIssuerIsIgnored(){}[0]
