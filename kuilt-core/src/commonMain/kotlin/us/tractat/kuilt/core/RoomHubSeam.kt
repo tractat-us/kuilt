@@ -45,8 +45,11 @@ internal sealed interface SpokeWire {
      */
     data object Legacy : SpokeWire
 
-    /** A spoke that reads a room's chosen id: [announce] sends it the [HubControl.RoomId] for this room. */
-    class ReadsRoomIds(val announce: suspend (PeerId) -> Unit) : SpokeWire
+    /**
+     * A spoke that reads a room's chosen id: [announce] sends it a [HubControl.RoomId] on its link,
+     * encoded afresh for each send.
+     */
+    class ReadsRoomIds(val announce: suspend (HubControl.RoomId) -> Unit) : SpokeWire
 }
 
 /**
@@ -135,14 +138,22 @@ internal sealed interface SpokeWire {
  *
  * [selfId] can differ from [linkId], the id every spoke's link already knows the hub by: a
  * [MuxServerLoom] hosts a room as the id its [Rendezvous] chose. A spoke's link names [linkId] on
- * every frame, so before admitting a spoke such a hub tells it the room's id
- * ([SpokeWire.ReadsRoomIds]), and the spoke's channel view presents the hub under it. A spoke that
- * cannot read that ([SpokeWire.Legacy]) is refused, structurally and silently as an authorizer
- * denial is: admitted, it would credit the room's frames to [linkId]. Both happen after the
- * authorizer admits the spoke, so a room's chosen id is told only to a client the room would have. A hub whose [selfId] is [linkId] tells nobody anything and refuses nobody for it.
+ * every frame, so before admitting a spoke that reads it ([SpokeWire.ReadsRoomIds]) the hub tells it
+ * the room's id, and the spoke's channel view presents the hub under it. It tells every such spoke,
+ * whatever the room's id: a room hosted as [linkId] says so too, which undoes what an earlier room
+ * of the same name, hosted as a chosen id, told the same link.
  *
- * @param channelName the room name, matching the [NamedMux] channel tag clients use.
- * @param selfId the peer id this room presents as.
+ * A spoke that cannot read the id ([SpokeWire.Legacy]) is refused by a room whose [selfId] is not
+ * [linkId], structurally and silently as an authorizer denial is: admitted, it would credit the
+ * room's frames to [linkId]. A room whose [selfId] is [linkId] admits it exactly as before 16.
+ *
+ * Both happen only once every other check has admitted the spoke, so a room's id is told only to a
+ * client the room would have, and the checks run again as the spoke registers. A spoke whose own id
+ * is [selfId] is refused before any of them: admitted, the room would list it as itself, and its
+ * channel view would refuse the room's word as naming its own id.
+ *
+ * @param roomId the room's name, matching the [NamedMux] channel tag clients use, and the peer id
+ *   it presents as: [channelName] and [selfId]. Built, and so checked, before the hub exists.
  * @param linkId the peer id the spokes' links know this hub by: the [MuxServerLoom]'s own. Equal to
  *   [selfId] for a hub built through the public constructor.
  * @param authorizer required authorization policy — invoked on first frame from each
@@ -154,19 +165,29 @@ internal sealed interface SpokeWire {
  *   through the public constructor has no owner, so nothing is told.
  */
 public class RoomHubSeam internal constructor(
-    internal val channelName: String,
-    override val selfId: PeerId,
+    private val roomId: HubControl.RoomId,
     private val linkId: PeerId,
     private val authorizer: RoomAuthorizer,
     private val onClose: (RoomHubSeam) -> Unit,
 ) : Seam, PrincipalRoster {
 
-    /** A hub no loom owns: closing it tells nobody. Its spokes' links know it by [selfId]. */
+    /**
+     * A hub no loom owns: closing it tells nobody. Its spokes' links know it by [selfId].
+     *
+     * @throws IllegalArgumentException if [channelName] does not encode to 1..255 UTF-8 bytes, so no
+     *   [NamedMux] channel could reach it, or [selfId] is blank.
+     */
     public constructor(
         channelName: String,
         selfId: PeerId,
         authorizer: RoomAuthorizer,
-    ) : this(channelName, selfId, linkId = selfId, authorizer, onClose = {})
+    ) : this(HubControl.RoomId(channelName, selfId), linkId = selfId, authorizer, onClose = {})
+
+    /** The room name, matching the [NamedMux] channel tag clients use. */
+    internal val channelName: String get() = roomId.room
+
+    /** The peer id this room presents as. */
+    override val selfId: PeerId get() = roomId.id
 
     private val lock = reentrantLock()
 
@@ -263,8 +284,8 @@ public class RoomHubSeam internal constructor(
      * A reconnect (same [connPeerId], fresh [sender]) re-registers and an attested one refreshes the
      * entry, whichever principal it is attested as: a different principal takes the id over, as the
      * class KDoc says (#3790) — **unless** the id is already attested and this link is not, which is refused outright
-     * and structurally, exactly as an authorizer rejection is (#2357; see [principals] and the guard
-     * in the registration block). A deployment that attests nothing never meets that guard.
+     * and structurally, exactly as an authorizer rejection is (#2357; see [principals] and
+     * [refusesLocked]). A deployment that attests nothing never meets that guard.
      *
      * Suspends only outside the lock (authorizer + spool delivery). Thread-safe.
      */
@@ -277,54 +298,22 @@ public class RoomHubSeam internal constructor(
         if (state.value is SeamState.Torn) return
         val alreadyRegistered = lock.withLock { registered[connPeerId] === sender }
         if (!alreadyRegistered) {
+            // A spoke dialing as the room's own id would be listed as the room itself. Refused first,
+            // so nothing about the room, its id included, is ever sent to it.
+            if (connPeerId == selfId) return
             if (!authorizer.authorize(connPeerId, channelName)) return
-            // After the authorizer, so a room's chosen id is told only to a client the room would have.
-            if (selfId != linkId && !toldRoomId(sender)) return
+            // Every refusal runs before the room's id is told, so it is told only to a client the room
+            // would have. They run again under the registration lock below, since the hub can close
+            // and a link can be attested while this one is suspended here.
+            if (lock.withLock { refusesLocked(connPeerId, principal) }) return
+            if (!introduce(sender)) return
             val admitted = lock.withLock {
-                // Re-check INSIDE the registration critical section: a close() may have collapsed the
-                // roster while we were suspended in the authorizer above. Registering here would
-                // resurrect membership after the collapse (#1364). Folding the check into the same
-                // lock that clears the roster makes it unrepresentable.
-                //
-                // The check is [closed], not `state`: the collapse is published BEFORE the `Torn`
-                // latch ([Seam.peers]'s ordering obligation), so between the two this hub is closed
-                // while `state` still reads non-terminal. Reading `state` here would admit exactly
-                // the registration this guard exists to reject.
-                if (closed) return@withLock false
-                // THE DISPOSSESSION GUARD (#2357). A link the host verified as NOTHING may not take
-                // over a peer id the host has already verified on a link that is still live.
-                //
-                // Everything an attacker needs is the peer id, and that is not a secret — it is the
-                // self-asserted preamble field every peer broadcasts. Dial a second connection
-                // alongside the victim's (hers is never torn), announce her id, send one frame, and
-                // before this guard you took both halves of her identity: `principals` dropped her
-                // entry and `registered` became your sender, so `sendTo(her, …)` delivered to you.
-                // `authorizer` cannot stop it — [RoomAuthorizer.authorize] never receives a
-                // [Principal], so the policy is not merely unimplemented but unexpressible.
-                //
-                // It has to be BOTH halves. Keeping the roster entry while still handing over
-                // `registered` is worse than either: the room would report `alice → verified-alice`
-                // while her bytes went elsewhere, so a consumer that gates a send on the roster —
-                // the security-conscious pattern — flips from accidentally fail-CLOSED to fail-OPEN.
-                //
-                // Keyed on [principals] alone: `principals`' keys are a subset of `registered`'s by
-                // construction (both are mutated only here, in [deregister], and in [close], and an
-                // entry is only ever added here alongside a registration), so an entry here IS a live
-                // attested link. A peer whose link dropped is out of both maps and rejoins freely,
-                // attested or not.
-                //
-                // Refusal is structural and silent — not registered, not in [_peers], frame dropped —
-                // byte-identical in shape to an authorizer denial. Silent because kuilt-core is
-                // logger-free by contract, and because the only caller of [deliver] is a
-                // per-connection read loop that a throw would tear down. The cost is that a
-                // deployment cannot see it is under attack; the nearest signal is that its
-                // [RoomAuthorizer] was invoked for a frame that never registered.
-                if (principal == null && connPeerId in principals) return@withLock false
+                if (refusesLocked(connPeerId, principal)) return@withLock false
                 registered[connPeerId] = sender
                 _peers.update { it + connPeerId }
-                // With the guard above, a `null` principal here means this id has no attestation to
-                // erase, so the old `principals.remove(connPeerId)` could only ever be a no-op —
-                // writing it would suggest a forgetting that can no longer happen. Attested →
+                // With the guard in [refusesLocked], a `null` principal here means this id has no
+                // attestation to erase, so the old `principals.remove(connPeerId)` could only ever be
+                // a no-op — writing it would suggest a forgetting that can no longer happen. Attested →
                 // attested supersession is deliberately untouched (and still mandated by
                 // `PrincipalAttestationConformanceSuite.rosterUpdatesPrincipalOnReconnect`).
                 //
@@ -341,17 +330,68 @@ public class RoomHubSeam internal constructor(
     }
 
     /**
-     * Tell [sender]'s spoke this room's id before it is admitted, so its link carries the word ahead
-     * of every frame the room sends it. `false` for a spoke that cannot read it, or whose link
-     * refused the send: neither is admitted.
-     *
-     * A refused send is a link already tearing, which the loom deregisters, so swallowing it here
-     * costs only the registration it was for. `runCatchingCancellable` rethrows this coroutine's own
-     * cancellation, and a link's send is not one that mints one.
+     * Whether this hub refuses to register [connPeerId]'s link, attested as [principal], as things
+     * stand now. Caller holds [lock]; [deliver] asks before telling the spoke anything and again in
+     * the registration critical section.
      */
-    private suspend fun toldRoomId(sender: OutboundSender): Boolean = when (val wire = sender.wire) {
-        SpokeWire.Legacy -> false
-        is SpokeWire.ReadsRoomIds -> runCatchingCancellable { wire.announce(selfId) }.isSuccess
+    private fun refusesLocked(connPeerId: PeerId, principal: Principal?): Boolean {
+        // Checked INSIDE the registration critical section too: a close() may have collapsed the
+        // roster while [deliver] was suspended in the authorizer or the announcement. Registering
+        // then would resurrect membership after the collapse (#1364). Folding the check into the
+        // same lock that clears the roster makes it unrepresentable.
+        //
+        // The check is [closed], not `state`: the collapse is published BEFORE the `Torn` latch
+        // ([Seam.peers]'s ordering obligation), so between the two this hub is closed while `state`
+        // still reads non-terminal. Reading `state` here would admit exactly the registration this
+        // guard exists to reject.
+        if (closed) return true
+        // THE DISPOSSESSION GUARD (#2357). A link the host verified as NOTHING may not take
+        // over a peer id the host has already verified on a link that is still live.
+        //
+        // Everything an attacker needs is the peer id, and that is not a secret — it is the
+        // self-asserted preamble field every peer broadcasts. Dial a second connection
+        // alongside the victim's (hers is never torn), announce her id, send one frame, and
+        // before this guard you took both halves of her identity: `principals` dropped her
+        // entry and `registered` became your sender, so `sendTo(her, …)` delivered to you.
+        // `authorizer` cannot stop it — [RoomAuthorizer.authorize] never receives a
+        // [Principal], so the policy is not merely unimplemented but unexpressible.
+        //
+        // It has to be BOTH halves. Keeping the roster entry while still handing over
+        // `registered` is worse than either: the room would report `alice → verified-alice`
+        // while her bytes went elsewhere, so a consumer that gates a send on the roster —
+        // the security-conscious pattern — flips from accidentally fail-CLOSED to fail-OPEN.
+        //
+        // Keyed on [principals] alone: `principals`' keys are a subset of `registered`'s by
+        // construction (both are mutated only in [deliver], [deregister] and [close], and an
+        // entry is only ever added in [deliver] alongside a registration), so an entry IS a live
+        // attested link. A peer whose link dropped is out of both maps and rejoins freely,
+        // attested or not.
+        //
+        // Refusal is structural and silent — not registered, not in [_peers], frame dropped —
+        // byte-identical in shape to an authorizer denial. Silent because kuilt-core is
+        // logger-free by contract, and because the only caller of [deliver] is a
+        // per-connection read loop that a throw would tear down. The cost is that a
+        // deployment cannot see it is under attack; the nearest signal is that its
+        // [RoomAuthorizer] was invoked for a frame that never registered.
+        return principal == null && connPeerId in principals
+    }
+
+    /**
+     * Tell [sender]'s spoke what it must know of this room before it is admitted, so its link carries
+     * that ahead of every frame the room sends it. `false` for a spoke this room cannot admit.
+     *
+     * A spoke that reads a room's id is told it, whatever it is ([roomId] was built and checked when
+     * this hub was). `false` when its link refuses the send: a link already tearing, which the loom
+     * deregisters, so swallowing the failure costs only the registration it was for.
+     * `runCatchingCancellable` rethrows this coroutine's own cancellation, and a link's send is not
+     * one that mints one.
+     *
+     * A spoke that does not ([SpokeWire.Legacy]) is told nothing, and this is the one place that
+     * decides whether it is admitted: only to a room presenting as the id its link knows the hub by.
+     */
+    private suspend fun introduce(sender: OutboundSender): Boolean = when (val wire = sender.wire) {
+        SpokeWire.Legacy -> selfId == linkId
+        is SpokeWire.ReadsRoomIds -> runCatchingCancellable { wire.announce(roomId) }.isSuccess
     }
 
     /**

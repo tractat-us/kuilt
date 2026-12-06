@@ -9,9 +9,10 @@ import us.tractat.kuilt.core.fabric.writeInt
  *
  * A hub room can be hosted as a peer id the caller chose ([Rendezvous.selfId]), but every room on a
  * connection shares one link, and that link's handshake named the server's own id before any room
- * existed. So a client would credit every frame of the room to the server's id. A hub hosting a
- * room as a chosen id tells each client that id, in a [RoomId], before it admits the client, and the
- * client's channel view presents the hub under it from then on.
+ * existed. So a client would credit every frame of the room to the server's id. A hub tells each
+ * client that reads it the id a room presents as, in a [RoomId], before it admits the client to the
+ * room, and the client's channel view presents the hub under it from then on. A room hosted as the
+ * server's own id says so too, which puts back what an earlier room of its name told the link.
  *
  * A client older than 16 cannot read a [RoomId], and would go on crediting the room's frames to the
  * server's id. So a 16 client says first that it can ([ReadsRoomIds]), and a hub refuses to admit a
@@ -27,13 +28,22 @@ import us.tractat.kuilt.core.fabric.writeInt
  * ROOM_ID         [0x00][0x02][nameLen:1][name][idLen_be32][id]   hub → client
  * ```
  *
- * No room's frames can look like this: [NamedMux.channel] refuses an empty name. And a build older
- * than 16 drops one unread: its client mux has no channel view whose name is empty, and its server
- * routes a frame by name to a hosted room, which a room hosted under an empty session name would
- * then receive. No [NamedMux] can open such a room, so no client could reach it before 16 either.
+ * No room's frames can look like this: [NamedMux.channel] refuses an empty name, and from 16
+ * [MuxServerLoom.host] does too. A client older than 16 drops one unread, since its mux has no
+ * channel view whose name is empty. A server older than 16 routes a frame by name to a hosted room,
+ * so a room it hosted under an empty session name would take every 16 client's [ReadsRoomIds] as a
+ * frame of its own. No [NamedMux] can open such a room, so no client could reach it on purpose.
  *
- * A type this build does not know is skipped rather than refused, so a later version can add one,
- * and so can a body: [ReadsRoomIds]'s trailing bytes are reserved and ignored.
+ * Only a [MuxClientLoom]'s mux sends or reads these ([HubLinkFraming]). A plain [NamedMux], the mux
+ * of a mesh, does neither, so no peer on a mesh can rename itself with a [RoomId].
+ *
+ * ## Adding to it
+ *
+ * A type this build does not know is skipped rather than refused, so a later version can add one.
+ * [ReadsRoomIds]'s trailing bytes are reserved and ignored, so it can grow a body. [RoomId] cannot:
+ * its decoder refuses a frame whose id does not end exactly at the frame's end, so a field
+ * appended to it would make every 16 client drop the whole word. A later field it needs is sent
+ * only to a client that said, in the trailing bytes of its [ReadsRoomIds], that it reads it.
  */
 internal sealed interface HubControl {
 

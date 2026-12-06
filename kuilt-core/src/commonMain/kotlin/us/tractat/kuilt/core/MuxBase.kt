@@ -42,8 +42,9 @@ internal interface ChannelFraming {
 
     /**
      * The id this channel's far side says it presents as here, when [swatch] is that word, or
-     * `null` for every other frame. A hub room hosted as a chosen id says it ([HubControl.RoomId]);
-     * a framing whose channels have no such word answers `null` always.
+     * `null` for every other frame. Only a hub link's channels read such a word ([HubControl.RoomId],
+     * through [HubLinkFraming]). Every other framing answers `null` always, so no peer on a mesh can
+     * rename itself on a channel by sending one.
      */
     fun presentedAs(swatch: Swatch): PeerId? = null
 }
@@ -54,10 +55,10 @@ internal interface MuxFraming<K> {
 
     /**
      * Frames the mux puts on its base, once, before its first channel frame: what this end reads,
-     * said to whoever reads the link ([HubControl.ReadsRoomIds]). Empty for a framing that says
-     * nothing.
+     * said to whoever reads the link ([HubControl.ReadsRoomIds]). Empty for every framing but a hub
+     * link's. Encoded afresh on each call, so no two sends share an array a base might keep.
      */
-    val preamble: List<ByteArray> get() = emptyList()
+    fun preamble(): List<ByteArray> = emptyList()
 }
 
 /**
@@ -94,7 +95,7 @@ internal class MuxBase<K>(
      * [preambleLock], so a send that finds it unset waits for the one sending it rather than racing
      * past: a link carries the preamble ahead of every channel frame or not at all.
      */
-    private val preambleSent = atomic(framing.preamble.isEmpty())
+    private val preambleSent = atomic(framing.preamble().isEmpty())
     private val preambleLock = Mutex()
 
     /** Put [MuxFraming.preamble] on the base if it is not there yet. Called before every channel send. */
@@ -102,7 +103,7 @@ internal class MuxBase<K>(
         if (preambleSent.value) return
         preambleLock.withLock {
             if (preambleSent.value) return
-            framing.preamble.forEach { delegate.broadcast(it) }
+            framing.preamble().forEach { delegate.broadcast(it) }
             preambleSent.value = true
         }
     }
@@ -183,7 +184,8 @@ internal class MuxBase<K>(
         /**
          * Who a base peer presents as on this channel, by its base id ([ChannelFraming.presentedAs]).
          * Applied to [peers], to the sender of every frame [incoming] delivers, and to [sendTo]'s
-         * target. Guarded by [viewLock].
+         * target. Guarded by [viewLock], and read only through [livePresented]. Empty for good on every
+         * channel but a hub link's, whose framing alone reads the word.
          */
         private var presented = mapOf<PeerId, PeerId>()
 
@@ -240,34 +242,58 @@ internal class MuxBase<K>(
 
         /** Mirror the base's roster, but never resurrect one this view has already collapsed. */
         private fun mirrorPeers(next: Set<PeerId>) = viewLock.withLock {
-            if (!torn) _peers.value = next.mapTo(mutableSetOf()) { presented[it] ?: it }
+            if (!torn) _peers.value = presentedRoster(next, livePresented())
+        }
+
+        /** [roster] with each base peer listed as the id it presents as here. */
+        private fun presentedRoster(roster: Set<PeerId>, ids: Map<PeerId, PeerId>): Set<PeerId> =
+            roster.mapTo(mutableSetOf()) { ids[it] ?: it }
+
+        /**
+         * [presented], once every entry the base's roster no longer supports is dropped for good: one
+         * whose base peer has left, and one whose presented id is now a base peer of its own or this
+         * view's id. A word is checked against the base as it stood when it arrived, and a later roster
+         * can turn it into a collision, so every read checks it again. Caller holds [viewLock].
+         *
+         * Read against the base's live roster rather than a value a pump carries, because the check
+         * only ever drops an entry, and the freshest roster drops every entry an older one would.
+         */
+        private fun livePresented(): Map<PeerId, PeerId> {
+            val roster = delegate.peers.value
+            val live = presented.filter { (basePeer, id) -> basePeer in roster && id !in roster && id != delegate.selfId }
+            if (live.size != presented.size) presented = live
+            return live
         }
 
         /**
          * Take [basePeer]'s word that it presents as [id] on this channel, and re-mirror the roster.
          *
-         * Refused, and the word dropped, when [id] is this view's own id or another base peer's: a
-         * peer may choose the id it presents, as it may choose the id it dials as, but not take one
-         * that is already somebody's here. A word from a peer that is not on the base is dropped too.
+         * A word replaces whatever [basePeer] presented as before. Naming [basePeer]'s own id is how
+         * the far side says it presents as itself again. A word naming this view's own id, or an id
+         * another peer holds here, on the base or by an earlier word, is refused, and [basePeer] is
+         * then listed under its own id: a peer may choose the id it presents, as it may choose the id
+         * it dials as, but not take one that is somebody's here. A word from a peer that is not on
+         * the base is dropped.
          */
         private fun present(basePeer: PeerId, id: PeerId) = viewLock.withLock {
-            val base = delegate.peers.value
-            if (basePeer !in base || id == delegate.selfId || (id in base && id != basePeer)) return@withLock
-            if (presented.any { (other, presentedId) -> other != basePeer && presentedId == id }) return@withLock
-            presented = presented + (basePeer to id)
-            if (!torn) _peers.value = base.mapTo(mutableSetOf()) { presented[it] ?: it }
+            val roster = delegate.peers.value
+            if (basePeer !in roster) return@withLock
+            val others = livePresented() - basePeer
+            val taken = id == delegate.selfId || (id in roster && id != basePeer) || id in others.values
+            presented = if (taken || id == basePeer) others else others + (basePeer to id)
+            if (!torn) _peers.value = presentedRoster(roster, presented)
         }
 
         /** [swatch], credited to the id its sender presents as on this channel. */
         private fun relabel(swatch: Swatch): Swatch {
             val sender = swatch.sender ?: return swatch
-            val id = viewLock.withLock { presented[sender] } ?: return swatch
+            val id = viewLock.withLock { livePresented()[sender] } ?: return swatch
             return swatch.copy(sender = id)
         }
 
         /** The base peer behind [peer], which is [peer] itself unless a base peer presents as it. */
         private fun basePeerOf(peer: PeerId): PeerId = viewLock.withLock {
-            presented.entries.firstOrNull { it.value == peer }?.key ?: peer
+            livePresented().entries.firstOrNull { it.value == peer }?.key ?: peer
         }
 
         /**

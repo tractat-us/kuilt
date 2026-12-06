@@ -61,6 +61,14 @@ import kotlinx.coroutines.withContext
  * the same [Seam], and closing it ([Seam.close]) tears down only that channel — the base stays
  * live for the others (per-channel close).
  *
+ * ## A hub room's chosen id (protocol 16)
+ *
+ * This loom is the client of a [MuxServerLoom] hub, and its mux speaks the hub link's control frames
+ * ([HubControl]), which a plain [NamedMux] does not. Before its first channel frame it says on the
+ * link that it reads a room's chosen id, and a channel then presents the hub as the id the hub names
+ * for that room: in [Seam.peers], as the sender of its frames, and as a [Seam.sendTo] target. A hub
+ * hosting a room as an id its rendezvous chose admits only a client that has said so.
+ *
  * ## Resume — heal every channel over one re-established base
  *
  * If the base fabric tears (the socket drops), the next [weave] re-weaves the base **once** and
@@ -161,7 +169,7 @@ public class MuxClientLoom(
         val live = generations[identity]
         if (live != null && live.baseState.value !is SeamState.Torn) return live
         val freshBase = base.weave(baseRendezvous.withSelfId(identity))
-        val fresh = NamedMux(freshBase, scope)
+        val fresh = NamedMux(freshBase, scope, HubLinkFraming)
         handles.forEach { (key, handle) ->
             if (key.identity == identity) handle.repointTo(fresh.channel(key.name))
         }

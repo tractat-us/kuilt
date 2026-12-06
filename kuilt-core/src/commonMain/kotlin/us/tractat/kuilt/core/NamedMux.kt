@@ -25,12 +25,15 @@ import kotlinx.coroutines.flow.StateFlow
  *
  * ## A hub room's chosen id (protocol 16)
  *
- * Before its first channel frame, a mux puts one control frame on its base saying it reads a
- * room's chosen id ([HubControl.ReadsRoomIds]). A [MuxServerLoom] hub hosting a room as an id the
- * caller chose answers with that id before it admits this client, and the room's channel view then
- * presents the hub under it: in [Seam.peers], as the sender of its frames, and as a [Seam.sendTo]
- * target. A peer that reads neither control frame, a build older than 16 included, drops both
- * unread, so over any other base the preamble is one frame nobody acts on.
+ * A mux built with this constructor puts nothing on its base but its channels' frames, and takes no
+ * peer's word for who it is: every frame is credited to the base peer that sent it. That is the mux
+ * for a mesh, where any peer could otherwise rename itself on every channel.
+ *
+ * Over a link to a [MuxServerLoom] hub, build a [MuxClientLoom] instead. Its mux says on the link
+ * that it reads a room's chosen id ([HubControl.ReadsRoomIds]), and takes the hub's word for the id a
+ * room presents as. A hub refuses a mux that has not said so, this one included, into a room hosted
+ * as an id its rendezvous chose, as it refuses a client older than 16. A room hosted as the server's
+ * own id admits this mux exactly as before 16.
  *
  * ## Late-subscriber semantics
  *
@@ -71,11 +74,14 @@ import kotlinx.coroutines.flow.StateFlow
  * @param scope a [CoroutineScope] for the shared upstream collector and per-view pipes.
  * @sample us.tractat.kuilt.core.sampleNamedMuxChannels
  */
-public class NamedMux(
+public class NamedMux internal constructor(
     delegate: Seam,
     scope: CoroutineScope,
+    framing: MuxFraming<String>,
 ) {
-    private val base = MuxBase<String>(delegate, scope, NamedFraming)
+    public constructor(delegate: Seam, scope: CoroutineScope) : this(delegate, scope, NamedFraming)
+
+    private val base = MuxBase(delegate, scope, framing)
 
     /**
      * Lifecycle of the underlying [delegate] [Seam]. Owners that re-weave a fresh base on tear
@@ -114,26 +120,40 @@ public class NamedMux(
 
 /**
  * Name framing: the `[len:1 byte][name UTF-8]` header of [NamedFrame]. The name is encoded to
- * bytes once per channel (here in [forKey]) so the send/receive path never re-encodes it.
+ * bytes once per channel (in [NamedChannelFraming]) so the send/receive path never re-encodes it.
  *
- * Protocol 16 adds the hub's control frames ([HubControl]): the mux says it reads a room's chosen
- * id before its first channel frame, and a channel presents its hub as the id the hub names.
+ * A mesh's framing: no preamble, and no control frame read.
  */
 private object NamedFraming : MuxFraming<String> {
-    override val preamble: List<ByteArray> = listOf(HubControl.encode(HubControl.ReadsRoomIds))
+    override fun forKey(key: String): ChannelFraming = NamedChannelFraming(key)
+}
 
-    override fun forKey(key: String): ChannelFraming = object : ChannelFraming {
-        private val nameBytes = key.encodeToByteArray()
+/** One channel's [NamedFrame] header. */
+private open class NamedChannelFraming(key: String) : ChannelFraming {
+    private val nameBytes = key.encodeToByteArray()
 
-        /** The `[len:1][name UTF-8]` header, on every frame. */
-        override val overheadBytes: Int = NamedFrame.headerBytesFor(nameBytes)
+    /** The `[len:1][name UTF-8]` header, on every frame. */
+    override val overheadBytes: Int = NamedFrame.headerBytesFor(nameBytes)
 
-        override fun wrap(payload: ByteArray): ByteArray = NamedFrame.encode(nameBytes, payload)
+    override fun wrap(payload: ByteArray): ByteArray = NamedFrame.encode(nameBytes, payload)
 
-        override fun strip(swatch: Swatch): Swatch = NamedFrame.strip(swatch)
+    override fun strip(swatch: Swatch): Swatch = NamedFrame.strip(swatch)
 
-        override fun belongsTo(swatch: Swatch): Boolean = NamedFrame.belongsTo(nameBytes, swatch)
+    override fun belongsTo(swatch: Swatch): Boolean = NamedFrame.belongsTo(nameBytes, swatch)
+}
 
+/**
+ * Name framing over a link to a [MuxServerLoom] hub (protocol 16), which only [MuxClientLoom] builds.
+ *
+ * Adds the hub's control frames ([HubControl]) to [NamedFraming]: the mux says it reads a room's
+ * chosen id before its first channel frame, and a channel presents its hub as the id the hub names
+ * for that room. A link has one far side, the hub, so taking a peer's word for its id here renames
+ * nobody but the hub.
+ */
+internal object HubLinkFraming : MuxFraming<String> {
+    override fun preamble(): List<ByteArray> = listOf(HubControl.encode(HubControl.ReadsRoomIds))
+
+    override fun forKey(key: String): ChannelFraming = object : NamedChannelFraming(key) {
         override fun presentedAs(swatch: Swatch): PeerId? =
             (HubControl.decode(swatch) as? HubControl.RoomId)?.takeIf { it.room == key }?.id
     }

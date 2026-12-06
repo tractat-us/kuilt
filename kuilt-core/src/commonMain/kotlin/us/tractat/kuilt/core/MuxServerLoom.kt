@@ -82,9 +82,11 @@ import kotlin.time.Duration.Companion.seconds
  *
  * [host] honours [Rendezvous.selfId]: the room presents as the id it chose. Every room on a
  * connection shares its link, whose handshake named this loom's [selfId], so the hub tells each
- * client the room's id before admitting it ([HubControl]), and refuses a client that has not said it
- * can read that, as no client older than protocol 16 can. A room hosted as this loom's own id
- * behaves exactly as before 16, for every client.
+ * client that reads it the room's id before admitting it ([HubControl]): a [MuxClientLoom] at
+ * protocol 16 or later. It tells such a client the id of a room hosted as this loom's own id too,
+ * which undoes what an earlier room of the same name, hosted as a chosen id, told it. A room hosted
+ * as a chosen id refuses a client that has not said it reads one: a client older than 16, or a
+ * plain [NamedMux]. A room hosted as this loom's own id admits those exactly as before 16.
  *
  * ## Lifecycle
  *
@@ -228,7 +230,7 @@ public class MuxServerLoom(
                     /** On this link, not the room's channel: a [HubControl.RoomId] naming the room. */
                     override val wire: SpokeWire
                         get() = if (readsRoomIds.value) {
-                            SpokeWire.ReadsRoomIds { id -> rawSeam.broadcast(HubControl.encode(HubControl.RoomId(channelName, id))) }
+                            SpokeWire.ReadsRoomIds { word -> rawSeam.broadcast(HubControl.encode(word)) }
                         } else {
                             SpokeWire.Legacy
                         }
@@ -386,6 +388,8 @@ public class MuxServerLoom(
      * chooses none. A room hosted as a chosen id admits only a client at protocol 16 or later; see
      * [RoomHubSeam].
      *
+     * @throws IllegalArgumentException if the session name does not encode to 1..255 UTF-8 bytes, the
+     *   names a [NamedMux] channel can carry. An empty name is the hub link's own control frames'.
      * @throws IllegalStateException if the room is open already as a different id. Hosting is
      *   idempotent per room, and one room cannot present two ids.
      */
@@ -402,21 +406,20 @@ public class MuxServerLoom(
      * each demuxed frame for [channelName] arrives, [readLoop] pushes it into this room, which
      * admits the peer on its first frame.
      */
-    private fun roomFor(channelName: String, roomId: PeerId): RoomHubSeam = lock.withLock {
-        val room = rooms.getOrPut(channelName) {
-            RoomHubSeam(
-                channelName = channelName,
-                selfId = roomId,
-                linkId = selfId,
-                authorizer = authorizer,
-                onClose = ::forget,
-            )
+    private fun roomFor(channelName: String, roomId: PeerId): RoomHubSeam {
+        // Built before anything else, so a name or id the room could never tell a client fails here,
+        // at host, rather than as a silent refusal of every client later.
+        val word = HubControl.RoomId(channelName, roomId)
+        return lock.withLock {
+            val room = rooms.getOrPut(channelName) {
+                RoomHubSeam(roomId = word, linkId = selfId, authorizer = authorizer, onClose = ::forget)
+            }
+            check(room.selfId == roomId) {
+                "room \"$channelName\" is open as ${room.selfId.value}, so it cannot be hosted as ${roomId.value}: " +
+                    "close it before hosting it as another id"
+            }
+            room
         }
-        check(room.selfId == roomId) {
-            "room \"$channelName\" is open as ${room.selfId.value}, so it cannot be hosted as ${roomId.value}: " +
-                "close it before hosting it as another id"
-        }
-        room
     }
 
     /**
