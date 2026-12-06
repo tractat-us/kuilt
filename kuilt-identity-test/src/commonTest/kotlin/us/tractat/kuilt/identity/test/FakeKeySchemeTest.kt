@@ -135,7 +135,7 @@ class FakeKeySchemeTest {
     fun aProofChecksAgainstTheJoinerKeyInTheRoomsScheme() = runTest {
         val host = scheme.generate()
         val joiner = scheme.generate()
-        val proof = AdmissionProof.sign(joiner, ROOM, host.id, "host", "joiner", deviceId = null, hostNonce = NONCE_B)
+        val proof = AdmissionProof.signV2(joiner, null, ROOM, host.id, null, "host", "joiner", deviceId = null, hostNonce = NONCE_B)
         val byJoiner = proof.isSignedBy(joiner.id, scheme)
         val byHost = proof.isSignedBy(host.id, scheme)
         val inReal = proof.isSignedBy(joiner.id)
@@ -264,7 +264,7 @@ class FakeKeySchemeTest {
             val joiner = scheme.generate()
             val challenge = challengeSignedBy(host)
             check(challenge.isSignedByHost(scheme))
-            val proof = AdmissionProof.sign(joiner, ROOM, host.id, "host", "joiner", "device", NONCE_B)
+            val proof = AdmissionProof.signV2(joiner, null, ROOM, host.id, null, "host", "joiner", "device", NONCE_B)
             check(proof.isSignedBy(joiner.id, scheme))
             val grant = Grant.issue(host, joiner.id, GrantScope.AnyRoomOfIssuer, issuedAt = 0, notAfter = 10)
             check(GrantTrust(host.id, RevocationList.inMemory(), scheme).verify(grant, joiner.id, ROOM, now = 1) == GrantVerdict.Valid)
@@ -349,7 +349,7 @@ class FakeKeySchemeTest {
     }
 
     private suspend fun challengeSignedBy(host: DeviceKey): Challenge =
-        Challenge.sign(host, ROOM, "host", "joiner", joinerNonce = NONCE_A, hostNonce = NONCE_B)
+        Challenge.signV2(host, null, ROOM, null, "host", "joiner", joinerNonce = NONCE_A, hostNonce = NONCE_B)
 
     private companion object {
         const val ROOM = "room-3280"

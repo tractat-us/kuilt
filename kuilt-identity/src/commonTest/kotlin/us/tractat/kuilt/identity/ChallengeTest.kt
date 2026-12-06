@@ -24,13 +24,15 @@ class ChallengeTest {
         val challenge = signFixed(host)
         val expected = (
             "000f" + "6b75696c742f6368616c6c656e6765" + // tag "kuilt/challenge"
-                "01" + // version
+                "02" + // version
                 "0021" + GENERATOR_COMPRESSED_HEX + // host key: its 33-byte compressed point
                 "0004" + "726f6f6d" + // room id "room"
                 "0001" + "68" + // host peer id "h"
                 "0001" + "6a" + // joiner peer id "j"
                 "0010" + "101112131415161718191a1b1c1d1e1f" + // joiner nonce
-                "0010" + "202122232425262728292a2b2c2d2e2f" // host nonce
+                "0010" + "202122232425262728292a2b2c2d2e2f" + // host nonce
+                "0000" + // host persona: none, a host acting as its device
+                "0000" // target room: none
             ).hexToByteArray()
         val split = assertNotNull(Layout.split(challenge.wire), "the wire splits")
         // The negative control: one length byte changed, and the vector no longer decodes.
@@ -71,31 +73,6 @@ class ChallengeTest {
     }
 
     @Test
-    fun tamperedFieldFailsVerification() = runTest {
-        val challenge = signFixed(DeviceKey.generate())
-        val (layout, signature) = assertNotNull(Layout.split(challenge.wire))
-        val fields = assertNotNull(Layout.decode(layout, TAG, 1, FIELD_COUNT))
-        val rows = fields.indices.map { index ->
-            // The field's first byte, flipped in place: re-encoding changes no length, so these are
-            // exactly the original wire bytes with one bit changed inside field [index].
-            val tampered = Layout.encode(TAG, 1, fields.withField(index, fields[index].withLowBitFlipped(0))) + signature
-            val decoded = Challenge.decode(tampered)
-            Triple(index, decoded, decoded?.isSignedByHost())
-        }
-        assertAll(
-            { assertEquals(6, fields.size, "precondition: six fields, all non-empty") },
-            { assertTrue(fields.all { it.isNotEmpty() }, "precondition: every field has a byte to flip") },
-            *rows.flatMap<_, () -> Unit> { (index, decoded, verdict) ->
-                listOf(
-                    // Every flip here still decodes, so the signature check is what refuses it: the rig reached it.
-                    { assertNotNull(decoded, "field $index tampered still decodes") },
-                    { assertEquals(false, verdict, "field $index tampered fails verification") },
-                )
-            }.toTypedArray(),
-        )
-    }
-
-    @Test
     fun wrongSignerFails() = runTest {
         val host = DeviceKey.generate()
         val other = DeviceKey.generate()
@@ -113,17 +90,17 @@ class ChallengeTest {
     @Test
     fun decodeRejectsTheOtherStatementsTag() = runTest {
         val challenge = signFixed(DeviceKey.generate())
-        val proof = AdmissionProof.sign(DeviceKey.generate(), ROOM, GENERATOR_KEY, HOST_PEER, JOINER_PEER, "dev", HOST_NONCE)
+        val proof = AdmissionProof.signV2(DeviceKey.generate(), null, ROOM, GENERATOR_KEY, null, HOST_PEER, JOINER_PEER, "dev", HOST_NONCE)
         val (layout, signature) = assertNotNull(Layout.split(challenge.wire))
-        val fields = assertNotNull(Layout.decode(layout, TAG, 1, FIELD_COUNT))
+        val fields = assertNotNull(Layout.decode(layout, TAG, 2, FIELD_COUNT))
         assertAll(
             { assertNull(Challenge.decode(proof.wire), "a proof's wire is not a challenge") },
             // Only the tag differs: the challenge's own fields under the proof's tag.
-            { assertNull(Challenge.decode(Layout.encode("kuilt/admit-proof", 1, fields) + signature), "the proof's tag") },
-            { assertNull(Challenge.decode(Layout.encode(TAG, 2, fields) + signature), "version 2 with version 1's six fields") },
+            { assertNull(Challenge.decode(Layout.encode("kuilt/admit-proof", 2, fields) + signature), "the proof's tag") },
+            { assertNull(Challenge.decode(Layout.encode(TAG, 1, fields) + signature), "version 1, which this build reads no more") },
             { assertNull(Challenge.decode(Layout.encode(TAG, 3, fields) + signature), "a version neither reads") },
             // The control: the same fields re-encoded under the challenge's tag decode.
-            { assertNotNull(Challenge.decode(Layout.encode(TAG, 1, fields) + signature), "the control decodes") },
+            { assertNotNull(Challenge.decode(Layout.encode(TAG, 2, fields) + signature), "the control decodes") },
         )
     }
 
@@ -136,7 +113,7 @@ class ChallengeTest {
         assertFailsWith<IllegalArgumentException>("17-byte joiner nonce") { sign(host, joinerNonce = ByteArray(17)) }
         assertFailsWith<IllegalArgumentException>("17-byte host nonce") { sign(host, hostNonce = ByteArray(17)) }
         assertFailsWith<IllegalArgumentException>("15-byte joiner nonce at construction") {
-            Challenge(host.id, ROOM, HOST_PEER, JOINER_PEER, ByteArray(15), HOST_NONCE, 1, null, null, ByteArray(0))
+            Challenge(host.id, ROOM, HOST_PEER, JOINER_PEER, ByteArray(15), HOST_NONCE, null, null, ByteArray(0))
         }
         assertFailsWith<IllegalArgumentException>("15-byte host nonce at version 2") {
             Challenge.signV2(host, PERSONA, ROOM, EchoedTarget.ofOrNull(TARGET), HOST_PEER, JOINER_PEER, JOINER_NONCE, ByteArray(15))
@@ -153,8 +130,8 @@ class ChallengeTest {
     fun decodeRefusesMalformedFieldsWithoutThrowing() = runTest {
         val challenge = signFixed(FixedDeviceKey(GENERATOR_KEY, PLACEHOLDER_SIGNATURE))
         val (layout, signature) = assertNotNull(Layout.split(challenge.wire))
-        val fields = assertNotNull(Layout.decode(layout, TAG, 1, FIELD_COUNT))
-        fun decodeWith(index: Int, field: ByteArray) = Challenge.decode(Layout.encode(TAG, 1, fields.withField(index, field)) + signature)
+        val fields = assertNotNull(Layout.decode(layout, TAG, 2, FIELD_COUNT))
+        fun decodeWith(index: Int, field: ByteArray) = Challenge.decode(Layout.encode(TAG, 2, fields.withField(index, field)) + signature)
         assertAll(
             { assertNull(decodeWith(JOINER_NONCE_FIELD, ByteArray(15)), "a 15-byte joiner nonce") },
             { assertNull(decodeWith(HOST_NONCE_FIELD, ByteArray(17)), "a 17-byte host nonce") },
@@ -178,18 +155,18 @@ class ChallengeTest {
         // A UTF-8 encoder that is not strict writes a replacement here instead (`?` on the JVM,
         // EF BF BD on wasmJs), so the statement would sign a value other than the one it was given.
         assertFailsWith<IllegalArgumentException>("a room id ending in a high surrogate") {
-            Challenge.sign(host, "r\uD800", HOST_PEER, JOINER_PEER, JOINER_NONCE, HOST_NONCE)
+            Challenge.signV2(host, null, "r\uD800", null, HOST_PEER, JOINER_PEER, JOINER_NONCE, HOST_NONCE)
         }
         assertFailsWith<IllegalArgumentException>("a host peer id starting with a low surrogate") {
-            Challenge.sign(host, ROOM, "\uDC00h", JOINER_PEER, JOINER_NONCE, HOST_NONCE)
+            Challenge.signV2(host, null, ROOM, null, "\uDC00h", JOINER_PEER, JOINER_NONCE, HOST_NONCE)
         }
         assertFailsWith<IllegalArgumentException>("a joiner peer id with its surrogates reversed") {
-            Challenge.sign(host, ROOM, HOST_PEER, "\uDFB2\uD83C", JOINER_NONCE, HOST_NONCE)
+            Challenge.signV2(host, null, ROOM, null, HOST_PEER, "\uDFB2\uD83C", JOINER_NONCE, HOST_NONCE)
         }
         // The control: a room id with characters of three and four UTF-8 bytes signs, and round-trips.
         val room = "部屋\uD83C\uDFB2"
-        val challenge = Challenge.sign(host, room, HOST_PEER, JOINER_PEER, JOINER_NONCE, HOST_NONCE)
-        val fields = assertNotNull(Layout.decode(assertNotNull(Layout.split(challenge.wire)).first, TAG, 1, FIELD_COUNT))
+        val challenge = Challenge.signV2(host, null, room, null, HOST_PEER, JOINER_PEER, JOINER_NONCE, HOST_NONCE)
+        val fields = assertNotNull(Layout.decode(assertNotNull(Layout.split(challenge.wire)).first, TAG, 2, FIELD_COUNT))
         assertAll(
             // 部 E9 83 A8, 屋 E5 B1 8B, U+1F3B2 F0 9F 8E B2: written by hand, not by the encoder.
             { assertEquals("e983a8e5b18bf09f8eb2", fields[ROOM_FIELD].toHexString(), "the room id's UTF-8") },
@@ -215,7 +192,7 @@ class ChallengeTest {
         )
         val verdicts = values.map { value ->
             val signs = try {
-                Challenge.sign(host, value, HOST_PEER, JOINER_PEER, JOINER_NONCE, HOST_NONCE)
+                Challenge.signV2(host, null, value, null, HOST_PEER, JOINER_PEER, JOINER_NONCE, HOST_NONCE)
                 true
             } catch (_: IllegalArgumentException) {
                 false
@@ -468,44 +445,24 @@ class ChallengeTest {
         )
     }
 
-    /** Version 1 is still read, and [Challenge.sign] still writes it, for a device acting as itself (Decided 30). */
+    /**
+     * Version 1 is refused (personas Task 10.1): it signs no target room and no host persona, so a
+     * joiner that read it would answer a challenge an attacker drew by rewriting its Hello's version
+     * downward (ProVerif finding F4). The control is the same fields at version 2, as
+     * [Challenge.signV2] writes them for a host acting as its device and no target, which decode.
+     */
     @Test
-    fun v1StillDecodes() = runTest {
-        // Version 1's vector from layoutIsTheDocumentedBytes, written out again rather than encoded.
-        val v1 = (
-            "000f" + "6b75696c742f6368616c6c656e6765" + "01" +
-                "0021" + GENERATOR_COMPRESSED_HEX + "0004" + "726f6f6d" + "0001" + "68" + "0001" + "6a" +
-                "0010" + "101112131415161718191a1b1c1d1e1f" + "0010" + "202122232425262728292a2b2c2d2e2f"
-            ).hexToByteArray() + PLACEHOLDER_SIGNATURE
-        val decoded = assertNotNull(Challenge.decode(v1), "a version-1 challenge decodes")
-        val host = DeviceKey.generate()
-        val signed = signFixed(host)
-        val verdict = assertNotNull(Challenge.decode(signed.wire)).isSignedByHost()
+    fun v1IsRefused() = runTest {
+        // Version 1's vector, written out by hand rather than encoded: six fields.
+        val sixFields = "0021" + GENERATOR_COMPRESSED_HEX + "0004" + "726f6f6d" + "0001" + "68" + "0001" + "6a" +
+            "0010" + "101112131415161718191a1b1c1d1e1f" + "0010" + "202122232425262728292a2b2c2d2e2f"
+        val v1 = ("000f" + "6b75696c742f6368616c6c656e6765" + "01" + sixFields).hexToByteArray() + PLACEHOLDER_SIGNATURE
+        // The control: the same six fields at version 2, then an empty host persona and no target.
+        val v2 = ("000f" + "6b75696c742f6368616c6c656e6765" + "02" + sixFields + "0000" + "0000").hexToByteArray() + PLACEHOLDER_SIGNATURE
         assertAll(
-            { assertEquals(1, decoded.version) },
-            { assertNull(decoded.hostPersona, "version 1 names no persona") },
-            { assertNull(decoded.targetRoom, "and echoes no target") },
-            { assertEquals(ROOM, decoded.roomId) },
-            { assertEquals(1, signed.version, "sign still writes version 1") },
-            { assertTrue(verdict, "and a version-1 challenge still verifies") },
+            { assertNull(Challenge.decode(v1), "a version-1 challenge is refused") },
+            { assertEquals(ROOM, assertNotNull(Challenge.decode(v2), "control: version 2 decodes").roomId) },
         )
-    }
-
-    @Test
-    fun aVersion1ChallengeCannotCarryVersion2Fields() = runTest {
-        val host = DeviceKey.generate()
-        assertFailsWith<IllegalArgumentException>("a version-1 challenge naming a persona") {
-            Challenge(host.id, ROOM, HOST_PEER, JOINER_PEER, JOINER_NONCE, HOST_NONCE, 1, PERSONA, null, ByteArray(0))
-        }
-        assertFailsWith<IllegalArgumentException>("a version-1 challenge echoing a target") {
-            Challenge(host.id, ROOM, HOST_PEER, JOINER_PEER, JOINER_NONCE, HOST_NONCE, 1, null, TARGET, ByteArray(0))
-        }
-        assertFailsWith<IllegalArgumentException>("version 3") {
-            Challenge(host.id, ROOM, HOST_PEER, JOINER_PEER, JOINER_NONCE, HOST_NONCE, 3, null, null, ByteArray(0))
-        }
-        // The control: version 2 may carry both.
-        val control = Challenge(host.id, ROOM, HOST_PEER, JOINER_PEER, JOINER_NONCE, HOST_NONCE, 2, PERSONA, TARGET, ByteArray(0))
-        assertEquals(PERSONA, control.hostPersona)
     }
 
     private fun v2Fields(challenge: Challenge): List<ByteArray> =
@@ -522,11 +479,11 @@ class ChallengeTest {
         host: DeviceKey,
         joinerNonce: ByteArray = JOINER_NONCE,
         hostNonce: ByteArray = HOST_NONCE,
-    ): Challenge = Challenge.sign(host, ROOM, HOST_PEER, JOINER_PEER, joinerNonce, hostNonce)
+    ): Challenge = Challenge.signV2(host, null, ROOM, null, HOST_PEER, JOINER_PEER, joinerNonce, hostNonce)
 
     private companion object {
         const val TAG = "kuilt/challenge"
-        const val FIELD_COUNT = 6
+        const val FIELD_COUNT = 8
         const val ROOM = "room"
         const val HOST_PEER = "h"
         const val JOINER_PEER = "j"

@@ -12,9 +12,11 @@ import us.tractat.kuilt.identity.AdmissionProof
 import us.tractat.kuilt.identity.Challenge
 import us.tractat.kuilt.identity.DeviceKey
 import us.tractat.kuilt.identity.DidKey
+import us.tractat.kuilt.identity.HostWelcome
 import us.tractat.kuilt.identity.test.fakeDeviceKey
 import us.tractat.kuilt.identity.test.fakeDidKey
 import us.tractat.kuilt.session.admit.AdmitMessage
+import us.tractat.kuilt.session.admit.KeyAdmission
 import us.tractat.kuilt.session.admit.ProtocolVersion
 
 /**
@@ -83,9 +85,11 @@ internal suspend fun handChallenge(
     host: DeviceKey = TEST_DEVICE_B,
     roomId: String = "",
 ): AdmitMessage.Challenge = AdmitMessage.Challenge(
-    Challenge.sign(
+    Challenge.signV2(
         host,
+        null,
         roomId,
+        null,
         hostPeerId.value,
         joiner.value,
         checkNotNull(hello.joinerNonce) { "a current Hello carries a nonce" },
@@ -109,18 +113,87 @@ internal suspend fun handProof(
 
 /**
  * The proof [device] signs to answer [challenge] from [hostPeerId] as a joiner admitted as its device:
- * version 1 for a version-1 challenge and version 2, naming no persona of its own, for a version-2
- * one, as a current joiner answers (personas Task 5.2). A host refuses a proof whose version is not
- * its challenge's.
+ * version 2, naming no persona of its own and the host persona the challenge named, as a current
+ * joiner answers (personas Task 5.2).
  */
 internal suspend fun signAnswer(challenge: Challenge, device: DeviceKey, hostPeerId: PeerId, deviceId: String?): AdmissionProof =
-    if (challenge.version == 1) {
-        AdmissionProof.sign(device, challenge.roomId, challenge.hostKey, hostPeerId.value, challenge.joinerPeerId, deviceId, challenge.hostNonce)
-    } else {
-        AdmissionProof.signV2(
-            device, null, challenge.roomId, challenge.hostKey, challenge.hostPersona, hostPeerId.value, challenge.joinerPeerId, deviceId, challenge.hostNonce,
-        )
-    }
+    AdmissionProof.signV2(
+        device, null, challenge.roomId, challenge.hostKey, challenge.hostPersona, hostPeerId.value, challenge.joinerPeerId, deviceId, challenge.hostNonce,
+    )
+
+/**
+ * This direct Welcome with the version-2 signed welcome [host] signs beside it, as a hand-built host
+ * must send it: since protocol 17 a joiner answers only a version-2 challenge, and after one takes no
+ * unsigned Welcome (personas Task 10.1). Signed over the exchange of the challenge [host] signed:
+ * [roomId] as that challenge named it, the Hello nonce this Welcome [answers][AdmitMessage.Welcome.answers]
+ * and the challenge's [hostNonce]; and over what this Welcome carries beside it, so the joiner finds
+ * each field the one signed.
+ */
+internal suspend fun AdmitMessage.Welcome.signedBy(host: DeviceKey, roomId: String, hostNonce: ByteArray): AdmitMessage.Welcome = copy(
+    hostWelcome = HostWelcome.signV2(
+        host = host,
+        roomId = roomId,
+        joinerKey = key,
+        hostPersona = null,
+        joinerPersona = null,
+        joinerNonce = checkNotNull(answers) { "a direct Welcome names the Hello it answers" },
+        hostNonce = hostNonce,
+        membership = membership,
+        returnKind = KeyAdmission.signedByte(returnKind),
+        previousPeerId = previousPeerId,
+        grant = grant,
+    ).wire,
+)
+
+/**
+ * The version-1 challenge [host] signs, as builds before protocol 17 wrote it, built here byte by
+ * byte: this build no longer writes version 1, and refuses it (personas Task 10.1). The layout is
+ * `kuilt/challenge`, version 1, six fields: host key, room id, host peer id, joiner peer id, joiner
+ * nonce, host nonce.
+ */
+internal suspend fun legacyV1Challenge(
+    host: DeviceKey,
+    roomId: String,
+    hostPeerId: String,
+    joinerPeerId: String,
+    joinerNonce: ByteArray,
+    hostNonce: ByteArray,
+): ByteArray = legacyV1Signed(
+    host,
+    "kuilt/challenge",
+    listOf(host.id.compressedPoint(), roomId.encodeToByteArray(), hostPeerId.encodeToByteArray(), joinerPeerId.encodeToByteArray(), joinerNonce, hostNonce),
+)
+
+/**
+ * The version-1 admission proof [joiner] signs, as builds before protocol 17 wrote it, built here
+ * byte by byte (see [legacyV1Challenge]). The layout is `kuilt/admit-proof`, version 1, seven
+ * fields: room id, host key, host peer id, joiner peer id, device id, host nonce, an empty channel
+ * binding.
+ */
+internal suspend fun legacyV1Proof(
+    joiner: DeviceKey,
+    roomId: String,
+    hostKey: DidKey,
+    hostPeerId: String,
+    joinerPeerId: String,
+    deviceId: String,
+    hostNonce: ByteArray,
+): ByteArray = legacyV1Signed(
+    joiner,
+    "kuilt/admit-proof",
+    listOf(
+        roomId.encodeToByteArray(), hostKey.compressedPoint(), hostPeerId.encodeToByteArray(), joinerPeerId.encodeToByteArray(),
+        deviceId.encodeToByteArray(), hostNonce, ByteArray(0),
+    ),
+)
+
+/** A `u16` length-prefixed [tag], version 1, then each of [fields] length-prefixed, then [signer]'s signature over all of it. */
+private suspend fun legacyV1Signed(signer: DeviceKey, tag: String, fields: List<ByteArray>): ByteArray {
+    fun u16(size: Int) = byteArrayOf((size ushr 8).toByte(), size.toByte())
+    val tagBytes = tag.encodeToByteArray()
+    val layout = fields.fold(u16(tagBytes.size) + tagBytes + byteArrayOf(1)) { acc, field -> acc + u16(field.size) + field }
+    return layout + signer.sign(layout)
+}
 
 /**
  * A hand-built joiner on [this] raw seam says [hello] and answers the host's challenge, which is what

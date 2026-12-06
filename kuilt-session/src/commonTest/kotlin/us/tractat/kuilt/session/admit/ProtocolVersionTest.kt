@@ -50,31 +50,29 @@ import kotlin.test.assertTrue
  * v16 (#3954) changes nothing a room's joiner sends or reads either: it marks the hub link's control
  * frames, which carry a hub room's chosen id. A v15 joiner is still admitted.
  *
+ * v17 (personas Task 10.1) drops version 1 of the challenge, the admission proof and the device
+ * proof, which every build since v11 still read. It is the last link of the personas epic's chain
+ * (Decided 30), and the minimum moves up with it: a v16 joiner would still answer a version-1
+ * challenge, so it is refused, as every older one is.
+ *
  * A version-less peer predates #1569 and stays locked out, as it has been since v2 (#1994).
  */
 class ProtocolVersionTest {
 
     @Test
-    fun `the version line is 16 and still admits 9`() {
+    fun `the version line is 17 and admits only 17`() {
         assertAll(
-            { assertEquals(16, ProtocolVersion.CURRENT) },
-            { assertEquals(9, ProtocolVersion.MIN_SUPPORTED) },
-            { assertEquals(16, ProtocolVersion.MAX_SUPPORTED) },
+            { assertEquals(17, ProtocolVersion.CURRENT) },
+            { assertEquals(17, ProtocolVersion.MIN_SUPPORTED) },
+            { assertEquals(17, ProtocolVersion.MAX_SUPPORTED) },
         )
     }
 
     @Test
-    fun `only versions 9 to 16 are admitted`() {
+    fun `only version 17 is admitted`() {
         assertAll(
             // Positive control: a gate that refused everything would satisfy the negatives.
-            { assertTrue(ProtocolVersion.isSupported(9)) },
-            { assertTrue(ProtocolVersion.isSupported(10)) },
-            { assertTrue(ProtocolVersion.isSupported(11)) },
-            { assertTrue(ProtocolVersion.isSupported(12)) },
-            { assertTrue(ProtocolVersion.isSupported(13)) },
-            { assertTrue(ProtocolVersion.isSupported(14)) },
-            { assertTrue(ProtocolVersion.isSupported(15)) },
-            { assertTrue(ProtocolVersion.isSupported(16)) },
+            { assertTrue(ProtocolVersion.isSupported(17)) },
             { assertFalse(ProtocolVersion.isSupported(null)) },
             { assertFalse(ProtocolVersion.isSupported(1)) },
             { assertFalse(ProtocolVersion.isSupported(2), "a v2 peer sends no device key") },
@@ -84,7 +82,15 @@ class ProtocolVersionTest {
             { assertFalse(ProtocolVersion.isSupported(6), "a v6 peer checks no answer against its Hello") },
             { assertFalse(ProtocolVersion.isSupported(7), "a v7 peer keeps no pass, and retries an app's terminal refusal") },
             { assertFalse(ProtocolVersion.isSupported(8), "a v8 peer presents no pass") },
-            { assertFalse(ProtocolVersion.isSupported(17)) },
+            { assertFalse(ProtocolVersion.isSupported(9), "a v9 peer answers only a version-1 challenge") },
+            { assertFalse(ProtocolVersion.isSupported(10), "and so does a v10 peer") },
+            { assertFalse(ProtocolVersion.isSupported(11), "a v11 peer reads no signed Welcome") },
+            { assertFalse(ProtocolVersion.isSupported(12), "a v12 peer reads only a version-1 signed Welcome") },
+            { assertFalse(ProtocolVersion.isSupported(13), "a v13 peer still reads version 1, and answers it") },
+            { assertFalse(ProtocolVersion.isSupported(14)) },
+            { assertFalse(ProtocolVersion.isSupported(15)) },
+            { assertFalse(ProtocolVersion.isSupported(16), "a v16 peer still answers a version-1 challenge") },
+            { assertFalse(ProtocolVersion.isSupported(18)) },
         )
     }
 }

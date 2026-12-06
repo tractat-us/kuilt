@@ -857,7 +857,7 @@ private const val RELAY_FORWARD_CAPACITY = 64
 /** The reason a host refuses a persona its statements and cache do not hold the joiner's key valid for. */
 private const val PERSONA_UNPROVEN = "persona-unproven: the statements shown do not hold the key valid for its persona"
 
-/** The reason a host refuses a v13 joiner whose version-2 Welcome it could not sign (spec § A9). */
+/** The reason a host refuses a joiner whose version-2 Welcome it could not sign (spec § A9). */
 private const val UNSIGNED_WELCOME = "host-failed: the host could not sign its Welcome"
 
 /** The reason a host refuses a persona proof among whose statements is one in an algorithm it cannot read (spec § A1). */
@@ -1037,9 +1037,6 @@ private class Membership(val id: String, val admittedAtMs: Long, val terms: Gran
  *   issued pins it in the host's persona cache until the pass runs out, whichever subject the pass
  *   names, so news the host heard for it is never evicted while a pass may come back (#4101, I3,
  *   #4159).
- *
- * A joiner that declared protocol 12 or older keeps neither persona form, so it is issued the key
- * pass, as the host itself, that it always was ([ProtocolVersion.personaHosts]).
  */
 private class PassForm(val authority: GrantAuthority, val subject: GrantSubject, val persona: PersonaId?)
 
@@ -1338,16 +1335,6 @@ internal class SeamRoom(
      * [returnPass], taken by [admitReturning], and cleared by [leave]. Null on a joiner.
      */
     private val departedMembers: DepartedMembers? = admission?.let { DepartedMembers(it.revocations) }
-
-    /**
-     * **Host only.** The persona each key was admitted as when this host signed it a pass naming the
-     * key (personas Task 5.5): a v12 member admitted as a persona, which cannot keep a pass naming its
-     * persona. A revocation of that persona voids the key's passes ([memberCutoff]) even when the device
-     * comes back claiming no persona, which is how a v12 build returns on a key pass. Written before the
-     * pass is signed, so no such pass exists without its entry; overwritten by the next such pass; kept
-     * in memory alone, so a host restarted since checks the key's own cutoff only. Guarded by [lock].
-     */
-    private val keyPassPersonas = mutableMapOf<DidKey, PersonaId>()
 
     /**
      * **Host only.** How this host checks a pass issued as itself: against its own device key, the one
@@ -2231,7 +2218,7 @@ internal class SeamRoom(
                             runCatchingCancellable { seam.sendTo(sender, rejectBytes) }
                         }
                     } else if (KeyAdmission.challengeForm(msg, roomKey) == null) {
-                        // A v11 Hello's target is echoed inside the signed challenge (F4, personas
+                        // A Hello's target is echoed inside the signed challenge (F4, personas
                         // Task 5.2), and a target with no UTF-8 or more than 65 534 bytes of it cannot
                         // be. No room key is that long, so it names no room this host serves.
                         logger.debug { "Rejecting Hello from $sender: room-mismatch (a target this host cannot echo)" }
@@ -3452,22 +3439,19 @@ internal class SeamRoom(
     ): SeatOutcome.Admitted {
         val hello = keyed.hello
         val identity = MemberIdentity(displayName = hello.displayName, sessionId = hello.sessionId, deviceId = hello.deviceId)
-        val passForm = passFormFor(keyed.key, persona, hello.protocolVersion)
+        val passForm = passFormFor(keyed.key, persona)
         return admitMember(joinerPeerId, identity, keyed.key, persona, admittedAtMs, terms, passForm, principal, returning)
     }
 
     /**
-     * Who the passes of a member with [key], admitted as [persona] (`null` for its device), whose Hello
-     * declared [joinerVersion], are issued as and to ([PassForm], personas Task 5.5). Persona forms
-     * only for a joiner at [ProtocolVersion.PERSONA_HOSTS] or later, which keeps them: as this host's
-     * stored persona when it acts as one ([RoomDevice.passPersona]; an ephemeral one issues as its key),
-     * and to the member's persona when it was admitted as one.
+     * Who the passes of a member with [key], admitted as [persona] (`null` for its device), are issued
+     * as and to ([PassForm], personas Task 5.5): as this host's stored persona when it acts as one
+     * ([RoomDevice.passPersona]; an ephemeral one issues as its key), and to the member's persona when
+     * it was admitted as one.
      */
-    private fun passFormFor(key: DidKey, persona: PersonaId?, joinerVersion: Int?): PassForm {
-        val keepsPersonaPasses = ProtocolVersion.personaHosts(joinerVersion)
-        val hostPersona = device.passPersona?.takeIf { keepsPersonaPasses }
-        val authority = hostPersona?.let { GrantAuthority.Persona(it, device.key.id) } ?: GrantAuthority.Key(device.key.id)
-        val subject = persona?.takeIf { keepsPersonaPasses }?.let { GrantSubject.Persona(it) } ?: GrantSubject.Key(key)
+    private fun passFormFor(key: DidKey, persona: PersonaId?): PassForm {
+        val authority = device.passPersona?.let { GrantAuthority.Persona(it, device.key.id) } ?: GrantAuthority.Key(device.key.id)
+        val subject = persona?.let { GrantSubject.Persona(it) } ?: GrantSubject.Key(key)
         return PassForm(authority, subject, persona)
     }
 
@@ -3480,16 +3464,13 @@ internal class SeamRoom(
 
     /**
      * **Host only.** The revocation cutoff that applies to a member with [key], admitted as [persona]:
-     * the latest of the key's, the persona's, and that of the persona this host last signed [key] a key
-     * pass as ([keyPassPersonas]); `null` when none was revoked. The host revokes a member by its
-     * persona when it had one, and by its key otherwise (personas Task 5.5); a device the host revoked
-     * on its own stays revoked whichever persona it comes back as, and a v12 device admitted as a
-     * persona stays revoked with it when it comes back as its key alone.
+     * the later of the key's and the persona's; `null` when neither was revoked. The host revokes a
+     * member by its persona when it had one, and by its key otherwise (personas Task 5.5); a device the
+     * host revoked on its own stays revoked whichever persona it comes back as.
      */
     private fun memberCutoff(key: DidKey, persona: PersonaId?): Long? {
         val revocations = checkNotNull(admission) { "only a host reads its revocations" }.revocations
-        val personas = setOfNotNull(persona, lock.withLock { keyPassPersonas[key] })
-        return (listOfNotNull(revocations.notBefore(key)) + personas.mapNotNull { revocations.notBefore(GrantSubject.Persona(it)) }).maxOrNull()
+        return listOfNotNull(revocations.notBefore(key), persona?.let { revocations.notBefore(GrantSubject.Persona(it)) }).maxOrNull()
     }
 
     /**
@@ -3641,21 +3622,19 @@ internal class SeamRoom(
      * so a member's pass is always dated from its latest Welcome. A pass that fails to sign leaves
      * this Welcome without one, and the renewals start all the same.
      *
-     * To a joiner that reads one (protocol 12, personas Task 5.3), the direct Welcome also carries
+     * The direct Welcome also carries (personas Task 5.3)
      * [AdmitMessage.Welcome.hostWelcome], this host's signature over the exchange (ProVerif finding
      * F3), and, from a host acting as a persona, the persona statements that prove this host's key
      * valid for it now. They go here, after the joiner's proof verified, never on the challenge, so a
      * `Hello` gets no graph back. Every member Welcome and the intro carry neither; the intro names
      * the host's persona, which is how every member's roster comes to show it.
      *
-     * How it is signed is [signing]'s: version 1, for a v12 joiner, was signed before the seat was
-     * decided ([WelcomeSigning.Signed]); version 2, for a v13 joiner, is signed here
-     * ([WelcomeSigning.AfterSeating]), since it signs the membership, the return kind, the previous peer
-     * id and the pass this burst sends (spec § A9), and none of them exists until the seat is decided
-     * and the pass issued. A version 2 that fails to sign here sends none of the burst: the joiner is
-     * refused with a retryable [RejectCode.HostFailed], as a v12 joiner is when its version 1 fails
-     * before seating, and a [freshSeat] — an admission or a takeover, which [admitMember] announced in
-     * the section that seated it — is released again ([refuseUnsignedWelcome]).
+     * It is signed here, over [signing]'s exchange, as version 2 (personas Task 5.5), since it signs the
+     * membership, the return kind, the previous peer id and the pass this burst sends (spec § A9), and
+     * none of them exists until the seat is decided and the pass issued. One that fails to sign sends
+     * none of the burst: the joiner is refused with a retryable [RejectCode.HostFailed], and a
+     * [freshSeat] — an admission or a takeover, which [admitMember] announced in the section that
+     * seated it — is released again ([refuseUnsignedWelcome]).
      */
     private suspend fun sendAdmissionBurst(burst: AdmissionBurst, answers: ByteArray, returnKind: ReturnKind?, signing: WelcomeSigning, freshSeat: Boolean) {
         val member = burst.member
@@ -3664,20 +3643,9 @@ internal class SeamRoom(
         val issued = issueGrant(member.id, member.key, burst.membership)
         val grant = (issued as? PassIssue.Issued)?.grant?.wire
         val seated = welcome.copy(returnKind = returnKind ?: welcome.returnKind, answers = answers, membership = burst.membership.id, grant = grant)
-        val hostWelcome = when (signing) {
-            WelcomeSigning.Unsigned -> null
-            is WelcomeSigning.Signed -> signing.wire
-            is WelcomeSigning.AfterSeating -> signWelcomeV2(member.id, signing, seated)
-        }
-        if (signing is WelcomeSigning.AfterSeating && hostWelcome == null) return refuseUnsignedWelcome(burst, answers, freshSeat)
-        val signed = signing == WelcomeSigning.Unsigned || hostWelcome != null
-        val direct = AdmitMessage.encode(
-            seated.copy(
-                hostWelcome = hostWelcome,
-                hostPersonaStatements = if (hostWelcome != null) device.personaStatements() else emptyList(),
-            ),
-        )
-        val directSent = signed && runCatchingCancellable { seam.sendTo(member.id, direct) }.isSuccess
+        val hostWelcome = signWelcomeV2(member.id, signing, seated) ?: return refuseUnsignedWelcome(burst, answers, freshSeat)
+        val direct = AdmitMessage.encode(seated.copy(hostWelcome = hostWelcome, hostPersonaStatements = device.personaStatements()))
+        val directSent = runCatchingCancellable { seam.sendTo(member.id, direct) }.isSuccess
 
         for (existing in burst.existing) {
             // Names the Hello the burst answers, as the intro does, so a joiner can drop it when it
@@ -3725,10 +3693,9 @@ internal class SeamRoom(
     }
 
     /**
-     * A v13 joiner's version-2 `Welcome` could not be signed once its seat was decided
-     * ([sendAdmissionBurst]): refuse it with a retryable [RejectCode.HostFailed] answering its Hello,
-     * which is how a v12 joiner's failed version 1 is refused before seating. A joiner says its first
-     * Hello once, so an unanswered one would end its join for good.
+     * A joiner's version-2 `Welcome` could not be signed once its seat was decided
+     * ([sendAdmissionBurst]): refuse it with a retryable [RejectCode.HostFailed] answering its Hello. A
+     * joiner says its first Hello once, so an unanswered one would end its join for good.
      *
      * A [freshSeat] was announced to the other members in the section that seated it, so it is released
      * again, as a `Goodbye` would release it: they hear the `Farewell` before the joiner hears the
@@ -3756,46 +3723,21 @@ internal class SeamRoom(
     }
 
     /**
-     * How the direct `Welcome` of one exchange is signed (personas Tasks 5.3 and 5.5): what
-     * [handleProof] decided from the joiner's declared version, carried to [sendAdmissionBurst].
+     * The exchange the direct `Welcome` is signed over (personas Tasks 5.3 and 5.5), which [handleProof]
+     * carries to [sendAdmissionBurst]: [keyed]'s Hello, the [joinerPersona] it was judged valid for
+     * (`null` for a device), and the [hostNonce] it answered.
      */
-    private sealed interface WelcomeSigning {
-        /** A joiner older than 12, which reads no signed `Welcome`. */
-        data object Unsigned : WelcomeSigning
-
-        /** A v12 joiner: version 1, signed before the seat was decided ([signWelcome]). */
-        class Signed(val wire: ByteArray) : WelcomeSigning
-
-        /**
-         * A v13 joiner: version 2, signed once the seat is decided ([signWelcomeV2]), over [keyed]'s
-         * exchange, the [joinerPersona] it was judged valid for, and the [hostNonce] it answered.
-         */
-        class AfterSeating(val keyed: KeyedHello, val joinerPersona: PersonaId?, val hostNonce: ByteArray) : WelcomeSigning
-    }
-
-    /**
-     * **Host only; outside [lock].** The version-1 [HostWelcome] this host signs for the joiner at
-     * [peerId] whose proof answered [keyed]'s Hello, as its wire form: this room, this host's key and
-     * persona, the joiner's key and the [joinerPersona] it was judged valid for (`null` for a device),
-     * its Hello's nonce and the [hostNonce] of the challenge it answered. `null` when signing fails
-     * here, logged, which the caller refuses retryably before seating anyone.
-     */
-    private suspend fun signWelcome(peerId: PeerId, keyed: KeyedHello, joinerPersona: PersonaId?, hostNonce: ByteArray): ByteArray? = try {
-        HostWelcome.sign(device.key, signedRoomId(), keyed.key, device.persona, joinerPersona, keyed.joinerNonce, hostNonce).wire
-    } catch (failure: Throwable) {
-        currentCoroutineContext().ensureActive()
-        logger.warn(failure) { "room.welcome.sign-failed peer=${peerId.value}" }
-        null
-    }
+    private class WelcomeSigning(val keyed: KeyedHello, val joinerPersona: PersonaId?, val hostNonce: ByteArray)
 
     /**
      * **Host only; outside [lock].** The version-2 [HostWelcome] for [signing]'s exchange (spec § A9):
-     * [signWelcome]'s fields, then what the direct [welcome] carries beside it — its membership, its
+     * this room, this host's key and persona, the joiner's key and persona, both nonces, then what the
+     * direct [welcome] carries beside it — its membership, its
      * return kind ([KeyAdmission.signedByte]), the previous peer id it names, and the pass on it, by
      * digest. Signed from [welcome] itself, so the signed fields and the sent ones cannot differ.
      * `null` when signing fails, logged.
      */
-    private suspend fun signWelcomeV2(peerId: PeerId, signing: WelcomeSigning.AfterSeating, welcome: AdmitMessage.Welcome): ByteArray? = try {
+    private suspend fun signWelcomeV2(peerId: PeerId, signing: WelcomeSigning, welcome: AdmitMessage.Welcome): ByteArray? = try {
         HostWelcome.signV2(
             host = device.key,
             roomId = signedRoomId(),
@@ -3843,11 +3785,10 @@ internal class SeamRoom(
      * [Grant.notAfter] ([PersonaCache.recordPassIssuedTo], #4159), whichever subject it names, so the
      * host's cache never evicts it, nor any news it heard for it, while the pass may come back
      * (#4101, I3). Once the persona's last pass has run out the pin lapses, and the entry is evicted
-     * like any other unless a standing revocation or a tombstone keeps it. That
-     * includes the key pass a v12 joiner is issued: without the pin, a laptop admitted as the persona
-     * and later revoked could, once the revocation was evicted, come back on that pass with stale
-     * statements proving it valid against an empty entry. A pin that cannot be written is
-     * [PassIssue.Failed], and no pass is signed without it.
+     * like any other unless a standing revocation or a tombstone keeps it. Without the pin, a laptop
+     * admitted as the persona and later revoked could, once the revocation was evicted, come back on
+     * its pass with stale statements proving it valid against an empty entry. A pin that cannot be
+     * written is [PassIssue.Failed], and no pass is signed without it.
      */
     private suspend fun issueGrant(peerId: PeerId, key: DidKey, membership: Membership): PassIssue {
         val terms = membership.terms
@@ -3861,7 +3802,6 @@ internal class SeamRoom(
             val issuedAt = clock().toEpochMilliseconds()
             val notAfter = terms.notAfter(issuedAt)
             form.persona?.let { hostPersonas().recordPassIssuedTo(it, notAfter) }
-            if (form.persona != null && form.subject is GrantSubject.Key) lock.withLock { keyPassPersonas[key] = form.persona }
             if (form.authority is GrantAuthority.Persona) cacheOwnPersona(issuedAt)?.let { hostPersonas().recordPassIssuedTo(it, notAfter) }
             GrantIssuer.issue(device.key, form.authority, form.subject, terms, signedRoomId(), issuedAt)
         } catch (failure: Throwable) {
@@ -4142,20 +4082,9 @@ internal class SeamRoom(
             PassCheck.None -> null
             PassCheck.CheckFailed -> return refuseOnHelloLink(sender, pending, "host-failed: the host could not check a pass", RejectCode.HostFailed)
         }
-        // A v12 joiner reads a version-1 signed Welcome, over this exchange (personas Task 5.3), signed
-        // here, before anything is seated, so a host that cannot sign refuses retryably, as it does a
-        // challenge it cannot sign, rather than seat a joiner that must refuse its Welcome. A v13 joiner
-        // reads version 2, which signs what only seating decides, so it is signed then (Task 5.5). An
-        // older joiner reads none.
-        val version = pending.keyed.hello.protocolVersion
-        val signing = when {
-            ProtocolVersion.personaHosts(version) -> WelcomeSigning.AfterSeating(pending.keyed, persona, pending.hostNonce)
-            ProtocolVersion.signsWelcome(version) -> WelcomeSigning.Signed(
-                signWelcome(sender, pending.keyed, persona, pending.hostNonce)
-                    ?: return refuseOnHelloLink(sender, pending, "host-failed: the host could not sign its Welcome", RejectCode.HostFailed),
-            )
-            else -> WelcomeSigning.Unsigned
-        }
+        // The Welcome is signed as version 2, which signs what only seating decides, so it is signed
+        // then (personas Task 5.5), over this exchange.
+        val signing = WelcomeSigning(pending.keyed, persona, pending.hostNonce)
         seatProvenJoiner(sender, pending.keyed, standing, pending.generation, pending.deadline, pass, pending.principal, signing)
     }
 
@@ -4321,11 +4250,7 @@ internal class SeamRoom(
      */
     private suspend fun verifyOrNull(sender: PeerId, grant: Grant, presenter: GrantPresenter, now: Long): GrantVerdict? =
         try {
-            val verdict = trustFor(grant.issuer)?.verify(grant, presenter, signedRoomId(), now) ?: GrantVerdict.UntrustedIssuer
-            // [GrantTrust] reads the cutoff of the pass's own subject; a key pass to a member admitted
-            // as a persona is also void from that persona's cutoff on ([memberCutoff]).
-            val keySubject = (grant.subject as? GrantSubject.Key)?.key
-            if (verdict == GrantVerdict.Valid && keySubject != null && !grant.stillGood(memberCutoff(keySubject, null), now)) GrantVerdict.Revoked else verdict
+            trustFor(grant.issuer)?.verify(grant, presenter, signedRoomId(), now) ?: GrantVerdict.UntrustedIssuer
         } catch (failure: Throwable) {
             currentCoroutineContext().ensureActive()
             logger.warn(failure) { "room.pass.check-failed peer=${sender.value}" }
@@ -4503,7 +4428,7 @@ internal class SeamRoom(
             return
         }
         val passes = passesFrom(answer.hostKey, answer.challenge.hostPersona, answer.proof.roomId, signer = device.key.id)
-        // Only a version-2 proof names a persona; a device answering a version-1 host shows none.
+        // A proof names a persona only for a joiner admitted as one; a device shows none.
         val statements = if (answer.proof.joinerPersona != null) device.personaStatements() else emptyList()
         runCatchingCancellable { seam.sendTo(sender, AdmitMessage.encode(AdmitMessage.Proof(answer.proof.wire, passes, statements))) }
             .onFailure { logger.debug { "room.proof.send-failed to=${sender.value}: $it" } }
@@ -4628,8 +4553,8 @@ internal class SeamRoom(
     /**
      * **Joiner only.** Whether [welcome] from [sender] may go on to [handleWelcome]: always, except the
      * direct `Welcome` naming this joiner, which must pass [KeyAdmission.checkWelcome] against the
-     * challenge from [sender] this joiner answered (personas Task 5.3). After a version-2 challenge
-     * that means a signature by the challenge key over the exchange (ProVerif finding F3), checked
+     * challenge from [sender] this joiner answered (personas Task 5.3). That means a signature by the
+     * challenge key over the exchange (ProVerif finding F3), checked
      * before any host statement is read, and, from a host acting as a persona, statements that hold
      * that key valid for it now. The persona it proved is kept for the host's roster entry.
      *
@@ -7489,7 +7414,6 @@ internal class SeamRoom(
             grantRenewals.clear()
             supersededIds.clear()
             departedMembers?.clear()
-            keyPassPersonas.clear()
             _roster.value = emptySet()
             _rosterPeers.value = setOf(selfId)
             memberInboxes.values.toList().also { memberInboxes.clear() }

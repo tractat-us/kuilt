@@ -31,8 +31,9 @@ import us.tractat.kuilt.identity.RevocationList
  *   that all left is announced under the id that left last. Of their passes it keeps the good one the
  *   host issued last (by [Grant.issuedAt], then the later-ending on a tie), the pass the device's own
  *   store would keep. For a persona holder, a pass naming the persona comes before one naming a key,
- *   however much newer: a v12 device of the persona leaves with a pass only its own key can use, and
- *   it must not displace the pass every device of the persona can. A revocation voids a device's passes issued before one cutoff, so it can void
+ *   however much newer: a member admitted as the persona may have come in on a pass naming its
+ *   device's key, which only that key can use, and it must not displace the pass every device of the
+ *   persona can. A revocation voids a device's passes issued before one cutoff, so it can void
  *   the kept pass only by voiding every other one too: a voided pass never displaces a good one, at
  *   the departure or later. One exception to "issued last": a pass dated more than
  *   [GrantTrust.CLOCK_SKEW_ALLOWANCE_MILLIS] ahead when the record is written, which
@@ -101,12 +102,9 @@ internal class DepartedMembers(
 
     /**
      * Not run out at [now], and not issued before its subject's cutoff, a key's or a persona's, nor
-     * before [holder]'s: a key pass a persona member was issued at protocol 12 is voided by revoking
-     * the persona too. The key of a device that returns is checked when it presents the pass
-     * ([GrantTrust.verify]), not here: the device that left need not be the one that returns. A device
-     * coming back on that key pass as its key alone, claiming no persona, finds no record under the
-     * persona; the room voids the pass it presents by the persona's cutoff instead, from the persona it
-     * last signed that key a pass as.
+     * before [holder]'s: a key pass kept under a persona holder is voided by revoking the persona too.
+     * The key of a device that returns is checked when it presents the pass ([GrantTrust.verify]), not
+     * here: the device that left need not be the one that returns.
      */
     private fun Grant.isGoodAt(holder: GrantSubject, now: Long): Boolean {
         val cutoffs = listOfNotNull(revocations.notBefore(subject), revocations.notBefore(holder))

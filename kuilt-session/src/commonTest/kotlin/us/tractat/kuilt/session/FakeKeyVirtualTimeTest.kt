@@ -55,7 +55,7 @@ class FakeKeyVirtualTimeTest {
     fun aRoomTestThatSignsFirstStillDeliversItsFrame() = runTest(UnconfinedTestDispatcher()) {
         val key = store.deviceKey()
         val nonce = ByteArray(Challenge.NONCE_SIZE)
-        val challenge = Challenge.sign(key, "room", "host", "joiner", joinerNonce = nonce, hostNonce = nonce)
+        val challenge = Challenge.signV2(key, null, "room", null, "host", "joiner", joinerNonce = nonce, hostNonce = nonce)
         val signedAndChecked = challenge.isSignedByHost(store.keyScheme)
 
         val loom = InMemoryLoom()
@@ -101,7 +101,7 @@ class FakeKeyVirtualTimeTest {
 
         val key = store.deviceKey()
         val nonce = ByteArray(Challenge.NONCE_SIZE)
-        val challenge = Challenge.sign(key, "room", "host", "joiner", joinerNonce = nonce, hostNonce = nonce)
+        val challenge = Challenge.signV2(key, null, "room", null, "host", "joiner", joinerNonce = nonce, hostNonce = nonce)
         val signedAndChecked = challenge.isSignedByHost(store.keyScheme)
         val afterKeyWork = testScheduler.currentTime
 

@@ -38,7 +38,6 @@ import us.tractat.kuilt.session.admit.AdmissionPolicy
 import us.tractat.kuilt.session.admit.AdmitMessage
 import us.tractat.kuilt.session.admit.GrantTerms
 import us.tractat.kuilt.session.admit.HostAdmission
-import us.tractat.kuilt.session.admit.ProtocolVersion
 import us.tractat.kuilt.session.admit.RejectCode
 import us.tractat.kuilt.session.partition.ResumeResult
 import us.tractat.kuilt.store.InMemoryDurableStore
@@ -193,49 +192,42 @@ class PersonaCacheRoomTest {
     }
 
     /**
-     * F5 while a carrier waits on the policy: the phone brings the revocation and the policy holds its
-     * decision. Meanwhile the laptop comes back on the pass it was given as Erin, which no policy
-     * vets. The revocation went into the cache when the phone's proof was judged, before it was
-     * decided, so the laptop is refused. The phone, decided afterwards, is admitted.
-     *
-     * Erin joined at protocol 12, so its pass names the laptop's key, not the persona: a pass to the
-     * persona would let the phone back in on Erin's departed record unvetted (personas Task 5.5), and
-     * there would be no carrier waiting on the policy. That key pass is also #4101's I3 case: issued to
-     * a persona member, it pinned the persona, so the revocation is still cached when it comes back.
+     * F5 on a pass: the laptop, admitted as Erin, leaves with a pass naming the persona, which no
+     * policy vets. The phone revokes it and comes back carrying the revocation, which reaches the
+     * cache. The laptop then returns on that pass and is refused [RejectCode.PersonaUnproven]: the
+     * cache stops it, and the policy is never asked. The control is the same pass presented before the
+     * revocation, which lets the laptop back unasked.
      */
     @Test
-    fun revocationFromACarrierStillBeingDecidedRefusesTheReturningKey() = runTest {
+    fun aRevokedLaptopOnItsPersonaPassIsRefusedUnasked() = runTest {
         val f = phoneAndLaptop()
         val personas = cache()
-        val decide = CompletableDeferred<Unit>()
         val asked = mutableListOf<String>()
         val policy = AdmissionPolicy { request ->
             asked += request.displayName
-            if (request.displayName == "bob") decide.await()
             AdmissionDecision.Admit(GrantTerms(1.hours))
         }
-        val host = rawHost(joiners = setOf(bob, dave, erin), admission = HostAdmission(policy, RevocationList.inMemory(), personas))
+        val back = PeerId("erin-back")
+        val host = rawHost(joiners = setOf(bob, dave, erin, back), admission = HostAdmission(policy, RevocationList.inMemory(), personas))
         val laptopShows = f.proof(f.laptop)
 
-        host.knock(erin, f.laptop, f.phone.id, laptopShows, nonce = 1, version = 12)
+        host.knock(erin, f.laptop, f.phone.id, laptopShows, nonce = 1)
         val pass = host.passesTo(erin).last()
         host.say(erin, AdmitMessage.Goodbye)
+        host.knock(back, f.laptop, f.phone.id, laptopShows, nonce = 2, grants = listOf(pass))
+        val backBefore = host.member(back)?.persona
+        host.say(back, AdmitMessage.Goodbye)
         f.revokeLaptop()
-        host.knock(bob, f.phone.key, f.phone.id, f.proof(f.phone.key), nonce = 2)
-        val phoneUndecided = host.member(bob) == null && !decide.isCompleted
-        host.knock(dave, f.laptop, f.phone.id, laptopShows, nonce = 3, grants = listOf(pass))
-        val laptopRefusal = host.rejectsTo(dave).map { it.code }
-        val laptopSeated = host.member(dave)
-        decide.complete(Unit)
-        testScheduler.runCurrent()
+        host.knock(bob, f.phone.key, f.phone.id, f.proof(f.phone.key), nonce = 3)
+        host.knock(dave, f.laptop, f.phone.id, laptopShows, nonce = 4, grants = listOf(pass))
         assertAll(
-            { assertEquals(GrantSubject.Key(f.laptop.id), pass.subject, "rig: Erin's pass names the laptop's key") },
-            { assertEquals(listOf("erin", "bob"), asked, "rig: the policy was asked about Erin and the phone, never the laptop on its pass") },
-            { assertTrue(phoneUndecided, "rig: the phone was still being decided when the laptop proved") },
+            { assertEquals(GrantSubject.Persona(f.phone.id), pass.subject, "rig: Erin's pass names the persona") },
+            { assertEquals(f.phone.id, backBefore, "control: before the revocation the pass lets the laptop back in") },
+            { assertEquals(f.phone.id, host.member(bob)?.persona, "rig: the phone, carrying the revocation, was admitted") },
             { assertEquals(false, personas.graph(f.phone.id)?.isValid(f.laptop.id), "rig: the revocation is in the cache") },
-            { assertEquals(listOf<RejectCode>(RejectCode.PersonaUnproven), laptopRefusal, "the laptop on its pass is refused") },
-            { assertNull(laptopSeated, "and seated nowhere") },
-            { assertEquals(f.phone.id, host.member(bob)?.persona, "control: the phone is admitted once decided") },
+            { assertEquals(listOf<RejectCode>(RejectCode.PersonaUnproven), host.rejectsTo(dave).map { it.code }, "the laptop on its pass is refused") },
+            { assertNull(host.member(dave), "and seated nowhere") },
+            { assertTrue("dave" !in asked && "erin-back" !in asked, "the policy was never asked about the laptop on its pass: $asked") },
         )
         host.room.leave()
     }
@@ -546,9 +538,9 @@ class PersonaCacheRoomTest {
     }
 
     /** [from] says Hello under [device]'s key; the challenge it drew. */
-    private suspend fun RawHost.helloAndChallenge(from: PeerId, device: DeviceKey, nonce: Byte, version: Int = ProtocolVersion.CURRENT): Challenge {
+    private suspend fun RawHost.helloAndChallenge(from: PeerId, device: DeviceKey, nonce: Byte): Challenge {
         val before = challengesTo(from).size
-        say(from, hello(from.value, device.id, nonce).copy(protocolVersion = version))
+        say(from, hello(from.value, device.id, nonce))
         val challenges = challengesTo(from)
         assertEquals(before + 1, challenges.size, "rig: ${from.value}'s Hello drew a challenge")
         return challenges.last()
@@ -571,6 +563,5 @@ class PersonaCacheRoomTest {
         statements: List<ByteArray>,
         nonce: Byte,
         grants: List<Grant> = emptyList(),
-        version: Int = ProtocolVersion.CURRENT,
-    ) = prove(from, device, claimed, statements, helloAndChallenge(from, device, nonce, version), grants)
+    ) = prove(from, device, claimed, statements, helloAndChallenge(from, device, nonce), grants)
 }

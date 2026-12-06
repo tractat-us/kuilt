@@ -76,7 +76,7 @@ class AppSignatureTest {
     fun aPeerCannotObtainASignedKuiltStatementThroughSignApp() = runTest {
         val victim = DeviceKey.generate()
         // The layout of a proof that the victim answers the peer's challenge: what the peer wants signed.
-        val honest = AdmissionProof.sign(victim, "room", GENERATOR_KEY, "host", "joiner", "device", countingBytes(0, Challenge.NONCE_SIZE))
+        val honest = AdmissionProof.signV2(victim, null, "room", GENERATOR_KEY, null, "host", "joiner", "device", countingBytes(0, Challenge.NONCE_SIZE))
         val layout = honest.wire.copyOfRange(0, honest.wire.size - Layout.SIGNATURE_SIZE)
         // Contexts a peer might talk the app into, each trying to make the signed bytes open with kuilt's header.
         val header = layout.copyOfRange(0, 2 + "kuilt/admit-proof".length + 1).decodeToString()

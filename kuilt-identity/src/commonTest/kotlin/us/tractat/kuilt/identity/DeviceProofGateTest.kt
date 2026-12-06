@@ -434,21 +434,24 @@ class DeviceProofGateTest {
     }
 
     @Test
-    fun v1DeviceProofStillAccepted() = runTest {
-        // A version 1 proof as every build since device proofs writes it, encoded here by hand, not by
-        // DeviceProof.sign. The device is valid in G and the server holds G: a v1 proof claims no
-        // persona, so it proves the key alone, and there is no persona to judge.
+    fun v1DeviceProofIsRefused() = runTest {
+        // A version 1 proof as builds before protocol 17 wrote it, encoded here by hand: this build
+        // writes version 2 alone and reads nothing else (personas Task 10.1). The device is valid in
+        // G and the server holds G, so the version is the only thing that can refuse it.
         val rig = rig()
         val world = rig.personaWorld()
         rig.admit(world.g)
         val fields = listOf(DEVICE_KEY.compressedPoint(), AUDIENCE.encodeToByteArray(), RESOURCE.encodeToByteArray(), rig.nonces.issue(), byteArrayOf())
         val v1 = StatementCodec.signed(fakeDeviceKey(DEVICE), Layout.encode(TAG, 1, fields))
         val verdict = rig.verify(v1, rig.pass())
-        assertEquals(1, v1[VERSION_OFFSET].toInt(), "the rig: a version 1 layout")
-        assertEquals(rig.proven(GrantVerdict.Valid), verdict, "proven, with its pass, as itself")
-        assertFailsWith<IllegalArgumentException>("no claim to judge") {
-            rig.gate.judgePersona(assertIs<DeviceProofVerdict.Proven>(verdict), world.g.all, rig.now())
-        }
+        // The control: the same device, nonce served the same way, signing as this build does.
+        val v2 = DeviceProof.sign(fakeDeviceKey(DEVICE), AUDIENCE, RESOURCE, rig.nonces.issue()).wire
+        val control = rig.verify(v2, rig.pass())
+        assertAll(
+            { assertEquals(1, v1[VERSION_OFFSET].toInt(), "the rig: a version 1 layout") },
+            { assertEquals(DeviceProofVerdict.Malformed, verdict, "a version 1 proof does not decode") },
+            { assertEquals(rig.proven(GrantVerdict.Valid), control, "the control: version 2 is proven, with its pass, as itself") },
+        )
     }
 
     @Test

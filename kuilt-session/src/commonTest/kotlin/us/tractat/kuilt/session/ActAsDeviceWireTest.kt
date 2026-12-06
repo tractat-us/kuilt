@@ -25,8 +25,10 @@ import kotlin.time.Instant
  * persona could join (personas Task 5.2), `0c` once a host proved its persona in the Welcome
  * (personas Task 5.3), `0d` once that Welcome's signature covered what travels beside it
  * (personas Task 5.5), `0e` once a hub link carried a persona's graph (personas Task 7.2), `0f` once
- * a hub could tell a persona dialer to back off (Task 7.2, part two), and is `10` since a hub room can
- * present its chosen id (#3954): changes to the hub's wire, not to this exchange. Version 11 also challenges a current joiner
+ * a hub could tell a persona dialer to back off (Task 7.2, part two), `10` once a hub room could
+ * present its chosen id (#3954): changes to the hub's wire, not to this exchange. It is `11` since
+ * version 1 of the challenge, the proof and the device proof was dropped (personas Task 10.1), which
+ * changes none of these frames but that byte. Version 11 also challenges a current joiner
  * with a version-2 challenge, and has it answer with a version-2 proof: each frame's version byte is `02`, and each ends with the fields
  * version 2 adds, absent here, since this host and joiner act as devices and the joiner's Hello named no
  * room. Version 12 signs the direct Welcome: it ends with `hostWelcome`, a `kuilt/welcome` statement
@@ -35,7 +37,7 @@ import kotlin.time.Instant
  * peer id, and the SHA-256 of the pass beside it, all drawn from random bytes but the two empties. It carries no
  * persona statements, since this host acts as its device. The host's intro is unchanged, byte for byte
  * outside the random bytes. The joiner's frames of the version-10 build are kept as
- * `PersonaAdmissionTest`'s recording, which a current host still admits.
+ * `PersonaAdmissionTest`'s recording, which a current host refuses.
  */
 class ActAsDeviceWireTest {
     private val clock = { Instant.fromEpochMilliseconds(1_000L) }
@@ -64,7 +66,7 @@ class ActAsDeviceWireTest {
         val MAINS_FRAMES: List<String> = listOf(
             "joiner " +
                 "619f6568656c6c6fbf6b646973706c61794e616d6563426f626973657373696f6e496466706565722d32686465766963" +
-                "6549646870686f6e652d34316f70726f746f636f6c56657273696f6e10636b657978396469643a6b65793a7a446e6165" +
+                "6549646870686f6e652d34316f70726f746f636f6c56657273696f6e11636b657978396469643a6b65793a7a446e6165" +
                 "5478666e44345646594c4d634359695a413338784452316b4859336d457474376b6f6b3946525568433937586b6a6f69" +
                 "6e65724e6f6e636550................................ffff",
             "host>peer-2 " +

@@ -19,6 +19,7 @@ import us.tractat.kuilt.identity.test.fakeKeyStore
 import us.tractat.kuilt.liveness.HeartbeatConfig
 import us.tractat.kuilt.liveness.HeartbeatPartitionDetector
 import us.tractat.kuilt.session.ActAs
+import us.tractat.kuilt.session.signedBy
 import us.tractat.kuilt.session.AdoptRole
 import us.tractat.kuilt.session.FailureReason
 import us.tractat.kuilt.session.MembershipEvent
@@ -85,8 +86,8 @@ class ResumeRefusalReportingTest {
         }
 
         suspend fun challenge(hello: AdmitMessage.Hello) {
-            val signed = Challenge.sign(
-                fakeDeviceKey(0), roomId.value, hostId.value, joinerId.value,
+            val signed = Challenge.signV2(
+                fakeDeviceKey(0), null, roomId.value, null, hostId.value, joinerId.value,
                 assertNotNull(hello.joinerNonce), ByteArray(Challenge.NONCE_SIZE) { 3 },
             )
             fromHost(AdmitMessage.Challenge(signed.wire))
@@ -94,7 +95,10 @@ class ResumeRefusalReportingTest {
 
         suspend fun admit(hello: AdmitMessage.Hello) {
             challenge(hello)
-            fromHost(AdmitMessage.Welcome(joinerId.value, "Joiner", "s", fakeDidKey(1), roomId = roomId.value, answers = hello.joinerNonce, membership = "membership-1"))
+            fromHost(
+                AdmitMessage.Welcome(joinerId.value, "Joiner", "s", fakeDidKey(1), roomId = roomId.value, answers = hello.joinerNonce, membership = "membership-1")
+                    .signedBy(fakeDeviceKey(0), roomId.value, ByteArray(Challenge.NONCE_SIZE) { 3 }),
+            )
             fromHost(AdmitMessage.Welcome(hostId.value, "Host", hostId.value, fakeDeviceKey(0).id))
         }
 

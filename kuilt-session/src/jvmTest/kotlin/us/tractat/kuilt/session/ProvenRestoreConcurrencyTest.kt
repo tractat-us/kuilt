@@ -37,8 +37,10 @@ import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.SeamState
 import us.tractat.kuilt.core.Swatch
 import us.tractat.kuilt.identity.DeviceKey
+import us.tractat.kuilt.identity.Challenge
 import us.tractat.kuilt.identity.DidKey
 import us.tractat.kuilt.identity.RevocationList
+import us.tractat.kuilt.identity.test.fakeDidKey
 import us.tractat.kuilt.identity.test.fakeKeyStore
 import us.tractat.kuilt.identity.test.fakePersonaCache
 import us.tractat.kuilt.liveness.HeartbeatConfig
@@ -930,7 +932,7 @@ class ProvenRestoreConcurrencyTest {
                         // Settle the round honestly: the host challenges the latest Hello, the joiner
                         // answers, and the host's Welcome closes the flight.
                         val proofs = rig.proofCount.value
-                        rig.inbound.send(Swatch(AdmitMessage.encode(handChallenge(rig.hellos.value.last(), joiner, host)), sender = host))
+                        rig.inbound.send(Swatch(AdmitMessage.encode(handChallenge(rig.hellos.value.last(), joiner, host, roomId = "room-1")), sender = host))
                         stage.at("round $round: the joiner answers the challenge") { rig.snapshot() }
                         rig.proofCount.first { it > proofs }
                         rig.inbound.send(Swatch(AdmitMessage.encode(rig.restoredWelcome(rig.hellos.value.last())), sender = host))
@@ -1077,7 +1079,7 @@ class ProvenRestoreConcurrencyTest {
                             call
                         }
                         val proofs = rig.proofCount.value
-                        rig.inbound.send(Swatch(AdmitMessage.encode(handChallenge(rig.hellos.value.last(), joiner, host)), sender = host))
+                        rig.inbound.send(Swatch(AdmitMessage.encode(handChallenge(rig.hellos.value.last(), joiner, host, roomId = "room-1")), sender = host))
                         sent++
                         stage.at("round $round: the joiner answers the challenge") { rig.snapshot() }
                         rig.proofCount.first { it > proofs }
@@ -1176,26 +1178,26 @@ class ProvenRestoreConcurrencyTest {
          * membership the joiner was admitted under (#3215). Answering a Hello older than the latest,
          * it is the stale copy.
          */
-        fun restoredWelcome(hello: AdmitMessage.Hello) = AdmitMessage.Welcome(
+        suspend fun restoredWelcome(hello: AdmitMessage.Hello, returnKind: ReturnKind? = ReturnKind.Restored) = AdmitMessage.Welcome(
             assignedPeerId = joiner.value,
             displayName = "joiner",
             sessionId = joiner.value,
-            key = TEST_KEY_A,
+            key = fakeDidKey(0),
             roomId = "room-1",
-            returnKind = ReturnKind.Restored,
+            returnKind = returnKind,
             answers = hello.joinerNonce,
             membership = "membership-1",
-        )
+        ).signedBy(TEST_DEVICE_B, "room-1", ByteArray(Challenge.NONCE_SIZE) { 7 })
 
         /** The host challenges the joiner's broadcast Hello and admits it. */
         suspend fun admit(stage: StageTracker) {
             room.start()
             stage.at("setup: the joiner says Hello") { snapshot() }
             val hello = hellos.first { it.isNotEmpty() }.first()
-            inbound.send(Swatch(AdmitMessage.encode(handChallenge(hello, joiner, host)), sender = host))
+            inbound.send(Swatch(AdmitMessage.encode(handChallenge(hello, joiner, host, roomId = "room-1")), sender = host))
             stage.at("setup: the joiner answers the challenge") { snapshot() }
             proofCount.first { it > 0 }
-            inbound.send(Swatch(AdmitMessage.encode(restoredWelcome(hello).copy(returnKind = null)), sender = host))
+            inbound.send(Swatch(AdmitMessage.encode(restoredWelcome(hello, returnKind = null)), sender = host))
             stage.at("setup: the joiner is admitted") { snapshot() }
             framesHandled.first { it >= 2 }
             checkNotNull(room.roomId.value) { "the joiner was admitted" }

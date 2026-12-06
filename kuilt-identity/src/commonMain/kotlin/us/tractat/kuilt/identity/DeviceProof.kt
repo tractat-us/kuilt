@@ -34,18 +34,16 @@ package us.tractat.kuilt.identity
  * and two proofs are equal when their wire bytes are. The arrays it hands out are copies.
  *
  * ```
- * Layout tag "kuilt/device-proof", version 1, five fields in this order:
+ * Layout tag "kuilt/device-proof", version 2, six fields in this order:
  *   subject key (33-byte compressed point) ‖ audience (UTF-8) ‖ resource (UTF-8) ‖
- *   server nonce (as served, at least one byte) ‖ channel binding (reserved: always empty)
- *
- * Version 2, six fields: version 1's five in the same order, then
+ *   server nonce (as served, at least one byte) ‖ channel binding (reserved: always empty) ‖
  *   persona (the 32-byte hash its PersonaId spells, or empty for none)
  * ```
  *
- * [sign] writes version 1 for a device dialling as itself, which every build since device proofs
- * reads, and version 2 only for a persona, so a server not yet upgraded still reads every proof a
- * device makes as itself. [decode] reads both, and a version 2 proof with an empty persona field is
- * a device dialling as itself, as version 1 is.
+ * [sign] writes version 2 for every proof, with an empty persona field for a device dialling as
+ * itself, and [decode] reads only version 2. Version 1, the first five fields alone, was what builds
+ * before protocol 17 signed for a device dialling as itself; this one neither writes nor reads it
+ * (personas Task 10.1), so a server never takes a proof that signs no persona field.
  *
  * **It is a kuilt statement, not an app signature.** [signApp] refuses every `kuilt` context, so a
  * proof under an app context would be one any app's own [signApp] call could mint. The `kuilt/`
@@ -115,11 +113,7 @@ public class DeviceProof internal constructor(
     public companion object {
         private const val TAG = "kuilt/device-proof"
 
-        /** The version [sign] writes for a device dialling as itself, and every build since device proofs reads. */
-        private const val VERSION_1 = 1
-        private const val FIELD_COUNT_1 = 5
-
-        /** The version [sign] writes for a device dialling as a persona: version 1's fields and the persona. */
+        /** The version [sign] writes, and the only one [decode] reads. */
         private const val VERSION_2 = 2
         private const val FIELD_COUNT_2 = 6
         private const val NONCE_FIELD = 3
@@ -139,12 +133,11 @@ public class DeviceProof internal constructor(
          * @throws IllegalStateException when [device] cannot sign here.
          */
         public suspend fun sign(device: DeviceKey, audience: String, resource: String, nonce: ByteArray): DeviceProof =
-            signLayout(device, Layout.encode(TAG, VERSION_1, commonFields(device, audience, resource, nonce)))
+            signLayout(device, Layout.encode(TAG, VERSION_2, commonFields(device, audience, resource, nonce) + NO_PERSONA))
 
         /**
          * The proof [device] signs to answer [nonce] from the server at [audience], for [resource],
-         * dialling as one of [persona]'s devices: a version 2 proof, which signs [persona] with the
-         * rest. [device] is the persona device key the persona's graph endorses
+         * dialling as one of [persona]'s devices, which signs [persona] with the rest. [device] is the persona device key the persona's graph endorses
          * ([PersonaDeviceKey]); a server proves the persona only while its graph holds that key
          * [valid][PersonaGraph.isValid].
          *
@@ -157,7 +150,7 @@ public class DeviceProof internal constructor(
         public suspend fun sign(device: DeviceKey, audience: String, resource: String, nonce: ByteArray, persona: PersonaId): DeviceProof =
             signLayout(device, Layout.encode(TAG, VERSION_2, commonFields(device, audience, resource, nonce) + persona.hashBytes()))
 
-        /** The five fields version 1 and version 2 share, in order. */
+        /** The five fields before the persona, in order. */
         private fun commonFields(device: DeviceKey, audience: String, resource: String, nonce: ByteArray): List<ByteArray> {
             require(nonce.isNotEmpty()) { "a device proof's nonce is empty" }
             return listOf(
@@ -174,29 +167,25 @@ public class DeviceProof internal constructor(
             checkNotNull(decode(StatementCodec.signed(device, layout))) { "kuilt-identity: a device proof just signed does not decode" }
 
         /**
-         * The proof [wire] holds, or `null` when [wire] is not a version 1 or version 2
-         * `kuilt/device-proof` layout followed by 64 bytes. Checks the layout and every field's form
-         * — the key's syntax, well-formed UTF-8, a nonce of at least one byte, an empty channel
-         * binding, a persona field of 32 bytes or none — but not the signature: that is
+         * The proof [wire] holds, or `null` when [wire] is not a version 2 `kuilt/device-proof`
+         * layout followed by 64 bytes: a version 1 proof is `null` too. Checks the layout and every
+         * field's form — the key's syntax, well-formed UTF-8, a nonce of at least one byte, an empty
+         * channel binding, a persona field of 32 bytes or none — but not the signature: that is
          * [isSignedBySubject]. Never throws.
          */
         public fun decode(wire: ByteArray): DeviceProof? {
             // One copy, taken first: what is parsed is what is kept, whatever the caller does to [wire] after.
             val bytes = wire.copyOf()
             val (layout, _) = Layout.split(bytes) ?: return null
-            val fields = Layout.decode(layout, TAG, VERSION_2, FIELD_COUNT_2)
-                ?: Layout.decode(layout, TAG, VERSION_1, FIELD_COUNT_1)
-                ?: return null
+            val fields = Layout.decode(layout, TAG, VERSION_2, FIELD_COUNT_2) ?: return null
             val (subject, audience, resource) = fields
             val nonce = fields[NONCE_FIELD]
             if (nonce.isEmpty() || fields[CHANNEL_BINDING_FIELD].isNotEmpty()) return null
-            val persona = when (val named = fields.getOrNull(PERSONA_FIELD)) {
-                null -> null
-                else -> when (named.size) {
-                    0 -> null
-                    StatementHash.SIZE -> PersonaId.of(StatementHash(named))
-                    else -> return null
-                }
+            val named = fields[PERSONA_FIELD]
+            val persona = when (named.size) {
+                0 -> null
+                StatementHash.SIZE -> PersonaId.of(StatementHash(named))
+                else -> return null
             }
             return DeviceProof(
                 subject = StatementCodec.keyOrNull(subject) ?: return null,
@@ -209,5 +198,8 @@ public class DeviceProof internal constructor(
         }
 
         private val NO_CHANNEL_BINDING = ByteArray(0)
+
+        /** The persona field of a device dialling as itself. */
+        private val NO_PERSONA = ByteArray(0)
     }
 }

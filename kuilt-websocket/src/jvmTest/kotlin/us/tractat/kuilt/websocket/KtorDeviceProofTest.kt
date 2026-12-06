@@ -32,6 +32,7 @@ import us.tractat.kuilt.identity.DeviceProofGate
 import us.tractat.kuilt.identity.DeviceProofVerdict
 import us.tractat.kuilt.identity.DidKey
 import us.tractat.kuilt.identity.Grant
+import us.tractat.kuilt.identity.IdentityInternalApi
 import us.tractat.kuilt.identity.GrantScope
 import us.tractat.kuilt.identity.InMemoryDeviceKeyStore
 import us.tractat.kuilt.identity.PersonaCache
@@ -125,6 +126,30 @@ class KtorDeviceProofTest {
             } finally {
                 scope.cancel()
             }
+        }
+
+    /**
+     * A version-1 device proof, the form every build before protocol 17 signed for a device dialling
+     * as itself, is refused `Malformed` (personas Task 10.1), on a fresh nonce and under a good
+     * signature. The control is the same device's proof as this build signs it, version 2, proven.
+     */
+    @Test
+    fun aVersion1ProofIsMalformed() =
+        testApplication {
+            val server = Server.create()
+            routing {
+                deviceProofNonce(server.gate)
+                get(BOARD_PATH) { call.respondText(call.deviceProof(server.gate, server.wall).toString()) }
+            }
+            val device = DeviceKey.generate()
+            suspend fun get(proof: ByteArray): String =
+                client.get("$BOARD_PATH?$PROOF_QUERY_PARAM=${WIRE_BASE64.encode(proof).encodeURLParameter()}").bodyAsText()
+            val v1 = get(legacyV1DeviceProof(device, AUDIENCE, BOARD_PATH, server.fetchNonce(client)))
+            val current = get(DeviceProof.sign(device, AUDIENCE, BOARD_PATH, server.fetchNonce(client)).wire)
+            assertAll(
+                { assertEquals("Malformed", v1, "a version-1 proof") },
+                { assertEquals("Proven(key=${device.id.value}, pass=null)", current, "control: this build's proof") },
+            )
         }
 
     /**
@@ -436,4 +461,19 @@ class KtorDeviceProofTest {
         val HUB_ID = PeerId("hub")
         val CLIENT_ID = PeerId("client")
     }
+}
+
+/**
+ * The version-1 device proof [device] signs, as every build before protocol 17 wrote it for a device
+ * dialling as itself, built here byte by byte: this build no longer writes version 1 (personas Task
+ * 10.1). The layout is a `u16`-prefixed "kuilt/device-proof", version 1, then five `u16`-prefixed
+ * fields: subject key, audience, resource, nonce, an empty channel binding; then the signature.
+ */
+@OptIn(IdentityInternalApi::class)
+private suspend fun legacyV1DeviceProof(device: DeviceKey, audience: String, resource: String, nonce: ByteArray): ByteArray {
+    fun u16(size: Int) = byteArrayOf((size ushr 8).toByte(), size.toByte())
+    val tag = "kuilt/device-proof".encodeToByteArray()
+    val fields = listOf(device.id.compressedPoint(), audience.encodeToByteArray(), resource.encodeToByteArray(), nonce, ByteArray(0))
+    val layout = fields.fold(u16(tag.size) + tag + byteArrayOf(1)) { acc, field -> acc + u16(field.size) + field }
+    return layout + device.sign(layout)
 }

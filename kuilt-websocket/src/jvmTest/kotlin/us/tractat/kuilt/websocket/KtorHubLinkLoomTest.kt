@@ -371,12 +371,13 @@ class KtorHubLinkLoomTest {
         }
 
     /**
-     * A device dialling with part one's dialer, a version 1 proof and no first frame, is still let in
-     * by the hub that proves personas, as the device, beside a persona link from another device. So
-     * is a device dial through the new loom.
+     * A device dialling with part one's dialer, which sends no first frame and, since protocol 17, a
+     * version 2 proof naming no persona (personas Task 10.1), is let in by the hub that proves
+     * personas, as the device, beside a persona link from another device. So is a device dial through
+     * the new loom. `KtorDeviceProofTest` covers the version 1 proof this dialer once sent.
      */
     @Test
-    fun v1DialerStillAdmittedAsDevice() =
+    fun partOnesDialerIsAdmittedAsDevice() =
         testApplication {
             val rig = Rig.create(this)
             val old = rig.phone()
@@ -387,8 +388,8 @@ class KtorHubLinkLoomTest {
             try {
                 val dialer = DeviceProofDialer(old.store, rig.serverKey, ROOM) { rig.fetchNonce(old.http) }
                 val oldId = KeyedPeerId(old.store.deviceKey().id, LABEL).peerId
-                val v1 = KtorMeshClientLoom(old.http, rig.dispatcher, oldId, Random(3L), weft = { dialer.dialContext(HUB_URL) })
-                withTimeout(TIMEOUT) { v1.weave(rig.rendezvous(HUB_URL)) }
+                val partOne = KtorMeshClientLoom(old.http, rig.dispatcher, oldId, Random(3L), weft = { dialer.dialContext(HUB_URL) })
+                withTimeout(TIMEOUT) { partOne.weave(rig.rendezvous(HUB_URL)) }
                 val asDevice = new.loom(rig, HUB_URL) { it.hubDialContext(HUB_URL, ActAs.Device, LABEL) }
                 withTimeout(TIMEOUT) { asDevice.weave(rig.rendezvous(HUB_URL)) }
                 val newId = KeyedPeerId(new.store.deviceKey().id, LABEL).peerId
@@ -396,7 +397,7 @@ class KtorHubLinkLoomTest {
                 val oldKey = old.store.deviceKey().id
                 val newKey = new.store.deviceKey().id
                 assertAll(
-                    { assertEquals(Principal(oldKey.value), roster[oldId], "the v1 dial is the device, byte for byte") },
+                    { assertEquals(Principal(oldKey.value), roster[oldId], "part one's dial is the device, byte for byte") },
                     { assertEquals(Principal(newKey.value), roster[newId], "and so is a device dial on the new loom") },
                 )
             } finally {

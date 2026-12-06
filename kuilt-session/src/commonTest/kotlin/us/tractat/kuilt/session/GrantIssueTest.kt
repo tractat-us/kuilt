@@ -656,9 +656,11 @@ class GrantIssueTest {
         // to Bob, then hands him a pass under that key. Only the host's renewals count.
         val bobsHello = board.sent(from = bob).filterIsInstance<AdmitMessage.Hello>().last()
         val carolDevice = fakeDeviceKey(9)
-        val stray = Challenge.sign(
+        val stray = Challenge.signV2(
             carolDevice,
+            null,
             KEY_SEAT_ROOM.value,
+            null,
             hostPeerId = carol.value,
             joinerPeerId = bob.value,
             joinerNonce = assertNotNull(bobsHello.joinerNonce),

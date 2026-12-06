@@ -7,9 +7,11 @@ import kotlinx.coroutines.test.runTest
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.identity.Challenge
 import us.tractat.kuilt.identity.HostWelcome
+import us.tractat.kuilt.identity.test.fakeDeviceKey
 import us.tractat.kuilt.identity.test.fakeKeyStore
 import us.tractat.kuilt.session.admit.AdmitMessage
 import us.tractat.kuilt.session.admit.KeyAdmission
+import us.tractat.kuilt.session.admit.RejectCode
 import us.tractat.kuilt.session.admit.ReturnKind
 import us.tractat.kuilt.test.assertAll
 import kotlin.test.Test
@@ -20,11 +22,11 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
- * Spec § Crypto agility A9 (personas Task 5.5): a host signs a v13 joiner's direct `Welcome` as
+ * Spec § Crypto agility A9 (personas Task 5.5): a host signs a joiner's direct `Welcome` as
  * [HostWelcome] version 2, whose signature covers what travels beside it — the membership, the return
  * kind, the previous peer id and the pass, by digest — so none can be rewritten, stripped or swapped
- * on the path without the joiner refusing it ([KeyAdmission.checkWelcome]). A v12 joiner still gets
- * version 1, the only one it reads.
+ * on the path without the joiner refusing it ([KeyAdmission.checkWelcome]). Since protocol 17 it signs
+ * no version 1 (personas Task 10.1).
  */
 class WelcomeV2Test {
     private val bob = PeerId("bob")
@@ -32,7 +34,7 @@ class WelcomeV2Test {
     private val scheme = fakeKeyStore(HOST_DEVICE).keyScheme
 
     /**
-     * An admission and a return, each as a v13 joiner hears it. Each signed welcome is version 2 and
+     * An admission and a return, each as a current joiner hears it. Each signed welcome is version 2 and
      * carries the very membership, return kind, previous peer id and pass its `Welcome` does, and the
      * joiner accepts each.
      */
@@ -116,32 +118,38 @@ class WelcomeV2Test {
         )
     }
 
-    /** A v12 joiner's direct `Welcome` is still signed as version 1, which is all it reads; the control is a v13 joiner's. */
+    /**
+     * A v12 joiner, which reads only a version-1 signed `Welcome`, is refused before it is challenged
+     * (personas Task 10.1): this host signs no version-1 `Welcome`. The control is a current joiner,
+     * challenged and sent version 2.
+     */
     @Test
-    fun v12JoinerStillGetsVersion1() = runTest {
+    fun aV12JoinerIsRefused() = runTest {
         val host = rawHost(joiners = setOf(bob, dave))
-        val old = admitted(host, bob, nonce = 1, version = 12)
+        host.say(bob, host.hello(bob.value, TEST_DEVICE_A.id, 1).copy(protocolVersion = 12))
         val current = admitted(host, dave, nonce = 2)
         host.room.leave()
         assertAll(
-            { assertEquals(1, signedOf(old.welcome).version, "version 1 for a v12 joiner") },
-            { assertNull(signedOf(old.welcome).membership, "signing nothing beside it") },
-            { assertEquals(2, signedOf(current.welcome).version, "control: version 2 for a v13 joiner") },
+            { assertEquals(listOf(RejectCode.ProtocolMismatch), host.rejectsTo(bob).map { it.code }, "a v12 Hello is refused") },
+            { assertNull(host.challengesTo(bob).lastOrNull(), "and not challenged") },
+            { assertEquals(2, signedOf(current.welcome).version, "control: version 2 for a current joiner") },
         )
     }
 
     /**
-     * A 13→12 downgrade on the path: the protocol version is not signed, so a v13 joiner's Hello
-     * rewritten to 12 draws a version-1 signed welcome, which its v13 check refuses. The control is
-     * the v13 joiner's own version-2 welcome.
+     * A downgrade on the path: the protocol version is not signed, so a rewritten Hello could once
+     * draw a version-1 signed welcome. This host no longer signs one, and a current joiner refuses one
+     * all the same, signed here by the challenge key over the exchange it answered. The control is the
+     * joiner's own version-2 welcome.
      */
     @Test
-    fun aVersionOneWelcomeIsRefusedByAV13Joiner() = runTest {
-        val host = rawHost(joiners = setOf(bob, dave))
-        val downgraded = admitted(host, bob, nonce = 1, version = 12)
-        val current = admitted(host, dave, nonce = 2)
+    fun aVersionOneWelcomeIsRefusedByACurrentJoiner() = runTest {
+        val host = rawHost(joiners = setOf(bob))
+        val current = admitted(host, bob, nonce = 1)
         host.room.leave()
-        val refused = refusal(downgraded, downgraded.welcome)
+        val c = current.challenge
+        val versionOne = HostWelcome.sign(fakeDeviceKey(HOST_DEVICE), c.roomId, current.joiner, null, null, c.joinerNonce, c.hostNonce).wire
+        val refused = refusal(current, current.welcome.copy(hostWelcome = versionOne))
         val taken = refusal(current, current.welcome)
         assertAll(
             { assertEquals("it is signed as version 1, not the version 2 this joiner asked for", refused) },
@@ -159,11 +167,9 @@ class WelcomeV2Test {
         from: PeerId,
         nonce: Byte,
         grants: List<us.tractat.kuilt.identity.Grant> = emptyList(),
-        version: Int? = null,
     ): Heard {
         val device = TEST_DEVICE_A
-        val hello = host.hello(from.value, device.id, nonce).let { if (version == null) it else it.copy(protocolVersion = version) }
-        host.say(from, hello)
+        host.say(from, host.hello(from.value, device.id, nonce))
         val challenge = assertNotNull(host.challengesTo(from).lastOrNull(), "rig: ${from.value}'s Hello drew a challenge")
         host.say(from, host.proof(challenge, device, from, grants))
         val welcome = assertNotNull(

@@ -86,16 +86,21 @@ class PersonaAdmissionTest {
         j.room.leave()
     }
 
-    /** A device joiner still answers a version-1 host, which signs no target (Decided 30): F4 is not enforced against it. */
+    /**
+     * A device joiner refuses a version-1 challenge, which signs no target (personas Task 10.1): an
+     * attacker who rewrote its Hello's version downward could otherwise draw one, so F4 is now
+     * enforced for a device too. The control, a version-2 challenge echoing its target, is answered.
+     */
     @Test
-    fun deviceJoinerAnswersAVersionOneChallenge() = runTest {
+    fun deviceJoinerRefusesAVersionOneChallenge() = runTest {
         val j = challengedJoiner(ActAs.Device, roomKey = "room-A")
         j.challenge(version = 1, target = null, nonce = 1)
-        val proof = j.lastProof()
+        val toV1 = j.proofs()
+        j.challenge(version = 2, target = "room-A", nonce = 2)
         assertAll(
-            { assertEquals(1, j.proofs(), "the version-1 challenge drew a proof") },
-            { assertEquals(1, AdmissionProof.decode(proof.statement)?.version, "a version-1 proof, the one an old host reads") },
-            { assertTrue(proof.personaStatements.isEmpty(), "and no persona statements") },
+            { assertEquals(0, toV1, "the version-1 challenge drew no proof") },
+            { assertEquals(1, j.proofs(), "control: the version-2 challenge drew one") },
+            { assertEquals(2, AdmissionProof.decode(j.lastProof().statement)?.version, "control: a version-2 proof") },
         )
         j.room.leave()
     }
@@ -418,41 +423,37 @@ class PersonaAdmissionTest {
     // ── An older joiner, replayed ─────────────────────────────────────────────
 
     /**
-     * A device joiner of protocol 10, and of protocol 9, is
-     * admitted by this host: its Hello is replayed byte for byte from a recording of that build, the
-     * host challenges it with version 1, the only one it reads, and the proof it answers with is the
-     * version-1 proof that build signs, matched byte for byte against the same recording.
+     * A device joiner of protocol 9, 10 or 16 is refused [RejectCode.ProtocolMismatch] before it is
+     * challenged (personas Task 10.1): each answers a version-1 challenge, which this build no longer
+     * signs or reads. Its Hello is replayed byte for byte from a recording of the protocol-10 build,
+     * with the version byte changed. The control is the same recording declaring 17, which is
+     * challenged with version 2.
      *
-     * The recording is [RECORDED_HELLO] and [RECORDED_PROOF]: the joiner's two frames of
-     * `ActAsDeviceWireTest`'s capture as it stood before this change (a `..` is a byte drawn from the
-     * random source). The proof's nonce is the host's, fresh each run, so it cannot be replayed as
-     * bytes; it is signed the way that build signed it and then held to the recording.
+     * The recording is [RECORDED_HELLO]: the joiner's first frame of `ActAsDeviceWireTest`'s capture
+     * as it stood at protocol 10 (a `..` is a byte drawn from the random source).
      */
     @Test
-    fun v9DeviceJoinerIsAdmittedByThisHost() = runTest {
-        for (version in listOf("09", "0a")) {
+    fun anOlderDeviceJoinerIsRefused() = runTest {
+        suspend fun replayed(version: String): AdmitMessage {
             val loom = InMemoryLoom()
             val host = SeamHostRoomFactory(loom, backgroundScope, clock, fakeKeyStore(40), actAs = { ActAs.Device })
                 .host(Pattern("wire"), memberName = "Alice", roomId = RoomId("room-wire"), admission = open)
             val raw = loom.join(InMemoryTag("wire"))
             val hello = RECORDED_HELLO.replace("56657273696f6e0a", "56657273696f6e$version").replace("..", "00")
             raw.broadcast(hello.hexToByteArray())
-            val swatch = raw.incoming.first { AdmitMessage.decode(it.toByteArray()) is AdmitMessage.Challenge }
-            val challenge = assertNotNull(Challenge.decode((AdmitMessage.decode(swatch.toByteArray()) as AdmitMessage.Challenge).statement))
-            val proof = AdmissionProof.sign(fakeDeviceKey(41), challenge.roomId, challenge.hostKey, "peer-1", "peer-2", "phone-41", challenge.hostNonce)
-            val proofFrame = AdmitMessage.encode(AdmitMessage.Proof(proof.wire)).toHexString()
-            raw.sendTo(PeerId("peer-1"), proofFrame.hexToByteArray())
-            val admitted = host.roster.first { it.size == 1 }.single()
-            assertAll(
-                { assertEquals(1, challenge.version, "v$version: challenged with version 1") },
-                { assertTrue(proofFrame.matches(RECORDED_PROOF), "v$version: the proof is the recorded build's, byte for byte:\n$RECORDED_PROOF\n$proofFrame") },
-                { assertEquals(fakeDeviceKey(41).id, admitted.key, "v$version: admitted under its device key") },
-                { assertNull(admitted.persona, "v$version: with no persona") },
-                { assertEquals("phone-41", admitted.identity.deviceId, "v$version: and the device id it signed") },
-            )
+            val answer = raw.incoming.first { AdmitMessage.decode(it.toByteArray()).let { m -> m is AdmitMessage.Challenge || m is AdmitMessage.Reject } }
             raw.close()
             host.leave()
+            return assertNotNull(AdmitMessage.decode(answer.toByteArray()))
         }
+        val older = listOf("09", "0a", "10").associateWith { replayed(it) }
+        val current = replayed("11")
+        assertAll(
+            *older.map { (version, answer) ->
+                { assertEquals(RejectCode.ProtocolMismatch, (answer as? AdmitMessage.Reject)?.code, "0x$version: refused, not challenged") }
+            }.toTypedArray(),
+            { assertEquals(2, (current as? AdmitMessage.Challenge)?.let { Challenge.decode(it.statement) }?.version, "control: 17 is challenged with version 2") },
+        )
     }
 
     // ── Rigs ──────────────────────────────────────────────────────────────────
@@ -542,11 +543,11 @@ class PersonaAdmissionTest {
             val joinerNonce = checkNotNull(hello.joinerNonce)
             val hostNonce = ByteArray(Challenge.NONCE_SIZE) { nonce }
             val statement = if (version == 1) {
-                Challenge.sign(TEST_DEVICE_B, "", KEY_SEAT_HOST.value, bob.value, joinerNonce, hostNonce)
+                legacyV1Challenge(TEST_DEVICE_B, "", KEY_SEAT_HOST.value, bob.value, joinerNonce, hostNonce)
             } else {
-                Challenge.signV2(TEST_DEVICE_B, null, "", target?.let { checkNotNull(EchoedTarget.ofOrNull(it)) }, KEY_SEAT_HOST.value, bob.value, joinerNonce, hostNonce)
+                Challenge.signV2(TEST_DEVICE_B, null, "", target?.let { checkNotNull(EchoedTarget.ofOrNull(it)) }, KEY_SEAT_HOST.value, bob.value, joinerNonce, hostNonce).wire
             }
-            board.inject(KEY_SEAT_HOST, bob, AdmitMessage.Challenge(statement.wire))
+            board.inject(KEY_SEAT_HOST, bob, AdmitMessage.Challenge(statement))
             test.testScheduler.runCurrent()
         }
 
@@ -582,16 +583,5 @@ class PersonaAdmissionTest {
                 "6549646870686f6e652d34316f70726f746f636f6c56657273696f6e0a636b657978396469643a6b65793a7a446e6165" +
                 "5478666e44345646594c4d634359695a413338784452316b4859336d457474376b6f6b3946525568433937586b6a6f69" +
                 "6e65724e6f6e636550................................ffff"
-
-        /** The proof that build answered the challenge with, a version-1 `kuilt/admit-proof`. */
-        const val RECORDED_PROOF: String =
-            "619f6570726f6f66bf6973746174656d656e7458b000116b75696c742f61646d69742d70726f6f66010009726f6f6d2d" +
-                "77697265002102f50d04496125a058f536333a4afebdc461a766e617d3e11b133bb7a12e1977ec0006706565722d3100" +
-                "06706565722d32000870686f6e652d34310010................................0000......................" +
-                "................................................................................................" +
-                "..........ffff"
-
-        /** Whether this hex matches [mask] wherever the mask is not `.`. */
-        fun String.matches(mask: String): Boolean = length == mask.length && indices.all { mask[it] == '.' || mask[it] == this[it] }
     }
 }

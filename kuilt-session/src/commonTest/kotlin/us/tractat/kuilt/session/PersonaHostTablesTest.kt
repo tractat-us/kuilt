@@ -33,7 +33,6 @@ import us.tractat.kuilt.session.admit.AdmissionPolicy
 import us.tractat.kuilt.session.admit.AdmitMessage
 import us.tractat.kuilt.session.admit.GrantTerms
 import us.tractat.kuilt.session.admit.HostAdmission
-import us.tractat.kuilt.session.admit.ProtocolVersion
 import us.tractat.kuilt.session.admit.RejectCode
 import us.tractat.kuilt.session.admit.ReturnKind
 import us.tractat.kuilt.store.InMemoryDurableStore
@@ -46,6 +45,7 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.hours
+import kotlin.time.Duration.Companion.milliseconds
 
 /**
  * A persona hosts (personas Task 5.5). A host acting as a persona issues its passes in the
@@ -176,19 +176,16 @@ class PersonaHostTablesTest {
 
     /**
      * A host acting as its device issues passes as itself, and only it honours them: another device's
-     * host vets the bearer. Its passes name a persona joiner's persona once the joiner declared 13,
-     * and its key at 12, which cannot keep a persona pass.
+     * host vets the bearer. Its passes name a persona joiner's persona.
      */
     @Test
     fun deviceHostKeepsPerDevicePasses() = runTest {
         val g = guestPersona()
-        val host = rawHost(joiners = setOf(bob, dave, erin), admission = admitting())
+        val host = rawHost(joiners = setOf(bob, dave), admission = admitting())
         host.admit(bob, TEST_DEVICE_A, nonce = 1)
         host.knockAs(dave, g.phone.key, g.id, g.proof(g.phone.key), nonce = 2)
-        host.knockAs(erin, g.laptop, g.id, g.proof(g.laptop), nonce = 3, version = 12)
         val toBob = host.passesTo(bob).last()
         val toDave = host.passesTo(dave).last()
-        val toErin = host.passesTo(erin).last()
         host.room.leave()
 
         val elsewhere = rawHost(joiners = setOf(bob), store = fakeKeyStore(HOST_DEVICE + 70), admission = refusingAll())
@@ -198,9 +195,8 @@ class PersonaHostTablesTest {
         assertAll(
             { assertEquals(GrantAuthority.Key(host.hostKey), toBob.issuer, "issued as the host's key") },
             { assertEquals(GrantSubject.Key(TEST_DEVICE_A.id), toBob.subject, "to Bob's key") },
-            { assertEquals(GrantSubject.Persona(g.id), toDave.subject, "to the persona of a v13 persona joiner") },
+            { assertEquals(GrantSubject.Persona(g.id), toDave.subject, "to the persona of a persona joiner") },
             { assertEquals(GrantAuthority.Key(host.hostKey), toDave.issuer, "still as the host's key") },
-            { assertEquals(GrantSubject.Key(g.laptop.id), toErin.subject, "to the key of a v12 persona joiner") },
             { assertNull(atAnotherDevice, "another device's host does not honour it") },
         )
     }
@@ -240,21 +236,20 @@ class PersonaHostTablesTest {
     /**
      * #4101's I3: a pass issued to a member admitted as a persona pins that persona in the host's
      * cache, so its entry, and any revocation in it, is never evicted while the pass may come back.
-     * That holds for the key pass a v12 joiner is issued too, whose subject names no persona. The
-     * cache here holds one entry; a second persona's member, admitted after, would otherwise push
+     * The cache here holds one entry; a second persona's member, admitted after, would otherwise push
      * the first out.
      */
     @Test
-    fun aPassToAPersonaMemberPinsItsPersonaEvenAsAKeyPass() = runTest {
+    fun aPassToAPersonaMemberPinsItsPersona() = runTest {
         val g = guestPersona()
         val other = guestPersona(device = 61, seed = 7)
         val personas = fakePersonaCache(bound = 1)
         val carol = PeerId("carol")
         val host = rawHost(joiners = setOf(erin, carol), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), personas))
-        host.knockAs(erin, g.laptop, g.id, g.proof(g.laptop), nonce = 1, version = 12)
+        host.knockAs(erin, g.laptop, g.id, g.proof(g.laptop), nonce = 1)
         host.knockAs(carol, other.phone.key, other.id, other.proof(other.phone.key), nonce = 2)
         assertAll(
-            { assertEquals(GrantSubject.Key(g.laptop.id), host.passesTo(erin).last().subject, "rig: Erin's pass names its key") },
+            { assertEquals(GrantSubject.Persona(g.id), host.passesTo(erin).last().subject, "rig: Erin's pass names its persona") },
             { assertNotNull(host.member(carol), "rig: the second persona's member was admitted") },
             { assertNotNull(personas.graph(g.id), "the persona Erin was passed as is still cached") },
         )
@@ -262,14 +257,13 @@ class PersonaHostTablesTest {
     }
 
     /**
-     * A v12 member admitted as a persona is passed back in on a pass naming its key, the only kind a
-     * v12 build keeps, and a v12 build comes back on it as its key alone, claiming no persona. The host
-     * revokes members by their persona (the ruling of 2026-12-01), so a revocation of the persona must
-     * void that key pass too. The control is the same pass presented before the revocation, let in
-     * unvetted.
+     * A member admitted as a persona is passed back in on a pass naming the persona, which any valid
+     * device of it can present. The host revokes members by their persona (the ruling of 2026-12-01),
+     * so revoking the persona voids that pass: the same laptop on the same pass is vetted, and
+     * refused. The control is the pass presented before the revocation, let in unvetted.
      */
     @Test
-    fun aV12PersonaMembersKeyPassIsVoidOnceItsPersonaIsRevoked() = runTest {
+    fun aPersonaMembersPassIsVoidOnceItsPersonaIsRevoked() = runTest {
         val g = guestPersona()
         val revocations = RevocationList.inMemory()
         val asked = mutableListOf<String>()
@@ -280,22 +274,62 @@ class PersonaHostTablesTest {
         val before = PeerId("erin-before")
         val after = PeerId("erin-after")
         val host = rawHost(joiners = setOf(erin, before, after), admission = HostAdmission(policy, revocations, fakePersonaCache()))
-        host.knockAs(erin, g.laptop, g.id, g.proof(g.laptop), nonce = 1, version = 12)
+        host.knockAs(erin, g.laptop, g.id, g.proof(g.laptop), nonce = 1)
         val pass = host.passesTo(erin).last()
         val first = host.member(erin)
         host.say(erin, AdmitMessage.Goodbye)
-        host.admit(before, g.laptop, nonce = 2, name = "before", grants = listOf(pass))
+        host.knockAs(before, g.laptop, g.id, g.proof(g.laptop), nonce = 2, grants = listOf(pass))
         val backBefore = host.member(before)
         host.say(before, AdmitMessage.Goodbye)
         testScheduler.advanceTimeBy(1_000)
         revocations.revoke(GrantSubject.Persona(g.id), notBefore = testScheduler.currentTime + 1)
-        host.admit(after, g.laptop, nonce = 3, name = "after", grants = listOf(pass))
+        host.knockAs(after, g.laptop, g.id, g.proof(g.laptop), nonce = 3, grants = listOf(pass))
         assertAll(
-            { assertEquals(GrantSubject.Key(g.laptop.id), pass.subject, "rig: a v12 persona member's pass names its key") },
+            { assertEquals(GrantSubject.Persona(g.id), pass.subject, "rig: a persona member's pass names its persona") },
             { assertEquals(g.id, first?.persona, "rig: the laptop was admitted as the persona first") },
-            { assertNotNull(backBefore, "control: before the revocation the key pass lets it back in") },
-            { assertEquals(listOf("erin", "after"), asked, "after it, the laptop on the same pass is vetted") },
+            { assertEquals(g.id, backBefore?.persona, "control: before the revocation the pass lets it back in") },
+            { assertEquals(listOf("erin", "erin-after"), asked, "after it, the laptop on the same pass is vetted") },
             { assertNull(host.member(after), "and refused") },
+        )
+        host.room.leave()
+    }
+
+    /**
+     * The seat half of the same ruling: a persona member still holding its seat says Hello again after
+     * its persona is revoked, and does not get the seat back. Its own key was never revoked, so only the
+     * persona's cutoff can release the seat: it goes, and the policy is asked about the member as a
+     * newcomer. The control is the same Hello before the revocation, which restores the seat unasked.
+     */
+    @Test
+    fun aPersonaMembersHeldSeatGoesToThePolicyOnceItsPersonaIsRevoked() = runTest {
+        val g = guestPersona()
+        val revocations = RevocationList.inMemory()
+        val asked = mutableListOf<String>()
+        val policy = AdmissionPolicy { request ->
+            asked += request.displayName
+            AdmissionDecision.Admit(GrantTerms(1.hours))
+        }
+        val host = rawHost(joiners = setOf(erin), admission = HostAdmission(policy, revocations, fakePersonaCache()))
+        fun memberships() = host.sentTo(erin).filterIsInstance<AdmitMessage.Welcome>().filter { it.assignedPeerId == erin.value }.map { it.membership }
+        host.knockAs(erin, g.laptop, g.id, g.proof(g.laptop), nonce = 1)
+        val first = memberships().last()
+        host.advanceKeeping(alive = setOf(erin), duration = 100.milliseconds)
+        host.knockAs(erin, g.laptop, g.id, g.proof(g.laptop), nonce = 2)
+        val restored = memberships().last()
+        val askedBefore = asked.toList()
+        host.advanceKeeping(alive = setOf(erin), duration = 100.milliseconds)
+        revocations.revoke(GrantSubject.Persona(g.id), notBefore = testScheduler.currentTime)
+        val mark = host.events.mark()
+        host.knockAs(erin, g.laptop, g.id, g.proof(g.laptop), nonce = 3)
+        val edges = host.events.edgesSince(mark)
+        assertAll(
+            { assertEquals(listOf("erin"), askedBefore, "control: before the revocation the Hello restored the seat unasked") },
+            { assertEquals(first, restored, "control: under the same membership") },
+            { assertNull(revocations.notBefore(g.laptop.id), "rig: the laptop's own key is not revoked") },
+            { assertEquals(listOf("erin", "erin"), asked, "after it, the policy is asked about the member again") },
+            { assertTrue(edges.any { it is MembershipEvent.Left && it.peerId == erin }, "the seat is released: $edges") },
+            { assertTrue(edges.any { it is MembershipEvent.Joined && it.member.id == erin }, "and it joins as a new member: $edges") },
+            { assertTrue(memberships().last() != first, "under a new membership, not the old one restored") },
         )
         host.room.leave()
     }
@@ -425,8 +459,8 @@ class PersonaHostTablesTest {
     }
 
     /**
-     * One exchange from [from] proving [device] as [claimed], showing [statements], in a Hello that
-     * declares [version].
+     * One exchange from [from] proving [device] as [claimed], showing [statements] and presenting
+     * [grants].
      */
     private suspend fun RawHost.knockAs(
         from: PeerId,
@@ -434,12 +468,12 @@ class PersonaHostTablesTest {
         claimed: PersonaId,
         statements: List<ByteArray>,
         nonce: Byte,
-        version: Int = ProtocolVersion.CURRENT,
+        grants: List<Grant> = emptyList(),
     ) {
-        say(from, hello(from.value, device.id, nonce).copy(protocolVersion = version))
+        say(from, hello(from.value, device.id, nonce))
         val challenge = assertNotNull(challengesTo(from).lastOrNull(), "rig: ${from.value}'s Hello drew a challenge")
         val proof = AdmissionProof.signV2(device, claimed, challenge.roomId, challenge.hostKey, challenge.hostPersona, KEY_SEAT_HOST.value, from.value, null, challenge.hostNonce)
-        say(from, AdmitMessage.Proof(proof.wire, emptyList(), statements))
+        say(from, AdmitMessage.Proof(proof.wire, grants.map { it.wire }, statements))
     }
 
     /**

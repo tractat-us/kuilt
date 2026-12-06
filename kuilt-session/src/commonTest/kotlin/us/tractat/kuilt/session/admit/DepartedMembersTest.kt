@@ -138,8 +138,8 @@ class DepartedMembersTest {
      * #3943, and personas Task 5.5: a member admitted as a persona is held by the persona, so its
      * record is kept until the pass runs out or the persona is revoked. Revoking the key of the device
      * that left does not drop it, since another device of the persona may come back on it; the key of
-     * whichever device returns is checked when it presents the pass. A key pass the member was issued
-     * at protocol 12 goes too when the persona is revoked, though its subject is a key.
+     * whichever device returns is checked when it presents the pass. A key pass kept under the persona
+     * goes too when the persona is revoked, though its subject is a key.
      */
     @Test
     fun aPersonaHoldersRecordIsKeptUntilThePersonaIsRevoked() = runTest {
@@ -172,9 +172,9 @@ class DepartedMembersTest {
     }
 
     /**
-     * A persona holder's record keeps a pass naming the persona over a newer one naming a key: a v12
-     * device of the persona leaving after a v13 one leaves a pass only its own key can use, and every
-     * other device of the persona would lose the way back. Either order of departure keeps it. The
+     * A persona holder's record keeps a pass naming the persona over a newer one naming a key: a member
+     * of the persona that came in on its device's key pass leaves with a pass only that key can use,
+     * and every other device of the persona would lose the way back. Either order of departure keeps it. The
      * control is a key holder, which keeps the newer pass as always.
      */
     @Test

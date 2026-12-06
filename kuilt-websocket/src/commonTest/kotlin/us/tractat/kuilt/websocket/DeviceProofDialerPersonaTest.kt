@@ -44,7 +44,7 @@ class DeviceProofDialerPersonaTest {
     /**
      * A dial as a persona proves the persona's key on this device, not the device's own, and names
      * the persona inside the signed proof (a version 2 [DeviceProof]). The control is the same dialer
-     * dialling as the device: the version 1 proof under the device key, naming no persona.
+     * dialling as the device: a version 2 proof under the device key, naming no persona.
      */
     @Test
     fun dialerProvesThePersonaDeviceKey(): TestResult = runTest {
