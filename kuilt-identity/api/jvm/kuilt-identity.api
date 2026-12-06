@@ -706,6 +706,11 @@ public final class us/tractat/kuilt/identity/KeyScheme$Companion {
 	public final fun getP256 ()Lus/tractat/kuilt/identity/KeyScheme;
 }
 
+public final class us/tractat/kuilt/identity/KeyedPeerIdValueKt {
+	public static final field KEYED_PEER_ID_SEPARATOR C
+	public static final fun keyedPeerIdValue-LkGo-BE (Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;
+}
+
 public abstract interface class us/tractat/kuilt/identity/NonceCheck {
 }
 

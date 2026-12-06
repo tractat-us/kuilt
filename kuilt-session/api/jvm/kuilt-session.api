@@ -521,7 +521,7 @@ public final class us/tractat/kuilt/session/SeamHostRoomFactory : us/tractat/kui
 }
 
 public final class us/tractat/kuilt/session/SeamHostRoomFactory$Companion {
-	public final fun derivedPeerId-SMoVc7Q (Lus/tractat/kuilt/session/ActAs;Lus/tractat/kuilt/core/Pattern;)Ljava/lang/String;
+	public final fun derivedPeerId-0V5uKhE (Lus/tractat/kuilt/session/ActAs;Lus/tractat/kuilt/core/Pattern;Lus/tractat/kuilt/core/Loom;)Ljava/lang/String;
 	public final fun systemClock-HOFDmpg (Lus/tractat/kuilt/core/Loom;Lkotlinx/coroutines/CoroutineScope;Lus/tractat/kuilt/identity/DeviceKeyStore;Lkotlin/jvm/functions/Function0;Lus/tractat/kuilt/liveness/HeartbeatConfig;JILkotlin/jvm/functions/Function3;)Lus/tractat/kuilt/session/SeamHostRoomFactory;
 	public static synthetic fun systemClock-HOFDmpg$default (Lus/tractat/kuilt/session/SeamHostRoomFactory$Companion;Lus/tractat/kuilt/core/Loom;Lkotlinx/coroutines/CoroutineScope;Lus/tractat/kuilt/identity/DeviceKeyStore;Lkotlin/jvm/functions/Function0;Lus/tractat/kuilt/liveness/HeartbeatConfig;JILkotlin/jvm/functions/Function3;ILjava/lang/Object;)Lus/tractat/kuilt/session/SeamHostRoomFactory;
 }
@@ -539,8 +539,8 @@ public final class us/tractat/kuilt/session/SeamRoomFactory : us/tractat/kuilt/s
 }
 
 public final class us/tractat/kuilt/session/SeamRoomFactory$Companion {
-	public final fun derivedPeerId-SMoVc7Q (Lus/tractat/kuilt/session/ActAs;Lus/tractat/kuilt/core/Pattern;)Ljava/lang/String;
-	public final fun derivedPeerId-SMoVc7Q (Lus/tractat/kuilt/session/ActAs;Lus/tractat/kuilt/core/Tag;)Ljava/lang/String;
+	public final fun derivedPeerId-0V5uKhE (Lus/tractat/kuilt/session/ActAs;Lus/tractat/kuilt/core/Pattern;Lus/tractat/kuilt/core/Loom;)Ljava/lang/String;
+	public final fun derivedPeerId-0V5uKhE (Lus/tractat/kuilt/session/ActAs;Lus/tractat/kuilt/core/Tag;Lus/tractat/kuilt/core/Loom;)Ljava/lang/String;
 	public final fun systemClock-zIkEtRU (Lus/tractat/kuilt/core/Loom;Lkotlinx/coroutines/CoroutineScope;Lus/tractat/kuilt/identity/DeviceKeyStore;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function0;Lus/tractat/kuilt/liveness/HeartbeatConfig;JILkotlin/jvm/functions/Function3;)Lus/tractat/kuilt/session/SeamRoomFactory;
 	public static synthetic fun systemClock-zIkEtRU$default (Lus/tractat/kuilt/session/SeamRoomFactory$Companion;Lus/tractat/kuilt/core/Loom;Lkotlinx/coroutines/CoroutineScope;Lus/tractat/kuilt/identity/DeviceKeyStore;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function0;Lus/tractat/kuilt/liveness/HeartbeatConfig;JILkotlin/jvm/functions/Function3;ILjava/lang/Object;)Lus/tractat/kuilt/session/SeamRoomFactory;
 }

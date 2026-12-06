@@ -111,7 +111,10 @@ earlier still counts. Otherwise the joiner is refused `RejectCode.PersonaUnprove
 different device id under each persona. The peer id every `Hello` carries does not link them
 either: a room acting as a persona presents one derived from the persona's key and the room it
 dials (`SeamRoomFactory.derivedPeerId`), so each persona has its own in each room. Every fabric
-presents it except Multipeer, which shows its own id whatever the room asks for (#4187). The room
+presents it except Multipeer, which shows its own id whatever the room asks for (#4187). Over a
+loom whose ids are keyed (`TransportCapability.keyedPeerIds`), such as a `KtorHubLinkLoom` that
+proves a device key to a keyed hub, the derived id is the label of a `KeyedPeerId` under the
+persona's key, so the hub admits it with no id passed to `join`. The room
 it dials is its session name, peer key and room key, never a hub's address, so two hubs that name a
 room alike give one persona the same id at both. A WebSocket host acting as a persona must tell its
 clients that id, `KtorRoomHost.advertisedPeerId`, since a client signs the id it was told into its

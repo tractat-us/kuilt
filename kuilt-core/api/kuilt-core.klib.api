@@ -841,15 +841,20 @@ final class us.tractat.kuilt.core/Swatch { // us.tractat.kuilt.core/Swatch|null[
 
 final class us.tractat.kuilt.core/TransportCapability { // us.tractat.kuilt.core/TransportCapability|null[0]
     constructor <init>(kotlin.collections/Set<us.tractat.kuilt.core/TransportRole>, us.tractat.kuilt.core/FabricAvailability) // us.tractat.kuilt.core/TransportCapability.<init>|<init>(kotlin.collections.Set<us.tractat.kuilt.core.TransportRole>;us.tractat.kuilt.core.FabricAvailability){}[0]
+    constructor <init>(kotlin.collections/Set<us.tractat.kuilt.core/TransportRole>, us.tractat.kuilt.core/FabricAvailability, kotlin/Boolean = ...) // us.tractat.kuilt.core/TransportCapability.<init>|<init>(kotlin.collections.Set<us.tractat.kuilt.core.TransportRole>;us.tractat.kuilt.core.FabricAvailability;kotlin.Boolean){}[0]
 
     final val availability // us.tractat.kuilt.core/TransportCapability.availability|{}availability[0]
         final fun <get-availability>(): us.tractat.kuilt.core/FabricAvailability // us.tractat.kuilt.core/TransportCapability.availability.<get-availability>|<get-availability>(){}[0]
+    final val keyedPeerIds // us.tractat.kuilt.core/TransportCapability.keyedPeerIds|{}keyedPeerIds[0]
+        final fun <get-keyedPeerIds>(): kotlin/Boolean // us.tractat.kuilt.core/TransportCapability.keyedPeerIds.<get-keyedPeerIds>|<get-keyedPeerIds>(){}[0]
     final val roles // us.tractat.kuilt.core/TransportCapability.roles|{}roles[0]
         final fun <get-roles>(): kotlin.collections/Set<us.tractat.kuilt.core/TransportRole> // us.tractat.kuilt.core/TransportCapability.roles.<get-roles>|<get-roles>(){}[0]
 
     final fun component1(): kotlin.collections/Set<us.tractat.kuilt.core/TransportRole> // us.tractat.kuilt.core/TransportCapability.component1|component1(){}[0]
     final fun component2(): us.tractat.kuilt.core/FabricAvailability // us.tractat.kuilt.core/TransportCapability.component2|component2(){}[0]
+    final fun component3(): kotlin/Boolean // us.tractat.kuilt.core/TransportCapability.component3|component3(){}[0]
     final fun copy(kotlin.collections/Set<us.tractat.kuilt.core/TransportRole> = ..., us.tractat.kuilt.core/FabricAvailability = ...): us.tractat.kuilt.core/TransportCapability // us.tractat.kuilt.core/TransportCapability.copy|copy(kotlin.collections.Set<us.tractat.kuilt.core.TransportRole>;us.tractat.kuilt.core.FabricAvailability){}[0]
+    final fun copy(kotlin.collections/Set<us.tractat.kuilt.core/TransportRole> = ..., us.tractat.kuilt.core/FabricAvailability = ..., kotlin/Boolean = ...): us.tractat.kuilt.core/TransportCapability // us.tractat.kuilt.core/TransportCapability.copy|copy(kotlin.collections.Set<us.tractat.kuilt.core.TransportRole>;us.tractat.kuilt.core.FabricAvailability;kotlin.Boolean){}[0]
     final fun equals(kotlin/Any?): kotlin/Boolean // us.tractat.kuilt.core/TransportCapability.equals|equals(kotlin.Any?){}[0]
     final fun hashCode(): kotlin/Int // us.tractat.kuilt.core/TransportCapability.hashCode|hashCode(){}[0]
     final fun toString(): kotlin/String // us.tractat.kuilt.core/TransportCapability.toString|toString(){}[0]

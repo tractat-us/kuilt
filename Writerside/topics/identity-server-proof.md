@@ -196,7 +196,9 @@ On a Ktor hub the whole path is three arguments. The server passes
 `admission`. The device dials a `KtorMeshClientLoom` with
 `selfPeerId = KeyedPeerId(key, label).peerId` and the dialer as its `weft`.
 
-Keyed ids cover hub links only. A room's peer ids stay self-chosen.
+Keyed ids cover hub links. A room joined as a persona over a `KtorHubLinkLoom`
+uses one on its own: its per-room id becomes the label under the persona's
+key. Any other room's peer ids stay self-chosen.
 
 ## The honest limits {id="limits"}
 

@@ -1440,6 +1440,9 @@ sealed class us.tractat.kuilt.identity/RecordedRecovery { // us.tractat.kuilt.id
     }
 }
 
+final const val us.tractat.kuilt.identity/KEYED_PEER_ID_SEPARATOR // us.tractat.kuilt.identity/KEYED_PEER_ID_SEPARATOR|{}KEYED_PEER_ID_SEPARATOR[0]
+    final fun <get-KEYED_PEER_ID_SEPARATOR>(): kotlin/Char // us.tractat.kuilt.identity/KEYED_PEER_ID_SEPARATOR.<get-KEYED_PEER_ID_SEPARATOR>|<get-KEYED_PEER_ID_SEPARATOR>(){}[0]
+
 final val us.tractat.kuilt.identity/replica // us.tractat.kuilt.identity/replica|@us.tractat.kuilt.identity.DidKey{}replica[0]
     final fun (us.tractat.kuilt.identity/DidKey).<get-replica>(): us.tractat.kuilt.crdt/ReplicaId // us.tractat.kuilt.identity/replica.<get-replica>|<get-replica>@us.tractat.kuilt.identity.DidKey(){}[0]
 
@@ -1448,6 +1451,7 @@ final fun (us.tractat.kuilt.identity/DeviceKeyStore.Companion).us.tractat.kuilt.
 final fun (us.tractat.kuilt.identity/PersonaGraph).us.tractat.kuilt.identity/proofFor(us.tractat.kuilt.identity/DidKey, kotlin.collections/Set<us.tractat.kuilt.identity/DidKey>, kotlin/Int): us.tractat.kuilt.identity/PersonaProof // us.tractat.kuilt.identity/proofFor|proofFor@us.tractat.kuilt.identity.PersonaGraph(us.tractat.kuilt.identity.DidKey;kotlin.collections.Set<us.tractat.kuilt.identity.DidKey>;kotlin.Int){}[0]
 final fun (us.tractat.kuilt.identity/PersonaMerge).us.tractat.kuilt.identity/endorsementsNotBy(kotlin.collections/Set<us.tractat.kuilt.identity/DidKey>): kotlin.collections/List<us.tractat.kuilt.identity/Endorsement> // us.tractat.kuilt.identity/endorsementsNotBy|endorsementsNotBy@us.tractat.kuilt.identity.PersonaMerge(kotlin.collections.Set<us.tractat.kuilt.identity.DidKey>){}[0]
 final fun us.tractat.kuilt.identity/derivedPeerIdValue(us.tractat.kuilt.identity/DidKey, kotlin/ByteArray): kotlin/String // us.tractat.kuilt.identity/derivedPeerIdValue|derivedPeerIdValue(us.tractat.kuilt.identity.DidKey;kotlin.ByteArray){}[0]
+final fun us.tractat.kuilt.identity/keyedPeerIdValue(us.tractat.kuilt.identity/DidKey, kotlin/String): kotlin/String // us.tractat.kuilt.identity/keyedPeerIdValue|keyedPeerIdValue(us.tractat.kuilt.identity.DidKey;kotlin.String){}[0]
 final fun us.tractat.kuilt.identity/requireSignableText(kotlin/String, kotlin/String) // us.tractat.kuilt.identity/requireSignableText|requireSignableText(kotlin.String;kotlin.String){}[0]
 final suspend fun (us.tractat.kuilt.identity/DeviceKey).us.tractat.kuilt.identity/signApp(kotlin/String, kotlin/ByteArray): kotlin/ByteArray // us.tractat.kuilt.identity/signApp|signApp@us.tractat.kuilt.identity.DeviceKey(kotlin.String;kotlin.ByteArray){}[0]
 final suspend fun (us.tractat.kuilt.identity/DidKey).us.tractat.kuilt.identity/verifyApp(kotlin/String, kotlin/ByteArray, kotlin/ByteArray): kotlin/Boolean // us.tractat.kuilt.identity/verifyApp|verifyApp@us.tractat.kuilt.identity.DidKey(kotlin.String;kotlin.ByteArray;kotlin.ByteArray){}[0]
