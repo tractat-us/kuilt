@@ -8422,6 +8422,14 @@ val verifySkillDescriptionBudget by tasks.registering {
             "space-hash" to (failures("x", skill("Use it for #1")) to "x: `description:` contains a space-hash"),
             "no frontmatter" to (failures("x", "description: x\n") to "x: no YAML frontmatter block"),
             "empty description" to (failures("x", "---\nname: x\ndescription:\n---\n") to "x: frontmatter has no non-empty"),
+            // The two arms below pin where the scalar ENDS, which the one-line arms above never
+            // reach: a reader of the first line only passes all of them, and so would an end that
+            // ignores the next key. The first is a plain scalar wrapped over two lines and over the
+            // cap; its raw count includes the line break and indent, so it matches on the prefix.
+            "two-line description over the cap" to
+                (failures("x", skill("a".repeat(600) + "\n  " + "a".repeat(425))) to "x: `description:` is "),
+            "description stops at the next key" to
+                (failures("x", "---\nname: x\ndescription: ${"a".repeat(1000)}\nlicense: ${"b".repeat(100)}\n---\n") to null),
         )
         val controlMisses = controls.mapNotNull { (name, case) ->
             val (got, expected) = case
