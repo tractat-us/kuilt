@@ -1894,10 +1894,12 @@ abstract class us.tractat.kuilt.conformance/SeamConformanceSuite { // us.tractat
     final fun joinerRosterOriginIsDeclaredAndHonest() // us.tractat.kuilt.conformance/SeamConformanceSuite.joinerRosterOriginIsDeclaredAndHonest|joinerRosterOriginIsDeclaredAndHonest(){}[0]
     final suspend fun (kotlinx.coroutines.test/TestScope).connectedPair(kotlin.coroutines/SuspendFunction3<kotlinx.coroutines/CoroutineScope, us.tractat.kuilt.core/Seam, us.tractat.kuilt.core/Seam, kotlin/Unit>) // us.tractat.kuilt.conformance/SeamConformanceSuite.connectedPair|connectedPair@kotlinx.coroutines.test.TestScope(kotlin.coroutines.SuspendFunction3<kotlinx.coroutines.CoroutineScope,us.tractat.kuilt.core.Seam,us.tractat.kuilt.core.Seam,kotlin.Unit>){}[0]
     open fun blankPeerIdDeclaration(): us.tractat.kuilt.conformance/ObligationDeclaration // us.tractat.kuilt.conformance/SeamConformanceSuite.blankPeerIdDeclaration|blankPeerIdDeclaration(){}[0]
+    open fun chosenSelfIdGap(): kotlin/String? // us.tractat.kuilt.conformance/SeamConformanceSuite.chosenSelfIdGap|chosenSelfIdGap(){}[0]
     open fun duplicatePeerIdDeclaration(): us.tractat.kuilt.conformance/ObligationDeclaration // us.tractat.kuilt.conformance/SeamConformanceSuite.duplicatePeerIdDeclaration|duplicatePeerIdDeclaration(){}[0]
     open fun flushFixture(): us.tractat.kuilt.conformance/FlushFixture // us.tractat.kuilt.conformance/SeamConformanceSuite.flushFixture|flushFixture(){}[0]
     open fun joinHandshakeFramesAtHost(): kotlin/Int // us.tractat.kuilt.conformance/SeamConformanceSuite.joinHandshakeFramesAtHost|joinHandshakeFramesAtHost(){}[0]
     open fun joinTag(): us.tractat.kuilt.core/Tag // us.tractat.kuilt.conformance/SeamConformanceSuite.joinTag|joinTag(){}[0]
+    open fun joinTag(us.tractat.kuilt.core/PeerId): us.tractat.kuilt.core/Tag // us.tractat.kuilt.conformance/SeamConformanceSuite.joinTag|joinTag(us.tractat.kuilt.core.PeerId){}[0]
     open fun membershipDrainDeclaration(): us.tractat.kuilt.conformance/ObligationDeclaration // us.tractat.kuilt.conformance/SeamConformanceSuite.membershipDrainDeclaration|membershipDrainDeclaration(){}[0]
     open fun midSessionDeathDeclaration(): us.tractat.kuilt.conformance/ObligationDeclaration // us.tractat.kuilt.conformance/SeamConformanceSuite.midSessionDeathDeclaration|midSessionDeathDeclaration(){}[0]
     open fun newLoomPair(kotlinx.coroutines.test/TestScope): kotlin/Pair<us.tractat.kuilt.core/Loom, us.tractat.kuilt.core/Loom> // us.tractat.kuilt.conformance/SeamConformanceSuite.newLoomPair|newLoomPair(kotlinx.coroutines.test.TestScope){}[0]
@@ -1933,6 +1935,9 @@ abstract class us.tractat.kuilt.conformance/SeamConformanceSuite { // us.tractat
 
     // Targets: [apple]
     final fun cancellingAFlushLeavesTheSeamAndItsFramesAlone() // us.tractat.kuilt.conformance/SeamConformanceSuite.cancellingAFlushLeavesTheSeamAndItsFramesAlone|cancellingAFlushLeavesTheSeamAndItsFramesAlone(){}[0]
+
+    // Targets: [apple]
+    final fun chosenSelfIdIsHonouredAtBothEnds() // us.tractat.kuilt.conformance/SeamConformanceSuite.chosenSelfIdIsHonouredAtBothEnds|chosenSelfIdIsHonouredAtBothEnds(){}[0]
 
     // Targets: [apple]
     final fun closeDoesNotReportFailureAsCancellation() // us.tractat.kuilt.conformance/SeamConformanceSuite.closeDoesNotReportFailureAsCancellation|closeDoesNotReportFailureAsCancellation(){}[0]
@@ -2068,6 +2073,9 @@ abstract class us.tractat.kuilt.conformance/SeamConformanceSuite { // us.tractat
 
     // Targets: [wasmJs]
     final fun cancellingAFlushLeavesTheSeamAndItsFramesAlone(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/SeamConformanceSuite.cancellingAFlushLeavesTheSeamAndItsFramesAlone|cancellingAFlushLeavesTheSeamAndItsFramesAlone(){}[0]
+
+    // Targets: [wasmJs]
+    final fun chosenSelfIdIsHonouredAtBothEnds(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/SeamConformanceSuite.chosenSelfIdIsHonouredAtBothEnds|chosenSelfIdIsHonouredAtBothEnds(){}[0]
 
     // Targets: [wasmJs]
     final fun closeDoesNotReportFailureAsCancellation(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/SeamConformanceSuite.closeDoesNotReportFailureAsCancellation|closeDoesNotReportFailureAsCancellation(){}[0]
@@ -2402,6 +2410,8 @@ final class us.tractat.kuilt.conformance/SeamCapabilities { // us.tractat.kuilt.
 final object us.tractat.kuilt.conformance/CapabilityGaps { // us.tractat.kuilt.conformance/CapabilityGaps|null[0]
     final const val BLANK_PEER_ID // us.tractat.kuilt.conformance/CapabilityGaps.BLANK_PEER_ID|{}BLANK_PEER_ID[0]
         final fun <get-BLANK_PEER_ID>(): kotlin/String // us.tractat.kuilt.conformance/CapabilityGaps.BLANK_PEER_ID.<get-BLANK_PEER_ID>|<get-BLANK_PEER_ID>(){}[0]
+    final const val CHOSEN_SELF_ID // us.tractat.kuilt.conformance/CapabilityGaps.CHOSEN_SELF_ID|{}CHOSEN_SELF_ID[0]
+        final fun <get-CHOSEN_SELF_ID>(): kotlin/String // us.tractat.kuilt.conformance/CapabilityGaps.CHOSEN_SELF_ID.<get-CHOSEN_SELF_ID>|<get-CHOSEN_SELF_ID>(){}[0]
     final const val DUPLICATE_PEER_ID // us.tractat.kuilt.conformance/CapabilityGaps.DUPLICATE_PEER_ID|{}DUPLICATE_PEER_ID[0]
         final fun <get-DUPLICATE_PEER_ID>(): kotlin/String // us.tractat.kuilt.conformance/CapabilityGaps.DUPLICATE_PEER_ID.<get-DUPLICATE_PEER_ID>|<get-DUPLICATE_PEER_ID>(){}[0]
     final const val FLUSH // us.tractat.kuilt.conformance/CapabilityGaps.FLUSH|{}FLUSH[0]
