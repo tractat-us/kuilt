@@ -21,9 +21,11 @@ import us.tractat.kuilt.core.SeamState
  * ## Why `injectSelfDial` stays at the default `false` (tracked by `CapabilityGaps.SELF_DIAL`)
  * Unlike a genuine mesh fabric (`NwSeam`, Multipeer's `BridgePeerLink`), kuilt's [NearbyLoom]
  * is **role-split**: `open()` only advertises and `join()` only discovers — a single seam never
- * both advertises AND browses. And every weave mints a fresh random [us.tractat.kuilt.core.PeerId]
- * ([us.tractat.kuilt.core.freshPeerId]), so there is no stable per-device identity that a self-dial
- * could echo back: `remote == selfId` (the #1466 condition) cannot arise in the current impl. There is
+ * both advertises AND browses. And every weave that chooses no id mints a fresh random
+ * [us.tractat.kuilt.core.PeerId] ([us.tractat.kuilt.core.freshPeerId]), so there is no stable per-device
+ * identity that a self-dial could echo back. Two weaves that choose the same id (#3954) can meet
+ * `remote == selfId` (the #1466 condition), and each end's handshake refuses it through
+ * `PeerIdentityRegistry`'s `REFUSED_SELF` before any seam admits it. There is
  * therefore no live self-connection a harness could inject into a host seam and no seam-level guard
  * to prove — so this harness is honestly *tracked* under #1502 rather than overriding the hook. (A
  * future symmetric advertise+browse rework of [NearbyLoom] would revisit this.)
