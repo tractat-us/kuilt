@@ -61,6 +61,10 @@ public fun interface AdmissionPolicy {
          * costs nothing either: the host lets the device back in on the last pass it signed it
          * (#3745), unless the host restarted since or 256 later departures pushed that record out.
          *
+         * [Duration.INFINITE] issues passes that never expire, and a host's [PersonaCache] keeps every
+         * persona holding one for good: under this policy that is every persona anyone ever joined
+         * as, throwaways included. Each counts against the cache's `revocationCap`.
+         *
          * [readmitFor] is checked here, so a bad value throws when the host is configured rather than
          * on some joiner's admission.
          *
@@ -232,7 +236,11 @@ public enum class GrantReach {
  * nothing either: the host lets a device whose seat is gone back in on the last pass it signed it, as
  * on one the device presents (#3745). Only a host restart, or 256 later departures pushing that record
  * out, leaves the device with the pass before it.
- * [Duration.INFINITE] means the pass never runs out.
+ *
+ * [Duration.INFINITE] means the pass never runs out, and so never lets go of its holder: a host's
+ * [PersonaCache] pins every persona issued a pass on such terms for good, past its `bound`, and
+ * counts each against its `revocationCap`. Under [AdmissionPolicy.open] that is every persona anyone
+ * joins as.
  *
  * A grant is dated in whole epoch milliseconds and must end after it starts, so [readmitFor] is at
  * least one millisecond; a part millisecond beyond that is dropped.
@@ -290,9 +298,10 @@ public data class GrantTerms(
  *   holds refuses every device it names, whatever that device shows (personas Task 5.4). Read when the
  *   host decides a joiner, never at its Hello, and written only once the statements it merges are
  *   judged: a joiner's revocations and retirements as soon as its proof is, the rest once it is
- *   admitted. The room issues a pass to every persona it admits, and a pass pins that persona's entry,
- *   so in a room the cache keeps every admitted persona and evicts none, past its bound included
- *   (#4159). A revocation the host heard is never forgotten to make room. Keep it as you keep [revocations]:
+ *   admitted. The room issues a pass to every persona it admits, and a pass pins that persona's entry
+ *   until it runs out, so the cache evicts an admitted persona, least recently admitted first past
+ *   its bound, only once its last pass has lapsed (#4159). A revocation the host heard pins its
+ *   persona for good, so it is never forgotten to make room. Keep it as you keep [revocations]:
  *   [PersonaCache.inMemory] forgets every revocation it heard on restart, and [PersonaCache.open] does
  *   not. The room refuses, when it is built, a cache that checks signatures in another key scheme
  *   than its device's: an app's own stores and caches are all P-256, and a test on fake stores builds

@@ -964,8 +964,9 @@ private class Membership(val id: String, val admittedAtMs: Long, val terms: Gran
  * - [subject] is the member's key, or, for a member admitted as a persona, that persona
  *   ([GrantSubject.Persona]): any valid device of it then comes back on it.
  * - [persona] is the persona the member was admitted as, `null` for its device. Every pass it is
- *   issued pins it in the host's persona cache, whichever subject the pass names, so a revocation the
- *   host heard for it is never evicted while a pass may come back (#4101, I3).
+ *   issued pins it in the host's persona cache until the pass runs out, whichever subject the pass
+ *   names, so news the host heard for it is never evicted while a pass may come back (#4101, I3,
+ *   #4159).
  *
  * A joiner that declared protocol 12 or older keeps neither persona form, so it is issued the key
  * pass, as the host itself, that it always was ([ProtocolVersion.personaHosts]).
@@ -3767,9 +3768,11 @@ internal class SeamRoom(
      * Withheld when the member was revoked after it was admitted, by its key or its persona
      * ([memberCutoff]).
      *
-     * **A pass to a member admitted as a persona pins that persona first**
-     * ([PersonaCache.recordPassIssuedTo]), whichever subject it names, so the host's cache never
-     * evicts it, nor any revocation it heard for it, while the pass may come back (#4101, I3). That
+     * **A pass to a member admitted as a persona pins that persona first**, until the pass's
+     * [Grant.notAfter] ([PersonaCache.recordPassIssuedTo], #4159), whichever subject it names, so the
+     * host's cache never evicts it, nor any news it heard for it, while the pass may come back
+     * (#4101, I3). Once the persona's last pass has run out the pin lapses, and the entry is evicted
+     * like any other unless a standing revocation or a tombstone keeps it. That
      * includes the key pass a v12 joiner is issued: without the pin, a laptop admitted as the persona
      * and later revoked could, once the revocation was evicted, come back on that pass with stale
      * statements proving it valid against an empty entry. A pin that cannot be written is
@@ -3784,10 +3787,12 @@ internal class SeamRoom(
             return PassIssue.Withheld
         }
         val grant = try {
-            form.persona?.let { hostPersonas().recordPassIssuedTo(it) }
+            val issuedAt = clock().toEpochMilliseconds()
+            val notAfter = terms.notAfter(issuedAt)
+            form.persona?.let { hostPersonas().recordPassIssuedTo(it, notAfter) }
             if (form.persona != null && form.subject is GrantSubject.Key) lock.withLock { keyPassPersonas[key] = form.persona }
-            if (form.authority is GrantAuthority.Persona) cacheOwnPersona()
-            GrantIssuer.issue(device.key, form.authority, form.subject, terms, signedRoomId(), clock().toEpochMilliseconds())
+            if (form.authority is GrantAuthority.Persona) cacheOwnPersona(issuedAt)?.let { hostPersonas().recordPassIssuedTo(it, notAfter) }
+            GrantIssuer.issue(device.key, form.authority, form.subject, terms, signedRoomId(), issuedAt)
         } catch (failure: Throwable) {
             currentCoroutineContext().ensureActive()
             logger.warn(failure) { "room.grant.issue-failed peer=${peerId.value}" }
@@ -4143,7 +4148,7 @@ internal class SeamRoom(
      */
     private suspend fun rememberPersona(sender: PeerId, claim: KeyAdmission.PersonaClaim, admitted: Boolean) {
         val merged = try {
-            hostPersonas().merge(claim.persona, claim.statements, presenterAdmitted = admitted)
+            hostPersonas().merge(claim.persona, claim.statements, presenterAdmitted = admitted, now = clock().toEpochMilliseconds())
         } catch (failure: Throwable) {
             currentCoroutineContext().ensureActive()
             logger.warn(failure) { "room.persona.merge-failed peer=${sender.value} persona=${claim.persona.value}" }
@@ -4330,31 +4335,33 @@ internal class SeamRoom(
 
     /**
      * **Host only, acting as a stored persona.** Put this host's own persona graph into
-     * [HostAdmission.personas] and pin it there (personas Task 5.5), so [personaTrust] can tell which
-     * of the persona's devices speak for it now, and the cache never evicts it. The graph is the one
-     * this device's [ActAs.Persona.personas] holds now, merged only when the cache lacks a statement of
-     * it, so a revocation this device has heard of reaches the check at once and a check costs no write
-     * when nothing is new.
+     * [HostAdmission.personas] (personas Task 5.5), so [personaTrust] can tell which of the persona's
+     * devices speak for it now, merged at [now] on the room's clock, and return that persona. The
+     * graph is the one this device's [ActAs.Persona.personas] holds now, merged only when the cache
+     * lacks a statement of it, so a revocation this device has heard of reaches the check at once and
+     * a check costs no write when nothing is new. It pins nothing: [issueGrant] pins the persona
+     * until each pass it signs in the persona's name runs out (#4159), and a check merges it back if
+     * the cache evicted it since.
      *
-     * A host acting as its device does nothing, and so does one acting as an ephemeral persona: it
-     * issues and checks its passes as its one key ([RoomDevice.passPersona]), so nothing reads its
-     * graph here, and a pin on a durable cache would outlive the persona.
+     * A host acting as its device does nothing and returns `null`, and so does one acting as an
+     * ephemeral persona: it issues and checks its passes as its one key ([RoomDevice.passPersona]),
+     * so nothing reads its graph here, and a pin on a durable cache would outlive the persona.
      *
      * Throws what the cache's write throws.
      */
-    private suspend fun cacheOwnPersona() {
-        if (device.passPersona == null) return
-        val own = device.personaGraph() ?: return
+    private suspend fun cacheOwnPersona(now: Long): PersonaId? {
+        if (device.passPersona == null) return null
+        val own = device.personaGraph() ?: return null
         val cache = hostPersonas()
         val cached = cache.graph(own.persona)
         val known = cached?.statements.orEmpty().mapTo(HashSet()) { it.hash }
-        if (cached == null || own.statements.any { it.hash !in known }) cache.merge(own.persona, own.statements, presenterAdmitted = true)
-        cache.recordPassIssuedTo(own.persona)
+        if (cached == null || own.statements.any { it.hash !in known }) cache.merge(own.persona, own.statements, presenterAdmitted = true, now = now)
+        return own.persona
     }
 
     /** [cacheOwnPersona], false when it threw, logged. */
     private suspend fun ownPersonaCachedOrLogged(sender: PeerId): Boolean = try {
-        cacheOwnPersona()
+        cacheOwnPersona(clock().toEpochMilliseconds())
         true
     } catch (failure: Throwable) {
         currentCoroutineContext().ensureActive()

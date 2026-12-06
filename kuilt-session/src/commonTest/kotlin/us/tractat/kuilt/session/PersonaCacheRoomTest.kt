@@ -15,6 +15,7 @@ import us.tractat.kuilt.identity.DeviceRank
 import us.tractat.kuilt.identity.Endorsement
 import us.tractat.kuilt.identity.Grant
 import us.tractat.kuilt.identity.GrantSubject
+import us.tractat.kuilt.identity.GrantTrust
 import us.tractat.kuilt.identity.PersonaCache
 import us.tractat.kuilt.identity.PersonaDeviceKey
 import us.tractat.kuilt.identity.PersonaId
@@ -28,6 +29,7 @@ import us.tractat.kuilt.identity.StoredPersona
 import us.tractat.kuilt.identity.proofFor
 import us.tractat.kuilt.identity.retire
 import us.tractat.kuilt.identity.revoke
+import us.tractat.kuilt.identity.test.FakeKeyScheme
 import us.tractat.kuilt.identity.test.fakeDeviceKey
 import us.tractat.kuilt.identity.test.fakeKeyStore
 import us.tractat.kuilt.identity.test.fakePersonaCache
@@ -170,7 +172,7 @@ class PersonaCacheRoomTest {
         val policy = AdmissionPolicy { request ->
             if (request.displayName == "dave") {
                 val revocation = f.revokeLaptop()
-                personas.merge(f.phone.id, listOf(revocation), presenterAdmitted = false)
+                personas.merge(f.phone.id, listOf(revocation), presenterAdmitted = false, now = 0)
                 mergedDuringPolicy++
             }
             AdmissionDecision.Admit(GrantTerms(1.hours))
@@ -258,7 +260,7 @@ class PersonaCacheRoomTest {
         val desk = f.endorseDesk()
         var merged = 0
         host.hold.beforeAnswer = {
-            if (merged++ == 0) personas.merge(f.phone.id, listOf(desk), presenterAdmitted = true)
+            if (merged++ == 0) personas.merge(f.phone.id, listOf(desk), presenterAdmitted = true, now = 0)
         }
         val rejudged = CompletableDeferred<Unit>()
         var parked = 0
@@ -417,8 +419,8 @@ class PersonaCacheRoomTest {
      * phone before the flood, comes back on the statements it showed before and is refused.
      *
      * The flood evicts nothing, and that is asserted: a room issues every member admitted as a persona
-     * a pass, and the pass pins the persona's entry, so in a room every admitted persona is kept
-     * (#4159). So this arm was green before #4109's fix as well. The cache's own rule, which a
+     * a pass, and the pass pins the persona's entry until it runs out, which no time here reaches. So
+     * this arm was green before #4109's fix as well; the arm after it lets the passes lapse. The cache's own rule, which a
      * server's gate relies on, is pinned in `:kuilt-identity`'s `PersonaCacheOpenFloodTest`; this arm
      * keeps the room's composition from losing it.
      */
@@ -446,6 +448,56 @@ class PersonaCacheRoomTest {
             { assertTrue(throwaways.all { personas.graph(it.phone.id) != null }, "the flood evicted nothing: every throwaway holds a pass, past a bound of 2") },
             { assertEquals(listOf<RejectCode>(RejectCode.PersonaUnproven), host.rejectsTo(dave).map { it.code }, "the laptop is refused") },
             { assertNull(host.member(dave), "and seated nowhere") },
+        )
+        host.room.leave()
+    }
+
+    /**
+     * #4159: a room's passes pin each admitted persona only until the pass runs out. Under an open
+     * policy with a one-hour term, one member admits a wave of throwaway personas, which go quiet and
+     * leave, and comes back two hours later with a second wave. The first wave's passes have lapsed by then, so
+     * the bound evicts them; the second wave's are live and pinned. P's revocation of the laptop, heard
+     * before either wave, still refuses the laptop on its stale statements, and the cap counts it at
+     * once, though P holds a pass too.
+     */
+    @Test
+    fun throwawaysAreEvictedOnceTheirPassesLapseAndTheRevocationHolds() = runTest {
+        val f = phoneAndLaptop()
+        val personas = PersonaCache.inMemory(bound = 1, FakeKeyScheme(Random(0)), revocationCap = 1)
+        val firstWave = (0 until 4).map { PeerId("first-$it") }
+        val secondWave = (0 until 2).map { PeerId("second-$it") }
+        val policy = AdmissionPolicy.open(readmitFor = 1.hours)
+        val host = rawHost(joiners = setOf(bob, dave, erin) + firstWave + secondWave, admission = HostAdmission(policy, RevocationList.inMemory(), personas))
+        val laptopShows = f.proof(f.laptop)
+
+        host.knock(erin, f.laptop, f.phone.id, laptopShows, nonce = 1)
+        f.revokeLaptop()
+        host.knock(bob, f.phone.key, f.phone.id, f.proof(f.phone.key), nonce = 2)
+        val phoneAdmittedAs = host.member(bob)?.persona
+        val alertsOnceRevoked = personas.revocationCapAlerts
+        val first = firstWave.mapIndexed { i, peer ->
+            phoneAndLaptop(device = 101 + 2 * i, seed = 10 + i).also { t -> host.knock(peer, t.phone.key, t.phone.id, t.proof(t.phone.key), nonce = (10 + i).toByte()) }
+        }
+        val firstAdmittedAs = firstWave.map { host.member(it)?.persona }
+        val firstHeldAtOnce = first.count { personas.graph(it.phone.id) != null }
+        val firstPass = host.passesTo(firstWave[0]).single()
+        testScheduler.advanceTimeBy(2.hours)
+        testScheduler.runCurrent()
+        val second = secondWave.mapIndexed { i, peer ->
+            phoneAndLaptop(device = 201 + 2 * i, seed = 30 + i).also { t -> host.knock(peer, t.phone.key, t.phone.id, t.proof(t.phone.key), nonce = (30 + i).toByte()) }
+        }
+        host.knock(dave, f.laptop, f.phone.id, laptopShows, nonce = 3)
+        assertAll(
+            { assertEquals(f.phone.id, phoneAdmittedAs, "rig: the phone, carrying the revocation, was admitted") },
+            { assertEquals(first.map { it.phone.id }, firstAdmittedAs, "rig: every first-wave throwaway was admitted as its own persona") },
+            { assertEquals(second.map { it.phone.id }, secondWave.map { host.member(it)?.persona }, "rig: and every second-wave one") },
+            { assertEquals(first.size, firstHeldAtOnce, "rig: while their passes live, the first wave is held past a bound of 1") },
+            { assertTrue(firstPass.notAfter + GrantTrust.CLOCK_SKEW_ALLOWANCE_MILLIS <= 2.hours.inWholeMilliseconds, "rig: the first wave's pass ran out, by the allowance, before the second wave: ${firstPass.notAfter}") },
+            { assertEquals(first.size - 1, first.count { personas.graph(it.phone.id) == null }, "once their passes lapsed, the bound evicts the first wave down to 1") },
+            { assertTrue(second.all { personas.graph(it.phone.id) != null }, "the second wave's live passes still pin it") },
+            { assertNotNull(personas.graph(f.phone.id), "P's revocation pins its entry") },
+            { assertEquals(listOf<RejectCode>(RejectCode.PersonaUnproven), host.rejectsTo(dave).map { it.code }, "the laptop is refused") },
+            { assertEquals(1, alertsOnceRevoked, "the cap counts P's revocation though P holds a pass, so a cap of 1 warns in a room") },
         )
         host.room.leave()
     }

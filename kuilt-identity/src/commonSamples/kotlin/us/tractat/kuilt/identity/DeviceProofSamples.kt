@@ -43,7 +43,7 @@ internal suspend fun samplePersonaDeviceProofGate(server: DeviceKeyStore, phone:
     check(judged is PersonaVerdict.Proven && judged.persona == graph.persona)
 
     // The app admits it, and caches the persona: that is the app's call, never the gate's.
-    personas.merge(graph.persona, graph.statements, presenterAdmitted = true)
+    personas.merge(graph.persona, graph.statements, presenterAdmitted = true, now = now)
 
     // Later dials present nothing, and the cache decides, revocations it heard included.
     val later = DeviceProof.sign(key, audience = "https://boards.example", resource = "/board", nonce = nonces.issue(), persona = graph.persona)

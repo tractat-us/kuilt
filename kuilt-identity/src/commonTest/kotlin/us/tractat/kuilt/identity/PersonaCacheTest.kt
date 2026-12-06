@@ -64,7 +64,7 @@ class PersonaCacheTest {
      */
     private suspend fun PersonaCache.flood(count: Int, from: Int = 500): Boolean {
         val first = incept(from).persona
-        repeat(count) { assertNotNull(incept(from + it).let { merge(it.persona, listOf(it), presenterAdmitted = true) }, "flood persona $it was not cached") }
+        repeat(count) { assertNotNull(incept(from + it).let { merge(it.persona, listOf(it), presenterAdmitted = true, now = 0) }, "flood persona $it was not cached") }
         return graph(first) == null
     }
 
@@ -72,11 +72,11 @@ class PersonaCacheTest {
     fun throwawayInceptionsBuyNoSpace() = runTest {
         val cache = PersonaCache.inMemory(bound = 4, scheme)
         val kept = (0 until 4).map { incept(200 + it) }
-        kept.forEach { assertNotNull(cache.merge(it.persona, listOf(it), presenterAdmitted = true)) }
+        kept.forEach { assertNotNull(cache.merge(it.persona, listOf(it), presenterAdmitted = true, now = 0)) }
         val throwaways = (0 until 200).map { incept(1_000 + it) }
-        val answers = throwaways.map { cache.merge(it.persona, listOf(it), presenterAdmitted = false) }
+        val answers = throwaways.map { cache.merge(it.persona, listOf(it), presenterAdmitted = false, now = 0) }
         val control = PersonaCache.inMemory(bound = 4, scheme)
-        val admitted = control.merge(throwaways[0].persona, listOf(throwaways[0]), presenterAdmitted = true)
+        val admitted = control.merge(throwaways[0].persona, listOf(throwaways[0]), presenterAdmitted = true, now = 0)
         assertAll(
             { assertTrue(answers.all { it == null }, "a persona nobody admitted is merged nowhere") },
             { assertTrue(throwaways.none { cache.graph(it.persona) != null }) },
@@ -92,15 +92,15 @@ class PersonaCacheTest {
         val cache = PersonaCache.inMemory(bound = 3, scheme)
         val personas = (0 until 10).map { incept(300 + it) }
         val presentRightAfterMerge = personas.map {
-            cache.merge(it.persona, listOf(it), presenterAdmitted = true)
+            cache.merge(it.persona, listOf(it), presenterAdmitted = true, now = 0)
             cache.graph(it.persona) != null
         }
         val afterTen = cache.personas()
         val evictedByTen = cache.evictions
         // Admitting the oldest of the three again makes it the newest, so the next newcomer evicts the one after it.
-        cache.merge(personas[7].persona, listOf(personas[7]), presenterAdmitted = true)
+        cache.merge(personas[7].persona, listOf(personas[7]), presenterAdmitted = true, now = 0)
         val newcomer = incept(399)
-        cache.merge(newcomer.persona, listOf(newcomer), presenterAdmitted = true)
+        cache.merge(newcomer.persona, listOf(newcomer), presenterAdmitted = true, now = 0)
         assertAll(
             { assertTrue(presentRightAfterMerge.all { it }, "the rig: each persona was cached when it was admitted") },
             { assertEquals(personas.takeLast(3).map { it.persona }, afterTen, "the bound holds, newest kept") },
@@ -121,17 +121,17 @@ class PersonaCacheTest {
         val h = history()
         val other = incept(7)
         val cache = PersonaCache.inMemory(bound = 4, scheme)
-        cache.merge(h.persona, h.all, presenterAdmitted = true)
-        cache.merge(other.persona, listOf(other), presenterAdmitted = true)
+        cache.merge(h.persona, h.all, presenterAdmitted = true, now = 0)
+        cache.merge(other.persona, listOf(other), presenterAdmitted = true, now = 0)
         val first = assertNotNull(cache.graph(h.persona))
         val orderBefore = cache.personas()
 
-        cache.merge(h.persona, h.all, presenterAdmitted = true)
+        cache.merge(h.persona, h.all, presenterAdmitted = true, now = 0)
         val again = cache.graph(h.persona)
         val orderAfter = cache.personas()
-        cache.merge(h.persona, h.all, presenterAdmitted = false)
+        cache.merge(h.persona, h.all, presenterAdmitted = false, now = 0)
         val news = cache.graph(h.persona)
-        cache.merge(h.persona, listOf(revokeB(h)), presenterAdmitted = false)
+        cache.merge(h.persona, listOf(revokeB(h)), presenterAdmitted = false, now = 0)
         val revoked = assertNotNull(cache.graph(h.persona))
         assertAll(
             { assertEquals(listOf(h.persona, other.persona), orderBefore, "rig: the other persona was admitted last") },
@@ -148,7 +148,7 @@ class PersonaCacheTest {
         val h = history()
         val p = h.persona
         val cache = PersonaCache.inMemory(bound = 4, scheme)
-        assertNotNull(cache.merge(p, h.all, presenterAdmitted = true))
+        assertNotNull(cache.merge(p, h.all, presenterAdmitted = true, now = 0))
         val before = assertNotNull(cache.graph(p))
         val rev = revokeB(h)
         // B, still valid when it signed, endorses C: not news, so a refused joiner cannot add it.
@@ -156,17 +156,17 @@ class PersonaCacheTest {
         // A stranger signs a "revocation" of A in the persona: well formed, but it never stands.
         val x = key(9)
         val forged = revoke(p, x, device(x, null, listOf(h.inception)), a.id)
-        val merge = cache.merge(p, listOf(rev, junk, forged), presenterAdmitted = false)
+        val merge = cache.merge(p, listOf(rev, junk, forged), presenterAdmitted = false, now = 0)
         val after = assertNotNull(cache.graph(p))
         val hashes = after.statements.map { it.hash }.toSet()
 
         val control = PersonaCache.inMemory(bound = 4, scheme)
-        control.merge(p, h.all, presenterAdmitted = true)
-        control.merge(p, listOf(rev, junk, forged), presenterAdmitted = true)
+        control.merge(p, h.all, presenterAdmitted = true, now = 0)
+        control.merge(p, listOf(rev, junk, forged), presenterAdmitted = true, now = 0)
         val controlHashes = assertNotNull(control.graph(p)).statements.map { it.hash }.toSet()
 
         val uncached = PersonaCache.inMemory(bound = 4, scheme)
-        val unknown = uncached.merge(p, h.all + rev, presenterAdmitted = false)
+        val unknown = uncached.merge(p, h.all + rev, presenterAdmitted = false, now = 0)
         assertAll(
             { assertTrue(before.isValid(b.id), "the precondition: B was valid before the revocation") },
             { assertNotNull(merge) },
@@ -193,14 +193,14 @@ class PersonaCacheTest {
         val ab = endorse(p, a, device(a, null, listOf(oa)), b.id)
         val retired = retire(p, o, device(o, oa))
         val cache = PersonaCache.inMemory(bound = 2, scheme)
-        cache.merge(p, listOf(inception, oa, ab), presenterAdmitted = true)
+        cache.merge(p, listOf(inception, oa, ab), presenterAdmitted = true, now = 0)
         val before = assertNotNull(cache.graph(p))
-        cache.merge(p, listOf(retired), presenterAdmitted = false)
+        cache.merge(p, listOf(retired), presenterAdmitted = false, now = 0)
         val tomb = assertNotNull(cache.graph(p))
         val floodEvicted = cache.flood(6)
         val afterFlood = cache.graph(p)
         val live = incept(505).persona
-        cache.merge(p, listOf(ab, endorse(p, a, device(a, null, listOf(oa)), c.id)), presenterAdmitted = true)
+        cache.merge(p, listOf(ab, endorse(p, a, device(a, null, listOf(oa)), c.id)), presenterAdmitted = true, now = 0)
         assertAll(
             { assertEquals(setOf(inception.hash, oa.hash, ab.hash), before.statements.map { it.hash }.toSet()) },
             { assertTrue(tomb.isRetired) },
@@ -221,12 +221,12 @@ class PersonaCacheTest {
         val issued = history(first = 1)
         val other = history(first = 5)
         val cache = PersonaCache.inMemory(bound = 2, scheme)
-        cache.merge(issued.persona, issued.all, presenterAdmitted = true)
-        cache.merge(other.persona, other.all, presenterAdmitted = true)
-        cache.recordPassIssuedTo(issued.persona)
+        cache.merge(issued.persona, issued.all, presenterAdmitted = true, now = 0)
+        cache.merge(other.persona, other.all, presenterAdmitted = true, now = 0)
+        cache.recordPassIssuedTo(issued.persona, Grant.NO_EXPIRY)
         val floodEvicted = cache.flood(6)
         val kept = cache.graph(issued.persona)
-        cache.merge(issued.persona, listOf(revokeB(issued, first = 1)), presenterAdmitted = false)
+        cache.merge(issued.persona, listOf(revokeB(issued, first = 1)), presenterAdmitted = false, now = 0)
         val revoked = cache.graph(issued.persona)
         assertAll(
             { assertTrue(floodEvicted && cache.evictions >= 5, "the rig: the flood evicted ${cache.evictions}") },
@@ -251,9 +251,9 @@ class PersonaCacheTest {
         val revoked = history(first = 1)
         val control = history(first = 5)
         val cache = PersonaCache.inMemory(bound = 2, scheme)
-        cache.merge(revoked.persona, revoked.all, presenterAdmitted = true)
-        cache.merge(revoked.persona, listOf(revokeB(revoked, first = 1)), presenterAdmitted = false)
-        cache.merge(control.persona, control.all, presenterAdmitted = true)
+        cache.merge(revoked.persona, revoked.all, presenterAdmitted = true, now = 0)
+        cache.merge(revoked.persona, listOf(revokeB(revoked, first = 1)), presenterAdmitted = false, now = 0)
+        cache.merge(control.persona, control.all, presenterAdmitted = true, now = 0)
         val heldBefore = assertNotNull(cache.graph(revoked.persona))
         val floodEvicted = cache.flood(6)
         val kept = cache.graph(revoked.persona)
@@ -270,10 +270,10 @@ class PersonaCacheTest {
     }
 
     /**
-     * The entries kept only for their revocations count against the revocation cap. Reaching it warns
-     * once; going past it does not warn again; falling below it, here by two personas retiring, and
-     * reaching it again warns again. Nothing is evicted or refused for it: every revocation is still
-     * held after a flood that evicts others.
+     * The entries kept for their revocations count against the cap. Reaching it warns once; going past
+     * it does not warn again, and nor does two of them retiring and a fourth arriving, since a
+     * tombstone is counted as surely as the revocation was (#4159). Nothing is evicted or refused for
+     * it: every revocation is still held after a flood that evicts others.
      */
     @Test
     fun revocationCapWarnsOncePerCrossingAndKeepsEveryRevocation() = runTest {
@@ -281,9 +281,9 @@ class PersonaCacheTest {
         /** A persona whose first key is [first], admitted, whose owner then revokes B: its history and the revocation. */
         suspend fun revokedIn(first: Int): Pair<History, Revocation> {
             val h = history(first)
-            cache.merge(h.persona, h.all, presenterAdmitted = true)
+            cache.merge(h.persona, h.all, presenterAdmitted = true, now = 0)
             val rev = revokeB(h, first)
-            cache.merge(h.persona, listOf(rev), presenterAdmitted = false)
+            cache.merge(h.persona, listOf(rev), presenterAdmitted = false, now = 0)
             return h to rev
         }
         val firsts = listOf(1, 5, 9)
@@ -298,7 +298,7 @@ class PersonaCacheTest {
         for ((i, entry) in revoked.take(2).withIndex()) {
             val (h, rev) = entry
             val owner = key(firsts[i])
-            cache.merge(h.persona, listOf(retire(h.persona, owner, device(owner, rev))), presenterAdmitted = false)
+            cache.merge(h.persona, listOf(retire(h.persona, owner, device(owner, rev))), presenterAdmitted = false, now = 0)
         }
         val afterRetiring = cache.revocationCapAlerts
         revokedIn(13)
@@ -306,9 +306,9 @@ class PersonaCacheTest {
             { assertEquals(listOf(0, 1, 1), alerts, "reaching the cap warns once, and going past it does not warn again") },
             { assertTrue(floodEvicted && cache.evictions >= 4, "the rig: the flood evicted ${cache.evictions}") },
             { assertEquals(listOf<Boolean?>(false, false, false), stillHeld, "every revocation is still held past the cap") },
-            { assertTrue(revoked.take(2).all { (h, _) -> cache.isRetired(h.persona) }, "the rig: two of them retired, so one is left below the cap") },
-            { assertEquals(1, afterRetiring, "falling below the cap does not warn") },
-            { assertEquals(2, cache.revocationCapAlerts, "reaching it again does") },
+            { assertTrue(revoked.take(2).all { (h, _) -> cache.isRetired(h.persona) }, "the rig: two of them retired") },
+            { assertEquals(1, afterRetiring, "retiring them does not take them out of the count") },
+            { assertEquals(1, cache.revocationCapAlerts, "so a fourth only goes further past the cap, and does not warn again") },
         )
     }
 
@@ -317,8 +317,8 @@ class PersonaCacheTest {
         val h = history()
         val store = InMemoryDurableStore()
         val cache = PersonaCache.open(store, bound = 1, scheme, revocationCap = 1)
-        cache.merge(h.persona, h.all, presenterAdmitted = true)
-        cache.merge(h.persona, listOf(revokeB(h)), presenterAdmitted = false)
+        cache.merge(h.persona, h.all, presenterAdmitted = true, now = 0)
+        cache.merge(h.persona, listOf(revokeB(h)), presenterAdmitted = false, now = 0)
         val alertsWhenHeard = cache.revocationCapAlerts
         val atCap = PersonaCache.open(store, bound = 1, scheme, revocationCap = 1)
         val belowCap = PersonaCache.open(store, bound = 1, scheme, revocationCap = 2)
@@ -344,11 +344,11 @@ class PersonaCacheTest {
         val forged = revoke(h.persona, x, device(x, null, listOf(h.inception)), a.id)
         val p = history(first = 5)
         val cache = PersonaCache.inMemory(bound = 2, scheme, revocationCap = 1)
-        cache.merge(h.persona, h.all + forged, presenterAdmitted = true)
+        cache.merge(h.persona, h.all + forged, presenterAdmitted = true, now = 0)
         val held = assertNotNull(cache.graph(h.persona))
         val alertsBefore = cache.revocationCapAlerts
-        cache.merge(p.persona, p.all, presenterAdmitted = true)
-        cache.merge(p.persona, listOf(revokeB(p, first = 5)), presenterAdmitted = false)
+        cache.merge(p.persona, p.all, presenterAdmitted = true, now = 0)
+        cache.merge(p.persona, listOf(revokeB(p, first = 5)), presenterAdmitted = false, now = 0)
         val floodEvicted = cache.flood(6)
         assertAll(
             { assertTrue(forged.hash in held.statements.map { it.hash }, "the rig: the forged revocation is stored") },
@@ -362,25 +362,97 @@ class PersonaCacheTest {
     }
 
     /**
-     * An entry the host issued a pass to is pinned by the pass, so its revocation does not count
-     * against the cap: the cap counts only what a stranger can add to. The control, the same
-     * history with no pass, reaches the cap of one.
+     * The cap counts every entry holding a standing revocation, pass or no pass (#4159, the ruling on
+     * #4109: "revocation-holding entries get a separate cap"). A room issues every persona it admits a
+     * pass, so a cap that left pass holders out counted nothing in a room. Here the pass holder's
+     * revocation alone reaches a cap of one; the control, a pass holder with no revocation, does not.
      */
     @Test
-    fun aPassHoldersRevocationIsNotCountedAgainstTheCap() = runTest {
+    fun aPassHoldersRevocationCountsAgainstTheCap() = runTest {
         val issued = history(first = 1)
         val other = history(first = 5)
         val cache = PersonaCache.inMemory(bound = 4, scheme, revocationCap = 1)
-        cache.merge(issued.persona, issued.all, presenterAdmitted = true)
-        cache.recordPassIssuedTo(issued.persona)
-        cache.merge(issued.persona, listOf(revokeB(issued, first = 1)), presenterAdmitted = false)
-        val alertsWithPass = cache.revocationCapAlerts
-        cache.merge(other.persona, other.all, presenterAdmitted = true)
-        cache.merge(other.persona, listOf(revokeB(other, first = 5)), presenterAdmitted = false)
+        cache.merge(other.persona, other.all, presenterAdmitted = true, now = 0)
+        cache.recordPassIssuedTo(other.persona, notAfter = HOUR)
+        val alertsWithPassAlone = cache.revocationCapAlerts
+        cache.merge(issued.persona, issued.all, presenterAdmitted = true, now = 0)
+        cache.recordPassIssuedTo(issued.persona, notAfter = HOUR)
+        cache.merge(issued.persona, listOf(revokeB(issued, first = 1)), presenterAdmitted = false, now = 0)
         assertAll(
             { assertEquals(false, cache.graph(issued.persona)?.isValid(b.id), "the rig: the pass holder's revocation stands") },
-            { assertEquals(0, alertsWithPass, "a pass holder's revocation does not reach a cap of one") },
-            { assertEquals(1, cache.revocationCapAlerts, "the control: the same history with no pass does") },
+            { assertEquals(0, alertsWithPassAlone, "the control: a pass that expires is not counted") },
+            { assertEquals(1, cache.revocationCapAlerts, "a pass holder's revocation reaches a cap of one") },
+        )
+    }
+
+    /**
+     * #4159's review: under an open policy a member can be admitted as X and then show X's retirement,
+     * which leaves a tombstone the bound never evicts. Two joins buy one permanent entry, so the
+     * tombstone counts against the cap. The control, the same persona admitted and not retired, does
+     * not.
+     */
+    @Test
+    fun aTombstoneCountsAgainstTheCap() = runTest {
+        val h = history(first = 1)
+        val retirement = retire(h.persona, o, device(o, h.ob))
+        val cache = PersonaCache.inMemory(bound = 4, scheme, revocationCap = 1)
+        cache.merge(h.persona, h.all, presenterAdmitted = true, now = 0)
+        val alertsBefore = cache.revocationCapAlerts
+        cache.merge(h.persona, listOf(retirement), presenterAdmitted = true, now = 0)
+        assertAll(
+            { assertTrue(cache.isRetired(h.persona), "the rig: the persona retired") },
+            { assertEquals(0, alertsBefore, "the control: admitted and not retired, it is not counted") },
+            { assertEquals(1, cache.revocationCapAlerts, "its tombstone reaches a cap of one") },
+        )
+    }
+
+    /**
+     * Revoking a device and then retiring used to move an entry out of the count, from "pinned by a
+     * revocation" to an uncounted tombstone. It stays counted. P revokes B and retires; Q revokes B.
+     * Both are counted, so a cap of two warns. The control: the same two caches with P only
+     * admitted, where Q alone is one below the cap.
+     */
+    @Test
+    fun aRevokedPersonaThatRetiresStaysCounted() = runTest {
+        suspend fun run(pRevokesAndRetires: Boolean): PersonaCache {
+            val cache = PersonaCache.inMemory(bound = 4, scheme, revocationCap = 2)
+            val p = history(first = 1)
+            cache.merge(p.persona, p.all, presenterAdmitted = true, now = 0)
+            if (pRevokesAndRetires) {
+                val rev = revokeB(p, first = 1)
+                cache.merge(p.persona, listOf(rev), presenterAdmitted = false, now = 0)
+                cache.merge(p.persona, listOf(retire(p.persona, o, device(o, rev))), presenterAdmitted = false, now = 0)
+            }
+            val q = history(first = 5)
+            cache.merge(q.persona, q.all, presenterAdmitted = true, now = 0)
+            cache.merge(q.persona, listOf(revokeB(q, first = 5)), presenterAdmitted = false, now = 0)
+            return cache
+        }
+        val retired = run(pRevokesAndRetires = true)
+        val control = run(pRevokesAndRetires = false)
+        val p = history(first = 1).persona
+        assertAll(
+            { assertTrue(retired.isRetired(p), "the rig: P revoked and then retired") },
+            { assertEquals(1, retired.revocationCapAlerts, "P's tombstone and Q's revocation reach a cap of two") },
+            { assertEquals(0, control.revocationCapAlerts, "the control: with P only admitted, Q alone does not") },
+        )
+    }
+
+    /**
+     * A pass with no expiry pins its persona forever, so it counts against the cap; a pass that
+     * expires lapses on its own and does not.
+     */
+    @Test
+    fun aPassWithNoExpiryCountsAgainstTheCap() = runTest {
+        val h = history(first = 1)
+        val forever = PersonaCache.inMemory(bound = 4, scheme, revocationCap = 1)
+        val expiring = PersonaCache.inMemory(bound = 4, scheme, revocationCap = 1)
+        for (cache in listOf(forever, expiring)) cache.merge(h.persona, h.all, presenterAdmitted = true, now = 0)
+        forever.recordPassIssuedTo(h.persona, Grant.NO_EXPIRY)
+        expiring.recordPassIssuedTo(h.persona, notAfter = HOUR)
+        assertAll(
+            { assertEquals(1, forever.revocationCapAlerts, "a pass with no expiry reaches a cap of one") },
+            { assertEquals(0, expiring.revocationCapAlerts, "the control: a pass that expires does not") },
         )
     }
 
@@ -398,10 +470,10 @@ class PersonaCacheTest {
         val h = history()
         val store = GatedStore()
         val cache = PersonaCache.open(store, bound = 4, scheme, revocationCap = 1)
-        cache.merge(h.persona, h.all, presenterAdmitted = true)
+        cache.merge(h.persona, h.all, presenterAdmitted = true, now = 0)
         val gate = CompletableDeferred<Unit>()
         store.gate = gate
-        val revocation = launch { cache.merge(h.persona, listOf(revokeB(h)), presenterAdmitted = false) }
+        val revocation = launch { cache.merge(h.persona, listOf(revokeB(h)), presenterAdmitted = false, now = 0) }
         runCurrent()
         val gateHeld = store.gate == null && !gate.isCompleted
         revocation.cancel()
@@ -419,14 +491,14 @@ class PersonaCacheTest {
     fun issuedSetSurvivesReopen() = runTest {
         val h = history()
         val store = InMemoryDurableStore()
-        PersonaCache.open(store, bound = 2, scheme).recordPassIssuedTo(h.persona)
+        PersonaCache.open(store, bound = 2, scheme).recordPassIssuedTo(h.persona, Grant.NO_EXPIRY)
         val reopened = PersonaCache.open(store, bound = 2, scheme)
         // A refused presenter brings the persona's history and the owner's revocation of B: the
         // revocation stands, so it and everything it names are kept.
         val rev = revokeB(h)
-        val merged = reopened.merge(h.persona, h.all + rev, presenterAdmitted = false)
+        val merged = reopened.merge(h.persona, h.all + rev, presenterAdmitted = false, now = 0)
         val floodEvicted = reopened.flood(5)
-        val control = PersonaCache.open(InMemoryDurableStore(), bound = 2, scheme).merge(h.persona, h.all + rev, presenterAdmitted = false)
+        val control = PersonaCache.open(InMemoryDurableStore(), bound = 2, scheme).merge(h.persona, h.all + rev, presenterAdmitted = false, now = 0)
         val again = PersonaCache.open(store, bound = 2, scheme)
         assertAll(
             { assertNotNull(merged, "a persona with an issued pass keeps a refused joiner's news even before any device was admitted") },
@@ -445,7 +517,7 @@ class PersonaCacheTest {
         val retired = retire(p, o, device(o, oa))
         val store = InMemoryDurableStore()
         val cache = PersonaCache.open(store, bound = 2, scheme)
-        cache.merge(p, listOf(inception, oa, retired), presenterAdmitted = true)
+        cache.merge(p, listOf(inception, oa, retired), presenterAdmitted = true, now = 0)
         cache.flood(3)
         val reopened = PersonaCache.open(store, bound = 2, scheme)
         assertAll(
@@ -465,9 +537,9 @@ class PersonaCacheTest {
         val durable = PersonaCache.open(counting, bound = 2, scheme)
         val memory = PersonaCache.inMemory(bound = 2, scheme)
         for (cache in listOf(durable, memory)) {
-            cache.merge(h.persona, h.all, presenterAdmitted = true)
-            cache.recordPassIssuedTo(h.persona)
-            cache.merge(h.persona, listOf(revokeB(h)), presenterAdmitted = false)
+            cache.merge(h.persona, h.all, presenterAdmitted = true, now = 0)
+            cache.recordPassIssuedTo(h.persona, Grant.NO_EXPIRY)
+            cache.merge(h.persona, listOf(revokeB(h)), presenterAdmitted = false, now = 0)
             cache.flood(3)
         }
         assertAll(
@@ -490,12 +562,12 @@ class PersonaCacheTest {
         val h = history()
         val store = GatedStore()
         val cache = PersonaCache.open(store, bound = 4, scheme)
-        cache.merge(h.persona, h.all, presenterAdmitted = true)
+        cache.merge(h.persona, h.all, presenterAdmitted = true, now = 0)
         val gate = CompletableDeferred<Unit>()
         store.gate = gate
-        val revocation = launch { cache.merge(h.persona, listOf(revokeB(h)), presenterAdmitted = false) }
+        val revocation = launch { cache.merge(h.persona, listOf(revokeB(h)), presenterAdmitted = false, now = 0) }
         runCurrent()
-        val issue = launch { cache.recordPassIssuedTo(h.persona) }
+        val issue = launch { cache.recordPassIssuedTo(h.persona, Grant.NO_EXPIRY) }
         runCurrent()
         val gateHeld = store.gate == null && !gate.isCompleted
         gate.complete(Unit)
@@ -517,9 +589,9 @@ class PersonaCacheTest {
         val throwaway = incept(700)
         val cache = PersonaCache.inMemory(bound = 2, scheme)
         val residents = listOf(incept(701), incept(702))
-        residents.forEach { cache.merge(it.persona, listOf(it), presenterAdmitted = true) }
+        residents.forEach { cache.merge(it.persona, listOf(it), presenterAdmitted = true, now = 0) }
         val bundle = listOf(throwaway) + h.all
-        val merge = cache.merge(h.persona, bundle, presenterAdmitted = true)
+        val merge = cache.merge(h.persona, bundle, presenterAdmitted = true, now = 0)
         assertAll(
             { assertNull(cache.graph(throwaway.persona), "the stranger leading the bundle is not cached") },
             { assertTrue(merge?.refused.orEmpty().any { it.hash == throwaway.hash }, "and its inception is refused") },
@@ -534,15 +606,15 @@ class PersonaCacheTest {
         val h = history()
         val store = FailingStore()
         val cache = PersonaCache.open(store, bound = 1, scheme)
-        cache.merge(h.persona, h.all, presenterAdmitted = true)
+        cache.merge(h.persona, h.all, presenterAdmitted = true, now = 0)
         store.failNext = true
-        val passFailure = assertFailsWith<IllegalStateException> { cache.recordPassIssuedTo(h.persona) }
-        cache.recordPassIssuedTo(h.persona)
+        val passFailure = assertFailsWith<IllegalStateException> { cache.recordPassIssuedTo(h.persona, Grant.NO_EXPIRY) }
+        cache.recordPassIssuedTo(h.persona, Grant.NO_EXPIRY)
         store.failNext = true
         val revocation = revokeB(h)
-        val revocationFailure = assertFailsWith<IllegalStateException> { cache.merge(h.persona, listOf(revocation), presenterAdmitted = false) }
+        val revocationFailure = assertFailsWith<IllegalStateException> { cache.merge(h.persona, listOf(revocation), presenterAdmitted = false, now = 0) }
         val readBetween = cache.graph(h.persona)?.isValid(b.id)
-        cache.merge(h.persona, listOf(revocation), presenterAdmitted = false)
+        cache.merge(h.persona, listOf(revocation), presenterAdmitted = false, now = 0)
         val reopened = PersonaCache.open(store, bound = 1, scheme)
         val floodEvicted = reopened.flood(2)
         assertAll(
@@ -562,23 +634,23 @@ class PersonaCacheTest {
         val p = h.persona
         val store = CountingStore()
         val cache = PersonaCache.open(store, bound = 4, scheme)
-        cache.merge(p, h.all, presenterAdmitted = true)
-        cache.recordPassIssuedTo(p)
+        cache.merge(p, h.all, presenterAdmitted = true, now = 0)
+        cache.recordPassIssuedTo(p, Grant.NO_EXPIRY)
         // B, still valid when it signed, endorses C; a stranger X endorses a key of its own.
         val junk = endorse(p, b, device(b, null, listOf(h.ob)), c.id)
         val x = key(9)
         val strangers = endorse(p, x, device(x, null, listOf(h.inception)), key(10).id)
         val writesBefore = store.writes
-        val junkOnly = cache.merge(p, listOf(junk, strangers), presenterAdmitted = false)
+        val junkOnly = cache.merge(p, listOf(junk, strangers), presenterAdmitted = false, now = 0)
         val writesAfterJunk = store.writes
         val rev = revokeB(h)
-        cache.merge(p, listOf(rev, junk), presenterAdmitted = false)
+        cache.merge(p, listOf(rev, junk), presenterAdmitted = false, now = 0)
         val after = assertNotNull(cache.graph(p))
         val hashes = after.statements.map { it.hash }.toSet()
 
         val control = PersonaCache.inMemory(bound = 4, scheme)
-        control.merge(p, h.all, presenterAdmitted = true)
-        control.merge(p, listOf(junk, strangers), presenterAdmitted = true)
+        control.merge(p, h.all, presenterAdmitted = true, now = 0)
+        control.merge(p, listOf(junk, strangers), presenterAdmitted = true, now = 0)
         val controlHashes = assertNotNull(control.graph(p)).statements.map { it.hash }.toSet()
         assertAll(
             { assertTrue(junk.hash in controlHashes && strangers.hash in controlHashes, "the control: from an admitted presenter both are stored") },
@@ -640,5 +712,9 @@ class PersonaCacheTest {
         }
 
         override suspend fun delete(key: StoreKey) = inner.delete(key)
+    }
+
+    private companion object {
+        const val HOUR = 3_600_000L
     }
 }

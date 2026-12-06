@@ -497,7 +497,7 @@ class KtorHubLinkLoomTest {
         /** The hub has admitted [persona] of [phone] before: it holds its graph, and has issued it a pass. */
         suspend fun knowsAndAdmits(phone: Phone, persona: ActAs.Persona) {
             val graph = assertNotNull(persona.personas.graph(persona.persona.id))
-            personas.merge(persona.persona.id, graph.statements, presenterAdmitted = true)
+            personas.merge(persona.persona.id, graph.statements, presenterAdmitted = true, now = 0)
             val now = Clock.System.now().toEpochMilliseconds()
             phone.store.keepGrant(Grant.issue(server.deviceKey(), GrantAuthority.Key(serverKey), GrantSubject.Persona(persona.persona.id), GrantScope.AnyRoomOfIssuer, now, Grant.NO_EXPIRY))
         }
