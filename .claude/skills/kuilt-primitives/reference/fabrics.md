@@ -16,7 +16,7 @@ Rows pair `;`-separated groups in order.
 |a signed token in a dial's query, one proof cached for every reconnect, the origin to sign read from the server|`DeviceProofDialer` as the loom's `weft` (`dialContext(url)`)|`fabrics.md#proving-the-devices-key-on-every-dial`|
 |a nonce `GET` of your own, `kuilt-proof` read by hand, a hub newcomer put to an `AdmissionPolicy`|`deviceProofNonce`, `call.deviceProof(gate)`, `KtorDeviceProof.principal(gate, newcomer)` (JVM/Android)|`fabrics.md#checking-a-devices-key-at-the-server`|
 |a hub link's first frame read by hand, a persona id put on a hub link|session-aware `KtorConnectionSource` + `KtorDeviceProof.principal(gate, newcomer, graphFrameTimeout, judgements)`, `HubPrincipal`|`fabrics.md#a-hub-that-proves-a-persona`|
-|a persona's graph sent first by hand, a loom per persona, a close code read off a torn handshake|`KtorHubLinkLoom` + `DeviceProofDialer.hubDialContext(url, actAs, label)`, `HubLinkRefusedException`|`fabrics.md#dialling-a-hub-as-a-persona`|
+|a persona's graph sent first by hand, a loom per persona to dial a hub, a close code read off a torn handshake|`KtorHubLinkLoom` + `DeviceProofDialer.hubDialContext(url, actAs, label)`, `HubLinkRefusedException`|`fabrics.md#dialling-a-hub-as-a-persona`|
 |a hub `LinkAdmission` matching a link's proven key to its peer id; another device's id taken on a hub|`KeyedPeerId` + `LinkAdmission.keyed()`|`fabrics.md#a-hub-id-only-its-own-key-can-claim`|
 |looping a frame back to yourself, a `peers.forEach { sendTo(it, …) }` fan-out|`broadcast`; `sendTo(selfId, …)` throws|`fabrics.md#sending-to-yourself`|
 |a hard-coded chunk size, a `FrameTooLargeException`|`Room`/`Seam.maxPayloadBytes`, then `PayloadTooLarge`|`fabrics.md#payload-limits`|
