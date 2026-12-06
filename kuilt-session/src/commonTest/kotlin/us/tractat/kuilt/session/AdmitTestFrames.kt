@@ -83,9 +83,11 @@ internal suspend fun handChallenge(
     host: DeviceKey = TEST_DEVICE_B,
     roomId: String = "",
 ): AdmitMessage.Challenge = AdmitMessage.Challenge(
-    Challenge.sign(
+    Challenge.signV2(
         host,
+        null,
         roomId,
+        null,
         hostPeerId.value,
         joiner.value,
         checkNotNull(hello.joinerNonce) { "a current Hello carries a nonce" },
@@ -109,18 +111,13 @@ internal suspend fun handProof(
 
 /**
  * The proof [device] signs to answer [challenge] from [hostPeerId] as a joiner admitted as its device:
- * version 1 for a version-1 challenge and version 2, naming no persona of its own, for a version-2
- * one, as a current joiner answers (personas Task 5.2). A host refuses a proof whose version is not
- * its challenge's.
+ * version 2, naming no persona of its own and the host persona the challenge named, as a current
+ * joiner answers (personas Task 5.2).
  */
 internal suspend fun signAnswer(challenge: Challenge, device: DeviceKey, hostPeerId: PeerId, deviceId: String?): AdmissionProof =
-    if (challenge.version == 1) {
-        AdmissionProof.sign(device, challenge.roomId, challenge.hostKey, hostPeerId.value, challenge.joinerPeerId, deviceId, challenge.hostNonce)
-    } else {
-        AdmissionProof.signV2(
-            device, null, challenge.roomId, challenge.hostKey, challenge.hostPersona, hostPeerId.value, challenge.joinerPeerId, deviceId, challenge.hostNonce,
-        )
-    }
+    AdmissionProof.signV2(
+        device, null, challenge.roomId, challenge.hostKey, challenge.hostPersona, hostPeerId.value, challenge.joinerPeerId, deviceId, challenge.hostNonce,
+    )
 
 /**
  * The version-1 challenge [host] signs, as builds before protocol 17 wrote it, built here byte by

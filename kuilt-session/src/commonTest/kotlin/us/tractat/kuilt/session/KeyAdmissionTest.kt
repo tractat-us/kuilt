@@ -262,8 +262,8 @@ class KeyAdmissionTest {
                 when (val msg = AdmitMessage.decode(swatch.toByteArray())) {
                     is AdmitMessage.Hello -> {
                         val sender = swatch.sender ?: return@collect
-                        val stray = Challenge.sign(
-                            fakeDeviceKey(203), "stray-room", coJoiner.selfId.value, sender.value,
+                        val stray = Challenge.signV2(
+                            fakeDeviceKey(203), null, "stray-room", null, coJoiner.selfId.value, sender.value,
                             assertNotNull(msg.joinerNonce), ByteArray(Challenge.NONCE_SIZE) { 9 },
                         )
                         coJoiner.sendTo(sender, AdmitMessage.encode(AdmitMessage.Challenge(stray.wire)))
@@ -610,7 +610,7 @@ class KeyAdmissionTest {
 
     private suspend fun challengeFor(hello: AdmitMessage.Hello, host: DeviceKey, joinerNonce: ByteArray? = hello.joinerNonce) =
         AdmitMessage.Challenge(
-            Challenge.sign(host, ROOM.value, hostId.value, bob.value, assertNotNull(joinerNonce), ByteArray(Challenge.NONCE_SIZE) { 7 }).wire,
+            Challenge.signV2(host, null, ROOM.value, null, hostId.value, bob.value, assertNotNull(joinerNonce), ByteArray(Challenge.NONCE_SIZE) { 7 }).wire,
         )
 
     private fun FakeSeam.proofsTo(peer: PeerId): List<AdmissionProof> =
@@ -680,8 +680,8 @@ class KeyAdmissionTest {
     fun joinerIgnoresAChallengeNamingAnotherJoiner() = runTest {
         val (seam, room, hello) = joinerRoom()
         val forCarol = AdmitMessage.Challenge(
-            Challenge.sign(
-                fakeDeviceKey(204), ROOM.value, hostId.value, "carol",
+            Challenge.signV2(
+                fakeDeviceKey(204), null, ROOM.value, null, hostId.value, "carol",
                 assertNotNull(hello.joinerNonce), ByteArray(Challenge.NONCE_SIZE) { 7 },
             ).wire,
         )

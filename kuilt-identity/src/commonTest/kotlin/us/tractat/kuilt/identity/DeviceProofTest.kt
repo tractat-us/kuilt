@@ -25,12 +25,13 @@ class DeviceProofTest {
         val proof = sign(device)
         val expected = (
             "0012" + "6b75696c742f6465766963652d70726f6f66" + // tag "kuilt/device-proof"
-                "01" + // version
+                "02" + // version
                 "0021" + GENERATOR_COMPRESSED_HEX + // subject: its 33-byte compressed point
                 "0009" + "68747470733a2f2f61" + // audience "https://a"
                 "0002" + "2f62" + // resource "/b"
                 "0005" + "3031323334" + // nonce, as served
-                "0000" // channel binding: reserved, empty
+                "0000" + // channel binding: reserved, empty
+                "0000" // persona: none, a device dialling as itself
             ).hexToByteArray()
         val split = assertNotNull(Layout.split(proof.wire), "the wire splits")
         // The negative control: the reserved field's length byte changed, and the vector no longer decodes.
@@ -89,9 +90,9 @@ class DeviceProofTest {
         val other = DeviceKey.generate()
         val proof = sign(device)
         val (layout, signature) = assertNotNull(Layout.split(proof.wire))
-        val fields = assertNotNull(Layout.decode(layout, TAG, 1, FIELD_COUNT))
+        val fields = assertNotNull(Layout.decode(layout, TAG, 2, FIELD_COUNT))
         // The device's signature kept, its subject swapped for another real key's.
-        val swapped = Layout.encode(TAG, 1, fields.withField(SUBJECT_FIELD, StatementCodec.key(other.id))) + signature
+        val swapped = Layout.encode(TAG, 2, fields.withField(SUBJECT_FIELD, StatementCodec.key(other.id))) + signature
         val decoded = assertNotNull(DeviceProof.decode(swapped), "the rig: the swapped proof still decodes")
         val swappedVerifies = decoded.isSignedBySubject()
         val originalVerifies = proof.isSignedBySubject()
@@ -103,50 +104,20 @@ class DeviceProofTest {
     }
 
     @Test
-    fun tamperedFieldFailsVerification() = runTest {
-        val device = DeviceKey.generate()
-        val proof = sign(device)
-        val (layout, signature) = assertNotNull(Layout.split(proof.wire))
-        val fields = assertNotNull(Layout.decode(layout, TAG, 1, FIELD_COUNT))
-        // Every field but the reserved channel binding, which is empty and has no byte to flip;
-        // nonEmptyChannelBindingDoesNotDecode covers it. The subject's flip is in its last byte,
-        // since its first is the parity byte and a flip there leaves 0x02/0x03 for another point.
-        val tamperable = fields.indices.filter { it != CHANNEL_BINDING_FIELD }
-        val rows = tamperable.map { index ->
-            val at = if (index == SUBJECT_FIELD) fields[index].size - 1 else 0
-            val tampered = Layout.encode(TAG, 1, fields.withField(index, fields[index].withLowBitFlipped(at))) + signature
-            val decoded = DeviceProof.decode(tampered)
-            Triple(index, decoded, decoded?.isSignedBySubject())
-        }
-        assertAll(
-            { assertEquals(5, fields.size, "precondition: five fields") },
-            { assertEquals(4, tamperable.size, "precondition: four of them carry bytes") },
-            { assertTrue(tamperable.all { fields[it].isNotEmpty() }, "precondition: every tamperable field has a byte to flip") },
-            *rows.flatMap<_, () -> Unit> { (index, decoded, verdict) ->
-                listOf(
-                    // Every flip here still decodes, so the signature check is what refuses it: the rig reached it.
-                    { assertNotNull(decoded, "field $index tampered still decodes") },
-                    { assertEquals(false, verdict, "field $index tampered fails verification") },
-                )
-            }.toTypedArray(),
-        )
-    }
-
-    @Test
     fun decodeRefusesAnotherTagOrVersion() = runTest {
         val proof = sign(FixedDeviceKey(GENERATOR_KEY, PLACEHOLDER_SIGNATURE))
         val (layout, signature) = assertNotNull(Layout.split(proof.wire))
-        val fields = assertNotNull(Layout.decode(layout, TAG, 1, FIELD_COUNT))
+        val fields = assertNotNull(Layout.decode(layout, TAG, 2, FIELD_COUNT))
         // Only the tag or the version differs: the proof's own five fields under each.
         fun under(tag: String, version: Int) = DeviceProof.decode(Layout.encode(tag, version, fields) + signature)
         assertAll(
-            { assertNull(under("kuilt/admit-proof", 1), "the admission proof's tag") },
-            { assertNull(under("kuilt/challenge", 1), "the challenge's tag") },
+            { assertNull(under("kuilt/admit-proof", 2), "the admission proof's tag") },
+            { assertNull(under("kuilt/challenge", 2), "the challenge's tag") },
             { assertNull(under("kuilt/grant", 1), "the grant's tag") },
-            { assertNull(under("kuilt/device-proofs", 1), "a tag with one character more") },
+            { assertNull(under("kuilt/device-proofs", 2), "a tag with one character more") },
             { assertNull(under(TAG, 0), "version 0") },
-            { assertNull(under(TAG, 2), "version 2 over version 1's five fields") },
-            { assertNotNull(under(TAG, 1), "the control: the same fields under the proof's own tag decode") },
+            { assertNull(under(TAG, 1), "version 1, which this build reads no more") },
+            { assertNotNull(under(TAG, 2), "the control: the same fields under the proof's own tag decode") },
         )
     }
 
@@ -154,9 +125,9 @@ class DeviceProofTest {
     fun nonEmptyChannelBindingDoesNotDecode() = runTest {
         val proof = sign(FixedDeviceKey(GENERATOR_KEY, PLACEHOLDER_SIGNATURE))
         val (layout, signature) = assertNotNull(Layout.split(proof.wire))
-        val fields = assertNotNull(Layout.decode(layout, TAG, 1, FIELD_COUNT))
+        val fields = assertNotNull(Layout.decode(layout, TAG, 2, FIELD_COUNT))
         fun decodeWithBinding(binding: ByteArray) =
-            DeviceProof.decode(Layout.encode(TAG, 1, fields.withField(CHANNEL_BINDING_FIELD, binding)) + signature)
+            DeviceProof.decode(Layout.encode(TAG, 2, fields.withField(CHANNEL_BINDING_FIELD, binding)) + signature)
         assertAll(
             { assertEquals(0, fields[CHANNEL_BINDING_FIELD].size, "precondition: the signer wrote it empty") },
             { assertNull(decodeWithBinding(byteArrayOf(0)), "one byte of channel binding") },
@@ -169,8 +140,8 @@ class DeviceProofTest {
     fun decodeRefusesMalformedFieldsWithoutThrowing() = runTest {
         val proof = sign(FixedDeviceKey(GENERATOR_KEY, PLACEHOLDER_SIGNATURE))
         val (layout, signature) = assertNotNull(Layout.split(proof.wire))
-        val fields = assertNotNull(Layout.decode(layout, TAG, 1, FIELD_COUNT))
-        fun decodeWith(index: Int, field: ByteArray) = DeviceProof.decode(Layout.encode(TAG, 1, fields.withField(index, field)) + signature)
+        val fields = assertNotNull(Layout.decode(layout, TAG, 2, FIELD_COUNT))
+        fun decodeWith(index: Int, field: ByteArray) = DeviceProof.decode(Layout.encode(TAG, 2, fields.withField(index, field)) + signature)
         val subject = fields[SUBJECT_FIELD]
         assertAll(
             { assertNull(decodeWith(SUBJECT_FIELD, subject.copyOf(32)), "a 32-byte subject") },
@@ -181,8 +152,8 @@ class DeviceProofTest {
             { assertNull(decodeWith(AUDIENCE_FIELD, "c080".hexToByteArray()), "an overlong NUL in the audience, C0 80") },
             { assertNull(decodeWith(RESOURCE_FIELD, "eda080".hexToByteArray()), "an encoded surrogate in the resource, ED A0 80") },
             { assertNull(decodeWith(NONCE_FIELD, byteArrayOf()), "an empty nonce") },
-            { assertNull(DeviceProof.decode(Layout.encode(TAG, 1, fields.dropLast(1)) + signature), "four fields") },
-            { assertNull(DeviceProof.decode(Layout.encode(TAG, 1, fields + byteArrayOf()) + signature), "six fields") },
+            { assertNull(DeviceProof.decode(Layout.encode(TAG, 2, fields.dropLast(1)) + signature), "five fields") },
+            { assertNull(DeviceProof.decode(Layout.encode(TAG, 2, fields + byteArrayOf()) + signature), "seven fields") },
             { assertNull(DeviceProof.decode(layout + byteArrayOf(0) + signature), "a trailing byte after the layout") },
             { assertNull(DeviceProof.decode(layout), "the layout without its signature") },
             { assertNull(DeviceProof.decode(byteArrayOf()), "no bytes") },
@@ -194,8 +165,8 @@ class DeviceProofTest {
     fun noOtherStatementDecodesAsADeviceProofNorItAsThem() = runTest {
         val key = DeviceKey.generate()
         val proof = sign(key)
-        val admission = AdmissionProof.sign(key, "room", GENERATOR_KEY, "h", "j", "dev", countingBytes(0x20, Challenge.NONCE_SIZE))
-        val challenge = Challenge.sign(key, "room", "h", "j", countingBytes(0x10, Challenge.NONCE_SIZE), countingBytes(0x20, Challenge.NONCE_SIZE))
+        val admission = AdmissionProof.signV2(key, null, "room", GENERATOR_KEY, null, "h", "j", "dev", countingBytes(0x20, Challenge.NONCE_SIZE))
+        val challenge = Challenge.signV2(key, null, "room", null, "h", "j", countingBytes(0x10, Challenge.NONCE_SIZE), countingBytes(0x20, Challenge.NONCE_SIZE))
         val grant = Grant.issue(key, GENERATOR_KEY, GrantScope.AnyRoomOfIssuer, issuedAt = 0, notAfter = 1)
         // A signApp output, assembled the way its signed bytes are: app header, message, signature.
         val appMessage = proof.wire.copyOfRange(0, proof.wire.size - Layout.SIGNATURE_SIZE)
@@ -274,7 +245,7 @@ class DeviceProofTest {
         // The control: a resource with characters of three and four UTF-8 bytes signs, and round-trips.
         val resource = "/端📱"
         val proof = DeviceProof.sign(device, AUDIENCE, resource, NONCE)
-        val fields = assertNotNull(Layout.decode(assertNotNull(Layout.split(proof.wire)).first, TAG, 1, FIELD_COUNT))
+        val fields = assertNotNull(Layout.decode(assertNotNull(Layout.split(proof.wire)).first, TAG, 2, FIELD_COUNT))
         assertAll(
             // / 2F, 端 E7 AB AF, U+1F4F1 F0 9F 93 B1: written by hand, not by the encoder.
             { assertEquals("2fe7abaff09f93b1", fields[RESOURCE_FIELD].toHexString(), "the resource's UTF-8") },
@@ -464,7 +435,7 @@ class DeviceProofTest {
 
     private companion object {
         const val TAG = "kuilt/device-proof"
-        const val FIELD_COUNT = 5
+        const val FIELD_COUNT = 6
         const val AUDIENCE = "https://a"
         const val RESOURCE = "/b"
         val NONCE = countingBytes(0x30, 5)

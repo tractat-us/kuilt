@@ -85,8 +85,8 @@ class ResumeRefusalReportingTest {
         }
 
         suspend fun challenge(hello: AdmitMessage.Hello) {
-            val signed = Challenge.sign(
-                fakeDeviceKey(0), roomId.value, hostId.value, joinerId.value,
+            val signed = Challenge.signV2(
+                fakeDeviceKey(0), null, roomId.value, null, hostId.value, joinerId.value,
                 assertNotNull(hello.joinerNonce), ByteArray(Challenge.NONCE_SIZE) { 3 },
             )
             fromHost(AdmitMessage.Challenge(signed.wire))

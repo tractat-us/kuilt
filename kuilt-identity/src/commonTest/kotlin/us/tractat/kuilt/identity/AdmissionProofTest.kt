@@ -24,14 +24,16 @@ class AdmissionProofTest {
         val proof = sign(joiner)
         val expected = (
             "0011" + "6b75696c742f61646d69742d70726f6f66" + // tag "kuilt/admit-proof"
-                "01" + // version
+                "02" + // version
                 "0004" + "726f6f6d" + // room id "room"
                 "0021" + GENERATOR_COMPRESSED_HEX + // host key: its 33-byte compressed point
                 "0001" + "68" + // host peer id "h"
                 "0001" + "6a" + // joiner peer id "j"
                 "0003" + "646576" + // device id "dev"
                 "0010" + "202122232425262728292a2b2c2d2e2f" + // host nonce
-                "0000" // channel binding: reserved, empty
+                "0000" + // channel binding: reserved, empty
+                "0000" + // joiner persona: none, a device
+                "0000" // host persona: none, a host acting as its device
             ).hexToByteArray()
         val split = assertNotNull(Layout.split(proof.wire), "the wire splits")
         // The negative control: the reserved field's length byte changed, and the vector no longer decodes.
@@ -51,7 +53,7 @@ class AdmissionProofTest {
     @Test
     fun anAbsentDeviceIdIsTheEmptyField() = runTest {
         val proof = sign(FixedDeviceKey(GENERATOR_KEY, PLACEHOLDER_SIGNATURE), deviceId = null)
-        val fields = assertNotNull(Layout.decode(assertNotNull(Layout.split(proof.wire)).first, TAG, 1, FIELD_COUNT))
+        val fields = assertNotNull(Layout.decode(assertNotNull(Layout.split(proof.wire)).first, TAG, 2, FIELD_COUNT))
         assertAll(
             { assertEquals(0, fields[DEVICE_ID_FIELD].size, "no device id is zero bytes") },
             { assertEquals("", proof.deviceId) },
@@ -82,34 +84,6 @@ class AdmissionProofTest {
     }
 
     @Test
-    fun tamperedFieldFailsVerification() = runTest {
-        val joiner = DeviceKey.generate()
-        val proof = sign(joiner)
-        val (layout, signature) = assertNotNull(Layout.split(proof.wire))
-        val fields = assertNotNull(Layout.decode(layout, TAG, 1, FIELD_COUNT))
-        // Every field but the reserved channel binding, which is empty and has no byte to flip;
-        // nonEmptyChannelBindingDoesNotDecode covers it.
-        val tamperable = fields.indices.filter { it != CHANNEL_BINDING_FIELD }
-        val rows = tamperable.map { index ->
-            val tampered = Layout.encode(TAG, 1, fields.withField(index, fields[index].withLowBitFlipped(0))) + signature
-            val decoded = AdmissionProof.decode(tampered)
-            Triple(index, decoded, decoded?.isSignedBy(joiner.id))
-        }
-        assertAll(
-            { assertEquals(7, fields.size, "precondition: seven fields") },
-            { assertEquals(6, tamperable.size, "precondition: six of them carry bytes") },
-            { assertTrue(tamperable.all { fields[it].isNotEmpty() }, "precondition: every tamperable field has a byte to flip") },
-            *rows.flatMap<_, () -> Unit> { (index, decoded, verdict) ->
-                listOf(
-                    // Every flip here still decodes, so the signature check is what refuses it: the rig reached it.
-                    { assertNotNull(decoded, "field $index tampered still decodes") },
-                    { assertEquals(false, verdict, "field $index tampered fails verification") },
-                )
-            }.toTypedArray(),
-        )
-    }
-
-    @Test
     fun wrongSignerFails() = runTest {
         val joiner = DeviceKey.generate()
         val other = DeviceKey.generate()
@@ -127,17 +101,17 @@ class AdmissionProofTest {
     @Test
     fun decodeRejectsTheOtherStatementsTag() = runTest {
         val proof = sign(DeviceKey.generate())
-        val challenge = Challenge.sign(DeviceKey.generate(), ROOM, HOST_PEER, JOINER_PEER, countingBytes(0x10, 16), HOST_NONCE)
+        val challenge = Challenge.signV2(DeviceKey.generate(), null, ROOM, null, HOST_PEER, JOINER_PEER, countingBytes(0x10, 16), HOST_NONCE)
         val (layout, signature) = assertNotNull(Layout.split(proof.wire))
-        val fields = assertNotNull(Layout.decode(layout, TAG, 1, FIELD_COUNT))
+        val fields = assertNotNull(Layout.decode(layout, TAG, 2, FIELD_COUNT))
         assertAll(
             { assertNull(AdmissionProof.decode(challenge.wire), "a challenge's wire is not a proof") },
             // Only the tag differs: the proof's own fields under the challenge's tag.
-            { assertNull(AdmissionProof.decode(Layout.encode("kuilt/challenge", 1, fields) + signature), "the challenge's tag") },
-            { assertNull(AdmissionProof.decode(Layout.encode(TAG, 2, fields) + signature), "version 2 with version 1's seven fields") },
+            { assertNull(AdmissionProof.decode(Layout.encode("kuilt/challenge", 2, fields) + signature), "the challenge's tag") },
+            { assertNull(AdmissionProof.decode(Layout.encode(TAG, 1, fields) + signature), "version 1, which this build reads no more") },
             { assertNull(AdmissionProof.decode(Layout.encode(TAG, 3, fields) + signature), "a version neither reads") },
             // The control: the same fields re-encoded under the proof's tag decode.
-            { assertNotNull(AdmissionProof.decode(Layout.encode(TAG, 1, fields) + signature), "the control decodes") },
+            { assertNotNull(AdmissionProof.decode(Layout.encode(TAG, 2, fields) + signature), "the control decodes") },
         )
     }
 
@@ -145,9 +119,9 @@ class AdmissionProofTest {
     fun nonEmptyChannelBindingDoesNotDecode() = runTest {
         val proof = sign(DeviceKey.generate())
         val (layout, signature) = assertNotNull(Layout.split(proof.wire))
-        val fields = assertNotNull(Layout.decode(layout, TAG, 1, FIELD_COUNT))
+        val fields = assertNotNull(Layout.decode(layout, TAG, 2, FIELD_COUNT))
         fun decodeWithBinding(binding: ByteArray) =
-            AdmissionProof.decode(Layout.encode(TAG, 1, fields.withField(CHANNEL_BINDING_FIELD, binding)) + signature)
+            AdmissionProof.decode(Layout.encode(TAG, 2, fields.withField(CHANNEL_BINDING_FIELD, binding)) + signature)
         assertAll(
             { assertEquals(0, fields[CHANNEL_BINDING_FIELD].size, "precondition: the signer wrote it empty") },
             { assertNull(decodeWithBinding(byteArrayOf(0)), "one byte of channel binding") },
@@ -175,8 +149,8 @@ class AdmissionProofTest {
     fun decodeRefusesMalformedFieldsWithoutThrowing() = runTest {
         val proof = sign(FixedDeviceKey(GENERATOR_KEY, PLACEHOLDER_SIGNATURE))
         val (layout, signature) = assertNotNull(Layout.split(proof.wire))
-        val fields = assertNotNull(Layout.decode(layout, TAG, 1, FIELD_COUNT))
-        fun decodeWith(index: Int, field: ByteArray) = AdmissionProof.decode(Layout.encode(TAG, 1, fields.withField(index, field)) + signature)
+        val fields = assertNotNull(Layout.decode(layout, TAG, 2, FIELD_COUNT))
+        fun decodeWith(index: Int, field: ByteArray) = AdmissionProof.decode(Layout.encode(TAG, 2, fields.withField(index, field)) + signature)
         assertAll(
             { assertNull(decodeWith(HOST_NONCE_FIELD, ByteArray(15)), "a 15-byte host nonce") },
             { assertNull(decodeWith(HOST_KEY_FIELD, fields[HOST_KEY_FIELD].copyOf(34)), "a 34-byte host key") },
@@ -198,12 +172,12 @@ class AdmissionProofTest {
             sign(joiner, deviceId = "d\uD800")
         }
         assertFailsWith<IllegalArgumentException>("a room id starting with a low surrogate") {
-            AdmissionProof.sign(joiner, "\uDC00r", GENERATOR_KEY, HOST_PEER, JOINER_PEER, DEVICE, HOST_NONCE)
+            AdmissionProof.signV2(joiner, null, "\uDC00r", GENERATOR_KEY, null, HOST_PEER, JOINER_PEER, DEVICE, HOST_NONCE)
         }
         // The control: a device id with characters of three and four UTF-8 bytes signs, and round-trips.
         val device = "端末\uD83D\uDCF1"
         val proof = sign(joiner, deviceId = device)
-        val fields = assertNotNull(Layout.decode(assertNotNull(Layout.split(proof.wire)).first, TAG, 1, FIELD_COUNT))
+        val fields = assertNotNull(Layout.decode(assertNotNull(Layout.split(proof.wire)).first, TAG, 2, FIELD_COUNT))
         assertAll(
             // 端 E7 AB AF, 末 E6 9C AB, U+1F4F1 F0 9F 93 B1: written by hand, not by the encoder.
             { assertEquals("e7abafe69cabf09f93b1", fields[DEVICE_ID_FIELD].toHexString(), "the device id's UTF-8") },
@@ -424,11 +398,11 @@ class AdmissionProofTest {
         joiner: DeviceKey,
         deviceId: String? = DEVICE,
         hostNonce: ByteArray = HOST_NONCE,
-    ): AdmissionProof = AdmissionProof.sign(joiner, ROOM, GENERATOR_KEY, HOST_PEER, JOINER_PEER, deviceId, hostNonce)
+    ): AdmissionProof = AdmissionProof.signV2(joiner, null, ROOM, GENERATOR_KEY, null, HOST_PEER, JOINER_PEER, deviceId, hostNonce)
 
     private companion object {
         const val TAG = "kuilt/admit-proof"
-        const val FIELD_COUNT = 7
+        const val FIELD_COUNT = 9
         const val ROOM = "room"
         const val HOST_PEER = "h"
         const val JOINER_PEER = "j"

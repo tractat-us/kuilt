@@ -129,8 +129,8 @@ class ReHelloReconnectTest {
         /** Challenge [hello], as the host would, and assert the joiner answered it — the rig fired. */
         suspend fun challenge(hello: AdmitMessage.Hello) {
             val before = sentToHost().count { it is AdmitMessage.Proof }
-            val signed = Challenge.sign(
-                hostDevice, roomId.value, hostId.value, bob.value,
+            val signed = Challenge.signV2(
+                hostDevice, null, roomId.value, null, hostId.value, bob.value,
                 assertNotNull(hello.joinerNonce), ByteArray(Challenge.NONCE_SIZE) { 3 },
             )
             fromHost(AdmitMessage.Challenge(signed.wire))
