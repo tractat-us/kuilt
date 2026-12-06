@@ -194,10 +194,10 @@ never writes it; caching a persona once the app admits it is the app's call.
 ## Personas
 
 Sam plays chess at the club on Tuesdays and with her family on Sundays. At the club she wants to be
-"Sam at the chess club" on her phone, her tablet and her laptop alike. At home she wants to be
-someone the club cannot link to her. A persona is one of those faces: a name a person shows to
+"Sam at the chess club" on her phone, her tablet and her laptop alike. At home she is just Mum.
+A persona is one of those faces: a name a person shows to
 rooms, the same on every device that holds it, with no account, no sign-up and no server. A device
-can hold several, and nothing kuilt sends as one of them names the others or the device.
+can hold several, each with keys and a device id of its own.
 
 ### Making one
 
