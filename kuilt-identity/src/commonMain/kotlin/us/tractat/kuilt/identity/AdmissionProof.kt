@@ -60,8 +60,6 @@ public class AdmissionProof internal constructor(
      */
     public val deviceId: String,
     hostNonce: ByteArray,
-    /** The layout's version: always `2`, the only one this build writes or reads. */
-    public val version: Int,
     /** The persona the joiner asks to be admitted as, or `null` when it joins as its device. */
     public val joinerPersona: PersonaId?,
     /**
@@ -78,8 +76,13 @@ public class AdmissionProof internal constructor(
         require(hostNonceBytes.size == Challenge.NONCE_SIZE) {
             "the host nonce is ${hostNonceBytes.size} bytes, not ${Challenge.NONCE_SIZE}"
         }
-        require(version == VERSION_2) { "version $version is not $VERSION_2" }
     }
+
+    /**
+     * The layout's version: always `2`, the only one this build writes or reads. A constant rather
+     * than a constructor parameter, so no instance can claim another (personas Task 10.1).
+     */
+    public val version: Int get() = VERSION_2
 
     /** The nonce from the challenge this proof answers: a copy. */
     public val hostNonce: ByteArray get() = hostNonceBytes.copyOf()
@@ -170,7 +173,6 @@ public class AdmissionProof internal constructor(
                 joinerPeerId = StatementCodec.textOrNull(joinerPeerId) ?: return null,
                 deviceId = StatementCodec.textOrNull(deviceId) ?: return null,
                 hostNonce = hostNonce,
-                version = VERSION_2,
                 joinerPersona = joinerPersona,
                 hostPersona = hostPersona,
                 wire = wire,

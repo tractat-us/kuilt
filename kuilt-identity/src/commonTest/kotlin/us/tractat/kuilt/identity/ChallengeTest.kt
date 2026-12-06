@@ -465,23 +465,6 @@ class ChallengeTest {
         )
     }
 
-    @Test
-    fun aVersion1ChallengeCannotCarryVersion2Fields() = runTest {
-        val host = DeviceKey.generate()
-        assertFailsWith<IllegalArgumentException>("a version-1 challenge naming a persona") {
-            Challenge(host.id, ROOM, HOST_PEER, JOINER_PEER, JOINER_NONCE, HOST_NONCE, 1, PERSONA, null, ByteArray(0))
-        }
-        assertFailsWith<IllegalArgumentException>("a version-1 challenge echoing a target") {
-            Challenge(host.id, ROOM, HOST_PEER, JOINER_PEER, JOINER_NONCE, HOST_NONCE, 1, null, TARGET, ByteArray(0))
-        }
-        assertFailsWith<IllegalArgumentException>("version 3") {
-            Challenge(host.id, ROOM, HOST_PEER, JOINER_PEER, JOINER_NONCE, HOST_NONCE, 3, null, null, ByteArray(0))
-        }
-        // The control: version 2 may carry both.
-        val control = Challenge(host.id, ROOM, HOST_PEER, JOINER_PEER, JOINER_NONCE, HOST_NONCE, 2, PERSONA, TARGET, ByteArray(0))
-        assertEquals(PERSONA, control.hostPersona)
-    }
-
     private fun v2Fields(challenge: Challenge): List<ByteArray> =
         assertNotNull(Layout.decode(assertNotNull(Layout.split(challenge.wire)).first, TAG, 2, V2_FIELD_COUNT))
 

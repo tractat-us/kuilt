@@ -49,8 +49,6 @@ public class Challenge internal constructor(
     public val joinerPeerId: String,
     joinerNonce: ByteArray,
     hostNonce: ByteArray,
-    /** The layout's version: always `2`, the only one this build writes or reads. */
-    public val version: Int,
     /** The persona the host acts as, or `null` when it acts as its device. */
     public val hostPersona: PersonaId?,
     /**
@@ -67,8 +65,13 @@ public class Challenge internal constructor(
     init {
         require(joinerNonceBytes.size == NONCE_SIZE) { "the joiner nonce is ${joinerNonceBytes.size} bytes, not $NONCE_SIZE" }
         require(hostNonceBytes.size == NONCE_SIZE) { "the host nonce is ${hostNonceBytes.size} bytes, not $NONCE_SIZE" }
-        require(version == VERSION_2) { "version $version is not $VERSION_2" }
     }
+
+    /**
+     * The layout's version: always `2`, the only one this build writes or reads. A constant rather
+     * than a constructor parameter, so no instance can claim another (personas Task 10.1).
+     */
+    public val version: Int get() = VERSION_2
 
     /** The nonce the joiner sent in its Hello, echoed back: a copy. */
     public val joinerNonce: ByteArray get() = joinerNonceBytes.copyOf()
@@ -165,7 +168,6 @@ public class Challenge internal constructor(
                 joinerPeerId = StatementCodec.textOrNull(joinerPeerId) ?: return null,
                 joinerNonce = joinerNonce,
                 hostNonce = hostNonce,
-                version = VERSION_2,
                 hostPersona = hostPersona,
                 targetRoom = targetRoom,
                 wire = wire,

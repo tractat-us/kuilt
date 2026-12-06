@@ -355,21 +355,6 @@ class AdmissionProofTest {
     }
 
     @Test
-    fun aVersion1ProofCannotCarryPersonas() = runTest {
-        assertFailsWith<IllegalArgumentException>("a version-1 proof naming a joiner persona") {
-            AdmissionProof(ROOM, GENERATOR_KEY, HOST_PEER, JOINER_PEER, DEVICE, HOST_NONCE, 1, JOINER_PERSONA, null, ByteArray(0))
-        }
-        assertFailsWith<IllegalArgumentException>("a version-1 proof naming a host persona") {
-            AdmissionProof(ROOM, GENERATOR_KEY, HOST_PEER, JOINER_PEER, DEVICE, HOST_NONCE, 1, null, HOST_PERSONA, ByteArray(0))
-        }
-        assertFailsWith<IllegalArgumentException>("version 3") {
-            AdmissionProof(ROOM, GENERATOR_KEY, HOST_PEER, JOINER_PEER, DEVICE, HOST_NONCE, 3, null, null, ByteArray(0))
-        }
-        val control = AdmissionProof(ROOM, GENERATOR_KEY, HOST_PEER, JOINER_PEER, DEVICE, HOST_NONCE, 2, JOINER_PERSONA, HOST_PERSONA, ByteArray(0))
-        assertEquals(HOST_PERSONA, control.hostPersona, "the control: version 2 may carry both")
-    }
-
-    @Test
     fun aVersion2ChallengeIsNotAVersion2Proof() = runTest {
         val challenge = Challenge.signV2(DeviceKey.generate(), HOST_PERSONA, ROOM, EchoedTarget.ofOrNull("lobby"), HOST_PEER, JOINER_PEER, countingBytes(0x10, 16), HOST_NONCE)
         val proof = signV2(DeviceKey.generate(), JOINER_PERSONA, HOST_PERSONA)
