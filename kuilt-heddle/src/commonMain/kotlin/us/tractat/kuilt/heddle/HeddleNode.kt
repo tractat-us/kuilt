@@ -195,6 +195,18 @@ public class HeddleNode internal constructor(
     /** Whether a hold of the node's lock wrote the ledger since the last publication took it. Under [lock]. */
     private var ledgerWritten = false
 
+    /** Has the next publication of [lock] publish the ledger. Fails outside [lock]. */
+    private fun markLedgerWritten() {
+        lock.checkHeld()
+        ledgerWritten = true
+    }
+
+    /** Moves who is unreachable to [next], published once [lock] lets go. Fails outside [lock]. */
+    private fun moveUnreachable(next: Set<ReplicaId>) {
+        lock.checkHeld()
+        unreachableNow = unreachableNow.moveTo(next)
+    }
+
     // ── local mutable state (single-lock guarded) ───────────────────────────────────
     private val lock = NodeLock(
         snapshot = {
@@ -475,7 +487,7 @@ public class HeddleNode internal constructor(
 
         // Marked written whatever the writes left: another thread's hold may have taken the mark
         // and not yet published, and this call must not return before its writes show.
-        override fun publish() = lock.withLock { ledgerWritten = true }
+        override fun publish() = lock.withLock { markLedgerWritten() }
     }
 
     /**
@@ -1142,7 +1154,7 @@ public class HeddleNode internal constructor(
     /**
      * Retry every buffered charge, keeping the ones that still have nowhere to re-home to. Always
      * called under [lock], from [complete], [quiesceLocally], [reconcileOwn] and the control sink's
-     * publish: the moments at which a live inbound generation can newly exist for a buffered charge,
+     * write: the moments at which a live inbound generation can newly exist for a buffered charge,
      * or a strand's finals are about to be read.
      */
     private fun flushBufferedCharges() {
@@ -1264,12 +1276,12 @@ public class HeddleNode internal constructor(
         val current: EntitlementLedger get() = quilter.current
 
         fun mutate(patch: Patch<EntitlementLedger>): Unit = lock.withLock {
-            ledgerWritten = true
+            markLedgerWritten()
             quilter.writeWithoutPublishing { quilter.mutate { patch } }
         }
 
         fun mutateOrSkip(transform: (EntitlementLedger) -> Patch<EntitlementLedger>?): Boolean = lock.withLock {
-            ledgerWritten = true
+            markLedgerWritten()
             quilter.writeWithoutPublishing { quilter.mutateOrSkip(transform) }
         }
 
@@ -1360,7 +1372,7 @@ public class HeddleNode internal constructor(
             lostPeers -= replica
             // In the same section as the registration, so a detector's event is judged against
             // a state that already includes this clear (#3672). Published once the lock lets go.
-            unreachableNow = unreachableNow.moveTo(unreachableNow.value - replica)
+            moveUnreachable(unreachableNow.value - replica)
             fresh
         }
         detector.start(scopeRef)
@@ -1421,7 +1433,7 @@ public class HeddleNode internal constructor(
             val current = unreachableNow.value
             // Published once the lock lets go, before this returns, so the event is announced after
             // [unreachable] shows it (#3672).
-            unreachableNow = unreachableNow.moveTo(
+            moveUnreachable(
                 when (event) {
                     is PartitionEvent.PeerRecovered -> current - r
                     is PartitionEvent.PeerUnresponsive, is PartitionEvent.PeerLost -> current + r

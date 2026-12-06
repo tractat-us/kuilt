@@ -73,9 +73,12 @@ internal class NodeLock<P>(
     /** Whether this thread is inside a hold. Under the lock, so another thread's hold is waited out: a test's witness. */
     fun isHeldByThisThread(): Boolean = lock.withLock { holds > 0 }
 
-    /** Fails unless this thread is inside a hold: for state only the lock may change. */
+    /**
+     * Fails unless this thread is inside a hold: for state only the lock may change. Asked under the
+     * lock, so another thread's hold cannot pass for this one's.
+     */
     fun checkHeld() {
-        check(holds > 0) { "a change to the node's state outside the node's lock" }
+        check(isHeldByThisThread()) { "a change to the node's state outside the node's lock" }
     }
 
     fun enter() {
