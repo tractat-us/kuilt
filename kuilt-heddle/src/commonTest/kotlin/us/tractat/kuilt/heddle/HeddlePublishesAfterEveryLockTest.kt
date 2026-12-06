@@ -146,16 +146,22 @@ class HeddlePublishesAfterEveryLockTest {
      * its own thread, that launch runs the ack's `submit` inline up to its proposal, so it is made
      * once the control lock is let go.
      *
-     * [ImmediateWhenAsked] stands in for that dispatcher: it dispatches the apply as a task, as a
-     * resume from another thread would be, then starts the launch inline because the test says the
-     * thread is now its own.
+     * [ImmediateWhenAsked] stands in for that dispatcher. It dispatches the apply as a task, as a
+     * resume from another thread would be, and turns immediate from inside that apply, at the barrier
+     * the Quiesce runs just before its launch. Turned any earlier, the apply itself would resume
+     * inline, in an event loop that queues the launch until the apply returns, and an ack proposed
+     * under the lock would pass unseen.
      */
     @Test
     fun aQuiesceAckIsProposedOutsideTheControlLock() =
         runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
             val raft = FakeRaftNode(selfId = NodeId("solo"), initialRole = RaftRole.Leader)
             val dispatcher = ImmediateWhenAsked(StandardTestDispatcher(testScheduler))
-            val plane = plane(raft, CoroutineScope(backgroundScope.coroutineContext + dispatcher))
+            val barrier = ControlBarrierSink {
+                dispatcher.immediate = true
+                SlotFinals.ZERO
+            }
+            val plane = plane(raft, CoroutineScope(backgroundScope.coroutineContext + dispatcher), barrier)
             val self = ReplicaId("solo")
             val e1 = AttachmentId("e1")
             listOf(
@@ -165,14 +171,14 @@ class HeddlePublishesAfterEveryLockTest {
                 ControlCommand.Close(e1),
                 ControlCommand.Retire(e1, witness = null),
             ).forEach { assertIs<ControlOutcome.Applied>(plane.submit(it), "rig: $it") }
+            assertEquals(false, dispatcher.immediate, "rig: no barrier ran yet")
 
-            raft.pushCommitted(ControlLogCodec.encode(ControlEnvelope("solo#quiesce", ControlCommand.Quiesce(e1), self)))
             val proposedHolding = mutableListOf<Boolean>()
             raft.proposeBehavior = { command ->
                 proposedHolding += plane.isLockHeldByThisThreadForTest()
                 raft.pushCommitted(command)
             }
-            dispatcher.immediate = true
+            raft.pushCommitted(ControlLogCodec.encode(ControlEnvelope("solo#quiesce", ControlCommand.Quiesce(e1), self)))
             runCurrent()
             assertAll(
                 { assertEquals(listOf(false), proposedHolding, "the ack was proposed once, holding no lock") },
@@ -237,10 +243,14 @@ class HeddlePublishesAfterEveryLockTest {
         override fun dispatch(context: CoroutineContext, block: Runnable) = delegate.dispatch(context, block)
     }
 
-    private fun plane(raft: FakeRaftNode, scope: CoroutineScope) = HeddleControlPlane(
+    private fun plane(
+        raft: FakeRaftNode,
+        scope: CoroutineScope,
+        barrier: ControlBarrierSink = ControlBarrierSink { SlotFinals.ZERO },
+    ) = HeddleControlPlane(
         raft = raft, self = ReplicaId("solo"), scope = scope,
         sink = DiscardingControlSink,
-        membership = ControlMembershipSink { }, gateMoved = {}, barrier = ControlBarrierSink { SlotFinals.ZERO },
+        membership = ControlMembershipSink { }, gateMoved = {}, barrier = barrier,
         initial = EntitlementLedger.bootstrap(ROOT, emptyMap(), nonce = "publishes-after-every-lock"),
         incarnation = "plane",
     )
