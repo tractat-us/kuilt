@@ -35,9 +35,13 @@ import kotlin.uuid.Uuid
  * **PeerId discovery:**
  *  - Server's [PeerId] is the one the weave's rendezvous chooses ([Rendezvous.selfId]), or else
  *    [selfPeerId], fixed at construction (defaults to a per-factory UUID). It never crosses the
- *    wire: the client learns it from [WebSocketAdvertisement.serverPeerId], so a weave that chooses
- *    an id serves clients told that id (#3954). The seam is built when a weave takes the
- *    connection, since only the weave knows the id; until then nothing reads the connection.
+ *    wire: the client learns it from [WebSocketAdvertisement.serverPeerId], and sends nothing that
+ *    says which id it was told. So connections go to weaves in the order they arrive, whatever id
+ *    each weave chose: two weaves waiting at once under different ids can each be handed the
+ *    other's client. One id per loom keeps the pairing right, so hosting several ids at once needs
+ *    one [KtorServerLoom], on its own [path], per id (#4182 tracks handing a connection to the
+ *    weave for the id it was told). The seam is built when a weave takes the connection, since
+ *    only the weave knows the id; until then nothing reads the connection.
  *  - Client's [PeerId] is read from the `?peer=<uuid>` query parameter set by
  *    [KtorClientLoom.join]. Connections without a `peer=` parameter are assigned
  *    an `anon-<uuid>` placeholder.
@@ -130,7 +134,8 @@ public class KtorServerLoom(
      * - [Rendezvous.New] — as [nextLink], presenting [Rendezvous.selfId] when it chooses one; the
      *   [us.tractat.kuilt.core.Pattern] is accepted for [Loom] compatibility but is not used. The
      *   client is told the server's id by its [WebSocketAdvertisement], so an advertisement for a
-     *   chosen id names that id.
+     *   chosen id names that id. The weave takes the next connection to arrive, whatever id its
+     *   client was told, so one loom serves one id at a time (see [KtorServerLoom]).
      * - [Rendezvous.Existing] — not supported on the server loom; throws [UnsupportedOperationException].
      */
     override suspend fun weave(rendezvous: Rendezvous): Seam =
