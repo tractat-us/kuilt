@@ -75,8 +75,9 @@ class PersonaStorePasskeyRecoveryTest {
         val store = open()
         val method = scheme.generate().id
         val p = store.mint(Random(2), listOf(RecoveryKeySource { RecordedRecovery.P256(method) }))
+        val read = open().recoveryMethods(p.id)
         assertAll(
-            { assertEquals(listOf<RecordedRecovery>(RecordedRecovery.P256(method)), open().recoveryMethods(p.id)) },
+            { assertEquals(listOf<RecordedRecovery>(RecordedRecovery.P256(method)), read) },
             { assertTrue(!requireNotNull(store.graph(p.id)).committedAsPasskey(method, setOf("a.example")), "it is not committed as a passkey") },
         )
     }
@@ -93,9 +94,10 @@ class PersonaStorePasskeyRecoveryTest {
         durable.failNextWrite()
         assertFailsWith<IllegalStateException> { store.mint(Random(3), sources) }
         val p = store.mint(Random(4), sources)
+        val read = open().recoveryMethods(p.id)
         assertAll(
             { assertEquals(1, durable.failures, "rig: the first mint's write failed") },
-            { assertEquals(listOf("a.example"), open().recoveryMethods(p.id).map { (it as? RecordedRecovery.Passkey)?.rpId }) },
+            { assertEquals(listOf("a.example"), read.map { (it as? RecordedRecovery.Passkey)?.rpId }) },
         )
     }
 
