@@ -42,9 +42,6 @@ class PeerMeshConformanceTest : SeamConformanceSuite() {
         return PeerMeshLoom(PeerId("host"), h) to PeerMeshLoom(PeerId("joiner"), j)
     }
 
-    /** Presents the id a rendezvous chooses, at both ends (#3954). */
-    override fun chosenSelfIdGap(): String? = null
-
     /** In-memory: not a secured transport, and no path observer — mirrors [InMemoryLoomConformanceTest]. */
     override fun capabilities() =
         SeamCapabilities.FULL.copy(securesTransport = false, reportsLiveCapability = false)

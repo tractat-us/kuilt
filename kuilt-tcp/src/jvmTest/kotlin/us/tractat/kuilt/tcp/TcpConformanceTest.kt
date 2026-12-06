@@ -151,9 +151,6 @@ class TcpConformanceTest : SeamConformanceSuite() {
      * declaring it away (#2069).
      */
     override fun payloadBudgetGap(): String? = null
-
-    /** Presents the id a rendezvous chooses, at both ends (#3954). */
-    override fun chosenSelfIdGap(): String? = null
 }
 
 /**

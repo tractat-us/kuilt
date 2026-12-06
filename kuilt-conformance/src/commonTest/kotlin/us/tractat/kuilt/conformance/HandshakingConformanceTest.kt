@@ -44,9 +44,6 @@ class HandshakingConformanceTest : SeamConformanceSuite() {
         return FlushFixture.Holdable(hostEnd, joinerEnd)
     }
 
-    /** Presents the id a rendezvous chooses, at both ends (#3954). */
-    override fun chosenSelfIdGap(): String? = null
-
     /** `meshDelivery = true` is vacuous here: `handshaking` is a strictly 2-peer primitive, so there's no third peer to relay to. */
     override fun capabilities() =
         SeamCapabilities.FULL.copy(securesTransport = false, reportsLiveCapability = false)

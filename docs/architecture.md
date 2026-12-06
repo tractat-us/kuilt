@@ -277,8 +277,8 @@ the type system won't catch:
 - **A chosen `Rendezvous.selfId` is the seam's id at both ends.** The woven
   seam presents it, and the far side lists it and reads frames from it. One
   loom can so weave each session as its own identity, as personas need (#3954).
-  The fabrics move onto it one slice at a time, and
-  `SeamConformanceSuite.chosenSelfIdGap` names those still waiting. A
+  Every fabric honours a chosen id except Multipeer, which is
+  being removed rather than moved (#4187). A
   `MuxServerLoom`'s rooms share one link per client, so from protocol 16
   the hub tells each client a room's chosen id on that link before admitting
   it, and refuses a client too old to read it into such a room. The client

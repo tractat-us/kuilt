@@ -41,9 +41,6 @@ class CompositeConformanceTest : SeamConformanceSuite() {
         return composite to composite
     }
 
-    /** Presents the id a rendezvous chooses, at both ends (#3954). */
-    override fun chosenSelfIdGap(): String? = null
-
     /**
      * `meshDelivery = true` here is genuine, not vacuous: [CompositeLoom] bonds
      * plies into an N-peer mesh (mesh evidence tracked in #1408, Task 1.8).

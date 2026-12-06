@@ -264,14 +264,15 @@ public abstract class SeamConformanceSuite {
      * Whether this harness's looms honour a [Rendezvous.selfId] the caller chooses, and if not, the
      * URL tracking the gap. `null` means they do, and [chosenSelfIdIsHonouredAtBothEnds] runs.
      *
-     * The default is the gap on #3954, which adds the chosen id to [Rendezvous] and moves the
-     * fabrics onto it a few at a time. It is the migration's scaffolding, not a place a fabric may
-     * rest: the rendezvous contract gives a loom no way to decline the id it was given. A gap is
-     * still checked the other way: a harness whose ends already present their chosen ids fails
-     * until it clears the gap. The last fabric slice of #3954 makes the default `null`, then
-     * removes the hook or makes it required.
+     * The default is `null`: every fabric honours a chosen id except Multipeer, whose joiner invites
+     * from the browser that discovered its host, and that browser carries the loom's own id.
+     * Multipeer's harnesses declare [CapabilityGaps.CHOSEN_SELF_ID] instead of moving, because the
+     * module is being removed (#4187). The rendezvous contract gives a loom no way to decline the id
+     * it was given, so no new harness should declare it. A gap is still checked the other way: a
+     * harness whose ends already present their chosen ids fails until it clears the gap. The hook
+     * goes with the last harness that declares one.
      */
-    public open fun chosenSelfIdGap(): String? = CapabilityGaps.CHOSEN_SELF_ID
+    public open fun chosenSelfIdGap(): String? = null
 
     /**
      * How many frames this harness's **own join path** has already delivered into the HOST's
@@ -3470,7 +3471,7 @@ public abstract class SeamConformanceSuite {
                         assertFalse(
                             host.selfId == CHOSEN_HOST_ID && joiner.selfId == CHOSEN_JOINER_ID,
                             "both ends present the ids their rendezvous chose, so this harness has outgrown " +
-                                "its gap: override chosenSelfIdGap() to null and let the far-end checks run",
+                                "its gap: delete its chosenSelfIdGap() override and let the far-end checks run",
                         )
                     },
                 )

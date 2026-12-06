@@ -63,9 +63,6 @@ class MuxClientLoomConformanceTest : SeamConformanceSuite() {
     override fun newLoomPair(testScope: TestScope): Pair<Loom, Loom> =
         MuxClientLoomPair(testScope).also { pair = it }.let { it.hostLoom to it.joinerLoom }
 
-    /** Presents the id a rendezvous chooses, at both ends (#3954). */
-    override fun chosenSelfIdGap(): String? = null
-
     /**
      * `securesTransport = false`: the base is an in-process mesh — nothing is on a wire.
      *

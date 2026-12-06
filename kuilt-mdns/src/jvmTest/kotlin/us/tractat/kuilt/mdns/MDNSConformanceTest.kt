@@ -188,9 +188,6 @@ class MDNSConformanceTest : SeamConformanceSuite() {
     /** The record's TXT names the host's id, so a host woven as [hostId] is advertised as [hostId]. */
     override fun joinTag(hostId: PeerId): Tag = advertisement(hostId)
 
-    /** Presents the id a rendezvous chooses, at both ends (#3954). */
-    override fun chosenSelfIdGap(): String? = null
-
     private fun advertisement(serverPeerId: PeerId): Tag =
         MDNSAdvertisement(
             host = "127.0.0.1",

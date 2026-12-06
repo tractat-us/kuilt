@@ -128,9 +128,6 @@ class NwLoopbackConformanceTest : SeamConformanceSuite() {
      */
     override fun payloadBudgetGap(): String? = null
 
-    /** Presents the id a rendezvous chooses, at both ends (#3954). */
-    override fun chosenSelfIdGap(): String? = null
-
     /**
      * Cancel every live `NWConnection` under the pair, so each seam observes a real remote
      * disconnect with no `Seam.close()` anywhere. Not a proof of

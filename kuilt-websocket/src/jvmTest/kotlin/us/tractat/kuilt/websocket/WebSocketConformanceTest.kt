@@ -155,9 +155,6 @@ open class WebSocketConformanceTest : SeamConformanceSuite() {
     /** The advertisement names the server's id, so a host woven as [hostId] is advertised as [hostId]. */
     override fun joinTag(hostId: PeerId): Tag = advertisement(hostId)
 
-    /** Presents the id a rendezvous chooses, at both ends (#3954). */
-    override fun chosenSelfIdGap(): String? = null
-
     private fun advertisement(serverPeerId: PeerId): Tag = WebSocketAdvertisement(
         url = "ws://$LOOPBACK_HOST:$port$serverPath",
         serverPeerId = serverPeerId,
