@@ -470,10 +470,11 @@ public class SeamRoomFactory(
          * id the app gave its loom, as [Rendezvous.selfId] means `null`.
          *
          * When [loom] says its ids are keyed ([us.tractat.kuilt.core.TransportCapability.keyedPeerIds]),
-         * as a hub link that proves a device key does, the id is that `kp-` id as a label under the
+         * as a hub link the app declared keyed does, the id is that `kp-` id as a label under the
          * persona's key: `<did:key>/kp-…`. A keyed hub admits only an id under the key the link
          * proved, and a dial as the persona proves this key. One persona's rooms then share the key
-         * and differ in the label; the hub already knew the key, and the room already sees the persona.
+         * and differ in the label, so on a mesh hub, where every spoke sees every other spoke's id,
+         * anyone on that hub can tell the persona's rooms there are one persona's.
          *
          * Only the fields [Tag] declares are read: its session name, its peer key and its room key.
          * Two tags that agree on those give one id, whatever else differs between them.

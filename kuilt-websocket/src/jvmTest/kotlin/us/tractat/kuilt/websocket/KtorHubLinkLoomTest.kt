@@ -67,6 +67,7 @@ import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNotEquals
@@ -179,11 +180,12 @@ class KtorHubLinkLoomTest {
         }
 
     /**
-     * A room acting as a persona, joined over a `MuxClientLoom` over this loom, presents its derived id
-     * as the label under the persona's key, and the keyed hub admits each room's link as the persona
-     * with that key (#3954, 5c). Two rooms are two links under one key, with two labels, each the
-     * plain id the persona derives for that room. No id is passed to the join: the loom saying its ids
-     * are keyed is what keys them, and a room presenting the plain `kp-` id is refused by this hub.
+     * A room acting as a persona, joined over a `MuxClientLoom` over this loom built with
+     * `keyedHub = true`, presents its derived id as the label under the persona's key, and the keyed
+     * hub admits each room's link as the persona with that key (#3954, 5c). Two rooms are two links
+     * under one key, with two labels, each the plain id the persona derives for that room. No id is
+     * passed to the join: the declaration is what keys them. Without it the hub refuses the plain id
+     * (`aPersonaRoomOnAnUndeclaredLoomIsRefusedByTheKeyedHub`).
      */
     @Test
     fun aPersonaRoomOverAMuxIsOnTheKeyedHubUnderItsDerivedLabel() =
@@ -195,14 +197,8 @@ class KtorHubLinkLoomTest {
             val hub = rig.personaHub(this)
             val rooms = CoroutineScope(currentCoroutineContext() + Job())
             try {
-                val link = phone.loom(rig, HUB_URL) { dialer -> dialer.hubDialContext(HUB_URL, persona, LABEL) }
-                val loom = MuxClientLoom(link, rig.rendezvous(HUB_URL), rooms) { rv ->
-                    when (rv) {
-                        is Rendezvous.New -> rv.pattern.sessionName
-                        is Rendezvous.Existing -> rv.tag.sessionName
-                    }
-                }
-                val factory = SeamRoomFactory(loom, rooms, { Clock.System.now() }, phone.store, actAs = { persona }, deviceId = { "the-phone" })
+                val link = phone.loom(rig, HUB_URL, keyedHub = true) { dialer -> dialer.hubDialContext(HUB_URL, persona, LABEL) }
+                val (loom, factory) = phone.rooms(rig, link, rooms, persona)
                 val tableA = WebSocketAdvertisement(url = HUB_URL, serverPeerId = HUB_ID, sessionName = "table-a")
                 val tableB = WebSocketAdvertisement(url = HUB_URL, serverPeerId = HUB_ID, sessionName = "table-b")
                 val key = persona.persona.key.id
@@ -231,7 +227,11 @@ class KtorHubLinkLoomTest {
             }
         }
 
-    /** An explicit id still wins over the derived one on a keyed hub, and is admitted under its label. */
+    /**
+     * An explicit id still wins over the derived one, and a keyed hub admits it under its label, over a
+     * loom that was not declared keyed: the caller's own [KeyedPeerId] is the way onto a keyed hub
+     * without the declaration.
+     */
     @Test
     fun anExplicitIdStillWinsOnTheKeyedHub() =
         testApplication {
@@ -243,13 +243,7 @@ class KtorHubLinkLoomTest {
             val rooms = CoroutineScope(currentCoroutineContext() + Job())
             try {
                 val link = phone.loom(rig, HUB_URL) { dialer -> dialer.hubDialContext(HUB_URL, persona, LABEL) }
-                val loom = MuxClientLoom(link, rig.rendezvous(HUB_URL), rooms) { rv ->
-                    when (rv) {
-                        is Rendezvous.New -> rv.pattern.sessionName
-                        is Rendezvous.Existing -> rv.tag.sessionName
-                    }
-                }
-                val factory = SeamRoomFactory(loom, rooms, { Clock.System.now() }, phone.store, actAs = { persona }, deviceId = { "the-phone" })
+                val (loom, factory) = phone.rooms(rig, link, rooms, persona)
                 val table = WebSocketAdvertisement(url = HUB_URL, serverPeerId = HUB_ID, sessionName = "table")
                 val explicit = KeyedPeerId(persona.persona.key.id, "tab-9").peerId
 
@@ -257,11 +251,83 @@ class KtorHubLinkLoomTest {
                 val roster = withTimeoutOrNull(TIMEOUT) { hub.roster.attestedPrincipals.first { explicit in it } }
 
                 assertAll(
+                    { assertFalse(link.capability().keyedPeerIds, "rig: the loom was not declared keyed") },
                     { assertNotEquals(SeamRoomFactory.derivedPeerId(persona, table, loom), explicit, "rig: not the derived id") },
                     { assertEquals(explicit, joined.selfId, "the room presents the explicit id") },
                     { assertEquals(HubPrincipal.of(GrantPresenter.PersonaKey(persona.persona.key.id, persona.persona.id)), roster?.get(explicit), "and the hub admits it") },
                 )
                 joined.leave()
+            } finally {
+                rooms.cancel()
+                hub.close()
+            }
+        }
+
+    /**
+     * By default the loom is not declared keyed, so a persona room presents its plain derived id, which
+     * no one can tie to its other rooms, and a keyed hub refuses that link as it always did.
+     */
+    @Test
+    fun aPersonaRoomOnAnUndeclaredLoomIsRefusedByTheKeyedHub() =
+        testApplication {
+            val rig = Rig.create(this)
+            val phone = rig.phone()
+            val persona = phone.persona()
+            rig.knowsAndAdmits(phone, persona)
+            val hub = rig.personaHub(this)
+            val rooms = CoroutineScope(currentCoroutineContext() + Job())
+            try {
+                val link = phone.loom(rig, HUB_URL) { dialer -> dialer.hubDialContext(HUB_URL, persona, LABEL) }
+                val (loom, factory) = phone.rooms(rig, link, rooms, persona)
+                val table = WebSocketAdvertisement(url = HUB_URL, serverPeerId = HUB_ID, sessionName = "table")
+                val plain = assertNotNull(SeamRoomFactory.derivedPeerId(persona, table, loom))
+
+                val joined = withTimeout(TIMEOUT) { factory.join(table, memberName = "Ada") }
+                val roster = withTimeoutOrNull(2.seconds) { hub.roster.attestedPrincipals.first { plain in it } }
+
+                assertAll(
+                    { assertFalse(link.capability().keyedPeerIds, "rig: the loom is not declared keyed by default") },
+                    { assertTrue(plain.value.startsWith("kp-"), "the room derives the plain id, got $plain") },
+                    { assertEquals(plain, joined.selfId, "and presents it") },
+                    { assertNull(roster, "the keyed hub never admits it") },
+                )
+                joined.leave()
+            } finally {
+                rooms.cancel()
+                hub.close()
+            }
+        }
+
+    /**
+     * A persona room on a declared-keyed loom whose weft dials as the device is refused before the
+     * upgrade: its id is keyed under the persona's key, the dial's proof under the device's, and one
+     * link carrying both would tell even an open hub that the device and the persona are one. The hub
+     * records every upgrade it is sent and records none.
+     */
+    @Test
+    fun aChosenIdUnderAnotherKeyThanTheDialsIsRefusedBeforeTheUpgrade() =
+        testApplication {
+            val rig = Rig.create(this)
+            val phone = rig.phone()
+            val persona = phone.persona()
+            val hub = rig.requestOnlyHub(this)
+            val rooms = CoroutineScope(currentCoroutineContext() + Job())
+            try {
+                val link = phone.loom(rig, HUB_URL, keyedHub = true) { dialer -> dialer.hubDialContext(HUB_URL, ActAs.Device, LABEL) }
+                val (loom, factory) = phone.rooms(rig, link, rooms, persona)
+                val table = WebSocketAdvertisement(url = HUB_URL, serverPeerId = HUB_ID, sessionName = "table")
+                val chosen = assertNotNull(SeamRoomFactory.derivedPeerId(persona, table, loom))
+
+                val refused = withTimeout(TIMEOUT) { assertFailsWith<IllegalArgumentException> { factory.join(table, memberName = "Ada") } }
+
+                val chosenKey = KeyedPeerId.parse(chosen).key
+                val deviceKey = phone.store.deviceKey().id
+                assertAll(
+                    { assertEquals(persona.persona.key.id, chosenKey, "rig: the room chose an id under the persona's key") },
+                    { assertNotEquals(persona.persona.key.id, deviceKey, "rig: the device's key is another") },
+                    { assertTrue("keyed under" in refused.message.orEmpty(), "refused for its key: ${refused.message}") },
+                    { assertEquals(emptyList<Pair<String?, Principal?>>(), rig.extracted, "no upgrade reached the hub") },
+                )
             } finally {
                 rooms.cancel()
                 hub.close()
@@ -524,7 +590,7 @@ class KtorHubLinkLoomTest {
         suspend fun dialToTheEnd(rig: Rig, hub: Hub, id: PeerId, dial: suspend (DeviceProofDialer) -> HubDialContext): Any =
             withTimeout(TIMEOUT) {
                 try {
-                    val seam = loom(rig, HUB_URL, dial).weave(rig.rendezvous(HUB_URL))
+                    val seam = loom(rig, HUB_URL, dial = dial).weave(rig.rendezvous(HUB_URL))
                     merge(
                         seam.state.filter { it is SeamState.Torn },
                         hub.roster.attestedPrincipals.filter { id in it }.map { "on the roster as ${it[id]}" },
@@ -535,9 +601,20 @@ class KtorHubLinkLoomTest {
                 }
             }
 
-        fun loom(rig: Rig, url: String, dial: suspend (DeviceProofDialer) -> HubDialContext): KtorHubLinkLoom {
+        fun loom(rig: Rig, url: String, keyedHub: Boolean = false, dial: suspend (DeviceProofDialer) -> HubDialContext): KtorHubLinkLoom {
             val dialer = DeviceProofDialer(store, rig.serverKey, ROOM) { rig.fetchNonce(http) }
-            return KtorHubLinkLoom(http, rig.dispatcher, { dial(dialer) }, Random(7L))
+            return KtorHubLinkLoom(http, rig.dispatcher, { dial(dialer) }, Random(7L), keyedHub = keyedHub)
+        }
+
+        /** A persona room factory over a `MuxClientLoom` over [link], dialling the hub at [HUB_URL]. */
+        fun rooms(rig: Rig, link: KtorHubLinkLoom, scope: CoroutineScope, persona: ActAs.Persona): Pair<MuxClientLoom, SeamRoomFactory> {
+            val loom = MuxClientLoom(link, rig.rendezvous(HUB_URL), scope) { rv ->
+                when (rv) {
+                    is Rendezvous.New -> rv.pattern.sessionName
+                    is Rendezvous.Existing -> rv.tag.sessionName
+                }
+            }
+            return loom to SeamRoomFactory(loom, scope, { Clock.System.now() }, store, actAs = { persona }, deviceId = { "the-phone" })
         }
     }
 

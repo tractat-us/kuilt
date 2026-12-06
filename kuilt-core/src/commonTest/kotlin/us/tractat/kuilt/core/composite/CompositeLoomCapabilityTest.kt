@@ -1,5 +1,6 @@
 package us.tractat.kuilt.core.composite
 
+import kotlinx.coroutines.flow.MutableStateFlow
 import us.tractat.kuilt.core.FabricAvailability
 import us.tractat.kuilt.core.Loom
 import us.tractat.kuilt.core.PlyId
@@ -9,7 +10,9 @@ import us.tractat.kuilt.core.TransportCapability
 import us.tractat.kuilt.core.TransportRole
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertIs
+import kotlin.test.assertTrue
 
 class CompositeLoomCapabilityTest {
     private fun loomWith(vararg roles: TransportRole) = object : Loom {
@@ -69,5 +72,34 @@ class CompositeLoomCapabilityTest {
             ),
         )
         assertIs<FabricAvailability.Unavailable>(composite.capability().availability)
+    }
+
+    private fun loomKeyed(keyed: Boolean) = object : Loom {
+        override suspend fun weave(rendezvous: Rendezvous): Seam = error("not woven in this test")
+        override fun capability() = TransportCapability(setOf(TransportRole.Data), FabricAvailability.Available, keyedPeerIds = keyed)
+    }
+
+    /** A ply's id is the composite's id and the ply's, so it stays under the composite's key: any keyed ply keys them all. */
+    @Test
+    fun anyKeyedPlyMakesCompositeKeyed() {
+        val mixed = CompositeLoom(listOf(PlyId("a") to loomKeyed(true), PlyId("b") to loomKeyed(false)))
+        assertTrue(mixed.capability().keyedPeerIds)
+    }
+
+    @Test
+    fun noKeyedPlyLeavesCompositeUnkeyed() {
+        val plain = CompositeLoom(listOf(PlyId("a") to loomKeyed(false), PlyId("b") to loomKeyed(false)))
+        assertFalse(plain.capability().keyedPeerIds)
+    }
+
+    /** The flag follows the current ply set, as roles and availability do. */
+    @Test
+    fun keyedIdsFollowThePlySet() {
+        val plies = MutableStateFlow(listOf(PlyId("a") to loomKeyed(true), PlyId("b") to loomKeyed(false)))
+        val composite = CompositeLoom(plies)
+        val before = composite.capability().keyedPeerIds
+        plies.value = listOf(PlyId("b") to loomKeyed(false))
+        val after = composite.capability().keyedPeerIds
+        assertEquals(true to false, before to after, "keyed while the keyed ply is in the set, plain once it leaves")
     }
 }

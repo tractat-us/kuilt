@@ -24,8 +24,9 @@ import us.tractat.kuilt.identity.keyedPeerIdValue
  * key and the label always split back apart the one way. A [DidKey] contains no `/` either.
  *
  * Keyed ids are for hub links. A room acting as a persona over a loom whose ids are keyed
- * (`TransportCapability.keyedPeerIds`, which [KtorHubLinkLoom] says) presents one on its own: its
- * derived `kp-…` id as the label under the persona's key. Otherwise a room's ids are self-chosen.
+ * (`TransportCapability.keyedPeerIds`, which a [KtorHubLinkLoom] built with `keyedHub = true` says)
+ * presents one on its own: its derived `kp-…` id as the label under the persona's key. Otherwise a
+ * room's ids are self-chosen.
  *
  * @sample us.tractat.kuilt.websocket.sampleKeyedPeerId
  */

@@ -15,6 +15,7 @@ import kotlinx.io.IOException
 import us.tractat.kuilt.core.DeliveryPolicy
 import us.tractat.kuilt.core.FabricAvailability
 import us.tractat.kuilt.core.Loom
+import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Rendezvous
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.TransportCapability
@@ -47,9 +48,19 @@ import kotlin.random.Random
  * [HubDialContext.peerId], in the `?peer=` query and the `MeshHello` alike; the dial keeps its proof
  * and its first frame. The loom takes the id as given, so on a keyed hub (one admitting by [keyed]),
  * which refuses a link announcing an id under any key but the one its proof names, the chosen id
- * must be a [KeyedPeerId] under that key. A room acting as a persona chooses one on its own: the
- * loom says its ids are keyed ([capability]), so the room presents its derived id as a label under
- * the persona's key. For that to be admitted, [weft] must dial as the persona the room acts as.
+ * must be a [KeyedPeerId] under that key. A chosen id keyed under any other key than the dial's own
+ * is refused before anything is sent: on one link it would show the hub the dial's proof beside
+ * another key's id, tying the two together even on a hub that admits any id.
+ *
+ * **A keyed hub, declared by the app.** A loom cannot see a hub's admission before it dials, so the
+ * app says whether its hub keys ids: [keyedHub]. When it does, the loom says its ids are keyed
+ * ([capability]), and a room acting as a persona presents its derived id as a label under the
+ * persona's key, which a keyed hub admits; [weft] must then dial as the persona the room acts as.
+ * That has a cost, and it is why the default is off: on a mesh hub every spoke sees every other
+ * spoke's id, so a spoke in neither of a persona's two rooms there sees `<key>/kp-A` and
+ * `<key>/kp-B` and knows they are one persona. Off, a room presents its plain `kp-` id, which no one
+ * can tie to its other rooms, and a keyed hub refuses it; a caller can still pass a [KeyedPeerId]
+ * of its own to the join.
  *
  * **A dial goes only where its proof is made out to.** The weft's proof names the origin and path it
  * was signed for, and [weave] refuses, before the upgrade, an advertisement whose URL is any other:
@@ -78,6 +89,8 @@ import kotlin.random.Random
  *   [weave], so a reconnect proves its key afresh and may dial as someone else.
  * @param random source of each link's mesh nonce; a test passes a seeded one.
  * @param policy delivery policy for each spoke seam's inbound spool.
+ * @param keyedHub whether the hub this loom dials admits only ids keyed under the key a link proves,
+ *   as one admitting by [keyed] does. Off by default; see "A keyed hub, declared by the app" above.
  * @see KtorMeshClientLoom the same spoke under one fixed peer id.
  * @sample us.tractat.kuilt.websocket.samplePersonaHubDial
  */
@@ -87,20 +100,20 @@ public class KtorHubLinkLoom(
     private val weft: Weft<HubDialContext>,
     private val random: Random = Random.Default,
     private val policy: DeliveryPolicy = DeliveryPolicy.Reliable,
+    private val keyedHub: Boolean = false,
 ) : Loom {
     /**
      * A relay and data link, available by construction, whose ids are keyed
-     * ([TransportCapability.keyedPeerIds]): every dial proves a device key, and a keyed hub admits
-     * only an id under it. So a room acting as a persona over this loom, directly or through a
-     * `MuxClientLoom`, presents its derived id as the label of a [KeyedPeerId] under the persona's
-     * key, which is the key a dial as that persona proves. The loom cannot tell a keyed hub from any
-     * other before it dials, so it says this on every hub; a hub that admits any id admits a keyed one.
+     * ([TransportCapability.keyedPeerIds]) exactly when the app declared [keyedHub]. Then a room
+     * acting as a persona over this loom, directly or through a `MuxClientLoom`, presents its derived
+     * id as the label of a [KeyedPeerId] under the persona's key, the key a dial as that persona
+     * proves.
      */
     override fun capability(): TransportCapability =
         TransportCapability(
             roles = setOf(TransportRole.ServerRelay, TransportRole.Data),
             availability = FabricAvailability.Available,
-            keyedPeerIds = true,
+            keyedPeerIds = keyedHub,
         )
 
     /**
@@ -108,8 +121,10 @@ public class KtorHubLinkLoom(
      *
      * @throws HubLinkRefusedException when the hub closed a persona's link with one of its [HubCloseCode]s.
      * @throws UnsupportedOperationException for [Rendezvous.New].
-     * @throws IllegalArgumentException if the tag is not a [WebSocketAdvertisement], or the dial's proof
-     *   names another origin or path than its URL. Nothing is sent then.
+     * @throws IllegalArgumentException if the tag is not a [WebSocketAdvertisement], the dial's proof
+     *   names another origin or path than its URL, or the rendezvous chooses an id keyed under another
+     *   key than the dial's own [HubDialContext.peerId] is keyed under, or the dial's id is not keyed
+     *   at all. Nothing is sent then.
      * @throws kotlinx.io.IOException when the link's transport cancelled the dial while the caller was
      *   still active, with that cancellation as its cause.
      */
@@ -125,9 +140,27 @@ public class KtorHubLinkLoom(
                     "KtorHubLinkLoom only joins WebSocketAdvertisement, got ${advertisement::class}"
                 }
                 val dial = weft()
-                httpClient.dialHubLink(advertisement.url, rendezvous.selfId?.let(dial::announcing) ?: dial, dispatcher, random, policy)
+                val chosen = rendezvous.selfId
+                if (chosen != null) requireOwnKey(chosen, dial)
+                httpClient.dialHubLink(advertisement.url, chosen?.let(dial::announcing) ?: dial, dispatcher, random, policy)
             }
         }
+}
+
+/**
+ * Refuses [chosen] when it is keyed under any key but the one [dial]'s own id is keyed under, the key
+ * its proof names. A chosen id that is not keyed is left alone. Announced on the dial's link, a keyed
+ * id under another key would sit beside the dial's proof, and a hub that admits any id would admit it,
+ * learning that the two keys are one device.
+ */
+private suspend fun requireOwnKey(chosen: PeerId, dial: HubDialContext) {
+    val claimed = KeyedPeerId.parseOrNull(chosen) ?: return
+    val own = KeyedPeerId.parseOrNull(dial.peerId)?.key
+    require(claimed.key == own) {
+        "a hub dial chose ${chosen.value}, keyed under ${claimed.key.value}, but the dial is " +
+            (own?.let { "keyed under ${it.value}" } ?: "keyed under no key") +
+            "; a link presents an id keyed only under the key its own proof names"
+    }
 }
 
 /**
