@@ -135,6 +135,12 @@ public class IpRange(public val network: InetAddress, public val prefixLength: I
  * someone who stole the CA's key still could not pose as a public website. [LocalNetwork] is the set
  * a LAN host needs.
  *
+ * Either list may be empty, and an empty one permits **nothing** of its kind: a CA permitting only
+ * `10.0.0.0/8` vouches for no DNS name at all. X.509 reads it the other way — a kind of name with no
+ * permitted subtree is left unconstrained — so the extension always carries a subtree for each kind,
+ * and for an empty one that is a subtree nothing a host can be called falls under ([dnsSubtrees],
+ * [ipSubtrees]).
+ *
  * @property dnsNames permitted DNS names. Each covers itself and every name beneath it — `local`
  *   permits `alice.local` — which is how X.509 name constraints read a DNS name.
  * @property ipRanges permitted address blocks.
@@ -148,6 +154,21 @@ public class PermittedNames(dnsNames: List<String>, public val ipRanges: List<Ip
         }
     }
 
+    /**
+     * The DNS subtrees the CA's NameConstraints carry: [dnsNames], or when there are none `invalid`,
+     * which RFC 6761 reserves so that no name under it ever resolves. It is never empty, because an
+     * empty list would leave every DNS name permitted.
+     */
+    internal val dnsSubtrees: List<String> = this.dnsNames.ifEmpty { listOf(UNMATCHABLE_DNS_NAME) }
+
+    /**
+     * The address subtrees the CA's NameConstraints carry: [ipRanges], or when there are none the two
+     * unspecified addresses, `0.0.0.0/32` and `::/128`, which no host serves on. Both families are
+     * named, since a verifier may read an IPv4 and an IPv6 subtree as different kinds of name. It is
+     * never empty, because an empty list would leave every address permitted.
+     */
+    internal val ipSubtrees: List<IpRange> = ipRanges.ifEmpty { UNMATCHABLE_IP_RANGES }
+
     override fun equals(other: Any?): Boolean =
         other is PermittedNames && other.dnsNames == dnsNames && other.ipRanges == ipRanges
 
@@ -156,6 +177,12 @@ public class PermittedNames(dnsNames: List<String>, public val ipRanges: List<Ip
     override fun toString(): String = "PermittedNames(dns=$dnsNames, ip=$ipRanges)"
 
     public companion object {
+        private const val UNMATCHABLE_DNS_NAME = "invalid"
+        private val UNMATCHABLE_IP_RANGES = listOf(
+            IpRange(InetAddress.getByAddress(ByteArray(4)), 32),
+            IpRange(InetAddress.getByAddress(ByteArray(16)), 128),
+        )
+
         /**
          * What a host on a local network can be called: `localhost` and `.local` names, loopback,
          * and the private address blocks — `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16` and the

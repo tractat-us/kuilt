@@ -291,8 +291,8 @@ internal object Certificates {
     )
 
     fun nameConstraints(permitted: PermittedNames): ByteArray {
-        val subtrees = permitted.dnsNames.map { Der.sequence(Der.implicitPrimitive(DNS_NAME, it.encodeToByteArray())) } +
-            permitted.ipRanges.map { Der.sequence(Der.implicitPrimitive(IP_ADDRESS, it.constraintBytes())) }
+        val subtrees = permitted.dnsSubtrees.map { Der.sequence(Der.implicitPrimitive(DNS_NAME, it.encodeToByteArray())) } +
+            permitted.ipSubtrees.map { Der.sequence(Der.implicitPrimitive(IP_ADDRESS, it.constraintBytes())) }
         return Der.sequence(Der.implicitConstructed(0, subtrees))
     }
 
