@@ -55,7 +55,7 @@ final enum class us.tractat.kuilt.identity/StatementRefusal : kotlin/Enum<us.tra
 }
 
 abstract fun interface us.tractat.kuilt.identity/RecoveryKeySource { // us.tractat.kuilt.identity/RecoveryKeySource|null[0]
-    abstract suspend fun keyFor(kotlin/ByteArray): us.tractat.kuilt.identity/DidKey // us.tractat.kuilt.identity/RecoveryKeySource.keyFor|keyFor(kotlin.ByteArray){}[0]
+    abstract suspend fun methodFor(kotlin/ByteArray): us.tractat.kuilt.identity/RecordedRecovery // us.tractat.kuilt.identity/RecoveryKeySource.methodFor|methodFor(kotlin.ByteArray){}[0]
 }
 
 abstract interface us.tractat.kuilt.identity/DeviceKey { // us.tractat.kuilt.identity/DeviceKey|null[0]
@@ -464,6 +464,51 @@ sealed interface us.tractat.kuilt.identity/NonceSpend { // us.tractat.kuilt.iden
         final fun equals(kotlin/Any?): kotlin/Boolean // us.tractat.kuilt.identity/NonceSpend.Spent.equals|equals(kotlin.Any?){}[0]
         final fun hashCode(): kotlin/Int // us.tractat.kuilt.identity/NonceSpend.Spent.hashCode|hashCode(){}[0]
         final fun toString(): kotlin/String // us.tractat.kuilt.identity/NonceSpend.Spent.toString|toString(){}[0]
+    }
+}
+
+sealed interface us.tractat.kuilt.identity/PasskeyAvailability { // us.tractat.kuilt.identity/PasskeyAvailability|null[0]
+    final class PageOriginIsNotTheRpId : us.tractat.kuilt.identity/PasskeyAvailability { // us.tractat.kuilt.identity/PasskeyAvailability.PageOriginIsNotTheRpId|null[0]
+        constructor <init>(kotlin/String) // us.tractat.kuilt.identity/PasskeyAvailability.PageOriginIsNotTheRpId.<init>|<init>(kotlin.String){}[0]
+
+        final val pageOrigin // us.tractat.kuilt.identity/PasskeyAvailability.PageOriginIsNotTheRpId.pageOrigin|{}pageOrigin[0]
+            final fun <get-pageOrigin>(): kotlin/String // us.tractat.kuilt.identity/PasskeyAvailability.PageOriginIsNotTheRpId.pageOrigin.<get-pageOrigin>|<get-pageOrigin>(){}[0]
+
+        final fun component1(): kotlin/String // us.tractat.kuilt.identity/PasskeyAvailability.PageOriginIsNotTheRpId.component1|component1(){}[0]
+        final fun copy(kotlin/String = ...): us.tractat.kuilt.identity/PasskeyAvailability.PageOriginIsNotTheRpId // us.tractat.kuilt.identity/PasskeyAvailability.PageOriginIsNotTheRpId.copy|copy(kotlin.String){}[0]
+        final fun equals(kotlin/Any?): kotlin/Boolean // us.tractat.kuilt.identity/PasskeyAvailability.PageOriginIsNotTheRpId.equals|equals(kotlin.Any?){}[0]
+        final fun hashCode(): kotlin/Int // us.tractat.kuilt.identity/PasskeyAvailability.PageOriginIsNotTheRpId.hashCode|hashCode(){}[0]
+        final fun toString(): kotlin/String // us.tractat.kuilt.identity/PasskeyAvailability.PageOriginIsNotTheRpId.toString|toString(){}[0]
+    }
+
+    final object Available : us.tractat.kuilt.identity/PasskeyAvailability { // us.tractat.kuilt.identity/PasskeyAvailability.Available|null[0]
+        final fun equals(kotlin/Any?): kotlin/Boolean // us.tractat.kuilt.identity/PasskeyAvailability.Available.equals|equals(kotlin.Any?){}[0]
+        final fun hashCode(): kotlin/Int // us.tractat.kuilt.identity/PasskeyAvailability.Available.hashCode|hashCode(){}[0]
+        final fun toString(): kotlin/String // us.tractat.kuilt.identity/PasskeyAvailability.Available.toString|toString(){}[0]
+    }
+
+    final object InsecureContext : us.tractat.kuilt.identity/PasskeyAvailability { // us.tractat.kuilt.identity/PasskeyAvailability.InsecureContext|null[0]
+        final fun equals(kotlin/Any?): kotlin/Boolean // us.tractat.kuilt.identity/PasskeyAvailability.InsecureContext.equals|equals(kotlin.Any?){}[0]
+        final fun hashCode(): kotlin/Int // us.tractat.kuilt.identity/PasskeyAvailability.InsecureContext.hashCode|hashCode(){}[0]
+        final fun toString(): kotlin/String // us.tractat.kuilt.identity/PasskeyAvailability.InsecureContext.toString|toString(){}[0]
+    }
+
+    final object RpIdIsAnIpAddress : us.tractat.kuilt.identity/PasskeyAvailability { // us.tractat.kuilt.identity/PasskeyAvailability.RpIdIsAnIpAddress|null[0]
+        final fun equals(kotlin/Any?): kotlin/Boolean // us.tractat.kuilt.identity/PasskeyAvailability.RpIdIsAnIpAddress.equals|equals(kotlin.Any?){}[0]
+        final fun hashCode(): kotlin/Int // us.tractat.kuilt.identity/PasskeyAvailability.RpIdIsAnIpAddress.hashCode|hashCode(){}[0]
+        final fun toString(): kotlin/String // us.tractat.kuilt.identity/PasskeyAvailability.RpIdIsAnIpAddress.toString|toString(){}[0]
+    }
+
+    final object RpIdIsLocalhost : us.tractat.kuilt.identity/PasskeyAvailability { // us.tractat.kuilt.identity/PasskeyAvailability.RpIdIsLocalhost|null[0]
+        final fun equals(kotlin/Any?): kotlin/Boolean // us.tractat.kuilt.identity/PasskeyAvailability.RpIdIsLocalhost.equals|equals(kotlin.Any?){}[0]
+        final fun hashCode(): kotlin/Int // us.tractat.kuilt.identity/PasskeyAvailability.RpIdIsLocalhost.hashCode|hashCode(){}[0]
+        final fun toString(): kotlin/String // us.tractat.kuilt.identity/PasskeyAvailability.RpIdIsLocalhost.toString|toString(){}[0]
+    }
+
+    final object Unsupported : us.tractat.kuilt.identity/PasskeyAvailability { // us.tractat.kuilt.identity/PasskeyAvailability.Unsupported|null[0]
+        final fun equals(kotlin/Any?): kotlin/Boolean // us.tractat.kuilt.identity/PasskeyAvailability.Unsupported.equals|equals(kotlin.Any?){}[0]
+        final fun hashCode(): kotlin/Int // us.tractat.kuilt.identity/PasskeyAvailability.Unsupported.hashCode|hashCode(){}[0]
+        final fun toString(): kotlin/String // us.tractat.kuilt.identity/PasskeyAvailability.Unsupported.toString|toString(){}[0]
     }
 }
 
@@ -1156,7 +1201,7 @@ final class us.tractat.kuilt.identity/PersonaStore { // us.tractat.kuilt.identit
     final suspend fun mint(kotlin.random/Random, kotlin.collections/List<us.tractat.kuilt.identity/RecoveryKeySource> = ...): us.tractat.kuilt.identity/StoredPersona // us.tractat.kuilt.identity/PersonaStore.mint|mint(kotlin.random.Random;kotlin.collections.List<us.tractat.kuilt.identity.RecoveryKeySource>){}[0]
     final suspend fun pending(): kotlin.collections/List<us.tractat.kuilt.identity/PersonaKeyHandle> // us.tractat.kuilt.identity/PersonaStore.pending|pending(){}[0]
     final suspend fun reclaimPending(us.tractat.kuilt.identity/PersonaKeyHandle) // us.tractat.kuilt.identity/PersonaStore.reclaimPending|reclaimPending(us.tractat.kuilt.identity.PersonaKeyHandle){}[0]
-    final suspend fun recordRecovery(us.tractat.kuilt.identity/PersonaId, us.tractat.kuilt.identity/DidKey, kotlin/String?, kotlin/ByteArray? = ...) // us.tractat.kuilt.identity/PersonaStore.recordRecovery|recordRecovery(us.tractat.kuilt.identity.PersonaId;us.tractat.kuilt.identity.DidKey;kotlin.String?;kotlin.ByteArray?){}[0]
+    final suspend fun recordRecovery(us.tractat.kuilt.identity/PersonaId, us.tractat.kuilt.identity/RecordedRecovery) // us.tractat.kuilt.identity/PersonaStore.recordRecovery|recordRecovery(us.tractat.kuilt.identity.PersonaId;us.tractat.kuilt.identity.RecordedRecovery){}[0]
     final suspend fun retire(us.tractat.kuilt.identity/PersonaId, us.tractat.kuilt.identity/PersonaDeviceKey): us.tractat.kuilt.identity/RetirementOutcome // us.tractat.kuilt.identity/PersonaStore.retire|retire(us.tractat.kuilt.identity.PersonaId;us.tractat.kuilt.identity.PersonaDeviceKey){}[0]
     final suspend fun retireAsRecovery(us.tractat.kuilt.identity/PersonaId, us.tractat.kuilt.identity/StatementSigner): us.tractat.kuilt.identity/RetirementOutcome // us.tractat.kuilt.identity/PersonaStore.retireAsRecovery|retireAsRecovery(us.tractat.kuilt.identity.PersonaId;us.tractat.kuilt.identity.StatementSigner){}[0]
 
@@ -1192,21 +1237,6 @@ final class us.tractat.kuilt.identity/ProofNonces { // us.tractat.kuilt.identity
 
         final suspend fun create(kotlin.time/Duration = ..., kotlin/Int = ..., kotlin.time/TimeSource = ..., kotlin.time/Clock = ...): us.tractat.kuilt.identity/ProofNonces // us.tractat.kuilt.identity/ProofNonces.Companion.create|create(kotlin.time.Duration;kotlin.Int;kotlin.time.TimeSource;kotlin.time.Clock){}[0]
     }
-}
-
-final class us.tractat.kuilt.identity/RecordedRecovery { // us.tractat.kuilt.identity/RecordedRecovery|null[0]
-    final val credentialId // us.tractat.kuilt.identity/RecordedRecovery.credentialId|{}credentialId[0]
-        final fun <get-credentialId>(): kotlin/ByteArray? // us.tractat.kuilt.identity/RecordedRecovery.credentialId.<get-credentialId>|<get-credentialId>(){}[0]
-    final val method // us.tractat.kuilt.identity/RecordedRecovery.method|{}method[0]
-        final fun <get-method>(): us.tractat.kuilt.identity/DidKey // us.tractat.kuilt.identity/RecordedRecovery.method.<get-method>|<get-method>(){}[0]
-    final val missingRpId // us.tractat.kuilt.identity/RecordedRecovery.missingRpId|{}missingRpId[0]
-        final fun <get-missingRpId>(): kotlin/Boolean // us.tractat.kuilt.identity/RecordedRecovery.missingRpId.<get-missingRpId>|<get-missingRpId>(){}[0]
-    final val rpId // us.tractat.kuilt.identity/RecordedRecovery.rpId|{}rpId[0]
-        final fun <get-rpId>(): kotlin/String? // us.tractat.kuilt.identity/RecordedRecovery.rpId.<get-rpId>|<get-rpId>(){}[0]
-
-    final fun equals(kotlin/Any?): kotlin/Boolean // us.tractat.kuilt.identity/RecordedRecovery.equals|equals(kotlin.Any?){}[0]
-    final fun hashCode(): kotlin/Int // us.tractat.kuilt.identity/RecordedRecovery.hashCode|hashCode(){}[0]
-    final fun toString(): kotlin/String // us.tractat.kuilt.identity/RecordedRecovery.toString|toString(){}[0]
 }
 
 final class us.tractat.kuilt.identity/Retirement : us.tractat.kuilt.identity/PersonaScopedStatement { // us.tractat.kuilt.identity/Retirement|null[0]
@@ -1374,6 +1404,42 @@ final value class us.tractat.kuilt.identity/DidKey { // us.tractat.kuilt.identit
     }
 }
 
+sealed class us.tractat.kuilt.identity/RecordedRecovery { // us.tractat.kuilt.identity/RecordedRecovery|null[0]
+    abstract val method // us.tractat.kuilt.identity/RecordedRecovery.method|{}method[0]
+        abstract fun <get-method>(): us.tractat.kuilt.identity/DidKey // us.tractat.kuilt.identity/RecordedRecovery.method.<get-method>|<get-method>(){}[0]
+
+    final class P256 : us.tractat.kuilt.identity/RecordedRecovery { // us.tractat.kuilt.identity/RecordedRecovery.P256|null[0]
+        constructor <init>(us.tractat.kuilt.identity/DidKey) // us.tractat.kuilt.identity/RecordedRecovery.P256.<init>|<init>(us.tractat.kuilt.identity.DidKey){}[0]
+
+        final val method // us.tractat.kuilt.identity/RecordedRecovery.P256.method|{}method[0]
+            final fun <get-method>(): us.tractat.kuilt.identity/DidKey // us.tractat.kuilt.identity/RecordedRecovery.P256.method.<get-method>|<get-method>(){}[0]
+
+        final fun equals(kotlin/Any?): kotlin/Boolean // us.tractat.kuilt.identity/RecordedRecovery.P256.equals|equals(kotlin.Any?){}[0]
+        final fun hashCode(): kotlin/Int // us.tractat.kuilt.identity/RecordedRecovery.P256.hashCode|hashCode(){}[0]
+        final fun toString(): kotlin/String // us.tractat.kuilt.identity/RecordedRecovery.P256.toString|toString(){}[0]
+    }
+
+    final class Passkey : us.tractat.kuilt.identity/RecordedRecovery { // us.tractat.kuilt.identity/RecordedRecovery.Passkey|null[0]
+        constructor <init>(us.tractat.kuilt.identity/DidKey, kotlin/String, kotlin/ByteArray?) // us.tractat.kuilt.identity/RecordedRecovery.Passkey.<init>|<init>(us.tractat.kuilt.identity.DidKey;kotlin.String;kotlin.ByteArray?){}[0]
+
+        final val credentialId // us.tractat.kuilt.identity/RecordedRecovery.Passkey.credentialId|{}credentialId[0]
+            final fun <get-credentialId>(): kotlin/ByteArray? // us.tractat.kuilt.identity/RecordedRecovery.Passkey.credentialId.<get-credentialId>|<get-credentialId>(){}[0]
+        final val method // us.tractat.kuilt.identity/RecordedRecovery.Passkey.method|{}method[0]
+            final fun <get-method>(): us.tractat.kuilt.identity/DidKey // us.tractat.kuilt.identity/RecordedRecovery.Passkey.method.<get-method>|<get-method>(){}[0]
+        final val rpId // us.tractat.kuilt.identity/RecordedRecovery.Passkey.rpId|{}rpId[0]
+            final fun <get-rpId>(): kotlin/String // us.tractat.kuilt.identity/RecordedRecovery.Passkey.rpId.<get-rpId>|<get-rpId>(){}[0]
+
+        final fun equals(kotlin/Any?): kotlin/Boolean // us.tractat.kuilt.identity/RecordedRecovery.Passkey.equals|equals(kotlin.Any?){}[0]
+        final fun hashCode(): kotlin/Int // us.tractat.kuilt.identity/RecordedRecovery.Passkey.hashCode|hashCode(){}[0]
+        final fun toString(): kotlin/String // us.tractat.kuilt.identity/RecordedRecovery.Passkey.toString|toString(){}[0]
+    }
+
+    final object Companion { // us.tractat.kuilt.identity/RecordedRecovery.Companion|null[0]
+        final const val MAX_CREDENTIAL_ID // us.tractat.kuilt.identity/RecordedRecovery.Companion.MAX_CREDENTIAL_ID|{}MAX_CREDENTIAL_ID[0]
+            final fun <get-MAX_CREDENTIAL_ID>(): kotlin/Int // us.tractat.kuilt.identity/RecordedRecovery.Companion.MAX_CREDENTIAL_ID.<get-MAX_CREDENTIAL_ID>|<get-MAX_CREDENTIAL_ID>(){}[0]
+    }
+}
+
 final val us.tractat.kuilt.identity/replica // us.tractat.kuilt.identity/replica|@us.tractat.kuilt.identity.DidKey{}replica[0]
     final fun (us.tractat.kuilt.identity/DidKey).<get-replica>(): us.tractat.kuilt.crdt/ReplicaId // us.tractat.kuilt.identity/replica.<get-replica>|<get-replica>@us.tractat.kuilt.identity.DidKey(){}[0]
 
@@ -1394,3 +1460,27 @@ final suspend fun (us.tractat.kuilt.identity/PersonaGraph).us.tractat.kuilt.iden
 final suspend fun (us.tractat.kuilt.identity/PersonaStatement).us.tractat.kuilt.identity/verifiedSigners(): kotlin.collections/Set<us.tractat.kuilt.identity/DidKey> // us.tractat.kuilt.identity/verifiedSigners|verifiedSigners@us.tractat.kuilt.identity.PersonaStatement(){}[0]
 final suspend fun (us.tractat.kuilt.identity/PersonaStatement).us.tractat.kuilt.identity/verifiedSigners(us.tractat.kuilt.identity/KeyScheme): kotlin.collections/Set<us.tractat.kuilt.identity/DidKey> // us.tractat.kuilt.identity/verifiedSigners|verifiedSigners@us.tractat.kuilt.identity.PersonaStatement(us.tractat.kuilt.identity.KeyScheme){}[0]
 final suspend fun us.tractat.kuilt.identity/incept(us.tractat.kuilt.identity/PersonaDeviceKey, kotlin.collections/List<us.tractat.kuilt.identity/RecoveryKeySource>, kotlin.random/Random, us.tractat.kuilt.identity/KeyScheme = ...): us.tractat.kuilt.identity/PersonaGraph // us.tractat.kuilt.identity/incept|incept(us.tractat.kuilt.identity.PersonaDeviceKey;kotlin.collections.List<us.tractat.kuilt.identity.RecoveryKeySource>;kotlin.random.Random;us.tractat.kuilt.identity.KeyScheme){}[0]
+
+// Targets: [wasmJs]
+final class us.tractat.kuilt.identity/BrowserPasskey : us.tractat.kuilt.identity/StatementSigner { // us.tractat.kuilt.identity/BrowserPasskey|null[0]
+    constructor <init>(us.tractat.kuilt.identity/RecordedRecovery.Passkey) // us.tractat.kuilt.identity/BrowserPasskey.<init>|<init>(us.tractat.kuilt.identity.RecordedRecovery.Passkey){}[0]
+
+    final val credentialId // us.tractat.kuilt.identity/BrowserPasskey.credentialId|{}credentialId[0]
+        final fun <get-credentialId>(): kotlin/ByteArray // us.tractat.kuilt.identity/BrowserPasskey.credentialId.<get-credentialId>|<get-credentialId>(){}[0]
+    final val key // us.tractat.kuilt.identity/BrowserPasskey.key|{}key[0]
+        final fun <get-key>(): us.tractat.kuilt.identity/DidKey // us.tractat.kuilt.identity/BrowserPasskey.key.<get-key>|<get-key>(){}[0]
+    final val recorded // us.tractat.kuilt.identity/BrowserPasskey.recorded|{}recorded[0]
+        final fun <get-recorded>(): us.tractat.kuilt.identity/RecordedRecovery.Passkey // us.tractat.kuilt.identity/BrowserPasskey.recorded.<get-recorded>|<get-recorded>(){}[0]
+    final val rpId // us.tractat.kuilt.identity/BrowserPasskey.rpId|{}rpId[0]
+        final fun <get-rpId>(): kotlin/String // us.tractat.kuilt.identity/BrowserPasskey.rpId.<get-rpId>|<get-rpId>(){}[0]
+
+    final fun toString(): kotlin/String // us.tractat.kuilt.identity/BrowserPasskey.toString|toString(){}[0]
+    final suspend fun sign(kotlin/ByteArray): us.tractat.kuilt.identity/StatementSignature // us.tractat.kuilt.identity/BrowserPasskey.sign|sign(kotlin.ByteArray){}[0]
+}
+
+// Targets: [wasmJs]
+final object us.tractat.kuilt.identity/BrowserPasskeys { // us.tractat.kuilt.identity/BrowserPasskeys|null[0]
+    final fun availability(kotlin/String): us.tractat.kuilt.identity/PasskeyAvailability // us.tractat.kuilt.identity/BrowserPasskeys.availability|availability(kotlin.String){}[0]
+    final fun recoveryKeySource(kotlin/String, kotlin/String): us.tractat.kuilt.identity/RecoveryKeySource // us.tractat.kuilt.identity/BrowserPasskeys.recoveryKeySource|recoveryKeySource(kotlin.String;kotlin.String){}[0]
+    final suspend fun create(kotlin/String, kotlin/String): us.tractat.kuilt.identity/BrowserPasskey // us.tractat.kuilt.identity/BrowserPasskeys.create|create(kotlin.String;kotlin.String){}[0]
+}
