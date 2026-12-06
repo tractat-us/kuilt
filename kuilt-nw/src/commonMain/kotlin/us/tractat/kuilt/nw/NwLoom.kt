@@ -335,6 +335,10 @@ public class NwLoom(
         TransportCapability(roles = NW_ROLES, availability = api.availability())
 
     override suspend fun weave(rendezvous: Rendezvous): Seam {
+        // A binding that knows it cannot work here says so before anything listens: the JVM bridge off macOS
+        // (#4189). Without this a weave would listen for `weaveTimeout` and then blame an unreachable peer.
+        // `Loom.capability` names this shape: a loom that reports Unavailable is one whose weave throws.
+        (api.availability() as? FabricAvailability.Unavailable)?.let { error("nw weave refused: ${it.reason}") }
         while (true) {
             val (session, started) = weaveMutex.withMutex {
                 val held = heldSessionAfterAnyClose()

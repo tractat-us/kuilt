@@ -93,26 +93,17 @@ class NwBridgeLoopbackConformanceTest : SeamConformanceSuite() {
         val loaded = NwNativeLib.load()
             ?: throw AssumptionViolatedException("libkuilt.dylib is macOS-only; this suite no-ops elsewhere.")
         lib = loaded
-        check(loaded.kuilt_protocol_version() == NwNativeLib.EXPECTED_PROTOCOL_VERSION) {
-            "Bridge ABI mismatch: dylib protocol version != expected ${NwNativeLib.EXPECTED_PROTOCOL_VERSION}"
-        }
 
-        val psk = NwPsk.derive(ROOM_KEY, SERVICE_TYPE)
         // One shared rendezvous per pair: the host publishes its real bound port, the joiner awaits it.
         val rv = requireNotNull(loaded.nw_loopback_rendezvous_create()) {
             "nw_loopback_rendezvous_create returned null on macOS — stale or wrong-arch dylib"
         }
         rendezvousHandles += rv
 
-        val hostHandle = requireNotNull(
-            loaded.nw_runtime_create_loopback(psk.psk, psk.psk.size, psk.identity, psk.identity.size, rv, 0),
-        ) { "nw_runtime_create_loopback(host) returned null on macOS — stale or wrong-arch dylib" }
-        val joinerHandle = requireNotNull(
-            loaded.nw_runtime_create_loopback(psk.psk, psk.psk.size, psk.identity, psk.identity.size, rv, 1),
-        ) { "nw_runtime_create_loopback(joiner) returned null on macOS — stale or wrong-arch dylib" }
-
-        val hostBridge = BridgeNwApi(loaded, hostHandle)
-        val joinerBridge = BridgeNwApi(loaded, joinerHandle)
+        // Through `openBridge`, the path `appleNwLoom` ships (#4189): its ABI check and its TLS-PSK derivation
+        // from the room key. Only the runtime differs, a loopback one in place of Bonjour.
+        val hostBridge = openBridge(loaded, SERVICE_TYPE, ROOM_KEY, loopbackRuntime(rv, dial = false))
+        val joinerBridge = openBridge(loaded, SERVICE_TYPE, ROOM_KEY, loopbackRuntime(rv, dial = true))
         bridges += hostBridge
         bridges += joinerBridge
 
