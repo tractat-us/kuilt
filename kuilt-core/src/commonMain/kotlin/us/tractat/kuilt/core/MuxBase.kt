@@ -119,7 +119,8 @@ internal class MuxBase<K>(
      * Returns the [Seam] view for [key], creating it on first request. Idempotent and
      * thread-safe: concurrent calls are serialised by an internal reentrant lock.
      */
-    fun channel(key: K): Seam = lock.withLock { channels.getOrPut(key) { ChannelView(key, framing.forKey(key), opening = null) } }
+    fun channel(key: K): Seam =
+        lock.withLock { channels.getOrPut(key) { ChannelView(key, framing.forKey(key), opening = null) } }
 
     /**
      * [channel], for a session resumed from [previous], a mux over an earlier base (#4179). A view
@@ -229,7 +230,8 @@ internal class MuxBase<K>(
         private var carry: Presented? = presented
 
         /** Opens with the word applied, so a resumed view lists its far side as that id from the start. */
-        private val _peers = MutableStateFlow(viewLock.withLock { presentedRoster(delegate.peers.value, livePresented()) })
+        private val _peers =
+            MutableStateFlow(viewLock.withLock { presentedRoster(delegate.peers.value, livePresented()) })
 
         init {
             // Subscribe before channel() returns: a first send can receive an immediate reply.
