@@ -1,5 +1,6 @@
 package us.tractat.kuilt.core
 
+import kotlinx.atomicfu.atomic
 import kotlinx.atomicfu.locks.reentrantLock
 import kotlinx.atomicfu.locks.withLock
 import kotlinx.coroutines.CoroutineScope
@@ -76,6 +77,14 @@ import kotlin.time.Duration.Companion.seconds
  * and what will close it (#3790).
  *
  * [join] throws [UnsupportedOperationException] — this is a server-only [Loom].
+ *
+ * ## A room hosted as a chosen id (protocol 16)
+ *
+ * [host] honours [Rendezvous.selfId]: the room presents as the id it chose. Every room on a
+ * connection shares its link, whose handshake named this loom's [selfId], so the hub tells each
+ * client the room's id before admitting it ([HubControl]), and refuses a client that has not said it
+ * can read that, as no client older than protocol 16 can. A room hosted as this loom's own id
+ * behaves exactly as before 16, for every client.
  *
  * ## Lifecycle
  *
@@ -183,6 +192,17 @@ public class MuxServerLoom(
         private val senderLock = reentrantLock()
         private val senders = mutableMapOf<String, OutboundSender>()
 
+        /**
+         * Whether this link's client said it reads a room's chosen id ([HubControl.ReadsRoomIds]).
+         * A client says so before its first room frame, and the [readLoop] reads in order, so it is
+         * settled by the time a room first sees a frame from this link.
+         */
+        private val readsRoomIds = atomic(false)
+
+        fun markReadsRoomIds() {
+            readsRoomIds.value = true
+        }
+
         /** Idempotent: the outbound sender for [channelName] on this connection. */
         fun senderFor(channelName: String): OutboundSender = senderLock.withLock {
             senders.getOrPut(channelName) {
@@ -204,6 +224,14 @@ public class MuxServerLoom(
                     override val maxPayloadBytes: Int?
                         get() = rawSeam.maxPayloadBytes
                             ?.let { (it - NamedFrame.headerBytesFor(nameBytes)).coerceAtLeast(0) }
+
+                    /** On this link, not the room's channel: a [HubControl.RoomId] naming the room. */
+                    override val wire: SpokeWire
+                        get() = if (readsRoomIds.value) {
+                            SpokeWire.ReadsRoomIds { id -> rawSeam.broadcast(HubControl.encode(HubControl.RoomId(channelName, id))) }
+                        } else {
+                            SpokeWire.Legacy
+                        }
                 }
             }
         }
@@ -300,6 +328,10 @@ public class MuxServerLoom(
             // handshake timeout. Cancellation at this dispatch boundary still deregisters the record.
             yield()
             record.rawSeam.incoming.collect { frame ->
+                if (HubControl.isControl(frame)) {
+                    if (HubControl.decode(frame) == HubControl.ReadsRoomIds) record.markReadsRoomIds()
+                    return@collect
+                }
                 val name = NamedFrame.decodeName(frame) ?: return@collect
                 val room = lock.withLock { rooms[name] } ?: return@collect
                 room.deliver(connPeerId, NamedFrame.strip(frame), record.senderFor(name), principal)
@@ -349,8 +381,16 @@ public class MuxServerLoom(
     override fun capability(): TransportCapability =
         TransportCapability(roles = emptySet(), availability = FabricAvailability.Available)
 
+    /**
+     * Hosts [Rendezvous.New]'s room as [Rendezvous.selfId], or as this loom's [selfId] when it
+     * chooses none. A room hosted as a chosen id admits only a client at protocol 16 or later; see
+     * [RoomHubSeam].
+     *
+     * @throws IllegalStateException if the room is open already as a different id. Hosting is
+     *   idempotent per room, and one room cannot present two ids.
+     */
     override suspend fun weave(rendezvous: Rendezvous): Seam = when (rendezvous) {
-        is Rendezvous.New -> roomFor(rendezvous.pattern.sessionName)
+        is Rendezvous.New -> roomFor(rendezvous.pattern.sessionName, rendezvous.selfId ?: selfId)
         is Rendezvous.Existing -> throw UnsupportedOperationException(
             "MuxServerLoom is a server-only Loom — use a client-side Loom to join",
         )
@@ -362,15 +402,21 @@ public class MuxServerLoom(
      * each demuxed frame for [channelName] arrives, [readLoop] pushes it into this room, which
      * admits the peer on its first frame.
      */
-    private fun roomFor(channelName: String): RoomHubSeam = lock.withLock {
-        rooms.getOrPut(channelName) {
+    private fun roomFor(channelName: String, roomId: PeerId): RoomHubSeam = lock.withLock {
+        val room = rooms.getOrPut(channelName) {
             RoomHubSeam(
                 channelName = channelName,
-                selfId = selfId,
+                selfId = roomId,
+                linkId = selfId,
                 authorizer = authorizer,
                 onClose = ::forget,
             )
         }
+        check(room.selfId == roomId) {
+            "room \"$channelName\" is open as ${room.selfId.value}, so it cannot be hosted as ${roomId.value}: " +
+                "close it before hosting it as another id"
+        }
+        room
     }
 
     /**
