@@ -22,7 +22,7 @@ which names the test behind each claim.
 ### The name
 
 `DidKey` is the public name of one device's key, a string another device can store, compare, and
-check a signature against. Read one from outside with `DidKey.parse`, which checks that it really
+check a signature against. Read one from outside with `DidKey.parse`, which checks that it
 names a key.
 
 ### The key, and signing the app's own bytes
@@ -93,7 +93,7 @@ Every store, including one you write yourself, proves it keeps its promises by p
 
 A `Grant` is a host's signed promise that one device may come back: to one room, or to any room that
 host runs, until a time the host picks, or for good. The device keeps it and shows it when it
-returns, and `isSignedByIssuer` checks the host really signed it. It is not a secret, because it
+returns, and `isSignedByIssuer` checks that the host signed it. It is not a secret, because it
 names the device's key and is useless without it.
 
 A pass can also name a person's persona rather than one device, a `GrantSubject.Persona`, so any of
@@ -194,7 +194,7 @@ never writes it; caching a persona once the app admits it is the app's call.
 ## Personas
 
 Sam plays chess at the club on Tuesdays and with her family on Sundays. At the club she wants to be
-"Sam at the chess club" on her phone, her tablet and her laptop alike. At home she is just Mum.
+"Sam at the chess club" on her phone, her tablet and her laptop alike. At home she is Mum.
 A persona is one of those faces: a name a person shows to rooms, the same on every device that holds
 it, with no account, no sign-up and no server. A device can hold several, each with keys and a device
 id of its own.
