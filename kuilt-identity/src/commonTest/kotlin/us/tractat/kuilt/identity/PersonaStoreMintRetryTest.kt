@@ -52,6 +52,30 @@ class PersonaStoreMintRetryTest {
 
     private suspend fun recoveryKey(): DidKey = scheme.generate().id
 
+    /** The handles of the mint plans the durable bytes keep, read from the bytes themselves. */
+    private suspend fun keptPlans(): List<PersonaKeyHandle> {
+        val bytes = durable.read(PersonaStore.DEFAULT_STORE_KEY) ?: return emptyList()
+        return (PersonaStoreLayout.decode(bytes) ?: fail("the store's bytes do not decode")).pending.map { it.handle }
+    }
+
+    /** Whether the durable bytes hold [key]'s point anywhere: a recovery `did:key` kept on disk. */
+    private suspend fun bytesName(key: DidKey): Boolean {
+        val bytes = durable.read(PersonaStore.DEFAULT_STORE_KEY) ?: return false
+        return key.compressedPoint().toHexString() in bytes.toHexString()
+    }
+
+    /** A mint with [method] as its one recovery method, cut short after its plan's write and before its key signed. */
+    private suspend fun planOnAnUnsignedKey(method: RecordedRecovery): PersonaKeyHandle {
+        val failing = FailingSign(keys, medium)
+        failing.before = true
+        val before = handles().toSet()
+        assertFailsWith<IllegalStateException> { open(failing).mint(Random(1), listOf(RecoveryKeySource { method })) }
+        val made = handles().single { it !in before }
+        assertNull(keys.personaKey(made)?.lastSigned(), "the rig: the key never signed")
+        assertEquals(listOf(made), keptPlans().filter { it == made }, "the rig: its plan is kept")
+        return made
+    }
+
     private fun source(key: DidKey) = RecoveryKeySource { RecordedRecovery.P256(key) }
 
     /** The positive control: the mutant that never records an unfinished mint turns this red. */
@@ -137,12 +161,14 @@ class PersonaStoreMintRetryTest {
         assertFailsWith<IllegalStateException> { store.mint(Random(1), listOf(source(method))) }
         val failed = handles().single()
         val first = incepted(failed)
+        val pendingAfterFailure = store.pending()
         val retried = store.mint(Random(2), listOf(stranger))
         val graph = store.graph(first) ?: fail("no graph")
         val handlesAfterRetry = handles()
         val reopened = open()
         assertAll(
             { assertEquals(1, durable.failures, "the rig: the write after the plan's failed") },
+            { assertEquals(emptyList(), pendingAfterFailure, "a key the next mint finishes from its plan is not pending: reclaiming it would ask again") },
             { assertEquals(first, retried.id, "the first call's plan finishes it") },
             { assertEquals(0, stranger.asks, "the retry asked no source") },
             { assertTrue(graph.namesARecoveryMethod(method)) },
@@ -189,10 +215,14 @@ class PersonaStoreMintRetryTest {
         val headAfterCrash = keys.personaKey(bare)?.lastSigned()
         val fresh = Counting(RecoveryKeySource { RecordedRecovery.Passkey(recoveryKey(), "a.example", byteArrayOf(9)) })
         val next = open()
+        val plansAfterReopen = keptPlans()
+        val pendingAfterReopen = next.pending()
         val minted = next.mint(Random(2), listOf(fresh))
         val handlesAfter = handles()
         assertAll(
             { assertNull(headAfterCrash, "the rig: the key never signed") },
+            { assertEquals(listOf(bare), plansAfterReopen, "the rig: the plan outlived the crash") },
+            { assertEquals(emptyList(), pendingAfterReopen, "a key with a kept plan is the next mint's, not pending: reclaiming it would ask again") },
             { assertEquals(bare, minted.key.handle, "finished on the key the first process made") },
             { assertEquals(0, fresh.asks, "no source asked again: no second passkey") },
             { assertEquals(listOf<RecordedRecovery>(passkey), next.recoveryMethods(minted.id)) },
@@ -464,6 +494,105 @@ class PersonaStoreMintRetryTest {
             { assertEquals(listOf(failed), handlesAfterRefusal, "no second key while the first may hold a persona") },
             { assertEquals(listOf(failed), pendingAfterRefusal) },
             { assertEquals(listOf(fresh.key.handle), handlesAfter, "reclaiming it lets the next mint through") },
+        )
+    }
+
+    /**
+     * A kept plan on a key that never reads back holds every mint up, across a reopen, and
+     * [PersonaStore.pending] does not list the key: the handle the refusal names is the way out.
+     * Reclaiming it erases the key and drops its plan, from the bytes too, and the next mint asks its
+     * sources again.
+     */
+    @Test
+    fun aPlannedKeyThatNeverReadsBackIsReclaimedByTheHandleTheRefusalNames() = runTest {
+        val method = recoveryKey()
+        val planned = planOnAnUnsignedKey(RecordedRecovery.Passkey(method, "a.example", byteArrayOf(3)))
+        medium.damage(planned)
+        val store = open()
+        val refused = assertFailsWith<UnreadableMintKeyException> { store.mint(Random(2)) }
+        val again = assertFailsWith<UnreadableMintKeyException> { store.mint(Random(3)) }
+        val pendingWhileRefused = store.pending()
+        store.reclaimPending(refused.handle)
+        val plansAfterReclaim = keptPlans()
+        val namedAfterReclaim = bytesName(method)
+        val fresh = Counting(source(recoveryKey()))
+        val minted = store.mint(Random(4), listOf(fresh))
+        assertAll(
+            { assertEquals(planned, refused.handle, "the refusal names the planned key") },
+            { assertEquals(planned, again.handle, "every mint is held up by it") },
+            { assertEquals(emptyList(), pendingWhileRefused, "a planned key is not pending") },
+            { assertEquals(emptyList(), plansAfterReclaim, "reclaiming it drops its plan") },
+            { assertFalse(namedAfterReclaim, "and the plan's method is gone from the bytes") },
+            { assertEquals(1, fresh.asks, "so the next mint asks its sources again") },
+            { assertEquals(listOf(minted.key.handle), handles(), "on a new key") },
+        )
+    }
+
+    /**
+     * A planned key that signed something other than its inception will never be finished by a mint,
+     * so the mint that finds it drops its plan, and the key is listed as pending for the app's check.
+     */
+    @Test
+    fun aPlannedKeyThatSignedSomethingElseLosesItsPlanAndIsPending() = runTest {
+        val planned = planOnAnUnsignedKey(RecordedRecovery.P256(recoveryKey()))
+        val key = keys.personaKey(planned) ?: fail("no key")
+        key.signNext(compose = { _, _ -> byteArrayOf(1, 2, 3) }, wire = { l, s -> PersonaStatementCodec.wire(l, listOf(s)) })
+        val store = open()
+        val minted = store.mint(Random(2))
+        val plansAfter = keptPlans()
+        val pendingAfter = store.pending()
+        assertAll(
+            { assertNotEquals(planned, minted.key.handle, "the rig: the mint could not finish it") },
+            { assertEquals(emptyList(), plansAfter, "its plan is dropped") },
+            { assertEquals(listOf(planned), pendingAfter, "and the key is pending") },
+        )
+    }
+
+    /** [PersonaStore.forgetPersonas] drops every kept plan: a recovery `did:key` stays on no disk. */
+    @Test
+    fun forgetPersonasDropsEveryPlan() = runTest {
+        val held = open().mint(Random(9))
+        val method = recoveryKey()
+        val planned = planOnAnUnsignedKey(RecordedRecovery.Passkey(method, "a.example", byteArrayOf(4)))
+        val namedBefore = bytesName(method)
+        open().forgetPersonas()
+        val reopened = open()
+        assertAll(
+            { assertTrue(namedBefore, "the rig: the plan's method was on disk") },
+            { assertEquals(emptyList(), keptPlans(), "no plan is kept") },
+            { assertFalse(bytesName(method), "the plan's method is gone from the bytes") },
+            { assertFalse(planned in handles(), "the planned key is erased") },
+            { assertFalse(held.key.handle in handles()) },
+            { assertEquals(emptyList(), reopened.personas()) },
+        )
+    }
+
+    /**
+     * [PersonaStore.forget] of a persona drops the plan on an unbound key whose last statement is
+     * about that persona, with the key. No public call leaves a planned key signing for a held
+     * persona, so the rig signs an endorsement through the key directly.
+     */
+    @Test
+    fun forgetOfAPersonaDropsThePlanOfAKeyThatSignedForIt() = runTest {
+        val held = open().mint(Random(9))
+        val method = recoveryKey()
+        val planned = planOnAnUnsignedKey(RecordedRecovery.P256(method))
+        val key = keys.personaKey(planned) ?: fail("no key")
+        val sealing = PersonaSealingKey(scheme.generate().id.compressedPoint())
+        key.signNext(
+            compose = { seq, prev ->
+                Endorsement.layout(held.id, CausalFields.Device(Dot(key.id.replica, seq), prev, emptyList()), recoveryKey(), sealing, DeviceRank.Trusted)
+            },
+            wire = { l, s -> PersonaStatementCodec.wire(l, listOf(s)) },
+        )
+        val store = open()
+        val plansBefore = keptPlans()
+        store.forget(held.id)
+        assertAll(
+            { assertEquals(listOf(planned), plansBefore, "the rig: the open kept the plan, the key unbound") },
+            { assertEquals(emptyList(), keptPlans(), "the forget dropped the plan") },
+            { assertFalse(bytesName(method), "the plan's method is gone from the bytes") },
+            { assertFalse(planned in handles(), "the key that signed for the persona is erased") },
         )
     }
 
