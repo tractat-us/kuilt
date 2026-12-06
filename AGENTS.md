@@ -121,9 +121,9 @@ libraries — e.g. `:kuilt-mdns` → `:kuilt-websocket`, `:kuilt-deal` →
 `:kuilt-crdt`, `:kuilt-raft` → `:kuilt-store`). The dependency arrow never
 points back into `:kuilt-core` — it must stay free of fabric-specific imports.
 
-**These tables are enforced — `verifyModuleTable` (in the root `build.gradle.kts`, wired into
+**These tables are enforced, and so is `docs/modules.md` (same checks, same fence-skipping) — `verifyModuleTable` (in the root `build.gradle.kts`, wired into
 `check`, and run in the `doc-citations` CI job so a docs-only edit is covered too) fails the build
-when a `:kuilt-*` module in `settings.gradle.kts` has no row above, or when a row names a module that
+when a `:kuilt-*` module in `settings.gradle.kts` has no row above or in `docs/modules.md`, or when a row names a module that
 is no longer in the build (#2257).** There is no allowlist — adding a module means adding its row in
 the same PR. Two things it leans on that are easy to move by accident: the `## Module structure &
 dependency direction` heading, which bounds the scan (renaming it fails the build, deliberately), and

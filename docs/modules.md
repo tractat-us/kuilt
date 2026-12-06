@@ -1,8 +1,8 @@
 # kuilt modules
 
 Every `:kuilt-*` module, with its targets, what it does and what it depends on. `AGENTS.md`
-keeps a one-line row per module, which `verifyModuleTable` holds to `settings.gradle.kts`; this
-page carries the full rows. Adding a module adds a row in both places, in the same PR.
+keeps a one-line row per module; this page carries the full rows. `verifyModuleTable` holds both
+to `settings.gradle.kts`. Adding a module adds a row in both places, in the same PR.
 
 "all" = the `kuilt.kmp-library` default target set: JVM, Android, iOS
 (`iosArm64`/`iosSimulatorArm64`), macOS (`macosArm64`), wasmJs.
