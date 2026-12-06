@@ -66,7 +66,7 @@ internal interface MuxFraming<K> {
 }
 
 /** A hub link's far side, [farSide] by its base id, presenting as [id] on one channel. */
-private data class Presented(val farSide: PeerId, val id: PeerId)
+internal data class Presented(val farSide: PeerId, val id: PeerId)
 
 /**
  * The shared multiplexer core behind [MuxSeam] (byte-keyed) and [NamedMux] (name-keyed).
@@ -95,7 +95,7 @@ internal class MuxBase<K>(
     val baseState: StateFlow<SeamState> get() = delegate.state
 
     private val lock = reentrantLock()
-    private val channels = mutableMapOf<K, Seam>()
+    private val channels = mutableMapOf<K, ChannelView>()
 
     /**
      * Whether [MuxFraming.preamble] is on the base. Set only once every preamble frame is sent, under
@@ -119,7 +119,23 @@ internal class MuxBase<K>(
      * Returns the [Seam] view for [key], creating it on first request. Idempotent and
      * thread-safe: concurrent calls are serialised by an internal reentrant lock.
      */
-    fun channel(key: K): Seam = lock.withLock { channels.getOrPut(key) { ChannelView(key, framing.forKey(key)) } }
+    fun channel(key: K): Seam =
+        lock.withLock { channels.getOrPut(key) { ChannelView(key, framing.forKey(key), opening = null) } }
+
+    /**
+     * [channel], for a session resumed from [previous], a mux over an earlier base (#4179). A view
+     * created here opens with the word [previous]'s view of [key] would carry: the id its far side
+     * last presented as there. The word is provisional. Its far side is the base peer that said it,
+     * so it applies only while this base's sole far side has that id, and the far side's next word
+     * replaces it. A view that already exists is returned as it is, as [channel] returns it.
+     */
+    fun resumedChannel(key: K, previous: MuxBase<K>): Seam {
+        val opening = previous.carriedWord(key)
+        return lock.withLock { channels.getOrPut(key) { ChannelView(key, framing.forKey(key), opening) } }
+    }
+
+    /** The word [key]'s view would carry onto a fresh base, or `null` with no such view or no word. */
+    private fun carriedWord(key: K): Presented? = lock.withLock { channels[key] }?.carried()
 
     /** Closes the underlying [delegate] [Seam]. */
     suspend fun closeBase(reason: CloseReason): Unit = delegate.close(reason)
@@ -168,6 +184,8 @@ internal class MuxBase<K>(
         /** This channel's key, used only to name its pumps in a coroutine dump (see [pumpIn]). */
         private val key: K,
         private val framing: ChannelFraming,
+        /** The word this view opens with, carried from the view it replaces over an earlier base. */
+        opening: Presented?,
     ) : Seam {
 
         /**
@@ -186,15 +204,34 @@ internal class MuxBase<K>(
         private var torn = false
 
         private val gate = SeamStateGate(delegate.state.value)
-        private val _peers = MutableStateFlow(delegate.peers.value)
 
         /**
          * Who the base's one far side presents as on this channel ([ChannelFraming.presentedAs]).
          * Applied to [peers], to the sender of every frame [incoming] delivers, and to [sendTo]'s
          * target. Guarded by [viewLock], and read only through [livePresented]. `null` for good on
-         * every channel but a hub link's, whose framing alone reads the word.
+         * every channel but a hub link's, whose framing alone reads the word. A resumed view opens
+         * with the word its predecessor carried ([resumedChannel]).
          */
-        private var presented: Presented? = null
+        private var presented: Presented? = opening?.takeUnless { it.id == delegate.selfId }
+
+        /**
+         * Whether [presented] is a carried word whose far side this base has not shown yet. A base
+         * may publish its far side after it is woven, and a word dropped for that empty roster would
+         * be gone before it could apply. Cleared once the base shows any far side, and by the far
+         * side's own word. Guarded by [viewLock].
+         */
+        private var awaitingFarSide: Boolean = presented != null
+
+        /**
+         * The word a view over a fresh base opens with ([resumedChannel]): [presented], kept when its
+         * far side merely leaves the base, as it does when the base tears, and dropped with it when
+         * the base shows a different far side or a second one. Guarded by [viewLock].
+         */
+        private var carry: Presented? = presented
+
+        /** Opens with the word applied, so a resumed view lists its far side as that id from the start. */
+        private val _peers =
+            MutableStateFlow(viewLock.withLock { presentedRoster(delegate.peers.value, livePresented()) })
 
         init {
             // Subscribe before channel() returns: a first send can receive an immediate reply.
@@ -276,9 +313,22 @@ internal class MuxBase<K>(
          */
         private fun livePresented(): Presented? {
             val word = presented ?: return null
-            if (soleFarSide(delegate.peers.value) != word.farSide) presented = null
+            val farSides = delegate.peers.value - delegate.selfId
+            when {
+                farSides.isEmpty() && awaitingFarSide -> Unit
+                farSides.singleOrNull() == word.farSide -> awaitingFarSide = false
+                else -> {
+                    presented = null
+                    // Its far side leaving is a tear's shape too, and the word a fresh base resumes
+                    // with. Another far side showing is what drops it for good.
+                    if (farSides.isNotEmpty()) carry = null
+                }
+            }
             return presented
         }
+
+        /** [carry], for [resumedChannel]: the word a view over a fresh base opens with. */
+        fun carried(): Presented? = viewLock.withLock { livePresented(); carry }
 
         /**
          * Take [basePeer]'s word that it presents as [id] on this channel, and re-mirror the roster.
@@ -294,6 +344,8 @@ internal class MuxBase<K>(
             val roster = delegate.peers.value
             if (soleFarSide(roster) != basePeer) return@withLock
             presented = if (id == delegate.selfId || id == basePeer) null else Presented(basePeer, id)
+            carry = presented
+            awaitingFarSide = false
             if (!torn) _peers.value = presentedRoster(roster, presented)
         }
 

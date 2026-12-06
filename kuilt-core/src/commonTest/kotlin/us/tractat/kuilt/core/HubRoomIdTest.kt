@@ -18,6 +18,7 @@ import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertSame
 import kotlin.test.fail
 import kotlin.time.Duration.Companion.seconds
 
@@ -32,13 +33,17 @@ import kotlin.time.Duration.Companion.seconds
  */
 class HubRoomIdTest {
 
-    private class Hub(private val scope: TestScope, authorizer: RoomAuthorizer = RoomAuthorizer.AllowAll) {
+    private class Hub(
+        private val scope: TestScope,
+        authorizer: RoomAuthorizer = RoomAuthorizer.AllowAll,
+        selfId: PeerId = SERVER,
+    ) {
         val dispatcher = requireNotNull(scope.coroutineContext[ContinuationInterceptor])
         val source = InMemoryConnectionSource()
         val loom = MuxServerLoom(
             source = source,
             scope = scope.backgroundScope,
-            selfId = SERVER,
+            selfId = selfId,
             authorizer = authorizer,
             dispatcher = dispatcher,
             random = Random(13L),
@@ -55,6 +60,123 @@ class HubRoomIdTest {
         suspend fun client(client: PeerId, seed: Long): NamedMux =
             NamedMux(link(client, seed), scope.backgroundScope, HubLinkFraming)
     }
+
+    /**
+     * A [MuxClientLoom] as [ADA] whose every base weave dials a fresh link to the hub [dial] names
+     * then, so [MuxClientLoom.closeBase] is the socket dropping and the next weave the reconnect.
+     */
+    private fun TestScope.resumableClient(dial: () -> Hub): MuxClientLoom {
+        var seed = 20L
+        val base = object : Loom {
+            override suspend fun weave(rendezvous: Rendezvous): Seam = dial().link(ADA, seed++)
+        }
+        return MuxClientLoom(base, Rendezvous.New(Pattern("base")), backgroundScope) { rv ->
+            when (rv) {
+                is Rendezvous.New -> rv.pattern.sessionName
+                is Rendezvous.Existing -> rv.tag.sessionName
+            }
+        }
+    }
+
+    // ── A base tear (#4179) ─────────────────────────────────────────────────────
+
+    /**
+     * A handle resumed over a fresh base still reaches a room hosted as a chosen id before the hub has
+     * said the id again. The hub says it only in answer to a frame, and a resuming joiner sends its
+     * first one to the room's id, so a resumed handle that forgot the id could send nothing at all.
+     */
+    @Test
+    fun aResumedHandleReachesARoomHostedAsAChosenIdBeforeTheHubSaysItAgain() =
+        runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+            val hub = Hub(this)
+            val room = hub.loom.weave(Rendezvous.New(Pattern(TABLE), selfId = CHOSEN))
+            val loom = resumableClient { hub }
+            val handle = loom.join(InMemoryTag(TABLE))
+            handle.broadcast(byteArrayOf(1))
+            within("the room to admit the client") { room.peers.first { ADA in it } }
+            within("the client to list the room's id") { handle.peers.first { CHOSEN in it } }
+
+            loom.closeBase()
+            within("the room to let the torn link go") { room.peers.first { ADA !in it } }
+            val resumed = loom.join(InMemoryTag(TABLE))
+            val listedOnResume = resumed.peers.value
+            val atHub = async { room.incoming.first { it.toByteArray().contentEquals(byteArrayOf(2)) } }
+            resumed.sendTo(CHOSEN, byteArrayOf(2))
+            val fromClient = within("the resumed send to the room's id at the hub") { atHub.await() }
+            val atClient = async { resumed.incoming.first() }
+            room.broadcast(byteArrayOf(3))
+            val fromHub = within("the room's broadcast at the resumed client") { atClient.await() }
+
+            assertAll(
+                { assertSame(handle, resumed, "rig: the resume heals the same handle") },
+                { assertEquals(setOf(ADA, CHOSEN), listedOnResume, "the resumed handle lists the room's id before any frame") },
+                { assertEquals(ADA, fromClient.sender, "a send to the room's id reaches the hub over the fresh link") },
+                { assertEquals(CHOSEN, fromHub.sender, "the room's frame is credited to its id") },
+            )
+        }
+
+    /**
+     * The hub's next word replaces a carried id. Here the room was closed and hosted again as the
+     * server's own id while the link was down, so the id the handle carried belongs to no room: the
+     * re-hosted room says so ahead of admitting the client, and the handle lists the server again.
+     */
+    @Test
+    fun theHubsNextWordReplacesACarriedRoomId() =
+        runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+            val hub = Hub(this)
+            val chosenRoom = hub.loom.weave(Rendezvous.New(Pattern(TABLE), selfId = CHOSEN))
+            val loom = resumableClient { hub }
+            val handle = loom.join(InMemoryTag(TABLE))
+            handle.broadcast(byteArrayOf(1))
+            within("the client to list the room's id") { handle.peers.first { CHOSEN in it } }
+
+            loom.closeBase()
+            chosenRoom.close()
+            val ownRoom = hub.loom.weave(Rendezvous.New(Pattern(TABLE)))
+            loom.join(InMemoryTag(TABLE))
+            val carried = handle.peers.value
+            handle.broadcast(byteArrayOf(2))
+            within("the re-hosted room to admit the client") { ownRoom.peers.first { ADA in it } }
+            within("the client to list the server again") { handle.peers.first { SERVER in it } }
+
+            assertAll(
+                { assertEquals(setOf(ADA, CHOSEN), carried, "rig: the handle carried the room's old id") },
+                { assertEquals(setOf(ADA, SERVER), handle.peers.value, "the hub's word replaced it") },
+            )
+        }
+
+    /**
+     * A fresh base that reaches a hub of another id drops the carried id, and for good: it was said by
+     * the old hub, and only the base peer that said a word can present as it. Over the other hub the
+     * word could change nothing anyway, so what shows the drop is the next resume, back to the first
+     * hub: the handle lists that hub as itself, carrying nothing from before the other hub, until the
+     * room says its id again.
+     */
+    @Test
+    fun aCarriedRoomIdIsDroppedForGoodWhenTheFreshBaseReachesAnotherHub() =
+        runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+            val first = Hub(this)
+            val second = Hub(this, selfId = OTHER_HUB)
+            val room = first.loom.weave(Rendezvous.New(Pattern(TABLE), selfId = CHOSEN))
+            var dials = 0
+            val loom = resumableClient { if (dials++ == 1) second else first }
+            val handle = loom.join(InMemoryTag(TABLE))
+            handle.broadcast(byteArrayOf(1))
+            within("the first room to admit the client") { room.peers.first { ADA in it } }
+            within("the client to list the room's id") { handle.peers.first { CHOSEN in it } }
+
+            loom.closeBase()
+            loom.join(InMemoryTag(TABLE))
+            val overTheOtherHub = handle.peers.value
+            loom.closeBase()
+            loom.join(InMemoryTag(TABLE))
+
+            assertAll(
+                { assertEquals(3, dials, "rig: the resumes dialled the other hub, then the first") },
+                { assertEquals(setOf(ADA, OTHER_HUB), overTheOtherHub, "the other hub is listed as itself") },
+                { assertEquals(setOf(ADA, SERVER), handle.peers.value, "back on the first hub, the id is not carried") },
+            )
+        }
 
     @Test
     fun aRoomHostedAsAChosenIdIsPresentedUnderItAtTheClient() =
@@ -235,6 +357,7 @@ class HubRoomIdTest {
         val HELLO_16 = byteArrayOf(0x00, 0x01, 0x01)
         val WAIT = 5.seconds
         val SERVER = PeerId("server")
+        val OTHER_HUB = PeerId("other-server")
         val CHOSEN = PeerId("kp-room-7")
         val ADA = PeerId("ada")
         val BOB = PeerId("bob")

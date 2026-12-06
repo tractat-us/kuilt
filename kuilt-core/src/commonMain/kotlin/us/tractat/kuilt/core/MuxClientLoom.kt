@@ -77,6 +77,19 @@ import kotlinx.coroutines.withContext
  * server can re-associate each per-channel membership by [PeerId]. One re-established base heals
  * all channels; no fan-out of N reconnections.
  *
+ * A handle keeps the id its room presented as into the fresh generation (#4179). The hub tells a
+ * room's chosen id only in answer to a channel's frame, and a resumed session may first need to
+ * send to the room by that id: a joiner waits for its host to be in [Seam.peers] before it says
+ * anything. So a resumed channel opens with the id its room last presented as, provisionally:
+ *
+ * - it applies only while the fresh base's one far side is the base peer that said it, so a fresh
+ *   base that reaches a hub of another id, or a link with several far sides, drops it at once;
+ * - the hub's next word for the room replaces it, its own id included, which the hub sends ahead of
+ *   admitting this end to the room again;
+ * - and a hub of the same id that no longer hosts the room says nothing, so the id stays presented
+ *   on that handle until the handle closes or the hub hosts the room again. A send to it reaches the
+ *   hub, which drops a frame for a room it does not host, so a joiner's resume runs out its window.
+ *
  * A handle's observable surfaces heal asymmetrically, by design: [Seam.selfId] is frozen across
  * resumes, [Seam.state] and [Seam.peers] **follow** the handle onto the fresh generation (a flow
  * captured before the resume keeps up), but [Seam.incoming] is **per-generation** — it completes at
@@ -166,12 +179,16 @@ public class MuxClientLoom(
      * [lock]. A `null` identity weaves [baseRendezvous] as it stands.
      */
     private suspend fun ensureGeneration(identity: PeerId?): NamedMux {
-        val live = generations[identity]
-        if (live != null && live.baseState.value !is SeamState.Torn) return live
+        val previous = generations[identity]
+        if (previous != null && previous.baseState.value !is SeamState.Torn) return previous
         val freshBase = base.weave(baseRendezvous.withSelfId(identity))
         val fresh = NamedMux(freshBase, scope, HubLinkFraming)
-        handles.forEach { (key, handle) ->
-            if (key.identity == identity) handle.repointTo(fresh.channel(key.name))
+        // Handles of this identity exist only while its generation does ([release]), so with no
+        // previous generation there is nothing to repoint.
+        if (previous != null) {
+            handles.forEach { (key, handle) ->
+                if (key.identity == identity) handle.repointTo(fresh.resumedChannel(key.name, previous))
+            }
         }
         generations[identity] = fresh
         return fresh

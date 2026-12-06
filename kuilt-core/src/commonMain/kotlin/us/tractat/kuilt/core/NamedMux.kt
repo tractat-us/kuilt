@@ -109,6 +109,15 @@ public class NamedMux internal constructor(
     }
 
     /**
+     * [channel], for a session resumed from [previous], a mux over an earlier base of the same link
+     * (#4179). A view created here opens with the id [previous]'s view of [name] last took from its
+     * far side, provisionally, so a resumed channel can reach a hub room hosted as a chosen id before
+     * the hub says the id again. Only a hub link's framing ever takes such a word, so over any other
+     * framing this is [channel].
+     */
+    internal fun resumedChannel(name: String, previous: NamedMux): Seam = base.resumedChannel(name, previous.base)
+
+    /**
      * Closes the underlying [delegate] [Seam].
      *
      * Call this when you are done with the mux entirely and want to tear down
@@ -152,7 +161,9 @@ private open class NamedChannelFraming(key: String) : ChannelFraming {
  * **A hub link has exactly one far side, and a word is honoured only while the base has one.** Over
  * a base with two or more far sides, a mesh a [MuxClientLoom] can also be built over, any of them
  * could rename itself on a channel, so a [HubControl.RoomId] is ignored there ([MuxBase]'s view
- * checks the roster on every read, not only when the word arrives).
+ * checks the roster on every read, not only when the word arrives). A word a resumed channel carries
+ * from an earlier base ([NamedMux.resumedChannel]) is held to the same rule, against the base peer
+ * that said it.
  *
  * The [HubControl.Hello] goes out whatever the roster, because it says only what this end reads,
  * and every peer that is not a hub drops it unread. Gating it on the roster would make whether a hub

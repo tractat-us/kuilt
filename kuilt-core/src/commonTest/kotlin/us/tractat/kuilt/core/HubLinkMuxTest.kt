@@ -167,6 +167,70 @@ class HubLinkMuxTest {
         )
     }
 
+    // ── A word carried onto a fresh base (#4179) ────────────────────────────────
+
+    /**
+     * The lobby's view over [HUB] after the hub said the lobby presents as [CHOSEN], and its base then
+     * torn: the shape a [MuxClientLoom] generation is in when the next weave resumes from it.
+     */
+    private suspend fun TestScope.tornGenerationThatHeard(word: PeerId): NamedMux {
+        val base = FakeSeam(selfId = ADA, initialPeers = setOf(ADA, HUB))
+        val mux = hubLinkMux(base)
+        val lobby = mux.channel(LOBBY)
+        base.deliver(HUB, HubControl.encode(HubControl.RoomId(LOBBY, word)))
+        within("the lobby to list the word's id") { lobby.peers.first { word in it } }
+        base.tear()
+        within("the torn lobby to collapse") { lobby.peers.first { it == setOf(ADA) } }
+        return mux
+    }
+
+    /**
+     * A base can publish its far side after it is woven, so a carried word waits for one rather than
+     * being dropped for the empty roster. Once the hub shows, it is listed as the word's id.
+     */
+    @Test
+    fun aCarriedWordWaitsForTheFreshBasesFarSide() = runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+        val previous = tornGenerationThatHeard(CHOSEN)
+        val fresh = FakeSeam(selfId = ADA, initialPeers = setOf(ADA))
+        val lobby = hubLinkMux(fresh).resumedChannel(LOBBY, previous)
+        runCurrent()
+        val beforeTheHub = lobby.peers.value
+        fresh.addPeer(HUB)
+        within("the resumed lobby to list the word's id") { lobby.peers.first { CHOSEN in it } }
+
+        assertAll(
+            { assertEquals(setOf(ADA), beforeTheHub, "rig: the fresh base had no far side yet") },
+            { assertEquals(setOf(ADA, CHOSEN), lobby.peers.value, "the hub is listed as the carried id") },
+        )
+    }
+
+    /**
+     * A carried word is dropped over a fresh base with two far sides, and for good: a third
+     * generation resumed from that one, over a base whose one far side is the hub again, carries
+     * nothing. The control is the same third generation resumed from the first, which does carry it.
+     */
+    @Test
+    fun aCarriedWordIsDroppedForGoodOverABaseWithSeveralFarSides() =
+        runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+            val first = tornGenerationThatHeard(CHOSEN)
+            val meshBase = FakeSeam(selfId = ADA, initialPeers = setOf(ADA, HUB, MALLORY))
+            val mesh = hubLinkMux(meshBase)
+            val overMesh = mesh.resumedChannel(LOBBY, first)
+            runCurrent()
+            val listedOverMesh = overMesh.peers.value
+            meshBase.tear()
+            runCurrent()
+            val fromMesh = hubLinkMux(FakeSeam(selfId = ADA, initialPeers = setOf(ADA, HUB))).resumedChannel(LOBBY, mesh)
+            val fromFirst = hubLinkMux(FakeSeam(selfId = ADA, initialPeers = setOf(ADA, HUB))).resumedChannel(LOBBY, first)
+            runCurrent()
+
+            assertAll(
+                { assertEquals(setOf(ADA, HUB, MALLORY), listedOverMesh, "over the mesh every far side is itself") },
+                { assertEquals(setOf(ADA, HUB), fromMesh.peers.value, "a word the mesh dropped is not carried on") },
+                { assertEquals(setOf(ADA, CHOSEN), fromFirst.peers.value, "control: the first generation's word is") },
+            )
+        }
+
     /** The preamble goes out once, ahead of the first channel frame, whichever channel sends first. */
     @Test
     fun theMuxSendsItsHelloOnceBeforeItsFirstFrame() = runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
