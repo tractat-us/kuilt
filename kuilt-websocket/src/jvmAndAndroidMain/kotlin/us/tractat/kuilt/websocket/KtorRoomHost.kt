@@ -62,9 +62,16 @@ private val log = KotlinLogging.logger("us.tractat.kuilt.websocket.KtorRoomHost"
  * no other connection can take that room's peer id over. That is a property of one room per
  * connection, not of attestation: a hub that serves many connections in one room maps an id to
  * whichever attested connection last announced it (#3790; see [us.tractat.kuilt.core.RoomHubSeam]).
+ *
+ * **Tell clients [advertisedPeerId], not always `serverPeerId`.** A room acting as a persona, or an
+ * ephemeral persona, presents the peer id derived from its key and [pattern], not `serverPeerId`. A
+ * client learns the host's id only from its [WebSocketAdvertisement.serverPeerId] and signs it into
+ * its admission proof, so a client told any other id is refused. [advertisedPeerId] is that id for the
+ * [ActAs] the `actAs` provider answers.
  */
 public class KtorRoomHost internal constructor(
     private val path: String,
+    private val serverPeerId: PeerId,
     private val pattern: Pattern,
     private val loom: Loom,
     private val deviceKeyStore: DeviceKeyStore,
@@ -81,6 +88,9 @@ public class KtorRoomHost internal constructor(
      * [us.tractat.kuilt.session.SeamRoomFactory] for why, and what to pass. [actAs] says who each
      * accepted room speaks as, read once per room; it is required, and a server with no personas
      * passes `{ ActAs.Device }`. [admission] decides who each accepted room lets in.
+     *
+     * [serverPeerId] is the id a room acting as the device presents. A room acting as a persona
+     * presents its own, so advertise [advertisedPeerId] rather than [serverPeerId] itself.
      */
     public constructor(
         application: Application,
@@ -93,6 +103,7 @@ public class KtorRoomHost internal constructor(
         principalExtractor: suspend (ApplicationCall) -> Principal? = { null },
     ) : this(
         path = path,
+        serverPeerId = serverPeerId,
         pattern = pattern,
         loom = KtorServerLoom(application, path, serverPeerId, principalExtractor = principalExtractor),
         deviceKeyStore = deviceKeyStore,
@@ -102,6 +113,21 @@ public class KtorRoomHost internal constructor(
 
     private val startMutex = Mutex()
     private var started = false
+
+    /**
+     * The id a client must be told, as [WebSocketAdvertisement.serverPeerId], to be admitted to a room
+     * this host accepts while acting as [actAs]: the id [SeamHostRoomFactory.derivedPeerId] gives for a
+     * persona or an ephemeral persona over this host's pattern, and `serverPeerId` for the device.
+     *
+     * Pass the [ActAs] this host's `actAs` provider answers. The provider is read once per accepted
+     * room, so a host whose provider answers differently from room to room presents a different id in
+     * each, and no one advertisement names them all: keep it answering one [ActAs] while clients dial
+     * an advertisement made from this.
+     *
+     * @throws IllegalArgumentException as [SeamHostRoomFactory.derivedPeerId], for a pattern whose names
+     *   are too long to derive over.
+     */
+    public fun advertisedPeerId(actAs: ActAs): PeerId = SeamHostRoomFactory.derivedPeerId(actAs, pattern) ?: serverPeerId
 
     /**
      * Run the accept loop. Each call to [SeamHostRoomFactory.host] suspends until

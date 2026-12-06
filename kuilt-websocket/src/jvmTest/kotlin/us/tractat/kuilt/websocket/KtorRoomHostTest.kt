@@ -10,7 +10,11 @@ import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.filterIsInstance
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
@@ -28,6 +32,8 @@ import us.tractat.kuilt.identity.PersonaCache
 import us.tractat.kuilt.identity.PersonaStore
 import us.tractat.kuilt.identity.RevocationList
 import us.tractat.kuilt.session.ActAs
+import us.tractat.kuilt.session.AdmissionFailure
+import us.tractat.kuilt.session.MembershipEvent
 import us.tractat.kuilt.session.Principal
 import us.tractat.kuilt.session.PrincipalAttested
 import us.tractat.kuilt.session.Room
@@ -160,8 +166,9 @@ class KtorRoomHostTest {
         }
 
     /**
-     * A host made to act as a persona hosts every room it accepts as that persona: the client that joins
-     * sees the persona's key, and not the key in the host's device store.
+     * A host made to act as a persona hosts every room it accepts as that persona: a client told
+     * [KtorRoomHost.advertisedPeerId] is admitted, and sees the persona's key, and not the key in the
+     * host's device store.
      */
     @OptIn(us.tractat.kuilt.identity.IdentityInternalApi::class)
     @Test
@@ -169,14 +176,61 @@ class KtorRoomHostTest {
         testApplication {
             val hostStore = InMemoryDeviceKeyStore()
             val personas = PersonaStore.open(InMemoryDurableStore(), hostStore, hostStore.keyScheme)
-            val persona = personas.mint(Random(7))
+            val persona = ActAs.Persona(personas.mint(Random(7)), personas)
             val host = KtorRoomHost(
                 application = application,
                 path = serverPath,
                 serverPeerId = serverPeerId,
                 pattern = serverPattern,
                 deviceKeyStore = hostStore,
-                actAs = { ActAs.Persona(persona, personas) },
+                actAs = { persona },
+                admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), PersonaCache.inMemory(64)),
+            )
+            val advertised = host.advertisedPeerId(persona)
+            val clientLoom = KtorClientLoom(createClient { install(ClientWebSockets) })
+            val advertisement = WebSocketAdvertisement(url = "ws://localhost$serverPath", serverPeerId = advertised, sessionName = "client")
+
+            coroutineScope {
+                val hostJob = launch { host.start { awaitCancellation() } }
+                val clientScope = CoroutineScope(coroutineContext + Job())
+                val joined = withTimeout(10_000) {
+                    SeamRoomFactory.systemClock(clientLoom, clientScope, InMemoryDeviceKeyStore(), actAs = { ActAs.Device }, deviceId = { "client-device" })
+                        .join(advertisement)
+                }
+                val outcome = admissionOutcome(joined)
+                val hostSeen = joined.roster.value.singleOrNull()?.key
+                val hostDeviceKey = hostStore.deviceKey().id
+                assertAll(
+                    { assertTrue(advertised.value.startsWith("kp-"), "rig: the advertised id is the persona's derived one, got $advertised") },
+                    { assertNotEquals(hostDeviceKey, persona.persona.key.id, "rig: the persona's key is not the host's device key") },
+                    { assertEquals(Admitted, outcome, "a client told the advertised id is admitted") },
+                    { assertEquals(persona.persona.key.id, hostSeen, "the client sees the host's persona key") },
+                )
+                joined.leave()
+                clientScope.cancel()
+                hostJob.cancel()
+            }
+        }
+
+    /**
+     * The control for the test above: a client told the host's `serverPeerId` signs that id into its
+     * proof, and a host presenting its persona's derived id refuses it, so the advertisement must
+     * carry [KtorRoomHost.advertisedPeerId].
+     */
+    @OptIn(us.tractat.kuilt.identity.IdentityInternalApi::class)
+    @Test
+    fun `a client told serverPeerId of a persona host is refused`() =
+        testApplication {
+            val hostStore = InMemoryDeviceKeyStore()
+            val personas = PersonaStore.open(InMemoryDurableStore(), hostStore, hostStore.keyScheme)
+            val persona = ActAs.Persona(personas.mint(Random(7)), personas)
+            val host = KtorRoomHost(
+                application = application,
+                path = serverPath,
+                serverPeerId = serverPeerId,
+                pattern = serverPattern,
+                deviceKeyStore = hostStore,
+                actAs = { persona },
                 admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), PersonaCache.inMemory(64)),
             )
             val clientLoom = KtorClientLoom(createClient { install(ClientWebSockets) })
@@ -189,17 +243,42 @@ class KtorRoomHostTest {
                     SeamRoomFactory.systemClock(clientLoom, clientScope, InMemoryDeviceKeyStore(), actAs = { ActAs.Device }, deviceId = { "client-device" })
                         .join(advertisement)
                 }
-                val hostSeen = withTimeout(10_000) { joined.roster.first { it.isNotEmpty() } }.single().key
-                val hostDeviceKey = hostStore.deviceKey().id
+                val outcome = admissionOutcome(joined)
                 assertAll(
-                    { assertNotEquals(hostDeviceKey, persona.key.id, "rig: the persona's key is not the host's device key") },
-                    { assertEquals(persona.key.id, hostSeen, "the client sees the host's persona key") },
+                    { assertNotEquals(serverPeerId, host.advertisedPeerId(persona), "rig: the persona host does not present serverPeerId") },
+                    {
+                        val refused = assertIs<AdmissionFailure.Rejected>(outcome, "the client is refused, not admitted or left waiting")
+                        assertTrue("WrongHostPeer" in refused.message, "for the host's peer id, got ${refused.message}")
+                    },
                 )
                 joined.leave()
                 clientScope.cancel()
                 hostJob.cancel()
             }
         }
+
+    /** A host acting as the device presents, and so advertises, the `serverPeerId` it was built with. */
+    @Test
+    fun `a device host advertises serverPeerId`() =
+        testApplication {
+            val host = KtorRoomHost(application, serverPath, serverPeerId, serverPattern, InMemoryDeviceKeyStore(), actAs = { ActAs.Device }, admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), PersonaCache.inMemory(64)))
+            assertEquals(serverPeerId, host.advertisedPeerId(ActAs.Device))
+        }
+
+    /**
+     * Whether [joined] was admitted ([Admitted]), or how its admission failed, whichever comes first. A
+     * refusal is a value here rather than a timeout, so the control above reds on the reason it
+     * names.
+     */
+    private suspend fun admissionOutcome(joined: Room): Any =
+        withTimeout(10_000) {
+            merge(
+                joined.roster.filter { it.isNotEmpty() }.map { Admitted },
+                joined.events.filterIsInstance<MembershipEvent.AdmissionFailed>().map { it.reason },
+            ).first()
+        }
+
+    private data object Admitted
 
     @Test
     fun `start a second time on same host throws IllegalStateException`() =
@@ -252,6 +331,7 @@ class KtorRoomHostTest {
             val error = IllegalStateException("loom accept failed")
             val host = KtorRoomHost(
                 path = serverPath,
+                serverPeerId = serverPeerId,
                 pattern = serverPattern,
                 deviceKeyStore = InMemoryDeviceKeyStore(),
                 actAs = { ActAs.Device },
@@ -300,6 +380,7 @@ class KtorRoomHostTest {
             val seam = SuspendingCloseSeam(FakeSeam(selfId = serverPeerId))
             val host = KtorRoomHost(
                 path = serverPath,
+                serverPeerId = serverPeerId,
                 pattern = serverPattern,
                 deviceKeyStore = InMemoryDeviceKeyStore(),
                 actAs = { ActAs.Device },
