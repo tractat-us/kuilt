@@ -176,6 +176,10 @@ public final class us/tractat/kuilt/identity/ContextEntry {
 	public fun toString ()Ljava/lang/String;
 }
 
+public final class us/tractat/kuilt/identity/DerivedPeerIdKt {
+	public static final fun derivedPeerIdValue-LkGo-BE (Ljava/lang/String;[B)Ljava/lang/String;
+}
+
 public abstract interface class us/tractat/kuilt/identity/DeviceKey {
 	public static final field Companion Lus/tractat/kuilt/identity/DeviceKey$Companion;
 	public abstract fun getId-UjzFoJQ ()Ljava/lang/String;
