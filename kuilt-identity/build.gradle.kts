@@ -32,6 +32,26 @@ val assembleKarmaWebkitConfig = tasks.register<Sync>("assembleKarmaWebkitConfig"
     into(layout.buildDirectory.dir("karma-webkit.d"))
 }
 
+// BrowserPasskeys against a real navigator.credentials (#3958): Chrome with a CDP virtual
+// authenticator, which karma-passkey.d/passkey.js adds before the page loads. The test it runs makes
+// a passkey and has it sign, and its first assertion is that the browser reports the authenticator,
+// so a run without one is red, not green. Without an authenticator `navigator.credentials.create`
+// waits for a person, so the test is left out of every other browser run. The task exists only under
+// -Pidentity.webauthn.tests=true; without the flag `:kuilt-identity:wasmJsBrowserPasskeyTest` is
+// "task not found", never a green skip. It drives the system's Google Chrome.
+val runWebAuthnTests = providers.gradleProperty("identity.webauthn.tests").orNull == "true"
+val virtualAuthenticatorSuite = "us.tractat.kuilt.identity.BrowserPasskeysVirtualAuthenticatorTest"
+
+val assembleKarmaPasskeyConfig = tasks.register<Sync>("assembleKarmaPasskeyConfig") {
+    from(
+        tasks.named("generateKarmaTimeouts"),
+        tasks.named("generateKarmaOrphanGuard"),
+        tasks.named("generateKarmaLineReporter"),
+    )
+    from(layout.projectDirectory.dir("karma-passkey.d"))
+    into(layout.buildDirectory.dir("karma-passkey.d"))
+}
+
 // The iOS Keychain store's TCK against the REAL Keychain (#3310), where the PR build runs it over
 // FakeKeychain. Two things the default `iosSimulatorArm64Test` cannot give it, both measured on
 // #3225: KGP's default `simctl spawn --standalone` has no Keychain at all (errSecNotAvailable,
@@ -65,6 +85,10 @@ kotlin {
     if (runWebkitTests) {
         @OptIn(ExperimentalWasmDsl::class)
         wasmJs { browser { testRuns.create("webkit") } }
+    }
+    if (runWebAuthnTests) {
+        @OptIn(ExperimentalWasmDsl::class)
+        wasmJs { browser { testRuns.create("passkey") } }
     }
     // The module that declares @IdentityInternalApi is the one place it is not a warning sign.
     compilerOptions { optIn.add("us.tractat.kuilt.identity.IdentityInternalApi") }
@@ -242,7 +266,31 @@ if (runWebkitTests) {
             excludeTestsMatching("*CompressedPointProbeTest.compressedImportRoundTripsToTheSamePoint")
             excludeTestsMatching("*CompressedPointProbeTest.importedCompressedKeyVerifies")
             excludeTestsMatching("*CompressedPointProbeTest.knownCompressedPointDecodesOnEveryTarget")
+            excludeTestsMatching(virtualAuthenticatorSuite)
         }
+    }
+}
+
+// Every browser run but the passkey one leaves the virtual-authenticator suite out: with no
+// authenticator, its create would wait for a person.
+tasks.named<KotlinJsTest>("wasmJsBrowserTest") {
+    filter.excludeTestsMatching(virtualAuthenticatorSuite)
+}
+
+if (runWebAuthnTests) {
+    tasks.named<KotlinJsTest>("wasmJsBrowserPasskeyTest") {
+        description = "Runs BrowserPasskeys against Chrome with a CDP virtual authenticator (#3958)."
+        dependsOn(assembleKarmaPasskeyConfig)
+        // The launcher is what adds the authenticator, so an edit to it must rerun the test.
+        inputs.files(assembleKarmaPasskeyConfig).withPropertyName("karmaPasskeyConfig")
+        // The build-wide browser-test mutex, as for the WebKit run: each task writes the same karma.conf.js.
+        usesService(gradle.sharedServices.registrations.getByName("browserTestSerializer").service)
+        useKarma {
+            // A placeholder Karma insists on; karma-passkey.d/passkey.js replaces the browser list.
+            useChromeHeadless()
+            useConfigDirectory(layout.buildDirectory.dir("karma-passkey.d").get().asFile)
+        }
+        filter.includeTestsMatching(virtualAuthenticatorSuite)
     }
 }
 

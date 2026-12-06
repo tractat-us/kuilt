@@ -77,7 +77,7 @@ abstract class PersonaStoreLincheckHarness {
     private val durable = InMemoryDurableStore()
     private val history = History()
     private val prompts = AtomicInteger()
-    private val prompt = RecoveryKeySource { prompts.incrementAndGet(); RECOVERY }
+    private val prompt = RecoveryKeySource { prompts.incrementAndGet(); RecordedRecovery.P256(RECOVERY) }
     private val cancelledPrompt = RecoveryKeySource { prompts.incrementAndGet(); throw IllegalStateException(PROMPT_CANCELLED) }
     private val probe = Tally.probe()
 
@@ -267,8 +267,11 @@ abstract class PersonaStoreLincheckHarness {
             "a forget's mark stands after every call returned: wiping=${decoded?.wiping} clearing=${decoded?.clearing} " +
                 "forgetting=${records.filter { it.forgetting }.map { it.persona.value }}\n$calls"
         }
-        val unbound = liveHandles - bound.toSet()
-        check(store.pending().toSet() == unbound) { "pending ${store.pending()} is not every unbound key $unbound: a key is held busy\n$calls" }
+        // A key whose mint kept its plan is the next mint's, so it is unbound and not pending.
+        val planned = decoded?.pending.orEmpty().map { it.handle }.toSet()
+        check(planned.none { it in bound }) { "a plan on a bound key $planned\n$calls" }
+        val unbound = liveHandles - bound.toSet() - planned
+        check(store.pending().toSet() == unbound) { "pending ${store.pending()} is not every unbound key without a plan $unbound: a key is held busy\n$calls" }
         val listed = store.personas().map { it.id to it.key.handle }.toSet()
         check(listed == records.map { it.persona to it.current }.toSet()) { "the store lists $listed, its durable bytes ${records.map { it.persona to it.current }}\n$calls" }
     }

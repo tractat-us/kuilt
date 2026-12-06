@@ -67,7 +67,7 @@ class PersonaStoreSamplesRunTest {
         val failed = assertFailsWith<IllegalStateException> { personas.mint(Random(4064)) }
         val unfinished = keys.personaKeyHandles().single()
         val other = DeviceKey.generate().id
-        val minted = sampleRetryMint(personas, Random(4065), listOf(RecoveryKeySource { other }))
+        val minted = sampleRetryMint(personas, Random(4065), listOf(RecoveryKeySource { RecordedRecovery.P256(other) }))
         val handles = keys.personaKeyHandles()
         val reopened = PersonaStore.open(durable, keys, KeyScheme.P256).personas()
         assertAll(

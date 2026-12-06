@@ -44,7 +44,7 @@ class PersonaStoreEndorseTest {
             val store = open()
             val k = keys.newPersonaKey()
             val p = store.holdPasskeyPersona(keys, k.id, listOf("a.example"), scheme)
-            if (recorded) store.recordRecovery(p.id, k.id, rpId = "a.example", credentialId = byteArrayOf(1))
+            if (recorded) store.recordRecovery(p.id, RecordedRecovery.Passkey(k.id, "a.example", byteArrayOf(1)))
             val head = p.key.lastSigned()
             val graph = store.graph(p.id)?.statements?.map { it.hash }
             val asDevice = store.endorse(p.id, p.key, k.id, k.sealingKey, DeviceRank.Trusted)
@@ -80,20 +80,20 @@ class PersonaStoreEndorseTest {
     fun recordRecoveryRefusesAnRpIdThePersonaDoesNotCommit() = runTest {
         val store = open()
         val k = keys.newPersonaKey()
-        val p = store.holdPasskeyPersona(keys, k.id, listOf("a.example"), scheme)
         val other = keys.newPersonaKey().id
+        val p = store.holdPasskeyPersona(keys, k.id, listOf("a.example"), scheme, p256 = listOf(other))
         val refusals = listOf(
-            assertFailsWith<PasskeyNotCommittedException>("another case") { store.recordRecovery(p.id, k.id, rpId = "A.example") },
-            assertFailsWith<PasskeyNotCommittedException>("another rpId") { store.recordRecovery(p.id, k.id, rpId = "b.example") },
-            assertFailsWith<PasskeyNotCommittedException>("another key") { store.recordRecovery(p.id, other, rpId = "a.example") },
+            assertFailsWith<PasskeyNotCommittedException>("another case") { store.recordRecovery(p.id, RecordedRecovery.Passkey(k.id, "A.example", null)) },
+            assertFailsWith<PasskeyNotCommittedException>("another rpId") { store.recordRecovery(p.id, RecordedRecovery.Passkey(k.id, "b.example", null)) },
+            assertFailsWith<PasskeyNotCommittedException>("another key") { store.recordRecovery(p.id, RecordedRecovery.Passkey(other, "a.example", null)) },
         )
         val afterRefusals = store.recoveryMethods(p.id)
-        store.recordRecovery(p.id, k.id, rpId = "a.example")
-        store.recordRecovery(p.id, other, rpId = null)
+        store.recordRecovery(p.id, RecordedRecovery.Passkey(k.id, "a.example", null))
+        store.recordRecovery(p.id, RecordedRecovery.P256(other))
         assertAll(
             { assertEquals(listOf("A.example", "b.example", "a.example"), refusals.map { it.rpId }) },
             { assertEquals(emptyList(), afterRefusals, "a refused record keeps nothing") },
-            { assertEquals(setOf(k.id to "a.example", other to null), store.recoveryMethods(p.id).map { it.method to it.rpId }.toSet(), "control") },
+            { assertEquals(setOf(k.id to "a.example", other to null), store.recoveryMethods(p.id).map { it.method to (it as? RecordedRecovery.Passkey)?.rpId }.toSet(), "control") },
         )
     }
 
@@ -108,7 +108,7 @@ class PersonaStoreEndorseTest {
         val d = keys.newPersonaKey()
         val p = store.holdPasskeyPersona(keys, k.id, listOf("a.example"), scheme)
         val first = store.endorse(p.id, p.key, k.id, k.sealingKey, DeviceRank.Trusted)
-        store.recordRecovery(p.id, k.id, rpId = "a.example")
+        store.recordRecovery(p.id, RecordedRecovery.Passkey(k.id, "a.example", null))
         val again = store.endorse(p.id, p.key, k.id, k.sealingKey, DeviceRank.Ordinary)
         val unrelated = store.endorse(p.id, p.key, d.id, d.sealingKey, DeviceRank.Trusted)
         assertAll(

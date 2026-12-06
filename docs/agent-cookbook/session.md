@@ -1187,7 +1187,7 @@ internal suspend fun samplePersonaGraph(inception: Inception, received: List<Byt
 internal suspend fun samplePersonaWrites(durable: DurableStore, keys: DeviceKeyStore, secureRandom: Random, recoveryKey: DidKey): PersonaGraph {
     // A persona starts with this device's key and a recovery method: one written-down key.
     val personas = PersonaStore.open(durable, keys, KeyScheme.P256)
-    val phone = personas.mint(secureRandom, recovery = listOf(RecoveryKeySource { recoveryKey }))
+    val phone = personas.mint(secureRandom, recovery = listOf(RecoveryKeySource { RecordedRecovery.P256(recoveryKey) }))
 
     // The phone adds a laptop. The store signs through the key, which keeps it as its head first,
     // reads this device's recovery index so it never endorses a passkey's key, and keeps the result.
@@ -1266,16 +1266,18 @@ internal suspend fun samplePersonaStore(durable: DurableStore, keys: DeviceKeySt
 }
 ```
 
-**A mint that threw is finished by the next one:** call `mint` again, and do not check for or dedupe the persona yourself. A mint can throw after its key signed the persona's first statement, when the store's last write fails. The store remembers that key while it is open, and the next `mint` finishes that persona on it, so the device ends with one persona, not two. That holds when the retry passes the same recovery sources, judged by the commitments they make under the first statement's salt. Otherwise it throws `UnfinishedMintException`, naming the key and the persona: mint with the first call's recovery, or `reclaimPending(handle)` and mint anew. A key the store cannot read just now throws `UnreadableMintKeyException`, which names it the same way. A forget that runs meanwhile wins: the mint throws, and the next one makes a new key. A process that dies first leaves the key to the next `open`, which binds it.
+**A mint that threw is finished by the next one:** call `mint` again, and do not check for or dedupe the persona yourself. A mint can throw after its key signed the persona's first statement, when the store's last write fails. The next `mint` finishes that persona on the same key, so the device ends with one persona, not two. A mint with recovery methods writes them to the store first, a passkey's rpId and credential id included, before its key signs. Its retry finishes with those and asks no source, so a passkey is made once even across a crash or a page reload. Before that first write lands nothing is kept, so pass the same source objects to every retry. A passkey source keeps what it made, and a new one would make a second passkey. A mint with no recovery methods keeps nothing first. Retried with recovery sources that commit to something else, it throws `UnfinishedMintException`, naming the key and the persona: mint with the first call's recovery, or `reclaimPending(handle)` and mint anew. A key the store cannot read just now throws `UnreadableMintKeyException`, which names it the same way, and every mint throws it until the key reads, across a reopen too when its mint kept recovery methods. `pending` leaves out a key whose mint kept its methods, since the next mint finishes it, so the handle the exception names is the way out when the key never reads back. `reclaimPending(handle)` erases the key and drops what its mint kept, so the next mint asks its sources again, and a passkey source may make a second passkey: the first is a stray the browser still lists. A forget that runs meanwhile wins: the mint throws. `forgetPersonas` and `forgetAll` erase its key and what it kept, so the next mint makes a new key and asks its sources again. A `forget` of another persona erases neither, so the next mint finishes the same key. A process that dies first leaves the key to the next `open`, which binds it with the methods its mint kept.
 
 <!-- verbatim from kuilt-identity/src/commonSamples/kotlin/us/tractat/kuilt/identity/PersonaStoreSamples.kt#sampleRetryMint -->
 ```kotlin
 internal suspend fun sampleRetryMint(personas: PersonaStore, secureRandom: Random, recovery: List<RecoveryKeySource>): StoredPersona {
     // A mint whose write failed is finished by the next mint, on the same key: never a second persona.
+    // Pass the same source objects to every retry: a passkey source keeps the passkey it made, so a
+    // retry whose first write never landed commits that passkey rather than making another.
     return try {
         personas.mint(secureRandom, recovery)
     } catch (unfinished: UnfinishedMintException) {
-        // An earlier mint signed a persona with other recovery methods and failed to keep it.
+        // An earlier mint with no recovery methods signed a persona and failed to keep it.
         // Mint again with that call's recovery to finish it, or erase its key and mint anew.
         personas.reclaimPending(unfinished.handle)
         personas.mint(secureRandom, recovery)
@@ -1283,20 +1285,18 @@ internal suspend fun sampleRetryMint(personas: PersonaStore, secureRandom: Rando
 }
 ```
 
-**Forgetting a persona, and the recovery methods that serve only it:** `PersonaStore.forget`, `forgetAll` and the recovery index. You want to delete one profile from this device, wipe everything when someone deletes their account, or ask which passkey nothing else needs once a board is gone, and you are reaching for a loop deleting key files, an account deletion that misses the passes, or a list of recovery keys written into a statement. `recordRecovery(persona, method, rpId, credentialId)` notes on this device which recovery method serves which persona, with a passkey's rpId, which `PersonaStore.endorse` reads to refuse an endorsement of the passkey's key; no statement carries it. The rpId must be the one the persona commits, byte for byte, or it throws `PasskeyNotCommittedException`, and a passkey recorded without one (as a store from before the rpId was kept reads back) shows `missingRpId`. `recoveryMethodsServingOnly(persona)` answers the ones no other persona here shares, so ask before forgetting. `forget(persona)` erases every key this device had for the persona with its head, the passes naming it, its graph, its device id and its index entry, and tells no one; a retired persona leaves its `tombstone`. `forgetPersonas()` does that for every persona, erases the keys no persona names, and keeps the device key and the passes key hosts gave the device itself. `forgetAll()` erases every persona and the device key with them (`DeviceKeyStore.forget`). Each marks the store before it erases anything, so the next `open` finishes one a crash cut short; one the key store refuses there keeps its mark and hides only its persona. End the rooms built on the store first. A host's `PersonaCache` and `RevocationList` live in their own store entries; delete those too.
+**Forgetting a persona, and the recovery methods that serve only it:** `PersonaStore.forget`, `forgetAll` and the recovery index. You want to delete one profile from this device, wipe everything when someone deletes their account, or ask which passkey nothing else needs once a board is gone, and you are reaching for a loop deleting key files, an account deletion that misses the passes, or a list of recovery keys written into a statement. `mint` notes on this device which recovery method serves which persona, in the same write as the persona: a `RecordedRecovery.P256` key, or a `RecordedRecovery.Passkey` with its rpId, which `PersonaStore.endorse` reads to refuse an endorsement of the passkey's key; no statement carries it. `recordRecovery(persona, recorded)` notes one the mint did not make. A passkey's rpId must be the one the persona commits, byte for byte, or it throws `PasskeyNotCommittedException`. A P-256 key must be one the persona commits as a P-256 key, and it never replaces a passkey recorded under the same key, which would drop its rpId; either refusal is an `IllegalArgumentException`. A passkey is never kept without its rpId, and one an earlier build kept that way is not read back. `recoveryMethodsServingOnly(persona)` answers the ones no other persona here shares, so ask before forgetting. `forget(persona)` erases every key this device had for the persona with its head, the passes naming it, its graph, its device id and its index entry, and tells no one; a retired persona leaves its `tombstone`. `forgetPersonas()` does that for every persona, erases the keys no persona names, and keeps the device key and the passes key hosts gave the device itself. `forgetAll()` erases every persona and the device key with them (`DeviceKeyStore.forget`). Each marks the store before it erases anything, so the next `open` finishes one a crash cut short; one the key store refuses there keeps its mark and hides only its persona. End the rooms built on the store first. A host's `PersonaCache` and `RevocationList` live in their own store entries; delete those too.
 
 <!-- verbatim from kuilt-identity/src/commonSamples/kotlin/us/tractat/kuilt/identity/PersonaStoreSamples.kt#sampleForgetPersona -->
 ```kotlin
 internal suspend fun sampleForgetPersona(durable: DurableStore, keys: DeviceKeyStore, secureRandom: Random, recoveryKey: DidKey) {
     val personas = PersonaStore.open(durable, keys, KeyScheme.P256)
-    val recovery = listOf(RecoveryKeySource { recoveryKey })
+    // A written-down key is not a passkey, so it has no rpId. Each mint notes on this device alone
+    // which recovery method serves which persona, in the same write as the persona itself.
+    val recovery = listOf(RecoveryKeySource { RecordedRecovery.P256(recoveryKey) })
     val board = personas.mint(secureRandom, recovery)
     val home = personas.mint(secureRandom, recovery)
-
-    // Note which recovery method serves which persona, on this device only. A written-down key is
-    // not a passkey, so it has no rpId; a passkey's is checked against the persona's commitment.
-    personas.recordRecovery(board.id, recoveryKey, rpId = null)
-    personas.recordRecovery(home.id, recoveryKey, rpId = null)
+    check(personas.recoveryMethods(home.id) == listOf(RecordedRecovery.P256(recoveryKey)))
 
     // Before forgetting: what serves this persona and nothing else, for the app to offer to remove.
     check(personas.recoveryMethodsServingOnly(board.id).isEmpty()) // the key serves home too
@@ -1332,8 +1332,7 @@ internal suspend fun sampleForgetPersonas(durable: DurableStore, keys: DeviceKey
 ```kotlin
 internal suspend fun sampleRetirePersona(personas: PersonaStore, secureRandom: Random, recoveryKey: StatementSigner): RetirementOutcome.Retired {
     // A board's owner holds a persona protected by a recovery method from the start.
-    val board = personas.mint(secureRandom, listOf(RecoveryKeySource { recoveryKey.key }))
-    personas.recordRecovery(board.id, recoveryKey.key, rpId = null)
+    val board = personas.mint(secureRandom, listOf(RecoveryKeySource { RecordedRecovery.P256(recoveryKey.key) }))
 
     // Deleting the board retires its persona: on this device alone, with no host reachable. Only the
     // recovery method can, so a stolen device cannot.
@@ -1348,6 +1347,26 @@ internal suspend fun sampleRetirePersona(personas: PersonaStore, secureRandom: R
     personas.forget(board.id)
     check(personas.tombstone(board.id)?.isRetired == true)
     return retired
+}
+```
+
+**Protecting a board with Touch ID or a passkey:** `BrowserPasskeys` (wasmJs). You want a browser board's owner to be able to recover or retire its persona with a passkey, and you are reaching for a WebAuthn wrapper of your own, a passkey's rpId recorded by hand after the mint, or a passkey on a LAN-IP or `localhost` board. Ask `BrowserPasskeys.availability(rpId)` first: a passkey's signature counts only from the origin `https://<rpId>`, so an IP address, `localhost`, an insecure page or a page on another origin each answer why not. Pass `recoveryKeySource(rpId, userName)` to `PersonaStore.mint`: the browser makes one ES256 passkey, the inception commits to it under its rpId, and the store records the rpId and the credential id in the same write, so the guard against endorsing the passkey's key never waits on a call you might forget. To sign later, `BrowserPasskey(recorded)` rebuilds it from `recoveryMethods`, and is the `StatementSigner` that `retireAsRecovery` and `endorseAsRecovery` take. **The rpId must be dedicated to persona signing and never used for ordinary logins**: a login and a statement signature are the same touch over a challenge the page picks, and no verifier can tell them apart.
+
+<!-- verbatim from kuilt-identity/src/wasmJsTest/kotlin/us/tractat/kuilt/identity/BrowserPasskeysSamples.kt#sampleProtectABoardWithAPasskey -->
+```kotlin
+internal suspend fun sampleProtectABoardWithAPasskey(personas: PersonaStore, secureRandom: Random): RetirementOutcome? {
+    // The rpId is the board's own domain, kept for persona signing alone: never for ordinary logins.
+    val rpId = "board.example"
+    // Offer a passkey only where its signatures will count: not on an IP or localhost, and only from https://board.example.
+    if (BrowserPasskeys.availability(rpId) != PasskeyAvailability.Available) return null
+
+    // The mint makes the passkey (the browser asks the person), commits to it under its rpId, and
+    // records the rpId and the credential id with the persona, so nothing is left to record by hand.
+    val board = personas.mint(secureRandom, listOf(BrowserPasskeys.recoveryKeySource(rpId, userName = "Ada's board")))
+
+    // Later, deleting the board: the passkey, rebuilt from the record, retires the persona.
+    val passkey = BrowserPasskey(personas.recoveryMethods(board.id).filterIsInstance<RecordedRecovery.Passkey>().single())
+    return personas.retireAsRecovery(board.id, by = passkey)
 }
 ```
 

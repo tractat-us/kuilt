@@ -739,6 +739,55 @@ public final class us/tractat/kuilt/identity/NonceSpend$Spent : us/tractat/kuilt
 	public fun toString ()Ljava/lang/String;
 }
 
+public abstract interface class us/tractat/kuilt/identity/PasskeyAvailability {
+}
+
+public final class us/tractat/kuilt/identity/PasskeyAvailability$Available : us/tractat/kuilt/identity/PasskeyAvailability {
+	public static final field INSTANCE Lus/tractat/kuilt/identity/PasskeyAvailability$Available;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/identity/PasskeyAvailability$InsecureContext : us/tractat/kuilt/identity/PasskeyAvailability {
+	public static final field INSTANCE Lus/tractat/kuilt/identity/PasskeyAvailability$InsecureContext;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/identity/PasskeyAvailability$PageOriginIsNotTheRpId : us/tractat/kuilt/identity/PasskeyAvailability {
+	public fun <init> (Ljava/lang/String;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun copy (Ljava/lang/String;)Lus/tractat/kuilt/identity/PasskeyAvailability$PageOriginIsNotTheRpId;
+	public static synthetic fun copy$default (Lus/tractat/kuilt/identity/PasskeyAvailability$PageOriginIsNotTheRpId;Ljava/lang/String;ILjava/lang/Object;)Lus/tractat/kuilt/identity/PasskeyAvailability$PageOriginIsNotTheRpId;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getPageOrigin ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/identity/PasskeyAvailability$RpIdIsAnIpAddress : us/tractat/kuilt/identity/PasskeyAvailability {
+	public static final field INSTANCE Lus/tractat/kuilt/identity/PasskeyAvailability$RpIdIsAnIpAddress;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/identity/PasskeyAvailability$RpIdIsLocalhost : us/tractat/kuilt/identity/PasskeyAvailability {
+	public static final field INSTANCE Lus/tractat/kuilt/identity/PasskeyAvailability$RpIdIsLocalhost;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/identity/PasskeyAvailability$Unsupported : us/tractat/kuilt/identity/PasskeyAvailability {
+	public static final field INSTANCE Lus/tractat/kuilt/identity/PasskeyAvailability$Unsupported;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
 public final class us/tractat/kuilt/identity/PasskeyNotCommittedException : java/lang/IllegalArgumentException {
 	public final fun getMethod-UjzFoJQ ()Ljava/lang/String;
 	public final fun getPersona ()Lus/tractat/kuilt/identity/PersonaId;
@@ -896,8 +945,7 @@ public final class us/tractat/kuilt/identity/PersonaStore {
 	public final fun pending (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public final fun personas ()Ljava/util/List;
 	public final fun reclaimPending (Lus/tractat/kuilt/identity/PersonaKeyHandle;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
-	public final fun recordRecovery-EJOZgSw (Lus/tractat/kuilt/identity/PersonaId;Ljava/lang/String;Ljava/lang/String;[BLkotlin/coroutines/Continuation;)Ljava/lang/Object;
-	public static synthetic fun recordRecovery-EJOZgSw$default (Lus/tractat/kuilt/identity/PersonaStore;Lus/tractat/kuilt/identity/PersonaId;Ljava/lang/String;Ljava/lang/String;[BLkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
+	public final fun recordRecovery (Lus/tractat/kuilt/identity/PersonaId;Lus/tractat/kuilt/identity/RecordedRecovery;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public final fun recoveryMethods (Lus/tractat/kuilt/identity/PersonaId;)Ljava/util/List;
 	public final fun recoveryMethodsServingOnly (Lus/tractat/kuilt/identity/PersonaId;)Ljava/util/List;
 	public final fun retire (Lus/tractat/kuilt/identity/PersonaId;Lus/tractat/kuilt/identity/PersonaDeviceKey;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
@@ -991,18 +1039,35 @@ public final class us/tractat/kuilt/identity/ProofNonces$Companion {
 	public final fun getMAX_TTL-UwyO8pc ()J
 }
 
-public final class us/tractat/kuilt/identity/RecordedRecovery {
+public abstract class us/tractat/kuilt/identity/RecordedRecovery {
+	public static final field Companion Lus/tractat/kuilt/identity/RecordedRecovery$Companion;
+	public static final field MAX_CREDENTIAL_ID I
+	public abstract fun getMethod-UjzFoJQ ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/identity/RecordedRecovery$Companion {
+}
+
+public final class us/tractat/kuilt/identity/RecordedRecovery$P256 : us/tractat/kuilt/identity/RecordedRecovery {
+	public synthetic fun <init> (Ljava/lang/String;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun equals (Ljava/lang/Object;)Z
+	public fun getMethod-UjzFoJQ ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/identity/RecordedRecovery$Passkey : us/tractat/kuilt/identity/RecordedRecovery {
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;[BLkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getCredentialId ()[B
-	public final fun getMethod-UjzFoJQ ()Ljava/lang/String;
-	public final fun getMissingRpId ()Z
+	public fun getMethod-UjzFoJQ ()Ljava/lang/String;
 	public final fun getRpId ()Ljava/lang/String;
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
 }
 
 public abstract interface class us/tractat/kuilt/identity/RecoveryKeySource {
-	public abstract fun keyFor-etAtolQ ([BLkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public abstract fun methodFor ([BLkotlin/coroutines/Continuation;)Ljava/lang/Object;
 }
 
 public final class us/tractat/kuilt/identity/Retirement : us/tractat/kuilt/identity/PersonaScopedStatement {

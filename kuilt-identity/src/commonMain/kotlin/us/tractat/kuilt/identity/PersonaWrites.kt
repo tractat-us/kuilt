@@ -4,25 +4,36 @@ import us.tractat.kuilt.crdt.Dot
 import kotlin.random.Random
 
 /**
- * Where a persona's recovery method comes from: given the inception's salt, the key that method
- * signs with. A recovery key derived per persona (from a phrase the person wrote down, say) reads
- * the salt; a fixed one ignores it.
+ * Where a persona's recovery method comes from: given the inception's salt, the method and the key
+ * it signs with. A recovery key derived per persona (from a phrase the person wrote down, say) reads
+ * the salt; a fixed one or a passkey ignores it.
  *
- * The persona commits to the key, blinded under the salt, as a P-256 recovery method.
+ * The persona commits to the method's key, blinded under the salt, as its kind: a
+ * [RecordedRecovery.P256] key, or a [RecordedRecovery.Passkey] under its rpId. [PersonaStore.mint]
+ * records each method in the same write as the inception, so a passkey's rpId is never left for the
+ * app to record (#4105's guard reads it).
  *
- * A source must give the same key each time it is asked for the same salt. [PersonaStore.mint]
- * asks again when it retries a mint that threw, and a different key fails the retry with
- * [UnfinishedMintException].
+ * [PersonaStore.mint] asks each source once per persona: it keeps the methods it was given before the
+ * persona's key signs, and a retry, in this process or after a reload, finishes with those and asks
+ * no source. The one window is before that first write: a mint whose first write failed asks again.
+ * So a source that makes a passkey makes it once and gives it again, and an app retrying a mint
+ * passes the same source object; a new one, or one after a reload, makes another passkey, which the
+ * persona never commits to.
  */
 public fun interface RecoveryKeySource {
-    /** The recovery key for the persona whose inception has [salt], a copy the source may keep. */
-    public suspend fun keyFor(salt: ByteArray): DidKey
+    /** The recovery method for the persona whose inception has [salt], a copy the source may keep. */
+    public suspend fun methodFor(salt: ByteArray): RecordedRecovery
 }
 
 /**
  * What a write to a persona did: [Written], a statement signed and ready to merge and send, or
  * [Refused], a statement that was never signed because it would not count or would cut the writer
  * off. A refusal spends nothing: the key's next statement takes the seq this one would have.
+ *
+ * A [PersonaStore]'s recovery writes also refuse a statement that was signed and then did not
+ * count when merged (a passkey's signature from the wrong page): nothing of it is kept, and a
+ * recovery method keeps no counter to spend. The graph-level forms cannot tell, since only a merge
+ * judges a signature: a [Written] statement of theirs that does not count is one [merge] refuses.
  */
 public sealed interface PersonaWrite<out S : PersonaStatement> {
     /**
@@ -33,7 +44,7 @@ public sealed interface PersonaWrite<out S : PersonaStatement> {
         override fun toString(): String = "Written($statement)"
     }
 
-    /** Nothing was signed, for [reason], which says what to do differently. */
+    /** Nothing that counts was signed, and nothing was kept, for [reason], which says what to do differently. */
     public class Refused(public val reason: String) : PersonaWrite<Nothing> {
         override fun toString(): String = "Refused($reason)"
     }
@@ -60,10 +71,72 @@ public suspend fun incept(
     recovery: List<RecoveryKeySource>,
     random: Random,
     scheme: KeyScheme = KeyScheme.P256,
-): PersonaGraph {
+): PersonaGraph = inceptWithMethods(first, recovery, random, scheme).graph
+
+/** What [incept] made: the graph, and the recovery methods its inception commits to, one per key. */
+internal class Incepted(val graph: PersonaGraph, val methods: List<RecordedRecovery>)
+
+/** These methods as a recovery index keeps them: one per key, the first given, in `did:key` order. */
+internal fun List<RecordedRecovery>.asIndex(): List<RecordedRecovery> = distinctBy { it.method }.sortedBy { it.method.value }
+
+/**
+ * What an inception will commit to, decided before any key signs it: its [salt] and the recovery
+ * [methods] the sources gave for that salt, in the order given, with no repeats. A [PersonaStore]
+ * keeps one per mint under way ([PersonaStoreLayout.PendingMint]), so a mint a crash or a reload cuts
+ * short is finished with the methods it asked for, and no source is asked twice.
+ */
+internal class MintPlan(salt: ByteArray, methods: List<RecordedRecovery>) {
+    private val saltBytes: ByteArray = salt.copyOf()
+
+    val methods: List<RecordedRecovery> = methods.distinct()
+
+    init {
+        require(saltBytes.size == Inception.SALT_SIZE) { "an inception's salt is ${Inception.SALT_SIZE} bytes, not ${saltBytes.size}" }
+    }
+
+    /** A copy of the salt. */
+    val salt: ByteArray get() = saltBytes.copyOf()
+
+    /** The commitments the inception carries, as its layout orders them. */
+    fun commitments(): List<Commitment> = methods.map { Commitment.of(it.committedKey(), saltBytes) }.distinct().sorted()
+
+    /** Whether [inception] is the one this plan makes: its salt, and exactly these commitments. */
+    fun matches(inception: Inception): Boolean = inception.salt.contentEquals(saltBytes) && inception.recoveryCommitments == commitments()
+
+    override fun equals(other: Any?): Boolean = other is MintPlan && saltBytes.contentEquals(other.saltBytes) && methods == other.methods
+
+    override fun hashCode(): Int = 31 * saltBytes.contentHashCode() + methods.hashCode()
+
+    override fun toString(): String = "MintPlan(${methods.size} methods)"
+}
+
+/**
+ * A salt from [random], and the method each of [recovery] gives for it: the plan [first]'s inception
+ * will sign.
+ *
+ * @throws IllegalArgumentException when a source gives [first]'s own key: the first key is a device,
+ *   never a recovery method.
+ */
+internal suspend fun planMint(first: DidKey, recovery: List<RecoveryKeySource>, random: Random): MintPlan {
     val salt = random.nextBytes(Inception.SALT_SIZE)
-    val commitments = recovery.map { source -> Commitment.of(source.keyFor(salt.copyOf()), salt) }
-    val layout = Inception.layout(first.id, first.sealingKey, commitments, salt)
+    val methods = recovery.map { source -> source.methodFor(salt.copyOf()) }
+    require(methods.none { it.method == first }) { "the first key ${first.value} is a device, never a recovery method" }
+    return MintPlan(salt, methods)
+}
+
+/** [incept], keeping the methods the sources gave, so a store can record them with the inception. */
+internal suspend fun inceptWithMethods(
+    first: PersonaDeviceKey,
+    recovery: List<RecoveryKeySource>,
+    random: Random,
+    scheme: KeyScheme,
+): Incepted = inceptFrom(first, planMint(first.id, recovery, random), scheme)
+
+/** The inception [plan] decided, signed through [first] as [incept] signs one. */
+internal suspend fun inceptFrom(first: PersonaDeviceKey, plan: MintPlan, scheme: KeyScheme): Incepted {
+    require(plan.methods.none { it.method == first.id }) { "the first key ${first.id.value} is a device, never a recovery method" }
+    val salt = plan.salt
+    val layout = Inception.layout(first.id, first.sealingKey, plan.commitments(), salt)
     val signed = first.signNext(
         compose = { seq, prev ->
             require(seq == 1L && prev == null) { "persona key ${first.handle.value} has signed before, at seq ${seq - 1}; a key incepts one persona" }
@@ -73,8 +146,9 @@ public suspend fun incept(
     )
     val inception = PersonaStatement.decode(singleSignerWire(signed.layout, signed.signature)) as? Inception
         ?: throw IllegalStateException("kuilt-identity: the inception persona key ${first.handle.value} signed does not decode")
-    return PersonaGraph.of(inception, scheme)
+    val graph = PersonaGraph.of(inception, scheme)
         ?: throw IllegalStateException("kuilt-identity: the inception persona key ${first.handle.value} signed does not verify in $scheme")
+    return Incepted(graph, plan.methods.asIndex())
 }
 
 /**
@@ -209,7 +283,9 @@ public suspend fun PersonaGraph.endorseAsRecovery(
  * first key. A recovery method has no chain to cut, so [keep] is signed as given.
  *
  * [Refused][PersonaWrite.Refused] as [endorseAsRecovery] is, and when [keep] names a key [by]'s
- * context never mentions.
+ * context never mentions. [Written][PersonaWrite.Written] means signed, not counted: check that
+ * [merge] did not put the statement in [PersonaMerge.refused], as a passkey's signature from the
+ * wrong page would be.
  *
  * @throws IllegalStateException when [by] cannot sign here.
  */
@@ -232,7 +308,8 @@ public suspend fun PersonaGraph.revokeAsRecovery(
  * this returns erases the passes the hosts to tell are read from.
  *
  * [Refused][PersonaWrite.Refused] when the persona is already retired or [by] is not a recovery
- * method the inception commits.
+ * method the inception commits. Unlike the store's form, a [Written][PersonaWrite.Written]
+ * retirement here may still not count once merged.
  *
  * @throws IllegalStateException when [by] cannot sign here.
  */
@@ -270,7 +347,7 @@ private fun PersonaGraph.refusedForAuthority(by: DidKey): PersonaWrite.Refused? 
  */
 private fun PersonaGraph.refusedEndorsee(key: DidKey, recoveryIndex: Collection<RecordedRecovery>): PersonaWrite.Refused? = when {
     namesARecoveryMethod(key) -> PersonaWrite.Refused("${key.value} is one of the persona's recovery methods, which nothing endorses")
-    knownAsPasskey(key, recoveryIndex.mapNotNullTo(HashSet()) { it.rpId }) -> PersonaWrite.Refused(
+    knownAsPasskey(key, recoveryIndex.filterIsInstance<RecordedRecovery.Passkey>().mapTo(HashSet()) { it.rpId }) -> PersonaWrite.Refused(
         "${key.value} is the key behind one of the persona's recovery passkeys, which is never endorsed as a device: " +
             "its passkey's first statement would end that device role for good (#4066)",
     )

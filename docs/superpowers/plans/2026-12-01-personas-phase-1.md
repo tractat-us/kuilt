@@ -913,7 +913,7 @@ Forks for a cached persona are kept as evidence. The bound and eviction are the 
   - `damagedRecordThrowsIllegalStateStaysListedAndCanBeForgotten`: the `PersonaKeyStore` contract.
   - `afterAThrowFromOutsideTheStoreLastSignedIsTheSourceOfTruth`.
 - [ ] **Step 2:** Run. Expected: FAIL.
-- [ ] **Step 3:** Implement. The write order is: the key, then the inception through `signNext`, then the mapping together with the `localDeviceId`. `PersonaStore` isolates each handle's `personaKey()` so one damaged record cannot hide every persona. A damaged record throws `IllegalStateException`, stays listed, and can be forgotten (the `PersonaKeyStore` contract). After a throw from outside the store, `lastSigned()` is the source of truth.
+- [ ] **Step 3:** Implement. The write order is: the key, then the inception through `signNext`, then the mapping together with the `localDeviceId`. (Superseded by #3958: a mint with recovery methods writes its plan, a pending mint on the new key, between the key and the inception, and the mapping's write drops it.) `PersonaStore` isolates each handle's `personaKey()` so one damaged record cannot hide every persona. A damaged record throws `IllegalStateException`, stays listed, and can be forgotten (the `PersonaKeyStore` contract). After a throw from outside the store, `lastSigned()` is the source of truth.
 - [ ] **Step 4:** Run on JVM and `macosArm64`. Expected: PASS. Run `updateKotlinAbi`, add the `@sample` and a cookbook entry ("an identity with no sign-up, and a per-persona device id" routes to `PersonaStore.mint` and `StoredPersona.localDeviceId`), then `G`. Commit: `identity: PersonaStore, a device's personas and their graphs (#3907)`.
 
 ### Task 3.3: The JVM file store keeps persona keys and heads

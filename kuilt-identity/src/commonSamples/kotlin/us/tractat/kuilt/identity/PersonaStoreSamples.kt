@@ -27,14 +27,12 @@ internal suspend fun samplePersonaStore(durable: DurableStore, keys: DeviceKeySt
 /** @suppress — sample only */
 internal suspend fun sampleForgetPersona(durable: DurableStore, keys: DeviceKeyStore, secureRandom: Random, recoveryKey: DidKey) {
     val personas = PersonaStore.open(durable, keys, KeyScheme.P256)
-    val recovery = listOf(RecoveryKeySource { recoveryKey })
+    // A written-down key is not a passkey, so it has no rpId. Each mint notes on this device alone
+    // which recovery method serves which persona, in the same write as the persona itself.
+    val recovery = listOf(RecoveryKeySource { RecordedRecovery.P256(recoveryKey) })
     val board = personas.mint(secureRandom, recovery)
     val home = personas.mint(secureRandom, recovery)
-
-    // Note which recovery method serves which persona, on this device only. A written-down key is
-    // not a passkey, so it has no rpId; a passkey's is checked against the persona's commitment.
-    personas.recordRecovery(board.id, recoveryKey, rpId = null)
-    personas.recordRecovery(home.id, recoveryKey, rpId = null)
+    check(personas.recoveryMethods(home.id) == listOf(RecordedRecovery.P256(recoveryKey)))
 
     // Before forgetting: what serves this persona and nothing else, for the app to offer to remove.
     check(personas.recoveryMethodsServingOnly(board.id).isEmpty()) // the key serves home too
@@ -64,10 +62,12 @@ internal suspend fun sampleForgetPersonas(durable: DurableStore, keys: DeviceKey
 /** @suppress — sample only */
 internal suspend fun sampleRetryMint(personas: PersonaStore, secureRandom: Random, recovery: List<RecoveryKeySource>): StoredPersona {
     // A mint whose write failed is finished by the next mint, on the same key: never a second persona.
+    // Pass the same source objects to every retry: a passkey source keeps the passkey it made, so a
+    // retry whose first write never landed commits that passkey rather than making another.
     return try {
         personas.mint(secureRandom, recovery)
     } catch (unfinished: UnfinishedMintException) {
-        // An earlier mint signed a persona with other recovery methods and failed to keep it.
+        // An earlier mint with no recovery methods signed a persona and failed to keep it.
         // Mint again with that call's recovery to finish it, or erase its key and mint anew.
         personas.reclaimPending(unfinished.handle)
         personas.mint(secureRandom, recovery)
@@ -77,8 +77,7 @@ internal suspend fun sampleRetryMint(personas: PersonaStore, secureRandom: Rando
 /** @suppress — sample only */
 internal suspend fun sampleRetirePersona(personas: PersonaStore, secureRandom: Random, recoveryKey: StatementSigner): RetirementOutcome.Retired {
     // A board's owner holds a persona protected by a recovery method from the start.
-    val board = personas.mint(secureRandom, listOf(RecoveryKeySource { recoveryKey.key }))
-    personas.recordRecovery(board.id, recoveryKey.key, rpId = null)
+    val board = personas.mint(secureRandom, listOf(RecoveryKeySource { RecordedRecovery.P256(recoveryKey.key) }))
 
     // Deleting the board retires its persona: on this device alone, with no host reachable. Only the
     // recovery method can, so a stolen device cannot.
