@@ -9,10 +9,12 @@ import us.tractat.kuilt.core.CloseReason
 import us.tractat.kuilt.core.DeliveryPolicy
 import us.tractat.kuilt.core.FabricAvailability
 import us.tractat.kuilt.core.Loom
+import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.PlyId
 import us.tractat.kuilt.core.Rendezvous
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.TransportCapability
+import us.tractat.kuilt.core.withSelfId
 import kotlin.coroutines.CoroutineContext
 
 /**
@@ -30,10 +32,13 @@ import kotlin.coroutines.CoroutineContext
  * cannot.** [dispatcher] and [policy] below are the canonical parameters, under the canonical
  * names and defaults. The other two are absent on purpose:
  *
- * - **`selfId`** — a composite has no identity to give. The bonded seam's [Seam.selfId] is
- *   *derived* from the plies that came up (`CompositeSeam.mintCompositeId` joins their ids), so a
- *   loom-level identity would have to either overwrite that derivation — losing the record of
- *   which transports this session is actually made of — or be accepted and dropped.
+ * - **`selfId`** — a composite has no identity of its own to give. Unless the rendezvous chooses
+ *   one, the bonded seam's [Seam.selfId] is *derived* from the plies that came up
+ *   (`CompositeSeam.mintCompositeId` joins their ids), so a loom-level identity would have to either
+ *   overwrite that derivation — losing the record of which transports this session is actually
+ *   made of — or be accepted and dropped. A [Rendezvous.selfId] is the other way round: the
+ *   composite presents it, and each ply is woven as an id derived from it ([plyPeerId]), so the
+ *   plies' ids still say which transport they are and none of them is the composite's.
  * - **`weaveTimeout`** — [weave] is a loop over `loom.weave(rendezvous)`, so its duration is
  *   already the sum of each ply's own rendezvous. A clock here would either duplicate a bound the
  *   ply enforces or silently pre-empt one, and because the weave is all-or-nothing the caller
@@ -97,7 +102,7 @@ public class CompositeLoom(
                 // Roles BEFORE the weave, as in `CompositeSeam.attachDesiredPly` and for the same reason:
                 // a throwing `capability()` then has no already-woven transport to orphan.
                 val roles = loom.capability().roles
-                woven += InitialPly(id = id, seam = loom.weave(rendezvous), roles = roles)
+                woven += InitialPly(id = id, seam = loom.weave(rendezvous.forPly(id)), roles = roles)
             }
             // Inside the try as well: the constructor starts this composite's pumps, and anything it throws
             // (a consumer seam's `selfId`/flow accessor) would otherwise orphan every transport above.
@@ -144,3 +149,16 @@ public class CompositeLoom(
         return TransportCapability(roles, availability)
     }
 }
+
+/**
+ * The id the ply [ply] of a composite presenting [composite] weaves as: the composite's id, a dot,
+ * and the ply's. Distinct per ply, never the composite's own, and as unlinkable as [composite] is.
+ */
+internal fun plyPeerId(composite: PeerId, ply: PlyId): PeerId = PeerId("${composite.value}.${ply.value}")
+
+/** The rendezvous ply [id] weaves: this one, with a chosen id carried down as [plyPeerId]. */
+internal fun Rendezvous.forPly(id: PlyId): Rendezvous =
+    when (val chosen = selfId) {
+        null -> this
+        else -> withSelfId(plyPeerId(chosen, id))
+    }

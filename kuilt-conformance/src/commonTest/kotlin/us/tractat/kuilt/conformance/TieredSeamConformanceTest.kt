@@ -64,6 +64,9 @@ class TieredSeamConformanceTest : SeamConformanceSuite() {
     override fun newLoomPair(testScope: TestScope): Pair<Loom, Loom> =
         TieredLoomPair(testScope).let { it.hostLoom to it.joinerLoom }
 
+    /** Presents the id a rendezvous chooses, at both ends (#3954). */
+    override fun chosenSelfIdGap(): String? = null
+
     /**
      * `securesTransport = false`: both tiers are in-memory meshes — nothing is on a wire.
      *
