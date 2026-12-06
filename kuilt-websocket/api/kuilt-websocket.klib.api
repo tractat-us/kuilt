@@ -107,7 +107,7 @@ final class us.tractat.kuilt.websocket/KtorClientLoom : us.tractat.kuilt.core/Lo
 }
 
 final class us.tractat.kuilt.websocket/KtorHubLinkLoom : us.tractat.kuilt.core/Loom { // us.tractat.kuilt.websocket/KtorHubLinkLoom|null[0]
-    constructor <init>(io.ktor.client/HttpClient, kotlinx.coroutines/CoroutineDispatcher, kotlin.coroutines/SuspendFunction0<us.tractat.kuilt.websocket/HubDialContext>, kotlin.random/Random = ..., us.tractat.kuilt.core/DeliveryPolicy = ...) // us.tractat.kuilt.websocket/KtorHubLinkLoom.<init>|<init>(io.ktor.client.HttpClient;kotlinx.coroutines.CoroutineDispatcher;kotlin.coroutines.SuspendFunction0<us.tractat.kuilt.websocket.HubDialContext>;kotlin.random.Random;us.tractat.kuilt.core.DeliveryPolicy){}[0]
+    constructor <init>(io.ktor.client/HttpClient, kotlinx.coroutines/CoroutineDispatcher, kotlin.coroutines/SuspendFunction0<us.tractat.kuilt.websocket/HubDialContext>, kotlin.random/Random = ..., us.tractat.kuilt.core/DeliveryPolicy = ..., kotlin/Boolean = ...) // us.tractat.kuilt.websocket/KtorHubLinkLoom.<init>|<init>(io.ktor.client.HttpClient;kotlinx.coroutines.CoroutineDispatcher;kotlin.coroutines.SuspendFunction0<us.tractat.kuilt.websocket.HubDialContext>;kotlin.random.Random;us.tractat.kuilt.core.DeliveryPolicy;kotlin.Boolean){}[0]
 
     final fun capability(): us.tractat.kuilt.core/TransportCapability // us.tractat.kuilt.websocket/KtorHubLinkLoom.capability|capability(){}[0]
     final suspend fun weave(us.tractat.kuilt.core/Rendezvous): us.tractat.kuilt.core/Seam // us.tractat.kuilt.websocket/KtorHubLinkLoom.weave|weave(us.tractat.kuilt.core.Rendezvous){}[0]
