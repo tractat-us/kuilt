@@ -54,6 +54,10 @@ class BrowserPasskeysVirtualAuthenticatorTest {
             { assertTrue(clientData["origin"]?.jsonPrimitive?.content.orEmpty().startsWith("http://localhost"), "the page's own origin") },
             { assertTrue(ecdsa, "the assertion is ES256 by the COSE key over authenticatorData ‖ SHA-256(clientDataJSON)") },
             { assertFalse(tampered, "control: not over other bytes") },
+            // These two, with the type, the challenge and the ES256 check above, are every other rule
+            // WebAuthnSignature reads, so the origin is the only reason the pin below refuses.
+            { assertContentEquals(Sha256.digest(rpId.encodeToByteArray()), asserted.authenticatorData.copyOfRange(0, 32), "the rpId hash is localhost's") },
+            { assertTrue(asserted.authenticatorData[32].toInt() and 0x01 != 0, "user presence is set") },
             { assertFalse(pinned, "and from http://localhost it signs no statement: the origin pin") },
         )
     }

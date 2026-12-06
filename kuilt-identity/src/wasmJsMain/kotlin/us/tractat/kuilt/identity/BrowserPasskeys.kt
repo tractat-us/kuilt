@@ -94,15 +94,35 @@ public class BrowserPasskey internal constructor(
     public val recorded: RecordedRecovery.Passkey get() = RecordedRecovery.Passkey(key, rpId, credential)
 
     /**
+     * Asks the browser for the passkey's signature on [layout], and returns it only when it counts.
+     *
+     * A signature counts only from the page `https://<rpId>` ([WebAuthnSignature]), and a browser
+     * signs from a subdomain or another origin under the same rpId all the same. So this page's
+     * [availability][BrowserPasskeys.availability] is checked before the person is asked, and the
+     * assertion that comes back is checked under [key] before it is returned: a signature the
+     * persona's rules would drop is never handed to a writer, which would report it written.
+     *
      * @throws IllegalArgumentException when [layout] is not a persona statement's layout.
-     * @throws IllegalStateException when the browser refuses, the person cancelling included.
+     * @throws IllegalStateException when this page is not [PasskeyAvailability.Available] under
+     *   [rpId] (the browser is not asked), when the browser refuses (the person cancelling included),
+     *   or when the assertion it returns does not verify as [key]'s under [rpId].
      */
     @IdentityInternalApi
     override suspend fun sign(layout: ByteArray): StatementSignature {
         val tag = Layout.tagOrNull(layout)
         require(tag != null && isPersonaTag(tag)) { "a passkey signs only kuilt/persona layouts, not tag $tag" }
-        val assertion = client.get(rpId, credential, StatementHash.of(layout).bytesUnsafe())
-        return WebAuthnSignature(rpId, assertion.authenticatorData, assertion.clientDataJson, assertion.signature).toStatementSignature(key)
+        val availability = availabilityIn(client, rpId)
+        check(availability == PasskeyAvailability.Available) {
+            "kuilt-identity: a passkey's signature under \"$rpId\" would not count from this page: $availability"
+        }
+        val hash = StatementHash.of(layout)
+        val assertion = client.get(rpId, credential, hash.bytesUnsafe())
+        val webAuthn = WebAuthnSignature(rpId, assertion.authenticatorData, assertion.clientDataJson, assertion.signature)
+        check(webAuthn.verify(key, hash, KeyScheme.P256)) {
+            "kuilt-identity: the browser's assertion by ${key.value} under \"$rpId\" does not verify, so it would not count " +
+                "(its origin, rpId hash, user presence or signature is wrong): ${assertion.clientDataJson.decodeToString()}"
+        }
+        return webAuthn.toStatementSignature(key)
     }
 
     override fun toString(): String = "BrowserPasskey(${key.value}, \"$rpId\")"
@@ -116,8 +136,9 @@ internal suspend fun createIn(client: WebAuthnClient, rpId: String, userName: St
     val availability = availabilityIn(client, rpId)
     check(availability == PasskeyAvailability.Available) { "kuilt-identity: no passkey can sign persona statements under \"$rpId\" here: $availability" }
     val created = client.create(rpId, userName, random.nextBytes(USER_HANDLE_SIZE), random.nextBytes(CHALLENGE_SIZE))
-    val attested = attestedCredentialOrNull(created.authenticatorData, rpId)
-        ?: throw IllegalStateException("kuilt-identity: the browser made a passkey under \"$rpId\" that is not an ES256 key on P-256, or its data is malformed")
+    val attested = checkNotNull(attestedCredentialOrNull(created.authenticatorData, rpId)) {
+        "kuilt-identity: the browser made a passkey under \"$rpId\" that is not an ES256 key on P-256, or its data is malformed"
+    }
     check(attested.credentialId.contentEquals(created.rawId)) { "kuilt-identity: the browser's credential id is not the one its authenticator data attests" }
     return BrowserPasskey(attested.credentialId, attested.key, rpId, client)
 }
@@ -159,15 +180,15 @@ internal object NavigatorWebAuthn : WebAuthnClient {
     }
 
     override suspend fun create(rpId: String, userName: String, userHandle: ByteArray, challenge: ByteArray): WebAuthnClient.Creation {
-        val made = webAuthnCall("creating a passkey") { onSuccess, onError ->
-            webAuthnCreate(rpId, userName, userHandle.toUint8Array(), challenge.toUint8Array(), onSuccess, onError)
+        val made = webAuthnCall("creating a passkey") { signal, onSuccess, onError ->
+            webAuthnCreate(rpId, userName, userHandle.toUint8Array(), challenge.toUint8Array(), signal, onSuccess, onError)
         }
         return WebAuthnClient.Creation(jsField(made, "rawId").toByteArray(), jsField(made, "authenticatorData").toByteArray())
     }
 
     override suspend fun get(rpId: String, credentialId: ByteArray, challenge: ByteArray): WebAuthnClient.Assertion {
-        val got = webAuthnCall("asking a passkey to sign") { onSuccess, onError ->
-            webAuthnGet(rpId, credentialId.toUint8Array(), challenge.toUint8Array(), onSuccess, onError)
+        val got = webAuthnCall("asking a passkey to sign") { signal, onSuccess, onError ->
+            webAuthnGet(rpId, credentialId.toUint8Array(), challenge.toUint8Array(), signal, onSuccess, onError)
         }
         return WebAuthnClient.Assertion(
             jsField(got, "authenticatorData").toByteArray(),
@@ -183,12 +204,34 @@ internal object NavigatorWebAuthn : WebAuthnClient {
 /**
  * Runs a WebAuthn bridge and awaits its callback. A failure throws [IllegalStateException] carrying
  * the DOM error's name and message: `NotAllowedError` when the person cancels or the prompt times out.
+ *
+ * The bridge is handed an `AbortSignal`, and a caller cancelled while it waits aborts it, so the
+ * browser takes its prompt down rather than leave the person a dialog nobody is waiting on.
  */
-private suspend fun webAuthnCall(doing: String, start: (onSuccess: (JsAny) -> Unit, onError: (String) -> Unit) -> Unit): JsAny {
+private suspend fun webAuthnCall(
+    doing: String,
+    start: (signal: JsAny, onSuccess: (JsAny) -> Unit, onError: (String) -> Unit) -> Unit,
+): JsAny {
+    val controller = newAbortController()
     val result = CompletableDeferred<JsAny>()
-    start({ result.complete(it) }, { result.completeExceptionally(IllegalStateException("kuilt-identity: WebAuthn failed $doing ($it)")) })
-    return result.await()
+    start(abortSignalOf(controller), { result.complete(it) }, { result.completeExceptionally(IllegalStateException("kuilt-identity: WebAuthn failed $doing ($it)")) })
+    var settled = false
+    try {
+        return result.await().also { settled = true }
+    } finally {
+        // Aborting a call that already failed does nothing, so only a success skips it.
+        if (!settled) abortController(controller)
+    }
 }
+
+@JsFun("() => new AbortController()")
+private external fun newAbortController(): JsAny
+
+@JsFun("(c) => c.signal")
+private external fun abortSignalOf(controller: JsAny): JsAny
+
+@JsFun("(c) => { try { c.abort(); } catch (e) {} }")
+private external fun abortController(controller: JsAny)
 
 // ── Bridges ───────────────────────────────────────────────────────────────────
 //
@@ -210,10 +253,10 @@ private external fun webAuthnPageOrigin(): String
 
 @JsFun(
     """
-    (rpId, userName, userHandle, challenge, onSuccess, onError) => {
+    (rpId, userName, userHandle, challenge, signal, onSuccess, onError) => {
         const describe = (e) => (e && e.name ? e.name + ': ' + e.message : String(e));
         try {
-            navigator.credentials.create({ publicKey: {
+            navigator.credentials.create({ signal: signal, publicKey: {
                 rp: { id: rpId, name: rpId },
                 user: { id: userHandle, name: userName, displayName: userName },
                 challenge: challenge,
@@ -239,16 +282,17 @@ private external fun webAuthnCreate(
     userName: String,
     userHandle: JsAny,
     challenge: JsAny,
+    signal: JsAny,
     onSuccess: (JsAny) -> Unit,
     onError: (String) -> Unit,
 )
 
 @JsFun(
     """
-    (rpId, credentialId, challenge, onSuccess, onError) => {
+    (rpId, credentialId, challenge, signal, onSuccess, onError) => {
         const describe = (e) => (e && e.name ? e.name + ': ' + e.message : String(e));
         try {
-            navigator.credentials.get({ publicKey: {
+            navigator.credentials.get({ signal: signal, publicKey: {
                 rpId: rpId,
                 challenge: challenge,
                 allowCredentials: [{ type: 'public-key', id: credentialId }],
@@ -265,7 +309,14 @@ private external fun webAuthnCreate(
     }
     """,
 )
-private external fun webAuthnGet(rpId: String, credentialId: JsAny, challenge: JsAny, onSuccess: (JsAny) -> Unit, onError: (String) -> Unit)
+private external fun webAuthnGet(
+    rpId: String,
+    credentialId: JsAny,
+    challenge: JsAny,
+    signal: JsAny,
+    onSuccess: (JsAny) -> Unit,
+    onError: (String) -> Unit,
+)
 
 @JsFun("(o, name) => o[name]")
 private external fun jsField(o: JsAny, name: String): JsAny
