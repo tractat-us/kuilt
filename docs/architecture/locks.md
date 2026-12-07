@@ -189,14 +189,34 @@ the model's README.
    thread's hold took the mark. Both assert outcomes, so they outlive the code they first pin.
 1. *The primitive.* `PublishingLock`, `Versioned`, the per-thread slot, its tests (order check, drain
    order, the exception rule, real threads), a compile-fail control for a suspending body, the
-   skill and cookbook route, the ABI dump. Nothing uses it yet.
+   ABI dump, and **its reference documentation, in the same PR** (@keddie, 2026-12-07: it is a
+   general concept to reach for elsewhere, not a quilter detail):
+   - KDoc on `PublishingLock`, `withLock`, `afterRelease` and `Versioned`, each with an `@sample`
+     in `kuilt-quilter/src/commonSamples/`: a guarded value published on release, a nested hold
+     whose effects wait for the outer one, and an order violation throwing.
+   - A `PublishingLock` section in `kuilt-quilter/module.md` that states the concept in plain
+     words before any type name: *never run someone else's code, or publish, while holding a
+     lock; queue it, and run it once this thread holds none.* Then the rules (the outermost hold
+     drains, innermost lock first, effects before snapshot, every effect runs even when one
+     throws) and the declared order.
+   - A symptom→primitive entry in `docs/agent-cookbook/replication.md` (a callback or flow
+     collector that deadlocks or re-enters under your lock; a published view that lags its own
+     write; nested locks that each want to publish), quoting a compiled sample, with its row in
+     the `docs/agent-cookbook.md` index.
+   - A row in the `kuilt-primitives` skill's `reference/replication.md`. A trigger goes in its
+     `description` only by displacing one, under `verifySkillDescriptionBudget`.
+   - A Writerside topic on the pattern, top-down: the story of a lock that called out and
+     deadlocked (#4128) first, then the primitive.
+   Nothing uses it yet.
 2. *Quilter.* `ReplicatorLock` becomes a `PublishingLock<View<S>>`; `under` and public `current`
    arrive. `writeWithoutPublishing` and `publish()` stay for one slice as thin shims.
 3. *Heddle.* `NodeLock` and `ControlLock` go; the sink's `publish`, the mark and `Versioned`'s
    copy go. Slice 0's second test now pins the thread's own drain.
 4. *Warp.* `WarpLock` goes.
 5. *Close.* Delete the shims, collapse the guard's lists, move the demo's `PatchworkSession` onto
-   `under`, update this doc: the design moves to § Current and this entry is deleted.
+   `under`, update this doc: the design moves to § Current and this entry is deleted. Name
+   `PublishingLock` in `AGENTS.md`'s thread-safety rule as the shape for any scope-owning type
+   whose lock publishes state or calls out, so the next lock is built on it rather than copied.
 
 ## Settled — don't reopen
 
