@@ -16,30 +16,27 @@ package us.tractat.kuilt.identity
  * signature is not pinned to P-256's 64 bytes the way a [Challenge]'s trailing signature is. The
  * signer must be [hostKey].
  *
- * ```
- * Layout tag "kuilt/welcome", version 1, seven fields in this order:
- *   room id (UTF-8) ‖ host key (33-byte compressed point) ‖ joiner key (33-byte compressed point) ‖
- *   host persona (the 32-byte hash its PersonaId names; empty when the host acts as its device) ‖
- *   joiner persona (the same; empty when the joiner was admitted as its device) ‖
- *   joiner nonce (16 bytes) ‖ host nonce (16 bytes)
- * ```
- *
- * **Version 2** (personas Task 5.5, spec § Crypto agility A9, #4094) also signs what the direct
- * `Welcome` otherwise carries beside the signature, where someone on the path could rewrite it: the
- * membership the joiner keeps, how it was seated, the peer id it held before, and which pass, if any,
- * the exchange gave it. Rewriting the membership alone would flip a joiner between resumed and
- * readmitted. A host signs version 2 for a joiner that declared protocol 13 or later, and version 1
- * for one that declared 12.
+ * It also signs what the direct `Welcome` otherwise carries beside the signature, where someone on
+ * the path could rewrite it: the membership the joiner keeps, how it was seated, the peer id it held
+ * before, and which pass, if any, the exchange gave it (personas Task 5.5, spec § Crypto agility A9,
+ * #4094). Rewriting the membership alone would flip a joiner between resumed and readmitted.
  *
  * ```
  * Layout tag "kuilt/welcome", version 2, eleven fields in this order:
- *   version 1's seven fields ‖
+ *   room id (UTF-8) ‖ host key (33-byte compressed point) ‖ joiner key (33-byte compressed point) ‖
+ *   host persona (the 32-byte hash its PersonaId names; empty when the host acts as its device) ‖
+ *   joiner persona (the same; empty when the joiner was admitted as its device) ‖
+ *   joiner nonce (16 bytes) ‖ host nonce (16 bytes) ‖
  *   membership (UTF-8; empty when the Welcome names none) ‖
  *   return kind (empty for an ordinary admission; one byte otherwise, one value per return kind) ‖
  *   previous peer id (empty, or 0x01 then UTF-8) ‖
  *   grant digest (empty when no grant rides; else SHA-256 of the grant's wire, 32 bytes)
- * then the signer list, as in version 1.
+ * then the signer list.
  * ```
+ *
+ * Version 2 is the only version there is. Version 1 signed the first seven fields alone, for a
+ * joiner that declared protocol 12; personas Task 10.1 dropped it, so no host signs one and [decode]
+ * reads none.
  *
  * The grant is signed by its digest rather than its bytes. A grant verifies on its own, but nothing
  * ties it to this exchange, so someone on the path could strip it or swap in an older pass the same
@@ -68,16 +65,14 @@ public class HostWelcome internal constructor(
     public val signature: StatementSignature,
     layout: ByteArray,
     wire: ByteArray,
-    /** The layout's version: `1` from [sign], `2` from [signV2]. Only version 2 signs the four fields below. */
-    public val version: Int,
-    /** The membership id the `Welcome` gives the joiner; `null` when it names none, and always in version 1. */
+    /** The membership id the `Welcome` gives the joiner; `null` when it names none. */
     public val membership: String?,
     /**
      * How the joiner was seated, as the room numbers its return kinds; `null` for an ordinary
-     * admission, and always in version 1. The value is the room's to define; this type only signs it.
+     * admission. The value is the room's to define; this type only signs it.
      */
     public val returnKind: Byte?,
-    /** The peer id the joiner last held; `null` when the `Welcome` names none, and always in version 1. */
+    /** The peer id the joiner last held; `null` when the `Welcome` names none. */
     public val previousPeerId: String?,
     grantDigest: ByteArray?,
 ) {
@@ -94,25 +89,23 @@ public class HostWelcome internal constructor(
         require(grantDigestBytes == null || grantDigestBytes.size == GRANT_DIGEST_SIZE) { "a grant digest is $GRANT_DIGEST_SIZE bytes, not ${grantDigestBytes?.size}" }
     }
 
+    /** The layout's version: always `2`, the only one [signV2] writes and [decode] reads. */
+    public val version: Int get() = VERSION
+
     /** The nonce of the joiner's Hello: a copy. */
     public val joinerNonce: ByteArray get() = joinerNonceBytes.copyOf()
 
     /** The nonce of the host's challenge: a copy. */
     public val hostNonce: ByteArray get() = hostNonceBytes.copyOf()
 
-    /**
-     * SHA-256 of the wire of the grant the `Welcome` carries; `null` when it carries none, and always
-     * in version 1. A copy.
-     */
+    /** SHA-256 of the wire of the grant the `Welcome` carries; `null` when it carries none. A copy. */
     public val grantDigest: ByteArray? get() = grantDigestBytes?.copyOf()
 
     /**
      * Whether this welcome signs [grant], the wire of the grant the `Welcome` carries beside it, or
-     * `null` for none: version 2 with a digest equal to SHA-256 of [grant], or with no digest when
-     * [grant] is `null`. Always `false` for version 1, which signs no grant either way.
+     * `null` for none: a digest equal to SHA-256 of [grant], or no digest when [grant] is `null`.
      */
     public fun signsGrant(grant: ByteArray?): Boolean = when {
-        version == VERSION_1 -> false
         grant == null -> grantDigestBytes == null
         else -> grantDigestBytes != null && grantDigestBytes.contentEquals(Sha256.digest(grant))
     }
@@ -143,45 +136,25 @@ public class HostWelcome internal constructor(
 
     public companion object {
         private const val TAG = "kuilt/welcome"
-        private const val VERSION_1 = 1
-        private const val VERSION_2 = 2
-        private const val V1_FIELD_COUNT = 7
-        private const val V2_FIELD_COUNT = 11
+        private const val VERSION = 2
+        private const val FIELD_COUNT = 11
         private const val GRANT_DIGEST_SIZE = 32
 
         /**
          * The welcome [host] signs for the joiner whose key is [joinerKey], admitted as
          * [joinerPersona] (`null` for its device) to [roomId], in the exchange of the joiner's
          * [joinerNonce] and the host's [hostNonce]. [hostPersona] is the persona the host acts as,
-         * `null` for its device. Its [hostKey] is [host]'s [DeviceKey.id]. Version 1: what a host
-         * signs for a joiner that declared protocol 12.
+         * `null` for its device. Its [hostKey] is [host]'s [DeviceKey.id]. It also signs the
+         * [membership] the `Welcome` gives the joiner (`null` for none), how it was seated
+         * ([returnKind], the room's own number for it; `null` for an ordinary admission), the
+         * [previousPeerId] it names (`null` for none), and the [grant] wire it carries (`null` for
+         * none), by its SHA-256 digest.
          *
-         * @throws IllegalArgumentException when a nonce is not [Challenge.NONCE_SIZE] bytes, or
-         *   [roomId] cannot be signed (an unpaired surrogate, or longer than a layout field).
+         * @throws IllegalArgumentException when a nonce is not [Challenge.NONCE_SIZE] bytes,
+         *   [membership] is empty, which would read back as none, or [roomId], [membership] or
+         *   [previousPeerId] cannot be signed (an unpaired surrogate, or longer than a layout field).
          * @throws IllegalStateException when [host] cannot sign here, or returns a signature that is
          *   not 64 bytes.
-         */
-        public suspend fun sign(
-            host: DeviceKey,
-            roomId: String,
-            joinerKey: DidKey,
-            hostPersona: PersonaId?,
-            joinerPersona: PersonaId?,
-            joinerNonce: ByteArray,
-            hostNonce: ByteArray,
-        ): HostWelcome =
-            signed(host, Layout.encode(TAG, VERSION_1, v1Fields(host, roomId, joinerKey, hostPersona, joinerPersona, joinerNonce, hostNonce)))
-
-        /**
-         * [sign]'s welcome as version 2, for a joiner that declared protocol 13 or later: version 1's
-         * fields, then the [membership] the `Welcome` gives the joiner (`null` for none), how it was
-         * seated ([returnKind], the room's own number for it; `null` for an ordinary admission), the
-         * [previousPeerId] it names (`null` for none), and the [grant] wire it carries (`null` for
-         * none), signed by its SHA-256 digest.
-         *
-         * @throws IllegalArgumentException as [sign] does, and when [membership] is empty, which would
-         *   read back as none, or [membership] or [previousPeerId] cannot be signed.
-         * @throws IllegalStateException as [sign] does.
          */
         public suspend fun signV2(
             host: DeviceKey,
@@ -197,16 +170,17 @@ public class HostWelcome internal constructor(
             grant: ByteArray?,
         ): HostWelcome {
             require(membership == null || membership.isNotEmpty()) { "an empty membership id reads back as none" }
-            val fields = v1Fields(host, roomId, joinerKey, hostPersona, joinerPersona, joinerNonce, hostNonce) + listOf(
+            val fields = exchangeFields(host, roomId, joinerKey, hostPersona, joinerPersona, joinerNonce, hostNonce) + listOf(
                 membership?.let(StatementCodec::text) ?: ByteArray(0),
                 returnKind?.let { byteArrayOf(it) } ?: ByteArray(0),
                 StatementCodec.optionalText(previousPeerId),
                 grant?.let(Sha256::digest) ?: ByteArray(0),
             )
-            return signed(host, Layout.encode(TAG, VERSION_2, fields))
+            return signed(host, Layout.encode(TAG, VERSION, fields))
         }
 
-        private fun v1Fields(
+        /** The first seven fields: the room, both keys, both personas and both nonces of the exchange. */
+        private fun exchangeFields(
             host: DeviceKey,
             roomId: String,
             joinerKey: DidKey,
@@ -239,32 +213,32 @@ public class HostWelcome internal constructor(
         }
 
         /**
-         * The welcome [wire] holds, or `null` when it is not a version-1 or version-2 `kuilt/welcome`
-         * layout followed by a signer list of exactly one well-formed signature by the host key the
-         * layout names. Checks every field's form — well-formed UTF-8, both keys' syntax, each persona
-         * empty or one hash, both nonces [Challenge.NONCE_SIZE] bytes, and in version 2 a membership
-         * of well-formed UTF-8, a return kind of at most one byte, a previous peer id empty or present,
-         * and a grant digest empty or 32 bytes — but not the signature: that is [isSignedByHost].
-         * Never throws.
+         * The welcome [wire] holds, or `null` when it is not a version-2 `kuilt/welcome` layout
+         * followed by a signer list of exactly one well-formed signature by the host key the layout
+         * names. A version-1 welcome is `null` like any other unreadable one. Checks every field's
+         * form — well-formed UTF-8, both keys' syntax, each persona empty or one hash, both nonces
+         * [Challenge.NONCE_SIZE] bytes, a membership of well-formed UTF-8, a return kind of at most
+         * one byte, a previous peer id empty or present, and a grant digest empty or 32 bytes — but
+         * not the signature: that is [isSignedByHost]. Never throws.
          */
-        public fun decode(wire: ByteArray): HostWelcome? =
-            decodeAs(wire, VERSION_2, V2_FIELD_COUNT) ?: decodeAs(wire, VERSION_1, V1_FIELD_COUNT)
-
-        private fun decodeAs(wire: ByteArray, version: Int, fieldCount: Int): HostWelcome? {
-            val end = Layout.prefixLength(wire, fieldCount) ?: return null
+        public fun decode(wire: ByteArray): HostWelcome? {
+            val end = Layout.prefixLength(wire, FIELD_COUNT) ?: return null
             val layout = wire.copyOfRange(0, end)
-            val fields = Layout.decode(layout, TAG, version, fieldCount) ?: return null
+            val fields = Layout.decode(layout, TAG, VERSION, FIELD_COUNT) ?: return null
             val (roomId, hostKeyBytes, joinerKey, hostPersona, joinerPersona) = fields
             val joinerNonce = fields[JOINER_NONCE_FIELD]
             val hostNonce = fields[HOST_NONCE_FIELD]
+            val membership = fields[MEMBERSHIP_FIELD]
+            val returnKind = fields[RETURN_KIND_FIELD]
+            val digest = fields[GRANT_DIGEST_FIELD]
             if (joinerNonce.size != Challenge.NONCE_SIZE || hostNonce.size != Challenge.NONCE_SIZE) return null
+            if (returnKind.size > 1 || (digest.isNotEmpty() && digest.size != GRANT_DIGEST_SIZE)) return null
             val hostKey = StatementCodec.keyOrNull(hostKeyBytes) ?: return null
             // The signer list is a persona statement's, read totally: a welcome has no typed refusal,
             // so an unknown kind or key tag is a refusal here like any other.
             val signature = PersonaStatementCodec.readTotally {
                 PersonaStatementCodec.signaturesOrNull(wire, end, proposer = hostKey)?.singleOrNull()
             }.orNull() ?: return null
-            val extra = if (version == VERSION_2) v2FieldsOrNull(fields) ?: return null else V2Fields.NONE
             return HostWelcome(
                 roomId = StatementCodec.textOrNull(roomId) ?: return null,
                 hostKey = hostKey,
@@ -276,33 +250,11 @@ public class HostWelcome internal constructor(
                 signature = signature,
                 layout = layout,
                 wire = wire,
-                version = version,
-                membership = extra.membership,
-                returnKind = extra.returnKind,
-                previousPeerId = extra.previousPeerId,
-                grantDigest = extra.grantDigest,
-            )
-        }
-
-        /** Version 2's last four fields, read; `null` when any is malformed. */
-        private fun v2FieldsOrNull(fields: List<ByteArray>): V2Fields? {
-            val membership = fields[MEMBERSHIP_FIELD]
-            val returnKind = fields[RETURN_KIND_FIELD]
-            val digest = fields[GRANT_DIGEST_FIELD]
-            if (returnKind.size > 1 || (digest.isNotEmpty() && digest.size != GRANT_DIGEST_SIZE)) return null
-            return V2Fields(
                 membership = if (membership.isEmpty()) null else StatementCodec.textOrNull(membership) ?: return null,
                 returnKind = returnKind.singleOrNull(),
                 previousPeerId = (StatementCodec.optionalTextOrNull(fields[PREVIOUS_PEER_FIELD]) ?: return null).value,
                 grantDigest = digest.takeIf { it.isNotEmpty() },
             )
-        }
-
-        /** What version 2 signs beyond version 1; [NONE] for a version-1 welcome. */
-        private class V2Fields(val membership: String?, val returnKind: Byte?, val previousPeerId: String?, val grantDigest: ByteArray?) {
-            companion object {
-                val NONE = V2Fields(null, null, null, null)
-            }
         }
 
         private const val JOINER_NONCE_FIELD = 5
