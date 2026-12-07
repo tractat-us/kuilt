@@ -154,7 +154,7 @@ class PersonaHostTest {
             { assertTrue(heard.none { it is AdmitMessage.Welcome }, "with no Welcome of the burst sent: $heard") },
             { assertEquals(1, controlFired, "rig: the control signed its Welcome once") },
             { assertNotNull(controlSeated, "control: seated") },
-            { assertEquals(2, controlSigned?.let { HostWelcome.decode(it) }?.version, "control: on a version-2 signed Welcome") },
+            { assertNotNull(controlSigned?.let { HostWelcome.decode(it) }, "control: the Welcome carries a signed welcome that decodes") },
         )
     }
 
@@ -739,7 +739,7 @@ class PersonaHostTest {
             joinerNonce: ByteArray,
             hostNonce: ByteArray,
             membership: String? = HAND_MEMBERSHIP,
-        ): HostWelcome = HostWelcome.signV2(host, roomId, joinerKey, hostPersona, joinerPersona, joinerNonce, hostNonce, membership, null, null, null)
+        ): HostWelcome = HostWelcome.sign(host, roomId, joinerKey, hostPersona, joinerPersona, joinerNonce, hostNonce, membership, null, null, null)
 
         val CAROL = PeerId("carol")
         val DAVE = PeerId("dave")

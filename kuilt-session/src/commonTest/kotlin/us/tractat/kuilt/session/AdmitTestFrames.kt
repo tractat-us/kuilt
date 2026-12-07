@@ -130,7 +130,7 @@ internal suspend fun signAnswer(challenge: Challenge, device: DeviceKey, hostPee
  * each field the one signed.
  */
 internal suspend fun AdmitMessage.Welcome.signedBy(host: DeviceKey, roomId: String, hostNonce: ByteArray): AdmitMessage.Welcome = copy(
-    hostWelcome = HostWelcome.signV2(
+    hostWelcome = HostWelcome.sign(
         host = host,
         roomId = roomId,
         joinerKey = key,

@@ -51,7 +51,6 @@ class WelcomeV2Test {
         val firstTaken = verdict(first)
         val backTaken = verdict(back)
         assertAll(
-            { assertEquals(2, signedFirst.version, "an admission is signed as version 2") },
             { assertEquals(first.welcome.membership, signedFirst.membership, "over its membership") },
             { assertNull(signedFirst.returnKind, "and no return kind, as it carries none") },
             { assertNull(signedFirst.previousPeerId, "nor a previous peer id") },
@@ -132,7 +131,7 @@ class WelcomeV2Test {
         assertAll(
             { assertEquals(listOf(RejectCode.ProtocolMismatch), host.rejectsTo(bob).map { it.code }, "a v12 Hello is refused") },
             { assertNull(host.challengesTo(bob).lastOrNull(), "and not challenged") },
-            { assertEquals(2, signedOf(current.welcome).version, "control: version 2 for a current joiner") },
+            { assertNotNull(signedOf(current.welcome), "control: a current joiner is given a signed welcome") },
         )
     }
 

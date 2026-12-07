@@ -89,9 +89,6 @@ public class HostWelcome internal constructor(
         require(grantDigestBytes == null || grantDigestBytes.size == GRANT_DIGEST_SIZE) { "a grant digest is $GRANT_DIGEST_SIZE bytes, not ${grantDigestBytes?.size}" }
     }
 
-    /** The layout's version: always `2`, the only one [signV2] writes and [decode] reads. */
-    public val version: Int get() = VERSION
-
     /** The nonce of the joiner's Hello: a copy. */
     public val joinerNonce: ByteArray get() = joinerNonceBytes.copyOf()
 
@@ -131,7 +128,7 @@ public class HostWelcome internal constructor(
     override fun hashCode(): Int = wireBytes.contentHashCode()
 
     override fun toString(): String =
-        "HostWelcome(v$version, roomId=$roomId, hostKey=${hostKey.value}, hostPersona=$hostPersona, joinerKey=${joinerKey.value}, " +
+        "HostWelcome(roomId=$roomId, hostKey=${hostKey.value}, hostPersona=$hostPersona, joinerKey=${joinerKey.value}, " +
             "joinerPersona=$joinerPersona, membership=$membership, returnKind=$returnKind, previousPeerId=$previousPeerId)"
 
     public companion object {
@@ -156,7 +153,7 @@ public class HostWelcome internal constructor(
          * @throws IllegalStateException when [host] cannot sign here, or returns a signature that is
          *   not 64 bytes.
          */
-        public suspend fun signV2(
+        public suspend fun sign(
             host: DeviceKey,
             roomId: String,
             joinerKey: DidKey,

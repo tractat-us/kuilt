@@ -67,8 +67,8 @@ class HostWelcomeTest {
     fun aWelcomeSignedByAnotherKeyDoesNotVerify() = runTest {
         val thief = DeviceKey.generate()
         val named = DeviceKey.generate()
-        val forged = HostWelcome.signV2(Impostor(claimed = named.id, actual = thief), ROOM, JOINER, null, null, JOINER_NONCE, HOST_NONCE, null, null, null, null)
-        val honest = HostWelcome.signV2(named, ROOM, JOINER, null, null, JOINER_NONCE, HOST_NONCE, null, null, null, null)
+        val forged = HostWelcome.sign(Impostor(claimed = named.id, actual = thief), ROOM, JOINER, null, null, JOINER_NONCE, HOST_NONCE, null, null, null, null)
+        val honest = HostWelcome.sign(named, ROOM, JOINER, null, null, JOINER_NONCE, HOST_NONCE, null, null, null, null)
         val verdicts = listOf(forged.isSignedByHost(KeyScheme.P256), honest.isSignedByHost(KeyScheme.P256))
         assertAll(
             { assertEquals(named.id, forged.hostKey, "rig: the forgery names the honest host key") },
@@ -132,7 +132,7 @@ class HostWelcomeTest {
     @Test
     fun versionTwoLayoutIsTheDocumentedBytes() = runTest {
         val host = FixedDeviceKey(GENERATOR_KEY, PLACEHOLDER_SIGNATURE)
-        val welcome = HostWelcome.signV2(host, ROOM, JOINER, HOST_PERSONA, null, JOINER_NONCE, HOST_NONCE, "m1", 2, "p", "abc".encodeToByteArray())
+        val welcome = HostWelcome.sign(host, ROOM, JOINER, HOST_PERSONA, null, JOINER_NONCE, HOST_NONCE, "m1", 2, "p", "abc".encodeToByteArray())
         val layout = (
             "000d" + "6b75696c742f77656c636f6d65" + // tag "kuilt/welcome"
                 "02" + // version
@@ -160,7 +160,6 @@ class HostWelcomeTest {
             { assertEquals(layout, host.signed.single().toHexString(), "the signer was handed the layout itself, once") },
             { assertEquals(welcome, decoded, "the vector decodes to the welcome that was signed") },
             { assertNull(HostWelcome.decode(twoSigners), "a signer count of two does not decode") },
-            { assertEquals(2, decoded.version) },
             { assertEquals("m1", decoded.membership) },
             { assertEquals(2.toByte(), decoded.returnKind) },
             { assertEquals("p", decoded.previousPeerId) },
@@ -179,7 +178,7 @@ class HostWelcomeTest {
     @Test
     fun everyVersionTwoFieldIsInsideTheSignedBytes() = runTest {
         val host = DeviceKey.generate()
-        val welcome = HostWelcome.signV2(host, ROOM, JOINER, HOST_PERSONA, JOINER_PERSONA, JOINER_NONCE, HOST_NONCE, "m1", 1, "p", "abc".encodeToByteArray())
+        val welcome = HostWelcome.sign(host, ROOM, JOINER, HOST_PERSONA, JOINER_PERSONA, JOINER_NONCE, HOST_NONCE, "m1", 1, "p", "abc".encodeToByteArray())
         val end = assertNotNull(Layout.prefixLength(welcome.wire, 11))
         val fields = assertNotNull(Layout.decode(welcome.wire.copyOfRange(0, end), TAG, 2, 11))
         val signers = welcome.wire.copyOfRange(end, welcome.wire.size)
@@ -198,9 +197,8 @@ class HostWelcomeTest {
     /** A version-2 welcome naming none of the four reads them all back as none, and signs no grant. */
     @Test
     fun versionTwoWithNothingBesideReadsBackAsNone() = runTest {
-        val welcome = HostWelcome.signV2(DeviceKey.generate(), ROOM, JOINER, null, null, JOINER_NONCE, HOST_NONCE, null, null, null, null)
+        val welcome = HostWelcome.sign(DeviceKey.generate(), ROOM, JOINER, null, null, JOINER_NONCE, HOST_NONCE, null, null, null, null)
         assertAll(
-            { assertEquals(2, welcome.version) },
             { assertNull(welcome.membership) },
             { assertNull(welcome.returnKind) },
             { assertNull(welcome.previousPeerId) },
@@ -211,7 +209,7 @@ class HostWelcomeTest {
     }
 
     private suspend fun signFixed(host: DeviceKey): HostWelcome =
-        HostWelcome.signV2(host, ROOM, JOINER, HOST_PERSONA, null, JOINER_NONCE, HOST_NONCE, null, null, null, null)
+        HostWelcome.sign(host, ROOM, JOINER, HOST_PERSONA, null, JOINER_NONCE, HOST_NONCE, null, null, null, null)
 
     private companion object {
         const val TAG = "kuilt/welcome"
