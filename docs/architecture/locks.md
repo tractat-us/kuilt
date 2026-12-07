@@ -133,8 +133,8 @@ itself under the control lock in a governed node; `WarpNode` passes its lock to 
 replicators. Two replicators under one parent are siblings and are never held together.
 
 **No suspension.** `withLock` takes a plain `() -> T` and is not `inline`, so a suspending call in
-its body does not compile. That costs one lambda per hold and non-local `return` from a body. The
-inline entry and exit stay `@PublishedApi internal` for nobody. `forbidSuspendCallUnderLock` drops
+its body does not compile. That costs one lambda per hold and non-local `return` from a body.
+`forbidSuspendCallUnderLock` drops
 the four wrapper names and the `afterRelease` receiver list in the same PR that removes the last
 copy: the scan keeps the raw `reentrantLock` and `synchronized` sites it was written for. The
 `afterRelease` mask problem (#4167 review, finding 1) goes with the list: one type declares
@@ -188,3 +188,54 @@ record the additions and the three removals.
 4. *Warp.* `WarpLock` goes.
 5. *Close.* Delete the shims, collapse the guard's lists, move the demo's `PatchworkSession` onto
    `under`, update this doc: the design moves to § Current and this entry is deleted.
+
+## Settled — don't reopen
+
+Each line is an option rejected by the design above (#4237). A reason that stops holding reopens it.
+
+- **A lock-free write core** (one immutable record, compare-and-set). A heddle section spans the
+  node's maps and the ledger; a long merge would starve under retry; a lost retry must discard
+  its effects. Publication is the lock-free half, and it already is.
+- **Two entry points, `withLock` and `withLockDeferred`.** The choice is the caller's, and the
+  wrong one stays green (#4167).
+- **Pending work left in the lock for the next section on any thread** (`deferred`,
+  `ledgerWritten`). Another thread takes it and publishes after the writer returned, so the
+  writer needs a forced mark to publish again. The thread's own record needs none.
+- **One drain flag shared by threads.** The model's `drainFlag`: the loser's write returns
+  unpublished.
+- **Finding the outer hold by `tryLock` on a declared parent.** It needs no per-thread slot, but
+  each probe takes the parent for a moment, on every frame a replicator merges, and a forgotten
+  parent is silent.
+- **A hold token passed down the call** (`child.withLock(hold)`). A callee can ignore the token it
+  was handed and take the plain entry, which is the mutant again.
+- **Detecting the order only in tests.** An inversion in production then deadlocks under a race
+  instead of throwing on its first run.
+- **An inline `withLock` policed by the scan.** A compile error is a stronger tier than a lexical
+  scan with a name list.
+- **An opt-in marker on the primitive.** Opt-in marks internals shared across a module split; it
+  is not for an API meant for consumers.
+- **`asControlSink().publish()` calling `ledgerReplicator.publish()` directly.** The call is
+  deleted instead.
+
+## Open
+
+Questions for @keddie, on #4171. Each has a recommendation; none is decided.
+
+1. **A per-thread record of held locks?** It is what makes nesting automatic and the order
+   checkable. It costs one thread-local read per outermost acquisition. *Recommend yes*, with the
+   cost measured in slice 1 before anything migrates.
+2. **A non-inline `withLock`?** The compiler then refuses a suspending body. It costs a lambda per
+   hold and rewrites the bodies that `return` out of a lock. *Recommend yes.*
+3. **Throw on a lock-order violation in production?** *Recommend yes*: the alternative is a
+   deadlock that needs a race to show.
+4. **Where does it live, and how public?** *Recommend `:kuilt-quilter`, plain public*: every user
+   already depends on it. `:kuilt-core` is the alternative if a lock with no replicator in sight
+   should not pull in the CRDT stack.
+5. **The name.** *Recommend `ReleaseLock`.*
+6. **`Quilter.current` public?** A consumer under its own lock cannot be correct without it.
+   *Recommend yes.*
+7. **Migrate the demo's `PatchworkSession` in this stack?** *Recommend yes, last*: it is the one
+   consumer-shaped user in the tree, so it is the proof the public surface is enough.
+8. **Follow-up 2 changes shape.** The forced `ledgerWritten` mark it tests is deleted by slice 3.
+   *Recommend landing the test first anyway*, written against the outcome (a control write shows
+   before it returns), so it guards the migration and then the thread's own drain.
