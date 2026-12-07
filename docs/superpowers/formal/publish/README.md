@@ -206,7 +206,10 @@ apply, and `consumerEager` does the same to a stitch.
 | `consumerEager` | 521,977 | 1,546,535 | 86 |
 
 The spec gained variables and a lock for these, all constant under the first nine variants.
-`versionGuard` was run again and still has 92,071 distinct states of 298,147 generated. The `deferred` regression run was still in progress when this was written.
+`versionGuard` was run again and still has 92,071 distinct states of 298,147 generated. `deferred` was run
+through the whole matrix again: every property passes, its five witnesses are reached, and it
+still has 3,427,120 distinct states of 11,152,918 generated at depth 71. The other seven of the
+first nine were not run again.
 
 - **`released` passes everything.** The snapshot is taken as the replicator's hold ends, so it
   holds the thread's own write, and it travels with the thread until the thread holds nothing.
@@ -339,3 +342,8 @@ Under an hour, including the first TLA+ in this repo, to write the spec, run it 
 up. TLC is fast at this scope, so the matrix costs minutes, not hours. The ruling's expected results held for the brief's four variants. The model added
 one finding, the delta form's non-states. A change to the publish design needs a new branch in
 `Pub` and a config: around ten lines.
+
+The #4171 extension took about two hours, most of it TLC's wall time: about 130 lines of PlusCal,
+eight configs, and one model artefact fixed on the way (a consumer thread with no call left to
+make read as a deadlock). It found one thing the design had not said, the `state` read under the
+consumer's lock.
