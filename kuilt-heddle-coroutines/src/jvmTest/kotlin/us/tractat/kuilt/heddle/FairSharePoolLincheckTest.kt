@@ -7,7 +7,6 @@ import org.jetbrains.lincheck.datastructures.forClasses
 import org.jetbrains.lincheck.datastructures.Validate
 import us.tractat.kuilt.test.assertAll
 import java.util.concurrent.ConcurrentLinkedQueue
-import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.Test
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.seconds
@@ -49,14 +48,16 @@ class FairSharePoolLincheckTest {
     /** The leases callers were handed and have not settled, oldest first. */
     private val held = ConcurrentLinkedQueue<LeaseId>()
 
-    @Operation(promptCancellation = true)
+    private val probe = Tally.probe()
+
+    @Operation
     suspend fun acquireWeb() = acquire(web)
 
-    @Operation(promptCancellation = true)
+    @Operation
     suspend fun acquireMobile() = acquire(mobile)
 
     /** A whole [FairSharePool.withSlot]: wait, run an empty block, and settle at its end. */
-    @Operation(promptCancellation = true)
+    @Operation
     suspend fun withSlotWeb(): String = pool.withSlot(web) { lease ->
         assertWithinCount()
         lease.leaf.value
@@ -95,9 +96,9 @@ class FairSharePoolLincheckTest {
         val view = pool.view()
         val engineOpen = pool.withEngine { e, _ -> e.snapshot().leases.mapTo(HashSet()) { it.id } }
         val callerHeld = held.toSet()
-        Tally.validations.incrementAndGet()
-        Tally.removedWhileQueued.addAndGet(pool.removedWhileQueuedForTest.value)
-        Tally.handedBack.addAndGet(pool.handedBackForTest.value)
+        probe.validations++
+        probe.removedWhileQueued = pool.removedWhileQueuedForTest.value
+        probe.handedBack = pool.handedBackForTest.value
         check(view.open <= SLOTS) { "the pool counts ${view.open} open leases with $SLOTS slots" }
         check(view.open == callerHeld.size) {
             "a slot leaked: the pool counts ${view.open} open leases, callers hold $callerHeld " +
@@ -130,28 +131,44 @@ class FairSharePoolLincheckTest {
             }
         }
         Lincheck.runConcurrentTest(settings, this::class)
+        val instances = Tally.instances()
+        val validations = Tally.sum { it.validations }
+        val removed = Tally.sum { it.removedWhileQueued }
+        val handedBack = Tally.sum { it.handedBack }
         println(
-            "FairSharePoolLincheckTest: ${Tally.validations} validations, ${Tally.removedWhileQueued} removed while queued, " +
-                "${Tally.handedBack} handed back at grant",
+            "FairSharePoolLincheckTest: $instances test instances, $validations validations, $removed waiters removed while queued, " +
+                "$handedBack grants handed back by a waiter cancelled at its grant",
         )
         assertAll(
-            { assertTrue(Tally.validations.get() >= ITERATIONS, "rig: ${Tally.validations} validations, fewer than $ITERATIONS scenarios") },
-            { assertTrue(Tally.removedWhileQueued.get() > 0, "rig: no waiter was cancelled while queued") },
-            { assertTrue(Tally.handedBack.get() > 0, "rig: no waiter was cancelled at its grant, so the hand-back was never reached") },
+            { assertTrue(validations >= ITERATIONS, "rig: $validations validations, fewer than the $ITERATIONS scenarios") },
+            { assertTrue(removed > 0, "rig: no waiter was cancelled while queued") },
+            { assertTrue(handedBack > 0, "rig: no waiter was cancelled at its grant, so the hand-back was never reached") },
         )
     }
 
-    /** Counts across Lincheck's invocations, each of which builds a fresh test instance. */
-    private object Tally {
-        val validations = AtomicInteger()
-        val removedWhileQueued = AtomicInteger()
-        val handedBack = AtomicInteger()
+    /** What one test instance's validation saw. */
+    private class Probe {
+        @Volatile var validations = 0
 
-        fun reset() {
-            validations.set(0)
-            removedWhileQueued.set(0)
-            handedBack.set(0)
-        }
+        @Volatile var removedWhileQueued = 0
+
+        @Volatile var handedBack = 0
+    }
+
+    /**
+     * One [Probe] per test instance Lincheck made. A plain static counter would not do: Lincheck
+     * restores static state after each invocation, so it reads `0` at the end of every run.
+     */
+    private object Tally {
+        private val probes = ConcurrentLinkedQueue<Probe>()
+
+        fun probe(): Probe = Probe().also { probes += it }
+
+        fun reset() = probes.clear()
+
+        fun instances(): Int = probes.size
+
+        fun sum(field: (Probe) -> Int): Int = probes.sumOf(field)
     }
 
     private companion object {

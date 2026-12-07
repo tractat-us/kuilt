@@ -53,3 +53,12 @@ tasks.withType<AbstractTestTask>().configureEach {
         filter.excludeTestsMatching("*ConcurrencyTest.*")
     }
 }
+
+// PROBE(3995): the Lincheck class without the Kover agent.
+val probeJvmTest = tasks.named<Test>("jvmTest")
+tasks.register<Test>("lincheckProbe") {
+    testClassesDirs = probeJvmTest.get().testClassesDirs
+    classpath = probeJvmTest.get().classpath
+    filter.includeTestsMatching(providers.gradleProperty("probe.tests").orElse("us.tractat.kuilt.heddle.FairSharePoolLincheckTest").get())
+    outputs.upToDateWhen { false }
+}
