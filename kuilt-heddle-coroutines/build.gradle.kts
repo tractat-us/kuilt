@@ -54,11 +54,21 @@ tasks.withType<AbstractTestTask>().configureEach {
     }
 }
 
-// PROBE(3995): the Lincheck class without the Kover agent.
-val probeJvmTest = tasks.named<Test>("jvmTest")
-tasks.register<Test>("lincheckProbe") {
-    testClassesDirs = probeJvmTest.get().testClassesDirs
-    classpath = probeJvmTest.get().classpath
-    filter.includeTestsMatching(providers.gradleProperty("probe.tests").orElse("us.tractat.kuilt.heddle.FairSharePoolLincheckTest").get())
-    outputs.upToDateWhen { false }
+// ── FairSharePoolLincheckTest runs in a task of its own, with no Kover agent (#3995) ───────────
+//
+// Under the Kover agent `jvmTest` attaches, Lincheck sees no method boundaries in the instrumented
+// classes: it cannot run the engine as one step, takes the engine's loops for a livelock while the
+// pool's lock is held, and reports every run as hung. A `Test` task registered here gets no agent.
+// `check` runs it, so CI's `build` does too.
+val lincheckClass = "us.tractat.kuilt.heddle.FairSharePoolLincheckTest"
+val jvmTestTask = tasks.named<Test>("jvmTest") {
+    filter.excludeTestsMatching(lincheckClass)
 }
+val fairSharePoolLincheck = tasks.register<Test>("fairSharePoolLincheck") {
+    description = "Model-checks FairSharePool's grant/cancel interleavings with Lincheck, without the Kover agent (#3995)."
+    group = "verification"
+    testClassesDirs = jvmTestTask.get().testClassesDirs
+    classpath = jvmTestTask.get().classpath
+    filter.includeTestsMatching(lincheckClass)
+}
+tasks.named("check") { dependsOn(fairSharePoolLincheck) }
