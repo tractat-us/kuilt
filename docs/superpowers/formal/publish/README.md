@@ -187,12 +187,12 @@ stitch races disconnect. `r` means reached, `-` not reached.
 | `consumerOutside` | pass | pass | pass | pass | pass | pass | pass | **FAIL@30** | `rrr----r` |
 | `consumerUnder` | pass | pass | pass | pass | pass | pass | pass | pass | `rrrr-r-r` |
 | `consumerReadsState` | pass | pass | pass | pass | pass | pass | pass | **FAIL@36** | `rrrr-r-r` |
-| `consumerEager` | run pending | **FAIL@16** | run pending | | | | | | |
+| `consumerEager` | pass | **FAIL@16** | pass | pass | pass | pass | pass | pass | `rrrr---r` |
 
 Every witness a config can reach, it reaches. The heddle configs have no consumer, so no stitch.
 The consumer configs have no control plane, and the two on `versionGuard` have no write that
 changes nothing. `releasedEager` drains inside the nested write, so its drain never returns to an
-apply.
+apply, and `consumerEager` does the same to a stitch.
 
 | Config | Distinct states | Generated | Depth |
 |---|---|---|---|
