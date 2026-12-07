@@ -8524,8 +8524,7 @@ val verifySkillDescriptionBudget by tasks.registering {
                 if (body.isNullOrEmpty()) {
                     out += "$skill: frontmatter has no non-empty `description:`. " +
                         "Without one the harness falls back to the first paragraph of the body, so the " +
-                        "skill routes on text nobody wrote as a trigger. (A value starting with `#` is " +
-                        "a YAML comment, so the key reads as empty.)"
+                        "skill routes on text nobody wrote as a trigger."
                     return out
                 }
                 val chars = body.codePointCount(0, body.length)
@@ -8572,7 +8571,7 @@ val verifySkillDescriptionBudget by tasks.registering {
                 "trailing colon" to (failures("x", skill("Use it for rejoin:")) to unparseable),
                 "colon at a wrapped line's end" to (failures("x", skill("Use it for\n  rejoin:\n  and resume")) to unparseable),
                 "colon-tab" to (failures("x", skill("Use it for:\trejoin")) to unparseable),
-                "leading hash" to (failures("x", skill("#1 rejoin")) to "x: frontmatter has no non-empty"),
+                "leading hash" to (failures("x", skill("#1 rejoin")) to commented),
                 "tab-hash" to (failures("x", skill("Use it for\t#1")) to commented),
                 "leading at-sign" to (failures("x", skill("@Rejoin")) to unparseable),
                 "leading backtick" to (failures("x", skill("`Room` rejoin")) to unparseable),
