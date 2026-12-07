@@ -202,6 +202,18 @@ Iain's statements are marked **(Iain)**, from the brainstorm of 2026-12-01 (also
     - **A8.** The quantum-attacker Alloy run stays outside the gated model.
     - **A9.** `HostWelcome` version 2 signs `membership`, `returnKind`, `previousPeerId` and a grant
       digest, in 5.5 (#3949), with the serializer-descriptor test as its enforcer.
+35. **The delegation is the link (Iain, 2026-12-07, #4241).** Anyone who holds a delegation may
+    treat its agent persona as its person's. `kuilt/persona-link` stays, but only as the opt-in
+    public "Iain's agent" view, and bee needs only the delegation.
+36. **Depth 1: an agent cannot re-delegate in phase 3 (Iain, 2026-12-07, #4241).** A verifier
+    refuses a delegation whose parent is itself a delegation. A later, explicit exception is
+    pictured (#4243): the person appoints a **coordinator**, which delegates to peer agents. Phase 3
+    leaves room for it without building it (§ Phase 3, *Room for a coordinator*).
+37. **Scopes are opaque (Iain, 2026-12-07, #4241).** kuilt checks only that the scopes asked of a
+    delegation come from its list. What a scope means is the app's.
+38. **The cut-off (Iain, 2026-12-07, #4241).** A delegation may carry no `notAfter` only when the
+    person's persona publishes a revocation list. A retired person persona cuts every delegation it
+    signed.
 
 ## Goals
 
