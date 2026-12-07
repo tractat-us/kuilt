@@ -67,3 +67,70 @@ User CPU s, P0 / P1 / P2 / P3 / P4:
 - W3975SmallTreeBench (whole run):  91.7 /  91.7 /  91.9 /  97.7 /  97.6
 Step is entirely at P3 = f4fd0392ad (#3908): +45% / +16% / +23%. P1 (#3859) and P2 (#3864) are within 0.5% of P0. P4 (#3964) adds nothing.
 Native small-tree bench (debug kexe, ns/cycle median): flat3 165k -> 185k (+12%), flat5 220k -> 231k (+5%), flat8 301k -> 294k (-2%), nested2x4 364k -> 409k (+13%); P0=P1=P2, P3=P4.
+
+## B. JVM pass 2: reverse order P4 -> P0, 00:31-00:33 ET, 1-min load 5.1 -> 4.1; P3/P4 also ran the scan twin (readsIndex = false) in the same JVM, interleaved repeat by repeat
+### 4571b2d28c
+```
+W3975SmallTreeBench[jvm]" tests="1" skipped="0" failures="0" errors="0" timestamp="2026-12-07T05:32:45.257Z" hostname="tractatus.local" time="6.614">
+W3975SmallTreeBench" time="6.611"/>
+W3975 flat3 cycles=5000 repeats=15 ns/cycle median=7250 p25=7139 p75=7275 min=7092 max=7447
+W3975 flat5 cycles=5000 repeats=15 ns/cycle median=9413 p25=9347 p75=9451 min=9268 max=9718
+W3975 flat8 cycles=5000 repeats=15 ns/cycle median=13214 p25=13158 p75=13231 min=13073 max=13334
+W3975 nested2x4 cycles=5000 repeats=15 ns/cycle median=16042 p25=15968 p75=16081 min=15862 max=16268
+```
+### 32b903cf5f
+```
+W3975SmallTreeBench[jvm]" tests="1" skipped="0" failures="0" errors="0" timestamp="2026-12-07T05:32:34.699Z" hostname="tractatus.local" time="6.5">
+W3975SmallTreeBench" time="6.497"/>
+W3975 flat3 cycles=5000 repeats=15 ns/cycle median=7023 p25=6934 p75=7087 min=6885 max=7241
+W3975 flat5 cycles=5000 repeats=15 ns/cycle median=9239 p25=9079 p75=9266 min=9039 max=9390
+W3975 flat8 cycles=5000 repeats=15 ns/cycle median=12869 p25=12809 p75=12903 min=12721 max=13054
+W3975 nested2x4 cycles=5000 repeats=15 ns/cycle median=15822 p25=15730 p75=15884 min=15637 max=16021
+```
+### 7c9baf8546
+```
+W3975SmallTreeBench[jvm]" tests="1" skipped="0" failures="0" errors="0" timestamp="2026-12-07T05:32:23.564Z" hostname="tractatus.local" time="6.499">
+W3975SmallTreeBench" time="6.496"/>
+W3975 flat3 cycles=5000 repeats=15 ns/cycle median=7089 p25=7003 p75=7149 min=6944 max=7406
+W3975 flat5 cycles=5000 repeats=15 ns/cycle median=9245 p25=9152 p75=9262 min=9116 max=9439
+W3975 flat8 cycles=5000 repeats=15 ns/cycle median=12793 p25=12721 p75=12873 min=12672 max=13070
+W3975 nested2x4 cycles=5000 repeats=15 ns/cycle median=15860 p25=15744 p75=15948 min=15675 max=16087
+```
+### f4fd0392ad
+```
+W3975ScanTwinBench[jvm]" tests="1" skipped="0" failures="0" errors="0" timestamp="2026-12-07T05:31:58.860Z" hostname="tractatus.local" time="10.552">
+W3975ScanTwinBench" time="10.55"/>
+W3975twin flat3 indexed cycles=5000 repeats=15 ns/cycle median=8812 p25=8781 p75=8861 min=8759 max=8901
+W3975twin flat3 scan cycles=5000 repeats=15 ns/cycle median=6873 p25=6845 p75=6896 min=6838 max=6958
+W3975twin flat5 indexed cycles=5000 repeats=15 ns/cycle median=10831 p25=10765 p75=10918 min=10724 max=11065
+W3975twin flat5 scan cycles=5000 repeats=15 ns/cycle median=8710 p25=8598 p75=8744 min=8538 max=8851
+W3975twin flat8 indexed cycles=5000 repeats=15 ns/cycle median=13906 p25=13761 p75=14004 min=13649 max=14114
+W3975twin flat8 scan cycles=5000 repeats=15 ns/cycle median=11925 p25=11897 p75=11981 min=11844 max=12122
+W3975twin nested2x4 indexed cycles=5000 repeats=15 ns/cycle median=19938 p25=19800 p75=20005 min=19644 max=20314
+W3975twin nested2x4 scan cycles=5000 repeats=15 ns/cycle median=14992 p25=14958 p75=15014 min=14862 max=15197
+W3975SmallTreeBench[jvm]" tests="1" skipped="0" failures="0" errors="0" timestamp="2026-12-07T05:32:09.414Z" hostname="tractatus.local" time="7.339">
+W3975SmallTreeBench" time="7.339"/>
+W3975 flat3 cycles=5000 repeats=15 ns/cycle median=9123 p25=8964 p75=9199 min=8828 max=10750
+W3975 flat5 cycles=5000 repeats=15 ns/cycle median=11026 p25=10829 p75=11120 min=10771 max=12332
+W3975 flat8 cycles=5000 repeats=15 ns/cycle median=13892 p25=13800 p75=13941 min=13703 max=14065
+W3975 nested2x4 cycles=5000 repeats=15 ns/cycle median=19976 p25=19827 p75=20150 min=19594 max=22167
+```
+### a65270b308
+```
+W3975ScanTwinBench[jvm]" tests="1" skipped="0" failures="0" errors="0" timestamp="2026-12-07T05:31:29.871Z" hostname="tractatus.local" time="10.83">
+W3975ScanTwinBench" time="10.827"/>
+W3975twin flat3 indexed cycles=5000 repeats=15 ns/cycle median=9016 p25=8965 p75=9037 min=8939 max=9084
+W3975twin flat3 scan cycles=5000 repeats=15 ns/cycle median=6984 p25=6922 p75=7003 min=6863 max=7110
+W3975twin flat5 indexed cycles=5000 repeats=15 ns/cycle median=11225 p25=11169 p75=11278 min=10977 max=11436
+W3975twin flat5 scan cycles=5000 repeats=15 ns/cycle median=8890 p25=8777 p75=8993 min=8745 max=9073
+W3975twin flat8 indexed cycles=5000 repeats=15 ns/cycle median=14408 p25=14228 p75=14521 min=14162 max=14684
+W3975twin flat8 scan cycles=5000 repeats=15 ns/cycle median=12256 p25=12123 p75=12294 min=12058 max=12434
+W3975twin nested2x4 indexed cycles=5000 repeats=15 ns/cycle median=20477 p25=20365 p75=20545 min=20280 max=20835
+W3975twin nested2x4 scan cycles=5000 repeats=15 ns/cycle median=15225 p25=15174 p75=15281 min=15114 max=15455
+W3975SmallTreeBench[jvm]" tests="1" skipped="0" failures="0" errors="0" timestamp="2026-12-07T05:31:40.703Z" hostname="tractatus.local" time="7.201">
+W3975SmallTreeBench" time="7.201"/>
+W3975 flat3 cycles=5000 repeats=15 ns/cycle median=9152 p25=9002 p75=9172 min=8920 max=9292
+W3975 flat5 cycles=5000 repeats=15 ns/cycle median=11187 p25=11070 p75=11217 min=10985 max=11240
+W3975 flat8 cycles=5000 repeats=15 ns/cycle median=14311 p25=14231 p75=14400 min=14099 max=14476
+W3975 nested2x4 cycles=5000 repeats=15 ns/cycle median=20450 p25=20401 p75=20524 min=20156 max=20913
+```
