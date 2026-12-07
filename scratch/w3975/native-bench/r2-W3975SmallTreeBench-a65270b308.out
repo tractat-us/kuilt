@@ -1,0 +1,14 @@
+[==========] Running 1 tests from 117 test cases.
+[----------] Global test environment set-up.
+[----------] 1 tests from us.tractat.kuilt.heddle.W3975SmallTreeBench
+[ RUN      ] us.tractat.kuilt.heddle.W3975SmallTreeBench.smallTrees
+W3975 flat3 cycles=5000 repeats=15 ns/cycle median=185206 p25=184778 p75=185509 min=184536 max=186180
+W3975 flat5 cycles=5000 repeats=15 ns/cycle median=231424 p25=230356 p75=231864 min=230166 max=232395
+W3975 flat8 cycles=5000 repeats=15 ns/cycle median=293221 p25=293150 p75=293867 min=292851 max=296405
+W3975 nested2x4 cycles=5000 repeats=15 ns/cycle median=408961 p25=407692 p75=409247 min=398678 max=410396
+[       OK ] us.tractat.kuilt.heddle.W3975SmallTreeBench.smallTrees (89457 ms)
+[----------] 1 tests from us.tractat.kuilt.heddle.W3975SmallTreeBench (89457 ms total)
+
+[----------] Global test environment tear-down
+[==========] 1 tests from 1 test cases ran. (89457 ms total)
+[  PASSED  ] 1 tests.
