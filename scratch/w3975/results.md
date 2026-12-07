@@ -57,3 +57,13 @@ W3975 flat5 cycles=5000 repeats=15 ns/cycle median=11260 p25=11161 p75=11319 min
 W3975 flat8 cycles=5000 repeats=15 ns/cycle median=14364 p25=14304 p75=14426 min=14236 max=14641
 W3975 nested2x4 cycles=5000 repeats=15 ns/cycle median=20503 p25=20345 p75=20682 min=20277 max=20718
 ```
+
+## A. Round 1 (00:10-00:21 ET, all five kexes concurrent per class; raw rows in rounds.tsv)
+User CPU s, P0 / P1 / P2 / P3 / P4:
+- LocalHeddleOverflowPropertyTest: 122.6 / 123.1 / 122.9 / 177.8 / 177.8  (load 10.0-10.8)
+- WakeCreditSlotTest:              148.3 / 148.4 / 148.6 / 172.5 / 172.4  (load 10.8-8.0)
+- LocalHeddleLongRunTest:          105.2 / 105.4 / 105.4 / 129.0 / 129.0  (load 8.0-10.9)
+- BurstLagTest (control):           95.6 /  96.0 /  95.8 /  96.0 /  96.3  (load 10.9-10.1)  FLAT -> run valid
+- W3975SmallTreeBench (whole run):  91.7 /  91.7 /  91.9 /  97.7 /  97.6
+Step is entirely at P3 = f4fd0392ad (#3908): +45% / +16% / +23%. P1 (#3859) and P2 (#3864) are within 0.5% of P0. P4 (#3964) adds nothing.
+Native small-tree bench (debug kexe, ns/cycle median): flat3 165k -> 185k (+12%), flat5 220k -> 231k (+5%), flat8 301k -> 294k (-2%), nested2x4 364k -> 409k (+13%); P0=P1=P2, P3=P4.
