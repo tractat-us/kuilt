@@ -59,8 +59,10 @@ the rules below as the reference version rather than a local convention.
   **8,192 bytes (8 KiB)**, each reference file at 4 KiB, by `verifySkillBodyBudget`; a trigger only earns its place by
   displacing another. `verifySkillDescriptionBudget` (root build,
   in `check` and in the `doc-citations` CI job, since a SKILL.md edit is docs-only) enforces the cap,
-  and also rejects the `: ` and ` #` that silently break the unquoted plain scalar and stop the skill
-  loading altogether. **That half has already happened too, and it is not a near-miss:** before
+  and also parses the frontmatter as YAML (#4217). It reds when the frontmatter does not parse,
+  which stops the skill loading altogether, and also when it repeats a key. It reds when
+  `description` is not one whole string: a comment cuts it short, or it reads as null, a bool or a
+  list. **That half has already happened too, and it is not a near-miss:** before
   `e0aa31a4` (#2541) one bare `: ` inside the scalar made the frontmatter **invalid YAML**, so the
   skill was absent from every listing — routing nothing at all — until that commit replaced the
   colon with an em-dash by hand. Note what #2541 is *filed* as: vendored drift, and the fix as
