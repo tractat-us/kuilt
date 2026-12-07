@@ -3738,7 +3738,7 @@ internal class SeamRoom(
      * `null` when signing fails, logged.
      */
     private suspend fun signWelcomeV2(peerId: PeerId, signing: WelcomeSigning, welcome: AdmitMessage.Welcome): ByteArray? = try {
-        HostWelcome.signV2(
+        HostWelcome.sign(
             host = device.key,
             roomId = signedRoomId(),
             joinerKey = signing.keyed.key,
