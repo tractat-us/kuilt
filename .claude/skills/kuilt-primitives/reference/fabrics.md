@@ -1,6 +1,6 @@
 # kuilt-primitives — fabrics
 
-Routes for moving frames: discovery, a peer id off the wire, a hub id bound to a key, framing a byte stream, TCP, a Mac desktop JVM in a phone's room, a cancelled dial, a key proof on a dial and its check at the server, a hub dialled as a persona, sending to yourself, payload limits, long-lived pumps, a seam's terminal state, durable storage.
+Routes for moving frames: discovery, a peer id off the wire, a hub id bound to a key, framing a byte stream, TCP, a Mac desktop JVM in a phone's room, a cancelled dial, a key proof on a dial and its check at the server, a hub dialled as a persona, sending to yourself, payload limits, long-lived pumps, a seam's terminal state, durable storage, a host-minted TLS certificate.
 Each `Jump to` names a section of `docs/agent-cookbook/<file>`; fetch it by the ladder in this skill's `SKILL.md`.
 Rows pair `;`-separated groups in order.
 
@@ -13,6 +13,7 @@ Rows pair `;`-separated groups in order.
 |that, over plain TCP|`TcpLoom.host`/`.join`|`fabrics.md#plain-tcp-is-already-assembled`|
 |Multipeer or a relay kept only so a Mac desktop JVM can join a phone's room|`appleNwLoom(serviceType, roomKey)` on the JVM too (`:kuilt-nw`)|`fabrics.md#a-mac-and-an-iphone-in-one-room`|
 |a bare `webSocketSession`; a socket a cancelled dial left open|`ownedWebSocketSession`|`fabrics.md#a-cancelled-dial`|
+|a self-signed or trust-all TLS cert, a pin on the leaf, a leaf left to expire|`HostCertificateAuthority` + `HostTlsIdentity.needsReissue`; `caPinningTrustManager(CaPin, clock)` (JVM/Android)|`fabrics.md#a-host-minted-certificate`|
 |a signed token in a dial's query, one proof cached for every reconnect, the origin to sign read from the server|`DeviceProofDialer` as the loom's `weft` (`dialContext(url)`)|`fabrics.md#proving-the-devices-key-on-every-dial`|
 |a nonce `GET` of your own, `kuilt-proof` read by hand, a hub newcomer put to an `AdmissionPolicy`|`deviceProofNonce`, `call.deviceProof(gate)`, `KtorDeviceProof.principal(gate, newcomer)` (JVM/Android)|`fabrics.md#checking-a-devices-key-at-the-server`|
 |a hub link's first frame read by hand, a persona id put on a hub link|session-aware `KtorConnectionSource` + `KtorDeviceProof.principal(gate, newcomer, graphFrameTimeout, judgements)`, `HubPrincipal`|`fabrics.md#a-hub-that-proves-a-persona`|
