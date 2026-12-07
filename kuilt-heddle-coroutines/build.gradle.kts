@@ -23,6 +23,8 @@ kotlin {
         // `ListAppender` to the pool's logger and asserts on what it emitted.
         jvmTest.dependencies {
             implementation(libs.logback)
+            // FairSharePoolLincheckTest: Lincheck model-checks the pool's grant/cancel interleavings (#3995).
+            implementation(libs.lincheck)
         }
         // Prints the pool's log lines for whoever reads the Android unit-test output. Without it they go
         // to SLF4J's no-op logger (#3765).
