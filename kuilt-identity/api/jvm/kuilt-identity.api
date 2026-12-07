@@ -642,7 +642,6 @@ public final class us/tractat/kuilt/identity/HostWelcome {
 
 public final class us/tractat/kuilt/identity/HostWelcome$Companion {
 	public final fun decode ([B)Lus/tractat/kuilt/identity/HostWelcome;
-	public final fun sign-mz3NijM (Lus/tractat/kuilt/identity/DeviceKey;Ljava/lang/String;Ljava/lang/String;Lus/tractat/kuilt/identity/PersonaId;Lus/tractat/kuilt/identity/PersonaId;[B[BLkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public final fun signV2-tTeG8bs (Lus/tractat/kuilt/identity/DeviceKey;Ljava/lang/String;Ljava/lang/String;Lus/tractat/kuilt/identity/PersonaId;Lus/tractat/kuilt/identity/PersonaId;[B[BLjava/lang/String;Ljava/lang/Byte;Ljava/lang/String;[BLkotlin/coroutines/Continuation;)Ljava/lang/Object;
 }
 
