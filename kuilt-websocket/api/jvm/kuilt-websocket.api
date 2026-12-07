@@ -330,6 +330,11 @@ public final class us/tractat/kuilt/websocket/tls/HostTlsIdentity$Companion {
 	public final fun decode ([B)Lus/tractat/kuilt/websocket/tls/HostTlsIdentity;
 }
 
+public final class us/tractat/kuilt/websocket/tls/HostTlsServingKt {
+	public static final fun hostTlsConnector (Lio/ktor/server/engine/ApplicationEngine$Configuration;Lus/tractat/kuilt/websocket/tls/HostTlsIdentity;Ljava/lang/String;I)V
+	public static final fun keyStore (Lus/tractat/kuilt/websocket/tls/HostTlsIdentity;Ljava/lang/String;[C)Ljava/security/KeyStore;
+}
+
 public final class us/tractat/kuilt/websocket/tls/IpRange {
 	public static final field Companion Lus/tractat/kuilt/websocket/tls/IpRange$Companion;
 	public fun <init> (Ljava/net/InetAddress;I)V
