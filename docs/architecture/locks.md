@@ -12,8 +12,8 @@ The formal model is [`docs/superpowers/formal/publish/`](../superpowers/formal/p
 1. **No collector is resumed under a lock.** A collector of `Quilter.state`, of a heddle node's
    ledger or `unreachable`, or of a warp replicator runs with none of the four locks held by its
    thread, on any dispatcher. Enforcer: the `MutableStateFlow` is private to `ReplicatorLock`
-   (visibility); for the node, control and warp locks, `HeddlePublishesAfterEveryLockTest` and its
-   warp sibling (tests). Becomes one visibility rule under § Future.
+   (visibility); for the node, control and warp locks, `HeddlePublishesAfterEveryLockTest` and
+   `WarpNodePublishesAfterItsLockTest` (tests). Becomes one visibility rule under § Future.
 2. **One lock order.** control → node → replicator in heddle; warp → replicator in warp. No path
    takes two of them the other way round. Enforcer: `review`, backed by the real-thread tests in
    `:kuilt-heddle`'s `jvmTest`. Becomes a check at every acquisition under § Future.
