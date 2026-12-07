@@ -1,6 +1,7 @@
 package us.tractat.kuilt.heddle
 
-import org.jetbrains.lincheck.datastructures.ModelCheckingOptions
+import org.jetbrains.lincheck.Lincheck
+import org.jetbrains.lincheck.LincheckSettings
 import org.jetbrains.lincheck.datastructures.Operation
 import org.jetbrains.lincheck.datastructures.Validate
 import us.tractat.kuilt.test.assertAll
@@ -110,14 +111,20 @@ class FairSharePoolLincheckTest {
     @Test
     fun modelCheck() {
         Tally.reset()
-        ModelCheckingOptions()
-            .iterations(ITERATIONS)
-            .invocationsPerIteration(INVOCATIONS)
-            .threads(2)
-            .actorsPerThread(2)
-            .actorsBefore(1)
-            .actorsAfter(1)
-            .check(this::class)
+        val settings = LincheckSettings {
+            scenarioGeneration {
+                randomScenarios = ITERATIONS
+                invocationsPerScenario = INVOCATIONS
+                threads = 2
+                operationsPerThread = 2
+                operationsBefore = 1
+                operationsAfter = 1
+            }
+            modelChecking {
+                analyzeStdLib = false
+            }
+        }
+        Lincheck.runConcurrentTest(settings, this::class)
         println(
             "FairSharePoolLincheckTest: ${Tally.validations} validations, ${Tally.removedWhileQueued} removed while queued, " +
                 "${Tally.handedBack} handed back at grant",
