@@ -171,6 +171,15 @@ internals shared across a module split, and this is meant for consumers. `Quilte
 `@QuilterInternalApi`. `isLockHeldByThisThread` keeps it, as a test's witness. The ABI dumps
 record the additions and the three removals.
 
+**What the model says.** `Publish.tla`'s `released` variant is this protocol, with a control hold
+around two node writes, and `consumerUnder` is a consumer's lock over a replicator. Both pass
+every property within the model's scope (three threads, one call each, three writes). The
+controls fail as they should: a nested write that publishes at once runs a collector under a
+lock, pending work left in the lock returns a write unpublished, and both consumer alternatives
+lose a stitch. The model has one published value, so it does not check the drain's order between
+locks, and it takes the thread's record and the order check as given. Results and counts are in
+the model's README.
+
 **The build, as a stack.** One behaviour move per PR.
 
 0. *Tests first, on today's code.* Pin `quiesceLocally`: a `Quiesce` that flushes a buffered
