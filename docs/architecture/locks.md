@@ -63,7 +63,7 @@ its holds and runs something once the outermost hold on a thread lets go.
 
 ## Future
 
-### One lock primitive, `ReleaseLock` (#4171)
+### One lock primitive, `PublishingLock` (#4171)
 
 Decided by @keddie on 2026-12-06: one shared primitive replaces the four copies. This entry is the
 design. It is not built. It folds into the `Quilter` KDoc and the replication cookbook page.
@@ -81,11 +81,11 @@ design. It is not built. It folds into the `Quilter` KDoc and the replication co
 - What the lock guards is then kept small: nothing a consumer wrote runs under it, nothing
   suspends under it, and the order is checked. The rest of this entry is how.
 
-**The primitive.** `ReleaseLock<P>`, public, in `:kuilt-quilter`.
+**The primitive.** `PublishingLock<P>`, public, in `:kuilt-quilter`.
 
 ```kotlin
-public class ReleaseLock<P : Versioned>(
-    under: ReleaseLock<*>?,          // the lock taken before this one, or null for a root
+public class PublishingLock<P : Versioned>(
+    under: PublishingLock<*>?,          // the lock taken before this one, or null for a root
     initial: P,
     snapshot: () -> P,               // under the lock, as its outermost hold ends
 ) {
@@ -94,21 +94,21 @@ public class ReleaseLock<P : Versioned>(
     public fun afterRelease(effect: () -> Unit)        // fails outside a hold
     public fun isHeldByThisThread(): Boolean           // reads the thread's own record; never waits
 }
-public fun ReleaseLock(under: ReleaseLock<*>? = null): ReleaseLock<Unpublished>   // effects only
+public fun PublishingLock(under: PublishingLock<*>? = null): PublishingLock<Unpublished>   // effects only
 public interface Versioned { public val version: Long }
 ```
 
 There is one way in, `withLock`. `withLockDeferred`, `deferred`, `writeWithoutPublishing`,
 `Quilter.publish()` and `WarpLock.mutate(quilter)` have no successor.
 
-**How a hold ends.** Each thread keeps a record of the `ReleaseLock`s it holds (a per-thread
+**How a hold ends.** Each thread keeps a record of the `PublishingLock`s it holds (a per-thread
 slot: `ThreadLocal` on the JVM and Android, `@ThreadLocal` on native, a plain variable on wasmJs,
 the shape `:kuilt-otel-logging` already uses).
 
 1. As a lock's outermost hold ends, still under it, the lock takes `snapshot()` and hands the
    snapshot and its queued effects to the thread's record. Then it unlocks. Nothing is left
    behind in a lock no thread holds.
-2. If the thread still holds another `ReleaseLock`, that is all.
+2. If the thread still holds another `PublishingLock`, that is all.
 3. If the thread now holds none, it drains its record: grouped by lock, innermost first; within a
    lock, its effects in the order queued, then its snapshot by version guard. So a replicator's
    sends start before its view is published, the ledger is published before the node's
@@ -123,7 +123,7 @@ The snapshot is taken in the hold, not in a later section of its own as #4161 do
 takes no lock. The model checks both.
 
 **The order.** `under` declares it: control → node → replicator, warp → replicator, and for a
-consumer, its own `ReleaseLock` → replicator. A lock's ancestors exist before it does, so the
+consumer, its own `PublishingLock` → replicator. A lock's ancestors exist before it does, so the
 declared order cannot hold a cycle. Every acquisition that is not a re-entry checks the thread's
 record: the innermost lock held must be an ancestor, and a root must be taken holding none.
 Anything else throws `IllegalStateException` at once, in production, on every target. An
@@ -157,12 +157,12 @@ control lock lets go. The node-lock round trip, `markLedgerWritten`, the `ledger
 `ledgerReplicator.publish()` directly): there is no call left to shorten.
 
 **What a consumer gets.** A consumer that guards a `Quilter` with a lock of its own makes that
-lock a `ReleaseLock` and passes it as `under`. Its `mutate` stays under its lock, so there is no
+lock a `PublishingLock` and passes it as `under`. Its `mutate` stays under its lock, so there is no
 lost-stitch race against `disconnect`, and its collectors run after its lock lets go. Two
 obligations come with it. Under its lock it reads `Quilter.current`, which becomes plain public:
 `state` lags a write the same hold made, and a `disconnect` that copies `state.value` under the
 lock can lose another thread's stitch (the model's `consumerReadsState`). And a `Quilter` built
-without `under` and written under the consumer's `ReleaseLock` throws on its first write, so the
+without `under` and written under the consumer's `PublishingLock` throws on its first write, so the
 forgotten parameter is loud. A consumer whose lock is a plain `reentrantLock` or a `Mutex` is
 where it is today.
 
@@ -187,10 +187,10 @@ the model's README.
    not held (red on the #4167 mutant). And a `jvmTest` on real threads, parked at
    `beforeLedgerPublishForTest`, that a control write shows before it returns though another
    thread's hold took the mark. Both assert outcomes, so they outlive the code they first pin.
-1. *The primitive.* `ReleaseLock`, `Versioned`, the per-thread slot, its tests (order check, drain
+1. *The primitive.* `PublishingLock`, `Versioned`, the per-thread slot, its tests (order check, drain
    order, the exception rule, real threads), a compile-fail control for a suspending body, the
    skill and cookbook route, the ABI dump. Nothing uses it yet.
-2. *Quilter.* `ReplicatorLock` becomes a `ReleaseLock<View<S>>`; `under` and public `current`
+2. *Quilter.* `ReplicatorLock` becomes a `PublishingLock<View<S>>`; `under` and public `current`
    arrive. `writeWithoutPublishing` and `publish()` stay for one slice as thin shims.
 3. *Heddle.* `NodeLock` and `ControlLock` go; the sink's `publish`, the mark and `Versioned`'s
    copy go. Slice 0's second test now pins the thread's own drain.
@@ -221,30 +221,24 @@ Each line is an option rejected by the design above (#4237). A reason that stops
   instead of throwing on its first run.
 - **An inline `withLock` policed by the scan.** A compile error is a stronger tier than a lexical
   scan with a name list.
+- **The platform lock's ownership query in place of the per-thread record** (for example,
+  `ReentrantLock.isHeldByCurrentThread` on the declared `under` parent). The mutual exclusion is
+  the platform's already, since `PublishingLock` wraps one. But the order check needs every lock
+  the thread holds, which only the record knows, and a query misses a nesting nobody declared.
 - **An opt-in marker on the primitive.** Opt-in marks internals shared across a module split; it
   is not for an API meant for consumers.
 - **`asControlSink().publish()` calling `ledgerReplicator.publish()` directly.** The call is
   deleted instead.
 
-## Open
+## Ruled
 
-Questions for @keddie, on #4171. Each has a recommendation; none is decided.
+@keddie ruled the eight open questions on 2026-12-07 (#4171 issuecomment-7474315372):
 
-1. **A per-thread record of held locks?** It is what makes nesting automatic and the order
-   checkable. It costs one thread-local read per outermost acquisition. *Recommend yes*, with the
-   cost measured in slice 1 before anything migrates.
-2. **A non-inline `withLock`?** The compiler then refuses a suspending body. It costs a lambda per
-   hold and rewrites the bodies that `return` out of a lock. *Recommend yes.*
-3. **Throw on a lock-order violation in production?** *Recommend yes*: the alternative is a
-   deadlock that needs a race to show.
-4. **Where does it live, and how public?** *Recommend `:kuilt-quilter`, plain public*: every user
-   already depends on it. `:kuilt-core` is the alternative if a lock with no replicator in sight
-   should not pull in the CRDT stack.
-5. **The name.** *Recommend `ReleaseLock`.*
-6. **`Quilter.current` public?** A consumer under its own lock cannot be correct without it.
-   *Recommend yes.*
-7. **Migrate the demo's `PatchworkSession` in this stack?** *Recommend yes, last*: it is the one
-   consumer-shaped user in the tree, so it is the proof the public surface is enough.
-8. **Follow-up 2 changes shape.** The forced `ledgerWritten` mark it tests is deleted by slice 3.
-   *Recommend landing the test first anyway*, written against the outcome (a control write shows
-   before it returns), so it guards the migration and then the thread's own drain.
+1. **A per-thread record of held locks:** yes. Slice 1 measures its cost before anything migrates.
+2. **A non-inline `withLock`:** yes. Slice 1 adds a compile-fail control for a suspending body.
+3. **Throw on a lock-order violation, in production too:** yes.
+4. **Home:** `:kuilt-quilter`, plain public, no opt-in.
+5. **Name:** `PublishingLock`, read as "a lock that publishes". It was `ReleaseLock` in the first draft.
+6. **`Quilter.current` public:** yes.
+7. **The demo's `PatchworkSession`:** migrates in this stack, last.
+8. **The follow-up-2 test:** lands first, as slice 0, written against the outcome.

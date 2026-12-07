@@ -61,7 +61,7 @@
 (*                  its own lock lets go, still under S.                   *)
 (*   "outside"      the fix with today's public API: stitch reads the      *)
 (*                  replicator under S, lets S go, then writes.            *)
-(*   "under"        the proposal: S is a ReleaseLock, the replicator is    *)
+(*   "under"        the proposal: S is a PublishingLock, the replicator is    *)
 (*                  under it, and disconnect copies `current`.             *)
 (*   "underReadsState" as under, but disconnect copies the published       *)
 (*                  `state`, as today's does.                              *)
