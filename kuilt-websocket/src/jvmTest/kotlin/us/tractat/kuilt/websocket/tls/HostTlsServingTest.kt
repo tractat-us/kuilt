@@ -20,7 +20,6 @@ import us.tractat.kuilt.test.assertAll
 import us.tractat.kuilt.websocket.LOOPBACK_HOST
 import java.net.InetAddress
 import java.security.KeyStore
-import java.security.cert.CertificateException
 import java.security.cert.X509Certificate
 import javax.net.ssl.SSLContext
 import javax.net.ssl.X509TrustManager
@@ -29,7 +28,6 @@ import kotlin.test.Test
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertFails
-import kotlin.test.fail
 import kotlin.time.Duration.Companion.days
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.toJavaDuration
@@ -40,8 +38,8 @@ import kotlin.time.toJavaDuration
  * OkHttp (through JSSE) and Ktor CIO (through Ktor's own TLS).
  *
  * Every refusal row runs the honest case on the same fixture first, so a refusal is the condition's
- * doing and not a rig that never reaches a handshake; and a refusal counts only when the failure
- * carries the trust manager's own [CertificateException] with the message of the check that fired.
+ * doing and not a rig that never reaches a handshake; and a refusal counts only when its causes name
+ * the check that fired, so a timeout or a hostname mismatch cannot pass for one.
  *
  * Both clients also check the dialled host against the leaf's names (OkHttp's hostname verifier
  * after the handshake, CIO inside it); every leaf here names `127.0.0.1`, which is what they dial,
@@ -63,13 +61,14 @@ class HostTlsServingTest {
     fun okHttpAndCioCompleteAPinnedRequestAndTheServerSendsTheLeafThenTheCa() {
         val identity = lanIdentity()
         val port = serve(identity)
-        val trust = caPinningTrustManager(identity.caPin, mintClock)
+        val okHttpTrust = RecordingTrustManager(caPinningTrustManager(identity.caPin, mintClock))
+        val cioTrust = RecordingTrustManager(caPinningTrustManager(identity.caPin, mintClock))
 
-        val okHttp = okHttpGet(port, trust)
         assertAll(
-            { assertEquals(BODY, okHttp.body) },
-            { assertEquals(identity.certificateChain, okHttp.peerCertificates) },
-            { assertEquals(BODY, cioGet(port, trust)) },
+            { assertEquals(BODY, okHttpGet(port, okHttpTrust)) },
+            { assertEquals(BODY, cioGet(port, cioTrust)) },
+            { assertEquals(listOf(identity.certificateChain), okHttpTrust.presented) },
+            { assertEquals(listOf(identity.certificateChain), cioTrust.presented) },
         )
     }
 
@@ -89,7 +88,7 @@ class HostTlsServingTest {
         val port = serve(identity)
 
         assertBothAccept(port, caPinningTrustManager(identity.caPin, mintClock))
-        assertBothRefuse(port, caPinningTrustManager(identity.caPin, clockAfter(2.days)), CHAIN_DOES_NOT_HOLD, "expired")
+        assertBothRefuse(port, caPinningTrustManager(identity.caPin, clockAfter(2.days)), "CertificateExpiredException")
     }
 
     @Test
@@ -105,7 +104,7 @@ class HostTlsServingTest {
         val trust = caPinningTrustManager(authority.pin, mintClock)
 
         assertBothAccept(honestPort, trust)
-        assertBothRefuse(outsidePort, trust, CHAIN_DOES_NOT_HOLD, "name constraints")
+        assertBothRefuse(outsidePort, trust, "name constraints check failed")
     }
 
     @Test
@@ -120,7 +119,7 @@ class HostTlsServingTest {
     }
 
     private fun assertBothAccept(port: Int, trust: X509TrustManager) = assertAll(
-        { assertEquals(BODY, okHttpGet(port, trust).body) },
+        { assertEquals(BODY, okHttpGet(port, trust)) },
         { assertEquals(BODY, cioGet(port, trust)) },
     )
 
@@ -129,31 +128,37 @@ class HostTlsServingTest {
         { assertRefused(because) { cioGet(port, trust) } },
     )
 
-    /** The handshake failed on the pin's own check, and on the one [because] names. */
+    /**
+     * The request failed, and a cause names the check in [because]. Which exception carries it differs
+     * by client: JSSE hands the trust manager's [java.security.cert.CertificateException] on as the
+     * cause of its handshake failure, while Ktor's TLS surfaces the validator's own exception, so this
+     * reads every cause rather than one type.
+     */
     private fun assertRefused(because: Array<out String>, request: () -> Unit) {
         val failure = assertFails(request)
-        val refusal = generateSequence(failure) { it.cause }.filterIsInstance<CertificateException>().firstOrNull()
-            ?: fail("refused for a reason other than the server's certificate: $failure", failure)
-        val reasons = generateSequence<Throwable>(refusal) { it.cause }.joinToString(" <- ") { it.message.orEmpty() }
+        val reasons = generateSequence(failure) { it.cause }.joinToString(" <- ") { "${it::class.simpleName}: ${it.message}" }
         because.forEach { assertContains(reasons, it, ignoreCase = true) }
     }
 
-    private class OkHttpResult(val body: String, val peerCertificates: List<X509Certificate>)
+    /** Passes every check to [delegate], keeping each chain a server presented. */
+    private class RecordingTrustManager(private val delegate: X509TrustManager) : X509TrustManager by delegate {
+        val presented = mutableListOf<List<X509Certificate>>()
 
-    private fun okHttpGet(port: Int, trust: X509TrustManager): OkHttpResult {
+        override fun checkServerTrusted(chain: Array<out X509Certificate>?, authType: String?) {
+            presented += chain.orEmpty().toList()
+            delegate.checkServerTrusted(chain, authType)
+        }
+    }
+
+    private fun okHttpGet(port: Int, trust: X509TrustManager): String {
         val context = SSLContext.getInstance("TLS").apply { init(null, arrayOf(trust), null) }
         val client = OkHttpClient.Builder()
             .sslSocketFactory(context.socketFactory, trust)
-            // A fence for a hang, not a verdict: a refusal is read from the failure's type.
+            // A fence for a hang, not a verdict: a refusal is read from the failure's causes.
             .callTimeout(FENCE.toJavaDuration())
             .build()
         try {
-            client.newCall(Request.Builder().url("https://$LOOPBACK_HOST:$port/").build()).execute().use { response ->
-                return OkHttpResult(
-                    body = response.body.string(),
-                    peerCertificates = response.handshake?.peerCertificates.orEmpty().map { it as X509Certificate },
-                )
-            }
+            return client.newCall(Request.Builder().url("https://$LOOPBACK_HOST:$port/").build()).execute().use { it.body.string() }
         } finally {
             client.dispatcher.executorService.shutdown()
             client.connectionPool.evictAll()
@@ -201,7 +206,6 @@ class HostTlsServingTest {
     private companion object {
         const val BODY = "served over the pinned chain"
         const val NO_PINNED_CA = "no certificate in the server's chain carries the pinned CA key"
-        const val CHAIN_DOES_NOT_HOLD = "does not hold under the pinned CA"
         val FENCE = 60.seconds
     }
 }
