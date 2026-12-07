@@ -8343,7 +8343,7 @@ class SkillYamlReader(jars: Collection<java.io.File>) : AutoCloseable {
         /**
          * The value is a scalar. [tag] is its resolved YAML tag (`str`, `null`, `bool`, …);
          * [trailing] is the frontmatter text between its end and the next key, which is blank
-         * unless a comment cut the scalar short.
+         * unless a comment follows the scalar.
          */
         data class Scalar(val tag: String, val value: String, val trailing: String) : Read
     }
@@ -8391,6 +8391,10 @@ class SkillYamlReader(jars: Collection<java.io.File>) : AutoCloseable {
         val index = keys.indexOf("description")
         if (index < 0) return Read.Absent
         val value = call(tuples[index], "getValueNode")
+        // An alias resolves to the anchored node, whose marks sit where the anchor was, so the text
+        // between its end and the next key would be unrelated frontmatter.
+        val keyEnd = offset(frontmatter, call(tuples[index], "getKeyNode"), "getEndMark")
+        if (offset(frontmatter, value, "getStartMark") < keyEnd) return Read.NotScalar("alias")
         if (value.javaClass.simpleName != "ScalarNode") return Read.NotScalar(value.javaClass.simpleName)
         val end = offset(frontmatter, value, "getEndMark")
         val next = tuples.getOrNull(index + 1)
@@ -8442,8 +8446,11 @@ class SkillYamlReader(jars: Collection<java.io.File>) : AutoCloseable {
 // control below. The parse asks four questions: does the frontmatter compose at all; are the root
 // mapping's keys distinct (SnakeYAML's composer keeps every copy, and loaders disagree on which one
 // wins, #4235); is `description` a scalar that resolves to a STRING (not null, a bool or a number); and is the text
-// between the end of that scalar and the next key blank, which it is not when a comment cut the
-// scalar short. The cap then counts the PARSED value, the string the loader hands the harness,
+// between the end of that scalar and the next key blank, which it is not when a comment follows it.
+// That last question is STRICT ON PURPOSE (#4235): a comment that cut a wrapped value short (a line
+// starting `#1`) and a note on its own line compose identically and differ only in their column, so
+// the guard refuses both rather than carry a column rule. No skill needs a note there; put it above
+// `description:`. The cap then counts the PARSED value, the string the loader hands the harness,
 // rather than the raw lines, so a quoted or folded description is counted as it is read.
 //
 // What this rests on: SnakeYAML is YAML 1.1 and the loader that reads a skill may be a YAML 1.2
@@ -8525,9 +8532,12 @@ val verifySkillDescriptionBudget by tasks.registering {
                     SkillYamlReader.Read.Absent -> null
                     is SkillYamlReader.Read.Scalar -> {
                         if (read.trailing.isNotBlank()) {
-                            out += "$skill: `description:` is cut short by a YAML comment: a `#` " +
-                                "after a space or a tab starts one, so `${read.trailing.trim().take(40)}` " +
-                                "never reaches the harness. Reword it, or double-quote the whole value."
+                            out += "$skill: `description:` is followed by a YAML comment " +
+                                "(`${read.trailing.trim().take(40)}`) before the next key, which this " +
+                                "guard refuses on purpose (#4235). If that text is meant to be part of " +
+                                "the description, a `#` after a space or a tab started a comment and it " +
+                                "never reaches the harness: reword it, or double-quote the whole value. " +
+                                "If it is a note, move it above `description:`."
                             return out
                         }
                         // An empty value is YAML null too; it gets the empty-description message below.
@@ -8567,7 +8577,7 @@ val verifySkillDescriptionBudget by tasks.registering {
             // it, and so would a scalar end read as a UTF-16 index.
             fun skill(description: String) = "---\nname: x\ndescription: $description\n---\nBody.\n"
             val unparseable = "x: frontmatter does not parse as YAML"
-            val commented = "x: `description:` is cut short by a YAML comment"
+            val commented = "x: `description:` is followed by a YAML comment"
             val controls = listOf(
                 "1,024 characters" to (failures("x", skill("a".repeat(1024))) to null),
                 "1,025 characters" to (failures("x", skill("a".repeat(1025))) to "x: `description:` is 1025 characters, 1 over"),
@@ -8600,6 +8610,17 @@ val verifySkillDescriptionBudget by tasks.registering {
                 // same shape as a note on its own line, so this arm pins that a rule clearing
                 // own-line comments must still tell the two apart (#4235).
                 "wrapped line starting with a hash" to (failures("x", skill("Use it for\n  #1 rejoin")) to commented),
+                // Comments that lose no text, refused on purpose (#4235): a rule that cleared these
+                // would have to tell them from the arm above by column alone.
+                "a note on its own line before the next key" to
+                    (failures("x", "---\nname: x\ndescription: rejoin\n# note\nlicense: y\n---\n") to commented),
+                "a note on its own line after a folded block" to
+                    (failures("x", "---\nname: x\ndescription: >\n  rejoin\n# note\nlicense: y\n---\n") to commented),
+                "a note on its own line after the last key" to
+                    (failures("x", "---\nname: x\ndescription: rejoin\n# note\n---\n") to commented),
+                "a comment after a quoted value" to (failures("x", skill("\"rejoin\" # note")) to commented),
+                "an alias, not a string" to
+                    (failures("x", "---\nname: &n x\ndescription: *n\n---\n") to "x: `description:` is a YAML alias"),
                 "a repeated key" to
                     (failures("x", "---\nname: x\ndescription: first\ndescription: second\n---\n") to "x: frontmatter repeats `description:`"),
                 // The legal forms of the same characters, which the raw-text search red-flagged.
