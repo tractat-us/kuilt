@@ -143,13 +143,13 @@ NestedKinds == {"applyStep", "stitch"}
 
 NoPend == [ver |-> -1, val |-> {}]
 
+Range(s) == {s[k] : k \in DOMAIN s}
+
 \* The locks a write lets go at WRel. Under the released variants R went
 \* with the snapshot, one step earlier.
 RelSet(kind) ==
     IF Variant \in ReleasedVariants THEN Range(LocksOf(kind)) \ {"R"}
     ELSE Range(LocksOf(kind))
-
-Range(s) == {s[k] : k \in DOMAIN s}
 
 \* Published after the outermost release: every variant but today's.
 PublishAfter == Variant # "underLock"
@@ -568,6 +568,11 @@ begin
         or
             await Consumer # "none" /\ live;
             call Disconnect();
+        or
+            \* Always enabled, as Reserve is on the heddle menu: a reader of
+            \* the board, so a thread with no write left can still finish.
+            await Consumer # "none";
+            call Mirror();
         end either;
     end while;
 end process;
@@ -1513,6 +1518,12 @@ TLoop(self) == /\ pc[self] = "TLoop"
                                                                          pc        |->  "TLoop" ] >>
                                                                      \o stack[self]]
                                 /\ pc' = [pc EXCEPT ![self] = "DcAcq"]
+                                /\ UNCHANGED <<writesLeft, kind, d, i, wid, snap, ad, sd, sawLive>>
+                             \/ /\ Consumer # "none"
+                                /\ stack' = [stack EXCEPT ![self] = << [ procedure |->  "Mirror",
+                                                                         pc        |->  "TLoop" ] >>
+                                                                     \o stack[self]]
+                                /\ pc' = [pc EXCEPT ![self] = "MiAcq"]
                                 /\ UNCHANGED <<writesLeft, kind, d, i, wid, snap, ad, sd, sawLive>>
                      ELSE /\ pc' = [pc EXCEPT ![self] = "Done"]
                           /\ UNCHANGED << writesLeft, stack, kind, d, i, wid, 
