@@ -8450,7 +8450,7 @@ class SkillYamlReader(jars: Collection<java.io.File>) : AutoCloseable {
 val verifySkillDescriptionBudget by tasks.registering {
     group = "verification"
     description = "Fails if a SKILL.md `description:` exceeds the Agent Skills spec's 1,024-character " +
-        "cap or breaks its YAML plain scalar (#2662, #4211)."
+        "cap or does not parse as one whole YAML string (#2662, #4211, #4217)."
     val skillFiles = rootDir.resolve(".claude/skills").listFiles()
         ?.filter { it.isDirectory }
         ?.map { it.resolve("SKILL.md") }
