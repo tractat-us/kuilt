@@ -8296,6 +8296,102 @@ val forbidBoltRejoiningTheLattice by tasks.registering {
 // The stale direction is checked too, for the same reason every allowlist here is checked from both
 // sides: a row for a module that has since been renamed or deleted describes a repo that no longer
 // exists, and nothing else in the build would ever notice.
+
+// ── A YAML parser beside the build, not on it (#4217) ────────────────────────────────────────────
+// `verifySkillDescriptionBudget` reads a skill's frontmatter with SnakeYAML, which nothing on the
+// root buildscript classpath provides. Putting it ON that classpath — a `buildscript` dependency or
+// a catalog entry — changes the root classloader that KGP and AGP load from (both are declared
+// `apply false` in this file's `plugins {}`), and a task's cache key includes the hash of the
+// classloader its implementation came from. So that edit, and every later bump of the pin, would
+// turn every compile and test task in the repo into a cache miss: one cold build per bump, on the
+// runner that is most of the bill. Resolved here instead, the jar is an input of ONE task, and a
+// bump re-runs one task. The precedent is `lintFrontendProbe`: one non-transitive coordinate,
+// resolved lazily as a task input. SnakeYAML has no dependencies, so non-transitive loses nothing.
+//
+// The price is reflection: the script cannot compile against types it does not have, so
+// `SkillYamlReader` calls SnakeYAML's composer by name, in a classloader whose parent is the
+// bootstrap loader. Every name it uses is exercised on every run by the task's positive control, so
+// a renamed SnakeYAML method fails the build loudly, before the tree is read.
+val skillYamlParser: Configuration by configurations.creating {
+    isCanBeConsumed = false
+    isCanBeResolved = true
+    isTransitive = false
+}
+
+dependencies {
+    skillYamlParser("org.yaml:snakeyaml:2.7")
+}
+
+/**
+ * How YAML reads a skill's `description:`, through SnakeYAML's composer loaded from [jars].
+ * One instance per task execution; [close] releases the classloader.
+ */
+class SkillYamlReader(jars: Collection<java.io.File>) : AutoCloseable {
+    sealed interface Read {
+        /** The frontmatter is not YAML at all; [message] is the parser's first line. */
+        data class Unparseable(val message: String) : Read
+        /** The frontmatter parses, but not to a mapping, or the mapping has no `description`. */
+        data object Absent : Read
+        /** The value is a sequence or mapping rather than a scalar. */
+        data class NotScalar(val kind: String) : Read
+        /**
+         * The value is a scalar. [tag] is its resolved YAML tag (`str`, `null`, `bool`, …);
+         * [trailing] is the frontmatter text between its end and the next key, which is blank
+         * unless a comment cut the scalar short.
+         */
+        data class Scalar(val tag: String, val value: String, val trailing: String) : Read
+    }
+
+    private val loader = java.net.URLClassLoader(jars.map { it.toURI().toURL() }.toTypedArray(), null)
+    private val yamlError = loader.loadClass("org.yaml.snakeyaml.error.YAMLException")
+    private val yaml: Any
+    private val compose: java.lang.reflect.Method
+
+    init {
+        val options = loader.loadClass("org.yaml.snakeyaml.LoaderOptions")
+        val yamlClass = loader.loadClass("org.yaml.snakeyaml.Yaml")
+        yaml = yamlClass.getConstructor(options).newInstance(options.getConstructor().newInstance())
+        compose = yamlClass.getMethod("compose", java.io.Reader::class.java)
+    }
+
+    // Every getter called here is non-null in SnakeYAML's node model, so a null is a changed
+    // SnakeYAML, which must fail loudly rather than read as an absent description.
+    private fun call(target: Any?, name: String): Any {
+        val receiver = checkNotNull(target) { "SkillYamlReader: null receiver for `$name`" }
+        return checkNotNull(receiver.javaClass.getMethod(name).invoke(receiver)) {
+            "SkillYamlReader: `${receiver.javaClass.name}.$name()` returned null"
+        }
+    }
+
+    // SnakeYAML's `Mark.index` counts code points; this file's strings are UTF-16.
+    private fun offset(text: String, node: Any, mark: String): Int =
+        text.offsetByCodePoints(0, call(call(node, mark), "getIndex") as Int)
+
+    fun description(frontmatter: String): Read {
+        val root = try {
+            compose.invoke(yaml, java.io.StringReader(frontmatter))
+        } catch (e: java.lang.reflect.InvocationTargetException) {
+            val cause = e.targetException
+            if (!yamlError.isInstance(cause)) throw cause
+            return Read.Unparseable(cause.message.orEmpty().lineSequence().joinToString(" ").trim())
+        } ?: return Read.Absent
+        if (root.javaClass.simpleName != "MappingNode") return Read.Absent
+        val tuples = call(root, "getValue") as List<*>
+        val index = tuples.indexOfFirst { call(call(it, "getKeyNode"), "getValue") == "description" }
+        if (index < 0) return Read.Absent
+        val value = call(tuples[index], "getValueNode")
+        if (value.javaClass.simpleName != "ScalarNode") return Read.NotScalar(value.javaClass.simpleName)
+        val end = offset(frontmatter, value, "getEndMark")
+        val next = tuples.getOrNull(index + 1)
+            ?.let { offset(frontmatter, call(it, "getKeyNode"), "getStartMark") }
+            ?: frontmatter.length
+        val tag = (call(call(value, "getTag"), "getValue") as String).substringAfterLast(':')
+        return Read.Scalar(tag, call(value, "getValue") as String, frontmatter.substring(end, next))
+    }
+
+    override fun close() = loader.close()
+}
+
 // A skill's `description:` is EAGER context — Claude Code puts it in the skill listing on every
 // turn of every session and every subagent, in every repo that vendors it. The Agent Skills
 // specification caps a description at **1,024 characters**, and that is the cap this task enforces
@@ -8323,23 +8419,38 @@ val forbidBoltRejoiningTheLattice by tasks.registering {
 // propagates unreviewed to every consumer.
 //
 // The second check is a different failure with the same silence. The description is one enormous
-// unquoted YAML plain scalar, in which `: ` opens a mapping and ` #` opens a comment; either one
-// breaks the whole frontmatter block, and a skill whose frontmatter does not parse simply STOPS
-// LOADING. It fails open — no error, no red, the skill just quietly stops being offered. Prefer an
-// em-dash. (This is lexical, not a YAML parse: the build has no YAML library on its classpath, and
-// these are the two hazards that have actually bitten.)
+// unquoted YAML plain scalar, and a skill whose frontmatter does not parse simply STOPS LOADING. It
+// fails open — no error, no red, the skill just quietly stops being offered. A description can
+// also parse and still be wrong: a comment cuts it short, or it resolves to null.
 //
-// A text scan is the strongest tier available here: the property is a character count of a YAML
-// scalar in a Markdown file, which no compiler or linter reads. It retires when SKILL.md is
-// generated with its own size check (#2793). THE POSITIVE CONTROL, run on every execution before
-// the tree is read, drives the same verdict function over fixtures: a description of exactly
-// 1,024 characters passes, 1,025 reds on the cap (the case the old 1,536 cap let through), and
-// each of the other three failures reds on its own shape. A guard whose comparison never fires
-// would otherwise read as a tree in which every description fits.
+// That property is how YAML reads the frontmatter, so it is PARSER-shaped, and the check is a parse
+// (#4217). It used to be a search of the raw text for `": "` and `" #"`, and a search cannot follow
+// YAML's rules: it missed a trailing `:`, `:` before a tab, a value starting with `#` (read as
+// null), a tab before `#`, and a value starting with `@` or a backtick, and it red-flagged both
+// strings inside quoted and block scalars, where they are legal. Each of those is an arm of the
+// control below. The parse asks three questions: does the frontmatter compose at all; is
+// `description` a scalar that resolves to a STRING (not null, a bool or a number); and is the text
+// between the end of that scalar and the next key blank, which it is not when a comment cut the
+// scalar short. The cap then counts the PARSED value, the string the loader hands the harness,
+// rather than the raw lines, so a quoted or folded description is counted as it is read.
+//
+// What this rests on: SnakeYAML is YAML 1.1 and the loader that reads a skill may be a YAML 1.2
+// parser. The two agree on where a block-context plain scalar ends and on which characters cannot
+// start one, which is every shape above; where they disagree (1.1 reads `yes` as a bool) the guard
+// is the stricter, so the gap is a false red, never a silent pass. Nothing reds if a loader adopts
+// a rule SnakeYAML does not have.
+//
+// The cap half is a count of a YAML scalar in a Markdown file, which no compiler or linter reads.
+// It retires when SKILL.md is generated with its own size check (#2793). THE POSITIVE CONTROL, run
+// on every execution before the tree is read, drives the same verdict function over fixtures: a
+// description of exactly 1,024 characters passes, 1,025 reds on the cap (the case the old 1,536
+// cap let through), each YAML hazard reds on its own shape, and each legal quoted or block form
+// stays clear. A guard whose comparison never fires would otherwise read as a tree in which every
+// description fits.
 val verifySkillDescriptionBudget by tasks.registering {
     group = "verification"
     description = "Fails if a SKILL.md `description:` exceeds the Agent Skills spec's 1,024-character " +
-        "cap or breaks its YAML plain scalar (#2662, #4211)."
+        "cap or does not parse as one whole YAML string (#2662, #4211, #4217)."
     val skillFiles = rootDir.resolve(".claude/skills").listFiles()
         ?.filter { it.isDirectory }
         ?.map { it.resolve("SKILL.md") }
@@ -8352,111 +8463,156 @@ val verifySkillDescriptionBudget by tasks.registering {
     // same reason `verifyModuleTable` declares `modulePaths`. Without it, ADDING a skill would land
     // on a cached green.
     inputs.property("skillNames", skillFiles.map { it.parentFile.name })
+    // The parser is half the verdict too: a SnakeYAML bump re-runs this task, and only this one.
+    inputs.files(skillYamlParser).withPropertyName("yamlParser")
+        .withPathSensitivity(PathSensitivity.NAME_ONLY)
+    val parserJars = skillYamlParser.incoming.files
     val stamp = layout.buildDirectory.file("verification/verify-skill-description-budget.ok")
     outputs.file(stamp)
     outputs.cacheIf { true }
     doLast {
-        // The Agent Skills specification's maximum for `description` (#4211). Claude Code's own
-        // listing cap, `skillListingMaxDescChars`, is 1,536 (read out of the shipped CLI bundle and
-        // confirmed against a live listing, whose ellipsis fell at exactly character 1536); it is
-        // the reason an overflow costs routing, and it is looser, so the spec's number is the cap.
-        val cap = 1024
-        val harnessCap = 1536
+        SkillYamlReader(parserJars.files).use { yaml ->
+            // The Agent Skills specification's maximum for `description` (#4211). Claude Code's own
+            // listing cap, `skillListingMaxDescChars`, is 1,536 (read out of the shipped CLI bundle and
+            // confirmed against a live listing, whose ellipsis fell at exactly character 1536); it is
+            // the reason an overflow costs routing, and it is looser, so the spec's number is the cap.
+            val cap = 1024
+            val harnessCap = 1536
 
-        // The whole verdict for one SKILL.md, so the positive control below runs the same code the
-        // tree does.
-        fun failures(skill: String, text: String): List<String> {
-            val out = mutableListOf<String>()
-            val frontmatter = Regex("""\A---\R(.*?)\R---\R""", RegexOption.DOT_MATCHES_ALL)
-                .find(text)?.groupValues?.get(1)
-            if (frontmatter == null) {
-                out += "$skill: no YAML frontmatter block, so the skill " +
-                    "cannot declare a name or a description and will not load at all."
+            // The whole verdict for one SKILL.md, so the positive control below runs the same code the
+            // tree does.
+            fun failures(skill: String, text: String): List<String> {
+                val out = mutableListOf<String>()
+                val frontmatter = Regex("""\A---\R(.*?)\R---\R""", RegexOption.DOT_MATCHES_ALL)
+                    .find(text)?.groupValues?.get(1)
+                if (frontmatter == null) {
+                    out += "$skill: no YAML frontmatter block, so the skill " +
+                        "cannot declare a name or a description and will not load at all."
+                    return out
+                }
+                val read = yaml.description(frontmatter)
+                val body = when (read) {
+                    is SkillYamlReader.Read.Unparseable -> {
+                        out += "$skill: frontmatter does not parse as YAML, so the skill stops loading " +
+                            "with nothing going red (${read.message}). In a plain scalar, `:` before a " +
+                            "space, a tab or a line end opens a mapping, and `@` or a backtick cannot " +
+                            "start one. Use an em-dash, or double-quote the whole value."
+                        return out
+                    }
+                    is SkillYamlReader.Read.NotScalar -> {
+                        out += "$skill: `description:` is a YAML ${read.kind}, not a string. The " +
+                            "harness needs one string; double-quote the whole value."
+                        return out
+                    }
+                    SkillYamlReader.Read.Absent -> null
+                    is SkillYamlReader.Read.Scalar -> {
+                        if (read.trailing.isNotBlank()) {
+                            out += "$skill: `description:` is cut short by a YAML comment: a `#` " +
+                                "after a space or a tab starts one, so `${read.trailing.trim().take(40)}` " +
+                                "never reaches the harness. Reword it, or double-quote the whole value."
+                            return out
+                        }
+                        // An empty value is YAML null too; it gets the empty-description message below.
+                        if (read.tag != "str" && !(read.tag == "null" && read.value.isBlank())) {
+                            out += "$skill: `description:` reads as YAML `${read.tag}`, not a string. " +
+                                "Double-quote the whole value."
+                            return out
+                        }
+                        read.value.trim()
+                    }
+                }
+                if (body.isNullOrEmpty()) {
+                    out += "$skill: frontmatter has no non-empty `description:`. " +
+                        "Without one the harness falls back to the first paragraph of the body, so the " +
+                        "skill routes on text nobody wrote as a trigger."
+                    return out
+                }
+                val chars = body.codePointCount(0, body.length)
+                if (chars > cap) {
+                    out += "$skill: `description:` is $chars characters, ${chars - cap} over the " +
+                        "$cap-character cap the Agent Skills spec sets for a description. Claude Code " +
+                        "truncates a listing entry at $harnessCap, and every trigger phrase past that " +
+                        "point routes nothing. THE FIX is to remove a trigger, not to add one — the " +
+                        "budget is zero-sum. Explanatory prose belongs in the cookbook; the " +
+                        "kuilt-primitives body is lazy but capped by verifySkillBodyBudget. The " +
+                        "description holds triggers only."
+                }
                 return out
             }
-            // The scalar runs from `description:` to the next line that starts a new key, which is
-            // how a multi-line plain scalar is folded. Mirrors the audit tool's reader.
-            val body = Regex("""^description:[ \t]*(.*?)(?=^\w[\w-]*:|\z)""", setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.MULTILINE))
-                .find(frontmatter)?.groupValues?.get(1)?.trim()
-            if (body.isNullOrEmpty()) {
-                out += "$skill: frontmatter has no non-empty `description:`. " +
-                    "Without one the harness falls back to the first paragraph of the body, so the " +
-                    "skill routes on text nobody wrote as a trigger."
-                return out
-            }
-            val chars = body.codePointCount(0, body.length)
-            if (chars > cap) {
-                out += "$skill: `description:` is $chars characters, ${chars - cap} over the " +
-                    "$cap-character cap the Agent Skills spec sets for a description. Claude Code " +
-                    "truncates a listing entry at $harnessCap, and every trigger phrase past that " +
-                    "point routes nothing. THE FIX is to remove a trigger, not to add one — the " +
-                    "budget is zero-sum. Explanatory prose belongs in the cookbook; the " +
-                    "kuilt-primitives body is lazy but capped by verifySkillBodyBudget. The " +
-                    "description holds triggers only."
-            }
-            if (body.contains(": ")) {
-                out += "$skill: `description:` contains a colon-space, which " +
-                    "ends the YAML plain scalar and breaks the whole frontmatter block. The skill " +
-                    "then stops loading entirely, with nothing going red. Use an em-dash."
-            }
-            if (body.contains(" #")) {
-                out += "$skill: `description:` contains a space-hash, which " +
-                    "starts a YAML comment and truncates the scalar. Same silent unloading as " +
-                    "colon-space. Reword it."
-            }
-            return out
-        }
 
-        // Positive control, run on every execution: each arm must red on exactly its own shape,
-        // and the healthy arms must stay clear. The cap arms sit on the spec's boundary, and the
-        // 1,025 arm is the case the old 1,536 cap passed. Their lengths are LITERALS, not derived
-        // from `cap`: fixtures built from `cap` move with it, so raising `cap` back to 1,536 kept
-        // this control green, which is how it was first written (#4211). The supplementary-plane
-        // arm is one code point and two UTF-16 units (U+1F9F5), so a count by `length` would red it.
-        fun skill(description: String) = "---\nname: x\ndescription: $description\n---\nBody.\n"
-        val controls = listOf(
-            "1,024 characters" to (failures("x", skill("a".repeat(1024))) to null),
-            "1,025 characters" to (failures("x", skill("a".repeat(1025))) to "x: `description:` is 1025 characters, 1 over"),
-            "1,024 code points, one supplementary" to (failures("x", skill("a".repeat(1023) + "🧵")) to null),
-            "colon-space" to (failures("x", skill("Use it for: rejoin")) to "x: `description:` contains a colon-space"),
-            "space-hash" to (failures("x", skill("Use it for #1")) to "x: `description:` contains a space-hash"),
-            "no frontmatter" to (failures("x", "description: x\n") to "x: no YAML frontmatter block"),
-            "empty description" to (failures("x", "---\nname: x\ndescription:\n---\n") to "x: frontmatter has no non-empty"),
-            // The two arms below pin where the scalar ENDS, which the one-line arms above never
-            // reach: a reader of the first line only passes all of them, and so would an end that
-            // ignores the next key. The first is a plain scalar wrapped over two lines and over the
-            // cap; its raw count includes the line break and indent, so it matches on the prefix.
-            "two-line description over the cap" to
-                (failures("x", skill("a".repeat(600) + "\n  " + "a".repeat(425))) to "x: `description:` is "),
-            "description stops at the next key" to
-                (failures("x", "---\nname: x\ndescription: ${"a".repeat(1000)}\nlicense: ${"b".repeat(100)}\n---\n") to null),
-        )
-        val controlMisses = controls.mapNotNull { (name, case) ->
-            val (got, expected) = case
-            val ok = if (expected == null) got.isEmpty() else got.size == 1 && got[0].startsWith(expected)
-            if (ok) null else "$name — expected ${expected ?: "no failure"}, got $got"
-        }
-        if (controlMisses.isNotEmpty()) {
-            error(
-                "verifySkillDescriptionBudget disagrees with its own positive control (#4211), so its " +
-                    "verdict on the tree means nothing in either direction:\n  " +
-                    controlMisses.joinToString("\n  "),
+            // Positive control, run on every execution: each arm must red on exactly its own shape,
+            // and the healthy arms must stay clear. The cap arms sit on the spec's boundary, and the
+            // 1,025 arm is the case the old 1,536 cap passed. Their lengths are LITERALS, not derived
+            // from `cap`: fixtures built from `cap` move with it, so raising `cap` back to 1,536 kept
+            // this control green, which is how it was first written (#4211). The supplementary-plane
+            // arm is one code point and two UTF-16 units (U+1F9F5), so a count by `length` would red
+            // it, and so would a scalar end read as a UTF-16 index.
+            fun skill(description: String) = "---\nname: x\ndescription: $description\n---\nBody.\n"
+            val unparseable = "x: frontmatter does not parse as YAML"
+            val commented = "x: `description:` is cut short by a YAML comment"
+            val controls = listOf(
+                "1,024 characters" to (failures("x", skill("a".repeat(1024))) to null),
+                "1,025 characters" to (failures("x", skill("a".repeat(1025))) to "x: `description:` is 1025 characters, 1 over"),
+                "1,024 code points, one supplementary" to (failures("x", skill("a".repeat(1023) + "🧵")) to null),
+                "no frontmatter" to (failures("x", "description: x\n") to "x: no YAML frontmatter block"),
+                "empty description" to (failures("x", "---\nname: x\ndescription:\n---\n") to "x: frontmatter has no non-empty"),
+                // The two arms below pin where the scalar ENDS, which the one-line arms above never
+                // reach: a reader of the first line only passes all of them, and so would an end that
+                // ignores the next key. The first is a plain scalar wrapped over two lines, which YAML
+                // folds to 600 + 1 + 425 = 1,026 characters.
+                "two-line description over the cap" to
+                    (failures("x", skill("a".repeat(600) + "\n  " + "a".repeat(425))) to "x: `description:` is 1026 characters"),
+                "description stops at the next key" to
+                    (failures("x", "---\nname: x\ndescription: ${"a".repeat(1000)}\nlicense: ${"b".repeat(100)}\n---\n") to null),
+                // YAML hazards (#4217), one arm per shape. The raw-text search this replaced caught only
+                // colon-space and space-hash; every other arm here passed it.
+                "colon-space" to (failures("x", skill("Use it for: rejoin")) to unparseable),
+                "space-hash" to (failures("x", skill("Use it for #1")) to commented),
+                "trailing colon" to (failures("x", skill("Use it for rejoin:")) to unparseable),
+                "colon at a wrapped line's end" to (failures("x", skill("Use it for\n  rejoin:\n  and resume")) to unparseable),
+                "colon-tab" to (failures("x", skill("Use it for:\trejoin")) to unparseable),
+                "leading hash" to (failures("x", skill("#1 rejoin")) to commented),
+                "tab-hash" to (failures("x", skill("Use it for\t#1")) to commented),
+                "leading at-sign" to (failures("x", skill("@Rejoin")) to unparseable),
+                "leading backtick" to (failures("x", skill("`Room` rejoin")) to unparseable),
+                "a bool, not a string" to (failures("x", skill("yes")) to "x: `description:` reads as YAML `bool`"),
+                "a sequence, not a string" to (failures("x", skill("[rejoin, resume]")) to "x: `description:` is a YAML SequenceNode"),
+                // The legal forms of the same characters, which the raw-text search red-flagged.
+                "double-quoted colon-space and space-hash" to (failures("x", skill("\"Use it for: rejoin #1\"")) to null),
+                "single-quoted colon-space and space-hash" to (failures("x", skill("'Use it for: rejoin #1'")) to null),
+                "double-quoted leading at-sign, backtick and hash" to (failures("x", skill("\"@x `Room` #1\"")) to null),
+                "folded block scalar" to (failures("x", skill(">\n  Use it for: rejoin #1\n  and resume:")) to null),
+                "literal block scalar" to (failures("x", skill("|\n  Use it for: rejoin #1\n  @x `Room`")) to null),
+                "plain colon and hash inside words" to (failures("x", skill("Use it for a:b and c#d — fine")) to null),
+                "a comment on another key" to (failures("x", "---\nname: x # the id\ndescription: rejoin\n---\n") to null),
+            )
+            val controlMisses = controls.mapNotNull { (name, case) ->
+                val (got, expected) = case
+                val ok = if (expected == null) got.isEmpty() else got.size == 1 && got[0].startsWith(expected)
+                if (ok) null else "$name — expected ${expected ?: "no failure"}, got $got"
+            }
+            if (controlMisses.isNotEmpty()) {
+                error(
+                    "verifySkillDescriptionBudget disagrees with its own positive control (#4211, #4217), " +
+                        "so its verdict on the tree means nothing in either direction:\n  " +
+                        controlMisses.joinToString("\n  "),
+                )
+            }
+
+            val found = skillFiles.flatMap { failures(it.parentFile.name, it.readText()) }
+            if (found.isNotEmpty()) {
+                error(
+                    "Skill description(s) violate the eager-context contract (#2662):\n  " +
+                        found.joinToString("\n  "),
+                )
+            }
+            val out = stamp.get().asFile
+            out.parentFile.mkdirs()
+            out.writeText(
+                "ok — ${skillFiles.size} skill description(s) within the $cap-char cap; positive control " +
+                    "agreed on all ${controls.size} arms\n",
             )
         }
-
-        val found = skillFiles.flatMap { failures(it.parentFile.name, it.readText()) }
-        if (found.isNotEmpty()) {
-            error(
-                "Skill description(s) violate the eager-context contract (#2662):\n  " +
-                    found.joinToString("\n  "),
-            )
-        }
-        val out = stamp.get().asFile
-        out.parentFile.mkdirs()
-        out.writeText(
-            "ok — ${skillFiles.size} skill description(s) within the $cap-char cap; positive control " +
-                "agreed on all ${controls.size} arms\n",
-        )
     }
 }
 
