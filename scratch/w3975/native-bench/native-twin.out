@@ -1,0 +1,18 @@
+[==========] Running 1 tests from 118 test cases.
+[----------] Global test environment set-up.
+[----------] 1 tests from us.tractat.kuilt.heddle.W3975ScanTwinBench
+[ RUN      ] us.tractat.kuilt.heddle.W3975ScanTwinBench.indexedVersusScan
+W3975twin flat3 indexed cycles=5000 repeats=15 ns/cycle median=178250 p25=177896 p75=178320 min=177736 max=178585
+W3975twin flat3 scan cycles=5000 repeats=15 ns/cycle median=151269 p25=151086 p75=151394 min=150850 max=153153
+W3975twin flat5 indexed cycles=5000 repeats=15 ns/cycle median=221105 p25=220776 p75=221260 min=220604 max=221622
+W3975twin flat5 scan cycles=5000 repeats=15 ns/cycle median=198818 p25=198473 p75=198928 min=198130 max=199233
+W3975twin flat8 indexed cycles=5000 repeats=15 ns/cycle median=280146 p25=279999 p75=280446 min=279862 max=280944
+W3975twin flat8 scan cycles=5000 repeats=15 ns/cycle median=267703 p25=267514 p75=267883 min=267191 max=269135
+W3975twin nested2x4 indexed cycles=5000 repeats=15 ns/cycle median=390308 p25=389824 p75=390492 min=389030 max=392862
+W3975twin nested2x4 scan cycles=5000 repeats=15 ns/cycle median=331514 p25=331085 p75=331570 min=330685 max=337597
+[       OK ] us.tractat.kuilt.heddle.W3975ScanTwinBench.indexedVersusScan (161740 ms)
+[----------] 1 tests from us.tractat.kuilt.heddle.W3975ScanTwinBench (161740 ms total)
+
+[----------] Global test environment tear-down
+[==========] 1 tests from 1 test cases ran. (161740 ms total)
+[  PASSED  ] 1 tests.

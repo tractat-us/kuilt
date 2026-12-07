@@ -134,3 +134,19 @@ W3975 flat5 cycles=5000 repeats=15 ns/cycle median=11187 p25=11070 p75=11217 min
 W3975 flat8 cycles=5000 repeats=15 ns/cycle median=14311 p25=14231 p75=14400 min=14099 max=14476
 W3975 nested2x4 cycles=5000 repeats=15 ns/cycle median=20450 p25=20401 p75=20524 min=20156 max=20913
 ```
+
+## A. Round 2 (00:21-00:30 ET, order rotated, load 7.1 -> 5.6 -> 6.9 -> 6.2)
+User CPU s, P0 / P1 / P2 / P3 / P4:
+- Overflow:  122.4 / 122.5 / 122.9 / 171.4 / 171.5
+- Wake:      135.9 / 135.7 / 136.2 / 156.2 / 156.3
+- LongRun:    94.8 /  94.9 /  95.1 / 118.6 / 118.8
+- BurstLag:   96.2 /  96.0 /  96.0 /  96.2 /  96.3   FLAT -> valid
+- Bench run:  91.7 /  91.8 /  91.9 /  97.9 /  97.7
+Replicates round 1. Third round skipped: within-round spread <=0.5%, step 15-45%.
+
+## Native scan twin, P4 kexe with W3975ScanTwinBench, run alone 00:33-00:36 ET (load 4.9 -> 2.5)
+indexed -> scan (readsIndex=false), median us/cycle: flat3 178 -> 151, flat5 221 -> 199, flat8 280 -> 268, nested2x4 390 -> 332.
+
+## Verdict
+#3908 (f4fd0392ad) carries the whole step; #3859 alone is free. Scan twin recovers P0 cost or better on every small tree,
+JVM and native. Posted to #3975.
