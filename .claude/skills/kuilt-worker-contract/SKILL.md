@@ -153,6 +153,11 @@ evidence.
   class name on wasm, per the bullet above) as well as in its suite. A test that passes only
   beside its siblings is leaning on state one of them left behind, and the suite run cannot show it.
   Count it in `build/test-results/` here too — the alone run is where a mistyped filter bites.
+  A `--tests` filter binds only to the test task just before it on the command line:
+  `:m:jvmTest :m:macosArm64Test --tests X` filters the Apple task alone, and leaves `jvmTest`
+  unfiltered, or `UP-TO-DATE` with the previous run's XML. Give each task its own filter
+  (`:m:jvmTest --tests X :m:macosArm64Test --tests X`), and check that the XML's `timestamp` is
+  from this run.
 
 - **A `-P`-gated probe does not run in `build`.** If your change touches one, run it with its flag.
   The live ones: `-Pconcurrency.stress.tests=true` (every `*ConcurrencyTest`, across `:kuilt-core`,
