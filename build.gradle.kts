@@ -8332,6 +8332,12 @@ class SkillYamlReader(jars: Collection<java.io.File>) : AutoCloseable {
         data class Unparseable(val message: String) : Read
         /** The frontmatter parses, but not to a mapping, or the mapping has no `description`. */
         data object Absent : Read
+        /**
+         * The root mapping names [keys] more than once. SnakeYAML's composer keeps every tuple, so
+         * this reader would measure the first `description` while a loader that keeps the last
+         * would load a value nobody checked.
+         */
+        data class DuplicateKeys(val keys: List<String>) : Read
         /** The value is a sequence or mapping rather than a scalar. */
         data class NotScalar(val kind: String) : Read
         /**
@@ -8377,7 +8383,12 @@ class SkillYamlReader(jars: Collection<java.io.File>) : AutoCloseable {
         } ?: return Read.Absent
         if (root.javaClass.simpleName != "MappingNode") return Read.Absent
         val tuples = call(root, "getValue") as List<*>
-        val index = tuples.indexOfFirst { call(call(it, "getKeyNode"), "getValue") == "description" }
+        // A non-scalar key's value is a list of nodes, which compare by identity, so only scalar
+        // keys can collide here; a skill's frontmatter has no other kind.
+        val keys = tuples.map { call(call(it, "getKeyNode"), "getValue") }
+        val repeated = keys.groupingBy { it }.eachCount().filterValues { it > 1 }.keys
+        if (repeated.isNotEmpty()) return Read.DuplicateKeys(repeated.map { it.toString() })
+        val index = keys.indexOf("description")
         if (index < 0) return Read.Absent
         val value = call(tuples[index], "getValueNode")
         if (value.javaClass.simpleName != "ScalarNode") return Read.NotScalar(value.javaClass.simpleName)
@@ -8428,8 +8439,9 @@ class SkillYamlReader(jars: Collection<java.io.File>) : AutoCloseable {
 // YAML's rules: it missed a trailing `:`, `:` before a tab, a value starting with `#` (read as
 // null), a tab before `#`, and a value starting with `@` or a backtick, and it red-flagged both
 // strings inside quoted and block scalars, where they are legal. Each of those is an arm of the
-// control below. The parse asks three questions: does the frontmatter compose at all; is
-// `description` a scalar that resolves to a STRING (not null, a bool or a number); and is the text
+// control below. The parse asks four questions: does the frontmatter compose at all; are the root
+// mapping's keys distinct (SnakeYAML's composer keeps every copy, and loaders disagree on which one
+// wins, #4235); is `description` a scalar that resolves to a STRING (not null, a bool or a number); and is the text
 // between the end of that scalar and the next key blank, which it is not when a comment cut the
 // scalar short. The cap then counts the PARSED value, the string the loader hands the harness,
 // rather than the raw lines, so a quoted or folded description is counted as it is read.
@@ -8497,6 +8509,12 @@ val verifySkillDescriptionBudget by tasks.registering {
                             "with nothing going red (${read.message}). In a plain scalar, `:` before a " +
                             "space, a tab or a line end opens a mapping, and `@` or a backtick cannot " +
                             "start one. Use an em-dash, or double-quote the whole value."
+                        return out
+                    }
+                    is SkillYamlReader.Read.DuplicateKeys -> {
+                        out += "$skill: frontmatter repeats ${read.keys.joinToString { "`$it:`" }}. " +
+                            "YAML loaders disagree on which copy wins, so this guard may measure one " +
+                            "value while the harness loads the other. Keep one."
                         return out
                     }
                     is SkillYamlReader.Read.NotScalar -> {
@@ -8577,6 +8595,13 @@ val verifySkillDescriptionBudget by tasks.registering {
                 "leading backtick" to (failures("x", skill("`Room` rejoin")) to unparseable),
                 "a bool, not a string" to (failures("x", skill("yes")) to "x: `description:` reads as YAML `bool`"),
                 "a sequence, not a string" to (failures("x", skill("[rejoin, resume]")) to "x: `description:` is a YAML SequenceNode"),
+                // A wrapped plain-scalar line that starts with `#` is a comment, so the value stops at
+                // the line before. The comment begins on a LATER line than the value's end, in the
+                // same shape as a note on its own line, so this arm pins that a rule clearing
+                // own-line comments must still tell the two apart (#4235).
+                "wrapped line starting with a hash" to (failures("x", skill("Use it for\n  #1 rejoin")) to commented),
+                "a repeated key" to
+                    (failures("x", "---\nname: x\ndescription: first\ndescription: second\n---\n") to "x: frontmatter repeats `description:`"),
                 // The legal forms of the same characters, which the raw-text search red-flagged.
                 "double-quoted colon-space and space-hash" to (failures("x", skill("\"Use it for: rejoin #1\"")) to null),
                 "single-quoted colon-space and space-hash" to (failures("x", skill("'Use it for: rejoin #1'")) to null),
