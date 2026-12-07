@@ -3,6 +3,7 @@ package us.tractat.kuilt.heddle
 import org.jetbrains.lincheck.Lincheck
 import org.jetbrains.lincheck.LincheckSettings
 import org.jetbrains.lincheck.datastructures.Operation
+import org.jetbrains.lincheck.datastructures.forClasses
 import org.jetbrains.lincheck.datastructures.Validate
 import us.tractat.kuilt.test.assertAll
 import java.util.concurrent.ConcurrentLinkedQueue
@@ -122,6 +123,10 @@ class FairSharePoolLincheckTest {
             }
             modelChecking {
                 analyzeStdLib = false
+                // The engine is reached only under the pool's lock, so no other thread can observe a
+                // switch inside one of its calls: it runs as one step. Analysed, its loops over its own
+                // maps trip Lincheck's livelock bound while the lock is held, and every run reports a hang.
+                addGuarantee(forClasses(LocalHeddle::class.java.name).allMethods().treatAsAtomic())
             }
         }
         Lincheck.runConcurrentTest(settings, this::class)
