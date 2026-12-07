@@ -172,6 +172,66 @@ At a larger scope, two calls per thread and four writes, `versionGuard`, `join` 
 `joinDeltaGuarded` each pass every property and deadlock check: 4,715,587 distinct states,
 15,962,303 generated, depth 66, 71–97 s each on two workers.
 
+### The one primitive and the consumer (2026-12-07, #4171)
+
+Same scope, same TLC. `Wit.` is the eight witnesses in the order: depth-2 write, two publishers,
+rest after all writes, no-op write, control caller resumed, nested hold drains, two-write apply,
+stitch races disconnect. `r` means reached, `-` not reached.
+
+| Config | Deadlock | NoLockAtCollector | NeverFalls | OwnWriteOnReturn | AtRest | PubIsAState | PubWithinCur | NoLostStitch | Wit. |
+|---|---|---|---|---|---|---|---|---|---|
+| `released` | pass | pass | pass | pass | pass | pass | pass | pass | `rrrrrrr-` |
+| `releasedEager` | pass | **FAIL@16** | pass | pass | pass | pass | pass | pass | `rrrrr-r-` |
+| `releasedLeftInLock` | pass | pass | pass | **FAIL@22** | pass | pass | pass | pass | `rrrrrrr-` |
+| `consumerToday` | pass | **FAIL@13** | pass | pass | pass | pass | pass | pass | `rrr----r` |
+| `consumerOutside` | pass | pass | pass | pass | pass | pass | pass | **FAIL@30** | `rrr----r` |
+| `consumerUnder` | pass | pass | pass | pass | pass | pass | pass | pass | `rrrr-r-r` |
+| `consumerReadsState` | pass | pass | pass | pass | pass | pass | pass | **FAIL@36** | `rrrr-r-r` |
+| `consumerEager` | run pending | **FAIL@16** | run pending | | | | | | |
+
+Every witness a config can reach, it reaches. The heddle configs have no consumer, so no stitch.
+The consumer configs have no control plane, and the two on `versionGuard` have no write that
+changes nothing. `releasedEager` drains inside the nested write, so its drain never returns to an
+apply.
+
+| Config | Distinct states | Generated | Depth |
+|---|---|---|---|
+| `released` | 4,821,801 | 15,725,268 | 82 |
+| `releasedEager` | 4,291,543 | 13,914,659 | 88 |
+| `releasedLeftInLock` | 6,914,956 | 22,522,150 | 76 |
+| `consumerToday` | 51,299 | 146,757 | 66 |
+| `consumerOutside` | 151,682 | 450,189 | 66 |
+| `consumerUnder` | 833,560 | 2,550,941 | 84 |
+| `consumerReadsState` | 911,824 | 2,775,133 | 84 |
+| `consumerEager` | 521,977 | 1,546,535 | 86 |
+
+The spec gained variables and a lock for these, all constant under the first nine variants.
+`versionGuard` was run again and still has 92,071 distinct states of 298,147 generated. The `deferred` regression run was still in progress when this was written.
+
+- **`released` passes everything.** The snapshot is taken as the replicator's hold ends, so it
+  holds the thread's own write, and it travels with the thread until the thread holds nothing.
+  Snapshots are still one chain, so the version guard is still the join. Unlike `deferred`, the
+  drain takes no lock.
+- **`releasedEager` runs a collector under the control lock, in 16 states.** A node write nested
+  in an apply publishes as its own locks let go and resumes a collector while its thread holds C.
+  This is the mutant #4167 could not pin, `quiesceLocally` back on `withLock`. Under the proposal
+  there is one entry point, so the mutant has no spelling.
+- **`releasedLeftInLock` returns a write unpublished, in 22 states.** One thread's write leaves
+  the mark, a second thread's drain takes it, and the first returns before the second has
+  published. It is `drainFlag`'s failure again, and the reason the shipped code forces the
+  `ledgerWritten` mark. Handing the snapshot to the thread needs no mark.
+- **`consumerToday` runs a collector under the session lock, in 13 states.** The demo as it is.
+  It deadlocks nothing and loses nothing.
+- **`consumerOutside` loses a stitch, in 30 states.** `stitch` sees the replicator attached and
+  lets S go. `disconnect` copies the board and detaches. The stitch then lands in a replicator
+  nobody will read.
+- **`consumerUnder` passes everything.** The stitch stays under S, and its collectors run after.
+- **`consumerReadsState` loses a stitch, in 36 states.** One thread stitches and lets S go, with
+  its snapshot not yet published. Another thread's `disconnect` copies the published `state`,
+  which lacks the stitch. This is a finding against the proposal as first written: deferring
+  publication makes `state.value` under the consumer's lock a lagging read. The fix is to copy
+  `Quilter.current`, which has to be public for that.
+
 ### What each result shows
 
 - **`underLock` deadlocks as the probe's arm 5 does.** In the 12-state trace, t1's `schedule`
@@ -221,6 +281,17 @@ regression is test 4's control. The two not yet there:
   view must equal a state the replicator held. Only needed if the delta form is chosen.
 - **`drainFlag`**: none, since nobody proposes it. It is the control for test 5, a write's own
   value visible on return.
+
+For #4171's build:
+
+- **`releasedEager`**: a `Quiesce` that flushes a buffered charge, with a hook at the ledger's
+  publication asserting the control lock is not held. It lands before the primitive, red on the
+  `withLock` mutant.
+- **`releasedLeftInLock`**: on real threads, park one thread between its release and its publish
+  while a second thread's hold ends. The first thread's write must show before its call returns.
+- **`consumerOutside` and `consumerReadsState`**: on real threads, park a `stitch` after it lets
+  the session lock go, run `disconnect`, and let the stitch finish. The stitch must be on the
+  board. The demo's session is the fixture.
 
 ## What it leaves out
 
