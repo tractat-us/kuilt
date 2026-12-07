@@ -617,7 +617,6 @@ public final class us/tractat/kuilt/identity/HostWelcome {
 	public final fun getReturnKind ()Ljava/lang/Byte;
 	public final fun getRoomId ()Ljava/lang/String;
 	public final fun getSignature ()Lus/tractat/kuilt/identity/StatementSignature;
-	public final fun getVersion ()I
 	public final fun getWire ()[B
 	public fun hashCode ()I
 	public final fun isSignedByHost (Lus/tractat/kuilt/identity/KeyScheme;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
@@ -627,7 +626,7 @@ public final class us/tractat/kuilt/identity/HostWelcome {
 
 public final class us/tractat/kuilt/identity/HostWelcome$Companion {
 	public final fun decode ([B)Lus/tractat/kuilt/identity/HostWelcome;
-	public final fun signV2-tTeG8bs (Lus/tractat/kuilt/identity/DeviceKey;Ljava/lang/String;Ljava/lang/String;Lus/tractat/kuilt/identity/PersonaId;Lus/tractat/kuilt/identity/PersonaId;[B[BLjava/lang/String;Ljava/lang/Byte;Ljava/lang/String;[BLkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public final fun sign-tTeG8bs (Lus/tractat/kuilt/identity/DeviceKey;Ljava/lang/String;Ljava/lang/String;Lus/tractat/kuilt/identity/PersonaId;Lus/tractat/kuilt/identity/PersonaId;[B[BLjava/lang/String;Ljava/lang/Byte;Ljava/lang/String;[BLkotlin/coroutines/Continuation;)Ljava/lang/Object;
 }
 
 public abstract interface annotation class us/tractat/kuilt/identity/IdentityInternalApi : java/lang/annotation/Annotation {

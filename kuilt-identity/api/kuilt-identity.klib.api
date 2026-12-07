@@ -976,8 +976,6 @@ final class us.tractat.kuilt.identity/HostWelcome { // us.tractat.kuilt.identity
         final fun <get-roomId>(): kotlin/String // us.tractat.kuilt.identity/HostWelcome.roomId.<get-roomId>|<get-roomId>(){}[0]
     final val signature // us.tractat.kuilt.identity/HostWelcome.signature|{}signature[0]
         final fun <get-signature>(): us.tractat.kuilt.identity/StatementSignature // us.tractat.kuilt.identity/HostWelcome.signature.<get-signature>|<get-signature>(){}[0]
-    final val version // us.tractat.kuilt.identity/HostWelcome.version|{}version[0]
-        final fun <get-version>(): kotlin/Int // us.tractat.kuilt.identity/HostWelcome.version.<get-version>|<get-version>(){}[0]
     final val wire // us.tractat.kuilt.identity/HostWelcome.wire|{}wire[0]
         final fun <get-wire>(): kotlin/ByteArray // us.tractat.kuilt.identity/HostWelcome.wire.<get-wire>|<get-wire>(){}[0]
 
@@ -989,7 +987,7 @@ final class us.tractat.kuilt.identity/HostWelcome { // us.tractat.kuilt.identity
 
     final object Companion { // us.tractat.kuilt.identity/HostWelcome.Companion|null[0]
         final fun decode(kotlin/ByteArray): us.tractat.kuilt.identity/HostWelcome? // us.tractat.kuilt.identity/HostWelcome.Companion.decode|decode(kotlin.ByteArray){}[0]
-        final suspend fun signV2(us.tractat.kuilt.identity/DeviceKey, kotlin/String, us.tractat.kuilt.identity/DidKey, us.tractat.kuilt.identity/PersonaId?, us.tractat.kuilt.identity/PersonaId?, kotlin/ByteArray, kotlin/ByteArray, kotlin/String?, kotlin/Byte?, kotlin/String?, kotlin/ByteArray?): us.tractat.kuilt.identity/HostWelcome // us.tractat.kuilt.identity/HostWelcome.Companion.signV2|signV2(us.tractat.kuilt.identity.DeviceKey;kotlin.String;us.tractat.kuilt.identity.DidKey;us.tractat.kuilt.identity.PersonaId?;us.tractat.kuilt.identity.PersonaId?;kotlin.ByteArray;kotlin.ByteArray;kotlin.String?;kotlin.Byte?;kotlin.String?;kotlin.ByteArray?){}[0]
+        final suspend fun sign(us.tractat.kuilt.identity/DeviceKey, kotlin/String, us.tractat.kuilt.identity/DidKey, us.tractat.kuilt.identity/PersonaId?, us.tractat.kuilt.identity/PersonaId?, kotlin/ByteArray, kotlin/ByteArray, kotlin/String?, kotlin/Byte?, kotlin/String?, kotlin/ByteArray?): us.tractat.kuilt.identity/HostWelcome // us.tractat.kuilt.identity/HostWelcome.Companion.sign|sign(us.tractat.kuilt.identity.DeviceKey;kotlin.String;us.tractat.kuilt.identity.DidKey;us.tractat.kuilt.identity.PersonaId?;us.tractat.kuilt.identity.PersonaId?;kotlin.ByteArray;kotlin.ByteArray;kotlin.String?;kotlin.Byte?;kotlin.String?;kotlin.ByteArray?){}[0]
     }
 }
 
