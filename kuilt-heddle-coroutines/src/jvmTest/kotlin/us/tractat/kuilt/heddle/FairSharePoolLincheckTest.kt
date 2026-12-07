@@ -128,23 +128,25 @@ class FairSharePoolLincheckTest {
 
     @Test
     fun modelCheck() {
-        Tally.reset()
-        Lincheck.runConcurrentTest(settings(RANDOM_SCENARIOS, PER_RANDOM, emptyList()), this::class)
-        Lincheck.runConcurrentTest(settings(0, PER_CUSTOM, listOf(grantRacesCancel)), this::class)
-        val validations = Tally.sum { it.validations }
-        val removed = Tally.sum { it.removedWhileQueued }
-        val handedBack = Tally.sum { it.handedBack }
-        val floor = RANDOM_SCENARIOS * PER_RANDOM + PER_CUSTOM
-        println(
-            "FairSharePoolLincheckTest: ${Tally.instances()} test instances, $validations validations, " +
-                "$removed waiters removed while queued, $handedBack grants handed back by a waiter cancelled before its grant took",
-        )
+        val random = run(settings(RANDOM_SCENARIOS, PER_RANDOM, emptyList()))
+        val custom = run(settings(0, PER_CUSTOM, listOf(grantRacesCancel)))
+        println("FairSharePoolLincheckTest: random scenarios $random; the cancel-at-grant scenario $custom")
         assertAll(
-            { assertTrue(validations >= floor, "rig: $validations validations, fewer than the $floor invocations asked for") },
-            { assertTrue(removed > 0, "rig: no waiter was cancelled while queued") },
-            { assertTrue(handedBack > 0, "rig: no waiter was cancelled before its grant took, so the hand-back was never reached") },
+            { assertTrue(random.validations >= RANDOM_SCENARIOS * PER_RANDOM, "rig: random scenarios $random, fewer validations than invocations asked for") },
+            { assertTrue(custom.validations >= PER_CUSTOM, "rig: the cancel-at-grant scenario $custom, fewer validations than invocations asked for") },
+            { assertTrue(random.removedWhileQueued > 0, "rig: no waiter was cancelled while queued in random scenarios $random") },
+            { assertTrue(custom.handedBack > 0, "rig: the cancel-at-grant scenario never handed a grant back $custom") },
         )
     }
+
+    /** Model-check under [settings] and total what every test instance's validation saw. */
+    private fun run(settings: LincheckSettings): Totals {
+        Tally.reset()
+        Lincheck.runConcurrentTest(settings, this::class)
+        return Totals(Tally.instances(), Tally.sum { it.validations }, Tally.sum { it.removedWhileQueued }, Tally.sum { it.handedBack })
+    }
+
+    private data class Totals(val instances: Int, val validations: Int, val removedWhileQueued: Int, val handedBack: Int)
 
     /**
      * The cancel-at-grant race on its own, so it is explored at every budget: mobile takes the one
