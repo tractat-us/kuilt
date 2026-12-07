@@ -227,6 +227,25 @@ class HostCertificateAuthorityTest {
     }
 
     @Test
+    fun namesRefuseWhatNoPeerDialsAHostBy() {
+        // The CA's "permits nothing" subtrees are `invalid`, `0.0.0.0/32` and `::/128` (#4225): a leaf
+        // naming one of them would fall inside the very subtree meant to match nothing. Each refusal
+        // sits beside a near miss that is accepted, so a red means the refusal is too wide, not absent.
+        val lan = InetAddress.getByName("10.0.0.7")
+        assertAll(
+            { assertFailsWith<IllegalArgumentException> { HostNames(emptyList(), listOf(InetAddress.getByName("0.0.0.0"))) } },
+            { assertFailsWith<IllegalArgumentException> { HostNames(emptyList(), listOf(InetAddress.getByName("::"))) } },
+            { assertFailsWith<IllegalArgumentException> { HostNames(listOf("alice.local"), listOf(lan, InetAddress.getByName("0.0.0.0"))) } },
+            { assertFailsWith<IllegalArgumentException> { HostNames(listOf("invalid"), emptyList()) } },
+            { assertFailsWith<IllegalArgumentException> { HostNames(listOf("alice.invalid"), emptyList()) } },
+            { assertFailsWith<IllegalArgumentException> { HostNames(listOf("alice.local", "ALICE.INVALID"), listOf(lan)) } },
+            { assertEquals(listOf(lan), HostNames(emptyList(), listOf(lan)).ipAddresses) },
+            { assertEquals(listOf("notinvalid"), HostNames(listOf("notinvalid"), emptyList()).dnsNames) },
+            { assertEquals(listOf("invalid.local"), HostNames(listOf("invalid.local"), emptyList()).dnsNames) },
+        )
+    }
+
+    @Test
     fun aCaPinnedChainRejectionIsACertificateException() {
         // The trust manager's contract for a JSSE engine: refusals are CertificateException, never a
         // runtime exception escaping the handshake.
