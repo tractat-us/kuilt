@@ -164,7 +164,7 @@ public class PermittedNames(dnsNames: List<String>, public val ipRanges: List<Ip
      * which RFC 6761 reserves so that no name under it ever resolves. It is never empty, because an
      * empty list would leave every DNS name permitted.
      */
-    internal val dnsSubtrees: List<String> = this.dnsNames.ifEmpty { listOf(UNMATCHABLE_DNS_NAME) }
+    internal val dnsSubtrees: List<String> = this.dnsNames.ifEmpty { listOf(INVALID_TLD) }
 
     /**
      * The address subtrees the CA's NameConstraints carry: [ipRanges], or when there are none the two
@@ -182,7 +182,6 @@ public class PermittedNames(dnsNames: List<String>, public val ipRanges: List<Ip
     override fun toString(): String = "PermittedNames(dns=$dnsNames, ip=$ipRanges)"
 
     public companion object {
-        private const val UNMATCHABLE_DNS_NAME = "invalid"
         private val UNMATCHABLE_IP_RANGES = listOf(
             IpRange(InetAddress.getByAddress(ByteArray(4)), 32),
             IpRange(InetAddress.getByAddress(ByteArray(16)), 128),
@@ -204,12 +203,25 @@ public class PermittedNames(dnsNames: List<String>, public val ipRanges: List<Ip
 /**
  * The names a host's leaf certificate answers to: its DNS names and its IP addresses. A device
  * dialling the host by any of them finds it in the certificate.
+ *
+ * Two kinds of name are refused, because no peer dials a host by either. An unspecified address —
+ * `0.0.0.0` or `::` — is what a server binds to listen on every interface, never an address it is
+ * found at: a host bound to all interfaces names the addresses it is reachable on. A name under
+ * `invalid` never resolves (RFC 6761). Both are also what a [PermittedNames] with an empty list
+ * constrains its kind of name to, so a leaf naming one would fall inside the subtree meant to match
+ * nothing.
  */
 public class HostNames(dnsNames: List<String>, public val ipAddresses: List<InetAddress>) {
     public val dnsNames: List<String> = dnsNames.map(::canonicalDnsName)
 
     init {
         require(this.dnsNames.isNotEmpty() || ipAddresses.isNotEmpty()) { "a host certificate needs at least one name" }
+        ipAddresses.forEach { address ->
+            require(!address.isAnyLocalAddress) { "${address.hostAddress} is the unspecified address, which no peer dials" }
+        }
+        this.dnsNames.forEach { name ->
+            require(name != INVALID_TLD && !name.endsWith(".$INVALID_TLD")) { "$name is under $INVALID_TLD, which never resolves" }
+        }
     }
 
     override fun equals(other: Any?): Boolean =
@@ -219,6 +231,9 @@ public class HostNames(dnsNames: List<String>, public val ipAddresses: List<Inet
 
     override fun toString(): String = "HostNames(dns=$dnsNames, ip=${ipAddresses.map { it.hostAddress }})"
 }
+
+/** RFC 6761 reserves it: no name under it ever resolves. */
+private const val INVALID_TLD = "invalid"
 
 private val dnsLabel = Regex("[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?")
 
