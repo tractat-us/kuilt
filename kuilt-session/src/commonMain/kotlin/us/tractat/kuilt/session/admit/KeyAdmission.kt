@@ -457,16 +457,15 @@ internal object KeyAdmission {
     ): WelcomeVerdict {
         val wire = welcome.hostWelcome ?: return WelcomeVerdict.Refused("it is unsigned, after a version-2 challenge")
         val signed = HostWelcome.decode(wire) ?: return WelcomeVerdict.Refused("its signed welcome does not decode")
+        // Every host this joiner can meet signs version 2 (spec § A9), and version 2 is all that
+        // decodes: a version-1 welcome, from a host before protocol 13 or a broken one, stopped above.
         val fault = when {
-            // Every host this joiner can meet signs version 2 (spec § A9). A version-1 welcome comes
-            // from a host before protocol 13, which refuses this joiner's Hello, or a broken one.
-            signed.version != 2 -> "it is signed as version ${signed.version}, not the version 2 this joiner asked for"
             signed.membership != welcome.membership -> "its membership is not the one it signs"
             signed.returnKind != signedByte(welcome.returnKind) -> "its return kind is not the one it signs"
             signed.previousPeerId != welcome.previousPeerId -> "its previous peer id is not the one it signs"
             !signed.signsGrant(welcome.grant) -> "its pass is not the one it signs"
-            // The fields version 1 signed already, under other names: the joiner reads each off the
-            // Welcome, so each must be the one signed, as well as the one its exchange expects.
+            // The exchange's own fields, under other names: the joiner reads each off the Welcome, so
+            // each must be the one signed, as well as the one its exchange expects.
             welcome.roomId != signed.roomId -> "its room is not the one it signs"
             welcome.key != signed.joinerKey -> "its key is not the one it signs"
             welcome.persona != signed.joinerPersona?.value -> "its persona is not the one it signs"

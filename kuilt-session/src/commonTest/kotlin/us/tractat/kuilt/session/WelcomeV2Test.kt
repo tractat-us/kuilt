@@ -138,21 +138,22 @@ class WelcomeV2Test {
 
     /**
      * A downgrade on the path: the protocol version is not signed, so a rewritten Hello could once
-     * draw a version-1 signed welcome. This host no longer signs one, and a current joiner refuses one
-     * all the same, signed here by the challenge key over the exchange it answered. The control is the
-     * joiner's own version-2 welcome.
+     * draw a version-1 signed welcome. No host signs one now, and a current joiner cannot read one:
+     * this one is signed by the challenge key over the exchange it answered, so only its version is
+     * wrong. The control is the joiner's own version-2 welcome.
      */
     @Test
     fun aVersionOneWelcomeIsRefusedByACurrentJoiner() = runTest {
         val host = rawHost(joiners = setOf(bob))
         val current = admitted(host, bob, nonce = 1)
         host.room.leave()
-        val c = current.challenge
-        val versionOne = HostWelcome.sign(fakeDeviceKey(HOST_DEVICE), c.roomId, current.joiner, null, null, c.joinerNonce, c.hostNonce).wire
-        val refused = refusal(current, current.welcome.copy(hostWelcome = versionOne))
+        val versionOne = versionOneOf(assertNotNull(current.welcome.hostWelcome, "rig: the direct Welcome is signed"))
+        val signedByTheChallengeKey = scheme.verify(current.challenge.hostKey, versionOne.layout, versionOne.signature)
+        val refused = refusal(current, current.welcome.copy(hostWelcome = versionOne.wire))
         val taken = refusal(current, current.welcome)
         assertAll(
-            { assertEquals("it is signed as version 1, not the version 2 this joiner asked for", refused) },
+            { assertTrue(signedByTheChallengeKey, "rig: the challenge key signed the version-1 layout") },
+            { assertEquals("its signed welcome does not decode", refused) },
             { assertNull(taken, "control: version 2 is taken") },
         )
     }
@@ -177,6 +178,26 @@ class WelcomeV2Test {
             "rig: ${from.value} was sent its direct Welcome",
         )
         return Heard(challenge, device.id, welcome)
+    }
+
+    /** A version-1 welcome: its [layout], the host's [signature] over it, and the [wire] carrying both. */
+    private class VersionOne(val layout: ByteArray, val signature: ByteArray, val wire: ByteArray)
+
+    /**
+     * The version-1 welcome a host before protocol 13 signed for the exchange [versionTwo] signs: the
+     * same header with version byte 1, the first seven of its eleven fields, and the same signer list
+     * carrying the host key's signature over that layout. Written from the layout's bytes
+     * (`u16` tag length ‖ tag ‖ version ‖ `u16`-prefixed fields), since nothing signs one any more.
+     */
+    private suspend fun versionOneOf(versionTwo: ByteArray): VersionOne {
+        fun u16(at: Int) = ((versionTwo[at].toInt() and 0xFF) shl 8) or (versionTwo[at + 1].toInt() and 0xFF)
+        val versionAt = 2 + u16(0)
+        fun endOfFields(count: Int) = (0 until count).fold(versionAt + 1) { at, _ -> at + 2 + u16(at) }
+        assertEquals(2, versionTwo[versionAt].toInt(), "rig: the version byte is where the layout puts it")
+        val layout = versionTwo.copyOfRange(0, versionAt) + byteArrayOf(1) + versionTwo.copyOfRange(versionAt + 1, endOfFields(7))
+        val signature = fakeDeviceKey(HOST_DEVICE).sign(layout)
+        val signerList = versionTwo.copyOfRange(endOfFields(11), versionTwo.size)
+        return VersionOne(layout, signature, layout + signerList.copyOfRange(0, signerList.size - signature.size) + signature)
     }
 
     private fun signedOf(welcome: AdmitMessage.Welcome): HostWelcome =
