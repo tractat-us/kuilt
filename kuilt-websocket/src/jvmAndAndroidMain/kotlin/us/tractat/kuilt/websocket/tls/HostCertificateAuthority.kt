@@ -189,7 +189,10 @@ public class HostTlsIdentity internal constructor(
     /** The pin peers hold: the [authority]'s. */
     public val caPin: CaPin get() = authority.pin
 
-    /** What a server sends on the handshake: the leaf, then the CA a pinning peer checks it against. */
+    /**
+     * What a server sends on the handshake: the leaf, then the CA a pinning peer checks it against.
+     * [hostTlsConnector] and [keyStore] serve it.
+     */
     public val certificateChain: List<X509Certificate> = listOf(leafCertificate, authority.certificate)
 
     /** The names the leaf answers to. */
@@ -209,6 +212,9 @@ public class HostTlsIdentity internal constructor(
 
     /**
      * Re-sign the leaf for [names], keeping its key and its CA.
+     *
+     * A server already running keeps presenting the old leaf until it restarts with the new identity:
+     * see [hostTlsConnector].
      *
      * @throws IllegalArgumentException as [HostCertificateAuthority.issue] does.
      */

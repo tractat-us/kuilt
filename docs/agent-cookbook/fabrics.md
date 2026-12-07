@@ -781,3 +781,33 @@ val trust = caPinningTrustManager(CaPin.parse(pin), clock)
 trust.checkServerTrusted(identity.certificateChain.toTypedArray(), "ECDHE_ECDSA")
 assertEquals(loaded.leafCertificate.publicKey, identity.leafCertificate.publicKey)
 ```
+
+**Serving it.** `hostTlsConnector(identity, host, port)` adds an HTTPS connector to a Ktor server that presents the leaf and then the CA; `identity.keyStore(alias, password)` is the same store for wiring a connector by hand. It needs an engine that serves HTTPS, such as Netty, because Ktor's CIO server refuses an HTTPS connector at start. The engine reads the key once, when it starts, so a reissued leaf is served only after a restart; peers keep their pin across it. `HostTlsServingTest` serves the chain on a loopback socket:
+
+<!-- verbatim from kuilt-websocket/src/jvmTest/kotlin/us/tractat/kuilt/websocket/tls/HostTlsServingTest.kt#serve -->
+```kotlin
+embeddedServer(Netty, configure = { hostTlsConnector(identity, host = LOOPBACK_HOST, port = 0) }) { respond() },
+```
+
+A peer hands the trust manager to its client engine. OkHttp takes it beside a socket factory:
+
+<!-- verbatim from kuilt-websocket/src/jvmTest/kotlin/us/tractat/kuilt/websocket/tls/HostTlsServingTest.kt#okHttpGet -->
+```kotlin
+val context = SSLContext.getInstance("TLS").apply { init(null, arrayOf(trust), null) }
+val client = OkHttpClient.Builder()
+    .sslSocketFactory(context.socketFactory, trust)
+    // A fence for a hang, not a verdict: a refusal is read from the failure's causes.
+    .callTimeout(FENCE.toJavaDuration())
+    .build()
+```
+
+Ktor CIO takes it in its `https` block:
+
+<!-- verbatim from kuilt-websocket/src/jvmTest/kotlin/us/tractat/kuilt/websocket/tls/HostTlsServingTest.kt#cioGet -->
+```kotlin
+HttpClient(CIO) { engine { https { trustManager = trust } } }.use { client ->
+    withTimeout(FENCE) { client.get("https://$LOOPBACK_HOST:$port/").bodyAsText() }
+}
+```
+
+The trust manager checks the chain, not the address dialled. Both clients check that themselves against the leaf's names: OkHttp's hostname verifier after the handshake, CIO's TLS during it. So dial a name or address the leaf carries.
