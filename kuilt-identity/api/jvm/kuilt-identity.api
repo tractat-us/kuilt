@@ -976,6 +976,8 @@ public final class us/tractat/kuilt/identity/PersonaStore {
 
 public final class us/tractat/kuilt/identity/PersonaStore$Companion {
 	public final fun getDEFAULT_STORE_KEY-V7ECK2g ()Ljava/lang/String;
+	public final fun open-iGmplnY (Lus/tractat/kuilt/store/DurableStore;Lus/tractat/kuilt/identity/DeviceKeyStore;Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public static synthetic fun open-iGmplnY$default (Lus/tractat/kuilt/identity/PersonaStore$Companion;Lus/tractat/kuilt/store/DurableStore;Lus/tractat/kuilt/identity/DeviceKeyStore;Ljava/lang/String;Lkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
 	public final fun open-rVpY90I (Lus/tractat/kuilt/store/DurableStore;Lus/tractat/kuilt/identity/DeviceKeyStore;Lus/tractat/kuilt/identity/KeyScheme;Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public static synthetic fun open-rVpY90I$default (Lus/tractat/kuilt/identity/PersonaStore$Companion;Lus/tractat/kuilt/store/DurableStore;Lus/tractat/kuilt/identity/DeviceKeyStore;Lus/tractat/kuilt/identity/KeyScheme;Ljava/lang/String;Lkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
 }
