@@ -149,8 +149,8 @@ loopback interface unless you hand it a wider fabric. That loopback case *is* th
 iOS-simulator and CI story: the app hosts on the device's own loopback, your test
 joins on the same machine, and `pull()` hands back the log the simulator just
 produced. Reach a real phone by changing only the `Loom` you pass — to mDNS +
-WebSocket on the same Wi-Fi, or Apple Multipeer over Bluetooth with no network at
-all. Nothing else changes.
+WebSocket on the same Wi-Fi, or Network.framework (`appleNwLoom`) between Apple
+devices with no shared Wi-Fi at all. Nothing else changes.
 
 ## In a test or CI job
 

@@ -62,9 +62,9 @@ fun capability(): TransportCapability   // roles + availability
 
   A fabric that is genuinely *absent* on a platform — no class to construct at
   all — simply is not on the classpath. That is different from a fabric that
-  ships a placeholder you *can* construct: Apple's Multipeer does exactly that
-  on Android and in the browser, so you really do hold one there, and it
-  answers `Unavailable` rather than pretending.
+  ships a placeholder you *can* construct: `kuilt-nw` does exactly that on a
+  desktop JVM that cannot load its macOS library, so you really do hold one
+  there, and it answers `Unavailable` rather than pretending.
 
 `availability()` is a convenience shortcut for the availability half of
 `capability()`; fabric authors override `capability()`, never `availability()`.
@@ -130,7 +130,7 @@ Sending peers leave `sender` null and `sequence` zero. The receiving `Seam` stam
 
 ### No client/server split
 
-A 2-peer WebSocket connection is the degenerate `peers.size == 2` case of the symmetric model. This is why the WebSocket fabric and an N-peer Multipeer mesh share one contract.
+A 2-peer WebSocket connection is the degenerate `peers.size == 2` case of the symmetric model. This is why the WebSocket fabric and an N-peer Network.framework mesh share one contract.
 
 ### `close()` is idempotent
 

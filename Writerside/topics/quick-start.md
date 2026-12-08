@@ -12,7 +12,7 @@ app, then choose how real devices will connect.
 
 Three things to notice:
 
-1. **`InMemoryLoom` uses one shared instance for both `host` and `join`.** Both seams share one in-memory mesh. Radio-based fabrics (Nearby, Multipeer) work the same way.
+1. **`InMemoryLoom` uses one shared instance for both `host` and `join`.** Both seams share one in-memory mesh. Radio-based fabrics such as Nearby work the same way.
 2. **Collect `incoming` once.** All frames for a peer arrive on one `Flow<Swatch>`. Collect it in one coroutine; if multiple parts of your app need the frames, wrap it with `shareIn`.
 3. **`sender` and `sequence` are set when a frame is received.** The sender leaves `sender` as null and `sequence` as zero; the receiving `Seam` fills them in.
 

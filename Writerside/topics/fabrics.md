@@ -90,8 +90,6 @@ mesh).
   the key becomes the shared secret that encrypts the link, and a session
   opened without one is refused. → [Nearby Apple devices](nw.md)
 - **`kuilt-nearby`** (Android) — Google Nearby Connections.
-- **`kuilt-multipeer`** (iOS/macOS) — Apple Multipeer Connectivity. Superseded
-  by `kuilt-nw`; prefer that for new code.
 
 `kuilt-webrtc` (wasmJs) provides a WebRTC data-channel fabric. WebRTC sessions
 need signaling, but that stays inside the fabric implementation — callers only

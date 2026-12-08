@@ -197,8 +197,7 @@ Three more limits, said plainly:
   network's advertised name, Bluetooth identifiers or timing. The id a device uses on the
   connection itself is no giveaway: each persona works out its own for each room from its key, the
   same every visit, so two personas on one phone show a host two strangers. That holds on every
-  fabric but Multipeer, which shows the device's own id whatever the room asks for (#4187). An app
-  that hands rooms an id of its own, though, links every persona it hands that id to.
+  fabric. An app that hands rooms an id of its own, though, links every persona it hands that id to.
 - **A keyed hub sees one key per persona.** Some hubs admit a link only under the key it proved.
   An app that says its hub is one of those (`KtorHubLinkLoom(keyedHub = true)`) has each room put
   its per-room id after the persona's key on this device, `<key>/kp-…`. On a mesh hub every spoke

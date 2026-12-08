@@ -83,7 +83,7 @@ There are three separate ways this happens:
 - **Departed phones linger.** Some discovery sources only ever *add*; a phone that
   walked out is still in the list. Pick it and you dial something that isn't there.
 - **The same phone has two names.** Discovered over Bonjour it has one identifier,
-  over Multipeer another. Merge two sources into one list and "lowest id" isn't
+  over a second discovery source another. Merge two sources into one list and "lowest id" isn't
   even a well-defined question — two phones with a *perfect* view still disagree.
 
 Connecting first makes all three go away, which is why `electLobby` is the answer
