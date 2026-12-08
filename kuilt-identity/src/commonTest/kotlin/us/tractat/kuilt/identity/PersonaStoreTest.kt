@@ -72,6 +72,23 @@ class PersonaStoreTest {
         )
     }
 
+    /**
+     * The open that takes no scheme (#4164) checks in the key store's own: these keys are on a fake
+     * scheme, whose signatures never verify as P-256, so an open that fell back to [KeyScheme.P256]
+     * would refuse the mint's own inception.
+     */
+    @Test
+    fun openWithoutASchemeChecksInTheKeyStoresScheme() = runTest {
+        val minted = PersonaStore.open(durable, keys).mintOne()
+        val reopened = PersonaStore.open(durable, keys).personas()
+        val elsewhere = PersonaStore.open(durable, keys, StoreKey("kuilt.identity.personas.elsewhere")).personas()
+        assertAll(
+            { assertEquals(scheme, keys.keyScheme, "the rig's key store is on the fake scheme, not P-256") },
+            { assertEquals(listOf(minted.id), reopened.map { it.id }) },
+            { assertEquals(emptyList(), elsewhere, "the store key still picks the store") },
+        )
+    }
+
     @Test
     fun twoMintsAreTwoPersonasWithDistinctHandles() = runTest {
         val store = open()
