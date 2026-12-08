@@ -252,6 +252,12 @@ sealed interface us.tractat.kuilt.identity/DelegationVerdict { // us.tractat.kui
         final fun toString(): kotlin/String // us.tractat.kuilt.identity/DelegationVerdict.Retired.toString|toString(){}[0]
     }
 
+    final object Revoked : us.tractat.kuilt.identity/DelegationVerdict { // us.tractat.kuilt.identity/DelegationVerdict.Revoked|null[0]
+        final fun equals(kotlin/Any?): kotlin/Boolean // us.tractat.kuilt.identity/DelegationVerdict.Revoked.equals|equals(kotlin.Any?){}[0]
+        final fun hashCode(): kotlin/Int // us.tractat.kuilt.identity/DelegationVerdict.Revoked.hashCode|hashCode(){}[0]
+        final fun toString(): kotlin/String // us.tractat.kuilt.identity/DelegationVerdict.Revoked.toString|toString(){}[0]
+    }
+
     final object SignerNotValid : us.tractat.kuilt.identity/DelegationVerdict { // us.tractat.kuilt.identity/DelegationVerdict.SignerNotValid|null[0]
         final fun equals(kotlin/Any?): kotlin/Boolean // us.tractat.kuilt.identity/DelegationVerdict.SignerNotValid.equals|equals(kotlin.Any?){}[0]
         final fun hashCode(): kotlin/Int // us.tractat.kuilt.identity/DelegationVerdict.SignerNotValid.hashCode|hashCode(){}[0]
@@ -526,6 +532,56 @@ sealed interface us.tractat.kuilt.identity/GrantVerdict { // us.tractat.kuilt.id
         final fun equals(kotlin/Any?): kotlin/Boolean // us.tractat.kuilt.identity/GrantVerdict.WrongSubject.equals|equals(kotlin.Any?){}[0]
         final fun hashCode(): kotlin/Int // us.tractat.kuilt.identity/GrantVerdict.WrongSubject.hashCode|hashCode(){}[0]
         final fun toString(): kotlin/String // us.tractat.kuilt.identity/GrantVerdict.WrongSubject.toString|toString(){}[0]
+    }
+}
+
+sealed interface us.tractat.kuilt.identity/HearOutcome { // us.tractat.kuilt.identity/HearOutcome|null[0]
+    final object BadSignature : us.tractat.kuilt.identity/HearOutcome { // us.tractat.kuilt.identity/HearOutcome.BadSignature|null[0]
+        final fun equals(kotlin/Any?): kotlin/Boolean // us.tractat.kuilt.identity/HearOutcome.BadSignature.equals|equals(kotlin.Any?){}[0]
+        final fun hashCode(): kotlin/Int // us.tractat.kuilt.identity/HearOutcome.BadSignature.hashCode|hashCode(){}[0]
+        final fun toString(): kotlin/String // us.tractat.kuilt.identity/HearOutcome.BadSignature.toString|toString(){}[0]
+    }
+
+    final object Heard : us.tractat.kuilt.identity/HearOutcome { // us.tractat.kuilt.identity/HearOutcome.Heard|null[0]
+        final fun equals(kotlin/Any?): kotlin/Boolean // us.tractat.kuilt.identity/HearOutcome.Heard.equals|equals(kotlin.Any?){}[0]
+        final fun hashCode(): kotlin/Int // us.tractat.kuilt.identity/HearOutcome.Heard.hashCode|hashCode(){}[0]
+        final fun toString(): kotlin/String // us.tractat.kuilt.identity/HearOutcome.Heard.toString|toString(){}[0]
+    }
+
+    final object Malformed : us.tractat.kuilt.identity/HearOutcome { // us.tractat.kuilt.identity/HearOutcome.Malformed|null[0]
+        final fun equals(kotlin/Any?): kotlin/Boolean // us.tractat.kuilt.identity/HearOutcome.Malformed.equals|equals(kotlin.Any?){}[0]
+        final fun hashCode(): kotlin/Int // us.tractat.kuilt.identity/HearOutcome.Malformed.hashCode|hashCode(){}[0]
+        final fun toString(): kotlin/String // us.tractat.kuilt.identity/HearOutcome.Malformed.toString|toString(){}[0]
+    }
+
+    final object Merged : us.tractat.kuilt.identity/HearOutcome { // us.tractat.kuilt.identity/HearOutcome.Merged|null[0]
+        final fun equals(kotlin/Any?): kotlin/Boolean // us.tractat.kuilt.identity/HearOutcome.Merged.equals|equals(kotlin.Any?){}[0]
+        final fun hashCode(): kotlin/Int // us.tractat.kuilt.identity/HearOutcome.Merged.hashCode|hashCode(){}[0]
+        final fun toString(): kotlin/String // us.tractat.kuilt.identity/HearOutcome.Merged.toString|toString(){}[0]
+    }
+
+    final object NotCached : us.tractat.kuilt.identity/HearOutcome { // us.tractat.kuilt.identity/HearOutcome.NotCached|null[0]
+        final fun equals(kotlin/Any?): kotlin/Boolean // us.tractat.kuilt.identity/HearOutcome.NotCached.equals|equals(kotlin.Any?){}[0]
+        final fun hashCode(): kotlin/Int // us.tractat.kuilt.identity/HearOutcome.NotCached.hashCode|hashCode(){}[0]
+        final fun toString(): kotlin/String // us.tractat.kuilt.identity/HearOutcome.NotCached.toString|toString(){}[0]
+    }
+
+    final object SignerNotValid : us.tractat.kuilt.identity/HearOutcome { // us.tractat.kuilt.identity/HearOutcome.SignerNotValid|null[0]
+        final fun equals(kotlin/Any?): kotlin/Boolean // us.tractat.kuilt.identity/HearOutcome.SignerNotValid.equals|equals(kotlin.Any?){}[0]
+        final fun hashCode(): kotlin/Int // us.tractat.kuilt.identity/HearOutcome.SignerNotValid.hashCode|hashCode(){}[0]
+        final fun toString(): kotlin/String // us.tractat.kuilt.identity/HearOutcome.SignerNotValid.toString|toString(){}[0]
+    }
+
+    final object TooLarge : us.tractat.kuilt.identity/HearOutcome { // us.tractat.kuilt.identity/HearOutcome.TooLarge|null[0]
+        final fun equals(kotlin/Any?): kotlin/Boolean // us.tractat.kuilt.identity/HearOutcome.TooLarge.equals|equals(kotlin.Any?){}[0]
+        final fun hashCode(): kotlin/Int // us.tractat.kuilt.identity/HearOutcome.TooLarge.hashCode|hashCode(){}[0]
+        final fun toString(): kotlin/String // us.tractat.kuilt.identity/HearOutcome.TooLarge.toString|toString(){}[0]
+    }
+
+    final object Unreadable : us.tractat.kuilt.identity/HearOutcome { // us.tractat.kuilt.identity/HearOutcome.Unreadable|null[0]
+        final fun equals(kotlin/Any?): kotlin/Boolean // us.tractat.kuilt.identity/HearOutcome.Unreadable.equals|equals(kotlin.Any?){}[0]
+        final fun hashCode(): kotlin/Int // us.tractat.kuilt.identity/HearOutcome.Unreadable.hashCode|hashCode(){}[0]
+        final fun toString(): kotlin/String // us.tractat.kuilt.identity/HearOutcome.Unreadable.toString|toString(){}[0]
     }
 }
 
@@ -1261,8 +1317,9 @@ final class us.tractat.kuilt.identity/PersonaCache { // us.tractat.kuilt.identit
     final fun checksSignaturesLike(us.tractat.kuilt.identity/KeyScheme): kotlin/Boolean // us.tractat.kuilt.identity/PersonaCache.checksSignaturesLike|checksSignaturesLike(us.tractat.kuilt.identity.KeyScheme){}[0]
     final fun graph(us.tractat.kuilt.identity/PersonaId): us.tractat.kuilt.identity/PersonaGraph? // us.tractat.kuilt.identity/PersonaCache.graph|graph(us.tractat.kuilt.identity.PersonaId){}[0]
     final fun isRetired(us.tractat.kuilt.identity/PersonaId): kotlin/Boolean // us.tractat.kuilt.identity/PersonaCache.isRetired|isRetired(us.tractat.kuilt.identity.PersonaId){}[0]
+    final suspend fun hear(kotlin/ByteArray, us.tractat.kuilt.identity/GrantPresenter.PersonaKey?, kotlin.collections/Collection<us.tractat.kuilt.identity/PersonaStatement>): us.tractat.kuilt.identity/HearOutcome // us.tractat.kuilt.identity/PersonaCache.hear|hear(kotlin.ByteArray;us.tractat.kuilt.identity.GrantPresenter.PersonaKey?;kotlin.collections.Collection<us.tractat.kuilt.identity.PersonaStatement>){}[0]
     final suspend fun merge(us.tractat.kuilt.identity/PersonaId, kotlin.collections/Collection<us.tractat.kuilt.identity/PersonaStatement>, kotlin/Boolean, kotlin/Long): us.tractat.kuilt.identity/PersonaMerge? // us.tractat.kuilt.identity/PersonaCache.merge|merge(us.tractat.kuilt.identity.PersonaId;kotlin.collections.Collection<us.tractat.kuilt.identity.PersonaStatement>;kotlin.Boolean;kotlin.Long){}[0]
-    final suspend fun recordDelegationFrom(us.tractat.kuilt.identity/PersonaId, kotlin/Long) // us.tractat.kuilt.identity/PersonaCache.recordDelegationFrom|recordDelegationFrom(us.tractat.kuilt.identity.PersonaId;kotlin.Long){}[0]
+    final suspend fun recordDelegationFrom(us.tractat.kuilt.identity/PersonaId, kotlin/Long, kotlin/Long) // us.tractat.kuilt.identity/PersonaCache.recordDelegationFrom|recordDelegationFrom(us.tractat.kuilt.identity.PersonaId;kotlin.Long;kotlin.Long){}[0]
     final suspend fun recordPassIssuedTo(us.tractat.kuilt.identity/PersonaId, kotlin/Long) // us.tractat.kuilt.identity/PersonaCache.recordPassIssuedTo|recordPassIssuedTo(us.tractat.kuilt.identity.PersonaId;kotlin.Long){}[0]
 
     final object Companion { // us.tractat.kuilt.identity/PersonaCache.Companion|null[0]
@@ -1386,6 +1443,7 @@ final class us.tractat.kuilt.identity/PersonaStore { // us.tractat.kuilt.identit
     final fun tombstone(us.tractat.kuilt.identity/PersonaId): us.tractat.kuilt.identity/PersonaGraph? // us.tractat.kuilt.identity/PersonaStore.tombstone|tombstone(us.tractat.kuilt.identity.PersonaId){}[0]
     final suspend fun adopt(us.tractat.kuilt.identity/PersonaDeviceKey, us.tractat.kuilt.identity/PersonaGraph): us.tractat.kuilt.identity/StoredPersona? // us.tractat.kuilt.identity/PersonaStore.adopt|adopt(us.tractat.kuilt.identity.PersonaDeviceKey;us.tractat.kuilt.identity.PersonaGraph){}[0]
     final suspend fun delegate(us.tractat.kuilt.identity/PersonaDeviceKey, us.tractat.kuilt.identity/DelegationRequest, kotlin.time/Clock = ..., us.tractat.kuilt.identity/DelegationApprover): us.tractat.kuilt.identity/DelegationOutcome // us.tractat.kuilt.identity/PersonaStore.delegate|delegate(us.tractat.kuilt.identity.PersonaDeviceKey;us.tractat.kuilt.identity.DelegationRequest;kotlin.time.Clock;us.tractat.kuilt.identity.DelegationApprover){}[0]
+    final suspend fun delegateUntilRevoked(us.tractat.kuilt.identity/PersonaDeviceKey, us.tractat.kuilt.identity/DelegationRequest, kotlin.time/Clock = ..., us.tractat.kuilt.identity/DelegationApprover): us.tractat.kuilt.identity/DelegationOutcome // us.tractat.kuilt.identity/PersonaStore.delegateUntilRevoked|delegateUntilRevoked(us.tractat.kuilt.identity.PersonaDeviceKey;us.tractat.kuilt.identity.DelegationRequest;kotlin.time.Clock;us.tractat.kuilt.identity.DelegationApprover){}[0]
     final suspend fun endorse(us.tractat.kuilt.identity/PersonaId, us.tractat.kuilt.identity/PersonaDeviceKey, us.tractat.kuilt.identity/DidKey, us.tractat.kuilt.identity/PersonaSealingKey, us.tractat.kuilt.identity/DeviceRank): us.tractat.kuilt.identity/PersonaWrite<us.tractat.kuilt.identity/Endorsement> // us.tractat.kuilt.identity/PersonaStore.endorse|endorse(us.tractat.kuilt.identity.PersonaId;us.tractat.kuilt.identity.PersonaDeviceKey;us.tractat.kuilt.identity.DidKey;us.tractat.kuilt.identity.PersonaSealingKey;us.tractat.kuilt.identity.DeviceRank){}[0]
     final suspend fun endorseAsRecovery(us.tractat.kuilt.identity/PersonaId, us.tractat.kuilt.identity/StatementSigner, us.tractat.kuilt.identity/DidKey, us.tractat.kuilt.identity/PersonaSealingKey, us.tractat.kuilt.identity/DeviceRank): us.tractat.kuilt.identity/PersonaWrite<us.tractat.kuilt.identity/Endorsement> // us.tractat.kuilt.identity/PersonaStore.endorseAsRecovery|endorseAsRecovery(us.tractat.kuilt.identity.PersonaId;us.tractat.kuilt.identity.StatementSigner;us.tractat.kuilt.identity.DidKey;us.tractat.kuilt.identity.PersonaSealingKey;us.tractat.kuilt.identity.DeviceRank){}[0]
     final suspend fun forget(us.tractat.kuilt.identity/PersonaId) // us.tractat.kuilt.identity/PersonaStore.forget|forget(us.tractat.kuilt.identity.PersonaId){}[0]
