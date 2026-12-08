@@ -796,6 +796,56 @@ final class us.tractat.kuilt.identity/ContextEntry { // us.tractat.kuilt.identit
     final fun toString(): kotlin/String // us.tractat.kuilt.identity/ContextEntry.toString|toString(){}[0]
 }
 
+final class us.tractat.kuilt.identity/DelegatedScope : kotlin/Comparable<us.tractat.kuilt.identity/DelegatedScope> { // us.tractat.kuilt.identity/DelegatedScope|null[0]
+    constructor <init>(kotlin/String) // us.tractat.kuilt.identity/DelegatedScope.<init>|<init>(kotlin.String){}[0]
+
+    final val value // us.tractat.kuilt.identity/DelegatedScope.value|{}value[0]
+        final fun <get-value>(): kotlin/String // us.tractat.kuilt.identity/DelegatedScope.value.<get-value>|<get-value>(){}[0]
+
+    final fun compareTo(us.tractat.kuilt.identity/DelegatedScope): kotlin/Int // us.tractat.kuilt.identity/DelegatedScope.compareTo|compareTo(us.tractat.kuilt.identity.DelegatedScope){}[0]
+    final fun equals(kotlin/Any?): kotlin/Boolean // us.tractat.kuilt.identity/DelegatedScope.equals|equals(kotlin.Any?){}[0]
+    final fun hashCode(): kotlin/Int // us.tractat.kuilt.identity/DelegatedScope.hashCode|hashCode(){}[0]
+    final fun toString(): kotlin/String // us.tractat.kuilt.identity/DelegatedScope.toString|toString(){}[0]
+
+    final object Companion { // us.tractat.kuilt.identity/DelegatedScope.Companion|null[0]
+        final const val MAX_BYTES // us.tractat.kuilt.identity/DelegatedScope.Companion.MAX_BYTES|{}MAX_BYTES[0]
+            final fun <get-MAX_BYTES>(): kotlin/Int // us.tractat.kuilt.identity/DelegatedScope.Companion.MAX_BYTES.<get-MAX_BYTES>|<get-MAX_BYTES>(){}[0]
+        final const val RESERVED_PREFIX // us.tractat.kuilt.identity/DelegatedScope.Companion.RESERVED_PREFIX|{}RESERVED_PREFIX[0]
+            final fun <get-RESERVED_PREFIX>(): kotlin/String // us.tractat.kuilt.identity/DelegatedScope.Companion.RESERVED_PREFIX.<get-RESERVED_PREFIX>|<get-RESERVED_PREFIX>(){}[0]
+    }
+}
+
+final class us.tractat.kuilt.identity/Delegation { // us.tractat.kuilt.identity/Delegation|null[0]
+    final val id // us.tractat.kuilt.identity/Delegation.id|{}id[0]
+        final fun <get-id>(): kotlin/ByteArray // us.tractat.kuilt.identity/Delegation.id.<get-id>|<get-id>(){}[0]
+    final val issuedAt // us.tractat.kuilt.identity/Delegation.issuedAt|{}issuedAt[0]
+        final fun <get-issuedAt>(): kotlin/Long // us.tractat.kuilt.identity/Delegation.issuedAt.<get-issuedAt>|<get-issuedAt>(){}[0]
+    final val issuer // us.tractat.kuilt.identity/Delegation.issuer|{}issuer[0]
+        final fun <get-issuer>(): us.tractat.kuilt.identity/GrantAuthority.Persona // us.tractat.kuilt.identity/Delegation.issuer.<get-issuer>|<get-issuer>(){}[0]
+    final val notAfter // us.tractat.kuilt.identity/Delegation.notAfter|{}notAfter[0]
+        final fun <get-notAfter>(): kotlin/Long // us.tractat.kuilt.identity/Delegation.notAfter.<get-notAfter>|<get-notAfter>(){}[0]
+    final val scopes // us.tractat.kuilt.identity/Delegation.scopes|{}scopes[0]
+        final fun <get-scopes>(): kotlin.collections/Set<us.tractat.kuilt.identity/DelegatedScope> // us.tractat.kuilt.identity/Delegation.scopes.<get-scopes>|<get-scopes>(){}[0]
+    final val subject // us.tractat.kuilt.identity/Delegation.subject|{}subject[0]
+        final fun <get-subject>(): us.tractat.kuilt.identity/GrantSubject.Persona // us.tractat.kuilt.identity/Delegation.subject.<get-subject>|<get-subject>(){}[0]
+    final val wire // us.tractat.kuilt.identity/Delegation.wire|{}wire[0]
+        final fun <get-wire>(): kotlin/ByteArray // us.tractat.kuilt.identity/Delegation.wire.<get-wire>|<get-wire>(){}[0]
+
+    final fun equals(kotlin/Any?): kotlin/Boolean // us.tractat.kuilt.identity/Delegation.equals|equals(kotlin.Any?){}[0]
+    final fun hashCode(): kotlin/Int // us.tractat.kuilt.identity/Delegation.hashCode|hashCode(){}[0]
+    final fun toString(): kotlin/String // us.tractat.kuilt.identity/Delegation.toString|toString(){}[0]
+    final suspend fun isSignedByIssuer(): kotlin/Boolean // us.tractat.kuilt.identity/Delegation.isSignedByIssuer|isSignedByIssuer(){}[0]
+
+    final object Companion { // us.tractat.kuilt.identity/Delegation.Companion|null[0]
+        final const val MAX_SCOPES // us.tractat.kuilt.identity/Delegation.Companion.MAX_SCOPES|{}MAX_SCOPES[0]
+            final fun <get-MAX_SCOPES>(): kotlin/Int // us.tractat.kuilt.identity/Delegation.Companion.MAX_SCOPES.<get-MAX_SCOPES>|<get-MAX_SCOPES>(){}[0]
+        final const val MAX_UNHEARD_LIFETIME_MILLIS // us.tractat.kuilt.identity/Delegation.Companion.MAX_UNHEARD_LIFETIME_MILLIS|{}MAX_UNHEARD_LIFETIME_MILLIS[0]
+            final fun <get-MAX_UNHEARD_LIFETIME_MILLIS>(): kotlin/Long // us.tractat.kuilt.identity/Delegation.Companion.MAX_UNHEARD_LIFETIME_MILLIS.<get-MAX_UNHEARD_LIFETIME_MILLIS>|<get-MAX_UNHEARD_LIFETIME_MILLIS>(){}[0]
+
+        final fun decode(kotlin/ByteArray): us.tractat.kuilt.identity/Delegation? // us.tractat.kuilt.identity/Delegation.Companion.decode|decode(kotlin.ByteArray){}[0]
+    }
+}
+
 final class us.tractat.kuilt.identity/DeviceProof { // us.tractat.kuilt.identity/DeviceProof|null[0]
     final val audience // us.tractat.kuilt.identity/DeviceProof.audience|{}audience[0]
         final fun <get-audience>(): kotlin/String // us.tractat.kuilt.identity/DeviceProof.audience.<get-audience>|<get-audience>(){}[0]
