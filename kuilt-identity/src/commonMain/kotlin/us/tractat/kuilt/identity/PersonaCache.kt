@@ -216,10 +216,32 @@ public class PersonaCache private constructor(
      * On a cache from [open], returns once the pass is written, and a write that throws leaves it
      * unrecorded, so calling again records and writes it, as [merge] does.
      */
-    public suspend fun recordPassIssuedTo(persona: PersonaId, notAfter: Long) {
+    public suspend fun recordPassIssuedTo(persona: PersonaId, notAfter: Long): Unit = pin(persona, notAfter)
+
+    /**
+     * Records that this verifier found a [Delegation] from [person] valid, good until [notAfter] (its
+     * [Delegation.notAfter], or [Grant.NO_EXPIRY]), so news about [person] is kept while that
+     * delegation may come back: [DelegationTrust] reads this cache for the person's revocations and
+     * retirement.
+     *
+     * The pin is a pass's ([recordPassIssuedTo]), and the two share one record per persona, the later
+     * `notAfter` of either. While it holds, a [merge] with `presenterAdmitted = false` starts [person]'s
+     * entry from the inception among its statements and keeps only the revocations and retirements
+     * that stand, with the statements they name: the person's full graph never takes space here, since
+     * the path to the signing key comes with every presentation. It lapses once [notAfter] has run out
+     * by [GrantTrust.CLOCK_SKEW_ALLOWANCE_MILLIS] at a [merge]'s `now`. A delegation with no expiry
+     * pins [person] for good, and counts against `revocationCap` as a pass with no expiry does.
+     *
+     * On a cache from [open], returns once the pin is written, and a write that throws leaves it
+     * unrecorded, so calling again records and writes it.
+     */
+    public suspend fun recordDelegationFrom(person: PersonaId, notAfter: Long): Unit = pin(person, notAfter)
+
+    /** Pins [persona] until [notAfter], unless it is already pinned at least as long. */
+    private suspend fun pin(persona: PersonaId, notAfter: Long) {
         changes.withLock {
             val before = lock.withLock { state }
-            // A pass with no expiry pins its entry for good, so recording one can reach the cap.
+            // A pin with no expiry keeps its entry for good, so recording one can reach the cap.
             val held = before.passes[persona]
             if (held == null || notAfter > held) commitAlerting(before, State(before.entries, before.passes + (persona to notAfter), before.evicted))
         }

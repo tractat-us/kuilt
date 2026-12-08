@@ -1,0 +1,120 @@
+@file:OptIn(TestOnlyKeyScheme::class)
+
+package us.tractat.kuilt.identity
+
+import kotlinx.coroutines.test.runTest
+import us.tractat.kuilt.identity.Graphs.device
+import us.tractat.kuilt.identity.Graphs.endorse
+import us.tractat.kuilt.identity.Graphs.incept
+import us.tractat.kuilt.identity.Graphs.key
+import us.tractat.kuilt.identity.Graphs.revoke
+import us.tractat.kuilt.identity.Graphs.scheme
+import us.tractat.kuilt.identity.test.TestOnlyKeyScheme
+import us.tractat.kuilt.store.InMemoryDurableStore
+import us.tractat.kuilt.test.assertAll
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+/**
+ * [PersonaCache.recordDelegationFrom]: a verifier that found a delegation valid pins its person, so
+ * news about the person merged by anyone is kept while the delegation may come back, and only the
+ * news (personas spec § *Phase 3*, *What the verifier caches*). Every arm that shows a pin keeping
+ * something shows, in the same run, the same merge keeping nothing without it.
+ */
+class PersonaCacheDelegationPinTest {
+    private val o = key(1)
+    private val a = key(2)
+    private val b = key(3)
+
+    private class Person(val inception: Inception, val oa: Endorsement, val ob: Endorsement, val revokeB: Revocation) {
+        val persona: PersonaId get() = inception.persona
+    }
+
+    private suspend fun person(): Person {
+        val inception = incept(1)
+        val oa = endorse(inception.persona, o, device(o, inception), a.id)
+        val ob = endorse(inception.persona, o, device(o, oa), b.id)
+        val revokeB = revoke(inception.persona, o, device(o, ob), b.id)
+        return Person(inception, oa, ob, revokeB)
+    }
+
+    @Test
+    fun aPinnedPersonKeepsItsRevocationsFromAnyone() = runTest {
+        val h = person()
+        val unpinned = PersonaCache.inMemory(bound = 8, scheme)
+        val pinned = PersonaCache.inMemory(bound = 8, scheme).apply { recordDelegationFrom(h.persona, NOT_AFTER) }
+        val news = listOf(h.inception, h.oa, h.ob, h.revokeB)
+        val without = unpinned.merge(h.persona, news, presenterAdmitted = false, now = NOW)
+        val with = assertNotNull(pinned.merge(h.persona, news, presenterAdmitted = false, now = NOW), "the pin starts the entry")
+        assertAll(
+            { assertNull(without, "control: no pin, nothing about a stranger is kept") },
+            { assertTrue(h.revokeB.hash in with.graph.statements.map { it.hash }, "the revocation is kept") },
+            { assertFalse(with.graph.isValid(b.id), "and counts: B no longer speaks for the person here") },
+        )
+    }
+
+    @Test
+    fun aPinKeepsTheNewsAndNeverTheRest() = runTest {
+        // An endorsement no revocation names is not news: the person's full graph never takes space here.
+        val h = person()
+        val cache = PersonaCache.inMemory(bound = 8, scheme).apply { recordDelegationFrom(h.persona, NOT_AFTER) }
+        val merge = assertNotNull(cache.merge(h.persona, listOf(h.inception, h.oa), presenterAdmitted = false, now = NOW))
+        assertAll(
+            { assertEquals(listOf(h.inception.hash), merge.graph.statements.map { it.hash }, "the inception alone is stored") },
+            { assertTrue(h.oa.hash in merge.refused.map { it.hash }, "the endorsement is refused") },
+        )
+    }
+
+    @Test
+    fun aPinLapsesOnceTheDelegationHasRunOutByTheSkewAllowance() = runTest {
+        val h = person()
+        val news = listOf(h.inception, h.oa, h.ob, h.revokeB)
+        val atTheEdge = PersonaCache.inMemory(bound = 8, scheme).apply { recordDelegationFrom(h.persona, NOT_AFTER) }
+        val past = PersonaCache.inMemory(bound = 8, scheme).apply { recordDelegationFrom(h.persona, NOT_AFTER) }
+        val kept = atTheEdge.merge(h.persona, news, presenterAdmitted = false, now = NOT_AFTER + GrantTrust.CLOCK_SKEW_ALLOWANCE_MILLIS - 1)
+        val lapsed = past.merge(h.persona, news, presenterAdmitted = false, now = NOT_AFTER + GrantTrust.CLOCK_SKEW_ALLOWANCE_MILLIS)
+        assertAll(
+            { assertNotNull(kept, "control: within the allowance the pin holds") },
+            { assertNull(lapsed, "run out by the allowance, the pin keeps nothing") },
+        )
+    }
+
+    @Test
+    fun aDelegationWithNoExpiryCountsAgainstTheCap() = runTest {
+        // The cap counts entries, so each pinned person gets one: its inception, with no news that pins it.
+        val h = person()
+        val short = PersonaCache.inMemory(bound = 8, scheme, revocationCap = 1).apply { recordDelegationFrom(h.persona, NOT_AFTER) }
+        val forGood = PersonaCache.inMemory(bound = 8, scheme, revocationCap = 1).apply { recordDelegationFrom(h.persona, Grant.NO_EXPIRY) }
+        assertNotNull(short.merge(h.persona, listOf(h.inception), presenterAdmitted = false, now = NOW), "rig: the short pin starts an entry")
+        assertNotNull(forGood.merge(h.persona, listOf(h.inception), presenterAdmitted = false, now = NOW), "rig: so does the one with no expiry")
+        assertAll(
+            { assertEquals(0, short.revocationCapAlerts, "control: a pin that lapses is not counted") },
+            { assertEquals(1, forGood.revocationCapAlerts, "a pin with no expiry is kept for good, and counted") },
+        )
+    }
+
+    @Test
+    fun aPinSurvivesReopeningTheStore() = runTest {
+        val h = person()
+        val store = InMemoryDurableStore()
+        PersonaCache.open(store, bound = 8, scheme).recordDelegationFrom(h.persona, NOT_AFTER)
+        val reopened = PersonaCache.open(store, bound = 8, scheme)
+        val fresh = PersonaCache.open(InMemoryDurableStore(), bound = 8, scheme)
+        val news = listOf(h.inception, h.oa, h.ob, h.revokeB)
+        val kept = reopened.merge(h.persona, news, presenterAdmitted = false, now = NOW)
+        val none = fresh.merge(h.persona, news, presenterAdmitted = false, now = NOW)
+        assertAll(
+            { assertNotNull(kept, "the reopened cache still holds the pin") },
+            { assertNull(none, "control: an empty store holds none") },
+        )
+    }
+
+    private companion object {
+        const val NOW = 1_700_000_000_000L
+        const val NOT_AFTER = NOW + 3_600_000L
+    }
+}

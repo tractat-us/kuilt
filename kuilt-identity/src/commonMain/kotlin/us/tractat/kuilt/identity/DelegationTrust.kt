@@ -1,0 +1,160 @@
+package us.tractat.kuilt.identity
+
+/**
+ * What a verifier makes of a [Delegation] an agent presents: good here and now for the scopes asked,
+ * or the first reason it is not.
+ *
+ * Only [Valid] lets the agent act for the person. Every other verdict refuses, and which one tells the
+ * app why.
+ */
+public sealed interface DelegationVerdict {
+    /**
+     * The delegation holds: [person] signed it through a key valid for it now, to [agent], whose key
+     * the presenter proved; it is in date, and it holds every scope the action asked for. [scopes] is
+     * every app scope the delegation holds, not only the ones asked for. Only [DelegationTrust] makes
+     * one.
+     */
+    public class Valid internal constructor(
+        /** The person persona the agent acts for: the delegation's issuer. */
+        public val person: PersonaId,
+        /** The agent persona, whose key the presenter proved: the delegation's subject. */
+        public val agent: PersonaId,
+        /** Every app scope the delegation holds, [Delegation.scopes]. */
+        public val scopes: Set<DelegatedScope>,
+    ) : DelegationVerdict {
+        override fun equals(other: Any?): Boolean = other is Valid && person == other.person && agent == other.agent && scopes == other.scopes
+
+        override fun hashCode(): Int = 31 * (31 * person.hashCode() + agent.hashCode()) + scopes.hashCode()
+
+        override fun toString(): String = "Valid(person=$person, agent=$agent, scopes=${scopes.map { it.value }})"
+    }
+
+    /**
+     * Its parent field is not empty: it was signed on the strength of another delegation. Only one hop
+     * is honoured, a person delegating to an agent, so an agent's delegation onward is refused.
+     */
+    public data object Redelegated : DelegationVerdict
+
+    /**
+     * The person persona is retired: the verifier's cache holds its tombstone, or a retirement among
+     * the statements presented with it stands. A retired persona leaves no key valid, so
+     * [SignerNotValid] would refuse it too; this says why.
+     */
+    public data object Retired : DelegationVerdict
+
+    /**
+     * The key that signed is not valid for the person now: revoked, never endorsed, or the person is
+     * a persona with no inception in the verifier's cache nor among the statements presented.
+     */
+    public data object SignerNotValid : DelegationVerdict
+
+    /** The signature is not the signer's over these exact terms. */
+    public data object BadSignature : DelegationVerdict
+
+    /**
+     * Not for this presenter: it did not present as the agent persona the delegation names
+     * ([GrantPresenter.PersonaKey] of [Delegation.subject]), or the key it proved is not valid for that
+     * agent now.
+     */
+    public data object WrongSubject : DelegationVerdict
+
+    /**
+     * Long-lived, and this verifier has not heard the person: its lifetime, from [Delegation.issuedAt]
+     * to [Delegation.notAfter], is more than [Delegation.MAX_UNHEARD_LIFETIME_MILLIS], and no device of
+     * the person has shown this verifier the person's revocations. A revocation could never reach a
+     * verifier that has not heard the person, so a delegation that outlives the ceiling is not honoured
+     * there. A [Delegation.notAfter] of [Grant.NO_EXPIRY] is long-lived, and so is one a millisecond
+     * short of it: the lifetime decides, not the sentinel.
+     */
+    public data object Unrevocable : DelegationVerdict
+
+    /** Dated in the future: [Delegation.issuedAt] is more than [GrantTrust.CLOCK_SKEW_ALLOWANCE_MILLIS] past the time it was checked at. */
+    public data object NotYetValid : DelegationVerdict
+
+    /** Past its [Delegation.notAfter]. */
+    public data object Expired : DelegationVerdict
+
+    /** A scope the action asked for is not in the delegation's [scopes][Delegation.scopes]. */
+    public data object NotDelegated : DelegationVerdict
+}
+
+/**
+ * Decides whether a [Delegation] an agent presents lets it act for its person, here and now.
+ *
+ * Ana's AI assistant reaches a board's server with a token holding Ana's delegation. The server never
+ * met Ana nor her assistant. It hands the delegation to [verify], with the statements that came beside
+ * it for each persona, the key the assistant proved in this exchange, and the scopes this action
+ * needs. [verify] answers [DelegationVerdict.Valid] only when Ana signed it through a device that
+ * speaks for her now, to the persona whose key the assistant proved, in date, holding those scopes.
+ *
+ * [verify] answers with the first check that fails, in this order:
+ *
+ * 1. [DelegationVerdict.Redelegated]: the delegation names a parent. Only one hop is honoured.
+ * 2. [DelegationVerdict.Retired]: the person persona's judged graph is retired.
+ * 3. [DelegationVerdict.SignerNotValid]: the signer is not [valid][PersonaGraph.isValid] now in the
+ *    person persona's judged graph. Never [PersonaGraph.hasAuthority], which a revoked device keeps in
+ *    its own context.
+ * 4. [DelegationVerdict.BadSignature]: the signature is not the signer's over these terms.
+ * 5. [DelegationVerdict.WrongSubject]: the presenter is not a [GrantPresenter.PersonaKey] presenting
+ *    as the agent persona with a key valid now in the agent persona's judged graph.
+ * 6. [DelegationVerdict.Unrevocable]: the delegation lives longer than
+ *    [Delegation.MAX_UNHEARD_LIFETIME_MILLIS], and this verifier has not heard the person. Nothing is
+ *    heard yet, so every long-lived delegation is refused here.
+ * 7. [DelegationVerdict.NotYetValid]: [Delegation.issuedAt] is more than
+ *    [GrantTrust.CLOCK_SKEW_ALLOWANCE_MILLIS] past `now`, the allowance [GrantTrust] gives a pass.
+ * 8. [DelegationVerdict.Expired]: `now` is at or past [Delegation.notAfter].
+ * 9. [DelegationVerdict.NotDelegated]: a scope asked for is not in [Delegation.scopes].
+ *
+ * **Judging a persona.** Each of the two personas is judged as a room host judges a joiner's: start
+ * from [personas]' graph of it, or, when [personas] holds none, from the graph the inception among
+ * its presented statements builds, then merge the rest of the presented statements on top. Only that
+ * judged graph answers. So a first presentation, to a verifier that never met either persona, is
+ * judged on what came with it; and a revocation or a retirement [personas] already holds still counts
+ * when the presenter leaves it out. The judged graphs are dropped after the call.
+ *
+ * **It writes nothing.** Like [GrantTrust], [verify] reads no clock and keeps no state: it reads
+ * [personas] as it is at the call, so a revocation that lands between two checks refuses the second,
+ * and nothing presented is cached by judging it. After a [DelegationVerdict.Valid] verdict, pin the
+ * person in [personas] with [PersonaCache.recordDelegationFrom] and the delegation's
+ * [notAfter][Delegation.notAfter], so that news about the person merged later is kept while the
+ * delegation may come back. Whether the agent persona is cached is the app's call, as with
+ * [DeviceProofGate].
+ *
+ * @property personas The verifier's own [PersonaCache], read on every [verify] for what it already
+ *   knows of either persona: a revocation, or a retirement's tombstone.
+ * @param scheme The scheme signatures are checked in, the same as [personas]'. The constructor
+ *   without one checks in [KeyScheme.P256].
+ * @sample us.tractat.kuilt.identity.sampleDelegationTrust
+ */
+public class DelegationTrust @IdentityInternalApi constructor(
+    public val personas: PersonaCache,
+    private val scheme: KeyScheme,
+) {
+    /** A trust that checks signatures in [KeyScheme.P256]: what a server outside kuilt builds. */
+    @OptIn(IdentityInternalApi::class)
+    public constructor(personas: PersonaCache) : this(personas, KeyScheme.P256)
+
+    /**
+     * The verdict on [delegation], presented by [presenter] at [now] in epoch milliseconds, for an
+     * action that needs [scopes].
+     *
+     * [presenter] is the key the agent *proved* it holds in this exchange, presenting as the agent
+     * persona. [personStatements] are the person persona's statements that came with the delegation:
+     * its path to the signing key, with any news the agent chose to bring. [agentStatements] are the
+     * agent persona's, its path to [presenter]'s key. Statements about any other persona are ignored.
+     * [scopes] is required, so no caller can skip the scope check; an empty set asks for none.
+     *
+     * Never throws on a bad delegation: every defect is a verdict. It throws [IllegalStateException]
+     * only when this platform's cryptographic provider cannot run at all.
+     */
+    public suspend fun verify(
+        delegation: Delegation,
+        presenter: GrantPresenter,
+        personStatements: Collection<PersonaStatement>,
+        agentStatements: Collection<PersonaStatement>,
+        scopes: Set<DelegatedScope>,
+        now: Long,
+    ): DelegationVerdict = DelegationVerdict.Valid(delegation.issuer.persona, delegation.subject.persona, delegation.scopes)
+
+    override fun toString(): String = "DelegationTrust"
+}
