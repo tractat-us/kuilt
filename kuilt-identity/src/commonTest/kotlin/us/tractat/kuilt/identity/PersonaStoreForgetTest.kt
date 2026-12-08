@@ -796,7 +796,7 @@ class PersonaStoreForgetTest {
             { assertEquals(listOf(p.id), reopened.personas().map { it.id }) },
             { assertEquals(p.localDeviceId, reopened.personas().single().localDeviceId) },
             { assertEquals(emptyList(), reopened.recoveryMethods(p.id)) },
-            { assertEquals(4.toByte(), rewritten[3], "written back as version 4") },
+            { assertEquals(5.toByte(), rewritten[3], "written back as version 5") },
         )
     }
 
