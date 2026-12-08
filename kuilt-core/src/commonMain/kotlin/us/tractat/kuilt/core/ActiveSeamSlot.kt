@@ -7,7 +7,7 @@ import kotlinx.atomicfu.locks.withLock
  * A self-healing single-active-session slot for a [Loom]/factory that hosts **one**
  * live [Seam] at a time.
  *
- * In plain terms: some fabrics — Apple Multipeer, a raw radio link — can only drive one
+ * In plain terms: some fabrics — a raw radio link, say — can only drive one
  * session per device. Such a factory must reject a second `weave` while a session is live,
  * yet become reusable the instant that session dies, without the caller having to force-quit
  * or manually reset anything. [ActiveSeamSlot] is that guard, packaged once.

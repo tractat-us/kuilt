@@ -3,7 +3,7 @@ package us.tractat.kuilt.core
 /**
  * Establishes a [Seam] in the role of either an existing-session
  * joiner or a new-session opener. The factory hides discovery (mDNS,
- * MultipeerConnectivity advertising, WebSocket URL).
+ * Network.framework browsing, WebSocket URL).
  *
  * The single abstract method is [weave]; [host] and [join] are default
  * wrappers. ADR-002.
