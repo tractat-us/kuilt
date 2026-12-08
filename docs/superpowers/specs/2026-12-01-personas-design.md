@@ -1506,31 +1506,57 @@ asks for the public view.
 
 ### Phase 3 slices
 
-Each is one PR, reviewed before it merges. bee's path is slices 1–3. #4241's plan had seven
-slices. This design moves the `ProtocolVersion` bump from slice 1, which puts nothing on a wire,
-to a new slice 4, the room carriage, and turns the plan's "`GrantTrust` checks the chain" into
-`DelegationTrust` checking one hop.
+Each is one PR, reviewed before it merges. #4241's plan had seven slices; this design has nine.
+It moves the `ProtocolVersion` bump from slice 1, which puts nothing on a wire, to the room carriage
+(slice 5). It turns the plan's "`GrantTrust` checks the chain" into `DelegationTrust` checking one
+hop. And it builds the signing path, with its required hook, before anything that needs a signed
+delegation, since a public writer without the hook would break *Approval and auto mode*.
 
 1. **The delegation codec** (`:kuilt-identity`): `Delegation` and `DelegatedScope` over arm
    `0x03`, with `0x01`-hash parents decoded; golden vectors that `Grant.decode` refuses a
-   delegation and `Delegation.decode` refuses a pass. No `ProtocolVersion` change; ABI dumps
-   refreshed.
-2. **`DelegationTrust`, one hop**: verdicts 1–5 and 8–10, each with a control arm (a revoked
-   signer, a retired person, a parent present, a scope not delegated), and the cache pin for a
-   delegating persona.
-3. **The cut-off**: the persona's own delegation `RevocationList`, `kuilt/revocations` v1 and its
-   codec, heard lists under *who counts as heard*, verdicts 6 and 7, and `delegateUntilRevoked`.
-   A conformance row that a revoked or retired delegation fails, and that a list the agent shows
-   does not make its person heard.
-4. **Room carriage**: the `Proof` fields, the host's check, `AdmissionRequest`'s verdict and
-   `Member.actingFor`; `ProtocolVersion` 18, `MIN_SUPPORTED` 17.
-5. **Host-held agents**: minting and holding an agent persona in a separate store, and the
-   person's page delegating to it.
-6. **Approval and auto mode**: `DelegationApprover`, `DelegationRequest`, `AutoMode`, the
-   `LocalAttestation` interface, and approve-once from the issued delegations. No attester.
-7. **`kuilt/persona-link` v1**, when an app asks for it.
-8. **The guide's page on agents.** Each slice before it updates the cookbook's session family and
+   delegation and `Delegation.decode` refuses a pass. The encoder is `internal`: no public call
+   signs yet. No `ProtocolVersion` change; ABI dumps refreshed.
+2. **Signing, through the hook**: `PersonaStore.delegate`, with `DelegationRequest`,
+   `RequestOrigin`, `DelegationApprover` (a required parameter), `DelegationAnswer` and
+   `DelegationOutcome`. `delegate` refuses a lifetime over `Delegation.MAX_UNHEARD_LIFETIME_MILLIS`,
+   so nothing long-lived can be signed yet. The store keeps the delegations it issued. Every
+   request asks the hook; approve-once waits for slice 7.
+3. **`DelegationTrust`, one hop**: verdicts 1–5 and 7–10, with both personas judged as
+   `KeyAdmission.judgeClaim` judges a joiner, and the `PersonaCache` pin for a delegating persona.
+   Nothing is heard yet, so verdict 7 refuses every long-lived delegation as `Unrevocable`. Control
+   arms: a revoked signer, a retired person, a parent present, a scope not delegated, a first
+   presentation to an empty cache that is `Valid`, and a `notAfter` one millisecond short of
+   `NO_EXPIRY` that is `Unrevocable`.
+4. **The cut-off**: the persona's own delegation `RevocationList`, `kuilt/revocations` v1 and its
+   codec, the call that hands the app the signed list, `hear` and the heard state in the cache's
+   stored layout with its bound, verdict 6, verdict 7 reading what was heard, and
+   `delegateUntilRevoked`. A conformance row that a revoked or retired delegation fails, and that a
+   list the agent shows does not make its person heard.
+5. **Room carriage**: the `Proof` fields (the delegation, the person's statements, and a person's
+   own published list), the host's check, `AdmissionRequest`'s verdict and `Member.actingFor`;
+   `ProtocolVersion` 18, `MIN_SUPPORTED` 17.
+6. **Host-held agents**: minting and holding an agent persona in a store and a `DeviceKeyStore` of
+   their own, and the person's page delegating to it.
+7. **Approve-once and auto mode**: re-signing silently from the issued delegations, `AutoMode` and
+   the `LocalAttestation` interface. No attester.
+8. **`kuilt/persona-link` v1**, when an app asks for it.
+9. **The guide's page on agents.** Each slice before it updates the cookbook's session family and
    the `kuilt-primitives` route in its own PR, as `docs-sync.md` requires.
+
+**Which slices a verifier needs.** It depends on how the delegation reaches it, and how long the
+delegation lives:
+
+| The verifier receives the delegation | A short delegation (up to the ceiling) | A long-lived one (`delegateUntilRevoked`) |
+|---|---|---|
+| **In a token**, over the app's own channel, as bee's server does | Slices 1–3 | Slices 1–4 |
+| **In a room**, beside the agent's `Proof` | Slices 1–5 | Slices 1–5 |
+
+A token-carried verifier needs no `ProtocolVersion` change at all: the app moves the bytes. A
+room-carried one needs slice 5, the only slice that changes a wire and so the only one that bumps
+`ProtocolVersion`, to 18. Slice 5 also carries the person's published list, so it lands after
+slice 4 even for a room that sees only short delegations.
+bee chose long-lived delegations (*Rejected*), so bee's path is slices 1–4. Slices 1–3 let it sign
+and check short ones first.
 
 ## Rejected
 
