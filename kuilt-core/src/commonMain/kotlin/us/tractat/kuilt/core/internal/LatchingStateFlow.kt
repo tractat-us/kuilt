@@ -45,7 +45,7 @@ import kotlinx.coroutines.flow.takeWhile
  * `{ selfId }`, so tearing it must publish nothing at all. Same for a seam whose only remote left
  * before it closed.
  *
- ## Source first, latch second (#4251)
+ * ## Source first, latch second (#4251)
  * Both [value] and [collect] read [source] and then [latched], never the other way round, and a
  * source reading counts as latched if the latch is up by the time it is used. The writer flips the
  * latch *before* it moves the source somewhere collectors must not see (`InMemorySeam.close` latches,

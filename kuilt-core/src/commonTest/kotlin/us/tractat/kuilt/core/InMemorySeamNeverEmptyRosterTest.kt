@@ -2,10 +2,13 @@
 
 package us.tractat.kuilt.core
 
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import us.tractat.kuilt.test.assertAll
@@ -73,7 +76,7 @@ class InMemorySeamNeverEmptyRosterTest {
             },
             {
                 assertTrue(
-                    seen.none { it.isEmpty() },
+                    seen.all { host.selfId in it },
                     "Seam.peers always includes selfId, so a collector must never be handed an empty " +
                         "roster, even while the last seam on the mesh closes " +
                         "(got ${seen.map { s -> s.map { it.value } }})",
@@ -121,6 +124,47 @@ class InMemorySeamNeverEmptyRosterTest {
                     read,
                     "a read that overlaps the latch must return either the live roster or the terminal " +
                         "one, never what the source holds after the latch (got ${read.map { it.value }})",
+                )
+            },
+        )
+    }
+
+    /**
+     * The order the fix rests on: the closing seam's latch is up before the registry it leaves can
+     * read `{}`.
+     *
+     * `latchingTo` hides only a source value written after the latch flipped, so a close that emptied
+     * the registry first would hand `{}` out again. Nothing in `close()` suspends between the two
+     * writes, so a collector on the test scheduler cannot see the gap. This one collects the registry
+     * on an [UnconfinedTestDispatcher], so it runs inside the registry write, and reads the closing
+     * seam's `peers` at that instant.
+     */
+    @Test
+    fun theLatchIsAlreadyUpWhenTheLastSeamEmptiesTheRegistry() = runTest {
+        val loom = InMemoryLoom()
+        val host = loom.host(Pattern("host"))
+        val joiner = loom.join(InMemoryTag("join"))
+        joiner.close()
+        val registryBeforeClose = loom.peers.value
+
+        val hostPeersWhenTheRegistryEmptied = CompletableDeferred<Set<PeerId>>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            loom.peers.first { it.isEmpty() }
+            hostPeersWhenTheRegistryEmptied.complete(host.peers.value)
+        }
+        runCurrent()
+
+        host.close()
+
+        assertAll(
+            { assertEquals(setOf(host.selfId), registryBeforeClose, "precondition: the host is the last seam") },
+            { assertTrue(hostPeersWhenTheRegistryEmptied.isCompleted, "the probe must have seen the registry empty") },
+            {
+                assertEquals(
+                    setOf(host.selfId),
+                    hostPeersWhenTheRegistryEmptied.getCompleted(),
+                    "the closing seam must latch its peers BEFORE it leaves the registry: a latch flipped " +
+                        "after the registry empties lets the registry's {} through as this seam's roster",
                 )
             },
         )

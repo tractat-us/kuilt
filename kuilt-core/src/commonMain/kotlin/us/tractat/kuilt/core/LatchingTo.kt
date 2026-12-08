@@ -41,7 +41,7 @@ import us.tractat.kuilt.core.internal.LatchingStateFlow
  * misbehaves only for the collectors watching the latch. (A [Seam] built on a shared registry that
  * gets it wrong is #1849/#2443, twice.) Publishing the *function* rather than the implementing class
  * is deliberate too — the shape can be reimplemented without an API break, and a constructor able to
- * build a view that violates the two preconditions below stays out of a consumer's hands.
+ * build a view that violates the three preconditions below stays out of a consumer's hands.
  *
  * ## Three preconditions, none of them enforceable
  *
