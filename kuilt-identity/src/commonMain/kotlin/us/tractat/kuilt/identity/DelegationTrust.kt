@@ -154,7 +154,63 @@ public class DelegationTrust @IdentityInternalApi constructor(
         agentStatements: Collection<PersonaStatement>,
         scopes: Set<DelegatedScope>,
         now: Long,
-    ): DelegationVerdict = DelegationVerdict.Valid(delegation.issuer.persona, delegation.subject.persona, delegation.scopes)
+    ): DelegationVerdict {
+        if (delegation.parentHash() != null) return DelegationVerdict.Redelegated
+        val person = delegation.issuer.persona
+        val personGraph = judged(person, personStatements)
+        return when {
+            personGraph?.isRetired == true -> DelegationVerdict.Retired
+            personGraph?.isValid(delegation.issuer.signer) != true -> DelegationVerdict.SignerNotValid
+            !delegation.isSignedByIssuer(scheme) -> DelegationVerdict.BadSignature
+            !presentsAsAgent(delegation.subject.persona, presenter, agentStatements) -> DelegationVerdict.WrongSubject
+            // Verdict 6, a delegation issued before a cutoff the person published, slots in here once
+            // revocation lists are heard (#4260).
+            delegation.isLongLived && !hasHeard(person) -> DelegationVerdict.Unrevocable
+            delegation.isPostDatedAt(now) -> DelegationVerdict.NotYetValid
+            delegation.isExpiredAt(now) -> DelegationVerdict.Expired
+            !delegation.scopes.containsAll(scopes) -> DelegationVerdict.NotDelegated
+            else -> DelegationVerdict.Valid(person, delegation.subject.persona, delegation.scopes)
+        }
+    }
 
     override fun toString(): String = "DelegationTrust"
+
+    /**
+     * [persona]'s graph as this check judges it: [personas]' graph of it, or, when [personas] holds
+     * none, the graph the inception among [presented] builds, with [presented]'s statements about
+     * [persona] merged on top. `null` when there is neither. Nothing is kept.
+     */
+    private suspend fun judged(persona: PersonaId, presented: Collection<PersonaStatement>): PersonaGraph? {
+        val own = presented.filter { (it as? PersonaScopedStatement)?.persona == persona }
+        val base = personas.graph(persona)
+            ?: own.filterIsInstance<Inception>().firstNotNullOfOrNull { PersonaGraph.of(it, scheme) }
+            ?: return null
+        return if (own.isEmpty()) base else base.merge(own, scheme).graph
+    }
+
+    /**
+     * Whether [presenter] presents as [agent] with a key [valid][PersonaGraph.isValid] now in [agent]'s
+     * judged graph.
+     */
+    private suspend fun presentsAsAgent(agent: PersonaId, presenter: GrantPresenter, presented: Collection<PersonaStatement>): Boolean =
+        presenter is GrantPresenter.PersonaKey &&
+            presenter.persona == agent &&
+            judged(agent, presented)?.isValid(presenter.key) == true
+
+    /**
+     * Whether this verifier has heard [person]: a device that proved a key valid for it showed this
+     * verifier its published revocations. Nothing is heard until published lists are (#4260), so no
+     * person is, and every long-lived delegation is [DelegationVerdict.Unrevocable].
+     */
+    @Suppress("UNUSED_PARAMETER")
+    private fun hasHeard(person: PersonaId): Boolean = false
+
+    /** Whether this delegation is dated more than the allowance past [now]. Saturates rather than wraps. */
+    private fun Delegation.isPostDatedAt(now: Long): Boolean {
+        val allowance = GrantTrust.CLOCK_SKEW_ALLOWANCE_MILLIS
+        val latestAccepted = if (now > Long.MAX_VALUE - allowance) Long.MAX_VALUE else now + allowance
+        return issuedAt > latestAccepted
+    }
+
+    private fun Delegation.isExpiredAt(now: Long): Boolean = notAfter != Grant.NO_EXPIRY && now >= notAfter
 }
