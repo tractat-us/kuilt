@@ -324,9 +324,14 @@ public class PersonaCache private constructor(
             val (next, outcome) = if (cutoffs == null) {
                 held.copy(isHeard = false) to HearOutcome.Unreadable
             } else {
-                val proven = carrier != null && carrier.persona == person && judged.isValid(carrier.key)
-                val merged = held.copy(isHeard = held.isHeard || proven, cutoffs = held.cutoffs.laterOf(cutoffs))
-                merged to if (proven) HearOutcome.Heard else HearOutcome.Merged
+                val union = held.cutoffs.laterOf(cutoffs)
+                if (union.size > PublishedRevocations.MAX_AGENTS) {
+                    // Never a held cutoff dropped to make room: that would bring a revoked agent back.
+                    held.copy(isHeard = false) to HearOutcome.CutoffsFull
+                } else {
+                    val proven = carrier != null && carrier.persona == person && judged.isValid(carrier.key)
+                    held.copy(isHeard = held.isHeard || proven, cutoffs = union) to if (proven) HearOutcome.Heard else HearOutcome.Merged
+                }
             }
             if (next != held) {
                 // A record that says nothing (not heard, no cutoffs) is no record.
@@ -337,16 +342,17 @@ public class PersonaCache private constructor(
         }
 
     /**
-     * Whether this cache has heard [person]: a device of it showed this cache a list it read, and no
-     * unreadable list since. `false` when [person] is not cached.
+     * What this cache heard of [person]'s published revocations, or `null` when nothing (see
+     * [HeardState]); `null` too when [person] is not cached.
      */
-    internal fun hasHeard(person: PersonaId): Boolean = lock.withLock { state.heard[person]?.isHeard == true }
-
-    /** Stub (#4274 review). */
     internal fun heardOf(person: PersonaId): HeardState? = lock.withLock { state.heard[person] }
 
-    /** The latest cutoff heard from [person] for [agent], or `null` when none was. */
-    internal fun cutoffHeard(person: PersonaId, agent: PersonaId): Long? = lock.withLock { state.heard[person]?.cutoffs?.get(agent) }
+    /**
+     * [person]'s entry and what was heard of it, read together: [DelegationTrust] derives verdicts 2,
+     * 3, 6 and 7 from one state, so a [hear] or [merge] landing mid-check cannot pair one state's
+     * cutoffs with another's heard flag.
+     */
+    internal fun personOf(person: PersonaId): CachedPerson = lock.withLock { CachedPerson(state.entries[person], state.heard[person]) }
 
     /** Pins [persona] until [notAfter], unless it is already pinned at least as long. */
     private suspend fun pin(persona: PersonaId, notAfter: Long) {
@@ -574,9 +580,13 @@ public class PersonaCache private constructor(
 
 /**
  * What a verifier heard of one person's published revocations ([PersonaCache.hear]): whether the
- * person is heard, and the latest cutoff it heard for each agent.
+ * person is heard, and the latest cutoff it heard for each agent, at most
+ * [PublishedRevocations.MAX_AGENTS] of them.
  */
 internal data class HeardState(val isHeard: Boolean, val cutoffs: Map<PersonaId, Long>)
+
+/** One person as a [PersonaCache] holds it at one moment: its [graph], and what was [heard] of it. */
+internal class CachedPerson(val graph: PersonaGraph?, val heard: HeardState?)
 
 private fun requireLimits(bound: Int, revocationCap: Int) {
     require(bound >= 1) { "a persona cache's bound must be at least 1, was $bound" }

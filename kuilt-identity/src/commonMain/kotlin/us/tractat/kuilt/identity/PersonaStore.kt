@@ -771,7 +771,7 @@ public class PersonaStore private constructor(
     ): DelegationOutcome {
         val person = request.person
         val asked = requireNotNull(state.value.held(person)) { "this device does not hold persona ${person.value}" }
-        refusalToSign(asked.graph, by, request.notAfter, clock.millis(), longLived)?.let { return DelegationOutcome.Refused(it) }
+        refusalToSign(asked, request.agent, by, request.notAfter, clock.millis(), longLived)?.let { return DelegationOutcome.Refused(it) }
         val answer = approver.answer(request) ?: return DelegationOutcome.Declined
         check(request.scopes.containsAll(answer.scopes)) {
             "the approver granted scopes the request did not ask for: ${(answer.scopes - request.scopes).map { it.value }}"
@@ -779,12 +779,12 @@ public class PersonaStore private constructor(
         check(answer.notAfter <= request.notAfter) { "the approver granted until ${answer.notAfter}, later than the ${request.notAfter} asked for" }
         val signedAt = clock.millis()
         val answered = state.value.held(person) ?: return forgottenWhileAsked(person)
-        refusalToSign(answered.graph, by, answer.notAfter, signedAt, longLived)?.let { return DelegationOutcome.Refused(it) }
+        refusalToSign(answered, request.agent, by, answer.notAfter, signedAt, longLived)?.let { return DelegationOutcome.Refused(it) }
         val delegation = Delegation.issue(by, GrantAuthority.Persona(person, by.id), GrantSubject.Persona(request.agent), answer.scopes, signedAt, answer.notAfter)
         return change { current ->
             val entry = current.held(person) ?: return@change current to forgottenWhileAsked(person)
-            // Signed outside the lock: a retirement or revocation kept meanwhile voids what was signed.
-            refusalToSign(entry.graph, by, answer.notAfter, signedAt, longLived)?.let { return@change current to DelegationOutcome.Refused(it) }
+            // Signed outside the lock: a retirement, a revoked key or a revoked agent kept meanwhile voids what was signed.
+            refusalToSign(entry, request.agent, by, answer.notAfter, signedAt, longLived)?.let { return@change current to DelegationOutcome.Refused(it) }
             current.with(entry.copy(delegations = entry.delegations + delegation)) to DelegationOutcome.Delegated(delegation)
         }
     }
@@ -851,15 +851,16 @@ public class PersonaStore private constructor(
      * delegation has run out at now, by [clock], by [GrantTrust.CLOCK_SKEW_ALLOWANCE_MILLIS]. A
      * delegation with no expiry never runs out, so its agent's cutoff is always in. A cutoff for an
      * agent this store never delegated to is always in too, since another of the person's devices may
-     * have. That keeps the list under [PublishedRevocations.MAX_BYTES], past which a verifier merges
-     * none of it.
+     * have. That keeps the list under [PublishedRevocations.MAX_BYTES], 377 agents, past which a
+     * verifier merges none of it; a list that would hold more is never signed.
      *
      * Any key valid for [person] may sign, as for [delegate]; the list counts at a verifier only while
      * [by] is valid there. Nothing is written.
      *
      * @throws IllegalArgumentException when this device does not hold [person].
      * @throws IllegalStateException when [person] is retired, [by] does not speak for it, the list would
-     *   be longer than [PublishedRevocations.MAX_BYTES], or [by] cannot sign here.
+     *   hold more than the 377 agents [PublishedRevocations.MAX_BYTES] holds (checked on the count,
+     *   before anything is encoded), or [by] cannot sign here.
      * @sample us.tractat.kuilt.identity.samplePublishRevocations
      */
     public suspend fun publishRevocations(person: PersonaId, by: PersonaDeviceKey, clock: Clock = Clock.System): PublishedRevocations {
@@ -869,28 +870,35 @@ public class PersonaStore private constructor(
         val now = clock.millis()
         val kept = entry.agentCutoffs.filter { (agent, cutoff) ->
             val voided = entry.delegations.filter { it.subject.persona == agent && it.issuedAt < cutoff }
-            voided.isEmpty() || voided.any { !it.hasRunOutAt(now) }
+            voided.isEmpty() || voided.any { !passHasRunOut(it.notAfter, now) }
         }
-        val list = PublishedRevocations.issue(by, GrantAuthority.Persona(person, by.id), kept)
-        check(list.wire.size <= PublishedRevocations.MAX_BYTES) {
-            "persona ${person.value}'s revocation list is ${list.wire.size} bytes, ${kept.size} agents, past the " +
-                "${PublishedRevocations.MAX_BYTES} a verifier merges"
+        // Checked before encoding: a list long enough would overflow a field's u16 length instead.
+        check(kept.size <= PublishedRevocations.MAX_AGENTS) {
+            "persona ${person.value}'s revocation list would hold ${kept.size} agents, past the " +
+                "${PublishedRevocations.MAX_BYTES} bytes a verifier merges, which hold ${PublishedRevocations.MAX_AGENTS}"
         }
-        return list
+        return PublishedRevocations.issue(by, GrantAuthority.Persona(person, by.id), kept)
     }
 
     /**
-     * Why [by] may not sign a delegation in [graph]'s persona until [notAfter], at [now], one past the
-     * ceiling only when [longLived]; `null` when it may.
+     * Why [by] may not sign a delegation in [entry]'s persona to [agent] until [notAfter], at [now], one
+     * past the ceiling only when [longLived]; `null` when it may. One dated before [agent]'s cutoff
+     * ([revokeAgent]) is refused: every verifier that heard the list would answer
+     * [DelegationVerdict.Revoked] from the moment it was signed.
      */
-    private fun refusalToSign(graph: PersonaGraph, by: PersonaDeviceKey, notAfter: Long, now: Long, longLived: Boolean): String? = when {
-        graph.isRetired -> "persona ${graph.persona.value} is retired"
-        !graph.isValid(by.id) -> "${by.id.value} does not speak for persona ${graph.persona.value}"
-        notAfter <= now -> "a delegation until $notAfter would have run out already: it is $now"
-        // notAfter > now, so the true difference is in (0, 2^64), and its bits read as unsigned are it.
-        !longLived && (notAfter - now).toULong() > Delegation.MAX_UNHEARD_LIFETIME_MILLIS.toULong() ->
-            "a delegation until $notAfter would live past ${Delegation.MAX_UNHEARD_LIFETIME_MILLIS} ms from $now; sign a long one with delegateUntilRevoked"
-        else -> null
+    private fun refusalToSign(entry: Entry, agent: PersonaId, by: PersonaDeviceKey, notAfter: Long, now: Long, longLived: Boolean): String? {
+        val graph = entry.graph
+        val cutoff = entry.agentCutoffs[agent]
+        return when {
+            graph.isRetired -> "persona ${graph.persona.value} is retired"
+            !graph.isValid(by.id) -> "${by.id.value} does not speak for persona ${graph.persona.value}"
+            cutoff != null && now < cutoff -> "agent ${agent.value} is revoked until $cutoff, and it is $now: ask again from then"
+            notAfter <= now -> "a delegation until $notAfter would have run out already: it is $now"
+            // notAfter > now, so the true difference is in (0, 2^64), and its bits read as unsigned are it.
+            !longLived && (notAfter - now).toULong() > Delegation.MAX_UNHEARD_LIFETIME_MILLIS.toULong() ->
+                "a delegation until $notAfter would live past ${Delegation.MAX_UNHEARD_LIFETIME_MILLIS} ms from $now; sign a long one with delegateUntilRevoked"
+            else -> null
+        }
     }
 
     private fun forgottenWhileAsked(person: PersonaId): DelegationOutcome.Refused =
@@ -1636,14 +1644,6 @@ public class PersonaStore private constructor(
 
         /** One millisecond later, or [Long.MAX_VALUE] at it. */
         private fun Long.plusOneSaturated(): Long = if (this == Long.MAX_VALUE) this else this + 1
-
-        /**
-         * Whether this delegation can no longer be honoured anywhere at [now]: past its
-         * [notAfter][Delegation.notAfter] by [GrantTrust.CLOCK_SKEW_ALLOWANCE_MILLIS], for a verifier
-         * whose clock runs behind. Never, for one with no expiry.
-         */
-        private fun Delegation.hasRunOutAt(now: Long): Boolean =
-            notAfter != Grant.NO_EXPIRY && now >= notAfter && (now - notAfter).toULong() >= GrantTrust.CLOCK_SKEW_ALLOWANCE_MILLIS.toULong()
 
         private fun newLocalDeviceId(): String = CryptographyRandom.Default.nextBytes(LOCAL_DEVICE_ID_BYTES).toHexString()
 

@@ -5,8 +5,8 @@ package us.tractat.kuilt.identity
  * the person heard, or why it merged nothing.
  *
  * Only [Heard] makes [DelegationTrust] honour the person's long-lived delegations. [Heard] and
- * [Merged] both merge the list's cutoffs. Every other outcome merges nothing; [Unreadable] also
- * makes the person not heard.
+ * [Merged] both merge the list's cutoffs. Every other outcome merges nothing; [Unreadable] and
+ * [CutoffsFull] also make the person not heard.
  */
 public sealed interface HearOutcome {
     /**
@@ -38,7 +38,15 @@ public sealed interface HearOutcome {
      */
     public data object TooLarge : HearOutcome
 
-    /** Stub (#4274 review). */
+    /**
+     * Merging would leave this cache holding more cutoffs for the person than one list can carry
+     * ([PublishedRevocations.MAX_BYTES]'s worth, 377 agents), so nothing is merged, every cutoff held
+     * is kept, and the person is not heard: its long-lived delegations are
+     * [Unrevocable][DelegationVerdict.Unrevocable] here. A later list from the person makes it heard
+     * again only if its agents fit beside the cutoffs held, which a person's store allows only once it
+     * has left out an agent whose delegations have all run out. A person that kept publishing new
+     * agents to one verifier would otherwise grow what the verifier keeps without end.
+     */
     public data object CutoffsFull : HearOutcome
 
     /** Not a `kuilt/revocations` list at all. */

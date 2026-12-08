@@ -50,7 +50,7 @@ class PersonaCacheHeardLayoutTest {
         val asVersionTwo = bytes.copyOf().also { it[3] = 0x02 }
         val h = incept(1).persona
         val expected = mapOf(h to HeardState(true, mapOf(incept(11).persona to NOW)))
-        val opened = openOver(bytes).hasHeard(h)
+        val opened = openOver(bytes).heardOf(h)?.isHeard == true
         assertAll(
             { assertEquals(0x03.toByte(), bytes[3], "rig: written as version 3") },
             { assertEquals(0x01.toByte(), bytes[flag], "rig: the flag is where the layout puts it") },
@@ -68,7 +68,7 @@ class PersonaCacheHeardLayoutTest {
         val entry = listOf(listOf(h.wire))
         val good = PersonaCacheLayout.encode(emptyMap(), entry, mapOf(h.persona to HeardState(true, emptyMap())))
         val orphan = PersonaCacheLayout.encode(emptyMap(), emptyList(), mapOf(h.persona to HeardState(true, emptyMap())))
-        val opened = openOver(good).hasHeard(h.persona)
+        val opened = openOver(good).heardOf(h.persona)?.isHeard == true
         val refused = assertFailsWith<IllegalStateException> { openOver(orphan) }
         val saysNothing = assertFailsWith<IllegalStateException> {
             PersonaCacheLayout.encode(emptyMap(), entry, mapOf(h.persona to HeardState(false, emptyMap())))

@@ -143,8 +143,8 @@ public sealed interface DelegationVerdict {
  * when the presenter leaves it out. The judged graphs are dropped after the call.
  *
  * **It writes nothing.** Like [GrantTrust], [verify] reads no clock and keeps no state: it reads
- * [personas], and what it heard, as they are at the call, so a revocation that lands between two
- * checks refuses the second, and nothing presented is cached by judging it. After a
+ * [personas], and what it heard, as they are at the call, the person's entry and what was heard of
+ * it in one read, so a revocation that lands between two checks refuses the second, and nothing presented is cached by judging it. After a
  * [DelegationVerdict.Valid] verdict the app acts on, pin the person in [personas] with
  * [PersonaCache.recordDelegationFrom] and the delegation's [notAfter][Delegation.notAfter], so that
  * news about the person merged later, and what was heard of it, is kept while the delegation may come
@@ -197,14 +197,17 @@ public class DelegationTrust internal constructor(
         if (isTooLarge(personStatements, budgetBytes) || isTooLarge(agentStatements, budgetBytes)) return DelegationVerdict.TooLarge
         if (delegation.parentHash() != null) return DelegationVerdict.Redelegated
         val person = delegation.issuer.persona
-        val personGraph = judged(person, personStatements)
+        // One read of the person: verdicts 6 and 7 must come from the same state, or a hear landing
+        // between two reads could pair an old cutoff with a new heard flag.
+        val cached = personas.personOf(person)
+        val personGraph = judged(cached.graph, person, personStatements)
         return when {
             personGraph?.isRetired == true -> DelegationVerdict.Retired
             personGraph?.isValid(delegation.issuer.signer) != true -> DelegationVerdict.SignerNotValid
             !delegation.isSignedByIssuer(scheme) -> DelegationVerdict.BadSignature
             !presentsAsAgent(delegation.subject.persona, presenter, agentStatements) -> DelegationVerdict.WrongSubject
-            delegation.isRevokedBy(personas.cutoffHeard(person, delegation.subject.persona)) -> DelegationVerdict.Revoked
-            delegation.isLongLived && !personas.hasHeard(person) -> DelegationVerdict.Unrevocable
+            delegation.isRevokedBy(cached.heard?.cutoffs?.get(delegation.subject.persona)) -> DelegationVerdict.Revoked
+            delegation.isLongLived && cached.heard?.isHeard != true -> DelegationVerdict.Unrevocable
             isPostDated(delegation.issuedAt, now) -> DelegationVerdict.NotYetValid
             delegation.isExpiredAt(now) -> DelegationVerdict.Expired
             !delegation.scopes.containsAll(scopes) -> DelegationVerdict.NotDelegated
@@ -215,13 +218,13 @@ public class DelegationTrust internal constructor(
     override fun toString(): String = "DelegationTrust"
 
     /**
-     * [persona]'s graph as this check judges it: [personas]' graph of it, or, when [personas] holds
-     * none, the graph the inception among [presented] builds, with [presented]'s statements about
+     * [persona]'s graph as this check judges it: [cached], [personas]' graph of it, or, when that is
+     * `null`, the graph the inception among [presented] builds, with [presented]'s statements about
      * [persona] merged on top. `null` when there is neither. Nothing is kept.
      */
-    private suspend fun judged(persona: PersonaId, presented: Collection<PersonaStatement>): PersonaGraph? {
+    private suspend fun judged(cached: PersonaGraph?, persona: PersonaId, presented: Collection<PersonaStatement>): PersonaGraph? {
         val own = presented.filter { (it as? PersonaScopedStatement)?.persona == persona }
-        val base = personas.graph(persona)
+        val base = cached
             ?: own.filterIsInstance<Inception>().firstNotNullOfOrNull { PersonaGraph.of(it, scheme) }
             ?: return null
         return if (own.isEmpty()) base else base.merge(own, scheme).graph
@@ -234,7 +237,7 @@ public class DelegationTrust internal constructor(
     private suspend fun presentsAsAgent(agent: PersonaId, presenter: GrantPresenter, presented: Collection<PersonaStatement>): Boolean =
         presenter is GrantPresenter.PersonaKey &&
             presenter.persona == agent &&
-            judged(agent, presented)?.isValid(presenter.key) == true
+            judged(personas.graph(agent), agent, presented)?.isValid(presenter.key) == true
 
     /** Whether [cutoff], the one heard for this delegation's person and agent, voids it: issued before it. */
     private fun Delegation.isRevokedBy(cutoff: Long?): Boolean = cutoff != null && issuedAt < cutoff
