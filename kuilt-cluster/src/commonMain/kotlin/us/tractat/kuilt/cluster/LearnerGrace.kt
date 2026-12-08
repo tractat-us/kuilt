@@ -28,8 +28,13 @@ import kotlin.time.Duration
  * Shared by every voter's reconciler, so a leadership change keeps the pending removals.
  *
  * Thread-safety: the pending map, the released set and every publish of [retained] are guarded by one
- * lock, and nothing suspends under it. Every publish reads [connected] live, so a grace that expires
- * concurrently with a reconnect leaves the learner retained: the reconnect wins.
+ * lock, and nothing suspends under it. [connected] still changes under the lock, so [retain] reads it
+ * once and both decides the graces and builds its result from that one snapshot: an id given to
+ * [retain] and not released is always in what it returns, even if it left between two reads. The
+ * collector and the grace timers publish from a live read, so a grace that expires concurrently with
+ * a reconnect leaves the learner retained: the reconnect wins. A learner such a read misses only
+ * leaves [retained] for the moment, never the config: the reconciler builds its target from [retain],
+ * which graces it.
  *
  * @param connected the learners with a live connection, `RaftRelayHub.learnersFlow`.
  * @param grace how long a learner may stay disconnected before it leaves [retained]; non-negative.
@@ -69,7 +74,7 @@ internal class LearnerGrace(
                 lock.withLock {
                     now.forEach { pending.remove(it)?.cancel() }
                     released.removeAll(now)
-                    publish()
+                    publish(connected.value)
                 }
             }
         }
@@ -82,9 +87,11 @@ internal class LearnerGrace(
      */
     fun retain(ids: Set<NodeId>): Set<NodeId> = lock.withLock {
         released.retainAll(ids)
+        // One read: an id live here and gone a moment later gets no grace, so it is kept only if the
+        // set returned comes from this same snapshot (#4278).
         val live = connected.value
         ids.filter { it !in live && it !in pending && it !in released }.forEach { startGrace(it) }
-        publish()
+        publish(live)
     }
 
     /** Under [lock]. */
@@ -105,13 +112,13 @@ internal class LearnerGrace(
             // left here would stop a later disconnect from ever starting a new grace.
             pending.remove(id)
             if (id !in connected.value) released += id
-            publish()
+            publish(connected.value)
         }
     }
 
-    /** Under [lock]. Returns what it published. */
-    private fun publish(): Set<NodeId> {
-        val now = connected.value + pending.keys
+    /** Under [lock]. Publishes [live] plus every pending learner, and returns what it published. */
+    private fun publish(live: Set<NodeId>): Set<NodeId> {
+        val now = live + pending.keys
         _retained.value = now
         return now
     }
