@@ -44,7 +44,7 @@ ends."**
 | somewhere safe to keep logs while the device is offline | a durable, crash-safe on-device store (`:kuilt-otel`) |
 | logs stored so a resend can't duplicate or reorder them | the log buffer **is** an [`Rga<LogRecord>`](https://tractat-us.github.io/kuilt/guide/crdt-rga.html) — an ordered, append-only CRDT |
 | a way to move that buffer to another machine | live replication over any connection (`Quilter` over a `Seam`) |
-| connections that reach a sim, a LAN phone, or a far server | every fabric kuilt ships (loopback, mDNS, Multipeer, WebRTC, WebSocket) |
+| connections that reach a sim, a LAN phone, or a far server | every fabric kuilt ships (loopback, mDNS, Network.framework, WebRTC, WebSocket) |
 
 ![The recognition map: "pull the logs off a device" decomposed into kuilt pieces that already ship — the capture appender is an oshai Appender, the on-device buffer is an Rga&lt;LogRecord&gt;, the tap is a Quilter, and the transport is any kuilt fabric. The only new code is the two thin install calls.](images/log-capture/recognition-map.svg)
 
@@ -149,14 +149,14 @@ log the simulator just produced. That alone is the thing that was hard yesterday
 
 Now keep the two calls and **change only the fabric.**
 
-![The reach ladder: the same two calls (installLogCapture + the tap) work over progressively wider fabrics — loopback for a simulator or CI today, mDNS + WebSocket for a real phone on the same LAN, and Apple Multipeer over Bluetooth for a device with no network at all.](images/log-capture/reach-ladder.svg)
+![The reach ladder: the same two calls (installLogCapture + the tap) work over progressively wider fabrics — loopback for a simulator or CI today, mDNS + WebSocket for a real phone on the same LAN, and Apple Network.framework for a device with no shared Wi-Fi.](images/log-capture/reach-ladder.svg)
 
 - Swap loopback for **mDNS + WebSocket**, and the same `tail()` streams the logs
   off a **real iPhone on your desk's Wi-Fi** while a tester reproduces the bug —
   no cable, no TestFlight round-trip, no screen recording.
-- Swap that for **Apple Multipeer**, and it works with **no network at all** —
-  the phone and your laptop find each other over Bluetooth and the logs stream
-  across the room.
+- Swap that for **Apple Network.framework** (`appleNwLoom`), and it works with
+  **no shared Wi-Fi** — the phone and your Mac find each other over peer-to-peer
+  Wi-Fi and the logs stream across the room.
 
 Nothing in the capture or the tap changed. The buffer is the same `Rga`, the tap
 is the same `Quilter`, `tail()` is the same call — only the `Seam` underneath is
@@ -197,7 +197,7 @@ fabric you are trying to diagnose is the fabric the logs would have to travel
 over. Nothing stops you writing it.
 
 The safe pattern is to make the two disjoint. For a peer-to-peer fabric under
-test (`:kuilt-nw` over AWDL, `:kuilt-multipeer`, `:kuilt-nearby`), tap over
+test (`:kuilt-nw` over AWDL, `:kuilt-nearby`), tap over
 ordinary infrastructure Wi-Fi instead:
 
 - **On the phone:** `installLogTapJoining(KtorClientLoom(…), tag)` — the phone

@@ -52,7 +52,7 @@
   <text class="d" x="64" y="338">reaches a sim, a LAN phone, a server</text>
   <rect x="470" y="296" width="362" height="52" rx="11" fill="#16201a" stroke="#98c379"/>
   <text class="sl" x="486" y="320" fill="#98c379">any fabric kuilt ships</text>
-  <text class="d" x="486" y="338">loopback · mDNS · Multipeer · WebRTC · WebSocket</text>
+  <text class="d" x="486" y="338">loopback · mDNS · Network.framework · WebRTC · WebSocket</text>
   <path class="edge" d="M348 322 H470"/>
   <text class="is" x="392" y="317">is</text>
 
