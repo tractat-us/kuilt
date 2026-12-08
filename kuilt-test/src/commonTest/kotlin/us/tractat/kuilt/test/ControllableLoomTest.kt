@@ -355,4 +355,41 @@ class ControllableLoomTest {
         assertEquals(setOf(PeerId("a")), a.peers.value, "a must see b leave while staying Woven")
         assertTrue(a.state.value !is SeamState.Torn, "a itself never closed")
     }
+
+    /**
+     * The order `close()` rests on (#4251): the closing seam's latch is up before the registry it
+     * leaves can read `{}`. The registry collector runs on an [UnconfinedTestDispatcher], inside the
+     * registry write, so it reads the closing seam's `peers` at that instant. Same test as
+     * `InMemorySeamNeverEmptyRosterTest.theLatchIsAlreadyUpWhenTheLastSeamEmptiesTheRegistry`.
+     */
+    @Test
+    fun `the latch is already up when the last seam empties the registry`() = runTest {
+        val loom = ControllableLoom()
+        val host = loom.host(Pattern("host"))
+        val joiner = loom.join(InMemoryTag("join"))
+        joiner.close()
+        val registryBeforeClose = loom.peersState.value
+
+        val hostPeersWhenTheRegistryEmptied = CompletableDeferred<Set<PeerId>>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            loom.peersState.first { it.isEmpty() }
+            hostPeersWhenTheRegistryEmptied.complete(host.peers.value)
+        }
+        runCurrent()
+
+        host.close()
+
+        assertAll(
+            { assertEquals(setOf(host.selfId), registryBeforeClose, "precondition: the host is the last seam") },
+            { assertTrue(hostPeersWhenTheRegistryEmptied.isCompleted, "the probe must have seen the registry empty") },
+            {
+                assertEquals(
+                    setOf(host.selfId),
+                    hostPeersWhenTheRegistryEmptied.getCompleted(),
+                    "the closing seam must latch its peers BEFORE it leaves the registry: a latch flipped " +
+                        "after the registry empties lets the registry's {} through as this seam's roster",
+                )
+            },
+        )
+    }
 }

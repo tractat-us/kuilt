@@ -158,7 +158,19 @@ public class InMemoryLoom(
         }
     }
 
-    internal suspend fun remove(id: PeerId) {
+    /**
+     * The only way a seam leaves the registry. It flips the seam's [peersLatch] and runs [onLatched]
+     * before it touches the registry, and does nothing, returning `false`, if the latch was already up.
+     *
+     * The order is the point (#4251). The seam's `peers` is the registry viewed through
+     * [latchingTo], which hides a registry value only if it was written after the latch flipped.
+     * When the last seam leaves, the registry becomes `{}`, and that must never reach a collector.
+     * Taking the latch here, rather than leaving the seam to flip it first, means no caller can
+     * empty the registry ahead of its own latch.
+     */
+    internal suspend fun leave(id: PeerId, peersLatch: MutableStateFlow<Boolean>, onLatched: () -> Unit): Boolean {
+        if (!peersLatch.compareAndSet(expect = false, update = true)) return false
+        onLatched()
         mutex.withLock {
             links.remove(id)
             _peers.update { it - id }
@@ -166,6 +178,7 @@ public class InMemoryLoom(
             // (client-side resume, dynamic ply re-attach) can weave a fresh New.
             if (id == hostId) hostId = null
         }
+        return true
     }
 
     /**
@@ -211,9 +224,9 @@ private class InMemorySeam(
 ) : Seam {
     private val spool = Spool<Swatch>(policy)
 
-    // Monotonic: flipped exactly once, by close(). It is a StateFlow rather than a plain `var`
-    // because `peers` below latches on it — and because an atomic compareAndSet is what makes
-    // close() idempotent under a multi-threaded dispatcher, which a read-then-write was not.
+    // Monotonic: flipped exactly once, by `factory.leave` from close(). A StateFlow rather than a
+    // plain `var` because `peers` below latches on it, and because an atomic compareAndSet is
+    // what makes close() idempotent under a multi-threaded dispatcher.
     private val closed = MutableStateFlow(false)
     private var sequenceCounter = 0L
 
@@ -232,7 +245,8 @@ private class InMemorySeam(
 
     // In-memory fabric is immediately live — no async link establishment.
     // ALLOW-bareSeamState: one writer. `close()` is the only site that writes it, behind the
-    // `closed.compareAndSet` close-once latch, so there is no second write to lose the `Torn` to.
+    // close-once latch `factory.leave` flips with a compareAndSet, so there is no second write to
+    // lose the `Torn` to.
     private val _state = MutableStateFlow<SeamState>(Woven)
     override val state: StateFlow<SeamState> = _state.asStateFlow()
 
@@ -260,11 +274,10 @@ private class InMemorySeam(
     override suspend fun close(reason: CloseReason) {
         // Publish the roster collapse FIRST. `peers` latches the instant this flips, so a consumer
         // woken by the terminal `Torn` below already reads `{ selfId }` and can never observe the
-        // pre-close roster through a torn seam (#1816). The compareAndSet also makes the
-        // close-once guard atomic rather than a read-then-write race.
-        if (!closed.compareAndSet(expect = false, update = true)) return
-        _state.value = Torn(reason)
-        factory.remove(selfId)
+        // pre-close roster through a torn seam (#1816). `leave` flips it with a compareAndSet, which
+        // makes the close-once guard atomic rather than a read-then-write race, and flips it before
+        // it empties the registry, which keeps the registry's `{}` out of `peers` (#4251).
+        if (!factory.leave(selfId, peersLatch = closed) { _state.value = Torn(reason) }) return
         spool.close()
     }
 
