@@ -1,6 +1,6 @@
-public final class us/tractat/kuilt/nw/BridgeNwApi : us/tractat/kuilt/nw/NwApi {
+public final class us/tractat/kuilt/nw/BridgeNwApi : java/lang/AutoCloseable, us/tractat/kuilt/nw/NwApi {
 	public fun availability ()Lus/tractat/kuilt/core/FabricAvailability;
-	public final fun close ()V
+	public fun close ()V
 	public fun connect (Lus/tractat/kuilt/nw/NwEndpoint;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public fun disconnect-Zi7rV6o (Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public fun getAdvertisedName ()Lkotlinx/coroutines/flow/StateFlow;
@@ -247,12 +247,13 @@ public final class us/tractat/kuilt/nw/NwListenerState$Waiting : us/tractat/kuil
 	public fun toString ()Ljava/lang/String;
 }
 
-public final class us/tractat/kuilt/nw/NwLoom : us/tractat/kuilt/core/Loom {
+public final class us/tractat/kuilt/nw/NwLoom : java/lang/AutoCloseable, us/tractat/kuilt/core/Loom {
 	public static final field Companion Lus/tractat/kuilt/nw/NwLoom$Companion;
 	public synthetic fun <init> (Lus/tractat/kuilt/nw/NwApi;Ljava/lang/String;Ljava/lang/String;Lus/tractat/kuilt/core/DeliveryPolicy;Lkotlin/random/Random;JJILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public synthetic fun <init> (Lus/tractat/kuilt/nw/NwApi;Ljava/lang/String;Ljava/lang/String;Lus/tractat/kuilt/core/DeliveryPolicy;Lkotlin/random/Random;JJLkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public fun availability ()Lus/tractat/kuilt/core/FabricAvailability;
 	public fun capability ()Lus/tractat/kuilt/core/TransportCapability;
+	public fun close ()V
 	public final fun dumpFormationState ()Ljava/lang/String;
 	public final fun getSelfId-PaHlmAU ()Ljava/lang/String;
 	public final fun getVisiblePeers ()Lkotlinx/coroutines/flow/StateFlow;
