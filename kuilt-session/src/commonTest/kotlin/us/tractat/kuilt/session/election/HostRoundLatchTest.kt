@@ -18,10 +18,15 @@ import kotlin.test.assertEquals
 import kotlin.time.Instant
 
 /**
- * #4252: the member path reads each host's newest round frame from a latch, so what landed before
- * `awaitRoom` counts. A round that already ended before `awaitRoom` (its `Reopen` or `Commit` landed
- * too) must not be acked, and the host's next `Freeze` is acked the moment it lands, with no virtual
- * time passing. Frames are delivered before `awaitRoom` is called, with no `runCurrent()` crutch.
+ * The member path reads each host's newest round frame from a latch, so what landed before
+ * `awaitRoom` counts, and a round that already ended before `awaitRoom` (its `Reopen` or `Commit`
+ * landed too) must not be acked. The host's next `Freeze` is acked the moment it lands, with no
+ * virtual time passing. The helper delivers round 1 and lets the lobby's collector latch it with
+ * `runCurrent()` before `awaitRoom` is called.
+ *
+ * These pin newest-frame semantics, not #4252: both cases pass before that fix too, where the replay-0
+ * stream dropped every frame that landed before `awaitRoom`, round 1's included. The #4252 regression
+ * test is [FirstFreezeDroppedTest].
  */
 class HostRoundLatchTest {
     private val self = PeerId("peer-b")
