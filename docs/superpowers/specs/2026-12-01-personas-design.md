@@ -1319,9 +1319,16 @@ uses the parent slot, and neither needs a field of its own.
   own `PersonaStore` and keeps the key there. It asks the person's device for a delegation
   (*Approval and auto mode*), keeps the answer with the persona, and presents both.
 - **Held by the host**, for an agent with no machine, such as a Claude reached over HTTP. The host
-  mints the agent persona at the person's request, in a `PersonaStore` opened under a store key of
-  its own, so the host's own personas and the agents it holds never mix in `personas()` or in a
-  persona choice (*my call*). The person's page signs the delegation to that persona and hands it
+  mints the agent persona at the person's request, in a `PersonaStore` of its own, so the host's
+  own personas and the agents it holds never mix in `personas()` or in a persona choice (*my
+  call*). That store needs **a `DeviceKeyStore` of its own** as well as a store key of its own. A
+  separate store key alone does not keep them apart: `PersonaStore.open` adopts every key in its
+  `DeviceKeyStore` that no persona of its own names and whose last statement is an inception
+  (`catchUp`), so two stores over one key store would each take the other's personas on open, and
+  `forgetPersonas` in one would erase every key the other holds, since it erases every persona key
+  no persona of its own names. The held agents' key store is a separate
+  instance under its own name (a keychain service, a file, a store prefix), never the host's own.
+  The person's page signs the delegation to that persona and hands it
   to the host. The HTTP agent authenticates to the host with the app's own token, and the host acts
   as the agent persona for it. The host is a **custodian**: it can act as the agent, and so, within
   the scopes, for the person. The person accepts that by delegating to a held agent, and the app
