@@ -2,6 +2,9 @@
 
 package us.tractat.kuilt.session
 
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
@@ -10,13 +13,17 @@ import kotlinx.coroutines.test.runTest
 import us.tractat.kuilt.core.InMemoryLoom
 import us.tractat.kuilt.core.InMemoryTag
 import us.tractat.kuilt.core.Loom
+import us.tractat.kuilt.core.MuxClientLoom
 import us.tractat.kuilt.core.Pattern
 import us.tractat.kuilt.core.PeerId
+import us.tractat.kuilt.core.Rendezvous
+import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.identity.DeviceKeyStore
 import us.tractat.kuilt.identity.PersonaStore
 import us.tractat.kuilt.identity.RevocationList
 import us.tractat.kuilt.identity.test.fakeKeyStore
 import us.tractat.kuilt.identity.test.fakePersonaCache
+import us.tractat.kuilt.liveness.HeartbeatConfig
 import us.tractat.kuilt.session.admit.AdmissionPolicy
 import us.tractat.kuilt.session.admit.HostAdmission
 import us.tractat.kuilt.store.DurableStore
@@ -221,6 +228,118 @@ class PersonaInstanceTest {
         )
         tab2.leave()
         tab1.leave()
+        host.leave()
+    }
+
+    /**
+     * An election lobby weaves as the id the factory's instance derives for its pattern, so two tabs
+     * of one persona weave two seams on one in-memory loom, which refuses two live seams under one id.
+     * The flat loom also refuses a second `New`, so the second tab's weave reaches it as `Existing`,
+     * keeping the id it chose.
+     */
+    @Test
+    fun twoTabsElectALobbyAsTwoIds() = runTest {
+        val loom = InMemoryLoom()
+        val joinsExisting = object : Loom {
+            override suspend fun weave(rendezvous: Rendezvous): Seam = loom.weave(Rendezvous.Existing(InMemoryTag(ROOM), rendezvous.selfId))
+        }
+        val store = fakeKeyStore(9)
+        val personas = personasOn(store)
+        val me = ActAs.Persona(personas.mint(Random(12)), personas)
+        val pattern = Pattern(ROOM)
+
+        val lobby1 = process(loom, store, me, "tab-1").electLobby(pattern, priority = 0)
+        val lobby2 = process(joinsExisting, store, me, "tab-2").electLobby(pattern, priority = 0)
+
+        assertAll(
+            { assertNotEquals(lobby1.selfId, lobby2.selfId, "two instances, two ids") },
+            { assertEquals(SeamRoomFactory.derivedPeerId(me, pattern, loom, "tab-1"), lobby1.selfId, "tab 1 weaves as its instance's id") },
+            { assertEquals(SeamRoomFactory.derivedPeerId(me, pattern, loom, "tab-2"), lobby2.selfId, "tab 2 weaves as its own") },
+        )
+        lobby2.leave()
+        lobby1.leave()
+    }
+
+    /** A room a factory hosts presents the id its instance derives for the pattern, not the default's. */
+    @Test
+    fun aHostedRoomPresentsItsInstancesId() = runTest {
+        val loom = InMemoryLoom()
+        val store = fakeKeyStore(10)
+        val personas = personasOn(store)
+        val me = ActAs.Persona(personas.mint(Random(13)), personas)
+        val pattern = Pattern(ROOM)
+
+        val hosted = process(loom, store, me, "tab-1").host(pattern, admission = open)
+
+        assertAll(
+            { assertEquals(SeamRoomFactory.derivedPeerId(me, pattern, loom, "tab-1"), hosted.selfId, "the instance's id") },
+            { assertNotEquals(SeamRoomFactory.derivedPeerId(me, pattern, loom), hosted.selfId, "not the id with no instance") },
+        )
+        hosted.leave()
+    }
+
+    /**
+     * A tab that dies, its link dropped with no goodbye, and is reloaded with the same instance before
+     * the reconnect window closes comes back to its held seat: the host hears `Resumed`, and no fresh
+     * `Joined` or `Left` for it.
+     */
+    @Test
+    fun aReloadedTabWithTheSameInstanceResumesItsHeldSeat() = runTest {
+        val fabric = fabric()
+        val config = HeartbeatConfig(interval = 100.milliseconds, timeout = 200.milliseconds, reconnectWindow = 2_000.milliseconds)
+        val host = SeamHostRoomFactory(fabric.serverLoom, backgroundScope, clock, fakeKeyStore(1), actAs = { ActAs.Device }, heartbeatConfig = config)
+            .host(Pattern(ROOM), admission = open)
+        val heard = mutableListOf<MembershipEvent>()
+        backgroundScope.launch { host.events.collect { heard += it } }
+        val store = fakeKeyStore(11)
+        val personas = personasOn(store)
+        val me = ActAs.Persona(personas.mint(Random(14)), personas)
+
+        // A tab: its own socket and its own scope, which dying cancels.
+        var seed = 1L
+        fun tab(scope: CoroutineScope): Pair<MuxClientLoom, SeamRoomFactory> {
+            val base = object : Loom {
+                override suspend fun weave(rendezvous: Rendezvous): Seam = fabric.clientSeam(rendezvous.selfId ?: PeerId("tab"), Random(seed++))
+            }
+            val mux = MuxClientLoom(base, Rendezvous.New(Pattern("base")), scope) { rv ->
+                when (rv) {
+                    is Rendezvous.New -> rv.pattern.sessionName
+                    is Rendezvous.Existing -> rv.tag.sessionName
+                }
+            }
+            return mux to SeamRoomFactory(mux, scope, clock, store, actAs = { me }, deviceId = { "the-phone" }, heartbeatConfig = config, instance = "tab-1")
+        }
+
+        val firstLife = CoroutineScope(backgroundScope.coroutineContext + Job(backgroundScope.coroutineContext[Job]))
+        val (firstMux, firstFactory) = tab(firstLife)
+        val first = firstFactory.join(tag)
+        pump()
+        val admitted = host.roster.value.map { it.id }
+
+        firstLife.cancel()
+        firstMux.closeBase()
+        repeat(10) {
+            runCurrent()
+            advanceTimeBy(50.milliseconds)
+        }
+        val partitioned = heard.filterIsInstance<MembershipEvent.Partitioned>().map { it.peerId }
+        val heardBeforeReload = heard.size
+
+        val (_, secondFactory) = tab(backgroundScope)
+        val second = secondFactory.join(tag)
+        pump()
+        val afterReload = heard.drop(heardBeforeReload)
+
+        assertAll(
+            { assertEquals(listOf(first.selfId), admitted, "rig: the first life was admitted") },
+            { assertEquals(listOf(first.selfId), partitioned, "rig: the host held its seat partitioned") },
+            { assertEquals(first.selfId, second.selfId, "the reload presents the same id") },
+            { assertEquals(listOf(MembershipEvent.Resumed(first.selfId)), afterReload.filterIsInstance<MembershipEvent.Resumed>(), "the host restores the seat") },
+            { assertEquals(emptyList<MembershipEvent.Joined>(), afterReload.filterIsInstance<MembershipEvent.Joined>(), "no fresh Joined") },
+            { assertEquals(emptyList<MembershipEvent.Left>(), heard.filterIsInstance<MembershipEvent.Left>(), "and no Left") },
+            { assertEquals(listOf(first.selfId), host.roster.value.map { it.id }, "one member, the tab") },
+        )
+        second.leave()
         host.leave()
     }
 
