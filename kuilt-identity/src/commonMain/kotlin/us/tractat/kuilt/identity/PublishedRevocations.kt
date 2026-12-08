@@ -78,6 +78,9 @@ public class PublishedRevocations private constructor(
          */
         public const val MAX_BYTES: Int = 16 * 1024
 
+        /** Stub (#4274 review). */
+        internal const val MAX_AGENTS = 377
+
         internal const val TAG = "kuilt/revocations"
         internal const val VERSION = 1
         private const val FIELD_COUNT = 2

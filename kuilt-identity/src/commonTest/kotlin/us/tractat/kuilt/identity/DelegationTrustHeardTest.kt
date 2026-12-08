@@ -214,6 +214,66 @@ class DelegationTrustHeardTest {
     }
 
     @Test
+    fun aListOfALaterVersionMakesThePersonNotHeard() = runTest {
+        // Version 1 freezes field 0 as the issuer, so a later version from a valid signer is the person
+        // speaking in words this build cannot read: it fails closed, as a later arm does.
+        val w = world()
+        val longLived = w.delegation(notAfter = Grant.NO_EXPIRY)
+        w.hear(w.list())
+        val heard = w.verify(longLived)
+        val layout = Layout.encode(
+            PublishedRevocations.TAG,
+            2,
+            listOf(with(Grant) { GrantAuthority.Persona(w.person, a.id).encode() }, "c0ffee".hexToByteArray()),
+        )
+        val later = StatementCodec.signed(a, layout)
+        val damaged = w.hear(later.copyOf().also { it[it.size - 1] = (it[it.size - 1] + 1).toByte() })
+        val afterDamaged = w.verify(longLived)
+        val unreadable = w.hear(later, carrier = null)
+        val after = w.verify(longLived)
+        assertAll(
+            { assertEquals(w.valid, heard, "rig: heard") },
+            { assertEquals(HearOutcome.BadSignature, damaged, "control: a version-2 list whose signature is not its signer's") },
+            { assertEquals(w.valid, afterDamaged, "control: it changed nothing") },
+            { assertEquals(HearOutcome.Unreadable, unreadable) },
+            { assertEquals(DelegationVerdict.Unrevocable, after, "not heard, whoever carried it") },
+        )
+    }
+
+    @Test
+    fun pastTheCutoffsAPersonMayHoldNothingMergesAndThePersonIsNotHeard() = runTest {
+        // Distinct lists from one person would otherwise add up without end, each rewriting the cache.
+        // A verifier holds as many cutoffs a person as one list can carry, keeps every one of them, and
+        // fails closed past that.
+        val w = world()
+        val short = w.delegation()
+        val random = Random(4261)
+        fun strangers(n: Int) = List(n) { PersonaId.of(StatementHash(random.nextBytes(StatementHash.SIZE))) }
+        val full = strangers(PublishedRevocations.MAX_AGENTS - 1) + w.agent
+        val atTheCap = w.hear(w.list(full.associateWith { ISSUED_AT + 1 }))
+        val revoked = w.verify(short)
+        val relisted = w.hear(w.list(full.associateWith { ISSUED_AT + 2 }))
+        val renewed = w.delegation(issuedAt = ISSUED_AT + 2, notAfter = Grant.NO_EXPIRY)
+        val heardAtTheCap = w.verify(renewed)
+        val newcomer = strangers(1).single()
+        val past = w.hear(w.list(mapOf(newcomer to ISSUED_AT + 3)))
+        val afterPast = w.verify(renewed)
+        val stillRevoked = w.verify(short)
+        val held = assertNotNull(w.cache.heardOf(w.person), "rig: a heard record")
+        assertAll(
+            { assertEquals(HearOutcome.Heard, atTheCap, "control: ${PublishedRevocations.MAX_AGENTS} agents, the most one list holds") },
+            { assertEquals(DelegationVerdict.Revoked, revoked, "rig: the agent's cutoff merged") },
+            { assertEquals(HearOutcome.Heard, relisted, "control: the same agents again, later, stay at the cap") },
+            { assertEquals(w.valid, heardAtTheCap, "control: heard at the cap") },
+            { assertEquals(HearOutcome.CutoffsFull, past, "one agent more") },
+            { assertEquals(DelegationVerdict.Unrevocable, afterPast, "the person is not heard") },
+            { assertEquals(DelegationVerdict.Revoked, stillRevoked, "every cutoff held is kept") },
+            { assertEquals(PublishedRevocations.MAX_AGENTS, held.cutoffs.size, "and the newcomer's is not merged") },
+            { assertEquals(ISSUED_AT + 2, held.cutoffs[w.agent], "the later of the agent's two") },
+        )
+    }
+
+    @Test
     fun anUnreadableListLeavesAHeardPersonNotHeard() = runTest {
         val w = world()
         val longLived = w.delegation(notAfter = Grant.NO_EXPIRY)

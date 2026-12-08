@@ -84,6 +84,28 @@ class PublishedRevocationsTest {
     }
 
     @Test
+    fun aLaterVersionStillNamesItsIssuer() {
+        // The rule v1 freezes for every later version: field 0 is the issuer, and the signature trails
+        // the layout. So a v1 verifier shown a later list still knows whose it is, and fails closed.
+        val later = LATER_LAYOUT.hexToByteArray() + FixedKey.SIGNATURE
+        val read = assertNotNull(PublishedRevocations.read(later), "the outside of a version-2 list reads")
+        fun withVersion(version: String) = (LATER_LAYOUT.substring(0, 38) + version + LATER_LAYOUT.substring(40)).hexToByteArray() + FixedKey.SIGNATURE
+        val keyIssuer = ("0011" + TAG_HEX + "02" + "0022" + "01" + EVEN_POINT + "0003" + "c0ffee").hexToByteArray() + FixedKey.SIGNATURE
+        val noField = ("0011" + TAG_HEX + "02").hexToByteArray() + FixedKey.SIGNATURE
+        val otherTag = ("000b" + "6b75696c742f6772616e74" + LATER_LAYOUT.substring(38)).hexToByteArray() + FixedKey.SIGNATURE
+        assertAll(
+            { assertEquals(PERSON, read.issuer, "its issuer") },
+            { assertNull(read.cutoffs, "and no cutoffs this build can read") },
+            { assertNull(PublishedRevocations.decode(later), "so it is not a list this build decodes") },
+            { assertNotNull(PublishedRevocations.read(withVersion("ff")), "control: version 255 the same") },
+            { assertNull(PublishedRevocations.read(withVersion("00")), "version 0 is not a later one") },
+            { assertNull(PublishedRevocations.read(keyIssuer), "a key where the issuer goes") },
+            { assertNull(PublishedRevocations.read(noField), "no issuer at all") },
+            { assertNull(PublishedRevocations.read(otherTag), "another tag") },
+        )
+    }
+
+    @Test
     fun theSignatureCoversTheWholeList() = runTest {
         val device = DeviceKey.generate()
         val issuer = GrantAuthority.Persona(PERSONA_A, device.id)
@@ -156,6 +178,15 @@ class PublishedRevocationsTest {
                 "005a" + "4b524c02" + // list: 90 bytes, "KRL" and version 2, then each agent in hash order
                 "02" + "0020" + HASH_B + "0000018bcfe56801" + // persona B, cutoff 1 700 000 000 001
                 "02" + "0020" + HASH_C + "0000018bd01c5680" // persona C, cutoff an hour after 1 700 000 000 000
+
+        const val TAG_HEX = "6b75696c742f7265766f636174696f6e73" // "kuilt/revocations"
+
+        /** A version-2 list as a later build might write it: the frozen issuer field, then fields of its own. */
+        const val LATER_LAYOUT =
+            "0011" + TAG_HEX +
+                "02" + // version 2
+                "0042" + "02" + EVEN_POINT + HASH_A + // issuer, as in every version: frozen by v1
+                "0003" + "c0ffee" // whatever version 2 says
 
         /** The same person, with no agent cut off. */
         const val EMPTY_LAYOUT =

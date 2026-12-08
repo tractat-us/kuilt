@@ -342,6 +342,9 @@ public class PersonaCache private constructor(
      */
     internal fun hasHeard(person: PersonaId): Boolean = lock.withLock { state.heard[person]?.isHeard == true }
 
+    /** Stub (#4274 review). */
+    internal fun heardOf(person: PersonaId): HeardState? = lock.withLock { state.heard[person] }
+
     /** The latest cutoff heard from [person] for [agent], or `null` when none was. */
     internal fun cutoffHeard(person: PersonaId, agent: PersonaId): Long? = lock.withLock { state.heard[person]?.cutoffs?.get(agent) }
 

@@ -38,6 +38,9 @@ public sealed interface HearOutcome {
      */
     public data object TooLarge : HearOutcome
 
+    /** Stub (#4274 review). */
+    public data object CutoffsFull : HearOutcome
+
     /** Not a `kuilt/revocations` list at all. */
     public data object Malformed : HearOutcome
 
