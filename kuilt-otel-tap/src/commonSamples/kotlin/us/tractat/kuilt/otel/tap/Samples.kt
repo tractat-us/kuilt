@@ -23,7 +23,7 @@ internal suspend fun sampleLogTapHostAndPull(scope: CoroutineScope): List<LogRec
 
     // The fabric the two peers meet over. An in-memory/loopback Loom is the
     // simulator-and-CI case; swap it for a LAN (mDNS + WebSocket) or peer-to-peer
-    // (Multipeer) Loom to reach a real phone — the tap code below is unchanged.
+    // (Network.framework) Loom to reach a real phone — the tap code below is unchanged.
     val loom = InMemoryLoom()
 
     // On the device: turn the opt-in tap on. It does nothing until called and is

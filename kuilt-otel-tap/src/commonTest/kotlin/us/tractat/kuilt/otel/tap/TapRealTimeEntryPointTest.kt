@@ -16,8 +16,6 @@ import kotlin.test.Test
  * Under a `TestDispatcher`, every tap entry point left on its real-time defaults throws naming
  * itself and its own parameters rather than the `Quilter` it builds (#3890). The parameters share
  * the Quilter's names here, so these pin the entry point, not the words.
- *
- * The two Multipeer installers are covered the same way in `appleTest`.
  */
 class TapRealTimeEntryPointTest {
 
