@@ -138,9 +138,17 @@ pre-adopt — parallel to `AdmitMessage`, distinct prefix so the two never colli
 1. Await `Freeze(hostId, roster, epoch)` where `hostId == host.value` **and** `self ∈ roster`
    (host-authoritative gate — drop a `Freeze` from anyone who isn't this peer's elected host, the
    same gate `Farewell` already applies in `SeamRoom`).
-2. Reply `FreezeAck(hostId, epoch)`; await `Commit(hostId, epoch)` within a timeout.
-3. On `Commit`: `adopt(seam, role = Joiner, roomKey)`; return `Adopted(room)`. On `Reopen(epoch)` or
-   timeout: discard and go back to step 1 (await a fresh `Freeze`).
+   The gate is re-run whenever the host's round, the roster or a peer's priority changes, so a
+   `Freeze` that overtook its host's `Priority` frame is taken as soon as that priority lands.
+   The member reads each host's newest round frame from a per-sender latch rather than from the
+   frame stream, so a `Freeze` that landed before `awaitRoom` is still there (#4252).
+2. Reply `FreezeAck(hostId, epoch)`; await the host's next round frame within `commitTimeout`.
+3. On `Commit(hostId, epoch)`: `adopt(seam, role = Joiner, roomKey)`; return `Adopted(room)`. A
+   `Reopen` or a newer `Freeze` ends the wait at once and goes back to step 1. On timeout, also back
+   to step 1: if the host's round is unchanged, that is the same `Freeze`, acked again for the same
+   epoch, which is idempotent. A `Commit` for the acked epoch that lands after the timeout still
+   adopts. The host leaving does not end this wait by itself: step 4 ends it when this peer is
+   promoted or left alone, and otherwise the timeout does, after which step 1 gates on the new host.
 4. **If the elected host leaves the roster** (`host` recomputes to `self`) a member can never receive
    its `Freeze`, so the wait ends — but *how* it ends depends on what is left. Co-members still
    present → `BecameHost`, whose recovery is `start()` on the **same** lobby (they are all still
@@ -153,8 +161,11 @@ pre-adopt — parallel to `AdmitMessage`, distinct prefix so the two never colli
 **Why the extra `Commit` phase:** a member must not adopt on `Freeze` alone — if the host aborts (didn't
 get all acks), a member that already adopted would be a joiner to a host that reopened, healing only
 after a 30 s admit timeout. Adopt-after-`Commit` makes success/abort clean. A host crash between ack
-and commit leaves members awaiting `Commit`; they time out and re-enter the lobby (re-elect). Bounded
-badness, never a silent permanent split — matching the adversarial review's requirement.
+and commit leaves members awaiting `Commit`. Each re-acks the same epoch after every `commitTimeout`
+while the crashed host is still elected. The host leaving the roster ends the wait through step 4
+(`BecameHost` or `Torn`), or else moves the member on to the next elected host's `Freeze` at the next
+timeout; a host that stays listed but silent ends it through the lobby heartbeat (`Torn`). Bounded badness,
+never a silent permanent split — matching the adversarial review's requirement.
 
 **Why this is safe against split-brain:** a committed freeze proves every listed member had the *same*
 elected host at ack time (each acks only its own elected host). The residual races (a member acks, then
