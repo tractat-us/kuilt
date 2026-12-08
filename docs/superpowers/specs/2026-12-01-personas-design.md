@@ -1161,23 +1161,42 @@ own channel (bee's Claude token). `DelegationTrust` does the check. It sits besi
 rather than inside it, because `GrantTrust` trusts only passes its own host issued, and anyone may
 be shown a delegation. It reads the verifier's own `PersonaCache` and the revocation lists the
 verifier has heard (*The cut-off*). Its call takes a `GrantPresenter` that proved its key in this
-exchange, and **the scopes the action asks for, as a required parameter**, so no caller can skip
-the scope check. It answers with the first check that fails, in this order:
+exchange, the statements presented for each persona (below), and **the scopes the action asks for,
+as a required parameter**, so no caller can skip the scope check.
+
+**Judging both personas.** Each persona is judged as `KeyAdmission.judgeClaim` and
+`DeviceProofGate.judgePersona` judge a joiner's: start from the cache's graph of that persona, or,
+when the cache holds none, from the graph the presented inception builds, and merge the presented
+statements on top. Only that judged graph answers the checks below. So a first presentation, where
+the verifier has never met either persona, is judged on what came with it, and a revocation or a
+tombstone the cache already holds still counts when the presenter leaves it out. The judged graphs
+are dropped after the call; nothing presented is cached by judging it.
+
+It answers with the first check that fails, in this order:
 
 1. **`Redelegated`**: the parent is not empty (Decided 36). Only a delegation carries scopes to
    narrow, so a delegation's parent can only ever be a delegation, and "the parent is a
    delegation" and "the parent is not empty" are one check.
-2. **`Retired`**: the person persona's tombstone is in the cache. Retirement leaves no key valid
-   (rule 6), so the next check would refuse it too; this verdict tells the app why (Decided 38).
-3. **`SignerNotValid`**: the signer is not valid for the person persona in the cache now: revoked
-   since, never endorsed, or a persona the cache does not hold. This asks `PersonaGraph.isValid`,
-   never `hasAuthority`, exactly as `GrantTrust` asks of a persona pass's signer.
+2. **`Retired`**: the person persona's judged graph is retired: the cache holds its tombstone, or a
+   retirement among the presented statements stands. Retirement leaves no key valid (rule 6), so
+   the next check would refuse it too; this verdict tells the app why (Decided 38).
+3. **`SignerNotValid`**: the signer is not valid now in the person persona's judged graph: revoked,
+   never endorsed, or a persona with no inception in the cache or among the presented statements.
+   This asks `PersonaGraph.isValid`, never `hasAuthority`, exactly as `GrantTrust` asks of a
+   persona pass's signer.
 4. **`BadSignature`**: the signature is not the signer's, over these exact terms.
 5. **`WrongSubject`**: the presenter is not a `GrantPresenter.PersonaKey` presenting as the agent
-   persona, with a key the cache holds valid for it now.
+   persona, with a key valid now in the agent persona's judged graph.
 6. **`Revoked`**: `issuedAt` is before the heard cutoff for this (person, agent) pair.
-7. **`Unrevocable`**: `notAfter` is `NO_EXPIRY` and this verifier has not heard the person persona
-   (Decided 38).
+7. **`Unrevocable`**: this verifier has not heard the person persona, and the delegation is
+   long-lived: its `notAfter` is `NO_EXPIRY`, or it is more than
+   `Delegation.MAX_UNHEARD_LIFETIME_MILLIS` (new; seven days, *my call*) after its `issuedAt`
+   (Decided 38). A lifetime just short of `NO_EXPIRY` is no-expiry in all but name, so the rule
+   reads the lifetime, not the sentinel. It is measured from `issuedAt` rather than from `now`, so a
+   delegation's verdict does not change as its clock runs. A signer cannot shrink the lifetime by
+   dating `issuedAt` ahead, since verdict 8 refuses that past the skew allowance. So at a verifier
+   that never hears the person, a revoked delegation counts for at most the ceiling and that
+   allowance.
 8. **`NotYetValid`**: `issuedAt` is more than `GrantTrust.CLOCK_SKEW_ALLOWANCE_MILLIS` past `now`.
 9. **`Expired`**: `now` is at or past `notAfter`.
 10. **`NotDelegated`**: the scopes asked for are not all in the delegation's list.
@@ -1187,13 +1206,24 @@ check reads no clock and keeps no state of its own, and it reads the cache and t
 they are at the call, so a revocation that lands between a `Hello` and the decision still refuses
 (§ Rooms, F5).
 
-**Where the person's graph comes from.** The agent presents the delegation with the person
-persona's minimal proof for the signing key beside it, under Decided 32's three rules, with a
-budget of its own. The verifier judges those statements in a fresh graph first, and caches the
-person persona only once the delegation is `Valid`. It then pins that persona as it pins one it
-issued a pass to: until `notAfter` by the skew allowance, or for good when there is none, which
-counts against the revocation cap like a pass with no expiry (§ Rooms). The agent's own persona
-reaches the cache the way a joiner's always has.
+**Where the statements come from.** The agent presents the delegation with the person persona's
+minimal proof for the signing key beside it, under Decided 32's three rules, with a budget of its
+own. It presents its own persona's statements as any joiner does, and in a room those are the
+joiner's own (Decided 32), judged once for both uses.
+
+**What the verifier caches.** Judging caches nothing, so after a `Valid` verdict the verifier pins
+the person persona, so that news about it is kept. `PersonaCache` has no call for that today:
+`merge(presenterAdmitted = true)` is only for the persona of a device the host admitted, which the
+person is not, and `merge(presenterAdmitted = false)` keeps nothing about a persona with no entry and
+no pass. So slice 3 adds a pin beside `recordPassIssuedTo` (new; its name is the builder's), recorded
+with the delegation's `notAfter`. While it holds, `merge(presenterAdmitted = false)` starts and keeps
+the person's entry as it does for a pass holder: the inception and the revocations and retirements
+that stand, never the rest. That is all verdicts 2 and 3 need from the cache, since the path to the
+signing key comes with every presentation. The pin lasts until `notAfter` by the skew allowance, or
+for good when there is no expiry, which counts against the revocation cap as a pass with no expiry
+does (§ Rooms). The agent's persona reaches the cache as any presenter's does: in a room, the host
+merges the admitted joiner's statements; elsewhere, the app decides whether it admits the agent, as
+`DeviceProofGate` leaves it to.
 
 ### The cut-off (Decided 38)
 
