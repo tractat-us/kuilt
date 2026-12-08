@@ -1245,22 +1245,53 @@ used an arm this one does not know, merges nothing, and its persona counts as **
 then on, which fails closed.
 
 **Who counts as heard.** A verifier **hears** a person persona once a device that proved a key
-valid for that persona has shown it a published list. An empty list counts: it says "my
-revocations reach you". A list shown by anyone else, the agent included, is still merged, since
-more cutoffs are always safe, but it does not make the persona heard. Otherwise an agent could
-carry an old, empty list to every verifier, and a revoked no-expiry delegation would look
-revocable there.
+valid for that persona, in the same exchange, has shown it a published list. An empty list counts:
+it says "my revocations reach you". A list shown by anyone else, the agent included, is still
+merged, since more cutoffs are always safe, but it does not make the persona heard. Otherwise an
+agent could carry an old, empty list to every verifier, and a revoked long-lived delegation would
+look revocable there.
+
+**How a list travels.** kuilt pushes nothing on its own, in phase 3 as in phase 1, where the app
+moves `endorse` and `revoke`. The person's store hands the app the signed list (a new call on
+`PersonaStore`, signed by this device's key for the persona), and the verifier takes it with a
+`hear` call (new) that names the carrier as a `GrantPresenter.PersonaKey` the verifier proved in
+this exchange: a joiner it admitted, or a device `DeviceProofGate.judgePersona` answered
+`PersonaVerdict.Proven` for. A carrier that proved nothing is passed as nobody, and its list merges
+without making anyone heard. Two carriers exist:
+- **An app's own channel**, bee's server for one. The person's page sends the list over a channel
+  on which it proved its key, after each revocation and whenever the app likes. kuilt records no
+  list of where a list went: the app that carried it knows its verifiers.
+- **A room** (slice 5). A joiner admitted as a person persona that keeps a delegation list carries
+  that list beside its `Proof`, so a host hears every revocation at the person's next admission, as
+  it hears the person's device news (§ Rooms).
+
+**Where a verifier keeps it, and the bound.** The heard state is one entry per person persona: the
+merged cutoffs and whether the person has been heard. It lives in the verifier's `PersonaCache`,
+beside that persona's entry, in a new version of the cache's stored layout, so a restarted host
+still knows it. It is kept only while the cache holds the person's entry, and goes when that entry
+is evicted. Losing it fails closed: the person is not heard, and a long-lived delegation from it is
+`Unrevocable` until the person's device reaches the verifier again. A delegation the verifier found
+`Valid` pins its person (*What the verifier caches*), so the entry, and the list with it, stays
+while that delegation may come back. A list for a persona the cache holds no entry for is dropped.
+A published list over 16 KiB, about 380 revoked agents, merges nothing and does not make its
+person heard (*my call*, the news budget of Decided 32). The writer keeps under it: a person's
+store keeps the delegations it issued (slice 2), so it leaves out a cutoff once every delegation
+it gave that agent has expired, since no delegation that cutoff voids can still count anywhere. A
+no-expiry delegation never expires, so its agent's cutoff is always kept.
 
 **So the rule bites at the verifier.** A writer cannot see where its list has been published, so
-the issuing side asks only for a deliberate choice: `delegate` takes a finite `notAfter`, and the
-only way to sign `NO_EXPIRY` is a separate `delegateUntilRevoked` call. The verifier enforces the
-ruling: a no-expiry delegation is `Unrevocable` wherever its person has not been heard. An expiring
-delegation works anywhere, and its `notAfter` bounds a verifier that never hears a thing.
+the issuing side asks only for a deliberate choice. `delegate` takes a `notAfter` at most
+`Delegation.MAX_UNHEARD_LIFETIME_MILLIS` after the time it signs, and the only way to sign a
+longer one is a separate `delegateUntilRevoked` call, which signs `NO_EXPIRY`. The verifier
+enforces the ruling: a long-lived delegation is `Unrevocable` wherever its person has not been
+heard (verdict 7). A short one works anywhere, and its `notAfter` bounds a verifier that never
+hears a thing. This reads Decided 38's "no `notAfter`" as "a lifetime past the ceiling", because a
+`notAfter` a second short of `NO_EXPIRY` would otherwise get round it.
 
 **Retirement** (Decided 23, 38) cuts every delegation the persona signed, wherever the retirement
-is heard: verdict 2. The person's devices already push the tombstone to every host the persona
-holds a pass from (§ Rooms). They also push it, with the published list, to every verifier they
-have published to.
+is heard: verdict 2. The tombstone travels as § Rooms says, to every host the persona holds a pass
+from. The app carries it, with the published list, to any other verifier it publishes to, and a
+room host also hears it at the next admission of any device of the person.
 
 ### What a verifier must hear, and where it gets it
 
@@ -1268,8 +1299,8 @@ have published to.
 |---|---|---|
 | The person persona's path to the signing key | Verdict 3 | The agent, beside the delegation, under Decided 32's rules |
 | Revocations of the person's devices | Verdict 3: a revoked signer's delegations die | The cache. The person's devices carry their news on every admission (§ Rooms). The agent can leave it out, as a joiner can leave out its own |
-| The person persona's retirement | Verdict 2 | The cache's tombstones, never evicted, and the push from the person's devices |
-| The person's revocations of agents | Verdicts 6 and 7 | The published list, pushed by the person's devices (*The cut-off*) |
+| The person persona's retirement | Verdict 2 | The cache's tombstones, never evicted, and whatever the agent presents |
+| The person's revocations of agents | Verdicts 6 and 7 | The published list, carried by the person's devices (*How a list travels*) |
 | The agent persona's path to the presenting key | Verdict 5 | The agent, as any joiner presents its own |
 
 A verifier that is one of the person's own devices, hosting as that persona, has all of these
