@@ -2,10 +2,16 @@ package us.tractat.kuilt.identity
 
 import kotlinx.coroutines.test.TestResult
 import kotlinx.coroutines.test.runTest
+import us.tractat.kuilt.store.InMemoryDurableStore
 import us.tractat.kuilt.test.assertAll
+import kotlin.random.Random
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlin.time.Clock
 
 /**
  * Executes the delegation samples on every target, so the snippet the cookbook quotes verbatim cannot
@@ -40,6 +46,37 @@ class DelegationSamplesRunTest {
             { assertFalse(withoutTheScope, "a delegation without the scope") },
             { assertFalse(asAPass, "a pass on the same terms") },
             { assertFalse(badSignature, "one signature byte changed") },
+        )
+    }
+
+    /**
+     * The signing sample, on the real clock it reads: a person who says yes gives the agent bytes the
+     * reading sample accepts, and the store keeps them; one who says no gives nothing; and a request
+     * past the ceiling is never put to the person at all.
+     */
+    @Test
+    fun delegateSampleRuns(): TestResult = runTest {
+        val personas = PersonaStore.open(InMemoryDurableStore(), InMemoryDeviceKeyStore())
+        val me = personas.mint(Random(4258))
+        val agent = PersonaStore.open(InMemoryDurableStore(), InMemoryDeviceKeyStore()).mint(Random(4259)).id
+        val now = Clock.System.now().toEpochMilliseconds()
+        val origin = object : RequestOrigin {
+            override val description: String = "an agent on this machine"
+        }
+
+        fun request(notAfter: Long) = DelegationRequest(me.id, agent, setOf(DelegatedScope("board:write")), notAfter, origin)
+        val questions = ArrayList<String>()
+        val yes = sampleDelegate(personas, me, request(now + 3_600_000)) { questions += it; true }
+        val no = sampleDelegate(personas, me, request(now + 3_600_000)) { questions += it; false }
+        val tooLong = sampleDelegate(personas, me, request(Grant.NO_EXPIRY)) { questions += it; true }
+        val accepted = yes?.let { sampleReadDelegation(it, me.id) } == true
+        assertAll(
+            { assertTrue(accepted, "the reading sample accepts what the person granted") },
+            { assertEquals(listOf(Delegation.decode(assertNotNull(yes))), personas.delegations(me.id), "and the store keeps it, only it") },
+            { assertNull(no, "the person said no") },
+            { assertNull(tooLong, "a delegation with no expiry is refused") },
+            { assertEquals(2, questions.size, "the person was asked twice, never about the one with no expiry: $questions") },
+            { assertEquals("an agent on this machine asks to act for you with [board:write]", questions.first()) },
         )
     }
 }

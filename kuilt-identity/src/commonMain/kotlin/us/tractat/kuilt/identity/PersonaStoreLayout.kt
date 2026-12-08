@@ -8,7 +8,7 @@ private val logger = KotlinLogging.logger("us.tractat.kuilt.identity.PersonaStor
  * The bytes a [PersonaStore] keeps in its [DurableStore][us.tractat.kuilt.store.DurableStore]: what
  * a restarted device reads back, so a format every later version must read.
  *
- * Version 4, which [encode] writes: the ASCII magic `KPS`, a version byte (`0x04`), a flags byte, a
+ * Version 5, which [encode] writes: the ASCII magic `KPS`, a version byte (`0x05`), a flags byte, a
  * 4-byte big-endian record count, one record per persona sorted by persona id, then a 4-byte
  * tombstone count and one tombstone per retired persona this device forgot, sorted by persona id,
  * then a 4-byte count of pending mints and one per mint under way, sorted by handle. The flags byte
@@ -25,6 +25,7 @@ private val logger = KotlinLogging.logger("us.tractat.kuilt.identity.PersonaStor
  * | held statements | a 4-byte count, then each wire form after its 4-byte length, in arrival order |
  * | state | `0x00` held, `0x01` being forgotten ([PersonaStore.forget]) |
  * | recovery index | a 4-byte count, then per method its 33-byte compressed point, its credential id and its rpId |
+ * | delegations issued | a 4-byte count, then each [Delegation]'s wire form after its 4-byte length, in the order they were signed |
  *
  * A credential id is `0x00` for none, or `0x01`, a 4-byte length from 1 to [RecordedRecovery.MAX_CREDENTIAL_ID], and
  * the bytes. An rpId is `0x00` for a method that is not a passkey, or `0x01`, a 2-byte big-endian
@@ -39,8 +40,14 @@ private val logger = KotlinLogging.logger("us.tractat.kuilt.identity.PersonaStor
  * inception and drops it in the write that binds the key, so a crash or a reload between the two
  * loses no passkey's rpId or credential id ([PendingMint]).
  *
- * `PersonaStoreLayoutGoldenTest` holds fixed bytes of versions 2, 3 and 4: held, being forgotten, a
- * tombstone, both marks, in version 3 a passkey's rpId, and in version 4 a pending mint.
+ * A record's delegations are the ones [PersonaStore.delegate] signed for its persona. Each decodes as a
+ * [Delegation] whose issuer is the record's persona, and no two are the same bytes. Their signatures
+ * are not checked here, nor when the store opens: they are this device's own, and whoever is shown one
+ * checks it.
+ *
+ * `PersonaStoreLayoutGoldenTest` holds fixed bytes of versions 2 to 5: held, being forgotten, a
+ * tombstone, both marks, in version 3 a passkey's rpId, in version 4 a pending mint, and in version 5
+ * a delegation.
  *
  * A [RecordedRecovery.P256] method is written with neither field; a [RecordedRecovery.Passkey] with
  * its rpId, and its credential id when it has one. Earlier builds also wrote a method with a credential
@@ -51,14 +58,15 @@ private val logger = KotlinLogging.logger("us.tractat.kuilt.identity.PersonaStor
  * mint holding one is no store at all, since no build wrote that shape there.
  *
  * **What the bytes cannot tell apart.** A method written with neither field reads as
- * [RecordedRecovery.P256]. Every version 3 and 4 writer writes a passkey with its rpId, so there it is
+ * [RecordedRecovery.P256]. Every version 3 to 5 writer writes a passkey with its rpId, so there it is
  * one. But version 2 never kept an rpId, and earlier version 3 builds could keep a passkey with
  * neither field, and such a passkey reads back as a P-256 method: the layout holds nothing that says
  * otherwise, so [decode] does not guess. Neither format shipped in a release.
  *
- * Version 3 is version 4 without the pending mints. Version 2 is version 3 without the rpIds; [decode]
- * reads its methods as having none, so a version 2 method with a credential id is skipped as above,
- * and one without is a P-256 method. Version 1, which the first build of [PersonaStore] wrote, also
+ * Version 4 is version 5 without the delegations, and reads as a store whose personas signed none.
+ * Version 3 is version 4 without the pending mints. Version 2 is version 3 without the rpIds;
+ * [decode] reads its methods as having none, so a version 2 method with a credential id is skipped as
+ * above, and one without is a P-256 method. Version 1, which the first build of [PersonaStore] wrote, also
  * has no flags byte, no state, no recovery index and no tombstones; [decode] reads it as a store with
  * none.
  *
@@ -73,7 +81,8 @@ internal object PersonaStoreLayout {
     private const val VERSION_1: Byte = 0x01
     private const val VERSION_2: Byte = 0x02
     private const val VERSION_3: Byte = 0x03
-    private const val VERSION: Byte = 0x04
+    private const val VERSION_4: Byte = 0x04
+    private const val VERSION: Byte = 0x05
     private const val NO_FLAGS: Byte = 0x00
     private const val FLAG_WIPING: Byte = 0x01
     private const val FLAG_CLEARING: Byte = 0x02
@@ -88,7 +97,10 @@ internal object PersonaStoreLayout {
     private const val BYTE_BITS = 8
     private const val BYTE_MASK = 0xFF
 
-    /** One persona as stored. [judged] is in hash order and holds exactly one [Inception]. */
+    /**
+     * One persona as stored. [judged] is in hash order and holds exactly one [Inception]. [delegations]
+     * are the ones this device signed for the persona, oldest first.
+     */
     class Record(
         val localDeviceId: String,
         val current: PersonaKeyHandle,
@@ -98,6 +110,7 @@ internal object PersonaStoreLayout {
         val held: List<PersonaScopedStatement>,
         val forgetting: Boolean,
         val recovery: List<RecordedRecovery>,
+        val delegations: List<Delegation> = emptyList(),
     ) {
         val persona: PersonaId get() = judged.filterIsInstance<Inception>().single().persona
     }
@@ -132,7 +145,7 @@ internal object PersonaStoreLayout {
     }.toByteArray()
 
     /**
-     * The version 4 bytes of a store.
+     * The version 5 bytes of a store.
      *
      * @throws IllegalStateException when [pending] holds a mint on a key a record holds, or two on one
      *   key: [decode] refuses both, so bytes written with either would lock every persona on the
@@ -159,6 +172,12 @@ internal object PersonaStoreLayout {
             out.statements(record.held)
             out.bytes(byteArrayOf(if (record.forgetting) FORGETTING else HELD))
             out.methods(record.recovery.sortedBy { it.method.value })
+            out.u32(record.delegations.size)
+            for (delegation in record.delegations) {
+                val wire = delegation.wire
+                out.u32(wire.size)
+                out.bytes(wire)
+            }
         }
         out.u32(tombstones.size)
         for (tombstone in tombstones.sortedBy { it.persona.value }) out.statements(tombstone.statements.sortedBy { it.hash })
@@ -230,7 +249,7 @@ internal object PersonaStoreLayout {
             }
         }
         val pending = ArrayList<PendingMint>()
-        if (version >= VERSION) {
+        if (version >= VERSION_4) {
             val pendingCount = input.u32() ?: return null
             repeat(pendingCount) {
                 val mint = input.pendingMint() ?: return null
@@ -277,7 +296,21 @@ internal object PersonaStoreLayout {
             else -> return null
         }
         val recovery = recovery(persona, withRpIds = version >= VERSION_3) ?: return null
-        return Record(localDeviceId, current, generation, former, judged, held, forgetting, recovery)
+        val delegations = if (version >= VERSION) delegations(persona) ?: return null else emptyList()
+        return Record(localDeviceId, current, generation, former, judged, held, forgetting, recovery, delegations)
+    }
+
+    /** [persona]'s delegations: each one of its own, none twice; or `null`. */
+    private fun Input.delegations(persona: PersonaId): List<Delegation>? {
+        val count = u32() ?: return null
+        val out = ArrayList<Delegation>()
+        repeat(count) {
+            val size = u32() ?: return null
+            if (size > remaining) return null
+            val delegation = Delegation.decode(take(size))?.takeIf { it.issuer.persona == persona } ?: return null
+            out += delegation
+        }
+        return out.takeIf { it.distinct().size == it.size }
     }
 
     /** Statements in hash order, exactly one of them an [Inception], all about its persona; or `null`. */

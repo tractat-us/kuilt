@@ -204,6 +204,9 @@ public class UnreadableMintKeyException internal constructor(
  * retired, so the app can offer to remove what nothing else needs (Decided 23), and [endorse] reads
  * its passkeys' rpIds to refuse an endorsement of a passkey's key (#4105).
  *
+ * **Delegations.** [delegate] signs a persona's word that an agent persona acts for it, only once
+ * the app's approval hook says yes, and keeps what it signed ([delegations]) with the persona.
+ *
  * **Forgetting.** [forget] erases one persona from this device and tells no one; a retired persona
  * leaves its [tombstone]. [forgetPersonas] erases every persona and keeps the device's own key;
  * [forgetAll] erases every persona, and the device key with them. Each is
@@ -675,10 +678,88 @@ public class PersonaStore private constructor(
         return result
     }
 
-    public suspend fun delegate(by: PersonaDeviceKey, request: DelegationRequest, approver: DelegationApprover, clock: Clock = Clock.System): DelegationOutcome =
-        TODO("#4258")
+    /**
+     * Asks [approver] whether [request]'s person lets its agent act for it, and when the answer is
+     * yes, [by] signs that [Delegation] and this store keeps it: how a person's device makes an agent
+     * its own. [Delegated][DelegationOutcome.Delegated] carries the delegation; hand its
+     * [wire][Delegation.wire] to the agent.
+     *
+     * **Nothing is signed without the hook.** The approver is asked every time, and it decides what is
+     * granted: the scopes and expiry its [DelegationAnswer] names, at most those asked for. It answers
+     * `null` to refuse, and that is [Declined][DelegationOutcome.Declined], with nothing signed or
+     * kept. The approver runs with no lock held, so it may take as long as a person does to answer.
+     *
+     * **Only a short delegation is signed.** A request whose [notAfter][DelegationRequest.notAfter] is
+     * more than [Delegation.MAX_UNHEARD_LIFETIME_MILLIS] after now, [Grant.NO_EXPIRY] and anything just
+     * short of it included, is [Refused][DelegationOutcome.Refused] before the approver is asked, and
+     * so is one whose expiry is not after now. A delegation that short is honoured for no longer than
+     * its own expiry, wherever it goes, whether or not its person's revocations reach there.
+     *
+     * Refused before the approver is asked, too, when [by] does not speak for the person in its graph
+     * as this device holds it, or the person is retired. Any key that speaks for the person may sign,
+     * a trusted one or not: a delegation adds no power the signing key lacks, and dies with that key's
+     * revocation.
+     *
+     * The delegation is dated when the approver has answered, by [clock]: its
+     * [issuedAt][Delegation.issuedAt] is then. When the grant has run out by then, or [clock] went
+     * back far enough that it would now live past the ceiling, it is refused, with nothing signed.
+     *
+     * The store keeps every delegation it signs, with its person, in the order signed ([delegations]),
+     * and forgets them with the person. The write that keeps one is the last step: when it throws, the
+     * delegation was signed but never returned, and nothing holds it.
+     *
+     * Delegate to one agent persona from one person persona only. An agent delegated by two of a
+     * person's personas links them for anyone shown both delegations.
+     *
+     * @throws IllegalArgumentException when this device does not hold [request]'s person.
+     * @throws IllegalStateException when [approver] grants a scope [request] did not ask for, or an
+     *   expiry later than it asked for, when [by] cannot sign here, or when this store cannot be
+     *   written. Nothing is kept.
+     * @sample us.tractat.kuilt.identity.sampleDelegate
+     */
+    public suspend fun delegate(
+        by: PersonaDeviceKey,
+        request: DelegationRequest,
+        approver: DelegationApprover,
+        clock: Clock = Clock.System,
+    ): DelegationOutcome {
+        val person = request.person
+        val asked = requireNotNull(state.value.held(person)) { "this device does not hold persona ${person.value}" }
+        refusalToSign(asked.graph, by, request.notAfter, clock.millis())?.let { return DelegationOutcome.Refused(it) }
+        val answer = approver.answer(request) ?: return DelegationOutcome.Declined
+        check(request.scopes.containsAll(answer.scopes)) {
+            "the approver granted scopes the request did not ask for: ${(answer.scopes - request.scopes).map { it.value }}"
+        }
+        check(answer.notAfter <= request.notAfter) { "the approver granted until ${answer.notAfter}, later than the ${request.notAfter} asked for" }
+        val signedAt = clock.millis()
+        val answered = state.value.held(person) ?: return forgottenWhileAsked(person)
+        refusalToSign(answered.graph, by, answer.notAfter, signedAt)?.let { return DelegationOutcome.Refused(it) }
+        val delegation = Delegation.issue(by, GrantAuthority.Persona(person, by.id), GrantSubject.Persona(request.agent), answer.scopes, signedAt, answer.notAfter)
+        return change { current ->
+            val entry = current.held(person) ?: return@change current to forgottenWhileAsked(person)
+            current.with(entry.copy(delegations = entry.delegations + delegation)) to DelegationOutcome.Delegated(delegation)
+        }
+    }
 
-    public fun delegations(persona: PersonaId): List<Delegation> = TODO("#4258")
+    /**
+     * The delegations this device signed for [persona] through [delegate], oldest first, expired ones
+     * included; none for a persona not held.
+     */
+    public fun delegations(persona: PersonaId): List<Delegation> = state.value.held(persona)?.delegations.orEmpty()
+
+    /** Why [by] may not sign a delegation in [graph]'s persona until [notAfter], at [now]; `null` when it may. */
+    private fun refusalToSign(graph: PersonaGraph, by: PersonaDeviceKey, notAfter: Long, now: Long): String? = when {
+        graph.isRetired -> "persona ${graph.persona.value} is retired"
+        !graph.isValid(by.id) -> "${by.id.value} does not speak for persona ${graph.persona.value}"
+        notAfter <= now -> "a delegation until $notAfter would have run out already: it is $now"
+        // notAfter > now, so the true difference is in (0, 2^64), and its bits read as unsigned are it.
+        (notAfter - now).toULong() > Delegation.MAX_UNHEARD_LIFETIME_MILLIS.toULong() ->
+            "a delegation until $notAfter would live past ${Delegation.MAX_UNHEARD_LIFETIME_MILLIS} ms from $now; only a short one is signed"
+        else -> null
+    }
+
+    private fun forgottenWhileAsked(person: PersonaId): DelegationOutcome.Refused =
+        DelegationOutcome.Refused("persona ${person.value} was forgotten while the approver answered; nothing was kept")
 
     /**
      * Erases [persona] from this device, and publishes nothing: every generation of this device's key
@@ -1150,6 +1231,8 @@ public class PersonaStore private constructor(
         val former: List<PersonaKeyHandle>,
         val recovery: List<RecordedRecovery> = emptyList(),
         val forgetting: Boolean = false,
+        /** What [delegate] signed for this persona, oldest first. */
+        val delegations: List<Delegation> = emptyList(),
     ) {
         val persona: PersonaId get() = graph.persona
 
@@ -1168,6 +1251,7 @@ public class PersonaStore private constructor(
             graph.held.map { it as PersonaScopedStatement },
             forgetting,
             recovery,
+            delegations,
         )
     }
 
@@ -1346,6 +1430,7 @@ public class PersonaStore private constructor(
                     record.former,
                     record.recovery,
                     record.forgetting,
+                    record.delegations,
                 )
             }
             val tombstones = LinkedHashMap<PersonaId, PersonaGraph>()
@@ -1407,6 +1492,8 @@ public class PersonaStore private constructor(
             val merge = graph.merge(judged.filter { it !== inception } + held, scheme)
             return merge.graph.takeIf { merge.refused.isEmpty() && it.statements.size == judged.size && it.held.size == held.size }
         }
+
+        private fun Clock.millis(): Long = now().toEpochMilliseconds()
 
         private fun newLocalDeviceId(): String = CryptographyRandom.Default.nextBytes(LOCAL_DEVICE_ID_BYTES).toHexString()
 
