@@ -20,12 +20,12 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
- * Fixed bytes of versions 2 to 5 of [PersonaStoreLayout], which every later version must read.
+ * Fixed bytes of versions 2 to 6 of [PersonaStoreLayout], which every later version must read.
  * Each store is written out field by field, never derived from the encoder; the statements inside are
  * opaque wire forms a [FakeKeyScheme] signed once. Each vector is decoded and re-encoded: a version 5
- * vector to the same bytes, an older one to the version 5 bytes of the same store, since the encoder
- * writes only the current version. Each has a negative control: the same bytes under the next version
- * byte decode to `null`.
+ * or 6 vector to the same bytes, an older one to the version 5 bytes of the same store, since the
+ * encoder writes version 6 only for a store holding an agent cutoff. Each has a negative control: the
+ * same bytes under a version byte past 6 decode to `null`.
  */
 class PersonaStoreLayoutGoldenTest {
     @Test
@@ -181,6 +181,45 @@ class PersonaStoreLayoutGoldenTest {
         assertAll(
             { assertNotNull(PersonaStoreLayout.decode(withDelegations(good).hexToByteArray()), "control: the good vector decodes") },
             { assertEquals(2, PersonaStoreLayout.decode(withDelegations(good, delegation(id = ID_2)).hexToByteArray())?.records?.single()?.delegations?.size, "control: two decode") },
+            { assertEquals(damaged.keys, damaged.filterValues { PersonaStoreLayout.decode(it.hexToByteArray()) == null }.keys) },
+        )
+    }
+
+    /**
+     * Version 6: persona A's record with two agent cutoffs, B's and C's, in hash order. It reads back
+     * and writes back byte for byte; the same record without them writes version 5, so a build from
+     * before the cut-off can open a store that never revoked an agent.
+     */
+    @Test
+    fun aRecordsAgentCutoffsReadBack() {
+        val bytes = withCutoffs(cutoff(B_HASH, "0000018bcfe56801"), cutoff(C_HASH, "0000018bd01c5680"))
+        val decoded = assertNotNull(PersonaStoreLayout.decode(bytes.hexToByteArray()))
+        val record = decoded.records.single()
+        val withoutCutoffs = PersonaStoreLayout.Record(
+            record.localDeviceId, record.current, record.generation, record.former, record.judged, record.held,
+            record.forgetting, record.recovery, record.delegations,
+        )
+        assertAll(
+            { assertEquals(listOf(B_ID to 1_700_000_000_001L, C_ID to 1_700_003_600_000L), record.agentCutoffs.map { it.key.value to it.value }) },
+            { assertContentEquals(bytes.hexToByteArray(), PersonaStoreLayout.encode(decoded.records, decoded.tombstones), "written back as version 6") },
+            { assertContentEquals(HELD_V5.hexToByteArray(), PersonaStoreLayout.encode(listOf(withoutCutoffs), emptyList()), "with none, version 5") },
+            { assertNull(PersonaStoreLayout.decode(nextVersion(bytes)), "control") },
+        )
+    }
+
+    /** Damaged cutoffs are no store at all: out of order, an agent twice, the persona's own, one cut short. */
+    @Test
+    fun damagedAgentCutoffsDoNotDecode() {
+        val b = cutoff(B_HASH, "0000018bcfe56801")
+        val c = cutoff(C_HASH, "0000018bd01c5680")
+        val damaged = mapOf(
+            "out of order" to withCutoffs(c, b),
+            "an agent twice" to withCutoffs(b, b),
+            "the persona's own" to withCutoffs(cutoff(A_HASH, "0000018bcfe56801")),
+            "cut short" to (MAGIC + "06" + "00" + u32(1) + A_RECORD + u32(0) + u32(2) + b + u32(0) + u32(0)),
+        )
+        assertAll(
+            { assertNotNull(PersonaStoreLayout.decode(withCutoffs(b, c).hexToByteArray()), "control: the good vector decodes") },
             { assertEquals(damaged.keys, damaged.filterValues { PersonaStoreLayout.decode(it.hexToByteArray()) == null }.keys) },
         )
     }
@@ -361,6 +400,17 @@ class PersonaStoreLayoutGoldenTest {
                 "0000" +
                 "5a".repeat(64)
 
+        /** A third inception hash, after A's and B's in byte order. */
+        const val C_HASH = "f0f1f2f3f4f5f6f7f8f9fafbfcfdfeffe0e1e2e3e4e5e6e7e8e9eaebecedeeef"
+        val C_ID: String = PersonaId.of(StatementHash(C_HASH.hexToByteArray())).value
+
+        /** One agent cutoff as version 6 writes it: the agent's inception hash, then the 8-byte cutoff. */
+        fun cutoff(hash: String, cutoffHex: String): String = hash + cutoffHex
+
+        /** Version 6 with persona A's record holding no delegations and [cutoffs] as written. */
+        fun withCutoffs(vararg cutoffs: String): String =
+            MAGIC + "06" + "00" + u32(1) + A_RECORD + u32(0) + u32(cutoffs.size) + cutoffs.joinToString("") + u32(0) + u32(0)
+
         /** Version 5 with persona A's record holding [wires] as its delegations, in that order. */
         fun withDelegations(vararg wires: String): String =
             MAGIC + V5 + "00" + u32(1) + A_RECORD + u32(wires.size) + wires.joinToString("") { statement(it) } + u32(0) + u32(0)
@@ -450,6 +500,7 @@ class PersonaStoreLayoutGoldenTest {
             u32(0) +
             noPending(version)
 
-        fun nextVersion(hex: String): ByteArray = hex.hexToByteArray().also { it[3] = (it[3] + 1).toByte() }
+        /** [hex] under the version after the newest this build reads, 6. */
+        fun nextVersion(hex: String): ByteArray = hex.hexToByteArray().also { it[3] = 0x07 }
     }
 }

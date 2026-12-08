@@ -122,4 +122,26 @@ class DelegationSamplesRunTest {
             { assertNotNull(pinned, "after a valid delegation, the person is pinned") },
         )
     }
+
+    /**
+     * The publishing sample: the bytes it returns are the person's list, signed by its device, naming
+     * the agent with a cutoff past now, and the store keeps the cutoff.
+     */
+    @Test
+    fun publishRevocationsSampleRuns(): TestResult = runTest {
+        val people = PersonaStore.open(InMemoryDurableStore(), InMemoryDeviceKeyStore())
+        val me = people.mint(Random(4260))
+        val agent = PersonaStore.open(InMemoryDurableStore(), InMemoryDeviceKeyStore()).mint(Random(4261)).id
+        val before = Clock.System.now().toEpochMilliseconds()
+        val wire = samplePublishRevocations(people, me, agent)
+        val list = assertNotNull(PublishedRevocations.decode(wire), "the sample returns a list")
+        val signed = list.isSignedByIssuer()
+        val cutoff = assertNotNull(list.cutoffs[agent], "naming the agent")
+        assertAll(
+            { assertEquals(GrantAuthority.Persona(me.id, me.key.id), list.issuer, "the person, through this device's key") },
+            { assertTrue(signed, "signed") },
+            { assertTrue(cutoff > before, "a cutoff past the moment it revoked") },
+            { assertEquals(mapOf(agent to cutoff), people.agentCutoffs(me.id), "and the store keeps it") },
+        )
+    }
 }

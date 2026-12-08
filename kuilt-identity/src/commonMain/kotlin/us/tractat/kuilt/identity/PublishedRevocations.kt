@@ -97,7 +97,8 @@ public class PublishedRevocations private constructor(
             }
             require(issuer.persona !in cutoffs) { "a persona does not delegate to itself, so it has no cutoff of its own: ${issuer.persona}" }
             val list = RevocationListLayout.encodePersonas(cutoffs)
-            val layout = with(Grant) { Layout.encode(TAG, VERSION, listOf(issuer.encode(), list)) }
+            val issuerField = with(Grant) { issuer.encode() }
+            val layout = Layout.encode(TAG, VERSION, listOf(issuerField, list))
             val wire = StatementCodec.signed(signer, layout)
             return checkNotNull(decode(wire)) { "kuilt-identity: a revocation list it wrote does not read back" }
         }

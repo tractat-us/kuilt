@@ -54,3 +54,13 @@ internal suspend fun sampleDelegationTrust(
     personas.recordDelegationFrom(verdict.person, delegation.notAfter)
     return verdict.person
 }
+
+/** @suppress — sample only */
+internal suspend fun samplePublishRevocations(personas: PersonaStore, me: StoredPersona, agent: PersonaId): ByteArray {
+    // Every delegation this person gave the agent before now is void wherever this list is heard. The
+    // cutoff is kept with the persona on this device, and only moves later.
+    personas.revokeAgent(me.id, agent)
+    // The whole list, signed by this device's key for the person. kuilt sends it nowhere: carry the bytes
+    // to every server the agent acts on, after each revocation and whenever you like.
+    return personas.publishRevocations(me.id, me.key).wire
+}
