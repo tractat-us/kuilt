@@ -9,8 +9,8 @@ package us.tractat.kuilt.core.discovery
  * mirroring the policy on [us.tractat.kuilt.core.Tag].
  *
  * The two kinds defined today are [Mdns] (Bonjour over the LAN) and
- * [Multipeer] (Apple's MultipeerConnectivity, used between iOS devices and
- * macOS desktops).
+ * [Multipeer] (Apple's MultipeerConnectivity). No kuilt module produces
+ * [Multipeer] any more; it stays for a consumer's own browser.
  */
 public interface DiscoveryKind {
     public val id: String

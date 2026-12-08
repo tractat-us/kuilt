@@ -13,21 +13,17 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 
 /**
- * The **positive control** for both arms of [SeamConformanceSuite.chosenSelfIdIsHonouredAtBothEnds]
- * (#4194): proof that each arm can go red, and that it goes red on the assertion it names.
+ * The **positive control** for [SeamConformanceSuite.chosenSelfIdIsHonouredAtBothEnds] (#4194):
+ * proof that the obligation can go red, and that it goes red on the assertions it names.
  *
- * Every in-tree harness honours a chosen id except Multipeer's, and Multipeer's ignore it at both
- * ends. So on the real fabrics neither arm can fail: an early `return` before the forward arm's
- * checks, or a reverse arm with its `assertFalse` dropped, would leave the whole suite green. The
- * rows below are what reds instead.
+ * Every in-tree harness honours a chosen id, so on the real fabrics the obligation cannot fail: an
+ * early `return` before its checks would leave the whole suite green. The rows below are what reds
+ * instead.
  *
- *  - [aLoomThatIgnoresTheChosenIdsFailsTheForwardArm] — the forward arm against a loom that drops
- *    the chosen ids, with no gap declared.
- *  - [aGapOnALoomThatHonoursTheChosenIdsFailsTheReverseArm] — the reverse arm against the reference
- *    loom, which honours the ids, carrying a gap it has outgrown.
- *  - [aLoomThatHonoursTheChosenIdsPasses] and [aGapOnALoomThatIgnoresTheChosenIdsPasses] — the
- *    controls: the same two looms, each with the declaration that is true of it. Without them a rig
- *    that failed to weave at all would look like a successful demonstration.
+ *  - [aLoomThatIgnoresTheChosenIdsFails] — the obligation against a loom that drops
+ *    the chosen ids.
+ *  - [aLoomThatHonoursTheChosenIdsPasses] — the control: the reference loom, which honours them.
+ *    Without it a rig that failed to weave at all would look like a successful demonstration.
  *
  * Driving the `internal` body ([SeamConformanceSuite.runChosenSelfIdIsHonoured]) rather than the
  * inherited `@Test` wrapper follows [JoinerRosterObligationRigTest]: it composes inside one
@@ -36,19 +32,18 @@ import kotlin.test.assertTrue
  */
 class ChosenSelfIdObligationRigTest {
 
-    // ── the forward arm: a loom that keeps its own ids must fail ──────────────
+    // ── a loom that keeps its own ids must fail ──────────────────────────────
 
     @Test
-    fun aLoomThatIgnoresTheChosenIdsFailsTheForwardArm(): TestResult = runTest {
+    fun aLoomThatIgnoresTheChosenIdsFails(): TestResult = runTest {
         val failure = assertFailsWith<AssertionError>(
-            "a loom that weaves both ends under its own ids, with no gap declared, must FAIL the " +
-                "chosen-peer-id obligation",
+            "a loom that weaves both ends under its own ids must FAIL the chosen-peer-id obligation",
         ) {
-            harness(IdStrippingLoom(InMemoryLoom()), gap = null).runChosenSelfIdIsHonoured(this)
+            harness(IdStrippingLoom(InMemoryLoom())).runChosenSelfIdIsHonoured(this)
         }
 
         // The SHAPE of the red: both selfId arms, and nothing else. The far-end awaits are unbounded
-        // and come after these, so a red that names them proves the forward arm ran to its checks
+        // and come after these, so a red that names them proves the obligation ran to its checks
         // rather than wedging or failing in setup.
         assertAll(
             { assertRedNames("the host must present the id its rendezvous chose", failure) },
@@ -59,35 +54,9 @@ class ChosenSelfIdObligationRigTest {
 
     @Test
     fun aLoomThatHonoursTheChosenIdsPasses(): TestResult = runTest {
-        // Control for both reds: the reference loom, no gap. It reaches the far-end checks — the
-        // rosters and the attributed broadcasts — and passes them.
-        harness(InMemoryLoom(), gap = null).runChosenSelfIdIsHonoured(this)
-    }
-
-    // ── the reverse arm: a gap the fabric has outgrown must fail ──────────────
-
-    @Test
-    fun aGapOnALoomThatHonoursTheChosenIdsFailsTheReverseArm(): TestResult = runTest {
-        val failure = assertFailsWith<AssertionError>(
-            "a harness whose ends already present their chosen ids must FAIL while it still declares " +
-                "CapabilityGaps.CHOSEN_SELF_ID",
-        ) {
-            harness(InMemoryLoom(), gap = CapabilityGaps.CHOSEN_SELF_ID).runChosenSelfIdIsHonoured(this)
-        }
-
-        // The red must be the outgrown-gap arm, not the blank-URL arm beside it.
-        assertAll(
-            { assertRedNames("this harness has outgrown its gap", failure) },
-            { assertArmCount(1, failure) },
-        )
-    }
-
-    @Test
-    fun aGapOnALoomThatIgnoresTheChosenIdsPasses(): TestResult = runTest {
-        // Control for the reverse arm, and the shape Multipeer's harnesses declare: a loom that drops
-        // the ids, carrying the gap. The reverse arm must not red a gap that is still true.
-        harness(IdStrippingLoom(InMemoryLoom()), gap = CapabilityGaps.CHOSEN_SELF_ID)
-            .runChosenSelfIdIsHonoured(this)
+        // Control for the red: the reference loom. It reaches the far-end checks — the rosters
+        // and the attributed broadcasts — and passes them.
+        harness(InMemoryLoom()).runChosenSelfIdIsHonoured(this)
     }
 
     /** [assertRedOn]'s check, worded for a red that may name either end. */
@@ -100,18 +69,17 @@ class ChosenSelfIdObligationRigTest {
 
     // ── harnesses ────────────────────────────────────────────────────────────
 
-    private fun harness(loom: Loom, gap: String?): SeamConformanceSuite = object : SeamConformanceSuite() {
+    private fun harness(loom: Loom): SeamConformanceSuite = object : SeamConformanceSuite() {
         override fun newLoomPair(): Pair<Loom, Loom> = loom to loom
         override fun capabilities(): SeamCapabilities = SeamCapabilities.FULL
         override fun capabilityGaps(): Map<String, String> = emptyMap()
-        override fun chosenSelfIdGap(): String? = gap
         override fun joinerRosterOrigin(): JoinerRosterOrigin =
             JoinerRosterOrigin.FilledByConstruction("a rig over one InMemoryLoom (#4194 positive control)")
     }
 
     /**
      * Weaves every rendezvous with its chosen id removed, so both ends present the ids the inner loom
-     * mints for itself: Multipeer's observable, on the reference loom.
+     * mints for itself: the observable of a fabric that keeps its own id on the wire.
      *
      * Implemented rather than delegated (`Loom by inner`) for the reason [DecoratingJoinerLoom]
      * gives: [Loom.host] and [Loom.join] are default members, so delegation would forward them to the
