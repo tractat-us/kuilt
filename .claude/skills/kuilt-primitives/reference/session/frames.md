@@ -1,7 +1,7 @@
 # kuilt-primitives — session: frames
 
 Routes for one member's frames, and for a last frame before leaving.
-The other session routes are in `rejoin.md`, `identity.md`, `personas.md`, `personas-store.md`, `liveness.md`, `lobby.md` beside this file.
+The other session routes are in `rejoin.md`, `identity.md`, `personas.md`, `personas-rooms.md`, `personas-store.md`, `liveness.md`, `lobby.md` beside this file.
 Each `Jump to` names a section of `docs/agent-cookbook/<file>`; fetch it by the ladder in this skill's `SKILL.md`.
 Rows pair `;`-separated groups in order.
 

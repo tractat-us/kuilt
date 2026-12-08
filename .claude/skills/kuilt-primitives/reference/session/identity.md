@@ -1,7 +1,7 @@
 # kuilt-primitives — session: device identity and return
 
 Routes for a device's own key: keeping and signing with it, proving it to a server, a server's one-time nonces, its pass back in, and the device id and peer id a join sends.
-The other session routes are in `rejoin.md`, `personas.md`, `personas-store.md`, `liveness.md`, `frames.md`, `lobby.md` beside this file.
+The other session routes are in `rejoin.md`, `personas.md`, `personas-rooms.md`, `personas-store.md`, `liveness.md`, `frames.md`, `lobby.md` beside this file.
 Each `Jump to` names a section of `docs/agent-cookbook/<file>`; fetch it by the ladder in this skill's `SKILL.md`.
 Rows pair `;`-separated groups in order.
 

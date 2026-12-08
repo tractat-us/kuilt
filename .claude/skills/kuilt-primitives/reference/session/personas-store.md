@@ -1,7 +1,7 @@
 # kuilt-primitives — session: the personas a device holds
 
 Routes for the personas this device holds: minting and keeping them, binding keys another device endorsed, the recovery index, retiring one, forgetting one, all, or the whole device, and a throwaway one it never keeps.
-The other session routes are in `rejoin.md`, `identity.md`, `personas.md`, `liveness.md`, `frames.md`, `lobby.md` beside this file.
+The other session routes are in `rejoin.md`, `identity.md`, `personas.md`, `personas-rooms.md`, `liveness.md`, `frames.md`, `lobby.md` beside this file.
 Each `Jump to` names a section of `docs/agent-cookbook/<file>`; fetch it by the ladder in this skill's `SKILL.md`.
 Rows pair `;`-separated groups in order.
 
