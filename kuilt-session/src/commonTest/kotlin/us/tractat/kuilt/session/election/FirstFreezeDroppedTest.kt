@@ -59,6 +59,9 @@ internal class TappedSeam(
  * (10 s) has passed. A consumer calls `start()` on the host and `awaitRoom()` on the member at about
  * the same moment, each after reading `host.value`; nothing orders the member's subscription before
  * the host's broadcast, so whichever runs first decides whether round 1 commits.
+ *
+ * Green since the member path reads the host's round from the lobby's `hostRounds` latch, which the
+ * collector writes before it republishes the frame; it reds again without that latch.
  */
 class FirstFreezeDroppedTest {
     private var nextDevice = 0
