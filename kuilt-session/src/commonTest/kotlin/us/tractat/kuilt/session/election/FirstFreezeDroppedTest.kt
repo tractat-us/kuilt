@@ -30,6 +30,25 @@ import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
 
+/** One lobby frame crossing the member's seam, in either direction, stamped with virtual time. */
+internal data class Seen(val atMs: Long, val direction: String, val message: LobbyMessage)
+
+/** Records every lobby frame the member's lobby reads or broadcasts; delegates everything else. */
+internal class TappedSeam(
+    private val inner: Seam,
+    private val now: () -> Long,
+    private val log: MutableList<Seen>,
+) : Seam by inner {
+    override val incoming: Flow<Swatch> = inner.incoming.onEach { swatch ->
+        LobbyMessage.decode(swatch.toByteArray())?.let { log += Seen(now(), "in", it) }
+    }
+
+    override suspend fun broadcast(payload: ByteArray) {
+        LobbyMessage.decode(payload)?.let { log += Seen(now(), "out", it) }
+        inner.broadcast(payload)
+    }
+}
+
 /**
  * #4252: the first election round between two lobbies over an [InMemoryLoom] gets no `FreezeAck`.
  *
@@ -56,25 +75,6 @@ class FirstFreezeDroppedTest {
             clock = { Instant.fromEpochMilliseconds(0L) }, roomKey = null,
             actAs = ActAs.Device, priority = 0,
         )
-
-    /** One lobby frame crossing the member's seam, in either direction, stamped with virtual time. */
-    private data class Seen(val atMs: Long, val direction: String, val message: LobbyMessage)
-
-    /** Records every lobby frame the member's lobby reads or broadcasts; delegates everything else. */
-    private class TappedSeam(
-        private val inner: Seam,
-        private val now: () -> Long,
-        private val log: MutableList<Seen>,
-    ) : Seam by inner {
-        override val incoming: Flow<Swatch> = inner.incoming.onEach { swatch ->
-            LobbyMessage.decode(swatch.toByteArray())?.let { log += Seen(now(), "in", it) }
-        }
-
-        override suspend fun broadcast(payload: ByteArray) {
-            LobbyMessage.decode(payload)?.let { log += Seen(now(), "out", it) }
-            inner.broadcast(payload)
-        }
-    }
 
     private fun TestScope.openHost() =
         HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), fakePersonaCache())
