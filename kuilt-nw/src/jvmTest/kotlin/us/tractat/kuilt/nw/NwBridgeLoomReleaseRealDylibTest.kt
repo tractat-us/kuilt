@@ -92,9 +92,14 @@ class NwBridgeLoomReleaseRealDylibTest {
     }
 
     /**
-     * The hazard #4192 named: a woven seam dropped unclosed, its loom and bridge with it, while its peer keeps
-     * sending, so the dylib keeps calling the dropped bridge's callbacks through the whole window between
-     * the bridge's collection and the `Cleaner`'s destroy.
+     * The hazard #4192 named: a woven seam dropped unclosed, its loom and bridge with it, with its peer
+     * sending into it after the drop, so the dylib calls the dropped bridge's callbacks after the last strong
+     * reference to it is gone.
+     *
+     * This one does red deterministically on one thing: the bridge must be collectable at all. A woven seam
+     * parks collectors on its binding's path, listener and advertised-name flows for its whole life. While
+     * the bridge inherited `NwApi`'s defaults, those were shared top-level objects that rooted the seam and the
+     * bridge, so the `Cleaner` never ran. Revert the bridge's own flows and the first assertion reds.
      */
     @Test
     fun aWovenSeamDroppedUnclosedIsReleasedByTheCleaner() = runBlocking(Dispatchers.Default) {

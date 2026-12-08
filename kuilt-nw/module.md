@@ -100,6 +100,12 @@ This is **macOS-arm64 only**. On any other JVM (Linux, Windows, Intel Macs) the 
 weave on it throws `IllegalStateException` before anything listens, as `nwHost`/`nwJoin` do. Check the
 availability and offer the mDNS/WebSocket fabrics there instead.
 
+Close the loom when the app is done with it. `NwLoom.close()` releases the dylib's native runtime before
+it returns. Close the room or the seam first, because a seam left open loses its links when the runtime
+goes. A closed loom reports `Unavailable` and refuses to weave. A loom you drop without closing is
+released later, once the garbage collector finds it. `close()` releases only what the factory opened, so
+a loom built over an `NwApi` of your own never closes that binding.
+
 On JDK 24 or later, the JVM prints a warning when the bridge first loads: *"A restricted method in
 java.lang.System has been called"*, naming JNA as the caller. Today it is only a warning, and the
 bridge loads anyway. A future JDK may refuse to load the library instead. So launch your app with
