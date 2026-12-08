@@ -335,6 +335,48 @@ class KtorHubLinkLoomTest {
         }
 
     /**
+     * Two tabs of one device, sharing its key store, as one persona in one room on a keyed hub
+     * (#4256): each tab's factory has its own instance, so each room presents its own label under the
+     * persona's key, and the hub admits both links side by side.
+     */
+    @Test
+    fun twoTabsOfOnePersonaAreTwoLinksOnTheKeyedHub() =
+        testApplication {
+            val rig = Rig.create(this)
+            val phone = rig.phone()
+            val persona = phone.persona()
+            rig.knowsAndAdmits(phone, persona)
+            val hub = rig.personaHub(this)
+            val rooms = CoroutineScope(currentCoroutineContext() + Job())
+            try {
+                // Two tabs: one key store, one persona, each its own socket and its own factory.
+                val link1 = phone.loom(rig, HUB_URL, keyedHub = true) { dialer -> dialer.hubDialContext(HUB_URL, persona, LABEL) }
+                val link2 = phone.loom(rig, HUB_URL, keyedHub = true) { dialer -> dialer.hubDialContext(HUB_URL, persona, "tab-2") }
+                val (loom1, tab1) = phone.rooms(rig, link1, rooms, persona, instance = "tab-1")
+                val (_, tab2) = phone.rooms(rig, link2, rooms, persona, instance = "tab-2")
+                val table = WebSocketAdvertisement(url = HUB_URL, serverPeerId = HUB_ID, sessionName = "table")
+
+                val in1 = withTimeout(TIMEOUT) { tab1.join(table, memberName = "Ada") }
+                val in2 = withTimeout(TIMEOUT) { tab2.join(table, memberName = "Ada") }
+                val roster = withTimeoutOrNull(TIMEOUT) { hub.roster.attestedPrincipals.first { it.keys.containsAll(setOf(in1.selfId, in2.selfId)) } }
+                val asPersona = HubPrincipal.of(GrantPresenter.PersonaKey(persona.persona.key.id, persona.persona.id))
+
+                assertAll(
+                    { assertNotEquals(in1.selfId, in2.selfId, "two instances, two ids") },
+                    { assertEquals(SeamRoomFactory.derivedPeerId(persona, table, loom1, "tab-1"), in1.selfId, "tab 1 presents its instance's id") },
+                    { assertEquals(persona.persona.key.id, KeyedPeerId.parse(in2.selfId).key, "each a label under the persona's key") },
+                    { assertEquals(asPersona, roster?.get(in1.selfId), "the keyed hub admits tab 1") },
+                    { assertEquals(asPersona, roster?.get(in2.selfId), "and tab 2, beside it") },
+                )
+                in2.leave()
+                in1.leave()
+            } finally {
+                rooms.cancel()
+                hub.close()
+            }
+        }
+
+    /**
      * One loom, two personas: each dial is its own link, under its own key's id, with its own
      * principal. The weft reads which persona to dial as at each weave, so switching persona builds no
      * new loom, and neither link names the device's own key.
@@ -607,15 +649,24 @@ class KtorHubLinkLoomTest {
             return KtorHubLinkLoom(http, rig.dispatcher, { dial(dialer) }, Random(7L), keyedHub = keyedHub)
         }
 
-        /** A persona room factory over a `MuxClientLoom` over [link], dialling the hub at [HUB_URL]. */
-        fun rooms(rig: Rig, link: KtorHubLinkLoom, scope: CoroutineScope, persona: ActAs.Persona): Pair<MuxClientLoom, SeamRoomFactory> {
+        /**
+         * A persona room factory over a `MuxClientLoom` over [link], dialling the hub at [HUB_URL], built
+         * with [instance].
+         */
+        fun rooms(
+            rig: Rig,
+            link: KtorHubLinkLoom,
+            scope: CoroutineScope,
+            persona: ActAs.Persona,
+            instance: String? = null,
+        ): Pair<MuxClientLoom, SeamRoomFactory> {
             val loom = MuxClientLoom(link, rig.rendezvous(HUB_URL), scope) { rv ->
                 when (rv) {
                     is Rendezvous.New -> rv.pattern.sessionName
                     is Rendezvous.Existing -> rv.tag.sessionName
                 }
             }
-            return loom to SeamRoomFactory(loom, scope, { Clock.System.now() }, store, actAs = { persona }, deviceId = { "the-phone" })
+            return loom to SeamRoomFactory(loom, scope, { Clock.System.now() }, store, actAs = { persona }, deviceId = { "the-phone" }, instance = instance)
         }
     }
 
