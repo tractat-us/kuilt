@@ -5,9 +5,9 @@ import dev.whyoleg.cryptography.random.CryptographyRandom
 /**
  * A person's signed word that an agent acts for them, and what it may do.
  *
- * Iain brings his Claude to a shared board. The Claude has a persona of its own, so the board sees a
- * separate face. Iain's persona signs a delegation naming that persona, and from then on anyone shown
- * the delegation can tell that the Claude is Iain's agent, and which [scopes] it holds. The person is
+ * Ana brings her AI assistant to a shared board. The assistant has a persona of its own, so the board
+ * sees a separate face. Ana's persona signs a delegation naming that persona, and from then on anyone
+ * shown the delegation can tell that the assistant is Ana's agent, and which [scopes] it holds. The person is
  * the [issuer], a [GrantAuthority.Persona] with the device key that signed for it; the agent is the
  * [subject], a [GrantSubject.Persona]. kuilt checks the signature; what each scope lets the agent do is
  * the app's to decide.
