@@ -140,6 +140,18 @@ public class BridgeNwApi internal constructor(
     override val connectionClosed: Flow<NwConnectionClosed> = _connectionClosed.asSharedFlow()
     override val connectionStates: StateFlow<Map<NwConnectionId, NwConnState>> = _connectionStates.asStateFlow()
 
+    // The ABI carries no path, listener or advertised-name signal, so these hold the same never-updated
+    // values as [NwApi]'s defaults: path unknown, no listener signal, advertised name unknown. They are this
+    // bridge's own rather than those defaults because a woven seam parks a collector on each for its whole
+    // life, and a defaulted flow is one shared top-level object. A collector parked there is rooted by it,
+    // and through the collector the seam and this bridge, so a seam dropped unclosed could never be
+    // collected and the [Cleaner] never ran (#4192). Parked on a flow of this bridge's own, the collector is
+    // reachable only through the bridge.
+    override val pathState: StateFlow<NwPathState?> = MutableStateFlow<NwPathState?>(null).asStateFlow()
+    override val listenerState: StateFlow<NwListenerState> =
+        MutableStateFlow<NwListenerState>(NwListenerState.Unknown).asStateFlow()
+    override val advertisedName: StateFlow<String?> = MutableStateFlow<String?>(null).asStateFlow()
+
     /**
      * Latch [id]'s closure into [connectionStates] as [NwConnState.Closed] (#1522/#1539) — terminal, monotone
      * and dominant. Called directly from the drop-tolerant JNA `connectionClosedState` callback thread: the map
