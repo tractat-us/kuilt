@@ -53,6 +53,7 @@ class MemberRoundWaitTest {
         val seam = FakeSeam(selfId = self, initialPeers = setOf(self, hostId, third))
         val member = lobby(seam, backgroundScope)
         val outcome = async { member.awaitRoom(memberName = "Member") }
+        runCurrent() // awaitRoom runs before any frame lands, so this test does not lean on #4252
         seam.deliver(hostId, LobbyMessage.encode(LobbyMessage.Freeze(hostId.value, roster, 1L)))
         runCurrent()
         val ackedBeforeCommit = seam.ackedEpochs()
@@ -80,6 +81,7 @@ class MemberRoundWaitTest {
         // Shorter than the lobby heartbeat's ~6 s to PeerLost, so the silent fake host is not reported lost.
         val member = lobby(seam, backgroundScope, commitTimeout = 1.seconds)
         val outcome = async { member.awaitRoom(memberName = "Member") }
+        runCurrent() // awaitRoom runs before any frame lands, so this test does not lean on #4252
         seam.deliver(hostId, LobbyMessage.encode(LobbyMessage.Freeze(hostId.value, roster, 1L)))
         runCurrent()
         // A peer with a lower id arrives and is elected, so once the commit wait gives up the member
@@ -109,6 +111,7 @@ class MemberRoundWaitTest {
         val seam = FakeSeam(selfId = self, initialPeers = setOf(self, hostId, third))
         val member = lobby(seam, backgroundScope, commitTimeout = 1.seconds)
         val outcome = async { member.awaitRoom(memberName = "Member") }
+        runCurrent() // awaitRoom runs before any frame lands, so this test does not lean on #4252
         seam.deliver(hostId, LobbyMessage.encode(LobbyMessage.Freeze(hostId.value, roster, 1L)))
         runCurrent()
         val ackedBeforeTimeout = seam.ackedEpochs()
@@ -131,6 +134,7 @@ class MemberRoundWaitTest {
         val seam = FakeSeam(selfId = self, initialPeers = setOf(self, highHost))
         val member = lobby(seam, backgroundScope)
         val outcome = async { member.awaitRoom(memberName = "Member") }
+        runCurrent() // awaitRoom runs before any frame lands, so this test does not lean on #4252
         seam.deliver(highHost, LobbyMessage.encode(LobbyMessage.Freeze(highHost.value, setOf(highHost.value, self.value), 1L)))
         runCurrent()
         val ackedBeforePriority = seam.ackedEpochs()
