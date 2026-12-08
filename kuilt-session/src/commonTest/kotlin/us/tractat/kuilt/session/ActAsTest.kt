@@ -276,7 +276,7 @@ class ActAsTest {
 
     /**
      * A [LoomRoomHost] made to act as a persona hosts as it: a joiner sees the persona's key, not the
-     * host's device key. `NwRoomHost` and `MultipeerRoomHost` hand their provider to this host.
+     * host's device key. `NwRoomHost` hands its provider to this host.
      */
     @Test
     fun loomRoomHostHostsAsThePersona() = runTest {

@@ -371,8 +371,8 @@ class KtorRoomHostTest {
      * throw comes from the transport's own suspension inside `close`, not from [Room.leave] itself
      * (its `Mutex.withLock` fast path never checks cancellation), so a `FakeSeam` alone — whose
      * `close` never suspends — is green with or without the shield. [SuspendingCloseSeam] supplies the
-     * suspension every real transport has: a WebSocket close handshake here, a Multipeer disconnect,
-     * an `NwConnection` cancel.
+     * suspension every real transport has: a WebSocket close handshake here, an
+     * `NwConnection` cancel.
      */
     @Test
     fun `cancelling the accept scope still leaves a room already handed to onRoom`() =
