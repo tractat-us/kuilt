@@ -1662,9 +1662,21 @@ and check short ones first.
   host where the person has a session; a signed list reaches any verifier, and anyone may carry it.
 - **Counting a person as heard from any copy of its list** (phase 3). An agent could carry an old,
   empty list everywhere and make its revoked no-expiry delegation look revocable.
-- **Only trusted keys may delegate** (phase 3). A delegation adds no power the signing device lacks,
-  and it dies with that device's revocation; requiring trust would send every person to the one
-  device that holds it, for no safety.
+- **Only trusted keys may delegate** (phase 3). A delegation is an act the graph judges, not a
+  statement that changes it (Decided 19 as *Signer* reads it): it adds no power the signing device
+  lacks, and it dies with that device's revocation. Requiring trust would send every person to the
+  one device that holds it, for no safety.
+- **Counting any finite `notAfter` as expiring** (phase 3). A `notAfter` a millisecond short of
+  `NO_EXPIRY` would get round Decided 38. Verdict 7 reads the lifetime against a ceiling instead.
+- **Binding the delegation into the signed proof in phase 3** (an `AdmissionProof` version 3 with
+  the delegation's layout hash). It closes the swap *Not protected* lists, but a v17 host refuses
+  the new version, and a joiner learns nothing of its host's version before it signs. The swap
+  picks only among delegations the agent itself could present.
+- **Holding agents in the host's own `DeviceKeyStore` under a second store key** (phase 3). Opening
+  either `PersonaStore` adopts the other's unbound keys, and `forgetPersonas` in either erases them.
+- **Caching a delegating person in full** (phase 3). The path to the signing key arrives with every
+  presentation, so a pin that keeps the person's revocations and retirements is all the checks
+  need, and a stranger's full graph never takes cache space.
 - **Short delegations renewed only while the person's device is connected, with no cut-off**
   (bee, before phase 3's pass). Where no device of the person is reliably online, the agent stops
   working when its delegation runs out. bee chose revocation, which Decided 38 allows.
