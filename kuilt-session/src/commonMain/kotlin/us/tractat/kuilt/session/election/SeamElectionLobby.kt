@@ -7,7 +7,6 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.coroutineScope
@@ -19,6 +18,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.getAndUpdate
 import kotlinx.coroutines.flow.map
@@ -67,7 +67,8 @@ private class PromotedToHostSignal(val roster: Set<PeerId>) :
  * [Seam]-backed [ElectionLobby]. Owns the woven mesh [seam] until a [Room] adopts it.
  *
  * A single collector drains [Seam.incoming], decoding [LobbyMessage]s and republishing them on
- * [lobbyMessages] for [start]/[awaitRoom] to consume. At adopt time that collector is cancelled and
+ * [lobbyMessages] for [start] to consume, and latching each host's newest round frame in [hostRounds]
+ * for [awaitRoom]. At adopt time that collector is cancelled and
  * joined BEFORE [SeamRoomFactory.adopt] starts the room's own collector — preserving the
  * single-collection `incoming` contract (ADR-034).
  *
@@ -162,6 +163,28 @@ internal class SeamElectionLobby(
     private val announcedTo = MutableStateFlow<Set<PeerId>>(emptySet())
     private val answered = MutableStateFlow<Set<PeerId>>(emptySet())
 
+    // Each peer's newest round frame (`Freeze`, `Commit` or `Reopen`), keyed by sender. Its invariant:
+    // an entry is the last round frame its sender sent this lobby, so it IS that host's current round,
+    // because a seam delivers one sender's frames in send order. Newest by arrival rather than by
+    // highest epoch: epochs count per host lobby, and a peer that relaunches under the same id restarts
+    // at 1, and its first round frame then replaces its old one. The member path reads this instead of
+    // the replay-0 [lobbyMessages], so a `Freeze` that landed before `awaitRoom` (#4252) or a
+    // `Reopen`/`Commit` that landed before it looked is still there. Written by the collector alone,
+    // with `update`, an atomic compare-and-set.
+    //
+    // Never forgotten on leave, unlike [_priorities]. A `Commit` latched just before its host drops
+    // out of `peers` for a moment must still be there when the member's commit wait reads it, and a
+    // frame that arrives before its sender is in `peers` must not be erased by the roster catching up.
+    // A gone host's `Freeze` is never acked while it is gone: the member takes a `Freeze` only from the
+    // elected host, who comes from the live roster. It reads a gone host's entry only for the `Commit`
+    // of the round it acked, which that host sent only once every member of the round, this one
+    // included, had acked. A host that returns under the same id is elected again with its old entry
+    // until its next round frame replaces it, so a member can ack that old `Freeze` once; the ack
+    // names the old epoch. Whether the host has gone for good is [hostLeftSignal]'s and
+    // [hostLostSignal]'s call, not this map's.
+    // Declared above [collectorJob] for the same reason as [pongsInFlight].
+    private val hostRounds = MutableStateFlow<Map<PeerId, LobbyMessage>>(emptyMap())
+
     private val collectorJob: Job = scope.launch {
         // A child of the collector, so it ends with it at adoption and at [leave].
         launch { seam.peers.collect { onRosterChange() } }
@@ -177,6 +200,7 @@ internal class SeamElectionLobby(
                 hearPriority(sender, msg.priority)
                 return@collect
             }
+            latchRound(sender, msg)
             _lobbyMessages.emit(sender to msg)
         }
     }
@@ -212,6 +236,21 @@ internal class SeamElectionLobby(
         _priorities.update { if (sender in it) it else it + (sender to heard) }
         if (sender in answered.getAndUpdate { it + sender }) return
         announce(sender)
+    }
+
+    /**
+     * Record [msg] as [sender]'s current round in [hostRounds] if it is a round frame. A `Freeze` or
+     * `Commit` naming a host other than its sender is not that sender's round and is skipped, as the
+     * member path has always skipped it. Runs before the frame is republished on [lobbyMessages].
+     */
+    private fun latchRound(sender: PeerId, msg: LobbyMessage) {
+        val round = when (msg) {
+            is LobbyMessage.Freeze -> msg.takeIf { it.hostId == sender.value }
+            is LobbyMessage.Commit -> msg.takeIf { it.hostId == sender.value }
+            is LobbyMessage.Reopen -> msg
+            is LobbyMessage.FreezeAck, is LobbyMessage.Priority -> null
+        } ?: return
+        hostRounds.update { it + (sender to round) }
     }
 
     /**
@@ -261,7 +300,7 @@ internal class SeamElectionLobby(
 
     override suspend fun start(memberName: String?, admission: HostAdmission): Room {
         // Host collapse (the transport-tear watcher in guardElection handles a fabric that latches Torn;
-        // startElection itself handles the membership-drain case where the seam stays Woven).
+        // this function itself handles the membership-drain case where the seam stays Woven).
         answersPings.value = true
         return try {
             // The freeze round runs INSIDE guardElection (collapse-abortable); adoption runs OUTSIDE it
@@ -485,53 +524,65 @@ internal class SeamElectionLobby(
         }
     }
 
-    /** Await a Freeze from the elected host and ack it until a `Commit` arrives; adoption is the caller's job. */
+    /**
+     * Await a Freeze from the elected host and ack it until a `Commit` arrives; adoption is the caller's job.
+     *
+     * Reads the host's round from [hostRounds], never from the replay-0 [lobbyMessages]: a StateFlow
+     * collection starts from the current value, so a frame that landed before this ran, or between the
+     * ack and the wait, is still seen (#4252). Its conflation keeps only a host's newest round, which is
+     * the only one this member can still take part in.
+     *
+     * The Commit for the round this member last acked ends the election wherever it is read: in the
+     * commit wait, or in [awaitRound] after that wait gave up, when it landed just after [commitTimeout].
+     */
     private suspend fun runMemberElection() {
+        var acked: LobbyMessage.Freeze? = null
         while (true) {
-            // Await a Freeze from THIS peer's currently-elected host that names us in the roster.
-            // Ignore a Freeze whose host is ourselves (a member never joins itself) or a foreign host.
-            val freeze = lobbyMessages
-                .first { (sender, msg) ->
-                    msg is LobbyMessage.Freeze &&
-                        msg.hostId != selfId.value &&
-                        sender.value == msg.hostId &&
-                        // Elected now rather than `host.value`, which is a collector hop behind. The
-                        // host's Priority frame usually lands first, but `announce` sends it from a
-                        // coroutine of its own, so its Freeze can overtake it. This member then skips
-                        // that Freeze as not from its host, and the host's round times out and
-                        // freezes again, by when the priority has landed: a delay, never a wrong ack.
-                        PeerId(msg.hostId) == elect(peers.value) &&
-                        selfId.value in msg.roster
+            val freeze = when (val round = awaitRound(acked)) {
+                is LobbyMessage.Freeze -> round
+                else -> {
+                    logger.info { "lobby.resolution self=${selfId.value} epoch=${acked?.epoch} → Commit, read after the commit wait" }
+                    return
                 }
-                .second as LobbyMessage.Freeze
+            }
             logger.info { "lobby.freeze-matched self=${selfId.value} from-host=${freeze.hostId} epoch=${freeze.epoch} → ack + await Commit" }
-
-            // Subscribe-before-broadcast: establish the Commit/Reopen subscription (UNDISPATCHED, so it
-            // reaches `collect` before we return) BEFORE broadcasting the ack. Otherwise a Commit emitted
-            // on the replay-0 lobbyMessages between the ack and the subscribe is lost — and since the host
-            // adopts (and stops broadcasting) right after Commit, the member would wait out commitTimeout
-            // and then loop for a fresh Freeze that never comes, wedging it out of the session forever.
-            val resolution = coroutineScope {
-                val resolved = async(start = CoroutineStart.UNDISPATCHED) {
-                    withTimeoutOrNull(commitTimeout) {
-                        lobbyMessages.first { (_, msg) ->
-                            (msg is LobbyMessage.Commit && msg.hostId == freeze.hostId && msg.epoch == freeze.epoch) ||
-                                (msg is LobbyMessage.Reopen && msg.epoch == freeze.epoch)
-                        }.second
-                    }
-                }
-                runCatchingCancellable {
-                    seam.broadcast(LobbyMessage.encode(LobbyMessage.FreezeAck(freeze.hostId, freeze.epoch)))
-                }
-                resolved.await()
+            runCatchingCancellable {
+                seam.broadcast(LobbyMessage.encode(LobbyMessage.FreezeAck(freeze.hostId, freeze.epoch)))
             }
-            logger.info { "lobby.resolution self=${selfId.value} epoch=${freeze.epoch} → ${resolution?.let { it::class.simpleName } ?: "TIMEOUT (retry for fresh Freeze)"}" }
-            if (resolution is LobbyMessage.Commit) {
-                return
-            }
-            // Reopen or timeout: discard and await a fresh Freeze.
+            acked = freeze
+            // The host's next round frame after this Freeze: its Commit, its Reopen or a newer Freeze.
+            // Only the matching Commit ends the election. The host leaving does not end this wait: the
+            // collapse signals [guardElection] races it against do, and a host that stays silent
+            // leaves it to [commitTimeout].
+            val host = PeerId(freeze.hostId)
+            val resolution = withTimeoutOrNull(commitTimeout) { hostRounds.first { it[host] != freeze }[host] }
+            logger.info { "lobby.resolution self=${selfId.value} epoch=${freeze.epoch} → ${resolution?.let { it::class.simpleName } ?: "TIMEOUT (await the host's next round, or re-ack this one)"}" }
+            if (resolution.commits(freeze)) return
+            // Reopen, a newer Freeze, or timeout: await the host's next round, which after a timeout
+            // with the round unchanged is this Freeze again, acked again.
         }
     }
+
+    /** Whether this round frame is the `Commit` of [freeze]'s round. */
+    private fun LobbyMessage?.commits(freeze: LobbyMessage.Freeze): Boolean =
+        this is LobbyMessage.Commit && hostId == freeze.hostId && epoch == freeze.epoch
+
+    /**
+     * The round frame the member acts on next: the `Commit` of the round it last [acked], once that is
+     * its host's latched round, or else the elected host's current `Freeze` once it names this peer.
+     * Ignores a Freeze whose host is this peer (a member never joins itself) or a host other than the
+     * elected one. The election is re-run on every roster and priority change as well as every round
+     * frame, so a host's `Freeze` that overtook its `Priority` frame (announce sends that from a
+     * coroutine of its own) is taken as soon as the priority lands, rather than after the host's round
+     * times out.
+     */
+    private suspend fun awaitRound(acked: LobbyMessage.Freeze?): LobbyMessage =
+        combine(hostRounds, peers, _priorities) { rounds, roster, heard ->
+            val lateCommit = acked?.let { freeze -> rounds[PeerId(freeze.hostId)]?.takeIf { it.commits(freeze) } }
+            val elected = electHost(roster, heard)
+            lateCommit ?: (rounds[elected] as? LobbyMessage.Freeze)
+                ?.takeIf { elected != selfId && it.hostId == elected.value && selfId.value in it.roster }
+        }.filterNotNull().first()
 
     /**
      * Run [body] (an election handshake) but abort it with [LobbyTornException] the instant the
@@ -548,12 +599,12 @@ internal class SeamElectionLobby(
      * is re-thrown as the lobby's [LobbyTornException]. The membership dimension is **not** a bare
      * peers-size predicate — a lone host legitimately runs solo (`start` from an empty roster commits
      * immediately) — so `abortWhen` is disabled and the lobby composes its own [collapseSignals] on top
-     * (member: `host` became self; the host path handles drain inside [startElection]'s `everHadMembers`
+     * (member: [hostLeftSignal] and [hostLostSignal]; the host path handles drain inside [start]'s `everHadMembers`
      * re-check). Each signal and [body] run as [CoroutineStart.UNDISPATCHED] siblings so a collapse already
      * true at entry, or racing the body, is never missed.
      *
-     * Without this, [awaitRoomElection]'s Freeze-wait and [startElection]'s ack-wait suspend forever:
-     * [lobbyMessages] is a standalone flow that never completes when [Seam.incoming] does, so nothing
+     * Without this, [runMemberElection]'s waits on [hostRounds] and [awaitUnanimousAck]'s wait on
+     * [lobbyMessages] suspend forever: neither flow completes when [Seam.incoming] does, so nothing
      * else wakes the waiter. The retryable throw lets the caller re-run `electLobby` to rejoin / re-elect.
      *
      * @param collapseSignals each suspends until its abort condition holds, then returns the [Throwable]
