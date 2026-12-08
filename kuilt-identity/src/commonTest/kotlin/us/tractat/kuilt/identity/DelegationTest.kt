@@ -132,7 +132,7 @@ class DelegationTest {
         assertAll(
             { assertEquals(listOf(READ, WRITE), Delegation.decode(wireOf(scope = scopeArm(read, write)))?.scopes?.toList(), "control: two scopes in byte order") },
             { assertEquals(emptySet(), Delegation.decode(wireOf(scope = scopeArm()))?.scopes, "control: the arm alone, no scopes") },
-            { assertEquals(64, Delegation.decode(wireOf(scope = scopeArm(*Array(64) { entry("s%02d".format2(it)) }))))?.scopes?.size, "control: 64 scopes") },
+            { assertEquals(64, Delegation.decode(wireOf(scope = scopeArm(*Array(64) { entry("s%02d".format2(it)) })))?.scopes?.size, "control: 64 scopes") },
             {
                 val longest = "x".repeat(255)
                 assertEquals(setOf(DelegatedScope(longest)), Delegation.decode(wireOf(scope = scopeArm(entry(longest))))?.scopes, "control: a 255-byte scope")
@@ -194,14 +194,10 @@ class DelegationTest {
     fun theEncoderRefusesMoreThan64Scopes() = runTest {
         val sixtyFour = (0 until 64).map { DelegatedScope("s%02d".format2(it)) }.toSet()
         val delegation = Delegation.issue(FixedKey(SIGNER), PERSON, AGENT, sixtyFour, ISSUED_AT, NOT_AFTER, FIXED_ID)
-        assertAll(
-            { assertEquals(64, delegation.scopes.size, "control: 64 scopes") },
-            {
-                assertFailsWith<IllegalArgumentException>("65 scopes") {
-                    Delegation.issue(FixedKey(SIGNER), PERSON, AGENT, sixtyFour + DelegatedScope("s64"), ISSUED_AT, NOT_AFTER, FIXED_ID)
-                }
-            },
-        )
+        assertEquals(64, delegation.scopes.size, "control: 64 scopes")
+        assertFailsWith<IllegalArgumentException>("65 scopes") {
+            Delegation.issue(FixedKey(SIGNER), PERSON, AGENT, sixtyFour + DelegatedScope("s64"), ISSUED_AT, NOT_AFTER, FIXED_ID)
+        }
     }
 
     @Test
@@ -211,17 +207,13 @@ class DelegationTest {
             { assertNull(Delegation.decode(wireOf(issuedAt = null)), "a seven-byte issuedAt") },
             { assertNull(Delegation.decode(wireOf(id = ByteArray(15))), "a 15-byte id") },
             { assertNotNull(Delegation.decode(wireOf(notAfter = Grant.NO_EXPIRY)), "control: no expiry decodes") },
-            {
-                assertFailsWith<IllegalArgumentException>("notAfter not after issuedAt") {
-                    Delegation.issue(FixedKey(SIGNER), PERSON, AGENT, setOf(READ), ISSUED_AT, ISSUED_AT, FIXED_ID)
-                }
-            },
-            {
-                assertFailsWith<IllegalArgumentException>("a 15-byte id") {
-                    Delegation.issue(FixedKey(SIGNER), PERSON, AGENT, setOf(READ), ISSUED_AT, NOT_AFTER, ByteArray(15))
-                }
-            },
         )
+        assertFailsWith<IllegalArgumentException>("notAfter not after issuedAt") {
+            Delegation.issue(FixedKey(SIGNER), PERSON, AGENT, setOf(READ), ISSUED_AT, ISSUED_AT, FIXED_ID)
+        }
+        assertFailsWith<IllegalArgumentException>("a 15-byte id") {
+            Delegation.issue(FixedKey(SIGNER), PERSON, AGENT, setOf(READ), ISSUED_AT, NOT_AFTER, ByteArray(15))
+        }
     }
 
     @Test
@@ -235,10 +227,12 @@ class DelegationTest {
             wire[at] = (wire[at] + 1).toByte()
         }
         val tampered = assertNotNull(Delegation.decode(widened), "precondition: the tampered bytes still decode")
+        val original = delegation.isSignedByIssuer()
+        val afterTampering = tampered.isSignedByIssuer()
         assertAll(
-            { assertTrue(delegation.isSignedByIssuer(), "control: the issuer's signature checks") },
+            { assertTrue(original, "control: the issuer's signature checks") },
             { assertNotEquals(delegation.scopes, tampered.scopes, "precondition: the tampering changed a scope") },
-            { assertFalse(tampered.isSignedByIssuer(), "a changed scope breaks the signature") },
+            { assertFalse(afterTampering, "a changed scope breaks the signature") },
         )
     }
 

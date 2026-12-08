@@ -190,7 +190,8 @@ public class Grant private constructor(
          * The grant [wire] holds, or `null` when it is not exactly a `kuilt/grant` v2 or v1 layout
          * followed by a 64-byte signature: another tag or version, a field of the wrong size, a point
          * that is not compressed, an unknown issuer, subject or scope tag, a room id that is not UTF-8,
-         * a non-empty parent, or `notAfter` not after `issuedAt`.
+         * a non-empty parent, or `notAfter` not after `issuedAt`. A [Delegation] is one of these: its
+         * scope field is arm `0x03`, so it decodes with [Delegation.decode] and never here.
          *
          * Checks the layout only. Whether the signature is good is [isSignedByIssuer]'s question.
          */
@@ -220,17 +221,18 @@ public class Grant private constructor(
             return Grant(issuer, subject, scope, issuedAt, notAfter, id, wire)
         }
 
-        private const val TAG = "kuilt/grant"
+        /** The layout tag of a pass and of a [Delegation]: one codec, one hash domain. */
+        internal const val TAG = "kuilt/grant"
 
-        /** The version [issue] writes when a persona is the issuer or the subject. */
-        private const val VERSION = 2
+        /** The version [issue] writes when a persona is the issuer or the subject, and the only one a [Delegation] has. */
+        internal const val VERSION = 2
 
         /**
          * The version before personas: a key issuing to a key. [issue] still writes it for a key-to-key
          * pass, which every build can read, and [decode] reads it.
          */
         private const val VERSION_1 = 1
-        private const val FIELD_COUNT = 7
+        internal const val FIELD_COUNT = 7
         private const val SCOPE_ROOM: Byte = 0x01
         private const val SCOPE_ANY_ROOM_OF_ISSUER: Byte = 0x02
         private const val BY_KEY: Byte = 0x01
@@ -238,12 +240,14 @@ public class Grant private constructor(
         private const val POINT_SIZE = 33
         private val NO_PARENT = ByteArray(0)
 
-        private fun GrantAuthority.encode(): ByteArray = when (this) {
+        /** The issuer field: what [authorityOf] reads. A [Delegation]'s issuer field is the same bytes. */
+        internal fun GrantAuthority.encode(): ByteArray = when (this) {
             is GrantAuthority.Key -> byteArrayOf(BY_KEY) + StatementCodec.key(signer)
             is GrantAuthority.Persona -> byteArrayOf(BY_PERSONA) + StatementCodec.key(signer) + persona.hashBytes()
         }
 
-        private fun GrantSubject.encode(): ByteArray = when (this) {
+        /** The subject field: what [subjectOf] reads. A [Delegation]'s subject field is the same bytes. */
+        internal fun GrantSubject.encode(): ByteArray = when (this) {
             is GrantSubject.Key -> byteArrayOf(BY_KEY) + StatementCodec.key(key)
             is GrantSubject.Persona -> byteArrayOf(BY_PERSONA) + persona.hashBytes()
         }
@@ -253,7 +257,8 @@ public class Grant private constructor(
             GrantScope.AnyRoomOfIssuer -> byteArrayOf(SCOPE_ANY_ROOM_OF_ISSUER)
         }
 
-        private fun authorityOf(field: ByteArray): GrantAuthority? = when (field.firstOrNull()) {
+        /** The issuer [field] holds, or `null` unless it is exactly what [encode] writes for one. */
+        internal fun authorityOf(field: ByteArray): GrantAuthority? = when (field.firstOrNull()) {
             BY_KEY -> keyIn(field, end = field.size)?.let(GrantAuthority::Key)
             BY_PERSONA -> {
                 val signer = keyIn(field, end = 1 + POINT_SIZE)
@@ -263,7 +268,8 @@ public class Grant private constructor(
             else -> null
         }
 
-        private fun subjectOf(field: ByteArray): GrantSubject? = when (field.firstOrNull()) {
+        /** The subject [field] holds, or `null` unless it is exactly what [encode] writes for one. */
+        internal fun subjectOf(field: ByteArray): GrantSubject? = when (field.firstOrNull()) {
             BY_KEY -> keyIn(field, end = field.size)?.let(GrantSubject::Key)
             BY_PERSONA -> personaIn(field, start = 1)?.let(GrantSubject::Persona)
             else -> null
