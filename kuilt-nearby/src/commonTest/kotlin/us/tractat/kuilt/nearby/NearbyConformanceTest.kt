@@ -19,7 +19,7 @@ import us.tractat.kuilt.core.SeamState
  * designed as a single fake that handles both roles for one [NearbyLoom].
  *
  * ## Why `injectSelfDial` stays at the default `false` (tracked by `CapabilityGaps.SELF_DIAL`)
- * Unlike a genuine mesh fabric (`NwSeam`, Multipeer's `BridgePeerLink`), kuilt's [NearbyLoom]
+ * Unlike a genuine mesh fabric (`NwSeam`), kuilt's [NearbyLoom]
  * is **role-split**: `open()` only advertises and `join()` only discovers — a single seam never
  * both advertises AND browses. And every weave that chooses no id mints a fresh random
  * [us.tractat.kuilt.core.PeerId] ([us.tractat.kuilt.core.freshPeerId]), so there is no stable per-device

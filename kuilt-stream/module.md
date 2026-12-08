@@ -5,7 +5,7 @@ crosses to become a fabric.
 
 ## What it provides
 
-A message transport (WebSocket, Multipeer, Nearby) implements `Connection` directly,
+A message transport (WebSocket, Nearby) implements `Connection` directly,
 because it already preserves frame boundaries. A **stream** transport (TCP, a
 Unix socket, an in-house byte-stream RPC) only offers an ordered byte pipe with
 no message boundaries. `:kuilt-stream` closes that gap.

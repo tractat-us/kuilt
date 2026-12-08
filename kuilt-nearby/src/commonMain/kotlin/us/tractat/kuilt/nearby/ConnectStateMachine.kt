@@ -77,8 +77,8 @@ private val log = KotlinLogging.logger("us.tractat.kuilt.nearby.ConnectStateMach
  *    default substitutes the replacement character, so two *distinct* invalid announcements
  *    silently became one identical id);
  *  - **admission** is not — a blank id, this peer's own [PeerId] and an id another endpoint already
- *    holds are refused by the shared [PeerIdentityRegistry], the same rules `:kuilt-multipeer`'s
- *    two links are held to, rather than a third hand-rolled approximation of them.
+ *    holds are refused by the shared [PeerIdentityRegistry], rather than by a hand-rolled
+ *    approximation of its rules.
  *
  * A refusal completes the handshake exceptionally with [PeerIdentityRejectedException]: the
  * endpoint never becomes a peer, so nothing downstream — [NearbyLoom]'s `weavePeers`, the seam's

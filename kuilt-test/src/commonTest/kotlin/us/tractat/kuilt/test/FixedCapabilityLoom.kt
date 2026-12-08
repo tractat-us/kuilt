@@ -8,8 +8,8 @@ import us.tractat.kuilt.core.TransportCapability
 /**
  * A [Loom] that reports a fixed [declared] capability and refuses to weave.
  *
- * Stands in for a fabric that has *established* its verdict — the JVM `MultipeerPeerLinkFactory`
- * reporting [us.tractat.kuilt.core.FabricAvailability.Unavailable] because its dylib will not load
+ * Stands in for a fabric that has *established* its verdict — a desktop JVM fabric reporting
+ * [us.tractat.kuilt.core.FabricAvailability.Unavailable] because its native library will not load
  * — so a decorator wrapping it can be pinned to forwarding that verdict rather than substituting
  * [Loom]'s confident roleless default (#1936).
  *

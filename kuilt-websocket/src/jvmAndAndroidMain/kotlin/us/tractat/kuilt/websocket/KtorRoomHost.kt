@@ -33,8 +33,8 @@ private val log = KotlinLogging.logger("us.tractat.kuilt.websocket.KtorRoomHost"
  * the Ktor server engine (Netty on JVM, CIO on Android) is provided by the
  * embedded-server caller, not by this class.
  *
- * **Multi-room lifecycle.** Unlike [us.tractat.kuilt.multipeer.MultipeerRoomHost]
- * (one MC session = one [Room]), each accepted WebSocket connection is its own
+ * **Multi-room lifecycle.** Unlike a single-room host such as
+ * [us.tractat.kuilt.session.LoomRoomHost], each accepted WebSocket connection is its own
  * two-peer [Room]. The accept loop drains as many rooms as clients arrive,
  * dispatching each to `onRoom` in a child coroutine so concurrent connections
  * don't serialize.
