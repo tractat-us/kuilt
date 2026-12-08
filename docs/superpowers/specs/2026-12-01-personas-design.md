@@ -1467,11 +1467,23 @@ its permission lives.
   revoked signing device, a revocation the person published, or a retired person persona cuts it
   wherever that is heard. A stolen ordinary device can delegate only what it could already do
   itself, and only until it is revoked.
-- **Not protected:** a verifier that has not heard a revocation or a retirement keeps honouring an
-  expiring delegation until its `notAfter`, the same gap a pass has.
-- **Not protected:** a verifier the person reached once keeps counting it as heard. A no-expiry
+- **Not protected:** a verifier that has not heard a revocation or a retirement keeps honouring a
+  short delegation until its `notAfter`, at most `Delegation.MAX_UNHEARD_LIFETIME_MILLIS` and the
+  skew allowance after it was signed. A pass has the same gap, without the ceiling.
+- **Not protected:** a verifier the person reached once keeps counting it as heard. A long-lived
   delegation then holds there until the person's devices reach it again. Decided 38 narrows where
   that can happen; nothing offline closes it.
+- **Not protected:** in a room, whoever can rewrite the agent's frames can strip its delegation or
+  swap it for another one to the same agent persona that is still valid there: an older renewal,
+  or one from another persona of a person who delegated the agent twice (*Carrying a delegation
+  into a room*). It cannot forge one.
+- **Not protected:** an agent can hand its persona on. Depth 1 (Decided 36) limits signed
+  delegations, not who holds the agent persona's keys: an agent with a trusted key can endorse a
+  sub-agent's key into its own persona, and the sub-agent then *is* the agent, with every
+  delegation it holds. No verifier can tell, because the persona graph records only that a valid key
+  endorsed another. It is the agent doing what a person does by pairing a new device, and it needs
+  no forgery, and kuilt cannot stop it, since the agent holds its own persona's keys. Revoking the
+  agent's delegation, or the agent persona retiring, cuts the sub-agent with it.
 - **Accepted:** a host-held agent's custodian can act as the agent, within its scopes.
 - **Accepted:** a delegation links the agent persona to the person persona for everyone it is
   shown to. That is Decided 35, and the agent chooses where to present it.
