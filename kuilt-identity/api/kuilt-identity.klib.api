@@ -54,6 +54,10 @@ final enum class us.tractat.kuilt.identity/StatementRefusal : kotlin/Enum<us.tra
     final fun values(): kotlin/Array<us.tractat.kuilt.identity/StatementRefusal> // us.tractat.kuilt.identity/StatementRefusal.values|values#static(){}[0]
 }
 
+abstract fun interface us.tractat.kuilt.identity/DelegationApprover { // us.tractat.kuilt.identity/DelegationApprover|null[0]
+    abstract suspend fun answer(us.tractat.kuilt.identity/DelegationRequest): us.tractat.kuilt.identity/DelegationAnswer? // us.tractat.kuilt.identity/DelegationApprover.answer|answer(us.tractat.kuilt.identity.DelegationRequest){}[0]
+}
+
 abstract fun interface us.tractat.kuilt.identity/RecoveryKeySource { // us.tractat.kuilt.identity/RecoveryKeySource|null[0]
     abstract suspend fun methodFor(kotlin/ByteArray): us.tractat.kuilt.identity/RecordedRecovery // us.tractat.kuilt.identity/RecoveryKeySource.methodFor|methodFor(kotlin.ByteArray){}[0]
 }
@@ -109,6 +113,11 @@ abstract interface us.tractat.kuilt.identity/PersonaKeyStore { // us.tractat.kui
     abstract suspend fun newPersonaKey(): us.tractat.kuilt.identity/PersonaDeviceKey // us.tractat.kuilt.identity/PersonaKeyStore.newPersonaKey|newPersonaKey(){}[0]
     abstract suspend fun personaKey(us.tractat.kuilt.identity/PersonaKeyHandle): us.tractat.kuilt.identity/PersonaDeviceKey? // us.tractat.kuilt.identity/PersonaKeyStore.personaKey|personaKey(us.tractat.kuilt.identity.PersonaKeyHandle){}[0]
     abstract suspend fun personaKeyHandles(): kotlin.collections/List<us.tractat.kuilt.identity/PersonaKeyHandle> // us.tractat.kuilt.identity/PersonaKeyStore.personaKeyHandles|personaKeyHandles(){}[0]
+}
+
+abstract interface us.tractat.kuilt.identity/RequestOrigin { // us.tractat.kuilt.identity/RequestOrigin|null[0]
+    abstract val description // us.tractat.kuilt.identity/RequestOrigin.description|{}description[0]
+        abstract fun <get-description>(): kotlin/String // us.tractat.kuilt.identity/RequestOrigin.description.<get-description>|<get-description>(){}[0]
 }
 
 abstract interface us.tractat.kuilt.identity/StatementSigner { // us.tractat.kuilt.identity/StatementSigner|null[0]
@@ -168,6 +177,28 @@ sealed interface us.tractat.kuilt.identity/CausalFields { // us.tractat.kuilt.id
         final fun equals(kotlin/Any?): kotlin/Boolean // us.tractat.kuilt.identity/CausalFields.Recovery.equals|equals(kotlin.Any?){}[0]
         final fun hashCode(): kotlin/Int // us.tractat.kuilt.identity/CausalFields.Recovery.hashCode|hashCode(){}[0]
         final fun toString(): kotlin/String // us.tractat.kuilt.identity/CausalFields.Recovery.toString|toString(){}[0]
+    }
+}
+
+sealed interface us.tractat.kuilt.identity/DelegationOutcome { // us.tractat.kuilt.identity/DelegationOutcome|null[0]
+    final class Delegated : us.tractat.kuilt.identity/DelegationOutcome { // us.tractat.kuilt.identity/DelegationOutcome.Delegated|null[0]
+        final val delegation // us.tractat.kuilt.identity/DelegationOutcome.Delegated.delegation|{}delegation[0]
+            final fun <get-delegation>(): us.tractat.kuilt.identity/Delegation // us.tractat.kuilt.identity/DelegationOutcome.Delegated.delegation.<get-delegation>|<get-delegation>(){}[0]
+
+        final fun toString(): kotlin/String // us.tractat.kuilt.identity/DelegationOutcome.Delegated.toString|toString(){}[0]
+    }
+
+    final class Refused : us.tractat.kuilt.identity/DelegationOutcome { // us.tractat.kuilt.identity/DelegationOutcome.Refused|null[0]
+        final val reason // us.tractat.kuilt.identity/DelegationOutcome.Refused.reason|{}reason[0]
+            final fun <get-reason>(): kotlin/String // us.tractat.kuilt.identity/DelegationOutcome.Refused.reason.<get-reason>|<get-reason>(){}[0]
+
+        final fun toString(): kotlin/String // us.tractat.kuilt.identity/DelegationOutcome.Refused.toString|toString(){}[0]
+    }
+
+    final object Declined : us.tractat.kuilt.identity/DelegationOutcome { // us.tractat.kuilt.identity/DelegationOutcome.Declined|null[0]
+        final fun equals(kotlin/Any?): kotlin/Boolean // us.tractat.kuilt.identity/DelegationOutcome.Declined.equals|equals(kotlin.Any?){}[0]
+        final fun hashCode(): kotlin/Int // us.tractat.kuilt.identity/DelegationOutcome.Declined.hashCode|hashCode(){}[0]
+        final fun toString(): kotlin/String // us.tractat.kuilt.identity/DelegationOutcome.Declined.toString|toString(){}[0]
     }
 }
 
@@ -846,6 +877,34 @@ final class us.tractat.kuilt.identity/Delegation { // us.tractat.kuilt.identity/
     }
 }
 
+final class us.tractat.kuilt.identity/DelegationAnswer { // us.tractat.kuilt.identity/DelegationAnswer|null[0]
+    constructor <init>(kotlin.collections/Set<us.tractat.kuilt.identity/DelegatedScope>, kotlin/Long) // us.tractat.kuilt.identity/DelegationAnswer.<init>|<init>(kotlin.collections.Set<us.tractat.kuilt.identity.DelegatedScope>;kotlin.Long){}[0]
+
+    final val notAfter // us.tractat.kuilt.identity/DelegationAnswer.notAfter|{}notAfter[0]
+        final fun <get-notAfter>(): kotlin/Long // us.tractat.kuilt.identity/DelegationAnswer.notAfter.<get-notAfter>|<get-notAfter>(){}[0]
+    final val scopes // us.tractat.kuilt.identity/DelegationAnswer.scopes|{}scopes[0]
+        final fun <get-scopes>(): kotlin.collections/Set<us.tractat.kuilt.identity/DelegatedScope> // us.tractat.kuilt.identity/DelegationAnswer.scopes.<get-scopes>|<get-scopes>(){}[0]
+
+    final fun toString(): kotlin/String // us.tractat.kuilt.identity/DelegationAnswer.toString|toString(){}[0]
+}
+
+final class us.tractat.kuilt.identity/DelegationRequest { // us.tractat.kuilt.identity/DelegationRequest|null[0]
+    constructor <init>(us.tractat.kuilt.identity/PersonaId, us.tractat.kuilt.identity/PersonaId, kotlin.collections/Set<us.tractat.kuilt.identity/DelegatedScope>, kotlin/Long, us.tractat.kuilt.identity/RequestOrigin) // us.tractat.kuilt.identity/DelegationRequest.<init>|<init>(us.tractat.kuilt.identity.PersonaId;us.tractat.kuilt.identity.PersonaId;kotlin.collections.Set<us.tractat.kuilt.identity.DelegatedScope>;kotlin.Long;us.tractat.kuilt.identity.RequestOrigin){}[0]
+
+    final val agent // us.tractat.kuilt.identity/DelegationRequest.agent|{}agent[0]
+        final fun <get-agent>(): us.tractat.kuilt.identity/PersonaId // us.tractat.kuilt.identity/DelegationRequest.agent.<get-agent>|<get-agent>(){}[0]
+    final val notAfter // us.tractat.kuilt.identity/DelegationRequest.notAfter|{}notAfter[0]
+        final fun <get-notAfter>(): kotlin/Long // us.tractat.kuilt.identity/DelegationRequest.notAfter.<get-notAfter>|<get-notAfter>(){}[0]
+    final val origin // us.tractat.kuilt.identity/DelegationRequest.origin|{}origin[0]
+        final fun <get-origin>(): us.tractat.kuilt.identity/RequestOrigin // us.tractat.kuilt.identity/DelegationRequest.origin.<get-origin>|<get-origin>(){}[0]
+    final val person // us.tractat.kuilt.identity/DelegationRequest.person|{}person[0]
+        final fun <get-person>(): us.tractat.kuilt.identity/PersonaId // us.tractat.kuilt.identity/DelegationRequest.person.<get-person>|<get-person>(){}[0]
+    final val scopes // us.tractat.kuilt.identity/DelegationRequest.scopes|{}scopes[0]
+        final fun <get-scopes>(): kotlin.collections/Set<us.tractat.kuilt.identity/DelegatedScope> // us.tractat.kuilt.identity/DelegationRequest.scopes.<get-scopes>|<get-scopes>(){}[0]
+
+    final fun toString(): kotlin/String // us.tractat.kuilt.identity/DelegationRequest.toString|toString(){}[0]
+}
+
 final class us.tractat.kuilt.identity/DeviceProof { // us.tractat.kuilt.identity/DeviceProof|null[0]
     final val audience // us.tractat.kuilt.identity/DeviceProof.audience|{}audience[0]
         final fun <get-audience>(): kotlin/String // us.tractat.kuilt.identity/DeviceProof.audience.<get-audience>|<get-audience>(){}[0]
@@ -1230,6 +1289,7 @@ final class us.tractat.kuilt.identity/PersonaSealingKey { // us.tractat.kuilt.id
 }
 
 final class us.tractat.kuilt.identity/PersonaStore { // us.tractat.kuilt.identity/PersonaStore|null[0]
+    final fun delegations(us.tractat.kuilt.identity/PersonaId): kotlin.collections/List<us.tractat.kuilt.identity/Delegation> // us.tractat.kuilt.identity/PersonaStore.delegations|delegations(us.tractat.kuilt.identity.PersonaId){}[0]
     final fun graph(us.tractat.kuilt.identity/PersonaId): us.tractat.kuilt.identity/PersonaGraph? // us.tractat.kuilt.identity/PersonaStore.graph|graph(us.tractat.kuilt.identity.PersonaId){}[0]
     final fun personas(): kotlin.collections/List<us.tractat.kuilt.identity/StoredPersona> // us.tractat.kuilt.identity/PersonaStore.personas|personas(){}[0]
     final fun recoveryMethods(us.tractat.kuilt.identity/PersonaId): kotlin.collections/List<us.tractat.kuilt.identity/RecordedRecovery> // us.tractat.kuilt.identity/PersonaStore.recoveryMethods|recoveryMethods(us.tractat.kuilt.identity.PersonaId){}[0]
@@ -1237,6 +1297,7 @@ final class us.tractat.kuilt.identity/PersonaStore { // us.tractat.kuilt.identit
     final fun toString(): kotlin/String // us.tractat.kuilt.identity/PersonaStore.toString|toString(){}[0]
     final fun tombstone(us.tractat.kuilt.identity/PersonaId): us.tractat.kuilt.identity/PersonaGraph? // us.tractat.kuilt.identity/PersonaStore.tombstone|tombstone(us.tractat.kuilt.identity.PersonaId){}[0]
     final suspend fun adopt(us.tractat.kuilt.identity/PersonaDeviceKey, us.tractat.kuilt.identity/PersonaGraph): us.tractat.kuilt.identity/StoredPersona? // us.tractat.kuilt.identity/PersonaStore.adopt|adopt(us.tractat.kuilt.identity.PersonaDeviceKey;us.tractat.kuilt.identity.PersonaGraph){}[0]
+    final suspend fun delegate(us.tractat.kuilt.identity/PersonaDeviceKey, us.tractat.kuilt.identity/DelegationRequest, us.tractat.kuilt.identity/DelegationApprover, kotlin.time/Clock = ...): us.tractat.kuilt.identity/DelegationOutcome // us.tractat.kuilt.identity/PersonaStore.delegate|delegate(us.tractat.kuilt.identity.PersonaDeviceKey;us.tractat.kuilt.identity.DelegationRequest;us.tractat.kuilt.identity.DelegationApprover;kotlin.time.Clock){}[0]
     final suspend fun endorse(us.tractat.kuilt.identity/PersonaId, us.tractat.kuilt.identity/PersonaDeviceKey, us.tractat.kuilt.identity/DidKey, us.tractat.kuilt.identity/PersonaSealingKey, us.tractat.kuilt.identity/DeviceRank): us.tractat.kuilt.identity/PersonaWrite<us.tractat.kuilt.identity/Endorsement> // us.tractat.kuilt.identity/PersonaStore.endorse|endorse(us.tractat.kuilt.identity.PersonaId;us.tractat.kuilt.identity.PersonaDeviceKey;us.tractat.kuilt.identity.DidKey;us.tractat.kuilt.identity.PersonaSealingKey;us.tractat.kuilt.identity.DeviceRank){}[0]
     final suspend fun endorseAsRecovery(us.tractat.kuilt.identity/PersonaId, us.tractat.kuilt.identity/StatementSigner, us.tractat.kuilt.identity/DidKey, us.tractat.kuilt.identity/PersonaSealingKey, us.tractat.kuilt.identity/DeviceRank): us.tractat.kuilt.identity/PersonaWrite<us.tractat.kuilt.identity/Endorsement> // us.tractat.kuilt.identity/PersonaStore.endorseAsRecovery|endorseAsRecovery(us.tractat.kuilt.identity.PersonaId;us.tractat.kuilt.identity.StatementSigner;us.tractat.kuilt.identity.DidKey;us.tractat.kuilt.identity.PersonaSealingKey;us.tractat.kuilt.identity.DeviceRank){}[0]
     final suspend fun forget(us.tractat.kuilt.identity/PersonaId) // us.tractat.kuilt.identity/PersonaStore.forget|forget(us.tractat.kuilt.identity.PersonaId){}[0]
