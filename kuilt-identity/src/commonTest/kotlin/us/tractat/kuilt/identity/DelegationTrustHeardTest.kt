@@ -141,6 +141,25 @@ class DelegationTrustHeardTest {
     }
 
     @Test
+    fun aKeyOfThePersonsCountsOnlyWhenItPresentsAsThePerson() = runTest {
+        // An agent running on the person's own device may prove A while presenting as the agent. The
+        // carrier counts by who it presents as, not by which graphs its key happens to be valid in.
+        val w = world()
+        val longLived = w.delegation(notAfter = Grant.NO_EXPIRY)
+        val empty = w.list()
+        val asAgent = w.hear(empty, carrier = GrantPresenter.PersonaKey(a.id, w.agent))
+        val afterAgent = w.verify(longLived)
+        val asPerson = w.hear(empty, carrier = GrantPresenter.PersonaKey(a.id, w.person))
+        val afterPerson = w.verify(longLived)
+        assertAll(
+            { assertEquals(HearOutcome.Merged, asAgent) },
+            { assertEquals(DelegationVerdict.Unrevocable, afterAgent, "A, presenting as the agent") },
+            { assertEquals(HearOutcome.Heard, asPerson) },
+            { assertEquals(w.valid, afterPerson, "control: A, presenting as the person") },
+        )
+    }
+
+    @Test
     fun aListPastSixteenKibMergesNothingAndHearsNoOne() = runTest {
         // 158 bytes and 43 an agent: 377 agents is 16,369 bytes, 378 is 16,412.
         val w = world()
