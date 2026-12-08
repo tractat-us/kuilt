@@ -7,6 +7,7 @@ import us.tractat.kuilt.core.Tag
 import us.tractat.kuilt.identity.DidKey
 import us.tractat.kuilt.identity.derivedPeerIdValue
 import us.tractat.kuilt.identity.keyedPeerIdValue
+import us.tractat.kuilt.identity.requireSignableText
 
 /**
  * The peer id a room presents, derived from who it acts as and what it dials (#3954).
@@ -47,15 +48,49 @@ import us.tractat.kuilt.identity.keyedPeerIdValue
  * persona one id in both. The cost is that a fabric whose peer key changes between browses, such as
  * Nearby's endpoint id, gives a new id on each.
  *
+ * ## The instance
+ *
+ * Two processes that share one `DeviceKeyStore`, such as two browser tabs on one origin, hold one
+ * persona's one key, so over the bytes above they derive one id, and in one room each takes the
+ * other's seat (#4256). A factory given an instance name (`SeamRoomFactory(instance = …)`) adds the
+ * name after the room's bytes, behind a present byte; a factory given none adds nothing:
+ *
+ * ```
+ * no instance:  pattern or tag, as above
+ * instance:     pattern or tag ‖ 01 ‖ instance
+ * ```
+ *
+ * So a factory given no instance derives the id it derived before instances existed, byte for byte.
+ * Each encoding above reads to its end with nothing left over, so no room with an instance gives the
+ * bytes of a room without one.
+ *
+ * The name enters the hash rather than being appended to the id. The id keeps its form, `kp-` and 22
+ * base58 characters, so it is still a label under a keyed hub's key with no separator to refuse in a
+ * caller's name, and the name itself, a tab id the app keeps, is never shown to the room.
+ *
  * A changed encoding is a changed id for every persona in every room, so it is pinned by golden
  * vectors (`PeerIdDerivationTest`).
  */
 internal object PeerIdDerivation {
-    /** The id a room hosted or lobbied with [pattern] over [loom] presents, acting as [actAs]. */
-    fun of(actAs: ActAs, pattern: Pattern, loom: Loom): PeerId? = keyOf(actAs)?.let { presented(it, dialled(pattern), loom) }
+    /**
+     * The id a room hosted or lobbied with [pattern] over [loom] presents, acting as [actAs], from a
+     * factory given [instance].
+     */
+    fun of(actAs: ActAs, pattern: Pattern, loom: Loom, instance: String? = null): PeerId? =
+        keyOf(actAs)?.let { presented(it, dialled(pattern, instance), loom) }
 
-    /** The id a room joined through [tag] over [loom] presents, acting as [actAs]. */
-    fun of(actAs: ActAs, tag: Tag, loom: Loom): PeerId? = keyOf(actAs)?.let { presented(it, dialled(tag), loom) }
+    /** The id a room joined through [tag] over [loom] presents, acting as [actAs], from a factory given [instance]. */
+    fun of(actAs: ActAs, tag: Tag, loom: Loom, instance: String? = null): PeerId? =
+        keyOf(actAs)?.let { presented(it, dialled(tag, instance), loom) }
+
+    /**
+     * Refuses an instance name: an empty one, since a caller that meant no name passes `null`, and one
+     * that is not well-formed text, which UTF-8 would encode the same as another name.
+     */
+    fun requireInstance(instance: String) {
+        require(instance.isNotEmpty()) { "instance: an instance name is never empty; pass null for none" }
+        requireSignableText(instance, "instance")
+    }
 
     /** The derived id over [dialled], keyed under [key] when [loom] says its ids are keyed. */
     private fun presented(key: DidKey, dialled: ByteArray, loom: Loom): PeerId {
@@ -63,11 +98,18 @@ internal object PeerIdDerivation {
         return PeerId(if (loom.capability().keyedPeerIds) keyedPeerIdValue(key, derived) else derived)
     }
 
-    fun dialled(pattern: Pattern): ByteArray =
-        byteArrayOf(HOSTED) + field(pattern.sessionName) + optional(pattern.roomKey)
+    fun dialled(pattern: Pattern, instance: String? = null): ByteArray =
+        byteArrayOf(HOSTED) + field(pattern.sessionName) + optional(pattern.roomKey) + trailer(instance)
 
-    fun dialled(tag: Tag): ByteArray =
-        byteArrayOf(JOINED) + field(tag.sessionName) + field(tag.peerKey) + optional(tag.roomKey)
+    fun dialled(tag: Tag, instance: String? = null): ByteArray =
+        byteArrayOf(JOINED) + field(tag.sessionName) + field(tag.peerKey) + optional(tag.roomKey) + trailer(instance)
+
+    /** Nothing for no instance, so an id derived without one is the id derived before instances existed. */
+    private fun trailer(instance: String?): ByteArray {
+        if (instance == null) return byteArrayOf()
+        requireInstance(instance)
+        return byteArrayOf(PRESENT) + field(instance)
+    }
 
     /** The key whose point the id is derived over: the one the room signs with, for those that derive. */
     private fun keyOf(actAs: ActAs): DidKey? = when (actAs) {

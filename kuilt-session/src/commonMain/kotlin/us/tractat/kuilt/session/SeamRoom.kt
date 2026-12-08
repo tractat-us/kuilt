@@ -1,3 +1,5 @@
+@file:OptIn(ExperimentalVersionOverloading::class)
+
 package us.tractat.kuilt.session
 
 import io.github.oshai.kotlinlogging.KotlinLogging
@@ -257,7 +259,16 @@ public class SeamRoomFactory(
      * [JoinerReconnectControllerFactory].
      */
     reconnectControllerFactory: JoinerReconnectControllerFactory? = null,
+    /**
+     * This process's name among the processes that share [deviceKeyStore], such as one browser tab
+     * among several on one origin (#4256). `null`, the default, names none. See the class KDoc.
+     */
+    @IntroducedAt("0.7.9") private val instance: String? = null,
 ) : RoomFactory {
+    init {
+        instance?.let(PeerIdDerivation::requireInstance)
+    }
+
     private val rooms = SeamRooms(
         loom = loom,
         scope = scope,
@@ -479,20 +490,35 @@ public class SeamRoomFactory(
          * Only the fields [Tag] declares are read: its session name, its peer key and its room key.
          * Two tags that agree on those give one id, whatever else differs between them.
          *
+         * [instance] is the factory's own (see [SeamRoomFactory]): pass the one the factory is built
+         * with. Each instance gives its own id in the room, and `null`, the default, gives the id
+         * derived before instances existed. Acting as the device it changes nothing.
+         *
          * @throws IllegalArgumentException when those names, each in UTF-8 behind a two-byte length,
-         *   come to more than 65 535 bytes together, which one name that long does alone.
+         *   come to more than 65 535 bytes together, which one name that long does alone; or when
+         *   [instance] is empty or not well-formed text.
          * @sample us.tractat.kuilt.session.sampleDerivedPeerId
          */
-        public fun derivedPeerId(actAs: ActAs, tag: Tag, loom: Loom): PeerId? = PeerIdDerivation.of(actAs, tag, loom)
+        public fun derivedPeerId(
+            actAs: ActAs,
+            tag: Tag,
+            loom: Loom,
+            @IntroducedAt("0.7.9") instance: String? = null,
+        ): PeerId? = PeerIdDerivation.of(actAs, tag, loom, instance)
 
         /**
          * The peer id a room hosted with [pattern] over [loom], or an election lobby woven with it,
          * presents while acting as [actAs]: as the [Tag] form, over the pattern's session name and
-         * room key, keyed as it is. [Pattern.maxPeers] does not enter it.
+         * room key, keyed as it is, and [instance] as there. [Pattern.maxPeers] does not enter it.
          *
          * @throws IllegalArgumentException as the [Tag] form, over those two names.
          */
-        public fun derivedPeerId(actAs: ActAs, pattern: Pattern, loom: Loom): PeerId? = PeerIdDerivation.of(actAs, pattern, loom)
+        public fun derivedPeerId(
+            actAs: ActAs,
+            pattern: Pattern,
+            loom: Loom,
+            @IntroducedAt("0.7.9") instance: String? = null,
+        ): PeerId? = PeerIdDerivation.of(actAs, pattern, loom, instance)
 
         /**
          * Production convenience constructor that wires [kotlin.time.Clock.System.now()]
@@ -511,6 +537,7 @@ public class SeamRoomFactory(
             admitTimeout: Duration = DEFAULT_ADMIT_TIMEOUT,
             memberInboxCapacity: Int = DEFAULT_MEMBER_INBOX_CAPACITY,
             reconnectControllerFactory: JoinerReconnectControllerFactory? = null,
+            @IntroducedAt("0.7.9") instance: String? = null,
         ): SeamRoomFactory = SeamRoomFactory(
             loom = loom,
             scope = scope,
@@ -522,6 +549,7 @@ public class SeamRoomFactory(
             admitTimeout = admitTimeout,
             memberInboxCapacity = memberInboxCapacity,
             reconnectControllerFactory = reconnectControllerFactory,
+            instance = instance,
         )
 
         /**

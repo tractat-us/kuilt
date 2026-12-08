@@ -58,6 +58,50 @@ class PeerIdDerivationTest {
         )
     }
 
+    /**
+     * An instance follows the room's bytes behind a present byte (#4256), and no instance adds nothing,
+     * so the vectors above are the bytes of a factory built with none.
+     */
+    @Test
+    fun instanceGoldenVectors() {
+        assertAll(
+            { assertEquals("0100077461626c652d3700" + "01" + "0005" + "7461622d32", PeerIdDerivation.dialled(Pattern("table-7"), "tab-2").toHexString()) },
+            {
+                assertEquals(
+                    "0200077461626c652d370006686f73742d31010006726f6f6d2d31" + "01" + "0005" + "7461622d32",
+                    PeerIdDerivation.dialled(InMemoryTag("table-7", "host-1", "room-1"), "tab-2").toHexString(),
+                )
+            },
+            { assertEquals("0100077461626c652d3700", PeerIdDerivation.dialled(Pattern("table-7"), instance = null).toHexString(), "no instance, no trailer") },
+        )
+    }
+
+    /** An empty name, or one UTF-8 would encode the same as another, is refused. */
+    @Test
+    fun anInstanceNoDerivationTakesIsRefused() {
+        assertAll(
+            { assertFailsWith<IllegalArgumentException> { PeerIdDerivation.dialled(Pattern("table-7"), "") } },
+            { assertFailsWith<IllegalArgumentException> { PeerIdDerivation.dialled(Pattern("table-7"), "tab-\uD800") } },
+        )
+    }
+
+    /** Two instances of one persona derive two ids in one room, each the identity module's id over its bytes. */
+    @Test
+    fun instancesDeriveOverTheirOwnBytes() = runTest {
+        val store = fakeKeyStore(92)
+        val personas = PersonaStore.open(InMemoryDurableStore(), store, store.keyScheme)
+        val stored = ActAs.Persona(personas.mint(Random(1)), personas)
+        val tag = InMemoryTag("table-7", "host-1")
+        val key = stored.persona.key.id
+
+        assertAll(
+            { assertEquals(PeerId(derivedPeerIdValue(key, PeerIdDerivation.dialled(tag, "tab-1"))), PeerIdDerivation.of(stored, tag, plain, "tab-1")) },
+            { assertNotEquals(PeerIdDerivation.of(stored, tag, plain, "tab-1"), PeerIdDerivation.of(stored, tag, plain, "tab-2"), "two instances, two ids") },
+            { assertNotEquals(PeerIdDerivation.of(stored, tag, plain), PeerIdDerivation.of(stored, tag, plain, "tab-1"), "an instance is not the default") },
+            { assertNull(PeerIdDerivation.of(ActAs.Device, tag, plain, "tab-1"), "the device derives nothing, instance or not") },
+        )
+    }
+
     /** The pattern's limit on the room is not its name: one persona, one id, whatever the limit. */
     @Test
     fun maxPeersDoesNotChangeTheId() {
