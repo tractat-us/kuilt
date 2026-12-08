@@ -115,9 +115,10 @@ public sealed interface DelegationOutcome {
 
     /**
      * kuilt would not sign the request, for the [reason] given: a lifetime past
-     * [Delegation.MAX_UNHEARD_LIFETIME_MILLIS], an expiry already past, or a signing key that does not
-     * speak for the person. Refused before the approver is asked, except when the grant ran out while
-     * the approver was answering.
+     * [Delegation.MAX_UNHEARD_LIFETIME_MILLIS], an expiry already past, a signing key that does not
+     * speak for the person, or a retired person. Each is refused before the approver is asked. After
+     * it answers, a grant that ran out meanwhile, one a clock set back would stretch past the ceiling,
+     * and a person forgotten meanwhile are refused too.
      */
     public class Refused internal constructor(
         /** Why, for a log. */
