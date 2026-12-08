@@ -2,6 +2,8 @@
 
 package us.tractat.kuilt.identity
 
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.test.runTest
 import us.tractat.kuilt.store.InMemoryDurableStore
 import us.tractat.kuilt.test.assertAll
@@ -77,10 +79,11 @@ class PersonaStoreDelegateTest {
         val outcome = assertIs<DelegationOutcome.Delegated>(f.store.delegate(f.key, f.request(), Approver.yes(), clock))
         val delegation = outcome.delegation
         val decoded = Delegation.decode(delegation.wire)
+        val signed = decoded?.isSignedByIssuer() == true
         val reopened = open()
         assertAll(
             { assertEquals(delegation, decoded, "the wire decodes to the same delegation") },
-            { assertTrue(decoded?.isSignedByIssuer() == true, "signed by its issuer's key") },
+            { assertTrue(signed, "signed by its issuer's key") },
             { assertEquals(GrantAuthority.Persona(f.person, f.key.id), delegation.issuer) },
             { assertEquals(GrantSubject.Persona(f.agent), delegation.subject) },
             { assertEquals(setOf(READ, WRITE), delegation.scopes) },
@@ -97,9 +100,10 @@ class PersonaStoreDelegateTest {
         val first = assertIs<DelegationOutcome.Delegated>(f.store.delegate(f.key, f.request(), Approver.yes(), clock)).delegation
         clock.millis += 1
         val second = assertIs<DelegationOutcome.Delegated>(f.store.delegate(f.key, f.request(scopes = setOf(READ)), Approver.yes(), clock)).delegation
+        val reopened = open()
         assertAll(
             { assertEquals(listOf(first, second), f.store.delegations(f.person), "in the order they were signed") },
-            { assertEquals(listOf(first, second), open().delegations(f.person), "across a reopen") },
+            { assertEquals(listOf(first, second), reopened.delegations(f.person), "across a reopen") },
         )
     }
 
@@ -121,7 +125,7 @@ class PersonaStoreDelegateTest {
             val f = fixture()
             val approver = Approver.yes()
             val outcome = f.store.delegate(f.key, f.request(notAfter = notAfter), approver, clock)
-            listOf(
+            listOf<() -> Unit>(
                 { assertIs<DelegationOutcome.Refused>(outcome, "$name: $outcome") },
                 { assertEquals(0, approver.asked, "$name: the hook was not asked") },
                 { assertEquals(0, f.key.signs, "$name: nothing signed") },
@@ -166,11 +170,15 @@ class PersonaStoreDelegateTest {
         val f = fixture()
         val approver = Approver.yes()
         val notHeld = DelegationRequest(f.agent, f.person, setOf(READ), NOW + HOUR, Origin)
+        val thrown = thrownBy { f.store.delegate(f.key, notHeld, approver, clock) }
+        val askedBefore = approver.asked
+        val signsBefore = f.key.signs
+        val control = f.store.delegate(f.key, f.request(), approver, clock)
         assertAll(
-            { assertFailsWith<IllegalArgumentException>("the agent's persona is not held here") { f.store.delegate(f.key, notHeld, approver, clock) } },
-            { assertEquals(0, approver.asked, "the hook was not asked") },
-            { assertEquals(0, f.key.signs) },
-            { assertIs<DelegationOutcome.Delegated>(f.store.delegate(f.key, f.request(), approver, clock), "control: the held person signs") },
+            { assertIs<IllegalArgumentException>(thrown, "the agent's persona is not held here") },
+            { assertEquals(0, askedBefore, "the hook was not asked") },
+            { assertEquals(0, signsBefore) },
+            { assertIs<DelegationOutcome.Delegated>(control, "control: the held person signs") },
         )
     }
 
@@ -190,12 +198,15 @@ class PersonaStoreDelegateTest {
         val other = CountingKey(f.store.mint(Random(77)).key)
         val approver = Approver.yes()
         val outcome = f.store.delegate(other, f.request(), approver, clock)
+        val askedBefore = approver.asked
+        val keptBefore = f.store.delegations(f.person)
+        val control = f.store.delegate(f.key, f.request(), approver, clock)
         assertAll(
             { assertIs<DelegationOutcome.Refused>(outcome, "$outcome") },
-            { assertEquals(0, approver.asked, "the hook was not asked") },
+            { assertEquals(0, askedBefore, "the hook was not asked") },
             { assertEquals(0, other.signs, "nothing signed") },
-            { assertEquals(emptyList(), f.store.delegations(f.person)) },
-            { assertIs<DelegationOutcome.Delegated>(f.store.delegate(f.key, f.request(), approver, clock), "control: the person's own key signs") },
+            { assertEquals(emptyList(), keptBefore) },
+            { assertIs<DelegationOutcome.Delegated>(control, "control: the person's own key signs") },
         )
     }
 
@@ -210,13 +221,18 @@ class PersonaStoreDelegateTest {
         val extraScope = Approver { DelegationAnswer(it.scopes + DelegatedScope("board:admin"), it.notAfter) }
         val later = Approver { DelegationAnswer(it.scopes, it.notAfter + 1) }
         val narrower = Approver { DelegationAnswer(setOf(READ), it.notAfter - MINUTE) }
+        val moreScopes = thrownBy { f.store.delegate(f.key, f.request(), extraScope, clock) }
+        val longer = thrownBy { f.store.delegate(f.key, f.request(), later, clock) }
+        val signsBefore = f.key.signs
+        val keptBefore = f.store.delegations(f.person)
+        val control = f.store.delegate(f.key, f.request(), narrower, clock)
         assertAll(
-            { assertFailsWith<IllegalStateException>("a scope not asked for") { f.store.delegate(f.key, f.request(), extraScope, clock) } },
-            { assertFailsWith<IllegalStateException>("later than asked") { f.store.delegate(f.key, f.request(), later, clock) } },
-            { assertEquals(0, f.key.signs, "nothing signed") },
-            { assertEquals(emptyList(), f.store.delegations(f.person), "nothing kept") },
+            { assertIs<IllegalStateException>(moreScopes, "a scope not asked for") },
+            { assertIs<IllegalStateException>(longer, "later than asked") },
+            { assertEquals(0, signsBefore, "nothing signed") },
+            { assertEquals(emptyList(), keptBefore, "nothing kept") },
             {
-                val granted = assertIs<DelegationOutcome.Delegated>(f.store.delegate(f.key, f.request(), narrower, clock)).delegation
+                val granted = assertIs<DelegationOutcome.Delegated>(control).delegation
                 assertEquals(setOf(READ) to NOW + HOUR - MINUTE, granted.scopes to granted.notAfter, "control: the narrower grant is what is signed")
             },
         )
@@ -227,10 +243,22 @@ class PersonaStoreDelegateTest {
         val f = fixture()
         assertIs<DelegationOutcome.Delegated>(f.store.delegate(f.key, f.request(), Approver.yes(), clock))
         f.store.forget(f.person)
+        val reopened = open()
         assertAll(
             { assertEquals(emptyList(), f.store.delegations(f.person)) },
-            { assertEquals(emptyList(), open().delegations(f.person)) },
+            { assertEquals(emptyList(), reopened.delegations(f.person)) },
         )
+    }
+
+    /** What [block] threw, or `null` when it returned; a test's own cancellation still propagates. */
+    private suspend fun thrownBy(block: suspend () -> Unit): Throwable? = try {
+        block()
+        null
+    } catch (failure: IllegalArgumentException) {
+        failure
+    } catch (failure: IllegalStateException) {
+        currentCoroutineContext().ensureActive()
+        failure
     }
 
     private class SetClock(var millis: Long) : Clock {
