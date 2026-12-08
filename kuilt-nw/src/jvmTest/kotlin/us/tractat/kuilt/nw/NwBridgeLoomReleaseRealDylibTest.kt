@@ -33,8 +33,8 @@ import kotlin.time.Duration.Companion.seconds
  * A desktop loom's native runtime, released both ways a consumer can let go of it (#4192), over a real
  * `127.0.0.1` TLS-PSK link through `libkuilt.dylib`.
  *
- * The joiner's loom is built the way `appleNwLoom` builds one, owning the bridge it was given, so its
- * [NwLoom.close] destroys that bridge's runtime. The host's loom owns nothing and is torn down by the test.
+ * The joiner's loom owns its bridge, as `appleNwLoom`'s does, so its [NwLoom.close] destroys that bridge's
+ * runtime. The host's loom owns nothing and is torn down by the test.
  *
  * **What these can and cannot red.** Each would crash the test JVM, not fail an assertion, if a call
  * reached a destroyed handle or a callback landed on a freed trampoline, and neither crash is
@@ -61,6 +61,11 @@ class NwBridgeLoomReleaseRealDylibTest {
     /**
      * The order a consumer is told not to use, and the one that reaches a destroyed handle if anything does:
      * the loom closes under a seam still open, and that seam then sends and closes.
+     *
+     * The joiner's loom comes from the factory body `appleNwLoom` runs, so this reds if the factory stops
+     * handing the loom its bridge to own. The host must see the joiner leave **before** the joiner's seam
+     * closes: the seam's own goodbye would satisfy that too, and then the test would prove nothing about the
+     * destroy.
      */
     @Test
     fun aLoomClosedUnderALiveSeamDestroysItsRuntimeAndItsSeamFailsSafely() = runBlocking(Dispatchers.Default) {
@@ -68,14 +73,23 @@ class NwBridgeLoomReleaseRealDylibTest {
             val loaded = loadedOrSkip()
             val rv = rendezvous(loaded)
             val hostLoom = hostLoom(openBridge(loaded, SERVICE_TYPE, ROOM_KEY, loopbackRuntime(rv, dial = false)).also { ownedByTest += it })
-            val joinerLoom = ownedLoom(openBridge(loaded, SERVICE_TYPE, ROOM_KEY, loopbackRuntime(rv, dial = true)))
+            val joinerLoom = appleNwLoom(
+                lib = loaded,
+                opener = loopbackRuntime(rv, dial = true),
+                serviceType = SERVICE_TYPE,
+                roomKey = ROOM_KEY,
+                selfId = PeerId("release-joiner"),
+                policy = DeliveryPolicy.Reliable,
+                weaveTimeout = WEAVE_TIMEOUT,
+                wovenPathGrace = NwLoom.DEFAULT_WOVEN_PATH_GRACE,
+            )
             val (hostSeam, joinerSeam) = weavePair(hostLoom, joinerLoom)
             val wovenBeforeClose = hostSeam.peers.value
 
             joinerLoom.close()
+            val hostSawTheJoinerLeave = awaitOnlySelf(hostSeam)
             val joinerSendAfterClose = outcomeOf { joinerSeam.sendTo(hostSeam.selfId, "after close".encodeToByteArray()) }
             joinerSeam.close()
-            val hostSawTheJoinerLeave = awaitOnlySelf(hostSeam)
             hostSeam.close()
 
             assertAll(
