@@ -151,6 +151,18 @@ public class NwUnreachableException(message: String) : Exception(message)
  * listens or browses. That is the same exception type as a second rendezvous above, so tell the two apart by
  * [availability] before weaving rather than by the exception.
  *
+ * ## Closing (#4192)
+ * [close] ends the loom: every later [weave] throws [IllegalStateException] and [capability] reports
+ * [FabricAvailability.Unavailable]. It then releases what this loom owns, once, before it returns. A loom
+ * built over a binding you passed in owns nothing, so closing it never closes your [NwApi]. A loom from
+ * the desktop JVM's `appleNwLoom` owns the bridge it opened, and closing it destroys the bridge's native
+ * runtime, which a dropped loom otherwise leaves to the garbage collector. On the Apple targets there is
+ * no native runtime of the loom's own to release, so closing only ends the loom.
+ *
+ * **Close the seam first, which for a room means waiting for `leave` to return.** A seam still open when
+ * its loom closes is not closed with it: on the JVM its binding is gone, so its sends fail, a redial or a
+ * re-listen fails, and the departure of a peer may never reach it.
+ *
  * ## Scope
  * Background collectors (the seam's three loops + this loom's discovery/dial loop) run on
  * `CoroutineScope(currentCoroutineContext() + SupervisorJob())`, inheriting the caller's dispatcher
@@ -170,16 +182,33 @@ public class NwUnreachableException(message: String) : Exception(message)
  * @param wovenPathGrace how long a path-lost (`ready → waiting`) connection is given to recover before
  *   the woven seam tears it as [CloseReason.Unreachable] (#1478); default [DEFAULT_WOVEN_PATH_GRACE]
  *   (10s), injectable for tests.
+ * @param ownedBinding what [close] releases: the binding when this module's factory opened it for this
+ *   loom alone, else [NOT_OWNED].
  */
-public class NwLoom(
+public class NwLoom internal constructor(
     private val api: NwApi,
     private val serviceType: String,
-    public val selfId: PeerId = freshPeerId(),
-    private val policy: DeliveryPolicy = DeliveryPolicy.Reliable,
-    private val random: Random = Random.Default,
-    private val weaveTimeout: Duration = DEFAULT_WEAVE_TIMEOUT,
-    private val wovenPathGrace: Duration = DEFAULT_WOVEN_PATH_GRACE,
-) : Loom {
+    public val selfId: PeerId,
+    private val policy: DeliveryPolicy,
+    private val random: Random,
+    private val weaveTimeout: Duration,
+    private val wovenPathGrace: Duration,
+    private val ownedBinding: AutoCloseable,
+) : Loom, AutoCloseable {
+
+    /**
+     * A loom over a binding you supply. It does not own [api], so [close] ends the loom and leaves [api]
+     * to you. The parameters are the class's.
+     */
+    public constructor(
+        api: NwApi,
+        serviceType: String,
+        selfId: PeerId = freshPeerId(),
+        policy: DeliveryPolicy = DeliveryPolicy.Reliable,
+        random: Random = Random.Default,
+        weaveTimeout: Duration = DEFAULT_WEAVE_TIMEOUT,
+        wovenPathGrace: Duration = DEFAULT_WOVEN_PATH_GRACE,
+    ) : this(api, serviceType, selfId, policy, random, weaveTimeout, wovenPathGrace, ownedBinding = NOT_OWNED)
 
     private val _visiblePeers = MutableStateFlow<Set<NwEndpoint>>(emptySet())
 
@@ -215,6 +244,20 @@ public class NwLoom(
      * value here may read `Torn` and still be releasing the binding. Guarded by [formationLock].
      */
     private var formation: Formation? = null
+
+    /** Set once by [close]; no weave starts after it. Guarded by [formationLock]. */
+    private var closed = false
+
+    private fun isClosed(): Boolean = formationLock.withLock { closed }
+
+    /**
+     * End this loom and release what it owns: see *Closing* in the class KDoc. Idempotent; only the first
+     * call releases anything. It does not close a seam this loom wove — close that first.
+     */
+    override fun close() {
+        val first = formationLock.withLock { !closed.also { closed = true } }
+        if (first) ownedBinding.close()
+    }
 
     /**
      * Serializes [weave]'s decision to answer with the held session or start another, so two callers cannot
@@ -338,13 +381,14 @@ public class NwLoom(
     }
 
     override fun capability(): TransportCapability =
-        TransportCapability(roles = NW_ROLES, availability = api.availability())
+        TransportCapability(roles = NW_ROLES, availability = if (isClosed()) CLOSED else api.availability())
 
     override suspend fun weave(rendezvous: Rendezvous): Seam {
         // A binding that knows it cannot work here says so before anything listens: the JVM bridge off macOS
-        // (#4189). Without this a weave would listen for `weaveTimeout` and then blame an unreachable peer.
-        // `Loom.capability` names this shape: a loom that reports Unavailable is one whose weave throws.
-        (api.availability() as? FabricAvailability.Unavailable)?.let { error("nw weave refused: ${it.reason}") }
+        // (#4189), or a closed loom (#4192). Without this a weave would listen for `weaveTimeout` and then
+        // blame an unreachable peer. `Loom.capability` names this shape: a loom that reports Unavailable is
+        // one whose weave throws.
+        (availability() as? FabricAvailability.Unavailable)?.let { error("nw weave refused: ${it.reason}") }
         while (true) {
             val (session, started) = weaveMutex.withMutex {
                 val held = heldSessionAfterAnyClose()
@@ -562,6 +606,12 @@ public class NwLoom(
          * name by [classifyWifiInterface] (#1554), the follow-up to #1541's availability-only reactive capability.
          */
         internal val NW_ROLES: Set<TransportRole> = setOf(TransportRole.Discovery, TransportRole.Data)
+
+        /** The `ownedBinding` of a loom that owns nothing: closing it releases nothing. */
+        internal val NOT_OWNED: AutoCloseable = AutoCloseable { }
+
+        /** What a closed loom reports, and the reason its [weave] gives for refusing. */
+        private val CLOSED = FabricAvailability.Unavailable("this NwLoom is closed")
 
         /** How long [weave] waits for the first peer before declaring the fabric [CloseReason.Unreachable]. */
         public val DEFAULT_WEAVE_TIMEOUT: Duration = LoomDefaults.WEAVE_TIMEOUT
