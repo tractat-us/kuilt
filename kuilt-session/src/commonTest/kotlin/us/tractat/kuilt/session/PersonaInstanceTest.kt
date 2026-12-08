@@ -50,7 +50,7 @@ class PersonaInstanceTest {
     private fun TestScope.process(loom: Loom, store: DeviceKeyStore, actAs: ActAs, instance: String?) =
         SeamRoomFactory(loom, backgroundScope, clock, store, actAs = { actAs }, deviceId = { "the-phone" }, instance = instance)
 
-    private fun TestScope.hosting(loom: Loom) =
+    private suspend fun TestScope.hosting(loom: Loom) =
         SeamHostRoomFactory(loom, backgroundScope, clock, fakeKeyStore(1), actAs = { ActAs.Device }).host(Pattern(ROOM), admission = open)
 
     private suspend fun personasOn(store: DeviceKeyStore, medium: DurableStore = InMemoryDurableStore()): PersonaStore =
