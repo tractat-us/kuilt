@@ -7,6 +7,8 @@
  *
  * See `module.md` for the full scope and S3a/S3b/S3c breakdown.
  */
+@file:OptIn(ExperimentalVersionOverloading::class)
+
 package us.tractat.kuilt.cluster
 
 import io.github.oshai.kotlinlogging.KotlinLogging
@@ -263,6 +265,11 @@ public data class ClusterEndpoints(
  *   timestamps and drives partition detection. (Cross-*server* resume is always terminally refused
  *   per the in-memory per-room reconnect registry, so the token is issued but never consumed
  *   across a failover — the clock still governs same-server room timing.)
+ * @param instance This process's name among the processes that share [deviceKeyStore], such as one
+ *   browser tab among several (#4256), passed to the room factory as its `instance`. Two clients of
+ *   one device acting as one persona need two names, or they present one peer id and take each
+ *   other's seat. Keep it the same when the process comes back. `null`, the default, names none and
+ *   leaves the id as it was. See [us.tractat.kuilt.session.SeamRoomFactory].
  * @throws IllegalArgumentException if [clusterConfig] has no voters and does not name [clientNodeId]
  *   among its learners — the bootstrap shape `raftNode` refuses. A config with the cluster's voters in
  *   it, as documented above, never reaches this.
@@ -278,6 +285,7 @@ public fun CoroutineScope.clusterClient(
     deviceId: () -> String,
     identity: ClientIdentity = ClientIdentity.Auto,
     clock: () -> Instant,
+    @IntroducedAt("0.7.9") instance: String? = null,
 ): ClusterClient {
     val reconnect = clusterEndpoints.toReconnect()
     return buildClusterClient(
@@ -292,6 +300,7 @@ public fun CoroutineScope.clusterClient(
         deviceId = deviceId,
         identity = identity,
         clock = clock,
+        instance = instance,
     )
 }
 
@@ -347,6 +356,7 @@ internal fun buildClusterClient(
     deviceId: () -> String,
     identity: ClientIdentity,
     clock: () -> Instant,
+    instance: String?,
 ): ClusterClient {
     val managedSeam = ManagedSeam(scope = scope, selfId = PeerId(clientNodeId.value))
 
@@ -373,7 +383,7 @@ internal fun buildClusterClient(
     // Reconnect loop: join (Room) → swap channel → await tear → leave → rotate → re-join → repeat.
     // It is the only owner of the room it joined, so every way it can end leaves that room.
     val reconnectLoop = scope.launch {
-        val factory = SeamRoomFactory(loom = loom, scope = scope, clock = clock, deviceKeyStore = deviceKeyStore, actAs = { actAs }, deviceId = deviceId)
+        val factory = SeamRoomFactory(loom = loom, scope = scope, clock = clock, deviceKeyStore = deviceKeyStore, actAs = { actAs }, deviceId = deviceId, instance = instance)
         var room: Room? = null
         try {
             while (true) {

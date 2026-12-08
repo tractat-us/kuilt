@@ -1441,6 +1441,40 @@ public suspend fun sampleDerivedPeerId(loom: Loom, factory: SeamRoomFactory, per
 }
 ```
 
+**Two tabs, or two processes, as one persona in one room:** `SeamRoomFactory(…, instance = tabId)`. Two browser tabs on one origin share one `DeviceKeyStore`, so acting as one persona they hold one key and derive one peer id. In one room the second join then fails on the in-memory loom, and on a server the two take each other's seat. You are reaching for a random suffix per process, an id passed to every `join`, or a lease on a slot in the shared store. Build each process's factory with its own instance name instead: it enters the id every room of that factory derives, hosted, joined or lobbied, so each tab is its own member. Pass a name that is the same when the process comes back and differs between processes: a tab id the app keeps in `sessionStorage` survives a reload and differs per tab. A random name per run costs a reloaded tab its seat. Read the id with the same name, `derivedPeerId(actAs, tag, loom, instance = tabId)`. With no instance, the default, every id is the one derived before instances existed, byte for byte. Acting as the device the name changes nothing, since the loom already gives each seam its own id. A `clusterClient` takes the same `instance` and passes it to the room factory its reconnect loop joins with.
+
+<!-- verbatim from kuilt-session/src/commonSamples/kotlin/us/tractat/kuilt/session/ActAsSamples.kt#sampleTabInstance -->
+```kotlin
+public suspend fun sampleTabInstance(
+    loom: Loom,
+    scope: CoroutineScope,
+    clock: () -> Instant,
+    keyStore: DeviceKeyStore,
+    persona: ActAs.Persona,
+    tabId: String,
+    tag: Tag,
+): Room {
+    val factory = SeamRoomFactory(
+        loom = loom,
+        scope = scope,
+        clock = clock,
+        deviceKeyStore = keyStore,
+        actAs = { persona },
+        // Read only by a room acting as the device.
+        deviceId = { "this-browser" },
+        instance = tabId,
+    )
+    // Read with the instance the factory was built with, or it is another tab's id.
+    val peerId = checkNotNull(SeamRoomFactory.derivedPeerId(persona, tag, loom, instance = tabId)) { "a persona always derives an id" }
+    val room = factory.join(tag, memberName = "Ada")
+    if (room.selfId != peerId) {
+        room.leave()
+        error("${tag.sessionName} presents ${room.selfId}, not $peerId")
+    }
+    return room
+}
+```
+
 **Recognising a person, not a device:** `Member.persona`. You want one row per player, and you are about to key a scoreboard on `member.key` or on the display name, so the same person on a phone and a laptop counts twice and a person whose key was replaced becomes a stranger. A member admitted as a persona carries it on every roster entry: the host checked it, and every other member hears it from the host, as it hears the key. Merge rows on `member.persona ?: member.key`, which keeps a member admitted as its device a person of its own. The host's own entry on a joiner's roster names no persona yet.
 
 <!-- verbatim from kuilt-session/src/commonSamples/kotlin/us/tractat/kuilt/session/ActAsSamples.kt#samplePeopleInRoom -->

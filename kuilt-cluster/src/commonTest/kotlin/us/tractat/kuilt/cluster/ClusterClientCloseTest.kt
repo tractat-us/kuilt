@@ -476,6 +476,28 @@ class ClusterClientCloseTest {
             )
         }
 
+    /**
+     * A client acting as a persona joins as the id its instance derives (#4256), so two clients of one
+     * device, such as two tabs, are two members rather than one seat between them.
+     */
+    @Test
+    fun clusterClientJoinsAsItsInstancesId(): TestResult =
+        runTest(timeout = TEST_WEDGE_BACKSTOP) {
+            val store = fakeKeyStore(1)
+            val personas = PersonaStore.open(InMemoryDurableStore(), store, store.keyScheme)
+            val persona = ActAs.Persona(personas.mint(Random(9)), personas)
+            val rig = rig()
+            rig.client(persona, store, instance = "tab-1")
+            joined()
+            val ids = rig.server.roster.value.map { it.id }
+            val tag = InMemoryTag(SERVER)
+
+            assertAll(
+                { assertEquals(listOf(SeamRoomFactory.derivedPeerId(persona, tag, rig.loom, "tab-1")), ids, "the server holds the instance's id") },
+                { assertFalse(SeamRoomFactory.derivedPeerId(persona, tag, rig.loom) in ids, "not the id with no instance") },
+            )
+        }
+
     // ── Harness ───────────────────────────────────────────────────────────────
 
     private fun TestScope.joined() {
@@ -522,7 +544,8 @@ class ClusterClientCloseTest {
         private val scope: CoroutineScope,
         private val clock: () -> Instant,
     ) {
-        fun client(actAs: ActAs = ActAs.Device, store: DeviceKeyStore = fakeKeyStore(1)): ClusterClient = scope.client(actAs, store)
+        fun client(actAs: ActAs = ActAs.Device, store: DeviceKeyStore = fakeKeyStore(1), instance: String? = null): ClusterClient =
+            scope.client(actAs, store, instance)
 
         /** A client in a scope of its own, returned with that scope's job so a test can read its children. */
         fun clientInOwnScope(): Pair<ClusterClient, Job> {
@@ -530,7 +553,11 @@ class ClusterClientCloseTest {
             return CoroutineScope(scope.coroutineContext + job).client() to job
         }
 
-        fun CoroutineScope.client(actAs: ActAs = ActAs.Device, store: DeviceKeyStore = fakeKeyStore(1)): ClusterClient = clusterClient(
+        fun CoroutineScope.client(
+            actAs: ActAs = ActAs.Device,
+            store: DeviceKeyStore = fakeKeyStore(1),
+            instance: String? = null,
+        ): ClusterClient = clusterClient(
             loom = loom,
             clusterEndpoints = ClusterEndpoints(listOf(InMemoryTag(SERVER))),
             clientNodeId = CLIENT,
@@ -540,6 +567,7 @@ class ClusterClientCloseTest {
             actAs = actAs,
             deviceId = { "device-1" },
             clock = clock,
+            instance = instance,
         )
     }
 

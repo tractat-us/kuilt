@@ -143,6 +143,13 @@ other spoke's id, so someone in neither of Sam's two rooms on that hub sees `<ke
 presents a plain `kp-` id that nobody outside the room can tie to her other rooms, and a keyed hub
 refuses it; the app can still pass `join` the `peerId` of a `KeyedPeerId` under the persona's key.
 
+**Two tabs, one persona.** Sam opens the game in two browser tabs. The tabs share one key store, so
+as one persona they hold one key and would work out one id, and in one room each tab would take the
+other's seat. So each tab builds its room factory with a name of its own, `instance`, and the name
+goes into every id that factory works out. A tab id kept in `sessionStorage` is the right name: a
+reload keeps it, so the tab comes back to its seat, and each tab has its own. A factory built with no
+name works out the same ids as before, so an app with one process changes nothing.
+
 **Further down: what the host checks.** A room acting as a persona signs its admission with the
 persona's key on this device, not the device's own, and shows the host, beside the signature, the
 persona's statements that make that key one of the persona's now. The host admits it only when they

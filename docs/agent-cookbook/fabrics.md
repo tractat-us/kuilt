@@ -528,7 +528,10 @@ Keyed ids are for hub links, and a room's host checks no id against a key. A roo
 persona over a `KtorHubLinkLoom` built with `keyedHub = true` presents one anyway, its per-room id
 as the label (`TransportCapability.keyedPeerIds`). It is the app's call because a loom cannot see
 a hub's admission before it dials, and it costs something: on a mesh hub every spoke sees every
-other spoke's id, so one key under two labels ties a persona's rooms there together. The principal must be the key a
+other spoke's id, so one key under two labels ties a persona's rooms there together. Two tabs acting
+as one persona derive one such label, so give each tab's room factory its own instance name,
+`SeamRoomFactory(…, instance = tabId)`, as the `tab-1`/`tab-2` labels above do for a device; see
+"Two tabs, or two processes, as one persona in one room" in `session.md`. The principal must be the key a
 link proved when it was accepted, not one the link asserts: on a hub with no such proof, every
 principal is `null` and `keyed()` refuses every link.
 
