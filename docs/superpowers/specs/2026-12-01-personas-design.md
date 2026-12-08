@@ -1225,6 +1225,11 @@ does (§ Rooms). The agent's persona reaches the cache as any presenter's does: 
 merges the admitted joiner's statements; elsewhere, the app decides whether it admits the agent, as
 `DeviceProofGate` leaves it to.
 
+**An app pins only the delegations it acts on** (#4260). Anyone can mint a person and an agent whose
+delegation comes back `Valid`, so a verifier with open intake that pinned every one it checked would
+keep a record per stranger for as long as each delegation lives. The pin call takes the verifier's
+`now`, and each pin drops the pins, a pass's included, that have run out by then, as a merge does.
+
 ### The cut-off (Decided 38)
 
 **What the person publishes.** Each stored person persona keeps a `RevocationList` of its own for
@@ -1257,7 +1262,9 @@ moves `endorse` and `revoke`. The person's store hands the app the signed list (
 `hear` call (new) that names the carrier as a `GrantPresenter.PersonaKey` the verifier proved in
 this exchange: a joiner it admitted, or a device `DeviceProofGate.judgePersona` answered
 `PersonaVerdict.Proven` for. A carrier that proved nothing is passed as nobody, and its list merges
-without making anyone heard. Two carriers exist:
+without making anyone heard. `hear` also takes the person's statements that came with the list, its
+path to the signing key, judged as verdict 3 judges the person's and kept nowhere (#4260): a verifier
+that holds only the person's inception could not otherwise find the signer valid. Two carriers exist:
 - **An app's own channel**, bee's server for one. The person's page sends the list over a channel
   on which it proved its key, after each revocation and whenever the app likes. kuilt records no
   list of where a list went: the app that carried it knows its verifiers.
@@ -1282,7 +1289,8 @@ no-expiry delegation never expires, so its agent's cutoff is always kept.
 **So the rule bites at the verifier.** A writer cannot see where its list has been published, so
 the issuing side asks only for a deliberate choice. `delegate` takes a `notAfter` at most
 `Delegation.MAX_UNHEARD_LIFETIME_MILLIS` after the time it signs, and the only way to sign a
-longer one is a separate `delegateUntilRevoked` call, which signs `NO_EXPIRY`. The verifier
+longer one is a separate `delegateUntilRevoked` call, which signs the lifetime the approver
+grants, `NO_EXPIRY` included (#4260: the approver may still grant less, as it may for `delegate`). The verifier
 enforces the ruling: a long-lived delegation is `Unrevocable` wherever its person has not been
 heard (verdict 7). A short one works anywhere, and its `notAfter` bounds a verifier that never
 hears a thing. This reads Decided 38's "no `notAfter`" as "a lifetime past the ceiling", because a
