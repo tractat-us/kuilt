@@ -24,8 +24,10 @@ import us.tractat.kuilt.session.ActAs
 import us.tractat.kuilt.session.SeamRoomFactory
 import us.tractat.kuilt.session.admit.AdmissionPolicy
 import us.tractat.kuilt.session.admit.HostAdmission
+import us.tractat.kuilt.test.assertAll
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertIs
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
@@ -50,15 +52,16 @@ internal class TappedSeam(
 }
 
 /**
- * #4252: the first election round between two lobbies over an [InMemoryLoom] gets no `FreezeAck`.
+ * #4252: before the fix, the first election round between two lobbies over an [InMemoryLoom] got no
+ * `FreezeAck`.
  *
  * The lobby's collector drains [Seam.incoming] from construction and republishes each lobby frame on
- * a replay-0 `lobbyMessages`. The member path subscribes to it only inside [ElectionLobby.awaitRoom].
- * A `Freeze` that reaches the member's lobby after construction but before `awaitRoom` subscribes is
- * emitted to no subscriber and dropped, and the host does not freeze again until `freezeTimeout`
- * (10 s) has passed. A consumer calls `start()` on the host and `awaitRoom()` on the member at about
- * the same moment, each after reading `host.value`; nothing orders the member's subscription before
- * the host's broadcast, so whichever runs first decides whether round 1 commits.
+ * a replay-0 `lobbyMessages`. The member path used to subscribe to it only inside
+ * [ElectionLobby.awaitRoom]. A `Freeze` that reached the member's lobby after construction but before
+ * `awaitRoom` subscribed was emitted to no subscriber and dropped, and the host did not freeze again
+ * until `freezeTimeout` (10 s) had passed. A consumer calls `start()` on the host and `awaitRoom()` on
+ * the member at about the same moment, each after reading `host.value`; nothing orders the member's
+ * subscription before the host's broadcast, so whichever ran first decided whether round 1 committed.
  *
  * Green since the member path reads the host's round from the lobby's `hostRounds` latch, which the
  * collector writes before it republishes the frame; it reds again without that latch.
@@ -83,7 +86,7 @@ class FirstFreezeDroppedTest {
         HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), fakePersonaCache())
 
     @Test
-    fun `a Freeze that reaches the member before awaitRoom subscribes is dropped and round one gets no ack`() =
+    fun `a Freeze that lands before awaitRoom is acked in round one`() =
         runTest {
             val loom = InMemoryLoom()
             val log = mutableListOf<Seen>()
@@ -108,7 +111,7 @@ class FirstFreezeDroppedTest {
             // The consumer's deadline is 8 s; a healthy in-memory round commits in no virtual time.
             advanceTimeBy(8.seconds)
             runCurrent()
-            val committedInRoundOne = memberOutcome.isCompleted
+            val roundOneOutcome = if (memberOutcome.isCompleted) memberOutcome.await() else null
 
             // Let the retry finish so the log shows what eventually happened, then clean up.
             advanceTimeBy(5.seconds)
@@ -117,12 +120,22 @@ class FirstFreezeDroppedTest {
             hostRoom.cancel(); memberOutcome.cancel()
             host.leave(); member.leave()
 
-            assertTrue(
-                committedInRoundOne && acks.firstOrNull()?.let { (it.message as LobbyMessage.FreezeAck).epoch } == 1L,
-                "round 1 got no FreezeAck: the epoch-1 Freeze was read by the member's collector before " +
-                    "awaitRoom subscribed to the replay-0 lobbyMessages, so it was dropped; the first ack " +
-                    "went to ${acks.firstOrNull()?.let { "epoch ${(it.message as LobbyMessage.FreezeAck).epoch} at ${it.atMs} ms" } ?: "nothing"}. " +
-                    "member frame log=${log.joinToString { "${it.atMs}ms ${it.direction} ${it.message}" }}",
+            val firstAck = acks.firstOrNull()?.let { "epoch ${(it.message as LobbyMessage.FreezeAck).epoch} at ${it.atMs} ms" }
+            val frameLog = log.joinToString { "${it.atMs}ms ${it.direction} ${it.message}" }
+            assertAll(
+                {
+                    assertIs<ElectionOutcome.Adopted>(
+                        roundOneOutcome,
+                        "the member did not adopt within the consumer's 8 s deadline; first ack went to " +
+                            "${firstAck ?: "nothing"}. member frame log=$frameLog",
+                    )
+                },
+                {
+                    assertEquals(
+                        1L, acks.firstOrNull()?.let { (it.message as LobbyMessage.FreezeAck).epoch },
+                        "the epoch-1 Freeze that landed before awaitRoom was not acked; member frame log=$frameLog",
+                    )
+                },
             )
         }
 }
