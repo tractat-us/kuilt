@@ -971,7 +971,7 @@ internal suspend fun sampleDelegate(personas: PersonaStore, me: StoredPersona, r
 }
 ```
 
-To accept one, a verifier (a server shown an agent's token, say) calls `DelegationTrust(cache).verify(delegation, presenter, personStatements, agentStatements, scopes, now)`, never `isSignedByIssuer()` alone. `presenter` is a `GrantPresenter.PersonaKey` of the key the agent *proved* in this exchange, as the agent persona; the two statement lists are the ones that came beside the delegation; `scopes` is what this action needs, and is required. Each persona is judged as a room host judges a joiner: the cache's graph of it, or the presented inception when the cache holds none, with the presented statements merged on top. So a first presentation to a verifier that never met either persona works, and a revocation the cache already holds counts even when the agent leaves it out. `DelegationVerdict` is `Valid` (the person, the agent, every delegated scope) or the first thing wrong, in this order: `TooLarge` (either persona's statements past `DeviceProofGate.MAX_PRESENTED_BYTES`, 256 KiB each, or a copy carrying more than one signature, refused before any signature is checked), `Redelegated` (a parent: one hop only), `Retired`, `SignerNotValid` (the signing device was revoked or never endorsed), `BadSignature`, `WrongSubject` (the presenter is not the agent), `Unrevocable` (it lives past `Delegation.MAX_UNHEARD_LIFETIME_MILLIS` and the verifier has not heard the person's revocations, which today is always), `NotYetValid` (dated past `GrantTrust.CLOCK_SKEW_ALLOWANCE_MILLIS`), `Expired`, `NotDelegated` (a scope asked for is not delegated). It reads no clock and writes nothing, so after `Valid` pin the person with `cache.recordDelegationFrom(person, delegation.notAfter)`: news about it merged later (`merge(presenterAdmitted = false)`) is then kept while the delegation can come back.
+To accept one, a verifier (a server shown an agent's token, say) calls `DelegationTrust(cache).verify(delegation, presenter, personStatements, agentStatements, scopes, now)`, never `isSignedByIssuer()` alone. `presenter` is a `GrantPresenter.PersonaKey` of the key the agent *proved* in this exchange, as the agent persona; the two statement lists are the ones that came beside the delegation; `scopes` is what this action needs, and is required. Each persona is judged as a room host judges a joiner: the cache's graph of it, or the presented inception when the cache holds none, with the presented statements merged on top. So a first presentation to a verifier that never met either persona works, and a revocation the cache already holds counts even when the agent leaves it out. `DelegationVerdict` is `Valid` (the person, the agent, every delegated scope) or the first thing wrong, in this order: `TooLarge` (either persona's statements past `DeviceProofGate.MAX_PRESENTED_BYTES`, 256 KiB each, or a copy carrying more than one signature, refused before any signature is checked), `Redelegated` (a parent: one hop only), `Retired`, `SignerNotValid` (the signing device was revoked or never endorsed), `BadSignature`, `WrongSubject` (the presenter is not the agent), `Revoked` (issued before the cutoff the verifier heard from the person for this agent, below), `Unrevocable` (it lives past `Delegation.MAX_UNHEARD_LIFETIME_MILLIS` and the verifier has not heard the person, below), `NotYetValid` (dated past `GrantTrust.CLOCK_SKEW_ALLOWANCE_MILLIS`), `Expired`, `NotDelegated` (a scope asked for is not delegated). It reads no clock and writes nothing, so after a `Valid` the app acts on, pin the person with `cache.recordDelegationFrom(person, delegation.notAfter, now)`: news about it merged later (`merge(presenterAdmitted = false)`) is then kept while the delegation can come back. Each pin also drops the pins that have run out at `now`. Pin only the delegations you act on, not every one you check: anyone can mint a person and an agent that come back `Valid`.
 
 <!-- verbatim from kuilt-identity/src/commonSamples/kotlin/us/tractat/kuilt/identity/DelegationSamples.kt#sampleDelegationTrust -->
 ```kotlin
@@ -994,7 +994,7 @@ internal suspend fun sampleDelegationTrust(
     if (verdict !is DelegationVerdict.Valid) return null
     // Judging cached nothing. Pin the person, so news of a revoked device or a retirement is kept while
     // this delegation may come back.
-    personas.recordDelegationFrom(verdict.person, delegation.notAfter)
+    personas.recordDelegationFrom(verdict.person, delegation.notAfter, now)
     return verdict.person
 }
 ```
@@ -1010,6 +1010,36 @@ internal suspend fun samplePublishRevocations(personas: PersonaStore, me: Stored
     // The whole list, signed by this device's key for the person. kuilt sends it nowhere: carry the bytes
     // to every server the agent acts on, after each revocation and whenever you like.
     return personas.publishRevocations(me.id, me.key).wire
+}
+```
+
+A verifier takes the list with `cache.hear(wire, carrier, personStatements)`, which answers a `HearOutcome`. Every cutoff in it counts from then on, whoever carried it: a delegation issued before its agent's cutoff is `Revoked`. `carrier` is who showed you the list, as a `GrantPresenter.PersonaKey` of a key it *proved* in this exchange, or `null`. Only the person's own key, presenting as the person, makes the person **heard** (`Heard`). The agent's copy of the same list still merges (`Merged`), but hears no one, or an agent could carry an old empty list around and look revocable. What is heard lives beside the person's entry in the cache: let the person's device in first (`merge(presenterAdmitted = true)`), or the list is dropped (`NotCached`). A list past `PublishedRevocations.MAX_BYTES` merges nothing (`TooLarge`), and so does one whose signer is not valid for the person. One this build cannot read, a later version included, from the person's own signer, leaves the person not heard (`Unreadable`). A verifier holds at most 377 cutoffs for one person, one list's worth: a list that would take it past that merges nothing and leaves the person not heard (`CutoffsFull`), and every cutoff held stays.
+
+<!-- verbatim from kuilt-identity/src/commonSamples/kotlin/us/tractat/kuilt/identity/DelegationSamples.kt#sampleHearRevocations -->
+```kotlin
+internal suspend fun sampleHearRevocations(personas: PersonaCache, listWire: ByteArray, personKey: DidKey, personWires: List<ByteArray>, now: Long): Boolean {
+    // The person's own page sent its list over a channel on which it proved personKey (a DeviceProofGate's
+    // Proven.key, say), never a key it only named.
+    val person = PublishedRevocations.decode(listWire)?.issuer?.persona ?: return false
+    val personStatements = personWires.mapNotNull(PersonaStatement::decode)
+    // What is heard lives beside the person's entry, so let the person's device in first, as at sign-in.
+    personas.merge(person, personStatements, presenterAdmitted = true, now = now)
+    // Carried by the person's own key, the list makes the person heard: its long-lived delegations count
+    // here from now on, and a revoked one is refused. An agent's copy still merges, but hears no one.
+    return personas.hear(listWire, GrantPresenter.PersonaKey(personKey, person), personStatements) == HearOutcome.Heard
+}
+```
+
+A delegation that lives until the person revokes it comes only from `PersonaStore.delegateUntilRevoked(by, request) { approver }`, still through the approver; `delegate` refuses one past the ceiling. Both refuse to sign for an agent before its cutoff, so asking again in the millisecond you revoked it is `Refused`: ask again from the cutoff. A request's `notAfter` of `Grant.NO_EXPIRY` asks for no expiry at all. It counts only where the person was heard, and is `Unrevocable` everywhere else, so carry the person's list to each server before the agent needs it there.
+
+<!-- verbatim from kuilt-identity/src/commonSamples/kotlin/us/tractat/kuilt/identity/DelegationSamples.kt#sampleDelegateUntilRevoked -->
+```kotlin
+internal suspend fun sampleDelegateUntilRevoked(personas: PersonaStore, me: StoredPersona, agent: PersonaId, origin: RequestOrigin): ByteArray? {
+    // A delegation with no expiry, for an agent the person means to keep: the only call that signs one, and
+    // still only through the approver. It counts only where the person has been heard (sampleHearRevocations).
+    val request = DelegationRequest(me.id, agent, setOf(DelegatedScope("board:write")), Grant.NO_EXPIRY, origin)
+    val outcome = personas.delegateUntilRevoked(me.key, request) { asked -> DelegationAnswer(asked.scopes, asked.notAfter) }
+    return (outcome as? DelegationOutcome.Delegated)?.delegation?.wire
 }
 ```
 

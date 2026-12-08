@@ -179,6 +179,47 @@ class PersonaStoreRevokeAgentTest {
     }
 
     @Test
+    fun aDelegationDatedBeforeTheAgentsCutoffIsNeverSigned() = runTest {
+        // Revoked, then asked again in the same millisecond: the store would say Delegated, and every
+        // verifier that heard the list would answer Revoked.
+        val f = fixture()
+        val cutoff = f.store.revokeAgent(f.person.id, f.agent, clock)
+        fun request(agent: PersonaId, notAfter: Long) = DelegationRequest(f.person.id, agent, setOf(DelegatedScope("board:write")), notAfter, Origin)
+        var asked = 0
+        val short = f.store.delegate(f.person.key, request(f.agent, NOW + HOUR), clock) { asked++; DelegationAnswer(it.scopes, it.notAfter) }
+        val longLived = f.store.delegateUntilRevoked(f.person.key, request(f.agent, Grant.NO_EXPIRY), clock) { asked++; DelegationAnswer(it.scopes, it.notAfter) }
+        val otherAgent = f.store.delegate(f.person.key, request(f.otherAgent, NOW + HOUR), clock) { asked++; DelegationAnswer(it.scopes, it.notAfter) }
+        clock.millis = cutoff
+        val atTheCutoff = f.store.delegate(f.person.key, request(f.agent, cutoff + HOUR), clock) { asked++; DelegationAnswer(it.scopes, it.notAfter) }
+        assertAll(
+            { assertEquals(NOW + 1, cutoff, "rig: the cutoff is a millisecond past the clock the delegations read") },
+            { assertTrue(assertIs<DelegationOutcome.Refused>(short).reason.contains("revoked"), "a short one: $short") },
+            { assertIs<DelegationOutcome.Refused>(longLived, "a long-lived one") },
+            { assertIs<DelegationOutcome.Delegated>(otherAgent, "control: another agent, the same millisecond") },
+            { assertIs<DelegationOutcome.Delegated>(atTheCutoff, "control: this agent, at the cutoff") },
+            { assertEquals(2, asked, "refused before the approver was asked") },
+        )
+    }
+
+    @Test
+    fun aRevocationWhileTheApproverAnswersVoidsTheAnswer() = runTest {
+        // The approver can take minutes. A revocation kept meanwhile is read again before anything is kept.
+        val f = fixture()
+        val request = DelegationRequest(f.person.id, f.agent, setOf(DelegatedScope("board:write")), NOW + HOUR, Origin)
+        val revokedMeanwhile = f.store.delegate(f.person.key, request, clock) {
+            f.store.revokeAgent(f.person.id, f.agent, clock)
+            DelegationAnswer(it.scopes, it.notAfter)
+        }
+        clock.millis = NOW + 1
+        val after = f.store.delegate(f.person.key, request, clock) { DelegationAnswer(it.scopes, it.notAfter) }
+        assertAll(
+            { assertIs<DelegationOutcome.Refused>(revokedMeanwhile) },
+            { assertIs<DelegationOutcome.Delegated>(after, "control: asked again past the cutoff") },
+            { assertEquals(listOf(NOW + 1), f.store.delegations(f.person.id).map { it.issuedAt }, "only the control was kept") },
+        )
+    }
+
+    @Test
     fun aListPastTheBoundIsNeverSigned() = runTest {
         // 377 agents is the most MAX_BYTES holds; one more and no verifier would merge any of it.
         val f = fixture()
@@ -190,6 +231,7 @@ class PersonaStoreRevokeAgentTest {
         assertAll(
             { assertEquals(16_369, atTheBound.wire.size, "rig: 158 bytes and 43 an agent, 377 agents is within the bound") },
             { assertTrue(past.message.orEmpty().contains("past the ${PublishedRevocations.MAX_BYTES}"), "378 is past it: ${past.message}") },
+            { assertEquals(377, PublishedRevocations.MAX_AGENTS, "the count the bound holds") },
         )
     }
 

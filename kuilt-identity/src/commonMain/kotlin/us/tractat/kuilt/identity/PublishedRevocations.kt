@@ -32,9 +32,23 @@ package us.tractat.kuilt.identity
  * **Its signer** is any key valid for the person now, as for a delegation. A verifier merges a list
  * only while its signer is valid for the person, and [PersonaCache.hear] checks that.
  *
- * **Its size.** A verifier merges a list whose [wire] is at most [MAX_BYTES], about 377 agents, and
+ * **Its size.** A verifier merges a list whose [wire] is at most [MAX_BYTES], 377 agents, and
  * nothing from a longer one. [PersonaStore.publishRevocations] keeps under it by leaving out the
- * cutoff of an agent once every delegation the store gave that agent has run out.
+ * cutoff of an agent once every delegation the store gave that agent has run out. A verifier also holds
+ * no more than 377 cutoffs for one person across every list it hears from it.
+ *
+ * **Later versions.** Version 1 fixes two things for every later version of `kuilt/revocations`:
+ * field 0 is the issuer, in the encoding above, and the layout is followed by a 64-byte signature by
+ * that issuer's signer. What comes after field 0 is the later version's own. So a verifier that reads
+ * only version 1 still knows whose a later list is, and checks its signer and its signature; a later
+ * list from a key valid for the person then makes the person not heard ([HearOutcome.Unreadable]),
+ * where ignoring it would let a revoked agent's long-lived delegation keep counting. A writer writes
+ * version 1 whenever what it says fits version 1, as a host's stored revocation list keeps its first
+ * version for keys alone, so a list reaches an older verifier as itself whenever it can.
+ *
+ * This cannot carry a change of signature scheme. A list signed by a post-quantum key would have an
+ * issuer field and a signature this build cannot read, so it would be [HearOutcome.Malformed]: it
+ * merges nothing and leaves the person heard as before. That cutover needs its own rule before it ships.
  *
  * Two lists are equal exactly when their wire bytes are.
  *
@@ -78,6 +92,19 @@ public class PublishedRevocations private constructor(
          */
         public const val MAX_BYTES: Int = 16 * 1024
 
+        /** A list's [wire] with no agent in it: the header, the issuer field, the bare `KRL\x02` and the signature. */
+        private const val EMPTY_WIRE_BYTES = 158
+
+        /** What one agent adds to [wire]: its arm, its hash's length, the hash and the cutoff. */
+        private const val AGENT_BYTES = 43
+
+        /**
+         * 377: the most agents a list within [MAX_BYTES] holds. [PersonaStore.publishRevocations] signs
+         * none longer, and a verifier holds no more cutoffs than this for one person
+         * ([PersonaCache.hear]).
+         */
+        internal const val MAX_AGENTS = (MAX_BYTES - EMPTY_WIRE_BYTES) / AGENT_BYTES
+
         internal const val TAG = "kuilt/revocations"
         internal const val VERSION = 1
         private const val FIELD_COUNT = 2
@@ -117,17 +144,31 @@ public class PublishedRevocations private constructor(
         /**
          * The outside of [wire]: its issuer, and its list when this build reads the list whole. `null`
          * unless the layout, the issuer and the signature's width are sound. A list a later build wrote,
-         * with an arm this build does not know, is [Read.cutoffs] `null`: still signed, so a verifier can
-         * tell its person spoke, and fail closed (see [PersonaCache.hear]).
+         * with an arm this build does not know or under a later version, is [Read.cutoffs] `null`:
+         * still signed, so a verifier can tell its person spoke, and fail closed (see
+         * [PersonaCache.hear]). Of a later version only the tag and field 0 are read (*Later versions*).
          */
         internal fun read(wire: ByteArray): Read? {
             // One copy, taken first: what is parsed is what is kept, whatever the caller does to [wire] after.
             val bytes = wire.copyOf()
             val (layout, _) = Layout.split(bytes) ?: return null
+            if (Layout.tagOrNull(layout) != TAG) return null
+            val versionAt = Layout.U16_SIZE + TAG.length
+            val version = layout[versionAt].toInt() and 0xFF
+            if (version > VERSION) return laterIssuer(layout, versionAt + 1)?.let { Read(it, cutoffs = null, bytes) }
             val fields = Layout.decode(layout, TAG, VERSION, FIELD_COUNT) ?: return null
             val issuer = Grant.authorityOf(fields[0]) as? GrantAuthority.Persona ?: return null
             val cutoffs = RevocationListLayout.decodePersonas(fields[1])?.takeIf { issuer.persona !in it }
             return Read(issuer, cutoffs, bytes)
+        }
+
+        /** The issuer in field 0 of a later version's [layout], whose first field starts at [at]: the one part v1 froze. */
+        private fun laterIssuer(layout: ByteArray, at: Int): GrantAuthority.Persona? {
+            if (layout.size - at < Layout.U16_SIZE) return null
+            val start = at + Layout.U16_SIZE
+            val length = Layout.u16At(layout, at)
+            if (layout.size - start < length) return null
+            return Grant.authorityOf(layout.copyOfRange(start, start + length)) as? GrantAuthority.Persona
         }
     }
 
