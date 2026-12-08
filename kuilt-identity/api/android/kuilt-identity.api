@@ -787,6 +787,13 @@ public final class us/tractat/kuilt/identity/HearOutcome$BadSignature : us/tract
 	public fun toString ()Ljava/lang/String;
 }
 
+public final class us/tractat/kuilt/identity/HearOutcome$CutoffsFull : us/tractat/kuilt/identity/HearOutcome {
+	public static final field INSTANCE Lus/tractat/kuilt/identity/HearOutcome$CutoffsFull;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
 public final class us/tractat/kuilt/identity/HearOutcome$Heard : us/tractat/kuilt/identity/HearOutcome {
 	public static final field INSTANCE Lus/tractat/kuilt/identity/HearOutcome$Heard;
 	public fun equals (Ljava/lang/Object;)Z

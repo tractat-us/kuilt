@@ -542,6 +542,12 @@ sealed interface us.tractat.kuilt.identity/HearOutcome { // us.tractat.kuilt.ide
         final fun toString(): kotlin/String // us.tractat.kuilt.identity/HearOutcome.BadSignature.toString|toString(){}[0]
     }
 
+    final object CutoffsFull : us.tractat.kuilt.identity/HearOutcome { // us.tractat.kuilt.identity/HearOutcome.CutoffsFull|null[0]
+        final fun equals(kotlin/Any?): kotlin/Boolean // us.tractat.kuilt.identity/HearOutcome.CutoffsFull.equals|equals(kotlin.Any?){}[0]
+        final fun hashCode(): kotlin/Int // us.tractat.kuilt.identity/HearOutcome.CutoffsFull.hashCode|hashCode(){}[0]
+        final fun toString(): kotlin/String // us.tractat.kuilt.identity/HearOutcome.CutoffsFull.toString|toString(){}[0]
+    }
+
     final object Heard : us.tractat.kuilt.identity/HearOutcome { // us.tractat.kuilt.identity/HearOutcome.Heard|null[0]
         final fun equals(kotlin/Any?): kotlin/Boolean // us.tractat.kuilt.identity/HearOutcome.Heard.equals|equals(kotlin.Any?){}[0]
         final fun hashCode(): kotlin/Int // us.tractat.kuilt.identity/HearOutcome.Heard.hashCode|hashCode(){}[0]
