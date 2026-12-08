@@ -948,18 +948,19 @@ internal suspend fun sampleReadDelegation(wire: ByteArray, person: PersonaId): B
 }
 ```
 
-To sign one, the person's device calls `PersonaStore.delegate(by, request, approver)`, and nothing else signs a delegation. The agent's `DelegationRequest` names the person, its own persona, the scopes it asks for and until when, and a `RequestOrigin`: what the channel that carried it saw. The `DelegationApprover` is a required parameter and is asked every time: the app shows the person the request, and answers a `DelegationAnswer` (those scopes or fewer, that expiry or sooner) or `null` for no. Do not write an approver that says yes on its own unless the app means to offer that. `DelegationOutcome` is `Delegated` (hand `delegation.wire` to the agent), `Declined` (the person said no) or `Refused` (kuilt would not sign it). Only short delegations are signed: a `notAfter` more than `Delegation.MAX_UNHEARD_LIFETIME_MILLIS` (seven days) after now, `Grant.NO_EXPIRY` included, is `Refused` before the approver is asked. The store keeps what it signed, with the persona, and `delegations(persona)` lists them. Delegate to one agent persona from one person persona only: an agent holding delegations from two of a person's personas links them.
+To sign one, the person's device calls `PersonaStore.delegate(by, request) { approver }`, and nothing else signs a delegation. The agent's `DelegationRequest` names the person, its own persona, the scopes it asks for and until when, and a `RequestOrigin`: what the channel that carried it saw. The `DelegationApprover`, the trailing lambda, is a required parameter and is asked every time: the app shows the person the request, and answers a `DelegationAnswer` (those scopes or fewer, that expiry or sooner) or `null` for no. Do not write an approver that says yes on its own unless the app means to offer that. `DelegationOutcome` is `Delegated` (hand `delegation.wire` to the agent), `Declined` (the person said no) or `Refused` (kuilt would not sign it). Only short delegations are signed: a `notAfter` more than `Delegation.MAX_UNHEARD_LIFETIME_MILLIS` (seven days) after now, `Grant.NO_EXPIRY` included, is `Refused` before the approver is asked. The store keeps what it signed, with the persona, and `delegations(persona)` lists them. Delegate to one agent persona from one person persona only: an agent holding delegations from two of a person's personas links them.
 
 <!-- verbatim from kuilt-identity/src/commonSamples/kotlin/us/tractat/kuilt/identity/DelegationSamples.kt#sampleDelegate -->
 ```kotlin
 internal suspend fun sampleDelegate(personas: PersonaStore, me: StoredPersona, request: DelegationRequest, askThePerson: suspend (String) -> Boolean): ByteArray? {
-    // The hook: kuilt signs nothing until it says yes. This one asks the person every time and grants
-    // what was asked. An approver may grant fewer scopes or a shorter time, never more.
-    val approver = DelegationApprover { asked ->
+    // The trailing lambda is the approver, the hook: kuilt signs nothing until it says yes. This one asks
+    // the person every time and grants what was asked. An approver may grant fewer scopes or a shorter
+    // time, never more.
+    val outcome = personas.delegate(me.key, request) { asked ->
         val question = "${asked.origin.description} asks to act for you with ${asked.scopes.map { it.value }}"
         if (askThePerson(question)) DelegationAnswer(asked.scopes, asked.notAfter) else null
     }
-    return when (val outcome = personas.delegate(me.key, request, approver)) {
+    return when (outcome) {
         // Signed by this device's key for the person, and kept in the store. The agent gets the bytes.
         is DelegationOutcome.Delegated -> outcome.delegation.wire
         // The person said no.

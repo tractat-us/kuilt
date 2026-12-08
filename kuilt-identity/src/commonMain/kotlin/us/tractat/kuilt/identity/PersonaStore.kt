@@ -706,7 +706,13 @@ public class PersonaStore private constructor(
      *
      * The store keeps every delegation it signs, with its person, in the order signed ([delegations]),
      * and forgets them with the person. The write that keeps one is the last step: when it throws, the
-     * delegation was signed but never returned, and nothing holds it.
+     * delegation was signed but never returned, and nothing holds it. A caller cancelled during that
+     * write is the exception: the write runs on, shielded, so the store may keep a delegation this call
+     * never returns. [delegations] lists it.
+     *
+     * The person's graph is read again under the store's lock before the delegation is kept. When the
+     * person was retired, or [by] stopped speaking for it, while [by] signed, the signed delegation is
+     * dropped and the call is [Refused][DelegationOutcome.Refused].
      *
      * Delegate to one agent persona from one person persona only. An agent delegated by two of a
      * person's personas links them for anyone shown both delegations.
@@ -720,8 +726,8 @@ public class PersonaStore private constructor(
     public suspend fun delegate(
         by: PersonaDeviceKey,
         request: DelegationRequest,
-        approver: DelegationApprover,
         clock: Clock = Clock.System,
+        approver: DelegationApprover,
     ): DelegationOutcome {
         val person = request.person
         val asked = requireNotNull(state.value.held(person)) { "this device does not hold persona ${person.value}" }
@@ -737,6 +743,8 @@ public class PersonaStore private constructor(
         val delegation = Delegation.issue(by, GrantAuthority.Persona(person, by.id), GrantSubject.Persona(request.agent), answer.scopes, signedAt, answer.notAfter)
         return change { current ->
             val entry = current.held(person) ?: return@change current to forgottenWhileAsked(person)
+            // Signed outside the lock: a retirement or revocation kept meanwhile voids what was signed.
+            refusalToSign(entry.graph, by, answer.notAfter, signedAt)?.let { return@change current to DelegationOutcome.Refused(it) }
             current.with(entry.copy(delegations = entry.delegations + delegation)) to DelegationOutcome.Delegated(delegation)
         }
     }
