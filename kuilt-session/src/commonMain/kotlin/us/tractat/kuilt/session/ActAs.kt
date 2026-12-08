@@ -64,8 +64,8 @@ public sealed interface ActAs {
      * as its `sessionId`: unless the caller passes one, a room acting as a persona presents an id
      * derived from the persona's key on this device and the room it dials, so each persona has its own
      * in each room ([SeamRoomFactory.derivedPeerId]). Every fabric presents that id. An explicit id
-     * the caller passes to
-     * [SeamRoomFactory.join] is sent as given, and links whatever it is shared between.
+     * the caller passes to [SeamRoomFactory.join] is sent as given, and links whatever it is shared
+     * between.
      */
     public class Persona(public val persona: StoredPersona, public val personas: PersonaStore) : ActAs {
         init {
