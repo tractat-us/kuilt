@@ -1016,8 +1016,8 @@ public final class us/tractat/kuilt/identity/PersonaStatement$Companion {
 public final class us/tractat/kuilt/identity/PersonaStore {
 	public static final field Companion Lus/tractat/kuilt/identity/PersonaStore$Companion;
 	public final fun adopt (Lus/tractat/kuilt/identity/PersonaDeviceKey;Lus/tractat/kuilt/identity/PersonaGraph;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
-	public final fun delegate (Lus/tractat/kuilt/identity/PersonaDeviceKey;Lus/tractat/kuilt/identity/DelegationRequest;Lus/tractat/kuilt/identity/DelegationApprover;Lkotlin/time/Clock;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
-	public static synthetic fun delegate$default (Lus/tractat/kuilt/identity/PersonaStore;Lus/tractat/kuilt/identity/PersonaDeviceKey;Lus/tractat/kuilt/identity/DelegationRequest;Lus/tractat/kuilt/identity/DelegationApprover;Lkotlin/time/Clock;Lkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
+	public final fun delegate (Lus/tractat/kuilt/identity/PersonaDeviceKey;Lus/tractat/kuilt/identity/DelegationRequest;Lkotlin/time/Clock;Lus/tractat/kuilt/identity/DelegationApprover;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public static synthetic fun delegate$default (Lus/tractat/kuilt/identity/PersonaStore;Lus/tractat/kuilt/identity/PersonaDeviceKey;Lus/tractat/kuilt/identity/DelegationRequest;Lkotlin/time/Clock;Lus/tractat/kuilt/identity/DelegationApprover;Lkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
 	public final fun delegations (Lus/tractat/kuilt/identity/PersonaId;)Ljava/util/List;
 	public final fun endorse-zIkc030 (Lus/tractat/kuilt/identity/PersonaId;Lus/tractat/kuilt/identity/PersonaDeviceKey;Ljava/lang/String;Lus/tractat/kuilt/identity/PersonaSealingKey;Lus/tractat/kuilt/identity/DeviceRank;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public final fun endorseAsRecovery-zIkc030 (Lus/tractat/kuilt/identity/PersonaId;Lus/tractat/kuilt/identity/StatementSigner;Ljava/lang/String;Lus/tractat/kuilt/identity/PersonaSealingKey;Lus/tractat/kuilt/identity/DeviceRank;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
