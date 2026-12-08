@@ -4,7 +4,7 @@
 
 **kuilt** is a peer-symmetric, multiplatform networking library. It moves
 opaque byte frames between peers over interchangeable *fabrics* (WebSocket,
-mDNS-discovered LAN, Apple Multipeer, WebRTC, Android Nearby) behind one
+mDNS-discovered LAN, Apple Network.framework, WebRTC, Android Nearby) behind one
 contract. It knows nothing about the application semantics that ride on top —
 that's the consumer's job.
 
@@ -62,8 +62,7 @@ full rows — what each module holds and depends on — are in [`docs/modules.md
 |--------|---------|---------|
 | `:kuilt-websocket` | all | Ktor WebSocket fabric; its server side is JVM/Android only. |
 | `:kuilt-tcp` | JVM, Android | Raw TCP fabric: `TcpLoom.host`/`join`, real IO only. |
-| `:kuilt-multipeer` | iOS, macOS | Apple Multipeer Connectivity fabric (`MultipeerRoomHost`). |
-| `:kuilt-nw` | all (Apple impl) | Apple Network.framework full-mesh fabric; replaces `:kuilt-multipeer`. |
+| `:kuilt-nw` | all (Apple impl) | Apple Network.framework full-mesh fabric (`appleNwLoom`, `NwRoomHost`). |
 | `:kuilt-nearby` | all (Android impl) | Google Nearby Connections fabric. |
 | `:kuilt-webrtc` | all (browser/wasmJs) | WebRTC data-channel fabric. |
 | `:kuilt-mdns` | JVM, Android, iOS | Bonjour/mDNS discovery. |

@@ -155,8 +155,7 @@ Replace `<version>` with the latest release shown on the Maven Central badge at 
 |--------|---------|-------------------|
 | `kuilt-websocket` | all | Ktor WebSocket fabric. `KtorClientLoom` everywhere; `KtorServerLoom` on JVM/Android. |
 | `kuilt-mdns` | JVM, Android, iOS | Bonjour/mDNS discovery feeding a WebSocket connection. |
-| `kuilt-multipeer` | iOS, macOS | Apple Multipeer Connectivity fabric. |
-| `kuilt-nw` | iOS, macOS | Apple Network.framework full-mesh peer-to-peer fabric — nearby devices find each other and connect directly, no server and no shared Wi-Fi. The successor to `kuilt-multipeer`. |
+| `kuilt-nw` | iOS, macOS | Apple Network.framework full-mesh peer-to-peer fabric — nearby devices find each other and connect directly, no server and no shared Wi-Fi. |
 | `kuilt-nearby` | Android | Google Nearby Connections fabric. |
 | `kuilt-webrtc` | wasmJs | WebRTC data-channel fabric. |
 
