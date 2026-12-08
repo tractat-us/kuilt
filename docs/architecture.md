@@ -302,7 +302,8 @@ the type system won't catch:
   at all on a target (a WebRTC fabric on the JVM) is simply **absent** — the
   artifact isn't on that platform's classpath — not `Unavailable`. But a fabric
   that ships a loom where it cannot run is not absent: `appleNwLoom` is
-  constructible on a JVM off macOS, so a consumer really does hold a `Loom`
+  constructible on any JVM, including one that cannot load its macOS-arm64
+  dylib, so a consumer really does hold a `Loom`
   there, and it answers `Unavailable`. `Unavailable(reason)` is likewise for a
   runtime capability that's missing *now* (Play Services absent on an AOSP build).
 - **`Unknown` is the `Loom` default, and a host must not filter it out.** A loom
