@@ -7,6 +7,7 @@ import us.tractat.kuilt.identity.Graphs.device
 import us.tractat.kuilt.identity.Graphs.endorse
 import us.tractat.kuilt.identity.Graphs.incept
 import us.tractat.kuilt.identity.Graphs.key
+import us.tractat.kuilt.identity.Graphs.relisted
 import us.tractat.kuilt.identity.Graphs.retire
 import us.tractat.kuilt.identity.Graphs.revoke
 import us.tractat.kuilt.identity.Graphs.scheme
@@ -70,6 +71,7 @@ class DelegationTrustTest {
             agentStatements: Collection<PersonaStatement> = this.agentStatements,
             scopes: Set<DelegatedScope> = setOf(write),
             now: Long = NOW,
+            trust: DelegationTrust = this.trust,
         ): DelegationVerdict = trust.verify(delegation, presenter, personStatements, agentStatements, scopes, now)
 
         val valid: DelegationVerdict get() = DelegationVerdict.Valid(person, agent, setOf(read, write))
@@ -323,7 +325,14 @@ class DelegationTrustTest {
         val v4 = w.verify(longLived, presenter = GrantPresenter.Key(q.id))
         val v5 = w.verify(longLived, scopes = setOf(DelegatedScope("board:admin")))
         val v6 = w.verify(w.delegation(scopes = setOf(read)), now = NOT_AFTER)
+        val damagedWire = w.delegation().wire.also { it[it.size - 1] = (it[it.size - 1] + 1).toByte() }
+        val badSignatureWrongSubject = w.verify(assertNotNull(Delegation.decode(damagedWire)), presenter = GrantPresenter.Key(q.id))
+        val postDatedLongLived = w.verify(w.delegation(issuedAt = NOW + SKEW + 1, notAfter = Grant.NO_EXPIRY))
+        val tooLargeParented = w.verify(parented, personStatements = listOf(w.hInception, relisted(w.oa, w.oa.signatures + w.oa.signatures), w.ob))
         assertAll(
+            { assertEquals(DelegationVerdict.TooLarge, tooLargeParented, "the budget before the parent, before anything else") },
+            { assertEquals(DelegationVerdict.BadSignature, badSignatureWrongSubject, "signature before subject") },
+            { assertEquals(DelegationVerdict.Unrevocable, postDatedLongLived, "unrevocable before not yet valid") },
             { assertEquals(DelegationVerdict.Redelegated, v1, "parent before retired") },
             { assertEquals(DelegationVerdict.Retired, v2, "retired before the signer") },
             { assertEquals(DelegationVerdict.SignerNotValid, v3, "signer before subject") },
@@ -344,6 +353,63 @@ class DelegationTrustTest {
         assertAll(
             { assertEquals(w.valid, first) },
             { assertEquals(DelegationVerdict.SignerNotValid, v1) },
+        )
+    }
+
+    @Test
+    fun eachPersonasStatementsAreValidAtTheBudgetAndTooLargeOneByteOver() = runTest {
+        // The budget is per persona, so it is set at the person's honest proof, the larger of the two.
+        val w = world()
+        val delegation = w.delegation()
+        val personBytes = w.personStatements.sumOf { it.wire.size }
+        val agentBytes = w.agentStatements.sumOf { it.wire.size }
+        val atIt = DelegationTrust(w.cache, scheme, budgetBytes = personBytes)
+        val oneUnder = DelegationTrust(w.cache, scheme, budgetBytes = personBytes - 1)
+        // The agent's list alone past the budget: its inception again until it is.
+        val paddedAgent = w.agentStatements + List(personBytes / w.gInception.wire.size + 1) { w.gInception }
+        val atTheBudget = w.verify(delegation, trust = atIt)
+        val personOver = w.verify(delegation, trust = oneUnder)
+        val agentOver = w.verify(delegation, agentStatements = paddedAgent, trust = atIt)
+        assertAll(
+            { assertTrue(agentBytes < personBytes, "rig: the person's proof is the larger, $agentBytes < $personBytes") },
+            { assertTrue(paddedAgent.sumOf { it.wire.size } > personBytes, "rig: the padded agent list is past the budget") },
+            { assertEquals(w.valid, atTheBudget, "control: the person's proof exactly at the budget") },
+            { assertEquals(DelegationVerdict.TooLarge, personOver, "the person's proof one byte over") },
+            { assertEquals(DelegationVerdict.TooLarge, agentOver, "the agent's statements over, the person's under") },
+        )
+    }
+
+    @Test
+    fun statementsPastTheProductionBudgetAreTooLarge() = runTest {
+        // The budget a server outside kuilt gets: DeviceProofGate.MAX_PRESENTED_BYTES, 256 KiB.
+        val w = world()
+        val delegation = w.delegation()
+        val padded = w.personStatements + List(DeviceProofGate.MAX_PRESENTED_BYTES / w.hInception.wire.size + 1) { w.hInception }
+        val honest = w.verify(delegation)
+        val flooded = w.verify(delegation, personStatements = padded)
+        assertAll(
+            { assertTrue(padded.sumOf { it.wire.size } > DeviceProofGate.MAX_PRESENTED_BYTES, "rig: past 256 KiB") },
+            { assertEquals(w.valid, honest, "control: the honest proof") },
+            { assertEquals(DelegationVerdict.TooLarge, flooded, "the same proof padded past the budget") },
+        )
+    }
+
+    @Test
+    fun aCopyCarryingMoreThanOneSignatureIsTooLarge() = runTest {
+        // Each extra signature is one more a merge may check, up to 65,535 a copy: refused unread.
+        val w = world()
+        val delegation = w.delegation()
+        val doubledOa = relisted(w.oa, w.oa.signatures + w.oa.signatures)
+        val doubledPq = relisted(w.pq, w.pq.signatures + w.pq.signatures)
+        val single = w.verify(delegation)
+        val personDoubled = w.verify(delegation, personStatements = listOf(w.hInception, doubledOa, w.ob))
+        val agentDoubled = w.verify(delegation, agentStatements = listOf(w.gInception, doubledPq))
+        assertAll(
+            { assertEquals(2, doubledOa.signatures.size, "rig: the person's copy carries two signatures") },
+            { assertEquals(2, doubledPq.signatures.size, "rig: so does the agent's") },
+            { assertEquals(w.valid, single, "control: one signature a copy") },
+            { assertEquals(DelegationVerdict.TooLarge, personDoubled, "a person's copy with two") },
+            { assertEquals(DelegationVerdict.TooLarge, agentDoubled, "an agent's copy with two") },
         )
     }
 

@@ -84,6 +84,38 @@ class PersonaCacheDelegationPinTest {
     }
 
     @Test
+    fun aPassAndADelegationForOnePersonKeepTheLaterNotAfterWhicheverCameFirst() = runTest {
+        // One pin record per persona. At `now` the pass alone has run out by the allowance; the delegation has not.
+        val h = person()
+        val news = listOf(h.inception, h.oa, h.ob, h.revokeB)
+        val now = NOT_AFTER + GrantTrust.CLOCK_SKEW_ALLOWANCE_MILLIS
+        val later = NOT_AFTER + 3_600_000L
+        val passOnly = PersonaCache.inMemory(bound = 8, scheme).apply { recordPassIssuedTo(h.persona, NOT_AFTER) }
+        val passThenDelegation = PersonaCache.inMemory(bound = 8, scheme).apply {
+            recordPassIssuedTo(h.persona, NOT_AFTER)
+            recordDelegationFrom(h.persona, later)
+        }
+        val delegationThenPass = PersonaCache.inMemory(bound = 8, scheme).apply {
+            recordDelegationFrom(h.persona, later)
+            recordPassIssuedTo(h.persona, NOT_AFTER)
+        }
+        val laterPassThenEarlierDelegation = PersonaCache.inMemory(bound = 8, scheme).apply {
+            recordPassIssuedTo(h.persona, later)
+            recordDelegationFrom(h.persona, NOT_AFTER)
+        }
+        val lapsed = passOnly.merge(h.persona, news, presenterAdmitted = false, now = now)
+        val keptA = passThenDelegation.merge(h.persona, news, presenterAdmitted = false, now = now)
+        val keptB = delegationThenPass.merge(h.persona, news, presenterAdmitted = false, now = now)
+        val keptC = laterPassThenEarlierDelegation.merge(h.persona, news, presenterAdmitted = false, now = now)
+        assertAll(
+            { assertNull(lapsed, "control: the pass alone has lapsed at now") },
+            { assertNotNull(keptA, "a later delegation after the pass holds the pin") },
+            { assertNotNull(keptB, "an earlier pass after the delegation does not shorten it") },
+            { assertNotNull(keptC, "an earlier delegation after a later pass does not shorten it") },
+        )
+    }
+
+    @Test
     fun aDelegationWithNoExpiryCountsAgainstTheCap() = runTest {
         // The cap counts entries, so each pinned person gets one: its inception, with no news that pins it.
         val h = person()

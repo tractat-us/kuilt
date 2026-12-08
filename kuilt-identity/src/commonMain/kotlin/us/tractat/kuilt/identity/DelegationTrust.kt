@@ -30,6 +30,13 @@ public sealed interface DelegationVerdict {
     }
 
     /**
+     * Refused unread: the statements presented for one of the two personas come to more than
+     * [DeviceProofGate.MAX_PRESENTED_BYTES] of wire, or one of them carries other than one signature.
+     * An honest minimal proof is far under the budget and carries one signature a copy.
+     */
+    public data object TooLarge : DelegationVerdict
+
+    /**
      * Its parent field is not empty: it was signed on the strength of another delegation. Only one hop
      * is honoured, a person delegating to an agent, so an agent's delegation onward is refused.
      */
@@ -87,7 +94,14 @@ public sealed interface DelegationVerdict {
  * needs. [verify] answers [DelegationVerdict.Valid] only when Ana signed it through a device that
  * speaks for her now, to the persona whose key the assistant proved, in date, holding those scopes.
  *
- * [verify] answers with the first check that fails, in this order:
+ * [verify] answers with the first check that fails, in this order. The numbers are the personas
+ * spec's (§ *Phase 3*, *What a verifier checks*), which keeps 6 for a check that waits on revocation
+ * lists being heard. Before any of them, before a signature is checked:
+ *
+ * - [DelegationVerdict.TooLarge]: either persona's presented statements come to more than
+ *   [DeviceProofGate.MAX_PRESENTED_BYTES] of wire, or one of them carries other than one signature.
+ *
+ * Then:
  *
  * 1. [DelegationVerdict.Redelegated]: the delegation names a parent. Only one hop is honoured.
  * 2. [DelegationVerdict.Retired]: the person persona's judged graph is retired.
@@ -97,13 +111,23 @@ public sealed interface DelegationVerdict {
  * 4. [DelegationVerdict.BadSignature]: the signature is not the signer's over these terms.
  * 5. [DelegationVerdict.WrongSubject]: the presenter is not a [GrantPresenter.PersonaKey] presenting
  *    as the agent persona with a key valid now in the agent persona's judged graph.
- * 6. [DelegationVerdict.Unrevocable]: the delegation lives longer than
+ * 6. Not checked yet: a delegation issued before a cutoff its person published. No published list is
+ *    heard in this build.
+ * 7. [DelegationVerdict.Unrevocable]: the delegation lives longer than
  *    [Delegation.MAX_UNHEARD_LIFETIME_MILLIS], and this verifier has not heard the person. Nothing is
  *    heard yet, so every long-lived delegation is refused here.
- * 7. [DelegationVerdict.NotYetValid]: [Delegation.issuedAt] is more than
+ * 8. [DelegationVerdict.NotYetValid]: [Delegation.issuedAt] is more than
  *    [GrantTrust.CLOCK_SKEW_ALLOWANCE_MILLIS] past `now`, the allowance [GrantTrust] gives a pass.
- * 8. [DelegationVerdict.Expired]: `now` is at or past [Delegation.notAfter].
- * 9. [DelegationVerdict.NotDelegated]: a scope asked for is not in [Delegation.scopes].
+ * 9. [DelegationVerdict.Expired]: `now` is at or past [Delegation.notAfter].
+ * 10. [DelegationVerdict.NotDelegated]: a scope asked for is not in [Delegation.scopes].
+ *
+ * **The budget.** Each persona's statements get [DeviceProofGate.MAX_PRESENTED_BYTES], the 256 KiB
+ * ceiling a room host puts on a joiner's minimal proof (personas spec, Decided 32). The person's
+ * proof has that budget of its own, beside the agent's, as the spec gives it. So one call checks at
+ * most what two admissions would. The signature over the delegation is still checked after the
+ * person's graph is judged, since the spec's order answers [DelegationVerdict.Retired] and
+ * [DelegationVerdict.SignerNotValid] before [DelegationVerdict.BadSignature]; the budget is what
+ * bounds that work.
  *
  * **Judging a persona.** Each of the two personas is judged as a room host judges a joiner's: start
  * from [personas]' graph of it, or, when [personas] holds none, from the graph the inception among
@@ -126,10 +150,16 @@ public sealed interface DelegationVerdict {
  *   without one checks in [KeyScheme.P256].
  * @sample us.tractat.kuilt.identity.sampleDelegationTrust
  */
-public class DelegationTrust @IdentityInternalApi constructor(
+public class DelegationTrust internal constructor(
     public val personas: PersonaCache,
     private val scheme: KeyScheme,
+    /** The most statement bytes read for one persona: [DeviceProofGate.MAX_PRESENTED_BYTES] but in a test of the boundary. */
+    private val budgetBytes: Int,
 ) {
+    /** A trust that checks signatures in [scheme]. */
+    @IdentityInternalApi
+    public constructor(personas: PersonaCache, scheme: KeyScheme) : this(personas, scheme, DeviceProofGate.MAX_PRESENTED_BYTES)
+
     /** A trust that checks signatures in [KeyScheme.P256]: what a server outside kuilt builds. */
     @OptIn(IdentityInternalApi::class)
     public constructor(personas: PersonaCache) : this(personas, KeyScheme.P256)
@@ -141,7 +171,8 @@ public class DelegationTrust @IdentityInternalApi constructor(
      * [presenter] is the key the agent *proved* it holds in this exchange, presenting as the agent
      * persona. [personStatements] are the person persona's statements that came with the delegation:
      * its path to the signing key, with any news the agent chose to bring. [agentStatements] are the
-     * agent persona's, its path to [presenter]'s key. Statements about any other persona are ignored.
+     * agent persona's, its path to [presenter]'s key. Each list counts whole against its budget, and
+     * statements in it about any other persona are then ignored.
      * [scopes] is required, so no caller can skip the scope check; an empty set asks for none.
      *
      * Never throws on a bad delegation: every defect is a verdict. It throws [IllegalStateException]
@@ -155,6 +186,8 @@ public class DelegationTrust @IdentityInternalApi constructor(
         scopes: Set<DelegatedScope>,
         now: Long,
     ): DelegationVerdict {
+        // Before any signature is checked: past the budget, the merges below would cost what the presenter chose.
+        if (isTooLarge(personStatements, budgetBytes) || isTooLarge(agentStatements, budgetBytes)) return DelegationVerdict.TooLarge
         if (delegation.parentHash() != null) return DelegationVerdict.Redelegated
         val person = delegation.issuer.persona
         val personGraph = judged(person, personStatements)
@@ -166,7 +199,7 @@ public class DelegationTrust @IdentityInternalApi constructor(
             // Verdict 6, a delegation issued before a cutoff the person published, slots in here once
             // revocation lists are heard (#4260).
             delegation.isLongLived && !hasHeard(person) -> DelegationVerdict.Unrevocable
-            delegation.isPostDatedAt(now) -> DelegationVerdict.NotYetValid
+            isPostDated(delegation.issuedAt, now) -> DelegationVerdict.NotYetValid
             delegation.isExpiredAt(now) -> DelegationVerdict.Expired
             !delegation.scopes.containsAll(scopes) -> DelegationVerdict.NotDelegated
             else -> DelegationVerdict.Valid(person, delegation.subject.persona, delegation.scopes)
@@ -205,12 +238,15 @@ public class DelegationTrust @IdentityInternalApi constructor(
     @Suppress("UNUSED_PARAMETER")
     private fun hasHeard(person: PersonaId): Boolean = false
 
-    /** Whether this delegation is dated more than the allowance past [now]. Saturates rather than wraps. */
-    private fun Delegation.isPostDatedAt(now: Long): Boolean {
-        val allowance = GrantTrust.CLOCK_SKEW_ALLOWANCE_MILLIS
-        val latestAccepted = if (now > Long.MAX_VALUE - allowance) Long.MAX_VALUE else now + allowance
-        return issuedAt > latestAccepted
-    }
-
     private fun Delegation.isExpiredAt(now: Long): Boolean = notAfter != Grant.NO_EXPIRY && now >= notAfter
 }
+
+/**
+ * Whether [presented] is past what [DelegationTrust.verify] reads for one persona: more than
+ * [budgetBytes] of statement wires, or a copy carrying other than one signature. A graph stores, and
+ * so a minimal proof sends, one signature per copy; each extra one is one more a merge may check, up
+ * to 65,535 a copy.
+ */
+private fun isTooLarge(presented: Collection<PersonaStatement>, budgetBytes: Int): Boolean =
+    presented.sumOf { it.wire.size.toLong() } > budgetBytes ||
+        presented.any { it.signatures.size != 1 }
