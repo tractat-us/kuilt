@@ -91,3 +91,37 @@ public suspend fun sampleDerivedPeerId(loom: Loom, factory: SeamRoomFactory, per
     }
     return room
 }
+
+/**
+ * Join a room from one browser tab of several on one origin, as [persona]. The tabs share [keyStore],
+ * so they hold the persona's one key, and the factory's instance name is what tells their ids apart.
+ * [tabId] is the app's own: kept in `sessionStorage`, it survives a reload and differs in every tab.
+ */
+public suspend fun sampleTabInstance(
+    loom: Loom,
+    scope: CoroutineScope,
+    clock: () -> Instant,
+    keyStore: DeviceKeyStore,
+    persona: ActAs.Persona,
+    tabId: String,
+    tag: Tag,
+): Room {
+    val factory = SeamRoomFactory(
+        loom = loom,
+        scope = scope,
+        clock = clock,
+        deviceKeyStore = keyStore,
+        actAs = { persona },
+        // Read only by a room acting as the device.
+        deviceId = { "this-browser" },
+        instance = tabId,
+    )
+    // Read with the instance the factory was built with, or it is another tab's id.
+    val peerId = checkNotNull(SeamRoomFactory.derivedPeerId(persona, tag, loom, instance = tabId)) { "a persona always derives an id" }
+    val room = factory.join(tag, memberName = "Ada")
+    if (room.selfId != peerId) {
+        room.leave()
+        error("${tag.sessionName} presents ${room.selfId}, not $peerId")
+    }
+    return room
+}

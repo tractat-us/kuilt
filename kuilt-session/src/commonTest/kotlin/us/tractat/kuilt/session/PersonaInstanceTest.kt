@@ -202,6 +202,28 @@ class PersonaInstanceTest {
         host.leave()
     }
 
+    /** [sampleTabInstance], run in two tabs of one store, puts two members in one room. */
+    @Test
+    fun theSampleJoinsTwoTabsAsTwoMembers() = runTest {
+        val fabric = fabric()
+        val host = hosting(fabric.serverLoom)
+        val store = fakeKeyStore(8)
+        val personas = personasOn(store)
+        val me = ActAs.Persona(personas.mint(Random(11)), personas)
+
+        val tab1 = sampleTabInstance(fabric.clientLoom(PeerId("socket-1"), Random(1L)), backgroundScope, clock, store, me, "tab-1", tag)
+        val tab2 = sampleTabInstance(fabric.clientLoom(PeerId("socket-2"), Random(2L)), backgroundScope, clock, store, me, "tab-2", tag)
+        pump()
+
+        assertAll(
+            { assertNotEquals(tab1.selfId, tab2.selfId, "two tabs, two ids") },
+            { assertEquals(setOf(tab1.selfId, tab2.selfId), host.roster.value.map { it.id }.toSet(), "the host holds both") },
+        )
+        tab2.leave()
+        tab1.leave()
+        host.leave()
+    }
+
     /** A factory with no instance derives the id it derived before instances existed. */
     @Test
     fun noInstanceDerivesTheIdFromBeforeInstances() = runTest {
