@@ -15,7 +15,7 @@ import dev.whyoleg.cryptography.random.CryptographyRandom
  * This type is the statement and its signature, and nothing more. [isSignedByIssuer] checks the
  * signature alone. Whether the signer is still valid for the person, whether the delegation has been
  * revoked or has run out, and whether it holds the scopes an action asks for are the verifier's
- * questions, not this type's.
+ * questions, not this type's: [DelegationTrust] asks them.
  *
  * A person's device signs one with [PersonaStore.delegate], and only after the app's
  * [DelegationApprover] says yes. No other public call signs a delegation.

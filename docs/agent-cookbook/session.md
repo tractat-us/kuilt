@@ -932,7 +932,7 @@ internal suspend fun sampleIssuePersonaGrant() {
 }
 ```
 
-**An agent acting for a person:** `Delegation` and `DelegatedScope`. Someone shows you bytes saying their AI assistant acts for a person, and you are reaching for a signed token of your own, or a "this bot belongs to" column in your app's records. A delegation is a person persona's signed word that an agent persona acts for it, holding the `DelegatedScope`s it may use. Scopes are app-named strings such as `board:write`: kuilt compares them and never reads them, and an app cannot mint one starting `kuilt/`. `Delegation.decode(wire)` reads one and answers `null` for a pass or anything malformed, and `Grant.decode` refuses a delegation the same way, so neither stands in for the other. `issuer` is the person, with the key that signed; `subject` is the agent. `isSignedByIssuer()` checks the signature alone: it does not check that the signing key is still valid for the person, or that the delegation has not been revoked or run out.
+**An agent acting for a person:** `Delegation`, `DelegatedScope` and `DelegationTrust`. Someone shows you bytes saying their AI assistant acts for a person, and you are reaching for a signed token of your own, or a "this bot belongs to" column in your app's records. A delegation is a person persona's signed word that an agent persona acts for it, holding the `DelegatedScope`s it may use. Scopes are app-named strings such as `board:write`: kuilt compares them and never reads them, and an app cannot mint one starting `kuilt/`. `Delegation.decode(wire)` reads one and answers `null` for a pass or anything malformed, and `Grant.decode` refuses a delegation the same way, so neither stands in for the other. `issuer` is the person, with the key that signed; `subject` is the agent. `isSignedByIssuer()` checks the signature alone: it does not check that the signing key is still valid for the person, or that the delegation has not been revoked or run out.
 
 <!-- verbatim from kuilt-identity/src/commonSamples/kotlin/us/tractat/kuilt/identity/DelegationSamples.kt#sampleReadDelegation -->
 ```kotlin
@@ -968,6 +968,34 @@ internal suspend fun sampleDelegate(personas: PersonaStore, me: StoredPersona, r
         // kuilt would not sign it: one living past Delegation.MAX_UNHEARD_LIFETIME_MILLIS, say.
         is DelegationOutcome.Refused -> null
     }
+}
+```
+
+To accept one, a verifier (a server shown an agent's token, say) calls `DelegationTrust(cache).verify(delegation, presenter, personStatements, agentStatements, scopes, now)`, never `isSignedByIssuer()` alone. `presenter` is a `GrantPresenter.PersonaKey` of the key the agent *proved* in this exchange, as the agent persona; the two statement lists are the ones that came beside the delegation; `scopes` is what this action needs, and is required. Each persona is judged as a room host judges a joiner: the cache's graph of it, or the presented inception when the cache holds none, with the presented statements merged on top. So a first presentation to a verifier that never met either persona works, and a revocation the cache already holds counts even when the agent leaves it out. `DelegationVerdict` is `Valid` (the person, the agent, every delegated scope) or the first thing wrong, in this order: `Redelegated` (a parent: one hop only), `Retired`, `SignerNotValid` (the signing device was revoked or never endorsed), `BadSignature`, `WrongSubject` (the presenter is not the agent), `Unrevocable` (it lives past `Delegation.MAX_UNHEARD_LIFETIME_MILLIS` and the verifier has not heard the person's revocations, which today is always), `NotYetValid` (dated past `GrantTrust.CLOCK_SKEW_ALLOWANCE_MILLIS`), `Expired`, `NotDelegated` (a scope asked for is not delegated). It reads no clock and writes nothing, so after `Valid` pin the person with `cache.recordDelegationFrom(person, delegation.notAfter)`: news about it merged later (`merge(presenterAdmitted = false)`) is then kept while the delegation can come back.
+
+<!-- verbatim from kuilt-identity/src/commonSamples/kotlin/us/tractat/kuilt/identity/DelegationSamples.kt#sampleDelegationTrust -->
+```kotlin
+internal suspend fun sampleDelegationTrust(
+    personas: PersonaCache,
+    delegationWire: ByteArray,
+    personWires: List<ByteArray>,
+    agentWires: List<ByteArray>,
+    agentKey: DidKey,
+    now: Long,
+): PersonaId? {
+    // A token from an agent: the delegation, and beside it each persona's statements. agentKey is the key
+    // the agent proved in this exchange (a DeviceProofGate's Proven.key, say), never one it only named.
+    val delegation = Delegation.decode(delegationWire) ?: return null
+    val personStatements = personWires.mapNotNull(PersonaStatement::decode)
+    val agentStatements = agentWires.mapNotNull(PersonaStatement::decode)
+    val presenter = GrantPresenter.PersonaKey(agentKey, delegation.subject.persona)
+    // The scopes this action needs are required: kuilt checks they were delegated; the app says what they allow.
+    val verdict = DelegationTrust(personas).verify(delegation, presenter, personStatements, agentStatements, setOf(DelegatedScope("board:write")), now)
+    if (verdict !is DelegationVerdict.Valid) return null
+    // Judging cached nothing. Pin the person, so news of a revoked device or a retirement is kept while
+    // this delegation may come back.
+    personas.recordDelegationFrom(verdict.person, delegation.notAfter)
+    return verdict.person
 }
 ```
 
