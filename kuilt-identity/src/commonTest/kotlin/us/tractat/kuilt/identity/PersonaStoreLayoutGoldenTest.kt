@@ -20,10 +20,10 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
- * Fixed bytes of versions 2, 3 and 4 of [PersonaStoreLayout], which every later version must read.
+ * Fixed bytes of versions 2 to 5 of [PersonaStoreLayout], which every later version must read.
  * Each store is written out field by field, never derived from the encoder; the statements inside are
- * opaque wire forms a [FakeKeyScheme] signed once. Each vector is decoded and re-encoded: a version 4
- * vector to the same bytes, an older one to the version 4 bytes of the same store, since the encoder
+ * opaque wire forms a [FakeKeyScheme] signed once. Each vector is decoded and re-encoded: a version 5
+ * vector to the same bytes, an older one to the version 5 bytes of the same store, since the encoder
  * writes only the current version. Each has a negative control: the same bytes under the next version
  * byte decode to `null`.
  */
@@ -44,11 +44,13 @@ class PersonaStoreLayoutGoldenTest {
             { assertEquals(emptyList(), record.recovery) },
             { assertEquals(emptyList(), decoded.tombstones) },
             { assertFalse(decoded.wiping || decoded.clearing) },
-            { assertContentEquals(HELD_V4.hexToByteArray(), PersonaStoreLayout.encode(decoded.records, decoded.tombstones), "written back as version 4") },
-            { assertContentEquals(HELD_V4.hexToByteArray(), PersonaStoreLayout.encode(assertNotNull(PersonaStoreLayout.decode(HELD_V3.hexToByteArray())).records, emptyList())) },
-            { assertContentEquals(HELD_V4.hexToByteArray(), PersonaStoreLayout.encode(assertNotNull(PersonaStoreLayout.decode(HELD_V4.hexToByteArray())).records, emptyList())) },
+            { assertContentEquals(HELD_V5.hexToByteArray(), PersonaStoreLayout.encode(decoded.records, decoded.tombstones), "written back as version 5") },
+            { assertContentEquals(HELD_V5.hexToByteArray(), PersonaStoreLayout.encode(assertNotNull(PersonaStoreLayout.decode(HELD_V3.hexToByteArray())).records, emptyList())) },
+            { assertContentEquals(HELD_V5.hexToByteArray(), PersonaStoreLayout.encode(assertNotNull(PersonaStoreLayout.decode(HELD_V4.hexToByteArray())).records, emptyList())) },
+            { assertContentEquals(HELD_V5.hexToByteArray(), PersonaStoreLayout.encode(assertNotNull(PersonaStoreLayout.decode(HELD_V5.hexToByteArray())).records, emptyList())) },
             { assertEquals(emptyList(), assertNotNull(PersonaStoreLayout.decode(HELD_V3.hexToByteArray())).pending, "version 3 has no pending mints") },
-            { assertNull(PersonaStoreLayout.decode(nextVersion(HELD_V4)), "control") },
+            { assertEquals(emptyList(), assertNotNull(PersonaStoreLayout.decode(HELD_V4.hexToByteArray())).records.single().delegations, "version 4 has no delegations") },
+            { assertNull(PersonaStoreLayout.decode(nextVersion(HELD_V5)), "control") },
             { assertEquals(A_ID, reopened.graph(record.persona)?.persona?.value, "a store opens over them, its statements checking out") },
         )
     }
@@ -74,9 +76,9 @@ class PersonaStoreLayoutGoldenTest {
             { assertEquals(2, decoded.tombstones.single().statements.size) },
             {
                 assertContentEquals(
-                    forgetting(V4, rpId = null, withPasskey = false).hexToByteArray(),
+                    forgetting(V5, rpId = null, withPasskey = false).hexToByteArray(),
                     PersonaStoreLayout.encode(decoded.records, decoded.tombstones),
-                    "written back as version 4, byte for byte, without it",
+                    "written back as version 5, byte for byte, without it",
                 )
             },
         )
@@ -103,6 +105,7 @@ class PersonaStoreLayoutGoldenTest {
     fun aRecoveryPasskeysRpIdReadsBack() {
         val bytes = forgetting(V3, rpId = "a.example")
         val v4 = forgetting(V4, rpId = "a.example")
+        val v5 = forgetting(V5, rpId = "a.example")
         val decoded = assertNotNull(PersonaStoreLayout.decode(bytes.hexToByteArray()))
         val record = decoded.records.single()
         assertAll(
@@ -110,9 +113,10 @@ class PersonaStoreLayoutGoldenTest {
             { assertEquals(listOf(null, "c0ffee"), record.recovery.map { (it as? RecordedRecovery.Passkey)?.credentialId?.toHexString() }) },
             { assertEquals(listOf(null, "a.example"), record.recovery.map { (it as? RecordedRecovery.Passkey)?.rpId }) },
             { assertTrue(record.recovery.first() is RecordedRecovery.P256, "control: the method with neither field is P-256") },
-            { assertContentEquals(v4.hexToByteArray(), PersonaStoreLayout.encode(decoded.records, decoded.tombstones), "written back as version 4") },
-            { assertContentEquals(v4.hexToByteArray(), PersonaStoreLayout.encode(assertNotNull(PersonaStoreLayout.decode(v4.hexToByteArray())).records, decoded.tombstones)) },
-            { assertNull(PersonaStoreLayout.decode(nextVersion(v4)), "control") },
+            { assertContentEquals(v5.hexToByteArray(), PersonaStoreLayout.encode(decoded.records, decoded.tombstones), "written back as version 5") },
+            { assertContentEquals(v5.hexToByteArray(), PersonaStoreLayout.encode(assertNotNull(PersonaStoreLayout.decode(v4.hexToByteArray())).records, decoded.tombstones)) },
+            { assertContentEquals(v5.hexToByteArray(), PersonaStoreLayout.encode(assertNotNull(PersonaStoreLayout.decode(v5.hexToByteArray())).records, decoded.tombstones)) },
+            { assertNull(PersonaStoreLayout.decode(nextVersion(v5)), "control") },
         )
     }
 
@@ -123,6 +127,7 @@ class PersonaStoreLayoutGoldenTest {
     @Test
     fun aPendingMintReadsBack() {
         val bytes = pendingMint()
+        val v4 = assertNotNull(PersonaStoreLayout.decode(pendingMint(version = V4).hexToByteArray()))
         val decoded = assertNotNull(PersonaStoreLayout.decode(bytes.hexToByteArray()))
         val mint = decoded.pending.single()
         val passkey = RecordedRecovery.Passkey(DidKey.ofCompressedPoint(M2_POINT.hexToByteArray()), "a.example", "c0ffee".hexToByteArray())
@@ -133,9 +138,55 @@ class PersonaStoreLayoutGoldenTest {
             { assertEquals(listOf<RecordedRecovery>(passkey, p256), mint.plan.methods, "in the order given") },
             { assertEquals(listOf(A_ID), decoded.records.map { it.persona.value }, "beside the records") },
             { assertContentEquals(bytes.hexToByteArray(), PersonaStoreLayout.encode(decoded.records, decoded.tombstones, pending = decoded.pending)) },
+            { assertContentEquals(bytes.hexToByteArray(), PersonaStoreLayout.encode(v4.records, v4.tombstones, pending = v4.pending), "version 4, written back as version 5") },
             { assertNull(PersonaStoreLayout.decode(nextVersion(bytes)), "control") },
         )
     }
+
+    /**
+     * Version 5 keeps the delegations a persona's device signed (#4258), in each record after its
+     * recovery index: a count, then each delegation's wire after its length, in the order signed. Each
+     * here is persona A's to B, with a constant signature: the layout does not check signatures.
+     */
+    @Test
+    fun aRecordsDelegationsReadBack() {
+        val bytes = withDelegations(delegation(id = ID_1), delegation(id = ID_2))
+        val decoded = assertNotNull(PersonaStoreLayout.decode(bytes.hexToByteArray()))
+        val delegations = decoded.records.single().delegations
+        assertAll(
+            { assertEquals(listOf(ID_1, ID_2), delegations.map { it.id.toHexString() }, "in the order written") },
+            { assertEquals(listOf(A_ID, A_ID), delegations.map { it.issuer.persona.value }) },
+            { assertEquals(listOf(B_ID, B_ID), delegations.map { it.subject.persona.value }) },
+            { assertEquals(listOf("board:write"), delegations.first().scopes.map { it.value }) },
+            { assertContentEquals(bytes.hexToByteArray(), PersonaStoreLayout.encode(decoded.records, decoded.tombstones)) },
+            { assertContentEquals(withDelegations(delegation(id = ID_2), delegation(id = ID_1)).hexToByteArray(), PersonaStoreLayout.encode(decoded.records.map { it.reversed() }, emptyList()), "never re-sorted") },
+            { assertNull(PersonaStoreLayout.decode(nextVersion(bytes)), "control") },
+        )
+    }
+
+    /**
+     * A damaged delegation is no store at all: another persona's, the same one twice, a pass in its
+     * place, one cut short, and any delegation in version 4, which has none.
+     */
+    @Test
+    fun aDamagedDelegationDoesNotDecode() {
+        val good = delegation(id = ID_1)
+        val damaged = mapOf(
+            "another persona's" to withDelegations(delegation(issuer = B_HASH, subject = A_HASH, id = ID_1)),
+            "the same one twice" to withDelegations(good, good),
+            "a pass" to withDelegations(delegation(id = ID_1, scope = "02")),
+            "cut short" to (MAGIC + V5 + "00" + u32(1) + A_RECORD + u32(1) + u32(good.length / 2) + good.dropLast(2)),
+            "in version 4" to withDelegations(good).replaceRange(6, 8, V4),
+        )
+        assertAll(
+            { assertNotNull(PersonaStoreLayout.decode(withDelegations(good).hexToByteArray()), "control: the good vector decodes") },
+            { assertEquals(2, PersonaStoreLayout.decode(withDelegations(good, delegation(id = ID_2)).hexToByteArray())?.records?.single()?.delegations?.size, "control: two decode") },
+            { assertEquals(damaged.keys, damaged.filterValues { PersonaStoreLayout.decode(it.hexToByteArray()) == null }.keys) },
+        )
+    }
+
+    private fun PersonaStoreLayout.Record.reversed(): PersonaStoreLayout.Record =
+        PersonaStoreLayout.Record(localDeviceId, current, generation, former, judged, held, forgetting, recovery, delegations.reversed())
 
     /**
      * A damaged pending mint is no store at all: one on a key a record holds, two out of handle order,
@@ -156,13 +207,14 @@ class PersonaStoreLayoutGoldenTest {
             "a method twice" to pendingMint(methods = u32(2) + m1 + m1),
             "a credential id and no rpId" to pendingMint(methods = u32(1) + M2_POINT + "01" + u32(3) + "c0ffee" + "00"),
             "a short salt" to MAGIC + V4 + "00" + u32(0) + u32(0) + u32(1) + ascii(HANDLE_3) + SALT.take(30),
-            "in version 3" to pendingMint().replaceRange(6, 8, V3),
+            "in version 3" to pendingMint(version = V4).replaceRange(6, 8, V3),
         )
         assertAll(
             { assertNotNull(PersonaStoreLayout.decode(pendingMint().hexToByteArray()), "control: the good vector decodes") },
             { assertNotNull(PersonaStoreLayout.decode(pendingMint(methods = one).hexToByteArray()), "control: one P-256 method decodes") },
             { assertEquals(2, PersonaStoreLayout.decode(pendingMints(HANDLE_3 to one, HANDLE_4 to one).hexToByteArray())?.pending?.size, "control: two sorted mints decode") },
             { assertNotNull(PersonaStoreLayout.decode(wiping(V4).hexToByteArray()), "control: wiping with no pending mint decodes") },
+            { assertNotNull(PersonaStoreLayout.decode(pendingMint(version = V4).hexToByteArray()), "control: the good vector decodes in version 4") },
             { assertEquals(damaged.keys, damaged.filterValues { PersonaStoreLayout.decode(it.hexToByteArray()) == null }.keys) },
         )
     }
@@ -229,14 +281,14 @@ class PersonaStoreLayoutGoldenTest {
                 { assertTrue(clearing.clearing && !clearing.wiping) },
                 { assertEquals(listOf(A_ID), clearing.records.map { it.persona.value }) },
                 { assertTrue(clearing.records.single().forgetting) },
-                { assertContentEquals(clearing(V4).hexToByteArray(), PersonaStoreLayout.encode(clearing.records, clearing.tombstones, clearing = true)) },
+                { assertContentEquals(clearing(V5).hexToByteArray(), PersonaStoreLayout.encode(clearing.records, clearing.tombstones, clearing = true)) },
             )
         }
         assertAll(
-            *(marks(V2) + marks(V3) + marks(V4)).toTypedArray(),
-            { assertContentEquals(wiping(V4).hexToByteArray(), PersonaStoreLayout.wiping()) },
-            { assertNull(PersonaStoreLayout.decode(nextVersion(wiping(V4))), "control") },
-            { assertNull(PersonaStoreLayout.decode(nextVersion(clearing(V4))), "control") },
+            *(marks(V2) + marks(V3) + marks(V4) + marks(V5)).toTypedArray(),
+            { assertContentEquals(wiping(V5).hexToByteArray(), PersonaStoreLayout.wiping()) },
+            { assertNull(PersonaStoreLayout.decode(nextVersion(wiping(V5))), "control") },
+            { assertNull(PersonaStoreLayout.decode(nextVersion(clearing(V5))), "control") },
         )
     }
 
@@ -276,12 +328,42 @@ class PersonaStoreLayoutGoldenTest {
         const val V2 = "02"
         const val V3 = "03"
         const val V4 = "04"
+        const val V5 = "05"
         const val HANDLE_3 = "33333333333333333333333333333333"
         const val HANDLE_4 = "44444444444444444444444444444444"
         const val SALT = "000102030405060708090a0b0c0d0e0f"
 
-        /** What version 4 writes after the tombstones: its pending mints, none here. */
-        fun noPending(version: String): String = if (version == V4) u32(0) else ""
+        /** The inception hashes persona A's and B's ids name. */
+        const val A_HASH = "ecc2da52e5977590c4005fd012e5c5fa9fb9495bb85049ff0d450ada20fd897a"
+        const val B_HASH = "5347ec529c078cc4d12d4d74296e997f3d4bc92ff1c6b4abfe281366156c6d99"
+        const val ID_1 = "01010101010101010101010101010101"
+        const val ID_2 = "02020202020202020202020202020202"
+
+        /** What versions 4 and 5 write after the tombstones: their pending mints, none here. */
+        fun noPending(version: String): String = if (version >= V4) u32(0) else ""
+
+        /** What version 5 writes at the end of a record: its delegations, none here. */
+        fun noDelegations(version: String): String = if (version >= V5) u32(0) else ""
+
+        /**
+         * A delegation's wire, the `kuilt/grant` v2 layout written field by field as `DelegationTest`
+         * documents it, then a constant 64-byte signature: [issuer]'s persona, signing with M1, delegates
+         * `board:write` to [subject]'s for an hour. [scope] replaces the scope field; `02` makes it a pass.
+         */
+        fun delegation(issuer: String = A_HASH, subject: String = B_HASH, id: String, scope: String = "03" + "0b" + ascii("board:write")): String =
+            "000b" + ascii("kuilt/grant") + "02" +
+                "0042" + "02" + M1_POINT + issuer +
+                "0021" + "02" + subject +
+                u16(scope.length / 2) + scope +
+                "0008" + "0000018bcfe56800" +
+                "0008" + "0000018bd01c5680" +
+                "0010" + id +
+                "0000" +
+                "5a".repeat(64)
+
+        /** Version 5 with persona A's record holding [wires] as its delegations, in that order. */
+        fun withDelegations(vararg wires: String): String =
+            MAGIC + V5 + "00" + u32(1) + A_RECORD + u32(wires.size) + wires.joinToString("") { statement(it) } + u32(0) + u32(0)
 
         fun u32(value: Int): String = value.toUInt().toString(16).padStart(8, '0')
 
@@ -291,7 +373,7 @@ class PersonaStoreLayoutGoldenTest {
 
         fun statement(wire: String): String = u32(wire.length / 2) + wire
 
-        /** Persona A's record, held, first generation, with no recovery methods: the same bytes in versions 2 to 4. */
+        /** Persona A's record, held, first generation, with no recovery methods: the same bytes in versions 2 to 4; version 5 adds [noDelegations]. */
         val A_RECORD: String = ascii(DEVICE_ID) + ascii(HANDLE_1) + u32(1) +
             u32(0) +
             u32(1) + statement(A_INCEPTION) +
@@ -300,11 +382,12 @@ class PersonaStoreLayoutGoldenTest {
             u32(0)
 
         /** One held record of persona A, first generation, nothing else, in version [version]. */
-        fun held(version: String): String = MAGIC + version + "00" + u32(1) + A_RECORD + u32(0) + noPending(version)
+        fun held(version: String): String = MAGIC + version + "00" + u32(1) + A_RECORD + noDelegations(version) + u32(0) + noPending(version)
 
         val HELD: String = held(V2)
         val HELD_V3: String = held(V3)
         val HELD_V4: String = held(V4)
+        val HELD_V5: String = held(V5)
 
         /**
          * Version 4 with persona A's record and one pending mint on another key: its handle, its
@@ -315,11 +398,12 @@ class PersonaStoreLayoutGoldenTest {
         fun pendingMint(
             handle: String = HANDLE_3,
             methods: String = u32(2) + M2_POINT + "01" + u32(3) + "c0ffee" + "01" + u16(9) + ascii("a.example") + M1_POINT + "00" + "00",
-        ): String = MAGIC + V4 + "00" + u32(1) + A_RECORD + u32(0) + u32(1) + ascii(handle) + SALT + methods
+            version: String = V5,
+        ): String = MAGIC + version + "00" + u32(1) + A_RECORD + noDelegations(version) + u32(0) + u32(1) + ascii(handle) + SALT + methods
 
-        /** Version 4 with persona A's record and one pending mint per pair, a handle and its methods part, in the order given. */
+        /** Version 5 with persona A's record and one pending mint per pair, a handle and its methods part, in the order given. */
         fun pendingMints(vararg mints: Pair<String, String>): String =
-            MAGIC + V4 + "00" + u32(1) + A_RECORD + u32(0) + u32(mints.size) + mints.joinToString("") { (handle, methods) -> ascii(handle) + SALT + methods }
+            MAGIC + V5 + "00" + u32(1) + A_RECORD + noDelegations(V5) + u32(0) + u32(mints.size) + mints.joinToString("") { (handle, methods) -> ascii(handle) + SALT + methods }
 
         /**
          * Persona A being forgotten in its second generation, with two recovery methods, and B's
@@ -344,6 +428,7 @@ class PersonaStoreLayoutGoldenTest {
                 u32(0) +
                 "01" +
                 methods +
+                noDelegations(version) +
                 u32(1) + u32(2) + statement(B_INCEPTION) + statement(B_RETIREMENT) +
                 noPending(version)
         }
@@ -361,6 +446,7 @@ class PersonaStoreLayoutGoldenTest {
             u32(0) +
             "01" +
             u32(0) +
+            noDelegations(version) +
             u32(0) +
             noPending(version)
 
