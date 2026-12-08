@@ -202,6 +202,18 @@ Iain's statements are marked **(Iain)**, from the brainstorm of 2026-12-01 (also
     - **A8.** The quantum-attacker Alloy run stays outside the gated model.
     - **A9.** `HostWelcome` version 2 signs `membership`, `returnKind`, `previousPeerId` and a grant
       digest, in 5.5 (#3949), with the serializer-descriptor test as its enforcer.
+35. **The delegation is the link (Iain, 2026-12-07, #4241).** Anyone who holds a delegation may
+    treat its agent persona as its person's. `kuilt/persona-link` stays, but only as the opt-in
+    public "Iain's agent" view, and bee needs only the delegation.
+36. **Depth 1: an agent cannot re-delegate in phase 3 (Iain, 2026-12-07, #4241).** A verifier
+    refuses a delegation whose parent is itself a delegation. A later, explicit exception is
+    pictured (#4243): the person appoints a **coordinator**, which delegates to peer agents. Phase 3
+    leaves room for it without building it (§ Phase 3, *Room for a coordinator*).
+37. **Scopes are opaque (Iain, 2026-12-07, #4241).** kuilt checks only that the scopes asked of a
+    delegation come from its list. What a scope means is the app's.
+38. **The cut-off (Iain, 2026-12-07, #4241).** A delegation may carry no `notAfter` only when the
+    person's persona publishes a revocation list. A retired person persona cuts every delegation it
+    signed.
 
 ## Goals
 
@@ -945,7 +957,7 @@ read from the attacker's side applies: that attacker can *keep* a persona whose 
 recovery method was ever used. (Not model-checked: `personas.als` gives the attacker no inception
 recovery method, by its adversary fact.) It is the quantum form of the compromised recovery method
 in § Persona graph, *What refusing amendments costs*: until phase 4's amendments, nothing removes
-it, and the remedy is the same, a new persona. A recovery code is the seed of a key (§ Phases 2–5), so a later build can derive a
+it, and the remedy is the same, a new persona. A recovery code is the seed of a key (§ Phases 2, 4 and 5), so a later build can derive a
 hybrid key from it, but only for personas that commit to that hybrid key.
 
 ### A8. The formal models
@@ -1033,15 +1045,17 @@ then the signer list, as in version 1.
 | A8: the Alloy run | — | done here (`formal/personas-crqc.als.txt`) | — |
 | A9's ProVerif edit (`welcomeSigned` gains membership and grant digest) | — | 5.5 | one short run |
 
-## Phases 2–5: shape only
+## Phases 2, 4 and 5: shape only
 
-These constrain phase 1; each gets its own design pass before building.
+These constrain phase 1; each gets its own design pass before building. Phase 3 has had its
+pass, and is its own section below.
 
 - **2. Pairing.** A device that is already yours shows a QR code holding a one-time 128-bit secret
   and a way to reach it (a kuilt `Tag`). The new device dials, both sides derive the channel key from
   ECDH plus the secret, and the old device endorses the new device's freshly made persona device
   keys, one per persona the person chooses to bring. The person's devices then share a private room
-  among themselves that replicates the persona graphs, the hosting `RevocationList`s, and passes.
+  among themselves that replicates the persona graphs, the hosting `RevocationList`s, passes, and
+  the delegations the person issued with its published revocation list (§ Phase 3).
   The graph's replicated form is a grow-only map keyed by layout hash, treated as an untrusted
   mailbox from which each device derives its verified graph: `Quilter` applies deltas synchronously
   with no hook to verify a signature, trusts a delta's sender field, and carries no chunking, so a
@@ -1053,15 +1067,7 @@ These constrain phase 1; each gets its own design pass before building.
   `Quilter` assumes honest replicas, and a stolen device is not one: every statement is checked on
   arrival, and phase 2 tests a lying replica (equivocating, skipping a `seq`, claiming a context it
   does not hold) explicitly.
-- **3. Delegation and agents.** An agent persona is its own persona. The person's persona signs a
-  delegation naming it, a list of opaque scopes, and a `notAfter`, in `Grant`'s reserved
-  parent-grant-id slot (the capability chain). The agent's key stays on its machine; the delegation
-  renews silently, or, where no device of the person is reliably online, carries no expiry and is
-  cut off through the `RevocationList` (bee settled against passes renewed while connected). An
-  agent with no machine of its own, such as a Claude reached over HTTP, has its key held on its
-  behalf by the host; Grant v2's parent slot must allow both. Approval is a hook the app answers; auto mode answers yes for agents attested as
-  local, through a local-only channel or a SPIFFE/SPIRE workload attestation plug-in. The linked
-  view ("Iain's agent") is the link statement, published where the person chooses.
+- **3. Delegation and agents.** Designed in full in § Phase 3, below.
 - **4. Recovery methods and witnesses.** A recovery method or a witness is committed in the
   inception, or added (or removed) by an amendment that every valid key signs (Decided 21) or a
   recovery method signs. A WebAuthn credential is per persona, so a scoped persona per board means a
@@ -1077,8 +1083,480 @@ These constrain phase 1; each gets its own design pass before building.
   presented on admission or on an app channel. The private store is a CRDT document per persona,
   replicated in the person's private device room (phase 2) and sealed with `:kuilt-seal` to the
   sealing keys of the persona's valid devices, so it never leaves the person's devices readable.
-  Phase 3's delegated passes chain to a persona, so a verifier of one must also hear that
+  A delegation (§ Phase 3) is signed in a persona's name, so a verifier of one must also hear that
   persona's retirement.
+
+## Phase 3: delegation and agent personas
+
+Epic #4195; the design pass is #4241, and its rulings are Decided 35–38. Calls marked *my call*
+were made in this pass and have not been ruled on.
+
+**The story.** Iain brings his Claude to a shared board. The Claude has a persona of its own, so the
+board sees a separate face. Iain's persona signs a **delegation** naming that persona once, and from
+then on anyone holding the delegation can tell that the Claude is *Iain's agent*, and what it may do
+for him (Decided 35). When Iain is done with it, he revokes it, and every verifier that hears him
+stops honouring it. kuilt checks the signatures, the person's standing and the cut-off. The app
+decides what each scope lets the agent do (Decided 37).
+
+### The delegation's wire form
+
+A delegation is a `kuilt/grant` version 2 layout (`Grant.kt`), the seven fields phase 1 froze, with
+no new field and no new version. It is a distinct Kotlin type, `Delegation`, never a `Grant`.
+
+| Field | A delegation holds |
+|---|---|
+| issuer | `GrantAuthority.Persona`'s encoding: `0x02`, the signing key's point, the **person** persona's inception hash. A key issuer (`0x01`) is refused: only a persona delegates (Decided 5). |
+| subject | `GrantSubject.Persona`'s encoding: `0x02`, the **agent** persona's inception hash. A key subject (`0x01`) is refused, and so is a subject equal to the issuer's persona. |
+| scope | A new arm, `0x03`, then the scopes: each a `u8` length and 1 to 255 bytes of UTF-8, sorted by their bytes, no two alike, at most 64. |
+| issuedAt | As in a pass. |
+| notAfter | As in a pass. `Grant.NO_EXPIRY` only under Decided 38 (*The cut-off*). |
+| id | 16 random bytes, as in a pass. |
+| parent | Empty for every delegation phase 3 honours. The one other form it may hold is `0x01` then the 32-byte SHA-256 of the parent's signed layout (*Room for a coordinator*). |
+
+The scope field tells the two apart, and it is inside the signed layout. `Grant.decode` already
+refuses arm `0x03`, since its `scopeOf` knows only `0x01` and `0x02`, and `Delegation.decode`
+refuses those two. So a delegation never decodes as a pass, and a pass never decodes as a
+delegation, in this build or any build before it. A golden vector pins each direction. A separate
+Kotlin type, rather than a new `GrantScope` arm, keeps a delegation out of every place a pass goes
+(`GrantTrust`, `DeviceKeyStore.keeping`, `passesFrom`, the dialers) by the compiler, rather than by
+a check at each of them (*my call*).
+
+**Scopes are strings, and opaque.** kuilt compares them and never reads them (Decided 37). They are
+UTF-8 rather than raw bytes because every app's scopes are names (`board:write`), and the reserved
+prefix below is a string prefix. `DelegatedScope`'s public constructor refuses any value that
+starts with `kuilt/`. That namespace is kuilt's, and only kuilt's own API mints a scope in it.
+**A reserved scope only ever grants; it never restricts.** That is a permanent promise of the
+format, so a build that meets a reserved scope it does not know can ignore it: it then honours less
+than the delegation allows, never more. `Delegation.scopes` returns the app's scopes alone.
+
+**Signer.** Any key valid for the person persona now, trusted or ordinary (*my call*). This reads
+Decided 19 as drawing its line between two kinds of signature, and it needs no amendment on that
+reading. Endorsing and revoking are statements that **change the persona's graph**, so they take
+a trusted key (rule 2). Everything else a device signs in the persona's name is an **act the graph
+judges**: a room proof, and a persona pass, which any valid key of a hosting device signs (§ Rooms,
+Decided 22). A delegation, and the published list under *The cut-off*, are acts of the second
+kind. Neither enters the graph, neither changes whether any key is valid, and each counts only
+while its signer is valid now, as a persona pass does. So a stolen ordinary device still "can do
+nothing to the persona": its delegations lend the agent only what the device could already do in
+the person's name, and they die with the device's revocation wherever that is heard. Revoking a
+device therefore cuts every delegation it signed, and the person's other devices re-sign the ones
+they mean to keep. If Decided 19's "can only act in rooms" is meant narrowly, the change is one
+line: verdict 3 asks for a trusted key, and an ordinary device (often the phone the person is
+holding) can no longer delegate.
+
+**Crypto agility.** A delegation is an exchange format, a `Grant` layout, so § Crypto agility A3
+governs it: a trailing 64-byte signature, and a post-quantum delegation is a new layout version at
+the cutover that ends P-256 passes. A1 does not reach it: A1's typed `UnsupportedAlgorithm` reason
+comes from `PersonaStatementCodec`'s readers, which only persona statements use. `Delegation.decode`
+reads its key field as `Grant.decode` does, through `StatementCodec.keyOrNull`, which answers
+`null` for any lead byte but `0x02` or `0x03` and gives no reason. So a delegation signed by a key
+this build cannot read decodes to `null`, like any malformed one. That is enough, because the key
+inside a delegation never outlives its layout version: a new algorithm arrives with a new version,
+which this build refuses as a whole.
+
+### What a verifier checks
+
+A **verifier** is whoever is shown a delegation: a host admitting the agent, a hub, or an app's
+own channel (bee's Claude token). `DelegationTrust` does the check. It sits beside `GrantTrust`
+rather than inside it, because `GrantTrust` trusts only passes its own host issued, and anyone may
+be shown a delegation. It reads the verifier's own `PersonaCache` and the revocation lists the
+verifier has heard (*The cut-off*). Its call takes a `GrantPresenter` that proved its key in this
+exchange, the statements presented for each persona (below), and **the scopes the action asks for,
+as a required parameter**, so no caller can skip the scope check.
+
+**Judging both personas.** Each persona is judged as `KeyAdmission.judgeClaim` and
+`DeviceProofGate.judgePersona` judge a joiner's: start from the cache's graph of that persona, or,
+when the cache holds none, from the graph the presented inception builds, and merge the presented
+statements on top. Only that judged graph answers the checks below. So a first presentation, where
+the verifier has never met either persona, is judged on what came with it, and a revocation or a
+tombstone the cache already holds still counts when the presenter leaves it out. The judged graphs
+are dropped after the call; nothing presented is cached by judging it.
+
+It answers with the first check that fails, in this order:
+
+1. **`Redelegated`**: the parent is not empty (Decided 36). Only a delegation carries scopes to
+   narrow, so a delegation's parent can only ever be a delegation, and "the parent is a
+   delegation" and "the parent is not empty" are one check.
+2. **`Retired`**: the person persona's judged graph is retired: the cache holds its tombstone, or a
+   retirement among the presented statements stands. Retirement leaves no key valid (rule 6), so
+   the next check would refuse it too; this verdict tells the app why (Decided 38).
+3. **`SignerNotValid`**: the signer is not valid now in the person persona's judged graph: revoked,
+   never endorsed, or a persona with no inception in the cache or among the presented statements.
+   This asks `PersonaGraph.isValid`, never `hasAuthority`, exactly as `GrantTrust` asks of a
+   persona pass's signer.
+4. **`BadSignature`**: the signature is not the signer's, over these exact terms.
+5. **`WrongSubject`**: the presenter is not a `GrantPresenter.PersonaKey` presenting as the agent
+   persona, with a key valid now in the agent persona's judged graph.
+6. **`Revoked`**: `issuedAt` is before the heard cutoff for this (person, agent) pair.
+7. **`Unrevocable`**: this verifier has not heard the person persona, and the delegation is
+   long-lived: its `notAfter` is `NO_EXPIRY`, or it is more than
+   `Delegation.MAX_UNHEARD_LIFETIME_MILLIS` (new; seven days, *my call*) after its `issuedAt`
+   (Decided 38). A lifetime just short of `NO_EXPIRY` is no-expiry in all but name, so the rule
+   reads the lifetime, not the sentinel. It is measured from `issuedAt` rather than from `now`, so a
+   delegation's verdict does not change as its clock runs. A signer cannot shrink the lifetime by
+   dating `issuedAt` ahead, since verdict 8 refuses that past the skew allowance. So at a verifier
+   that never hears the person, a revoked delegation counts for at most the ceiling and that
+   allowance.
+8. **`NotYetValid`**: `issuedAt` is more than `GrantTrust.CLOCK_SKEW_ALLOWANCE_MILLIS` past `now`.
+9. **`Expired`**: `now` is at or past `notAfter`.
+10. **`NotDelegated`**: the scopes asked for are not all in the delegation's list.
+
+**`Valid`** carries the person persona, the agent persona and the scopes. Like `GrantTrust`, the
+check reads no clock and keeps no state of its own, and it reads the cache and the heard lists as
+they are at the call, so a revocation that lands between a `Hello` and the decision still refuses
+(§ Rooms, F5).
+
+**Where the statements come from.** The agent presents the delegation with the person persona's
+minimal proof for the signing key beside it, under Decided 32's three rules, with a budget of its
+own. It presents its own persona's statements as any joiner does, and in a room those are the
+joiner's own (Decided 32), judged once for both uses.
+
+**What the verifier caches.** Judging caches nothing, so after a `Valid` verdict the verifier pins
+the person persona, so that news about it is kept. `PersonaCache` has no call for that today:
+`merge(presenterAdmitted = true)` is only for the persona of a device the host admitted, which the
+person is not, and `merge(presenterAdmitted = false)` keeps nothing about a persona with no entry and
+no pass. So slice 3 adds a pin beside `recordPassIssuedTo` (new; its name is the builder's), recorded
+with the delegation's `notAfter`. While it holds, `merge(presenterAdmitted = false)` starts and keeps
+the person's entry as it does for a pass holder: the inception and the revocations and retirements
+that stand, never the rest. That is all verdicts 2 and 3 need from the cache, since the path to the
+signing key comes with every presentation. The pin lasts until `notAfter` by the skew allowance, or
+for good when there is no expiry, which counts against the revocation cap as a pass with no expiry
+does (§ Rooms). The agent's persona reaches the cache as any presenter's does: in a room, the host
+merges the admitted joiner's statements; elsewhere, the app decides whether it admits the agent, as
+`DeviceProofGate` leaves it to.
+
+### The cut-off (Decided 38)
+
+**What the person publishes.** Each stored person persona keeps a `RevocationList` of its own for
+its delegations, in the persona store, forgotten with the persona. Revoking an agent is
+`revoke(GrantSubject.Persona(agent), now + 1)` on that list. One cutoff voids every delegation the
+persona gave that agent before it, as a host's cutoff voids its passes. The persona publishes the
+list as one signed statement:
+
+| Statement | Tag | Fields | Signed by |
+|---|---|---|---|
+| Published revocations | `kuilt/revocations` v1 | issuer (`GrantAuthority.Persona`'s encoding), the list (`RevocationListLayout`'s bytes, persona subjects only) | the issuer's signing key, as a trailing 64-byte signature (A3) |
+
+A verifier merges a published list only when its signer is valid for the persona now. It merges
+entry by entry and keeps the later cutoff, so lists merge in any order and an old list cannot undo
+a newer one. Once merged, a cutoff stays even if its signer is revoked later, since revoking
+delegations is the safe direction. A list the verifier cannot read whole, because a later build
+used an arm this one does not know, merges nothing, and its persona counts as **not heard** from
+then on, which fails closed.
+
+**Who counts as heard.** A verifier **hears** a person persona once a device that proved a key
+valid for that persona, in the same exchange, has shown it a published list. An empty list counts:
+it says "my revocations reach you". A list shown by anyone else, the agent included, is still
+merged, since more cutoffs are always safe, but it does not make the persona heard. Otherwise an
+agent could carry an old, empty list to every verifier, and a revoked long-lived delegation would
+look revocable there.
+
+**How a list travels.** kuilt pushes nothing on its own, in phase 3 as in phase 1, where the app
+moves `endorse` and `revoke`. The person's store hands the app the signed list (a new call on
+`PersonaStore`, signed by this device's key for the persona), and the verifier takes it with a
+`hear` call (new) that names the carrier as a `GrantPresenter.PersonaKey` the verifier proved in
+this exchange: a joiner it admitted, or a device `DeviceProofGate.judgePersona` answered
+`PersonaVerdict.Proven` for. A carrier that proved nothing is passed as nobody, and its list merges
+without making anyone heard. Two carriers exist:
+- **An app's own channel**, bee's server for one. The person's page sends the list over a channel
+  on which it proved its key, after each revocation and whenever the app likes. kuilt records no
+  list of where a list went: the app that carried it knows its verifiers.
+- **A room** (slice 5). A joiner admitted as a person persona that keeps a delegation list carries
+  that list beside its `Proof`, so a host hears every revocation at the person's next admission, as
+  it hears the person's device news (§ Rooms).
+
+**Where a verifier keeps it, and the bound.** The heard state is one entry per person persona: the
+merged cutoffs and whether the person has been heard. It lives in the verifier's `PersonaCache`,
+beside that persona's entry, in a new version of the cache's stored layout, so a restarted host
+still knows it. It is kept only while the cache holds the person's entry, and goes when that entry
+is evicted. Losing it fails closed: the person is not heard, and a long-lived delegation from it is
+`Unrevocable` until the person's device reaches the verifier again. A delegation the verifier found
+`Valid` pins its person (*What the verifier caches*), so the entry, and the list with it, stays
+while that delegation may come back. A list for a persona the cache holds no entry for is dropped.
+A published list over 16 KiB, about 380 revoked agents, merges nothing and does not make its
+person heard (*my call*, the news budget of Decided 32). The writer keeps under it: a person's
+store keeps the delegations it issued (slice 2), so it leaves out a cutoff once every delegation
+it gave that agent has expired, since no delegation that cutoff voids can still count anywhere. A
+no-expiry delegation never expires, so its agent's cutoff is always kept.
+
+**So the rule bites at the verifier.** A writer cannot see where its list has been published, so
+the issuing side asks only for a deliberate choice. `delegate` takes a `notAfter` at most
+`Delegation.MAX_UNHEARD_LIFETIME_MILLIS` after the time it signs, and the only way to sign a
+longer one is a separate `delegateUntilRevoked` call, which signs `NO_EXPIRY`. The verifier
+enforces the ruling: a long-lived delegation is `Unrevocable` wherever its person has not been
+heard (verdict 7). A short one works anywhere, and its `notAfter` bounds a verifier that never
+hears a thing. This reads Decided 38's "no `notAfter`" as "a lifetime past the ceiling", because a
+`notAfter` a second short of `NO_EXPIRY` would otherwise get round it.
+
+**Retirement** (Decided 23, 38) cuts every delegation the persona signed, wherever the retirement
+is heard: verdict 2. The tombstone travels as § Rooms says, to every host the persona holds a pass
+from. The app carries it, with the published list, to any other verifier it publishes to, and a
+room host also hears it at the next admission of any device of the person.
+
+### What a verifier must hear, and where it gets it
+
+| What | Why | From |
+|---|---|---|
+| The person persona's path to the signing key | Verdict 3 | The agent, beside the delegation, under Decided 32's rules |
+| Revocations of the person's devices | Verdict 3: a revoked signer's delegations die | The cache. The person's devices carry their news on every admission (§ Rooms). The agent can leave it out, as a joiner can leave out its own |
+| The person persona's retirement | Verdict 2 | The cache's tombstones, never evicted, and whatever the agent presents |
+| The person's revocations of agents | Verdicts 6 and 7 | The published list, carried by the person's devices (*How a list travels*) |
+| The agent persona's path to the presenting key | Verdict 5 | The agent, as any joiner presents its own |
+
+A verifier that is one of the person's own devices, hosting as that persona, has all of these
+already, and hears its own persona by definition. Across the person's devices the list syncs in
+phase 2; until then, a delegation can be revoked only from the device that keeps its list. **Phase 3
+does not wait for phase 2** (#4195, Iain, 2026-12-06): a person who signs from one device needs
+nothing carried to another.
+
+### The agent's key: two homes
+
+A delegation names the agent persona, never a machine. `GrantSubject`'s KDoc already says so: a
+grant names a key or a persona, and a host may hold the key on someone else's behalf. Neither home
+uses the parent slot, and neither needs a field of its own.
+
+- **On the agent's own machine.** A stdio bridge, or any agent process, mints its persona in its
+  own `PersonaStore` and keeps the key there. It asks the person's device for a delegation
+  (*Approval and auto mode*), keeps the answer with the persona, and presents both.
+- **Held by the host**, for an agent with no machine, such as a Claude reached over HTTP. The host
+  mints the agent persona at the person's request, in a `PersonaStore` of its own, so the host's
+  own personas and the agents it holds never mix in `personas()` or in a persona choice (*my
+  call*). That store needs **a `DeviceKeyStore` of its own** as well as a store key of its own. A
+  separate store key alone does not keep them apart: `PersonaStore.open` adopts every key in its
+  `DeviceKeyStore` that no persona of its own names and whose last statement is an inception
+  (`catchUp`), so two stores over one key store would each take the other's personas on open, and
+  `forgetPersonas` in one would erase every key the other holds, since it erases every persona key
+  no persona of its own names. The held agents' key store is a separate
+  instance under its own name (a keychain service, a file, a store prefix), never the host's own.
+  The person's page signs the delegation to that persona and hands it
+  to the host. The HTTP agent authenticates to the host with the app's own token, and the host acts
+  as the agent persona for it. The host is a **custodian**: it can act as the agent, and so, within
+  the scopes, for the person. The person accepts that by delegating to a held agent, and the app
+  says which host holds it. A held agent acts only through its custodian.
+- **One agent persona per person persona** (*my call*). An agent persona delegated by two of
+  Iain's personas links them for anyone holding both delegations (Decided 2). Nothing refuses it,
+  but the writer's KDoc says so, and bee mints its agents per person persona anyway.
+
+### Approval and auto mode (Decided 7)
+
+The person's device signs only after a **hook the app answers**. It is a required parameter, so a
+writer never signs without one, and auto mode is something the app builds, never a default. The
+shape, with exact names left to the builder:
+
+```kotlin
+public class DelegationRequest(
+    public val person: PersonaId,
+    public val agent: PersonaId,
+    public val scopes: Set<DelegatedScope>,
+    public val notAfter: Long,
+    public val origin: RequestOrigin, // what the channel that carried the request knows of it
+)
+
+public fun interface DelegationApprover {
+    /** The scopes and expiry the person grants, at most those asked for, or `null` to refuse. */
+    public suspend fun answer(request: DelegationRequest): DelegationAnswer?
+}
+
+public fun interface LocalAttestation {
+    /** Whether [origin] is an agent started on this machine. kuilt ships the interface, no attester. */
+    public suspend fun isLocal(origin: RequestOrigin): Boolean
+}
+
+/** Auto mode: yes, within [ceiling], when [attestation] calls a request local; otherwise [otherwise] answers. */
+public class AutoMode(attestation: LocalAttestation, ceiling: DelegationAnswer, otherwise: DelegationApprover) : DelegationApprover
+
+// On PersonaStore:
+public suspend fun delegate(person: PersonaId, by: PersonaDeviceKey, request: DelegationRequest, approver: DelegationApprover): DelegationOutcome
+public suspend fun delegateUntilRevoked(person: PersonaId, by: PersonaDeviceKey, request: DelegationRequest, approver: DelegationApprover): DelegationOutcome
+```
+
+- **Approve once, then automatic** (slice 7). The persona store keeps the delegations it issued,
+  from slice 2 on, since the published list's writer reads them too. A request
+  from an agent this persona has delegated to before, asking no more than it was last given, is
+  re-signed without calling the hook, so a renewal is silent. Asking for more, or asking after a
+  revocation, calls the hook again.
+- **Auto mode is per device and off by default.** An app that offers it builds an `AutoMode` when
+  its own setting is on. kuilt stores no setting.
+- **`RequestOrigin`** is filled in by the channel that carried the request. A local-only channel
+  (a Unix socket, or a loopback port with a peer-credential check) says what it saw, and the
+  `LocalAttestation` plug-in judges it. A SPIFFE/SPIRE workload attester is one such plug-in, and
+  kuilt ships none. A host-held agent's request is never local, so auto mode never approves one by
+  itself.
+- **Only a stored persona delegates, and only through the hook.** `delegate` and
+  `delegateUntilRevoked` are on `PersonaStore`, so an ephemeral persona (Decided 18) cannot sign
+  one, by type. They are kuilt's only public writers: the codec slice ships `Delegation.decode`
+  and keeps its encoder `internal`, so no public call signs a delegation without an approver. A
+  test in another module gets a delegation the way an app does, through `delegate` with an
+  approver that says yes. An ephemeral agent persona can receive one, and the delegation ends with
+  it.
+- **`delegate` refuses a long lifetime.** A request whose `notAfter` is more than
+  `Delegation.MAX_UNHEARD_LIFETIME_MILLIS` past the time of signing is refused before the hook is
+  asked; `delegateUntilRevoked` is the only way to a long-lived delegation (*The cut-off*).
+- **The request travels however the app likes.** It is a value, not a wire format, and it needs no
+  signature: a delegation is useless to anyone who cannot prove a key of its agent persona, so a
+  request naming someone else's agent gains its sender nothing.
+
+### Carrying a delegation into a room
+
+So that a room can show "Iain's agent" (Decided 5, 35), `AdmitMessage.Proof` gains the
+delegation's wire and the person persona's statements for it, beside the signed Proof v2, as the
+joiner's own statements ride (Decided 32). The host checks it under the deciding lock, like a
+revocation (F5). `AdmissionRequest` gains the `Valid` verdict, and `Member` gains
+`actingFor: PersonaId?`. It reaches every member the way `Member.persona` does, as a new
+`Welcome` field on the direct `Welcome`, its roster copy and the bootstrap `Welcome`: the host's
+assertion, which members take as they take the rest of the roster. A joiner admitted as a person
+persona that keeps a delegation list carries its published list beside its `Proof` in the same
+way, so the host hears it (*How a list travels*).
+
+The delegation rides **unsigned** beside the signed Proof v2 (*my call*). Nothing on the path can
+forge one, but whoever can rewrite the joiner's frames can strip it, leaving the agent a plain
+persona, or swap it for another delegation to the same agent persona that is still valid at that
+host. Several can exist: a renewal leaves the older delegation valid until it expires, with the
+scopes it had then, and nothing stops two of a person's personas delegating one agent. So the swap
+can change the scopes the host sees, or which person the room shows, which links that person to
+the agent there against the agent's choice (Decided 35). It chooses only among delegations the
+agent itself holds and could present, and only ones it has seen on some link. This is listed under
+*Not protected*. Binding the delegation's layout hash into the signed proof closes it, but that is
+an `AdmissionProof` version 3, which a v17 host cannot read, and nothing a joiner receives before
+it signs (the `Challenge` included) says which version its host speaks (*Rejected*). A9's descriptor test (`WelcomeSignedFieldsTest`) makes
+slice 5 put the new `Welcome` field on one of its two lists. This design lists it unsigned (*my call*): on
+the direct `Welcome` it echoes the joiner's own delegation, and on a roster copy, which carries no
+`HostWelcome`, it is the host's word like every other field there. Signing it would take a
+`HostWelcome` version 3 for no reader who could check it.
+
+bee reaches its verifier through its own channel (the Claude token), with `DelegationTrust`, so
+this carriage is not on bee's path.
+
+### ProtocolVersion and the wire chain
+
+Every wire change bumps `ProtocolVersion` by one. Phase 1's chain ended at 17, where
+`MIN_SUPPORTED` rose to meet `CURRENT` (`ProtocolVersion.kt`, *Version 17*).
+
+- **Only the room carriage changes a wire**, to 18. The delegation codec, `DelegationTrust`, the
+  published list and the approval hook put no byte on any message kuilt sends. Until the carriage
+  slice, an app moves the bytes itself, as it does phase 1's `endorse` and `revoke`. A later slice
+  that carries a delegation on a hub link changes the hub's wire, and bumps again.
+- **`MIN_SUPPORTED` stays 17 through phase 3** (*my call*, Decided 30's reasoning). The new
+  `Proof` fields and the new `Welcome` field are optional CBOR keys. A v17 joiner sends none, so a
+  v18 host admits it as a plain persona, and as a member it reads `actingFor` on a roster copy as
+  an unknown key, which `AdmitMessage`'s codec skips (`ignoreUnknownKeys`). Raising the minimum
+  would strand fireworks-compose's TestFlight builds and bee's bridges for no safety gain. If a
+  later phase 3 change makes a v17 peer unsafe, one bump raises it.
+
+### Room for a coordinator (#4243)
+
+Phase 3 builds none of this. It shows that the coordinator needs no new field, and decides where
+its permission lives.
+
+- **The permission is a reserved scope, `kuilt/delegate`**, not a flag. A coordinator's delegation
+  carries it, and a delegation the coordinator signs names the coordinator's own delegation as its
+  parent. The public `DelegatedScope` constructor refuses the prefix, so an app cannot grant it by
+  accident: only an explicit `appointCoordinator` call can. As a scope it obeys the subset rule for
+  free, so a coordinator can pass the permission on only if it holds it, and drops it to end the
+  chain. A flag would need a narrowing rule of its own, and a home in the scope field's bytes,
+  where the scopes already are.
+- **The parent slot carries the chain.** It holds `0x01` then the SHA-256 of the parent's signed
+  layout, never of its wire: ECDSA signatures are malleable, and a hash over one would give a parent
+  two names, the rule statement hashes follow (§ Statements). A parent's 16-byte id is not unique
+  across issuers. The parent travels beside the child, as the person's statements do. Phase 3's
+  decoder already reads this form, so a phase 3 verifier answers `Redelegated`, a typed refusal,
+  rather than calling a coordinator's delegation malformed.
+- **What #4243 then checks, hop by hop:** every check above, at each hop; each child's parent hash
+  matches the delegation above it; the child's issuer persona is the parent's agent; the parent
+  holds `kuilt/delegate`; the child's scopes, reserved ones included, are a subset of the
+  parent's; and the chain is good only while every hop is. Revoking or retiring any link cuts
+  everything below it.
+- **Phase 3's control arm.** A delegation that would pass every check but carries a parent naming a
+  valid delegation is `Redelegated`; the same delegation with no parent is `Valid`.
+
+### What this protects against, and what it does not
+
+- **Protected:** a delegation is useless to anyone who cannot prove a key of its agent persona. A
+  revoked signing device, a revocation the person published, or a retired person persona cuts it
+  wherever that is heard. A stolen ordinary device can delegate only what it could already do
+  itself, and only until it is revoked.
+- **Not protected:** a verifier that has not heard a revocation or a retirement keeps honouring a
+  short delegation until its `notAfter`, at most `Delegation.MAX_UNHEARD_LIFETIME_MILLIS` and the
+  skew allowance after it was signed. A pass has the same gap, without the ceiling.
+- **Not protected:** a verifier the person reached once keeps counting it as heard. A long-lived
+  delegation then holds there until the person's devices reach it again. Decided 38 narrows where
+  that can happen; nothing offline closes it.
+- **Not protected:** in a room, whoever can rewrite the agent's frames can strip its delegation or
+  swap it for another one to the same agent persona that is still valid there: an older renewal,
+  or one from another persona of a person who delegated the agent twice (*Carrying a delegation
+  into a room*). It cannot forge one.
+- **Not protected:** an agent can hand its persona on. Depth 1 (Decided 36) limits signed
+  delegations, not who holds the agent persona's keys: an agent with a trusted key can endorse a
+  sub-agent's key into its own persona, and the sub-agent then *is* the agent, with every
+  delegation it holds. No verifier can tell, because the persona graph records only that a valid key
+  endorsed another. It is the agent doing what a person does by pairing a new device, and it needs
+  no forgery, and kuilt cannot stop it, since the agent holds its own persona's keys. Revoking the
+  agent's delegation, or the agent persona retiring, cuts the sub-agent with it.
+- **Accepted:** a host-held agent's custodian can act as the agent, within its scopes.
+- **Accepted:** a delegation links the agent persona to the person persona for everyone it is
+  shown to. That is Decided 35, and the agent chooses where to present it.
+
+### `kuilt/persona-link`
+
+The statement table keeps its row. Since a delegation is the link (Decided 35), the link statement
+is only the opt-in public view: a statement in both personas' graphs that anyone can read, with no
+delegation in hand. It enters the persona graph, so the six rules must say it changes no verdict,
+which is P2's shape, and the model checker gates that. It is the last slice, built when an app
+asks for the public view.
+
+### Phase 3 slices
+
+Each is one PR, reviewed before it merges. #4241's plan had seven slices; this design has nine.
+It moves the `ProtocolVersion` bump from slice 1, which puts nothing on a wire, to the room carriage
+(slice 5). It turns the plan's "`GrantTrust` checks the chain" into `DelegationTrust` checking one
+hop. And it builds the signing path, with its required hook, before anything that needs a signed
+delegation, since a public writer without the hook would break *Approval and auto mode*.
+
+1. **The delegation codec** (`:kuilt-identity`): `Delegation` and `DelegatedScope` over arm
+   `0x03`, with `0x01`-hash parents decoded; golden vectors that `Grant.decode` refuses a
+   delegation and `Delegation.decode` refuses a pass. The encoder is `internal`: no public call
+   signs yet. No `ProtocolVersion` change; ABI dumps refreshed.
+2. **Signing, through the hook**: `PersonaStore.delegate`, with `DelegationRequest`,
+   `RequestOrigin`, `DelegationApprover` (a required parameter), `DelegationAnswer` and
+   `DelegationOutcome`. `delegate` refuses a lifetime over `Delegation.MAX_UNHEARD_LIFETIME_MILLIS`,
+   so nothing long-lived can be signed yet. The store keeps the delegations it issued. Every
+   request asks the hook; approve-once waits for slice 7.
+3. **`DelegationTrust`, one hop**: verdicts 1–5 and 7–10, with both personas judged as
+   `KeyAdmission.judgeClaim` judges a joiner, and the `PersonaCache` pin for a delegating persona.
+   Nothing is heard yet, so verdict 7 refuses every long-lived delegation as `Unrevocable`. Control
+   arms: a revoked signer, a retired person, a parent present, a scope not delegated, a first
+   presentation to an empty cache that is `Valid`, and a `notAfter` one millisecond short of
+   `NO_EXPIRY` that is `Unrevocable`.
+4. **The cut-off**: the persona's own delegation `RevocationList`, `kuilt/revocations` v1 and its
+   codec, the call that hands the app the signed list, `hear` and the heard state in the cache's
+   stored layout with its bound, verdict 6, verdict 7 reading what was heard, and
+   `delegateUntilRevoked`. A conformance row that a revoked or retired delegation fails, and that a
+   list the agent shows does not make its person heard.
+5. **Room carriage**: the `Proof` fields (the delegation, the person's statements, and a person's
+   own published list), the host's check, `AdmissionRequest`'s verdict and `Member.actingFor`;
+   `ProtocolVersion` 18, `MIN_SUPPORTED` 17.
+6. **Host-held agents**: minting and holding an agent persona in a store and a `DeviceKeyStore` of
+   their own, and the person's page delegating to it.
+7. **Approve-once and auto mode**: re-signing silently from the issued delegations, `AutoMode` and
+   the `LocalAttestation` interface. No attester.
+8. **`kuilt/persona-link` v1**, when an app asks for it.
+9. **The guide's page on agents.** Each slice before it updates the cookbook's session family and
+   the `kuilt-primitives` route in its own PR, as `docs-sync.md` requires.
+
+**Which slices a verifier needs.** It depends on how the delegation reaches it, and how long the
+delegation lives:
+
+| The verifier receives the delegation | A short delegation (up to the ceiling) | A long-lived one (`delegateUntilRevoked`) |
+|---|---|---|
+| **In a token**, over the app's own channel, as bee's server does | Slices 1–3 | Slices 1–4 |
+| **In a room**, beside the agent's `Proof` | Slices 1–5 | Slices 1–5 |
+
+A token-carried verifier needs no `ProtocolVersion` change at all: the app moves the bytes. A
+room-carried one needs slice 5, the only slice that changes a wire and so the only one that bumps
+`ProtocolVersion`, to 18. Slice 5 also carries the person's published list, so it lands after
+slice 4 even for a room that sees only short delegations.
+bee chose long-lived delegations (*Rejected*), so bee's path is slices 1–4. Slices 1–3 let it sign
+and check short ones first.
 
 ## Rejected
 
@@ -1155,6 +1633,54 @@ These constrain phase 1; each gets its own design pass before building.
   A9). It is not safe: the joiner persists it and acts on it.
 - **Signing the grant's whole wire in `HostWelcome`** (Decided 34, A9). It repeats the grant, and
   its digest binds it just as firmly.
+
+- **A delegation as a `Grant` with a new `GrantScope` arm** (phase 3). Every place a pass goes
+  (`GrantTrust`, `DeviceKeyStore.keeping`, `passesFrom`, the dialers) would have to refuse it, and
+  one missed site presents a delegation as a pass. A separate type makes the compiler refuse it.
+- **A delegation under its own layout tag** (phase 3). Grant v2's seven fields already carry
+  everything a delegation needs, the scope arm separates the two inside the signed bytes, and both
+  decoders refuse the other's arm. One tag keeps one codec, and one hash domain for the chain #4243
+  walks.
+- **Checking delegations in `GrantTrust`** (phase 3). `GrantTrust` trusts only passes its own host
+  issued; a delegation is checked by whoever it is shown to.
+- **Passes in the person's name, issued by its agent, in phase 3** (a pass whose parent is the
+  delegation, under a reserved `kuilt/pass` scope). No consumer asks for one. bee needs the
+  delegation alone, and a room pass carries no app scopes for the subset rule to check. The
+  reserved namespace and the parent slot leave room for it.
+- **A flag for re-delegation** (phase 3, #4243). It needs its own narrowing rule and a home in the
+  scope field's bytes; a reserved scope gets both from the subset rule.
+- **A parent named by its id, by a hash of its wire, or carried inline** (phase 3, #4243). An id is
+  not unique across issuers, a hash over an ECDSA signature gives one parent two names, and an
+  inline parent nests and grows with depth, where a layout hash stays 33 bytes.
+- **Delegating to a bare key** (phase 3). A key changes with its generation, and a room under a
+  persona never sees a device key (Decided 2, 13). A persona subject survives both.
+- **Revoking a delegation with a persona-graph statement** (phase 3). The six rules and the model
+  checker would have to judge a new kind, and every revoked agent would ride in each minimal proof
+  the person presents. A cutoff needs no causal order, since cutoffs only move later, so a signed
+  list merged by the later cutoff is enough.
+- **Revocations sent to a host over the person's session, unsigned** (phase 3). They reach only a
+  host where the person has a session; a signed list reaches any verifier, and anyone may carry it.
+- **Counting a person as heard from any copy of its list** (phase 3). An agent could carry an old,
+  empty list everywhere and make its revoked no-expiry delegation look revocable.
+- **Only trusted keys may delegate** (phase 3). A delegation is an act the graph judges, not a
+  statement that changes it (Decided 19 as *Signer* reads it): it adds no power the signing device
+  lacks, and it dies with that device's revocation. Requiring trust would send every person to the
+  one device that holds it, for no safety.
+- **Counting any finite `notAfter` as expiring** (phase 3). A `notAfter` a millisecond short of
+  `NO_EXPIRY` would get round Decided 38. Verdict 7 reads the lifetime against a ceiling instead.
+- **Binding the delegation into the signed proof in phase 3** (an `AdmissionProof` version 3 with
+  the delegation's layout hash). It closes the swap *Not protected* lists, but a v17 host refuses
+  the new version, and a joiner learns nothing of its host's version before it signs. The swap
+  picks only among delegations the agent itself could present.
+- **Holding agents in the host's own `DeviceKeyStore` under a second store key** (phase 3). Opening
+  either `PersonaStore` adopts the other's unbound keys, and `forgetPersonas` in either erases them.
+- **Caching a delegating person in full** (phase 3). The path to the signing key arrives with every
+  presentation, so a pin that keeps the person's revocations and retirements is all the checks
+  need, and a stranger's full graph never takes cache space.
+- **Short delegations renewed only while the person's device is connected, with no cut-off**
+  (bee, before phase 3's pass). Where no device of the person is reliably online, the agent stops
+  working when its delegation runs out. bee chose revocation, which Decided 38 allows.
+- **Auto mode on by default** (Decided 7). It is for trusted environments only.
 
 ## Testing
 
