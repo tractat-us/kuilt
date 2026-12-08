@@ -1264,7 +1264,10 @@ public class PersonaStore private constructor(
 
         /**
          * The personas kept in [store] under [key], with their keys in [keys], their statements
-         * checked in [scheme].
+         * checked in the scheme [keys] answers: [KeyScheme.P256], for every store an app builds.
+         *
+         * This is the open an app calls. It names no `@IdentityInternalApi` type, and a store whose
+         * keys are in one scheme can never be opened checking another.
          *
          * Opening also catches up with what the keys signed: each bound key's last statement is merged
          * into its persona's graph, and a key no persona names is bound when its last statement is an
@@ -1287,11 +1290,27 @@ public class PersonaStore private constructor(
          * first build of this store wrote are read, and written back in the current layout.
          *
          * @throws IllegalStateException naming [key] when the bytes there are not a persona store, or
-         *   their statements do not check out in [scheme]. They are left as they are: opening a damaged
-         *   store as empty would lose every persona on the device.
+         *   their statements do not check out in [keys]' scheme. They are left as they are: opening a
+         *   damaged store as empty would lose every persona on the device.
          * @throws Exception whatever [DurableStore.read], [DeviceKeyStore.personaKeyHandles] or
          *   [DeviceKeyStore.forgetGrants] throws, unchanged.
+         * @sample us.tractat.kuilt.identity.samplePersonaStore
          */
+        public suspend fun open(
+            store: DurableStore,
+            keys: DeviceKeyStore,
+            key: StoreKey = DEFAULT_STORE_KEY,
+        ): PersonaStore = open(store, keys, keys.keyScheme, key)
+
+        /**
+         * [open], with the statements checked in [scheme] rather than in the scheme [keys] answers.
+         * It is kept for callers that already pass a scheme, and for a test rig that checks in a
+         * scheme its key store does not answer. Anything else calls the open that takes no scheme.
+         *
+         * @throws IllegalStateException as that [open] does, with [scheme] in place of [keys]' scheme.
+         * @throws Exception as that [open] does.
+         */
+        @IdentityInternalApi
         public suspend fun open(
             store: DurableStore,
             keys: DeviceKeyStore,

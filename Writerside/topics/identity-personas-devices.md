@@ -21,7 +21,7 @@ and the laptop takes the persona's statements and starts speaking for it with
 val me = phone.mint(secureRandom)
 
 // The laptop makes a key for it, and shows the phone the key and its sealing key: a QR code, say.
-val laptop = PersonaStore.open(laptopDurable, laptopKeys, KeyScheme.P256)
+val laptop = PersonaStore.open(laptopDurable, laptopKeys)
 val laptopKey = laptopKeys.newPersonaKey()
 
 // The phone endorses that key, and sends the laptop every statement the persona has.
@@ -90,7 +90,7 @@ store records it with the persona:
 <!-- verbatim from kuilt-identity/src/commonSamples/kotlin/us/tractat/kuilt/identity/PersonaWritesSamples.kt#samplePersonaWrites -->
 ```kotlin
 // A persona starts with this device's key and a recovery method: one written-down key.
-val personas = PersonaStore.open(durable, keys, KeyScheme.P256)
+val personas = PersonaStore.open(durable, keys)
 val phone = personas.mint(secureRandom, recovery = listOf(RecoveryKeySource { RecordedRecovery.P256(recoveryKey) }))
 ```
 

@@ -5,7 +5,7 @@ import us.tractat.kuilt.store.DurableStore
 /** @suppress — sample only */
 internal suspend fun samplePersonaCache(store: DurableStore, persona: PersonaId, presented: List<ByteArray>, key: DidKey, admitted: Boolean, now: Long, passNotAfter: Long): Boolean {
     // One cache per host, kept across restarts; at most 500 personas beyond the ones it never evicts.
-    val cache = PersonaCache.open(store, bound = 500, KeyScheme.P256)
+    val cache = PersonaCache.open(store, bound = 500)
 
     // A joiner presents the persona it acts as and its statements. Admitted, they are cached; refused,
     // only the revocations and retirements that stand reach a persona already cached.

@@ -211,7 +211,7 @@ persona.
 <!-- verbatim from kuilt-identity/src/commonSamples/kotlin/us/tractat/kuilt/identity/PersonaStoreSamples.kt#samplePersonaStore -->
 ```kotlin
 // One store per device: which persona each key is for, and each persona's graph.
-val personas = PersonaStore.open(durable, keys, KeyScheme.P256)
+val personas = PersonaStore.open(durable, keys)
 
 // An identity with no sign-up: a new persona, its first key made on this device.
 val me = personas.mint(secureRandom)
@@ -235,7 +235,7 @@ through a server: the statements are bytes, and any channel that carries them wi
 val me = phone.mint(secureRandom)
 
 // The laptop makes a key for it, and shows the phone the key and its sealing key: a QR code, say.
-val laptop = PersonaStore.open(laptopDurable, laptopKeys, KeyScheme.P256)
+val laptop = PersonaStore.open(laptopDurable, laptopKeys)
 val laptopKey = laptopKeys.newPersonaKey()
 
 // The phone endorses that key, and sends the laptop every statement the persona has.
