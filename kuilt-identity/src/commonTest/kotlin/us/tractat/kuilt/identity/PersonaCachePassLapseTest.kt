@@ -211,17 +211,17 @@ class PersonaCachePassLapseTest {
         return PersonaCache.open(store, bound = 2, scheme)
     }
 
-    /** A version this build does not know, here `0x03`, is refused, never read as a version it does. */
+    /** A version this build does not know, here `0x04`, is refused, never read as a version it does. */
     @Test
     fun anUnknownLayoutVersionIsRefused() = runTest {
         val bytes = onePassBytes()
-        val unknown = bytes.copyOf().also { it[3] = 0x03 }
+        val unknown = bytes.copyOf().also { it[3] = 0x04 }
         val opened = openOver(bytes).graph(incept(1).persona)
         val refused = assertFailsWith<IllegalStateException> { openOver(unknown) }
         assertAll(
             { assertEquals(0x02.toByte(), bytes[3], "the rig: this build writes version 2") },
             { assertNull(opened, "the control: the bytes as written open, holding a pass and no entry") },
-            { assertNull(PersonaCacheLayout.decode(unknown), "version 3 does not decode") },
+            { assertNull(PersonaCacheLayout.decode(unknown), "version 4 does not decode") },
             { assertTrue(refused.message.orEmpty().contains("not a persona cache"), "and the cache refuses to open it: $refused") },
         )
     }
@@ -236,7 +236,7 @@ class PersonaCachePassLapseTest {
         val refused = assertFailsWith<IllegalStateException> { openOver(cut) }
         assertAll(
             { assertEquals(3 + 1 + 4 + StatementHash.SIZE + 8 + 4, bytes.size, "the rig: one pass and no entries, so offset 44 is inside the notAfter") },
-            { assertEquals(mapOf(persona to T0 + HOUR), opened?.first, "the control: the whole bytes decode to the pass") },
+            { assertEquals(mapOf(persona to T0 + HOUR), opened?.passes, "the control: the whole bytes decode to the pass") },
             { assertNull(PersonaCacheLayout.decode(cut), "the cut bytes do not decode") },
             { assertTrue(refused.message.orEmpty().contains("not a persona cache"), "and the cache refuses to open them: $refused") },
         )

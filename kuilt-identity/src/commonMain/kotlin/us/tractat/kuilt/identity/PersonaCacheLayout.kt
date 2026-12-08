@@ -11,9 +11,18 @@ package us.tractat.kuilt.identity
  *   statements, each a 4-byte length and that many bytes of the statement's wire. An entry's first
  *   statement is its inception.
  *
- * Version `0x01`, written before #4159, is the same with no `notAfter` after each hash. [decode]
- * still reads it, each pass as [Grant.NO_EXPIRY]: nothing says when those passes run out, so their
- * pins hold, as they did when it was written. [encode] writes only version `0x02`.
+ * Version `0x03` is version `0x02` with what the verifier heard of each person's published
+ * revocations ([PersonaCache.hear]) after the entries: a 4-byte count, then per person, sorted by its
+ * inception hash's unsigned bytes, no repeats, its 32-byte inception hash; `0x01` when the person is
+ * heard, `0x00` when not; and its cutoffs, a 4-byte count then per agent its 32-byte inception hash
+ * and the cutoff as an 8-byte big-endian epoch millisecond, sorted by the hash. Each names a persona
+ * among the entries, and none is `0x00` with no cutoffs, which says nothing. [encode] writes version
+ * `0x03` only while something was heard, and `0x02` otherwise, so a cache that never heard a list
+ * stays readable by a build from before the cut-off.
+ *
+ * Version `0x01`, written before #4159, is the same as `0x02` with no `notAfter` after each hash.
+ * [decode] still reads it, each pass as [Grant.NO_EXPIRY]: nothing says when those passes run out,
+ * so their pins hold, as they did when it was written.
  *
  * [decode] is strict: anything this encoder would not have written, trailing bytes included, is
  * `null`, never a partial cache, because a cache read short is revocations forgotten. It checks the
@@ -23,15 +32,21 @@ internal object PersonaCacheLayout {
     private val MAGIC = byteArrayOf('K'.code.toByte(), 'P'.code.toByte(), 'C'.code.toByte())
     private const val VERSION_UNDATED: Byte = 0x01
     private const val VERSION: Byte = 0x02
+    private const val VERSION_HEARD: Byte = 0x03
+    private const val NOT_HEARD: Byte = 0x00
+    private const val HEARD: Byte = 0x01
     private const val U32_SIZE = 4
     private const val I64_SIZE = 8
     private const val BYTE_BITS = 8
     private const val BYTE_MASK = 0xFF
 
-    fun encode(passes: Map<PersonaId, Long>, entries: List<List<ByteArray>>): ByteArray {
+    /** What [decode] reads: the pins, the entries' statement wires, and what was heard of each person. */
+    class Decoded(val passes: Map<PersonaId, Long>, val entries: List<List<ByteArray>>, val heard: Map<PersonaId, HeardState>)
+
+    fun encode(passes: Map<PersonaId, Long>, entries: List<List<ByteArray>>, heard: Map<PersonaId, HeardState> = emptyMap()): ByteArray {
         val out = ArrayList<ByteArray>()
         out += MAGIC
-        out += byteArrayOf(VERSION)
+        out += byteArrayOf(if (heard.isEmpty()) VERSION else VERSION_HEARD)
         val sorted = passes.entries.map { (persona, notAfter) -> StatementHash(persona.hashBytes()) to notAfter }.sortedBy { it.first }
         out += u32(sorted.size)
         sorted.forEach { (hash, notAfter) ->
@@ -46,6 +61,21 @@ internal object PersonaCacheLayout {
                 out += wire
             }
         }
+        if (heard.isNotEmpty()) {
+            val people = heard.entries.map { (person, state) -> StatementHash(person.hashBytes()) to state }.sortedBy { it.first }
+            out += u32(people.size)
+            for ((hash, state) in people) {
+                check(state.isHeard || state.cutoffs.isNotEmpty()) { "a heard record that says nothing" }
+                out += hash.bytes
+                out += byteArrayOf(if (state.isHeard) HEARD else NOT_HEARD)
+                val cutoffs = state.cutoffs.entries.map { (agent, cutoff) -> StatementHash(agent.hashBytes()) to cutoff }.sortedBy { it.first }
+                out += u32(cutoffs.size)
+                cutoffs.forEach { (agent, cutoff) ->
+                    out += agent.bytes
+                    out += i64(cutoff)
+                }
+            }
+        }
         val bytes = ByteArray(out.sumOf { it.size })
         var at = 0
         for (part in out) {
@@ -55,11 +85,12 @@ internal object PersonaCacheLayout {
         return bytes
     }
 
-    fun decode(bytes: ByteArray): Pair<Map<PersonaId, Long>, List<List<ByteArray>>>? {
+    fun decode(bytes: ByteArray): Decoded? {
         val reader = Reader(bytes)
         if (reader.take(MAGIC.size)?.contentEquals(MAGIC) != true) return null
-        val dated = when (reader.take(1)?.singleOrNull()) {
-            VERSION -> true
+        val version = reader.take(1)?.singleOrNull()
+        val dated = when (version) {
+            VERSION, VERSION_HEARD -> true
             VERSION_UNDATED -> false
             else -> return null
         }
@@ -84,7 +115,38 @@ internal object PersonaCacheLayout {
             }
             entries += entry
         }
-        return if (reader.atEnd) passes to entries else null
+        val heard = if (version == VERSION_HEARD) reader.heard() ?: return null else emptyMap()
+        return if (reader.atEnd) Decoded(passes, entries, heard) else null
+    }
+
+    /** Version `0x03`'s heard records: at least one, each saying something, all in hash order; or `null`. */
+    private fun Reader.heard(): Map<PersonaId, HeardState>? {
+        val count = u32() ?: return null
+        if (count == 0) return null
+        val out = LinkedHashMap<PersonaId, HeardState>()
+        var previous: StatementHash? = null
+        repeat(count) {
+            val hash = StatementHash(take(StatementHash.SIZE) ?: return null)
+            if (previous != null && hash <= requireNotNull(previous)) return null
+            previous = hash
+            val isHeard = when (take(1)?.singleOrNull()) {
+                HEARD -> true
+                NOT_HEARD -> false
+                else -> return null
+            }
+            val cutoffCount = u32() ?: return null
+            val cutoffs = LinkedHashMap<PersonaId, Long>()
+            var previousAgent: StatementHash? = null
+            repeat(cutoffCount) {
+                val agent = StatementHash(take(StatementHash.SIZE) ?: return null)
+                if (previousAgent != null && agent <= requireNotNull(previousAgent)) return null
+                previousAgent = agent
+                cutoffs[PersonaId.of(agent)] = i64() ?: return null
+            }
+            if (!isHeard && cutoffs.isEmpty()) return null
+            out[PersonaId.of(hash)] = HeardState(isHeard, cutoffs)
+        }
+        return out
     }
 
     private fun u32(value: Int): ByteArray = ByteArray(U32_SIZE) { (value ushr (BYTE_BITS * (U32_SIZE - 1 - it))).toByte() }

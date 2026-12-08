@@ -305,6 +305,13 @@ public final class us/tractat/kuilt/identity/DelegationVerdict$Retired : us/trac
 	public fun toString ()Ljava/lang/String;
 }
 
+public final class us/tractat/kuilt/identity/DelegationVerdict$Revoked : us/tractat/kuilt/identity/DelegationVerdict {
+	public static final field INSTANCE Lus/tractat/kuilt/identity/DelegationVerdict$Revoked;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
 public final class us/tractat/kuilt/identity/DelegationVerdict$SignerNotValid : us/tractat/kuilt/identity/DelegationVerdict {
 	public static final field INSTANCE Lus/tractat/kuilt/identity/DelegationVerdict$SignerNotValid;
 	public fun equals (Ljava/lang/Object;)Z
@@ -770,6 +777,72 @@ public final class us/tractat/kuilt/identity/GrantVerdict$WrongSubject : us/trac
 	public fun toString ()Ljava/lang/String;
 }
 
+public abstract interface class us/tractat/kuilt/identity/HearOutcome {
+}
+
+public final class us/tractat/kuilt/identity/HearOutcome$BadSignature : us/tractat/kuilt/identity/HearOutcome {
+	public static final field INSTANCE Lus/tractat/kuilt/identity/HearOutcome$BadSignature;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/identity/HearOutcome$CutoffsFull : us/tractat/kuilt/identity/HearOutcome {
+	public static final field INSTANCE Lus/tractat/kuilt/identity/HearOutcome$CutoffsFull;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/identity/HearOutcome$Heard : us/tractat/kuilt/identity/HearOutcome {
+	public static final field INSTANCE Lus/tractat/kuilt/identity/HearOutcome$Heard;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/identity/HearOutcome$Malformed : us/tractat/kuilt/identity/HearOutcome {
+	public static final field INSTANCE Lus/tractat/kuilt/identity/HearOutcome$Malformed;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/identity/HearOutcome$Merged : us/tractat/kuilt/identity/HearOutcome {
+	public static final field INSTANCE Lus/tractat/kuilt/identity/HearOutcome$Merged;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/identity/HearOutcome$NotCached : us/tractat/kuilt/identity/HearOutcome {
+	public static final field INSTANCE Lus/tractat/kuilt/identity/HearOutcome$NotCached;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/identity/HearOutcome$SignerNotValid : us/tractat/kuilt/identity/HearOutcome {
+	public static final field INSTANCE Lus/tractat/kuilt/identity/HearOutcome$SignerNotValid;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/identity/HearOutcome$TooLarge : us/tractat/kuilt/identity/HearOutcome {
+	public static final field INSTANCE Lus/tractat/kuilt/identity/HearOutcome$TooLarge;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/identity/HearOutcome$Unreadable : us/tractat/kuilt/identity/HearOutcome {
+	public static final field INSTANCE Lus/tractat/kuilt/identity/HearOutcome$Unreadable;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
 public final class us/tractat/kuilt/identity/HostWelcome {
 	public static final field Companion Lus/tractat/kuilt/identity/HostWelcome$Companion;
 	public fun equals (Ljava/lang/Object;)Z
@@ -973,9 +1046,10 @@ public final class us/tractat/kuilt/identity/PersonaCache {
 	public final fun checksSignaturesLike (Lus/tractat/kuilt/identity/KeyScheme;)Z
 	public final fun getRevocationCapAlerts ()I
 	public final fun graph (Lus/tractat/kuilt/identity/PersonaId;)Lus/tractat/kuilt/identity/PersonaGraph;
+	public final fun hear ([BLus/tractat/kuilt/identity/GrantPresenter$PersonaKey;Ljava/util/Collection;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public final fun isRetired (Lus/tractat/kuilt/identity/PersonaId;)Z
 	public final fun merge (Lus/tractat/kuilt/identity/PersonaId;Ljava/util/Collection;ZJLkotlin/coroutines/Continuation;)Ljava/lang/Object;
-	public final fun recordDelegationFrom (Lus/tractat/kuilt/identity/PersonaId;JLkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public final fun recordDelegationFrom (Lus/tractat/kuilt/identity/PersonaId;JJLkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public final fun recordPassIssuedTo (Lus/tractat/kuilt/identity/PersonaId;JLkotlin/coroutines/Continuation;)Ljava/lang/Object;
 }
 
@@ -1107,8 +1181,11 @@ public final class us/tractat/kuilt/identity/PersonaStatement$Companion {
 public final class us/tractat/kuilt/identity/PersonaStore {
 	public static final field Companion Lus/tractat/kuilt/identity/PersonaStore$Companion;
 	public final fun adopt (Lus/tractat/kuilt/identity/PersonaDeviceKey;Lus/tractat/kuilt/identity/PersonaGraph;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public final fun agentCutoffs (Lus/tractat/kuilt/identity/PersonaId;)Ljava/util/Map;
 	public final fun delegate (Lus/tractat/kuilt/identity/PersonaDeviceKey;Lus/tractat/kuilt/identity/DelegationRequest;Lkotlin/time/Clock;Lus/tractat/kuilt/identity/DelegationApprover;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public static synthetic fun delegate$default (Lus/tractat/kuilt/identity/PersonaStore;Lus/tractat/kuilt/identity/PersonaDeviceKey;Lus/tractat/kuilt/identity/DelegationRequest;Lkotlin/time/Clock;Lus/tractat/kuilt/identity/DelegationApprover;Lkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
+	public final fun delegateUntilRevoked (Lus/tractat/kuilt/identity/PersonaDeviceKey;Lus/tractat/kuilt/identity/DelegationRequest;Lkotlin/time/Clock;Lus/tractat/kuilt/identity/DelegationApprover;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public static synthetic fun delegateUntilRevoked$default (Lus/tractat/kuilt/identity/PersonaStore;Lus/tractat/kuilt/identity/PersonaDeviceKey;Lus/tractat/kuilt/identity/DelegationRequest;Lkotlin/time/Clock;Lus/tractat/kuilt/identity/DelegationApprover;Lkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
 	public final fun delegations (Lus/tractat/kuilt/identity/PersonaId;)Ljava/util/List;
 	public final fun endorse-zIkc030 (Lus/tractat/kuilt/identity/PersonaId;Lus/tractat/kuilt/identity/PersonaDeviceKey;Ljava/lang/String;Lus/tractat/kuilt/identity/PersonaSealingKey;Lus/tractat/kuilt/identity/DeviceRank;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public final fun endorseAsRecovery-zIkc030 (Lus/tractat/kuilt/identity/PersonaId;Lus/tractat/kuilt/identity/StatementSigner;Ljava/lang/String;Lus/tractat/kuilt/identity/PersonaSealingKey;Lus/tractat/kuilt/identity/DeviceRank;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
@@ -1121,12 +1198,16 @@ public final class us/tractat/kuilt/identity/PersonaStore {
 	public static synthetic fun mint$default (Lus/tractat/kuilt/identity/PersonaStore;Lkotlin/random/Random;Ljava/util/List;Lkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
 	public final fun pending (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public final fun personas ()Ljava/util/List;
+	public final fun publishRevocations (Lus/tractat/kuilt/identity/PersonaId;Lus/tractat/kuilt/identity/PersonaDeviceKey;Lkotlin/time/Clock;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public static synthetic fun publishRevocations$default (Lus/tractat/kuilt/identity/PersonaStore;Lus/tractat/kuilt/identity/PersonaId;Lus/tractat/kuilt/identity/PersonaDeviceKey;Lkotlin/time/Clock;Lkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
 	public final fun reclaimPending (Lus/tractat/kuilt/identity/PersonaKeyHandle;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public final fun recordRecovery (Lus/tractat/kuilt/identity/PersonaId;Lus/tractat/kuilt/identity/RecordedRecovery;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public final fun recoveryMethods (Lus/tractat/kuilt/identity/PersonaId;)Ljava/util/List;
 	public final fun recoveryMethodsServingOnly (Lus/tractat/kuilt/identity/PersonaId;)Ljava/util/List;
 	public final fun retire (Lus/tractat/kuilt/identity/PersonaId;Lus/tractat/kuilt/identity/PersonaDeviceKey;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public final fun retireAsRecovery (Lus/tractat/kuilt/identity/PersonaId;Lus/tractat/kuilt/identity/StatementSigner;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public final fun revokeAgent (Lus/tractat/kuilt/identity/PersonaId;Lus/tractat/kuilt/identity/PersonaId;Lkotlin/time/Clock;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public static synthetic fun revokeAgent$default (Lus/tractat/kuilt/identity/PersonaStore;Lus/tractat/kuilt/identity/PersonaId;Lus/tractat/kuilt/identity/PersonaId;Lkotlin/time/Clock;Lkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
 	public fun toString ()Ljava/lang/String;
 	public final fun tombstone (Lus/tractat/kuilt/identity/PersonaId;)Lus/tractat/kuilt/identity/PersonaGraph;
 }
@@ -1216,6 +1297,22 @@ public final class us/tractat/kuilt/identity/ProofNonces$Companion {
 	public static synthetic fun create-gRj5Bb8$default (Lus/tractat/kuilt/identity/ProofNonces$Companion;JILkotlin/time/TimeSource;Lkotlin/time/Clock;Lkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
 	public final fun getDEFAULT_TTL-UwyO8pc ()J
 	public final fun getMAX_TTL-UwyO8pc ()J
+}
+
+public final class us/tractat/kuilt/identity/PublishedRevocations {
+	public static final field Companion Lus/tractat/kuilt/identity/PublishedRevocations$Companion;
+	public static final field MAX_BYTES I
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getCutoffs ()Ljava/util/Map;
+	public final fun getIssuer ()Lus/tractat/kuilt/identity/GrantAuthority$Persona;
+	public final fun getWire ()[B
+	public fun hashCode ()I
+	public final fun isSignedByIssuer (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/identity/PublishedRevocations$Companion {
+	public final fun decode ([B)Lus/tractat/kuilt/identity/PublishedRevocations;
 }
 
 public abstract class us/tractat/kuilt/identity/RecordedRecovery {

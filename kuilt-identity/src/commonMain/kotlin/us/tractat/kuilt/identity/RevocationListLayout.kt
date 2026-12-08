@@ -68,6 +68,25 @@ internal object RevocationListLayout {
         }
     }
 
+    /**
+     * [cutoffs], persona subjects only, always as v2, a bare v2 header for none: the list a
+     * `kuilt/revocations` statement carries ([PublishedRevocations]). One list has one encoding,
+     * so the bytes a person signs are the bytes every verifier reads.
+     */
+    fun encodePersonas(cutoffs: Map<PersonaId, Long>): ByteArray =
+        encodeV2(cutoffs.mapKeys { (persona, _) -> GrantSubject.Persona(persona) })
+
+    /**
+     * The persona cutoffs [bytes] hold, or `null` unless they are exactly what [encodePersonas]
+     * writes: a v2 list holding personas alone. A v1 list, a key, or an arm this build does not know
+     * is `null`, never a partial list.
+     */
+    fun decodePersonas(bytes: ByteArray): Map<PersonaId, Long>? {
+        if (bytes.size < HEADER_SIZE || bytes[MAGIC.size] != V2) return null
+        val cutoffs = decode(bytes) ?: return null
+        return cutoffs.entries.associate { (subject, cutoff) -> ((subject as? GrantSubject.Persona) ?: return null).persona to cutoff }
+    }
+
     private fun encodeV1(cutoffs: Map<DidKey, Long>): ByteArray {
         val out = ByteArray(HEADER_SIZE + cutoffs.size * V1_ENTRY_SIZE)
         MAGIC.copyInto(out)

@@ -46,7 +46,7 @@ class PersonaCacheDelegationPinTest {
     fun aPinnedPersonKeepsItsRevocationsFromAnyone() = runTest {
         val h = person()
         val unpinned = PersonaCache.inMemory(bound = 8, scheme)
-        val pinned = PersonaCache.inMemory(bound = 8, scheme).apply { recordDelegationFrom(h.persona, NOT_AFTER) }
+        val pinned = PersonaCache.inMemory(bound = 8, scheme).apply { recordDelegationFrom(h.persona, NOT_AFTER, NOW) }
         val news = listOf(h.inception, h.oa, h.ob, h.revokeB)
         val without = unpinned.merge(h.persona, news, presenterAdmitted = false, now = NOW)
         val with = assertNotNull(pinned.merge(h.persona, news, presenterAdmitted = false, now = NOW), "the pin starts the entry")
@@ -61,7 +61,7 @@ class PersonaCacheDelegationPinTest {
     fun aPinKeepsTheNewsAndNeverTheRest() = runTest {
         // An endorsement no revocation names is not news: the person's full graph never takes space here.
         val h = person()
-        val cache = PersonaCache.inMemory(bound = 8, scheme).apply { recordDelegationFrom(h.persona, NOT_AFTER) }
+        val cache = PersonaCache.inMemory(bound = 8, scheme).apply { recordDelegationFrom(h.persona, NOT_AFTER, NOW) }
         val merge = assertNotNull(cache.merge(h.persona, listOf(h.inception, h.oa), presenterAdmitted = false, now = NOW))
         assertAll(
             { assertEquals(listOf(h.inception.hash), merge.graph.statements.map { it.hash }, "the inception alone is stored") },
@@ -73,8 +73,8 @@ class PersonaCacheDelegationPinTest {
     fun aPinLapsesOnceTheDelegationHasRunOutByTheSkewAllowance() = runTest {
         val h = person()
         val news = listOf(h.inception, h.oa, h.ob, h.revokeB)
-        val atTheEdge = PersonaCache.inMemory(bound = 8, scheme).apply { recordDelegationFrom(h.persona, NOT_AFTER) }
-        val past = PersonaCache.inMemory(bound = 8, scheme).apply { recordDelegationFrom(h.persona, NOT_AFTER) }
+        val atTheEdge = PersonaCache.inMemory(bound = 8, scheme).apply { recordDelegationFrom(h.persona, NOT_AFTER, NOW) }
+        val past = PersonaCache.inMemory(bound = 8, scheme).apply { recordDelegationFrom(h.persona, NOT_AFTER, NOW) }
         val kept = atTheEdge.merge(h.persona, news, presenterAdmitted = false, now = NOT_AFTER + GrantTrust.CLOCK_SKEW_ALLOWANCE_MILLIS - 1)
         val lapsed = past.merge(h.persona, news, presenterAdmitted = false, now = NOT_AFTER + GrantTrust.CLOCK_SKEW_ALLOWANCE_MILLIS)
         assertAll(
@@ -93,15 +93,15 @@ class PersonaCacheDelegationPinTest {
         val passOnly = PersonaCache.inMemory(bound = 8, scheme).apply { recordPassIssuedTo(h.persona, NOT_AFTER) }
         val passThenDelegation = PersonaCache.inMemory(bound = 8, scheme).apply {
             recordPassIssuedTo(h.persona, NOT_AFTER)
-            recordDelegationFrom(h.persona, later)
+            recordDelegationFrom(h.persona, later, NOW)
         }
         val delegationThenPass = PersonaCache.inMemory(bound = 8, scheme).apply {
-            recordDelegationFrom(h.persona, later)
+            recordDelegationFrom(h.persona, later, NOW)
             recordPassIssuedTo(h.persona, NOT_AFTER)
         }
         val laterPassThenEarlierDelegation = PersonaCache.inMemory(bound = 8, scheme).apply {
             recordPassIssuedTo(h.persona, later)
-            recordDelegationFrom(h.persona, NOT_AFTER)
+            recordDelegationFrom(h.persona, NOT_AFTER, NOW)
         }
         val lapsed = passOnly.merge(h.persona, news, presenterAdmitted = false, now = now)
         val keptA = passThenDelegation.merge(h.persona, news, presenterAdmitted = false, now = now)
@@ -119,8 +119,8 @@ class PersonaCacheDelegationPinTest {
     fun aDelegationWithNoExpiryCountsAgainstTheCap() = runTest {
         // The cap counts entries, so each pinned person gets one: its inception, with no news that pins it.
         val h = person()
-        val short = PersonaCache.inMemory(bound = 8, scheme, revocationCap = 1).apply { recordDelegationFrom(h.persona, NOT_AFTER) }
-        val forGood = PersonaCache.inMemory(bound = 8, scheme, revocationCap = 1).apply { recordDelegationFrom(h.persona, Grant.NO_EXPIRY) }
+        val short = PersonaCache.inMemory(bound = 8, scheme, revocationCap = 1).apply { recordDelegationFrom(h.persona, NOT_AFTER, NOW) }
+        val forGood = PersonaCache.inMemory(bound = 8, scheme, revocationCap = 1).apply { recordDelegationFrom(h.persona, Grant.NO_EXPIRY, NOW) }
         assertNotNull(short.merge(h.persona, listOf(h.inception), presenterAdmitted = false, now = NOW), "rig: the short pin starts an entry")
         assertNotNull(forGood.merge(h.persona, listOf(h.inception), presenterAdmitted = false, now = NOW), "rig: so does the one with no expiry")
         assertAll(
@@ -133,7 +133,7 @@ class PersonaCacheDelegationPinTest {
     fun aPinSurvivesReopeningTheStore() = runTest {
         val h = person()
         val store = InMemoryDurableStore()
-        PersonaCache.open(store, bound = 8, scheme).recordDelegationFrom(h.persona, NOT_AFTER)
+        PersonaCache.open(store, bound = 8, scheme).recordDelegationFrom(h.persona, NOT_AFTER, NOW)
         val reopened = PersonaCache.open(store, bound = 8, scheme)
         val fresh = PersonaCache.open(InMemoryDurableStore(), bound = 8, scheme)
         val news = listOf(h.inception, h.oa, h.ob, h.revokeB)
@@ -144,6 +144,35 @@ class PersonaCacheDelegationPinTest {
             { assertNull(none, "control: an empty store holds none") },
         )
     }
+
+    @Test
+    fun aPinPrunesThePinsThatHaveRunOutAndRecordsNoneThatHas() = runTest {
+        // The review of #4272: under open intake every valid delegation pins its person, and only a merge
+        // pruned the records. Each pin now prunes too, at the time it is told, and a pin already run out
+        // is not recorded.
+        val h = person()
+        val other = incept(21).persona
+        val third = incept(31).persona
+        val store = InMemoryDurableStore()
+        val cache = PersonaCache.open(store, bound = 8, scheme)
+        cache.recordDelegationFrom(other, NOT_AFTER, NOW)
+        cache.recordPassIssuedTo(third, NOT_AFTER)
+        val both = pinned(store)
+        val later = NOT_AFTER + GrantTrust.CLOCK_SKEW_ALLOWANCE_MILLIS
+        cache.recordDelegationFrom(h.persona, later + 3_600_000L, later)
+        val pruned = pinned(store)
+        cache.recordDelegationFrom(incept(41).persona, NOT_AFTER, later)
+        val notRecorded = pinned(store)
+        assertAll(
+            { assertEquals(setOf(other, third), both, "rig: a delegation pin and a pass pin, both live") },
+            { assertEquals(setOf(h.persona), pruned, "both run out by the allowance: pruned by the next pin") },
+            { assertEquals(setOf(h.persona), notRecorded, "a pin already run out is not recorded") },
+        )
+    }
+
+    /** The personas pinned in [store]'s written cache. */
+    private suspend fun pinned(store: InMemoryDurableStore): Set<PersonaId> =
+        assertNotNull(PersonaCacheLayout.decode(assertNotNull(store.read(PersonaCache.DEFAULT_STORE_KEY)))).passes.keys
 
     private companion object {
         const val NOW = 1_700_000_000_000L
