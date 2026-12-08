@@ -169,6 +169,17 @@ class DelegationTest {
     }
 
     @Test
+    fun anEncodedSurrogateDoesNotDecode() {
+        // U+D7FF, the last code point before the surrogates, is ED 9F BF; ED A0 80 would be U+D800.
+        val lastBeforeSurrogates = scopeArm(byteArrayOf(0x03, 0xed.toByte(), 0x9f.toByte(), 0xbf.toByte()))
+        val encodedSurrogate = scopeArm(byteArrayOf(0x03, 0xed.toByte(), 0xa0.toByte(), 0x80.toByte()))
+        assertAll(
+            { assertEquals(setOf(DelegatedScope("\uD7FF")), Delegation.decode(wireOf(scope = lastBeforeSurrogates))?.scopes, "control: ED 9F BF") },
+            { assertNull(Delegation.decode(wireOf(scope = encodedSurrogate)), "ED A0 80, an encoded surrogate") },
+        )
+    }
+
+    @Test
     fun anAppCannotMintAReservedScope() {
         assertAll(
             { assertFailsWith<IllegalArgumentException>("kuilt/delegate") { DelegatedScope("kuilt/delegate") } },
@@ -187,6 +198,20 @@ class DelegationTest {
             { assertEquals(setOf(READ), decoded.scopes, "scopes holds the app's alone") },
             { assertEquals(listOf("board:read", "kuilt/delegate"), decoded.allScopes.map { it.value }, "the reserved one is kept") },
             { assertContentEquals(wire, decoded.wire, "and signed: the wire is kept as it came") },
+        )
+    }
+
+    @Test
+    fun aReservedScopeCountsTowardTheCap() {
+        // kuilt/delegate (0x6b…) sorts before every s-name (0x73…).
+        val reserved = entry("kuilt/delegate")
+        val sixtyFour = scopeArm(reserved, *Array(63) { entry("s%02d".format2(it)) })
+        val sixtyFive = scopeArm(reserved, *Array(64) { entry("s%02d".format2(it)) })
+        val decoded = assertNotNull(Delegation.decode(wireOf(scope = sixtyFour)), "control: one reserved and 63 app scopes decode")
+        assertAll(
+            { assertEquals(63, decoded.scopes.size, "control: the app's scopes") },
+            { assertEquals(64, decoded.allScopes.size, "control: every scope on the wire") },
+            { assertNull(Delegation.decode(wireOf(scope = sixtyFive)), "one reserved and 64 app scopes are 65") },
         )
     }
 
