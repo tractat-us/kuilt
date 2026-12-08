@@ -984,7 +984,7 @@ internal suspend fun samplePersonaGrantTrust() {
     val now = 1_700_000_000_000L
 
     // The host's cache holds its own persona and every guest it admitted, and answers who speaks for each.
-    val cache = PersonaCache.inMemory(bound = 500, KeyScheme.P256)
+    val cache = PersonaCache.inMemory(bound = 500)
     cache.merge(host.persona, listOf(host), presenterAdmitted = true, now = now)
     cache.merge(guest.persona, listOf(guest), presenterAdmitted = true, now = now)
     val trust = GrantTrust(GrantHost.Persona(host.persona), RevocationList.inMemory(), cache)
@@ -1216,7 +1216,7 @@ internal suspend fun samplePersonaWrites(durable: DurableStore, keys: DeviceKeyS
 ```kotlin
 internal suspend fun samplePersonaCache(store: DurableStore, persona: PersonaId, presented: List<ByteArray>, key: DidKey, admitted: Boolean, now: Long, passNotAfter: Long): Boolean {
     // One cache per host, kept across restarts; at most 500 personas beyond the ones it never evicts.
-    val cache = PersonaCache.open(store, bound = 500, KeyScheme.P256)
+    val cache = PersonaCache.open(store, bound = 500)
 
     // A joiner presents the persona it acts as and its statements. Admitted, they are cached; refused,
     // only the revocations and retirements that stand reach a persona already cached.
