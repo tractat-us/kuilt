@@ -308,6 +308,13 @@ public final class us/tractat/kuilt/identity/DelegationVerdict$SignerNotValid : 
 	public fun toString ()Ljava/lang/String;
 }
 
+public final class us/tractat/kuilt/identity/DelegationVerdict$TooLarge : us/tractat/kuilt/identity/DelegationVerdict {
+	public static final field INSTANCE Lus/tractat/kuilt/identity/DelegationVerdict$TooLarge;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
 public final class us/tractat/kuilt/identity/DelegationVerdict$Unrevocable : us/tractat/kuilt/identity/DelegationVerdict {
 	public static final field INSTANCE Lus/tractat/kuilt/identity/DelegationVerdict$Unrevocable;
 	public fun equals (Ljava/lang/Object;)Z

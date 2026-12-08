@@ -258,6 +258,12 @@ sealed interface us.tractat.kuilt.identity/DelegationVerdict { // us.tractat.kui
         final fun toString(): kotlin/String // us.tractat.kuilt.identity/DelegationVerdict.SignerNotValid.toString|toString(){}[0]
     }
 
+    final object TooLarge : us.tractat.kuilt.identity/DelegationVerdict { // us.tractat.kuilt.identity/DelegationVerdict.TooLarge|null[0]
+        final fun equals(kotlin/Any?): kotlin/Boolean // us.tractat.kuilt.identity/DelegationVerdict.TooLarge.equals|equals(kotlin.Any?){}[0]
+        final fun hashCode(): kotlin/Int // us.tractat.kuilt.identity/DelegationVerdict.TooLarge.hashCode|hashCode(){}[0]
+        final fun toString(): kotlin/String // us.tractat.kuilt.identity/DelegationVerdict.TooLarge.toString|toString(){}[0]
+    }
+
     final object Unrevocable : us.tractat.kuilt.identity/DelegationVerdict { // us.tractat.kuilt.identity/DelegationVerdict.Unrevocable|null[0]
         final fun equals(kotlin/Any?): kotlin/Boolean // us.tractat.kuilt.identity/DelegationVerdict.Unrevocable.equals|equals(kotlin.Any?){}[0]
         final fun hashCode(): kotlin/Int // us.tractat.kuilt.identity/DelegationVerdict.Unrevocable.hashCode|hashCode(){}[0]
