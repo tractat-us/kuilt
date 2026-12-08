@@ -1129,16 +1129,30 @@ starts with `kuilt/`. That namespace is kuilt's, and only kuilt's own API mints 
 format, so a build that meets a reserved scope it does not know can ignore it: it then honours less
 than the delegation allows, never more. `Delegation.scopes` returns the app's scopes alone.
 
-**Signer.** Any key valid for the person persona now, trusted or ordinary (*my call*). A delegation
-lets the agent act for the person, which the signing device can already do itself, so it gives a
-stolen ordinary device no power it lacked (Decided 19). Like a persona pass (§ Rooms), it counts
-only while its signer is valid now. Revoking a device therefore cuts every delegation that device
-signed, and the person's other devices re-sign the ones they mean to keep.
+**Signer.** Any key valid for the person persona now, trusted or ordinary (*my call*). This reads
+Decided 19 as drawing its line between two kinds of signature, and it needs no amendment on that
+reading. Endorsing and revoking are statements that **change the persona's graph**, so they take
+a trusted key (rule 2). Everything else a device signs in the persona's name is an **act the graph
+judges**: a room proof, and a persona pass, which any valid key of a hosting device signs (§ Rooms,
+Decided 22). A delegation, and the published list under *The cut-off*, are acts of the second
+kind. Neither enters the graph, neither changes whether any key is valid, and each counts only
+while its signer is valid now, as a persona pass does. So a stolen ordinary device still "can do
+nothing to the persona": its delegations lend the agent only what the device could already do in
+the person's name, and they die with the device's revocation wherever that is heard. Revoking a
+device therefore cuts every delegation it signed, and the person's other devices re-sign the ones
+they mean to keep. If Decided 19's "can only act in rooms" is meant narrowly, the change is one
+line: verdict 3 asks for a trusted key, and an ordinary device (often the phone the person is
+holding) can no longer delegate.
 
-**Crypto agility.** A delegation is a `Grant` layout, so § Crypto agility A3 governs it: a trailing
-64-byte signature, and a post-quantum delegation is a new layout version at the cutover that ends
-P-256 passes. Its key fields are read through `StatementCodec.keyOrNull`, so A1's lead-byte rule
-and its typed `UnsupportedAlgorithm` reason apply as they do to every key field.
+**Crypto agility.** A delegation is an exchange format, a `Grant` layout, so § Crypto agility A3
+governs it: a trailing 64-byte signature, and a post-quantum delegation is a new layout version at
+the cutover that ends P-256 passes. A1 does not reach it: A1's typed `UnsupportedAlgorithm` reason
+comes from `PersonaStatementCodec`'s readers, which only persona statements use. `Delegation.decode`
+reads its key field as `Grant.decode` does, through `StatementCodec.keyOrNull`, which answers
+`null` for any lead byte but `0x02` or `0x03` and gives no reason. So a delegation signed by a key
+this build cannot read decodes to `null`, like any malformed one. That is enough, because the key
+inside a delegation never outlives its layout version: a new algorithm arrives with a new version,
+which this build refuses as a whole.
 
 ### What a verifier checks
 
