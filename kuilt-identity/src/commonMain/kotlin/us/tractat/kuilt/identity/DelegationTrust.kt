@@ -65,15 +65,19 @@ public sealed interface DelegationVerdict {
      */
     public data object WrongSubject : DelegationVerdict
 
-    /** Stub (#4260). */
+    /**
+     * Revoked by its person: [Delegation.issuedAt] is before the cutoff this verifier heard from the
+     * person for the agent ([PersonaCache.hear]). A delegation to the same agent issued at or after the
+     * cutoff is not revoked by it, so the person can delegate again.
+     */
     public data object Revoked : DelegationVerdict
 
     /**
      * Long-lived, and this verifier has not heard the person: its lifetime, from [Delegation.issuedAt]
      * to [Delegation.notAfter], is more than [Delegation.MAX_UNHEARD_LIFETIME_MILLIS], and no device of
-     * the person has shown this verifier the person's revocations. A revocation could never reach a
-     * verifier that has not heard the person, so a delegation that outlives the ceiling is not honoured
-     * there. A [Delegation.notAfter] of [Grant.NO_EXPIRY] is long-lived, and so is one a millisecond
+     * the person has shown this verifier the person's revocations ([PersonaCache.hear]). A revocation
+     * could never reach a verifier that has not heard the person, so a delegation that outlives the
+     * ceiling is not honoured there. A list the agent shows does not make its person heard. A [Delegation.notAfter] of [Grant.NO_EXPIRY] is long-lived, and so is one a millisecond
      * short of it: the lifetime decides, not the sentinel.
      */
     public data object Unrevocable : DelegationVerdict
@@ -98,8 +102,7 @@ public sealed interface DelegationVerdict {
  * speaks for her now, to the persona whose key the assistant proved, in date, holding those scopes.
  *
  * [verify] answers with the first check that fails, in this order. The numbers are the personas
- * spec's (§ *Phase 3*, *What a verifier checks*), which keeps 6 for a check that waits on revocation
- * lists being heard. Before any of them, before a signature is checked:
+ * spec's (§ *Phase 3*, *What a verifier checks*). Before any of them, before a signature is checked:
  *
  * - [DelegationVerdict.TooLarge]: either persona's presented statements come to more than
  *   [DeviceProofGate.MAX_PRESENTED_BYTES] of wire, or one of them carries other than one signature.
@@ -114,11 +117,11 @@ public sealed interface DelegationVerdict {
  * 4. [DelegationVerdict.BadSignature]: the signature is not the signer's over these terms.
  * 5. [DelegationVerdict.WrongSubject]: the presenter is not a [GrantPresenter.PersonaKey] presenting
  *    as the agent persona with a key valid now in the agent persona's judged graph.
- * 6. Not checked yet: a delegation issued before a cutoff its person published. No published list is
- *    heard in this build.
+ * 6. [DelegationVerdict.Revoked]: [Delegation.issuedAt] is before the cutoff [personas] heard from the
+ *    person for the agent ([PersonaCache.hear]), whoever carried the list.
  * 7. [DelegationVerdict.Unrevocable]: the delegation lives longer than
- *    [Delegation.MAX_UNHEARD_LIFETIME_MILLIS], and this verifier has not heard the person. Nothing is
- *    heard yet, so every long-lived delegation is refused here.
+ *    [Delegation.MAX_UNHEARD_LIFETIME_MILLIS], and [personas] has not heard the person: no device of the
+ *    person has shown it a list it read. A list the agent carried does not count.
  * 8. [DelegationVerdict.NotYetValid]: [Delegation.issuedAt] is more than
  *    [GrantTrust.CLOCK_SKEW_ALLOWANCE_MILLIS] past `now`, the allowance [GrantTrust] gives a pass.
  * 9. [DelegationVerdict.Expired]: `now` is at or past [Delegation.notAfter].
@@ -140,15 +143,16 @@ public sealed interface DelegationVerdict {
  * when the presenter leaves it out. The judged graphs are dropped after the call.
  *
  * **It writes nothing.** Like [GrantTrust], [verify] reads no clock and keeps no state: it reads
- * [personas] as it is at the call, so a revocation that lands between two checks refuses the second,
- * and nothing presented is cached by judging it. After a [DelegationVerdict.Valid] verdict, pin the
- * person in [personas] with [PersonaCache.recordDelegationFrom] and the delegation's
- * [notAfter][Delegation.notAfter], so that news about the person merged later is kept while the
- * delegation may come back. Whether the agent persona is cached is the app's call, as with
- * [DeviceProofGate].
+ * [personas], and what it heard, as they are at the call, so a revocation that lands between two
+ * checks refuses the second, and nothing presented is cached by judging it. After a
+ * [DelegationVerdict.Valid] verdict the app acts on, pin the person in [personas] with
+ * [PersonaCache.recordDelegationFrom] and the delegation's [notAfter][Delegation.notAfter], so that
+ * news about the person merged later, and what was heard of it, is kept while the delegation may come
+ * back. Whether the agent persona is cached is the app's call, as with [DeviceProofGate].
  *
  * @property personas The verifier's own [PersonaCache], read on every [verify] for what it already
- *   knows of either persona: a revocation, or a retirement's tombstone.
+ *   knows of either persona: a revocation, a retirement's tombstone, and what it heard of the person's
+ *   published revocations.
  * @param scheme The scheme signatures are checked in, the same as [personas]'. The constructor
  *   without one checks in [KeyScheme.P256].
  * @sample us.tractat.kuilt.identity.sampleDelegationTrust
@@ -199,9 +203,8 @@ public class DelegationTrust internal constructor(
             personGraph?.isValid(delegation.issuer.signer) != true -> DelegationVerdict.SignerNotValid
             !delegation.isSignedByIssuer(scheme) -> DelegationVerdict.BadSignature
             !presentsAsAgent(delegation.subject.persona, presenter, agentStatements) -> DelegationVerdict.WrongSubject
-            // Verdict 6, a delegation issued before a cutoff the person published, slots in here once
-            // revocation lists are heard (#4260).
-            delegation.isLongLived && !hasHeard(person) -> DelegationVerdict.Unrevocable
+            delegation.isRevokedBy(personas.cutoffHeard(person, delegation.subject.persona)) -> DelegationVerdict.Revoked
+            delegation.isLongLived && !personas.hasHeard(person) -> DelegationVerdict.Unrevocable
             isPostDated(delegation.issuedAt, now) -> DelegationVerdict.NotYetValid
             delegation.isExpiredAt(now) -> DelegationVerdict.Expired
             !delegation.scopes.containsAll(scopes) -> DelegationVerdict.NotDelegated
@@ -233,13 +236,8 @@ public class DelegationTrust internal constructor(
             presenter.persona == agent &&
             judged(agent, presented)?.isValid(presenter.key) == true
 
-    /**
-     * Whether this verifier has heard [person]: a device that proved a key valid for it showed this
-     * verifier its published revocations. Nothing is heard until published lists are (#4260), so no
-     * person is, and every long-lived delegation is [DelegationVerdict.Unrevocable].
-     */
-    @Suppress("UNUSED_PARAMETER")
-    private fun hasHeard(person: PersonaId): Boolean = false
+    /** Whether [cutoff], the one heard for this delegation's person and agent, voids it: issued before it. */
+    private fun Delegation.isRevokedBy(cutoff: Long?): Boolean = cutoff != null && issuedAt < cutoff
 
     private fun Delegation.isExpiredAt(now: Long): Boolean = notAfter != Grant.NO_EXPIRY && now >= notAfter
 }
@@ -250,6 +248,6 @@ public class DelegationTrust internal constructor(
  * so a minimal proof sends, one signature per copy; each extra one is one more a merge may check, up
  * to 65,535 a copy.
  */
-private fun isTooLarge(presented: Collection<PersonaStatement>, budgetBytes: Int): Boolean =
+internal fun isTooLarge(presented: Collection<PersonaStatement>, budgetBytes: Int): Boolean =
     presented.sumOf { it.wire.size.toLong() } > budgetBytes ||
         presented.any { it.signatures.size != 1 }

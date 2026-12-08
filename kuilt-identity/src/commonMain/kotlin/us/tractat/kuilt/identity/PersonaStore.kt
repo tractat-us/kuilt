@@ -696,7 +696,8 @@ public class PersonaStore private constructor(
      * more than [Delegation.MAX_UNHEARD_LIFETIME_MILLIS] after now, [Grant.NO_EXPIRY] and anything just
      * short of it included, is [Refused][DelegationOutcome.Refused] before the approver is asked, and
      * so is one whose expiry is not after now. A delegation that short is honoured for no longer than
-     * its own expiry, wherever it goes, whether or not its person's revocations reach there.
+     * its own expiry, wherever it goes, whether or not its person's revocations reach there. A longer
+     * one is [delegateUntilRevoked]'s.
      *
      * Refused before the approver is asked, too, when [by] does not speak for the person in its graph
      * as this device holds it, or the person is retired. Any key that speaks for the person may sign,
@@ -731,10 +732,46 @@ public class PersonaStore private constructor(
         request: DelegationRequest,
         clock: Clock = Clock.System,
         approver: DelegationApprover,
+    ): DelegationOutcome = sign(by, request, clock, approver, longLived = false)
+
+    /**
+     * [delegate], for a delegation that lives until the person revokes it: the only call that signs one
+     * longer than [Delegation.MAX_UNHEARD_LIFETIME_MILLIS], [Grant.NO_EXPIRY] included. Ask for one
+     * with a [DelegationRequest] whose [notAfter][DelegationRequest.notAfter] is [Grant.NO_EXPIRY]; the
+     * approver may grant a shorter time, and kuilt signs what it grants.
+     *
+     * It is [delegate] in every other way: the approver is asked every time, and nothing is signed
+     * without its yes; [by] must speak for the person, which must not be retired; the delegation is
+     * dated when the approver has answered, and kept with the person.
+     *
+     * **Where it is honoured.** A long-lived delegation counts only at a verifier that has heard the
+     * person ([PersonaCache.hear]): one of the person's devices showed it the person's revocation list.
+     * Elsewhere it is [Unrevocable][DelegationVerdict.Unrevocable], since a revocation could never reach
+     * there. So publish the list ([publishRevocations]) to every verifier the agent will use, before
+     * the agent needs it there. To end it, [revokeAgent], then publish again.
+     *
+     * @throws IllegalArgumentException when this device does not hold [request]'s person.
+     * @throws IllegalStateException as [delegate] does.
+     * @sample us.tractat.kuilt.identity.sampleDelegateUntilRevoked
+     */
+    public suspend fun delegateUntilRevoked(
+        by: PersonaDeviceKey,
+        request: DelegationRequest,
+        clock: Clock = Clock.System,
+        approver: DelegationApprover,
+    ): DelegationOutcome = sign(by, request, clock, approver, longLived = true)
+
+    /** [delegate] and [delegateUntilRevoked]: a lifetime past the ceiling only when [longLived]. */
+    private suspend fun sign(
+        by: PersonaDeviceKey,
+        request: DelegationRequest,
+        clock: Clock,
+        approver: DelegationApprover,
+        longLived: Boolean,
     ): DelegationOutcome {
         val person = request.person
         val asked = requireNotNull(state.value.held(person)) { "this device does not hold persona ${person.value}" }
-        refusalToSign(asked.graph, by, request.notAfter, clock.millis())?.let { return DelegationOutcome.Refused(it) }
+        refusalToSign(asked.graph, by, request.notAfter, clock.millis(), longLived)?.let { return DelegationOutcome.Refused(it) }
         val answer = approver.answer(request) ?: return DelegationOutcome.Declined
         check(request.scopes.containsAll(answer.scopes)) {
             "the approver granted scopes the request did not ask for: ${(answer.scopes - request.scopes).map { it.value }}"
@@ -742,24 +779,15 @@ public class PersonaStore private constructor(
         check(answer.notAfter <= request.notAfter) { "the approver granted until ${answer.notAfter}, later than the ${request.notAfter} asked for" }
         val signedAt = clock.millis()
         val answered = state.value.held(person) ?: return forgottenWhileAsked(person)
-        refusalToSign(answered.graph, by, answer.notAfter, signedAt)?.let { return DelegationOutcome.Refused(it) }
+        refusalToSign(answered.graph, by, answer.notAfter, signedAt, longLived)?.let { return DelegationOutcome.Refused(it) }
         val delegation = Delegation.issue(by, GrantAuthority.Persona(person, by.id), GrantSubject.Persona(request.agent), answer.scopes, signedAt, answer.notAfter)
         return change { current ->
             val entry = current.held(person) ?: return@change current to forgottenWhileAsked(person)
             // Signed outside the lock: a retirement or revocation kept meanwhile voids what was signed.
-            refusalToSign(entry.graph, by, answer.notAfter, signedAt)?.let { return@change current to DelegationOutcome.Refused(it) }
+            refusalToSign(entry.graph, by, answer.notAfter, signedAt, longLived)?.let { return@change current to DelegationOutcome.Refused(it) }
             current.with(entry.copy(delegations = entry.delegations + delegation)) to DelegationOutcome.Delegated(delegation)
         }
     }
-
-    /** Stub (#4260): signs nothing yet. */
-    @Suppress("UNUSED_PARAMETER")
-    public suspend fun delegateUntilRevoked(
-        by: PersonaDeviceKey,
-        request: DelegationRequest,
-        clock: Clock = Clock.System,
-        approver: DelegationApprover,
-    ): DelegationOutcome = DelegationOutcome.Refused("not yet")
 
     /**
      * The delegations this device signed for [persona] through [delegate], oldest first, expired ones
@@ -816,7 +844,7 @@ public class PersonaStore private constructor(
      * [person]'s delegation revocation list, signed by [by]: what the app carries to every verifier that
      * checks [person]'s delegations, which takes it with [PersonaCache.hear]. Send it after each
      * [revokeAgent], and whenever the app likes: an empty list says "my revocations reach you", which a
-     * verifier needs before it honours a delegation that outlives [Delegation.MAX_UNHEARD_LIFETIME_MILLIS].
+     * verifier needs before it honours a delegation from [delegateUntilRevoked].
      *
      * It holds every cutoff in [agentCutoffs] but those that can no longer matter: an agent's cutoff is
      * left out once this store gave the agent at least one delegation before it, and every such
@@ -851,14 +879,17 @@ public class PersonaStore private constructor(
         return list
     }
 
-    /** Why [by] may not sign a delegation in [graph]'s persona until [notAfter], at [now]; `null` when it may. */
-    private fun refusalToSign(graph: PersonaGraph, by: PersonaDeviceKey, notAfter: Long, now: Long): String? = when {
+    /**
+     * Why [by] may not sign a delegation in [graph]'s persona until [notAfter], at [now], one past the
+     * ceiling only when [longLived]; `null` when it may.
+     */
+    private fun refusalToSign(graph: PersonaGraph, by: PersonaDeviceKey, notAfter: Long, now: Long, longLived: Boolean): String? = when {
         graph.isRetired -> "persona ${graph.persona.value} is retired"
         !graph.isValid(by.id) -> "${by.id.value} does not speak for persona ${graph.persona.value}"
         notAfter <= now -> "a delegation until $notAfter would have run out already: it is $now"
         // notAfter > now, so the true difference is in (0, 2^64), and its bits read as unsigned are it.
-        (notAfter - now).toULong() > Delegation.MAX_UNHEARD_LIFETIME_MILLIS.toULong() ->
-            "a delegation until $notAfter would live past ${Delegation.MAX_UNHEARD_LIFETIME_MILLIS} ms from $now; only a short one is signed"
+        !longLived && (notAfter - now).toULong() > Delegation.MAX_UNHEARD_LIFETIME_MILLIS.toULong() ->
+            "a delegation until $notAfter would live past ${Delegation.MAX_UNHEARD_LIFETIME_MILLIS} ms from $now; sign a long one with delegateUntilRevoked"
         else -> null
     }
 

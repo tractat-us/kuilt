@@ -56,6 +56,28 @@ internal suspend fun sampleDelegationTrust(
 }
 
 /** @suppress — sample only */
+internal suspend fun sampleDelegateUntilRevoked(personas: PersonaStore, me: StoredPersona, agent: PersonaId, origin: RequestOrigin): ByteArray? {
+    // A delegation with no expiry, for an agent the person means to keep: the only call that signs one, and
+    // still only through the approver. It counts only where the person has been heard (sampleHearRevocations).
+    val request = DelegationRequest(me.id, agent, setOf(DelegatedScope("board:write")), Grant.NO_EXPIRY, origin)
+    val outcome = personas.delegateUntilRevoked(me.key, request) { asked -> DelegationAnswer(asked.scopes, asked.notAfter) }
+    return (outcome as? DelegationOutcome.Delegated)?.delegation?.wire
+}
+
+/** @suppress — sample only */
+internal suspend fun sampleHearRevocations(personas: PersonaCache, listWire: ByteArray, personKey: DidKey, personWires: List<ByteArray>, now: Long): Boolean {
+    // The person's own page sent its list over a channel on which it proved personKey (a DeviceProofGate's
+    // Proven.key, say), never a key it only named.
+    val person = PublishedRevocations.decode(listWire)?.issuer?.persona ?: return false
+    val personStatements = personWires.mapNotNull(PersonaStatement::decode)
+    // What is heard lives beside the person's entry, so let the person's device in first, as at sign-in.
+    personas.merge(person, personStatements, presenterAdmitted = true, now = now)
+    // Carried by the person's own key, the list makes the person heard: its long-lived delegations count
+    // here from now on, and a revoked one is refused. An agent's copy still merges, but hears no one.
+    return personas.hear(listWire, GrantPresenter.PersonaKey(personKey, person), personStatements) == HearOutcome.Heard
+}
+
+/** @suppress — sample only */
 internal suspend fun samplePublishRevocations(personas: PersonaStore, me: StoredPersona, agent: PersonaId): ByteArray {
     // Every delegation this person gave the agent before now is void wherever this list is heard. The
     // cutoff is kept with the persona on this device, and only moves later.

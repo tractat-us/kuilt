@@ -233,15 +233,117 @@ public class PersonaCache private constructor(
      * by [GrantTrust.CLOCK_SKEW_ALLOWANCE_MILLIS] at a [merge]'s `now`. A delegation with no expiry
      * pins [person] for good, and counts against `revocationCap` as a pass with no expiry does.
      *
+     * [now] is the verifier's time in epoch milliseconds, on the clock it judges delegations by, read
+     * as [merge] reads its own: every pin record, a pass's included, that has run out by the allowance
+     * at [now] is dropped here, and a [notAfter] already run out at [now] is not recorded. The same
+     * warning holds: a wrong [now] prunes pin records for good.
+     *
+     * **Pin only the delegations you act on.** Anyone can mint a person and an agent that end in
+     * [DelegationVerdict.Valid], so a verifier with open intake that pinned every valid delegation
+     * would keep a record per stranger for as long as each delegation lives: up to
+     * [Delegation.MAX_UNHEARD_LIFETIME_MILLIS] for a short one, and for good for one with no expiry.
+     * Pin when the app lets the agent do something on the person's behalf, not on every check.
+     *
      * On a cache from [open], returns once the pin is written, and a write that throws leaves it
      * unrecorded, so calling again records and writes it.
      */
-    public suspend fun recordDelegationFrom(person: PersonaId, notAfter: Long, now: Long): Unit = pin(person, notAfter)
+    public suspend fun recordDelegationFrom(person: PersonaId, notAfter: Long, now: Long) {
+        changes.withLock {
+            val before = lock.withLock { state }
+            // Pruned as a merge prunes: under open intake every valid delegation pins its person, and a
+            // verifier that rarely merges would otherwise collect a record per person for good.
+            val live = before.passes.filterValues { !passHasRunOut(it, now) }
+            val held = live[person]
+            val recorded = when {
+                passHasRunOut(notAfter, now) -> live
+                held == null || notAfter > held -> live + (person to notAfter)
+                else -> live
+            }
+            if (recorded != before.passes) commitAlerting(before, State(before.entries, recorded, before.evicted, before.heard))
+        }
+    }
 
-    /** Stub (#4260): hears nothing yet. */
-    @Suppress("UNUSED_PARAMETER")
+    /**
+     * Takes a person's published revocation list ([PublishedRevocations], the bytes
+     * [PersonaStore.publishRevocations] signed) as this verifier's, so [DelegationTrust] reads it:
+     * a delegation the person gave an agent before that agent's cutoff is
+     * [Revoked][DelegationVerdict.Revoked], and once the person is **heard**, a delegation from it that
+     * outlives [Delegation.MAX_UNHEARD_LIFETIME_MILLIS] is no longer
+     * [Unrevocable][DelegationVerdict.Unrevocable].
+     *
+     * **Who makes the person heard.** [carrier] is who showed this verifier the list: a key it
+     * *proved* in this exchange, presenting as a persona, such as a joiner a room admitted or a device
+     * [DeviceProofGate.judgePersona] answered [PersonaVerdict.Proven] for. Pass `null` for a carrier
+     * that proved nothing. Only a carrier presenting as the list's own person, with a key valid for
+     * it, makes the person heard ([HearOutcome.Heard]). A list anyone else shows, the agent
+     * included, is still merged, since more cutoffs are always safe, but does not make the person
+     * heard ([HearOutcome.Merged]): otherwise an agent could carry an old, empty list to every
+     * verifier, and its revoked long-lived delegation would look revocable there. An empty list
+     * counts: it says "my revocations reach you".
+     *
+     * **What is merged.** The list counts only while its signer is valid for the person now, judged
+     * as [DelegationTrust] judges the person: this cache's graph of it, with [personStatements]
+     * (the person's statements that came with the list, its path to the signing key) merged on top,
+     * and nothing presented kept. Then each cutoff is merged, keeping the later of the one held and
+     * the one heard, so lists merge in any order and an old list cannot undo a newer one. A cutoff
+     * once merged stays, even if its signer is revoked later.
+     *
+     * **What is refused.** A list longer than [PublishedRevocations.MAX_BYTES], or [personStatements]
+     * past [DeviceProofGate.MAX_PRESENTED_BYTES] or with a copy carrying other than one signature, is
+     * read no further ([HearOutcome.TooLarge]). A list for a person this cache holds no entry for is
+     * dropped ([HearOutcome.NotCached]): the heard state lives beside the entry, and goes when it is
+     * evicted, which fails closed. So a verifier admits the person's device, or pins the person, before
+     * it hears the person: a server merges the statements of a person's device it proved and lets in
+     * with `presenterAdmitted = true`. A list whose signer is not valid, or whose signature is not its
+     * signer's, merges nothing. A list its signer signed that this build cannot read whole, because a
+     * later build wrote an arm this one does not know, merges nothing and makes the person **not**
+     * heard from then on ([HearOutcome.Unreadable]), whoever carried it, until a list this build reads
+     * comes from the person.
+     *
+     * On a cache from [open], returns once what changed is written, as [merge] does; a list that
+     * changes nothing writes nothing.
+     *
+     * @throws IllegalStateException when the cache's [KeyScheme] cannot run on this platform at all.
+     * @sample us.tractat.kuilt.identity.sampleHearRevocations
+     */
     public suspend fun hear(revocations: ByteArray, carrier: GrantPresenter.PersonaKey?, personStatements: Collection<PersonaStatement>): HearOutcome =
-        HearOutcome.NotCached
+        changes.withLock {
+            if (revocations.size > PublishedRevocations.MAX_BYTES || isTooLarge(personStatements, DeviceProofGate.MAX_PRESENTED_BYTES)) {
+                return@withLock HearOutcome.TooLarge
+            }
+            val read = PublishedRevocations.read(revocations) ?: return@withLock HearOutcome.Malformed
+            val person = read.issuer.persona
+            val before = lock.withLock { state }
+            val current = before.entries[person] ?: return@withLock HearOutcome.NotCached
+            val own = personStatements.ofPersona(person)
+            val judged = if (own.isEmpty()) current else current.merge(own, scheme).graph
+            if (!judged.isValid(read.issuer.signer)) return@withLock HearOutcome.SignerNotValid
+            if (!read.isSignedByIssuer(scheme)) return@withLock HearOutcome.BadSignature
+            val held = before.heard[person] ?: HeardState(isHeard = false, cutoffs = emptyMap())
+            val cutoffs = read.cutoffs
+            val (next, outcome) = if (cutoffs == null) {
+                held.copy(isHeard = false) to HearOutcome.Unreadable
+            } else {
+                val proven = carrier != null && carrier.persona == person && judged.isValid(carrier.key)
+                val merged = held.copy(isHeard = held.isHeard || proven, cutoffs = held.cutoffs.laterOf(cutoffs))
+                merged to if (proven) HearOutcome.Heard else HearOutcome.Merged
+            }
+            if (next != held) {
+                // A record that says nothing (not heard, no cutoffs) is no record.
+                val heard = if (!next.isHeard && next.cutoffs.isEmpty()) before.heard - person else before.heard + (person to next)
+                commit(State(before.entries, before.passes, before.evicted, heard))
+            }
+            outcome
+        }
+
+    /**
+     * Whether this cache has heard [person]: a device of it showed this cache a list it read, and no
+     * unreadable list since. `false` when [person] is not cached.
+     */
+    internal fun hasHeard(person: PersonaId): Boolean = lock.withLock { state.heard[person]?.isHeard == true }
+
+    /** The latest cutoff heard from [person] for [agent], or `null` when none was. */
+    internal fun cutoffHeard(person: PersonaId, agent: PersonaId): Long? = lock.withLock { state.heard[person]?.cutoffs?.get(agent) }
 
     /** Pins [persona] until [notAfter], unless it is already pinned at least as long. */
     private suspend fun pin(persona: PersonaId, notAfter: Long) {
@@ -496,6 +598,13 @@ private fun PersonaGraph.invalidatesAKey(): Boolean {
  */
 private fun pinnedForGood(entries: Map<PersonaId, PersonaGraph>, passes: Map<PersonaId, Long>): Int =
     entries.count { (persona, graph) -> graph.isRetired || graph.invalidatesAKey() || passes[persona] == Grant.NO_EXPIRY }
+
+/** [this] with each of [heard]'s cutoffs, keeping the later of two for one agent. */
+private fun Map<PersonaId, Long>.laterOf(heard: Map<PersonaId, Long>): Map<PersonaId, Long> {
+    val out = LinkedHashMap(this)
+    heard.forEach { (agent, cutoff) -> if ((out[agent] ?: Long.MIN_VALUE) < cutoff) out[agent] = cutoff }
+    return out
+}
 
 /** The statements among [this] about [persona]. */
 private fun Collection<PersonaStatement>.ofPersona(persona: PersonaId): List<PersonaScopedStatement> =

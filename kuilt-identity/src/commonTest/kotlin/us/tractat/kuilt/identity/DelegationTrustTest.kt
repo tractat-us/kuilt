@@ -244,7 +244,7 @@ class DelegationTrustTest {
 
     @Test
     fun aNotAfterOneMillisecondShortOfNoExpiryIsUnrevocable() = runTest {
-        // Nothing is heard yet, so every long-lived delegation is refused. The lifetime decides, not the sentinel.
+        // The person is not heard here, so every long-lived delegation is refused. The lifetime decides, not the sentinel.
         val w = world()
         val atCeiling = w.delegation(notAfter = ISSUED_AT + Delegation.MAX_UNHEARD_LIFETIME_MILLIS)
         val pastCeiling = w.delegation(notAfter = ISSUED_AT + Delegation.MAX_UNHEARD_LIFETIME_MILLIS + 1)

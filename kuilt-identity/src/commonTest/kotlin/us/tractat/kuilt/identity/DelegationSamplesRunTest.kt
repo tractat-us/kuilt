@@ -124,6 +124,45 @@ class DelegationSamplesRunTest {
     }
 
     /**
+     * A long-lived delegation in a token, as bee's server meets it: refused while the server has not
+     * heard the person, good once the person's own page carried its list, refused again once the person
+     * revoked the agent and the page carried the new list. The agent carrying the list hears no one.
+     */
+    @Test
+    fun aLongLivedDelegationInATokenRuns(): TestResult = runTest {
+        val people = PersonaStore.open(InMemoryDurableStore(), InMemoryDeviceKeyStore())
+        val me = people.mint(Random(4262))
+        val agents = PersonaStore.open(InMemoryDurableStore(), InMemoryDeviceKeyStore())
+        val agent = agents.mint(Random(4263))
+        val origin = object : RequestOrigin {
+            override val description: String = "an agent"
+        }
+        val token = assertNotNull(sampleDelegateUntilRevoked(people, me, agent.id, origin), "the person delegated until revoked")
+        val personWires = assertNotNull(people.graph(me.id)).statements.map { it.wire }
+        val agentWires = assertNotNull(agents.graph(agent.id)).statements.map { it.wire }
+        val server = PersonaCache.inMemory(bound = 8)
+        val now = Clock.System.now().toEpochMilliseconds()
+
+        val unheard = sampleDelegationTrust(server, token, personWires, agentWires, agent.key.id, now)
+        val agentCarried = sampleHearRevocations(server, people.publishRevocations(me.id, me.key).wire, agent.key.id, personWires, now)
+        val stillUnheard = sampleDelegationTrust(server, token, personWires, agentWires, agent.key.id, now)
+        val heard = sampleHearRevocations(server, people.publishRevocations(me.id, me.key).wire, me.key.id, personWires, now)
+        val good = sampleDelegationTrust(server, token, personWires, agentWires, agent.key.id, now)
+        val revoked = sampleHearRevocations(server, samplePublishRevocations(people, me, agent.id), me.key.id, personWires, now)
+        val afterRevoking = sampleDelegationTrust(server, token, personWires, agentWires, agent.key.id, now)
+        assertAll(
+            { assertEquals(Grant.NO_EXPIRY, Delegation.decode(token)?.notAfter, "no expiry") },
+            { assertNull(unheard, "refused before the server heard the person") },
+            { assertFalse(agentCarried, "the agent's key carrying the list hears no one") },
+            { assertNull(stillUnheard, "still refused") },
+            { assertTrue(heard, "the person's own key carrying it") },
+            { assertEquals(me.id, good, "control: good once heard") },
+            { assertTrue(revoked, "the new list, from the person") },
+            { assertNull(afterRevoking, "refused once revoked") },
+        )
+    }
+
+    /**
      * The publishing sample: the bytes it returns are the person's list, signed by its device, naming
      * the agent with a cutoff past now, and the store keeps the cutoff.
      */
