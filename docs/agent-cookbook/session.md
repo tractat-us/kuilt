@@ -932,7 +932,7 @@ internal suspend fun sampleIssuePersonaGrant() {
 }
 ```
 
-**An agent acting for a person:** `Delegation` and `DelegatedScope`. Someone shows you bytes saying their AI assistant acts for a person, and you are reaching for a signed token of your own, or a "this bot belongs to" column in your app's records. A delegation is a person persona's signed word that an agent persona acts for it, holding the `DelegatedScope`s it may use. Scopes are app-named strings such as `board:write`: kuilt compares them and never reads them, and an app cannot mint one starting `kuilt/`. `Delegation.decode(wire)` reads one and answers `null` for a pass or anything malformed, and `Grant.decode` refuses a delegation the same way, so neither stands in for the other. `issuer` is the person, with the key that signed; `subject` is the agent. `isSignedByIssuer()` checks the signature alone: it does not check that the signing key is still valid for the person, or that the delegation has not been revoked or run out. No public call signs a delegation yet (#4258), so this covers reading one that another device issued.
+**An agent acting for a person:** `Delegation` and `DelegatedScope`. Someone shows you bytes saying their AI assistant acts for a person, and you are reaching for a signed token of your own, or a "this bot belongs to" column in your app's records. A delegation is a person persona's signed word that an agent persona acts for it, holding the `DelegatedScope`s it may use. Scopes are app-named strings such as `board:write`: kuilt compares them and never reads them, and an app cannot mint one starting `kuilt/`. `Delegation.decode(wire)` reads one and answers `null` for a pass or anything malformed, and `Grant.decode` refuses a delegation the same way, so neither stands in for the other. `issuer` is the person, with the key that signed; `subject` is the agent. `isSignedByIssuer()` checks the signature alone: it does not check that the signing key is still valid for the person, or that the delegation has not been revoked or run out.
 
 <!-- verbatim from kuilt-identity/src/commonSamples/kotlin/us/tractat/kuilt/identity/DelegationSamples.kt#sampleReadDelegation -->
 ```kotlin
@@ -945,6 +945,28 @@ internal suspend fun sampleReadDelegation(wire: ByteArray, person: PersonaId): B
     // Whose agent it is, and whether it holds the scope this action needs. kuilt compares scopes; the app
     // decides what each one allows.
     return delegation.issuer.persona == person && DelegatedScope("board:write") in delegation.scopes
+}
+```
+
+To sign one, the person's device calls `PersonaStore.delegate(by, request, approver)`, and nothing else signs a delegation. The agent's `DelegationRequest` names the person, its own persona, the scopes it asks for and until when, and a `RequestOrigin`: what the channel that carried it saw. The `DelegationApprover` is a required parameter and is asked every time: the app shows the person the request, and answers a `DelegationAnswer` (those scopes or fewer, that expiry or sooner) or `null` for no. Do not write an approver that says yes on its own unless the app means to offer that. `DelegationOutcome` is `Delegated` (hand `delegation.wire` to the agent), `Declined` (the person said no) or `Refused` (kuilt would not sign it). Only short delegations are signed: a `notAfter` more than `Delegation.MAX_UNHEARD_LIFETIME_MILLIS` (seven days) after now, `Grant.NO_EXPIRY` included, is `Refused` before the approver is asked. The store keeps what it signed, with the persona, and `delegations(persona)` lists them. Delegate to one agent persona from one person persona only: an agent holding delegations from two of a person's personas links them.
+
+<!-- verbatim from kuilt-identity/src/commonSamples/kotlin/us/tractat/kuilt/identity/DelegationSamples.kt#sampleDelegate -->
+```kotlin
+internal suspend fun sampleDelegate(personas: PersonaStore, me: StoredPersona, request: DelegationRequest, askThePerson: suspend (String) -> Boolean): ByteArray? {
+    // The hook: kuilt signs nothing until it says yes. This one asks the person every time and grants
+    // what was asked. An approver may grant fewer scopes or a shorter time, never more.
+    val approver = DelegationApprover { asked ->
+        val question = "${asked.origin.description} asks to act for you with ${asked.scopes.map { it.value }}"
+        if (askThePerson(question)) DelegationAnswer(asked.scopes, asked.notAfter) else null
+    }
+    return when (val outcome = personas.delegate(me.key, request, approver)) {
+        // Signed by this device's key for the person, and kept in the store. The agent gets the bytes.
+        is DelegationOutcome.Delegated -> outcome.delegation.wire
+        // The person said no.
+        DelegationOutcome.Declined -> null
+        // kuilt would not sign it: one living past Delegation.MAX_UNHEARD_LIFETIME_MILLIS, say.
+        is DelegationOutcome.Refused -> null
+    }
 }
 ```
 
