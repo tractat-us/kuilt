@@ -137,8 +137,6 @@ way back in too.
   Use `localDeviceId` where the app needs a device id. A peer id the app
   passes to `join` is sent as given, so the same one under two personas links
   them too.
-- **One fabric shows its own id.** Apple's Multipeer fabric presents the
-  device's id whatever the room asks for, so it does not keep personas apart.
 - **A device's own name is still there.** A device with no persona joins as
   itself, with one key in every room, exactly as before. That is
   `ActAs.Device`.

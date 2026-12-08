@@ -29,7 +29,7 @@ public abstract fun newLoomPair(): Pair<Loom, Loom>
 
 `.first` hosts (`Loom.host`, i.e. `weave(Rendezvous.New(pattern))`); `.second` joins
 (`Loom.join(joinTag())`). In-process radio fabrics return the *same* instance twice;
-role-split fabrics (WebSocket, mDNS, WebRTC, Multipeer) return distinct host/joiner
+role-split fabrics (WebSocket, mDNS, WebRTC) return distinct host/joiner
 looms wired to reach each other. The reference binding is the whole point of the design
 — a fabric adapter is conformant when this subclass is green:
 

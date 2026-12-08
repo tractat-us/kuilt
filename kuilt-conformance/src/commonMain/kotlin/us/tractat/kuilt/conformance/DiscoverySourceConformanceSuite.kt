@@ -91,13 +91,12 @@ public sealed interface DepartureFixture {
  * | cancelling the collector's scope completes the collection, and the source stays re-collectable | both | [cancellingTheCollectorScopeCompletesDepartures] |
  * | an arrival is never reported as a departure — for a [DepartureFixture.NoLeaveSignal] source, nothing ever is | both | [anArrivalIsNeverReportedAsADeparture] |
  *
- * **Adding a property here is an edit to this file *and* to two others.** Most bindings subclass
- * this suite concretely and pick a new `@Test` up for free. The two in `:kuilt-multipeer` —
- * `kuilt-multipeer/src/jvmTest/…/MultipeerDiscoverySourceConformanceTest.kt` and
- * `kuilt-multipeer/src/appleTest/…/MultipeerAppleDiscoverySourceConformanceTest.kt` — subclass it
- * *abstractly* and invoke each property by hand, which is what lets them pin the ones they fail (see
- * below). A property added here therefore runs on neither of them, **silently, with nothing red**.
- * Add the call to both in the same change.
+ * **Adding a property here can be an edit to more than this file.** Most bindings subclass this
+ * suite concretely and pick a new `@Test` up for free. A binding that pins a property it fails (see
+ * below) subclasses it *abstractly* instead and invokes each property by hand, so a property added
+ * here does not run on it, **silently, with nothing red**. No in-tree binding pins today; the two
+ * Multipeer bindings that did went with their module (#4187). Add the call to any such binding in
+ * the same change.
  *
  * The first two are the ones with teeth, and each was written against a real defect:
  *

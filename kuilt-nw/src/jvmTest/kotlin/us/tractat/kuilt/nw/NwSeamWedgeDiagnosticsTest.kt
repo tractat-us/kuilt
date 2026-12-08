@@ -31,8 +31,8 @@ import kotlin.time.Duration.Companion.seconds
  * seam consulted an instrument; a captured `ILoggingEvent` proves the line a field capture would
  * actually carry, at the level that decides whether a release iPhone records it at all.
  *
- * Capture is a Logback [ListAppender] on the `us.tractat.kuilt.nw` logger — the same vehicle
- * `:kuilt-multipeer`'s `BridgePeerLinkClosingFlagTest` uses. That makes this a `jvmTest`: Logback is
+ * Capture is a Logback [ListAppender] on the `us.tractat.kuilt.nw` logger. That makes this a
+ * `jvmTest`: Logback is
  * a JVM backend, and the subject ([NwSeam]) is `commonMain`, so nothing platform-specific is lost.
  *
  * Every test here rigs the failure it claims to detect and **counts the firings**. A diagnostic that

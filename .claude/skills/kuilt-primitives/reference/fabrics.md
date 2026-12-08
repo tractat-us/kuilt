@@ -11,7 +11,7 @@ Rows pair `;`-separated groups in order.
 |a peer-supplied id straight into a `Set<PeerId>`|`PeerIdentityRegistry`|`fabrics.md#a-peer-id-off-the-wire-straight-into-a-setpeerid`|
 |a 4-byte length prefix, a reassembly loop over a socket|`framed()` → `handshaking()`|`fabrics.md#your-own-transport`|
 |that, over plain TCP|`TcpLoom.host`/`.join`|`fabrics.md#plain-tcp-is-already-assembled`|
-|Multipeer or a relay kept only so a Mac desktop JVM can join a phone's room|`appleNwLoom(serviceType, roomKey)` on the JVM too (`:kuilt-nw`)|`fabrics.md#a-mac-and-an-iphone-in-one-room`|
+|A relay or a hand-wrapped dylib kept only so a Mac desktop JVM can join a phone's room|`appleNwLoom(serviceType, roomKey)` on the JVM too (`:kuilt-nw`)|`fabrics.md#a-mac-and-an-iphone-in-one-room`|
 |a bare `webSocketSession`; a socket a cancelled dial left open|`ownedWebSocketSession`|`fabrics.md#a-cancelled-dial`|
 |a self-signed or trust-all TLS cert, a pin on the leaf, a leaf left to expire, a server sending its leaf alone|`HostCertificateAuthority` + `HostTlsIdentity.needsReissue`; serve with `hostTlsConnector`; `caPinningTrustManager(CaPin, clock)` (JVM/Android)|`fabrics.md#a-host-minted-certificate`|
 |a signed token in a dial's query, one proof cached for every reconnect, the origin to sign read from the server|`DeviceProofDialer` as the loom's `weft` (`dialContext(url)`)|`fabrics.md#proving-the-devices-key-on-every-dial`|

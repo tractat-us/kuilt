@@ -40,8 +40,7 @@ get re-litigated from scratch.
 - **The radios are already present, at the right altitude.** The Near
   meta-fabrics ride them transparently: Android Nearby spans BLE + Bluetooth
   Classic + WiFi and hands off between them, and on Apple platforms `kuilt-nw`
-  spans peer-to-peer WiFi and infra-WiFi (its Multipeer predecessor multiplexed
-  Bluetooth as well). Both present a *connection-oriented, multi-peer* surface
+  spans peer-to-peer WiFi and infra-WiFi. Both present a *connection-oriented, multi-peer* surface
   that maps cleanly onto `Seam`. A raw fabric would mostly duplicate — worse —
   what they already do.
 - **Raw BLE fights the contract in three places.** (1) GATT is central/peripheral
@@ -280,8 +279,8 @@ the type system won't catch:
 - **A chosen `Rendezvous.selfId` is the seam's id at both ends.** The woven
   seam presents it, and the far side lists it and reads frames from it. One
   loom can so weave each session as its own identity, as personas need (#3954).
-  Every fabric honours a chosen id except Multipeer, which is
-  being removed rather than moved (#4187). A
+  Every fabric honours a chosen id; Multipeer, the one that could not, was
+  removed rather than moved (#4187). A
   `MuxServerLoom`'s rooms share one link per client, so from protocol 16
   the hub tells each client a room's chosen id on that link before admitting
   it, and refuses a client too old to read it into such a room. The client
@@ -302,8 +301,9 @@ the type system won't catch:
 - **`availability()` means present-but-not-usable-now.** A fabric with no `Loom`
   at all on a target (a WebRTC fabric on the JVM) is simply **absent** — the
   artifact isn't on that platform's classpath — not `Unavailable`. But a fabric
-  that ships an `expect`/`actual` *stub* is not absent: `MultipeerPeerLinkFactory`
-  is constructible on Android and wasmJs, so a consumer really does hold a `Loom`
+  that ships a loom where it cannot run is not absent: `appleNwLoom` is
+  constructible on any JVM, including one that cannot load its macOS-arm64
+  dylib, so a consumer really does hold a `Loom`
   there, and it answers `Unavailable`. `Unavailable(reason)` is likewise for a
   runtime capability that's missing *now* (Play Services absent on an AOSP build).
 - **`Unknown` is the `Loom` default, and a host must not filter it out.** A loom
@@ -320,7 +320,7 @@ the type system won't catch:
 `kuilt-core` ships `SeamConformanceSuite`, an abstract test class. Every fabric
 proves it satisfies the contract by subclassing it and implementing `newLoomPair()`.
 In-process radio fabrics return the same Loom instance twice (shared mesh); role-split
-fabrics (websocket, mdns, webrtc, multipeer) return distinct host/joiner Looms wired to
+fabrics (websocket, mdns, webrtc) return distinct host/joiner Looms wired to
 reach each other.
 The suite encodes the invariants as tests: `open` yields a usable `Seam` with a
 non-empty `selfId`; `broadcast`/`sendTo` deliver to joined peers and stamp the
@@ -801,7 +801,6 @@ kuilt-core         the contract + InMemoryLoom + MuxSeam + NamedMux + CompositeL
   │     └── kuilt-tcp   raw TCP fabric (JVM/Android)            → kuilt-stream
   ├── kuilt-websocket   Ktor WebSocket fabric (Far)            → kuilt-core
   ├── kuilt-nw          Apple Network.framework fabric (Near, iOS/macOS)  → kuilt-core
-  ├── kuilt-multipeer   Apple Multipeer fabric (Near, superseded by kuilt-nw)  → kuilt-core
   ├── kuilt-nearby      Google Nearby fabric (Android)         → kuilt-core
   ├── kuilt-webrtc      WebRTC data-channel fabric (wasmJs)    → kuilt-core
   └── kuilt-mdns        Bonjour discovery → WebSocket session  → kuilt-core + kuilt-websocket

@@ -48,7 +48,7 @@ directly — they go through `framed()` first.
 ## Track A — message RPC fabric
 
 Use this track when your transport already delivers whole messages: WebSocket,
-gRPC unary-over-bidi, Multipeer, Nearby, an in-process channel, …
+gRPC unary-over-bidi, Nearby, an in-process channel, …
 
 ### Step 1 — implement `Connection`
 

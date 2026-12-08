@@ -55,8 +55,9 @@ import kotlinx.coroutines.flow.asStateFlow
  *
  * Stated rather than left to inference, because this type spent its first year `internal` and the
  * cost is measured. Every `Seam` implementation publishes a `SeamState`, and the ones that own their
- * own state flow rather than composing a core seam live *outside* this module: `:kuilt-multipeer`
- * (twice), `:kuilt-nearby`, `:kuilt-nw`, `:kuilt-webrtc`, plus any out-of-tree fabric.
+ * own state flow rather than composing a core seam live *outside* this module: `:kuilt-nearby`,
+ * `:kuilt-nw`, `:kuilt-webrtc`, plus any out-of-tree fabric (and, until #4187 removed it,
+ * `:kuilt-multipeer`, twice).
  * (`:kuilt-websocket` is not among them — it composes `LinkSeam`/`MeshSeam`, which is why it never
  * had to solve this at all, and is the shape to prefer.) While the remedy was unreachable to them,
  * four such fabrics hand-rolled their own latch and **three wrote precisely the check-then-set this

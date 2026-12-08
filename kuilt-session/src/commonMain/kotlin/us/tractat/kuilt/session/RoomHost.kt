@@ -21,7 +21,7 @@ private val logger = KotlinLogging.logger("us.tractat.kuilt.session.RoomHost")
  * Accepts incoming connections and surfaces each as an admitted [Room].
  *
  * A host is the entry point a fabric adapter wraps so consumers can run a session
- * without knowing the transport: a Ktor WebSocket host, an Apple-Multipeer host,
+ * without knowing the transport: a Ktor WebSocket host, a Network.framework host,
  * or the transport-agnostic [LoomRoomHost] over any [Loom].
  *
  * **Why this interface exists.** It lets a consumer drive the full admit handshake
@@ -31,7 +31,7 @@ private val logger = KotlinLogging.logger("us.tractat.kuilt.session.RoomHost")
  * socket or standing up a server engine.
  *
  * **Cardinality.** [start]'s `onRoom` is invoked **once per admitted connection**.
- * A single-room host ([LoomRoomHost], a Multipeer host) invokes it exactly once and
+ * A single-room host ([LoomRoomHost]) invokes it exactly once and
  * then suspends; a multi-room accept-loop host (the Ktor WebSocket host) invokes it
  * for every connection that arrives.
  */
@@ -112,8 +112,8 @@ public class LoomRoomHost(
      * **`NonCancellable` is load-bearing here, not belt-and-braces.** Scope cancellation *is* this host's
      * documented lifecycle ([close] is a no-op and says so) and [start]'s body ends in
      * [awaitCancellation], so by the time this runs the coroutine is **always already cancelled**.
-     * [Room.leave] is a suspending call into a transport — a WebSocket close handshake, a Multipeer
-     * disconnect, an `NwConnection` cancel all suspend — so unshielded it throws at that suspension point
+     * [Room.leave] is a suspending call into a transport — a WebSocket close handshake, an
+     * `NwConnection` cancel all suspend — so unshielded it throws at that suspension point
      * and every host that shuts down the documented way silently vanishes off the fabric instead of
      * departing: no `LeaveReason.Normal`, no `Seam.close`, peers left to time it out as a transport drop
      * (#2286). The same idiom, for the same reason, is in `NwLoom.discardUnreturnedSeam` and

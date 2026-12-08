@@ -14,14 +14,13 @@ import us.tractat.kuilt.core.runCatchingCancellable
  *
  * Two JVM processes (or a Mac JVM and an iPhone build) drive the **host** and
  * **joiner** roles independently, so a stalled real-radio handshake can be
- * attributed to the transport layer rather than anything downstream. This mirrors
- * `MultipeerCrossProcessProbe`: pure transport-layer observation — no consensus,
- * no room — that logs every peer-set transition and every incoming frame.
+ * attributed to the transport layer rather than anything downstream. It is
+ * pure transport-layer observation — no consensus, no room — that logs every peer-set transition and every incoming frame.
  *
  * The kuilt-nw fabric is a **symmetric full mesh scoped by `roomKey`**: both roles
  * advertise + browse + auto-dial on `weave`, and only peers holding the same
  * `roomKey` under the same `serviceType` complete the TLS-PSK handshake. There is
- * therefore no per-host targeting step (unlike Multipeer's browse-then-invite) —
+ * therefore no per-host targeting step —
  * the joiner needs only the shared `roomKey` and `serviceType`, the same pair the
  * host used.
  *

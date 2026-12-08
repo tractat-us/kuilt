@@ -22,7 +22,7 @@ See [Composing a Seam](composing-a-seam.md) for how these sit alongside
 
 A `Connection` is a duplex, message-framed link between **exactly two** peers. It is
 the minimal contract a message transport (WebSocket, a gRPC bidi stream,
-Multipeer, Nearby) implements to become a kuilt fabric — it is **not** a `Seam`
+Nearby) implements to become a kuilt fabric — it is **not** a `Seam`
 itself:
 
 ```kotlin

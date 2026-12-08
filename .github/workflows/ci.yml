@@ -911,14 +911,10 @@ jobs:
   #     race at the PRIMITIVE level: a derived `update()` surviving a concurrent
   #     single-shot `tear()`. Graduated from the non-blocking job here; it was
   #     `SeamStateGateConcurrencyTest` before.
-  #     WHY IT IS WORTH GATING: SeamStateGate backs EIGHT production types across
-  #     three modules — CompositeSeam, TieredSeam, MeshSeam, LinkSeam, RoomHubSeam in
-  #     :kuilt-core, :kuilt-test's FlakyLifecycleSeam (#2633), plus
-  #     :kuilt-multipeer's BridgePeerLink (jvmMain) and
-  #     MCSessionLink (appleMain). Those last two are the #1803 state-latch fixes
-  #     whose own probes are contention-sensitive and stay non-blocking, so before
-  #     this the gate did not pin them at all (kuilt-multipeer/build.gradle.kts
-  #     says so in as many words). It now pins the primitive they route through.
+  #     WHY IT IS WORTH GATING: SeamStateGate backs the state latch of most seams
+  #     in the repo — CompositeSeam, TieredSeam, MeshSeam, LinkSeam and RoomHubSeam
+  #     in :kuilt-core, :kuilt-test's FlakyLifecycleSeam (#2633), and others. It
+  #     pins the primitive they all route through.
   #     NOT pinned by it: :kuilt-nearby's NearbySeam, which keeps its own
   #     MutableStateFlow.update/compareAndSet latch and does NOT use the gate.
   #     RECEIPT (moving the `latched` read outside `lock.withLock` in `update` and
@@ -1091,23 +1087,8 @@ jobs:
           ./gradlew :kuilt-nearby:jvmTest -Pconcurrency.stress.tests=true
           --tests "*ConcurrencyTest"
 
-      # `:kuilt-multipeer`'s JVM probe (#1803) — `BridgePeerLinkStateLatchConcurrencyTest`. Its own
-      # step for the same reason `:kuilt-nearby` has one: a red in another module must not hide this
-      # module's result. This covers the JVM half of that fix ONLY. The Apple half
-      # (`MCSessionLinkStateLatchConcurrencyTest`, K/N `macosArm64Test`) has no CI host at all — this
-      # job is ubuntu-latest and structurally cannot run it, and `apple-nightly.yml` is a 3 vCPU
-      # runner whose own header records a 10–20x wall-clock slowdown, with no `runConcurrencyStress`
-      # cap available on K/N to convert a wedge into a named failure. That probe is therefore a
-      # local-only instrument and its KDoc says so; do not "fix" it by adding it to the nightly
-      # without solving the cap first (#1135).
-      - name: Run :kuilt-multipeer concurrency probes (isolated runner, NON-BLOCKING)
-        if: always()
-        run: >-
-          ./gradlew :kuilt-multipeer:jvmTest -Pconcurrency.stress.tests=true
-          --tests "*ConcurrencyTest"
-
-      # `:kuilt-cluster`'s and `:kuilt-mdns`' roster probes (#2655). Own step, same reason the two
-      # above have one: a red in another module must not hide these.
+      # `:kuilt-cluster`'s and `:kuilt-mdns`' roster probes (#2655). Own step, same reason the step
+      # above has one: a red in another module must not hide these.
       - name: Run :kuilt-cluster / :kuilt-mdns concurrency probes (isolated runner, NON-BLOCKING)
         if: always()
         run: >-
@@ -1151,8 +1132,6 @@ jobs:
             kuilt-core/build/test-results/
             kuilt-nearby/build/reports/tests/
             kuilt-nearby/build/test-results/
-            kuilt-multipeer/build/reports/tests/
-            kuilt-multipeer/build/test-results/
             kuilt-conformance/build/reports/tests/
             kuilt-conformance/build/test-results/
             kuilt-cluster/build/reports/tests/

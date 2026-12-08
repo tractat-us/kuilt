@@ -56,7 +56,7 @@ class RunCatchingCancellableTest {
     /**
      * …and the conversion that makes such a call site correct: [withTimeoutOrNull] absorbs its own
      * expiry and returns `null`, so an explicit non-cancellation throw carries it to the caller as
-     * an ordinary [Result.failure]. The shape `MultipeerCrossProcessProbe` was moved to in #2292.
+     * an ordinary [Result.failure]. The shape #2292 moved a cross-process probe's two bounds to.
      */
     @Test
     fun withTimeoutOrNullPlusAnExplicitThrowIsCapturedAsAFailure() = runTest(timeout = TEST_WEDGE_BACKSTOP) {

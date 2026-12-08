@@ -55,8 +55,7 @@ import kotlin.time.TimeSource
  * `runBlocking` on the main thread blocks the main `CFRunLoop`, which starves
  * `NSNetServiceBrowser` (it relies on the main run-loop for Bonjour callbacks)
  * and `NSNetService` (which also registers via the run-loop). Instead, the test
- * uses [spinMainRunLoop] — identical in spirit to
- * `IosMultipeerPairHandshakeTest.spinMainRunLoop` — which pumps
+ * uses [spinMainRunLoop], which pumps
  * `CFRunLoopRunInMode` in 100 ms slices and returns when a predicate is satisfied
  * or the timeout elapses. Flow collection runs on [Dispatchers.Default], which
  * does not block the main thread.

@@ -44,7 +44,7 @@ numbers; nothing else is changed.
 >   challenge and its answer. A channel binding would close this row, and only this row, on a fabric
 >   whose joiner can read one: WebSocket to a TLS-terminating host from a non-browser client, Nearby,
 >   and WebRTC. On `kuilt-nw` a relay that is a member holds the room key, so the PSK session binds
->   nothing against it. Multipeer, TCP and a browser's WebSocket have nothing to bind. The proof
+>   nothing against it. TCP and a browser's WebSocket have nothing to bind. The proof
 >   layout reserves the field, empty, and the binding is deferred (Decided 33).
 > - **The key binds the handshake, not later frames.** On a `Mesh`, a link that later takes a
 >   member's peer id [on the mesh] sends frames under that member's `Member.key`. Deployments on

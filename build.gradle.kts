@@ -1630,8 +1630,8 @@ val forbidSourcelessKmpTarget by tasks.registering {
 
 // Guard: a module's public API names no type from a sibling it does not export to its consumers (#3895).
 //
-// `KtorRoomHost`, `NwRoomHost` and `MultipeerRoomHost` are each a `RoomHost`, a `:kuilt-session` type,
-// yet their modules depended on `:kuilt-session` as `implementation`. Each module compiled. Its
+// `KtorRoomHost` and `NwRoomHost` are each a `RoomHost`, a `:kuilt-session` type (and so was the
+// since-removed `MultipeerRoomHost`), yet their modules depended on `:kuilt-session` as `implementation`. Each module compiled. Its
 // CONSUMER did not: an `implementation` edge stays off the consumer's compile classpath, so the first
 // app to call `KtorRoomHost` got "cannot access class RoomHost". #3870 and #3894 fixed ten of these by
 // hand, all found by one ad-hoc scan; this is that scan made permanent.
@@ -4230,7 +4230,7 @@ val forbidRunCatchingCancellableUnderNonCancellable by tasks.registering {
 // something to do when it expires, and then a rethrow above the handler makes that handler dead for
 // exactly the expiry it was written for. Three sites shipped this way — `ServerCluster.admitLearner`
 // (the room was never left, so the accepted connection leaked), `MultipeerCrossProcessProbe`'s two
-// probe bounds (the probe died on an escaping cancellation instead of reporting `passed = false`),
+// probe bounds (removed with `:kuilt-multipeer` in #4187; the probe died on an escaping cancellation instead of reporting `passed = false`),
 // and `:spike`'s scenario harness (a timing-out scenario stopped the whole suite with no report).
 // All three were silent, because the escaping throwable IS a cancellation: the coroutine is
 // **cancelled rather than failed**, so no handler runs and no stack trace is printed.
@@ -4294,7 +4294,7 @@ val forbidCancellationRethrowAroundBound by tasks.registering {
                     "(`NwLoom.weave`, `MidHandshakeCollapse`).\n" +
                     "  Rule B (runCatchingCancellable): the helper rethrows unconditionally, so nothing " +
                     "clears it — use `withTimeoutOrNull` plus an explicit non-cancellation throw " +
-                    "(`MultipeerCrossProcessProbe` is the pattern).\n" +
+                    "(`RunCatchingCancellableTest.withTimeoutOrNullPlusAnExplicitThrowIsCapturedAsAFailure` shows the shape).\n" +
                     "  A lexical scan cannot see either construct through a HELPER, so this is a backstop, " +
                     "not a proof:\n  " +
                     offenders.joinToString("\n  "),
@@ -5017,7 +5017,7 @@ val forbidRuntimeSelfSkippingProbe by tasks.registering {
                     "    * PREFERRED — gate at the TASK level in the module's `build.gradle.kts`, over " +
                     "`AbstractTestTask` (NOT `Test`: `KotlinNativeHostTest`/`KotlinNativeSimulatorTest` " +
                     "are not `Test` tasks, so a `withType<Test>` rule silently misses every native " +
-                    "target). An excluded test is ABSENT from the XML. See `:kuilt-multipeer`, " +
+                    "target). An excluded test is ABSENT from the XML. See " +
                     "`:kuilt-nw` and `:kuilt-mdns` for the pattern.\n" +
                     "    * JVM-only alternative — `Assume.assumeTrue(...)`, which throws and is " +
                     "recorded as `skipped`. Unavailable on Kotlin/Native.\n" +

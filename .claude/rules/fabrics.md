@@ -6,7 +6,6 @@ paths:
   - "kuilt-tcp/**"
   - "kuilt-websocket/**"
   - "kuilt-nw/**"
-  - "kuilt-multipeer/**"
   - "kuilt-nearby/**"
   - "kuilt-webrtc/**"
   - "kuilt-mdns/**"

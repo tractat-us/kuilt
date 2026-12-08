@@ -114,7 +114,7 @@ println("joining ${tag.sessionName} as $peerId")
 // The factory's actAs provider must answer `persona` at this join for the room to present peerId.
 val room = factory.join(tag, memberName = "Ada")
 if (room.selfId != peerId) {
-    // A fabric that shows its own id instead, as Multipeer does: leave, so no room is left behind.
+    // A fabric that shows its own id instead breaks the loom's promise: leave, so no room is left behind.
     room.leave()
     error("${tag.sessionName} presents ${room.selfId}, not $peerId")
 }
@@ -125,8 +125,7 @@ An `ActAs.Ephemeral` room derives its id the same way, from its in-memory key. A
 derives nothing: `derivedPeerId` returns `null`, and the room keeps the id the app gave its loom. A
 host reads its own with `SeamHostRoomFactory.derivedPeerId(actAs, pattern, loom)`, and a WebSocket
 host acting as a persona tells its clients that id, `KtorRoomHost.advertisedPeerId`, since a client
-signs the id it was told into its proof. Every fabric presents the derived id except Multipeer,
-which shows its own whatever the room asks for (#4187). The room it dials is the session name, peer
+signs the id it was told into its proof. Every fabric presents the derived id. The room it dials is the session name, peer
 key and room key of the tag or pattern, never a hub's address, so two hubs that name a room alike
 give one persona the same id at both. An id the caller passes to `join(tag, memberName, peerId)` is
 presented as given, ahead of the derived one, and reused under two personas it ties them together.

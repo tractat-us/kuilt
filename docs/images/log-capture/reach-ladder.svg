@@ -40,12 +40,12 @@
   <text class="d" x="396" y="206">a real iPhone on the same Wi-Fi — tail() streams its logs to your laptop, no cable</text>
   <path class="edge" d="M244 191 H300"/>
 
-  <!-- rung 3: Multipeer -->
+  <!-- rung 3: Network.framework -->
   <rect x="300" y="234" width="548" height="62" rx="11" fill="#211c17" stroke="#e5c07b66"/>
   <rect x="300" y="234" width="78" height="62" rx="11" fill="#211c17"/>
-  <text class="tag" x="316" y="260" fill="#e5c07b">NO NET</text>
-  <text class="sl" x="396" y="260" fill="#e5c07b">Apple Multipeer Seam</text>
-  <text class="d" x="396" y="280">no network at all — phone and laptop find each other over Bluetooth, logs stream across the room</text>
+  <text class="tag" x="316" y="258" fill="#e5c07b">NO</text><text class="tag" x="316" y="272" fill="#e5c07b">ROUTER</text>
+  <text class="sl" x="396" y="260" fill="#e5c07b">Apple Network.framework Seam</text>
+  <text class="d" x="396" y="280">no shared Wi-Fi — phone and Mac find each other over peer-to-peer Wi-Fi, logs stream across the room</text>
   <path class="edge" d="M244 248 C 270 248, 280 263, 300 263"/>
 
   <text class="sub" x="36" y="338">Green ships first; the wider rungs are the same code pointed at a different fabric — because reach is the fabric's job, not logging's.</text>

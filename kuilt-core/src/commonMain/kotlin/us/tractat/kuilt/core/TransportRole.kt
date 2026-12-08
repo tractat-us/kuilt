@@ -2,8 +2,7 @@ package us.tractat.kuilt.core
 
 /**
  * What role a transport plays. A single fabric may hold several roles at once
- * (Apple Multipeer is [WifiDirect] + [Bluetooth]; a Network.framework fabric is
- * [Discovery] + [Data]). Sealed so a novel fabric can add a case without editing
+ * (a Network.framework fabric is [Discovery] + [Data]). Sealed so a novel fabric can add a case without editing
  * a closed enum.
  */
 public sealed interface TransportRole {

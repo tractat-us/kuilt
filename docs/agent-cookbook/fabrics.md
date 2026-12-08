@@ -212,7 +212,7 @@ Report `Drained` only when a close after it goes out behind the frames, so it ca
 ## A Mac and an iPhone in one room
 
 **Intent:** a desktop JVM build on a Mac has to join the same nearby room as a phone, and you are about
-to keep Multipeer for the desktop alone, run a WebSocket relay just for it, or wrap the dylib by hand.
+to run a WebSocket relay just for the desktop, or wrap the dylib by hand.
 **Primitive:** `appleNwLoom(serviceType, roomKey)` (`:kuilt-nw`). The Apple targets and the desktop JVM
 each have one, with the same parameters, so the wiring is the same on both; on the JVM it drives the
 bundled `libkuilt.dylib`. Pass the loom to `SeamRoomFactory.electLobby` and both builds run one host

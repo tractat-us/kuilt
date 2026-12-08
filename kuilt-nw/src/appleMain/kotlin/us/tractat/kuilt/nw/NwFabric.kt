@@ -13,9 +13,9 @@ import kotlin.time.Duration
  * out-of-band [roomKey] — the public way to construct the peer-to-peer fabric as a reusable [Loom]
  * (rather than a one-shot [Seam] via [nwHost]/[nwJoin]).
  *
- * This is the drop-in replacement for the Multipeer peer-link factory: hand the returned loom to
- * [NwRoomHost] to host a session, or to a `join` path to enter one, and read its
- * [NwLoom.visiblePeers] to drive a lobby view. The Multipeer→nw migration is then mechanical —
+ * This replaced the Multipeer peer-link factory, and `:kuilt-multipeer` is gone (#4187): hand the
+ * returned loom to [NwRoomHost] to host a session, or to a `join` path to enter one, and read its
+ * [NwLoom.visiblePeers] to drive a lobby view. Moving off Multipeer is mechanical —
  * `MultipeerPeerLinkFactory(displayName, serviceType)` becomes `appleNwLoom(serviceType, roomKey)`,
  * and `MultipeerRoomHost` becomes [NwRoomHost] (#1427).
  *

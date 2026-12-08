@@ -8,8 +8,7 @@ import us.tractat.kuilt.core.Tag
  * A transport-agnostic feed of peer advertisements.
  *
  * Each transport module provides its own implementation: `MDNSServiceDiscoverer`
- * for Bonjour, `MultipeerServiceBrowser` for Apple MultipeerConnectivity, and so
- * on. The lobby controller composes a list of these and merges their flows so
+ * for Bonjour, and so on. The lobby controller composes a list of these and merges their flows so
  * the UI sees one unified roster.
  *
  * Implementations expose a *narrower* return type via Kotlin's covariant-return

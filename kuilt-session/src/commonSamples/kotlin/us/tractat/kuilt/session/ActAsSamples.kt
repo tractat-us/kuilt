@@ -85,7 +85,7 @@ public suspend fun sampleDerivedPeerId(loom: Loom, factory: SeamRoomFactory, per
     // The factory's actAs provider must answer `persona` at this join for the room to present peerId.
     val room = factory.join(tag, memberName = "Ada")
     if (room.selfId != peerId) {
-        // A fabric that shows its own id instead, as Multipeer does: leave, so no room is left behind.
+        // A fabric that shows its own id instead breaks the loom's promise: leave, so no room is left behind.
         room.leave()
         error("${tag.sessionName} presents ${room.selfId}, not $peerId")
     }

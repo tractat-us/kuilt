@@ -55,7 +55,7 @@ import kotlin.time.Duration.Companion.seconds
  * ## Do not read this task's reported duration — assert the work instead
  *
  * `macosArm64Test` reports `time="0.0"` for a Kotlin/Native run that provably completed 3 000
- * iterations (measured on `:kuilt-multipeer`'s sibling probe). Duration is not a witness that a
+ * iterations (measured on a sibling probe in the since-removed `:kuilt-multipeer`). Duration is not a witness that a
  * native test did anything, which is why [registryDrainsToEmptyUnderConcurrentOpenClose] asserts its
  * own cycle count against [TOTAL_LINKS] rather than leaving "did it run?" to the clock.
  *

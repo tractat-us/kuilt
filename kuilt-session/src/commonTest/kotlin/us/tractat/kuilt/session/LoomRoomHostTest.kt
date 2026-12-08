@@ -94,8 +94,8 @@ class LoomRoomHostTest {
      * never reached, and every host that shuts down the documented way silently vanishes off the fabric
      * rather than departing (#2286).
      *
-     * **Why the seam's `close` suspends here.** Every real one does — a WebSocket close handshake, a
-     * Multipeer disconnect, an `NwConnection` cancel — which is the premise the shield's contract rests on
+     * **Why the seam's `close` suspends here.** Every real one does — a WebSocket close handshake, an
+     * `NwConnection` cancel — which is the premise the shield's contract rests on
      * (see `NwLoom.discardUnreturnedSeam`). `InMemoryLoom`'s `close` never suspends, so the two tests
      * above are green with or without the shield; a seam that suspends is what makes this one able to
      * fail.

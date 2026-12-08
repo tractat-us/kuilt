@@ -50,7 +50,7 @@ import kotlinx.atomicfu.locks.withLock
  *
  * ## Threading
  *
- * Callers fire from framework queues with **no cross-peer serialization guarantee** (an `MCSession`
+ * Callers fire from framework queues with **no cross-peer serialization guarantee** (a platform
  * delegate, a JNA callback thread), so [bound] is guarded by an explicit [reentrantLock] — matching
  * the `Quilter`/`SeamRoom` exemplars. Correctness is a local property of this type, never an
  * assumption about caller threading. There are no suspend calls, so the whole body of each

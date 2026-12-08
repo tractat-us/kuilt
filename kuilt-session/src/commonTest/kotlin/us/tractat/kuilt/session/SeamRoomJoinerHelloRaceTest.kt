@@ -29,7 +29,7 @@ import kotlin.time.Instant
 /**
  * Regression test for the joiner Hello race:
  *
- * Some transports (MultipeerConnectivity, WebRTC) deliver a [Seam] to the joiner
+ * Some transports (WebRTC, for one) deliver a [Seam] to the joiner
  * before the underlying connection is established. [SeamRoom] must not send Hello
  * until [SeamState.Woven] — doing so earlier risks a silent drop on an empty peer
  * set, leaving the admit handshake permanently stuck.

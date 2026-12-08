@@ -73,8 +73,8 @@ val loom = appleNwLoom(serviceType = "_kuilt._tcp", roomKey = code)
 loom.visiblePeers.collect { nearby -> render(nearby) }
 ```
 
-`appleNwLoom` is also the drop-in replacement for the older
-`MultipeerPeerLinkFactory`, and `NwRoomHost` for `MultipeerRoomHost`.
+`appleNwLoom` replaced the older `MultipeerPeerLinkFactory`, and `NwRoomHost`
+replaced `MultipeerRoomHost`, when their module was removed.
 
 ## What your app has to declare
 
@@ -138,10 +138,10 @@ what each line settles, is in `kuilt-nw`'s module reference.
 
 ## What it replaces
 
-`kuilt-multipeer` wraps Apple's Multipeer Connectivity. Apple has deprecated
+`kuilt-multipeer` wrapped Apple's Multipeer Connectivity. Apple has deprecated
 that framework, and its peer-to-peer data path regressed on recent iOS releases
 in exactly the case it existed for — two phones with no Wi-Fi router between
-them. `kuilt-nw` supersedes it; prefer it for new code.
+them. `kuilt-nw` replaced it, and the old module is gone.
 
 Both ride the same radio, so this removes one known, fixable failure mode rather
 than promising a bulletproof link. Range is short and unspecified, and a device

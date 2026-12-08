@@ -235,7 +235,6 @@ fun moduleDescription(module: String): String = when (module) {
     "kuilt-nw" ->
         "Apple Network.framework peer-to-peer fabric for kuilt: nearby devices find each other " +
             "and connect directly, with no server."
-    "kuilt-multipeer" -> "Apple Multipeer Connectivity fabric for kuilt. Superseded by kuilt-nw."
     "kuilt-nearby" -> "Google Nearby Connections fabric for kuilt."
     "kuilt-webrtc" -> "WebRTC data-channel fabric for kuilt."
     "kuilt-mdns" -> "Bonjour/mDNS discovery for kuilt."

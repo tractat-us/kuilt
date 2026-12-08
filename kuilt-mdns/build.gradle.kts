@@ -50,8 +50,7 @@ tasks.named<Test>("jvmTest") {
 }
 
 // Every `*ConcurrencyTest` in this module is a real-threaded probe (the name is the contract, not an
-// enumeration — the same convention as `:kuilt-core`, `:kuilt-multipeer`, `:kuilt-nearby` and
-// `:kuilt-nw`). They run on real threads rather than virtual time, so their coroutines depend on the
+// enumeration — the same convention as `:kuilt-core`, `:kuilt-nearby` and `:kuilt-nw`). They run on real threads rather than virtual time, so their coroutines depend on the
 // OS scheduling a `Dispatchers.Default` worker; a box saturated by sibling test JVMs can delay that
 // far past any budget the probe sets, and the probe then reds — or is killed and writes no XML — for
 // a reason that has nothing to do with the code under test (#1135 / #1158). So they are EXCLUDED

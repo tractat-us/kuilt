@@ -2043,7 +2043,7 @@ internal class SeamRoom(
     private suspend fun runMainLoop() {
         if (_role.value == SessionRole.Joiner) {
             // Wait for the fabric to reach Woven before sending Hello.
-            // Some transports (MultipeerConnectivity, WebRTC) hand back a Seam
+            // Some transports (WebRTC, for one) hand back a Seam
             // before the underlying connection is established. Broadcasting Hello
             // while the fabric is still Weaving reaches no one, leaving the admit
             // handshake permanently stuck. SeamState.Woven is the fabric-agnostic
@@ -5137,8 +5137,8 @@ internal class SeamRoom(
      * shipped fabric (`docs/fabric-peer-routing.md`); [CompositeSeam] even recomputes it as
      * precisely the reachable set.
      *
-     * On a host-relayed **star** (`RoomHubSeam`/`MuxServerLoom`, `MeshSeam` as a hub spoke,
-     * `:kuilt-multipeer`) a joiner has no route to a co-joiner, so its pings
+     * On a host-relayed **star** (`RoomHubSeam`/`MuxServerLoom`, `MeshSeam` as a hub spoke) a
+     * joiner has no route to a co-joiner, so its pings
      * could never be answered — and the detector's *timeout* branch is not gated on the peer
      * being in `link.peers` (only its `TransportClosed` branch is). Silence from an unroutable
      * peer therefore matured into [PartitionEvent.PeerLost] and evicted a healthy member. That

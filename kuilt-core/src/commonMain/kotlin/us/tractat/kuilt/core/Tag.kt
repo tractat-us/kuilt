@@ -20,9 +20,8 @@ public interface Tag {
     /**
      * Stable, unique identifier for this peer within its discovery transport.
      *
-     * For mDNS peers this is the server's [PeerId] value. For Multipeer peers
-     * this is the `MCPeerID` handle. For test fixtures it can be any unique
-     * string (e.g. the session name if unique across the test).
+     * For mDNS peers this is the server's [PeerId] value. For test fixtures it
+     * can be any unique string (e.g. the session name if unique across the test).
      */
     public val peerKey: String
 
