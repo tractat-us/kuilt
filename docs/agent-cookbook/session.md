@@ -1186,7 +1186,7 @@ internal suspend fun samplePersonaGraph(inception: Inception, received: List<Byt
 ```kotlin
 internal suspend fun samplePersonaWrites(durable: DurableStore, keys: DeviceKeyStore, secureRandom: Random, recoveryKey: DidKey): PersonaGraph {
     // A persona starts with this device's key and a recovery method: one written-down key.
-    val personas = PersonaStore.open(durable, keys, KeyScheme.P256)
+    val personas = PersonaStore.open(durable, keys)
     val phone = personas.mint(secureRandom, recovery = listOf(RecoveryKeySource { RecordedRecovery.P256(recoveryKey) }))
 
     // The phone adds a laptop. The store signs through the key, which keeps it as its head first,
@@ -1241,13 +1241,13 @@ internal suspend fun samplePersonaCache(store: DurableStore, persona: PersonaId,
     return HostAdmission(policy, revocations, personas)
 ```
 
-**A device's personas:** `PersonaStore`. You want an identity with no sign-up, a device id per persona, a list of the personas this device holds, or the graphs kept across launches, and you are reaching for a map from profile to key file, a device id copied into every profile, or a sweep that deletes key files no profile names. `PersonaStore.open(durable, keys, scheme)` reads them back. `mint(random)` makes a persona whose first key is this device's, and its `StoredPersona.localDeviceId` is the device id to send as it: random, and never shared with another persona. Write through the store (`endorse`), and merge every other write and every statement another device sends through `merge(persona, statements)`, so the next launch has it. A key another device endorsed joins with `adopt(key, graph)`, at the next generation when this device held the persona before. A key no persona names is `pending`, never deleted for being missing; `reclaimPending` is the only delete. Each change is written whole before it is visible, so a failed write changes nothing and a retry redoes it.
+**A device's personas:** `PersonaStore`. You want an identity with no sign-up, a device id per persona, a list of the personas this device holds, or the graphs kept across launches, and you are reaching for a map from profile to key file, a device id copied into every profile, or a sweep that deletes key files no profile names. `PersonaStore.open(durable, keys)` reads them back, checking statements in the key store's own scheme, so no opt-in is needed. `mint(random)` makes a persona whose first key is this device's, and its `StoredPersona.localDeviceId` is the device id to send as it: random, and never shared with another persona. Write through the store (`endorse`), and merge every other write and every statement another device sends through `merge(persona, statements)`, so the next launch has it. A key another device endorsed joins with `adopt(key, graph)`, at the next generation when this device held the persona before. A key no persona names is `pending`, never deleted for being missing; `reclaimPending` is the only delete. Each change is written whole before it is visible, so a failed write changes nothing and a retry redoes it.
 
 <!-- verbatim from kuilt-identity/src/commonSamples/kotlin/us/tractat/kuilt/identity/PersonaStoreSamples.kt#samplePersonaStore -->
 ```kotlin
 internal suspend fun samplePersonaStore(durable: DurableStore, keys: DeviceKeyStore, secureRandom: Random): StoredPersona {
     // One store per device: which persona each key is for, and each persona's graph.
-    val personas = PersonaStore.open(durable, keys, KeyScheme.P256)
+    val personas = PersonaStore.open(durable, keys)
 
     // An identity with no sign-up: a new persona, its first key made on this device.
     val me = personas.mint(secureRandom)
@@ -1260,7 +1260,7 @@ internal suspend fun samplePersonaStore(durable: DurableStore, keys: DeviceKeySt
     val laptop = keys.newPersonaKey()
     check(personas.endorse(me.id, by = me.key, key = laptop.id, sealingKey = laptop.sealingKey, rank = DeviceRank.Trusted) is PersonaWrite.Written)
 
-    val nextLaunch = PersonaStore.open(durable, keys, KeyScheme.P256)
+    val nextLaunch = PersonaStore.open(durable, keys)
     check(nextLaunch.graph(me.id)?.isValid(laptop.id) == true)
     return nextLaunch.personas().single { it.id == me.id }
 }
@@ -1290,7 +1290,7 @@ internal suspend fun sampleRetryMint(personas: PersonaStore, secureRandom: Rando
 <!-- verbatim from kuilt-identity/src/commonSamples/kotlin/us/tractat/kuilt/identity/PersonaStoreSamples.kt#sampleForgetPersona -->
 ```kotlin
 internal suspend fun sampleForgetPersona(durable: DurableStore, keys: DeviceKeyStore, secureRandom: Random, recoveryKey: DidKey) {
-    val personas = PersonaStore.open(durable, keys, KeyScheme.P256)
+    val personas = PersonaStore.open(durable, keys)
     // A written-down key is not a passkey, so it has no rpId. Each mint notes on this device alone
     // which recovery method serves which persona, in the same write as the persona itself.
     val recovery = listOf(RecoveryKeySource { RecordedRecovery.P256(recoveryKey) })
@@ -1314,7 +1314,7 @@ internal suspend fun sampleForgetPersona(durable: DurableStore, keys: DeviceKeyS
 <!-- verbatim from kuilt-identity/src/commonSamples/kotlin/us/tractat/kuilt/identity/PersonaStoreSamples.kt#sampleForgetPersonas -->
 ```kotlin
 internal suspend fun sampleForgetPersonas(durable: DurableStore, keys: DeviceKeyStore, secureRandom: Random) {
-    val personas = PersonaStore.open(durable, keys, KeyScheme.P256)
+    val personas = PersonaStore.open(durable, keys)
     personas.mint(secureRandom)
     personas.mint(secureRandom)
     val device = keys.deviceKey().id

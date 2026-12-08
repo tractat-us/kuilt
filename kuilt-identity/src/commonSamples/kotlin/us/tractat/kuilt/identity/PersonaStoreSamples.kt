@@ -6,7 +6,7 @@ import kotlin.random.Random
 /** @suppress — sample only */
 internal suspend fun samplePersonaStore(durable: DurableStore, keys: DeviceKeyStore, secureRandom: Random): StoredPersona {
     // One store per device: which persona each key is for, and each persona's graph.
-    val personas = PersonaStore.open(durable, keys, KeyScheme.P256)
+    val personas = PersonaStore.open(durable, keys)
 
     // An identity with no sign-up: a new persona, its first key made on this device.
     val me = personas.mint(secureRandom)
@@ -19,14 +19,14 @@ internal suspend fun samplePersonaStore(durable: DurableStore, keys: DeviceKeySt
     val laptop = keys.newPersonaKey()
     check(personas.endorse(me.id, by = me.key, key = laptop.id, sealingKey = laptop.sealingKey, rank = DeviceRank.Trusted) is PersonaWrite.Written)
 
-    val nextLaunch = PersonaStore.open(durable, keys, KeyScheme.P256)
+    val nextLaunch = PersonaStore.open(durable, keys)
     check(nextLaunch.graph(me.id)?.isValid(laptop.id) == true)
     return nextLaunch.personas().single { it.id == me.id }
 }
 
 /** @suppress — sample only */
 internal suspend fun sampleForgetPersona(durable: DurableStore, keys: DeviceKeyStore, secureRandom: Random, recoveryKey: DidKey) {
-    val personas = PersonaStore.open(durable, keys, KeyScheme.P256)
+    val personas = PersonaStore.open(durable, keys)
     // A written-down key is not a passkey, so it has no rpId. Each mint notes on this device alone
     // which recovery method serves which persona, in the same write as the persona itself.
     val recovery = listOf(RecoveryKeySource { RecordedRecovery.P256(recoveryKey) })
@@ -48,7 +48,7 @@ internal suspend fun sampleForgetPersona(durable: DurableStore, keys: DeviceKeyS
 
 /** @suppress — sample only */
 internal suspend fun sampleForgetPersonas(durable: DurableStore, keys: DeviceKeyStore, secureRandom: Random) {
-    val personas = PersonaStore.open(durable, keys, KeyScheme.P256)
+    val personas = PersonaStore.open(durable, keys)
     personas.mint(secureRandom)
     personas.mint(secureRandom)
     val device = keys.deviceKey().id

@@ -9,7 +9,7 @@ internal suspend fun sampleAddADevice(phone: PersonaStore, laptopDurable: Durabl
     val me = phone.mint(secureRandom)
 
     // The laptop makes a key for it, and shows the phone the key and its sealing key: a QR code, say.
-    val laptop = PersonaStore.open(laptopDurable, laptopKeys, KeyScheme.P256)
+    val laptop = PersonaStore.open(laptopDurable, laptopKeys)
     val laptopKey = laptopKeys.newPersonaKey()
 
     // The phone endorses that key, and sends the laptop every statement the persona has.

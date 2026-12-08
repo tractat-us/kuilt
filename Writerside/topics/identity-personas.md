@@ -29,7 +29,7 @@ persona on her phone. There is nothing to fill in and nobody to ask:
 <!-- verbatim from kuilt-identity/src/commonSamples/kotlin/us/tractat/kuilt/identity/PersonaStoreSamples.kt#samplePersonaStore -->
 ```kotlin
 // One store per device: which persona each key is for, and each persona's graph.
-val personas = PersonaStore.open(durable, keys, KeyScheme.P256)
+val personas = PersonaStore.open(durable, keys)
 
 // An identity with no sign-up: a new persona, its first key made on this device.
 val me = personas.mint(secureRandom)

@@ -85,7 +85,7 @@ recovery method, adds a laptop, and the laptop then replaces the phone:
 <!-- verbatim from kuilt-identity/src/commonSamples/kotlin/us/tractat/kuilt/identity/PersonaWritesSamples.kt#samplePersonaWrites -->
 ```kotlin
 // A persona starts with this device's key and a recovery method: one written-down key.
-val personas = PersonaStore.open(durable, keys, KeyScheme.P256)
+val personas = PersonaStore.open(durable, keys)
 val phone = personas.mint(secureRandom, recovery = listOf(RecoveryKeySource { RecordedRecovery.P256(recoveryKey) }))
 
 // The phone adds a laptop. The store signs through the key, which keeps it as its head first,

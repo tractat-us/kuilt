@@ -6,7 +6,7 @@ import kotlin.random.Random
 /** @suppress — sample only */
 internal suspend fun samplePersonaWrites(durable: DurableStore, keys: DeviceKeyStore, secureRandom: Random, recoveryKey: DidKey): PersonaGraph {
     // A persona starts with this device's key and a recovery method: one written-down key.
-    val personas = PersonaStore.open(durable, keys, KeyScheme.P256)
+    val personas = PersonaStore.open(durable, keys)
     val phone = personas.mint(secureRandom, recovery = listOf(RecoveryKeySource { RecordedRecovery.P256(recoveryKey) }))
 
     // The phone adds a laptop. The store signs through the key, which keeps it as its head first,
