@@ -39,22 +39,22 @@ class PeerIdDerivationTest {
     @Test
     fun dialledGoldenVectors() {
         assertAll(
-            { assertEquals("0100077461626c652d3700", PeerIdDerivation.dialled(Pattern("table-7")).toHexString()) },
+            { assertEquals("0100077461626c652d3700", PeerIdDerivation.dialled(Pattern("table-7"), null).toHexString()) },
             {
                 assertEquals(
                     "0100077461626c652d37010006726f6f6d2d31",
-                    PeerIdDerivation.dialled(Pattern("table-7", maxPeers = 4, roomKey = "room-1")).toHexString(),
+                    PeerIdDerivation.dialled(Pattern("table-7", maxPeers = 4, roomKey = "room-1"), null).toHexString(),
                     "a room key is present; maxPeers is not in it",
                 )
             },
-            { assertEquals("0200077461626c652d370006686f73742d3100", PeerIdDerivation.dialled(InMemoryTag("table-7", "host-1")).toHexString()) },
+            { assertEquals("0200077461626c652d370006686f73742d3100", PeerIdDerivation.dialled(InMemoryTag("table-7", "host-1"), null).toHexString()) },
             {
                 assertEquals(
                     "0200077461626c652d370006686f73742d31010006726f6f6d2d31",
-                    PeerIdDerivation.dialled(InMemoryTag("table-7", "host-1", "room-1")).toHexString(),
+                    PeerIdDerivation.dialled(InMemoryTag("table-7", "host-1", "room-1"), null).toHexString(),
                 )
             },
-            { assertEquals("020005636166c3a900016800", PeerIdDerivation.dialled(InMemoryTag("café", "h")).toHexString(), "UTF-8, counted in bytes") },
+            { assertEquals("020005636166c3a900016800", PeerIdDerivation.dialled(InMemoryTag("café", "h"), null).toHexString(), "UTF-8, counted in bytes") },
         )
     }
 
@@ -97,7 +97,7 @@ class PeerIdDerivationTest {
         assertAll(
             { assertEquals(PeerId(derivedPeerIdValue(key, PeerIdDerivation.dialled(tag, "tab-1"))), PeerIdDerivation.of(stored, tag, plain, "tab-1")) },
             { assertNotEquals(PeerIdDerivation.of(stored, tag, plain, "tab-1"), PeerIdDerivation.of(stored, tag, plain, "tab-2"), "two instances, two ids") },
-            { assertNotEquals(PeerIdDerivation.of(stored, tag, plain), PeerIdDerivation.of(stored, tag, plain, "tab-1"), "an instance is not the default") },
+            { assertNotEquals(PeerIdDerivation.of(stored, tag, plain, null), PeerIdDerivation.of(stored, tag, plain, "tab-1"), "an instance is not the default") },
             { assertNull(PeerIdDerivation.of(ActAs.Device, tag, plain, "tab-1"), "the device derives nothing, instance or not") },
         )
     }
@@ -106,14 +106,14 @@ class PeerIdDerivationTest {
     @Test
     fun maxPeersDoesNotChangeTheId() {
         assertEquals(
-            PeerIdDerivation.dialled(Pattern("table-7", maxPeers = 2)).toHexString(),
-            PeerIdDerivation.dialled(Pattern("table-7", maxPeers = 8)).toHexString(),
+            PeerIdDerivation.dialled(Pattern("table-7", maxPeers = 2), null).toHexString(),
+            PeerIdDerivation.dialled(Pattern("table-7", maxPeers = 8), null).toHexString(),
         )
     }
 
     @Test
     fun aNameTooLongToCountIsRefused() {
-        assertFailsWith<IllegalArgumentException> { PeerIdDerivation.dialled(InMemoryTag("x".repeat(65_536), "h")) }
+        assertFailsWith<IllegalArgumentException> { PeerIdDerivation.dialled(InMemoryTag("x".repeat(65_536), "h"), null) }
     }
 
     /**
@@ -131,12 +131,12 @@ class PeerIdDerivationTest {
         val pattern = Pattern("table-7")
 
         assertAll(
-            { assertEquals(PeerId(derivedPeerIdValue(stored.persona.key.id, PeerIdDerivation.dialled(tag))), PeerIdDerivation.of(stored, tag, plain)) },
-            { assertEquals(PeerId(derivedPeerIdValue(stored.persona.key.id, PeerIdDerivation.dialled(pattern))), PeerIdDerivation.of(stored, pattern, plain)) },
-            { assertEquals(PeerId(derivedPeerIdValue(ephemeral.persona.key.id, PeerIdDerivation.dialled(tag))), PeerIdDerivation.of(ephemeral, tag, plain)) },
-            { assertNotEquals(PeerIdDerivation.of(stored, tag, plain), PeerIdDerivation.of(ephemeral, tag, plain), "two keys, two ids") },
-            { assertNull(PeerIdDerivation.of(ActAs.Device, tag, plain), "the device keeps its loom's id") },
-            { assertNull(PeerIdDerivation.of(ActAs.Device, pattern, plain)) },
+            { assertEquals(PeerId(derivedPeerIdValue(stored.persona.key.id, PeerIdDerivation.dialled(tag, null))), PeerIdDerivation.of(stored, tag, plain, null)) },
+            { assertEquals(PeerId(derivedPeerIdValue(stored.persona.key.id, PeerIdDerivation.dialled(pattern, null))), PeerIdDerivation.of(stored, pattern, plain, null)) },
+            { assertEquals(PeerId(derivedPeerIdValue(ephemeral.persona.key.id, PeerIdDerivation.dialled(tag, null))), PeerIdDerivation.of(ephemeral, tag, plain, null)) },
+            { assertNotEquals(PeerIdDerivation.of(stored, tag, plain, null), PeerIdDerivation.of(ephemeral, tag, plain, null), "two keys, two ids") },
+            { assertNull(PeerIdDerivation.of(ActAs.Device, tag, plain, null), "the device keeps its loom's id") },
+            { assertNull(PeerIdDerivation.of(ActAs.Device, pattern, plain, null)) },
         )
     }
 
@@ -154,25 +154,25 @@ class PeerIdDerivationTest {
         val ephemeral = ActAs.Ephemeral(EphemeralPersona.mint(Random(2), scheme) { PersonaSealingKey(scheme.generate().id.compressedPoint()) })
         val tag = InMemoryTag("table-7", "host-1")
         val pattern = Pattern("table-7")
-        val derived = derivedPeerIdValue(stored.persona.key.id, PeerIdDerivation.dialled(tag))
+        val derived = derivedPeerIdValue(stored.persona.key.id, PeerIdDerivation.dialled(tag, null))
 
         assertAll(
             { assertTrue(keyed.capability().keyedPeerIds, "rig: the loom says its ids are keyed") },
-            { assertEquals(PeerId(stored.persona.key.id.value + "/" + derived), PeerIdDerivation.of(stored, tag, keyed)) },
+            { assertEquals(PeerId(stored.persona.key.id.value + "/" + derived), PeerIdDerivation.of(stored, tag, keyed, null)) },
             {
                 assertEquals(
-                    PeerId(stored.persona.key.id.value + "/" + derivedPeerIdValue(stored.persona.key.id, PeerIdDerivation.dialled(pattern))),
-                    PeerIdDerivation.of(stored, pattern, keyed),
+                    PeerId(stored.persona.key.id.value + "/" + derivedPeerIdValue(stored.persona.key.id, PeerIdDerivation.dialled(pattern, null))),
+                    PeerIdDerivation.of(stored, pattern, keyed, null),
                 )
             },
             {
                 assertEquals(
-                    PeerId(ephemeral.persona.key.id.value + "/" + derivedPeerIdValue(ephemeral.persona.key.id, PeerIdDerivation.dialled(tag))),
-                    PeerIdDerivation.of(ephemeral, tag, keyed),
+                    PeerId(ephemeral.persona.key.id.value + "/" + derivedPeerIdValue(ephemeral.persona.key.id, PeerIdDerivation.dialled(tag, null))),
+                    PeerIdDerivation.of(ephemeral, tag, keyed, null),
                 )
             },
             { assertTrue('/' !in derived, "a derived id is never split by the separator") },
-            { assertNull(PeerIdDerivation.of(ActAs.Device, tag, keyed), "the device derives nothing on a keyed loom either") },
+            { assertNull(PeerIdDerivation.of(ActAs.Device, tag, keyed, null), "the device derives nothing on a keyed loom either") },
         )
     }
 }

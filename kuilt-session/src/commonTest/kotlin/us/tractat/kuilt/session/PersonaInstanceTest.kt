@@ -237,7 +237,7 @@ class PersonaInstanceTest {
         assertAll(
             { assertTrue(joined.selfId.value.startsWith("kp-"), "rig: a persona derives, got ${joined.selfId}") },
             { assertEquals(SeamRoomFactory.derivedPeerId(me, tag, loom), joined.selfId) },
-            { assertEquals(PeerIdDerivation.of(me, tag, loom), joined.selfId) },
+            { assertEquals(PeerIdDerivation.of(me, tag, loom, null), joined.selfId) },
         )
         joined.leave()
     }

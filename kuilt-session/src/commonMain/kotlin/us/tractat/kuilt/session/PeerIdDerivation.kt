@@ -76,12 +76,16 @@ internal object PeerIdDerivation {
     /**
      * The id a room hosted or lobbied with [pattern] over [loom] presents, acting as [actAs], from a
      * factory given [instance].
+     *
+     * [instance] is required here and in [dialled], with `null` written out where there is none:
+     * whether a call site passes it decides which id its room presents, so leaving it out by default
+     * would be a wrong id that compiles.
      */
-    fun of(actAs: ActAs, pattern: Pattern, loom: Loom, instance: String? = null): PeerId? =
+    fun of(actAs: ActAs, pattern: Pattern, loom: Loom, instance: String?): PeerId? =
         keyOf(actAs)?.let { presented(it, dialled(pattern, instance), loom) }
 
     /** The id a room joined through [tag] over [loom] presents, acting as [actAs], from a factory given [instance]. */
-    fun of(actAs: ActAs, tag: Tag, loom: Loom, instance: String? = null): PeerId? =
+    fun of(actAs: ActAs, tag: Tag, loom: Loom, instance: String?): PeerId? =
         keyOf(actAs)?.let { presented(it, dialled(tag, instance), loom) }
 
     /**
@@ -99,10 +103,10 @@ internal object PeerIdDerivation {
         return PeerId(if (loom.capability().keyedPeerIds) keyedPeerIdValue(key, derived) else derived)
     }
 
-    fun dialled(pattern: Pattern, instance: String? = null): ByteArray =
+    fun dialled(pattern: Pattern, instance: String?): ByteArray =
         byteArrayOf(HOSTED) + field(pattern.sessionName) + optional(pattern.roomKey) + trailer(instance)
 
-    fun dialled(tag: Tag, instance: String? = null): ByteArray =
+    fun dialled(tag: Tag, instance: String?): ByteArray =
         byteArrayOf(JOINED) + field(tag.sessionName) + field(tag.peerKey) + optional(tag.roomKey) + trailer(instance)
 
     /** Nothing for no instance, so an id derived without one is the id derived before instances existed. */

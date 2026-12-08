@@ -631,7 +631,7 @@ public class SeamHostRoomFactory(
          * presents while acting as [actAs], or `null` for the device, whose room presents its loom's
          * own id. A fabric whose joiners are told the host's id out of band must tell them this one.
          */
-        public fun derivedPeerId(actAs: ActAs, pattern: Pattern, loom: Loom): PeerId? = PeerIdDerivation.of(actAs, pattern, loom)
+        public fun derivedPeerId(actAs: ActAs, pattern: Pattern, loom: Loom): PeerId? = PeerIdDerivation.of(actAs, pattern, loom, instance = null)
 
         /**
          * Production convenience constructor that wires [kotlin.time.Clock.System.now()] as the
