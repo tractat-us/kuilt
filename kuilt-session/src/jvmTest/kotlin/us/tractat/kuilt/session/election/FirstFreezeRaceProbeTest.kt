@@ -14,7 +14,10 @@ import us.tractat.kuilt.core.InMemoryLoom
 import us.tractat.kuilt.core.InMemoryTag
 import us.tractat.kuilt.core.Pattern
 import us.tractat.kuilt.core.Rendezvous
+import us.tractat.kuilt.identity.DeviceKeyStore
 import us.tractat.kuilt.identity.RevocationList
+import us.tractat.kuilt.identity.platform
+import java.nio.file.Files
 import us.tractat.kuilt.identity.test.fakeKeyStore
 import us.tractat.kuilt.identity.test.fakePersonaCache
 import us.tractat.kuilt.session.ActAs
@@ -33,7 +36,18 @@ import kotlin.time.Instant
  */
 class FirstFreezeRaceProbeTest {
     @Test
-    fun `consumer call shape under real dispatch`() = runBlocking {
+    fun `consumer call shape under real dispatch, fake key store`() =
+        measure("fake") { trial, side -> fakeKeyStore(2 * trial + side) }
+
+    /** The consumer's store: the platform file store, one directory per device, reused across attempts. */
+    @Test
+    fun `consumer call shape under real dispatch, platform file key store`() {
+        val root = Files.createTempDirectory("w4252-keys")
+        val stores = listOf(DeviceKeyStore.platform("host", root), DeviceKeyStore.platform("member", root))
+        measure("platform") { _, side -> stores[side] }
+    }
+
+    private fun measure(arm: String, store: (trial: Int, side: Int) -> DeviceKeyStore) = runBlocking {
         val trials = 20
         var committed = 0
         repeat(trials) { trial ->
@@ -42,11 +56,11 @@ class FirstFreezeRaceProbeTest {
             val memberScope = CoroutineScope(Dispatchers.Default + SupervisorJob())
             val hostFactory = SeamRoomFactory(
                 loom, hostScope, clock = { Instant.fromEpochMilliseconds(0L) },
-                deviceKeyStore = fakeKeyStore(2 * trial), actAs = { ActAs.Device }, deviceId = { "host-device" },
+                deviceKeyStore = store(trial, 0), actAs = { ActAs.Device }, deviceId = { "host-device" },
             )
             val memberFactory = SeamRoomFactory(
                 loom, memberScope, clock = { Instant.fromEpochMilliseconds(0L) },
-                deviceKeyStore = fakeKeyStore(2 * trial + 1), actAs = { ActAs.Device }, deviceId = { "member-device" },
+                deviceKeyStore = store(trial, 1), actAs = { ActAs.Device }, deviceId = { "member-device" },
             )
             val hostLobby = hostFactory.electLobby(Pattern("g$trial"), priority = 0)
             val memberLobby = memberFactory.joinLobbyForProbe(loom, InMemoryTag("g$trial"), memberScope)
@@ -65,10 +79,10 @@ class FirstFreezeRaceProbeTest {
             val hostRoom = hostSide.await()
             val memberOutcome = memberSide.await()
             if (hostRoom != null && memberOutcome != null) committed++
-            println("w4252 trial=$trial round1Committed=${hostRoom != null && memberOutcome != null}")
+            println("w4252 arm=$arm trial=$trial round1Committed=${hostRoom != null && memberOutcome != null}")
             hostScope.cancel(); memberScope.cancel()
         }
-        println("w4252 RESULT committed=$committed/$trials")
+        println("w4252 RESULT arm=$arm committed=$committed/$trials")
     }
 
     private suspend fun SeamRoomFactory.joinLobbyForProbe(loom: InMemoryLoom, tag: InMemoryTag, scope: CoroutineScope): ElectionLobby {
