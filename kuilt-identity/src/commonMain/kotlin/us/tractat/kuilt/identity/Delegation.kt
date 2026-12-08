@@ -43,6 +43,8 @@ import dev.whyoleg.cryptography.random.CryptographyRandom
  *
  * Times are the issuer's to supply; nothing here reads a clock. Every delegation satisfies
  * `notAfter > issuedAt`.
+ *
+ * @sample us.tractat.kuilt.identity.sampleReadDelegation
  */
 public class Delegation private constructor(
     /** The person who delegated, and the key that signed for them. */
