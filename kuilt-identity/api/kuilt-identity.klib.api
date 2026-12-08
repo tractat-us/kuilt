@@ -1376,6 +1376,7 @@ final class us.tractat.kuilt.identity/PersonaSealingKey { // us.tractat.kuilt.id
 }
 
 final class us.tractat.kuilt.identity/PersonaStore { // us.tractat.kuilt.identity/PersonaStore|null[0]
+    final fun agentCutoffs(us.tractat.kuilt.identity/PersonaId): kotlin.collections/Map<us.tractat.kuilt.identity/PersonaId, kotlin/Long> // us.tractat.kuilt.identity/PersonaStore.agentCutoffs|agentCutoffs(us.tractat.kuilt.identity.PersonaId){}[0]
     final fun delegations(us.tractat.kuilt.identity/PersonaId): kotlin.collections/List<us.tractat.kuilt.identity/Delegation> // us.tractat.kuilt.identity/PersonaStore.delegations|delegations(us.tractat.kuilt.identity.PersonaId){}[0]
     final fun graph(us.tractat.kuilt.identity/PersonaId): us.tractat.kuilt.identity/PersonaGraph? // us.tractat.kuilt.identity/PersonaStore.graph|graph(us.tractat.kuilt.identity.PersonaId){}[0]
     final fun personas(): kotlin.collections/List<us.tractat.kuilt.identity/StoredPersona> // us.tractat.kuilt.identity/PersonaStore.personas|personas(){}[0]
@@ -1393,10 +1394,12 @@ final class us.tractat.kuilt.identity/PersonaStore { // us.tractat.kuilt.identit
     final suspend fun merge(us.tractat.kuilt.identity/PersonaId, kotlin.collections/Collection<us.tractat.kuilt.identity/PersonaStatement>): us.tractat.kuilt.identity/PersonaMerge // us.tractat.kuilt.identity/PersonaStore.merge|merge(us.tractat.kuilt.identity.PersonaId;kotlin.collections.Collection<us.tractat.kuilt.identity.PersonaStatement>){}[0]
     final suspend fun mint(kotlin.random/Random, kotlin.collections/List<us.tractat.kuilt.identity/RecoveryKeySource> = ...): us.tractat.kuilt.identity/StoredPersona // us.tractat.kuilt.identity/PersonaStore.mint|mint(kotlin.random.Random;kotlin.collections.List<us.tractat.kuilt.identity.RecoveryKeySource>){}[0]
     final suspend fun pending(): kotlin.collections/List<us.tractat.kuilt.identity/PersonaKeyHandle> // us.tractat.kuilt.identity/PersonaStore.pending|pending(){}[0]
+    final suspend fun publishRevocations(us.tractat.kuilt.identity/PersonaId, us.tractat.kuilt.identity/PersonaDeviceKey, kotlin.time/Clock = ...): us.tractat.kuilt.identity/PublishedRevocations // us.tractat.kuilt.identity/PersonaStore.publishRevocations|publishRevocations(us.tractat.kuilt.identity.PersonaId;us.tractat.kuilt.identity.PersonaDeviceKey;kotlin.time.Clock){}[0]
     final suspend fun reclaimPending(us.tractat.kuilt.identity/PersonaKeyHandle) // us.tractat.kuilt.identity/PersonaStore.reclaimPending|reclaimPending(us.tractat.kuilt.identity.PersonaKeyHandle){}[0]
     final suspend fun recordRecovery(us.tractat.kuilt.identity/PersonaId, us.tractat.kuilt.identity/RecordedRecovery) // us.tractat.kuilt.identity/PersonaStore.recordRecovery|recordRecovery(us.tractat.kuilt.identity.PersonaId;us.tractat.kuilt.identity.RecordedRecovery){}[0]
     final suspend fun retire(us.tractat.kuilt.identity/PersonaId, us.tractat.kuilt.identity/PersonaDeviceKey): us.tractat.kuilt.identity/RetirementOutcome // us.tractat.kuilt.identity/PersonaStore.retire|retire(us.tractat.kuilt.identity.PersonaId;us.tractat.kuilt.identity.PersonaDeviceKey){}[0]
     final suspend fun retireAsRecovery(us.tractat.kuilt.identity/PersonaId, us.tractat.kuilt.identity/StatementSigner): us.tractat.kuilt.identity/RetirementOutcome // us.tractat.kuilt.identity/PersonaStore.retireAsRecovery|retireAsRecovery(us.tractat.kuilt.identity.PersonaId;us.tractat.kuilt.identity.StatementSigner){}[0]
+    final suspend fun revokeAgent(us.tractat.kuilt.identity/PersonaId, us.tractat.kuilt.identity/PersonaId, kotlin.time/Clock = ...): kotlin/Long // us.tractat.kuilt.identity/PersonaStore.revokeAgent|revokeAgent(us.tractat.kuilt.identity.PersonaId;us.tractat.kuilt.identity.PersonaId;kotlin.time.Clock){}[0]
 
     final object Companion { // us.tractat.kuilt.identity/PersonaStore.Companion|null[0]
         final val DEFAULT_STORE_KEY // us.tractat.kuilt.identity/PersonaStore.Companion.DEFAULT_STORE_KEY|{}DEFAULT_STORE_KEY[0]
@@ -1430,6 +1433,27 @@ final class us.tractat.kuilt.identity/ProofNonces { // us.tractat.kuilt.identity
             final fun <get-MAX_TTL>(): kotlin.time/Duration // us.tractat.kuilt.identity/ProofNonces.Companion.MAX_TTL.<get-MAX_TTL>|<get-MAX_TTL>(){}[0]
 
         final suspend fun create(kotlin.time/Duration = ..., kotlin/Int = ..., kotlin.time/TimeSource = ..., kotlin.time/Clock = ...): us.tractat.kuilt.identity/ProofNonces // us.tractat.kuilt.identity/ProofNonces.Companion.create|create(kotlin.time.Duration;kotlin.Int;kotlin.time.TimeSource;kotlin.time.Clock){}[0]
+    }
+}
+
+final class us.tractat.kuilt.identity/PublishedRevocations { // us.tractat.kuilt.identity/PublishedRevocations|null[0]
+    final val cutoffs // us.tractat.kuilt.identity/PublishedRevocations.cutoffs|{}cutoffs[0]
+        final fun <get-cutoffs>(): kotlin.collections/Map<us.tractat.kuilt.identity/PersonaId, kotlin/Long> // us.tractat.kuilt.identity/PublishedRevocations.cutoffs.<get-cutoffs>|<get-cutoffs>(){}[0]
+    final val issuer // us.tractat.kuilt.identity/PublishedRevocations.issuer|{}issuer[0]
+        final fun <get-issuer>(): us.tractat.kuilt.identity/GrantAuthority.Persona // us.tractat.kuilt.identity/PublishedRevocations.issuer.<get-issuer>|<get-issuer>(){}[0]
+    final val wire // us.tractat.kuilt.identity/PublishedRevocations.wire|{}wire[0]
+        final fun <get-wire>(): kotlin/ByteArray // us.tractat.kuilt.identity/PublishedRevocations.wire.<get-wire>|<get-wire>(){}[0]
+
+    final fun equals(kotlin/Any?): kotlin/Boolean // us.tractat.kuilt.identity/PublishedRevocations.equals|equals(kotlin.Any?){}[0]
+    final fun hashCode(): kotlin/Int // us.tractat.kuilt.identity/PublishedRevocations.hashCode|hashCode(){}[0]
+    final fun toString(): kotlin/String // us.tractat.kuilt.identity/PublishedRevocations.toString|toString(){}[0]
+    final suspend fun isSignedByIssuer(): kotlin/Boolean // us.tractat.kuilt.identity/PublishedRevocations.isSignedByIssuer|isSignedByIssuer(){}[0]
+
+    final object Companion { // us.tractat.kuilt.identity/PublishedRevocations.Companion|null[0]
+        final const val MAX_BYTES // us.tractat.kuilt.identity/PublishedRevocations.Companion.MAX_BYTES|{}MAX_BYTES[0]
+            final fun <get-MAX_BYTES>(): kotlin/Int // us.tractat.kuilt.identity/PublishedRevocations.Companion.MAX_BYTES.<get-MAX_BYTES>|<get-MAX_BYTES>(){}[0]
+
+        final fun decode(kotlin/ByteArray): us.tractat.kuilt.identity/PublishedRevocations? // us.tractat.kuilt.identity/PublishedRevocations.Companion.decode|decode(kotlin.ByteArray){}[0]
     }
 }
 
