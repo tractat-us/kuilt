@@ -1247,7 +1247,11 @@ entry by entry and keeps the later cutoff, so lists merge in any order and an ol
 a newer one. Once merged, a cutoff stays even if its signer is revoked later, since revoking
 delegations is the safe direction. A list the verifier cannot read whole, because a later build
 used an arm this one does not know, merges nothing, and its persona counts as **not heard** from
-then on, which fails closed.
+then on, which fails closed. So does a later version of the statement (#4274 review): v1 freezes,
+for every later version, field 0 as the issuer in this encoding and the trailing signature by its
+signer, so a v1 verifier still checks whose a later list is. A writer writes v1 whenever what it
+says fits v1. A change of signature scheme cannot be covered this way, and needs its own rule
+before it ships.
 
 **Who counts as heard.** A verifier **hears** a person persona once a device that proved a key
 valid for that persona, in the same exchange, has shown it a published list. An empty list counts:
@@ -1280,8 +1284,11 @@ is evicted. Losing it fails closed: the person is not heard, and a long-lived de
 `Unrevocable` until the person's device reaches the verifier again. A delegation the verifier found
 `Valid` pins its person (*What the verifier caches*), so the entry, and the list with it, stays
 while that delegation may come back. A list for a persona the cache holds no entry for is dropped.
-A published list over 16 KiB, about 380 revoked agents, merges nothing and does not make its
-person heard (*my call*, the news budget of Decided 32). The writer keeps under it: a person's
+A published list over 16 KiB, 377 revoked agents, merges nothing and does not make its
+person heard (*my call*, the news budget of Decided 32). Across lists, a verifier holds at most
+that many cutoffs for one person (#4274 review): a list that would take it past them merges
+nothing, keeps every cutoff held, and leaves the person not heard, so distinct lists cannot grow
+the heard state without end. The writer keeps under it: a person's
 store keeps the delegations it issued (slice 2), so it leaves out a cutoff once every delegation
 it gave that agent has expired, since no delegation that cutoff voids can still count anywhere. A
 no-expiry delegation never expires, so its agent's cutoff is always kept.
@@ -1290,7 +1297,9 @@ no-expiry delegation never expires, so its agent's cutoff is always kept.
 the issuing side asks only for a deliberate choice. `delegate` takes a `notAfter` at most
 `Delegation.MAX_UNHEARD_LIFETIME_MILLIS` after the time it signs, and the only way to sign a
 longer one is a separate `delegateUntilRevoked` call, which signs the lifetime the approver
-grants, `NO_EXPIRY` included (#4260: the approver may still grant less, as it may for `delegate`). The verifier
+grants, `NO_EXPIRY` included (#4260: the approver may still grant less, as it may for `delegate`).
+Neither signs a delegation dated before its agent's cutoff, which every verifier that heard the
+list would refuse from birth. The verifier
 enforces the ruling: a long-lived delegation is `Unrevocable` wherever its person has not been
 heard (verdict 7). A short one works anywhere, and its `notAfter` bounds a verifier that never
 hears a thing. This reads Decided 38's "no `notAfter`" as "a lifetime past the ceiling", because a
