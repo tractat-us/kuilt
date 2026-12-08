@@ -13,7 +13,8 @@ import us.tractat.kuilt.identity.requireSignableText
  * The peer id a room presents, derived from who it acts as and what it dials (#3954).
  *
  * A persona, or an ephemeral persona, presents `kp-…`: the identity module's derivation over its key
- * on this device and the dialled bytes below. So one persona presents one id per room, the same after
+ * on this device and the dialled bytes below, with the factory's instance name when it has one. So
+ * one persona presents one id per room and instance, the same after
  * a restart, two personas in one room present two, and, except over a loom whose ids are keyed
  * (below), nothing in the id ties a persona's rooms together. [ActAs.Device] derives nothing and keeps the id the app gave its loom: `null`, as
  * [us.tractat.kuilt.core.Rendezvous.selfId] means it. "Presents" is the loom's to keep, and every
