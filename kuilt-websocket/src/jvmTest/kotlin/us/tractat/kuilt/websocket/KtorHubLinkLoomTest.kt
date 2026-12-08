@@ -360,11 +360,12 @@ class KtorHubLinkLoomTest {
                 val in2 = withTimeout(TIMEOUT) { tab2.join(table, memberName = "Ada") }
                 val roster = withTimeoutOrNull(TIMEOUT) { hub.roster.attestedPrincipals.first { it.keys.containsAll(setOf(in1.selfId, in2.selfId)) } }
                 val asPersona = HubPrincipal.of(GrantPresenter.PersonaKey(persona.persona.key.id, persona.persona.id))
+                val keyOf2 = KeyedPeerId.parseOrNull(in2.selfId)?.key
 
                 assertAll(
                     { assertNotEquals(in1.selfId, in2.selfId, "two instances, two ids") },
                     { assertEquals(SeamRoomFactory.derivedPeerId(persona, table, loom1, "tab-1"), in1.selfId, "tab 1 presents its instance's id") },
-                    { assertEquals(persona.persona.key.id, KeyedPeerId.parse(in2.selfId).key, "each a label under the persona's key") },
+                    { assertEquals(persona.persona.key.id, keyOf2, "tab 2's id is a label under the persona's key") },
                     { assertEquals(asPersona, roster?.get(in1.selfId), "the keyed hub admits tab 1") },
                     { assertEquals(asPersona, roster?.get(in2.selfId), "and tab 2, beside it") },
                 )
