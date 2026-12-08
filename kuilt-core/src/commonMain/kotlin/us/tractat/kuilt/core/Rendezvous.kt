@@ -20,11 +20,9 @@ package us.tractat.kuilt.core
  * A host chooses its id as a [ChosenHostId], which also says what a client too old to read a chosen
  * id is told. A joiner chooses a bare id: it has no old clients to refuse.
  *
- * **Every fabric keeps it except Multipeer (#4187).** A Multipeer joiner invites from the browser
- * that discovered its host, and that browser carries the loom's own id, so a Multipeer seam still
- * presents its own id. That module is being removed rather than moved; Network.framework replaces
- * it. `SeamConformanceSuite.chosenSelfIdIsHonouredAtBothEnds` holds every other fabric's harness
- * to the promise at both ends.
+ * **Every fabric keeps it.** `SeamConformanceSuite.chosenSelfIdIsHonouredAtBothEnds` holds every
+ * fabric's harness to the promise at both ends, and no harness can opt out. The one fabric that
+ * could not keep it, Multipeer, was removed rather than moved (#4187).
  */
 public sealed interface Rendezvous {
     /** The peer id the woven [Seam] presents, or `null` for the loom's own. See [Rendezvous]. */

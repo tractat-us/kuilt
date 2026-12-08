@@ -15,8 +15,8 @@ import us.tractat.kuilt.identity.keyedPeerIdValue
  * on this device and the dialled bytes below. So one persona presents one id per room, the same after
  * a restart, two personas in one room present two, and, except over a loom whose ids are keyed
  * (below), nothing in the id ties a persona's rooms together. [ActAs.Device] derives nothing and keeps the id the app gave its loom: `null`, as
- * [us.tractat.kuilt.core.Rendezvous.selfId] means it. "Presents" is the loom's to keep: every fabric
- * does except Multipeer, which shows its own id whatever the rendezvous chose (#4187).
+ * [us.tractat.kuilt.core.Rendezvous.selfId] means it. "Presents" is the loom's to keep, and every
+ * fabric keeps it.
  *
  * ## Over a loom whose ids are keyed
  *
