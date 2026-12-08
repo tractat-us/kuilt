@@ -79,4 +79,47 @@ class DelegationSamplesRunTest {
             { assertEquals("an agent on this machine asks to act for you with [board:write]", questions.first()) },
         )
     }
+
+    /**
+     * The verifying sample, as a server shown a token: a person's real delegation to its agent, with each
+     * persona's statements beside it, is the person; a key that is not the agent's, or a delegation
+     * without the scope, is nobody. A valid one pins the person, so news about it merged by anyone is
+     * kept, where before it was not.
+     */
+    @Test
+    fun delegationTrustSampleRuns(): TestResult = runTest {
+        val people = PersonaStore.open(InMemoryDurableStore(), InMemoryDeviceKeyStore())
+        val me = people.mint(Random(4259))
+        val agents = PersonaStore.open(InMemoryDurableStore(), InMemoryDeviceKeyStore())
+        val agent = agents.mint(Random(4260))
+        val now = Clock.System.now().toEpochMilliseconds()
+        val origin = object : RequestOrigin {
+            override val description: String = "an agent"
+        }
+
+        suspend fun delegated(scope: String): ByteArray {
+            val request = DelegationRequest(me.id, agent.id, setOf(DelegatedScope(scope)), now + 3_600_000, origin)
+            val outcome = people.delegate(me.key, request) { DelegationAnswer(it.scopes, it.notAfter) }
+            return assertNotNull(outcome as? DelegationOutcome.Delegated, "rig: the person delegated, was $outcome").delegation.wire
+        }
+        val personWires = assertNotNull(people.graph(me.id)).statements.map { it.wire }
+        val agentWires = assertNotNull(agents.graph(agent.id)).statements.map { it.wire }
+        val write = delegated("board:write")
+        val readOnly = delegated("board:read")
+        val server = PersonaCache.inMemory(bound = 8)
+        val personStatements = personWires.mapNotNull(PersonaStatement::decode)
+
+        val unpinned = server.merge(me.id, personStatements, presenterAdmitted = false, now = now)
+        val wrongKey = sampleDelegationTrust(server, write, personWires, agentWires, me.key.id, now)
+        val withoutTheScope = sampleDelegationTrust(server, readOnly, personWires, agentWires, agent.key.id, now)
+        val genuine = sampleDelegationTrust(server, write, personWires, agentWires, agent.key.id, now)
+        val pinned = server.merge(me.id, personStatements, presenterAdmitted = false, now = now)
+        assertAll(
+            { assertEquals(me.id, genuine, "control: the agent's own key, a scope it holds") },
+            { assertNull(wrongKey, "the person's key presenting as the agent") },
+            { assertNull(withoutTheScope, "a delegation without board:write") },
+            { assertNull(unpinned, "rig: before, news of the person was kept nowhere") },
+            { assertNotNull(pinned, "after a valid delegation, the person is pinned") },
+        )
+    }
 }

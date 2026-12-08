@@ -202,12 +202,8 @@ public class GrantTrust @IdentityInternalApi constructor(
         return listOfNotNull(revocations.notBefore(subject), keyCutoff).any { issuedAt < it }
     }
 
-    /** Whether this grant is dated more than the allowance past [now]. Saturates rather than wraps. */
-    private fun Grant.isPostDatedAt(now: Long): Boolean {
-        val latestAccepted =
-            if (now > Long.MAX_VALUE - CLOCK_SKEW_ALLOWANCE_MILLIS) Long.MAX_VALUE else now + CLOCK_SKEW_ALLOWANCE_MILLIS
-        return issuedAt > latestAccepted
-    }
+    /** Whether this grant is dated more than the allowance past [now]. */
+    private fun Grant.isPostDatedAt(now: Long): Boolean = isPostDated(issuedAt, now)
 
     private fun Grant.isExpiredAt(now: Long): Boolean = notAfter != Grant.NO_EXPIRY && now >= notAfter
 
@@ -227,4 +223,15 @@ public class GrantTrust @IdentityInternalApi constructor(
          */
         public const val CLOCK_SKEW_ALLOWANCE_MILLIS: Long = 5 * 60 * 1000L
     }
+}
+
+/**
+ * Whether something dated [issuedAt] is dated more than [GrantTrust.CLOCK_SKEW_ALLOWANCE_MILLIS] past
+ * [now]: what [GrantTrust] refuses a pass as [GrantVerdict.NotYetValid] for, and [DelegationTrust] a
+ * delegation as [DelegationVerdict.NotYetValid]. Saturates rather than wraps.
+ */
+internal fun isPostDated(issuedAt: Long, now: Long): Boolean {
+    val allowance = GrantTrust.CLOCK_SKEW_ALLOWANCE_MILLIS
+    val latestAccepted = if (now > Long.MAX_VALUE - allowance) Long.MAX_VALUE else now + allowance
+    return issuedAt > latestAccepted
 }

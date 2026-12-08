@@ -202,6 +202,81 @@ sealed interface us.tractat.kuilt.identity/DelegationOutcome { // us.tractat.kui
     }
 }
 
+sealed interface us.tractat.kuilt.identity/DelegationVerdict { // us.tractat.kuilt.identity/DelegationVerdict|null[0]
+    final class Valid : us.tractat.kuilt.identity/DelegationVerdict { // us.tractat.kuilt.identity/DelegationVerdict.Valid|null[0]
+        final val agent // us.tractat.kuilt.identity/DelegationVerdict.Valid.agent|{}agent[0]
+            final fun <get-agent>(): us.tractat.kuilt.identity/PersonaId // us.tractat.kuilt.identity/DelegationVerdict.Valid.agent.<get-agent>|<get-agent>(){}[0]
+        final val person // us.tractat.kuilt.identity/DelegationVerdict.Valid.person|{}person[0]
+            final fun <get-person>(): us.tractat.kuilt.identity/PersonaId // us.tractat.kuilt.identity/DelegationVerdict.Valid.person.<get-person>|<get-person>(){}[0]
+        final val scopes // us.tractat.kuilt.identity/DelegationVerdict.Valid.scopes|{}scopes[0]
+            final fun <get-scopes>(): kotlin.collections/Set<us.tractat.kuilt.identity/DelegatedScope> // us.tractat.kuilt.identity/DelegationVerdict.Valid.scopes.<get-scopes>|<get-scopes>(){}[0]
+
+        final fun equals(kotlin/Any?): kotlin/Boolean // us.tractat.kuilt.identity/DelegationVerdict.Valid.equals|equals(kotlin.Any?){}[0]
+        final fun hashCode(): kotlin/Int // us.tractat.kuilt.identity/DelegationVerdict.Valid.hashCode|hashCode(){}[0]
+        final fun toString(): kotlin/String // us.tractat.kuilt.identity/DelegationVerdict.Valid.toString|toString(){}[0]
+    }
+
+    final object BadSignature : us.tractat.kuilt.identity/DelegationVerdict { // us.tractat.kuilt.identity/DelegationVerdict.BadSignature|null[0]
+        final fun equals(kotlin/Any?): kotlin/Boolean // us.tractat.kuilt.identity/DelegationVerdict.BadSignature.equals|equals(kotlin.Any?){}[0]
+        final fun hashCode(): kotlin/Int // us.tractat.kuilt.identity/DelegationVerdict.BadSignature.hashCode|hashCode(){}[0]
+        final fun toString(): kotlin/String // us.tractat.kuilt.identity/DelegationVerdict.BadSignature.toString|toString(){}[0]
+    }
+
+    final object Expired : us.tractat.kuilt.identity/DelegationVerdict { // us.tractat.kuilt.identity/DelegationVerdict.Expired|null[0]
+        final fun equals(kotlin/Any?): kotlin/Boolean // us.tractat.kuilt.identity/DelegationVerdict.Expired.equals|equals(kotlin.Any?){}[0]
+        final fun hashCode(): kotlin/Int // us.tractat.kuilt.identity/DelegationVerdict.Expired.hashCode|hashCode(){}[0]
+        final fun toString(): kotlin/String // us.tractat.kuilt.identity/DelegationVerdict.Expired.toString|toString(){}[0]
+    }
+
+    final object NotDelegated : us.tractat.kuilt.identity/DelegationVerdict { // us.tractat.kuilt.identity/DelegationVerdict.NotDelegated|null[0]
+        final fun equals(kotlin/Any?): kotlin/Boolean // us.tractat.kuilt.identity/DelegationVerdict.NotDelegated.equals|equals(kotlin.Any?){}[0]
+        final fun hashCode(): kotlin/Int // us.tractat.kuilt.identity/DelegationVerdict.NotDelegated.hashCode|hashCode(){}[0]
+        final fun toString(): kotlin/String // us.tractat.kuilt.identity/DelegationVerdict.NotDelegated.toString|toString(){}[0]
+    }
+
+    final object NotYetValid : us.tractat.kuilt.identity/DelegationVerdict { // us.tractat.kuilt.identity/DelegationVerdict.NotYetValid|null[0]
+        final fun equals(kotlin/Any?): kotlin/Boolean // us.tractat.kuilt.identity/DelegationVerdict.NotYetValid.equals|equals(kotlin.Any?){}[0]
+        final fun hashCode(): kotlin/Int // us.tractat.kuilt.identity/DelegationVerdict.NotYetValid.hashCode|hashCode(){}[0]
+        final fun toString(): kotlin/String // us.tractat.kuilt.identity/DelegationVerdict.NotYetValid.toString|toString(){}[0]
+    }
+
+    final object Redelegated : us.tractat.kuilt.identity/DelegationVerdict { // us.tractat.kuilt.identity/DelegationVerdict.Redelegated|null[0]
+        final fun equals(kotlin/Any?): kotlin/Boolean // us.tractat.kuilt.identity/DelegationVerdict.Redelegated.equals|equals(kotlin.Any?){}[0]
+        final fun hashCode(): kotlin/Int // us.tractat.kuilt.identity/DelegationVerdict.Redelegated.hashCode|hashCode(){}[0]
+        final fun toString(): kotlin/String // us.tractat.kuilt.identity/DelegationVerdict.Redelegated.toString|toString(){}[0]
+    }
+
+    final object Retired : us.tractat.kuilt.identity/DelegationVerdict { // us.tractat.kuilt.identity/DelegationVerdict.Retired|null[0]
+        final fun equals(kotlin/Any?): kotlin/Boolean // us.tractat.kuilt.identity/DelegationVerdict.Retired.equals|equals(kotlin.Any?){}[0]
+        final fun hashCode(): kotlin/Int // us.tractat.kuilt.identity/DelegationVerdict.Retired.hashCode|hashCode(){}[0]
+        final fun toString(): kotlin/String // us.tractat.kuilt.identity/DelegationVerdict.Retired.toString|toString(){}[0]
+    }
+
+    final object SignerNotValid : us.tractat.kuilt.identity/DelegationVerdict { // us.tractat.kuilt.identity/DelegationVerdict.SignerNotValid|null[0]
+        final fun equals(kotlin/Any?): kotlin/Boolean // us.tractat.kuilt.identity/DelegationVerdict.SignerNotValid.equals|equals(kotlin.Any?){}[0]
+        final fun hashCode(): kotlin/Int // us.tractat.kuilt.identity/DelegationVerdict.SignerNotValid.hashCode|hashCode(){}[0]
+        final fun toString(): kotlin/String // us.tractat.kuilt.identity/DelegationVerdict.SignerNotValid.toString|toString(){}[0]
+    }
+
+    final object TooLarge : us.tractat.kuilt.identity/DelegationVerdict { // us.tractat.kuilt.identity/DelegationVerdict.TooLarge|null[0]
+        final fun equals(kotlin/Any?): kotlin/Boolean // us.tractat.kuilt.identity/DelegationVerdict.TooLarge.equals|equals(kotlin.Any?){}[0]
+        final fun hashCode(): kotlin/Int // us.tractat.kuilt.identity/DelegationVerdict.TooLarge.hashCode|hashCode(){}[0]
+        final fun toString(): kotlin/String // us.tractat.kuilt.identity/DelegationVerdict.TooLarge.toString|toString(){}[0]
+    }
+
+    final object Unrevocable : us.tractat.kuilt.identity/DelegationVerdict { // us.tractat.kuilt.identity/DelegationVerdict.Unrevocable|null[0]
+        final fun equals(kotlin/Any?): kotlin/Boolean // us.tractat.kuilt.identity/DelegationVerdict.Unrevocable.equals|equals(kotlin.Any?){}[0]
+        final fun hashCode(): kotlin/Int // us.tractat.kuilt.identity/DelegationVerdict.Unrevocable.hashCode|hashCode(){}[0]
+        final fun toString(): kotlin/String // us.tractat.kuilt.identity/DelegationVerdict.Unrevocable.toString|toString(){}[0]
+    }
+
+    final object WrongSubject : us.tractat.kuilt.identity/DelegationVerdict { // us.tractat.kuilt.identity/DelegationVerdict.WrongSubject|null[0]
+        final fun equals(kotlin/Any?): kotlin/Boolean // us.tractat.kuilt.identity/DelegationVerdict.WrongSubject.equals|equals(kotlin.Any?){}[0]
+        final fun hashCode(): kotlin/Int // us.tractat.kuilt.identity/DelegationVerdict.WrongSubject.hashCode|hashCode(){}[0]
+        final fun toString(): kotlin/String // us.tractat.kuilt.identity/DelegationVerdict.WrongSubject.toString|toString(){}[0]
+    }
+}
+
 sealed interface us.tractat.kuilt.identity/DeviceProofVerdict { // us.tractat.kuilt.identity/DeviceProofVerdict|null[0]
     final class Proven : us.tractat.kuilt.identity/DeviceProofVerdict { // us.tractat.kuilt.identity/DeviceProofVerdict.Proven|null[0]
         final val claimed // us.tractat.kuilt.identity/DeviceProofVerdict.Proven.claimed|{}claimed[0]
@@ -905,6 +980,17 @@ final class us.tractat.kuilt.identity/DelegationRequest { // us.tractat.kuilt.id
     final fun toString(): kotlin/String // us.tractat.kuilt.identity/DelegationRequest.toString|toString(){}[0]
 }
 
+final class us.tractat.kuilt.identity/DelegationTrust { // us.tractat.kuilt.identity/DelegationTrust|null[0]
+    constructor <init>(us.tractat.kuilt.identity/PersonaCache) // us.tractat.kuilt.identity/DelegationTrust.<init>|<init>(us.tractat.kuilt.identity.PersonaCache){}[0]
+    constructor <init>(us.tractat.kuilt.identity/PersonaCache, us.tractat.kuilt.identity/KeyScheme) // us.tractat.kuilt.identity/DelegationTrust.<init>|<init>(us.tractat.kuilt.identity.PersonaCache;us.tractat.kuilt.identity.KeyScheme){}[0]
+
+    final val personas // us.tractat.kuilt.identity/DelegationTrust.personas|{}personas[0]
+        final fun <get-personas>(): us.tractat.kuilt.identity/PersonaCache // us.tractat.kuilt.identity/DelegationTrust.personas.<get-personas>|<get-personas>(){}[0]
+
+    final fun toString(): kotlin/String // us.tractat.kuilt.identity/DelegationTrust.toString|toString(){}[0]
+    final suspend fun verify(us.tractat.kuilt.identity/Delegation, us.tractat.kuilt.identity/GrantPresenter, kotlin.collections/Collection<us.tractat.kuilt.identity/PersonaStatement>, kotlin.collections/Collection<us.tractat.kuilt.identity/PersonaStatement>, kotlin.collections/Set<us.tractat.kuilt.identity/DelegatedScope>, kotlin/Long): us.tractat.kuilt.identity/DelegationVerdict // us.tractat.kuilt.identity/DelegationTrust.verify|verify(us.tractat.kuilt.identity.Delegation;us.tractat.kuilt.identity.GrantPresenter;kotlin.collections.Collection<us.tractat.kuilt.identity.PersonaStatement>;kotlin.collections.Collection<us.tractat.kuilt.identity.PersonaStatement>;kotlin.collections.Set<us.tractat.kuilt.identity.DelegatedScope>;kotlin.Long){}[0]
+}
+
 final class us.tractat.kuilt.identity/DeviceProof { // us.tractat.kuilt.identity/DeviceProof|null[0]
     final val audience // us.tractat.kuilt.identity/DeviceProof.audience|{}audience[0]
         final fun <get-audience>(): kotlin/String // us.tractat.kuilt.identity/DeviceProof.audience.<get-audience>|<get-audience>(){}[0]
@@ -1176,6 +1262,7 @@ final class us.tractat.kuilt.identity/PersonaCache { // us.tractat.kuilt.identit
     final fun graph(us.tractat.kuilt.identity/PersonaId): us.tractat.kuilt.identity/PersonaGraph? // us.tractat.kuilt.identity/PersonaCache.graph|graph(us.tractat.kuilt.identity.PersonaId){}[0]
     final fun isRetired(us.tractat.kuilt.identity/PersonaId): kotlin/Boolean // us.tractat.kuilt.identity/PersonaCache.isRetired|isRetired(us.tractat.kuilt.identity.PersonaId){}[0]
     final suspend fun merge(us.tractat.kuilt.identity/PersonaId, kotlin.collections/Collection<us.tractat.kuilt.identity/PersonaStatement>, kotlin/Boolean, kotlin/Long): us.tractat.kuilt.identity/PersonaMerge? // us.tractat.kuilt.identity/PersonaCache.merge|merge(us.tractat.kuilt.identity.PersonaId;kotlin.collections.Collection<us.tractat.kuilt.identity.PersonaStatement>;kotlin.Boolean;kotlin.Long){}[0]
+    final suspend fun recordDelegationFrom(us.tractat.kuilt.identity/PersonaId, kotlin/Long) // us.tractat.kuilt.identity/PersonaCache.recordDelegationFrom|recordDelegationFrom(us.tractat.kuilt.identity.PersonaId;kotlin.Long){}[0]
     final suspend fun recordPassIssuedTo(us.tractat.kuilt.identity/PersonaId, kotlin/Long) // us.tractat.kuilt.identity/PersonaCache.recordPassIssuedTo|recordPassIssuedTo(us.tractat.kuilt.identity.PersonaId;kotlin.Long){}[0]
 
     final object Companion { // us.tractat.kuilt.identity/PersonaCache.Companion|null[0]

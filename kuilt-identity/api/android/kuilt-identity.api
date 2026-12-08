@@ -252,6 +252,96 @@ public final class us/tractat/kuilt/identity/DelegationRequest {
 	public fun toString ()Ljava/lang/String;
 }
 
+public final class us/tractat/kuilt/identity/DelegationTrust {
+	public fun <init> (Lus/tractat/kuilt/identity/PersonaCache;)V
+	public fun <init> (Lus/tractat/kuilt/identity/PersonaCache;Lus/tractat/kuilt/identity/KeyScheme;)V
+	public final fun getPersonas ()Lus/tractat/kuilt/identity/PersonaCache;
+	public fun toString ()Ljava/lang/String;
+	public final fun verify (Lus/tractat/kuilt/identity/Delegation;Lus/tractat/kuilt/identity/GrantPresenter;Ljava/util/Collection;Ljava/util/Collection;Ljava/util/Set;JLkotlin/coroutines/Continuation;)Ljava/lang/Object;
+}
+
+public abstract interface class us/tractat/kuilt/identity/DelegationVerdict {
+}
+
+public final class us/tractat/kuilt/identity/DelegationVerdict$BadSignature : us/tractat/kuilt/identity/DelegationVerdict {
+	public static final field INSTANCE Lus/tractat/kuilt/identity/DelegationVerdict$BadSignature;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/identity/DelegationVerdict$Expired : us/tractat/kuilt/identity/DelegationVerdict {
+	public static final field INSTANCE Lus/tractat/kuilt/identity/DelegationVerdict$Expired;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/identity/DelegationVerdict$NotDelegated : us/tractat/kuilt/identity/DelegationVerdict {
+	public static final field INSTANCE Lus/tractat/kuilt/identity/DelegationVerdict$NotDelegated;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/identity/DelegationVerdict$NotYetValid : us/tractat/kuilt/identity/DelegationVerdict {
+	public static final field INSTANCE Lus/tractat/kuilt/identity/DelegationVerdict$NotYetValid;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/identity/DelegationVerdict$Redelegated : us/tractat/kuilt/identity/DelegationVerdict {
+	public static final field INSTANCE Lus/tractat/kuilt/identity/DelegationVerdict$Redelegated;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/identity/DelegationVerdict$Retired : us/tractat/kuilt/identity/DelegationVerdict {
+	public static final field INSTANCE Lus/tractat/kuilt/identity/DelegationVerdict$Retired;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/identity/DelegationVerdict$SignerNotValid : us/tractat/kuilt/identity/DelegationVerdict {
+	public static final field INSTANCE Lus/tractat/kuilt/identity/DelegationVerdict$SignerNotValid;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/identity/DelegationVerdict$TooLarge : us/tractat/kuilt/identity/DelegationVerdict {
+	public static final field INSTANCE Lus/tractat/kuilt/identity/DelegationVerdict$TooLarge;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/identity/DelegationVerdict$Unrevocable : us/tractat/kuilt/identity/DelegationVerdict {
+	public static final field INSTANCE Lus/tractat/kuilt/identity/DelegationVerdict$Unrevocable;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/identity/DelegationVerdict$Valid : us/tractat/kuilt/identity/DelegationVerdict {
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getAgent ()Lus/tractat/kuilt/identity/PersonaId;
+	public final fun getPerson ()Lus/tractat/kuilt/identity/PersonaId;
+	public final fun getScopes ()Ljava/util/Set;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/identity/DelegationVerdict$WrongSubject : us/tractat/kuilt/identity/DelegationVerdict {
+	public static final field INSTANCE Lus/tractat/kuilt/identity/DelegationVerdict$WrongSubject;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
 public final class us/tractat/kuilt/identity/DerivedPeerIdKt {
 	public static final fun derivedPeerIdValue-LkGo-BE (Ljava/lang/String;[B)Ljava/lang/String;
 }
@@ -885,6 +975,7 @@ public final class us/tractat/kuilt/identity/PersonaCache {
 	public final fun graph (Lus/tractat/kuilt/identity/PersonaId;)Lus/tractat/kuilt/identity/PersonaGraph;
 	public final fun isRetired (Lus/tractat/kuilt/identity/PersonaId;)Z
 	public final fun merge (Lus/tractat/kuilt/identity/PersonaId;Ljava/util/Collection;ZJLkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public final fun recordDelegationFrom (Lus/tractat/kuilt/identity/PersonaId;JLkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public final fun recordPassIssuedTo (Lus/tractat/kuilt/identity/PersonaId;JLkotlin/coroutines/Continuation;)Ljava/lang/Object;
 }
 

@@ -30,3 +30,27 @@ internal suspend fun sampleDelegate(personas: PersonaStore, me: StoredPersona, r
         is DelegationOutcome.Refused -> null
     }
 }
+
+/** @suppress — sample only */
+internal suspend fun sampleDelegationTrust(
+    personas: PersonaCache,
+    delegationWire: ByteArray,
+    personWires: List<ByteArray>,
+    agentWires: List<ByteArray>,
+    agentKey: DidKey,
+    now: Long,
+): PersonaId? {
+    // A token from an agent: the delegation, and beside it each persona's statements. agentKey is the key
+    // the agent proved in this exchange (a DeviceProofGate's Proven.key, say), never one it only named.
+    val delegation = Delegation.decode(delegationWire) ?: return null
+    val personStatements = personWires.mapNotNull(PersonaStatement::decode)
+    val agentStatements = agentWires.mapNotNull(PersonaStatement::decode)
+    val presenter = GrantPresenter.PersonaKey(agentKey, delegation.subject.persona)
+    // The scopes this action needs are required: kuilt checks they were delegated; the app says what they allow.
+    val verdict = DelegationTrust(personas).verify(delegation, presenter, personStatements, agentStatements, setOf(DelegatedScope("board:write")), now)
+    if (verdict !is DelegationVerdict.Valid) return null
+    // Judging cached nothing. Pin the person, so news of a revoked device or a retirement is kept while
+    // this delegation may come back.
+    personas.recordDelegationFrom(verdict.person, delegation.notAfter)
+    return verdict.person
+}
