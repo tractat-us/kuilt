@@ -3323,11 +3323,11 @@ val forbidUncitedDocCodeBlock by tasks.registering {
 // double-count: after blanking, the backticked one no longer matches.
 //
 // DELIBERATELY OUT OF SCOPE, both tracked on #2527 and both needing a decision this guard must not
-// pre-empt: the 3 QUALIFIED links that still do not resolve (`installMultipeerLogTap`,
-// `installMultipeerMetricTap`, `MultipeerPeerLinkFactory` — all platform-specific declarations that
-// a `commonMain`-only include structurally cannot reach, which is a hole in "just qualify it"
-// rather than an argument against it), and the 7 RELATIVE markdown links to `../docs/*.md`, which
-// Dokka also tries to resolve as KDoc references and which render dead under `/api/` either way.
+// pre-empt: a QUALIFIED link to a platform-specific declaration, which a `commonMain`-only include
+// structurally cannot reach (a hole in "just qualify it" rather than an argument against it; the 3
+// counted here went with the Multipeer tap in #4249), and the 7 RELATIVE markdown links to
+// `../docs/*.md`, which Dokka also tries to resolve as KDoc references and which render dead under
+// `/api/` either way.
 val verifyModuleDocLinks by tasks.registering {
     group = "verification"
     description = "Fails if a module.md carries a bare `[Identifier]` KDoc link — it resolves only against the citing module's own commonMain, and renders as literal brackets when it does not (#2527)."
