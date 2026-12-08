@@ -994,7 +994,7 @@ internal suspend fun sampleDelegationTrust(
     if (verdict !is DelegationVerdict.Valid) return null
     // Judging cached nothing. Pin the person, so news of a revoked device or a retirement is kept while
     // this delegation may come back.
-    personas.recordDelegationFrom(verdict.person, delegation.notAfter)
+    personas.recordDelegationFrom(verdict.person, delegation.notAfter, now)
     return verdict.person
 }
 ```

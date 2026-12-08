@@ -65,6 +65,9 @@ public sealed interface DelegationVerdict {
      */
     public data object WrongSubject : DelegationVerdict
 
+    /** Stub (#4260). */
+    public data object Revoked : DelegationVerdict
+
     /**
      * Long-lived, and this verifier has not heard the person: its lifetime, from [Delegation.issuedAt]
      * to [Delegation.notAfter], is more than [Delegation.MAX_UNHEARD_LIFETIME_MILLIS], and no device of

@@ -752,6 +752,15 @@ public class PersonaStore private constructor(
         }
     }
 
+    /** Stub (#4260): signs nothing yet. */
+    @Suppress("UNUSED_PARAMETER")
+    public suspend fun delegateUntilRevoked(
+        by: PersonaDeviceKey,
+        request: DelegationRequest,
+        clock: Clock = Clock.System,
+        approver: DelegationApprover,
+    ): DelegationOutcome = DelegationOutcome.Refused("not yet")
+
     /**
      * The delegations this device signed for [persona] through [delegate], oldest first, expired ones
      * included; none for a persona not held.

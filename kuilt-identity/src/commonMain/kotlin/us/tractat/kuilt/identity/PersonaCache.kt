@@ -91,6 +91,7 @@ public class PersonaCache private constructor(
     private val keeping: Keeping,
     initialEntries: List<PersonaGraph>,
     initialPasses: Map<PersonaId, Long>,
+    initialHeard: Map<PersonaId, HeardState>,
 ) {
     private val lock = reentrantLock()
 
@@ -108,7 +109,7 @@ public class PersonaCache private constructor(
         val entries = LinkedHashMap(initialEntries.associateBy { it.persona })
         val passes = initialPasses.toMap()
         val pinned = pinnedForGood(entries, passes)
-        state = State(entries, passes, evicted = 0)
+        state = State(entries, passes, evicted = 0, initialHeard)
         if (pinned >= revocationCap) warnAtCap(pinned)
     }
 
@@ -185,7 +186,7 @@ public class PersonaCache private constructor(
         if (presenterAdmitted) entries.remove(persona)
         entries[persona] = kept
         val evictedNow = evictOverBound(entries, passes)
-        if (changed || evictedNow > 0 || presenterAdmitted) commitAlerting(before, State(entries, passes, before.evicted + evictedNow))
+        if (changed || evictedNow > 0 || presenterAdmitted) commitAlerting(before, State(entries, passes, before.evicted + evictedNow, before.heard))
         PersonaMerge(kept, merge.added, merge.refused + foreign, merge.newForks, merge.discardedCoSignatures)
     }
 
@@ -235,7 +236,12 @@ public class PersonaCache private constructor(
      * On a cache from [open], returns once the pin is written, and a write that throws leaves it
      * unrecorded, so calling again records and writes it.
      */
-    public suspend fun recordDelegationFrom(person: PersonaId, notAfter: Long): Unit = pin(person, notAfter)
+    public suspend fun recordDelegationFrom(person: PersonaId, notAfter: Long, now: Long): Unit = pin(person, notAfter)
+
+    /** Stub (#4260): hears nothing yet. */
+    @Suppress("UNUSED_PARAMETER")
+    public suspend fun hear(revocations: ByteArray, carrier: GrantPresenter.PersonaKey?, personStatements: Collection<PersonaStatement>): HearOutcome =
+        HearOutcome.NotCached
 
     /** Pins [persona] until [notAfter], unless it is already pinned at least as long. */
     private suspend fun pin(persona: PersonaId, notAfter: Long) {
@@ -243,7 +249,7 @@ public class PersonaCache private constructor(
             val before = lock.withLock { state }
             // A pin with no expiry keeps its entry for good, so recording one can reach the cap.
             val held = before.passes[persona]
-            if (held == null || notAfter > held) commitAlerting(before, State(before.entries, before.passes + (persona to notAfter), before.evicted))
+            if (held == null || notAfter > held) commitAlerting(before, State(before.entries, before.passes + (persona to notAfter), before.evicted, before.heard))
         }
     }
 
@@ -350,6 +356,7 @@ public class PersonaCache private constructor(
             val (inception, rest) = graph.statements.partition { it is Inception }
             (inception + rest + graph.held).map { it.wire }
         },
+        state.heard,
     )
 
     /** One whole state of the cache. Never changed once built; a change builds the next one. */
@@ -363,7 +370,14 @@ public class PersonaCache private constructor(
         val passes: Map<PersonaId, Long>,
         /** How many entries the bound has evicted, for the tests that prove it fired. */
         val evicted: Int,
-    )
+        heard: Map<PersonaId, HeardState>,
+    ) {
+        /**
+         * What was heard of each cached person's published revocations ([hear]). Kept only beside an
+         * entry: when an entry goes, so does what was heard of it, which fails closed.
+         */
+        val heard: Map<PersonaId, HeardState> = heard.filterKeys { it in entries }
+    }
 
     /** Where a cache is kept beyond its own memory. */
     private sealed interface Keeping {
@@ -394,7 +408,7 @@ public class PersonaCache private constructor(
          * @throws IllegalArgumentException when [bound] or [revocationCap] is less than 1.
          */
         public fun inMemory(bound: Int, scheme: KeyScheme, revocationCap: Int = DEFAULT_REVOCATION_CAP): PersonaCache =
-            PersonaCache(bound, revocationCap, scheme, Keeping.InMemory, emptyList(), emptyMap())
+            PersonaCache(bound, revocationCap, scheme, Keeping.InMemory, emptyList(), emptyMap(), emptyMap())
 
         /** [inMemory], checking signatures in [KeyScheme.P256]: what a server outside kuilt builds. */
         public fun inMemory(bound: Int, revocationCap: Int = DEFAULT_REVOCATION_CAP): PersonaCache = inMemory(bound, KeyScheme.P256, revocationCap)
@@ -431,13 +445,13 @@ public class PersonaCache private constructor(
             revocationCap: Int = DEFAULT_REVOCATION_CAP,
         ): PersonaCache {
             requireLimits(bound, revocationCap)
-            val bytes = store.read(key) ?: return PersonaCache(bound, revocationCap, scheme, Keeping.InStore(store, key), emptyList(), emptyMap())
+            val bytes = store.read(key) ?: return PersonaCache(bound, revocationCap, scheme, Keeping.InStore(store, key), emptyList(), emptyMap(), emptyMap())
             fun damaged(why: String): Nothing = throw IllegalStateException(
                 "the ${bytes.size} bytes under store key \"${key.name}\" are not a persona cache ($why); " +
                     "refusing to open it as empty, which would forget every revocation and tombstone it holds",
             )
-            val (passes, wires) = PersonaCacheLayout.decode(bytes) ?: damaged("unreadable layout")
-            val graphs = wires.map { entry ->
+            val decoded = PersonaCacheLayout.decode(bytes) ?: damaged("unreadable layout")
+            val graphs = decoded.entries.map { entry ->
                 val statements = entry.map { PersonaStatement.decode(it) ?: damaged("a statement does not decode") }
                 val inception = statements.firstOrNull() as? Inception ?: damaged("an entry does not start with its inception")
                 val graph = PersonaGraph.of(inception, scheme) ?: damaged("an inception no longer checks out")
@@ -445,11 +459,19 @@ public class PersonaCache private constructor(
                 if (merged.refused.isNotEmpty()) damaged("a stored statement no longer checks out")
                 merged.graph
             }
-            if (graphs.map { it.persona }.toSet().size != graphs.size) damaged("a persona is stored twice")
-            return PersonaCache(bound, revocationCap, scheme, Keeping.InStore(store, key), graphs, passes)
+            val personas = graphs.map { it.persona }.toSet()
+            if (personas.size != graphs.size) damaged("a persona is stored twice")
+            if (!personas.containsAll(decoded.heard.keys)) damaged("what was heard of a persona is stored without its entry")
+            return PersonaCache(bound, revocationCap, scheme, Keeping.InStore(store, key), graphs, decoded.passes, decoded.heard)
         }
     }
 }
+
+/**
+ * What a verifier heard of one person's published revocations ([PersonaCache.hear]): whether the
+ * person is heard, and the latest cutoff it heard for each agent.
+ */
+internal data class HeardState(val isHeard: Boolean, val cutoffs: Map<PersonaId, Long>)
 
 private fun requireLimits(bound: Int, revocationCap: Int) {
     require(bound >= 1) { "a persona cache's bound must be at least 1, was $bound" }
