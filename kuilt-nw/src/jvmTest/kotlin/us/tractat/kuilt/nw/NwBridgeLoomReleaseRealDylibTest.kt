@@ -127,13 +127,18 @@ class NwBridgeLoomReleaseRealDylibTest {
         return hostSeam to WeakReference(joinerBridge)
     }
 
+    /**
+     * Send a burst into the dropped seam, then only collect. The burst lands on the dropped bridge's callbacks
+     * after its last strong reference is gone. The collecting is quiet because traffic keeps a seam reachable:
+     * each arrival re-arms its inbound-silence watchdog, whose `delay` the dispatcher's timer queue holds.
+     */
     @Suppress("ExplicitGarbageCollectionCall")
     private suspend fun sendWhileCollecting(hostSeam: Seam, dropped: WeakReference<BridgeNwApi>): Boolean {
         val joinerId = hostSeam.peers.value.single { it != hostSeam.selfId }
         val payload = "into the window".encodeToByteArray()
+        repeat(BURST) { outcomeOf { hostSeam.sendTo(joinerId, payload) } }
         return withTimeoutOrNull(COLLECT_BOUND) {
             while (dropped.get() != null) {
-                outcomeOf { hostSeam.sendTo(joinerId, payload) }
                 System.gc()
                 delay(GC_POLL)
             }
@@ -194,5 +199,6 @@ class NwBridgeLoomReleaseRealDylibTest {
         val COLLECT_BOUND = 60.seconds
         val LEAVE_BOUND = 30.seconds
         val GC_POLL = 50.milliseconds
+        const val BURST = 32
     }
 }
