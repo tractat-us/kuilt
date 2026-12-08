@@ -13,10 +13,10 @@ import us.tractat.kuilt.session.admit.HostAdmission
  * Network.framework room host — the lobby surface for the peer-to-peer fabric.
  *
  * Wraps a [Loom] (typically an [NwLoom]) and a [Pattern], opens a host session,
- * and exposes it as a single [Room]. This is the drop-in counterpart to the
- * Multipeer room host: a consuming app swaps its Multipeer types for the `Nw`
- * ones mechanically — `NwLoom` for the peer-link factory (its
- * [NwLoom.visiblePeers] mirrors the Multipeer factory's discovery roster) and
+ * and exposes it as a single [Room]. It replaced the Multipeer room host, which
+ * went with `:kuilt-multipeer` (#4187): an app moving off Multipeer swaps its types
+ * for the `Nw` ones mechanically — `NwLoom` for the peer-link factory (its
+ * [NwLoom.visiblePeers] stands in for the Multipeer factory's discovery roster) and
  * this class for the room host — with no change to the room-driving code.
  *
  * Single-room lifecycle: one [NwRoomHost] hosts one session. The session

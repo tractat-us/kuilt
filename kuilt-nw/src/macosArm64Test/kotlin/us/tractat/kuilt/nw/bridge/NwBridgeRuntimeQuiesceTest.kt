@@ -34,7 +34,7 @@ import kotlin.time.TimeSource
  * [RealNwApi]. Connections are the binding's own inert test entries, so its real close and viability paths
  * publish with no socket and no GCD callback to outlive a test.
  *
- * The rig is `:kuilt-multipeer`'s `BridgeBrowserQuiesceTest`: a window forced inside a `staticCFunction`,
+ * The rig: a window forced inside a `staticCFunction`,
  * a wedge bounded on a [Worker] into a named red, and an unhandled-exception hook that records what would
  * abort a shipped process. These callbacks have no JNA trampoline, so what is proven is the premise the
  * JVM relies on: once the destroy returns, no callback of that runtime is running or will run.

@@ -10,7 +10,7 @@ import kotlin.test.assertNotNull
 
 /**
  * Real-`libkuilt.dylib` smoke tests for the JVM Network.framework bridge, exercised end-to-end over
- * JNA — the JVM analogue of `:kuilt-multipeer`'s `MultipeerNativeLibTest`.
+ * JNA.
  *
  * These gate on `assumeTrue(isMacOs())`, so they run for real on any macOS runner (the scheduled
  * Apple lane and local Mac builds) and **no-op on the Linux `ci-required` runner**, which cannot

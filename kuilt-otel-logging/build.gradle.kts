@@ -53,7 +53,7 @@ kotlin {
         // through; Apple targets route it to a %-safe os_log appender. Two
         // intermediates carry those two actuals. Declaring any intermediate disables
         // KMP's hierarchy auto-wiring, so every intermediate is declared explicitly
-        // below (mirroring kuilt-otel / kuilt-tcp / kuilt-multipeer).
+        // below (mirroring kuilt-otel / kuilt-tcp).
 
         // nonAppleMain: captureDelegate(previous) = previous — preserve the existing
         // console appender on JVM, Android and wasmJs.

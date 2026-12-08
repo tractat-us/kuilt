@@ -6,8 +6,7 @@ import com.sun.jna.Pointer
 /**
  * A [NwNativeLib] fake that models a 2-peer host↔joiner Network.framework link
  * **without the dylib**, so the JVM-side [BridgeNwApi] callback → channel → flow
- * wiring is exercised on the Linux CI runner. Mirrors
- * `DeliveringFakeMultipeerNativeLib`.
+ * wiring is exercised on the Linux CI runner.
  *
  * ## Two runtimes on one fake
  * The two [BridgeNwApi] instances are constructed directly with [HOST] and

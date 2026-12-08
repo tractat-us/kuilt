@@ -220,7 +220,7 @@ internal data class NwConnectionFailure(
  * When *we* initiate a connection teardown ([disconnect]) we set the entry's
  * [ConnectionEntry.closing] flag before cancelling. The subsequent `cancelled` state then maps
  * to a graceful close (`NwConnectionClosed.reason == null`); a `failed` state, or a `cancelled`
- * we did not initiate, carries a non-null reason. (Precedent: `MCSessionLink` in `:kuilt-multipeer`.)
+ * we did not initiate, carries a non-null reason.
  *
  * ## Single-collection event flows — lossy for lifecycle, LOSSLESS for bytes
  * The four *event* flows ([endpointFound]/[connectionOpened]/[bytesReceived]/[connectionClosed]) are

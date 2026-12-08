@@ -1,7 +1,7 @@
 plugins { id("kuilt.kmp-library") }
 
 // Forward -Pnw.realnet.tests to test JVMs as a system property (mirrors :kuilt-mdns's
-// mdns.multicast.tests / :kuilt-multipeer's multipeer.realnet.tests). Reserved for opt-in
+// mdns.multicast.tests). Reserved for opt-in
 // two-device hardware tests (Phase 6); the macOS-gated dylib smoke tests run without it.
 tasks.withType<Test>().configureEach {
     val flag = providers.gradleProperty("nw.realnet.tests").orNull
@@ -34,7 +34,7 @@ tasks.withType<Test>().configureEach {
 //
 // `AbstractTestTask`, NOT `Test` (#2621). `KotlinNativeHostTest`/`KotlinNativeSimulatorTest` are not
 // `Test` tasks, so a `withType<Test>` exclusion silently misses `macosArm64Test` and
-// `iosSimulatorArm64Test` entirely — the trap `:kuilt-multipeer`'s build file already records.
+// `iosSimulatorArm64Test` entirely.
 // `filter.excludeTestsMatching(...)`, not `filter { … }`: the Action-taking overload is declared on
 // `Test`, so on the `AbstractTestTask` receiver the lambda form resolves to `CopySpec.filter` and
 // fails to compile.
