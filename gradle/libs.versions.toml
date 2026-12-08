@@ -77,9 +77,9 @@ jmdns = { module = "org.jmdns:jmdns", version.ref = "jmdns" }
 # kotlin-logging — the logging facade every kuilt module that logs uses (through SLF4J on JVM and
 # Android, which it does not depend on; the kuilt.kmp-library plugin adds slf4j-api beside it, #3744):
 kotlin-logging = { module = "io.github.oshai:kotlin-logging", version.ref = "kotlinLogging" }
-# JNA — JVM/macOS native bridge for kuilt-multipeer dylib:
+# JNA — JVM/macOS native bridge for kuilt-nw's libkuilt.dylib:
 jna = { module = "net.java.dev.jna:jna", version.ref = "jna" }
-# logback — JVM logging backend for kuilt-multipeer tests and the kuilt-otel-logback appender:
+# logback — JVM logging backend for tests and demos, and the kuilt-otel-logback appender:
 logback = { module = "ch.qos.logback:logback-classic", version.ref = "logback" }
 lincheck = { module = "org.jetbrains.lincheck:lincheck", version.ref = "lincheck" }
 # slf4j-api — beside kotlin-logging on JVM/Android in every module that logs (kuilt.kmp-library, #3744),
