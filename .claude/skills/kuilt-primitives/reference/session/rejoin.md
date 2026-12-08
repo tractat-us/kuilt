@@ -1,7 +1,7 @@
 # kuilt-primitives — session: rejoin and reconnect
 
 Routes for a room after a drop: rejoining, after an app kill too, why the drop happened, retry back-off, and an id every peer agrees on.
-The other session routes are in `identity.md`, `personas.md`, `personas-store.md`, `liveness.md`, `frames.md`, `lobby.md` beside this file.
+The other session routes are in `identity.md`, `personas.md`, `personas-rooms.md`, `personas-store.md`, `liveness.md`, `frames.md`, `lobby.md` beside this file.
 Each `Jump to` names a section of `docs/agent-cookbook/<file>`; fetch it by the ladder in this skill's `SKILL.md`.
 Rows pair `;`-separated groups in order.
 

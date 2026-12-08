@@ -170,6 +170,43 @@ public final class us/tractat/kuilt/identity/ContextEntry {
 	public fun toString ()Ljava/lang/String;
 }
 
+public final class us/tractat/kuilt/identity/DelegatedScope : java/lang/Comparable {
+	public static final field Companion Lus/tractat/kuilt/identity/DelegatedScope$Companion;
+	public static final field MAX_BYTES I
+	public static final field RESERVED_PREFIX Ljava/lang/String;
+	public fun <init> (Ljava/lang/String;)V
+	public synthetic fun compareTo (Ljava/lang/Object;)I
+	public fun compareTo (Lus/tractat/kuilt/identity/DelegatedScope;)I
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getValue ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/identity/DelegatedScope$Companion {
+}
+
+public final class us/tractat/kuilt/identity/Delegation {
+	public static final field Companion Lus/tractat/kuilt/identity/Delegation$Companion;
+	public static final field MAX_SCOPES I
+	public static final field MAX_UNHEARD_LIFETIME_MILLIS J
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getId ()[B
+	public final fun getIssuedAt ()J
+	public final fun getIssuer ()Lus/tractat/kuilt/identity/GrantAuthority$Persona;
+	public final fun getNotAfter ()J
+	public final fun getScopes ()Ljava/util/Set;
+	public final fun getSubject ()Lus/tractat/kuilt/identity/GrantSubject$Persona;
+	public final fun getWire ()[B
+	public fun hashCode ()I
+	public final fun isSignedByIssuer (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/identity/Delegation$Companion {
+	public final fun decode ([B)Lus/tractat/kuilt/identity/Delegation;
+}
+
 public final class us/tractat/kuilt/identity/DerivedPeerIdKt {
 	public static final fun derivedPeerIdValue-LkGo-BE (Ljava/lang/String;[B)Ljava/lang/String;
 }
