@@ -2,7 +2,10 @@
 
 package us.tractat.kuilt.cluster
 
+import kotlinx.coroutines.ExperimentalForInheritanceCoroutinesApi
+import kotlinx.coroutines.flow.FlowCollector
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
@@ -16,6 +19,7 @@ import us.tractat.kuilt.test.assertAll
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertTrue
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
@@ -158,6 +162,50 @@ class LearnerGraceTest {
         assertEquals(listOf(setOf(a)), node.calls.map { it.learners })
     }
 
+    /**
+     * #4278: b is live for the first read of `connected` inside [LearnerGrace.retain] and gone for any
+     * later one, as when two learners leave in the same instant. Every id handed to `retain` that is
+     * not released must come back in its result, whichever read b was gone for.
+     */
+    @Test
+    fun aLearnerLeavingDuringRetainIsStillReturned() = runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+        val connected = LeavesAfterNextRead(setOf(a, b))
+        val learnerGrace = LearnerGrace(connected, grace, backgroundScope)
+        connected.leaveAfterNextRead(b)
+
+        val returned = learnerGrace.retain(setOf(a, b))
+
+        assertAll(
+            { assertTrue(connected.fired, "the rig fired: b left during retain") },
+            { assertEquals(setOf(a, b), returned, "b is in the set retain returns") },
+        )
+    }
+
+    /**
+     * The same window, driven through the reconciler. c is in the config but not connected (as after
+     * a voter restart), which is what makes the reconciler call `retain` before anything else reads
+     * `connected`; b leaves inside that call. b must then get a full grace, not be removed at once.
+     */
+    @Test
+    fun aLearnerLeavingDuringRetainGetsAFullGrace() = runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+        val connected = LeavesAfterNextRead(setOf(a, b))
+        val node = ScriptedNode(ClusterConfig(voters = voters, learners = setOf(a, b, c)))
+        backgroundScope.launchLearnerReconciler(node, LearnerGrace(connected, grace, backgroundScope))
+        connected.leaveAfterNextRead(b)
+        runCurrent()
+        advanceTimeBy(grace - 1.milliseconds)
+        runCurrent()
+        val beforeExpiry = node.calls.toList()
+        advanceTimeBy(2.milliseconds)
+        runCurrent()
+
+        assertAll(
+            { assertTrue(connected.fired, "the rig fired: b left during retain") },
+            { assertEquals(emptyList(), beforeExpiry, "b is kept while its grace runs") },
+            { assertEquals(setOf(a), node.calls.lastOrNull()?.learners, "b and c are removed as their graces end") },
+        )
+    }
+
     @Test
     fun aNegativeGraceIsRefused() = runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
         assertFailsWith<IllegalArgumentException> {
@@ -177,4 +225,37 @@ class LearnerGraceTest {
         runCurrent()
         body(node, connected)
     }
+}
+
+/**
+ * A connected-learner set that can drop one learner straight after a read of [value]: the learner is
+ * live for that read and gone for every later one. [collect] sees the drop as an ordinary emission.
+ */
+@OptIn(ExperimentalForInheritanceCoroutinesApi::class)
+private class LeavesAfterNextRead(initial: Set<NodeId>) : StateFlow<Set<NodeId>> {
+    private val backing = MutableStateFlow(initial)
+    private var leaving: NodeId? = null
+
+    /** Whether the armed learner has left. */
+    var fired: Boolean = false
+        private set
+
+    fun leaveAfterNextRead(id: NodeId) {
+        leaving = id
+    }
+
+    override val value: Set<NodeId>
+        get() {
+            val read = backing.value
+            leaving?.let {
+                leaving = null
+                fired = true
+                backing.value = read - it
+            }
+            return read
+        }
+
+    override val replayCache: List<Set<NodeId>> get() = backing.replayCache
+
+    override suspend fun collect(collector: FlowCollector<Set<NodeId>>): Nothing = backing.collect(collector)
 }
