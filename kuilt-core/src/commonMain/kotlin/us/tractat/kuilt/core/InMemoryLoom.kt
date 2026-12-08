@@ -261,7 +261,9 @@ private class InMemorySeam(
         // Publish the roster collapse FIRST. `peers` latches the instant this flips, so a consumer
         // woken by the terminal `Torn` below already reads `{ selfId }` and can never observe the
         // pre-close roster through a torn seam (#1816). The compareAndSet also makes the
-        // close-once guard atomic rather than a read-then-write race.
+        // close-once guard atomic rather than a read-then-write race. Latching before
+        // `factory.remove` is also what keeps the registry's `{}`, once the last seam leaves, out of
+        // `peers`: `latchingTo` drops any registry value written after the latch (#4251).
         if (!closed.compareAndSet(expect = false, update = true)) return
         _state.value = Torn(reason)
         factory.remove(selfId)

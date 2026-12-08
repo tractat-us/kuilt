@@ -43,7 +43,7 @@ import us.tractat.kuilt.core.internal.LatchingStateFlow
  * is deliberate too — the shape can be reimplemented without an API break, and a constructor able to
  * build a view that violates the two preconditions below stays out of a consumer's hands.
  *
- * ## Two preconditions, neither of them enforceable
+ * ## Three preconditions, none of them enforceable
  *
  * **[latched] must be monotonic** — once `true`, never `false` again. Nothing checks this and nothing
  * can, because a [StateFlow] cannot be asked whether it will move. Violate it and the view does not
@@ -56,6 +56,12 @@ import us.tractat.kuilt.core.internal.LatchingStateFlow
  * boundary de-duplication above and [StateFlow]'s conflation are equality comparisons against it —
  * so mutating it after construction silently changes what every collector has already been told, and
  * moves the target the de-duplication compares against. Pass a value that is never written again.
+ *
+ * **Flip [latched] before the source reaches a value only [terminal] may cover.** The view reads the
+ * source first and the latch second, so a source value written after the latch flipped is never
+ * handed out. A value written before it is still live, and a collector may be handed it. A seam
+ * whose registry loses its own `selfId` on close latches first and leaves the registry second, which
+ * is what keeps the registry's `{}` from reaching anyone when the last seam on a mesh closes (#4251).
  *
  * @param latched monotonic signal for "the terminal value is now in force".
  * @param terminal the constant, effectively immutable value observable forever after [latched].

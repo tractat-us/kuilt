@@ -45,6 +45,18 @@ import kotlinx.coroutines.flow.takeWhile
  * `{ selfId }`, so tearing it must publish nothing at all. Same for a seam whose only remote left
  * before it closed.
  *
+ ## Source first, latch second (#4251)
+ * Both [value] and [collect] read [source] and then [latched], never the other way round, and a
+ * source reading counts as latched if the latch is up by the time it is used. The writer flips the
+ * latch *before* it moves the source somewhere collectors must not see (`InMemorySeam.close` latches,
+ * then removes itself from the registry, which can leave it `{}`). So a source value read after that
+ * move is always followed by a latch read that sees `true`.
+ *
+ * Checking the latch first is the race: the closing thread can flip it and empty the source between
+ * the two reads. In [collect] the two readings also arrive on separate collectors, and a collector
+ * still busy with its previous value can take the source reading alone, before the latch reading has
+ * reached it. Either way the view handed out `{}`, and `electHost` threw on it.
+ *
  * ## Cancellation
  * [collect] on a [StateFlow] returns `Nothing` — it never completes normally — so after emitting
  * [terminal] this suspends in [awaitCancellation] rather than returning. That leaves the collector
@@ -61,7 +73,7 @@ internal class LatchingStateFlow<T : Any>(
 
     private data class Reading<T>(val value: T, val latched: Boolean)
 
-    override val value: T get() = if (latched.value) terminal else source.value
+    override val value: T get() = source.value.let { current -> if (latched.value) terminal else current }
 
     override val replayCache: List<T> get() = listOf(value)
 
@@ -75,7 +87,9 @@ internal class LatchingStateFlow<T : Any>(
         // before its first reading) — and it must still receive `terminal`, since that is its
         // initial value. The [T] : Any bound is what lets `null` carry that meaning unambiguously.
         var lastEmitted: T? = null
-        combine(source, latched) { current, isLatched -> Reading(current, isLatched) }
+        // `latched.value` re-reads the latch after `current` arrived: the latch reading may still be
+        // on its way, and a source value written after the latch flipped must not get through.
+        combine(source, latched) { current, isLatched -> Reading(current, isLatched || latched.value) }
             .takeWhile { !it.latched }
             .collect {
                 collector.emit(it.value)
