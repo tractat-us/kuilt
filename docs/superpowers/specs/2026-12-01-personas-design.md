@@ -1370,7 +1370,8 @@ public suspend fun delegate(person: PersonaId, by: PersonaDeviceKey, request: De
 public suspend fun delegateUntilRevoked(person: PersonaId, by: PersonaDeviceKey, request: DelegationRequest, approver: DelegationApprover): DelegationOutcome
 ```
 
-- **Approve once, then automatic.** The persona store keeps the delegations it issued. A request
+- **Approve once, then automatic** (slice 7). The persona store keeps the delegations it issued,
+  from slice 2 on, since the published list's writer reads them too. A request
   from an agent this persona has delegated to before, asking no more than it was last given, is
   re-signed without calling the hook, so a renewal is silent. Asking for more, or asking after a
   revocation, calls the hook again.
@@ -1381,9 +1382,16 @@ public suspend fun delegateUntilRevoked(person: PersonaId, by: PersonaDeviceKey,
   `LocalAttestation` plug-in judges it. A SPIFFE/SPIRE workload attester is one such plug-in, and
   kuilt ships none. A host-held agent's request is never local, so auto mode never approves one by
   itself.
-- **Only a stored persona delegates.** `delegate` is on `PersonaStore`, so an ephemeral persona
-  (Decided 18) cannot sign one, by type. An ephemeral agent persona can receive one, and the
-  delegation ends with it.
+- **Only a stored persona delegates, and only through the hook.** `delegate` and
+  `delegateUntilRevoked` are on `PersonaStore`, so an ephemeral persona (Decided 18) cannot sign
+  one, by type. They are kuilt's only public writers: the codec slice ships `Delegation.decode`
+  and keeps its encoder `internal`, so no public call signs a delegation without an approver. A
+  test in another module gets a delegation the way an app does, through `delegate` with an
+  approver that says yes. An ephemeral agent persona can receive one, and the delegation ends with
+  it.
+- **`delegate` refuses a long lifetime.** A request whose `notAfter` is more than
+  `Delegation.MAX_UNHEARD_LIFETIME_MILLIS` past the time of signing is refused before the hook is
+  asked; `delegateUntilRevoked` is the only way to a long-lived delegation (*The cut-off*).
 - **The request travels however the app likes.** It is a value, not a wire format, and it needs no
   signature: a delegation is useless to anyone who cannot prove a key of its agent persona, so a
   request naming someone else's agent gains its sender nothing.
