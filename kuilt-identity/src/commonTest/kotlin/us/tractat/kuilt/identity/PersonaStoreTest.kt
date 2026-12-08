@@ -81,11 +81,16 @@ class PersonaStoreTest {
     fun openWithoutASchemeChecksInTheKeyStoresScheme() = runTest {
         val minted = PersonaStore.open(durable, keys).mintOne()
         val reopened = PersonaStore.open(durable, keys).personas()
-        val elsewhere = PersonaStore.open(durable, keys, StoreKey("kuilt.identity.personas.elsewhere")).personas()
+        val elsewhere = StoreKey("kuilt.identity.personas.elsewhere")
+        val other = InMemoryDurableStore()
+        PersonaStore.open(other, keysOver(InMemoryDeviceKeyStore.Medium()), elsewhere).mintOne()
+        val underElsewhere = other.read(elsewhere)
+        val underDefault = other.read(PersonaStore.DEFAULT_STORE_KEY)
         assertAll(
             { assertEquals(scheme, keys.keyScheme, "the rig's key store is on the fake scheme, not P-256") },
             { assertEquals(listOf(minted.id), reopened.map { it.id }) },
-            { assertEquals(emptyList(), elsewhere, "the store key still picks the store") },
+            { assertNotNull(underElsewhere, "the store key still picks where the store is kept") },
+            { assertNull(underDefault) },
         )
     }
 
