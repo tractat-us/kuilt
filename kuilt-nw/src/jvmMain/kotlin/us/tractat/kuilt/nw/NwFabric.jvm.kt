@@ -10,6 +10,7 @@ import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.Tag
 import us.tractat.kuilt.core.freshPeerId
+import kotlin.random.Random
 import kotlin.time.Duration
 
 /**
@@ -31,9 +32,17 @@ import kotlin.time.Duration
  * [IllegalStateException] with that reason before anything listens — the same exception
  * [nwHost]/[nwJoin] throw there. Check the availability first to offer another fabric instead.
  *
- * The bridge's native runtime is released when the loom becomes unreachable. Its peer id crosses the
- * bridge as the name the loom advertises, which the dylib also publishes as the Bonjour TXT id (#3954),
- * so a peer browsing for it sees [selfId] on both.
+ * **Close the loom to release the bridge's native runtime** (#4192). [NwLoom.close] destroys it at once,
+ * or, if a native call is still in flight, as soon as that call returns. Close the seam first, since a
+ * seam left open loses its links when the runtime goes. A weave still waiting for its first peer fails
+ * at once with the close's [IllegalStateException]. A loom
+ * dropped without [NwLoom.close] still has its runtime released, by a `Cleaner`, at some point after the
+ * loom becomes unreachable. Until that release the bridge holds every callback it handed the dylib, so a
+ * native callback in that window always has somewhere to land. The loom built off macOS has no runtime,
+ * and closing it only ends it.
+ *
+ * Its peer id crosses the bridge as the name the loom advertises, which the dylib also publishes as the
+ * Bonjour TXT id (#3954), so a peer browsing for it sees [selfId] on both.
  *
  * @param serviceType the Bonjour service type both advertised and browsed (e.g. `"_kuilt._tcp"`).
  * @param roomKey     the out-of-band shared secret the TLS-PSK is derived from.
@@ -55,15 +64,45 @@ public fun appleNwLoom(
     policy: DeliveryPolicy = DeliveryPolicy.Reliable,
     weaveTimeout: Duration = NwLoom.DEFAULT_WEAVE_TIMEOUT,
     wovenPathGrace: Duration = NwLoom.DEFAULT_WOVEN_PATH_GRACE,
-): NwLoom = NwLoom(
-    api = NwNativeLib.load()?.let { lib -> openBridge(lib, serviceType, roomKey, NwRuntimeOpener.Bonjour) }
-        ?: UnavailableBridge,
+): NwLoom = appleNwLoom(
+    lib = NwNativeLib.load(),
+    opener = NwRuntimeOpener.Bonjour,
     serviceType = serviceType,
+    roomKey = roomKey,
     selfId = selfId,
     policy = policy,
     weaveTimeout = weaveTimeout,
     wovenPathGrace = wovenPathGrace,
 )
+
+/**
+ * The body of the public [appleNwLoom], over a given [lib] (`null` where the dylib does not load) and
+ * runtime [opener]. The tests that prove the loom's [NwLoom.close] destroys its runtime build their loom
+ * here, with a loopback opener, so what they prove is the wiring the public factory ships.
+ */
+internal fun appleNwLoom(
+    lib: NwNativeLib?,
+    opener: NwRuntimeOpener,
+    serviceType: String,
+    roomKey: String,
+    selfId: PeerId,
+    policy: DeliveryPolicy,
+    weaveTimeout: Duration,
+    wovenPathGrace: Duration,
+): NwLoom {
+    val bridge = lib?.let { openBridge(it, serviceType, roomKey, opener) }
+    return NwLoom(
+        api = bridge ?: UnavailableBridge,
+        serviceType = serviceType,
+        selfId = selfId,
+        policy = policy,
+        random = Random.Default,
+        weaveTimeout = weaveTimeout,
+        wovenPathGrace = wovenPathGrace,
+        // This loom is the only holder of the bridge it opened, so closing the loom destroys its runtime.
+        ownedBinding = bridge ?: NwLoom.NOT_OWNED,
+    )
+}
 
 /**
  * Start hosting a peer-to-peer session over Apple's local radios from a **macOS

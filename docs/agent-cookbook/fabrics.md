@@ -227,7 +227,10 @@ return roomFactoryOver(loom).electLobby(Pattern("quick-play", roomKey = roomCode
 
 The room code is the TLS key, so a peer with another code never connects. The desktop loom is
 `darwin-aarch64` only: on another JVM it reports `Unavailable` and a weave on it throws, which is the
-cue to offer another fabric. Launch the JVM with `--enable-native-access=ALL-UNNAMED`.
+cue to offer another fabric. Launch the JVM with `--enable-native-access=ALL-UNNAMED`. On teardown,
+leave the room, then call `loom.close()`: it destroys the dylib runtime at once, or as soon as a call
+into the dylib still in flight returns, rather than whenever a `Cleaner` notices the dropped loom. A
+weave still waiting for its first peer fails at once with the close's `IllegalStateException`.
 
 ## A cancelled dial
 

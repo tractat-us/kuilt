@@ -232,7 +232,7 @@ final class us.tractat.kuilt.nw/NwFramer { // us.tractat.kuilt.nw/NwFramer|null[
     final fun decode(kotlin/ByteArray): kotlin.collections/List<kotlin/ByteArray> // us.tractat.kuilt.nw/NwFramer.decode|decode(kotlin.ByteArray){}[0]
 }
 
-final class us.tractat.kuilt.nw/NwLoom : us.tractat.kuilt.core/Loom { // us.tractat.kuilt.nw/NwLoom|null[0]
+final class us.tractat.kuilt.nw/NwLoom : kotlin/AutoCloseable, us.tractat.kuilt.core/Loom { // us.tractat.kuilt.nw/NwLoom|null[0]
     constructor <init>(us.tractat.kuilt.nw/NwApi, kotlin/String, us.tractat.kuilt.core/PeerId = ..., us.tractat.kuilt.core/DeliveryPolicy = ..., kotlin.random/Random = ..., kotlin.time/Duration = ..., kotlin.time/Duration = ...) // us.tractat.kuilt.nw/NwLoom.<init>|<init>(us.tractat.kuilt.nw.NwApi;kotlin.String;us.tractat.kuilt.core.PeerId;us.tractat.kuilt.core.DeliveryPolicy;kotlin.random.Random;kotlin.time.Duration;kotlin.time.Duration){}[0]
 
     final val selfId // us.tractat.kuilt.nw/NwLoom.selfId|{}selfId[0]
@@ -241,6 +241,7 @@ final class us.tractat.kuilt.nw/NwLoom : us.tractat.kuilt.core/Loom { // us.trac
         final fun <get-visiblePeers>(): kotlinx.coroutines.flow/StateFlow<kotlin.collections/Set<us.tractat.kuilt.nw/NwEndpoint>> // us.tractat.kuilt.nw/NwLoom.visiblePeers.<get-visiblePeers>|<get-visiblePeers>(){}[0]
 
     final fun capability(): us.tractat.kuilt.core/TransportCapability // us.tractat.kuilt.nw/NwLoom.capability|capability(){}[0]
+    final fun close() // us.tractat.kuilt.nw/NwLoom.close|close(){}[0]
     final fun dumpFormationState(): kotlin/String // us.tractat.kuilt.nw/NwLoom.dumpFormationState|dumpFormationState(){}[0]
     final suspend fun weave(us.tractat.kuilt.core/Rendezvous): us.tractat.kuilt.core/Seam // us.tractat.kuilt.nw/NwLoom.weave|weave(us.tractat.kuilt.core.Rendezvous){}[0]
 

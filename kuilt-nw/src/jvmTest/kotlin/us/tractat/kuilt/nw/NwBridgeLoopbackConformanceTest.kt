@@ -69,8 +69,8 @@ class NwBridgeLoopbackConformanceTest : SeamConformanceSuite() {
         val FAIL_FAST = LoopbackWeaveFailFast("NwBridgeLoopbackConformanceTest")
     }
 
-    // Tracked for teardown. Bridges are close()d (which disposes the native runtime via the
-    // exactly-once Cleaner gate — the double-destroy-safe path); rendezvous handles are disposed
+    // Tracked for teardown. Bridges are close()d (which destroys the native runtime exactly once, whether
+    // the close or the Cleaner gets there first); rendezvous handles are disposed
     // directly AFTER the runtimes. If the test skipped (off macOS), all stay empty.
     private var lib: NwNativeLib? = null
     private val bridges = mutableListOf<BridgeNwApi>()
@@ -79,7 +79,7 @@ class NwBridgeLoopbackConformanceTest : SeamConformanceSuite() {
     @AfterTest
     fun tearDown() {
         // Runtimes before the rendezvous. close() cancels the drain scope AND disposes the native
-        // runtime exactly once (its Cleaner and this close() share a CAS gate), so this never
+        // runtime exactly once (NwNativeRuntime admits one destroy across this close() and the Cleaner), so this never
         // double-destroys — even if a bridge later becomes GC-unreachable.
         // ALLOW-runCatching: non-suspend @AfterTest teardown over JNA handles — no coroutine context, and one failing close must not skip the rest.
         bridges.forEach { bridge -> runCatching { bridge.close() } }
@@ -124,8 +124,8 @@ class NwBridgeLoopbackConformanceTest : SeamConformanceSuite() {
      *
      * `reportsLiveCapability = false`, though, because the flag tracks the **binding under test**, not
      * the abstract fabric — the same rule that makes `securesTransport` `true` here and `false` on
-     * `NwConformanceTest`'s plaintext fake. [BridgeNwApi] does not override [NwApi.pathState], so it
-     * inherits the shared never-updated `null` ("no monitor wired") and [NwSeam] therefore reports
+     * `NwConformanceTest`'s plaintext fake. The ABI carries no path signal, so [BridgeNwApi.pathState] is
+     * a never-updated `null` ("no monitor wired") and [NwSeam] therefore reports
      * availability `Unknown` forever on this binding — which is exactly what the `false` branch asserts.
      * The static loom report supplies only the ROLES. The observer is real on `RealNwApi` and proven by
      * `NwLoopbackConformanceTest` / `NwSeamCapabilityTest`; it is simply absent here (#1712).

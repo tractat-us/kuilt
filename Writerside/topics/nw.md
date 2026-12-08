@@ -111,6 +111,11 @@ Windows, Intel Macs — you still get a loom, but its `availability()` reports
 `IllegalStateException`. Check the availability first and offer the mDNS or
 WebSocket fabrics there instead.
 
+When the app is done with the fabric, leave the room and then call `close()` on
+the loom. That shuts the native library's side down at once, or as soon as a
+call into it finishes, rather than whenever the garbage collector gets to it.
+A lobby still waiting for its first peer stops waiting and fails straight away.
+
 ## When two devices see each other but never connect
 
 Both phones are in the lobby, the signal is strong, and no session ever forms.

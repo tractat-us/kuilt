@@ -20,8 +20,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import us.tractat.kuilt.core.FabricAvailability
 import java.lang.ref.Cleaner
-import java.lang.ref.Reference
-import java.util.concurrent.atomic.AtomicBoolean
+import java.lang.ref.WeakReference
 import kotlin.coroutines.CoroutineContext
 
 private val log = KotlinLogging.logger("us.tractat.kuilt.nw.BridgeNwApi")
@@ -59,10 +58,10 @@ private val log = KotlinLogging.logger("us.tractat.kuilt.nw.BridgeNwApi")
  * [connectionStates] mirrors `RealNwApi`'s `MutableStateFlow<Map<NwConnectionId, NwConnState>>`, unifying the
  * former separate viability and closed-markers maps. Two native callbacks write it directly (no drain
  * coroutine, no staging channel — each is an atomic CAS `update{}`, thread-safe from any JNA thread):
- *  - [viabilityCallback] delivers a per-connection `(id, viable)` change → [NwConnState.Viable]/[NwConnState.PathLost],
+ *  - the native viability callback delivers a per-connection `(id, viable)` change → [NwConnState.Viable]/[NwConnState.PathLost],
  *    so the map converges to each connection's LATEST path state even if intermediate transitions coalesce at
  *    the JNA boundary;
- *  - [connectionClosedStateCallback] — the **authoritative drop-tolerant native `connectionClosedState`
+ *  - the native `connectionClosedState` callback — the **authoritative drop-tolerant native `connectionClosedState`
  *    signal** — fires once per newly-latched marker in `RealNwApi.connectionStates` (the transport's own
  *    monotone STATE that never drops a close), NOT the droppable per-event stream, and latches
  *    [NwConnState.Closed] SYNCHRONOUSLY via [markClosedFromCallback] (CAS add + FIFO cap under [closedOrderLock]).
@@ -70,23 +69,30 @@ private val log = KotlinLogging.logger("us.tractat.kuilt.nw.BridgeNwApi")
  * late viability change can never resurrect a closed connection regardless of the order the two callbacks fire
  * from their K/N threads. So a close is reflected in [connectionStates] whether or not the close EVENT survives.
  *
- * ## Strong callback references
- * The six [com.sun.jna.Callback] objects are held as fields so JNA's trampolines
- * survive this object's lifetime; releasing them early would SIGSEGV the K/N side.
+ * ## The callbacks live exactly as long as the runtime (#4192)
+ * JNA holds a callback weakly and frees its trampoline once the callback is collected, and the dylib
+ * may call any of the six until `nw_runtime_destroy` returns. Holding them as fields of this bridge was
+ * not enough: a bridge dropped without [close] takes its fields with it, and its [Cleaner] runs the
+ * destroy only afterwards, so a native callback in between landed on a freed trampoline. They are held
+ * by [runtime] instead, from before the dylib sees them until the destroy has returned.
+ *
+ * **No callback captures this bridge.** Each is built in the companion object, where `this` does not
+ * exist, over a [WeakReference] to the bridge. That is what lets [runtime], and the [Cleaner] action
+ * that holds it, keep the callbacks alive without rooting the bridge they are waiting to see collected.
+ * A callback whose bridge has been collected does nothing; nothing is left to receive its event.
  *
  * ## Native-runtime lifecycle (GC parity with appleMain)
  * `nw_runtime_create` roots the native runtime in a K/N `StableRef`, which — unlike
  * a plain K/N object — is **never** GC-eligible until `nw_runtime_destroy` runs. So,
  * unlike appleMain (where dropping `RealNwApi` lets K/N GC cancel the `NWListener`/
  * `NWBrowser`), a JVM bridge whose consumer simply discards the `Seam` would keep the
- * native advertiser/browser running forever. To restore GC parity a [Cleaner] runs
- * [NativeRuntimeDisposer] — `nw_runtime_destroy` — when this object becomes
- * unreachable. **The disposer captures only `nativeLib`/`handle`/[disposed] — never
- * `this` or [scope]** (rooting `scope` via the Cleaner would transitively root the
- * drain coroutines and hence `this`, defeating collection). [disposed] gates the
- * destroy through a CAS so the explicit [close] and the Cleaner can never
- * double-dispose the handle (a use-after-free per the bridge ABI). Proactively
- * stopping advertising on `Seam.close()` (both platforms) is tracked separately.
+ * native advertiser/browser running forever. To restore GC parity a [Cleaner] releases
+ * [runtime] when this object becomes unreachable. [close] releases it deterministically, and
+ * `NwLoom.close` reaches [close] for a loom `appleNwLoom` built. **The Cleaner action holds only
+ * [runtime] — never `this` or [scope]** (rooting `scope` via the Cleaner would transitively root the
+ * drain coroutines and hence `this`, defeating collection). [NwNativeRuntime] destroys exactly once
+ * whichever path gets there first, and refuses every native call after it, so an operation that comes
+ * after [close] cannot reach a destroyed handle (a use-after-free per the bridge ABI).
  *
  * ## availability()
  * Delegates to [NwNativeLib.jvmAvailability]: [FabricAvailability.Available] only
@@ -99,22 +105,20 @@ private val log = KotlinLogging.logger("us.tractat.kuilt.nw.BridgeNwApi")
  *   [Dispatchers.Default]; tests inject a `StandardTestDispatcher`.
  */
 public class BridgeNwApi internal constructor(
-    private val nativeLib: NwNativeLib,
-    private val handle: Pointer,
+    nativeLib: NwNativeLib,
+    handle: Pointer,
     private val dispatcher: CoroutineContext = Dispatchers.Default,
-) : NwApi {
+) : NwApi, AutoCloseable {
 
     private val scope = CoroutineScope(SupervisorJob() + dispatcher)
 
-    // Shared exactly-once gate for nw_runtime_destroy. Referenced by BOTH close() and the
-    // Cleaner disposer so the handle is disposed at most once (double dispose = UAF per the ABI).
-    private val disposed = AtomicBoolean(false)
+    // The handle, the six callbacks and the exactly-once destroy, owned together (see class KDoc).
+    private val runtime = NwNativeRuntime(nativeLib, handle)
 
-    // GC-parity finalizer: fires nw_runtime_destroy when this bridge is unreachable, so a discarded
-    // Seam doesn't leave the native advertiser/browser running (see class KDoc). The disposer holds
-    // NO reference to `this`/`scope`, so registering it does not pin this object.
-    private val cleanable: Cleaner.Cleanable =
-        CLEANER.register(this, NativeRuntimeDisposer(nativeLib, handle, disposed))
+    // GC-parity finalizer: releases the runtime when this bridge is unreachable, so a discarded Seam
+    // doesn't leave the native advertiser/browser running (see class KDoc). The action holds only
+    // [runtime], never `this`/`scope`, so registering it does not pin this object.
+    private val cleanable: Cleaner.Cleanable = CLEANER.register(this, ReleaseRuntime(runtime))
 
     private val _endpointFound = MutableSharedFlow<NwEndpoint>(extraBufferCapacity = EVENT_BUFFER)
     private val _connectionOpened = MutableSharedFlow<NwConnectionOpened>(extraBufferCapacity = EVENT_BUFFER)
@@ -124,8 +128,8 @@ public class BridgeNwApi internal constructor(
     // Per-connection LATEST lifecycle state as the ONE drop-tolerant STATE signal (#1539), the JVM analogue of
     // RealNwApi's MutableStateFlow, unifying the former separate viability (#1509) and closed-markers (#1522)
     // maps. Two JNA callbacks write it, both via atomic CAS `update{}` (thread-safe from any JNA thread):
-    // [viabilityCallback] sets Viable/PathLost (refusing to overwrite a Closed entry — dominance), and
-    // [connectionClosedStateCallback] latches Closed (monotone, drop-tolerant) via [markClosedFromCallback].
+    // the viability callback sets Viable/PathLost (refusing to overwrite a Closed entry — dominance), and
+    // the `connectionClosedState` callback latches Closed (monotone, drop-tolerant) via [markClosedFromCallback].
     private val _connectionStates = MutableStateFlow<Map<NwConnectionId, NwConnState>>(emptyMap())
     private val closedOrderLock = Any()
     private val closedOrder = ArrayDeque<NwConnectionId>()
@@ -136,9 +140,21 @@ public class BridgeNwApi internal constructor(
     override val connectionClosed: Flow<NwConnectionClosed> = _connectionClosed.asSharedFlow()
     override val connectionStates: StateFlow<Map<NwConnectionId, NwConnState>> = _connectionStates.asStateFlow()
 
+    // The ABI carries no path, listener or advertised-name signal, so these hold the same never-updated
+    // values as [NwApi]'s defaults: path unknown, no listener signal, advertised name unknown. They are this
+    // bridge's own rather than those defaults because a woven seam parks a collector on each for its whole
+    // life, and a defaulted flow is one shared top-level object. A collector parked there is rooted by it,
+    // and through the collector the seam and this bridge, so a seam dropped unclosed could never be
+    // collected and the [Cleaner] never ran (#4192). Parked on a flow of this bridge's own, the collector is
+    // reachable only through the bridge.
+    override val pathState: StateFlow<NwPathState?> = MutableStateFlow<NwPathState?>(null).asStateFlow()
+    override val listenerState: StateFlow<NwListenerState> =
+        MutableStateFlow<NwListenerState>(NwListenerState.Unknown).asStateFlow()
+    override val advertisedName: StateFlow<String?> = MutableStateFlow<String?>(null).asStateFlow()
+
     /**
      * Latch [id]'s closure into [connectionStates] as [NwConnState.Closed] (#1522/#1539) — terminal, monotone
-     * and dominant. Called directly from the drop-tolerant JNA [connectionClosedStateCallback] thread: the map
+     * and dominant. Called directly from the drop-tolerant JNA `connectionClosedState` callback thread: the map
      * publish is a CAS `update{}` (thread-safe), and the FIFO order tracking (for the [CLOSED_RETENTION_CAP]
      * prune) is guarded by the small [closedOrderLock]. Because [setViabilityFromCallback] refuses to overwrite
      * a `Closed` entry, this latch dominates — a late `ready`/`waiting` for a closed id cannot revert it.
@@ -186,39 +202,38 @@ public class BridgeNwApi internal constructor(
     // …except the byte stream, which SUSPENDS rather than drops (#2134). See [stageBytesReceived].
     private val bytesReceivedStaging = Channel<NwBytesReceived>(BYTES_BUFFER)
 
-    // Strong refs so JNA trampolines aren't GC'd while the K/N side may still fire them.
-    private val endpointFoundCallback =
-        NwNativeLib.EndpointFoundCallback { endpointId, serviceName ->
-            // The ABI marshals only (id, serviceName), so [NwEndpoint.identityResolved] cannot cross it and
-            // takes its default `true` here — the bridge asserts every discovered id is a real identity. On
-            // the bridge that is the safe default rather than a lie of consequence: the JVM side reaches
-            // this fabric via Rendezvous.Existing, where the #1709 deferral is inert anyway (an endpoint
-            // under our own advertised name is the self case the pre-dial filter already catches). That
-            // argument covers only the #1709 consumer, though: since #2417 the flag has a second one —
-            // NwSeam's dialled-mismatch settle rule, where this default is a known false positive that
-            // line carries in its own message rather than suppressing.
-            //
-            // Outstanding under #2419: widening this callback signature to marshal `identityResolved`. The
-            // id half no longer needs the ABI: since #3954 the dylib's RealNwApi publishes the name the
-            // loom advertises, which is the loom's own id, so the endpoint-id space and the PeerId space
-            // agree here as they do on the Apple path. (This deferral is the ONLY #1539 citation in this file that was wrong; the others
-            // are provenance for the drop-tolerant lifecycle state, which is what #1539 actually was.)
-            endpointFoundStaging.trySend(NwEndpoint(id = endpointId, serviceName = serviceName))
-        }
+    // The six native callbacks land in the `on…`/`…FromCallback` functions below, through the weak sinks
+    // [installCallbacks] builds in the companion object (see class KDoc).
 
-    private val connectionOpenedCallback =
-        NwNativeLib.ConnectionOpenedCallback { connectionId, endpointId, serviceName ->
-            // Empty endpointId ⇒ inbound/host connection with no dialled endpoint.
-            val endpoint = if (endpointId.isEmpty()) null else NwEndpoint(id = endpointId, serviceName = serviceName)
-            connectionOpenedStaging.trySend(NwConnectionOpened(NwConnectionId(connectionId), endpoint))
-        }
+    private fun onEndpointFound(endpointId: String, serviceName: String) {
+        // The ABI marshals only (id, serviceName), so [NwEndpoint.identityResolved] cannot cross it and
+        // takes its default `true` here — the bridge asserts every discovered id is a real identity. On
+        // the bridge that is the safe default rather than a lie of consequence: the JVM side reaches
+        // this fabric via Rendezvous.Existing, where the #1709 deferral is inert anyway (an endpoint
+        // under our own advertised name is the self case the pre-dial filter already catches). That
+        // argument covers only the #1709 consumer, though: since #2417 the flag has a second one —
+        // NwSeam's dialled-mismatch settle rule, where this default is a known false positive that
+        // line carries in its own message rather than suppressing.
+        //
+        // Outstanding under #2419: widening this callback signature to marshal `identityResolved`. The
+        // id half no longer needs the ABI: since #3954 the dylib's RealNwApi publishes the name the
+        // loom advertises, which is the loom's own id, so the endpoint-id space and the PeerId space
+        // agree here as they do on the Apple path. (This deferral is the ONLY #1539 citation in this file that was wrong; the others
+        // are provenance for the drop-tolerant lifecycle state, which is what #1539 actually was.)
+        endpointFoundStaging.trySend(NwEndpoint(id = endpointId, serviceName = serviceName))
+    }
 
-    private val bytesReceivedCallback =
-        NwNativeLib.BytesReceivedCallback { connectionId, data, len ->
-            // Copy out of the raw pointer immediately — it is valid only for this call.
-            val bytes = if (len > 0) data.getByteArray(0, len) else ByteArray(0)
-            stageBytesReceived(NwBytesReceived(NwConnectionId(connectionId), bytes))
-        }
+    private fun onConnectionOpened(connectionId: String, endpointId: String, serviceName: String) {
+        // Empty endpointId ⇒ inbound/host connection with no dialled endpoint.
+        val endpoint = if (endpointId.isEmpty()) null else NwEndpoint(id = endpointId, serviceName = serviceName)
+        connectionOpenedStaging.trySend(NwConnectionOpened(NwConnectionId(connectionId), endpoint))
+    }
+
+    private fun onBytesReceived(connectionId: String, data: Pointer, len: Int) {
+        // Copy out of the raw pointer immediately — it is valid only for this call.
+        val bytes = if (len > 0) data.getByteArray(0, len) else ByteArray(0)
+        stageBytesReceived(NwBytesReceived(NwConnectionId(connectionId), bytes))
+    }
 
     /**
      * Stage one received chunk, **blocking this JNA thread until the drain accepts it** (#2134).
@@ -252,39 +267,15 @@ public class BridgeNwApi internal constructor(
 
     // The lossy per-EVENT close stream — the fast, reason-carrying path (NwSeam loop 3). It ONLY forwards
     // the event to the staging channel; the drop-tolerant [connectionStates] `Closed` STATE is sourced from
-    // the separate native [connectionClosedStateCallback] (#1539), NOT this droppable event.
-    private val connectionClosedCallback =
-        NwNativeLib.ConnectionClosedCallback { connectionId, reason ->
-            val id = NwConnectionId(connectionId)
-            connectionClosedStaging.trySend(NwConnectionClosed(id, reason.ifEmpty { null }))
-        }
-
-    // #1539: the drop-tolerant native `connectionClosedState` STATE signal. Fires once per newly-latched close
-    // marker in RealNwApi.connectionStates (the transport's authoritative monotone map), so — unlike the
-    // droppable [connectionClosedCallback] event above — a close it delivers can never be lost. This is where
-    // the JVM bridge learns "closed": it latches [NwConnState.Closed] into its own [connectionStates] STATE
-    // SYNCHRONOUSLY (monotone map add — safe from this JNA thread, never through the DROP_OLDEST staging), so a
-    // dropped close EVENT can no longer strand a zombie. Closed supersedes any prior Viable/PathLost entry, so
-    // there is no separate viability prune — the [setViabilityFromCallback] dominance check keeps a late Set out.
-    private val connectionClosedStateCallback =
-        NwNativeLib.ConnectionClosedStateCallback { connectionId, reason ->
-            markClosedFromCallback(NwConnectionId(connectionId), reason.ifEmpty { null })
-        }
-
-    private val viabilityCallback =
-        NwNativeLib.ViabilityCallback { connectionId, viable ->
-            setViabilityFromCallback(NwConnectionId(connectionId), viable != 0)
-        }
+    // the separate native `connectionClosedState` callback (#1539), NOT this droppable event.
+    private fun onConnectionClosed(connectionId: String, reason: String) {
+        connectionClosedStaging.trySend(NwConnectionClosed(NwConnectionId(connectionId), reason.ifEmpty { null }))
+    }
 
     init {
         // Register all six callbacks BEFORE any start op (subscribe-before-start): the K/N side
         // subscribes its forwarding collectors here, so no hot no-replay event is missed.
-        nativeLib.nw_set_endpoint_found_callback(handle, endpointFoundCallback)
-        nativeLib.nw_set_connection_opened_callback(handle, connectionOpenedCallback)
-        nativeLib.nw_set_bytes_received_callback(handle, bytesReceivedCallback)
-        nativeLib.nw_set_connection_closed_callback(handle, connectionClosedCallback)
-        nativeLib.nw_set_connection_closed_state_callback(handle, connectionClosedStateCallback)
-        nativeLib.nw_set_connection_viability_callback(handle, viabilityCallback)
+        installCallbacks(runtime, WeakReference(this))
 
         // One drain per flow: forwards staged events to the SharedFlow in FIFO order. Running a
         // single coroutine (not one per event) preserves delivery ordering.
@@ -310,53 +301,62 @@ public class BridgeNwApi internal constructor(
     internal fun bytesSubscriberCountForTest(): Int = _bytesReceived.subscriptionCount.value
 
     override suspend fun startListening(serviceName: String, serviceType: String) {
-        withContext(dispatcher) { nativeLib.nw_start_listening(handle, serviceName, serviceType) }
+        withContext(dispatcher) { runtime.call(::refuseReleased) { nw_start_listening(it, serviceName, serviceType) } }
     }
 
     override suspend fun stopListening() {
-        withContext(dispatcher) { nativeLib.nw_stop_listening(handle) }
+        // Nothing to stop once released: the destroy stopped the listener.
+        withContext(dispatcher) { runtime.call({ ALREADY_STOPPED }) { nw_stop_listening(it) } }
     }
 
     override suspend fun startBrowsing(serviceType: String) {
-        withContext(dispatcher) { nativeLib.nw_start_browsing(handle, serviceType) }
+        withContext(dispatcher) { runtime.call(::refuseReleased) { nw_start_browsing(it, serviceType) } }
     }
 
     override suspend fun stopBrowsing() {
-        withContext(dispatcher) { nativeLib.nw_stop_browsing(handle) }
+        // Nothing to stop once released: the destroy stopped the browser.
+        withContext(dispatcher) { runtime.call({ ALREADY_STOPPED }) { nw_stop_browsing(it) } }
     }
 
     override suspend fun connect(endpoint: NwEndpoint) {
         // connect uses only the endpoint id (RealNwApi resolves it in its own registry).
-        withContext(dispatcher) { nativeLib.nw_connect(handle, endpoint.id) }
+        withContext(dispatcher) { runtime.call(::refuseReleased) { nw_connect(it, endpoint.id) } }
     }
 
     override suspend fun disconnect(connectionId: NwConnectionId) {
-        withContext(dispatcher) { nativeLib.nw_disconnect(handle, connectionId.value) }
+        // Nothing to disconnect once released: the destroy disconnected every open connection.
+        withContext(dispatcher) { runtime.call({ ALREADY_STOPPED }) { nw_disconnect(it, connectionId.value) } }
     }
 
     override suspend fun send(connectionId: NwConnectionId, bytes: ByteArray) {
-        val result = withContext(dispatcher) { nativeLib.nw_send(handle, connectionId.value, bytes, bytes.size) }
+        val result = withContext(dispatcher) {
+            runtime.call({ throw NwSendFailedException("nw_send for ${connectionId.value}: $RELEASED") }) {
+                nw_send(it, connectionId.value, bytes, bytes.size)
+            }
+        }
         // A negative result is the dylib's report that `RealNwApi.send` behind it threw — an
         // immediately-known failure, and NwSeam's cue to evict the connection. Typed as
         // [NwSendFailedException] so all three bindings speak one failure vocabulary (#2455); most real
         // failures still arrive asynchronously via connectionClosed, and a non-throwing send here means
-        // handed off, not delivered.
+        // handed off, not delivered. A send after [close] fails the same way, for the same reason.
         if (result < 0) {
             throw NwSendFailedException("nw_send failed for ${connectionId.value} (result=$result)")
         }
     }
 
     /**
-     * Releases the native runtime deterministically and cancels the drain [scope].
+     * Releases the native runtime deterministically and cancels the drain [scope] (#4192).
      *
-     * `NwApi` has no `close` in its contract, so `NwLoom` never calls this — the [Cleaner]
-     * registered at construction is what guarantees the native runtime is eventually released even
-     * when the consumer only discards the `Seam` (GC parity with appleMain). Calling `close()`
-     * simply makes that release *deterministic*. Idempotent, and safe to interleave with the
-     * Cleaner: [cleanable]`.clean()` runs the disposer at most once, and the disposer's [disposed]
-     * CAS backs that up, so `nw_runtime_destroy` is issued exactly once regardless of ordering.
+     * `NwLoom.close` calls this for a loom `appleNwLoom` built; without it the [Cleaner] registered at
+     * construction still releases the runtime once the bridge is unreachable (GC parity with appleMain).
+     * Idempotent, and safe to interleave with the Cleaner: [runtime] destroys exactly once.
+     *
+     * After it, no operation reaches the handle: a start or a connect throws [IllegalStateException], a
+     * send throws [NwSendFailedException], and a stop or a disconnect returns, since the destroy already
+     * did what it asks. An operation already in the dylib when this runs is not raced: the destroy waits
+     * for it to return, without this call waiting too.
      */
-    public fun close() {
+    override fun close() {
         scope.cancel()
         // Cancelling the byte staging is what releases a JNA callback thread parked in
         // [stageBytesReceived] (#2134): with the drain gone, its blocking `send` would otherwise wait for a
@@ -366,24 +366,15 @@ public class BridgeNwApi internal constructor(
         // and a callback parked here would never finish.
         bytesReceivedStaging.cancel()
         cleanable.clean()
-        // JNA retains only weak callback references: keep the trampolines alive through the native call.
-        Reference.reachabilityFence(this)
     }
 
     /**
-     * The Cleaner-registered teardown action. A top-level `private` class (NOT a lambda over
-     * `BridgeNwApi`) so it provably captures only what it is given — `nativeLib`, `handle`, and the
-     * shared [disposed] gate — and therefore never roots the enclosing bridge. The [AtomicBoolean]
-     * CAS makes `nw_runtime_destroy` run at most once across the explicit-close and phantom paths.
+     * The Cleaner-registered teardown action. A `private` nested class (NOT a lambda over `BridgeNwApi`)
+     * so it provably captures only the [NwNativeRuntime] it is given, and therefore never roots the
+     * enclosing bridge. Holding the runtime is what holds the callbacks until the destroy has returned.
      */
-    private class NativeRuntimeDisposer(
-        private val nativeLib: NwNativeLib,
-        private val handle: Pointer,
-        private val disposed: AtomicBoolean,
-    ) : Runnable {
-        override fun run() {
-            if (disposed.compareAndSet(false, true)) nativeLib.nw_runtime_destroy(handle)
-        }
+    private class ReleaseRuntime(private val runtime: NwNativeRuntime) : Runnable {
+        override fun run() = runtime.release()
     }
 
     private companion object {
@@ -397,5 +388,69 @@ public class BridgeNwApi internal constructor(
 
         // One shared Cleaner (its own daemon thread) for all bridge instances.
         private val CLEANER: Cleaner = Cleaner.create()
+
+        private const val RELEASED = "the bridge's native runtime has been released (BridgeNwApi.close)"
+
+        /** What a stop or a disconnect returns after release: the destroy already did it. */
+        private const val ALREADY_STOPPED = 0
+
+        private fun refuseReleased(): Nothing = throw IllegalStateException("nw bridge: $RELEASED")
+
+        /**
+         * Build the six callbacks over [sink] and install them on [runtime], which holds them until its
+         * destroy has returned (#4192).
+         *
+         * Here rather than in the class body so that no callback can capture the bridge: there is no `this`
+         * to capture in a companion object, and [sink] is weak. A callback that held the bridge strongly would
+         * be held by [runtime], which the [CLEANER] action holds, so the bridge would never be collected and
+         * its runtime never released. A callback whose bridge is gone does nothing, which for the byte stream
+         * is also the ack the dylib's forwarding collector waits on.
+         */
+        private fun installCallbacks(runtime: NwNativeRuntime, sink: WeakReference<BridgeNwApi>) {
+            runtime.install(
+                NwNativeLib.EndpointFoundCallback { endpointId, serviceName ->
+                    sink.get()?.onEndpointFound(endpointId, serviceName)
+                },
+                NwNativeLib::nw_set_endpoint_found_callback,
+            )
+            runtime.install(
+                NwNativeLib.ConnectionOpenedCallback { connectionId, endpointId, serviceName ->
+                    sink.get()?.onConnectionOpened(connectionId, endpointId, serviceName)
+                },
+                NwNativeLib::nw_set_connection_opened_callback,
+            )
+            runtime.install(
+                NwNativeLib.BytesReceivedCallback { connectionId, data, len ->
+                    sink.get()?.onBytesReceived(connectionId, data, len)
+                },
+                NwNativeLib::nw_set_bytes_received_callback,
+            )
+            runtime.install(
+                NwNativeLib.ConnectionClosedCallback { connectionId, reason ->
+                    sink.get()?.onConnectionClosed(connectionId, reason)
+                },
+                NwNativeLib::nw_set_connection_closed_callback,
+            )
+            // #1539: the drop-tolerant native `connectionClosedState` STATE signal. Fires once per newly-latched
+            // close marker in RealNwApi.connectionStates (the transport's authoritative monotone map), so — unlike
+            // the droppable `connectionClosed` event above — a close it delivers can never be lost. This is where
+            // the JVM bridge learns "closed": it latches [NwConnState.Closed] into its own [connectionStates]
+            // STATE SYNCHRONOUSLY (monotone map add — safe from this JNA thread, never through the DROP_OLDEST
+            // staging), so a dropped close EVENT can no longer strand a zombie. Closed supersedes any prior
+            // Viable/PathLost entry, so there is no separate viability prune — the [setViabilityFromCallback]
+            // dominance check keeps a late Set out.
+            runtime.install(
+                NwNativeLib.ConnectionClosedStateCallback { connectionId, reason ->
+                    sink.get()?.markClosedFromCallback(NwConnectionId(connectionId), reason.ifEmpty { null })
+                },
+                NwNativeLib::nw_set_connection_closed_state_callback,
+            )
+            runtime.install(
+                NwNativeLib.ViabilityCallback { connectionId, viable ->
+                    sink.get()?.setViabilityFromCallback(NwConnectionId(connectionId), viable != 0)
+                },
+                NwNativeLib::nw_set_connection_viability_callback,
+            )
+        }
     }
 }

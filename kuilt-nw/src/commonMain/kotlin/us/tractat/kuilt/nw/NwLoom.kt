@@ -151,6 +151,20 @@ public class NwUnreachableException(message: String) : Exception(message)
  * listens or browses. That is the same exception type as a second rendezvous above, so tell the two apart by
  * [availability] before weaving rather than by the exception.
  *
+ * ## Closing (#4192)
+ * [close] ends the loom: every later [weave] throws [IllegalStateException] and [capability] reports
+ * [FabricAvailability.Unavailable], and a weave still waiting for its first peer fails promptly with that
+ * [IllegalStateException] rather than running out [weaveTimeout]. It then releases what this loom owns,
+ * once. A loom built over a binding you passed in owns nothing, so closing it never closes your [NwApi]. A
+ * loom from the desktop JVM's `appleNwLoom` owns the bridge it opened, and closing it destroys the bridge's
+ * native runtime: at once, or, if a native call is in flight, as soon as that call returns. A dropped loom
+ * otherwise leaves that to the garbage collector. On the Apple targets there is no native runtime of the
+ * loom's own to release, so closing only ends the loom.
+ *
+ * **Close the seam first, which for a room means waiting for `leave` to return.** A seam still open when
+ * its loom closes is not closed with it: on the JVM its binding is gone, so its sends fail, a redial or a
+ * re-listen fails, and the departure of a peer may never reach it.
+ *
  * ## Scope
  * Background collectors (the seam's three loops + this loom's discovery/dial loop) run on
  * `CoroutineScope(currentCoroutineContext() + SupervisorJob())`, inheriting the caller's dispatcher
@@ -170,16 +184,33 @@ public class NwUnreachableException(message: String) : Exception(message)
  * @param wovenPathGrace how long a path-lost (`ready → waiting`) connection is given to recover before
  *   the woven seam tears it as [CloseReason.Unreachable] (#1478); default [DEFAULT_WOVEN_PATH_GRACE]
  *   (10s), injectable for tests.
+ * @param ownedBinding what [close] releases: the binding when this module's factory opened it for this
+ *   loom alone, else [NOT_OWNED].
  */
-public class NwLoom(
+public class NwLoom internal constructor(
     private val api: NwApi,
     private val serviceType: String,
-    public val selfId: PeerId = freshPeerId(),
-    private val policy: DeliveryPolicy = DeliveryPolicy.Reliable,
-    private val random: Random = Random.Default,
-    private val weaveTimeout: Duration = DEFAULT_WEAVE_TIMEOUT,
-    private val wovenPathGrace: Duration = DEFAULT_WOVEN_PATH_GRACE,
-) : Loom {
+    public val selfId: PeerId,
+    private val policy: DeliveryPolicy,
+    private val random: Random,
+    private val weaveTimeout: Duration,
+    private val wovenPathGrace: Duration,
+    private val ownedBinding: AutoCloseable,
+) : Loom, AutoCloseable {
+
+    /**
+     * A loom over a binding you supply. It does not own [api], so [close] ends the loom and leaves [api]
+     * to you. The parameters are the class's.
+     */
+    public constructor(
+        api: NwApi,
+        serviceType: String,
+        selfId: PeerId = freshPeerId(),
+        policy: DeliveryPolicy = DeliveryPolicy.Reliable,
+        random: Random = Random.Default,
+        weaveTimeout: Duration = DEFAULT_WEAVE_TIMEOUT,
+        wovenPathGrace: Duration = DEFAULT_WOVEN_PATH_GRACE,
+    ) : this(api, serviceType, selfId, policy, random, weaveTimeout, wovenPathGrace, ownedBinding = NOT_OWNED)
 
     private val _visiblePeers = MutableStateFlow<Set<NwEndpoint>>(emptySet())
 
@@ -215,6 +246,27 @@ public class NwLoom(
      * value here may read `Torn` and still be releasing the binding. Guarded by [formationLock].
      */
     private var formation: Formation? = null
+
+    /**
+     * Set once by [close]. **Written only under [formationLock]**, and read under it wherever a decision
+     * rests on it, so [startSession]'s check and its write of [formation] are one step against [close]
+     * (#4192 review). It is a flow so that a weave waiting for its first peer also wakes on it.
+     */
+    private val closed = MutableStateFlow(false)
+
+    private fun isClosed(): Boolean = formationLock.withLock { closed.value }
+
+    /**
+     * End this loom and release what it owns: see *Closing* in the class KDoc. Idempotent; only the first
+     * call releases anything. A weave still waiting for its first peer fails promptly with
+     * [IllegalStateException]. A seam already returned is not closed by it; close that first.
+     */
+    override fun close() {
+        val first = formationLock.withLock { (!closed.value).also { closed.value = true } }
+        if (first) ownedBinding.close()
+    }
+
+    private fun refuseClosed(): Nothing = error("nw weave refused: ${CLOSED.reason}")
 
     /**
      * Serializes [weave]'s decision to answer with the held session or start another, so two callers cannot
@@ -338,13 +390,14 @@ public class NwLoom(
     }
 
     override fun capability(): TransportCapability =
-        TransportCapability(roles = NW_ROLES, availability = api.availability())
+        TransportCapability(roles = NW_ROLES, availability = if (isClosed()) CLOSED else api.availability())
 
     override suspend fun weave(rendezvous: Rendezvous): Seam {
         // A binding that knows it cannot work here says so before anything listens: the JVM bridge off macOS
-        // (#4189). Without this a weave would listen for `weaveTimeout` and then blame an unreachable peer.
-        // `Loom.capability` names this shape: a loom that reports Unavailable is one whose weave throws.
-        (api.availability() as? FabricAvailability.Unavailable)?.let { error("nw weave refused: ${it.reason}") }
+        // (#4189), or a closed loom (#4192). Without this a weave would listen for `weaveTimeout` and then
+        // blame an unreachable peer. `Loom.capability` names this shape: a loom that reports Unavailable is
+        // one whose weave throws.
+        (availability() as? FabricAvailability.Unavailable)?.let { error("nw weave refused: ${it.reason}") }
         while (true) {
             val (session, started) = weaveMutex.withMutex {
                 val held = heldSessionAfterAnyClose()
@@ -395,7 +448,10 @@ public class NwLoom(
     private suspend fun awaitHeldSession(session: Formation): Seam? {
         val seam = session.seam
         log.info { "nw.loom.weave-repeat self=${session.selfId.value} rendezvous=${session.rendezvous::class.simpleName} state=${seam.state.value} → the live seam" }
-        val settled = withTimeoutOrNull(weaveTimeout) { awaitFirstPeerOrTorn(seam) } != null
+        val settled = withTimeoutOrNull(weaveTimeout) { awaitFirstPeerTornOrClosed(seam) } != null
+        // Closed first: the starter's own weave discards an unreturned seam on close, so `Torn` here can be
+        // that discard, and rounding again would only reach the same refusal later.
+        if (isClosed()) refuseClosed()
         if (seam.state.value is SeamState.Torn) return null
         if (settled) return seam
         throw NwUnreachableException(
@@ -403,9 +459,16 @@ public class NwLoom(
         )
     }
 
-    /** Returns `true` so a `withTimeoutOrNull` around it can tell finishing from expiring. */
-    private suspend fun awaitFirstPeerOrTorn(seam: NwSeam): Boolean =
-        combine(seam.peers, seam.state) { peers, state -> peers.size > 1 || state is SeamState.Torn }.first { it }
+    /**
+     * Wait until [seam] has a peer, tears, or this loom is [closed]. Returns `true` so a `withTimeoutOrNull`
+     * around it can tell finishing from expiring. The closed arm is what lets [close] end a weave still
+     * waiting here, rather than leave it to run out [weaveTimeout] against a released binding and then blame
+     * an unreachable peer (#4192 review).
+     */
+    private suspend fun awaitFirstPeerTornOrClosed(seam: NwSeam): Boolean =
+        combine(seam.peers, seam.state, closed) { peers, state, loomClosed ->
+            peers.size > 1 || state is SeamState.Torn || loomClosed
+        }.first { it }
 
     /** Build a session and take the [formation] slot. The listen, the browse and the wait are [formSession]'s. */
     private suspend fun startSession(rendezvous: Rendezvous): Formation {
@@ -451,7 +514,14 @@ public class NwLoom(
         // mechanism. By identity, because this can run after a waiter in [heldSessionAfterAnyClose] has
         // already started the next session.
         val session = Formation(rendezvous, selfId, seam, seamScope, redial, serviceName)
-        formationLock.withLock { formation = session }
+        // The closed check and the write are one step under the lock [close] writes under, so a close between
+        // [weave]'s entry check and here cannot be missed (#4192 review). A refused session never listened;
+        // its seam is discarded so the redialer started above stops with it.
+        val taken = formationLock.withLock { (!closed.value).also { open -> if (open) formation = session } }
+        if (!taken) {
+            discardUnreturnedSeam(seam)
+            refuseClosed()
+        }
         seam.tornDown.invokeOnCompletion {
             formationLock.withLock { if (formation === session) formation = null }
         }
@@ -492,7 +562,10 @@ public class NwLoom(
             ListenSupervisor(api, seamScope, serviceName, serviceType, selfId).startSeededWithInitialListen()
             runCatchingCancellable { api.startBrowsing(serviceType) }
                 .onFailure { log.debug { "nw.browse failed serviceType=$serviceType selfId=${selfId.value}" } }
-            withTimeout(weaveTimeout) { awaitFirstPeerOrTorn(seam) }
+            withTimeout(weaveTimeout) { awaitFirstPeerTornOrClosed(seam) }
+            // A loom closed while this weave waited ends it here, promptly and with the close's reason; the
+            // arm below discards the seam. Checked even when a peer also arrived: a closed loom returns no seam.
+            if (isClosed()) refuseClosed()
         } catch (_: TimeoutCancellationException) {
             log.info { "nw.loom.weave-timeout self=${selfId.value} serviceType=$serviceType after=$weaveTimeout → Unreachable" }
             // UNCONDITIONALLY, and BEFORE the discard — a failed weave must leave behind the state that
@@ -562,6 +635,12 @@ public class NwLoom(
          * name by [classifyWifiInterface] (#1554), the follow-up to #1541's availability-only reactive capability.
          */
         internal val NW_ROLES: Set<TransportRole> = setOf(TransportRole.Discovery, TransportRole.Data)
+
+        /** The `ownedBinding` of a loom that owns nothing: closing it releases nothing. */
+        internal val NOT_OWNED: AutoCloseable = AutoCloseable { }
+
+        /** What a closed loom reports, and the reason its [weave] gives for refusing. */
+        private val CLOSED = FabricAvailability.Unavailable("this NwLoom is closed")
 
         /** How long [weave] waits for the first peer before declaring the fabric [CloseReason.Unreachable]. */
         public val DEFAULT_WEAVE_TIMEOUT: Duration = LoomDefaults.WEAVE_TIMEOUT
