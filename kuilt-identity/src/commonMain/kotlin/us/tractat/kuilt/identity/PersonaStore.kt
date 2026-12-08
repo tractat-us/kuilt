@@ -205,7 +205,10 @@ public class UnreadableMintKeyException internal constructor(
  * its passkeys' rpIds to refuse an endorsement of a passkey's key (#4105).
  *
  * **Delegations.** [delegate] signs a persona's word that an agent persona acts for it, only once
- * the app's approval hook says yes, and keeps what it signed ([delegations]) with the persona.
+ * the app's approval hook says yes, and keeps what it signed ([delegations]) with the persona. Each
+ * persona also keeps its own delegation revocation list: [revokeAgent] records a cutoff for an agent,
+ * [agentCutoffs] reads them back, and [publishRevocations] signs the list for the app to carry to
+ * whoever checks the persona's delegations.
  *
  * **Forgetting.** [forget] erases one persona from this device and tells no one; a retired persona
  * leaves its [tombstone]. [forgetPersonas] erases every persona and keeps the device's own key;
@@ -755,6 +758,90 @@ public class PersonaStore private constructor(
      */
     public fun delegations(persona: PersonaId): List<Delegation> = state.value.held(persona)?.delegations.orEmpty()
 
+    /**
+     * Revokes every delegation [person] gave [agent] before now, by [clock], and returns the cutoff: a
+     * delegation to [agent] issued before it is void wherever [person]'s list is heard
+     * ([publishRevocations], [PersonaCache.hear]), and one issued at or after it is not, so [person]
+     * can delegate to [agent] again.
+     *
+     * The cutoff is a millisecond past now, and past the latest [Delegation.issuedAt] this store gave
+     * [agent], so it voids every delegation this store signed to it, one signed in this same
+     * millisecond or under a clock since set back included. A cutoff only moves later: revoking again
+     * keeps the later of the two, as [RevocationList.revoke] does.
+     *
+     * This records the cutoff on this device and tells no one: publish the list, and carry it to each
+     * verifier, for the revocation to reach them. Until it does, a verifier keeps honouring a short
+     * delegation until its [Delegation.notAfter]. The list is this device's, kept with [person] and
+     * forgotten with it; another device of [person] keeps its own.
+     *
+     * Returns once the cutoff is written. A write that throws records nothing, and a retry records it.
+     *
+     * @throws IllegalArgumentException when this device does not hold [person], or [agent] is
+     *   [person].
+     * @throws IllegalStateException when this store cannot be written.
+     * @sample us.tractat.kuilt.identity.samplePublishRevocations
+     */
+    public suspend fun revokeAgent(person: PersonaId, agent: PersonaId, clock: Clock = Clock.System): Long {
+        require(agent != person) { "a persona does not delegate to itself, so it cannot revoke itself as an agent: ${person.value}" }
+        val now = clock.millis()
+        return change { current ->
+            val entry = requireNotNull(current.held(person)) { "this device does not hold persona ${person.value}" }
+            val latest = entry.delegations.filter { it.subject.persona == agent }.maxOfOrNull { it.issuedAt }
+            val wanted = maxOf(now.plusOneSaturated(), latest?.plusOneSaturated() ?: Long.MIN_VALUE)
+            val held = entry.agentCutoffs[agent]
+            if (held != null && held >= wanted) {
+                current to held
+            } else {
+                current.with(entry.copy(agentCutoffs = entry.agentCutoffs + (agent to wanted))) to wanted
+            }
+        }
+    }
+
+    /**
+     * Each agent [persona] revoked through [revokeAgent], with its cutoff: this device's delegation
+     * revocation list for [persona], every cutoff it holds. Empty for a persona not held.
+     */
+    public fun agentCutoffs(persona: PersonaId): Map<PersonaId, Long> = state.value.held(persona)?.agentCutoffs.orEmpty()
+
+    /**
+     * [person]'s delegation revocation list, signed by [by]: what the app carries to every verifier that
+     * checks [person]'s delegations, which takes it with [PersonaCache.hear]. Send it after each
+     * [revokeAgent], and whenever the app likes: an empty list says "my revocations reach you", which a
+     * verifier needs before it honours a delegation that outlives [Delegation.MAX_UNHEARD_LIFETIME_MILLIS].
+     *
+     * It holds every cutoff in [agentCutoffs] but those that can no longer matter: an agent's cutoff is
+     * left out once this store gave the agent at least one delegation before it, and every such
+     * delegation has run out at now, by [clock], by [GrantTrust.CLOCK_SKEW_ALLOWANCE_MILLIS]. A
+     * delegation with no expiry never runs out, so its agent's cutoff is always in. A cutoff for an
+     * agent this store never delegated to is always in too, since another of the person's devices may
+     * have. That keeps the list under [PublishedRevocations.MAX_BYTES], past which a verifier merges
+     * none of it.
+     *
+     * Any key valid for [person] may sign, as for [delegate]; the list counts at a verifier only while
+     * [by] is valid there. Nothing is written.
+     *
+     * @throws IllegalArgumentException when this device does not hold [person].
+     * @throws IllegalStateException when [person] is retired, [by] does not speak for it, the list would
+     *   be longer than [PublishedRevocations.MAX_BYTES], or [by] cannot sign here.
+     * @sample us.tractat.kuilt.identity.samplePublishRevocations
+     */
+    public suspend fun publishRevocations(person: PersonaId, by: PersonaDeviceKey, clock: Clock = Clock.System): PublishedRevocations {
+        val entry = requireNotNull(state.value.held(person)) { "this device does not hold persona ${person.value}" }
+        check(!entry.graph.isRetired) { "persona ${person.value} is retired: every delegation it signed is cut, with no list" }
+        check(entry.graph.isValid(by.id)) { "${by.id.value} does not speak for persona ${person.value}" }
+        val now = clock.millis()
+        val kept = entry.agentCutoffs.filter { (agent, cutoff) ->
+            val voided = entry.delegations.filter { it.subject.persona == agent && it.issuedAt < cutoff }
+            voided.isEmpty() || voided.any { !it.hasRunOutAt(now) }
+        }
+        val list = PublishedRevocations.issue(by, GrantAuthority.Persona(person, by.id), kept)
+        check(list.wire.size <= PublishedRevocations.MAX_BYTES) {
+            "persona ${person.value}'s revocation list is ${list.wire.size} bytes, ${kept.size} agents, past the " +
+                "${PublishedRevocations.MAX_BYTES} a verifier merges"
+        }
+        return list
+    }
+
     /** Why [by] may not sign a delegation in [graph]'s persona until [notAfter], at [now]; `null` when it may. */
     private fun refusalToSign(graph: PersonaGraph, by: PersonaDeviceKey, notAfter: Long, now: Long): String? = when {
         graph.isRetired -> "persona ${graph.persona.value} is retired"
@@ -1241,6 +1328,8 @@ public class PersonaStore private constructor(
         val forgetting: Boolean = false,
         /** What [delegate] signed for this persona, oldest first. */
         val delegations: List<Delegation> = emptyList(),
+        /** The cutoff of each agent this persona revoked ([revokeAgent]): its own delegation revocation list. */
+        val agentCutoffs: Map<PersonaId, Long> = emptyMap(),
     ) {
         val persona: PersonaId get() = graph.persona
 
@@ -1260,6 +1349,7 @@ public class PersonaStore private constructor(
             forgetting,
             recovery,
             delegations,
+            agentCutoffs,
         )
     }
 
@@ -1439,6 +1529,7 @@ public class PersonaStore private constructor(
                     record.recovery,
                     record.forgetting,
                     record.delegations,
+                    record.agentCutoffs,
                 )
             }
             val tombstones = LinkedHashMap<PersonaId, PersonaGraph>()
@@ -1502,6 +1593,17 @@ public class PersonaStore private constructor(
         }
 
         private fun Clock.millis(): Long = now().toEpochMilliseconds()
+
+        /** One millisecond later, or [Long.MAX_VALUE] at it. */
+        private fun Long.plusOneSaturated(): Long = if (this == Long.MAX_VALUE) this else this + 1
+
+        /**
+         * Whether this delegation can no longer be honoured anywhere at [now]: past its
+         * [notAfter][Delegation.notAfter] by [GrantTrust.CLOCK_SKEW_ALLOWANCE_MILLIS], for a verifier
+         * whose clock runs behind. Never, for one with no expiry.
+         */
+        private fun Delegation.hasRunOutAt(now: Long): Boolean =
+            notAfter != Grant.NO_EXPIRY && now >= notAfter && (now - notAfter).toULong() >= GrantTrust.CLOCK_SKEW_ALLOWANCE_MILLIS.toULong()
 
         private fun newLocalDeviceId(): String = CryptographyRandom.Default.nextBytes(LOCAL_DEVICE_ID_BYTES).toHexString()
 

@@ -8,7 +8,14 @@ private val logger = KotlinLogging.logger("us.tractat.kuilt.identity.PersonaStor
  * The bytes a [PersonaStore] keeps in its [DurableStore][us.tractat.kuilt.store.DurableStore]: what
  * a restarted device reads back, so a format every later version must read.
  *
- * Version 5, which [encode] writes: the ASCII magic `KPS`, a version byte (`0x05`), a flags byte, a
+ * Version 6, which [encode] writes once any persona has revoked an agent, is version 5 with one more
+ * field at the end of each record, its agent cutoffs ([PersonaStore.revokeAgent]): a 4-byte count,
+ * then per agent persona its 32-byte inception hash and its cutoff as an 8-byte big-endian epoch
+ * millisecond, sorted by the hash's unsigned bytes, no repeats, never the record's own persona. While
+ * no persona has revoked an agent, [encode] writes version 5, so a build from before the cut-off can
+ * still open the store, as a [RevocationList] keeps its v1 bytes while it holds keys alone.
+ *
+ * Version 5: the ASCII magic `KPS`, a version byte (`0x05`), a flags byte, a
  * 4-byte big-endian record count, one record per persona sorted by persona id, then a 4-byte
  * tombstone count and one tombstone per retired persona this device forgot, sorted by persona id,
  * then a 4-byte count of pending mints and one per mint under way, sorted by handle. The flags byte
@@ -82,7 +89,10 @@ internal object PersonaStoreLayout {
     private const val VERSION_2: Byte = 0x02
     private const val VERSION_3: Byte = 0x03
     private const val VERSION_4: Byte = 0x04
-    private const val VERSION: Byte = 0x05
+    private const val VERSION_5: Byte = 0x05
+    private const val VERSION: Byte = 0x06
+    private const val HASH_SIZE = 32
+    private const val CUTOFF_SIZE = 8
     private const val NO_FLAGS: Byte = 0x00
     private const val FLAG_WIPING: Byte = 0x01
     private const val FLAG_CLEARING: Byte = 0x02
@@ -111,6 +121,8 @@ internal object PersonaStoreLayout {
         val forgetting: Boolean,
         val recovery: List<RecordedRecovery>,
         val delegations: List<Delegation> = emptyList(),
+        /** The cutoff of each agent persona this persona revoked: [PersonaStore.revokeAgent]. */
+        val agentCutoffs: Map<PersonaId, Long> = emptyMap(),
     ) {
         val persona: PersonaId get() = judged.filterIsInstance<Inception>().single().persona
     }
@@ -138,14 +150,14 @@ internal object PersonaStoreLayout {
     /** The bytes of a store a [PersonaStore.forgetAll] is under way on. They name no persona. */
     fun wiping(): ByteArray = Output().apply {
         bytes(MAGIC)
-        bytes(byteArrayOf(VERSION, FLAG_WIPING))
+        bytes(byteArrayOf(VERSION_5, FLAG_WIPING))
         u32(0)
         u32(0)
         u32(0)
     }.toByteArray()
 
     /**
-     * The version 5 bytes of a store.
+     * The bytes of a store: version 6 when a record holds an agent cutoff, else version 5.
      *
      * @throws IllegalStateException when [pending] holds a mint on a key a record holds, or two on one
      *   key: [decode] refuses both, so bytes written with either would lock every persona on the
@@ -157,9 +169,10 @@ internal object PersonaStoreLayout {
             "a pending mint on a bound persona key: ${pending.filter { it.handle in bound }.map { it.handle.value }}; the write that binds a key drops its plan"
         }
         check(pending.map { it.handle }.distinct().size == pending.size) { "two pending mints on one persona key" }
+        val cutOff = records.any { it.agentCutoffs.isNotEmpty() }
         val out = Output()
         out.bytes(MAGIC)
-        out.bytes(byteArrayOf(VERSION, if (clearing) FLAG_CLEARING else NO_FLAGS))
+        out.bytes(byteArrayOf(if (cutOff) VERSION else VERSION_5, if (clearing) FLAG_CLEARING else NO_FLAGS))
         out.u32(records.size)
         for (record in records.sortedBy { it.persona.value }) {
             out.ascii(record.localDeviceId)
@@ -178,6 +191,7 @@ internal object PersonaStoreLayout {
                 out.u32(wire.size)
                 out.bytes(wire)
             }
+            if (cutOff) out.agentCutoffs(record.persona, record.agentCutoffs)
         }
         out.u32(tombstones.size)
         for (tombstone in tombstones.sortedBy { it.persona.value }) out.statements(tombstone.statements.sortedBy { it.hash })
@@ -189,6 +203,17 @@ internal object PersonaStoreLayout {
             out.methods(mint.plan.methods)
         }
         return out.toByteArray()
+    }
+
+    /** [cutoffs] behind their 4-byte count, each an agent's hash and its cutoff, in hash order. */
+    private fun Output.agentCutoffs(persona: PersonaId, cutoffs: Map<PersonaId, Long>) {
+        check(persona !in cutoffs) { "persona ${persona.value} holds a cutoff for itself" }
+        val sorted = cutoffs.entries.map { (agent, cutoff) -> StatementHash(agent.hashBytes()) to cutoff }.sortedBy { it.first }
+        u32(sorted.size)
+        for ((hash, cutoff) in sorted) {
+            bytes(hash.bytes)
+            bytes(ByteArray(CUTOFF_SIZE) { i -> (cutoff ushr (BYTE_BITS * (CUTOFF_SIZE - 1 - i))).toByte() })
+        }
     }
 
     /** [methods] behind their 4-byte count, each its point, its credential id field and its rpId field. */
@@ -296,8 +321,28 @@ internal object PersonaStoreLayout {
             else -> return null
         }
         val recovery = recovery(persona, withRpIds = version >= VERSION_3) ?: return null
-        val delegations = if (version >= VERSION) delegations(persona) ?: return null else emptyList()
-        return Record(localDeviceId, current, generation, former, judged, held, forgetting, recovery, delegations)
+        val delegations = if (version >= VERSION_5) delegations(persona) ?: return null else emptyList()
+        val agentCutoffs = if (version >= VERSION) agentCutoffs(persona) ?: return null else emptyMap()
+        return Record(localDeviceId, current, generation, former, judged, held, forgetting, recovery, delegations, agentCutoffs)
+    }
+
+    /** [persona]'s agent cutoffs: strictly in hash order, none its own; or `null`. */
+    private fun Input.agentCutoffs(persona: PersonaId): Map<PersonaId, Long>? {
+        val count = u32() ?: return null
+        val out = LinkedHashMap<PersonaId, Long>()
+        var previous: StatementHash? = null
+        repeat(count) {
+            if (remaining < HASH_SIZE + CUTOFF_SIZE) return null
+            val hash = StatementHash(take(HASH_SIZE))
+            if (previous != null && hash <= requireNotNull(previous)) return null
+            previous = hash
+            var cutoff = 0L
+            take(CUTOFF_SIZE).forEach { cutoff = (cutoff shl BYTE_BITS) or (it.toLong() and BYTE_MASK.toLong()) }
+            val agent = PersonaId.of(hash)
+            if (agent == persona) return null
+            out[agent] = cutoff
+        }
+        return out
     }
 
     /** [persona]'s delegations: each one of its own, none twice; or `null`. */
