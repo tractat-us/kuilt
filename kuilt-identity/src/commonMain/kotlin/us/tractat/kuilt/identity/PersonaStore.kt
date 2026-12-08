@@ -14,6 +14,7 @@ import kotlinx.coroutines.withContext
 import us.tractat.kuilt.store.DurableStore
 import us.tractat.kuilt.store.StoreKey
 import kotlin.random.Random
+import kotlin.time.Clock
 
 private val logger = KotlinLogging.logger("us.tractat.kuilt.identity.PersonaStore")
 
@@ -673,6 +674,11 @@ public class PersonaStore private constructor(
         if (result is PersonaWrite.Written) merge(persona, listOf(result.statement))
         return result
     }
+
+    public suspend fun delegate(by: PersonaDeviceKey, request: DelegationRequest, approver: DelegationApprover, clock: Clock = Clock.System): DelegationOutcome =
+        TODO("#4258")
+
+    public fun delegations(persona: PersonaId): List<Delegation> = TODO("#4258")
 
     /**
      * Erases [persona] from this device, and publishes nothing: every generation of this device's key
