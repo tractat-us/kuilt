@@ -1396,11 +1396,22 @@ joiner's own statements ride (Decided 32). The host checks it under the deciding
 revocation (F5). `AdmissionRequest` gains the `Valid` verdict, and `Member` gains
 `actingFor: PersonaId?`. It reaches every member the way `Member.persona` does, as a new
 `Welcome` field on the direct `Welcome`, its roster copy and the bootstrap `Welcome`: the host's
-assertion, which members take as they take the rest of the roster. The delegation itself rides
-unsigned in the `Proof`. Swapping it on the path yields at most another valid delegation naming the
-same agent persona, which under one agent persona per person persona does not exist, and stripping
-it leaves the agent a plain persona. A9's descriptor test (`WelcomeSignedFieldsTest`) makes slice 4
-put the new `Welcome` field on one of its two lists. This design lists it unsigned (*my call*): on
+assertion, which members take as they take the rest of the roster. A joiner admitted as a person
+persona that keeps a delegation list carries its published list beside its `Proof` in the same
+way, so the host hears it (*How a list travels*).
+
+The delegation rides **unsigned** beside the signed Proof v2 (*my call*). Nothing on the path can
+forge one, but whoever can rewrite the joiner's frames can strip it, leaving the agent a plain
+persona, or swap it for another delegation to the same agent persona that is still valid at that
+host. Several can exist: a renewal leaves the older delegation valid until it expires, with the
+scopes it had then, and nothing stops two of a person's personas delegating one agent. So the swap
+can change the scopes the host sees, or which person the room shows, which links that person to
+the agent there against the agent's choice (Decided 35). It chooses only among delegations the
+agent itself holds and could present, and only ones it has seen on some link. This is listed under
+*Not protected*. Binding the delegation's layout hash into the signed proof closes it, but that is
+an `AdmissionProof` version 3, which a v17 host cannot read, and nothing a joiner receives before
+it signs (the `Challenge` included) says which version its host speaks (*Rejected*). A9's descriptor test (`WelcomeSignedFieldsTest`) makes
+slice 5 put the new `Welcome` field on one of its two lists. This design lists it unsigned (*my call*): on
 the direct `Welcome` it echoes the joiner's own delegation, and on a roster copy, which carries no
 `HostWelcome`, it is the host's word like every other field there. Signing it would take a
 `HostWelcome` version 3 for no reader who could check it.
