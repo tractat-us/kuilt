@@ -8,6 +8,7 @@ import us.tractat.kuilt.test.assertAll
 import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
 import kotlin.test.assertFailsWith
 import kotlin.test.assertNotEquals
 
@@ -38,10 +39,11 @@ class PersonaStoreSamplesRunTest {
         val reopened = PersonaStore.open(durable, keys, KeyScheme.P256)
         val handles = keys.personaKeyHandles()
         val stored = durable.read(PersonaStore.DEFAULT_STORE_KEY)
+        val kept = reopened.personas()
         assertAll(
-            { assertEquals(emptyList(), reopened.personas()) },
-            { assertEquals(emptyList(), handles) },
-            { assertEquals(null, stored) },
+            { assertEquals(1, kept.size, "the persona the account deletion kept is still held") },
+            { assertEquals(kept.map { it.key.handle }, handles, "and only its key") },
+            { assertNotNull(stored, "in the store it is kept in") },
         )
     }
 
