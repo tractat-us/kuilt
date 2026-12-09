@@ -31,7 +31,10 @@ import kotlin.time.Instant
  * device 200, which mints the persona in an in-memory [PersonaStore] before any room acts as it, and
  * endorses fake device 201, the sibling, whose own store adopts the persona as it stood then.
  */
-internal suspend fun TestScope.referencePersonaHarness(twoPersonas: TwoPersonaCapture? = null): PersonaHarness {
+internal suspend fun TestScope.referencePersonaHarness(
+    twoPersonas: TwoPersonaCapture? = null,
+    anonymousRooms: AnonymousRoomsCapture? = null,
+): PersonaHarness {
     val clock: () -> Instant = { Instant.fromEpochMilliseconds(testScheduler.currentTime) }
     val loom = InMemoryLoom()
     fun factory(store: DeviceKeyStore, actAs: ActAs, device: Int) =
@@ -70,5 +73,6 @@ internal suspend fun TestScope.referencePersonaHarness(twoPersonas: TwoPersonaCa
         },
         newPersonaCache = { PersonaCache.inMemory(64, personaStore.keyScheme) },
         twoPersonas = twoPersonas ?: TwoPersonaCapture.Supported(referenceTwoPersonaRig()),
+        anonymousRooms = anonymousRooms ?: AnonymousRoomsCapture.Supported(ReferenceAnonymousRoomsRig(this, AnonymousLink.None, AnonymousFabric.InMemory)),
     )
 }
