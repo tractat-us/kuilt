@@ -294,7 +294,7 @@ internal object PersonaStoreLayout {
             }
         }
         val wiping = flags == FLAG_WIPING
-        if (wiping && (records.isNotEmpty() || tombstones.isNotEmpty() || pending.isNotEmpty())) return null
+        if (wiping && (records.any { it.forgetting } || tombstones.isNotEmpty() || pending.isNotEmpty())) return null
         return if (input.atEnd) Decoded(records, tombstones, wiping, clearing = flags == FLAG_CLEARING, pending) else null
     }
 
