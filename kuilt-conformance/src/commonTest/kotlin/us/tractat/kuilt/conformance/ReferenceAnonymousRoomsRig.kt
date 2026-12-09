@@ -62,7 +62,7 @@ internal enum class AnonymousLink {
 
 /** Which fabric the reference anonymous-rooms rig weaves its rooms over. */
 internal enum class AnonymousFabric {
-    /** One [InMemoryLoom] per world. */
+    /** One [InMemoryLoom] per room, fresh in each world: one loom is one flat mesh. */
     InMemory,
 
     /** A hub: each room hosted over a [MuxServerLoom] of the host's, every joiner over a [MuxClientLoom] link to it. */
@@ -107,14 +107,14 @@ internal class ReferenceAnonymousRoomsRig(
         val observerId: (Rendezvous) -> PeerId = { it.selfId ?: PeerId("observer-device") }
         val observerOne = RecordingLoom(weaving.joinerLoom(ROOM_ONE, OBSERVER_LINK_SEED, observerId))
         val observerTwo = RecordingLoom(weaving.joinerLoom(ROOM_TWO, OBSERVER_LINK_SEED + 1, observerId))
-        val host = factory(ByRoom(mapOf(ROOM_ONE to hostOne, ROOM_TWO to hostTwo)), fakeKeyStore(HOST, clock), { ActAs.Device }, "host-device-5b8e07c1")
-        val observer = factory(ByRoom(mapOf(ROOM_ONE to observerOne, ROOM_TWO to observerTwo)), fakeKeyStore(OBSERVER, clock), { ActAs.Device }, "observer-device-7a90e1bd")
+        val host = factory(RoomRouter(mapOf(ROOM_ONE to hostOne, ROOM_TWO to hostTwo)), fakeKeyStore(HOST, clock), { ActAs.Device }, "host-device-5b8e07c1")
+        val observer = factory(RoomRouter(mapOf(ROOM_ONE to observerOne, ROOM_TWO to observerTwo)), fakeKeyStore(OBSERVER, clock), { ActAs.Device }, "observer-device-7a90e1bd")
 
         suspend fun player(device: Int, rooms: Map<String, Int>): RoomFactory {
             val linkId = if (link == AnonymousLink.HubLinkId) PeerId("hub-link-of-device-$device") else null
             // The leak: every link handshakes as the device's one hub id, whatever id the room chose.
             val idOf: (Rendezvous) -> PeerId = { rendezvous -> linkId ?: rendezvous.selfId ?: PeerId("player-device-$device") }
-            val loom = ByRoom(rooms.mapValues { (name, seed) -> weaving.joinerLoom(name, seed, idOf) })
+            val loom = RoomRouter(rooms.mapValues { (name, seed) -> weaving.joinerLoom(name, seed, idOf) })
             val store = fakeKeyStore(device, clock)
             val deviceId = "player-device-id-$device"
             val mints = Random(device)
@@ -181,14 +181,14 @@ internal class ReferenceAnonymousRoomsRig(
     }
 }
 
-/** The fabric of one world: a fresh [InMemoryLoom], or a fresh hub server per room. */
+/** The fabric of one world: a fresh [InMemoryLoom] or a fresh hub server, per room. */
 private class Weaving(private val scope: TestScope, private val fabric: AnonymousFabric) {
-    private val loom = InMemoryLoom()
+    private val looms = mapOf(ROOM_ONE to InMemoryLoom(), ROOM_TWO to InMemoryLoom())
     private val dispatcher: CoroutineContext = requireNotNull(scope.coroutineContext[ContinuationInterceptor]) { "runTest supplies a dispatcher" }
     private val sources = mapOf(ROOM_ONE to InMemoryConnectionSource(), ROOM_TWO to InMemoryConnectionSource())
 
     fun hostLoom(room: String): Loom = when (fabric) {
-        AnonymousFabric.InMemory -> loom
+        AnonymousFabric.InMemory -> looms.getValue(room)
         AnonymousFabric.Hub -> MuxServerLoom(
             sources.getValue(room), scope.backgroundScope, PeerId("host-of-$room"), RoomAuthorizer.AllowAll, dispatcher,
             Random(if (room == ROOM_ONE) SERVER_SEED else SERVER_SEED + 1),
@@ -201,7 +201,7 @@ private class Weaving(private val scope: TestScope, private val fabric: Anonymou
      * [AnonymousLink.HubLinkId]. The in-memory loom presents the id the room chose.
      */
     fun joinerLoom(room: String, seed: Int, idOf: (Rendezvous) -> PeerId): Loom = when (fabric) {
-        AnonymousFabric.InMemory -> loom
+        AnonymousFabric.InMemory -> looms.getValue(room)
         AnonymousFabric.Hub -> {
             val source = sources.getValue(room)
             val base = object : Loom {
@@ -239,7 +239,7 @@ private suspend fun ephemeralOn(store: DeviceKeyStore, seed: Int): EphemeralPers
 }
 
 /** The loom in [rooms] whose room a rendezvous names, for a device in both rooms. */
-private class ByRoom(private val rooms: Map<String, Loom>) : Loom {
+private class RoomRouter(private val rooms: Map<String, Loom>) : Loom {
     override suspend fun weave(rendezvous: Rendezvous): Seam {
         val name = sessionNameOf(rendezvous)
         return checkNotNull(rooms[name]) { "rig: no room named $name" }.weave(rendezvous)

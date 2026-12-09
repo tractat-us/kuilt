@@ -2633,6 +2633,9 @@ public abstract class RoomConformanceSuite {
                 val player = seat.player.join(seat.join).also { rooms += it }
                 players += player.selfId
                 host.awaitRoster("room ${seat.name} admits the player and the observer") { r -> r.any { it.id == player.selfId } && r.any { it.id == observer.selfId } }
+                // A member holds another's frames only from when it sees that one admitted.
+                observer.awaitRoster("room ${seat.name}'s observer sees the player") { r -> r.any { it.id == player.selfId } }
+                player.awaitRoster("room ${seat.name}'s player sees the observer") { r -> r.any { it.id == observer.selfId } }
                 listOf(host, observer, player).forEach { it.broadcast(ANONYMOUS_APP_FRAME) }
                 listOf(host, observer).forEach { delivered += it.awaitHeld(player.selfId, 1, "the player's app frame in room ${seat.name}").single().payload }
             }
