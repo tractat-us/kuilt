@@ -254,6 +254,25 @@ sealed interface us.tractat.kuilt.core/CloseReason { // us.tractat.kuilt.core/Cl
     }
 }
 
+sealed interface us.tractat.kuilt.core/DerivedIdScope { // us.tractat.kuilt.core/DerivedIdScope|null[0]
+    final class PerHub : us.tractat.kuilt.core/DerivedIdScope { // us.tractat.kuilt.core/DerivedIdScope.PerHub|null[0]
+        constructor <init>(kotlin/String) // us.tractat.kuilt.core/DerivedIdScope.PerHub.<init>|<init>(kotlin.String){}[0]
+
+        final val hub // us.tractat.kuilt.core/DerivedIdScope.PerHub.hub|{}hub[0]
+            final fun <get-hub>(): kotlin/String // us.tractat.kuilt.core/DerivedIdScope.PerHub.hub.<get-hub>|<get-hub>(){}[0]
+
+        final fun equals(kotlin/Any?): kotlin/Boolean // us.tractat.kuilt.core/DerivedIdScope.PerHub.equals|equals(kotlin.Any?){}[0]
+        final fun hashCode(): kotlin/Int // us.tractat.kuilt.core/DerivedIdScope.PerHub.hashCode|hashCode(){}[0]
+        final fun toString(): kotlin/String // us.tractat.kuilt.core/DerivedIdScope.PerHub.toString|toString(){}[0]
+    }
+
+    final object PerRoom : us.tractat.kuilt.core/DerivedIdScope { // us.tractat.kuilt.core/DerivedIdScope.PerRoom|null[0]
+        final fun equals(kotlin/Any?): kotlin/Boolean // us.tractat.kuilt.core/DerivedIdScope.PerRoom.equals|equals(kotlin.Any?){}[0]
+        final fun hashCode(): kotlin/Int // us.tractat.kuilt.core/DerivedIdScope.PerRoom.hashCode|hashCode(){}[0]
+        final fun toString(): kotlin/String // us.tractat.kuilt.core/DerivedIdScope.PerRoom.toString|toString(){}[0]
+    }
+}
+
 sealed interface us.tractat.kuilt.core/FabricAvailability { // us.tractat.kuilt.core/FabricAvailability|null[0]
     final class Unavailable : us.tractat.kuilt.core/FabricAvailability { // us.tractat.kuilt.core/FabricAvailability.Unavailable|null[0]
         constructor <init>(kotlin/String) // us.tractat.kuilt.core/FabricAvailability.Unavailable.<init>|<init>(kotlin.String){}[0]
@@ -841,10 +860,12 @@ final class us.tractat.kuilt.core/Swatch { // us.tractat.kuilt.core/Swatch|null[
 
 final class us.tractat.kuilt.core/TransportCapability { // us.tractat.kuilt.core/TransportCapability|null[0]
     constructor <init>(kotlin.collections/Set<us.tractat.kuilt.core/TransportRole>, us.tractat.kuilt.core/FabricAvailability) // us.tractat.kuilt.core/TransportCapability.<init>|<init>(kotlin.collections.Set<us.tractat.kuilt.core.TransportRole>;us.tractat.kuilt.core.FabricAvailability){}[0]
-    constructor <init>(kotlin.collections/Set<us.tractat.kuilt.core/TransportRole>, us.tractat.kuilt.core/FabricAvailability, kotlin/Boolean = ...) // us.tractat.kuilt.core/TransportCapability.<init>|<init>(kotlin.collections.Set<us.tractat.kuilt.core.TransportRole>;us.tractat.kuilt.core.FabricAvailability;kotlin.Boolean){}[0]
+    constructor <init>(kotlin.collections/Set<us.tractat.kuilt.core/TransportRole>, us.tractat.kuilt.core/FabricAvailability, kotlin/Boolean = ..., us.tractat.kuilt.core/DerivedIdScope = ...) // us.tractat.kuilt.core/TransportCapability.<init>|<init>(kotlin.collections.Set<us.tractat.kuilt.core.TransportRole>;us.tractat.kuilt.core.FabricAvailability;kotlin.Boolean;us.tractat.kuilt.core.DerivedIdScope){}[0]
 
     final val availability // us.tractat.kuilt.core/TransportCapability.availability|{}availability[0]
         final fun <get-availability>(): us.tractat.kuilt.core/FabricAvailability // us.tractat.kuilt.core/TransportCapability.availability.<get-availability>|<get-availability>(){}[0]
+    final val derivedIdScope // us.tractat.kuilt.core/TransportCapability.derivedIdScope|{}derivedIdScope[0]
+        final fun <get-derivedIdScope>(): us.tractat.kuilt.core/DerivedIdScope // us.tractat.kuilt.core/TransportCapability.derivedIdScope.<get-derivedIdScope>|<get-derivedIdScope>(){}[0]
     final val keyedPeerIds // us.tractat.kuilt.core/TransportCapability.keyedPeerIds|{}keyedPeerIds[0]
         final fun <get-keyedPeerIds>(): kotlin/Boolean // us.tractat.kuilt.core/TransportCapability.keyedPeerIds.<get-keyedPeerIds>|<get-keyedPeerIds>(){}[0]
     final val roles // us.tractat.kuilt.core/TransportCapability.roles|{}roles[0]
@@ -853,8 +874,9 @@ final class us.tractat.kuilt.core/TransportCapability { // us.tractat.kuilt.core
     final fun component1(): kotlin.collections/Set<us.tractat.kuilt.core/TransportRole> // us.tractat.kuilt.core/TransportCapability.component1|component1(){}[0]
     final fun component2(): us.tractat.kuilt.core/FabricAvailability // us.tractat.kuilt.core/TransportCapability.component2|component2(){}[0]
     final fun component3(): kotlin/Boolean // us.tractat.kuilt.core/TransportCapability.component3|component3(){}[0]
+    final fun component4(): us.tractat.kuilt.core/DerivedIdScope // us.tractat.kuilt.core/TransportCapability.component4|component4(){}[0]
     final fun copy(kotlin.collections/Set<us.tractat.kuilt.core/TransportRole> = ..., us.tractat.kuilt.core/FabricAvailability = ...): us.tractat.kuilt.core/TransportCapability // us.tractat.kuilt.core/TransportCapability.copy|copy(kotlin.collections.Set<us.tractat.kuilt.core.TransportRole>;us.tractat.kuilt.core.FabricAvailability){}[0]
-    final fun copy(kotlin.collections/Set<us.tractat.kuilt.core/TransportRole> = ..., us.tractat.kuilt.core/FabricAvailability = ..., kotlin/Boolean = ...): us.tractat.kuilt.core/TransportCapability // us.tractat.kuilt.core/TransportCapability.copy|copy(kotlin.collections.Set<us.tractat.kuilt.core.TransportRole>;us.tractat.kuilt.core.FabricAvailability;kotlin.Boolean){}[0]
+    final fun copy(kotlin.collections/Set<us.tractat.kuilt.core/TransportRole> = ..., us.tractat.kuilt.core/FabricAvailability = ..., kotlin/Boolean = ..., us.tractat.kuilt.core/DerivedIdScope = ...): us.tractat.kuilt.core/TransportCapability // us.tractat.kuilt.core/TransportCapability.copy|copy(kotlin.collections.Set<us.tractat.kuilt.core.TransportRole>;us.tractat.kuilt.core.FabricAvailability;kotlin.Boolean;us.tractat.kuilt.core.DerivedIdScope){}[0]
     final fun equals(kotlin/Any?): kotlin/Boolean // us.tractat.kuilt.core/TransportCapability.equals|equals(kotlin.Any?){}[0]
     final fun hashCode(): kotlin/Int // us.tractat.kuilt.core/TransportCapability.hashCode|hashCode(){}[0]
     final fun toString(): kotlin/String // us.tractat.kuilt.core/TransportCapability.toString|toString(){}[0]
