@@ -290,6 +290,9 @@ public suspend fun PersonaGraph.endorseAsRecovery(
  * The recovery method [by] revokes [key], sparing [keep]'s endorsements by it when [key] is the
  * first key. A recovery method has no chain to cut, so [keep] is signed as given.
  *
+ * On a persona this device holds, call [PersonaStore.revokeAsRecovery], which keeps the revocation
+ * before returning it and refuses one that does not count. This form only signs: merge what it returns.
+ *
  * [Refused][PersonaWrite.Refused] as [endorseAsRecovery] is, and when [keep] names a key [by]'s
  * context never mentions. [Written][PersonaWrite.Written] means signed, not counted: check that
  * [merge] did not put the statement in [PersonaMerge.refused], as a passkey's signature from the

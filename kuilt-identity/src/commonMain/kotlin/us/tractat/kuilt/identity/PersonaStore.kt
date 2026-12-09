@@ -588,6 +588,26 @@ public class PersonaStore private constructor(
         keptWrite(persona) { graph, _ -> graph.revoke(by, key, keep) }
 
     /**
+     * The recovery method [by] revokes [key] in [persona] as this device holds it: how a person whose
+     * persona has no trusted device left removes a lost one. Kept as [endorseAsRecovery] keeps an
+     * endorsement, and signed as [PersonaGraph.revokeAsRecovery] signs: [keep] spares the
+     * endorsements [key] made when it is the first key, and is signed as given.
+     *
+     * [Refused][PersonaWrite.Refused], with nothing kept, when [by] is not a recovery method the
+     * persona commits, the persona is retired, [key] is a recovery method, [keep] names a key [by]'s
+     * context never mentions, or the revocation [by] signed does not count once merged, as
+     * [endorseAsRecovery] says.
+     *
+     * Nothing keeps a recovery-signed statement but this store, so when keeping it throws, call this
+     * again.
+     *
+     * @throws IllegalArgumentException when this device does not hold [persona].
+     * @throws IllegalStateException when [by] cannot sign here, or this store cannot be written.
+     */
+    public suspend fun revokeAsRecovery(persona: PersonaId, by: StatementSigner, key: DidKey, keep: Set<DidKey> = emptySet()): PersonaWrite<Revocation> =
+        keptRecoveryWrite(persona, by) { graph, _ -> graph.revokeAsRecovery(by, key, keep) }
+
+    /**
      * [by], one of this device's keys for [persona], retires it: no key speaks for the persona again,
      * here or on any host that hears it, and every pass it holds or issued is void. For a persona whose
      * inception commits no recovery method; one that commits one is retired by a recovery method only
