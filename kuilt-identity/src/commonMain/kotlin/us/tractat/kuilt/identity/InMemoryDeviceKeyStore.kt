@@ -112,7 +112,7 @@ public class InMemoryDeviceKeyStore private constructor(
     private suspend fun forgetJudging(keep: Set<KeptPersona>, deviceKey: () -> ErasedDeviceKey): Unit = medium.device.withLock {
         medium.held = medium.held.keptThrough(keep, deviceKey())
         medium.clearPersonaKeys(keep = keep.flatMap { it.handles }.toSet())
-        medium.key = null
+        if (keep.isEmpty()) medium.key = null
     }
 
     override suspend fun keepGrant(grant: Grant): Unit = medium.device.withLock { medium.held = medium.held.keeping(grant, clock.now().toEpochMilliseconds()) }
