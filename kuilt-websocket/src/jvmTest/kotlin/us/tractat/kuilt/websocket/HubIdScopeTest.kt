@@ -12,6 +12,7 @@ import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertIs
 import kotlin.test.assertTrue
 import io.ktor.client.plugins.websocket.WebSockets as ClientWebSockets
 
@@ -74,6 +75,43 @@ class HubIdScopeTest {
             { assertEquals(0, asked, "nothing was dialled") },
         )
     }
+
+    /**
+     * The declared hub, spelled another way, passes the guard and reaches the weft: a guard that
+     * refused every dial, or compared the raw strings, would never ask it.
+     */
+    @Test
+    fun aLinkDeclaredForOneHubDialsThatHubHoweverItIsSpelled() = runTest {
+        var clientAsked = 0
+        var linkAsked = 0
+        val client = KtorClientLoom(httpClient, weft = { clientAsked++; throw WeftReached() }, derivedIds = hub)
+        val link = hubLink(hub) { linkAsked++; throw WeftReached() }
+        // Declared as `wss://Hub.Example:443/ws`; dialled without the default port and in lower case.
+        val sameHub = Rendezvous.Existing(WebSocketAdvertisement(url = "wss://hub.example/ws", serverPeerId = PeerId("hub"), sessionName = "t"))
+
+        val fromClient = runCatchingWeft { client.weave(sameHub) }
+        val fromLink = runCatchingWeft { link.weave(sameHub) }
+
+        assertAll(
+            { assertIs<WeftReached>(fromClient, "the client loom let the dial through: $fromClient") },
+            { assertEquals(1, clientAsked, "the client loom asked its weft") },
+            { assertIs<WeftReached>(fromLink, "the hub link let the dial through: $fromLink") },
+            { assertEquals(1, linkAsked, "the hub link asked its weft") },
+        )
+    }
+
+    private class WeftReached : RuntimeException("the weft was asked for a dial")
+
+    /** What [weave] threw, so each loom's outcome is asserted on its own; it never returns a seam here. */
+    private suspend fun runCatchingWeft(weave: suspend () -> Unit): Throwable? =
+        try {
+            weave()
+            null
+        } catch (e: WeftReached) {
+            e
+        } catch (e: IllegalArgumentException) {
+            e
+        }
 
     private fun hubLink(scope: DerivedIdScope, weft: suspend () -> HubDialContext): KtorHubLinkLoom =
         KtorHubLinkLoom(httpClient, StandardTestDispatcher(), weft = weft, derivedIds = scope)
