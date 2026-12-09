@@ -935,12 +935,21 @@ public final class us/tractat/kuilt/identity/Inception$Companion {
 public abstract interface class us/tractat/kuilt/identity/KeyScheme {
 	public static final field Companion Lus/tractat/kuilt/identity/KeyScheme$Companion;
 	public abstract fun generate (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public fun getPasskeyOrigins ()Ljava/util/Set;
 	public abstract fun parse-etAtolQ (Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public abstract fun verify-HkJXLdc (Ljava/lang/String;[B[BLkotlin/coroutines/Continuation;)Ljava/lang/Object;
 }
 
 public final class us/tractat/kuilt/identity/KeyScheme$Companion {
 	public final fun getP256 ()Lus/tractat/kuilt/identity/KeyScheme;
+}
+
+public final class us/tractat/kuilt/identity/KeyScheme$DefaultImpls {
+	public static fun getPasskeyOrigins (Lus/tractat/kuilt/identity/KeyScheme;)Ljava/util/Set;
+}
+
+public final class us/tractat/kuilt/identity/KeySchemeKt {
+	public static final fun signsLike (Lus/tractat/kuilt/identity/KeyScheme;Lus/tractat/kuilt/identity/KeyScheme;)Z
 }
 
 public final class us/tractat/kuilt/identity/KeyedPeerIdValueKt {
@@ -1055,6 +1064,29 @@ public final class us/tractat/kuilt/identity/PasskeyNotCommittedException : java
 	public final fun getRpId ()Ljava/lang/String;
 }
 
+public final class us/tractat/kuilt/identity/PasskeyOrigin {
+	public static final field Companion Lus/tractat/kuilt/identity/PasskeyOrigin$Companion;
+	public static final synthetic fun box-impl (Ljava/lang/String;)Lus/tractat/kuilt/identity/PasskeyOrigin;
+	public static fun constructor-impl (Ljava/lang/String;)Ljava/lang/String;
+	public fun equals (Ljava/lang/Object;)Z
+	public static fun equals-impl (Ljava/lang/String;Ljava/lang/Object;)Z
+	public static final fun equals-impl0 (Ljava/lang/String;Ljava/lang/String;)Z
+	public final fun getValue ()Ljava/lang/String;
+	public fun hashCode ()I
+	public static fun hashCode-impl (Ljava/lang/String;)I
+	public fun toString ()Ljava/lang/String;
+	public static fun toString-impl (Ljava/lang/String;)Ljava/lang/String;
+	public final synthetic fun unbox-impl ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/identity/PasskeyOrigin$Companion {
+	public final fun androidApp-DAp3_mk ([B)Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/identity/PasskeyOriginKt {
+	public static final fun acceptingPasskeyOrigins (Lus/tractat/kuilt/identity/DeviceKeyStore;Ljava/util/Set;)Lus/tractat/kuilt/identity/DeviceKeyStore;
+}
+
 public final class us/tractat/kuilt/identity/PersonaCache {
 	public static final field Companion Lus/tractat/kuilt/identity/PersonaCache$Companion;
 	public static final field DEFAULT_REVOCATION_CAP I
@@ -1071,10 +1103,14 @@ public final class us/tractat/kuilt/identity/PersonaCache {
 public final class us/tractat/kuilt/identity/PersonaCache$Companion {
 	public final fun getDEFAULT_STORE_KEY-V7ECK2g ()Ljava/lang/String;
 	public final fun inMemory (II)Lus/tractat/kuilt/identity/PersonaCache;
+	public final fun inMemory (ILus/tractat/kuilt/identity/DeviceKeyStore;I)Lus/tractat/kuilt/identity/PersonaCache;
 	public final fun inMemory (ILus/tractat/kuilt/identity/KeyScheme;I)Lus/tractat/kuilt/identity/PersonaCache;
 	public static synthetic fun inMemory$default (Lus/tractat/kuilt/identity/PersonaCache$Companion;IIILjava/lang/Object;)Lus/tractat/kuilt/identity/PersonaCache;
+	public static synthetic fun inMemory$default (Lus/tractat/kuilt/identity/PersonaCache$Companion;ILus/tractat/kuilt/identity/DeviceKeyStore;IILjava/lang/Object;)Lus/tractat/kuilt/identity/PersonaCache;
 	public static synthetic fun inMemory$default (Lus/tractat/kuilt/identity/PersonaCache$Companion;ILus/tractat/kuilt/identity/KeyScheme;IILjava/lang/Object;)Lus/tractat/kuilt/identity/PersonaCache;
+	public final fun open-8TeqDIg (Lus/tractat/kuilt/store/DurableStore;ILus/tractat/kuilt/identity/DeviceKeyStore;Ljava/lang/String;ILkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public final fun open-8TeqDIg (Lus/tractat/kuilt/store/DurableStore;ILus/tractat/kuilt/identity/KeyScheme;Ljava/lang/String;ILkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public static synthetic fun open-8TeqDIg$default (Lus/tractat/kuilt/identity/PersonaCache$Companion;Lus/tractat/kuilt/store/DurableStore;ILus/tractat/kuilt/identity/DeviceKeyStore;Ljava/lang/String;ILkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
 	public static synthetic fun open-8TeqDIg$default (Lus/tractat/kuilt/identity/PersonaCache$Companion;Lus/tractat/kuilt/store/DurableStore;ILus/tractat/kuilt/identity/KeyScheme;Ljava/lang/String;ILkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
 	public final fun open-mKhNzfc (Lus/tractat/kuilt/store/DurableStore;ILjava/lang/String;ILkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public static synthetic fun open-mKhNzfc$default (Lus/tractat/kuilt/identity/PersonaCache$Companion;Lus/tractat/kuilt/store/DurableStore;ILjava/lang/String;ILkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;

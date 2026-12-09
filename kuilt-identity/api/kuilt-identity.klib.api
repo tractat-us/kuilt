@@ -88,6 +88,9 @@ abstract interface us.tractat.kuilt.identity/DeviceKeyStore : us.tractat.kuilt.i
 }
 
 abstract interface us.tractat.kuilt.identity/KeyScheme { // us.tractat.kuilt.identity/KeyScheme|null[0]
+    open val passkeyOrigins // us.tractat.kuilt.identity/KeyScheme.passkeyOrigins|{}passkeyOrigins[0]
+        open fun <get-passkeyOrigins>(): kotlin.collections/Set<us.tractat.kuilt.identity/PasskeyOrigin> // us.tractat.kuilt.identity/KeyScheme.passkeyOrigins.<get-passkeyOrigins>|<get-passkeyOrigins>(){}[0]
+
     abstract suspend fun generate(): us.tractat.kuilt.identity/DeviceKey // us.tractat.kuilt.identity/KeyScheme.generate|generate(){}[0]
     abstract suspend fun parse(kotlin/String): us.tractat.kuilt.identity/DidKey // us.tractat.kuilt.identity/KeyScheme.parse|parse(kotlin.String){}[0]
     abstract suspend fun verify(us.tractat.kuilt.identity/DidKey, kotlin/ByteArray, kotlin/ByteArray): kotlin/Boolean // us.tractat.kuilt.identity/KeyScheme.verify|verify(us.tractat.kuilt.identity.DidKey;kotlin.ByteArray;kotlin.ByteArray){}[0]
@@ -1336,7 +1339,9 @@ final class us.tractat.kuilt.identity/PersonaCache { // us.tractat.kuilt.identit
             final fun <get-DEFAULT_STORE_KEY>(): us.tractat.kuilt.store/StoreKey // us.tractat.kuilt.identity/PersonaCache.Companion.DEFAULT_STORE_KEY.<get-DEFAULT_STORE_KEY>|<get-DEFAULT_STORE_KEY>(){}[0]
 
         final fun inMemory(kotlin/Int, kotlin/Int = ...): us.tractat.kuilt.identity/PersonaCache // us.tractat.kuilt.identity/PersonaCache.Companion.inMemory|inMemory(kotlin.Int;kotlin.Int){}[0]
+        final fun inMemory(kotlin/Int, us.tractat.kuilt.identity/DeviceKeyStore, kotlin/Int = ...): us.tractat.kuilt.identity/PersonaCache // us.tractat.kuilt.identity/PersonaCache.Companion.inMemory|inMemory(kotlin.Int;us.tractat.kuilt.identity.DeviceKeyStore;kotlin.Int){}[0]
         final fun inMemory(kotlin/Int, us.tractat.kuilt.identity/KeyScheme, kotlin/Int = ...): us.tractat.kuilt.identity/PersonaCache // us.tractat.kuilt.identity/PersonaCache.Companion.inMemory|inMemory(kotlin.Int;us.tractat.kuilt.identity.KeyScheme;kotlin.Int){}[0]
+        final suspend fun open(us.tractat.kuilt.store/DurableStore, kotlin/Int, us.tractat.kuilt.identity/DeviceKeyStore, us.tractat.kuilt.store/StoreKey = ..., kotlin/Int = ...): us.tractat.kuilt.identity/PersonaCache // us.tractat.kuilt.identity/PersonaCache.Companion.open|open(us.tractat.kuilt.store.DurableStore;kotlin.Int;us.tractat.kuilt.identity.DeviceKeyStore;us.tractat.kuilt.store.StoreKey;kotlin.Int){}[0]
         final suspend fun open(us.tractat.kuilt.store/DurableStore, kotlin/Int, us.tractat.kuilt.identity/KeyScheme, us.tractat.kuilt.store/StoreKey = ..., kotlin/Int = ...): us.tractat.kuilt.identity/PersonaCache // us.tractat.kuilt.identity/PersonaCache.Companion.open|open(us.tractat.kuilt.store.DurableStore;kotlin.Int;us.tractat.kuilt.identity.KeyScheme;us.tractat.kuilt.store.StoreKey;kotlin.Int){}[0]
         final suspend fun open(us.tractat.kuilt.store/DurableStore, kotlin/Int, us.tractat.kuilt.store/StoreKey = ..., kotlin/Int = ...): us.tractat.kuilt.identity/PersonaCache // us.tractat.kuilt.identity/PersonaCache.Companion.open|open(us.tractat.kuilt.store.DurableStore;kotlin.Int;us.tractat.kuilt.store.StoreKey;kotlin.Int){}[0]
     }
@@ -1688,6 +1693,21 @@ final value class us.tractat.kuilt.identity/DidKey { // us.tractat.kuilt.identit
     }
 }
 
+final value class us.tractat.kuilt.identity/PasskeyOrigin { // us.tractat.kuilt.identity/PasskeyOrigin|null[0]
+    constructor <init>(kotlin/String) // us.tractat.kuilt.identity/PasskeyOrigin.<init>|<init>(kotlin.String){}[0]
+
+    final val value // us.tractat.kuilt.identity/PasskeyOrigin.value|{}value[0]
+        final fun <get-value>(): kotlin/String // us.tractat.kuilt.identity/PasskeyOrigin.value.<get-value>|<get-value>(){}[0]
+
+    final fun equals(kotlin/Any?): kotlin/Boolean // us.tractat.kuilt.identity/PasskeyOrigin.equals|equals(kotlin.Any?){}[0]
+    final fun hashCode(): kotlin/Int // us.tractat.kuilt.identity/PasskeyOrigin.hashCode|hashCode(){}[0]
+    final fun toString(): kotlin/String // us.tractat.kuilt.identity/PasskeyOrigin.toString|toString(){}[0]
+
+    final object Companion { // us.tractat.kuilt.identity/PasskeyOrigin.Companion|null[0]
+        final fun androidApp(kotlin/ByteArray): us.tractat.kuilt.identity/PasskeyOrigin // us.tractat.kuilt.identity/PasskeyOrigin.Companion.androidApp|androidApp(kotlin.ByteArray){}[0]
+    }
+}
+
 sealed class us.tractat.kuilt.identity/RecordedRecovery { // us.tractat.kuilt.identity/RecordedRecovery|null[0]
     abstract val method // us.tractat.kuilt.identity/RecordedRecovery.method|{}method[0]
         abstract fun <get-method>(): us.tractat.kuilt.identity/DidKey // us.tractat.kuilt.identity/RecordedRecovery.method.<get-method>|<get-method>(){}[0]
@@ -1731,7 +1751,9 @@ final val us.tractat.kuilt.identity/replica // us.tractat.kuilt.identity/replica
     final fun (us.tractat.kuilt.identity/DidKey).<get-replica>(): us.tractat.kuilt.crdt/ReplicaId // us.tractat.kuilt.identity/replica.<get-replica>|<get-replica>@us.tractat.kuilt.identity.DidKey(){}[0]
 
 final fun (us.tractat.kuilt.identity/DeviceKey).us.tractat.kuilt.identity/asStatementSigner(): us.tractat.kuilt.identity/StatementSigner // us.tractat.kuilt.identity/asStatementSigner|asStatementSigner@us.tractat.kuilt.identity.DeviceKey(){}[0]
+final fun (us.tractat.kuilt.identity/DeviceKeyStore).us.tractat.kuilt.identity/acceptingPasskeyOrigins(kotlin.collections/Set<us.tractat.kuilt.identity/PasskeyOrigin>): us.tractat.kuilt.identity/DeviceKeyStore // us.tractat.kuilt.identity/acceptingPasskeyOrigins|acceptingPasskeyOrigins@us.tractat.kuilt.identity.DeviceKeyStore(kotlin.collections.Set<us.tractat.kuilt.identity.PasskeyOrigin>){}[0]
 final fun (us.tractat.kuilt.identity/DeviceKeyStore.Companion).us.tractat.kuilt.identity/platform(kotlin/String): us.tractat.kuilt.identity/DeviceKeyStore // us.tractat.kuilt.identity/platform|platform@us.tractat.kuilt.identity.DeviceKeyStore.Companion(kotlin.String){}[0]
+final fun (us.tractat.kuilt.identity/KeyScheme).us.tractat.kuilt.identity/signsLike(us.tractat.kuilt.identity/KeyScheme): kotlin/Boolean // us.tractat.kuilt.identity/signsLike|signsLike@us.tractat.kuilt.identity.KeyScheme(us.tractat.kuilt.identity.KeyScheme){}[0]
 final fun (us.tractat.kuilt.identity/PersonaGraph).us.tractat.kuilt.identity/proofFor(us.tractat.kuilt.identity/DidKey, kotlin.collections/Set<us.tractat.kuilt.identity/DidKey>, kotlin/Int): us.tractat.kuilt.identity/PersonaProof // us.tractat.kuilt.identity/proofFor|proofFor@us.tractat.kuilt.identity.PersonaGraph(us.tractat.kuilt.identity.DidKey;kotlin.collections.Set<us.tractat.kuilt.identity.DidKey>;kotlin.Int){}[0]
 final fun (us.tractat.kuilt.identity/PersonaMerge).us.tractat.kuilt.identity/endorsementsNotBy(kotlin.collections/Set<us.tractat.kuilt.identity/DidKey>): kotlin.collections/List<us.tractat.kuilt.identity/Endorsement> // us.tractat.kuilt.identity/endorsementsNotBy|endorsementsNotBy@us.tractat.kuilt.identity.PersonaMerge(kotlin.collections.Set<us.tractat.kuilt.identity.DidKey>){}[0]
 final fun us.tractat.kuilt.identity/derivedPeerIdValue(us.tractat.kuilt.identity/DidKey, kotlin/ByteArray): kotlin/String // us.tractat.kuilt.identity/derivedPeerIdValue|derivedPeerIdValue(us.tractat.kuilt.identity.DidKey;kotlin.ByteArray){}[0]
