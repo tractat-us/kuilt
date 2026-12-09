@@ -63,6 +63,14 @@ import kotlin.random.Random
  * can tie to its other rooms, and a keyed hub refuses it; a caller can still pass a [KeyedPeerId]
  * of its own to the join.
  *
+ * **One id per persona per hub, declared by the app.** A room acting as a stored persona derives its
+ * id per room, so over a `MuxClientLoom` each such room rides a socket of its own. An app that names
+ * its hub here ([derivedIds] a [DerivedIdScope.PerHub] of the hub's URL) has every such room on that
+ * hub present one id, the persona's for this hub, so one link carries them all. The hub already
+ * links every room a link carries, and the roster already names the persona, so the shared id tells
+ * no one more. An ephemeral persona stays per room. The loom then dials only that hub, refusing any
+ * other URL before anything is sent.
+ *
  * **A dial goes only where its proof is made out to.** The weft's proof names the origin and path it
  * was signed for, and [weave] refuses, before the upgrade, an advertisement whose URL is any other:
  * otherwise a hostile advertisement would be handed a fresh proof for the real hub, on that hub's own
@@ -90,14 +98,6 @@ import kotlin.random.Random
  *   [weave], so a reconnect proves its key afresh and may dial as someone else.
  * @param random source of each link's mesh nonce; a test passes a seeded one.
  * @param policy delivery policy for each spoke seam's inbound spool.
- * **One id per persona per hub, declared by the app.** A room acting as a stored persona derives its
- * id per room, so over a `MuxClientLoom` each such room rides a socket of its own. An app that names
- * its hub here ([derivedIds] a [DerivedIdScope.PerHub] of the hub's URL) has every such room on that
- * hub present one id, the persona's for this hub, so one link carries them all. The hub already
- * links every room a link carries, and the roster already names the persona, so the shared id tells
- * no one more. An ephemeral persona stays per room. The loom then dials only that hub, refusing any
- * other URL before anything is sent.
- *
  * @param keyedHub whether the hub this loom dials admits only ids keyed under the key a link proves,
  *   as one admitting by [keyed] does. Off by default; see "A keyed hub, declared by the app" above.
  * @param derivedIds how far a persona's derived id reaches over this loom: [DerivedIdScope.PerRoom],
