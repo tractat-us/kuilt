@@ -155,7 +155,7 @@ public class FileDeviceKeyStore internal constructor(
      * its read-back keeps no pass.
      */
     override suspend fun forget(keep: Set<KeptPersona>): Unit = exclusively {
-        val kept = if (keep.isEmpty()) StoredGrants.EMPTY else readGrants().keptThrough(keep, erasedKey())
+        val kept = if (keep.isEmpty()) StoredGrants.EMPTY else readGrants().keptThrough(keep, ErasedDeviceKey.None)
         if (kept.isEmpty) grantStore.delete(GRANTS) else grantStore.write(GRANTS, kept.encode())
         Files.deleteIfExists(directory.resolve(GRANTS_TEMP_FILE))
         personaKeys.forgetEveryPersonaKey(keep.flatMap { it.handles }.toSet())
