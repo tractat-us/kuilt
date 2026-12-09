@@ -46,6 +46,12 @@ The host admits it like any other persona, and sees no device id. The guest
 keeps no pass the host hands it, since it has nowhere to keep one. A page
 reload is a new stranger, and so is a second tab.
 
+Two rooms with a fresh guest each share nothing the other players can see.
+kuilt's tests check this on every build. They seat one device in two rooms,
+then two devices, and compare every byte the other players received. Your
+app's own messages are yours to check: `TwoWorldComparison` and `RecordingLoom`,
+in `kuilt-conformance`, run the same comparison over them.
+
 A throwaway persona can only speak. Nothing can add a device to it, pair it,
 or recover it. A host running a one-off room can keep nothing either: build
 its admission with `RevocationList.inMemory()` and `PersonaCache.inMemory(…)`,
