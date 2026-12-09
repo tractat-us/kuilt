@@ -1673,7 +1673,7 @@ public class PersonaStore private constructor(
                 // A forgetAll a crash cut short: finish it, keeping what its mark keeps, as forgetAll
                 // does; then open what it kept as any store opens, catching up with its keys.
                 val wiped = PersonaStore(store, key, keys, scheme, marked(decoded, key, keys, scheme))
-                val finished = finishOrKeepMark("every persona and the device key") { wiped.forgetAll(wiped.state.value.entries.keys) }
+                val finished = finishOrKeepMark("every persona and the device key") { wiped.forgetAll() }
                 return if (finished) open(store, keys, scheme, key) else wiped
             }
             val entries = LinkedHashMap<PersonaId, Entry>()
