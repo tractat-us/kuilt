@@ -357,6 +357,12 @@ logging in? It runs the same way as the admission models, through `run-proverif.
   that asks. Every other page is the attacker's and picks its own challenge.
 - **The verifier** is `WebAuthnSignature.verify` with the commitment lookup. The attacker's own
   personas may commit any key, an honest passkey's included.
+- **Listed Android app origins** (#4291) need no switch. A verifier may also accept an origin
+  equal to one listed `android:apk-key-hash:` value. That is one more signing origin of the rpId,
+  trusted like the signing page: whoever holds a listed app's certificate is
+  `ATTACKER_ON_SIGN_ORIGIN`, and an associated app that is not listed stays `ATTACKER_ON_RP` and is
+  still refused. The cost is trust: in Android's Credential Manager to write those origins honestly,
+  and one more trusted origin per listed certificate.
 
 FIDO2Verif's server chooses a fresh challenge, is honest, checks the origin, the TLS binding and
 the signature counter, and is the only verifier. The ruling drops all five: the challenge is a
@@ -430,7 +436,9 @@ refuses it, comparing the origin as a string with no URL parsing.
 
 Known gaps:
 - A credential's creation is not modelled. It makes a new key, which no persona has committed yet.
-- Native passkeys (phase 4) are not modelled. Their `origin` differs by platform, and the shipped
-  origin rule refuses them, so they need a rule of their own.
+- Native passkeys (phase 4) are covered only as far as listed Android app origins go (*What it
+  models*). An Android app's assertion carries its `android:apk-key-hash:` origin and counts only
+  where a verifier lists it. An Apple app's is believed to carry `https://<rpId>`, on one forum
+  observation (#4028), and nothing here checks that.
 - A signing page that signs whatever the page embedding it asks is the signing page's design, not
   the verifier's, and is out of scope.
