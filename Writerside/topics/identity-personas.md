@@ -94,7 +94,9 @@ room. Under each name it shows something different:
 - **a device id kept for that persona**, `StoredPersona.localDeviceId`, which
   the room sends in place of the app's own;
 - **a peer id worked out from that persona's key and that room**, the same on
-  every visit and different everywhere else.
+  every visit and different everywhere else. The one exception is a link to a
+  server the app declares per hub: there a kept persona shows one id in all its
+  rooms on that server, which already sees them all.
 
 So two rooms comparing notes see two strangers. A host that admits Maya as
 *Wild Card* learns nothing that names *M. Ortiz*.
