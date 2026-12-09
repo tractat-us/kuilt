@@ -34,6 +34,7 @@ import kotlin.js.JsAny
  * **Usage:** call [IndexedDbDurableStore.open] to obtain a ready-to-use
  * instance.  The returned store has already opened the underlying IDB
  * database and is ready for reads and writes.  Call [close] when done.
+ * To erase the database wholesale, [close] it and call [IndexedDbDurableStore.drop].
  *
  * @param dbName The IndexedDB database name. Use a stable, app-specific
  *   name in production.  Tests should use unique names per test so that
@@ -53,9 +54,39 @@ public class IndexedDbDurableStore private constructor(private val db: JsAny) : 
             return IndexedDbDurableStore(deferred.await())
         }
 
-        /** Not yet implemented: the failing-test commit for #3007. */
+        /**
+         * Delete the IndexedDB database [dbName] and every record in it, so that
+         * `indexedDB.databases()` no longer lists it. Dropping a database that does not exist
+         * succeeds.
+         *
+         * This is how a consumer erases a store wholesale, such as on a device wipe, including
+         * records it has no index of. [IndexedDbDurableStore.delete] removes only the keys a caller
+         * can name.
+         *
+         * **Close every connection first**, this store's own included: call
+         * [IndexedDbDurableStore.close] on every store open on [dbName], in this page and in any
+         * other tab. IndexedDB will not delete a database another connection holds. When one does,
+         * this call **throws** an [Exception] whose message starts with `Blocked`, rather than
+         * returning as if the database were gone.
+         *
+         * A blocked drop has an **indeterminate outcome**, like a [IndexedDbDurableStore.write] that
+         * throws. IndexedDB does not cancel the delete: it stays queued and runs as soon as the last
+         * connection closes, which may be long after this call has thrown. Until it runs, an
+         * [IndexedDbDurableStore.open] of the same name from this page waits behind it, then opens
+         * an empty database. Dropping again once the blocker has closed completes normally either way.
+         *
+         * Every other failure throws an [Exception] too, under the same rule as the rest of this
+         * class: a JavaScript error, including the synchronous throw where the page has no
+         * IndexedDB, never crosses the bridge as a `JsException`.
+         */
         public suspend fun drop(dbName: String) {
-            check(dbName.isNotEmpty() || dbName.isEmpty())
+            val deferred = CompletableDeferred<Unit>()
+            idbDeleteDatabase(
+                dbName,
+                onSuccess = { deferred.complete(Unit) },
+                onError = { msg -> deferred.completeExceptionally(IndexedDbException(msg)) },
+            )
+            deferred.await()
         }
     }
 
@@ -239,6 +270,40 @@ private external fun idbDelete(
     db: JsAny,
     key: String,
     onComplete: () -> Unit,
+    onError: (String) -> Unit,
+)
+
+/**
+ * Delete the IDB database at [dbName].
+ *
+ * Calls [onSuccess] once the database is gone (or never existed). Calls [onError] on a request
+ * error, on a synchronous throw, and on `blocked` — another connection still holds the database.
+ * `blocked` is not terminal in IndexedDB: the delete stays queued, and its `success` may still fire
+ * later, after [onError] has already settled the caller's await.
+ */
+@JsFun(
+    """
+    (dbName, onSuccess, onError) => {
+        const describe = (e) => (e && e.name ? e.name + ': ' + e.message : String(e));
+        let req;
+        try {
+            req = indexedDB.deleteDatabase(dbName);
+        } catch (e) {
+            onError(describe(e));
+            return;
+        }
+        req.onsuccess = () => onSuccess();
+        req.onerror = (e) => onError(e.target.error ? describe(e.target.error) : 'deleteDatabase error');
+        req.onblocked = () => onError(
+            'Blocked: another connection to IndexedDB database "' + dbName + '" is still open; ' +
+            'the delete stays queued and runs once every connection closes',
+        );
+    }
+    """,
+)
+private external fun idbDeleteDatabase(
+    dbName: String,
+    onSuccess: () -> Unit,
     onError: (String) -> Unit,
 )
 
