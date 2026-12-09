@@ -97,8 +97,10 @@ when (val write = personas.endorse(phone.id, by = phone.key, key = laptop.id, se
 }
 
 // The laptop replaces the phone. Revoking the first key keeps the laptop's own chain, always,
-// and the store keeps the revocation before it returns, as it keeps an endorsement.
-check(personas.revoke(phone.id, by = laptop, key = phone.key.id) is PersonaWrite.Written)
+// and the store keeps the revocation before it returns, as it keeps an endorsement. The answer
+// names the hosts this device holds passes from: rejoin each as the persona to tell it.
+val revoked = personas.revoke(phone.id, by = laptop, key = phone.key.id)
+check(revoked is RevocationOutcome.Revoked && revoked.hostsToTell.isEmpty()) // no host has let this persona in yet
 val after = checkNotNull(personas.graph(phone.id))
 check(!after.isValid(phone.key.id) && after.isValid(laptop.id))
 ```
