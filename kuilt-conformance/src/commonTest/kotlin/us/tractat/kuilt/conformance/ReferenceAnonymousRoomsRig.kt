@@ -111,7 +111,7 @@ internal class ReferenceAnonymousRoomsRig(
         val observer = factory(RoomRouter(mapOf(ROOM_ONE to observerOne, ROOM_TWO to observerTwo)), fakeKeyStore(OBSERVER, clock), { ActAs.Device }, "observer-device-7a90e1bd")
 
         suspend fun player(device: Int, rooms: Map<String, Int>): RoomFactory {
-            val linkId = if (link == AnonymousLink.HubLinkId) PeerId("hub-link-of-device-$device") else null
+            val linkId = if (link == AnonymousLink.HubLinkId) PeerId("link-${randomHex(device)}") else null
             // The leak: every link handshakes as the device's one hub id, whatever id the room chose.
             val idOf: (Rendezvous) -> PeerId = { rendezvous -> linkId ?: rendezvous.selfId ?: PeerId("player-device-$device") }
             val loom = RoomRouter(rooms.mapValues { (name, seed) -> weaving.joinerLoom(name, seed, idOf) })
@@ -140,7 +140,7 @@ internal class ReferenceAnonymousRoomsRig(
             }
             linkId?.let { plant("hub link id of device $device", it.value.encodeToByteArray()) }
             return if (link == AnonymousLink.SharedPeerId) {
-                val chosen = PeerId("app-chosen-id-of-device-$device")
+                val chosen = PeerId("app-${randomHex(device)}")
                 plant("explicit peer id of device $device", chosen.value.encodeToByteArray())
                 built.joiningAs(chosen)
             } else {
@@ -231,6 +231,15 @@ private const val MINT_BASE = 1400
 private const val SERVER_SEED = 1410
 private const val OBSERVER_LINK_SEED = 1420
 private const val PLAYER_LINK_SEED = 1430
+
+/**
+ * 16 hex characters fixed for [device], for an id an app or a hub would give it. Random rather than
+ * spelled from the index: two ids that differ only in their last digits share all the rest with world
+ * B's, which subtracts it, and leaves the comparison too little of the value to name.
+ */
+private fun randomHex(device: Int): String = Random(ID_SEED_BASE + device).nextBytes(8).toHexString()
+
+private const val ID_SEED_BASE = 1440
 
 /** An ephemeral persona in [store]'s fake scheme, which a room built on [store] checks signatures in. */
 private suspend fun ephemeralOn(store: DeviceKeyStore, seed: Int): EphemeralPersona {
