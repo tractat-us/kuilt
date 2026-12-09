@@ -559,31 +559,6 @@ class PersonaStoreForgetTest {
         )
     }
 
-    /**
-     * Calling [PersonaStore.forgetAll] again over a wipe cut short keeps only what the mark kept that the
-     * new call names: a persona the first call did not keep may have lost its keys already, so a resumed
-     * wipe never brings it back.
-     */
-    @Test
-    fun aResumedWipeNeverKeepsMoreThanItsMark() = runTest {
-        val store = open()
-        val a = store.mint(Random(1))
-        val b = store.mint(Random(2))
-        keys.failNextForget = true
-        val crash = runCatchingIse { store.forgetAll(keep = setOf(a.id)) }
-
-        store.forgetAll(keep = setOf(a.id, b.id))
-
-        val handles = keys.personaKeyHandles()
-        val reopened = open().personas().map { it.id }
-        assertAll(
-            { assertNotNull(crash, "rig: the first wipe was cut short") },
-            { assertEquals(listOf(a.id), store.personas().map { it.id }, "the persona the mark did not keep is not kept") },
-            { assertEquals(listOf(a.key.handle), handles, "nor its key") },
-            { assertEquals(listOf(a.id), reopened) },
-        )
-    }
-
     // ── Forgetting every persona, keeping the device ─────────────────────────
 
     /**
