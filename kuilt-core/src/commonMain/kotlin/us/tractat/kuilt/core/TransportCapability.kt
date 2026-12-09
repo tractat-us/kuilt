@@ -24,6 +24,7 @@ public data class TransportCapability(
     /**
      * How far an id a room derives from its key reaches over this loom: [DerivedIdScope.PerRoom], the
      * default and every peer fabric's, or [DerivedIdScope.PerHub] for a hub link the app declared so.
+     * A composite is always per room: a ply it attaches while a room is live may be a peer fabric.
      *
      * Like [keyedPeerIds], a pre-connect declaration the room reads before it weaves; a seam's live
      * [Seam.capability] leaves it [DerivedIdScope.PerRoom].
