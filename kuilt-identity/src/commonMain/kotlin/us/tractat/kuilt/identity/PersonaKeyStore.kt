@@ -193,10 +193,11 @@ public interface PersonaKeyStore {
  */
 internal interface PersonaKeyRecords : PersonaKeyStore {
     /**
-     * Erases every persona key and head this store keeps, a damaged record and anything a crash left
-     * for a key included, and returns once the erase is committed. It never reads a record, so a
-     * record it cannot read cannot survive it; it takes each handle's lock as [forgetPersonaKey] does.
-     * A medium that cannot list what it holds throws rather than erase what it happened to see.
+     * Erases every persona key and head this store keeps but those under [keep], a damaged record and
+     * anything a crash left for a key included, and returns once the erase is committed. It never reads
+     * a record, so a record it cannot read cannot survive it; it takes each handle's lock as
+     * [forgetPersonaKey] does. A medium that cannot list what it holds throws rather than erase what it
+     * happened to see. A handle in [keep] it does not hold is ignored.
      */
-    suspend fun forgetEveryPersonaKey()
+    suspend fun forgetEveryPersonaKey(keep: Set<PersonaKeyHandle>)
 }

@@ -5,18 +5,27 @@ package us.tractat.kuilt.identity
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.yield
 import us.tractat.kuilt.identity.test.FakeKeyScheme
 import us.tractat.kuilt.identity.test.TestOnlyKeyScheme
+import us.tractat.kuilt.store.DurableStore
 import us.tractat.kuilt.store.InMemoryDurableStore
+import us.tractat.kuilt.store.StoreKey
 import us.tractat.kuilt.test.assertAll
 import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.test.fail
 
@@ -38,11 +47,14 @@ import kotlin.test.fail
  * that finishes such a key binds nothing new: it finds the key bound already, writes nothing, and
  * answers A under its current key, or `null` (mint anew) while A is being forgotten or once it is
  * gone.
+ *
+ * The `forgetAll(keep)` tests are #4309's: which of two overlapping wipes goes on, and which of them
+ * lifts the mark, with a crash between the two.
  */
 class PersonaStoreOverlappingForgetsTest {
     private val scheme = FakeKeyScheme(Random(4117))
     private val keys = Gated(InMemoryDeviceKeyStore.over(InMemoryDeviceKeyStore.Medium(), scheme) { newSealingKey() })
-    private val durable = InMemoryDurableStore()
+    private val durable = Hooked()
 
     private suspend fun newSealingKey(): PersonaSealingKey = PersonaSealingKey(scheme.generate().id.compressedPoint())
 
@@ -86,6 +98,110 @@ class PersonaStoreOverlappingForgetsTest {
         store.forgetAll()
 
         assertRefusedAndNothingBound(store, writer, ADOPT)
+    }
+
+    // ── forgetAll(keep) ‖ forgetAll(keep) ────────────────────────────────────
+
+    /**
+     * A forgetAll keeping less than one under way is refused (#4309 review), and the one under way
+     * keeps what it began keeping.
+     */
+    @Test
+    fun aForgetAllKeepingLessThanOneUnderWayIsRefused() = runTest {
+        val store = open()
+        val a = store.mint(Random(1))
+        val b = store.mint(Random(2))
+        var refused: IllegalStateException? = null
+        keys.beforeForget = { refused = assertFailsWith<IllegalStateException> { store.forgetAll(keep = setOf(a.id)) } }
+
+        store.forgetAll(keep = setOf(a.id, b.id))
+
+        val live = keys.personaKeyHandles().toSet()
+        val held = store.personas().map { it.id }.toSet()
+        val reopened = open().personas().map { it.id }.toSet()
+        assertAll(
+            { assertTrue(b.id.value in refused?.message.orEmpty(), "the later forgetAll is refused, naming what the standing one keeps: $refused") },
+            { assertEquals(setOf(a.id, b.id), held, "both kept personas are held") },
+            { assertEquals(setOf(a.id, b.id), reopened, "and after a reopen") },
+            { assertEquals(setOf(a.key.handle, b.key.handle), live, "with their keys") },
+        )
+    }
+
+    /**
+     * Three forgetAlls and a crash (#4309 review). Q marks keeping a and b and stops in the key store's
+     * erase; there P, keeping the same, runs whole and lifts; then R, keeping only a, marks and stops
+     * before its erase. Q erases, sparing b, and reaches its lift under R's mark. Lifting R's mark
+     * there would leave b's key with no mark to finish its erase once the process dies before R's
+     * erase, which the test does by cancelling R at its stop. Q leaves R's mark to R, so the next open
+     * finishes it.
+     */
+    @Test
+    fun aForgetAllDoesNotLiftALaterMarkThatKeepsLess() = runTest {
+        val store = open()
+        val a = store.mint(Random(1))
+        val b = store.mint(Random(2))
+        val stopped = CompletableDeferred<Unit>()
+        var lifted = false
+        lateinit var later: Job
+        keys.beforeForget = {
+            store.forgetAll(keep = setOf(a.id, b.id))
+            lifted = durable.peek()?.let { PersonaStoreLayout.decode(it) }?.wiping == false
+            keys.beforeForget = {
+                stopped.complete(Unit)
+                awaitCancellation()
+            }
+            later = launch { store.forgetAll(keep = setOf(a.id)) }
+            stopped.await()
+        }
+
+        store.forgetAll(keep = setOf(a.id, b.id))
+        val spared = keys.personaKeyHandles().toSet()
+        later.cancelAndJoin()
+
+        val reopened = open().personas().map { it.id }
+        val live = keys.personaKeyHandles()
+        assertAll(
+            { assertTrue(lifted, "rig: the same keep ran whole inside the first erase and lifted the mark") },
+            { assertTrue(stopped.isCompleted, "rig: the forgetAll keeping less marked and stopped before its erase") },
+            { assertTrue(b.key.handle in spared, "rig: the first erase spared b's key") },
+            { assertEquals(listOf(a.id), reopened, "the next open finishes the standing wipe, keeping a") },
+            { assertEquals(listOf(a.key.handle), live, "and erases b's key") },
+        )
+    }
+
+    /**
+     * A forgetAll whose mark a forgetPersonas under way rewrites still lifts it (#4309 review). The
+     * forgetPersonas marks; while its write is in flight a forgetAll queues on the store's lock and
+     * marks next, keeping nothing (every persona is being forgotten already); the forgetPersonas,
+     * finishing, then rewrites that mark. What the forgetAll finds at its lift is no longer the state
+     * it wrote, but keeps what its erase spared (nothing), so the lift is its own. Leaving it would
+     * refuse every change until the next open.
+     */
+    @Test
+    fun aForgetAllLiftsItsMarkAfterAForgetPersonasUnderWayRewritesIt() = runTest {
+        val store = open()
+        store.mint(Random(1))
+        lateinit var wipe: Deferred<Unit>
+        durable.beforeWrite = {
+            wipe = async { store.forgetAll() }
+            yield()
+        }
+
+        store.forgetPersonas()
+        wipe.await()
+
+        val marks = durable.written.count { PersonaStoreLayout.decode(it)?.wiping == true }
+        val refused = try {
+            store.mint(Random(2))
+            null
+        } catch (failure: IllegalStateException) {
+            currentCoroutineContext().ensureActive()
+            failure
+        }
+        assertAll(
+            { assertTrue(marks >= 2, "rig: the forgetAll's mark was written and then rewritten, $marks wiping writes") },
+            { assertNull(refused, "the mark is lifted, so a mint goes on") },
+        )
     }
 
     // ── forgetPersonas ‖ forgetPersonas ──────────────────────────────────────
@@ -313,12 +429,12 @@ class PersonaStoreOverlappingForgetsTest {
             return inner.personaKeyHandles()
         }
 
-        override suspend fun forget() {
+        override suspend fun forget(keep: Set<KeptPersona>) {
             beforeForget?.let { hook ->
                 beforeForget = null
                 hook()
             }
-            inner.forget()
+            inner.forget(keep)
             afterForget?.let { hook ->
                 afterForget = null
                 hook()
@@ -360,6 +476,23 @@ class PersonaStoreOverlappingForgetsTest {
                     hook(key)
                 }
             }
+        }
+    }
+
+    /** A durable store that keeps every write it takes, with a one-shot hook before the next one. */
+    private class Hooked(private val inner: DurableStore = InMemoryDurableStore()) : DurableStore by inner {
+        var beforeWrite: (suspend () -> Unit)? = null
+        val written = mutableListOf<ByteArray>()
+
+        suspend fun peek(): ByteArray? = inner.read(PersonaStore.DEFAULT_STORE_KEY)
+
+        override suspend fun write(key: StoreKey, bytes: ByteArray) {
+            beforeWrite?.let { hook ->
+                beforeWrite = null
+                hook()
+            }
+            inner.write(key, bytes)
+            written += bytes
         }
     }
 

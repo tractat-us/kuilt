@@ -95,12 +95,23 @@ public class InMemoryDeviceKeyStore private constructor(
     override suspend fun grants(): List<Grant> = medium.device.withLock { medium.held }
 
     /**
-     * Drops the key and every grant under the one [Mutex], and every persona key and head with them;
-     * there is no medium to commit to.
+     * Drops the key and every grant under the one [Mutex], and every persona key and head with them, but
+     * for what [keep] keeps; there is no medium to commit to.
      */
-    override suspend fun forget(): Unit = medium.device.withLock {
-        medium.held = emptyList()
-        medium.clearPersonaKeys()
+    override suspend fun forget(keep: Set<KeptPersona>): Unit =
+        forgetJudging(keep) { medium.key?.let { ErasedDeviceKey.Known(it.id) } ?: ErasedDeviceKey.None }
+
+    /**
+     * [forget], judging which passes name the device key by [erasing] rather than by this store's own
+     * key: for a fake store that answers a device key of its own and keeps its grants and persona keys
+     * here, so that a pass naming the fake's key does not outlive it.
+     */
+    @IdentityInternalApi
+    public suspend fun forget(keep: Set<KeptPersona>, erasing: DidKey): Unit = forgetJudging(keep) { ErasedDeviceKey.Known(erasing) }
+
+    private suspend fun forgetJudging(keep: Set<KeptPersona>, deviceKey: () -> ErasedDeviceKey): Unit = medium.device.withLock {
+        medium.held = medium.held.keptThrough(keep, deviceKey())
+        medium.clearPersonaKeys(keep = keep.flatMap { it.handles }.toSet())
         medium.key = null
     }
 
@@ -239,8 +250,8 @@ public class InMemoryDeviceKeyStore private constructor(
 
         fun remove(handle: PersonaKeyHandle): Unit = lock.withLock { write { records - handle } }
 
-        /** Drops every persona record in one write: the persona half of a [forget]. */
-        fun clearPersonaKeys(): Unit = lock.withLock { write { emptyMap() } }
+        /** Drops every persona record but those under [keep] in one write: the persona half of a [forget]. */
+        fun clearPersonaKeys(keep: Set<PersonaKeyHandle>): Unit = lock.withLock { write { records.filterKeys { it in keep } } }
 
         /** A copy of every persona record, which [restore] puts back. */
         fun snapshot(): Map<PersonaKeyHandle, Record> = lock.withLock { records }

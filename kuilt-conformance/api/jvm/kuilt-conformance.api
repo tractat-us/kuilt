@@ -156,6 +156,8 @@ public abstract class us/tractat/kuilt/conformance/DeviceKeyStoreConformanceSuit
 	public fun <init> ()V
 	public final fun aClearedKeyStartsAsANewDevice ()V
 	public final fun aCorruptKeyIsReplacedNotFatal ()V
+	public final fun aForgetKeepingAPersonaCutShortAndRunAgainEndsTheSame ()V
+	public final fun aForgetKeepingAPersonaOverUnreadableGrantsKeepsNoPass ()V
 	public final fun aForgetRacingAFirstKeyLeavesTheStoreConsistent ()V
 	public final fun aForgottenStoreIsAStrangerAfterARestart ()V
 	public final fun aForgottenStoreIsAStrangerAtOnce ()V
@@ -172,6 +174,7 @@ public abstract class us/tractat/kuilt/conformance/DeviceKeyStoreConformanceSuit
 	public final fun distinctFixturesAreDistinctDevices ()V
 	public final fun forgetErasesPersonaPasses ()V
 	public final fun forgetGrantsErasesOnlyThePassesNamingThePersona ()V
+	public final fun forgetKeepingAPersonaKeepsItsKeysAndPassesOnly ()V
 	public final fun forgettingTwiceIsHarmless ()V
 	public final fun grantsSurviveARestartOrAreForgotten ()V
 	public final fun keepingAPassDropsTheHeldPassesThatHaveRunOut ()V

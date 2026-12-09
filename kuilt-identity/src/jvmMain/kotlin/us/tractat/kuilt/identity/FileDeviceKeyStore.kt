@@ -143,17 +143,22 @@ public class FileDeviceKeyStore internal constructor(
     override suspend fun grants(): List<Grant> = exclusively { readGrants().grants }
 
     /**
-     * Deletes, under the lock, the grants record and the temporary copy a crash in its write can leave,
-     * then every persona key file with any temporary file a crash left for one, each under its handle's
-     * lock, then every refused key set aside and every temporary key file a crash left, then
-     * `device-key.jwk`, and forces the directory; then drops the key this store read. A refused key is a
-     * key too, and would tie the device to its past if anyone put it back. The lock files stay: they
-     * hold nothing, and one is the lock this call is holding.
+     * Under the lock: rewrites the grants record to the passes [keep] keeps, or deletes it when none is
+     * kept, and deletes the temporary copy a crash in its write can leave; then deletes every persona key
+     * file not kept with any temporary file a crash left for one, each under its handle's lock, then
+     * every refused key set aside and every temporary key file a crash left, then `device-key.jwk`, and
+     * forces the directory; then drops the key this store read. A refused key is a key too, and would tie
+     * the device to its past if anyone put it back. The lock files stay: they hold nothing, and one is
+     * the lock this call is holding.
+     *
+     * Which passes name the device key is read from `device-key.jwk` itself, afresh: a file that fails
+     * its read-back keeps no pass.
      */
-    override suspend fun forget(): Unit = exclusively {
-        grantStore.delete(GRANTS)
+    override suspend fun forget(keep: Set<KeptPersona>): Unit = exclusively {
+        val kept = if (keep.isEmpty()) StoredGrants.EMPTY else readGrants().keptThrough(keep, erasedKey())
+        if (kept.isEmpty) grantStore.delete(GRANTS) else grantStore.write(GRANTS, kept.encode())
         Files.deleteIfExists(directory.resolve(GRANTS_TEMP_FILE))
-        personaKeys.forgetEveryPersonaKey()
+        personaKeys.forgetEveryPersonaKey(keep.flatMap { it.handles }.toSet())
         Files.newDirectoryStream(directory, "$KEY_FILE.*").use { leftovers -> leftovers.forEach(Files::deleteIfExists) }
         Files.deleteIfExists(keyFile)
         if (!ON_WINDOWS) FileChannel.open(directory, READ).use { it.force(true) }
@@ -195,6 +200,24 @@ public class FileDeviceKeyStore internal constructor(
     private suspend fun <T> exclusively(block: suspend () -> T): T = inProcess.withLock {
         FileChannel.open(lockFile, setOf(CREATE, WRITE), *ownerOnly()).use { channel ->
             channel.lock().use { block() }
+        }
+    }
+
+    /** The key `device-key.jwk` holds, as a forget keeping personas judges its passes by. Under the lock. */
+    private suspend fun erasedKey(): ErasedDeviceKey {
+        val stored = try {
+            Files.readAllBytes(keyFile)
+        } catch (_: NoSuchFileException) {
+            return ErasedDeviceKey.None
+        }
+        val read = try {
+            SoftwareDeviceKey.readBack(stored, selfTestVerifier)
+        } finally {
+            stored.fill(0)
+        }
+        return when (read) {
+            is StoredKey.Usable -> ErasedDeviceKey.Known(read.key.id)
+            is StoredKey.Refused -> ErasedDeviceKey.Unreadable
         }
     }
 

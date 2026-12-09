@@ -325,7 +325,7 @@ class PersonaStoreLayoutGoldenTest {
         }
         assertAll(
             *(marks(V2) + marks(V3) + marks(V4) + marks(V5)).toTypedArray(),
-            { assertContentEquals(wiping(V5).hexToByteArray(), PersonaStoreLayout.wiping()) },
+            { assertContentEquals(wiping(V5).hexToByteArray(), PersonaStoreLayout.wiping(emptyList())) },
             { assertNull(PersonaStoreLayout.decode(nextVersion(wiping(V5))), "control") },
             { assertNull(PersonaStoreLayout.decode(nextVersion(clearing(V5))), "control") },
         )

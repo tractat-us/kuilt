@@ -169,17 +169,22 @@ internal class AndroidKeystoreDeviceKeyStore(
     override suspend fun grants(): List<Grant> = exclusively { readGrants().grants }
 
     /**
-     * Deletes, under both locks, the grants record and the temporary copy a crash in its write can
-     * leave, then every persona key ([AndroidKeystorePersonaKeys.forgetEveryPersonaKey]: every head file
-     * and every Keystore alias a persona key was made under), then the failing-since time and the
-     * marker an earlier kuilt wrote ([LEGACY_KEY_MADE]), then the Keystore entry; then drops the key this
-     * store read. `deleteEntry` on an alias the Keystore does not hold is not a failure there, so a second
-     * forget passes.
+     * Under both locks: rewrites the grants record to the passes [keep] keeps, or deletes it when none is
+     * kept, and deletes the temporary copy a crash in its write can leave; then erases every persona key
+     * not kept ([AndroidKeystorePersonaKeys.forgetEveryPersonaKey]: every head file and every Keystore
+     * alias a persona key was made under), then the failing-since time and the marker an earlier kuilt
+     * wrote ([LEGACY_KEY_MADE]), then the Keystore entry; then drops the key this store read.
+     * `deleteEntry` on an alias the Keystore does not hold is not a failure there, so a second forget
+     * passes.
+     *
+     * Which passes name the device key is read from the Keystore afresh: a key that fails its read-back,
+     * or that the Keystore cannot load, keeps no pass.
      */
-    override suspend fun forget(): Unit = exclusively {
-        store.delete(GRANTS)
+    override suspend fun forget(keep: Set<KeptPersona>): Unit = exclusively {
+        val kept = if (keep.isEmpty()) StoredGrants.EMPTY else readGrants().keptThrough(keep, erasedKey())
+        if (kept.isEmpty) store.delete(GRANTS) else store.write(GRANTS, kept.encode())
         File(directory, GRANTS_TEMP_FILE).let { temp -> check(!temp.exists() || temp.delete()) { "kuilt-identity: could not delete $temp" } }
-        personaKeys.forgetEveryPersonaKey()
+        personaKeys.forgetEveryPersonaKey(keep.flatMap { it.handles }.toSet())
         store.delete(FAILING_SINCE)
         store.delete(LEGACY_KEY_MADE)
         backend.delete(alias)
@@ -214,6 +219,26 @@ internal class AndroidKeystoreDeviceKeyStore(
     private suspend fun <T> exclusively(block: suspend () -> T): T = inProcess.withLock {
         RandomAccessFile(lockFile, "rw").use { file ->
             file.channel.lock().use { block() }
+        }
+    }
+
+    /**
+     * The key the Keystore holds, as a forget keeping personas judges its passes by. Under both locks.
+     * A key it cannot load, or whose certificate is gone, is [ErasedDeviceKey.Unreadable]: the forget is
+     * erasing it anyway, so Decided 29's patience does not apply.
+     */
+    private suspend fun erasedKey(): ErasedDeviceKey {
+        val signer = try {
+            backend.getKey(alias)
+        } catch (e: Exception) {
+            currentCoroutineContext().ensureActive()
+            logger.debug { "kuilt-identity: the device key being forgotten under \"$alias\" could not be loaded: $e" }
+            return ErasedDeviceKey.Unreadable
+        } ?: return ErasedDeviceKey.None
+        val publicKey = backend.getCertificatePublicKey(alias) ?: return ErasedDeviceKey.Unreadable
+        return when (val read = readBack(publicKey, signer, selfTestVerifier)) {
+            is KeystoreRead.Usable -> ErasedDeviceKey.Known(read.key.id)
+            is KeystoreRead.Refused, is KeystoreRead.Failed -> ErasedDeviceKey.Unreadable
         }
     }
 

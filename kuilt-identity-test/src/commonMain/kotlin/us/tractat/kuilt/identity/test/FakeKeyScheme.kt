@@ -10,6 +10,7 @@ import us.tractat.kuilt.identity.DeviceKeyStore
 import us.tractat.kuilt.identity.DidKey
 import us.tractat.kuilt.identity.IdentityInternalApi
 import us.tractat.kuilt.identity.InMemoryDeviceKeyStore
+import us.tractat.kuilt.identity.KeptPersona
 import us.tractat.kuilt.identity.KeyScheme
 import us.tractat.kuilt.identity.PersonaCache
 import us.tractat.kuilt.identity.PersonaSealingKey
@@ -173,7 +174,7 @@ private class FakeDeviceKeyStore(
     private val index: Int,
     private val scheme: FakeKeyScheme,
     clock: Clock,
-    private val grantsKept: DeviceKeyStore = fakePersonaKeyStoreOn(scheme, clock),
+    private val grantsKept: InMemoryDeviceKeyStore = fakePersonaKeyStoreOn(scheme, clock),
 ) : DeviceKeyStore by grantsKept {
     private val mutex = Mutex()
     private var key: DeviceKey? = null
@@ -185,8 +186,12 @@ private class FakeDeviceKeyStore(
         key ?: (if (forgotten) scheme.generate() else scheme.generateFixed(index)).also { key = it }
     }
 
-    override suspend fun forget(): Unit = mutex.withLock {
-        grantsKept.forget()
+    /** [grantsKept]'s forget, judging which kept passes name the device key by this store's own key. */
+    override suspend fun forget(keep: Set<KeptPersona>): Unit = mutex.withLock {
+        when (val held = key) {
+            null -> grantsKept.forget(keep)
+            else -> grantsKept.forget(keep, erasing = held.id)
+        }
         key = null
         forgotten = true
     }
@@ -213,7 +218,7 @@ public fun fakePersonaKeyStore(scheme: FakeKeyScheme): DeviceKeyStore = fakePers
 
 /** [fakePersonaKeyStore], judging whether a held grant has run out by [clock]. */
 @TestOnlyKeyScheme
-private fun fakePersonaKeyStoreOn(scheme: FakeKeyScheme, clock: Clock): DeviceKeyStore =
+private fun fakePersonaKeyStoreOn(scheme: FakeKeyScheme, clock: Clock): InMemoryDeviceKeyStore =
     InMemoryDeviceKeyStore(scheme, { PersonaSealingKey(scheme.generate().id.compressedPoint()) }, clock)
 
 /**

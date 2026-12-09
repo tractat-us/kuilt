@@ -145,14 +145,19 @@ internal class WebCryptoDeviceKeyStore(
     override suspend fun grants(): List<Grant> = exclusively { grantMedium.use { readGrants(it).grants } }
 
     /**
-     * Deletes, under the in-page mutex and the Web Lock, the grants record, then every persona record,
-     * then the key pair, each in its own IndexedDB transaction that has reached `complete` before the
-     * next starts, which is the commit [IndexedDbDurableStore.write] waits for too; then drops the key this store read. A record
-     * already gone is deleted again without complaint, so a second forget passes.
+     * Under the in-page mutex and the Web Lock: rewrites the grants record to the passes [keep] keeps, or
+     * deletes it when none is kept, then deletes every persona record not kept, then the key pair, each
+     * in its own IndexedDB transaction that has reached `complete` before the next starts, which is the
+     * commit [IndexedDbDurableStore.write] waits for too; then drops the key this store read. A record
+     * already gone is deleted again without complaint, so a second forget passes. Which passes name the
+     * device key is read from the database afresh: a pair that fails its read-back keeps no pass.
      */
-    override suspend fun forget(): Unit = exclusively {
-        grantMedium.use { grants -> grants.delete(GRANTS) }
-        forgetEveryPersonaKey()
+    override suspend fun forget(keep: Set<KeptPersona>): Unit = exclusively {
+        grantMedium.use { grants ->
+            val kept = if (keep.isEmpty()) StoredGrants.EMPTY else readGrants(grants).keptThrough(keep, erasedKey())
+            if (kept.isEmpty) grants.delete(GRANTS) else grants.write(GRANTS, kept.encode())
+        }
+        forgetEveryPersonaKey(keep.flatMap { it.handles }.toSet())
         idbCall<Unit>("deleting the device key") { onSuccess, onError ->
             idbPutValue(database, DEVICE_KEY, null, { onSuccess(Unit) }, onError)
         }
@@ -240,16 +245,17 @@ internal class WebCryptoDeviceKeyStore(
     }
 
     /**
-     * Deletes every record under the persona key prefix, a damaged one and one that names no handle
-     * included, each in one strictly durable transaction that has reached `complete`. Never reads a
-     * record. Like [forgetPersonaKey] it takes no Web Lock: a [PersonaDeviceKey.signNext] in flight
+     * Deletes every record under the persona key prefix but those of the handles in [keep], a damaged
+     * one and one that names no handle included, each in one strictly durable transaction that has
+     * reached `complete`. Never reads a record. Like [forgetPersonaKey] it takes no Web Lock: a [PersonaDeviceKey.signNext] in flight
      * finds its record gone when it comes to write its head, and throws.
      */
-    private suspend fun forgetEveryPersonaKey() {
+    private suspend fun forgetEveryPersonaKey(keep: Set<PersonaKeyHandle>) {
         val keys = idbCall<String>("listing the persona keys to forget them") { onSuccess, onError ->
             idbKeysWithPrefix(database, PERSONA_KEY_PREFIX, onSuccess, onError)
         }
-        keys.split('\n').filter { it.isNotEmpty() }.forEach { key ->
+        val kept = keep.map { recordKey(it) }.toSet()
+        keys.split('\n').filter { it.isNotEmpty() && it !in kept }.forEach { key ->
             idbCall<Unit>("forgetting $key") { onSuccess, onError -> idbDeleteStrictly(database, key, { onSuccess(Unit) }, onError) }
         }
     }
@@ -355,6 +361,17 @@ internal class WebCryptoDeviceKeyStore(
     }
 
     private suspend fun <T> exclusively(block: suspend () -> T): T = inPage.withLock { withWebLock(database, block) }
+
+    /** The key pair the database holds, as a forget keeping personas judges its passes by. Under both locks. */
+    private suspend fun erasedKey(): ErasedDeviceKey {
+        val stored = idbCall<JsAny?>("reading the device key to forget it") { onSuccess, onError ->
+            idbGetValue(database, DEVICE_KEY, onSuccess, onError)
+        } ?: return ErasedDeviceKey.None
+        return when (val read = readBack(stored)) {
+            is WebCryptoRead.Usable -> ErasedDeviceKey.Known(read.key.id)
+            is WebCryptoRead.Refused -> ErasedDeviceKey.Unreadable
+        }
+    }
 
     private suspend fun readOrMake(): DeviceKey {
         val stored = idbCall<JsAny?>("reading the device key") { onSuccess, onError ->

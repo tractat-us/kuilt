@@ -148,14 +148,14 @@ internal class FilePersonaKeys(
     }
 
     /**
-     * Deletes, each under its handle's lock, every persona key file and every temporary file a crash
-     * left for one, whether or not its key file is there, and forces the directory once. A listing that
-     * fails throws. The lock files stay, as [forgetPersonaKey] leaves them.
+     * Deletes, each under its handle's lock, every persona key file not under [keep] and every
+     * temporary file a crash left for one, whether or not its key file is there, and forces the
+     * directory once. A listing that fails throws. The lock files stay, as [forgetPersonaKey] leaves them.
      */
-    override suspend fun forgetEveryPersonaKey() {
+    override suspend fun forgetEveryPersonaKey(keep: Set<PersonaKeyHandle>) {
         val handles = Files.newDirectoryStream(directory, "$PREFIX*").use { files ->
             files.mapNotNull { ANY_HANDLE_FILE.matchEntire(it.fileName.toString())?.groupValues?.get(1) }
-        }.toSortedSet().map(::PersonaKeyHandle)
+        }.toSortedSet().map(::PersonaKeyHandle).filter { it !in keep }
         handles.forEach { handle ->
             exclusively(handle) {
                 deleteLeftovers(handle)

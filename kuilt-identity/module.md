@@ -384,7 +384,8 @@ return retired
 
 **Forgetting** is quieter and local: `forget` erases one persona's keys, passes and device id from
 this device and tells no one, `forgetPersonas` erases every persona and keeps the device, and
-`forgetAll` erases the device key too, for an app's "delete my account".
+`forgetAll` erases the device key too, for an app's "delete my account", keeping only the personas it
+is told to keep.
 
 ### Further down: the name and the statements
 

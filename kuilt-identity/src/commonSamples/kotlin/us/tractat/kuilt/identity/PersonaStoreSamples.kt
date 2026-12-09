@@ -41,9 +41,10 @@ internal suspend fun sampleForgetPersona(durable: DurableStore, keys: DeviceKeyS
     personas.forget(board.id)
     check(personas.graph(board.id) == null)
 
-    // Deleting the account: every persona, and the device key with them.
-    personas.forgetAll()
-    check(personas.personas().isEmpty())
+    // Deleting the account: every persona and the device key, but a profile the app keeps, such as a
+    // guest's, with its keys and passes. `forgetAll()` keeps nothing.
+    personas.forgetAll(keep = setOf(home.id))
+    check(personas.personas().map { it.id } == listOf(home.id))
 }
 
 /** @suppress — sample only */

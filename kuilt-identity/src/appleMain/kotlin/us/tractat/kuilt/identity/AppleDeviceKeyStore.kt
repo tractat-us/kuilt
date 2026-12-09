@@ -95,10 +95,12 @@ internal class AppleDeviceKeyStore(
     override suspend fun grants(): List<Grant> = exclusively { readGrants().grants }
 
     /**
-     * Deletes the grants record and the temporary copy a crash in its write can leave, flushes the grants
-     * directory, erases every persona key ([PersonaKeyRecords.forgetEveryPersonaKey], each under its
-     * handle's lock), then erases the key and whatever the medium set aside ([KeyMedium.erase]); then
-     * drops the key this store read. It holds this process's mutex for the medium throughout. On macOS it
+     * Rewrites the grants record to the passes [keep] keeps, or deletes it when none is kept, deletes the
+     * temporary copy a crash in its write can leave, flushes the grants directory, erases every persona
+     * key not kept ([PersonaKeyRecords.forgetEveryPersonaKey], each under its handle's lock), then erases
+     * the key and whatever the medium set aside ([KeyMedium.erase]); then drops the key this store read.
+     * Which passes name the device key is read from the medium afresh: a key that fails its read-back
+     * keeps no pass. It holds this process's mutex for the medium throughout. On macOS it
      * also holds the `flock` on `device-key.lock`, which orders processes; the iOS Keychain medium takes
      * no lock across processes.
      *
@@ -106,15 +108,16 @@ internal class AppleDeviceKeyStore(
      * key is a Keychain item and the grants a file. Without it a power cut could bring the grants file
      * back while the key stayed gone, the one order the grants-before-key rule exists to rule out.
      */
-    override suspend fun forget(): Unit = exclusively {
-        grantStore.delete(GRANTS)
+    override suspend fun forget(keep: Set<KeptPersona>): Unit = exclusively {
+        val kept = if (keep.isEmpty()) StoredGrants.EMPTY else readGrants().keptThrough(keep, erasedKey())
+        if (kept.isEmpty) grantStore.delete(GRANTS) else grantStore.write(GRANTS, kept.encode())
         val temp = "$grantsDirectory/$GRANTS_TEMP_FILE"
         if (unlink(temp) != 0) {
             val code = errno
             check(code == ENOENT) { "kuilt-identity: could not delete $temp (errno=$code)" }
         }
         flushDirectory(grantsDirectory)
-        personaKeys.forgetEveryPersonaKey()
+        personaKeys.forgetEveryPersonaKey(keep.flatMap { it.handles }.toSet())
         medium.erase()
         key = null
     }
@@ -137,6 +140,20 @@ internal class AppleDeviceKeyStore(
     }
 
     private suspend fun <T> exclusively(block: suspend () -> T): T = inProcess.withLock { medium.exclusively(block) }
+
+    /** The key the medium holds, as a forget keeping personas judges its passes by. Under the lock. */
+    private suspend fun erasedKey(): ErasedDeviceKey {
+        val stored = medium.read() ?: return ErasedDeviceKey.None
+        val read = try {
+            SoftwareDeviceKey.readBack(stored, selfTestVerifier)
+        } finally {
+            stored.fill(0)
+        }
+        return when (read) {
+            is StoredKey.Usable -> ErasedDeviceKey.Known(read.key.id)
+            is StoredKey.Refused -> ErasedDeviceKey.Unreadable
+        }
+    }
 
     private suspend fun readOrMake(): DeviceKey {
         val stored = medium.read() ?: return make(medium::write)

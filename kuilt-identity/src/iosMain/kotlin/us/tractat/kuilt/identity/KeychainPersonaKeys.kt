@@ -144,12 +144,12 @@ internal class KeychainPersonaKeys(
     }
 
     /**
-     * Deletes every handle's item, each under its handle's mutex. A Keychain that cannot list the
-     * service throws, as [personaKeyHandles] does, rather than erase none and answer success. An item
-     * is written whole by one add, so a crash leaves no partial item to sweep.
+     * Deletes every handle's item but those under [keep], each under its handle's mutex. A Keychain that
+     * cannot list the service throws, as [personaKeyHandles] does, rather than erase none and answer
+     * success. An item is written whole by one add, so a crash leaves no partial item to sweep.
      */
-    override suspend fun forgetEveryPersonaKey() {
-        personaKeyHandles().forEach { forgetPersonaKey(it) }
+    override suspend fun forgetEveryPersonaKey(keep: Set<PersonaKeyHandle>) {
+        personaKeyHandles().filter { it !in keep }.forEach { forgetPersonaKey(it) }
     }
 
     override fun toString(): String = "KeychainPersonaKeys($service)"

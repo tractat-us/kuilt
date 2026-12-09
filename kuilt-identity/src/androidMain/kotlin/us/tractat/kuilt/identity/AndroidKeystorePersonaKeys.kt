@@ -172,16 +172,16 @@ internal class AndroidKeystorePersonaKeys(
     }
 
     /**
-     * Deletes every head file, each with the temporary files a crash left for it, and then every Keystore
-     * key made for a persona under this store's alias, each under its handle's lock: what a forget of
-     * the whole device erases. Neither step reads a record, and the second reaches the keys no head file
+     * Deletes every head file not under [keep], each with the temporary files a crash left for it, and
+     * then every Keystore key made for a persona under this store's alias but those under [keep], each
+     * under its handle's lock: what a forget of the whole device erases. Neither step reads a record, and the second reaches the keys no head file
      * names. A directory or a Keystore that cannot be listed throws.
      */
-    override suspend fun forgetEveryPersonaKey() {
+    override suspend fun forgetEveryPersonaKey(keep: Set<PersonaKeyHandle>) {
         val heads = Files.newDirectoryStream(directory.toPath(), "$PREFIX*").use { files ->
             files.mapNotNull { ANY_HEAD_FILE.matchEntire(it.fileName.toString())?.groupValues?.get(1) }
         }
-        (heads.toSet() + orphanCandidates()).sorted().map(::PersonaKeyHandle).forEach { handle ->
+        (heads.toSet() + orphanCandidates()).sorted().map(::PersonaKeyHandle).filter { it !in keep }.forEach { handle ->
             exclusively(handle) {
                 deleteLeftovers(handle)
                 Files.deleteIfExists(headFile(directory, handle).toPath())

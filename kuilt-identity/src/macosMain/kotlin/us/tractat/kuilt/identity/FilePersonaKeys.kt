@@ -108,11 +108,11 @@ internal class FilePersonaKeys(
         medium.exclusivelyFor(handle) { medium.erasePersona(handle, directoryFlushFault) }
 
     /**
-     * Erases, each under its handle's lock, every key file and every temporary file a crash left for
-     * one, whether or not its key file is there. A listing that fails throws.
+     * Erases, each under its handle's lock, every key file not under [keep] and every temporary file a
+     * crash left for one, whether or not its key file is there. A listing that fails throws.
      */
-    override suspend fun forgetEveryPersonaKey() {
-        medium.personaHandlesWithLeftovers().forEach { handle ->
+    override suspend fun forgetEveryPersonaKey(keep: Set<PersonaKeyHandle>) {
+        medium.personaHandlesWithLeftovers().filter { it !in keep }.forEach { handle ->
             medium.exclusivelyFor(handle) { medium.erasePersona(handle, directoryFlushFault) }
         }
     }
