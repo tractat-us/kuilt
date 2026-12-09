@@ -80,6 +80,17 @@
   - `type` has three values: "webauthn.get", "payment.get", and "webauthn.create". Creation is not
     modelled: it makes a new key, which no persona has committed yet.
   - ES256 only, DER strictness and UV are not modelled: they change no symbolic verdict.
+
+  LISTED ANDROID APP ORIGINS (#4291, the ruling on #4028). The verifier can be given a set of
+  Android app origins, `android:apk-key-hash:<SHA-256 of the app's signing certificate>`, and then
+  also accepts an assertion whose origin equals one of them exactly. No switch models it, because it
+  adds no new kind of origin: a listed app is one more o(R, l) the verifier accepts beside o(R, signL),
+  so it is trusted exactly as the signing page is. Whoever holds a listed app's signing certificate
+  is ATTACKER_ON_SIGN_ORIGIN; an app associated with R whose certificate is not listed is still
+  ATTACKER_ON_RP, and the origin check still refuses it. Two things widen: the trust boundary, by
+  one origin per listed certificate, and the "browser is honest about origins" assumption, which
+  for those origins is Android's Credential Manager (and any privileged caller it lets name an
+  origin) being honest about them.
 *)
 
 (* ---------------- switches ---------------- *)
