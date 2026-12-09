@@ -121,7 +121,7 @@ class IndexedDbDurableStoreTest : DurableStoreConformanceSuite() {
     }
     """,
 )
-private external fun hideIndexedDb()
+internal external fun hideIndexedDb()
 
 /** Undo [hideIndexedDb]: put the original own property back, or drop the shadow if there was none. */
 @JsFun(
@@ -137,11 +137,11 @@ private external fun hideIndexedDb()
     }
     """,
 )
-private external fun restoreIndexedDb()
+internal external fun restoreIndexedDb()
 
 /** Whether a bare `indexedDB` reference, as the store's bridge makes, sees an IndexedDB factory. */
 @JsFun("() => typeof indexedDB !== 'undefined'")
-private external fun indexedDbVisible(): Boolean
+internal external fun indexedDbVisible(): Boolean
 
 /**
  * Drop the whole database at [name], whether or not it exists.

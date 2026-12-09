@@ -49,6 +49,7 @@ final class us.tractat.kuilt.store/IndexedDbDurableStore : us.tractat.kuilt.stor
     final suspend fun write(us.tractat.kuilt.store/StoreKey, kotlin/ByteArray) // us.tractat.kuilt.store/IndexedDbDurableStore.write|write(us.tractat.kuilt.store.StoreKey;kotlin.ByteArray){}[0]
 
     final object Companion { // us.tractat.kuilt.store/IndexedDbDurableStore.Companion|null[0]
+        final suspend fun drop(kotlin/String) // us.tractat.kuilt.store/IndexedDbDurableStore.Companion.drop|drop(kotlin.String){}[0]
         final suspend fun open(kotlin/String): us.tractat.kuilt.store/IndexedDbDurableStore // us.tractat.kuilt.store/IndexedDbDurableStore.Companion.open|open(kotlin.String){}[0]
     }
 }
