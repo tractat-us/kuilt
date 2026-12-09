@@ -215,6 +215,9 @@ Iain's statements are marked **(Iain)**, from the brainstorm of 2026-12-01 (also
     person's persona publishes a revocation list. A retired person persona cuts every delegation it
     signed.
 
+Anonymous play, who can link a player across rooms, is decided in `docs/architecture/personas.md`
+(#4290), not here.
+
 ## Goals
 
 - An app can mint a persona, join and host rooms as it, and have a room recognise it again, on
