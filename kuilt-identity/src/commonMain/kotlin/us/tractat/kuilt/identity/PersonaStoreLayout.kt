@@ -19,8 +19,9 @@ private val logger = KotlinLogging.logger("us.tractat.kuilt.identity.PersonaStor
  * 4-byte big-endian record count, one record per persona sorted by persona id, then a 4-byte
  * tombstone count and one tombstone per retired persona this device forgot, sorted by persona id,
  * then a 4-byte count of pending mints and one per mint under way, sorted by handle. The flags byte
- * is `0x00`; `0x01` while a [PersonaStore.forgetAll] is under way, when all three counts are 0
- * ([wiping]); or `0x02` while a [PersonaStore.forgetPersonas] is under way. Each record:
+ * is `0x00`; `0x01` while a [PersonaStore.forgetAll] is under way ([wiping]), when the tombstone and
+ * pending-mint counts are 0 and each record is a persona the wipe keeps, held, never being forgotten;
+ * or `0x02` while a [PersonaStore.forgetPersonas] is under way. Each record:
  *
  * | Field | Bytes |
  * |---|---|
@@ -51,6 +52,10 @@ private val logger = KotlinLogging.logger("us.tractat.kuilt.identity.PersonaStor
  * [Delegation] whose issuer is the record's persona, and no two are the same bytes. Their signatures
  * are not checked here, nor when the store opens: they are this device's own, and whoever is shown one
  * checks it.
+ *
+ * A wipe that keeps a persona writes its record under the `0x01` mark, and a build from before
+ * [PersonaStore.forgetAll] could keep one reads those bytes as no store at all: it refuses to open
+ * them rather than lose the kept persona, and the build that wrote them finishes the wipe.
  *
  * `PersonaStoreLayoutGoldenTest` holds fixed bytes of versions 2 to 5: held, being forgotten, a
  * tombstone, both marks, in version 3 a passkey's rpId, in version 4 a pending mint, and in version 5
@@ -136,8 +141,8 @@ internal object PersonaStoreLayout {
     class PendingMint(val handle: PersonaKeyHandle, val plan: MintPlan)
 
     /**
-     * A whole store: its records, tombstones and pending mints, or none while [wiping]; [clearing]
-     * under a forgetPersonas mark.
+     * A whole store: its records, tombstones and pending mints, or while [wiping] only the records of
+     * the personas the wipe keeps; [clearing] under a forgetPersonas mark.
      */
     class Decoded(
         val records: List<Record>,
@@ -147,14 +152,16 @@ internal object PersonaStoreLayout {
         val pending: List<PendingMint> = emptyList(),
     )
 
-    /** The bytes of a store a [PersonaStore.forgetAll] is under way on. They name no persona. */
-    fun wiping(): ByteArray = Output().apply {
-        bytes(MAGIC)
-        bytes(byteArrayOf(VERSION_5, FLAG_WIPING))
-        u32(0)
-        u32(0)
-        u32(0)
-    }.toByteArray()
+    /**
+     * The bytes of a store a [PersonaStore.forgetAll] is under way on, keeping [kept]: they name no
+     * other persona. With nothing kept, the bytes every build wrote for the mark.
+     *
+     * @throws IllegalStateException when a kept record is being forgotten: [decode] refuses it.
+     */
+    fun wiping(kept: List<Record>): ByteArray {
+        check(kept.none { it.forgetting }) { "a wipe keeps no persona that is being forgotten" }
+        return encode(kept, emptyList(), FLAG_WIPING, emptyList())
+    }
 
     /**
      * The bytes of a store: version 6 when a record holds an agent cutoff, else version 5.
@@ -163,7 +170,10 @@ internal object PersonaStoreLayout {
      *   key: [decode] refuses both, so bytes written with either would lock every persona on the
      *   device out at the next open. Refused here, before the bytes land.
      */
-    fun encode(records: List<Record>, tombstones: List<Tombstone>, clearing: Boolean = false, pending: List<PendingMint> = emptyList()): ByteArray {
+    fun encode(records: List<Record>, tombstones: List<Tombstone>, clearing: Boolean = false, pending: List<PendingMint> = emptyList()): ByteArray =
+        encode(records, tombstones, if (clearing) FLAG_CLEARING else NO_FLAGS, pending)
+
+    private fun encode(records: List<Record>, tombstones: List<Tombstone>, flags: Byte, pending: List<PendingMint>): ByteArray {
         val bound = records.flatMap { it.former + it.current }.toSet()
         check(pending.none { it.handle in bound }) {
             "a pending mint on a bound persona key: ${pending.filter { it.handle in bound }.map { it.handle.value }}; the write that binds a key drops its plan"
@@ -172,7 +182,7 @@ internal object PersonaStoreLayout {
         val cutOff = records.any { it.agentCutoffs.isNotEmpty() }
         val out = Output()
         out.bytes(MAGIC)
-        out.bytes(byteArrayOf(if (cutOff) VERSION else VERSION_5, if (clearing) FLAG_CLEARING else NO_FLAGS))
+        out.bytes(byteArrayOf(if (cutOff) VERSION else VERSION_5, flags))
         out.u32(records.size)
         for (record in records.sortedBy { it.persona.value }) {
             out.ascii(record.localDeviceId)
@@ -284,7 +294,7 @@ internal object PersonaStoreLayout {
             }
         }
         val wiping = flags == FLAG_WIPING
-        if (wiping && (records.isNotEmpty() || tombstones.isNotEmpty() || pending.isNotEmpty())) return null
+        if (wiping && (records.any { it.forgetting } || tombstones.isNotEmpty() || pending.isNotEmpty())) return null
         return if (input.atEnd) Decoded(records, tombstones, wiping, clearing = flags == FLAG_CLEARING, pending) else null
     }
 
