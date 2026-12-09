@@ -689,7 +689,11 @@ public class PersonaStore private constructor(
      * [keptWrite] for a recovery method [by]: [Refused][PersonaWrite.Refused] when the statement it
      * signed does not count once merged, which a signature that opens the persona's commitment can
      * still fail to (a passkey's assertion from an origin other than `https://<rpId>`). The merge
-     * keeps nothing of such a statement, and a recovery method keeps no counter, so nothing is spent.
+     * keeps no statement whose signature fails to verify, which is that passkey's case, and a recovery
+     * method keeps no counter, so nothing is spent. A statement that verifies and still does not count
+     * would be kept all the same, in the graph and on disk, while this answers
+     * [Refused][PersonaWrite.Refused]. Only the graph's own refusal to sign for a method the persona
+     * never committed stops that case arising; dropping such a statement here is #4313.
      */
     private suspend fun <S : PersonaScopedStatement> keptRecoveryWrite(
         persona: PersonaId,
