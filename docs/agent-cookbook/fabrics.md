@@ -713,7 +713,7 @@ assertIs<SeamState.Torn>(gate.state.value)
 
 The contract is about *timing*, not just storage: **`write` returns only once the bytes are committed**, so the caller can report its own success at that moment rather than holding everything open until something downstream confirms. That is what makes an offline-first exporter possible — and each implementation's KDoc names the exact instant it treats as the commit, plus where its guarantee stops (the Apple store, and the JVM store on Windows, do not force the directory after the rename, so there a power cut can bring back the previous record where a process crash cannot — #2875).
 
-It is deliberately small: no iteration, no query, no transaction across two keys, no opinion about what the bytes mean. If you want history you can replay and forget, that is `Bolt` (`:kuilt-bolt`); if you want state that merges across peers, that is the CRDT zoo (`:kuilt-crdt`).
+It is deliberately small: no iteration, no query, no transaction across two keys, no opinion about what the bytes mean. So to wipe a browser store, such as on a device wipe, don't delete the keys your own index lists: a key it lost survives. Close the store and call `IndexedDbDurableStore.drop(dbName)`, which deletes the whole database and throws if another connection still holds it. If you want history you can replay and forget, that is `Bolt` (`:kuilt-bolt`); if you want state that merges across peers, that is the CRDT zoo (`:kuilt-crdt`).
 
 <!-- verbatim from kuilt-store/src/commonSamples/kotlin/us/tractat/kuilt/store/Samples.kt#sampleDurableStore -->
 ```kotlin

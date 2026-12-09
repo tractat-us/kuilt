@@ -80,6 +80,19 @@ Every failure is an `Exception`, so `catch (e: Exception)` catches all of them. 
 needed saying for the browser store: a JavaScript error crossing into Kotlin/Wasm used
 to arrive as a `JsException`, which is not an `Exception` at all (#3143).
 
+## Erasing a browser store
+
+`DurableStore` has no "erase everything": it has no iteration, so `delete` removes only
+the keys you can name. A file-backed store you erase by deleting the directory you gave
+it. The browser store has no such handle, so `IndexedDbDurableStore.drop(dbName)` deletes
+the whole database, records you never indexed included, and `indexedDB.databases()` no
+longer lists it.
+
+Close every store open on that database first, in this tab and any other. IndexedDB will
+not delete a database another connection holds, and `drop` throws rather than return as
+if it had. The blocked delete is not cancelled: it runs once the last connection closes,
+so after that throw the database may still disappear later.
+
 ## Key names
 
 A key is just a name you pick. Any name — with dots, spaces, a slash, an accent, an
