@@ -155,7 +155,7 @@ internal class FilePersonaKeys(
     override suspend fun forgetEveryPersonaKey(keep: Set<PersonaKeyHandle>) {
         val handles = Files.newDirectoryStream(directory, "$PREFIX*").use { files ->
             files.mapNotNull { ANY_HANDLE_FILE.matchEntire(it.fileName.toString())?.groupValues?.get(1) }
-        }.toSortedSet().map(::PersonaKeyHandle)
+        }.toSortedSet().map(::PersonaKeyHandle).filter { it !in keep }
         handles.forEach { handle ->
             exclusively(handle) {
                 deleteLeftovers(handle)
