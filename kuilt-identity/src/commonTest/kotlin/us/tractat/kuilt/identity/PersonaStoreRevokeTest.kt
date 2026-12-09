@@ -74,12 +74,13 @@ class PersonaStoreRevokeTest {
         val held = w.laptopKeys.grants().size
 
         val revoked = assertIs<RevocationOutcome.Revoked>(w.laptop.revoke(w.persona.id, w.persona.key, w.tablet))
+        val heldAfter = w.laptopKeys.grants().size
 
         assertAll(
             { assertEquals(3, held, "rig: the laptop holds all three passes") },
             { assertEquals(setOf(GrantAuthority.Key(toPersona.id), GrantAuthority.Key(toKey.id)), revoked.hostsToTell.toSet(), "both hosts that let the persona in") },
             { assertEquals(2, revoked.hostsToTell.size, "each once, and not the host that let the device in as itself") },
-            { assertEquals(held, w.laptopKeys.grants().size, "a revocation erases no pass") },
+            { assertEquals(held, heldAfter, "a revocation erases no pass") },
         )
     }
 
@@ -94,9 +95,10 @@ class PersonaStoreRevokeTest {
         w.laptopKeys.keepGrant(pass(toDevice, GrantSubject.Key(w.laptopKeys.deviceKey().id)))
 
         val revoked = assertIs<RevocationOutcome.Revoked>(w.laptop.revoke(w.persona.id, w.persona.key, w.tablet))
+        val held = w.laptopKeys.grants().size
 
         assertAll(
-            { assertEquals(1, w.laptopKeys.grants().size, "rig: the laptop holds a pass as itself") },
+            { assertEquals(1, held, "rig: the laptop holds a pass as itself") },
             { assertEquals(emptyList(), revoked.hostsToTell, "no host to tell") },
         )
     }
@@ -134,9 +136,10 @@ class PersonaStoreRevokeTest {
         val thrown = assertFailsWith<IllegalStateException> { laptop.revoke(w.persona.id, w.persona.key, w.tablet) }
 
         val after = assertNotNull(laptop.graph(w.persona.id))
+        val headAfter = w.persona.key.lastSigned()
         assertAll(
             { assertEquals("the passes cannot be listed", thrown.message, "the key store's throw, unchanged") },
-            { assertContentEquals(head, w.persona.key.lastSigned(), "the laptop's key signed nothing") },
+            { assertContentEquals(head, headAfter, "the laptop's key signed nothing") },
             { assertTrue(after.isValid(w.tablet), "so the tablet still speaks for the persona") },
         )
     }

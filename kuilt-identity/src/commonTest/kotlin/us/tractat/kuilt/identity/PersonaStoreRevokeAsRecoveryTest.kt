@@ -70,9 +70,10 @@ class PersonaStoreRevokeAsRecoveryTest {
         w.keys.keepGrant(pass(toDevice, GrantSubject.Key(w.keys.deviceKey().id)))
 
         val revoked = assertIs<RevocationOutcome.Revoked>(w.store.revokeAsRecovery(w.persona.id, w.method, w.tablet))
+        val held = w.keys.grants().size
 
         assertAll(
-            { assertEquals(3, w.keys.grants().size, "rig: the phone holds all three passes, and the revocation erased none") },
+            { assertEquals(3, held, "rig: the phone holds all three passes, and the revocation erased none") },
             { assertEquals(setOf(GrantAuthority.Key(toPersona.id), GrantAuthority.Key(toKey.id)), revoked.hostsToTell.toSet(), "both hosts that let the persona in") },
             { assertEquals(2, revoked.hostsToTell.size, "each once, and not the host that let the device in as itself") },
         )
@@ -85,9 +86,10 @@ class PersonaStoreRevokeAsRecoveryTest {
         w.keys.keepGrant(pass(scheme.generate(), GrantSubject.Key(w.keys.deviceKey().id)))
 
         val revoked = assertIs<RevocationOutcome.Revoked>(w.store.revokeAsRecovery(w.persona.id, w.method, w.tablet))
+        val held = w.keys.grants().size
 
         assertAll(
-            { assertEquals(1, w.keys.grants().size, "rig: the phone holds a pass as itself") },
+            { assertEquals(1, held, "rig: the phone holds a pass as itself") },
             { assertEquals(emptyList(), revoked.hostsToTell, "no host to tell") },
         )
     }
