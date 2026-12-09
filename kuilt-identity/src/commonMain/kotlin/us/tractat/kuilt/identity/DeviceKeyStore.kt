@@ -299,8 +299,7 @@ internal sealed interface ErasedDeviceKey {
  * [keep] is empty, or [deviceKey] is [ErasedDeviceKey.Unreadable].
  */
 internal fun List<Grant>.keptThrough(keep: Set<KeptPersona>, deviceKey: ErasedDeviceKey): List<Grant> = when (deviceKey) {
-    ErasedDeviceKey.Unreadable -> emptyList()
-    ErasedDeviceKey.None -> filter { grant -> keep.any { grant.names(it.persona, it.keys) } }
+    ErasedDeviceKey.Unreadable, ErasedDeviceKey.None -> filter { grant -> keep.any { grant.names(it.persona, it.keys) } }
     is ErasedDeviceKey.Known -> filter { grant -> keep.any { grant.names(it.persona, it.keys) } && !grant.namesKey(deviceKey.id) }
 }
 
