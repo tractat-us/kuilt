@@ -194,8 +194,10 @@ More limits, said plainly:
 
 - **A room that has not heard is behind.** It still admits a revoked device until it hears of the
   revocation or the device's pass runs out. Each time one of the person's devices joins a room, it
-  shows the host the news it carries, so revocations travel with the person. Short passes
-  bound the gap.
+  shows the host the news it carries, so revocations travel with the person. `revoke` names the
+  hosts the revoking device holds passes from, for the app to rejoin and tell. A host only the
+  revoked device visited is not among them, and the pass lifetime is the only bound there, so
+  short passes bound the gap.
 - **Two personas can't be linked at kuilt's layer. One persona's rooms can.** A persona hides
   nothing about an IP address, a network's advertised name, Bluetooth identifiers or timing. Between
   two personas, the id a device uses on the connection is no giveaway: each persona works out its
