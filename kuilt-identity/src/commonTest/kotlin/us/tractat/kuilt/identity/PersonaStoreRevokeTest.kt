@@ -106,17 +106,31 @@ class PersonaStoreRevokeTest {
         assertAll(*(arm(DeviceRank.Ordinary) + arm(DeviceRank.Trusted)).toTypedArray())
     }
 
-    /** The revocation is in the store's own write, so a reopen of the store still holds the tablet revoked. */
+    /**
+     * The revocation is in the store's own write, so a reopen still holds the tablet revoked.
+     *
+     * The phone's store revokes with the laptop's key, which it does not hold: a reopen merges the
+     * last statement of each key the store holds, and that alone would restore a revocation signed by
+     * the store's own key whether or not the store kept it. Here only the store's write can carry it.
+     */
     @Test
     fun aRevocationSurvivesAReopen() = runTest {
-        val w = world(DeviceRank.Trusted)
-        val written = assertIs<PersonaWrite.Written<Revocation>>(w.laptop.revoke(w.persona.id, w.persona.key, w.tablet))
+        val phoneKeys = keysOver()
+        val phoneDurable = InMemoryDurableStore()
+        val phone = PersonaStore.open(phoneDurable, phoneKeys, scheme)
+        val p = phone.mint(Random(1))
+        val tablet = keysOver().newPersonaKey()
+        val laptop = keysOver().newPersonaKey()
+        assertIs<PersonaWrite.Written<*>>(phone.endorse(p.id, p.key, tablet.id, tablet.sealingKey, DeviceRank.Trusted), "rig: the phone endorses the tablet")
+        assertIs<PersonaWrite.Written<*>>(phone.endorse(p.id, p.key, laptop.id, laptop.sealingKey, DeviceRank.Trusted), "rig: the phone endorses the laptop")
 
-        val reopened = assertNotNull(PersonaStore.open(w.laptopDurable, w.laptopKeys, scheme).graph(w.persona.id))
+        val written = assertIs<PersonaWrite.Written<Revocation>>(phone.revoke(p.id, laptop, tablet.id))
+
+        val reopened = assertNotNull(PersonaStore.open(phoneDurable, phoneKeys, scheme).graph(p.id))
         assertAll(
             { assertTrue(reopened.statements.any { it.hash == written.statement.hash }, "a reopen holds the revocation") },
-            { assertFalse(reopened.isValid(w.tablet), "and the tablet stays revoked") },
-            { assertTrue(reopened.isValid(w.persona.key.id), "and the laptop still speaks for the persona") },
+            { assertFalse(reopened.isValid(tablet.id), "and the tablet stays revoked") },
+            { assertTrue(reopened.isValid(laptop.id) && reopened.isValid(p.key.id), "and the laptop and phone still speak for the persona") },
         )
     }
 }
