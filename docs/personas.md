@@ -187,7 +187,7 @@ val news = merge.endorsementsNotBy(myDevices).map { "a new device was added: ${i
     merge.newForks.map { "something odd happened on ${it.key.value}" }
 ```
 
-Three more limits, said plainly:
+More limits, said plainly:
 
 - **A room that has not heard is behind.** It still admits a revoked device until it hears of the
   revocation or the device's pass runs out. Each time one of the person's devices joins a room, it
@@ -203,6 +203,12 @@ Three more limits, said plainly:
   its per-room id after the persona's key on this device, `<key>/kp-…`. On a mesh hub every spoke
   sees every other spoke's id, so anyone else on that hub can see that two rooms there are one
   persona. The default is off, and there the per-room ids stay unlinkable.
+- **A hub can be told to see one id per persona.** An app that names its hub on the hub link
+  (`KtorClientLoom(derivedIds = DerivedIdScope.PerHub(url))`, or the same on `KtorHubLinkLoom`) has
+  every room it joins there as one persona present one id, the persona's for that hub, so one
+  socket carries them all. Anyone in two of those rooms sees the one id, as the roster's persona
+  already tells them. Another hub gets another id, another persona another id, and a throwaway
+  persona stays per room.
 - **Recovery methods are fixed when the persona is minted.** Adding or replacing one later takes a
   sentence this version does not have yet, the amendment, which is planned alongside witnesses.
   Until then a lost passkey cannot be replaced, and the persona carries on without recovery.
