@@ -17,7 +17,8 @@ package us.tractat.kuilt.identity
  *
  * Every store is also a [PersonaKeyStore]: it keeps one key per persona this device holds, each under
  * a random [PersonaKeyHandle] with its chain head beside it, in the same place it keeps the device key.
- * The persona keys never touch the device key or its grants, and [forget] erases them with the rest.
+ * The persona keys never touch the device key or its grants, and [forget] erases them with the rest,
+ * but those of the personas it is told to keep.
  *
  * Every implementation must be safe to call from many coroutines at once, on a multi-threaded
  * dispatcher: concurrent first calls to [deviceKey] agree on one key. Subclass
