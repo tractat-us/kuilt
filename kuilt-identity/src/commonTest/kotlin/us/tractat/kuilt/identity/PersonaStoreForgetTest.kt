@@ -554,6 +554,7 @@ class PersonaStoreForgetTest {
             { assertEquals(listOf(toA), grants, "$cut: and every other pass") },
             { assertTrue(newDevice != device, "$cut: and the device key") },
             { assertEquals(listOf(a.id), reopened.personas().map { it.id }, "$cut: keeping the persona the mark kept") },
+            { assertEquals(listOf(a.localDeviceId), reopened.personas().map { it.localDeviceId }, "$cut: its record as it was, not rebound from its key") },
             { assertEquals(2L, assertIs<CausalFields.Device>(signed.causal).dot.seq, "$cut: which signs on") },
             { assertEquals(listOf(a.id), reopenedAgain, "$cut: and the mark is lifted for good") },
         )
