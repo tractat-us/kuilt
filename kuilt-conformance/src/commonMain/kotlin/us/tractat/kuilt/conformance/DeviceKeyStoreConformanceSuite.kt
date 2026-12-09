@@ -935,12 +935,15 @@ public abstract class DeviceKeyStoreConformanceSuite : PersonaKeyStoreConformanc
                 val reopened = fixture.open(clock) { }
                 reopened.forget(setOf(KeptPersona(PERSONA_A, setOf(key.handle), setOf(key.id))))
                 val restarted = fixture.open(clock) { }
+                val grantsAfter = restarted.grants()
+                val handlesAfter = restarted.personaKeyHandles()
+                val deviceAfter = restarted.deviceKey().id
 
                 assertAll(
                     { assertEquals(listOf(toKept), control, "precondition: the kept persona's pass was held before the damage") },
-                    { assertEquals(emptyList<Grant>(), restarted.grants(), "no pass is kept") },
-                    { assertEquals(listOf(key.handle), restarted.personaKeyHandles(), "but the kept key is") },
-                    { assertNotEquals(device, restarted.deviceKey().id, "and the device key is new") },
+                    { assertEquals(emptyList<Grant>(), grantsAfter, "no pass is kept") },
+                    { assertEquals(listOf(key.handle), handlesAfter, "but the kept key is") },
+                    { assertNotEquals(device, deviceAfter, "and the device key is new") },
                 )
             }
         }

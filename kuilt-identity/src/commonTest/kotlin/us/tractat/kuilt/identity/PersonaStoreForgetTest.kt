@@ -490,6 +490,7 @@ class PersonaStoreForgetTest {
         val kept = reopened.personas().single()
         val signed = written(assertNotNull(reopened.graph(a.id)).retire(kept.key))
         val bytes = durable.peek() ?: fail("nothing stored")
+        val pendingAfter = reopened.pending()
         assertAll(
             { assertEquals(Triple(5, 3, 1), before, "rig: five passes, three keys and a pending one were held") },
             { assertEquals(setOf(toA, toAsKey), grants, "only the kept persona's passes stay, and not one naming the old device key") },
@@ -502,7 +503,7 @@ class PersonaStoreForgetTest {
             { assertEquals(2L, assertIs<CausalFields.Device>(signed.causal).dot.seq, "it signs its next statement after the new device key is made") },
             { assertNull(store.graph(b.id), "the other persona is gone") },
             { assertNull(reopened.graph(b.id)) },
-            { assertEquals(emptyList(), reopened.pending(), "and so is the pending key") },
+            { assertEquals(emptyList(), pendingAfter, "and so is the pending key") },
             { assertFalse(containsBytes(bytes, b.localDeviceId.encodeToByteArray()), "no byte here names the other persona") },
         )
     }
@@ -543,6 +544,7 @@ class PersonaStoreForgetTest {
         val grants = keys.grants()
         val newDevice = keys.deviceKey().id
         val signed = written(assertNotNull(reopened.graph(a.id)).retire(reopened.personas().single().key))
+        val reopenedAgain = open().personas().map { it.id }
         assertAll(
             { assertNotNull(crash, "rig: the wipe was cut short $cut") },
             { assertTrue(containsBytes(mark, a.localDeviceId.encodeToByteArray()), "$cut: the mark holds the kept persona") },
@@ -553,7 +555,7 @@ class PersonaStoreForgetTest {
             { assertTrue(newDevice != device, "$cut: and the device key") },
             { assertEquals(listOf(a.id), reopened.personas().map { it.id }, "$cut: keeping the persona the mark kept") },
             { assertEquals(2L, assertIs<CausalFields.Device>(signed.causal).dot.seq, "$cut: which signs on") },
-            { assertEquals(listOf(a.id), open().personas().map { it.id }, "$cut: and the mark is lifted for good") },
+            { assertEquals(listOf(a.id), reopenedAgain, "$cut: and the mark is lifted for good") },
         )
     }
 
@@ -572,11 +574,13 @@ class PersonaStoreForgetTest {
 
         store.forgetAll(keep = setOf(a.id, b.id))
 
+        val handles = keys.personaKeyHandles()
+        val reopened = open().personas().map { it.id }
         assertAll(
             { assertNotNull(crash, "rig: the first wipe was cut short") },
             { assertEquals(listOf(a.id), store.personas().map { it.id }, "the persona the mark did not keep is not kept") },
-            { assertEquals(listOf(a.key.handle), keys.personaKeyHandles(), "nor its key") },
-            { assertEquals(listOf(a.id), open().personas().map { it.id }) },
+            { assertEquals(listOf(a.key.handle), handles, "nor its key") },
+            { assertEquals(listOf(a.id), reopened) },
         )
     }
 
