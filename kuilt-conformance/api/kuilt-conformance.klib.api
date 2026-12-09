@@ -771,6 +771,12 @@ abstract class us.tractat.kuilt.conformance/DeviceKeyStoreConformanceSuite : us.
     final fun aCorruptKeyIsReplacedNotFatal() // us.tractat.kuilt.conformance/DeviceKeyStoreConformanceSuite.aCorruptKeyIsReplacedNotFatal|aCorruptKeyIsReplacedNotFatal(){}[0]
 
     // Targets: [apple]
+    final fun aForgetKeepingAPersonaCutShortAndRunAgainEndsTheSame() // us.tractat.kuilt.conformance/DeviceKeyStoreConformanceSuite.aForgetKeepingAPersonaCutShortAndRunAgainEndsTheSame|aForgetKeepingAPersonaCutShortAndRunAgainEndsTheSame(){}[0]
+
+    // Targets: [apple]
+    final fun aForgetKeepingAPersonaOverUnreadableGrantsKeepsNoPass() // us.tractat.kuilt.conformance/DeviceKeyStoreConformanceSuite.aForgetKeepingAPersonaOverUnreadableGrantsKeepsNoPass|aForgetKeepingAPersonaOverUnreadableGrantsKeepsNoPass(){}[0]
+
+    // Targets: [apple]
     final fun aForgetRacingAFirstKeyLeavesTheStoreConsistent() // us.tractat.kuilt.conformance/DeviceKeyStoreConformanceSuite.aForgetRacingAFirstKeyLeavesTheStoreConsistent|aForgetRacingAFirstKeyLeavesTheStoreConsistent(){}[0]
 
     // Targets: [apple]
@@ -819,6 +825,9 @@ abstract class us.tractat.kuilt.conformance/DeviceKeyStoreConformanceSuite : us.
     final fun forgetGrantsErasesOnlyThePassesNamingThePersona() // us.tractat.kuilt.conformance/DeviceKeyStoreConformanceSuite.forgetGrantsErasesOnlyThePassesNamingThePersona|forgetGrantsErasesOnlyThePassesNamingThePersona(){}[0]
 
     // Targets: [apple]
+    final fun forgetKeepingAPersonaKeepsItsKeysAndPassesOnly() // us.tractat.kuilt.conformance/DeviceKeyStoreConformanceSuite.forgetKeepingAPersonaKeepsItsKeysAndPassesOnly|forgetKeepingAPersonaKeepsItsKeysAndPassesOnly(){}[0]
+
+    // Targets: [apple]
     final fun forgettingTwiceIsHarmless() // us.tractat.kuilt.conformance/DeviceKeyStoreConformanceSuite.forgettingTwiceIsHarmless|forgettingTwiceIsHarmless(){}[0]
 
     // Targets: [apple]
@@ -844,6 +853,12 @@ abstract class us.tractat.kuilt.conformance/DeviceKeyStoreConformanceSuite : us.
 
     // Targets: [wasmJs]
     final fun aCorruptKeyIsReplacedNotFatal(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/DeviceKeyStoreConformanceSuite.aCorruptKeyIsReplacedNotFatal|aCorruptKeyIsReplacedNotFatal(){}[0]
+
+    // Targets: [wasmJs]
+    final fun aForgetKeepingAPersonaCutShortAndRunAgainEndsTheSame(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/DeviceKeyStoreConformanceSuite.aForgetKeepingAPersonaCutShortAndRunAgainEndsTheSame|aForgetKeepingAPersonaCutShortAndRunAgainEndsTheSame(){}[0]
+
+    // Targets: [wasmJs]
+    final fun aForgetKeepingAPersonaOverUnreadableGrantsKeepsNoPass(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/DeviceKeyStoreConformanceSuite.aForgetKeepingAPersonaOverUnreadableGrantsKeepsNoPass|aForgetKeepingAPersonaOverUnreadableGrantsKeepsNoPass(){}[0]
 
     // Targets: [wasmJs]
     final fun aForgetRacingAFirstKeyLeavesTheStoreConsistent(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/DeviceKeyStoreConformanceSuite.aForgetRacingAFirstKeyLeavesTheStoreConsistent|aForgetRacingAFirstKeyLeavesTheStoreConsistent(){}[0]
@@ -892,6 +907,9 @@ abstract class us.tractat.kuilt.conformance/DeviceKeyStoreConformanceSuite : us.
 
     // Targets: [wasmJs]
     final fun forgetGrantsErasesOnlyThePassesNamingThePersona(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/DeviceKeyStoreConformanceSuite.forgetGrantsErasesOnlyThePassesNamingThePersona|forgetGrantsErasesOnlyThePassesNamingThePersona(){}[0]
+
+    // Targets: [wasmJs]
+    final fun forgetKeepingAPersonaKeepsItsKeysAndPassesOnly(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/DeviceKeyStoreConformanceSuite.forgetKeepingAPersonaKeepsItsKeysAndPassesOnly|forgetKeepingAPersonaKeepsItsKeysAndPassesOnly(){}[0]
 
     // Targets: [wasmJs]
     final fun forgettingTwiceIsHarmless(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/DeviceKeyStoreConformanceSuite.forgettingTwiceIsHarmless|forgettingTwiceIsHarmless(){}[0]

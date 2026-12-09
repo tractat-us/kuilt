@@ -78,7 +78,7 @@ abstract interface us.tractat.kuilt.identity/DeviceKeyStore : us.tractat.kuilt.i
         open fun <get-keyScheme>(): us.tractat.kuilt.identity/KeyScheme // us.tractat.kuilt.identity/DeviceKeyStore.keyScheme.<get-keyScheme>|<get-keyScheme>(){}[0]
 
     abstract suspend fun deviceKey(): us.tractat.kuilt.identity/DeviceKey // us.tractat.kuilt.identity/DeviceKeyStore.deviceKey|deviceKey(){}[0]
-    abstract suspend fun forget() // us.tractat.kuilt.identity/DeviceKeyStore.forget|forget(){}[0]
+    abstract suspend fun forget(kotlin.collections/Set<us.tractat.kuilt.identity/KeptPersona> = ...) // us.tractat.kuilt.identity/DeviceKeyStore.forget|forget(kotlin.collections.Set<us.tractat.kuilt.identity.KeptPersona>){}[0]
     abstract suspend fun forgetGrants(us.tractat.kuilt.identity/PersonaId, kotlin.collections/Set<us.tractat.kuilt.identity/DidKey>) // us.tractat.kuilt.identity/DeviceKeyStore.forgetGrants|forgetGrants(us.tractat.kuilt.identity.PersonaId;kotlin.collections.Set<us.tractat.kuilt.identity.DidKey>){}[0]
     abstract suspend fun grants(): kotlin.collections/List<us.tractat.kuilt.identity/Grant> // us.tractat.kuilt.identity/DeviceKeyStore.grants|grants(){}[0]
     abstract suspend fun keepGrant(us.tractat.kuilt.identity/Grant) // us.tractat.kuilt.identity/DeviceKeyStore.keepGrant|keepGrant(us.tractat.kuilt.identity.Grant){}[0]
@@ -1281,7 +1281,8 @@ final class us.tractat.kuilt.identity/InMemoryDeviceKeyStore : us.tractat.kuilt.
 
     final fun toString(): kotlin/String // us.tractat.kuilt.identity/InMemoryDeviceKeyStore.toString|toString(){}[0]
     final suspend fun deviceKey(): us.tractat.kuilt.identity/DeviceKey // us.tractat.kuilt.identity/InMemoryDeviceKeyStore.deviceKey|deviceKey(){}[0]
-    final suspend fun forget() // us.tractat.kuilt.identity/InMemoryDeviceKeyStore.forget|forget(){}[0]
+    final suspend fun forget(kotlin.collections/Set<us.tractat.kuilt.identity/KeptPersona>) // us.tractat.kuilt.identity/InMemoryDeviceKeyStore.forget|forget(kotlin.collections.Set<us.tractat.kuilt.identity.KeptPersona>){}[0]
+    final suspend fun forget(kotlin.collections/Set<us.tractat.kuilt.identity/KeptPersona>, us.tractat.kuilt.identity/DidKey) // us.tractat.kuilt.identity/InMemoryDeviceKeyStore.forget|forget(kotlin.collections.Set<us.tractat.kuilt.identity.KeptPersona>;us.tractat.kuilt.identity.DidKey){}[0]
     final suspend fun forgetGrants(us.tractat.kuilt.identity/PersonaId, kotlin.collections/Set<us.tractat.kuilt.identity/DidKey>) // us.tractat.kuilt.identity/InMemoryDeviceKeyStore.forgetGrants|forgetGrants(us.tractat.kuilt.identity.PersonaId;kotlin.collections.Set<us.tractat.kuilt.identity.DidKey>){}[0]
     final suspend fun forgetPersonaKey(us.tractat.kuilt.identity/PersonaKeyHandle) // us.tractat.kuilt.identity/InMemoryDeviceKeyStore.forgetPersonaKey|forgetPersonaKey(us.tractat.kuilt.identity.PersonaKeyHandle){}[0]
     final suspend fun grants(): kotlin.collections/List<us.tractat.kuilt.identity/Grant> // us.tractat.kuilt.identity/InMemoryDeviceKeyStore.grants|grants(){}[0]
@@ -1326,6 +1327,19 @@ final class us.tractat.kuilt.identity/Inception : us.tractat.kuilt.identity/Pers
 
         final suspend fun create(us.tractat.kuilt.identity/StatementSigner, us.tractat.kuilt.identity/PersonaSealingKey, kotlin.collections/List<us.tractat.kuilt.identity/CommittedKey>): us.tractat.kuilt.identity/Inception // us.tractat.kuilt.identity/Inception.Companion.create|create(us.tractat.kuilt.identity.StatementSigner;us.tractat.kuilt.identity.PersonaSealingKey;kotlin.collections.List<us.tractat.kuilt.identity.CommittedKey>){}[0]
     }
+}
+
+final class us.tractat.kuilt.identity/KeptPersona { // us.tractat.kuilt.identity/KeptPersona|null[0]
+    constructor <init>(us.tractat.kuilt.identity/PersonaId, kotlin.collections/Set<us.tractat.kuilt.identity/PersonaKeyHandle>, kotlin.collections/Set<us.tractat.kuilt.identity/DidKey>) // us.tractat.kuilt.identity/KeptPersona.<init>|<init>(us.tractat.kuilt.identity.PersonaId;kotlin.collections.Set<us.tractat.kuilt.identity.PersonaKeyHandle>;kotlin.collections.Set<us.tractat.kuilt.identity.DidKey>){}[0]
+
+    final val handles // us.tractat.kuilt.identity/KeptPersona.handles|{}handles[0]
+        final fun <get-handles>(): kotlin.collections/Set<us.tractat.kuilt.identity/PersonaKeyHandle> // us.tractat.kuilt.identity/KeptPersona.handles.<get-handles>|<get-handles>(){}[0]
+    final val keys // us.tractat.kuilt.identity/KeptPersona.keys|{}keys[0]
+        final fun <get-keys>(): kotlin.collections/Set<us.tractat.kuilt.identity/DidKey> // us.tractat.kuilt.identity/KeptPersona.keys.<get-keys>|<get-keys>(){}[0]
+    final val persona // us.tractat.kuilt.identity/KeptPersona.persona|{}persona[0]
+        final fun <get-persona>(): us.tractat.kuilt.identity/PersonaId // us.tractat.kuilt.identity/KeptPersona.persona.<get-persona>|<get-persona>(){}[0]
+
+    final fun toString(): kotlin/String // us.tractat.kuilt.identity/KeptPersona.toString|toString(){}[0]
 }
 
 final class us.tractat.kuilt.identity/PasskeyNotCommittedException : kotlin/IllegalArgumentException { // us.tractat.kuilt.identity/PasskeyNotCommittedException|null[0]
@@ -1476,7 +1490,7 @@ final class us.tractat.kuilt.identity/PersonaStore { // us.tractat.kuilt.identit
     final suspend fun endorse(us.tractat.kuilt.identity/PersonaId, us.tractat.kuilt.identity/PersonaDeviceKey, us.tractat.kuilt.identity/DidKey, us.tractat.kuilt.identity/PersonaSealingKey, us.tractat.kuilt.identity/DeviceRank): us.tractat.kuilt.identity/PersonaWrite<us.tractat.kuilt.identity/Endorsement> // us.tractat.kuilt.identity/PersonaStore.endorse|endorse(us.tractat.kuilt.identity.PersonaId;us.tractat.kuilt.identity.PersonaDeviceKey;us.tractat.kuilt.identity.DidKey;us.tractat.kuilt.identity.PersonaSealingKey;us.tractat.kuilt.identity.DeviceRank){}[0]
     final suspend fun endorseAsRecovery(us.tractat.kuilt.identity/PersonaId, us.tractat.kuilt.identity/StatementSigner, us.tractat.kuilt.identity/DidKey, us.tractat.kuilt.identity/PersonaSealingKey, us.tractat.kuilt.identity/DeviceRank): us.tractat.kuilt.identity/PersonaWrite<us.tractat.kuilt.identity/Endorsement> // us.tractat.kuilt.identity/PersonaStore.endorseAsRecovery|endorseAsRecovery(us.tractat.kuilt.identity.PersonaId;us.tractat.kuilt.identity.StatementSigner;us.tractat.kuilt.identity.DidKey;us.tractat.kuilt.identity.PersonaSealingKey;us.tractat.kuilt.identity.DeviceRank){}[0]
     final suspend fun forget(us.tractat.kuilt.identity/PersonaId) // us.tractat.kuilt.identity/PersonaStore.forget|forget(us.tractat.kuilt.identity.PersonaId){}[0]
-    final suspend fun forgetAll() // us.tractat.kuilt.identity/PersonaStore.forgetAll|forgetAll(){}[0]
+    final suspend fun forgetAll(kotlin.collections/Set<us.tractat.kuilt.identity/PersonaId> = ...) // us.tractat.kuilt.identity/PersonaStore.forgetAll|forgetAll(kotlin.collections.Set<us.tractat.kuilt.identity.PersonaId>){}[0]
     final suspend fun forgetPersonas() // us.tractat.kuilt.identity/PersonaStore.forgetPersonas|forgetPersonas(){}[0]
     final suspend fun merge(us.tractat.kuilt.identity/PersonaId, kotlin.collections/Collection<us.tractat.kuilt.identity/PersonaStatement>): us.tractat.kuilt.identity/PersonaMerge // us.tractat.kuilt.identity/PersonaStore.merge|merge(us.tractat.kuilt.identity.PersonaId;kotlin.collections.Collection<us.tractat.kuilt.identity.PersonaStatement>){}[0]
     final suspend fun mint(kotlin.random/Random, kotlin.collections/List<us.tractat.kuilt.identity/RecoveryKeySource> = ...): us.tractat.kuilt.identity/StoredPersona // us.tractat.kuilt.identity/PersonaStore.mint|mint(kotlin.random.Random;kotlin.collections.List<us.tractat.kuilt.identity.RecoveryKeySource>){}[0]
