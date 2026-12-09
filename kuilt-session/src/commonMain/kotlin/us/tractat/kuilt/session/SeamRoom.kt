@@ -491,8 +491,11 @@ public class SeamRoomFactory(
          *
          * A persona, or an ephemeral persona, derives its own id from its key on this device and from
          * [tag]: the same on every run, different in every room, and different for every persona. It
-         * starts `kp-`. [ActAs.Device] derives nothing, and this returns `null`: the room presents the
-         * id the app gave its loom, as [Rendezvous.selfId] means `null`.
+         * starts `kp-`. Over a hub link declared per hub
+         * ([us.tractat.kuilt.core.TransportCapability.derivedIdScope]), a stored persona's is one id
+         * for every room on that hub instead, and [tag] does not enter it. [ActAs.Device] derives
+         * nothing, and this returns `null`: the room presents the id the app gave its loom, as
+         * [Rendezvous.selfId] means `null`.
          *
          * When [loom] says its ids are keyed ([us.tractat.kuilt.core.TransportCapability.keyedPeerIds]),
          * as a hub link the app declared keyed does, the id is that `kp-` id as a label under the
@@ -524,6 +527,8 @@ public class SeamRoomFactory(
          * The peer id a room hosted with [pattern] over [loom], or an election lobby woven with it,
          * presents while acting as [actAs]: as the [Tag] form, over the pattern's session name and
          * room key, keyed as it is, and [instance] as there. [Pattern.maxPeers] does not enter it.
+         * Except over a hub link declared per hub, where a stored persona's id names the hub and not
+         * the pattern, as in the [Tag] form.
          *
          * @throws IllegalArgumentException as the [Tag] form, over those two names.
          */

@@ -13,6 +13,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.io.IOException
 import us.tractat.kuilt.core.DeliveryPolicy
+import us.tractat.kuilt.core.DerivedIdScope
 import us.tractat.kuilt.core.FabricAvailability
 import us.tractat.kuilt.core.Loom
 import us.tractat.kuilt.core.PeerId
@@ -62,6 +63,14 @@ import kotlin.random.Random
  * can tie to its other rooms, and a keyed hub refuses it; a caller can still pass a [KeyedPeerId]
  * of its own to the join.
  *
+ * **One id per persona per hub, declared by the app.** A room acting as a stored persona derives its
+ * id per room, so over a `MuxClientLoom` each such room rides a socket of its own. An app that names
+ * its hub here ([derivedIds] a [DerivedIdScope.PerHub] of the hub's URL) has every such room on that
+ * hub present one id, the persona's for this hub, so one link carries them all. The hub already
+ * links every room a link carries, and the roster already names the persona, so the shared id tells
+ * no one more. An ephemeral persona stays per room. The loom then dials only that hub, refusing any
+ * other URL before anything is sent.
+ *
  * **A dial goes only where its proof is made out to.** The weft's proof names the origin and path it
  * was signed for, and [weave] refuses, before the upgrade, an advertisement whose URL is any other:
  * otherwise a hostile advertisement would be handed a fresh proof for the real hub, on that hub's own
@@ -91,6 +100,10 @@ import kotlin.random.Random
  * @param policy delivery policy for each spoke seam's inbound spool.
  * @param keyedHub whether the hub this loom dials admits only ids keyed under the key a link proves,
  *   as one admitting by [keyed] does. Off by default; see "A keyed hub, declared by the app" above.
+ * @param derivedIds how far a persona's derived id reaches over this loom: [DerivedIdScope.PerRoom],
+ *   the default, or [DerivedIdScope.PerHub] naming this loom's hub by its URL. See "One id per
+ *   persona per hub" above.
+ * @throws IllegalArgumentException when [derivedIds] names a hub by no URL a proof could be made out to.
  * @see KtorMeshClientLoom the same spoke under one fixed peer id.
  * @sample us.tractat.kuilt.websocket.samplePersonaHubDial
  */
@@ -101,7 +114,10 @@ public class KtorHubLinkLoom(
     private val random: Random = Random.Default,
     private val policy: DeliveryPolicy = DeliveryPolicy.Reliable,
     private val keyedHub: Boolean = false,
+    derivedIds: DerivedIdScope = DerivedIdScope.PerRoom,
 ) : Loom {
+    private val derivedIdScope: DerivedIdScope = hubIdScope(derivedIds)
+
     /**
      * A relay and data link, available by construction, whose ids are keyed
      * ([TransportCapability.keyedPeerIds]) exactly when the app declared [keyedHub]. Then a room
@@ -114,6 +130,7 @@ public class KtorHubLinkLoom(
             roles = setOf(TransportRole.ServerRelay, TransportRole.Data),
             availability = FabricAvailability.Available,
             keyedPeerIds = keyedHub,
+            derivedIdScope = derivedIdScope,
         )
 
     /**
@@ -124,7 +141,8 @@ public class KtorHubLinkLoom(
      * @throws IllegalArgumentException if the tag is not a [WebSocketAdvertisement], the dial's proof
      *   names another origin or path than its URL, or the rendezvous chooses an id keyed under another
      *   key than the dial's own [HubDialContext.peerId] is keyed under, or the dial's id is not keyed
-     *   at all. Nothing is sent then.
+     *   at all, or the loom is declared per hub ([DerivedIdScope.PerHub]) and the URL is another hub.
+     *   Nothing is sent then.
      * @throws kotlinx.io.IOException when the link's transport cancelled the dial while the caller was
      *   still active, with that cancellation as its cause.
      */
@@ -139,6 +157,7 @@ public class KtorHubLinkLoom(
                 require(advertisement is WebSocketAdvertisement) {
                     "KtorHubLinkLoom only joins WebSocketAdvertisement, got ${advertisement::class}"
                 }
+                requireScopedHub(derivedIdScope, advertisement.url)
                 val dial = weft()
                 val chosen = rendezvous.selfId
                 if (chosen != null) requireOwnKey(chosen, dial)

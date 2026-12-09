@@ -76,9 +76,10 @@ public suspend fun sampleEphemeralRoom(
 /**
  * The peer id [persona] will present in the room [tag] names over [loom], the loom [factory] was built
  * with, read before the join so the app can configure with it (a log context, a seat keyed on it),
- * then the join that presents it. The id is the same after a restart, different in every room and for
- * every persona, and starts `kp-`, or, over a hub link whose ids are keyed, is that id as a label under
- * the persona's key. Acting as the device derives nothing: `derivedPeerId` returns `null`, and the
+ * then the join that presents it. The id is the same after a restart, different in every room (except
+ * over a hub link declared per hub, where it is one for every room on that hub) and for every persona,
+ * and starts `kp-`, or, over a hub link whose ids are keyed, is that id as a label under the persona's
+ * key. Acting as the device derives nothing: `derivedPeerId` returns `null`, and the
  * room keeps the loom's own id.
  */
 public suspend fun sampleDerivedPeerId(loom: Loom, factory: SeamRoomFactory, persona: ActAs.Persona, tag: Tag): Room {

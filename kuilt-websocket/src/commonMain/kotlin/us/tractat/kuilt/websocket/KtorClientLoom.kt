@@ -1,3 +1,5 @@
+@file:OptIn(ExperimentalVersionOverloading::class)
+
 package us.tractat.kuilt.websocket
 
 import io.ktor.client.HttpClient
@@ -5,6 +7,7 @@ import io.ktor.client.request.header
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import us.tractat.kuilt.core.DeliveryPolicy
+import us.tractat.kuilt.core.DerivedIdScope
 import us.tractat.kuilt.core.FabricAvailability
 import us.tractat.kuilt.core.Loom
 import us.tractat.kuilt.core.TransportCapability
@@ -74,6 +77,15 @@ import us.tractat.kuilt.core.freshPeerId
  *   the parameter arrived with #2686, and inserting it among the existing ones would silently
  *   re-bind any positional caller. [webSocketLoomJoin] is the surface that carries the #1430
  *   argument order; this constructor keeps its own older one and stays the DI/test surface.
+ * @param derivedIds how far a persona's derived id reaches over this loom. [DerivedIdScope.PerRoom],
+ *   the default, gives a room acting as a stored persona an id of its own, so under a `MuxClientLoom`
+ *   each such room rides its own socket. [DerivedIdScope.PerHub], naming the server this loom dials
+ *   by its URL, gives every such room on that server one id, the persona's for that server, so one
+ *   socket carries them all; the loom then dials no other URL. Declare it only for a server that
+ *   links the rooms a socket carries anyway, never for a player's own device. An ephemeral persona
+ *   stays per room whatever this says.
+ * @throws IllegalArgumentException when [derivedIds] names a server by no URL a proof could be made
+ *   out to.
  */
 public class KtorClientLoom(
     private val httpClient: HttpClient,
@@ -82,17 +94,22 @@ public class KtorClientLoom(
     private val weft: Weft<WebSocketDialContext> = { WebSocketDialContext() },
     private val connectivity: ConnectivityObserver = UnobservedConnectivity,
     private val policy: DeliveryPolicy = DeliveryPolicy.Reliable,
+    @IntroducedAt("0.7.9") derivedIds: DerivedIdScope = DerivedIdScope.PerRoom,
 ) : Loom {
+    private val derivedIdScope: DerivedIdScope = hubIdScope(derivedIds)
+
     /**
      * The **pre-connect** report, deliberately unchanged by #1725: it answers "can this fabric be
      * attempted on this runtime" — a Ktor WebSocket client exists on every target — not "is the
      * device's path up right now", which is the live per-session [Seam.capability]'s job. Keeping
      * the two apart is the #1712 distinction; [connectivity] therefore feeds the seam, not this.
+     * It carries the scope the app declared ([derivedIds]).
      */
     override fun capability(): TransportCapability =
         TransportCapability(
             roles = RELAY_ROLES,
             availability = FabricAvailability.Available,
+            derivedIdScope = derivedIdScope,
         )
 
     /**
@@ -117,6 +134,7 @@ public class KtorClientLoom(
                 require(advertisement is WebSocketAdvertisement) {
                     "KtorClientLoom only joins WebSocketAdvertisement, got ${advertisement::class}"
                 }
+                requireScopedHub(derivedIdScope, advertisement.url)
                 val selfId = rendezvous.selfId ?: selfPeerId
                 val dialContext = weft()
                 val urlWithPeer = dialContext.dialUrl(advertisement.url, selfId)

@@ -7,6 +7,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.withContext
 import us.tractat.kuilt.core.CloseReason
 import us.tractat.kuilt.core.DeliveryPolicy
+import us.tractat.kuilt.core.DerivedIdScope
 import us.tractat.kuilt.core.FabricAvailability
 import us.tractat.kuilt.core.Loom
 import us.tractat.kuilt.core.PeerId
@@ -148,7 +149,16 @@ public class CompositeLoom(
         }
         // Keyed when any ply is: a ply weaves as `<composite id>.<ply id>` (plyPeerId), which stays
         // keyed under the composite's key, and a ply that does not key ids takes a keyed id as any other.
-        return TransportCapability(roles, availability, keyedPeerIds = caps.any { it.keyedPeerIds })
+        // Always per room, whatever the plies say. The ply set changes while a room is live, and a ply
+        // attached later (CompositeSeam.attachDesiredPly) weaves with the room's chosen id, so a LAN ply
+        // joining a composite that read per hub would show players in two rooms one id. No fold over
+        // the plies of this instant can promise what the plies of a later one will be.
+        return TransportCapability(
+            roles,
+            availability,
+            keyedPeerIds = caps.any { it.keyedPeerIds },
+            derivedIdScope = DerivedIdScope.PerRoom,
+        )
     }
 }
 

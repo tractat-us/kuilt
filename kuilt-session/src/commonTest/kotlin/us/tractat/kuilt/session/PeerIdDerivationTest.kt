@@ -6,6 +6,7 @@
 package us.tractat.kuilt.session
 
 import kotlinx.coroutines.test.runTest
+import us.tractat.kuilt.core.DerivedIdScope
 import us.tractat.kuilt.core.InMemoryLoom
 import us.tractat.kuilt.core.InMemoryTag
 import us.tractat.kuilt.core.Pattern
@@ -173,6 +174,78 @@ class PeerIdDerivationTest {
             },
             { assertTrue('/' !in derived, "a derived id is never split by the separator") },
             { assertNull(PeerIdDerivation.of(ActAs.Device, tag, keyed, null), "the device derives nothing on a keyed loom either") },
+        )
+    }
+
+    /**
+     * A hub's bytes (#4283): a leading `03`, never a room's `01` or `02`, the hub's name as a counted
+     * field, and an instance behind a present byte as for a room.
+     */
+    @Test
+    fun hubGoldenVectors() {
+        assertAll(
+            { assertEquals("03" + "0005" + "6875622d31", PeerIdDerivation.dialled(DerivedIdScope.PerHub("hub-1"), null).toHexString()) },
+            {
+                assertEquals(
+                    "03" + "0014" + "7773733a2f2f6875622e6578616d706c652f7773",
+                    PeerIdDerivation.dialled(DerivedIdScope.PerHub("wss://hub.example/ws"), null).toHexString(),
+                )
+            },
+            {
+                assertEquals(
+                    "03" + "0005" + "6875622d31" + "01" + "0005" + "7461622d32",
+                    PeerIdDerivation.dialled(DerivedIdScope.PerHub("hub-1"), "tab-2").toHexString(),
+                )
+            },
+        )
+    }
+
+    /**
+     * Over a loom whose derived ids are per hub, a stored persona presents one id in every room on the
+     * hub, the identity module's id over the hub's bytes; two personas present two, and one persona on
+     * two hubs presents two. An ephemeral persona stays per room and the device derives nothing.
+     */
+    @Test
+    fun overAPerHubLoomAStoredPersonaPresentsOneIdPerHub() = runTest {
+        val store = fakeKeyStore(93)
+        val personas = PersonaStore.open(InMemoryDurableStore(), store, store.keyScheme)
+        val me = ActAs.Persona(personas.mint(Random(1)), personas)
+        val other = ActAs.Persona(personas.mint(Random(2)), personas)
+        val scheme = store.keyScheme
+        val ephemeral = ActAs.Ephemeral(EphemeralPersona.mint(Random(3), scheme) { PersonaSealingKey(scheme.generate().id.compressedPoint()) })
+        val hub1 = PerHubLoom(InMemoryLoom(), "hub-1")
+        val hub2 = PerHubLoom(InMemoryLoom(), "hub-2")
+        val tableA = InMemoryTag("table-a", "host-1")
+        val tableB = InMemoryTag("table-b", "host-2")
+        val onHub1 = PeerId(derivedPeerIdValue(me.persona.key.id, PeerIdDerivation.dialled(DerivedIdScope.PerHub("hub-1"), null)))
+
+        assertAll(
+            { assertEquals(onHub1, PeerIdDerivation.of(me, tableA, hub1, null), "the id over the hub's bytes") },
+            { assertEquals(onHub1, PeerIdDerivation.of(me, tableB, hub1, null), "the same id in another room on the hub") },
+            { assertEquals(onHub1, PeerIdDerivation.of(me, Pattern("table-c"), hub1, null), "and in a room it hosts there") },
+            { assertNotEquals(PeerIdDerivation.of(me, tableA, plain, null), PeerIdDerivation.of(me, tableB, plain, null), "rig: per room on a plain loom") },
+            { assertNotEquals(onHub1, PeerIdDerivation.of(other, tableA, hub1, null), "two personas, two ids on one hub") },
+            { assertNotEquals(onHub1, PeerIdDerivation.of(me, tableA, hub2, null), "one persona, two hubs, two ids") },
+            { assertNotEquals(PeerIdDerivation.of(me, tableA, hub1, "tab-1"), PeerIdDerivation.of(me, tableA, hub1, "tab-2"), "two instances, two ids on one hub") },
+            { assertEquals(PeerIdDerivation.of(ephemeral, tableA, plain, null), PeerIdDerivation.of(ephemeral, tableA, hub1, null), "an ephemeral persona stays per room") },
+            { assertNotEquals(PeerIdDerivation.of(ephemeral, tableA, hub1, null), PeerIdDerivation.of(ephemeral, tableB, hub1, null), "two ephemeral rooms never share an id") },
+            { assertNull(PeerIdDerivation.of(ActAs.Device, tableA, hub1, null), "the device keeps its loom's id") },
+        )
+    }
+
+    /** A keyed hub declared per hub keys the per-hub id under the persona's key, the same in every room. */
+    @Test
+    fun overAKeyedPerHubLoomThePerHubIdIsALabelUnderThePersonasKey() = runTest {
+        val store = fakeKeyStore(94)
+        val personas = PersonaStore.open(InMemoryDurableStore(), store, store.keyScheme)
+        val me = ActAs.Persona(personas.mint(Random(1)), personas)
+        val hub = PerHubLoom(InMemoryLoom(), "hub-1", keyed = true)
+        val label = derivedPeerIdValue(me.persona.key.id, PeerIdDerivation.dialled(DerivedIdScope.PerHub("hub-1"), null))
+        val expected = PeerId(me.persona.key.id.value + "/" + label)
+
+        assertAll(
+            { assertEquals(expected, PeerIdDerivation.of(me, InMemoryTag("table-a", "h"), hub, null)) },
+            { assertEquals(expected, PeerIdDerivation.of(me, InMemoryTag("table-b", "h"), hub, null)) },
         )
     }
 }

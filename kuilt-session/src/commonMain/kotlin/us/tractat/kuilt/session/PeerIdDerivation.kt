@@ -1,5 +1,6 @@
 package us.tractat.kuilt.session
 
+import us.tractat.kuilt.core.DerivedIdScope
 import us.tractat.kuilt.core.Loom
 import us.tractat.kuilt.core.Pattern
 import us.tractat.kuilt.core.PeerId
@@ -26,7 +27,7 @@ import us.tractat.kuilt.identity.requireSignableText
  * hub link the app declared keyed, reaches a hub that admits an id only under the key the link
  * proved. There the room presents the derived id as a label under the same key it is derived from:
  * `<did:key>/kp-…`, the form `KeyedPeerId` writes. That key is the one a dial as the persona proves,
- * so the hub admits it. It is not free: the label differs in every room, but the key does not, and
+ * so the hub admits it. It is not free: the label differs in every room (or, per hub, is one), but the key does not, and
  * on a mesh hub every spoke sees every other spoke's id, so one persona's rooms on that hub are
  * visibly one key's. That is why the loom says so only when the app declares it. A `kp-` id is
  * base58 and never contains the separator, so it is always a label.
@@ -49,6 +50,26 @@ import us.tractat.kuilt.identity.requireSignableText
  * persona one id in both. The cost is that a fabric whose peer key changes between browses, such as
  * Nearby's endpoint id, gives a new id on each.
  *
+ * ## Over a loom whose ids are per hub
+ *
+ * A loom that says its derived ids reach every room on one hub
+ * ([us.tractat.kuilt.core.TransportCapability.derivedIdScope] is [DerivedIdScope.PerHub]), a hub
+ * link the app declared so, gives a stored persona ([ActAs.Persona]) one id on that hub: the
+ * derivation runs over the hub's name in place of the room's bytes (#4283). Every room the persona
+ * joins or hosts there presents that id, so a `MuxClientLoom` carries them all on one link, and two
+ * hubs give two ids. The key is still the persona's own, so two personas never share an id.
+ *
+ * Only a stored persona. An ephemeral one ([ActAs.Ephemeral]) derives per room on every loom, since
+ * anonymous play rests on no two of its rooms sharing an id; the device ([ActAs.Device]) derives
+ * nothing. A peer fabric never says per hub, so on one a stored persona stays per room too.
+ *
+ * ```
+ * hub:  03 ‖ hub
+ * ```
+ *
+ * The leading byte differs from a room's, so no hub's bytes are a room's. A keyed hub keys the
+ * per-hub id as it keys any other: `<did:key>/kp-…`.
+ *
  * ## The instance
  *
  * Two processes that share one `DeviceKeyStore`, such as two browser tabs on one origin, hold one
@@ -57,8 +78,8 @@ import us.tractat.kuilt.identity.requireSignableText
  * name after the room's bytes, behind a present byte; a factory given none adds nothing:
  *
  * ```
- * no instance:  pattern or tag, as above
- * instance:     pattern or tag ‖ 01 ‖ instance
+ * no instance:  pattern, tag or hub, as above
+ * instance:     pattern, tag or hub ‖ 01 ‖ instance
  * ```
  *
  * So a factory given no instance derives the id it derived before instances existed, byte for byte.
@@ -82,11 +103,21 @@ internal object PeerIdDerivation {
      * would be a wrong id that compiles.
      */
     fun of(actAs: ActAs, pattern: Pattern, loom: Loom, instance: String?): PeerId? =
-        keyOf(actAs)?.let { presented(it, dialled(pattern, instance), loom) }
+        keyOf(actAs)?.let { presented(it, perHub(actAs, loom, instance) ?: dialled(pattern, instance), loom) }
 
     /** The id a room joined through [tag] over [loom] presents, acting as [actAs], from a factory given [instance]. */
     fun of(actAs: ActAs, tag: Tag, loom: Loom, instance: String?): PeerId? =
-        keyOf(actAs)?.let { presented(it, dialled(tag, instance), loom) }
+        keyOf(actAs)?.let { presented(it, perHub(actAs, loom, instance) ?: dialled(tag, instance), loom) }
+
+    /**
+     * The hub's bytes when [actAs] is a stored persona and [loom] says its derived ids are per hub, and
+     * otherwise `null`, for the room's own bytes. An ephemeral persona is never per hub.
+     */
+    private fun perHub(actAs: ActAs, loom: Loom, instance: String?): ByteArray? {
+        if (actAs !is ActAs.Persona) return null
+        val scope = loom.capability().derivedIdScope as? DerivedIdScope.PerHub ?: return null
+        return dialled(scope, instance)
+    }
 
     /**
      * Refuses an instance name: an empty one, since a caller that meant no name passes `null`, and one
@@ -108,6 +139,9 @@ internal object PeerIdDerivation {
 
     fun dialled(tag: Tag, instance: String?): ByteArray =
         byteArrayOf(JOINED) + field(tag.sessionName) + field(tag.peerKey) + optional(tag.roomKey) + trailer(instance)
+
+    fun dialled(hub: DerivedIdScope.PerHub, instance: String?): ByteArray =
+        byteArrayOf(HUB) + field(hub.hub) + trailer(instance)
 
     /** Nothing for no instance, so an id derived without one is the id derived before instances existed. */
     private fun trailer(instance: String?): ByteArray {
@@ -133,6 +167,7 @@ internal object PeerIdDerivation {
 
     private const val HOSTED: Byte = 0x01
     private const val JOINED: Byte = 0x02
+    private const val HUB: Byte = 0x03
     private const val ABSENT: Byte = 0x00
     private const val PRESENT: Byte = 0x01
     private const val MAX_FIELD = 0xFFFF

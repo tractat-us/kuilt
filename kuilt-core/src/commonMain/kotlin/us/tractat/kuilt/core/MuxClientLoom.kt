@@ -47,7 +47,9 @@ import kotlinx.coroutines.withContext
  * one room as two personas, or two rooms as one persona each, must not show the far side one
  * socket carrying both, or the ids it chose to keep apart are joined at the transport. A persona's
  * peer id is derived per room, so for personas this means **one socket per room**: the sharing this
- * loom exists for applies only to the sessions woven as one identity.
+ * loom exists for applies only to the sessions woven as one identity. Over a hub link the app
+ * declared per hub ([TransportCapability.derivedIdScope]), a stored persona derives one id for
+ * every room on that hub, so its rooms there share one socket.
  *
  * A chosen identity's base lives as long as its channels: closing the last channel woven as that
  * identity closes its base, so a room left leaves no socket behind. The identity a weave gets when

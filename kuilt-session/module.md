@@ -106,7 +106,8 @@ return factory.join(tag, memberName = "Guest")
 arrive under, and everyone else in the room sees it. A room acting as a persona works out its own
 from the persona's key and the room it dials. It is the same every time Sam comes back to that room,
 after a restart too, and different in every other room and for each of her personas, so it never
-ties "Sam at the chess club" to Sam at home. It starts `kp-`. An app can read it before the
+ties "Sam at the chess club" to Sam at home. That holds except over a hub link declared per hub,
+where all of her rooms on that hub share one id. It starts `kp-`. An app can read it before the
 join, from the loom alone, to put it in a log line or key something on it:
 
 <!-- verbatim from kuilt-session/src/commonSamples/kotlin/us/tractat/kuilt/session/ActAsSamples.kt#sampleDerivedPeerId -->
@@ -129,7 +130,8 @@ host reads its own with `SeamHostRoomFactory.derivedPeerId(actAs, pattern, loom)
 host acting as a persona tells its clients that id, `KtorRoomHost.advertisedPeerId`, since a client
 signs the id it was told into its proof. Every fabric presents the derived id. The room it dials is the session name, peer
 key and room key of the tag or pattern, never a hub's address, so two hubs that name a room alike
-give one persona the same id at both. An id the caller passes to `join(tag, memberName, peerId)` is
+give one persona the same id at both. The exception is a hub link declared per hub: there a stored
+persona's id names that hub and no room, so each hub gets its own. An id the caller passes to `join(tag, memberName, peerId)` is
 presented as given, ahead of the derived one, and reused under two personas it ties them together.
 
 **On a hub that checks keys, when the app says so.** Some hubs, such as a server relaying many
