@@ -117,10 +117,12 @@ class PersonaStoreOverlappingForgetsTest {
         store.forgetAll(keep = setOf(a.id, b.id))
 
         val live = keys.personaKeyHandles().toSet()
+        val held = store.personas().map { it.id }.toSet()
+        val reopened = open().personas().map { it.id }.toSet()
         assertAll(
             { assertTrue(b.id.value in refused?.message.orEmpty(), "the later forgetAll is refused, naming what the standing one keeps: $refused") },
-            { assertEquals(setOf(a.id, b.id), store.personas().map { it.id }.toSet(), "both kept personas are held") },
-            { assertEquals(setOf(a.id, b.id), open().personas().map { it.id }.toSet(), "and after a reopen") },
+            { assertEquals(setOf(a.id, b.id), held, "both kept personas are held") },
+            { assertEquals(setOf(a.id, b.id), reopened, "and after a reopen") },
             { assertEquals(setOf(a.key.handle, b.key.handle), live, "with their keys") },
         )
     }

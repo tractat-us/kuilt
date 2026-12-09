@@ -601,6 +601,10 @@ class PersonaStoreForgetTest {
         val finished = if (byReopening) open() else store.also { it.forgetAll(keep = setOf(a.id)) }
         val how = if (byReopening) "a reopen" else "forgetAll with the same keep"
         val finishes = "forgetAll(keep = {${a.id.value}})"
+        val held = finished.personas().map { it.id }
+        val handles = keys.personaKeyHandles()
+        val grants = keys.grants()
+        val reopened = open().personas().map { it.id }
         assertAll(
             { assertNotNull(crash, "rig: the wipe was cut short") },
             { assertTrue(finishes in keepingNothing?.message.orEmpty(), "forgetAll() is refused, naming the kept persona: $keepingNothing") },
@@ -611,10 +615,10 @@ class PersonaStoreForgetTest {
             { assertTrue(toA in grantsAfterRefusals, "and its pass") },
             { assertContentEquals(mark, markAfterRefusals, "and the mark is as it was") },
             { assertNotNull(graphAfterRefusals, "and its graph") },
-            { assertEquals(listOf(a.id), finished.personas().map { it.id }, "$how finishes the wipe, keeping the persona") },
-            { assertEquals(listOf(a.key.handle), keys.personaKeyHandles(), "$how erases every other key") },
-            { assertEquals(listOf(toA), keys.grants(), "$how erases every other pass") },
-            { assertEquals(listOf(a.id), open().personas().map { it.id }, "$how lifts the mark") },
+            { assertEquals(listOf(a.id), held, "$how finishes the wipe, keeping the persona") },
+            { assertEquals(listOf(a.key.handle), handles, "$how erases every other key") },
+            { assertEquals(listOf(toA), grants, "$how erases every other pass") },
+            { assertEquals(listOf(a.id), reopened, "$how lifts the mark") },
         )
     }
 
