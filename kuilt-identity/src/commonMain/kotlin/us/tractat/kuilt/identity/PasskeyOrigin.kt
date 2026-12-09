@@ -68,7 +68,7 @@ internal value class PasskeyOrigin(val value: String) {
             } catch (_: IllegalArgumentException) {
                 return null
             }
-            // Re-encoding refuses a last character with stray low bits, which decodes to the same bytes.
+            // The decoder already refuses stray low bits in the last character; re-encoding keeps one spelling per hash without leaning on it.
             return bytes.takeIf { it.size == CERTIFICATE_HASH_SIZE && HASH_BASE64.encode(it) == hash }
         }
     }
