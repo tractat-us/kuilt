@@ -70,7 +70,8 @@ internal object KeyAdmission {
 
     /**
      * Refuses a host whose [HostAdmission.personas] checks signatures in another scheme than its
-     * device's [scheme], for an entry point to call before it opens a seam. Such a cache refuses every
+     * device's [scheme], or accepts other passkey origins ([KeyScheme.passkeyOrigins]), for an entry
+     * point to call before it opens a seam. Such a cache refuses every
      * statement a joiner signs, so it would cache nothing and refuse no revoked device, silently; and a
      * refusal after the seam is open would leave the seam behind.
      *
@@ -78,8 +79,9 @@ internal object KeyAdmission {
      */
     fun requirePersonaScheme(admission: HostAdmission?, scheme: KeyScheme) {
         require(admission?.personas?.checksSignaturesLike(scheme) != false) {
-            "HostAdmission.personas checks signatures in another key scheme than this room's device ($scheme): " +
-                "build it with that scheme, as PersonaCache.inMemory(bound, scheme) or PersonaCache.open(store, bound, scheme)"
+            "HostAdmission.personas checks signatures in another key scheme, or accepts other passkey origins, than this " +
+                "room's device ($scheme): build it from the room's key store, as PersonaCache.inMemory(bound, keys) or " +
+                "PersonaCache.open(store, bound, keys)"
         }
     }
 

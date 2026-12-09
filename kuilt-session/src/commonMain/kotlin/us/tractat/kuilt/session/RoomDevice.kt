@@ -8,6 +8,7 @@ import us.tractat.kuilt.identity.KeyScheme
 import us.tractat.kuilt.identity.PersonaGraph
 import us.tractat.kuilt.identity.PersonaId
 import us.tractat.kuilt.identity.proofFor
+import us.tractat.kuilt.identity.signsLike
 import us.tractat.kuilt.session.admit.KeyAdmission
 
 private val logger = KotlinLogging.logger("us.tractat.kuilt.session.RoomDevice")
@@ -96,13 +97,14 @@ internal class RoomDevice private constructor(
          * persona's was made with it, so neither reads a key from [store].
          *
          * @throws IllegalArgumentException for an [ActAs.Ephemeral] minted in another key scheme than
-         *   [store]'s: the room would sign in one scheme and check in another.
+         *   [store]'s: the room would sign in one scheme and check in another. The passkey origins
+         *   [store] lists do not count here: an ephemeral key signs no passkey assertion.
          */
         suspend fun of(store: DeviceKeyStore, actAs: ActAs): RoomDevice = when (actAs) {
             ActAs.Device -> RoomDevice(RoomPasses.Kept(store), store.deviceKey(), store.keyScheme, actAs)
             is ActAs.Persona -> RoomDevice(RoomPasses.Kept(store), actAs.persona.key, store.keyScheme, actAs)
             is ActAs.Ephemeral -> {
-                require(actAs.persona.keyScheme::class == store.keyScheme::class) {
+                require(actAs.persona.keyScheme.signsLike(store.keyScheme)) {
                     "ActAs.Ephemeral: ${actAs.persona.id.value} was minted in ${actAs.persona.keyScheme}, " +
                         "and this room's key store signs and checks in ${store.keyScheme}"
                 }
