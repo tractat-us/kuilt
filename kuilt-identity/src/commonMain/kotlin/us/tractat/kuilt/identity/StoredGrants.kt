@@ -63,7 +63,7 @@ internal object StoredGrants {
          * [keeping] and [forgetting], it carries no pass this build cannot read: what such a pass names
          * cannot be read, so it could name the device key being erased, and it goes.
          */
-        fun keptThrough(keep: Set<KeptPersona>, deviceKey: ErasedDeviceKey): Record = Record(grants.keptThrough(keep, deviceKey), unread)
+        fun keptThrough(keep: Set<KeptPersona>, deviceKey: ErasedDeviceKey): Record = Record(grants.keptThrough(keep, deviceKey), emptyList())
 
         /** Whether the record holds no pass, readable or not: a store deletes it rather than write it. */
         val isEmpty: Boolean get() = grants.isEmpty() && unread.isEmpty()
