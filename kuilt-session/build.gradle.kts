@@ -94,6 +94,9 @@ kotlin {
             implementation(project(":kuilt-crdt"))
             implementation(project(":kuilt-quilter"))
             implementation(libs.kotlinx.coroutines.test)
+            // SHA-256 for a fake passkey's assertion, which hashes the rpId and the client data as a
+            // real authenticator does (#4291). Plain Kotlin on every target, so no WebCrypto wait.
+            implementation(libs.kotlincrypto.hash.sha2)
         }
         // SLF4J backend for kotlin-logging on the JVM + Android unit-test variants.
         // SeamReplicator (consumed here via RoomReplicator / Room.channel) initialises a
