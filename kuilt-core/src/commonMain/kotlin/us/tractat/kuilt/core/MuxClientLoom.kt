@@ -43,13 +43,17 @@ import kotlinx.coroutines.withContext
  * [Rendezvous.selfId] set to it, and later weaves as that identity share it. A weave that chooses
  * no id runs as [baseRendezvous]'s own identity, the id it chooses or else the base loom's.
  *
- * So two identities never share a link. That is the point rather than the cost: a device joining
- * one room as two personas, or two rooms as one persona each, must not show the far side one
- * socket carrying both, or the ids it chose to keep apart are joined at the transport. A persona's
- * peer id is derived per room, so for personas this means **one socket per room**: the sharing this
- * loom exists for applies only to the sessions woven as one identity. Over a hub link the app
- * declared per hub ([TransportCapability.derivedIdScope]), a stored persona derives one id for
- * every room on that hub, so its rooms there share one socket.
+ * So two identities never share a link, and each channel presents the id its weave chose. What that
+ * protects is the id and nothing more. Two personas joining one room from one device present two
+ * ids, not one socket's id twice. Two rooms under two fresh ephemeral personas, an anonymous table
+ * each, present ids that share nothing, which is why each such table costs a socket of its own. It
+ * does not hide one stored persona's rooms from each other: every roster names that persona, its key
+ * and its device id to co-players however many sockets carry them, and a hub server sees every socket
+ * a device opens. Who can link what is decided in the anonymous-play record,
+ * `docs/architecture/personas.md`. A persona's peer id is derived per room, so for personas this
+ * means **one socket per room**: the sharing this loom exists for applies only to the sessions woven
+ * as one identity. Over a hub link the app declared per hub ([TransportCapability.derivedIdScope]),
+ * a stored persona derives one id for every room on that hub, so its rooms there share one socket.
  *
  * A chosen identity's base lives as long as its channels: closing the last channel woven as that
  * identity closes its base, so a room left leaves no socket behind. The identity a weave gets when

@@ -18,10 +18,13 @@ import kotlin.time.Instant
  * joiner side: a joiner has no fabric attestation of the host's principal. That is about the
  * principal only — the host's [key] is proved to a joiner, as below.
  *
- * [key] is the member's device key: one per device, from its
- * [DeviceKeyStore][us.tractat.kuilt.identity.DeviceKeyStore], the same across every room and peer
- * id that device ever has, so an app can recognise a device again by it. On the host it is the key
- * the member named in its `Hello`; on a joiner it is the key the host's `Welcome` carried.
+ * [key] is the key the member signed its admission with. Joined as the device, it is the device key
+ * from its [DeviceKeyStore][us.tractat.kuilt.identity.DeviceKeyStore]; joined as a stored persona,
+ * it is that persona's key on that device ([StoredPersona.key][us.tractat.kuilt.identity.StoredPersona.key]);
+ * joined as an [ActAs.Ephemeral], it is a fresh in-memory key. The first two are the same in every
+ * room and under every peer id, so an app can recognise a device, or a persona on a device, again by
+ * it. On the host it is the key the member named in its `Hello`; on a joiner it is the key the
+ * host's `Welcome` carried.
  *
  * **What is proved, and by whom (#3211).** The host admits a joiner only once it has signed a proof
  * under the key its `Hello` named, so on the host every member's key is **verified**. On a joiner the
@@ -53,6 +56,18 @@ import kotlin.time.Instant
  * persona, and a key can be replaced, so merge a player's rows across rooms on `persona ?: key`. A
  * host acting as a persona proves it in the `Welcome` it signs, and a joiner's roster then names it.
  *
+ * **What links one persona's rooms.** A device acting as one stored persona shows every room it
+ * joins the same three values, and each host names them to every member there: [persona], [key] (the
+ * persona's key on that device) and [MemberIdentity.deviceId] (the persona's
+ * [StoredPersona.localDeviceId][us.tractat.kuilt.identity.StoredPersona.localDeviceId]). So anyone
+ * who sits in two of its rooms can tell they hold one persona, whatever [id] each room shows: a peer
+ * id derived per room hides none of the three, and over a hub link declared per hub the id is the
+ * same in all its rooms there too. That is by design, and it is what the `persona ?: key` merge above
+ * relies on. Two personas share none of the three, so they can't be linked to each other this way.
+ * Rooms that must not be linked to each other need a fresh [ActAs.Ephemeral] each: a new persona and
+ * key, and no device id. The anonymous-play decision record, `docs/architecture/personas.md`, says
+ * who can link what.
+ *
  * @sample us.tractat.kuilt.session.samplePeopleInRoom
  */
 public data class Member(
@@ -75,7 +90,8 @@ public data class Member(
  * as the device sends the app's own id, read from the factory's required provider
  * (#3868). A room acting as a persona sends the persona's
  * [us.tractat.kuilt.identity.StoredPersona.localDeviceId] instead, random per persona, so one device
- * shows a different id under each persona (personas Decided 16). That keeps personas apart only at
+ * shows a different id under each persona (personas Decided 16), and one persona shows the same id in
+ * every room it joins, which links those rooms ([Member]). That keeps personas apart only at
  * kuilt's layer: an app that puts one id of its own for the device in its own frames, tokens or seat
  * keys links its personas above kuilt, whatever this field says. Such an app reads the persona's
  * `localDeviceId` instead. The joiner's key signs [deviceId] into the
