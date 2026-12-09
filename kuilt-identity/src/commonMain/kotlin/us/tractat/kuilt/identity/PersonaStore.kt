@@ -1566,8 +1566,11 @@ public class PersonaStore private constructor(
          * @throws IllegalStateException under a mark keeping a persona [keep] does not name.
          */
         fun wipingKeeping(keep: Set<PersonaId>): State {
+            if (wiping) {
+                check(keep.containsAll(entries.keys)) { "a forgetAll keeping other personas is under way: ${standingForget()}" }
+                return this
+            }
             val kept = entries.filter { (persona, entry) -> persona in keep && !entry.forgetting }
-            if (wiping && kept.size == entries.size) return this
             val handles = kept.values.flatMap { it.handles }.toSet()
             return State(kept, keys.filterKeys { it in handles }, emptyMap(), wiping = true)
         }
