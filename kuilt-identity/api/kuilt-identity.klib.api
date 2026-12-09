@@ -764,6 +764,24 @@ sealed interface us.tractat.kuilt.identity/RetirementOutcome { // us.tractat.kui
     }
 }
 
+sealed interface us.tractat.kuilt.identity/RevocationOutcome { // us.tractat.kuilt.identity/RevocationOutcome|null[0]
+    final class Refused : us.tractat.kuilt.identity/RevocationOutcome { // us.tractat.kuilt.identity/RevocationOutcome.Refused|null[0]
+        final val reason // us.tractat.kuilt.identity/RevocationOutcome.Refused.reason|{}reason[0]
+            final fun <get-reason>(): kotlin/String // us.tractat.kuilt.identity/RevocationOutcome.Refused.reason.<get-reason>|<get-reason>(){}[0]
+
+        final fun toString(): kotlin/String // us.tractat.kuilt.identity/RevocationOutcome.Refused.toString|toString(){}[0]
+    }
+
+    final class Revoked : us.tractat.kuilt.identity/RevocationOutcome { // us.tractat.kuilt.identity/RevocationOutcome.Revoked|null[0]
+        final val hostsToTell // us.tractat.kuilt.identity/RevocationOutcome.Revoked.hostsToTell|{}hostsToTell[0]
+            final fun <get-hostsToTell>(): kotlin.collections/List<us.tractat.kuilt.identity/GrantAuthority> // us.tractat.kuilt.identity/RevocationOutcome.Revoked.hostsToTell.<get-hostsToTell>|<get-hostsToTell>(){}[0]
+        final val revocation // us.tractat.kuilt.identity/RevocationOutcome.Revoked.revocation|{}revocation[0]
+            final fun <get-revocation>(): us.tractat.kuilt.identity/Revocation // us.tractat.kuilt.identity/RevocationOutcome.Revoked.revocation.<get-revocation>|<get-revocation>(){}[0]
+
+        final fun toString(): kotlin/String // us.tractat.kuilt.identity/RevocationOutcome.Revoked.toString|toString(){}[0]
+    }
+}
+
 sealed interface us.tractat.kuilt.identity/StatementDecoding { // us.tractat.kuilt.identity/StatementDecoding|null[0]
     final class Decoded : us.tractat.kuilt.identity/StatementDecoding { // us.tractat.kuilt.identity/StatementDecoding.Decoded|null[0]
         final val statement // us.tractat.kuilt.identity/StatementDecoding.Decoded.statement|{}statement[0]
@@ -1463,9 +1481,9 @@ final class us.tractat.kuilt.identity/PersonaStore { // us.tractat.kuilt.identit
     final suspend fun recordRecovery(us.tractat.kuilt.identity/PersonaId, us.tractat.kuilt.identity/RecordedRecovery) // us.tractat.kuilt.identity/PersonaStore.recordRecovery|recordRecovery(us.tractat.kuilt.identity.PersonaId;us.tractat.kuilt.identity.RecordedRecovery){}[0]
     final suspend fun retire(us.tractat.kuilt.identity/PersonaId, us.tractat.kuilt.identity/PersonaDeviceKey): us.tractat.kuilt.identity/RetirementOutcome // us.tractat.kuilt.identity/PersonaStore.retire|retire(us.tractat.kuilt.identity.PersonaId;us.tractat.kuilt.identity.PersonaDeviceKey){}[0]
     final suspend fun retireAsRecovery(us.tractat.kuilt.identity/PersonaId, us.tractat.kuilt.identity/StatementSigner): us.tractat.kuilt.identity/RetirementOutcome // us.tractat.kuilt.identity/PersonaStore.retireAsRecovery|retireAsRecovery(us.tractat.kuilt.identity.PersonaId;us.tractat.kuilt.identity.StatementSigner){}[0]
-    final suspend fun revoke(us.tractat.kuilt.identity/PersonaId, us.tractat.kuilt.identity/PersonaDeviceKey, us.tractat.kuilt.identity/DidKey, kotlin.collections/Set<us.tractat.kuilt.identity/DidKey> = ...): us.tractat.kuilt.identity/PersonaWrite<us.tractat.kuilt.identity/Revocation> // us.tractat.kuilt.identity/PersonaStore.revoke|revoke(us.tractat.kuilt.identity.PersonaId;us.tractat.kuilt.identity.PersonaDeviceKey;us.tractat.kuilt.identity.DidKey;kotlin.collections.Set<us.tractat.kuilt.identity.DidKey>){}[0]
+    final suspend fun revoke(us.tractat.kuilt.identity/PersonaId, us.tractat.kuilt.identity/PersonaDeviceKey, us.tractat.kuilt.identity/DidKey, kotlin.collections/Set<us.tractat.kuilt.identity/DidKey> = ...): us.tractat.kuilt.identity/RevocationOutcome // us.tractat.kuilt.identity/PersonaStore.revoke|revoke(us.tractat.kuilt.identity.PersonaId;us.tractat.kuilt.identity.PersonaDeviceKey;us.tractat.kuilt.identity.DidKey;kotlin.collections.Set<us.tractat.kuilt.identity.DidKey>){}[0]
     final suspend fun revokeAgent(us.tractat.kuilt.identity/PersonaId, us.tractat.kuilt.identity/PersonaId, kotlin.time/Clock = ...): kotlin/Long // us.tractat.kuilt.identity/PersonaStore.revokeAgent|revokeAgent(us.tractat.kuilt.identity.PersonaId;us.tractat.kuilt.identity.PersonaId;kotlin.time.Clock){}[0]
-    final suspend fun revokeAsRecovery(us.tractat.kuilt.identity/PersonaId, us.tractat.kuilt.identity/StatementSigner, us.tractat.kuilt.identity/DidKey, kotlin.collections/Set<us.tractat.kuilt.identity/DidKey> = ...): us.tractat.kuilt.identity/PersonaWrite<us.tractat.kuilt.identity/Revocation> // us.tractat.kuilt.identity/PersonaStore.revokeAsRecovery|revokeAsRecovery(us.tractat.kuilt.identity.PersonaId;us.tractat.kuilt.identity.StatementSigner;us.tractat.kuilt.identity.DidKey;kotlin.collections.Set<us.tractat.kuilt.identity.DidKey>){}[0]
+    final suspend fun revokeAsRecovery(us.tractat.kuilt.identity/PersonaId, us.tractat.kuilt.identity/StatementSigner, us.tractat.kuilt.identity/DidKey, kotlin.collections/Set<us.tractat.kuilt.identity/DidKey> = ...): us.tractat.kuilt.identity/RevocationOutcome // us.tractat.kuilt.identity/PersonaStore.revokeAsRecovery|revokeAsRecovery(us.tractat.kuilt.identity.PersonaId;us.tractat.kuilt.identity.StatementSigner;us.tractat.kuilt.identity.DidKey;kotlin.collections.Set<us.tractat.kuilt.identity.DidKey>){}[0]
 
     final object Companion { // us.tractat.kuilt.identity/PersonaStore.Companion|null[0]
         final val DEFAULT_STORE_KEY // us.tractat.kuilt.identity/PersonaStore.Companion.DEFAULT_STORE_KEY|{}DEFAULT_STORE_KEY[0]
