@@ -125,30 +125,47 @@ public interface DeviceKeyStore : PersonaKeyStore {
     public suspend fun forgetGrants(persona: PersonaId, keys: Set<DidKey>)
 
     /**
-     * Erases this device's key, every grant it holds and every persona key with its head, so the device
-     * is a stranger again: the next [deviceKey] makes a new key, with a new [DidKey], [grants] answers
-     * none, and [personaKeyHandles] lists none. For a person who deletes their account, or an app that
-     * wants its device unrecognisable from here on.
+     * Erases this device's key, every grant it holds and every persona key with its head, but for the
+     * personas in [keep], so the device is a stranger again: the next [deviceKey] makes a new key, with
+     * a new [DidKey], and [grants] and [personaKeyHandles] answer only what [keep] kept. For a person who
+     * deletes their account, or an app that wants its device unrecognisable from here on. `forget()`
+     * keeps nothing.
+     *
+     * **What a kept persona keeps.** Its keys ([KeptPersona.handles]) stay, with their heads, and stay
+     * usable after the next [deviceKey] makes a new device key: each signs its next statement as before.
+     * Its passes stay too: exactly those [forgetGrants] would erase for [KeptPersona.persona] and
+     * [KeptPersona.keys], naming the persona or one of its keys as the subject they let back in or as
+     * their issuer. Three kinds of pass go even then:
+     * - one that also names the device key being erased, as its subject or as the key that signed it,
+     *   so nothing left names the old key;
+     * - one this build cannot read, written by a newer build: what it names cannot be read either;
+     * - every pass, when the record they are kept in cannot be read back, as [grants] then answers none;
+     *   and so does every pass when the device key itself is kept but cannot be read back, since which
+     *   passes name it cannot be told then.
+     *
+     * A handle in [keep] the store does not hold is ignored, and so is a persona no pass names. The store
+     * cannot tell whose a handle is, so it keeps what [keep] names: [PersonaStore.forgetAll] builds [keep]
+     * from the personas it holds.
      *
      * **Durable.** It returns only once the erase is committed, the same promise
      * [us.tractat.kuilt.store.DurableStore.write] makes for a write: a crash after it returns does not
-     * bring the old key or a grant back. Every grant goes, from every issuer and for every scope, since
-     * each one names the old key and presenting it would tie the new key to the old one. kuilt itself
-     * presents only a grant naming the key its proof is signed by, so the erase is defence in depth
-     * there; what it guarantees is that nothing left on the device names the old key. A platform store
-     * also erases what it set aside, such as a refused key it kept for a person to put back by hand. A
-     * platform store erases the grants before the key, so a wipe cut short leaves the old key with fewer
-     * grants, never a new key beside a grant naming the old one.
+     * bring the old key or an erased grant back. kuilt itself presents only a grant naming the key its
+     * proof is signed by, so erasing the grants naming the old key is defence in depth there; what it
+     * guarantees is that nothing left on the device names the old key. A platform store also erases what
+     * it set aside, such as a refused key it kept for a person to put back by hand. A platform store
+     * erases the grants before the key, so a wipe cut short leaves the old key with fewer grants, never
+     * a new key beside a grant naming the old one.
      *
-     * Every persona key goes too, a damaged record and anything a crash left behind for one included:
-     * the erase never reads a record, so one it could not read cannot survive it. A persona key handed
-     * out before keeps its [DeviceKey.id], as the device key does, but its next
+     * Every persona key not kept goes too, a damaged record and anything a crash left behind for one
+     * included: the erase never reads a record, so one it could not read cannot survive it. A persona
+     * key handed out before keeps its [DeviceKey.id], as the device key does, but its next
      * [PersonaDeviceKey.signNext] throws. A persona key made by a call racing the forget may be made
      * after the erase and kept; the forget is serialised with [deviceKey], not with [newPersonaKey].
      *
-     * **Idempotent.** Forgetting a store that holds nothing, or forgetting twice, does nothing more and
-     * does not throw, so a wipe cut short by a kill can simply run again. A failure the medium reports
-     * throws, as every other member does, and the erase may then be partial: call it again.
+     * **Idempotent.** Forgetting a store that holds nothing, or forgetting twice with the same [keep],
+     * does nothing more and does not throw, so a wipe cut short by a kill can simply run again. A
+     * failure the medium reports throws, as every other member does, and the erase may then be partial:
+     * call it again.
      *
      * **Serialised with [deviceKey].** It takes the same lock a first [deviceKey] takes, so a key being
      * made while this runs is either made before it, and erased, or after it, and new.
@@ -159,9 +176,10 @@ public interface DeviceKeyStore : PersonaKeyStore {
      * call, another process or another tab) keeps answering the key it already read until it is
      * reopened.
      *
+     * @param keep the personas to keep, with their keys and passes; none by default.
      * @sample us.tractat.kuilt.identity.sampleForgetDevice
      */
-    public suspend fun forget()
+    public suspend fun forget(keep: Set<KeptPersona> = emptySet())
 
     /**
      * The scheme a room built on this store signs and checks every signature with: [KeyScheme.P256],
@@ -259,6 +277,35 @@ internal fun List<Grant>.forgetting(persona: PersonaId, keys: Set<DidKey>): List
     val next = filterNot { it.names(persona, keys) }
     return if (next.size == size) this else next
 }
+
+/**
+ * What a [DeviceKeyStore.forget] keeping personas knows of the device key it is about to erase: which
+ * passes name it. Every store reads its key the same way, so every store keeps the same passes.
+ */
+internal sealed interface ErasedDeviceKey {
+    /** No key is kept: none was made, or a forget erased it. No pass can name a key not kept. */
+    data object None : ErasedDeviceKey
+
+    /** The kept key reads back as [id]. */
+    class Known(val id: DidKey) : ErasedDeviceKey
+
+    /** A key is kept that does not read back, so which passes name it cannot be told: none is kept. */
+    data object Unreadable : ErasedDeviceKey
+}
+
+/**
+ * The grants of these a [DeviceKeyStore.forget] keeping [keep] leaves: each naming a kept persona or
+ * one of its keys ([forgetting]'s rule), and not [deviceKey] as its subject or its signer. None when
+ * [keep] is empty, or [deviceKey] is [ErasedDeviceKey.Unreadable].
+ */
+internal fun List<Grant>.keptThrough(keep: Set<KeptPersona>, deviceKey: ErasedDeviceKey): List<Grant> = when (deviceKey) {
+    ErasedDeviceKey.Unreadable -> emptyList()
+    ErasedDeviceKey.None -> filter { grant -> keep.any { grant.names(it.persona, it.keys) } }
+    is ErasedDeviceKey.Known -> filter { grant -> keep.any { grant.names(it.persona, it.keys) } && !grant.namesKey(deviceKey.id) }
+}
+
+/** Whether this grant lets [key] back in, or [key] signed it. */
+private fun Grant.namesKey(key: DidKey): Boolean = (subject as? GrantSubject.Key)?.key == key || issuer.signer == key
 
 /**
  * The issuer of every one of these grants that [persona] holds, each once, in list order: those

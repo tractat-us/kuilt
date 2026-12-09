@@ -95,12 +95,13 @@ public class InMemoryDeviceKeyStore private constructor(
     override suspend fun grants(): List<Grant> = medium.device.withLock { medium.held }
 
     /**
-     * Drops the key and every grant under the one [Mutex], and every persona key and head with them;
-     * there is no medium to commit to.
+     * Drops the key and every grant under the one [Mutex], and every persona key and head with them, but
+     * for what [keep] keeps; there is no medium to commit to.
      */
-    override suspend fun forget(): Unit = medium.device.withLock {
-        medium.held = emptyList()
-        medium.clearPersonaKeys()
+    override suspend fun forget(keep: Set<KeptPersona>): Unit = medium.device.withLock {
+        val deviceKey = medium.key?.let { ErasedDeviceKey.Known(it.id) } ?: ErasedDeviceKey.None
+        medium.held = medium.held.keptThrough(keep, deviceKey)
+        medium.clearPersonaKeys(keep = keep.flatMap { it.handles }.toSet())
         medium.key = null
     }
 
@@ -239,8 +240,8 @@ public class InMemoryDeviceKeyStore private constructor(
 
         fun remove(handle: PersonaKeyHandle): Unit = lock.withLock { write { records - handle } }
 
-        /** Drops every persona record in one write: the persona half of a [forget]. */
-        fun clearPersonaKeys(): Unit = lock.withLock { write { emptyMap() } }
+        /** Drops every persona record but those under [keep] in one write: the persona half of a [forget]. */
+        fun clearPersonaKeys(keep: Set<PersonaKeyHandle>): Unit = lock.withLock { write { records.filterKeys { it in keep } } }
 
         /** A copy of every persona record, which [restore] puts back. */
         fun snapshot(): Map<PersonaKeyHandle, Record> = lock.withLock { records }
