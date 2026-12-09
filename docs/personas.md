@@ -194,22 +194,29 @@ More limits, said plainly:
   revocation or the device's pass runs out. Each time one of the person's devices joins a room, it
   shows the host the news it carries, so revocations travel with the person. Short passes
   bound the gap.
-- **Unlinkable at kuilt's layer, not below it.** A persona hides nothing about an IP address, a
-  network's advertised name, Bluetooth identifiers or timing. The id a device uses on the
-  connection itself is no giveaway: each persona works out its own for each room from its key, the
-  same every visit, so two personas on one phone show a host two strangers. That holds on every
-  fabric. An app that hands rooms an id of its own, though, links every persona it hands that id to.
+- **Two personas can't be linked at kuilt's layer. One persona's rooms can.** A persona hides
+  nothing about an IP address, a network's advertised name, Bluetooth identifiers or timing. Between
+  two personas, the id a device uses on the connection is no giveaway: each persona works out its
+  own for each room from its key, so two personas on one phone show a host two strangers, on every
+  fabric. One persona kept across rooms is the opposite case, and on purpose. Every room it joins
+  names the same three things to all its members: the persona, its key on that device, and its
+  device id, `localDeviceId`. That is how a game greets a returning friend, and a different peer
+  id in each room hides none of it. A table that must not be linked to any other needs a fresh
+  throwaway persona of its own, `ActAs.Ephemeral`. An app that hands rooms an id of its own links
+  every persona it hands that id to. Who can link what, and from which value, is settled in the
+  [anonymous-play decision record](architecture/personas.md).
 - **A keyed hub sees one key per persona.** Some hubs admit a link only under the key it proved.
   An app that says its hub is one of those (`KtorHubLinkLoom(keyedHub = true)`) has each room put
   its per-room id after the persona's key on this device, `<key>/kp-…`. On a mesh hub every spoke
-  sees every other spoke's id, so anyone else on that hub can see that two rooms there are one
-  persona. The default is off, and there the per-room ids stay unlinkable.
+  sees every other spoke's id, so anyone on that hub can see that two rooms there are one persona,
+  even someone in neither room. The default is off. Then a stranger on the hub sees unrelated ids,
+  but anyone sitting in two of the rooms still sees one persona on both rosters.
 - **A hub can be told to see one id per persona.** An app that names its hub on the hub link
   (`KtorClientLoom(derivedIds = DerivedIdScope.PerHub(url))`, or the same on `KtorHubLinkLoom`) has
   every room it joins there as one persona present one id, the persona's for that hub, so one
-  socket carries them all. Anyone in two of those rooms sees the one id, as the roster's persona
-  already tells them. Another hub gets another id, another persona another id, and a throwaway
-  persona stays per room.
+  socket carries them all. That id is one more thing tying the persona's rooms on that hub
+  together, for anyone in two of them, on top of the roster's persona, key and device id. Another
+  hub gets another id, another persona another id, and a throwaway persona stays per room.
 - **Recovery methods are fixed when the persona is minted.** Adding or replacing one later takes a
   sentence this version does not have yet, the amendment, which is planned alongside witnesses.
   Until then a lost passkey cannot be replaced, and the persona carries on without recovery.

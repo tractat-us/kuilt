@@ -9,11 +9,6 @@ This doc is the truth for who can link a player, from what, and what anonymous p
 binds `:kuilt-session`'s room factories, `:kuilt-identity`'s personas, the hub looms in
 `:kuilt-core` and `:kuilt-websocket`, and every page that teaches them.
 
-Three places still say more than this doc: `docs/personas.md` (*Unlinkable at kuilt's layer* and
-the keyed-hub limit), the `Member` KDoc and `MuxClientLoom`'s *One base per identity*. Where they
-disagree with this doc, this doc holds. Their correction is #4284, and its PR deletes this
-paragraph.
-
 ## The requirement
 
 > "when we are playing games anonymously we can prove that the players can't identify based on

@@ -140,6 +140,14 @@ way back in too.
   Use `localDeviceId` where the app needs a device id. A peer id the app
   passes to `join` is sent as given, so the same one under two personas links
   them too.
+- **One name kept for many rooms is one name in all of them.** Every room
+  *Wild Card* joins sees the same persona, the same key and the same device
+  id, so two of those rooms can tell they met one player. That is how a game
+  greets a returning friend, and a new peer id in each room does not hide it.
+  A table that must not be linked to any other takes a
+  [name for one afternoon](identity-personas-throwaway.md) of its own. Who
+  can link what is decided in the
+  [anonymous-play record](https://github.com/tractat-us/kuilt/blob/main/docs/architecture/personas.md).
 - **A device's own name is still there.** A device with no persona joins as
   itself, with one key in every room, exactly as before. That is
   `ActAs.Device`.
