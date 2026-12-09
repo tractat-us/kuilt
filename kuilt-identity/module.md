@@ -332,6 +332,28 @@ Keep the rpId for persona signing alone. A login and a statement signature are t
 a challenge the page picks, so a site that also uses the rpId for logins could collect a signature
 on a statement it wrote, and nothing could tell the two apart.
 
+An Android app's passkey signs from the app, not from a page. Android writes the app's own origin,
+`android:apk-key-hash:` and the hash of its signing certificate, so by default its signatures never
+count. An app that signs with passkeys lists its origins once, on its key store, one per signing
+certificate. Every peer that checks those statements lists the same origins, the host included: a
+host that lists none refuses them, and a room refuses a persona cache whose list differs from its
+store's.
+
+<!-- verbatim from kuilt-identity/src/commonSamples/kotlin/us/tractat/kuilt/identity/PasskeySamples.kt#sampleAndroidPasskeyOrigins -->
+```kotlin
+// An Android app's passkey signs from "android:apk-key-hash:<its signing cert's SHA-256>", never
+// from https://<rpId>. List one origin per certificate the app ships with, release and debug.
+val origins = setOf(PasskeyOrigin.androidApp(releaseCertSha256), PasskeyOrigin.androidApp(debugCertSha256))
+
+// Set the list once, on the key store, and use this store everywhere: the persona store, the
+// device-proof gate and every room built on it accept those origins.
+val keys = platformStore.acceptingPasskeyOrigins(origins)
+
+// A host builds its persona cache from the same store. A room refuses to start beside a cache that
+// judges passkeys by another list.
+return PersonaCache.open(durable, bound = 500, keys)
+```
+
 ### Retiring a persona, and forgetting one
 
 **Retiring** ends a persona for everyone: once a host hears it, no key of the persona gets in again,

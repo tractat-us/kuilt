@@ -38,9 +38,10 @@ import kotlin.io.encoding.Base64
  * can check that.
  *
  * **The origin rule has two costs.** A board served from `http://localhost` cannot hold a passkey
- * that signs statements, since its origin is never `https://localhost`. And a native app's passkey
- * reports no web origin of this shape, so native passkeys need a rule of their own before they can
- * sign.
+ * that signs statements, since its origin is never `https://localhost`. And an Android app's passkey
+ * reports no web origin of this shape but its own, `android:apk-key-hash:` and its signing
+ * certificate's hash. Those count only where the checking key scheme lists them, exactly
+ * ([KeyScheme.passkeyOrigins], set by [DeviceKeyStore.acceptingPasskeyOrigins]).
  *
  * [rpId] is 1 to [CommittedKey.MAX_RP_ID_SIZE] bytes of well-formed UTF-8, and the four parts encode
  * to at most [Layout.MAX_FIELD_SIZE] bytes, the largest a statement's signer list carries. Two are
