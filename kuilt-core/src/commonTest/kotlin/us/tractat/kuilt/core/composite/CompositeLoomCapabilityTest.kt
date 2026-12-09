@@ -1,6 +1,7 @@
 package us.tractat.kuilt.core.composite
 
 import kotlinx.coroutines.flow.MutableStateFlow
+import us.tractat.kuilt.core.DerivedIdScope
 import us.tractat.kuilt.core.FabricAvailability
 import us.tractat.kuilt.core.Loom
 import us.tractat.kuilt.core.PlyId
@@ -8,6 +9,7 @@ import us.tractat.kuilt.core.Rendezvous
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.TransportCapability
 import us.tractat.kuilt.core.TransportRole
+import us.tractat.kuilt.test.assertAll
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -101,5 +103,27 @@ class CompositeLoomCapabilityTest {
         plies.value = listOf(PlyId("b") to loomKeyed(false))
         val after = composite.capability().keyedPeerIds
         assertEquals(true to false, before to after, "keyed while the keyed ply is in the set, plain once it leaves")
+    }
+
+    private fun loomScoped(scope: DerivedIdScope) = object : Loom {
+        override suspend fun weave(rendezvous: Rendezvous): Seam = error("not woven in this test")
+        override fun capability() = TransportCapability(setOf(TransportRole.Data), FabricAvailability.Available, derivedIdScope = scope)
+    }
+
+    /**
+     * Per hub only when every ply names the same hub: a ply over a peer fabric beside a hub link would
+     * otherwise show its players the id the hub sees in every room (#4283).
+     */
+    @Test
+    fun perHubOnlyWhenEveryPlyNamesTheSameHub() {
+        val hub = DerivedIdScope.PerHub("https://hub.example/ws")
+        fun scopeOf(vararg plies: DerivedIdScope) =
+            CompositeLoom(plies.mapIndexed { i, scope -> PlyId("p$i") to loomScoped(scope) }).capability().derivedIdScope
+        assertAll(
+            { assertEquals(hub, scopeOf(hub, hub), "two plies on one hub") },
+            { assertEquals(DerivedIdScope.PerRoom, scopeOf(hub, DerivedIdScope.PerRoom), "a hub link beside a peer fabric") },
+            { assertEquals(DerivedIdScope.PerRoom, scopeOf(hub, DerivedIdScope.PerHub("https://other.example/ws")), "two hubs") },
+            { assertEquals(DerivedIdScope.PerRoom, scopeOf(), "no plies") },
+        )
     }
 }
