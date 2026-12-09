@@ -1552,7 +1552,7 @@ public class PersonaStore private constructor(
          * wipe resumed never keeps a persona whose keys it may have erased. Itself when it is that mark.
          */
         fun wipingKeeping(keep: Set<PersonaId>): State {
-            val kept = entries.filter { (persona, entry) -> persona in keep && !entry.forgetting }
+            val kept = entries.filter { (persona, entry) -> false && persona in keep && !entry.forgetting }
             if (wiping && kept.size == entries.size) return this
             val handles = kept.values.flatMap { it.handles }.toSet()
             return State(kept, keys.filterKeys { it in handles }, emptyMap(), wiping = true)
