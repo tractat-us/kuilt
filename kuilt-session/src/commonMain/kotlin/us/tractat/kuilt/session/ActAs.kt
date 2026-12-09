@@ -11,9 +11,12 @@ import us.tractat.kuilt.identity.StoredPersona
  * a persona for each, and each persona has its own key on the phone. A room is entered as exactly
  * one of them, and stays that one for as long as it lasts.
  *
- * Every room factory and room host takes the choice as a required provider, `actAs: () -> ActAs`.
- * There is no default: whether a room speaks as the device or as a persona is the app's decision,
- * never one kuilt makes quietly. A device that has no personas passes `{ ActAs.Device }`.
+ * Every room factory and room host takes the choice as a required provider,
+ * `actAs: suspend () -> ActAs`. There is no default: whether a room speaks as the device or as a
+ * persona is the app's decision, never one kuilt makes quietly. A device that has no personas passes
+ * `{ ActAs.Device }`. The provider may suspend, so an app whose persona store answers asynchronously,
+ * as a browser's does, reads it there rather than blocking or guessing. Each entry point reads it
+ * before it weaves anything, so a join or host cancelled while the provider waits leaves no seam behind.
  *
  * **Read once per room.** A factory calls the provider once at each `host`, `join`, `adopt` and
  * `electLobby`, the way it reads its device-id provider, and the room keeps the answer for its whole
