@@ -56,14 +56,6 @@ public class LinkingValue internal constructor(
  * not, came from the one player and links the rooms. Values B's rooms share too are framing: the
  * protocol's constants, the co-players' own ids, the host's key.
  *
- * ```kotlin
- * val comparison = TwoWorldComparison.of(
- *     oneDevice = RoomTranscripts(worldA.roomOne.received(), worldA.roomTwo.received()),
- *     twoDevices = RoomTranscripts(worldB.roomOne.received(), worldB.roomTwo.received()),
- * )
- * assertFalse(comparison.linked, comparison.report())
- * ```
- *
  * **Build the two worlds alike.** Everyone but the player must be the same in both: the same keys,
  * ids and seeds, and the same clock readings. A value that differs between the worlds and is common
  * to A's rooms, such as a timestamp, is not subtracted and reds. Check that the transcripts are not
@@ -82,6 +74,11 @@ public class LinkingValue internal constructor(
  *  - A value the player sends in a different encoding in each room, such as hashed with the room's
  *    name.
  *  - Anything that is not in the bytes: IP addresses, timing, which socket a frame came on.
+ *  - Most of an id that world B's two players spell alike, such as `player-device-402` beside
+ *    `player-device-403`: the part they share is framing, and the rest reds only with enough bytes
+ *    around it that world B does not share. Give world B's players ids as random as real ones.
+ *
+ * @sample us.tractat.kuilt.conformance.samples.sampleTwoWorldComparison
  */
 public class TwoWorldComparison private constructor(
     /** Every value that links world A's rooms, in room one's order. Empty when nothing does. */
