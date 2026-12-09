@@ -51,7 +51,7 @@ Copied from #4290. "Linking" means telling that two rooms hold one player.
     two-world conformance test, [§ Future, Proof by test](#proof-by-test-the-two-world-conformance-row).
 4.  **A socket presents one id.** A channel over a `MuxClientLoom` base presents its base's id, so
     rooms that present different ids never share a socket. Until b′, each anonymous table costs a
-    socket of its own. Enforcer: `MuxClientLoom`'s one base per identity, pinned by
+    socket of its own, which is option (a). Enforcer: `MuxClientLoom`'s one base per identity, pinned by
     `ChosenSelfIdTest.aMuxClientLoomWeavesOneBasePerIdentity`.
 5.  **Only a link to the hub server may carry rooms under different ids.** Never a mesh hub, where
     every spoke sees every other spoke's id; never a keyed hub; never a link to a player's device.
