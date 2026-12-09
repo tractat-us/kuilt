@@ -491,7 +491,9 @@ public class SeamRoomFactory(
          *
          * A persona, or an ephemeral persona, derives its own id from its key on this device and from
          * [tag]: the same on every run, different in every room, and different for every persona. It
-         * starts `kp-`. [ActAs.Device] derives nothing, and this returns `null`: the room presents the
+         * starts `kp-`. Over a loom whose derived ids are per hub
+         * ([us.tractat.kuilt.core.TransportCapability.derivedIdScope]), a stored persona's is one id
+         * for every room on that hub instead, and [tag] does not enter it. [ActAs.Device] derives nothing, and this returns `null`: the room presents the
          * id the app gave its loom, as [Rendezvous.selfId] means `null`.
          *
          * When [loom] says its ids are keyed ([us.tractat.kuilt.core.TransportCapability.keyedPeerIds]),

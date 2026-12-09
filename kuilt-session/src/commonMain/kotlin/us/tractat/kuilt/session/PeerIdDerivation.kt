@@ -27,7 +27,7 @@ import us.tractat.kuilt.identity.requireSignableText
  * hub link the app declared keyed, reaches a hub that admits an id only under the key the link
  * proved. There the room presents the derived id as a label under the same key it is derived from:
  * `<did:key>/kp-…`, the form `KeyedPeerId` writes. That key is the one a dial as the persona proves,
- * so the hub admits it. It is not free: the label differs in every room, but the key does not, and
+ * so the hub admits it. It is not free: the label differs in every room (or, per hub, is one), but the key does not, and
  * on a mesh hub every spoke sees every other spoke's id, so one persona's rooms on that hub are
  * visibly one key's. That is why the loom says so only when the app declares it. A `kp-` id is
  * base58 and never contains the separator, so it is always a label.
