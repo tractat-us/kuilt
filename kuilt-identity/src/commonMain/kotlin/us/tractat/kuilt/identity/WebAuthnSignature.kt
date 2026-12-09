@@ -101,8 +101,10 @@ public class WebAuthnSignature(
 
     /**
      * Whether this is [signer]'s signature on the layout whose hash is [layoutHash], by every rule
-     * in the class's KDoc, with the ECDSA check run in [scheme]. Never throws on bad input: anything
-     * malformed is `false`.
+     * in the class's KDoc, with the ECDSA check run in [scheme] and the origin `https://<rpId>` or
+     * exactly one of [accepted], compared as strings: a listed origin never matches by prefix, and an
+     * empty [accepted] is the class KDoc's rule alone. Never throws on bad input: anything malformed
+     * is `false`.
      *
      * Whether [signer] and [rpId] are a key the persona committed to is not asked here: that is the
      * persona's rules', which hold its commitments ([verifiedCommittedKeys] names the pairs to look for).
@@ -110,14 +112,19 @@ public class WebAuthnSignature(
      * @throws IllegalStateException when [scheme] cannot run on this platform at all, which is not a
      *   verdict on the signature.
      */
-    internal suspend fun verify(signer: DidKey, layoutHash: StatementHash, scheme: KeyScheme): Boolean {
-        if (!holdsFieldsFor(layoutHash)) return false
+    internal suspend fun verify(
+        signer: DidKey,
+        layoutHash: StatementHash,
+        scheme: KeyScheme,
+        accepted: Set<PasskeyOrigin> = emptySet(),
+    ): Boolean {
+        if (!holdsFieldsFor(layoutHash, accepted)) return false
         val raw = derSignatureToRawOrNull(signatureBytes) ?: return false
         return scheme.verify(signer, authenticatorDataBytes + Sha256.digest(clientDataJsonBytes), raw)
     }
 
-    /** Every check but the signature's: the rpId hash, user presence, the type and the challenge. */
-    private fun holdsFieldsFor(layoutHash: StatementHash): Boolean {
+    /** Every check but the signature's: the rpId hash, user presence, the type, the challenge and the origin. */
+    private fun holdsFieldsFor(layoutHash: StatementHash, accepted: Set<PasskeyOrigin>): Boolean {
         if (authenticatorDataBytes.size < MIN_AUTHENTICATOR_DATA_SIZE) return false
         val rpIdHash = authenticatorDataBytes.copyOfRange(0, RP_ID_HASH_SIZE)
         if (!rpIdHash.contentEquals(Sha256.digest(rpIdBytes))) return false
@@ -125,7 +132,7 @@ public class WebAuthnSignature(
         val clientData = clientDataOrNull(clientDataJsonBytes) ?: return false
         return clientData.stringMember("type") == ASSERTION_TYPE &&
             clientData.stringMember("challenge") == challenge(layoutHash) &&
-            clientData.stringMember("origin") == origin(rpId)
+            clientData.stringMember("origin")?.let { it == origin(rpId) || accepted.any { listed -> listed.value == it } } == true
     }
 
     override fun equals(other: Any?): Boolean = other is WebAuthnSignature &&
@@ -159,9 +166,9 @@ public class WebAuthnSignature(
         fun challenge(layoutHash: StatementHash): String = CHALLENGE_BASE64.encode(layoutHash.bytesUnsafe())
 
         /**
-         * The one origin a passkey's assertion for [rpId] may name: `https://` and the rpId, with no
-         * port and no path. Compared as a string, never parsed as a URL, so nothing normalises a
-         * near miss into a match.
+         * The one origin a passkey's assertion for [rpId] may name unless a verifier lists others
+         * ([PasskeyOrigin]): `https://` and the rpId, with no port and no path. Compared as a
+         * string, never parsed as a URL, so nothing normalises a near miss into a match.
          */
         fun origin(rpId: String): String = "https://$rpId"
 
