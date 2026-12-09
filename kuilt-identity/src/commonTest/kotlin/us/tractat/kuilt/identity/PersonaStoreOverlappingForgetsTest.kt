@@ -313,12 +313,12 @@ class PersonaStoreOverlappingForgetsTest {
             return inner.personaKeyHandles()
         }
 
-        override suspend fun forget() {
+        override suspend fun forget(keep: Set<KeptPersona>) {
             beforeForget?.let { hook ->
                 beforeForget = null
                 hook()
             }
-            inner.forget()
+            inner.forget(keep)
             afterForget?.let { hook ->
                 afterForget = null
                 hook()

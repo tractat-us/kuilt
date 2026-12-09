@@ -884,12 +884,12 @@ class PersonaStoreForgetTest {
             inner.forgetPersonaKey(handle)
         }
 
-        override suspend fun forget() {
+        override suspend fun forget(keep: Set<KeptPersona>) {
             if (failNextForget) {
                 failNextForget = false
                 throw IllegalStateException(MESSAGE)
             }
-            inner.forget()
+            inner.forget(keep)
             afterForget?.let { hook ->
                 afterForget = null
                 hook()

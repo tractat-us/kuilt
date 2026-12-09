@@ -187,7 +187,7 @@ class AdmitKeysTest {
 
         override suspend fun forgetGrants(persona: us.tractat.kuilt.identity.PersonaId, keys: Set<DidKey>): Unit = Unit
 
-        override suspend fun forget(): Unit = error("this store's key is fixed; no test here forgets it")
+        override suspend fun forget(keep: Set<us.tractat.kuilt.identity.KeptPersona>): Unit = error("this store's key is fixed; no test here forgets it")
     }
 
     /**

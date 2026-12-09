@@ -17,6 +17,7 @@ import us.tractat.kuilt.identity.DeviceKeyStore
 import us.tractat.kuilt.identity.DidKey
 import us.tractat.kuilt.identity.EphemeralPersona
 import us.tractat.kuilt.identity.Grant
+import us.tractat.kuilt.identity.KeptPersona
 import us.tractat.kuilt.identity.GrantAuthority
 import us.tractat.kuilt.identity.PersonaCache
 import us.tractat.kuilt.identity.PersonaDeviceKey
@@ -104,9 +105,9 @@ class EphemeralRoomTest {
             inner.forgetGrants(persona, keys)
         }
 
-        override suspend fun forget() {
+        override suspend fun forget(keep: Set<KeptPersona>) {
             writes += "forget"
-            inner.forget()
+            inner.forget(keep)
         }
 
         override suspend fun newPersonaKey(): PersonaDeviceKey {

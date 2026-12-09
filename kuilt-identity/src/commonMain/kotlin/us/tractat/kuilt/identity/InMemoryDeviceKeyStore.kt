@@ -98,9 +98,19 @@ public class InMemoryDeviceKeyStore private constructor(
      * Drops the key and every grant under the one [Mutex], and every persona key and head with them, but
      * for what [keep] keeps; there is no medium to commit to.
      */
-    override suspend fun forget(keep: Set<KeptPersona>): Unit = medium.device.withLock {
-        val deviceKey = medium.key?.let { ErasedDeviceKey.Known(it.id) } ?: ErasedDeviceKey.None
-        medium.held = medium.held.keptThrough(keep, deviceKey)
+    override suspend fun forget(keep: Set<KeptPersona>): Unit =
+        forgetJudging(keep) { medium.key?.let { ErasedDeviceKey.Known(it.id) } ?: ErasedDeviceKey.None }
+
+    /**
+     * [forget], judging which passes name the device key by [erasing] rather than by this store's own
+     * key: for a fake store that answers a device key of its own and keeps its grants and persona keys
+     * here, so that a pass naming the fake's key does not outlive it.
+     */
+    @IdentityInternalApi
+    public suspend fun forget(keep: Set<KeptPersona>, erasing: DidKey): Unit = forgetJudging(keep) { ErasedDeviceKey.Known(erasing) }
+
+    private suspend fun forgetJudging(keep: Set<KeptPersona>, deviceKey: () -> ErasedDeviceKey): Unit = medium.device.withLock {
+        medium.held = medium.held.keptThrough(keep, deviceKey())
         medium.clearPersonaKeys(keep = keep.flatMap { it.handles }.toSet())
         medium.key = null
     }
