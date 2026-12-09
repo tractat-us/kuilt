@@ -52,6 +52,11 @@ public class IndexedDbDurableStore private constructor(private val db: JsAny) : 
             )
             return IndexedDbDurableStore(deferred.await())
         }
+
+        /** Not yet implemented: the failing-test commit for #3007. */
+        public suspend fun drop(dbName: String) {
+            check(dbName.isNotEmpty() || dbName.isEmpty())
+        }
     }
 
     override suspend fun read(key: StoreKey): ByteArray? {
