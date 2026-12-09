@@ -251,7 +251,7 @@ public class InMemoryDeviceKeyStore private constructor(
         fun remove(handle: PersonaKeyHandle): Unit = lock.withLock { write { records - handle } }
 
         /** Drops every persona record but those under [keep] in one write: the persona half of a [forget]. */
-        fun clearPersonaKeys(keep: Set<PersonaKeyHandle>): Unit = lock.withLock { write { emptyMap() } }
+        fun clearPersonaKeys(keep: Set<PersonaKeyHandle>): Unit = lock.withLock { write { records.filterKeys { it in keep } } }
 
         /** A copy of every persona record, which [restore] puts back. */
         fun snapshot(): Map<PersonaKeyHandle, Record> = lock.withLock { records }
