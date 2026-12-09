@@ -47,8 +47,11 @@ Copied from #4290. "Linking" means telling that two rooms hold one player.
     fails the rows.
 3.  **Rooms under separate fresh `ActAs.Ephemeral` personas share nothing a co-player sees.**
     Anonymous play is one fresh ephemeral persona per table, the host's included. Reusing one
-    across tables links them by its key and id, as with any persona. Enforcer: not built. It is the
-    two-world conformance test, [§ Future, Proof by test](#proof-by-test-the-two-world-conformance-row).
+    across tables links them by its key and id, as with any persona. Enforcer: the two-world
+    conformance row `RoomConformanceSuite.anonymousRoomsAreUnlinkableByCoPlayers` (#4285), which
+    compares the raw bytes a co-player and a colluding host receive. `AnonymousRoomsLinkControlTest`
+    plants a kept persona, the device as itself, one explicit peer id and a hub that names the player
+    by its link's id, and shows that each one fails the row, naming the value planted.
 4.  **A socket presents one id.** A channel over a `MuxClientLoom` base presents its base's id, so
     rooms that present different ids never share a socket. Until b′, each anonymous table costs a
     socket of its own, which is option (a). Enforcer: `MuxClientLoom`'s one base per identity, pinned by
@@ -98,20 +101,15 @@ A host's own `deviceId` is never sent, so no joiner sees it.
   makes a persona's ids `<did:key>/kp-…`, one key across that persona's rooms. On a mesh hub,
   where every spoke sees every other spoke's id, anyone on the hub can tell those rooms are one
   persona's.
-- **Proof today.** The two-persona rows of invariant 2 run in `:kuilt-conformance`. The ProVerif
-  models under `docs/superpowers/formal/` check admission and recovery for authentication and
-  secrecy. None of them checks that two runs can't be told apart.
+- **Proof today.** The two-persona rows of invariant 2 and the two-world row of invariant 3 run in
+  `:kuilt-conformance`. The two-world row's checker, `TwoWorldComparison`, and its capture,
+  `RecordingLoom`, are published there, so an app runs the same comparison over its own frames.
+  World A is one device in two rooms, under a fresh `ActAs.Ephemeral` in each; world B is two
+  devices. The row fails on any value of 8 bytes or more common to both rooms beyond what world B
+  shares. The ProVerif models under `docs/superpowers/formal/` check admission and recovery for
+  authentication and secrecy. None of them checks that two runs can't be told apart.
 
 ## Future
-
-### Proof by test: the two-world conformance row
-
-World A is one device in two rooms, under a fresh `ActAs.Ephemeral` in each; world B is two
-devices. The row records the raw bytes each co-player receives and fails on any value of 8 bytes or
-more common to both rooms beyond what world B shares. It must go red for `ActAs.Persona`,
-`ActAs.Device`, an explicit shared peer id, and a hub that leaks the link's id to a room. Becomes
-the enforcer of invariant 3. Issue: #4285. Folds into
-[`identity-personas-throwaway.md`](../../Writerside/topics/identity-personas-throwaway.md#guests).
 
 ### Proof by model: ProVerif diff-equivalence
 

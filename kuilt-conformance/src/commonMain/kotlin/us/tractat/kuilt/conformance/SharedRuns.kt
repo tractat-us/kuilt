@@ -65,69 +65,23 @@ internal class SharedRuns(
 
     companion object {
         fun of(a: List<ByteArray>, b: List<ByteArray>, control: List<ByteArray>, ownBytes: Int = SHARED_RUN_OWN_BYTES): SharedRuns {
-            val inA = firstPlaces(a)
-            val inB = firstPlaces(b)
-            val inControl = firstPlaces(control)
-            val spans = mutableListOf<String>()
-            var compared = 0
-            var straddling = 0
-            a.forEachIndexed { frame, bytes ->
-                val framing = BooleanArray(bytes.size)
-                for (offset in 0..bytes.size - SHARED_RUN_BYTES) {
-                    if (bytes.runAt(offset) in inControl) framing.fill(true, offset, offset + SHARED_RUN_BYTES)
-                }
-                var start = -1
-                var end = -1
-                for (offset in 0..bytes.size - SHARED_RUN_BYTES) {
-                    compared++
-                    val run = bytes.runAt(offset)
-                    if (run !in inB || run in inControl) continue
-                    if ((offset until offset + SHARED_RUN_BYTES).count { !framing[it] } < ownBytes) {
-                        straddling++
-                        continue
-                    }
-                    if (start >= 0 && offset <= end) {
-                        end = offset + SHARED_RUN_BYTES
-                    } else {
-                        if (start >= 0) spans += span(bytes, frame, start, end, inB)
-                        start = offset
-                        end = offset + SHARED_RUN_BYTES
-                    }
-                }
-                if (start >= 0) spans += span(bytes, frame, start, end, inB)
-            }
-            val commonToAll = inA.keys.count { it in inB && it in inControl }
-            return SharedRuns(spans, compared, inA.size, inB.size, inControl.size, commonToAll, straddling)
+            val inControl = RunComparison.runsOf(control)
+            val compared = RunComparison.of(a, b, inControl, ownBytes)
+            return SharedRuns(
+                compared.spans.map(::describe),
+                compared.compared,
+                compared.runsA,
+                compared.runsB,
+                inControl.size,
+                compared.commonToAll,
+                compared.straddling,
+            )
         }
 
-        private fun span(bytes: ByteArray, frame: Int, start: Int, end: Int, inB: Map<Long, Place>): String {
-            val run = bytes.copyOfRange(start, end)
-            val inBAt = inB.getValue(bytes.runAt(start))
-            return "  ${run.size} bytes at A frame $frame offset $start (in B frame ${inBAt.frame} offset ${inBAt.offset}): " +
-                "hex ${run.toHexString()} text \"${run.printable()}\""
-        }
-
-        /** Every distinct run in [frames], with where it first appears. */
-        private fun firstPlaces(frames: List<ByteArray>): Map<Long, Place> {
-            val places = HashMap<Long, Place>()
-            frames.forEachIndexed { frame, bytes ->
-                for (offset in 0..bytes.size - SHARED_RUN_BYTES) places.getOrPut(bytes.runAt(offset)) { Place(frame, offset) }
-            }
-            return places
-        }
-
-        private fun ByteArray.runAt(offset: Int): Long {
-            var run = 0L
-            for (i in 0 until SHARED_RUN_BYTES) run = (run shl 8) or (this[offset + i].toLong() and 0xff)
-            return run
-        }
-
-        private fun ByteArray.printable(): String =
-            joinToString("") { byte -> byte.toInt().let { if (it in 0x20..0x7e) it.toChar().toString() else "." } }
+        private fun describe(span: SharedSpan): String =
+            "  ${span.bytes.size} bytes at A frame ${span.frameInA} offset ${span.offsetInA} (in B frame ${span.frameInB} offset ${span.offsetInB}): " +
+                "hex ${span.bytes.toHexString()} text \"${printable(span.bytes)}\""
     }
-
-    /** Where a run first appears: frame [frame] of a capture, at byte [offset]. */
-    private class Place(val frame: Int, val offset: Int)
 }
 
 /** How much each role sent, for a message: a capture that came back short explains a pass by absence. */

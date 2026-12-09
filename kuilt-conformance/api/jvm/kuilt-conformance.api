@@ -1,3 +1,53 @@
+public abstract interface class us/tractat/kuilt/conformance/AnonymousRooms {
+	public abstract fun getHost ()Lus/tractat/kuilt/session/RoomFactory;
+	public abstract fun getJoinOne ()Lus/tractat/kuilt/core/Tag;
+	public abstract fun getJoinTwo ()Lus/tractat/kuilt/core/Tag;
+	public abstract fun getObserver ()Lus/tractat/kuilt/session/RoomFactory;
+	public abstract fun getPatternOne ()Lus/tractat/kuilt/core/Pattern;
+	public abstract fun getPatternTwo ()Lus/tractat/kuilt/core/Pattern;
+	public abstract fun getPlayerInOne ()Lus/tractat/kuilt/session/RoomFactory;
+	public abstract fun getPlayerInTwo ()Lus/tractat/kuilt/session/RoomFactory;
+	public abstract fun receivedInOne ()Ljava/util/List;
+	public abstract fun receivedInTwo ()Ljava/util/List;
+}
+
+public abstract interface class us/tractat/kuilt/conformance/AnonymousRoomsCapture {
+}
+
+public final class us/tractat/kuilt/conformance/AnonymousRoomsCapture$Supported : us/tractat/kuilt/conformance/AnonymousRoomsCapture {
+	public fun <init> (Lus/tractat/kuilt/conformance/AnonymousRoomsRig;)V
+	public final fun component1 ()Lus/tractat/kuilt/conformance/AnonymousRoomsRig;
+	public final fun copy (Lus/tractat/kuilt/conformance/AnonymousRoomsRig;)Lus/tractat/kuilt/conformance/AnonymousRoomsCapture$Supported;
+	public static synthetic fun copy$default (Lus/tractat/kuilt/conformance/AnonymousRoomsCapture$Supported;Lus/tractat/kuilt/conformance/AnonymousRoomsRig;ILjava/lang/Object;)Lus/tractat/kuilt/conformance/AnonymousRoomsCapture$Supported;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getRig ()Lus/tractat/kuilt/conformance/AnonymousRoomsRig;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/conformance/AnonymousRoomsCapture$Unsupported : us/tractat/kuilt/conformance/AnonymousRoomsCapture {
+	public fun <init> (Ljava/lang/String;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun copy (Ljava/lang/String;)Lus/tractat/kuilt/conformance/AnonymousRoomsCapture$Unsupported;
+	public static synthetic fun copy$default (Lus/tractat/kuilt/conformance/AnonymousRoomsCapture$Unsupported;Ljava/lang/String;ILjava/lang/Object;)Lus/tractat/kuilt/conformance/AnonymousRoomsCapture$Unsupported;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getTrackingUrl ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public abstract interface class us/tractat/kuilt/conformance/AnonymousRoomsRig {
+	public abstract fun world (Lus/tractat/kuilt/conformance/AnonymousWorld;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+}
+
+public final class us/tractat/kuilt/conformance/AnonymousWorld : java/lang/Enum {
+	public static final field OneDevice Lus/tractat/kuilt/conformance/AnonymousWorld;
+	public static final field TwoDevices Lus/tractat/kuilt/conformance/AnonymousWorld;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lus/tractat/kuilt/conformance/AnonymousWorld;
+	public static fun values ()[Lus/tractat/kuilt/conformance/AnonymousWorld;
+}
+
 public abstract interface class us/tractat/kuilt/conformance/CancelledCallerFixture {
 }
 
@@ -333,6 +383,17 @@ public final class us/tractat/kuilt/conformance/JoinerRosterOrigin$TheJoinPath :
 	public fun toString ()Ljava/lang/String;
 }
 
+public final class us/tractat/kuilt/conformance/LinkingValue {
+	public final fun getBytes ()[B
+	public final fun getFrameInRoomOne ()I
+	public final fun getFrameInRoomTwo ()I
+	public final fun getOffsetInRoomOne ()I
+	public final fun getOffsetInRoomTwo ()I
+	public final fun hex ()Ljava/lang/String;
+	public final fun text ()Ljava/lang/String;
+	public fun toString ()Ljava/lang/String;
+}
+
 public final class us/tractat/kuilt/conformance/MatrixEntry {
 	public fun <init> (Ljava/lang/String;Lus/tractat/kuilt/conformance/SeamCapabilities;Ljava/util/Map;Ljava/lang/String;)V
 	public synthetic fun <init> (Ljava/lang/String;Lus/tractat/kuilt/conformance/SeamCapabilities;Ljava/util/Map;Ljava/lang/String;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
@@ -479,7 +540,8 @@ public final class us/tractat/kuilt/conformance/PersonaFixture$Unsupported : us/
 }
 
 public final class us/tractat/kuilt/conformance/PersonaHarness {
-	public synthetic fun <init> (Lus/tractat/kuilt/session/RoomFactory;Lus/tractat/kuilt/core/Pattern;Lus/tractat/kuilt/core/Tag;Lus/tractat/kuilt/session/RoomFactory;Lus/tractat/kuilt/session/RoomFactory;Lus/tractat/kuilt/identity/PersonaId;Ljava/lang/String;Lus/tractat/kuilt/session/RoomFactory;Ljava/lang/String;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function0;Lus/tractat/kuilt/conformance/TwoPersonaCapture;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public synthetic fun <init> (Lus/tractat/kuilt/session/RoomFactory;Lus/tractat/kuilt/core/Pattern;Lus/tractat/kuilt/core/Tag;Lus/tractat/kuilt/session/RoomFactory;Lus/tractat/kuilt/session/RoomFactory;Lus/tractat/kuilt/identity/PersonaId;Ljava/lang/String;Lus/tractat/kuilt/session/RoomFactory;Ljava/lang/String;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function0;Lus/tractat/kuilt/conformance/TwoPersonaCapture;Lus/tractat/kuilt/conformance/AnonymousRoomsCapture;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun getAnonymousRooms ()Lus/tractat/kuilt/conformance/AnonymousRoomsCapture;
 	public final fun getDeviceFactory ()Lus/tractat/kuilt/session/RoomFactory;
 	public final fun getHostFactory ()Lus/tractat/kuilt/session/RoomFactory;
 	public final fun getHostPattern ()Lus/tractat/kuilt/core/Pattern;
@@ -614,6 +676,16 @@ public abstract class us/tractat/kuilt/conformance/RaftStorageConformanceSuite {
 	public final fun theSnapshotSurvivesAReopen ()V
 	public final fun truncateFrom_belowAllEntries_clearsLog ()V
 	public final fun truncateFrom_removesTailEntries ()V
+}
+
+public final class us/tractat/kuilt/conformance/RecordingLoom : us/tractat/kuilt/core/Loom {
+	public fun <init> (Lus/tractat/kuilt/core/Loom;)V
+	public fun availability ()Lus/tractat/kuilt/core/FabricAvailability;
+	public fun capability ()Lus/tractat/kuilt/core/TransportCapability;
+	public fun host (Lus/tractat/kuilt/core/Pattern;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public fun join (Lus/tractat/kuilt/core/Tag;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public final fun received ()Ljava/util/List;
+	public fun weave (Lus/tractat/kuilt/core/Rendezvous;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 }
 
 public abstract interface class us/tractat/kuilt/conformance/RenewalLosingDevice : us/tractat/kuilt/conformance/ReturnDevice {
@@ -780,6 +852,7 @@ public abstract class us/tractat/kuilt/conformance/RoomConformanceSuite {
 	public final fun aReturnAfterTheSeatWentIsReadmitted ()V
 	public final fun aSecondLiveProcessGetsAnAdditionalSeat ()V
 	public final fun anAwayJoinerHearsASupersedeThroughItsRosterRebuild ()V
+	public final fun anonymousRoomsAreUnlinkableByCoPlayers ()V
 	public final fun anotherKeyUnderTheIdGainsNothingFromALostRenewal ()V
 	public final fun broadcastDeliversRoomFrameTaggedWithSender ()V
 	public final fun channelStateTornAfterLeave ()V
@@ -902,6 +975,13 @@ public final class us/tractat/kuilt/conformance/RoomFanoutIsolationConformanceSu
 	public fun <init> (Lus/tractat/kuilt/core/Loom;Lkotlin/jvm/functions/Function3;)V
 	public final fun connectClient-PW_baCY (Ljava/lang/String;Lkotlin/random/Random;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public final fun getServerLoom ()Lus/tractat/kuilt/core/Loom;
+}
+
+public final class us/tractat/kuilt/conformance/RoomTranscripts {
+	public fun <init> (Ljava/util/List;Ljava/util/List;)V
+	public final fun getRoomOne ()Ljava/util/List;
+	public final fun getRoomTwo ()Ljava/util/List;
+	public fun toString ()Ljava/lang/String;
 }
 
 public final class us/tractat/kuilt/conformance/SampleEvidenceReport {
@@ -1071,6 +1151,20 @@ public final class us/tractat/kuilt/conformance/TwoPersonaRole : java/lang/Enum 
 	public static fun getEntries ()Lkotlin/enums/EnumEntries;
 	public static fun valueOf (Ljava/lang/String;)Lus/tractat/kuilt/conformance/TwoPersonaRole;
 	public static fun values ()[Lus/tractat/kuilt/conformance/TwoPersonaRole;
+}
+
+public final class us/tractat/kuilt/conformance/TwoWorldComparison {
+	public static final field Companion Lus/tractat/kuilt/conformance/TwoWorldComparison$Companion;
+	public final fun getCommonInBothWorlds ()I
+	public final fun getLinked ()Z
+	public final fun getLinkingValues ()Ljava/util/List;
+	public final fun getRunsCompared ()I
+	public final fun report ()Ljava/lang/String;
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/conformance/TwoWorldComparison$Companion {
+	public final fun of (Lus/tractat/kuilt/conformance/RoomTranscripts;Lus/tractat/kuilt/conformance/RoomTranscripts;)Lus/tractat/kuilt/conformance/TwoWorldComparison;
 }
 
 public abstract class us/tractat/kuilt/conformance/WireCodecConformanceSuite {

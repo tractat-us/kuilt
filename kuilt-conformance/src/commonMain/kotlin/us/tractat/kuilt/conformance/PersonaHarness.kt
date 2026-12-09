@@ -82,6 +82,12 @@ public class PersonaHarness(
      * [TwoPersonaCapture.Unsupported] with an issue.
      */
     public val twoPersonas: TwoPersonaCapture,
+    /**
+     * Two rooms with one player in each, and what its co-players receive, for
+     * [RoomConformanceSuite.anonymousRoomsAreUnlinkableByCoPlayers] (#4285). Not defaulted, for
+     * [twoPersonas]' reason.
+     */
+    public val anonymousRooms: AnonymousRoomsCapture,
 )
 
 /**
