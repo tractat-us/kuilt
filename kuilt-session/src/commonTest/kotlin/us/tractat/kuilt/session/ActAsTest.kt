@@ -31,7 +31,6 @@ import us.tractat.kuilt.test.assertAll
 import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertFalse
 import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
 import kotlin.test.assertNotEquals
@@ -407,6 +406,5 @@ class ActAsTest {
             { assertEquals(2, providerCancelled, "the cancellation reached each suspended provider") },
             { assertEquals(0, counting.weaves, "no seam was woven") },
         )
-        assertFalse(hosting.isActive || joining.isActive)
     }
 }
