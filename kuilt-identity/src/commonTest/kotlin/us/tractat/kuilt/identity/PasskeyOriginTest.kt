@@ -43,7 +43,7 @@ class PasskeyOriginTest {
         )
         assertAll(
             { assertEquals(PasskeyOrigin(ANDROID_RELEASE_ORIGIN).value, ANDROID_RELEASE_ORIGIN, "control: the release origin") },
-            *malformed.map { (what, value) -> { assertFailsWith<IllegalArgumentException>(what) { PasskeyOrigin(value) } } }.toTypedArray(),
+            *malformed.map { (what, value) -> { assertFailsWith<IllegalArgumentException>(what) { PasskeyOrigin(value) }; Unit } }.toTypedArray(),
         )
     }
 
