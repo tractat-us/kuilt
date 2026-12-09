@@ -67,7 +67,7 @@ choice shows co-players this ([`Member.kt`](../../kuilt-session/src/commonMain/k
 | Acting as | `Member.key` | `Member.persona` | `MemberIdentity.deviceId` | Peer id | Same in every room? |
 |---|---|---|---|---|---|
 | `ActAs.Device` | the device key | none | the app's own id | the id the app gave its loom | all of it |
-| `ActAs.Persona` | the persona's key on this device | the persona | `localDeviceId` | derived per room | all but the peer id |
+| `ActAs.Persona` | the persona's key on this device | the persona | `localDeviceId` | derived per room, or per hub over a hub link declared per hub | all but the peer id, except over a hub link declared per hub |
 | `ActAs.Ephemeral`, minted per room | a fresh in-memory key | a fresh persona | none sent | derived per room | nothing |
 
 A host's own `deviceId` is never sent, so no joiner sees it.
@@ -76,12 +76,21 @@ A host's own `deviceId` is never sent, so no joiner sees it.
   it dials, starting `kp-` (`SeamRoomFactory.derivedPeerId`,
   [`SeamRoom.kt`](../../kuilt-session/src/commonMain/kotlin/us/tractat/kuilt/session/SeamRoom.kt)).
   An explicit id passed to `join` is sent as given and links whatever it is shared between.
+- **One peer id per persona per hub.** A hub link the app declares per hub
+  (`derivedIds = DerivedIdScope.PerHub(url)` on `KtorClientLoom` or `KtorHubLinkLoom`) has a stored
+  persona derive its id over the hub's origin and path instead of the room, so all of that
+  persona's rooms on the hub present one id. That reveals nothing the roster doesn't already show
+  (invariant 1). Two personas still get two ids, another hub gets another, and an ephemeral persona
+  stays per room. The loom dials no other hub, and a `CompositeLoom` is always per room, since a
+  ply it attaches later may be a peer fabric
+  ([`PeerIdDerivation.kt`](../../kuilt-session/src/commonMain/kotlin/us/tractat/kuilt/session/PeerIdDerivation.kt)).
 - **The ephemeral persona** ([`EphemeralPersona.kt`](../../kuilt-identity/src/commonMain/kotlin/us/tractat/kuilt/identity/EphemeralPersona.kt))
   is minted in memory, sends no device id, signs with its own key and never the device's, and
   drops any pass a host hands it. If the process dies, its seat is gone for good.
 - **Sockets.** `MuxClientLoom` weaves one base per presented id
   ([`MuxClientLoom.kt`](../../kuilt-core/src/commonMain/kotlin/us/tractat/kuilt/core/MuxClientLoom.kt)).
-  Since a persona's id differs per room, persona rooms today take one socket each. On a hub, a room
+  A persona's id differs per room, so its rooms take one socket each, except over a hub link
+  declared per hub, where they share one. On a hub, a room
   presents its link's own id ([`RoomHubSeam.kt`](../../kuilt-core/src/commonMain/kotlin/us/tractat/kuilt/core/RoomHubSeam.kt)),
   so one link carries one identity.
 - **Keyed hubs.** A `KtorHubLinkLoom` built with `keyedHub = true`
@@ -94,13 +103,6 @@ A host's own `deviceId` is never sent, so no joiner sees it.
   secrecy. None of them checks that two runs can't be told apart.
 
 ## Future
-
-### One peer id per persona per hub (b)
-
-Ordinary persona rooms on a hub use one peer id per persona per hub, so one socket carries all of a
-persona's rooms there. That reveals nothing the roster doesn't already show (invariant 1). Never one id for
-two personas. Issue: #4283. Folds into
-[`identity-personas.md`](../../Writerside/topics/identity-personas.md#unlinkable).
 
 ### Proof by test: the two-world conformance row
 
