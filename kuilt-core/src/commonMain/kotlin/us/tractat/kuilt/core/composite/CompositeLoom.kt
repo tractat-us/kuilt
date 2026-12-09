@@ -149,10 +149,16 @@ public class CompositeLoom(
         }
         // Keyed when any ply is: a ply weaves as `<composite id>.<ply id>` (plyPeerId), which stays
         // keyed under the composite's key, and a ply that does not key ids takes a keyed id as any other.
-        // Per hub only when every ply names the same hub: a ply over a peer fabric would otherwise
-        // show its players the id the hub sees in every room.
-        val scope = caps.map { it.derivedIdScope }.distinct().singleOrNull() ?: DerivedIdScope.PerRoom
-        return TransportCapability(roles, availability, keyedPeerIds = caps.any { it.keyedPeerIds }, derivedIdScope = scope)
+        // Always per room, whatever the plies say. The ply set changes while a room is live, and a ply
+        // attached later (CompositeSeam.attachDesiredPly) weaves with the room's chosen id, so a LAN ply
+        // joining a composite that read per hub would show players in two rooms one id. No fold over
+        // the plies of this instant can promise what the plies of a later one will be.
+        return TransportCapability(
+            roles,
+            availability,
+            keyedPeerIds = caps.any { it.keyedPeerIds },
+            derivedIdScope = DerivedIdScope.PerRoom,
+        )
     }
 }
 
