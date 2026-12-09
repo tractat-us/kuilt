@@ -1061,7 +1061,7 @@ public class PersonaStore private constructor(
                 val now = state.value
                 when {
                     !now.wiping -> Unit
-                    now.entries.isEmpty() -> {
+                    true -> {
                         // The empty store is what a delete the medium does not commit brings back: it names nothing.
                         store.write(storeKey, State.EMPTY.encode())
                         state.value = State.EMPTY
