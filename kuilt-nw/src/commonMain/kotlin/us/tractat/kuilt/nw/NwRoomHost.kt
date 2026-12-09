@@ -44,7 +44,7 @@ public class NwRoomHost(
     loom: Loom,
     sessionConfig: Pattern,
     deviceKeyStore: DeviceKeyStore,
-    actAs: () -> ActAs,
+    actAs: suspend () -> ActAs,
     admission: HostAdmission,
 ) : RoomHost by LoomRoomHost(loom, sessionConfig.withRoomKeyRequired(), deviceKeyStore, actAs, admission)
 

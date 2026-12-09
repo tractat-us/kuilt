@@ -4,9 +4,11 @@ package us.tractat.kuilt.session
 
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import us.tractat.kuilt.core.InMemoryLoom
 import us.tractat.kuilt.core.InMemoryTag
@@ -323,5 +325,87 @@ class ActAsTest {
         )
         adopted.leave()
         host.leave()
+    }
+
+    /** A loom that counts its weaves, so a test can see that nothing was woven while a provider waited. */
+    private class CountingLoom(private val inner: Loom) : Loom {
+        var weaves = 0
+            private set
+
+        override suspend fun weave(rendezvous: Rendezvous): Seam {
+            weaves++
+            return inner.weave(rendezvous)
+        }
+    }
+
+    /**
+     * A provider may suspend: a browser reads its persona store asynchronously (#4281). The join waits
+     * on the provider, weaves nothing until it answers, and then speaks as the persona it delivered.
+     */
+    @Test
+    fun joinWaitsForASuspendingProviderAndSpeaksAsWhatItDelivers() = runTest {
+        val joinerStore = fakeKeyStore(90)
+        val joinerPersona = persona(joinerStore)
+        val loom = InMemoryLoom()
+        val host = SeamHostRoomFactory(loom, backgroundScope, clock, fakeKeyStore(91), actAs = { ActAs.Device })
+            .host(Pattern("suspending"), admission = open)
+        val counting = CountingLoom(loom)
+        val delivered = CompletableDeferred<ActAs>()
+        val joiner = SeamRoomFactory(counting, backgroundScope, clock, joinerStore, actAs = { delivered.await() }, deviceId = { "phone" })
+
+        val joining = async { joiner.join(InMemoryTag("suspending"), memberName = "Bob") }
+        runCurrent()
+        val waitingBeforeDelivery = !joining.isCompleted
+        val weavesBeforeDelivery = counting.weaves
+        delivered.complete(joinerPersona)
+        val joined = joining.await()
+        val admitted = host.roster.first { it.size == 1 }.single().key
+        val joinerDeviceKey = joinerStore.deviceKey().id
+
+        assertAll(
+            { assertTrue(waitingBeforeDelivery, "rig: the join waited on the provider") },
+            { assertEquals(0, weavesBeforeDelivery, "nothing was woven while the provider waited") },
+            { assertNotEquals(joinerDeviceKey, joinerPersona.persona.key.id, "rig: the persona's key is not the device's") },
+            { assertEquals(joinerPersona.persona.key.id, admitted, "the host admitted the persona the provider delivered") },
+        )
+        joined.leave()
+        host.leave()
+    }
+
+    /**
+     * A host or a join cancelled while its provider is suspended ends cancelled, with nothing woven:
+     * the provider is read before the loom is touched, so no seam is left behind to close.
+     */
+    @Test
+    fun cancellingWhileTheProviderSuspendsWeavesNothing() = runTest {
+        val counting = CountingLoom(InMemoryLoom())
+        var providerCancelled = 0
+        val stuck: suspend () -> ActAs = {
+            try {
+                awaitCancellation()
+            } finally {
+                providerCancelled++
+            }
+        }
+        val hosting = async {
+            SeamHostRoomFactory(counting, backgroundScope, clock, fakeKeyStore(92), actAs = stuck).host(Pattern("cancelled"), admission = open)
+        }
+        val joining = async {
+            SeamRoomFactory(counting, backgroundScope, clock, fakeKeyStore(93), actAs = stuck, deviceId = { "phone" })
+                .join(InMemoryTag("cancelled"), memberName = "Bob")
+        }
+        runCurrent()
+        val waiting = !hosting.isCompleted && !joining.isCompleted
+        hosting.cancel()
+        joining.cancel()
+        runCurrent()
+
+        assertAll(
+            { assertTrue(waiting, "rig: both were waiting on the provider when cancelled") },
+            { assertTrue(hosting.isCancelled, "the host ended cancelled") },
+            { assertTrue(joining.isCancelled, "the join ended cancelled") },
+            { assertEquals(2, providerCancelled, "the cancellation reached each suspended provider") },
+            { assertEquals(0, counting.weaves, "no seam was woven") },
+        )
     }
 }

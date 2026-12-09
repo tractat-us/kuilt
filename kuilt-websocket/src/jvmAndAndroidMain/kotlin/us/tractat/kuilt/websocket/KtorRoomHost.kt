@@ -75,7 +75,7 @@ public class KtorRoomHost internal constructor(
     private val pattern: Pattern,
     private val loom: Loom,
     private val deviceKeyStore: DeviceKeyStore,
-    private val actAs: () -> ActAs,
+    private val actAs: suspend () -> ActAs,
     private val admission: HostAdmission,
 ) : RoomHost {
     /**
@@ -98,7 +98,7 @@ public class KtorRoomHost internal constructor(
         serverPeerId: PeerId,
         pattern: Pattern,
         deviceKeyStore: DeviceKeyStore,
-        actAs: () -> ActAs,
+        actAs: suspend () -> ActAs,
         admission: HostAdmission,
         principalExtractor: suspend (ApplicationCall) -> Principal? = { null },
     ) : this(
