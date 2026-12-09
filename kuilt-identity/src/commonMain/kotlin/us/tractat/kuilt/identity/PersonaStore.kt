@@ -572,20 +572,27 @@ public class PersonaStore private constructor(
      *
      * Signed as [PersonaGraph.revoke] signs, from this store's graph of the persona: [keep] spares the
      * endorsements [key] made when it is the first key, and a revocation that would cut [by] off is
-     * refused. [Refused][PersonaWrite.Refused], with nothing signed or kept, when [by] has no authority
-     * here (an ordinary device, a stranger), the persona is retired, [key] is a recovery method, or
-     * this store does not hold [by]'s last statement yet; the full list is on the graph-level form.
+     * refused. [Refused][RevocationOutcome.Refused], with nothing signed or kept, when [by] has no
+     * authority here (an ordinary device, a stranger), the persona is retired, [key] is a recovery
+     * method, or this store does not hold [by]'s last statement yet; the full list is on the
+     * graph-level form.
      *
-     * A [Written][PersonaWrite.Written] revocation is the key's head first and is kept here before it
-     * returns, as [endorse] keeps an endorsement; send it to the persona's other devices. When keeping
-     * it throws, the key still holds it, and the next [open] merges it.
+     * A [Revoked][RevocationOutcome.Revoked] revocation is the key's head first and is kept here
+     * before it returns, as [endorse] keeps an endorsement; send it to the persona's other devices.
+     * When keeping it throws, the key still holds it, and the next [open] merges it.
+     *
+     * The answer names the hosts to tell ([hostsToTell][RevocationOutcome.Revoked.hostsToTell]): the
+     * issuers of the passes this device holds for the persona, read before anything is signed. A host
+     * only the revoked device visited is not among them, since its pass lives on that device; it
+     * admits the revoked key until that pass runs out.
      *
      * @throws IllegalArgumentException when this device does not hold [persona].
      * @throws IllegalStateException as [PersonaDeviceKey.signNext] does, or when this store cannot be written.
+     * @throws Exception whatever [DeviceKeyStore.grants] throws, unchanged, with nothing signed.
      * @sample us.tractat.kuilt.identity.samplePersonaWrites
      */
-    public suspend fun revoke(persona: PersonaId, by: PersonaDeviceKey, key: DidKey, keep: Set<DidKey> = emptySet()): PersonaWrite<Revocation> =
-        keptWrite(persona) { graph, _ -> graph.revoke(by, key, keep) }
+    public suspend fun revoke(persona: PersonaId, by: PersonaDeviceKey, key: DidKey, keep: Set<DidKey> = emptySet()): RevocationOutcome =
+        revoking(persona) { keptWrite(persona) { graph, _ -> graph.revoke(by, key, keep) } }
 
     /**
      * The recovery method [by] revokes [key] in [persona] as this device holds it: how a person whose
@@ -593,7 +600,7 @@ public class PersonaStore private constructor(
      * endorsement, and signed as [PersonaGraph.revokeAsRecovery] signs: [keep] spares the
      * endorsements [key] made when it is the first key, and is signed as given.
      *
-     * [Refused][PersonaWrite.Refused], with nothing kept, when [by] is not a recovery method the
+     * [Refused][RevocationOutcome.Refused], with nothing kept, when [by] is not a recovery method the
      * persona commits, the persona is retired, [key] is a recovery method, [keep] names a key [by]'s
      * context never mentions, or the revocation [by] signed does not count once merged, as
      * [endorseAsRecovery] says.
@@ -601,11 +608,30 @@ public class PersonaStore private constructor(
      * Nothing keeps a recovery-signed statement but this store, so when keeping it throws, call this
      * again.
      *
+     * The answer names the hosts to tell as [revoke]'s does, with the same gap: a host only the
+     * revoked device visited is not named, and admits the revoked key until its pass runs out.
+     *
      * @throws IllegalArgumentException when this device does not hold [persona].
      * @throws IllegalStateException when [by] cannot sign here, or this store cannot be written.
+     * @throws Exception whatever [DeviceKeyStore.grants] throws, unchanged, with nothing signed.
      */
-    public suspend fun revokeAsRecovery(persona: PersonaId, by: StatementSigner, key: DidKey, keep: Set<DidKey> = emptySet()): PersonaWrite<Revocation> =
-        keptRecoveryWrite(persona, by) { graph, _ -> graph.revokeAsRecovery(by, key, keep) }
+    public suspend fun revokeAsRecovery(persona: PersonaId, by: StatementSigner, key: DidKey, keep: Set<DidKey> = emptySet()): RevocationOutcome =
+        revoking(persona) { keptRecoveryWrite(persona, by) { graph, _ -> graph.revokeAsRecovery(by, key, keep) } }
+
+    /**
+     * Signs and keeps a revocation in [persona] with [write], answering the hosts to tell. They are
+     * read before [write] runs, as [retiring] reads them, so a key store that cannot list its passes
+     * throws with nothing signed rather than after the revocation is kept.
+     */
+    private suspend fun revoking(persona: PersonaId, write: suspend () -> PersonaWrite<Revocation>): RevocationOutcome {
+        val before = state.value
+        requireNotNull(before.held(persona)) { "this device does not hold persona ${persona.value}" }
+        val hostsToTell = keys.grants().issuersOfPassesHeldBy(persona, before.keysOf(persona))
+        return when (val written = write()) {
+            is PersonaWrite.Refused -> RevocationOutcome.Refused(written.reason)
+            is PersonaWrite.Written -> RevocationOutcome.Revoked(written.statement, hostsToTell)
+        }
+    }
 
     /**
      * [by], one of this device's keys for [persona], retires it: no key speaks for the persona again,
