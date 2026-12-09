@@ -54,8 +54,9 @@ hand, and her family's games as herself. A persona, from `:kuilt-identity`, is t
 person shows to rooms, the same on every device that holds it. A room is entered as exactly one
 face, and stays that face for as long as it lasts.
 
-So every room entry point asks, through a required `actAs: () -> ActAs`. There is no default: a
-device with no personas passes `{ ActAs.Device }`, and a room never picks for the app.
+So every room entry point asks, through a required `actAs: suspend () -> ActAs`, which may wait on
+a persona store that answers asynchronously. There is no default: a device with no personas passes
+`{ ActAs.Device }`, and a room never picks for the app.
 
 <!-- verbatim from kuilt-session/src/commonSamples/kotlin/us/tractat/kuilt/session/ActAsSamples.kt#sampleActAs -->
 ```kotlin
@@ -65,6 +66,7 @@ val factory = SeamRoomFactory(
     clock = clock,
     deviceKeyStore = keyStore,
     // Required: a room never picks for the app. A device with no personas passes { ActAs.Device }.
+    // The provider may suspend: playingAs can read the app's setting from an async store.
     actAs = { playingAs()?.let { ActAs.Persona(it, personas) } ?: ActAs.Device },
     deviceId = deviceId,
 )

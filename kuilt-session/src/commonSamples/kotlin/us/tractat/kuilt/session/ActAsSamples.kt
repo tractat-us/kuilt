@@ -12,7 +12,8 @@ import kotlin.time.Instant
 /**
  * Join a room as one of this device's personas, or as the device itself when the person has chosen
  * none. [playingAs] is the app's own setting, read once at each join, so changing it changes the next
- * room and never one already running. [personas] is the store the persona came from: the room reads
+ * room and never one already running. It may suspend, as a browser reading its persona store does,
+ * and the join waits for it before it weaves anything. [personas] is the store the persona came from: the room reads
  * the persona's statements there each time it shows a host it is that persona.
  */
 public suspend fun sampleActAs(
@@ -22,7 +23,7 @@ public suspend fun sampleActAs(
     keyStore: DeviceKeyStore,
     deviceId: () -> String,
     personas: PersonaStore,
-    playingAs: () -> StoredPersona?,
+    playingAs: suspend () -> StoredPersona?,
     tag: Tag,
 ): Room {
     val factory = SeamRoomFactory(
@@ -31,6 +32,7 @@ public suspend fun sampleActAs(
         clock = clock,
         deviceKeyStore = keyStore,
         // Required: a room never picks for the app. A device with no personas passes { ActAs.Device }.
+        // The provider may suspend: playingAs can read the app's setting from an async store.
         actAs = { playingAs()?.let { ActAs.Persona(it, personas) } ?: ActAs.Device },
         deviceId = deviceId,
     )

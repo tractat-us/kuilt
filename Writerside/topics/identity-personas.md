@@ -51,6 +51,7 @@ val factory = SeamRoomFactory(
     clock = clock,
     deviceKeyStore = keyStore,
     // Required: a room never picks for the app. A device with no personas passes { ActAs.Device }.
+    // The provider may suspend: playingAs can read the app's setting from an async store.
     actAs = { playingAs()?.let { ActAs.Persona(it, personas) } ?: ActAs.Device },
     deviceId = deviceId,
 )

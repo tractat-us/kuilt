@@ -74,7 +74,7 @@ public class LoomRoomHost(
     private val loom: Loom,
     private val pattern: Pattern,
     private val deviceKeyStore: DeviceKeyStore,
-    private val actAs: () -> ActAs,
+    private val actAs: suspend () -> ActAs,
     private val admission: HostAdmission,
     private val clock: () -> Instant = { Clock.System.now() },
     private val heartbeatConfig: HeartbeatConfig = HeartbeatConfig(),

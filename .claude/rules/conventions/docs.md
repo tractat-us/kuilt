@@ -112,7 +112,7 @@ keeps out: organisational context, other repos' state, who was dispatched where.
 
 Keeping the *content* is not the reason to commit the file. A report's durable half is small and
 belongs where it is already checked: a real finding becomes a **GitHub issue**, a convention learned
-becomes a line **in `AGENTS.md` or the `.claude/rules/` file that owns it**, an architectural decision becomes an **ADR**. What is left after
+becomes a line **in `AGENTS.md` or the `.claude/rules/` file that owns it**, an architectural decision lands in its **living doc** under `docs/architecture/`. What is left after
 that extraction is a log, and a log's home is the working tree, not `main`.
 
 Three of these were tracked before #2606 — that PR committed a fourth by following their precedent
