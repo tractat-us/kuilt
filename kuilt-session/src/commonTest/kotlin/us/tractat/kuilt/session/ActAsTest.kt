@@ -360,11 +360,12 @@ class ActAsTest {
         delivered.complete(joinerPersona)
         val joined = joining.await()
         val admitted = host.roster.first { it.size == 1 }.single().key
+        val joinerDeviceKey = joinerStore.deviceKey().id
 
         assertAll(
             { assertTrue(waitingBeforeDelivery, "rig: the join waited on the provider") },
             { assertEquals(0, weavesBeforeDelivery, "nothing was woven while the provider waited") },
-            { assertNotEquals(joinerStore.deviceKey().id, joinerPersona.persona.key.id, "rig: the persona's key is not the device's") },
+            { assertNotEquals(joinerDeviceKey, joinerPersona.persona.key.id, "rig: the persona's key is not the device's") },
             { assertEquals(joinerPersona.persona.key.id, admitted, "the host admitted the persona the provider delivered") },
         )
         joined.leave()
