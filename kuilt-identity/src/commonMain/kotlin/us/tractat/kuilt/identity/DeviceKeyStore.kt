@@ -301,7 +301,7 @@ internal sealed interface ErasedDeviceKey {
 internal fun List<Grant>.keptThrough(keep: Set<KeptPersona>, deviceKey: ErasedDeviceKey): List<Grant> = when (deviceKey) {
     ErasedDeviceKey.Unreadable -> emptyList()
     ErasedDeviceKey.None -> filter { grant -> keep.any { grant.names(it.persona, it.keys) } }
-    is ErasedDeviceKey.Known -> filter { grant -> keep.any { grant.names(it.persona, it.keys) } }
+    is ErasedDeviceKey.Known -> filter { grant -> keep.any { grant.names(it.persona, it.keys) } && !grant.namesKey(deviceKey.id) }
 }
 
 /** Whether this grant lets [key] back in, or [key] signed it. */
