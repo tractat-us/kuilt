@@ -179,4 +179,6 @@ needs: once the board is gone, Theo may want his passkey gone too.
 Forgetting is quieter than retiring, and local. `forget` erases one persona's
 keys, passes and device id from this device and tells no one.
 `forgetPersonas` erases every persona and keeps the device. `forgetAll`
-erases the device's own key too, for an app's "delete my account".
+erases the device's own key too, for an app's "delete my account". Pass it
+the personas to keep, such as a guest's profile, and they stay with their
+keys and passes.
