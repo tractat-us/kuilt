@@ -453,6 +453,133 @@ class PersonaStoreForgetTest {
         )
     }
 
+    // ── Forgetting everything but a kept persona ─────────────────────────────
+
+    /**
+     * [PersonaStore.forgetAll] keeping one persona (#4309): the device key is new, the kept persona's
+     * graph, key and passes stay and it signs after the new key is made, and every other persona key,
+     * pass and record goes. The passes cover the edge the ruling names: one naming the kept persona and
+     * the old device key goes. A kept id this store does not hold is ignored.
+     */
+    @Test
+    fun forgetAllKeepingAPersonaKeepsItAndErasesTheRest() = runTest {
+        val store = open()
+        val a = store.mint(Random(1))
+        val b = store.mint(Random(2))
+        durable.failNextWrite()
+        runCatchingIse { store.mint(Random(3)) } // a persona whose key is pending
+        val stranger = PersonaStore.open(InMemoryDurableStore(), InMemoryDeviceKeyStore.over(InMemoryDeviceKeyStore.Medium(), scheme) { newSealingKey() }, scheme).mint(Random(4))
+        val device = keys.deviceKey().id
+        val host = scheme.generate()
+        suspend fun pass(authority: GrantAuthority, subject: GrantSubject) =
+            Grant.issue(host, authority, subject, GrantScope.AnyRoomOfIssuer, 1, Grant.NO_EXPIRY).also { keys.keepGrant(it) }
+        val toA = pass(GrantAuthority.Key(host.id), GrantSubject.Persona(a.id))
+        val toAsKey = pass(GrantAuthority.Key(host.id), GrantSubject.Key(a.key.id))
+        pass(GrantAuthority.Persona(a.id, host.id), GrantSubject.Key(device)) // names a and the device key
+        pass(GrantAuthority.Key(host.id), GrantSubject.Persona(b.id))
+        pass(GrantAuthority.Key(host.id), GrantSubject.Key(device))
+        val before = Triple(keys.grants().size, keys.personaKeyHandles().size, store.pending().size)
+
+        store.forgetAll(keep = setOf(a.id, stranger.id))
+
+        val grants = keys.grants().toSet()
+        val handles = keys.personaKeyHandles()
+        val deviceErased = medium.key == null
+        val newDevice = keys.deviceKey().id
+        val reopened = open()
+        val kept = reopened.personas().single()
+        val signed = written(assertNotNull(reopened.graph(a.id)).retire(kept.key))
+        val bytes = durable.peek() ?: fail("nothing stored")
+        assertAll(
+            { assertEquals(Triple(5, 3, 1), before, "rig: five passes, three keys and a pending one were held") },
+            { assertEquals(setOf(toA, toAsKey), grants, "only the kept persona's passes stay, and not one naming the old device key") },
+            { assertEquals(listOf(a.key.handle), handles, "only the kept persona's key stays") },
+            { assertTrue(deviceErased, "the device key is erased") },
+            { assertTrue(newDevice != device, "and the next one is new") },
+            { assertEquals(listOf(a.id), store.personas().map { it.id }, "the kept persona is still held") },
+            { assertEquals(a.localDeviceId, kept.localDeviceId, "and after a reopen, as it was") },
+            { assertEquals(a.key.handle, kept.key.handle) },
+            { assertEquals(2L, assertIs<CausalFields.Device>(signed.causal).dot.seq, "it signs its next statement after the new device key is made") },
+            { assertNull(store.graph(b.id), "the other persona is gone") },
+            { assertNull(reopened.graph(b.id)) },
+            { assertEquals(emptyList(), reopened.pending(), "and so is the pending key") },
+            { assertFalse(containsBytes(bytes, b.localDeviceId.encodeToByteArray()), "no byte here names the other persona") },
+        )
+    }
+
+    /**
+     * A [PersonaStore.forgetAll] keeping a persona that a crash cuts short is finished by the next
+     * [PersonaStore.open], keeping what the mark kept, at either cut: before the key store's forget, and
+     * after it and before the mark is lifted. The mark names only the kept persona.
+     */
+    @Test
+    fun aForgetAllKeepingAPersonaCutBeforeTheKeyStoresForgetIsFinishedByTheNextOpen() = runTest {
+        cutShortAndReopen("before the key store's forget")
+    }
+
+    /** As [aForgetAllKeepingAPersonaCutBeforeTheKeyStoresForgetIsFinishedByTheNextOpen], cut after it. */
+    @Test
+    fun aForgetAllKeepingAPersonaCutAfterTheKeyStoresForgetIsFinishedByTheNextOpen() = runTest {
+        cutShortAndReopen("after the key store's forget")
+    }
+
+    private suspend fun cutShortAndReopen(cut: String) {
+        val store = open()
+        val a = store.mint(Random(1))
+        val b = store.mint(Random(2))
+        val host = scheme.generate()
+        val toA = Grant.issue(host, GrantAuthority.Key(host.id), GrantSubject.Persona(a.id), GrantScope.AnyRoomOfIssuer, 1, Grant.NO_EXPIRY)
+        keys.keepGrant(toA)
+        keys.keepGrant(Grant.issue(host, GrantAuthority.Key(host.id), GrantSubject.Persona(b.id), GrantScope.AnyRoomOfIssuer, 1, Grant.NO_EXPIRY))
+        val device = keys.deviceKey().id
+        if (cut.startsWith("before")) keys.failNextForget = true else keys.afterForget = { durable.failNextWrite() }
+
+        val crash = runCatchingIse { store.forgetAll(keep = setOf(a.id)) }
+        val mark = durable.peek() ?: fail("nothing stored")
+        val refused = runCatchingIse { store.mint(Random(3)) }
+
+        val reopened = open()
+        val handles = keys.personaKeyHandles()
+        val grants = keys.grants()
+        val newDevice = keys.deviceKey().id
+        val signed = written(assertNotNull(reopened.graph(a.id)).retire(reopened.personas().single().key))
+        assertAll(
+            { assertNotNull(crash, "rig: the wipe was cut short $cut") },
+            { assertTrue(containsBytes(mark, a.localDeviceId.encodeToByteArray()), "$cut: the mark holds the kept persona") },
+            { assertFalse(containsBytes(mark, b.localDeviceId.encodeToByteArray()), "$cut: and names no other") },
+            { assertTrue("forgetAll" in refused?.message.orEmpty(), "$cut: every other change refuses while it stands") },
+            { assertEquals(listOf(a.key.handle), handles, "$cut: the reopen erases every other key") },
+            { assertEquals(listOf(toA), grants, "$cut: and every other pass") },
+            { assertTrue(newDevice != device, "$cut: and the device key") },
+            { assertEquals(listOf(a.id), reopened.personas().map { it.id }, "$cut: keeping the persona the mark kept") },
+            { assertEquals(2L, assertIs<CausalFields.Device>(signed.causal).dot.seq, "$cut: which signs on") },
+            { assertEquals(listOf(a.id), open().personas().map { it.id }, "$cut: and the mark is lifted for good") },
+        )
+    }
+
+    /**
+     * Calling [PersonaStore.forgetAll] again over a wipe cut short keeps only what the mark kept that the
+     * new call names: a persona the first call did not keep may have lost its keys already, so a resumed
+     * wipe never brings it back.
+     */
+    @Test
+    fun aResumedWipeNeverKeepsMoreThanItsMark() = runTest {
+        val store = open()
+        val a = store.mint(Random(1))
+        val b = store.mint(Random(2))
+        keys.failNextForget = true
+        val crash = runCatchingIse { store.forgetAll(keep = setOf(a.id)) }
+
+        store.forgetAll(keep = setOf(a.id, b.id))
+
+        assertAll(
+            { assertNotNull(crash, "rig: the first wipe was cut short") },
+            { assertEquals(listOf(a.id), store.personas().map { it.id }, "the persona the mark did not keep is not kept") },
+            { assertEquals(listOf(a.key.handle), keys.personaKeyHandles(), "nor its key") },
+            { assertEquals(listOf(a.id), open().personas().map { it.id }) },
+        )
+    }
+
     // ── Forgetting every persona, keeping the device ─────────────────────────
 
     /**

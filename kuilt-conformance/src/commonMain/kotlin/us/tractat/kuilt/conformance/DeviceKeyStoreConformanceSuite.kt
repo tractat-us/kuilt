@@ -16,12 +16,16 @@ import us.tractat.kuilt.identity.GrantAuthority
 import us.tractat.kuilt.identity.GrantScope
 import us.tractat.kuilt.identity.GrantSubject
 import us.tractat.kuilt.identity.GrantTrust
+import us.tractat.kuilt.identity.KeptPersona
+import us.tractat.kuilt.identity.PersonaDeviceKey
+import us.tractat.kuilt.identity.PersonaKeyHandle
 import us.tractat.kuilt.identity.PersonaId
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import us.tractat.kuilt.test.assertAll
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertIs
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
@@ -819,6 +823,195 @@ public abstract class DeviceKeyStoreConformanceSuite : PersonaKeyStoreConformanc
         )
     }
 
+    // ── Forgetting the device, keeping a persona (#4309) ──────────────────────
+
+    /**
+     * [DeviceKeyStore.forget] keeping a persona erases the device key and everything else, and leaves the
+     * kept persona its keys, with their heads, and exactly the passes [DeviceKeyStore.forgetGrants] would
+     * erase for it, but for one that also names the device key. A kept key signs its next statement
+     * after the next [DeviceKeyStore.deviceKey] makes a new device key. A kept handle the store does not
+     * hold is ignored, and so is a kept persona nothing names. Read through the store that forgot and
+     * through a reopen over the same medium.
+     *
+     * Runs over [newPersonaFixture], whose reopen shares the medium on every arm, the in-memory store's
+     * included, so the kept keys can be read back at all.
+     */
+    @Test
+    public fun forgetKeepingAPersonaKeepsItsKeysAndPassesOnly(): TestResult = runTest(timeout = TEST_WEDGE_BACKSTOP) {
+        val fixture = newPersonaFixture()
+        val store = fixture.newStore()
+        val world = keepWorld(store)
+        val before = Pair(store.grants().toSet(), store.personaKeyHandles().toSet())
+
+        store.forget(world.keep)
+        val after = Pair(store.grants().toSet(), store.personaKeyHandles().toSet())
+        val newDevice = store.deviceKey().id
+        val reopened = fixture.reopen()
+        val restarted = Triple(reopened.grants().toSet(), reopened.personaKeyHandles().toSet(), reopened.deviceKey().id)
+        val calls = mutableListOf<Composed>()
+        val signs = thrownBy { assertNotNull(reopened.personaKey(world.keptKeys.first().handle)).signNext(composer(calls), ::wireOf) }
+        val otherSigns = thrownBy { world.otherKey.signNext(composer(), ::wireOf) }
+
+        assertAll(
+            { assertEquals(world.keptPasses + world.erasedPasses, before.first, "precondition: every pass was held") },
+            { assertEquals(world.keptHandles + world.otherKey.handle, before.second, "precondition: every key was held") },
+            { assertEquals(world.keptPasses, after.first, "only the kept persona's passes stay, and none naming the device key") },
+            { assertEquals(world.keptHandles, after.second, "only the kept persona's keys stay") },
+            { assertNotEquals(world.device, newDevice, "the next device key is new") },
+            { assertEquals(Triple(world.keptPasses, world.keptHandles, newDevice), restarted, "the medium agrees after a restart") },
+            { assertNull(signs, "a kept key signs after the new device key is made") },
+            { assertEquals(listOf(2L), calls.map { it.seq }, "its next statement, after the one it signed before") },
+            { assertIs<IllegalStateException>(otherSigns, "a key not kept signs no more") },
+        )
+    }
+
+    /**
+     * A [DeviceKeyStore.forget] keeping a persona that a kill cuts short, run again, ends where an uncut
+     * one does. The documented order is grants, then persona keys, then the device key, so the arms are
+     * the media that order can leave: the grants already rewritten; the persona keys not kept erased
+     * too; and the whole forget done (a kill after it returned), each brought about through the store's
+     * own members and then forgotten again by a store reopened over the medium.
+     *
+     * What it cannot reach: a kill inside a platform's own step, such as between the grants record's
+     * temporary write and its rename. That is the durable store's atomic write, which
+     * [DurableStoreConformanceSuite] checks.
+     */
+    @Test
+    public fun aForgetKeepingAPersonaCutShortAndRunAgainEndsTheSame(): TestResult = runTest(timeout = TEST_WEDGE_BACKSTOP) {
+        val arms = listOf("the grants rewritten", "the persona keys erased", "the whole forget done")
+        val outcomes = arms.map { arm ->
+            val fixture = newPersonaFixture()
+            val store = fixture.newStore()
+            // Cut after the grants step, the passes are already the kept ones; the last arm sorts them itself.
+            val world = keepWorld(store, holdErased = arm == arms[2])
+            when (arm) {
+                arms[0] -> Unit
+                arms[1] -> store.forgetPersonaKey(world.otherKey.handle)
+                else -> store.forget(world.keep)
+            }
+            val cutAt = Pair(store.grants().toSet(), store.personaKeyHandles().toSet())
+            val rerun = thrownBy { fixture.reopen().forget(world.keep) }
+            val reopened = fixture.reopen()
+            Outcome(arm, world, cutAt, rerun, reopened.grants().toSet(), reopened.personaKeyHandles().toSet(), reopened.deviceKey().id)
+        }
+
+        val expectedHandlesAtCut = listOf(true, false, false)
+        assertAll(
+            *outcomes.zip(expectedHandlesAtCut).flatMap { (o, otherHeld) ->
+                listOf<() -> Unit>(
+                    { assertEquals(o.world.keptPasses, o.cutAt.first, "precondition, ${o.arm}: the grants were already the kept ones") },
+                    {
+                        val atCut = if (otherHeld) o.world.keptHandles + o.world.otherKey.handle else o.world.keptHandles
+                        assertEquals(atCut, o.cutAt.second, "precondition, ${o.arm}: the keys held at the cut")
+                    },
+                    { assertNull(o.rerun, "${o.arm}: the forget run again does not throw") },
+                    { assertEquals(o.world.keptPasses, o.grants, "${o.arm}: the kept passes, and only those") },
+                    { assertEquals(o.world.keptHandles, o.handles, "${o.arm}: the kept keys, and only those") },
+                    { assertNotEquals(o.world.device, o.device, "${o.arm}: and a new device key") },
+                )
+            }.toTypedArray(),
+        )
+    }
+
+    /**
+     * A forget keeping a persona over a grants record that cannot be read back keeps no pass, the kept
+     * persona's included, as [DeviceKeyStore.grants] then answers none, and still keeps its keys. Only
+     * the durable arm can damage a record; the in-memory arm is [assertForgets].
+     */
+    @Test
+    public fun aForgetKeepingAPersonaOverUnreadableGrantsKeepsNoPass(): TestResult = runTest(timeout = TEST_WEDGE_BACKSTOP) {
+        when (val fixture = newFixture()) {
+            is DeviceKeyStoreFixture.KeepsNothing -> assertForgets(fixture)
+            is DeviceKeyStoreFixture.Durable -> {
+                val store = fixture.open(clock) { }
+                val device = store.deviceKey().id
+                val host = DeviceKey.generate()
+                val key = store.newPersonaKey()
+                val toKept = grant(host, GrantAuthority.Key(host.id), GrantSubject.Persona(PERSONA_A), T)
+                store.keepGrant(toKept)
+                val control = fixture.open(clock) { }.grants()
+
+                fixture.corruptGrants()
+                val reopened = fixture.open(clock) { }
+                reopened.forget(setOf(KeptPersona(PERSONA_A, setOf(key.handle), setOf(key.id))))
+                val restarted = fixture.open(clock) { }
+
+                assertAll(
+                    { assertEquals(listOf(toKept), control, "precondition: the kept persona's pass was held before the damage") },
+                    { assertEquals(emptyList<Grant>(), restarted.grants(), "no pass is kept") },
+                    { assertEquals(listOf(key.handle), restarted.personaKeyHandles(), "but the kept key is") },
+                    { assertNotEquals(device, restarted.deviceKey().id, "and the device key is new") },
+                )
+            }
+        }
+    }
+
+    /** One arm of [aForgetKeepingAPersonaCutShortAndRunAgainEndsTheSame], as read after it ran. */
+    private class Outcome(
+        val arm: String,
+        val world: KeepWorld,
+        val cutAt: Pair<Set<Grant>, Set<PersonaKeyHandle>>,
+        val rerun: Throwable?,
+        val grants: Set<Grant>,
+        val handles: Set<PersonaKeyHandle>,
+        val device: DidKey,
+    )
+
+    /**
+     * A store holding a persona to keep ([PERSONA_A], two keys on this device and one elsewhere), another
+     * persona ([PERSONA_B], one key), and passes: the kept persona's, and those a forget keeping it erases.
+     */
+    private class KeepWorld(
+        val device: DidKey,
+        val keep: Set<KeptPersona>,
+        val keptKeys: List<PersonaDeviceKey>,
+        val otherKey: PersonaDeviceKey,
+        val keptPasses: Set<Grant>,
+        val erasedPasses: Set<Grant>,
+    ) {
+        val keptHandles: Set<PersonaKeyHandle> get() = keptKeys.map { it.handle }.toSet()
+    }
+
+    /**
+     * Builds a [KeepWorld] in [store]: each key signs once, and the passes are kept. The erased passes
+     * are kept too when [holdErased], so the store holds what a forget keeping [PERSONA_A] must sort;
+     * without it the store holds what such a forget leaves of its passes, as one cut short after its
+     * first step does.
+     */
+    private suspend fun keepWorld(store: DeviceKeyStore, holdErased: Boolean = true): KeepWorld {
+        val device = store.deviceKey()
+        val host = DeviceKey.generate()
+        val keptElsewhere = DeviceKey.generate()
+        val keptKeys = List(2) { store.newPersonaKey() }
+        val otherKey = store.newPersonaKey()
+        (keptKeys + otherKey).forEach { it.signNext(composer(), ::wireOf) }
+        val asHost = GrantAuthority.Key(host.id)
+        suspend fun pass(signer: DeviceKey, issuer: GrantAuthority, subject: GrantSubject) =
+            Grant.issue(signer, issuer, subject, GrantScope.AnyRoomOfIssuer, T, Grant.NO_EXPIRY)
+        val stranger = GrantSubject.Key(DeviceKey.generate().id)
+        val kept = setOf(
+            pass(host, asHost, GrantSubject.Persona(PERSONA_A)),
+            pass(host, asHost, GrantSubject.Key(keptKeys[0].id)),
+            pass(host, asHost, GrantSubject.Key(keptKeys[1].id)),
+            pass(keptElsewhere, GrantAuthority.Persona(PERSONA_A, keptElsewhere.id), stranger),
+            pass(keptElsewhere, GrantAuthority.Key(keptElsewhere.id), stranger),
+        )
+        val erased = setOf(
+            pass(host, asHost, GrantSubject.Key(device.id)),
+            pass(host, asHost, GrantSubject.Persona(PERSONA_B)),
+            pass(host, asHost, GrantSubject.Key(otherKey.id)),
+            // Each names the kept persona and the device key: the ruling's first edge.
+            pass(keptElsewhere, GrantAuthority.Persona(PERSONA_A, keptElsewhere.id), GrantSubject.Key(device.id)),
+            pass(device, GrantAuthority.Key(device.id), GrantSubject.Persona(PERSONA_A)),
+        )
+        (if (holdErased) kept + erased else kept).forEach { store.keepGrant(it) }
+        val keep = setOf(
+            KeptPersona(PERSONA_A, keptKeys.map { it.handle }.toSet() + ABSENT_HANDLE, keptKeys.map { it.id }.toSet() + keptElsewhere.id),
+            KeptPersona(PERSONA_C, setOf(ABSENT_HANDLE), emptySet()),
+        )
+        return KeepWorld(device.id, keep, keptKeys, otherKey, kept, erased)
+    }
+
     // ── Damage: what a durable medium can suffer and the in-memory reference cannot ───────────
 
     /**
@@ -1235,6 +1428,9 @@ public abstract class DeviceKeyStoreConformanceSuite : PersonaKeyStoreConformanc
         val PERSONA_A: PersonaId = checkNotNull(PersonaId.parse("persona:z29d2S7vB453rNYFdR5Ycwt7y9haRT5fwVwL9zTmBhfV2"))
         val PERSONA_B: PersonaId = checkNotNull(PersonaId.parse("persona:z3JF3sEqM796hk5WFqA6EtmEwJQ9quALszsfJyvXNQKy3"))
         val PERSONA_C: PersonaId = checkNotNull(PersonaId.parse("persona:z4Ss5JMkXAD9Z7cktFEdrqeMuT6jGMF1pVozTyPHZ6zT4"))
+
+        /** A handle no store in the suite makes: what a forget keeping it must ignore. */
+        val ABSENT_HANDLE: PersonaKeyHandle = PersonaKeyHandle("f".repeat(32))
     }
 }
 

@@ -332,6 +332,48 @@ class StoredKeyAndGrantsTest {
         )
     }
 
+    /**
+     * What a forget keeping a persona leaves of a record (#4309): every pass that names the persona or
+     * one of its keys, but none that also names the device key being erased, in any of the three places
+     * a pass can name it, and none this build cannot read, since what that names cannot be read. A
+     * device key that does not read back keeps no pass; a device key that is not kept keeps all of them.
+     */
+    @Test
+    fun aForgetKeepingAPersonaKeepsItsPassesButNoneNamingTheDeviceKeyOrUnread() = runTest {
+        val host = DeviceKey.generate()
+        val device = DeviceKey.generate()
+        val worksKey = DeviceKey.generate()
+        suspend fun pass(signer: DeviceKey, issuer: GrantAuthority, subject: GrantSubject) =
+            Grant.issue(signer, issuer, subject, GrantScope.AnyRoomOfIssuer, T, T + HOUR)
+        val toWork = pass(host, GrantAuthority.Key(host.id), GrantSubject.Persona(WORK))
+        val toWorksKey = pass(host, GrantAuthority.Key(host.id), GrantSubject.Key(worksKey.id))
+        val byWorksKey = pass(worksKey, GrantAuthority.Key(worksKey.id), GrantSubject.Key(host.id))
+        val toDeviceAsWork = pass(worksKey, GrantAuthority.Persona(WORK, worksKey.id), GrantSubject.Key(device.id))
+        val byDeviceToWork = pass(device, GrantAuthority.Key(device.id), GrantSubject.Persona(WORK))
+        val byDeviceAsWork = pass(device, GrantAuthority.Persona(WORK, device.id), GrantSubject.Key(host.id))
+        val toHome = pass(host, GrantAuthority.Key(host.id), GrantSubject.Persona(HOME))
+        val held = listOf(toWork, toWorksKey, byWorksKey, toDeviceAsWork, byDeviceToWork, byDeviceAsWork, toHome)
+        val read = assertNotNull(StoredGrants.decode(StoredGrants.encode(held) + framed(futureV2Arm(host))))
+        val keep = setOf(KeptPersona(WORK, emptySet(), setOf(worksKey.id)))
+
+        val kept = read.keptThrough(keep, ErasedDeviceKey.Known(device.id))
+        val reread = assertNotNull(StoredGrants.decode(kept.encode()), "the record written back reads")
+        assertAll(
+            { assertEquals(1, read.unreadCount, "precondition: one pass this build cannot read was held") },
+            { assertEquals(listOf(toWork, toWorksKey, byWorksKey), reread.grants, "the persona's passes stay, but none naming the device key") },
+            { assertEquals(0, reread.unreadCount, "the pass this build cannot read goes") },
+            { assertEquals(emptyList(), read.keptThrough(keep, ErasedDeviceKey.Unreadable).grants, "a device key that does not read back keeps no pass") },
+            {
+                assertEquals(
+                    listOf(toWork, toWorksKey, byWorksKey, toDeviceAsWork, byDeviceToWork, byDeviceAsWork),
+                    read.keptThrough(keep, ErasedDeviceKey.None).grants,
+                    "with no device key kept, every pass naming the persona stays",
+                )
+            },
+            { assertTrue(read.keptThrough(emptySet(), ErasedDeviceKey.Known(device.id)).isEmpty, "keeping no persona keeps nothing") },
+        )
+    }
+
     /** A v2 grant whose subject arm, `0x03`, is one this build does not know: bytes only a newer build writes. */
     private fun futureV2Arm(host: DeviceKey): ByteArray {
         val fields = listOf(

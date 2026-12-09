@@ -432,10 +432,10 @@ public abstract class PersonaKeyStoreConformanceSuite internal constructor() {
     // ── Helpers ──────────────────────────────────────────────────────────────
 
     /** One `compose` call: the seq and `prev` it was handed, and the layout it returned. */
-    private class Composed(val seq: Long, val prev: StatementHash?, val layout: ByteArray)
+    internal class Composed(val seq: Long, val prev: StatementHash?, val layout: ByteArray)
 
     /** A `compose` that records each call in [calls]. */
-    private fun composer(calls: MutableList<Composed> = mutableListOf()): suspend (Long, StatementHash?) -> ByteArray =
+    internal fun composer(calls: MutableList<Composed> = mutableListOf()): suspend (Long, StatementHash?) -> ByteArray =
         { seq, prev -> layoutAt(seq, prev).also { calls += Composed(seq, prev, it) } }
 
     /**
@@ -443,7 +443,7 @@ public abstract class PersonaKeyStoreConformanceSuite internal constructor() {
      * ‖ field)…`, the header every persona statement opens with. Its tag is one no real statement
      * uses, so nothing here can be mistaken for one.
      */
-    private fun layoutAt(seq: Long, prev: StatementHash?, tag: String = SUITE_TAG): ByteArray {
+    internal fun layoutAt(seq: Long, prev: StatementHash?, tag: String = SUITE_TAG): ByteArray {
         val fields = listOf(ByteArray(Long.SIZE_BYTES) { (seq ushr (8 * (Long.SIZE_BYTES - 1 - it))).toByte() }, prev?.bytes ?: ByteArray(0))
         val out = mutableListOf<Byte>()
         fun u16(value: Int) { out += (value ushr 8).toByte(); out += value.toByte() }
@@ -455,7 +455,7 @@ public abstract class PersonaKeyStoreConformanceSuite internal constructor() {
     }
 
     /** What a `wire` might build: the layout, then the signer's point and the signature. */
-    private fun wireOf(layout: ByteArray, signature: StatementSignature): ByteArray =
+    internal fun wireOf(layout: ByteArray, signature: StatementSignature): ByteArray =
         layout + signature.signer.compressedPoint() + signature.value
 
     private fun wireOf(signed: SignedNext): ByteArray = wireOf(signed.layout, signed.signature)
