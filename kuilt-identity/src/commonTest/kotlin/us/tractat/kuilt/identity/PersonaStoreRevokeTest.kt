@@ -61,10 +61,11 @@ class PersonaStoreRevokeTest {
         val written = assertIs<PersonaWrite.Written<Revocation>>(w.laptop.revoke(w.persona.id, w.persona.key, w.tablet))
 
         val after = assertNotNull(w.laptop.graph(w.persona.id))
+        val headAfter = w.persona.key.lastSigned()
         assertAll(
             { assertTrue(tabletBefore, "rig: the tablet speaks for the persona before") },
             { assertEquals(w.tablet, written.statement.key, "the revocation names the tablet") },
-            { assertContentEquals(written.statement.wire, w.persona.key.lastSigned(), "the laptop's key holds it as its head") },
+            { assertContentEquals(written.statement.wire, headAfter, "the laptop's key holds it as its head") },
             { assertTrue(after.statements.any { it.hash == written.statement.hash }, "the store keeps the revocation") },
             { assertFalse(after.isValid(w.tablet), "so the tablet no longer speaks for the persona") },
             { assertTrue(after.isValid(w.persona.key.id), "and the laptop still does") },
@@ -85,10 +86,11 @@ class PersonaStoreRevokeTest {
             val write = w.laptop.revoke(w.persona.id, w.persona.key, w.tablet)
             val after = assertNotNull(w.laptop.graph(w.persona.id))
             val reopened = assertNotNull(PersonaStore.open(w.laptopDurable, w.laptopKeys, scheme).graph(w.persona.id))
+            val headAfter = w.persona.key.lastSigned()
             return if (rank == DeviceRank.Ordinary) {
                 listOf(
                     { assertIs<PersonaWrite.Refused>(write, "an ordinary device's revocation: $write") },
-                    { assertContentEquals(head, w.persona.key.lastSigned(), "the ordinary device's key signed nothing") },
+                    { assertContentEquals(head, headAfter, "the ordinary device's key signed nothing") },
                     { assertEquals(before, after.statements.map { it.hash }, "the store kept nothing") },
                     { assertEquals(before, reopened.statements.map { it.hash }, "nor does a reopen find anything") },
                     { assertTrue(after.isValid(w.tablet), "the tablet still speaks for the persona") },
