@@ -2550,6 +2550,121 @@ public abstract class RoomConformanceSuite {
             }
         }
 
+    // ── (4·) two anonymous rooms are unlinkable by a co-player (#4285) ──
+
+    /**
+     * A co-player can't tell that two anonymous rooms held the same player (#4285). The row builds two
+     * worlds ([AnonymousRoomsRig]). In world A one device is the player in both rooms; in world B a
+     * different device plays room two. In each room the player, an observer device in both rooms and
+     * the host, one device hosting both, each send one app frame. Everything the observer and the host
+     * receive in each room is recorded as raw bytes ([RecordingLoom]). [TwoWorldComparison] then fails
+     * on any value of 8 bytes or more that world A's two rooms share and world B's do not: something of
+     * the player's that followed it from room to room.
+     *
+     * The observers are one co-player in both rooms, and a room host colluding with it. The hub server,
+     * the network, and the app's own frames are not covered: the app runs [TwoWorldComparison] over its
+     * own frames.
+     *
+     * A harness that plays as a fresh `ActAs.Ephemeral` in each room passes. A persona kept across
+     * rooms fails, by design: its key and id are the same in every room (`docs/architecture/personas.md`).
+     *
+     * Before it compares, the row asserts its rig fired, in both worlds: each host admitted the player
+     * and the observer, the host and the observer each held the player's app frame, each room's
+     * transcript holds at least [ANONYMOUS_TRANSCRIPT_FLOOR_BYTES] bytes, and the player's peer id is in
+     * it. Empty transcripts share nothing, so without that the row would pass on a rig that recorded
+     * nothing.
+     */
+    @Test
+    public fun anonymousRoomsAreUnlinkableByCoPlayers(): TestResult =
+        runTest(timeout = TEST_WEDGE_BACKSTOP) {
+            val obligation = "anonymous rooms are unlinkable by co-players"
+            val h = personaHarnessOrDeclaredGap(obligation) ?: return@runTest
+            val rig = h.anonymousRooms.rigOrDeclaredGap(obligation) ?: return@runTest
+            val oneDevice = playBothRooms(h, rig.world(AnonymousWorld.OneDevice))
+            val twoDevices = playBothRooms(h, rig.world(AnonymousWorld.TwoDevices))
+            assertAll(*oneDevice.rigFired("world A"), *twoDevices.rigFired("world B"))
+            val comparison = TwoWorldComparison.of(oneDevice.transcripts, twoDevices.transcripts)
+            assertTrue(!comparison.linked, "anonymous rooms are linkable by co-players: ${comparison.report()}")
+        }
+
+    /** What one world of [anonymousRoomsAreUnlinkableByCoPlayers] recorded, and what shows its rig fired. */
+    private class AnonymousPlay(
+        val transcripts: RoomTranscripts,
+        val playerIds: List<PeerId>,
+        val delivered: List<ByteArray>,
+    ) {
+        fun rigFired(world: String): Array<() -> Unit> = arrayOf(
+            { assertEquals(4, delivered.size, "rig: in $world the host and the observer of each room held the player's app frame") },
+            { assertTrue(delivered.all { it.contentEquals(ANONYMOUS_APP_FRAME) }, "rig: in $world every app frame held was the player's") },
+            {
+                assertTrue(
+                    transcripts.roomOne.sumOf { it.size } >= ANONYMOUS_TRANSCRIPT_FLOOR_BYTES &&
+                        transcripts.roomTwo.sumOf { it.size } >= ANONYMOUS_TRANSCRIPT_FLOOR_BYTES,
+                    "rig: in $world each room's transcript holds at least $ANONYMOUS_TRANSCRIPT_FLOOR_BYTES bytes: $transcripts",
+                )
+            },
+            { assertTrue(transcripts.roomOne.holds(playerIds[0].value), "rig: in $world room one's co-players received the player's id ${playerIds[0].value}") },
+            { assertTrue(transcripts.roomTwo.holds(playerIds[1].value), "rig: in $world room two's co-players received the player's id ${playerIds[1].value}") },
+        )
+
+        private fun List<ByteArray>.holds(text: String): Boolean {
+            val needle = text.encodeToByteArray()
+            return any { frame -> (0..frame.size - needle.size).any { at -> needle.indices.all { frame[at + it] == needle[it] } } }
+        }
+    }
+
+    /**
+     * Hosts both rooms of [world], joins the observer to both and the player to each, waits for each
+     * host to admit both, has every member send [ANONYMOUS_APP_FRAME], waits for the host and the
+     * observer to hold the player's, and leaves every room.
+     */
+    private suspend fun TestScope.playBothRooms(h: PersonaHarness, world: AnonymousRooms): AnonymousPlay {
+        val rooms = mutableListOf<Room>()
+        try {
+            val seats = listOf(
+                AnonymousSeat("One", world.patternOne, world.joinOne, world.playerInOne),
+                AnonymousSeat("Two", world.patternTwo, world.joinTwo, world.playerInTwo),
+            )
+            val players = mutableListOf<PeerId>()
+            val delivered = mutableListOf<ByteArray>()
+            seats.forEach { seat ->
+                val host = world.host.host(seat.pattern, memberName = seat.name, admission = h.openAdmission()).also { rooms += it }
+                val observer = world.observer.join(seat.join).also { rooms += it }
+                val player = seat.player.join(seat.join).also { rooms += it }
+                players += player.selfId
+                host.awaitRoster("room ${seat.name} admits the player and the observer") { r -> r.any { it.id == player.selfId } && r.any { it.id == observer.selfId } }
+                // A member holds another's frames only from when it sees that one admitted.
+                observer.awaitRoster("room ${seat.name}'s observer sees the player") { r -> r.any { it.id == player.selfId } }
+                player.awaitRoster("room ${seat.name}'s player sees the observer") { r -> r.any { it.id == observer.selfId } }
+                listOf(host, observer, player).forEach { it.broadcast(ANONYMOUS_APP_FRAME) }
+                listOf(host, observer).forEach { delivered += it.awaitHeld(player.selfId, 1, "the player's app frame in room ${seat.name}").single().payload }
+            }
+            runCurrent()
+            return AnonymousPlay(RoomTranscripts(world.receivedInOne(), world.receivedInTwo()), players, delivered)
+        } finally {
+            rooms.asReversed().forEach { it.leave() }
+        }
+    }
+
+    /** One room of an anonymous world: its name, its session, and the player's device in it. */
+    private class AnonymousSeat(val name: String, val pattern: Pattern, val join: Tag, val player: RoomFactory)
+
+    /** The anonymous-rooms rig, or `null` after asserting the harness's declared gap names an issue (#4285). */
+    private fun AnonymousRoomsCapture.rigOrDeclaredGap(obligation: String): AnonymousRoomsRig? =
+        when (this) {
+            is AnonymousRoomsCapture.Supported -> rig
+            is AnonymousRoomsCapture.Unsupported -> {
+                assertTrue(
+                    trackingUrl.isNotBlank(),
+                    "RoomConformanceSuite: \"$obligation\" is unproven on this harness, and an unproven " +
+                        "obligation must be tracked — AnonymousRoomsCapture.Unsupported was declared with a blank " +
+                        "trackingUrl. Point it at the issue that would have to close for this harness to " +
+                        "return AnonymousRoomsCapture.Supported, or return Supported and prove the obligation.",
+                )
+                null
+            }
+        }
+
     /**
      * A device of a persona that another of its devices revoked is refused by a host once any device
      * has carried the revocation there, even though its own statements leave the revocation out

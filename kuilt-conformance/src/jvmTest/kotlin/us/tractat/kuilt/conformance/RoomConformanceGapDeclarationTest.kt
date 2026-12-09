@@ -30,7 +30,7 @@ import kotlin.time.Instant
  *  - a **blank** tracking URL fails every gated obligation — this is the one runtime hole the sealed
  *    fixture leaves, since `Unsupported("")` is the only way left to write a declaration that
  *    declares nothing;
- *  - a **real** tracking URL lets all thirty-five skip cleanly, which is the survivability check above.
+ *  - a **real** tracking URL lets all thirty-six skip cleanly, which is the survivability check above.
  *
  * ## Why `jvmTest` and not `commonTest`
  *
@@ -169,6 +169,7 @@ class RoomConformanceGapDeclarationTest {
             { assertFailsWith<AssertionError> { suite.revokedPersonaDeviceKeyIsRefusedOnceAnyDeviceCarriedTheRevocation() } },
             { assertFailsWith<AssertionError> { suite.twoPersonasOnOneDeviceSendNothingInCommon() } },
             { assertFailsWith<AssertionError> { suite.twoPersonasOnOneDeviceSendNothingInCommonAcrossReconnect() } },
+            { assertFailsWith<AssertionError> { suite.anonymousRoomsAreUnlinkableByCoPlayers() } },
         )
     }
 
@@ -207,14 +208,37 @@ class RoomConformanceGapDeclarationTest {
         suite.twoPersonasOnOneDeviceSendNothingInCommonAcrossReconnect()
     }
 
+    /** A persona rig the harness supports, whose anonymous-rooms capture is a declared gap (#4285). */
+    private fun anonymousRoomsUnsupported(trackingUrl: String): RoomConformanceSuite =
+        object : RoomConformanceSuite() {
+            override fun newReturnHarness(scope: TestScope): ReturnFixture = ReturnFixture.Unsupported(tracked)
+
+            override suspend fun newPersonaHarness(scope: TestScope): PersonaFixture =
+                PersonaFixture.Supported(scope.referencePersonaHarness(anonymousRooms = AnonymousRoomsCapture.Unsupported(trackingUrl)))
+        }
+
+    @Test
+    fun blankTrackingUrlFailsTheAnonymousRoomsRowUnderASupportedPersonaRig() {
+        val failure = assertFailsWith<AssertionError> { anonymousRoomsUnsupported("").anonymousRoomsAreUnlinkableByCoPlayers() }
+        assertTrue(
+            "AnonymousRoomsCapture.Unsupported was declared with a blank trackingUrl" in failure.message.orEmpty(),
+            "expected the blank declaration to be what failed, got: ${failure.message}",
+        )
+    }
+
+    @Test
+    fun aDeclaredAnonymousRoomsGapSkipsUnderASupportedPersonaRig() {
+        anonymousRoomsUnsupported(tracked).anonymousRoomsAreUnlinkableByCoPlayers()
+    }
+
     // ── A declared gap skips cleanly — the survivability half ──
 
     /**
-     * All thirty-five gated obligations skip without throwing, without hanging and without leaking a
+     * All thirty-six gated obligations skip without throwing, without hanging and without leaking a
      * coroutine, so a harness that genuinely cannot partition its links can still subclass this
-     * suite. Deliberately **one** test over all thirty-five rather than thirty-five: what is under assertion is
+     * suite. Deliberately **one** test over all thirty-six rather than thirty-six: what is under assertion is
      * that the declared-gap path is survivable as a whole, and a per-obligation split would report
-     * thirty-five identical greens for one property.
+     * thirty-six identical greens for one property.
      *
      * Note what this cannot do: it cannot tell a harness that *truly* cannot fault-inject from one
      * that could and declared otherwise. Nothing at this layer can — the declaration is a claim
@@ -259,6 +283,7 @@ class RoomConformanceGapDeclarationTest {
         suite.revokedPersonaDeviceKeyIsRefusedOnceAnyDeviceCarriedTheRevocation()
         suite.twoPersonasOnOneDeviceSendNothingInCommon()
         suite.twoPersonasOnOneDeviceSendNothingInCommonAcrossReconnect()
+        suite.anonymousRoomsAreUnlinkableByCoPlayers()
     }
 
     // ── The forging hooks inside a supported return rig (#3710) ──

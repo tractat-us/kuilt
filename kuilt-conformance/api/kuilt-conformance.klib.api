@@ -7,6 +7,17 @@
 // - Show declarations: true
 
 // Library unique name: <us.tractat.kuilt:kuilt-conformance>
+final enum class us.tractat.kuilt.conformance/AnonymousWorld : kotlin/Enum<us.tractat.kuilt.conformance/AnonymousWorld> { // us.tractat.kuilt.conformance/AnonymousWorld|null[0]
+    enum entry OneDevice // us.tractat.kuilt.conformance/AnonymousWorld.OneDevice|null[0]
+    enum entry TwoDevices // us.tractat.kuilt.conformance/AnonymousWorld.TwoDevices|null[0]
+
+    final val entries // us.tractat.kuilt.conformance/AnonymousWorld.entries|#static{}entries[0]
+        final fun <get-entries>(): kotlin.enums/EnumEntries<us.tractat.kuilt.conformance/AnonymousWorld> // us.tractat.kuilt.conformance/AnonymousWorld.entries.<get-entries>|<get-entries>#static(){}[0]
+
+    final fun valueOf(kotlin/String): us.tractat.kuilt.conformance/AnonymousWorld // us.tractat.kuilt.conformance/AnonymousWorld.valueOf|valueOf#static(kotlin.String){}[0]
+    final fun values(): kotlin/Array<us.tractat.kuilt.conformance/AnonymousWorld> // us.tractat.kuilt.conformance/AnonymousWorld.values|values#static(){}[0]
+}
+
 final enum class us.tractat.kuilt.conformance/TwoPersonaRole : kotlin/Enum<us.tractat.kuilt.conformance/TwoPersonaRole> { // us.tractat.kuilt.conformance/TwoPersonaRole|null[0]
     enum entry PersonaA // us.tractat.kuilt.conformance/TwoPersonaRole.PersonaA|null[0]
     enum entry PersonaB // us.tractat.kuilt.conformance/TwoPersonaRole.PersonaB|null[0]
@@ -44,6 +55,32 @@ abstract fun interface us.tractat.kuilt.conformance/RenewalLossRig { // us.tract
 
 abstract fun interface us.tractat.kuilt.conformance/ReusedIdRig { // us.tractat.kuilt.conformance/ReusedIdRig|null[0]
     abstract suspend fun newDevice(): us.tractat.kuilt.conformance/ReusedIdDevice // us.tractat.kuilt.conformance/ReusedIdRig.newDevice|newDevice(){}[0]
+}
+
+abstract interface us.tractat.kuilt.conformance/AnonymousRooms { // us.tractat.kuilt.conformance/AnonymousRooms|null[0]
+    abstract val host // us.tractat.kuilt.conformance/AnonymousRooms.host|{}host[0]
+        abstract fun <get-host>(): us.tractat.kuilt.session/RoomFactory // us.tractat.kuilt.conformance/AnonymousRooms.host.<get-host>|<get-host>(){}[0]
+    abstract val joinOne // us.tractat.kuilt.conformance/AnonymousRooms.joinOne|{}joinOne[0]
+        abstract fun <get-joinOne>(): us.tractat.kuilt.core/Tag // us.tractat.kuilt.conformance/AnonymousRooms.joinOne.<get-joinOne>|<get-joinOne>(){}[0]
+    abstract val joinTwo // us.tractat.kuilt.conformance/AnonymousRooms.joinTwo|{}joinTwo[0]
+        abstract fun <get-joinTwo>(): us.tractat.kuilt.core/Tag // us.tractat.kuilt.conformance/AnonymousRooms.joinTwo.<get-joinTwo>|<get-joinTwo>(){}[0]
+    abstract val observer // us.tractat.kuilt.conformance/AnonymousRooms.observer|{}observer[0]
+        abstract fun <get-observer>(): us.tractat.kuilt.session/RoomFactory // us.tractat.kuilt.conformance/AnonymousRooms.observer.<get-observer>|<get-observer>(){}[0]
+    abstract val patternOne // us.tractat.kuilt.conformance/AnonymousRooms.patternOne|{}patternOne[0]
+        abstract fun <get-patternOne>(): us.tractat.kuilt.core/Pattern // us.tractat.kuilt.conformance/AnonymousRooms.patternOne.<get-patternOne>|<get-patternOne>(){}[0]
+    abstract val patternTwo // us.tractat.kuilt.conformance/AnonymousRooms.patternTwo|{}patternTwo[0]
+        abstract fun <get-patternTwo>(): us.tractat.kuilt.core/Pattern // us.tractat.kuilt.conformance/AnonymousRooms.patternTwo.<get-patternTwo>|<get-patternTwo>(){}[0]
+    abstract val playerInOne // us.tractat.kuilt.conformance/AnonymousRooms.playerInOne|{}playerInOne[0]
+        abstract fun <get-playerInOne>(): us.tractat.kuilt.session/RoomFactory // us.tractat.kuilt.conformance/AnonymousRooms.playerInOne.<get-playerInOne>|<get-playerInOne>(){}[0]
+    abstract val playerInTwo // us.tractat.kuilt.conformance/AnonymousRooms.playerInTwo|{}playerInTwo[0]
+        abstract fun <get-playerInTwo>(): us.tractat.kuilt.session/RoomFactory // us.tractat.kuilt.conformance/AnonymousRooms.playerInTwo.<get-playerInTwo>|<get-playerInTwo>(){}[0]
+
+    abstract fun receivedInOne(): kotlin.collections/List<kotlin/ByteArray> // us.tractat.kuilt.conformance/AnonymousRooms.receivedInOne|receivedInOne(){}[0]
+    abstract fun receivedInTwo(): kotlin.collections/List<kotlin/ByteArray> // us.tractat.kuilt.conformance/AnonymousRooms.receivedInTwo|receivedInTwo(){}[0]
+}
+
+abstract interface us.tractat.kuilt.conformance/AnonymousRoomsRig { // us.tractat.kuilt.conformance/AnonymousRoomsRig|null[0]
+    abstract suspend fun world(us.tractat.kuilt.conformance/AnonymousWorld): us.tractat.kuilt.conformance/AnonymousRooms // us.tractat.kuilt.conformance/AnonymousRoomsRig.world|world(us.tractat.kuilt.conformance.AnonymousWorld){}[0]
 }
 
 abstract interface us.tractat.kuilt.conformance/PersonaKeyStoreFixture { // us.tractat.kuilt.conformance/PersonaKeyStoreFixture|null[0]
@@ -116,6 +153,34 @@ abstract interface us.tractat.kuilt.conformance/TwoPersonaRig { // us.tractat.ku
     abstract suspend fun drop(us.tractat.kuilt.conformance/TwoPersonaRole) // us.tractat.kuilt.conformance/TwoPersonaRig.drop|drop(us.tractat.kuilt.conformance.TwoPersonaRole){}[0]
     abstract suspend fun heldByTheDevice(): kotlin.collections/List<us.tractat.kuilt.identity/Grant> // us.tractat.kuilt.conformance/TwoPersonaRig.heldByTheDevice|heldByTheDevice(){}[0]
     abstract suspend fun restore(us.tractat.kuilt.conformance/TwoPersonaRole) // us.tractat.kuilt.conformance/TwoPersonaRig.restore|restore(us.tractat.kuilt.conformance.TwoPersonaRole){}[0]
+}
+
+sealed interface us.tractat.kuilt.conformance/AnonymousRoomsCapture { // us.tractat.kuilt.conformance/AnonymousRoomsCapture|null[0]
+    final class Supported : us.tractat.kuilt.conformance/AnonymousRoomsCapture { // us.tractat.kuilt.conformance/AnonymousRoomsCapture.Supported|null[0]
+        constructor <init>(us.tractat.kuilt.conformance/AnonymousRoomsRig) // us.tractat.kuilt.conformance/AnonymousRoomsCapture.Supported.<init>|<init>(us.tractat.kuilt.conformance.AnonymousRoomsRig){}[0]
+
+        final val rig // us.tractat.kuilt.conformance/AnonymousRoomsCapture.Supported.rig|{}rig[0]
+            final fun <get-rig>(): us.tractat.kuilt.conformance/AnonymousRoomsRig // us.tractat.kuilt.conformance/AnonymousRoomsCapture.Supported.rig.<get-rig>|<get-rig>(){}[0]
+
+        final fun component1(): us.tractat.kuilt.conformance/AnonymousRoomsRig // us.tractat.kuilt.conformance/AnonymousRoomsCapture.Supported.component1|component1(){}[0]
+        final fun copy(us.tractat.kuilt.conformance/AnonymousRoomsRig = ...): us.tractat.kuilt.conformance/AnonymousRoomsCapture.Supported // us.tractat.kuilt.conformance/AnonymousRoomsCapture.Supported.copy|copy(us.tractat.kuilt.conformance.AnonymousRoomsRig){}[0]
+        final fun equals(kotlin/Any?): kotlin/Boolean // us.tractat.kuilt.conformance/AnonymousRoomsCapture.Supported.equals|equals(kotlin.Any?){}[0]
+        final fun hashCode(): kotlin/Int // us.tractat.kuilt.conformance/AnonymousRoomsCapture.Supported.hashCode|hashCode(){}[0]
+        final fun toString(): kotlin/String // us.tractat.kuilt.conformance/AnonymousRoomsCapture.Supported.toString|toString(){}[0]
+    }
+
+    final class Unsupported : us.tractat.kuilt.conformance/AnonymousRoomsCapture { // us.tractat.kuilt.conformance/AnonymousRoomsCapture.Unsupported|null[0]
+        constructor <init>(kotlin/String) // us.tractat.kuilt.conformance/AnonymousRoomsCapture.Unsupported.<init>|<init>(kotlin.String){}[0]
+
+        final val trackingUrl // us.tractat.kuilt.conformance/AnonymousRoomsCapture.Unsupported.trackingUrl|{}trackingUrl[0]
+            final fun <get-trackingUrl>(): kotlin/String // us.tractat.kuilt.conformance/AnonymousRoomsCapture.Unsupported.trackingUrl.<get-trackingUrl>|<get-trackingUrl>(){}[0]
+
+        final fun component1(): kotlin/String // us.tractat.kuilt.conformance/AnonymousRoomsCapture.Unsupported.component1|component1(){}[0]
+        final fun copy(kotlin/String = ...): us.tractat.kuilt.conformance/AnonymousRoomsCapture.Unsupported // us.tractat.kuilt.conformance/AnonymousRoomsCapture.Unsupported.copy|copy(kotlin.String){}[0]
+        final fun equals(kotlin/Any?): kotlin/Boolean // us.tractat.kuilt.conformance/AnonymousRoomsCapture.Unsupported.equals|equals(kotlin.Any?){}[0]
+        final fun hashCode(): kotlin/Int // us.tractat.kuilt.conformance/AnonymousRoomsCapture.Unsupported.hashCode|hashCode(){}[0]
+        final fun toString(): kotlin/String // us.tractat.kuilt.conformance/AnonymousRoomsCapture.Unsupported.toString|toString(){}[0]
+    }
 }
 
 sealed interface us.tractat.kuilt.conformance/CancelledCallerFixture { // us.tractat.kuilt.conformance/CancelledCallerFixture|null[0]
@@ -1564,6 +1629,9 @@ abstract class us.tractat.kuilt.conformance/RoomConformanceSuite { // us.tractat
     final fun anAwayJoinerHearsASupersedeThroughItsRosterRebuild() // us.tractat.kuilt.conformance/RoomConformanceSuite.anAwayJoinerHearsASupersedeThroughItsRosterRebuild|anAwayJoinerHearsASupersedeThroughItsRosterRebuild(){}[0]
 
     // Targets: [apple]
+    final fun anonymousRoomsAreUnlinkableByCoPlayers() // us.tractat.kuilt.conformance/RoomConformanceSuite.anonymousRoomsAreUnlinkableByCoPlayers|anonymousRoomsAreUnlinkableByCoPlayers(){}[0]
+
+    // Targets: [apple]
     final fun anotherKeyUnderTheIdGainsNothingFromALostRenewal() // us.tractat.kuilt.conformance/RoomConformanceSuite.anotherKeyUnderTheIdGainsNothingFromALostRenewal|anotherKeyUnderTheIdGainsNothingFromALostRenewal(){}[0]
 
     // Targets: [apple]
@@ -1754,6 +1822,9 @@ abstract class us.tractat.kuilt.conformance/RoomConformanceSuite { // us.tractat
 
     // Targets: [wasmJs]
     final fun anAwayJoinerHearsASupersedeThroughItsRosterRebuild(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/RoomConformanceSuite.anAwayJoinerHearsASupersedeThroughItsRosterRebuild|anAwayJoinerHearsASupersedeThroughItsRosterRebuild(){}[0]
+
+    // Targets: [wasmJs]
+    final fun anonymousRoomsAreUnlinkableByCoPlayers(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/RoomConformanceSuite.anonymousRoomsAreUnlinkableByCoPlayers|anonymousRoomsAreUnlinkableByCoPlayers(){}[0]
 
     // Targets: [wasmJs]
     final fun anotherKeyUnderTheIdGainsNothingFromALostRenewal(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/RoomConformanceSuite.anotherKeyUnderTheIdGainsNothingFromALostRenewal|anotherKeyUnderTheIdGainsNothingFromALostRenewal(){}[0]
@@ -2362,6 +2433,23 @@ final class us.tractat.kuilt.conformance/FixedWidthHeader { // us.tractat.kuilt.
     final fun toString(): kotlin/String // us.tractat.kuilt.conformance/FixedWidthHeader.toString|toString(){}[0]
 }
 
+final class us.tractat.kuilt.conformance/LinkingValue { // us.tractat.kuilt.conformance/LinkingValue|null[0]
+    final val bytes // us.tractat.kuilt.conformance/LinkingValue.bytes|{}bytes[0]
+        final fun <get-bytes>(): kotlin/ByteArray // us.tractat.kuilt.conformance/LinkingValue.bytes.<get-bytes>|<get-bytes>(){}[0]
+    final val frameInRoomOne // us.tractat.kuilt.conformance/LinkingValue.frameInRoomOne|{}frameInRoomOne[0]
+        final fun <get-frameInRoomOne>(): kotlin/Int // us.tractat.kuilt.conformance/LinkingValue.frameInRoomOne.<get-frameInRoomOne>|<get-frameInRoomOne>(){}[0]
+    final val frameInRoomTwo // us.tractat.kuilt.conformance/LinkingValue.frameInRoomTwo|{}frameInRoomTwo[0]
+        final fun <get-frameInRoomTwo>(): kotlin/Int // us.tractat.kuilt.conformance/LinkingValue.frameInRoomTwo.<get-frameInRoomTwo>|<get-frameInRoomTwo>(){}[0]
+    final val offsetInRoomOne // us.tractat.kuilt.conformance/LinkingValue.offsetInRoomOne|{}offsetInRoomOne[0]
+        final fun <get-offsetInRoomOne>(): kotlin/Int // us.tractat.kuilt.conformance/LinkingValue.offsetInRoomOne.<get-offsetInRoomOne>|<get-offsetInRoomOne>(){}[0]
+    final val offsetInRoomTwo // us.tractat.kuilt.conformance/LinkingValue.offsetInRoomTwo|{}offsetInRoomTwo[0]
+        final fun <get-offsetInRoomTwo>(): kotlin/Int // us.tractat.kuilt.conformance/LinkingValue.offsetInRoomTwo.<get-offsetInRoomTwo>|<get-offsetInRoomTwo>(){}[0]
+
+    final fun hex(): kotlin/String // us.tractat.kuilt.conformance/LinkingValue.hex|hex(){}[0]
+    final fun text(): kotlin/String // us.tractat.kuilt.conformance/LinkingValue.text|text(){}[0]
+    final fun toString(): kotlin/String // us.tractat.kuilt.conformance/LinkingValue.toString|toString(){}[0]
+}
+
 final class us.tractat.kuilt.conformance/MatrixEntry { // us.tractat.kuilt.conformance/MatrixEntry|null[0]
     constructor <init>(kotlin/String, us.tractat.kuilt.conformance/SeamCapabilities, kotlin.collections/Map<kotlin/String, kotlin/String>, kotlin/String? = ...) // us.tractat.kuilt.conformance/MatrixEntry.<init>|<init>(kotlin.String;us.tractat.kuilt.conformance.SeamCapabilities;kotlin.collections.Map<kotlin.String,kotlin.String>;kotlin.String?){}[0]
 
@@ -2385,8 +2473,10 @@ final class us.tractat.kuilt.conformance/MatrixEntry { // us.tractat.kuilt.confo
 }
 
 final class us.tractat.kuilt.conformance/PersonaHarness { // us.tractat.kuilt.conformance/PersonaHarness|null[0]
-    constructor <init>(us.tractat.kuilt.session/RoomFactory, us.tractat.kuilt.core/Pattern, us.tractat.kuilt.core/Tag, us.tractat.kuilt.session/RoomFactory, us.tractat.kuilt.session/RoomFactory, us.tractat.kuilt.identity/PersonaId, us.tractat.kuilt.identity/DidKey, us.tractat.kuilt.session/RoomFactory, us.tractat.kuilt.identity/DidKey, kotlin.coroutines/SuspendFunction0<kotlin/Unit>, kotlin/Function0<us.tractat.kuilt.identity/PersonaCache>, us.tractat.kuilt.conformance/TwoPersonaCapture) // us.tractat.kuilt.conformance/PersonaHarness.<init>|<init>(us.tractat.kuilt.session.RoomFactory;us.tractat.kuilt.core.Pattern;us.tractat.kuilt.core.Tag;us.tractat.kuilt.session.RoomFactory;us.tractat.kuilt.session.RoomFactory;us.tractat.kuilt.identity.PersonaId;us.tractat.kuilt.identity.DidKey;us.tractat.kuilt.session.RoomFactory;us.tractat.kuilt.identity.DidKey;kotlin.coroutines.SuspendFunction0<kotlin.Unit>;kotlin.Function0<us.tractat.kuilt.identity.PersonaCache>;us.tractat.kuilt.conformance.TwoPersonaCapture){}[0]
+    constructor <init>(us.tractat.kuilt.session/RoomFactory, us.tractat.kuilt.core/Pattern, us.tractat.kuilt.core/Tag, us.tractat.kuilt.session/RoomFactory, us.tractat.kuilt.session/RoomFactory, us.tractat.kuilt.identity/PersonaId, us.tractat.kuilt.identity/DidKey, us.tractat.kuilt.session/RoomFactory, us.tractat.kuilt.identity/DidKey, kotlin.coroutines/SuspendFunction0<kotlin/Unit>, kotlin/Function0<us.tractat.kuilt.identity/PersonaCache>, us.tractat.kuilt.conformance/TwoPersonaCapture, us.tractat.kuilt.conformance/AnonymousRoomsCapture) // us.tractat.kuilt.conformance/PersonaHarness.<init>|<init>(us.tractat.kuilt.session.RoomFactory;us.tractat.kuilt.core.Pattern;us.tractat.kuilt.core.Tag;us.tractat.kuilt.session.RoomFactory;us.tractat.kuilt.session.RoomFactory;us.tractat.kuilt.identity.PersonaId;us.tractat.kuilt.identity.DidKey;us.tractat.kuilt.session.RoomFactory;us.tractat.kuilt.identity.DidKey;kotlin.coroutines.SuspendFunction0<kotlin.Unit>;kotlin.Function0<us.tractat.kuilt.identity.PersonaCache>;us.tractat.kuilt.conformance.TwoPersonaCapture;us.tractat.kuilt.conformance.AnonymousRoomsCapture){}[0]
 
+    final val anonymousRooms // us.tractat.kuilt.conformance/PersonaHarness.anonymousRooms|{}anonymousRooms[0]
+        final fun <get-anonymousRooms>(): us.tractat.kuilt.conformance/AnonymousRoomsCapture // us.tractat.kuilt.conformance/PersonaHarness.anonymousRooms.<get-anonymousRooms>|<get-anonymousRooms>(){}[0]
     final val deviceFactory // us.tractat.kuilt.conformance/PersonaHarness.deviceFactory|{}deviceFactory[0]
         final fun <get-deviceFactory>(): us.tractat.kuilt.session/RoomFactory // us.tractat.kuilt.conformance/PersonaHarness.deviceFactory.<get-deviceFactory>|<get-deviceFactory>(){}[0]
     final val hostFactory // us.tractat.kuilt.conformance/PersonaHarness.hostFactory|{}hostFactory[0]
@@ -2413,6 +2503,17 @@ final class us.tractat.kuilt.conformance/PersonaHarness { // us.tractat.kuilt.co
         final fun <get-twoPersonas>(): us.tractat.kuilt.conformance/TwoPersonaCapture // us.tractat.kuilt.conformance/PersonaHarness.twoPersonas.<get-twoPersonas>|<get-twoPersonas>(){}[0]
 }
 
+final class us.tractat.kuilt.conformance/RecordingLoom : us.tractat.kuilt.core/Loom { // us.tractat.kuilt.conformance/RecordingLoom|null[0]
+    constructor <init>(us.tractat.kuilt.core/Loom) // us.tractat.kuilt.conformance/RecordingLoom.<init>|<init>(us.tractat.kuilt.core.Loom){}[0]
+
+    final fun availability(): us.tractat.kuilt.core/FabricAvailability // us.tractat.kuilt.conformance/RecordingLoom.availability|availability(){}[0]
+    final fun capability(): us.tractat.kuilt.core/TransportCapability // us.tractat.kuilt.conformance/RecordingLoom.capability|capability(){}[0]
+    final fun received(): kotlin.collections/List<kotlin/ByteArray> // us.tractat.kuilt.conformance/RecordingLoom.received|received(){}[0]
+    final suspend fun host(us.tractat.kuilt.core/Pattern): us.tractat.kuilt.core/Seam // us.tractat.kuilt.conformance/RecordingLoom.host|host(us.tractat.kuilt.core.Pattern){}[0]
+    final suspend fun join(us.tractat.kuilt.core/Tag): us.tractat.kuilt.core/Seam // us.tractat.kuilt.conformance/RecordingLoom.join|join(us.tractat.kuilt.core.Tag){}[0]
+    final suspend fun weave(us.tractat.kuilt.core/Rendezvous): us.tractat.kuilt.core/Seam // us.tractat.kuilt.conformance/RecordingLoom.weave|weave(us.tractat.kuilt.core.Rendezvous){}[0]
+}
+
 final class us.tractat.kuilt.conformance/ReturnHarness { // us.tractat.kuilt.conformance/ReturnHarness|null[0]
     constructor <init>(us.tractat.kuilt.session/RoomFactory, us.tractat.kuilt.core/Pattern, us.tractat.kuilt.core/Tag, us.tractat.kuilt.liveness/HeartbeatConfig, us.tractat.kuilt.liveness/HeartbeatConfig, us.tractat.kuilt.conformance/PassPlanting, us.tractat.kuilt.conformance/ReusedIdLaunch, us.tractat.kuilt.conformance/RenewalLoss, kotlin/Function0<us.tractat.kuilt.identity/PersonaCache>, kotlin.coroutines/SuspendFunction0<us.tractat.kuilt.conformance/ReturnDevice>, kotlin.coroutines/SuspendFunction0<us.tractat.kuilt.session/RoomFactory>) // us.tractat.kuilt.conformance/ReturnHarness.<init>|<init>(us.tractat.kuilt.session.RoomFactory;us.tractat.kuilt.core.Pattern;us.tractat.kuilt.core.Tag;us.tractat.kuilt.liveness.HeartbeatConfig;us.tractat.kuilt.liveness.HeartbeatConfig;us.tractat.kuilt.conformance.PassPlanting;us.tractat.kuilt.conformance.ReusedIdLaunch;us.tractat.kuilt.conformance.RenewalLoss;kotlin.Function0<us.tractat.kuilt.identity.PersonaCache>;kotlin.coroutines.SuspendFunction0<us.tractat.kuilt.conformance.ReturnDevice>;kotlin.coroutines.SuspendFunction0<us.tractat.kuilt.session.RoomFactory>){}[0]
 
@@ -2437,6 +2538,17 @@ final class us.tractat.kuilt.conformance/ReturnHarness { // us.tractat.kuilt.con
 
     final suspend fun hostTab(): us.tractat.kuilt.session/RoomFactory // us.tractat.kuilt.conformance/ReturnHarness.hostTab|hostTab(){}[0]
     final suspend fun newDevice(): us.tractat.kuilt.conformance/ReturnDevice // us.tractat.kuilt.conformance/ReturnHarness.newDevice|newDevice(){}[0]
+}
+
+final class us.tractat.kuilt.conformance/RoomTranscripts { // us.tractat.kuilt.conformance/RoomTranscripts|null[0]
+    constructor <init>(kotlin.collections/List<kotlin/ByteArray>, kotlin.collections/List<kotlin/ByteArray>) // us.tractat.kuilt.conformance/RoomTranscripts.<init>|<init>(kotlin.collections.List<kotlin.ByteArray>;kotlin.collections.List<kotlin.ByteArray>){}[0]
+
+    final val roomOne // us.tractat.kuilt.conformance/RoomTranscripts.roomOne|{}roomOne[0]
+        final fun <get-roomOne>(): kotlin.collections/List<kotlin/ByteArray> // us.tractat.kuilt.conformance/RoomTranscripts.roomOne.<get-roomOne>|<get-roomOne>(){}[0]
+    final val roomTwo // us.tractat.kuilt.conformance/RoomTranscripts.roomTwo|{}roomTwo[0]
+        final fun <get-roomTwo>(): kotlin.collections/List<kotlin/ByteArray> // us.tractat.kuilt.conformance/RoomTranscripts.roomTwo.<get-roomTwo>|<get-roomTwo>(){}[0]
+
+    final fun toString(): kotlin/String // us.tractat.kuilt.conformance/RoomTranscripts.toString|toString(){}[0]
 }
 
 final class us.tractat.kuilt.conformance/SampleEvidenceReport { // us.tractat.kuilt.conformance/SampleEvidenceReport|null[0]
@@ -2490,6 +2602,24 @@ final class us.tractat.kuilt.conformance/SeamCapabilities { // us.tractat.kuilt.
     final object Companion { // us.tractat.kuilt.conformance/SeamCapabilities.Companion|null[0]
         final val FULL // us.tractat.kuilt.conformance/SeamCapabilities.Companion.FULL|{}FULL[0]
             final fun <get-FULL>(): us.tractat.kuilt.conformance/SeamCapabilities // us.tractat.kuilt.conformance/SeamCapabilities.Companion.FULL.<get-FULL>|<get-FULL>(){}[0]
+    }
+}
+
+final class us.tractat.kuilt.conformance/TwoWorldComparison { // us.tractat.kuilt.conformance/TwoWorldComparison|null[0]
+    final val commonInBothWorlds // us.tractat.kuilt.conformance/TwoWorldComparison.commonInBothWorlds|{}commonInBothWorlds[0]
+        final fun <get-commonInBothWorlds>(): kotlin/Int // us.tractat.kuilt.conformance/TwoWorldComparison.commonInBothWorlds.<get-commonInBothWorlds>|<get-commonInBothWorlds>(){}[0]
+    final val linked // us.tractat.kuilt.conformance/TwoWorldComparison.linked|{}linked[0]
+        final fun <get-linked>(): kotlin/Boolean // us.tractat.kuilt.conformance/TwoWorldComparison.linked.<get-linked>|<get-linked>(){}[0]
+    final val linkingValues // us.tractat.kuilt.conformance/TwoWorldComparison.linkingValues|{}linkingValues[0]
+        final fun <get-linkingValues>(): kotlin.collections/List<us.tractat.kuilt.conformance/LinkingValue> // us.tractat.kuilt.conformance/TwoWorldComparison.linkingValues.<get-linkingValues>|<get-linkingValues>(){}[0]
+    final val runsCompared // us.tractat.kuilt.conformance/TwoWorldComparison.runsCompared|{}runsCompared[0]
+        final fun <get-runsCompared>(): kotlin/Int // us.tractat.kuilt.conformance/TwoWorldComparison.runsCompared.<get-runsCompared>|<get-runsCompared>(){}[0]
+
+    final fun report(): kotlin/String // us.tractat.kuilt.conformance/TwoWorldComparison.report|report(){}[0]
+    final fun toString(): kotlin/String // us.tractat.kuilt.conformance/TwoWorldComparison.toString|toString(){}[0]
+
+    final object Companion { // us.tractat.kuilt.conformance/TwoWorldComparison.Companion|null[0]
+        final fun of(us.tractat.kuilt.conformance/RoomTranscripts, us.tractat.kuilt.conformance/RoomTranscripts): us.tractat.kuilt.conformance/TwoWorldComparison // us.tractat.kuilt.conformance/TwoWorldComparison.Companion.of|of(us.tractat.kuilt.conformance.RoomTranscripts;us.tractat.kuilt.conformance.RoomTranscripts){}[0]
     }
 }
 
