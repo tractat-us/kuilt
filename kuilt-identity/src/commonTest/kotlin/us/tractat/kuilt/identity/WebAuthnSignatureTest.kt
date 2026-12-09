@@ -1,6 +1,14 @@
 package us.tractat.kuilt.identity
 
 import kotlinx.coroutines.test.runTest
+import us.tractat.kuilt.identity.WebAuthnVectors.ANDROID_EXTENDED_ORIGIN_AUTH_DATA
+import us.tractat.kuilt.identity.WebAuthnVectors.ANDROID_EXTENDED_ORIGIN_CLIENT_DATA
+import us.tractat.kuilt.identity.WebAuthnVectors.ANDROID_EXTENDED_ORIGIN_SIGNATURE
+import us.tractat.kuilt.identity.WebAuthnVectors.ANDROID_ORIGIN_AUTH_DATA
+import us.tractat.kuilt.identity.WebAuthnVectors.ANDROID_ORIGIN_CLIENT_DATA
+import us.tractat.kuilt.identity.WebAuthnVectors.ANDROID_ORIGIN_SIGNATURE
+import us.tractat.kuilt.identity.WebAuthnVectors.ANDROID_RELEASE_CERT_SHA256
+import us.tractat.kuilt.identity.WebAuthnVectors.ANDROID_RELEASE_ORIGIN
 import us.tractat.kuilt.identity.WebAuthnVectors.ARRAY_ORIGIN_AUTH_DATA
 import us.tractat.kuilt.identity.WebAuthnVectors.ARRAY_ORIGIN_CLIENT_DATA
 import us.tractat.kuilt.identity.WebAuthnVectors.ARRAY_ORIGIN_SIGNATURE
@@ -35,6 +43,10 @@ import us.tractat.kuilt.identity.WebAuthnVectors.NO_ORIGIN_SIGNATURE
 import us.tractat.kuilt.identity.WebAuthnVectors.NO_PRESENCE_AUTH_DATA
 import us.tractat.kuilt.identity.WebAuthnVectors.NO_PRESENCE_CLIENT_DATA
 import us.tractat.kuilt.identity.WebAuthnVectors.NO_PRESENCE_SIGNATURE
+import us.tractat.kuilt.identity.WebAuthnVectors.OTHER_ANDROID_ORIGIN
+import us.tractat.kuilt.identity.WebAuthnVectors.OTHER_ANDROID_ORIGIN_AUTH_DATA
+import us.tractat.kuilt.identity.WebAuthnVectors.OTHER_ANDROID_ORIGIN_CLIENT_DATA
+import us.tractat.kuilt.identity.WebAuthnVectors.OTHER_ANDROID_ORIGIN_SIGNATURE
 import us.tractat.kuilt.identity.WebAuthnVectors.OTHER_RP_AUTH_DATA
 import us.tractat.kuilt.identity.WebAuthnVectors.OTHER_RP_CLIENT_DATA
 import us.tractat.kuilt.identity.WebAuthnVectors.OTHER_RP_OWN_ORIGIN_AUTH_DATA
@@ -228,6 +240,63 @@ class WebAuthnSignatureTest {
             { assertContentEquals(Sha256.digest("localhost".encodeToByteArray()), localhost.authenticatorData.copyOf(32), "precondition: localhost's rpId hash") },
             { assertTrue(localhostGood, "precondition: a good signature") },
             { assertFalse(localhostVerifies, "http://localhost under rpId localhost") },
+        )
+    }
+
+    @Test
+    fun androidOriginIsRefusedByDefault() = runTest {
+        val android = assertion(ANDROID_ORIGIN_AUTH_DATA, ANDROID_ORIGIN_CLIENT_DATA, ANDROID_ORIGIN_SIGNATURE)
+        val good = android.isThePasskeysEs256Signature()
+        val verdict = android.verifies()
+        assertAll(
+            { assertTrue("\"origin\":\"$ANDROID_RELEASE_ORIGIN\"" in android.clientDataJson.decodeToString(), "precondition: the app's origin") },
+            { assertTrue(good, "precondition: a good signature") },
+            { assertFalse(verdict, "no origin listed: https://<rpId> alone counts") },
+        )
+    }
+
+    @Test
+    fun listedAndroidOriginVerifies() = runTest {
+        val android = assertion(ANDROID_ORIGIN_AUTH_DATA, ANDROID_ORIGIN_CLIENT_DATA, ANDROID_ORIGIN_SIGNATURE)
+        val release = PasskeyOrigin.androidApp(ANDROID_RELEASE_CERT_SHA256.hexToByteArray())
+        val listedAlone = android.verifies(accepted = setOf(release))
+        val listedBesideAnother = android.verifies(accepted = setOf(PasskeyOrigin(OTHER_ANDROID_ORIGIN), release))
+        // Listing an app's origin keeps the web origin: the rpId's own page still signs.
+        val webBesideIt = assertion(VALID_AUTH_DATA, VALID_CLIENT_DATA, VALID_SIGNATURE).verifies(accepted = setOf(release))
+        assertAll(
+            { assertEquals(ANDROID_RELEASE_ORIGIN, release.value, "precondition: the origin Android writes for that certificate") },
+            { assertTrue(listedAlone, "the release certificate's origin, listed") },
+            { assertTrue(listedBesideAnother, "listed beside another app's") },
+            { assertTrue(webBesideIt, "https://<rpId> with an app's origin listed") },
+        )
+    }
+
+    @Test
+    fun onlyAListedOriginVerifiesExactly() = runTest {
+        val release = PasskeyOrigin(ANDROID_RELEASE_ORIGIN)
+        val android = assertion(ANDROID_ORIGIN_AUTH_DATA, ANDROID_ORIGIN_CLIENT_DATA, ANDROID_ORIGIN_SIGNATURE)
+        // Each the passkey's good signature, each refused with only the release certificate's origin listed.
+        val refused = mapOf(
+            "another app's certificate" to assertion(OTHER_ANDROID_ORIGIN_AUTH_DATA, OTHER_ANDROID_ORIGIN_CLIENT_DATA, OTHER_ANDROID_ORIGIN_SIGNATURE),
+            "the listed origin with a character after it" to
+                assertion(ANDROID_EXTENDED_ORIGIN_AUTH_DATA, ANDROID_EXTENDED_ORIGIN_CLIENT_DATA, ANDROID_EXTENDED_ORIGIN_SIGNATURE),
+            "a web origin that is not the rpId's" to assertion(EVIL_ORIGIN_AUTH_DATA, EVIL_ORIGIN_CLIENT_DATA, EVIL_ORIGIN_SIGNATURE),
+            "the listed app's assertion under another rpId" to
+                assertion(ANDROID_ORIGIN_AUTH_DATA, ANDROID_ORIGIN_CLIENT_DATA, ANDROID_ORIGIN_SIGNATURE, rpId = "other.example"),
+        )
+        val signedByThePasskey = refused.mapValues { (_, it) -> it.isThePasskeysEs256Signature() }
+        val verdicts = refused.mapValues { (_, it) -> it.verifies(accepted = setOf(release)) }
+        val control = android.verifies(accepted = setOf(release))
+        val onlyAnotherListed = android.verifies(accepted = setOf(PasskeyOrigin(OTHER_ANDROID_ORIGIN)))
+        assertAll(
+            { assertTrue(control, "control: the listed origin") },
+            {
+                val extended = refused.getValue("the listed origin with a character after it").clientDataJson.decodeToString()
+                assertTrue("\"origin\":\"${ANDROID_RELEASE_ORIGIN}A\"" in extended, "precondition: the listed origin is a prefix of this one")
+            },
+            *signedByThePasskey.map { (what, good) -> { assertTrue(good, "precondition: $what is a good signature") } }.toTypedArray(),
+            *verdicts.map { (what, verdict) -> { assertFalse(verdict, what) } }.toTypedArray(),
+            { assertFalse(onlyAnotherListed, "the release app's assertion with only another app listed") },
         )
     }
 
@@ -543,5 +612,6 @@ class WebAuthnSignatureTest {
 
     private suspend fun validVerifies(): Boolean = assertion(VALID_AUTH_DATA, VALID_CLIENT_DATA, VALID_SIGNATURE).verifies()
 
-    private suspend fun WebAuthnSignature.verifies(hash: StatementHash = layoutHash): Boolean = verify(passkey, hash, KeyScheme.P256)
+    private suspend fun WebAuthnSignature.verifies(hash: StatementHash = layoutHash, accepted: Set<PasskeyOrigin> = emptySet()): Boolean =
+        verify(passkey, hash, KeyScheme.P256, accepted)
 }
