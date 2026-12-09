@@ -17,10 +17,10 @@ internal suspend fun samplePersonaWrites(durable: DurableStore, keys: DeviceKeyS
         is PersonaWrite.Refused -> error(write.reason)
     }
 
-    // The laptop replaces the phone. Revoking the first key keeps the laptop's own chain, always.
-    val graph = checkNotNull(personas.graph(phone.id))
-    val replaced = graph.revoke(by = laptop, key = phone.key.id) as PersonaWrite.Written
-    val after = personas.merge(phone.id, listOf(replaced.statement)).graph
+    // The laptop replaces the phone. Revoking the first key keeps the laptop's own chain, always,
+    // and the store keeps the revocation before it returns, as it keeps an endorsement.
+    check(personas.revoke(phone.id, by = laptop, key = phone.key.id) is PersonaWrite.Written)
+    val after = checkNotNull(personas.graph(phone.id))
     check(!after.isValid(phone.key.id) && after.isValid(laptop.id))
 
     // A device cannot retire a persona that has a recovery method: only the method can. Retire

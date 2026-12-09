@@ -1291,7 +1291,7 @@ internal suspend fun samplePersonaGraph(inception: Inception, received: List<Byt
 }
 ```
 
-**Writing to a persona:** `PersonaStore.endorse` and the writes on `PersonaGraph`. You are minting a persona, adding a device to it, or removing one, and you are reaching for a "last seq" bumped by hand, a statement signed from whatever the device last saw, or a check that a revocation does not cut off the device signing it. `PersonaStore.mint(random, recovery)` mints the persona. Add a device through the store: `endorse(persona, by, key, sealingKey, rank)` signs as a device, through the key's `signNext`, so the statement is the key's head before it leaves, and keeps it; `endorseAsRecovery` signs as a recovery method. Both read the store's own graph and recovery index, so an endorsement of a key the persona commits as a passkey is refused with no index for you to pass. `revoke` on the `PersonaGraph`, and `revokeAsRecovery`, sign the same way; merge what they return into the store. Each returns `PersonaWrite.Written` with the statement to send, or `Refused` with a reason and nothing signed: an ordinary device, a retired persona, a stale graph, an endorsement of a passkey's key. To retire a persona, call `PersonaStore.retire` or `retireAsRecovery` (*Retiring a persona*, below), never `retire` on the graph: merging a retirement erases the persona's passes, and with them the only record of which hosts to tell. A revocation always keeps the writer's own chain: revoking the first key extends `keep` through the writer's own parent, and a revocation that would cut the writer off is refused.
+**Writing to a persona:** `PersonaStore.endorse` and the writes on `PersonaGraph`. You are minting a persona, adding a device to it, or removing one, and you are reaching for a "last seq" bumped by hand, a statement signed from whatever the device last saw, or a check that a revocation does not cut off the device signing it. `PersonaStore.mint(random, recovery)` mints the persona. Add a device through the store: `endorse(persona, by, key, sealingKey, rank)` signs as a device, through the key's `signNext`, so the statement is the key's head before it leaves, and keeps it; `endorseAsRecovery` signs as a recovery method. Both read the store's own graph and recovery index, so an endorsement of a key the persona commits as a passkey is refused with no index for you to pass. Remove a device through the store too: `revoke(persona, by, key)` signs the same way and keeps the revocation, so a trusted device revokes a lost one in one call. `revokeAsRecovery` on the `PersonaGraph` signs as a recovery method; merge what it returns into the store. Each returns `PersonaWrite.Written` with the statement to send, or `Refused` with a reason and nothing signed: an ordinary device, a retired persona, a stale graph, an endorsement of a passkey's key. To retire a persona, call `PersonaStore.retire` or `retireAsRecovery` (*Retiring a persona*, below), never `retire` on the graph: merging a retirement erases the persona's passes, and with them the only record of which hosts to tell. A revocation always keeps the writer's own chain: revoking the first key extends `keep` through the writer's own parent, and a revocation that would cut the writer off is refused.
 
 <!-- verbatim from kuilt-identity/src/commonSamples/kotlin/us/tractat/kuilt/identity/PersonaWritesSamples.kt#samplePersonaWrites -->
 ```kotlin
@@ -1308,10 +1308,10 @@ internal suspend fun samplePersonaWrites(durable: DurableStore, keys: DeviceKeyS
         is PersonaWrite.Refused -> error(write.reason)
     }
 
-    // The laptop replaces the phone. Revoking the first key keeps the laptop's own chain, always.
-    val graph = checkNotNull(personas.graph(phone.id))
-    val replaced = graph.revoke(by = laptop, key = phone.key.id) as PersonaWrite.Written
-    val after = personas.merge(phone.id, listOf(replaced.statement)).graph
+    // The laptop replaces the phone. Revoking the first key keeps the laptop's own chain, always,
+    // and the store keeps the revocation before it returns, as it keeps an endorsement.
+    check(personas.revoke(phone.id, by = laptop, key = phone.key.id) is PersonaWrite.Written)
+    val after = checkNotNull(personas.graph(phone.id))
     check(!after.isValid(phone.key.id) && after.isValid(laptop.id))
 
     // A device cannot retire a persona that has a recovery method: only the method can. Retire

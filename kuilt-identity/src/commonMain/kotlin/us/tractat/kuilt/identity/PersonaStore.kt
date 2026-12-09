@@ -567,6 +567,27 @@ public class PersonaStore private constructor(
         keptRecoveryWrite(persona, by) { graph, index -> graph.endorseAsRecovery(by, key, sealingKey, rank, index) }
 
     /**
+     * [by] revokes [key] in [persona] as this device holds it: [key] no longer speaks for the persona,
+     * here or on any device the statement reaches. How a trusted device revokes a lost one.
+     *
+     * Signed as [PersonaGraph.revoke] signs, from this store's graph of the persona: [keep] spares the
+     * endorsements [key] made when it is the first key, and a revocation that would cut [by] off is
+     * refused. [Refused][PersonaWrite.Refused], with nothing signed or kept, when [by] has no authority
+     * here (an ordinary device, a stranger), the persona is retired, [key] is a recovery method, or
+     * this store does not hold [by]'s last statement yet; the full list is on the graph-level form.
+     *
+     * A [Written][PersonaWrite.Written] revocation is the key's head first and is kept here before it
+     * returns, as [endorse] keeps an endorsement; send it to the persona's other devices. When keeping
+     * it throws, the key still holds it, and the next [open] merges it.
+     *
+     * @throws IllegalArgumentException when this device does not hold [persona].
+     * @throws IllegalStateException as [PersonaDeviceKey.signNext] does, or when this store cannot be written.
+     * @sample us.tractat.kuilt.identity.samplePersonaWrites
+     */
+    public suspend fun revoke(persona: PersonaId, by: PersonaDeviceKey, key: DidKey, keep: Set<DidKey> = emptySet()): PersonaWrite<Revocation> =
+        keptWrite(persona) { graph, _ -> graph.revoke(by, key, keep) }
+
+    /**
      * [by], one of this device's keys for [persona], retires it: no key speaks for the persona again,
      * here or on any host that hears it, and every pass it holds or issued is void. For a persona whose
      * inception commits no recovery method; one that commits one is retired by a recovery method only
