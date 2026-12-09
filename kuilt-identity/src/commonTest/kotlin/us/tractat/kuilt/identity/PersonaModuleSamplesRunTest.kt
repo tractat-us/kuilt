@@ -65,6 +65,18 @@ class PersonaModuleSamplesRunTest {
     }
 
     @Test
+    fun androidPasskeyOriginsSampleRuns() = runTest {
+        val release = ByteArray(PasskeyOrigin.CERTIFICATE_HASH_SIZE) { 1 }
+        val debug = ByteArray(PasskeyOrigin.CERTIFICATE_HASH_SIZE) { 2 }
+        val cache = sampleAndroidPasskeyOrigins(InMemoryDeviceKeyStore(), InMemoryDurableStore(), release, debug)
+        val listed = KeyScheme.P256.listing(setOf(PasskeyOrigin.androidApp(release), PasskeyOrigin.androidApp(debug)))
+        assertAll(
+            { assertEquals(true, cache.checksSignaturesLike(listed), "the cache accepts both certificates' origins") },
+            { assertEquals(false, cache.checksSignaturesLike(KeyScheme.P256), "and so is no plain P-256 room's") },
+        )
+    }
+
+    @Test
     fun recoveryMethodsSampleRuns() = runTest {
         val personas = PersonaStore.open(InMemoryDurableStore(), InMemoryDeviceKeyStore(), KeyScheme.P256)
         val passkey = RecordedRecovery.Passkey(DeviceKey.generate().id, rpId = "board.example", credentialId = byteArrayOf(7))

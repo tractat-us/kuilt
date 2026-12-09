@@ -38,6 +38,7 @@ public final class us/tractat/kuilt/identity/test/FakeKeyScheme : us/tractat/kui
 	public fun <init> (Lkotlin/random/Random;Lkotlin/jvm/functions/Function2;)V
 	public synthetic fun <init> (Lkotlin/random/Random;Lkotlin/jvm/functions/Function2;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public fun generate (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public fun getPasskeyOrigins ()Ljava/util/Set;
 	public final fun key (I)Lus/tractat/kuilt/identity/DeviceKey;
 	public fun parse-etAtolQ (Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public fun toString ()Ljava/lang/String;

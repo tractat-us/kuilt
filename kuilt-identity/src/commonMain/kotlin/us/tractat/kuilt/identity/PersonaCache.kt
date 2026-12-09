@@ -87,7 +87,8 @@ private val logger = KotlinLogging.logger("us.tractat.kuilt.identity.PersonaCach
 public class PersonaCache private constructor(
     private val bound: Int,
     private val revocationCap: Int,
-    private val scheme: KeyScheme,
+    /** The scheme every statement here is checked in, and what [DelegationTrust]'s constructor without one reads. */
+    internal val scheme: KeyScheme,
     private val keeping: Keeping,
     initialEntries: List<PersonaGraph>,
     initialPasses: Map<PersonaId, Long>,
@@ -197,12 +198,14 @@ public class PersonaCache private constructor(
     public fun graph(persona: PersonaId): PersonaGraph? = lock.withLock { state.entries[persona] }
 
     /**
-     * Whether this cache checks signatures in the same kind of [KeyScheme] as [other], compared by
-     * class. A room asks it of its own device's scheme when it is built: a cache in another scheme
-     * refuses every statement the room's joiners sign, so it would cache nothing, and say nothing.
+     * Whether this cache checks signatures as [other] does: in the same kind of [KeyScheme], compared
+     * by class, and accepting exactly the same [passkey origins][KeyScheme.passkeyOrigins]. A room asks
+     * it of its own device's scheme when it is built. A cache in another scheme refuses every statement
+     * the room's joiners sign, so it would cache nothing, and say nothing; one whose origins differ
+     * would refuse, or keep, a passkey's statement the room judges the other way.
      */
     @IdentityInternalApi
-    public fun checksSignaturesLike(other: KeyScheme): Boolean = scheme::class == other::class
+    public fun checksSignaturesLike(other: KeyScheme): Boolean = scheme.signsLike(other) && scheme.passkeyOrigins == other.passkeyOrigins
 
     /**
      * Records that the host issued [persona] a pass good until [notAfter] (its [Grant.notAfter], or
@@ -524,6 +527,17 @@ public class PersonaCache private constructor(
         /** [inMemory], checking signatures in [KeyScheme.P256]: what a server outside kuilt builds. */
         public fun inMemory(bound: Int, revocationCap: Int = DEFAULT_REVOCATION_CAP): PersonaCache = inMemory(bound, KeyScheme.P256, revocationCap)
 
+        /**
+         * [inMemory], checking signatures as a room on [keys] does, in its [DeviceKeyStore.keyScheme]:
+         * what a host whose store lists passkey origins ([DeviceKeyStore.acceptingPasskeyOrigins])
+         * builds, so the cache accepts the same passkeys its rooms do.
+         *
+         * @throws IllegalArgumentException when [bound] or [revocationCap] is less than 1.
+         */
+        @OptIn(IdentityInternalApi::class)
+        public fun inMemory(bound: Int, keys: DeviceKeyStore, revocationCap: Int = DEFAULT_REVOCATION_CAP): PersonaCache =
+            inMemory(bound, keys.keyScheme, revocationCap)
+
         /** [open], checking signatures in [KeyScheme.P256]: what a server outside kuilt opens. */
         public suspend fun open(
             store: DurableStore,
@@ -531,6 +545,21 @@ public class PersonaCache private constructor(
             key: StoreKey = DEFAULT_STORE_KEY,
             revocationCap: Int = DEFAULT_REVOCATION_CAP,
         ): PersonaCache = open(store, bound, KeyScheme.P256, key, revocationCap)
+
+        /**
+         * [open], checking signatures as a room on [keys] does, in its [DeviceKeyStore.keyScheme]: what
+         * a host whose store lists passkey origins ([DeviceKeyStore.acceptingPasskeyOrigins]) opens.
+         * Every stored statement is checked again under that list, so a cache written under a longer
+         * one fails to open rather than keep a passkey's statement it would now refuse.
+         */
+        @OptIn(IdentityInternalApi::class)
+        public suspend fun open(
+            store: DurableStore,
+            bound: Int,
+            keys: DeviceKeyStore,
+            key: StoreKey = DEFAULT_STORE_KEY,
+            revocationCap: Int = DEFAULT_REVOCATION_CAP,
+        ): PersonaCache = open(store, bound, keys.keyScheme, key, revocationCap)
 
         /**
          * The cache kept in [store] under [key], with every persona it held when the host last wrote

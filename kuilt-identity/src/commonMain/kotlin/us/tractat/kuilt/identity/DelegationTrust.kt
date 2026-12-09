@@ -154,7 +154,8 @@ public sealed interface DelegationVerdict {
  *   knows of either persona: a revocation, a retirement's tombstone, and what it heard of the person's
  *   published revocations.
  * @param scheme The scheme signatures are checked in, the same as [personas]'. The constructor
- *   without one checks in [KeyScheme.P256].
+ *   without one checks in [personas]' own, so a cache built from a store that lists passkey origins
+ *   ([PersonaCache.inMemory] with the store) judges presented statements under the same list.
  * @sample us.tractat.kuilt.identity.sampleDelegationTrust
  */
 public class DelegationTrust internal constructor(
@@ -167,9 +168,12 @@ public class DelegationTrust internal constructor(
     @IdentityInternalApi
     public constructor(personas: PersonaCache, scheme: KeyScheme) : this(personas, scheme, DeviceProofGate.MAX_PRESENTED_BYTES)
 
-    /** A trust that checks signatures in [KeyScheme.P256]: what a server outside kuilt builds. */
+    /**
+     * A trust that checks signatures in [personas]' scheme: [KeyScheme.P256] for a cache a server
+     * outside kuilt builds, with the passkey origins its store lists when the cache was built from one.
+     */
     @OptIn(IdentityInternalApi::class)
-    public constructor(personas: PersonaCache) : this(personas, KeyScheme.P256)
+    public constructor(personas: PersonaCache) : this(personas, personas.scheme)
 
     /**
      * The verdict on [delegation], presented by [presenter] at [now] in epoch milliseconds, for an
