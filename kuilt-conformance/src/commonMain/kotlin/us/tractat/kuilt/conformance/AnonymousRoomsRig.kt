@@ -94,7 +94,8 @@ internal val ANONYMOUS_APP_FRAME: ByteArray = "one app frame, the same from ever
 
 /**
  * The fewest bytes a room's transcript may hold before [RoomConformanceSuite.anonymousRoomsAreUnlinkableByCoPlayers]
- * compares it. Admission, the roster and four app frames come to several times this on the reference;
- * a transcript under it recorded too little for a pass to mean anything.
+ * compares it. On the reference, admission, the roster and the app frames come to 2,675 to 3,456
+ * bytes per room, the host's and the observer's together; a transcript under a third of that recorded
+ * too little for a pass to mean anything.
  */
-internal const val ANONYMOUS_TRANSCRIPT_FLOOR_BYTES: Int = 512
+internal const val ANONYMOUS_TRANSCRIPT_FLOOR_BYTES: Int = 1024
