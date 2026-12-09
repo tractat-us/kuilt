@@ -16,8 +16,10 @@ persona:
 <!-- verbatim from kuilt-identity/src/commonSamples/kotlin/us/tractat/kuilt/identity/PersonaWritesSamples.kt#samplePersonaWrites -->
 ```kotlin
 // The laptop replaces the phone. Revoking the first key keeps the laptop's own chain, always,
-// and the store keeps the revocation before it returns, as it keeps an endorsement.
-check(personas.revoke(phone.id, by = laptop, key = phone.key.id) is PersonaWrite.Written)
+// and the store keeps the revocation before it returns, as it keeps an endorsement. The answer
+// names the hosts this device holds passes from: rejoin each as the persona to tell it.
+val revoked = personas.revoke(phone.id, by = laptop, key = phone.key.id)
+check(revoked is RevocationOutcome.Revoked && revoked.hostsToTell.isEmpty()) // no host has let this persona in yet
 val after = checkNotNull(personas.graph(phone.id))
 check(!after.isValid(phone.key.id) && after.isValid(laptop.id))
 ```
@@ -33,6 +35,13 @@ time one of Maya's devices joins a room, it shows the host the persona's news,
 its revocations among them. The host keeps what it hears in a `PersonaCache`
 and checks it at every admission after that, so a revoked phone that knocks
 later is turned away.
+
+The laptop knows which hosts to tell. Each pass it holds for Maya's persona
+came from a host that let her in, and `revoke` lists those hosts in
+`hostsToTell`. The app rejoins each one as Maya, and the news goes with her.
+A host only the phone ever visited is missing from the list, since its pass
+lives on the phone. That host lets the phone in until the phone's pass runs
+out.
 
 A device of hers that hears news from elsewhere can tell her about it. A
 device none of hers added, or a key that signed two different things at once,
@@ -66,7 +75,9 @@ a lost key.
 
 - **A room that has not heard is behind.** It still admits the revoked device
   until it hears of the revocation or the device's pass runs out. An offline
-  room hears nothing. Short passes keep that window small.
+  room hears nothing, and neither does a host only the revoked device visited.
+  The pass lifetime is the longest a revoked device stays welcome there, so
+  short passes keep that window small.
 - **A stolen trusted device can destroy a persona that has no recovery
   method.** Say Maya revokes a stolen trusted tablet on Monday. On Thursday
   the thief signs a revocation of her laptop, claiming to have seen nothing

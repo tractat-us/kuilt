@@ -1464,6 +1464,20 @@ public final class us/tractat/kuilt/identity/RevocationList$Companion {
 	public static synthetic fun open-nDmdsz8$default (Lus/tractat/kuilt/identity/RevocationList$Companion;Lus/tractat/kuilt/store/DurableStore;Ljava/lang/String;Lkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
 }
 
+public abstract interface class us/tractat/kuilt/identity/RevocationOutcome {
+}
+
+public final class us/tractat/kuilt/identity/RevocationOutcome$Refused : us/tractat/kuilt/identity/RevocationOutcome {
+	public final fun getReason ()Ljava/lang/String;
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/identity/RevocationOutcome$Revoked : us/tractat/kuilt/identity/RevocationOutcome {
+	public final fun getHostsToTell ()Ljava/util/List;
+	public final fun getRevocation ()Lus/tractat/kuilt/identity/Revocation;
+	public fun toString ()Ljava/lang/String;
+}
+
 public final class us/tractat/kuilt/identity/SignableTextKt {
 	public static final fun requireSignableText (Ljava/lang/String;Ljava/lang/String;)V
 }

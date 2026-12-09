@@ -11,6 +11,7 @@ import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
@@ -52,21 +53,112 @@ class PersonaStoreRevokeTest {
         return World(laptopKeys, laptopDurable, laptop, held, tablet.id)
     }
 
+    /** A pass [host] issues in its own name to [subject], valid everywhere it hosts and for good. */
+    private suspend fun pass(host: DeviceKey, subject: GrantSubject): Grant =
+        Grant.issue(host, GrantAuthority.Key(host.id), subject, GrantScope.AnyRoomOfIssuer, issuedAt = 1, notAfter = Grant.NO_EXPIRY)
+
+    /**
+     * The laptop holds passes from two hosts that let the persona in, one to the persona and one to
+     * its key here, and a third host's pass to the laptop as itself. The revocation names the two
+     * hosts and not the third, and erases no pass, unlike a retirement (#4294).
+     */
+    @Test
+    fun aRevocationNamesEveryHostThatLetThePersonaInHere() = runTest {
+        val w = world(DeviceRank.Trusted)
+        val toPersona = scheme.generate()
+        val toKey = scheme.generate()
+        val toDevice = scheme.generate()
+        w.laptopKeys.keepGrant(pass(toPersona, GrantSubject.Persona(w.persona.id)))
+        w.laptopKeys.keepGrant(pass(toKey, GrantSubject.Key(w.persona.key.id)))
+        w.laptopKeys.keepGrant(pass(toDevice, GrantSubject.Key(w.laptopKeys.deviceKey().id)))
+        val held = w.laptopKeys.grants().size
+
+        val revoked = assertIs<RevocationOutcome.Revoked>(w.laptop.revoke(w.persona.id, w.persona.key, w.tablet))
+        val heldAfter = w.laptopKeys.grants().size
+
+        assertAll(
+            { assertEquals(3, held, "rig: the laptop holds all three passes") },
+            { assertEquals(setOf(GrantAuthority.Key(toPersona.id), GrantAuthority.Key(toKey.id)), revoked.hostsToTell.toSet(), "both hosts that let the persona in") },
+            { assertEquals(2, revoked.hostsToTell.size, "each once, and not the host that let the device in as itself") },
+            { assertEquals(held, heldAfter, "a revocation erases no pass") },
+        )
+    }
+
+    /**
+     * A laptop that holds no pass for the persona names no host, though it holds one as itself: no
+     * host this device knows has let the persona in.
+     */
+    @Test
+    fun aDeviceHoldingNoPassForThePersonaNamesNoHost() = runTest {
+        val w = world(DeviceRank.Trusted)
+        val toDevice = scheme.generate()
+        w.laptopKeys.keepGrant(pass(toDevice, GrantSubject.Key(w.laptopKeys.deviceKey().id)))
+
+        val revoked = assertIs<RevocationOutcome.Revoked>(w.laptop.revoke(w.persona.id, w.persona.key, w.tablet))
+        val held = w.laptopKeys.grants().size
+
+        assertAll(
+            { assertEquals(1, held, "rig: the laptop holds a pass as itself") },
+            { assertEquals(emptyList(), revoked.hostsToTell, "no host to tell") },
+        )
+    }
+
+    /**
+     * A refused revocation names no host: [RevocationOutcome.Refused] carries none, though the
+     * ordinary laptop holds a pass for the persona.
+     */
+    @Test
+    fun aRefusedRevocationNamesNoHost() = runTest {
+        val w = world(DeviceRank.Ordinary)
+        w.laptopKeys.keepGrant(pass(scheme.generate(), GrantSubject.Persona(w.persona.id)))
+
+        val write = w.laptop.revoke(w.persona.id, w.persona.key, w.tablet)
+
+        assertIs<RevocationOutcome.Refused>(write, "an ordinary device's revocation: $write")
+    }
+
+    /**
+     * The hosts are read before anything is signed: a key store that cannot list its passes throws,
+     * and the laptop's key signed nothing, so the store keeps nothing and the tablet still speaks
+     * for the persona. Read after the write instead, the revocation would be kept and its hosts lost.
+     */
+    @Test
+    fun aKeyStoreThatCannotListItsPassesThrowsWithNothingSigned() = runTest {
+        val w = world(DeviceRank.Trusted)
+        var listable = true
+        val unlistable = object : DeviceKeyStore by w.laptopKeys {
+            override suspend fun grants(): List<Grant> = if (listable) w.laptopKeys.grants() else throw IllegalStateException("the passes cannot be listed")
+        }
+        val laptop = PersonaStore.open(w.laptopDurable, unlistable, scheme)
+        val head = w.persona.key.lastSigned()
+        listable = false
+
+        val thrown = assertFailsWith<IllegalStateException> { laptop.revoke(w.persona.id, w.persona.key, w.tablet) }
+
+        val after = assertNotNull(laptop.graph(w.persona.id))
+        val headAfter = w.persona.key.lastSigned()
+        assertAll(
+            { assertEquals("the passes cannot be listed", thrown.message, "the key store's throw, unchanged") },
+            { assertContentEquals(head, headAfter, "the laptop's key signed nothing") },
+            { assertTrue(after.isValid(w.tablet), "so the tablet still speaks for the persona") },
+        )
+    }
+
     /** A trusted device revokes a lost one: the store keeps the revocation, so the tablet no longer speaks for the persona here. */
     @Test
     fun aTrustedDeviceRevokesALostOne() = runTest {
         val w = world(DeviceRank.Trusted)
         val tabletBefore = assertNotNull(w.laptop.graph(w.persona.id)).isValid(w.tablet)
 
-        val written = assertIs<PersonaWrite.Written<Revocation>>(w.laptop.revoke(w.persona.id, w.persona.key, w.tablet))
+        val written = assertIs<RevocationOutcome.Revoked>(w.laptop.revoke(w.persona.id, w.persona.key, w.tablet))
 
         val after = assertNotNull(w.laptop.graph(w.persona.id))
         val headAfter = w.persona.key.lastSigned()
         assertAll(
             { assertTrue(tabletBefore, "rig: the tablet speaks for the persona before") },
-            { assertEquals(w.tablet, written.statement.key, "the revocation names the tablet") },
-            { assertContentEquals(written.statement.wire, headAfter, "the laptop's key holds it as its head") },
-            { assertTrue(after.statements.any { it.hash == written.statement.hash }, "the store keeps the revocation") },
+            { assertEquals(w.tablet, written.revocation.key, "the revocation names the tablet") },
+            { assertContentEquals(written.revocation.wire, headAfter, "the laptop's key holds it as its head") },
+            { assertTrue(after.statements.any { it.hash == written.revocation.hash }, "the store keeps the revocation") },
             { assertFalse(after.isValid(w.tablet), "so the tablet no longer speaks for the persona") },
             { assertTrue(after.isValid(w.persona.key.id), "and the laptop still does") },
         )
@@ -89,7 +181,7 @@ class PersonaStoreRevokeTest {
             val headAfter = w.persona.key.lastSigned()
             return if (rank == DeviceRank.Ordinary) {
                 listOf(
-                    { assertIs<PersonaWrite.Refused>(write, "an ordinary device's revocation: $write") },
+                    { assertIs<RevocationOutcome.Refused>(write, "an ordinary device's revocation: $write") },
                     { assertContentEquals(head, headAfter, "the ordinary device's key signed nothing") },
                     { assertEquals(before, after.statements.map { it.hash }, "the store kept nothing") },
                     { assertEquals(before, reopened.statements.map { it.hash }, "nor does a reopen find anything") },
@@ -97,7 +189,7 @@ class PersonaStoreRevokeTest {
                 )
             } else {
                 listOf(
-                    { assertIs<PersonaWrite.Written<*>>(write, "control, a trusted laptop: the same call signs") },
+                    { assertIs<RevocationOutcome.Revoked>(write, "control, a trusted laptop: the same call signs") },
                     { assertTrue(after.statements.size > before.size, "control: and the store keeps it") },
                     { assertFalse(after.isValid(w.tablet), "control: so the tablet is revoked") },
                 )
@@ -124,11 +216,11 @@ class PersonaStoreRevokeTest {
         assertIs<PersonaWrite.Written<*>>(phone.endorse(p.id, p.key, tablet.id, tablet.sealingKey, DeviceRank.Trusted), "rig: the phone endorses the tablet")
         assertIs<PersonaWrite.Written<*>>(phone.endorse(p.id, p.key, laptop.id, laptop.sealingKey, DeviceRank.Trusted), "rig: the phone endorses the laptop")
 
-        val written = assertIs<PersonaWrite.Written<Revocation>>(phone.revoke(p.id, laptop, tablet.id))
+        val written = assertIs<RevocationOutcome.Revoked>(phone.revoke(p.id, laptop, tablet.id))
 
         val reopened = assertNotNull(PersonaStore.open(phoneDurable, phoneKeys, scheme).graph(p.id))
         assertAll(
-            { assertTrue(reopened.statements.any { it.hash == written.statement.hash }, "a reopen holds the revocation") },
+            { assertTrue(reopened.statements.any { it.hash == written.revocation.hash }, "a reopen holds the revocation") },
             { assertFalse(reopened.isValid(tablet.id), "and the tablet stays revoked") },
             { assertTrue(reopened.isValid(laptop.id) && reopened.isValid(p.key.id), "and the laptop and phone still speak for the persona") },
         )

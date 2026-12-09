@@ -50,20 +50,78 @@ class PersonaStoreRevokeAsRecoveryTest {
         return World(keys, durable, store, p, method.asStatementSigner(), tablet.id)
     }
 
+    /** A pass [host] issues in its own name to [subject], valid everywhere it hosts and for good. */
+    private suspend fun pass(host: DeviceKey, subject: GrantSubject): Grant =
+        Grant.issue(host, GrantAuthority.Key(host.id), subject, GrantScope.AnyRoomOfIssuer, issuedAt = 1, notAfter = Grant.NO_EXPIRY)
+
+    /**
+     * The phone holds passes from two hosts that let the persona in, one to the persona and one to
+     * its key here, and a third host's pass to the phone as itself. The recovery method's revocation
+     * names the two hosts and not the third (#4294).
+     */
+    @Test
+    fun aRecoveryRevocationNamesEveryHostThatLetThePersonaInHere() = runTest {
+        val w = world()
+        val toPersona = scheme.generate()
+        val toKey = scheme.generate()
+        val toDevice = scheme.generate()
+        w.keys.keepGrant(pass(toPersona, GrantSubject.Persona(w.persona.id)))
+        w.keys.keepGrant(pass(toKey, GrantSubject.Key(w.persona.key.id)))
+        w.keys.keepGrant(pass(toDevice, GrantSubject.Key(w.keys.deviceKey().id)))
+
+        val revoked = assertIs<RevocationOutcome.Revoked>(w.store.revokeAsRecovery(w.persona.id, w.method, w.tablet))
+        val held = w.keys.grants().size
+
+        assertAll(
+            { assertEquals(3, held, "rig: the phone holds all three passes, and the revocation erased none") },
+            { assertEquals(setOf(GrantAuthority.Key(toPersona.id), GrantAuthority.Key(toKey.id)), revoked.hostsToTell.toSet(), "both hosts that let the persona in") },
+            { assertEquals(2, revoked.hostsToTell.size, "each once, and not the host that let the device in as itself") },
+        )
+    }
+
+    /** A phone that holds no pass for the persona names no host, though it holds one as itself. */
+    @Test
+    fun aRecoveryRevocationOnADeviceHoldingNoPassForThePersonaNamesNoHost() = runTest {
+        val w = world()
+        w.keys.keepGrant(pass(scheme.generate(), GrantSubject.Key(w.keys.deviceKey().id)))
+
+        val revoked = assertIs<RevocationOutcome.Revoked>(w.store.revokeAsRecovery(w.persona.id, w.method, w.tablet))
+        val held = w.keys.grants().size
+
+        assertAll(
+            { assertEquals(1, held, "rig: the phone holds a pass as itself") },
+            { assertEquals(emptyList(), revoked.hostsToTell, "no host to tell") },
+        )
+    }
+
+    /**
+     * A refused recovery revocation names no host: [RevocationOutcome.Refused] carries none, though
+     * the phone holds a pass for the persona.
+     */
+    @Test
+    fun aRefusedRecoveryRevocationNamesNoHost() = runTest {
+        val w = world()
+        w.keys.keepGrant(pass(scheme.generate(), GrantSubject.Persona(w.persona.id)))
+
+        val write = w.store.revokeAsRecovery(w.persona.id, scheme.generate().asStatementSigner(), w.tablet)
+
+        assertIs<RevocationOutcome.Refused>(write, "an uncommitted key's revocation: $write")
+    }
+
     /** The committed recovery method revokes the lost tablet: the store keeps the revocation, so the tablet no longer speaks for the persona here. */
     @Test
     fun aCommittedRecoveryMethodRevokes() = runTest {
         val w = world()
         val tabletBefore = assertNotNull(w.store.graph(w.persona.id)).isValid(w.tablet)
 
-        val written = assertIs<PersonaWrite.Written<Revocation>>(w.store.revokeAsRecovery(w.persona.id, w.method, w.tablet))
+        val written = assertIs<RevocationOutcome.Revoked>(w.store.revokeAsRecovery(w.persona.id, w.method, w.tablet))
 
         val after = assertNotNull(w.store.graph(w.persona.id))
         assertAll(
             { assertTrue(tabletBefore, "rig: the tablet speaks for the persona before") },
-            { assertEquals(w.tablet, written.statement.key, "the revocation names the tablet") },
-            { assertTrue(after.statements.any { it.hash == written.statement.hash }, "the store keeps the revocation") },
-            { assertTrue(written.statement.hash in after.counted, "and it counts") },
+            { assertEquals(w.tablet, written.revocation.key, "the revocation names the tablet") },
+            { assertTrue(after.statements.any { it.hash == written.revocation.hash }, "the store keeps the revocation") },
+            { assertTrue(written.revocation.hash in after.counted, "and it counts") },
             { assertFalse(after.isValid(w.tablet), "so the tablet no longer speaks for the persona") },
             { assertTrue(after.isValid(w.persona.key.id), "and the phone still does") },
         )
@@ -85,14 +143,14 @@ class PersonaStoreRevokeAsRecoveryTest {
             val reopened = assertNotNull(PersonaStore.open(w.durable, w.keys, scheme).graph(w.persona.id))
             return if (!committed) {
                 listOf(
-                    { assertIs<PersonaWrite.Refused>(write, "an uncommitted key's revocation: $write") },
+                    { assertIs<RevocationOutcome.Refused>(write, "an uncommitted key's revocation: $write") },
                     { assertEquals(before, after.statements.map { it.hash }, "the store kept nothing") },
                     { assertEquals(before, reopened.statements.map { it.hash }, "nor does a reopen find anything") },
                     { assertTrue(after.isValid(w.tablet), "the tablet still speaks for the persona") },
                 )
             } else {
                 listOf(
-                    { assertIs<PersonaWrite.Written<*>>(write, "control, the committed method: the same call signs") },
+                    { assertIs<RevocationOutcome.Revoked>(write, "control, the committed method: the same call signs") },
                     { assertTrue(after.statements.size > before.size, "control: and the store keeps it") },
                     { assertFalse(after.isValid(w.tablet), "control: so the tablet is revoked") },
                 )
@@ -112,11 +170,11 @@ class PersonaStoreRevokeAsRecoveryTest {
     fun aRecoveryRevocationSurvivesAReopen() = runTest {
         val w = world()
 
-        val written = assertIs<PersonaWrite.Written<Revocation>>(w.store.revokeAsRecovery(w.persona.id, w.method, w.tablet))
+        val written = assertIs<RevocationOutcome.Revoked>(w.store.revokeAsRecovery(w.persona.id, w.method, w.tablet))
 
         val reopened = assertNotNull(PersonaStore.open(w.durable, w.keys, scheme).graph(w.persona.id))
         assertAll(
-            { assertTrue(reopened.statements.any { it.hash == written.statement.hash }, "a reopen holds the revocation") },
+            { assertTrue(reopened.statements.any { it.hash == written.revocation.hash }, "a reopen holds the revocation") },
             { assertFalse(reopened.isValid(w.tablet), "and the tablet stays revoked") },
             { assertTrue(reopened.isValid(w.persona.key.id), "and the phone still speaks for the persona") },
         )

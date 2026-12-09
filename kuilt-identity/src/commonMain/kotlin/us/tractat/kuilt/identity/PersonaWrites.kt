@@ -203,8 +203,9 @@ public suspend fun PersonaGraph.endorse(
  * [by] revokes [key]: [key] no longer speaks for the persona, and its endorsements of other keys
  * fall with it, except of the keys in [keep] when [key] is the first key.
  *
- * On a persona this device holds, call [PersonaStore.revoke], which signs from the store's graph
- * and keeps the revocation before returning it. This form only signs: merge what it returns.
+ * On a persona this device holds, call [PersonaStore.revoke], which signs from the store's graph,
+ * keeps the revocation before returning it, and names the hosts to tell. This form only signs:
+ * merge what it returns.
  *
  * **A revocation always keeps the writer's own chain (#4010 ruling D).** Before signing, the
  * revocation is judged in the context it is signed from. When that would leave [by] without a
@@ -291,7 +292,8 @@ public suspend fun PersonaGraph.endorseAsRecovery(
  * first key. A recovery method has no chain to cut, so [keep] is signed as given.
  *
  * On a persona this device holds, call [PersonaStore.revokeAsRecovery], which keeps the revocation
- * before returning it and refuses one that does not count. This form only signs: merge what it returns.
+ * before returning it, refuses one that does not count, and names the hosts to tell. This form only
+ * signs: merge what it returns.
  *
  * [Refused][PersonaWrite.Refused] as [endorseAsRecovery] is, and when [keep] names a key [by]'s
  * context never mentions. [Written][PersonaWrite.Written] means signed, not counted: check that

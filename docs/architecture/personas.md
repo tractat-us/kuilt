@@ -141,6 +141,14 @@ consumer reports a lost anonymous seat that matters. Issue: #4289. Folds into
   across the hub. (#4290, #4292)
 - **"One socket per room protects anonymity."** Rejected: it protects nothing against co-players
   while the roster carries persistent fields. (#4290, #4292)
+- **Pushing a revocation to hosts the person never rejoins.** Out of scope. Such a host admits the
+  revoked key until its pass runs out, so the pass lifetime is the ceiling on a revoked key's reach
+  there, and the app picks short terms. `PersonaStore.revoke` and `revokeAsRecovery` name the hosts
+  this device holds passes from (`RevocationOutcome.Revoked.hostsToTell`), and the app rejoins each
+  to deliver the revocation. A host only the revoked device visited can't be named: its pass lives
+  on that device. Push may return with #4196's device room. (#4294)
+- **Short passes alone, with no hosts named.** Rejected: the revoking device already holds the
+  passes that name the hosts it can tell, as retirement reads them. (#4294)
 
 ## Open
 
