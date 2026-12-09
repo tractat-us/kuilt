@@ -5,7 +5,9 @@
 
 package us.tractat.kuilt.session
 
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
 import org.kotlincrypto.hash.sha2.SHA256
@@ -58,20 +60,33 @@ class AndroidPasskeyAdmissionTest {
     fun aHostListingTheAppsOriginAdmitsThePersonaItsPasskeyRecovered() = runTest {
         val phone = recoveredPhone()
         val hostKeys = fakeKeyStore(40, scheme).acceptingPasskeyOrigins(setOf(app))
-        val admitted = join(phone, hostKeys).first.roster.first { it.size == 1 }.single()
-        assertEquals(phone.persona, admitted.persona, "the host seats the new phone as the persona")
+        val (hosted, joined) = join(phone, hostKeys)
+        val admitted = assertIs<Member>(outcome(hosted, joined), "the host seats the new phone")
+        assertEquals(phone.persona, admitted.persona, "as the persona")
+        joined.leave()
+        hosted.leave()
     }
 
     @Test
     fun aHostListingNothingRefusesIt() = runTest {
         val phone = recoveredPhone()
         val (hosted, joined) = join(phone, fakeKeyStore(40, scheme))
-        val failed = joined.events.first { it is MembershipEvent.AdmissionFailed } as MembershipEvent.AdmissionFailed
+        val failed = assertIs<MembershipEvent.AdmissionFailed>(outcome(hosted, joined), "the host refuses the new phone")
         assertAll(
             { assertEquals(RejectCode.PersonaUnproven, assertIs<AdmissionFailure.Rejected>(failed.reason, "refused, not timed out").code) },
             { assertEquals(emptySet(), hosted.roster.value, "the host seats nobody") },
             { assertEquals(true, phone.actAs.personas.graph(phone.persona)?.isValid(phone.actAs.persona.key.id), "rig: the phone holds its key valid") },
         )
+        joined.leave()
+        hosted.leave()
+    }
+
+    /** Whichever comes first: the member [hosted] seats, or the failure [joined] reports. */
+    private suspend fun TestScope.outcome(hosted: Room, joined: Room): Any {
+        val decided = CompletableDeferred<Any>()
+        backgroundScope.launch { decided.complete(hosted.roster.first { it.size == 1 }.single()) }
+        backgroundScope.launch { decided.complete(joined.events.first { it is MembershipEvent.AdmissionFailed }) }
+        return decided.await()
     }
 
     /** A new phone: its key store, the persona it recovered, and how it acts as that persona. */
