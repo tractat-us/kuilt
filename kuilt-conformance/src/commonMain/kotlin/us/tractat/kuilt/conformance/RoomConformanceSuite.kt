@@ -2628,7 +2628,11 @@ public abstract class RoomConformanceSuite {
             val players = mutableListOf<PeerId>()
             val delivered = mutableListOf<ByteArray>()
             seats.forEach { seat ->
-                val host = world.host.host(seat.pattern, memberName = seat.name, admission = h.openAdmission()).also { rooms += it }
+                // An explicit id, the same in both worlds. A minted one carries the process's room
+                // count, so two worlds either side of 9→10 would differ in its length, and world A's
+                // rooms would share a length header world B's do not (#4324).
+                val roomId = RoomId("anonymous-room-${seat.name}")
+                val host = world.host.host(seat.pattern, memberName = seat.name, roomId = roomId, admission = h.openAdmission()).also { rooms += it }
                 val observer = world.observer.join(seat.join).also { rooms += it }
                 val player = seat.player.join(seat.join).also { rooms += it }
                 players += player.selfId

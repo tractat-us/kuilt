@@ -2,6 +2,7 @@ package us.tractat.kuilt.conformance
 
 import kotlinx.coroutines.test.TestScope
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 
@@ -19,7 +20,8 @@ import kotlin.test.assertTrue
  * B's subtraction leaves a real link visible.
  *
  * [honestHubIsUnlinked] runs the row on the hub with nothing planted, so the hub control's red is the
- * link id and not something of the hub's own.
+ * link id and not something of the hub's own. [chanceMatchIsSubtractedWhenWorldBDrawsAlike] is the
+ * other direction: a match that only chance made must not red the row.
  *
  * `jvmTest` for [TwoPersonaLinkControlTest]'s reason: [assertFailsWith] over a `TestResult` that is a
  * `Promise` on wasm would pass on a body that had not run.
@@ -43,13 +45,48 @@ class AnonymousRoomsLinkControlTest {
         suiteOver(AnonymousLink.None, AnonymousFabric.Hub) {}.anonymousRoomsAreUnlinkableByCoPlayers()
     }
 
-    private fun suiteOver(link: AnonymousLink, fabric: AnonymousFabric, built: (ReferenceAnonymousRoomsRig) -> Unit): RoomConformanceSuite =
+    /**
+     * A chance match between two random draws in world A, such as the last byte of the observer's two
+     * membership ids beside a constant run, is subtracted when world B draws the same bytes (#4324).
+     *
+     * The first seed under [CHANCE_SEED_LIMIT] whose world B draws from another seed reds the row:
+     * that is a seed with a chance match. The same run again must red naming the same values, which
+     * only a seeded draw does: a rig whose rooms ignore the seed and draw from the CSPRNG also reds by
+     * chance about once in 250 seeds, but never twice alike. On that seed, with both worlds drawing
+     * alike, the row must pass. Found rather than fixed, so a change to how many bytes a room draws
+     * moves the seed rather than silently leaving this with no match to subtract.
+     */
+    @Test
+    fun chanceMatchIsSubtractedWhenWorldBDrawsAlike() {
+        fun linkingValuesWhenUnlike(seed: Int): String? =
+            try {
+                suiteOver(AnonymousLink.None, AnonymousFabric.InMemory, seed, worldBSeed = seed + UNLIKE_OFFSET) {}
+                    .anonymousRoomsAreUnlinkableByCoPlayers()
+                null
+            } catch (failure: AssertionError) {
+                val message = failure.message.orEmpty()
+                // The values alone: the counts before them may move with what the rooms drew elsewhere.
+                message.substringAfter('\n', "").takeIf { message.startsWith("anonymous rooms are linkable by co-players") }
+            }
+        val (seed, values) = (0 until CHANCE_SEED_LIMIT).firstNotNullOfOrNull { seed -> linkingValuesWhenUnlike(seed)?.let { seed to it } }
+            ?: error("rig: no seed under $CHANCE_SEED_LIMIT gave world A a chance match when world B drew otherwise")
+        assertEquals(values, linkingValuesWhenUnlike(seed), "rig: seed $seed's chance match recurs, so the rooms draw from the seed")
+        suiteOver(AnonymousLink.None, AnonymousFabric.InMemory, seed, worldBSeed = seed) {}.anonymousRoomsAreUnlinkableByCoPlayers()
+    }
+
+    private fun suiteOver(
+        link: AnonymousLink,
+        fabric: AnonymousFabric,
+        seed: Int = 0,
+        worldBSeed: Int = seed,
+        built: (ReferenceAnonymousRoomsRig) -> Unit,
+    ): RoomConformanceSuite =
         object : RoomConformanceSuite() {
             override fun newReturnHarness(scope: TestScope): ReturnFixture =
                 ReturnFixture.Unsupported("https://github.com/tractat-us/kuilt/issues/3955")
 
             override suspend fun newPersonaHarness(scope: TestScope): PersonaFixture {
-                val rig = ReferenceAnonymousRoomsRig(scope, link, fabric).also(built)
+                val rig = ReferenceAnonymousRoomsRig(scope, link, fabric, entropySeed = seed, worldBEntropySeed = worldBSeed).also(built)
                 return PersonaFixture.Supported(scope.referencePersonaHarness(anonymousRooms = AnonymousRoomsCapture.Supported(rig)))
             }
         }
@@ -77,5 +114,9 @@ class AnonymousRoomsLinkControlTest {
     private companion object {
         const val PLAYER_DEVICE = 402
         const val WINDOW = 8
+
+        /** About 1 seed in 220 gives a chance match (#4324), so the search ends long before this. */
+        const val CHANCE_SEED_LIMIT = 2000
+        const val UNLIKE_OFFSET = 1_000_000
     }
 }

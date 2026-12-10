@@ -39,6 +39,11 @@ public enum class AnonymousWorld {
  * and the same clock readings at each step, so a world's own clock should start where the other's
  * did. A value that differs between the worlds and that the rooms share, such as a timestamp both
  * rooms carry, is not subtracted as framing and reds the row on the rig.
+ *
+ * Random draws count too. Seed each device's randomness the same way in both worlds (for a
+ * [us.tractat.kuilt.session.SeamRoomFactory], its `entropy`), so two draws in world A that match by
+ * chance, such as the last byte of two membership ids, match in world B as well and are subtracted
+ * (#4324). The row gives each room an explicit id for the same reason.
  */
 public interface AnonymousRoomsRig {
     /** Builds [world], with nothing yet hosted or joined. The row calls it once for each world. */
