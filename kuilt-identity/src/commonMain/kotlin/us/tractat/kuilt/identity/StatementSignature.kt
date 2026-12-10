@@ -244,7 +244,6 @@ internal suspend fun StatementSignature.verifies(statement: PersonaStatement, sc
 private suspend fun StatementSignature.verifiesOver(layout: ByteArray, hash: StatementHash, scheme: KeyScheme): Boolean =
     when (val value = parsed) {
         is ParsedSignature.RawP256 -> scheme.verify(signer, layout, value.rs)
-        // A passkey signs the layout's hash as its challenge, never the layout itself; the scheme's
-        // listed origins are the only ones beyond https://<rpId> that count.
-        is ParsedSignature.Assertion -> value.webAuthn.verify(signer, hash, scheme, scheme.passkeyOrigins)
+        // A passkey signs the layout's hash as its challenge, never the layout itself.
+        is ParsedSignature.Assertion -> value.webAuthn.verify(signer, hash, scheme)
     }

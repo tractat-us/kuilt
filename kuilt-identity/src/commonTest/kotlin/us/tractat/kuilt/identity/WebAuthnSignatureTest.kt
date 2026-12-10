@@ -259,10 +259,10 @@ class WebAuthnSignatureTest {
     fun listedAndroidOriginVerifies() = runTest {
         val android = assertion(ANDROID_ORIGIN_AUTH_DATA, ANDROID_ORIGIN_CLIENT_DATA, ANDROID_ORIGIN_SIGNATURE)
         val release = PasskeyOrigin.androidApp(ANDROID_RELEASE_CERT_SHA256.hexToByteArray())
-        val listedAlone = android.verifies(accepted = setOf(release))
-        val listedBesideAnother = android.verifies(accepted = setOf(PasskeyOrigin(OTHER_ANDROID_ORIGIN), release))
+        val listedAlone = android.verifies(scheme = listing(release))
+        val listedBesideAnother = android.verifies(scheme = listing(PasskeyOrigin(OTHER_ANDROID_ORIGIN), release))
         // Listing an app's origin keeps the web origin: the rpId's own page still signs.
-        val webBesideIt = assertion(VALID_AUTH_DATA, VALID_CLIENT_DATA, VALID_SIGNATURE).verifies(accepted = setOf(release))
+        val webBesideIt = assertion(VALID_AUTH_DATA, VALID_CLIENT_DATA, VALID_SIGNATURE).verifies(scheme = listing(release))
         assertAll(
             { assertEquals(ANDROID_RELEASE_ORIGIN, release.value, "precondition: the origin Android writes for that certificate") },
             { assertTrue(listedAlone, "the release certificate's origin, listed") },
@@ -285,9 +285,9 @@ class WebAuthnSignatureTest {
                 assertion(ANDROID_ORIGIN_AUTH_DATA, ANDROID_ORIGIN_CLIENT_DATA, ANDROID_ORIGIN_SIGNATURE, rpId = "other.example"),
         )
         val signedByThePasskey = refused.mapValues { (_, it) -> it.isThePasskeysEs256Signature() }
-        val verdicts = refused.mapValues { (_, it) -> it.verifies(accepted = setOf(release)) }
-        val control = android.verifies(accepted = setOf(release))
-        val onlyAnotherListed = android.verifies(accepted = setOf(PasskeyOrigin(OTHER_ANDROID_ORIGIN)))
+        val verdicts = refused.mapValues { (_, it) -> it.verifies(scheme = listing(release)) }
+        val control = android.verifies(scheme = listing(release))
+        val onlyAnotherListed = android.verifies(scheme = listing(PasskeyOrigin(OTHER_ANDROID_ORIGIN)))
         assertAll(
             { assertTrue(control, "control: the listed origin") },
             {
@@ -612,6 +612,9 @@ class WebAuthnSignatureTest {
 
     private suspend fun validVerifies(): Boolean = assertion(VALID_AUTH_DATA, VALID_CLIENT_DATA, VALID_SIGNATURE).verifies()
 
-    private suspend fun WebAuthnSignature.verifies(hash: StatementHash = layoutHash, accepted: Set<PasskeyOrigin> = emptySet()): Boolean =
-        verify(passkey, hash, KeyScheme.P256, accepted)
+    private suspend fun WebAuthnSignature.verifies(hash: StatementHash = layoutHash, scheme: KeyScheme = KeyScheme.P256): Boolean =
+        verify(passkey, hash, scheme)
+
+    /** P-256 listing exactly [origins]: the only way a passkey origin beyond `https://<rpId>` reaches [WebAuthnSignature.verify]. */
+    private fun listing(vararg origins: PasskeyOrigin): KeyScheme = KeyScheme.P256.listing(origins.toSet())
 }
