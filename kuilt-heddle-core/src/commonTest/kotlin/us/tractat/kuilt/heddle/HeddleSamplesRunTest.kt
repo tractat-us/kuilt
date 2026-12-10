@@ -56,6 +56,9 @@ class HeddleSamplesRunTest {
     fun appSettingsHold() = sampleAppSettings()
 
     @Test
+    fun topologyKindEditsHold() = sampleTopologyKindEdits()
+
+    @Test
     fun topologyDiffHolds() = sampleTopologyDiff()
 
     @Test

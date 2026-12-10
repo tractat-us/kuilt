@@ -477,3 +477,44 @@ internal fun sampleAppSettings() {
         ),
     )
 }
+
+/**
+ * A tree editor turns a lane into a group and back, one edit each way, and the node keeps its
+ * name, weight, ceiling, settings and history.
+ */
+@Suppress("unused")
+internal fun sampleTopologyKindEdits() {
+    val stored = TopologyDocument(
+        "pool",
+        listOf(TopologyDocument.Lane("ci", "2", maxConcurrent = 4L, appSettings = mapOf("match" to "push"))),
+    )
+    val running = Topology.from(stored)
+    check(running is TopologyParse.Valid)
+
+    // ci becomes a group with nothing in it yet, keeping everything the lane had.
+    val grown = stored.laneToGroup(listOf(0))
+    check(grown is TopologyEdit.Edited && grown.history == TopologyEdit.History.KEPT)
+    check(grown.document.children[0] == TopologyDocument.Group("ci", "2", maxConcurrent = 4L, appSettings = mapOf("match" to "push")))
+
+    // An empty group is a problem until a child or a template fills it; here, one per repository.
+    val split = grown.document.setTemplate(listOf(0), TopologyDocument.ChildTemplate())
+    check(split is TopologyEdit.Edited)
+    val candidate = Topology.from(split.document)
+    check(candidate is TopologyParse.Valid)
+    // Saving it costs nobody history: ci keeps its edge and the share it has had.
+    val changes = running.topology.changesTo(candidate.topology)
+    check(
+        changes == listOf(
+            TopologyChange.LaneBecameGroup(listOf(0), listOf("pool", "ci")),
+            TopologyChange.TemplateAdded(listOf(0), listOf("pool", "ci"), Topology.ChildTemplate(Weight.ONE)),
+        ),
+    )
+    check(changes.all { it.saveEffect == TopologyChange.SaveEffect.KEPT })
+
+    // Back to a lane only once it is empty again, so nothing beneath it goes unannounced.
+    check(split.document.groupToLane(listOf(0)) == TopologyEdit.NotEmpty(listOf(0)))
+    val emptied = split.document.setTemplate(listOf(0), null)
+    check(emptied is TopologyEdit.Edited && emptied.history == TopologyEdit.History.DRAINS)
+    val shrunk = emptied.document.groupToLane(listOf(0))
+    check(shrunk is TopologyEdit.Edited && shrunk.document == stored)
+}
