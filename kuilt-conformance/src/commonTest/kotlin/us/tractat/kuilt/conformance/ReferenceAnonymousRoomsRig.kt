@@ -1,4 +1,4 @@
-@file:OptIn(us.tractat.kuilt.identity.test.TestOnlyKeyScheme::class)
+@file:OptIn(us.tractat.kuilt.identity.test.TestOnlyKeyScheme::class, us.tractat.kuilt.session.SessionInternalApi::class)
 
 package us.tractat.kuilt.conformance
 
@@ -22,6 +22,7 @@ import us.tractat.kuilt.identity.PersonaStore
 import us.tractat.kuilt.identity.test.fakeKeyStore
 import us.tractat.kuilt.session.ActAs
 import us.tractat.kuilt.session.Room
+import us.tractat.kuilt.session.RoomEntropy
 import us.tractat.kuilt.session.RoomFactory
 import us.tractat.kuilt.session.SeamRoomFactory
 import us.tractat.kuilt.session.admit.HostAdmission
@@ -76,6 +77,12 @@ internal enum class AnonymousFabric {
  * [AnonymousWorld.TwoDevices] fake device 403 plays room two. Every key, id and seed is fixed, so the
  * two worlds differ only in room two's player.
  *
+ * Each device draws its nonces, membership ids and pass ids from a [RoomEntropy] seeded from
+ * [entropySeed] and its index, fresh in each world, so the host and the observer draw the same bytes
+ * at the same steps in both (#4324). Another [entropySeed] walks other draws, which is how a sweep checks that a chance
+ * match in world A is always subtracted. [worldBEntropySeed] breaks that on purpose, for the control
+ * that shows a chance match is a red unless world B repeats it.
+ *
  * [planted] names the values [link] makes the player's rooms share, each with its encodings, for a
  * control to look for among the row's linking values. Empty for [AnonymousLink.None].
  */
@@ -83,6 +90,8 @@ internal class ReferenceAnonymousRoomsRig(
     private val scope: TestScope,
     private val link: AnonymousLink,
     private val fabric: AnonymousFabric,
+    private val entropySeed: Int = 0,
+    private val worldBEntropySeed: Int = entropySeed,
 ) : AnonymousRoomsRig {
     private val planting = mutableMapOf<String, ByteArray>()
 
@@ -99,16 +108,20 @@ internal class ReferenceAnonymousRoomsRig(
             override fun now(): Instant = now()
         }
         val weaving = Weaving(scope, fabric)
-        fun factory(loom: Loom, store: DeviceKeyStore, actAs: suspend () -> ActAs, deviceId: String) =
-            SeamRoomFactory(loom, scope.backgroundScope, now, store, actAs = actAs, deviceId = { deviceId })
+        val seed = if (world == AnonymousWorld.TwoDevices) worldBEntropySeed else entropySeed
+        fun factory(device: Int, loom: Loom, store: DeviceKeyStore, actAs: suspend () -> ActAs, deviceId: String) =
+            SeamRoomFactory(
+                loom, scope.backgroundScope, now, store, actAs = actAs, deviceId = { deviceId },
+                entropy = RoomEntropy(Random(ENTROPY_SEED_BASE + seed.toLong() * ENTROPY_SEED_STRIDE + device)),
+            )
 
         val hostOne = RecordingLoom(weaving.hostLoom(ROOM_ONE))
         val hostTwo = RecordingLoom(weaving.hostLoom(ROOM_TWO))
         val observerId: (Rendezvous) -> PeerId = { it.selfId ?: PeerId("observer-device") }
         val observerOne = RecordingLoom(weaving.joinerLoom(ROOM_ONE, OBSERVER_LINK_SEED, observerId))
         val observerTwo = RecordingLoom(weaving.joinerLoom(ROOM_TWO, OBSERVER_LINK_SEED + 1, observerId))
-        val host = factory(RoomRouter(mapOf(ROOM_ONE to hostOne, ROOM_TWO to hostTwo)), fakeKeyStore(HOST, clock), { ActAs.Device }, "host-device-5b8e07c1")
-        val observer = factory(RoomRouter(mapOf(ROOM_ONE to observerOne, ROOM_TWO to observerTwo)), fakeKeyStore(OBSERVER, clock), { ActAs.Device }, "observer-device-7a90e1bd")
+        val host = factory(HOST, RoomRouter(mapOf(ROOM_ONE to hostOne, ROOM_TWO to hostTwo)), fakeKeyStore(HOST, clock), { ActAs.Device }, "host-device-5b8e07c1")
+        val observer = factory(OBSERVER, RoomRouter(mapOf(ROOM_ONE to observerOne, ROOM_TWO to observerTwo)), fakeKeyStore(OBSERVER, clock), { ActAs.Device }, "observer-device-7a90e1bd")
 
         suspend fun player(device: Int, rooms: Map<String, Int>): RoomFactory {
             val linkId = if (link == AnonymousLink.HubLinkId) PeerId("link-${randomHex(device)}") else null
@@ -120,7 +133,7 @@ internal class ReferenceAnonymousRoomsRig(
             val mints = Random(device)
             val built = when (link) {
                 AnonymousLink.None, AnonymousLink.SharedPeerId, AnonymousLink.HubLinkId ->
-                    factory(loom, store, { ActAs.Ephemeral(ephemeralOn(store, mints.nextInt())) }, deviceId)
+                    factory(device, loom, store, { ActAs.Ephemeral(ephemeralOn(store, mints.nextInt())) }, deviceId)
                 AnonymousLink.Persona -> {
                     val personas = PersonaStore.open(InMemoryDurableStore(), store, store.keyScheme)
                     val persona = personas.mint(Random(MINT_BASE + device))
@@ -128,14 +141,14 @@ internal class ReferenceAnonymousRoomsRig(
                     plant("persona key of device $device", persona.key.id.value.encodeToByteArray())
                     plant("persona key point of device $device", persona.key.id.compressedPoint())
                     plant("persona device id of device $device", persona.localDeviceId.encodeToByteArray())
-                    factory(loom, store, { ActAs.Persona(persona, personas) }, deviceId)
+                    factory(device, loom, store, { ActAs.Persona(persona, personas) }, deviceId)
                 }
                 AnonymousLink.Device -> {
                     val key = store.deviceKey().id
                     plant("device key of device $device", key.value.encodeToByteArray())
                     plant("device key point of device $device", key.compressedPoint())
                     plant("device id of device $device", deviceId.encodeToByteArray())
-                    factory(loom, store, { ActAs.Device }, deviceId)
+                    factory(device, loom, store, { ActAs.Device }, deviceId)
                 }
             }
             linkId?.let { plant("hub link id of device $device", it.value.encodeToByteArray()) }
@@ -240,6 +253,10 @@ private const val PLAYER_LINK_SEED = 1430
 private fun randomHex(device: Int): String = Random(ID_SEED_BASE + device).nextBytes(8).toHexString()
 
 private const val ID_SEED_BASE = 1440
+
+/** [RoomEntropy] seeds: a device's is the base, plus the stride times the rig's seed, plus its index. */
+private const val ENTROPY_SEED_BASE = 1450L
+private const val ENTROPY_SEED_STRIDE = 1000L
 
 /** An ephemeral persona in [store]'s fake scheme, which a room built on [store] checks signatures in. */
 private suspend fun ephemeralOn(store: DeviceKeyStore, seed: Int): EphemeralPersona {

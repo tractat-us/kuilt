@@ -259,7 +259,7 @@ class GrantIssueTest {
         val drifted = terms.filter { GrantIssuer.readmitForMillis(GrantIssuer.lifetimeMillis(it)) != it }
         val issuedAt = 1_700_000_000_000L
         val samples = listOf(GrantTerms(1.milliseconds), GrantTerms(7.milliseconds, GrantReach.AnyRoomOfIssuer), GrantTerms(1.hours), GrantTerms(Duration.INFINITE, GrantReach.AnyRoomOfIssuer))
-        val readBack = samples.map { GrantIssuer.termsOf(GrantIssuer.issue(fakeDeviceKey(HOST_DEVICE), bobKey.id, it, KEY_SEAT_ROOM.value, issuedAt)) }
+        val readBack = samples.map { GrantIssuer.termsOf(GrantIssuer.issue(fakeDeviceKey(HOST_DEVICE), bobKey.id, it, KEY_SEAT_ROOM.value, issuedAt, random.nextBytes(Grant.ID_SIZE))) }
         assertAll(
             { assertEquals(3_000L + 2_000 + 2, terms.size.toLong(), "rig: every term was drawn") },
             { assertTrue(terms.all { GrantIssuer.lifetimeMillis(it) > it }, "rig: every pass outlives its term, so the read has something to invert") },
