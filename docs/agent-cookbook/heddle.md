@@ -735,8 +735,8 @@ basis per column pair instead, and never divide one read by another in the page:
 group, or turns on children the app attaches while running, without copying every group on the
 way to it by hand.
 **Primitive:** the edits on `TopologyDocument` (`:kuilt-heddle-core`): `setWeight`,
-`setMaxConcurrent` (`null` clears it), `addChild`, `remove`, `rename`, `move` and `setTemplate`
-(`null` removes the template). Each takes a
+`setMaxConcurrent` (`null` clears it), `addChild`, `remove`, `rename`, `move`, `setTemplate`
+(`null` removes the template), `laneToGroup` and `groupToLane`. Each takes a
 path and returns a `TopologyEdit`: `Edited` with the new document, or a refusal naming the path to
 blame. None throws, and the document it was asked of is unchanged.
 
@@ -805,11 +805,29 @@ blame. None throws, and the document it was asked of is unchanged.
   with `template.copy(...)`. Its `history` is what happens to the children attached under it:
   `KEPT` for a template added, a ceiling or a nested level added; `SHARE_RESTARTS` for a new
   weight at any level; `DRAINS` for a template or a nested level removed.
+- **`laneToGroup` and `groupToLane` change a node's kind and keep everything else:** its name,
+  weight, ceiling and `appSettings`, and its history (`KEPT`), since `LocalHeddle.apply` keeps
+  the node's edge. The new group is empty, which `Topology.from` reports as `EMPTY_GROUP` until
+  `addChild` or `setTemplate` fills it. `groupToLane` takes only an empty group and is refused
+  with `NotEmpty` otherwise, so its children and template go by edits that say what they cost.
+
+<!-- verbatim from kuilt-heddle-core/src/commonSamples/kotlin/us/tractat/kuilt/heddle/TopologySamples.kt#sampleTopologyKindEdits -->
+```kotlin
+    // ci becomes a group with nothing in it yet, keeping everything the lane had.
+    val grown = stored.laneToGroup(listOf(0))
+    check(grown is TopologyEdit.Edited && grown.history == TopologyEdit.History.KEPT)
+    check(grown.document.children[0] == TopologyDocument.Group("ci", "2", maxConcurrent = 4L, appSettings = mapOf("match" to "push")))
+
+    // An empty group is a problem until a child or a template fills it; here, one per repository.
+    val split = grown.document.setTemplate(listOf(0), TopologyDocument.ChildTemplate())
+    check(split is TopologyEdit.Edited)
+```
+
 - **Edits check the shape, not the values.** A bad weight, an empty name, a negative ceiling or a
   group left empty go in as a file would put them, and `Topology.from` reports them. The refusals
   are `NoSuchNode` (also for a move's index past the end, naming the parent's path plus the index),
-  `NotAGroup`, `DuplicateName`, `AtRoot` (the root has no weight, ceiling, template or parent) and
-  `IntoItself` (a move under its own subtree).
+  `NotAGroup`, `NotALane`, `NotEmpty`, `DuplicateName`, `AtRoot` (the root has no weight,
+  ceiling, template or parent) and `IntoItself` (a move under its own subtree).
 
 These edits are one step of an admin page's loop. Listing what the edit changes, previewing it and
 saving it only if nobody else saved first are in

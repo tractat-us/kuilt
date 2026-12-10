@@ -80,7 +80,7 @@ The rest of the surface, by what you would ask it:
 - **An admin edits the tree.** `Topology.toDocument()` writes the running tree
   out as a `TopologyDocument`, and the path-addressed edits on it (`setWeight`,
   `setMaxConcurrent`, `addChild`, `remove`, `rename`, `move`, `setTemplate`,
-  `setAppSettings`) each return a `TopologyEdit`: `Edited`, with the edit's own
+  `setAppSettings`, `laneToGroup`, `groupToLane`) each return a `TopologyEdit`: `Edited`, with the edit's own
   `TopologyEdit.History`, or a `Refused` naming the path to blame. `Topology.from`
   validates the result into `TopologyProblem`s addressed the same way.
   `loaded.changesTo(candidate)` lists the `TopologyChange`s a save makes, each

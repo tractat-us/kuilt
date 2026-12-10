@@ -20,8 +20,8 @@ import us.tractat.kuilt.heddle.TopologyDocument.Node
  * afresh from the new document, or from a new [Topology.from], after every edit.
  *
  * **An app's settings follow the node.** Every edit rebuilds a node as a copy of itself, so a
- * node's `appSettings` stay with it through a new weight or ceiling, a rename and a move, and go
- * with it when it is removed. [setTemplate] replaces the template's settings with the template
+ * node's `appSettings` stay with it through a new weight or ceiling, a rename, a move and a change
+ * of kind, and go with it when it is removed. [setTemplate] replaces the template's settings with the template
  * passed in and keeps the group's own, and [setAppSettings] is the one edit that changes a node's.
  *
  * Edits check the tree's shape, never its values. A weight that is not a weight, an empty name,
@@ -69,8 +69,18 @@ public sealed interface TopologyEdit {
      */
     public data class NoSuchNode(override val path: List<Int>) : Refused
 
-    /** [path] names a lane, and the edit needs a group to put a child into. */
+    /** [path] names a lane, and the edit needs a group: to put a child into, or to change. */
     public data class NotAGroup(override val path: List<Int>) : Refused
+
+    /** [path] names a group, and the edit needs a lane: [laneToGroup] of a node that is a group already. */
+    public data class NotALane(override val path: List<Int>) : Refused
+
+    /**
+     * [path] names a group that still has children or a template, and the edit needs an empty
+     * one: [groupToLane], which would otherwise drop them. Remove the children and the template
+     * first, each an edit whose [History] says what it costs.
+     */
+    public data class NotEmpty(override val path: List<Int>) : Refused
 
     /**
      * The edit would give a node [name], which the sibling at [path] already has. Siblings are
@@ -106,8 +116,8 @@ public sealed interface TopologyEdit {
     public enum class History {
         /**
          * Nothing loses history: a ceiling, an edit that changes nothing, a reorder among siblings,
-         * or a template added, or changed in a way that keeps every attached child's history
-         * ([setTemplate]).
+         * a change of kind ([laneToGroup], [groupToLane]), or a template added, or changed in a
+         * way that keeps every attached child's history ([setTemplate]).
          */
         KEPT,
 
@@ -369,6 +379,66 @@ public fun TopologyDocument.setTemplate(path: List<Int>, template: TopologyDocum
         is Group -> node
     }
     return TopologyEdit.Edited(replaced(path, group.copy(template = template)), path, templateHistory(group.template, template))
+}
+
+/**
+ * Turns the lane at [path] into a group of the same name, weight, `maxConcurrent` and
+ * `appSettings`, with no children and no template. [groupToLane] turns it back.
+ *
+ * **The new group is empty until the next edit fills it:** [addChild] declares a child, or
+ * [setTemplate] lets the app attach them. Until then [Topology.from] reports it as
+ * [TopologyProblem.Kind.EMPTY_GROUP] at [path], as it reports a group [remove] left empty.
+ *
+ * Always [TopologyEdit.History.KEPT]: a node is identified by its names from the root, not its
+ * kind, so [LocalHeddle.apply] keeps its edge and the share it has had on it, and
+ * [Topology.changesTo] lists a [TopologyChange.LaneBecameGroup]. Once applied, no new lease ends
+ * at the group itself, only at a lane or attached child beneath it (see [LocalHeddle]), so where the
+ * lane's queued work goes is the app's to decide.
+ *
+ * Refused with [TopologyEdit.AtRoot] for `[]`, which is a group already, [TopologyEdit.NoSuchNode],
+ * or [TopologyEdit.NotALane] for a group.
+ *
+ * @sample us.tractat.kuilt.heddle.sampleTopologyKindEdits
+ */
+public fun TopologyDocument.laneToGroup(path: List<Int>): TopologyEdit {
+    if (path.isEmpty()) return TopologyEdit.AtRoot
+    val lane = when (val node = nodeAt(path)) {
+        null -> return TopologyEdit.NoSuchNode(path)
+        is Group -> return TopologyEdit.NotALane(path)
+        is Lane -> node
+    }
+    val group = Group(lane.name, lane.weight, children = emptyList(), template = null, lane.maxConcurrent, lane.appSettings)
+    return TopologyEdit.Edited(replaced(path, group), path, TopologyEdit.History.KEPT)
+}
+
+/**
+ * Turns the group at [path], which has no children and no template, into a lane of the same name,
+ * weight, `maxConcurrent` and `appSettings`. [laneToGroup] turns it back.
+ *
+ * **Only an empty group, so the edit loses nothing in silence.** A group's children and its
+ * template have no place on a lane, so empty it first with [remove] and `setTemplate(path, null)`,
+ * each of which says in its own [TopologyEdit.History] what it costs.
+ *
+ * Always [TopologyEdit.History.KEPT]: a node is identified by its names from the root, not its
+ * kind, so [LocalHeddle.apply] keeps its edge and the share it has had on it, and
+ * [Topology.changesTo] lists a [TopologyChange.GroupBecameLane].
+ *
+ * Refused, checked in this order, with [TopologyEdit.AtRoot] for `[]`, which is always a group,
+ * [TopologyEdit.NoSuchNode], [TopologyEdit.NotAGroup] for a lane, or [TopologyEdit.NotEmpty] for a
+ * group with a child or a template.
+ *
+ * @sample us.tractat.kuilt.heddle.sampleTopologyKindEdits
+ */
+public fun TopologyDocument.groupToLane(path: List<Int>): TopologyEdit {
+    if (path.isEmpty()) return TopologyEdit.AtRoot
+    val group = when (val node = nodeAt(path)) {
+        null -> return TopologyEdit.NoSuchNode(path)
+        is Lane -> return TopologyEdit.NotAGroup(path)
+        is Group -> node
+    }
+    if (group.children.isNotEmpty() || group.template != null) return TopologyEdit.NotEmpty(path)
+    val lane = Lane(group.name, group.weight, group.maxConcurrent, group.appSettings)
+    return TopologyEdit.Edited(replaced(path, lane), path, TopologyEdit.History.KEPT)
 }
 
 // ── walking and rebuilding ──────────────────────────────────────────────────────────────────────
