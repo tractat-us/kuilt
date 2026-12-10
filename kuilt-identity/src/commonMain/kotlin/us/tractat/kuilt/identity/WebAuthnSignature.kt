@@ -103,9 +103,10 @@ public class WebAuthnSignature(
     /**
      * Whether this is [signer]'s signature on the layout whose hash is [layoutHash], by every rule
      * in the class's KDoc, with the ECDSA check run in [scheme] and the origin `https://<rpId>` or
-     * exactly one of [accepted], compared as strings: a listed origin never matches by prefix, and an
-     * empty [accepted] is the class KDoc's rule alone. Never throws on bad input: anything malformed
-     * is `false`.
+     * exactly one of [scheme]'s [passkey origins][KeyScheme.passkeyOrigins], compared as strings: a
+     * listed origin never matches by prefix, and a scheme that lists none is the class KDoc's rule
+     * alone. The origins come from [scheme] and nowhere else, so no caller can check a signature in
+     * one scheme against another's list. Never throws on bad input: anything malformed is `false`.
      *
      * Whether [signer] and [rpId] are a key the persona committed to is not asked here: that is the
      * persona's rules', which hold its commitments ([verifiedCommittedKeys] names the pairs to look for).
@@ -117,9 +118,8 @@ public class WebAuthnSignature(
         signer: DidKey,
         layoutHash: StatementHash,
         scheme: KeyScheme,
-        accepted: Set<PasskeyOrigin> = emptySet(),
     ): Boolean {
-        if (!holdsFieldsFor(layoutHash, accepted)) return false
+        if (!holdsFieldsFor(layoutHash, scheme.passkeyOrigins)) return false
         val raw = derSignatureToRawOrNull(signatureBytes) ?: return false
         return scheme.verify(signer, authenticatorDataBytes + Sha256.digest(clientDataJsonBytes), raw)
     }
