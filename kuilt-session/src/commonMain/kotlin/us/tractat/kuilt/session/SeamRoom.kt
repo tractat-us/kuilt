@@ -53,7 +53,6 @@ import us.tractat.kuilt.core.TransportCapability
 import us.tractat.kuilt.core.flushWithin
 import us.tractat.kuilt.core.runCatchingCancellable
 import us.tractat.kuilt.core.validFirstHop
-import org.kotlincrypto.random.CryptoRand
 import us.tractat.kuilt.identity.AdmissionProof
 import us.tractat.kuilt.identity.Challenge
 import us.tractat.kuilt.identity.DeviceKeyStore
@@ -277,6 +276,11 @@ public class SeamRoomFactory(
      * among several on one origin (#4256). `null`, the default, names none. See the class KDoc.
      */
     @IntroducedAt("0.7.9") private val instance: String? = null,
+    /**
+     * Where every room this factory makes draws its nonces and membership ids. [RoomEntropy.Secure],
+     * the default, is the only source an app can pass; a seeded one is for kuilt's own rigs.
+     */
+    @IntroducedAt("0.7.9") entropy: RoomEntropy = RoomEntropy.Secure,
 ) : RoomFactory {
     init {
         instance?.let(PeerIdDerivation::requireInstance)
@@ -293,6 +297,7 @@ public class SeamRoomFactory(
         memberInboxCapacity = memberInboxCapacity,
         reconnectControllerFactory = reconnectControllerFactory,
         instance = instance,
+        entropy = entropy,
     )
 
     override suspend fun host(pattern: Pattern, memberName: String?, roomId: RoomId?, admission: HostAdmission): Room =
@@ -625,6 +630,7 @@ public class SeamHostRoomFactory(
         reconnectControllerFactory = reconnectControllerFactory,
         // A host-only factory takes no instance: its rooms present the ids derived before instances existed.
         instance = null,
+        entropy = RoomEntropy.Secure,
     )
 
     override suspend fun host(pattern: Pattern, memberName: String?, roomId: RoomId?, admission: HostAdmission): Room =
@@ -688,6 +694,7 @@ private class SeamRooms(
     private val memberInboxCapacity: Int,
     private val reconnectControllerFactory: JoinerReconnectControllerFactory?,
     private val instance: String?,
+    private val entropy: RoomEntropy,
 ) {
     init {
         // A negative depth would otherwise behave exactly as `0` — no inbox is opened, and
@@ -729,6 +736,7 @@ private class SeamRooms(
             roomKey = pattern.roomKey,
             memberInboxCapacity = memberInboxCapacity,
             reconnectControllerFactory = reconnectControllerFactory,
+            entropy = entropy,
         ).also { room -> room.start() }
     }
 
@@ -766,6 +774,7 @@ private class SeamRooms(
             // non-resumable Loom it is a no-op with respect to auto-resume (see the `reweave` KDoc
             // contract).
             reweave = { loom.weave(rendezvous) },
+            entropy = entropy,
         ).also { room -> room.start() }
     }
 
@@ -819,6 +828,7 @@ private class SeamRooms(
             memberInboxCapacity = memberInboxCapacity,
             reweave = reweave,
             reconnectControllerFactory = reconnectControllerFactory,
+            entropy = entropy,
         ).also { room -> room.start() }
     }
 
@@ -1266,6 +1276,11 @@ internal class SeamRoom(
      * standard [DefaultJoinerReconnectController] with the [heartbeatConfig]-derived window.
      */
     private val reconnectControllerFactory: JoinerReconnectControllerFactory? = null,
+    /**
+     * Where this room draws its nonces and membership ids. Defaulted so tests that construct
+     * [SeamRoom] directly still compile; [SeamRoomFactory] always passes its own.
+     */
+    private val entropy: RoomEntropy = RoomEntropy.Secure,
 ) : Room {
     override val selfId: PeerId = seam.selfId
 
@@ -3642,12 +3657,13 @@ internal class SeamRoom(
         checkNotNull(memberships[peerId]) { "every admitted member has a membership" }
 
     /**
-     * A fresh membership id: [MEMBERSHIP_ID_BYTES] bytes from the platform CSPRNG, in hex. Opaque to
-     * the joiner, which only compares it, so it need be unique within a host's life and nothing more;
-     * random rather than a counter so that a restarted host can never repeat one an old process gave.
+     * A fresh membership id: [MEMBERSHIP_ID_BYTES] bytes from [entropy] (the platform CSPRNG outside
+     * kuilt's rigs), in hex. Opaque to the joiner, which only compares it, so it need be unique within
+     * a host's life and nothing more; random rather than a counter so that a restarted host can never
+     * repeat one an old process gave.
      */
     private fun newMembershipId(): String =
-        CryptoRand.Default.nextBytes(ByteArray(MEMBERSHIP_ID_BYTES)).joinToString("") { (it.toInt() and 0xff).toString(16).padStart(2, '0') }
+        entropy.nextBytes(MEMBERSHIP_ID_BYTES).joinToString("") { (it.toInt() and 0xff).toString(16).padStart(2, '0') }
 
     /**
      * Send a seated joiner what it needs, outside [lock]: its direct Welcome (marked [returnKind],
@@ -3992,9 +4008,9 @@ internal class SeamRoom(
             targetRoom = roomKey,
             protocolVersion = ProtocolVersion.CURRENT,
             key = device.key.id,
-            // Fresh on every Hello, from the platform CSPRNG: the challenge built over it is
-            // single-use only if the nonce is never reused (#3210).
-            joinerNonce = CryptoRand.Default.nextBytes(ByteArray(AdmitMessage.Hello.JOINER_NONCE_SIZE)),
+            // Fresh on every Hello, from [entropy] (the platform CSPRNG outside kuilt's rigs): the
+            // challenge built over it is single-use only if the nonce is never reused (#3210).
+            joinerNonce = entropy.nextBytes(AdmitMessage.Hello.JOINER_NONCE_SIZE),
         )
         latestHelloNonce = hello.joinerNonce
         // A new Hello starts a new count of who the host names, and a burst that never closed is
@@ -4013,7 +4029,7 @@ internal class SeamRoom(
      * proof would be refused.
      */
     private fun challengeJoiner(sender: PeerId, keyed: KeyedHello) {
-        val hostNonce = CryptoRand.Default.nextBytes(ByteArray(AdmitMessage.Hello.JOINER_NONCE_SIZE))
+        val hostNonce = entropy.nextBytes(AdmitMessage.Hello.JOINER_NONCE_SIZE)
         // Read here, in frame order with the Hello: the link the whole exchange is about (#3773's
         // review). Read any later, a hub that re-registered the id meanwhile would name another link.
         // It is still a roster read, made after the hub delivered the Hello into the spool, so a link
