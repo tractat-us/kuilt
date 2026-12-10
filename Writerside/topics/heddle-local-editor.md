@@ -132,8 +132,8 @@ The sections below open each step.
 ## Edits by path
 
 The edits on a `TopologyDocument` are `setWeight`, `setMaxConcurrent`,
-`addChild`, `remove`, `rename`, `move`, `setTemplate` and `setAppSettings`.
-None throws, and the document it was asked of is left as it was.
+`addChild`, `remove`, `rename`, `move`, `setTemplate`, `setAppSettings`,
+`laneToGroup` and `groupToLane`. None throws, and the document it was asked of is left as it was.
 
 <!-- verbatim from kuilt-heddle-core/src/commonSamples/kotlin/us/tractat/kuilt/heddle/TopologySamples.kt#sampleTopologyDocumentEdits -->
 
@@ -180,17 +180,21 @@ check(dragged is TopologyEdit.Edited && dragged.path == listOf(0, 1) && dragged.
   taken out.
 - **`Edited.history` is what this one edit does.** `REPLACED` for a rename,
   or a move to another parent; `DRAINS` for a removal; `SHARE_RESTARTS` for a
-  new weight; `STARTS_EMPTY` for a new child; `KEPT` for a ceiling, a reorder
-  or an edit that changes nothing; `NEW_TREE` for a renamed root. Edits do not
+  new weight; `STARTS_EMPTY` for a new child; `KEPT` for a ceiling, a reorder,
+  a change of kind or an edit that changes nothing; `NEW_TREE` for a renamed root. Edits do not
   cancel each other out here, which is why the warning before saving comes
   from comparing whole trees, below.
 - **`setTemplate` replaces a group's whole template**, nested levels
   included, so change one field with `template.copy(...)`. Passing `null`
   removes the template. Its `history` is what happens to the children the app
   attached under it.
-- **The refusals** are `NoSuchNode`, `NotAGroup`, `DuplicateName`, `AtRoot`
-  (the root has no weight, ceiling, template or parent) and `IntoItself` (a
-  move under its own subtree). Each names a path to mark on the page.
+- **`laneToGroup` and `groupToLane` change a node's kind** and keep its name,
+  weight, ceiling, settings and history. The new group is empty until
+  `addChild` or `setTemplate` fills it. `groupToLane` takes only an empty
+  group, so its children and template go by edits that say what they cost.
+- **The refusals** are `NoSuchNode`, `NotAGroup`, `NotALane`, `NotEmpty`,
+  `DuplicateName`, `AtRoot` (the root has no weight, ceiling, template or
+  parent) and `IntoItself` (a move under its own subtree). Each names a path to mark on the page.
 
 ## What a save costs
 

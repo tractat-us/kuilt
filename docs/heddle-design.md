@@ -3884,6 +3884,7 @@ it took out, so the settings follow the node with no edit-specific code:
 | `remove` | gone, with the whole subtree's |
 | `addChild` | whatever the added child carries |
 | `setTemplate` | the group's are kept. The template's, nested levels included, are replaced with the template passed in, as every other template field is |
+| `laneToGroup`, `groupToLane` | kept, with the name, weight and ceiling. Always `History.KEPT` |
 | `setAppSettings(path, settings)` | replaced. Always `History.KEPT`. Refused with `AtRoot` for `[]` and `NoSuchNode` |
 
 A child the app attaches while running (`LocalHeddle.attach`) is not in the
