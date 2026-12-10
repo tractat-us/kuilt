@@ -162,8 +162,14 @@ public class Grant private constructor(
         public suspend fun issue(issuer: DeviceKey, subject: DidKey, scope: GrantScope, issuedAt: Long, notAfter: Long): Grant =
             issue(issuer, GrantAuthority.Key(issuer.id), GrantSubject.Key(subject), scope, issuedAt, notAfter)
 
-        /** [issue] with a fixed [id], so a test can pin the layout. */
-        internal suspend fun issue(
+        /**
+         * [issue] with a given [id] rather than a fresh random one: for a test that pins the layout,
+         * and for a room that draws its pass ids from its own source, so a conformance rig can replay
+         * a scene byte for byte (#4324). The id must be as unpredictable as [issue]'s own outside a
+         * test, so [IdentityInternalApi] keeps it from apps.
+         */
+        @IdentityInternalApi
+        public suspend fun issue(
             issuer: DeviceKey,
             authority: GrantAuthority,
             subject: GrantSubject,

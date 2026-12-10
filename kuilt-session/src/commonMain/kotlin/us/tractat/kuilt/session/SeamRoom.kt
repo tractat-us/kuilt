@@ -277,8 +277,9 @@ public class SeamRoomFactory(
      */
     @IntroducedAt("0.7.9") private val instance: String? = null,
     /**
-     * Where every room this factory makes draws its nonces and membership ids. [RoomEntropy.Secure],
-     * the default, is the only source an app can pass; a seeded one is for kuilt's own rigs.
+     * Where every room this factory makes draws its nonces, membership ids and pass ids.
+     * [RoomEntropy.Secure], the default, is the only source an app can pass; a seeded one is for
+     * kuilt's own rigs.
      */
     @IntroducedAt("0.7.9") entropy: RoomEntropy = RoomEntropy.Secure,
 ) : RoomFactory {
@@ -1277,7 +1278,7 @@ internal class SeamRoom(
      */
     private val reconnectControllerFactory: JoinerReconnectControllerFactory? = null,
     /**
-     * Where this room draws its nonces and membership ids. Defaulted so tests that construct
+     * Where this room draws its nonces, membership ids and pass ids. Defaulted so tests that construct
      * [SeamRoom] directly still compile; [SeamRoomFactory] always passes its own.
      */
     private val entropy: RoomEntropy = RoomEntropy.Secure,
@@ -3869,7 +3870,7 @@ internal class SeamRoom(
             val notAfter = terms.notAfter(issuedAt)
             form.persona?.let { hostPersonas().recordPassIssuedTo(it, notAfter) }
             if (form.authority is GrantAuthority.Persona) cacheOwnPersona(issuedAt)?.let { hostPersonas().recordPassIssuedTo(it, notAfter) }
-            GrantIssuer.issue(device.key, form.authority, form.subject, terms, signedRoomId(), issuedAt)
+            GrantIssuer.issue(device.key, form.authority, form.subject, terms, signedRoomId(), issuedAt, entropy.nextBytes(Grant.ID_SIZE))
         } catch (failure: Throwable) {
             currentCoroutineContext().ensureActive()
             logger.warn(failure) { "room.grant.issue-failed peer=${peerId.value}" }

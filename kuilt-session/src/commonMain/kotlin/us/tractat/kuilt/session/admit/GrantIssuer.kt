@@ -74,19 +74,27 @@ internal object GrantIssuer {
     /**
      * A pass signed by [issuer] for the device whose key is [subject], issued at [issuedAt] on
      * [terms]: good until [GrantTerms.notAfter], in this room ([roomId]) or in every room [issuer]
-     * hosts, as [GrantTerms.reach] says.
+     * hosts, as [GrantTerms.reach] says. Its [id] is [Grant.ID_SIZE] bytes the room drew.
      */
-    suspend fun issue(issuer: DeviceKey, subject: DidKey, terms: GrantTerms, roomId: String, issuedAt: Long): Grant =
-        issue(issuer, GrantAuthority.Key(issuer.id), GrantSubject.Key(subject), terms, roomId, issuedAt)
+    suspend fun issue(issuer: DeviceKey, subject: DidKey, terms: GrantTerms, roomId: String, issuedAt: Long, id: ByteArray): Grant =
+        issue(issuer, GrantAuthority.Key(issuer.id), GrantSubject.Key(subject), terms, roomId, issuedAt, id)
 
     /**
      * A pass signed by [issuer] in the name of [authority], for [subject], on [terms] (personas Task
      * 5.5): as the host's key or its persona, to a device's key or a persona. A persona authority
      * names [issuer] as its signer, and the pass then holds for every room the persona hosts when
-     * [GrantTerms.reach] says every room, not only the rooms this device hosts.
+     * [GrantTerms.reach] says every room, not only the rooms this device hosts. Its [id] is
+     * [Grant.ID_SIZE] bytes the room drew from its `RoomEntropy`, like its nonces (#4324).
      */
-    suspend fun issue(issuer: DeviceKey, authority: GrantAuthority, subject: GrantSubject, terms: GrantTerms, roomId: String, issuedAt: Long): Grant =
-        Grant.issue(issuer, authority, subject, scopeOf(terms.reach, roomId), issuedAt, terms.notAfter(issuedAt))
+    suspend fun issue(
+        issuer: DeviceKey,
+        authority: GrantAuthority,
+        subject: GrantSubject,
+        terms: GrantTerms,
+        roomId: String,
+        issuedAt: Long,
+        id: ByteArray,
+    ): Grant = Grant.issue(issuer, authority, subject, scopeOf(terms.reach, roomId), issuedAt, terms.notAfter(issuedAt), id)
 
     /** The scope a pass on [reach] is issued for, in the room [roomId]. */
     fun scopeOf(reach: GrantReach, roomId: String): GrantScope = when (reach) {

@@ -572,6 +572,7 @@ public final class us/tractat/kuilt/identity/Grant {
 public final class us/tractat/kuilt/identity/Grant$Companion {
 	public final fun decode ([B)Lus/tractat/kuilt/identity/Grant;
 	public final fun issue (Lus/tractat/kuilt/identity/DeviceKey;Lus/tractat/kuilt/identity/GrantAuthority;Lus/tractat/kuilt/identity/GrantSubject;Lus/tractat/kuilt/identity/GrantScope;JJLkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public final fun issue (Lus/tractat/kuilt/identity/DeviceKey;Lus/tractat/kuilt/identity/GrantAuthority;Lus/tractat/kuilt/identity/GrantSubject;Lus/tractat/kuilt/identity/GrantScope;JJ[BLkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public final fun issue-Q3QKj_8 (Lus/tractat/kuilt/identity/DeviceKey;Ljava/lang/String;Lus/tractat/kuilt/identity/GrantScope;JJLkotlin/coroutines/Continuation;)Ljava/lang/Object;
 }
 

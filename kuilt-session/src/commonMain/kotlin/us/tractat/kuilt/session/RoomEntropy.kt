@@ -5,7 +5,7 @@ import kotlin.random.Random
 
 /**
  * Where a room draws its random bytes: the nonce a joiner puts in each `Hello`, the nonce a host
- * challenges it with, and the membership id a host gives each member it admits.
+ * challenges it with, and the membership id and pass id a host gives each member it admits.
  *
  * Every room an app builds draws from [Secure], the platform's CSPRNG, and an app has nothing else
  * to pass: the only other source is opt-in, behind [SessionInternalApi]. A challenge is single-use
@@ -20,8 +20,8 @@ import kotlin.random.Random
 public class RoomEntropy private constructor(private val fill: (ByteArray) -> ByteArray) {
 
     /**
-     * Draws from [random], so a rig that seeds it the same way gets the same nonces and membership ids
-     * at the same steps. **Never in production**: these nonces are predictable, so they do not keep a
+     * Draws from [random], so a rig that seeds it the same way gets the same nonces and ids at the
+     * same steps. **Never in production**: these nonces are predictable, so they do not keep a
      * challenge single-use. A seeded [Random] is not thread-safe either, so share one only among rooms
      * that run on one single-threaded test dispatcher.
      */

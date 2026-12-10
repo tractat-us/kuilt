@@ -77,9 +77,9 @@ internal enum class AnonymousFabric {
  * [AnonymousWorld.TwoDevices] fake device 403 plays room two. Every key, id and seed is fixed, so the
  * two worlds differ only in room two's player.
  *
- * Each device draws its nonces and membership ids from a [RoomEntropy] seeded from [entropySeed] and
- * its index, fresh in each world, so the host and the observer draw the same bytes at the same steps in
- * both (#4324). Another [entropySeed] walks other draws, which is how a sweep checks that a chance
+ * Each device draws its nonces, membership ids and pass ids from a [RoomEntropy] seeded from
+ * [entropySeed] and its index, fresh in each world, so the host and the observer draw the same bytes
+ * at the same steps in both (#4324). Another [entropySeed] walks other draws, which is how a sweep checks that a chance
  * match in world A is always subtracted. [worldBEntropySeed] breaks that on purpose, for the control
  * that shows a chance match is a red unless world B repeats it.
  *
