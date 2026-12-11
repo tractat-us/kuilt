@@ -453,6 +453,7 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: test-reports-jvm
+          retention-days: 5
           path: |
             **/build/reports/tests/
             **/build/test-results/
@@ -589,6 +590,7 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: test-reports-native
+          retention-days: 5
           path: |
             **/build/reports/tests/
             **/build/test-results/
@@ -972,6 +974,7 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: test-reports-capability-probes
+          retention-days: 5
           path: |
             kuilt-core/build/reports/tests/
             kuilt-core/build/test-results/
@@ -1127,6 +1130,7 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: test-reports-concurrency-probes
+          retention-days: 5
           path: |
             kuilt-core/build/reports/tests/
             kuilt-core/build/test-results/
@@ -1250,6 +1254,7 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: test-reports-nw-concurrency-probes
+          retention-days: 5
           path: |
             kuilt-nw/build/reports/tests/
             kuilt-nw/build/test-results/

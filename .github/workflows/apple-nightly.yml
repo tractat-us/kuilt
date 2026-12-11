@@ -278,6 +278,7 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: test-reports-apple-${{ matrix.target }}
+          retention-days: 5
           path: |
             **/build/reports/tests/
             **/build/test-results/
@@ -451,6 +452,7 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: test-reports-apple-extras
+          retention-days: 5
           path: |
             build/stamp-probe/
             kuilt-nw/build/reports/tests/
@@ -599,6 +601,7 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: test-reports-webkit
+          retention-days: 5
           path: |
             kuilt-identity/build/reports/tests/
             kuilt-identity/build/test-results/
@@ -709,6 +712,7 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: test-reports-android-keystore
+          retention-days: 5
           path: |
             kuilt-identity/build/reports/androidTests/
             kuilt-identity/build/outputs/androidTest-results/
@@ -759,6 +763,7 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: test-reports-persona-model-check
+          retention-days: 5
           path: |
             kuilt-identity/build/reports/tests/personaModelCheckDeep/
             kuilt-identity/build/test-results/personaModelCheckDeep/
