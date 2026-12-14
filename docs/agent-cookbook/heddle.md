@@ -1576,7 +1576,7 @@ memory, the reconciled capacity and the topology last applied come back.
 
 **Logging the state behind every decision.** Writing `persist()` whole on each line repeats almost
 all of it. `persistSince(full)` → `LocalHeddleDelta` is what changed since `full`, a `persist()` you
-stored: under 1 KB for one pick on a 48-lane tree whose snapshot is 24 KB. Do not hand-roll a JSON
+stored: about 1 KB for one pick on a 48-lane tree whose snapshot is 24 KB. Do not hand-roll a JSON
 Patch of the encoded state.
 
 <!-- verbatim from kuilt-heddle-core/src/commonSamples/kotlin/us/tractat/kuilt/heddle/LocalHeddleSamples.kt#sampleLocalDeltas -->
@@ -1594,10 +1594,10 @@ Patch of the encoded state.
 ```
 
 `delta.applyTo(full) == persist()`, every part of it, the leases, the wake memory and the topology
-included, so `restore` takes it. `decodeDelta(full, bytes or text, format)` answers as `decode` does,
-and `Corrupt` for a delta plainly not taken against `full`; it cannot catch every wrong pairing, so
-store each delta with the name of its full copy. Take each delta against the latest full copy, never
-against another delta. `LocalHeddleDelta.FORMAT_VERSION` is its own version line.
+included, so `restore` takes it. `decodeDelta(full, bytes or text, format)` answers as `decode` does.
+A delta names its full copy by epoch and a 64-bit digest, so one paired with any other full copy is
+`Corrupt`, never a wrong `Restored`. Take each delta against the latest full copy, never against
+another delta. `LocalHeddleDelta.FORMAT_VERSION` is its own version line.
 
 **Settling the work that did not survive.** `reconcileLeases(live, now)` compares the leases the
 engine holds open with the ones whose work you still have running, reports both directions, and

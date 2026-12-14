@@ -619,8 +619,8 @@ snapshots only from storage your own program writes.
 Some programs keep a log: each decision the engine made, with the state it made
 it on, so the decision can be checked again later from the file alone. Saving
 the whole engine on every line repeats almost everything. With 48 lanes in the
-tree, one snapshot is about 24 KB as JSON, and one pick changes under 1 KB of
-it.
+tree, one snapshot is about 24 KB as JSON, and the change one pick makes is
+about 1 KB.
 
 So save a full snapshot now and then, and between them only what changed since
 that snapshot. `persistSince(full)` returns that change as a `LocalHeddleDelta`.
@@ -657,10 +657,10 @@ large.
 
 A delta is saved in the same two-item list as a snapshot, with a version line
 of its own: `LocalHeddleDelta.FORMAT_VERSION`. `decodeDelta` gives the same
-three answers as `decode`. It also answers `Corrupt` for a delta paired with a
-snapshot it plainly was not taken against, one missing something the delta
-removes, say. It cannot catch every wrong pairing, so store each delta with
-the name of its full snapshot.
+three answers as `decode`. Each delta names the full snapshot it was taken
+against, so a delta paired with any other snapshot is refused as `Corrupt`: an
+older one from the same engine, one from before a restart, or one from another
+engine altogether.
 
 ## How fair is it?
 

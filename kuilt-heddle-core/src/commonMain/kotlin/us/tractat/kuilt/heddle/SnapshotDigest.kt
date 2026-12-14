@@ -21,8 +21,14 @@ import kotlinx.serialization.modules.SerializersModule
  *
  * The stream is prefix-free, so two different call sequences never feed the same bytes: every
  * call writes a tag of its own first; a string writes its UTF-8 length before its bytes; a
- * structure writes its start, each element's index before the element, and its end; a collection
+ * structure writes its start, each element's name before the element, and its end; a collection
  * writes its size; an enum writes its constant's name, not its ordinal.
+ *
+ * It survives the changes a snapshot format allows, as the snapshot's own bytes do, so a later
+ * release still matches a full copy stored by an earlier one. An element holding its default is
+ * left out, as a default `Json` leaves it out, so a field added with a default leaves every digest
+ * where it was. An element is named by its serial name, not its index, so a field added between
+ * two others moves no index into the stream.
  */
 internal fun <T> digestOf(serializer: SerializationStrategy<T>, value: T): Long =
     DigestEncoder().also { it.encodeSerializableValue(serializer, value) }.digest
@@ -53,9 +59,12 @@ private class DigestEncoder : AbstractEncoder() {
 
     override fun encodeElement(descriptor: SerialDescriptor, index: Int): Boolean {
         tag('i')
-        long(index.toLong())
+        text(descriptor.getElementName(index))
         return true
     }
+
+    /** A default is left out, as a default `Json` leaves it out: see "It survives". */
+    override fun shouldEncodeElementDefault(descriptor: SerialDescriptor, index: Int): Boolean = false
 
     override fun beginStructure(descriptor: SerialDescriptor): CompositeEncoder {
         tag('{')

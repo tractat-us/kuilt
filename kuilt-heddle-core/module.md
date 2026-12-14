@@ -114,8 +114,9 @@ The rest of the surface, by what you would ask it:
 - **The program logs the state behind each decision.** `persistSince(full)`
   returns a `LocalHeddleDelta`, what changed since a full snapshot, for the cost
   of what changed. Applied to that snapshot it equals `persist()`, and
-  `LocalHeddle.decodeDelta(full, …)` reads one back as a `RestoreResult`. Take
-  each delta against the latest full snapshot, never against another delta.
+  `LocalHeddle.decodeDelta(full, …)` reads one back as a `RestoreResult`, and
+  refuses a delta paired with any snapshot but its own. Take each delta against
+  the latest full snapshot, never against another delta.
 
 Every refusal is a typed outcome (`AcquireOutcome`, `AdmitOutcome`, `LeaseOutcome`)
 that changes nothing, and the engine is not thread-safe: one writer, under your own
