@@ -1,19 +1,9 @@
 package us.tractat.kuilt.heddle
 
-import kotlinx.serialization.KSerializer
 import kotlinx.serialization.Serializable
-import kotlinx.serialization.SerializationException
-import kotlinx.serialization.ExperimentalSerializationApi
-import kotlinx.serialization.InternalSerializationApi
-import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.descriptors.SerialDescriptor
-import kotlinx.serialization.descriptors.StructureKind
-import kotlinx.serialization.descriptors.buildSerialDescriptor
 import kotlinx.serialization.encoding.CompositeDecoder
-import kotlinx.serialization.encoding.Decoder
-import kotlinx.serialization.encoding.Encoder
-import kotlinx.serialization.encoding.decodeStructure
-import kotlinx.serialization.encoding.encodeCollection
+import kotlinx.serialization.encoding.CompositeEncoder
 
 /**
  * Everything a [LocalHeddle] needs to carry on after a restart, as one value you can encode, as
@@ -322,7 +312,8 @@ internal data class PersistedLease(val lease: Lease, val path: List<AttachmentId
 }
 
 /**
- * What [LocalHeddle.decode] found in a stored snapshot.
+ * What [LocalHeddle.decode] found in a stored snapshot, or [LocalHeddle.decodeDelta] in a stored
+ * delta applied to its full copy.
  *
  * @sample us.tractat.kuilt.heddle.sampleLocalPersistence
  */
@@ -332,8 +323,11 @@ public sealed interface RestoreResult {
 
     /**
      * The bytes say they are format [found], which this release does not read; [supported] lists
-     * the ones it does. Nothing past the version was read. A format newer than this release's own is
-     * from a later release, or, for format 2, from a development build of 0.7.5.
+     * the ones it does, of the value read: [LocalHeddleSnapshot.SUPPORTED_FORMAT_VERSIONS] from
+     * [LocalHeddle.decode], [LocalHeddleDelta.SUPPORTED_FORMAT_VERSIONS] from
+     * [LocalHeddle.decodeDelta]. Nothing past the version was read. A format newer than this
+     * release's own is from a later release, or, for a snapshot of format 2, from a development
+     * build of 0.7.5.
      */
     public data class UnsupportedVersion(public val found: Int, public val supported: List<Int>) : RestoreResult
 
@@ -358,7 +352,7 @@ public sealed interface RestoreResult {
  *   only after that the change to the live type.
  */
 @Serializable
-private class SnapshotFormat1(
+internal class SnapshotFormat1(
     val epoch: Long,
     val totalSlots: Long,
     val ledger: LedgerFormat1,
@@ -389,7 +383,7 @@ private class SnapshotFormat1(
  * cannot disagree.
  */
 @Serializable
-private class LeaseFormat1(
+internal data class LeaseFormat1(
     val epoch: Long,
     val seq: Long,
     val reserved: Long,
@@ -410,86 +404,25 @@ private class LeaseFormat1(
     }
 }
 
-/** A `formatVersion` this release does not read: thrown by the serializer, answered by [LocalHeddle.decode]. */
-internal class UnsupportedSnapshotFormat(val found: Int) :
-    SerializationException("snapshot format $found is not one of ${LocalHeddleSnapshot.SUPPORTED_FORMAT_VERSIONS}")
-
 /**
- * The envelope: a two-element sequence, `[formatVersion, state]`, with `state` in that version's
- * surrogate. It is a sequence rather than an object so that its order is part of its type: a store
- * that reorders an object's keys, as Postgres `jsonb` does, cannot move `state` ahead of
- * `formatVersion`, and every format writes and reads the version first. The version decides how
- * `state` is read, so a format this release does not know is refused before any of its state is
- * decoded. A sequence with its elements the other way round, with fewer than two, or with a third,
- * is malformed.
+ * The snapshot's envelope, `[formatVersion, state]` ([FormatEnvelopeSerializer]), with `state` in
+ * [SnapshotFormat1], the one format this release writes and reads.
  */
-internal object LocalHeddleSnapshotSerializer : KSerializer<LocalHeddleSnapshot> {
-    private const val VERSION = 0
-    private const val STATE = 1
-    private const val ELEMENTS = 2
+internal object LocalHeddleSnapshotSerializer : FormatEnvelopeSerializer<LocalHeddleSnapshot>(
+    serialName = "us.tractat.kuilt.heddle.LocalHeddleSnapshot",
+    what = "snapshot",
+    supported = LocalHeddleSnapshot.SUPPORTED_FORMAT_VERSIONS,
+    writtenState = SnapshotFormat1.serializer().descriptor,
+) {
+    override fun versionOf(value: LocalHeddleSnapshot): Int = LocalHeddleSnapshot.FORMAT_VERSION
 
-    /**
-     * A LIST of exactly two elements, `formatVersion` an `Int` and `state` the surrogate of the
-     * format this release writes, [LocalHeddleSnapshot.FORMAT_VERSION]:
-     * the fixed-shape list the library's `StructureKind.LIST` documentation allows for. LIST, so
-     * that every format reads it in order. Its own name and its own element types, so that schema
-     * tooling and descriptor-driven formats see what is actually written.
-     */
-    @OptIn(InternalSerializationApi::class)
-    override val descriptor: SerialDescriptor = buildSerialDescriptor("us.tractat.kuilt.heddle.LocalHeddleSnapshot", StructureKind.LIST) {
-        element("formatVersion", Int.serializer().descriptor)
-        element("state", SnapshotFormat1.serializer().descriptor)
+    override fun encodeState(encoder: CompositeEncoder, descriptor: SerialDescriptor, index: Int, value: LocalHeddleSnapshot) {
+        encoder.encodeSerializableElement(descriptor, index, SnapshotFormat1.serializer(), SnapshotFormat1.of(value))
     }
 
-    override fun serialize(encoder: Encoder, value: LocalHeddleSnapshot) {
-        encoder.encodeCollection(descriptor, collectionSize = ELEMENTS) {
-            encodeIntElement(descriptor, VERSION, LocalHeddleSnapshot.FORMAT_VERSION)
-            encodeSerializableElement(descriptor, STATE, SnapshotFormat1.serializer(), SnapshotFormat1.of(value))
+    override fun decodeState(decoder: CompositeDecoder, descriptor: SerialDescriptor, index: Int, version: Int): LocalHeddleSnapshot =
+        when (version) {
+            1 -> decoder.decodeSerializableElement(descriptor, index, SnapshotFormat1.serializer()).toSnapshot()
+            else -> throw UnsupportedFormat("snapshot", version, LocalHeddleSnapshot.SUPPORTED_FORMAT_VERSIONS)
         }
-    }
-
-    /**
-     * Reads the size first, as a size-prefixed format needs: such a format would otherwise hand the
-     * size back as the version. JSON, and CBOR's indefinite-length arrays, report no size (`-1`).
-     * Then the version, the state and the end, in that order. A LIST is read by position, so the
-     * order is the code's and there is no state-before-version case to refuse.
-     */
-    @OptIn(ExperimentalSerializationApi::class)
-    override fun deserialize(decoder: Decoder): LocalHeddleSnapshot = decoder.decodeStructure(descriptor) {
-        val size = decodeCollectionSize(descriptor)
-        if (size != -1 && size != ELEMENTS) {
-            throw SerializationException("a snapshot is a sequence of $ELEMENTS elements, but this one has $size")
-        }
-        if (decodeSequentially()) {
-            val version = decodeIntElement(descriptor, VERSION).also(::requireSupported)
-            return@decodeStructure decodeState(this, version)
-        }
-        if (!hasNextElement()) throw SerializationException("a snapshot has no formatVersion")
-        val version = decodeIntElement(descriptor, VERSION).also(::requireSupported)
-        if (!hasNextElement()) throw SerializationException("a snapshot of format $version has no state")
-        val state = decodeState(this, version)
-        // CBOR looks up an element's annotations in the descriptor before it hands back the
-        // element's index, so an element past the state asks about an index the descriptor does not
-        // describe, and it throws: that, too, is an element past the state.
-        val pastState = try {
-            hasNextElement()
-        } catch (_: IndexOutOfBoundsException) {
-            true
-        }
-        if (pastState) throw SerializationException("a snapshot has an element past its state")
-        state
-    }
-
-    /** Whether the sequence holds another element. */
-    private fun CompositeDecoder.hasNextElement(): Boolean = decodeElementIndex(descriptor) != CompositeDecoder.DECODE_DONE
-
-    private fun requireSupported(found: Int) {
-        if (found !in LocalHeddleSnapshot.SUPPORTED_FORMAT_VERSIONS) throw UnsupportedSnapshotFormat(found)
-    }
-
-    /** `state` as format [version] wrote it. One arm per entry of [LocalHeddleSnapshot.SUPPORTED_FORMAT_VERSIONS]. */
-    private fun decodeState(decoder: CompositeDecoder, version: Int): LocalHeddleSnapshot = when (version) {
-        1 -> decoder.decodeSerializableElement(descriptor, STATE, SnapshotFormat1.serializer()).toSnapshot()
-        else -> throw UnsupportedSnapshotFormat(version)
-    }
 }

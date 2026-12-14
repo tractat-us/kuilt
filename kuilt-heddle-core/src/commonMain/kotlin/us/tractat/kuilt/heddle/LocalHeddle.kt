@@ -1913,6 +1913,26 @@ public class LocalHeddle private constructor(
         }
 
     /**
+     * What has changed in this engine since [full], as one value to encode and store beside [full]:
+     * see [LocalHeddleDelta]. `persistSince(full).applyTo(full)` is equal to what [persist] returns
+     * now, every part of it, the wake memory, the open leases and the topology last applied
+     * included, so [restore] accepts it and the engine it starts makes the picks this one would.
+     *
+     * Take each delta against the latest full copy, a [persist] you stored, never against another
+     * delta's result: a replay then applies one delta to one full copy. [full] may be any snapshot,
+     * from this engine or not; the equality holds whichever, and the delta is as large as the
+     * difference.
+     *
+     * Taken under the caller's scheduling lock, like [persist], which it calls, and at the same cost
+     * plus a comparison of each part of [full] with the engine's. Reading it changes nothing and does
+     * not move [revision].
+     *
+     * @throws IllegalStateException as [persist] does.
+     * @sample us.tractat.kuilt.heddle.sampleLocalDeltas
+     */
+    public fun persistSince(full: LocalHeddleSnapshot): LocalHeddleDelta = LocalHeddleDelta.between(full, persist())
+
+    /**
      * Replace the ledger with [transform] of it: the test seam for a topology change while leases
      * are open that [apply] cannot express, such as an edge left closing by hand.
      */
@@ -2386,7 +2406,29 @@ public class LocalHeddle private constructor(
             decoding { format.decodeFromString(LocalHeddleSnapshot.serializer(), text) }
 
         /**
-         * [read] as a [RestoreResult]. A format's decode errors are [kotlinx.serialization.SerializationException]s,
+         * The snapshot [bytes] rebuild from [full]: [bytes] hold a [LocalHeddleDelta] encoded in
+         * [format] from its serializer, and the delta is applied to [full], the snapshot it was taken
+         * against ([LocalHeddleDelta.applyTo]). Never throws for what the bytes hold: a delta of a
+         * format this release does not read is [RestoreResult.UnsupportedVersion], and one that does
+         * not decode, or cannot have been taken against [full], is [RestoreResult.Corrupt].
+         *
+         * @sample us.tractat.kuilt.heddle.sampleLocalDeltas
+         */
+        public fun decodeDelta(full: LocalHeddleSnapshot, bytes: ByteArray, format: BinaryFormat): RestoreResult =
+            decoding { format.decodeFromByteArray(LocalHeddleDelta.serializer(), bytes).applyTo(full) }
+
+        /**
+         * The snapshot [text] rebuilds from [full]: as [decodeDelta] of bytes, for a [LocalHeddleDelta]
+         * encoded in [format] as text.
+         *
+         * @sample us.tractat.kuilt.heddle.sampleLocalDeltas
+         */
+        public fun decodeDelta(full: LocalHeddleSnapshot, text: String, format: StringFormat): RestoreResult =
+            decoding { format.decodeFromString(LocalHeddleDelta.serializer(), text).applyTo(full) }
+
+        /**
+         * [read] as a [RestoreResult]. A version this release does not read, a snapshot's or a
+         * delta's, is [RestoreResult.UnsupportedVersion] with that value's own supported list. A format's decode errors are [kotlinx.serialization.SerializationException]s,
          * and a snapshot's own consistency check throws [IllegalArgumentException], which the former
          * extends, so one arm covers malformed bytes and a well-formed but inconsistent snapshot alike.
          * Nothing here suspends, so no cancellation passes through it.
@@ -2394,8 +2436,8 @@ public class LocalHeddle private constructor(
         private inline fun decoding(read: () -> LocalHeddleSnapshot): RestoreResult =
             try {
                 RestoreResult.Restored(read())
-            } catch (e: UnsupportedSnapshotFormat) {
-                RestoreResult.UnsupportedVersion(e.found, LocalHeddleSnapshot.SUPPORTED_FORMAT_VERSIONS)
+            } catch (e: UnsupportedFormat) {
+                RestoreResult.UnsupportedVersion(e.found, e.supported)
             } catch (e: IllegalArgumentException) {
                 RestoreResult.Corrupt(e.message ?: e.toString())
             }

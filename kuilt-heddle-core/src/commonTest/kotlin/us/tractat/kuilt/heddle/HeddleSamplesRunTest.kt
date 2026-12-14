@@ -92,6 +92,9 @@ class HeddleSamplesRunTest {
     fun localPersistenceHolds() = sampleLocalPersistence()
 
     @Test
+    fun localDeltasHold() = sampleLocalDeltas()
+
+    @Test
     fun buildFarmHolds() = sampleBuildFarm()
 
     @Test
