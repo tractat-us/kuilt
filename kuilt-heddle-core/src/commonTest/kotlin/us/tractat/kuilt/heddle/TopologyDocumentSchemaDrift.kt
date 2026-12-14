@@ -95,7 +95,7 @@ internal class TopologyDocumentSchemaDrift private constructor(private val schem
     private fun checkSealed(name: String, def: JsonObject, d: SerialDescriptor) {
         if (!visited.add(name)) return
         val subclasses = d.getElementDescriptor(1).elementDescriptors.toList()
-        val alternatives = def["oneOf"]?.jsonArray?.map { it.jsonObject.ref() }?.toSet() ?: emptySet()
+        val alternatives = def["oneOf"]?.jsonArray?.map { it.jsonObject.ref().toString() }?.toSet() ?: emptySet()
         val expected = subclasses.map { it.definitionName() }.toSet()
         if (alternatives != expected) problems += "$name: the schema's kinds are ${alternatives.sorted()}, the model's ${expected.sorted()}"
         subclasses.forEach { sub ->

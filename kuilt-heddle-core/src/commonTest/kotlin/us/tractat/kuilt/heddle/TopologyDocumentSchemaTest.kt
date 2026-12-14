@@ -62,12 +62,12 @@ class TopologyDocumentSchemaTest {
     @Test
     fun aSchemaThatLostAKeyOrLoosenedReds() {
         val lostAppSettings = schemaJson.editDefinition("Lane") { lane ->
-            lane + ("properties" to JsonObject(lane.getValue("properties").jsonObject - "appSettings"))
+            JsonObject(lane + ("properties" to JsonObject(lane.getValue("properties").jsonObject - "appSettings")))
         }
-        val admitsUnknownKeys = schemaJson.editDefinition("ChildTemplate") { it + ("additionalProperties" to JsonPrimitive(true)) }
+        val admitsUnknownKeys = schemaJson.editDefinition("ChildTemplate") { JsonObject(it + ("additionalProperties" to JsonPrimitive(true))) }
         val refusesNull = schemaJson.editDefinition("Group") { group ->
             val properties = group.getValue("properties").jsonObject
-            group + ("properties" to JsonObject(properties + ("maxConcurrent" to JsonObject(mapOf("type" to JsonPrimitive("integer"))))))
+            JsonObject(group + ("properties" to JsonObject(properties + ("maxConcurrent" to JsonObject(mapOf("type" to JsonPrimitive("integer")))))))
         }
         val model = TopologyDocument.serializer().descriptor
         assertAll(
