@@ -128,7 +128,8 @@ class LocalHeddleDeltaPropertyTest {
         if (h.persistSince(now).applyTo(now) != now) fail("the empty delta is not the identity at $at")
 
         tally.checked++
-        if (delta != h.persistSince(now)) tally.nonEmpty++
+        val empty = h.persistSince(now).state
+        if (delta.state.copy(base = empty.base) != empty) tally.nonEmpty++
         if (now.ledger != full.ledger) tally.ledger++
         if (now.allocatorMemory != full.allocatorMemory) tally.memory++
         if (now.lastApplied != full.lastApplied) tally.topology++
