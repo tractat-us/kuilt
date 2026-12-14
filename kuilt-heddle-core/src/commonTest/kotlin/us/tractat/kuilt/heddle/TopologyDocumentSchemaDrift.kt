@@ -25,6 +25,12 @@ import kotlinx.serialization.json.jsonPrimitive
  * capitalised (`group` → `Group`, `…TopologyDocument.ChildTemplate` → `ChildTemplate`), a sealed
  * subclass with its discriminator as `"type": {"const": <serial name>}`. A descriptor kind with no
  * rule here is itself reported, so a field of a new kind cannot pass unchecked.
+ *
+ * **The vocabulary is closed.** A keyword outside [SHAPE_KEYWORDS] is reported wherever it appears,
+ * because the walk above reads only those: a `minLength` or a `minimum` would make the schema refuse
+ * values the decoder reads (`name: ""`, `maxConcurrent: -1`) while every structural check stays
+ * green. A keyword that earns its place is added to the list deliberately, with the decoder check
+ * that shows it refuses nothing the decoder accepts.
  */
 @OptIn(ExperimentalSerializationApi::class)
 internal class TopologyDocumentSchemaDrift private constructor(private val schema: JsonObject) {
@@ -33,6 +39,7 @@ internal class TopologyDocumentSchemaDrift private constructor(private val schem
     private val visited = mutableSetOf<String>()
 
     private fun walk(root: SerialDescriptor): List<String> {
+        checkVocabulary("#", schema, SHAPE_KEYWORDS + ROOT_KEYWORDS)
         checkObject("the root", schema, root, discriminator = null)
         (definitions.keys - visited).sorted().forEach { problems += "$it: a definition the model has no class for" }
         return problems
@@ -121,6 +128,22 @@ internal class TopologyDocumentSchemaDrift private constructor(private val schem
         return def?.let { expected to it }
     }
 
+    /** Every keyword in [s] and the schemas beneath it is one this walk reads; [where] is a JSON pointer. */
+    private fun checkVocabulary(where: String, s: JsonObject, allowed: Set<String>) {
+        (s.keys - allowed).sorted().forEach { problems += "$where: `$it` is outside the shape-only vocabulary" }
+        s.forEach { (keyword, value) ->
+            when (keyword) {
+                "properties", "definitions" -> value.jsonObject.forEach { (name, sub) ->
+                    checkVocabulary("$where/$keyword/$name", sub.jsonObject, SHAPE_KEYWORDS)
+                }
+                "items" -> checkVocabulary("$where/items", value.jsonObject, SHAPE_KEYWORDS)
+                "additionalProperties" -> if (value is JsonObject) checkVocabulary("$where/additionalProperties", value, SHAPE_KEYWORDS)
+                "oneOf" -> value.jsonArray.forEachIndexed { i, sub -> checkVocabulary("$where/oneOf/$i", sub.jsonObject, SHAPE_KEYWORDS) }
+                else -> Unit
+            }
+        }
+    }
+
     private fun expectType(where: String, s: JsonObject, type: String) {
         if (s["type"] != JsonPrimitive(type)) problems += "$where: the schema's type is ${s["type"]}, the model's $type"
     }
@@ -128,6 +151,10 @@ internal class TopologyDocumentSchemaDrift private constructor(private val schem
     internal companion object {
         private val NULL = JsonObject(mapOf("type" to JsonPrimitive("null")))
         private const val REF_PREFIX = "#/definitions/"
+
+        /** The keywords this walk reads, plus `description`, which constrains nothing. */
+        val SHAPE_KEYWORDS = setOf("type", "properties", "required", "additionalProperties", "items", "const", "oneOf", "\$ref", "description")
+        private val ROOT_KEYWORDS = setOf("\$schema", "title", "definitions")
 
         /** Every disagreement between [schema] and [model]; empty when they agree. */
         fun between(schema: JsonObject, model: SerialDescriptor): List<String> = TopologyDocumentSchemaDrift(schema).walk(model)

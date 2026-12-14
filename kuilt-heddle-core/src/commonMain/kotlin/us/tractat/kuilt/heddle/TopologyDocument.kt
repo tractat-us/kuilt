@@ -60,11 +60,14 @@ public data class TopologyDocument(public val root: String, public val children:
          *
          * **The shape is the strict decoder's.** It accepts exactly the keys a default `Json` decodes,
          * with a node's kind in `type` (`"group"` or `"lane"`), and refuses any other key, as a strict
-         * decode does. A schema that validates should decode, with one deliberate difference: the
-         * schema wants `maxConcurrent` as a number, where a default `Json` also takes a quoted one
-         * (`"8"`). Like the decoder, it checks no values: a repeated name or bad weight text passes
-         * it, and [Topology.from] reports those at their addresses. Weights are strings, so quote
-         * them in YAML too (`weight: "3"`), or an editor marks a bare `3`.
+         * decode does. Schema and decoder agree on a document's shape with two deliberate
+         * differences, both on `maxConcurrent`. A default `Json` also takes a quoted number (`"8"`),
+         * which the schema refuses. And the schema takes a number written with a decimal point
+         * (`8.0`, `1.5e1`), which a default `Json` refuses: draft-07 has no keyword for how a number
+         * is written. Write it as a plain integer and both accept it. Like the decoder, the schema
+         * checks no values: a repeated name or bad weight text passes it, and [Topology.from]
+         * reports those at their addresses. Weights are strings, so quote them in YAML too
+         * (`weight: "3"`), or an editor marks a bare `3`.
          *
          * Decoding with `ignoreUnknownKeys`, `isLenient` or another `classDiscriminator` changes the
          * shape this schema describes.

@@ -2,6 +2,7 @@ package us.tractat.kuilt.heddle
 
 import io.github.optimumcode.json.schema.ErrorCollector
 import io.github.optimumcode.json.schema.JsonSchema
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -10,6 +11,7 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.JsonUnquotedLiteral
 import kotlinx.serialization.json.jsonObject
 import us.tractat.kuilt.heddle.TopologyDocument.ChildTemplate
 import us.tractat.kuilt.heddle.TopologyDocument.Group
@@ -77,6 +79,40 @@ class TopologyDocumentSchemaTest {
         )
     }
 
+    /**
+     * The positive control for the closed vocabulary: a keyword that checks a value makes the schema
+     * refuse what the decoder reads, so it is reported even though every key and type still matches.
+     */
+    @Test
+    fun aSchemaThatChecksAValueReds() {
+        fun withKeyword(definition: String, property: String, keyword: String, value: JsonElement) =
+            schemaJson.editDefinition(definition) { def ->
+                val properties = def.getValue("properties").jsonObject
+                val edited = JsonObject(properties.getValue(property).jsonObject + (keyword to value))
+                JsonObject(def + ("properties" to JsonObject(properties + (property to edited))))
+            }
+        val nonEmptyName = withKeyword("Lane", "name", "minLength", JsonPrimitive(1))
+        val nonNegativeCeiling = withKeyword("Group", "maxConcurrent", "minimum", JsonPrimitive(0))
+        val model = TopologyDocument.serializer().descriptor
+        assertAll(
+            {
+                assertEquals(
+                    listOf("#/definitions/Lane/properties/name: `minLength` is outside the shape-only vocabulary"),
+                    TopologyDocumentSchemaDrift.between(nonEmptyName, model),
+                )
+            },
+            {
+                assertEquals(
+                    listOf("#/definitions/Group/properties/maxConcurrent: `minimum` is outside the shape-only vocabulary"),
+                    TopologyDocumentSchemaDrift.between(nonNegativeCeiling, model),
+                )
+            },
+            // The rig: the edited schema really refuses a document the decoder reads.
+            { assertTrue(decodes(EMPTY_LANE_NAME) && validates(EMPTY_LANE_NAME), "the real schema accepts an empty name") },
+            { assertTrue(!JsonSchema.fromJsonElement(nonEmptyName).validate(Json.parseToJsonElement(EMPTY_LANE_NAME), ErrorCollector.EMPTY)) },
+        )
+    }
+
     @Test
     fun everyDocumentTheModelWritesValidates() {
         val refused = writtenDocuments().filterNot { validates(it) }
@@ -86,8 +122,10 @@ class TopologyDocumentSchemaTest {
     /**
      * Every one-step mutation of every written document — a key added, removed or renamed, or a
      * value replaced by each JSON type — gets the same verdict from the schema and the decoder,
-     * with one difference the schema keeps on purpose: a default [Json] reads a quoted integer
-     * (`"maxConcurrent": "7"`) as a number, and the schema asks for the number.
+     * with two differences the schema keeps on purpose, both on `maxConcurrent`. A default [Json]
+     * reads a quoted integer (`"7"`) as a number, and the schema asks for the number. And draft-07's
+     * `integer` takes any number with no fractional part (`7.0`, `1.5e1`), where a default [Json]
+     * refuses a decimal point in a `Long`; the schema has no keyword for how a number is written.
      */
     @Test
     fun theSchemaAndTheStrictDecoderAgree() {
@@ -98,13 +136,18 @@ class TopologyDocumentSchemaTest {
         }
         val disagreements = verdicts.filter { it.schema != it.decoder }
         val quotedCeilings = disagreements.filter { it.what.endsWith(".maxConcurrent = \"7\"") && it.decoder && !it.schema }
+        val pointedCeilings = disagreements.filter {
+            (it.what.endsWith(".maxConcurrent = 7.0") || it.what.endsWith(".maxConcurrent = 1.5e1")) && it.schema && !it.decoder
+        }
         assertAll(
             // The rig: enough mutants, and both verdicts reached, so agreement is not agreement on one answer.
             { assertTrue(mutants.size > 500, "only ${mutants.size} mutants") },
             { assertTrue(verdicts.count { it.decoder } > 50, "the decoder accepted ${verdicts.count { it.decoder }}") },
             { assertTrue(verdicts.count { !it.decoder } > 200, "the decoder refused ${verdicts.count { !it.decoder }}") },
-            { assertTrue(quotedCeilings.isNotEmpty(), "the documented difference never arose") },
-            { assertEquals(emptyList(), disagreements - quotedCeilings.toSet()) },
+            { assertTrue(quotedCeilings.isNotEmpty(), "the quoted-integer difference never arose") },
+            { assertTrue(pointedCeilings.any { it.what.endsWith("7.0") }, "the decimal-point difference never arose") },
+            { assertTrue(pointedCeilings.any { it.what.endsWith("1.5e1") }, "the exponent difference never arose") },
+            { assertEquals(emptyList(), disagreements - (quotedCeilings + pointedCeilings).toSet()) },
         )
     }
 
@@ -173,11 +216,16 @@ class TopologyDocumentSchemaTest {
     }
 
     private companion object {
+        const val EMPTY_LANE_NAME = """{"root":"pool","children":[{"type":"lane","name":""}]}"""
+
+        @OptIn(ExperimentalSerializationApi::class)
         val REPLACEMENTS: List<JsonElement> = listOf(
             JsonNull,
             JsonPrimitive(7),
             JsonPrimitive("x"),
             JsonPrimitive("7"),
+            JsonPrimitive(7.0),
+            JsonUnquotedLiteral("1.5e1"),
             JsonPrimitive(true),
             JsonObject(emptyMap()),
             JsonArray(emptyList()),
