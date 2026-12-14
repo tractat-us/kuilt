@@ -48,6 +48,10 @@ A group with a `template()` takes children your program attaches while it
 runs: one per customer, say, all at the same weight. When the tree comes from
 an admin's file rather than code, decode a `TopologyDocument` and call
 `Topology.from`, which lists every problem with an address instead of throwing.
+For the person writing that file, `TopologyDocument.JSON_SCHEMA` is a JSON Schema
+of the document that an editor uses to complete and check it, in JSON or YAML. Each
+release's copy is `kuilt-heddle-core/schema/topology-document.schema.json` at
+that release's tag, for your own schema to reference with `$ref`.
 [Letting an admin reshape the tree](heddle-local-editor.md) builds a settings
 page on that document, with the app's own settings carried on each node.
 

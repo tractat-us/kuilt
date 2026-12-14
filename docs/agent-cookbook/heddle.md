@@ -419,6 +419,33 @@ internal data class PoolGroup(
     check(refused != null)
 ```
 
+**A schema for the file.** To give whoever writes the file completion and validation in their
+editor before it is deployed, point your config's schema at `TopologyDocument.JSON_SCHEMA`
+(draft-07) rather than hand-writing one that mirrors the document. The same text is
+`kuilt-heddle-core/schema/topology-document.schema.json` at each release's tag, so a `$ref` to
+`https://raw.githubusercontent.com/tractat-us/kuilt/v<version>/kuilt-heddle-core/schema/topology-document.schema.json`
+is stable per release; or write the property to a file beside your schema and `$ref` that. It
+describes the tree alone, in the strict decoder's shape: every key `TopologyDocument` knows and no
+other, so a superset of your own like `PoolGroup` above needs a schema of its own. It checks no
+values; `Topology.from` still reports those.
+
+<!-- verbatim from kuilt-heddle-core/src/commonSamples/kotlin/us/tractat/kuilt/heddle/TopologySamples.kt#sampleTopologyDocumentJsonSchema -->
+```kotlin
+    // The host's schema: its own keys, and the tree under `scheduling`. The `$ref` names heddle's
+    // schema as a document of its own, here a file written beside this one; the copy at a release's
+    // tag works as well. Pasting the schema inline under the key would break its own references.
+    val hostSchema = $$"""
+        {
+          "$schema": "http://json-schema.org/draft-07/schema#",
+          "type": "object",
+          "properties": {
+            "region": {"type": "string"},
+            "scheduling": {"$ref": "topology-document.schema.json"}
+          }
+        }
+    """
+```
+
 **A fixed tree in code.** Use `draft(root) { group(name, weight) { … } }`. It builds through the
 same check and throws `TopologyException` with the problems `from` would list.
 
