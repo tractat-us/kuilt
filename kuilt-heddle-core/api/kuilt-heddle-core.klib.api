@@ -2375,6 +2375,8 @@ final class us.tractat.kuilt.heddle/TopologyDocument { // us.tractat.kuilt.heddl
 
     final object Companion { // us.tractat.kuilt.heddle/TopologyDocument.Companion|null[0]
         final val $childSerializers // us.tractat.kuilt.heddle/TopologyDocument.Companion.$childSerializers|{}$childSerializers[0]
+        final val JSON_SCHEMA // us.tractat.kuilt.heddle/TopologyDocument.Companion.JSON_SCHEMA|{}JSON_SCHEMA[0]
+            final fun <get-JSON_SCHEMA>(): kotlin/String // us.tractat.kuilt.heddle/TopologyDocument.Companion.JSON_SCHEMA.<get-JSON_SCHEMA>|<get-JSON_SCHEMA>(){}[0]
 
         final fun serializer(): kotlinx.serialization/KSerializer<us.tractat.kuilt.heddle/TopologyDocument> // us.tractat.kuilt.heddle/TopologyDocument.Companion.serializer|serializer(){}[0]
     }

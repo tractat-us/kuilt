@@ -59,6 +59,9 @@ class HeddleSamplesRunTest {
     fun topologyKindEditsHold() = sampleTopologyKindEdits()
 
     @Test
+    fun topologyDocumentJsonSchemaHolds() = sampleTopologyDocumentJsonSchema()
+
+    @Test
     fun topologyDiffHolds() = sampleTopologyDiff()
 
     @Test

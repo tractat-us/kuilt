@@ -30,6 +30,8 @@ kotlin {
             implementation(libs.kotlinx.serialization.json)
             // A snapshot's envelope is checked in a binary format too, not only in JSON.
             implementation(libs.kotlinx.serialization.cbor)
+            // TopologyDocument.JSON_SCHEMA is checked against the strict decoder with a real validator.
+            implementation(libs.json.schema.validator)
         }
     }
 }
@@ -121,6 +123,15 @@ val verifyHeddleCoreDependencies by tasks.registering {
     }
 }
 tasks.named("check") { dependsOn(verifyHeddleCoreDependencies) }
+
+// TopologyDocumentSchemaFileTest compares the checked-in schema with TopologyDocument.JSON_SCHEMA.
+// Declaring the file as an input means an edit to the JSON alone re-runs jvmTest instead of serving
+// a cached pass.
+tasks.named<Test>("jvmTest") {
+    inputs.file(layout.projectDirectory.file("schema/topology-document.schema.json"))
+        .withPathSensitivity(PathSensitivity.RELATIVE)
+        .withPropertyName("topologyDocumentSchema")
+}
 
 // ── The lease scale probe (#3173, plan Task C) is opt-in ────────────────────────────────────────
 //

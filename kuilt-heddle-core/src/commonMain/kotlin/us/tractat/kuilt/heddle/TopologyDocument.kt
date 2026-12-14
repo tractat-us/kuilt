@@ -44,6 +44,39 @@ import kotlinx.serialization.Serializable
 @Serializable
 public data class TopologyDocument(public val root: String, public val children: List<Node>) {
 
+    public companion object {
+        /**
+         * A JSON Schema (draft-07) for a document's file form, for editor completion and validation
+         * before the file is deployed. It reads YAML as well as JSON, since the tree is the same.
+         *
+         * It describes the tree alone, so a host's own schema embeds it under its own key with
+         * `$ref`. Each release's copy is the file `kuilt-heddle-core/schema/topology-document.schema.json`
+         * at that release's tag, which is the stable URL to point a `$ref` at:
+         *
+         * `https://raw.githubusercontent.com/tractat-us/kuilt/v<version>/kuilt-heddle-core/schema/topology-document.schema.json`
+         *
+         * This property is the same text, for a host that writes the schema out itself or checks a
+         * file at runtime; the build fails while the two differ.
+         *
+         * **The shape is the strict decoder's.** It accepts exactly the keys a default `Json` decodes,
+         * with a node's kind in `type` (`"group"` or `"lane"`), and refuses any other key, as a strict
+         * decode does. Schema and decoder agree on a document's shape with two deliberate
+         * differences, both on `maxConcurrent`. A default `Json` also takes a quoted number (`"8"`),
+         * which the schema refuses. And the schema takes a number written with a decimal point
+         * (`8.0`, `1.5e1`), which a default `Json` refuses: draft-07 has no keyword for how a number
+         * is written. Write it as a plain integer and both accept it. Like the decoder, the schema
+         * checks no values: a repeated name or bad weight text passes it, and [Topology.from]
+         * reports those at their addresses. Weights are strings, so quote them in YAML too
+         * (`weight: "3"`), or an editor marks a bare `3`.
+         *
+         * Decoding with `ignoreUnknownKeys`, `isLenient` or another `classDiscriminator` changes the
+         * shape this schema describes.
+         *
+         * @sample us.tractat.kuilt.heddle.sampleTopologyDocumentJsonSchema
+         */
+        public val JSON_SCHEMA: String = TOPOLOGY_DOCUMENT_JSON_SCHEMA
+    }
+
     /** A child of a group: another [Group], or a [Lane] that work is charged to. */
     @Serializable
     public sealed interface Node {

@@ -31,6 +31,7 @@ chicory = "1.7.5"
 lincheck = "4.0"
 vanniktechMavenPublish = "0.37.0"
 otel = "1.68.0"
+json-schema-validator = "0.5.5"
 # KSP versions ≥2.3.0 are decoupled from the Kotlin version (KSP2 only) — no
 # Kotlin-prefix matching required, works with the catalog's Kotlin 2.3.x.
 ksp = "2.3.15"
@@ -52,6 +53,9 @@ kotlinx-serialization-cbor = { module = "org.jetbrains.kotlinx:kotlinx-serializa
 kotlinx-serialization-protobuf = { module = "org.jetbrains.kotlinx:kotlinx-serialization-protobuf", version.ref = "kotlinx-serialization" }
 kotlinx-serialization-json = { module = "org.jetbrains.kotlinx:kotlinx-serialization-json", version.ref = "kotlinx-serialization" }
 kotlin-test = { module = "org.jetbrains.kotlin:kotlin-test", version.ref = "kotlin" }
+# Test-only: a multiplatform JSON Schema validator on kotlinx-serialization-json. kuilt-heddle-core's
+# commonTest checks TopologyDocument.JSON_SCHEMA against the strict decoder on every target.
+json-schema-validator = { module = "io.github.optimumcode:json-schema-validator", version.ref = "json-schema-validator" }
 kotlin-testJunit = { module = "org.jetbrains.kotlin:kotlin-test-junit", version.ref = "kotlin" }
 # Ktor — kuilt-websocket transport (client all platforms, server JVM/Android only):
 ktor-client-core = { module = "io.ktor:ktor-client-core", version.ref = "ktor" }
