@@ -22,7 +22,11 @@ class LocalHeddleDeltaTest {
     private val pair = Topology("root", listOf(Lane("a"), Lane("b")))
     private val a = pair.groupId("a")
     private val b = pair.groupId("b")
-    private val c = pair.groupId("c")
+    private val three = Topology(
+        "root",
+        listOf(Lane("a"), Lane("b", Weight.of(2)), Lane("c"), Group("t", Weight.ONE, emptyList(), template = Topology.ChildTemplate(Weight.ONE))),
+    )
+    private val c = three.groupId("c")
 
     private fun decoded(text: String): LocalHeddleSnapshot =
         assertIs<RestoreResult.Restored>(LocalHeddle.decode(text, Json), "decode").snapshot
@@ -33,14 +37,20 @@ class LocalHeddleDeltaTest {
 
     /**
      * The golden scenario: [GOLDEN_FORMAT_1]'s engine restored under epoch 1, then one lease
-     * completed, the other extended, a reload that reweights `b` (moving its lease onto a new edge
-     * and forgetting the old one) and adds lane `c`, and one pick. Every part of the snapshot moves.
+     * completed and the other extended; a reload that reweights `b`, moving its lease onto a new
+     * edge, adds lane `c` and a group `t` with a template; a child `p` attached under `t`, served
+     * and detached, so the detach's swap forgets its edge; and one pick. Every part of the snapshot
+     * moves, and the ledger and the wake memory lose keys as well as gaining them.
      */
     private fun goldenScenario(): LocalHeddle {
         val h = LocalHeddle.restore(decoded(GOLDEN_FORMAT_1), policy, epoch = 1L)
         h.complete(LeaseId(0L, 50L), actualCost = 1L, waiting = setOf(b))
         h.extend(LeaseId(0L, 51L), amount = 2L, waiting = setOf(a, b))
-        h.apply(Topology("root", listOf(Lane("a"), Lane("b", Weight.of(2)), Lane("c"))), generation = 1L)
+        h.apply(three, generation = 1L)
+        h.attach(listOf("t"), "p", generation = 2L)
+        val p = three.attachedChildId(listOf("t"), "p")
+        h.complete(h.lease(setOf(p), startedAt = 200L).id, actualCost = 1L, waiting = emptySet())
+        h.detach(listOf("t"), "p")
         h.lease(setOf(a, b, c), startedAt = 300L)
         return h
     }
@@ -73,7 +83,7 @@ class LocalHeddleDeltaTest {
             { assertEquals(GOLDEN_DELTA_FORMAT_1_RESULT, encode(rebuilt)) },
             { assertEquals(goldenScenario().persist(), rebuilt, "the scenario's own state") },
             { assertTrue(delta.ledger != LedgerDeltaFormat1(), "the rig: the ledger moved") },
-            { assertTrue(delta.ledger.records.remove.isNotEmpty(), "the rig: a forgotten edge's record is removed") },
+            { assertTrue(delta.allocatorMemory.served.remove.isNotEmpty(), "the rig: a key the full copy held is removed") },
             { assertTrue(delta.ledger.forgotten != null, "the rig: the forgotten fold moved") },
             { assertTrue(delta.allocatorMemory != MemoryDeltaFormat1(), "the rig: the wake memory moved") },
             { assertTrue(delta.leases.put.isNotEmpty() && delta.leases.remove.isNotEmpty(), "the rig: leases opened and closed") },
