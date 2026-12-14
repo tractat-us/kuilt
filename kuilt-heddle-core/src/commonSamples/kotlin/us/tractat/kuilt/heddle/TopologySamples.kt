@@ -4,6 +4,9 @@ import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.jsonObject
 import us.tractat.kuilt.crdt.ReplicaId
 import us.tractat.kuilt.crdt.piece
 
@@ -517,4 +520,33 @@ internal fun sampleTopologyKindEdits() {
     check(emptied is TopologyEdit.Edited && emptied.history == TopologyEdit.History.DRAINS)
     val shrunk = emptied.document.groupToLane(listOf(0))
     check(shrunk is TopologyEdit.Edited && shrunk.document == stored)
+}
+
+/**
+ * A host whose config file holds a heddle tree under its own key points its schema at heddle's, so
+ * an editor completes and checks the tree before it is deployed.
+ */
+@Suppress("unused")
+internal fun sampleTopologyDocumentJsonSchema() {
+    // The host's schema: its own keys, and the tree under `scheduling`. The `$ref` names heddle's
+    // schema as a document of its own, here a file written beside this one; the copy at a release's
+    // tag works as well. Pasting the schema inline under the key would break its own references.
+    val hostSchema = $$"""
+        {
+          "$schema": "http://json-schema.org/draft-07/schema#",
+          "type": "object",
+          "properties": {
+            "region": {"type": "string"},
+            "scheduling": {"$ref": "topology-document.schema.json"}
+          }
+        }
+    """
+    // The text to write to that file is the schema itself.
+    val written = TopologyDocument.JSON_SCHEMA
+    check(Json.parseToJsonElement(hostSchema).jsonObject.getValue("properties").jsonObject.containsKey("scheduling"))
+
+    // It names the document's two keys and refuses any other, as a strict decode does.
+    val schema = Json.parseToJsonElement(written).jsonObject
+    check(schema.getValue("required") == JsonArray(listOf(JsonPrimitive("root"), JsonPrimitive("children"))))
+    check(schema.getValue("additionalProperties") == JsonPrimitive(false))
 }
