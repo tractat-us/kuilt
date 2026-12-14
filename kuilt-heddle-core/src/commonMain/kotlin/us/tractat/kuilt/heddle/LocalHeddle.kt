@@ -684,7 +684,7 @@ public class LocalHeddle private constructor(
      * How far this engine has come: moved by every call that can change it, [acquire], [admit],
      * [extend], [shrink], [complete], [cancel], [reconcileCapacity], [apply], [attach] and [detach], whatever
      * the call returns, since a refused [acquire] may still move the wake memory. Never moved by a
-     * read ([topology], [snapshot], [persist], [previewPicks], [previewApply], [explain],
+     * read ([topology], [snapshot], [persist], [persistSince], [previewPicks], [previewApply], [explain],
      * [entitlement], [reconcileLeases]), nor by a call that throws, which changes nothing, nor by a
      * checked [apply] refused as [ApplyOutcome.TreeChanged], which reads [topology] and stops. Costs one
      * field read: compare it with the revision the last pass saw before copying anything.
