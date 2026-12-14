@@ -1,0 +1,190 @@
+package us.tractat.kuilt.heddle
+
+import kotlinx.serialization.ExperimentalSerializationApi
+import kotlinx.serialization.cbor.Cbor
+import kotlinx.serialization.json.Json
+import us.tractat.kuilt.heddle.Topology.Group
+import us.tractat.kuilt.heddle.Topology.Lane
+import us.tractat.kuilt.test.assertAll
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertIs
+import kotlin.test.assertTrue
+
+/**
+ * [LocalHeddleDelta]'s format and its refusals (#4162). The contract over random histories is
+ * [LocalHeddleDeltaPropertyTest]'s; here the encoding is pinned by goldens, a newer format and a
+ * mismatched full copy are refused by name, and the size a delta saves is measured.
+ */
+class LocalHeddleDeltaTest {
+
+    private val policy = LocalPolicy(defaultReservation = 1L)
+    private val pair = Topology("root", listOf(Lane("a"), Lane("b")))
+    private val a = pair.groupId("a")
+    private val b = pair.groupId("b")
+    private val c = pair.groupId("c")
+
+    private fun decoded(text: String): LocalHeddleSnapshot =
+        assertIs<RestoreResult.Restored>(LocalHeddle.decode(text, Json), "decode").snapshot
+
+    private fun encode(snapshot: LocalHeddleSnapshot): String = Json.encodeToString(LocalHeddleSnapshot.serializer(), snapshot)
+
+    private fun encode(delta: LocalHeddleDelta): String = Json.encodeToString(LocalHeddleDelta.serializer(), delta)
+
+    /**
+     * The golden scenario: [GOLDEN_FORMAT_1]'s engine restored under epoch 1, then one lease
+     * completed, the other extended, a reload that reweights `b` (moving its lease onto a new edge
+     * and forgetting the old one) and adds lane `c`, and one pick. Every part of the snapshot moves.
+     */
+    private fun goldenScenario(): LocalHeddle {
+        val h = LocalHeddle.restore(decoded(GOLDEN_FORMAT_1), policy, epoch = 1L)
+        h.complete(LeaseId(0L, 50L), actualCost = 1L, waiting = setOf(b))
+        h.extend(LeaseId(0L, 51L), amount = 2L, waiting = setOf(a, b))
+        h.apply(Topology("root", listOf(Lane("a"), Lane("b", Weight.of(2)), Lane("c"))), generation = 1L)
+        h.lease(setOf(a, b, c), startedAt = 300L)
+        return h
+    }
+
+    /**
+     * The delta this release writes is pinned: the scenario's delta against [GOLDEN_FORMAT_1]
+     * encodes to [GOLDEN_DELTA_FORMAT_1] byte for byte. It moves when the engine's run of the
+     * scenario moves, as [GOLDEN_FORMAT_1_RICH] does; the bytes a release must keep reading are
+     * pinned by [aGoldenDeltaDecodesAgainstItsFullCopy], which is never edited to pass.
+     */
+    @Test
+    fun theScenarioWritesTheGoldenDelta() {
+        val text = encode(goldenScenario().persistSince(decoded(GOLDEN_FORMAT_1)))
+        assertEquals(GOLDEN_DELTA_FORMAT_1, text, "delta format 1 changed; the encoding is now:\n$text\n")
+    }
+
+    /**
+     * Delta format 1's bytes keep their meaning: [GOLDEN_DELTA_FORMAT_1] applied to its full copy,
+     * [GOLDEN_FORMAT_1], is the snapshot [GOLDEN_DELTA_FORMAT_1_RESULT], and the engine restored from
+     * it runs. The rig: the golden changes each part of the snapshot, and removes keys as well as
+     * putting them, so each part's encoding is read here.
+     */
+    @Test
+    fun aGoldenDeltaDecodesAgainstItsFullCopy() {
+        val full = decoded(GOLDEN_FORMAT_1)
+        val delta = Json.decodeFromString(LocalHeddleDelta.serializer(), GOLDEN_DELTA_FORMAT_1).state
+        val out = LocalHeddle.decodeDelta(full, GOLDEN_DELTA_FORMAT_1, Json)
+        val rebuilt = assertIs<RestoreResult.Restored>(out, "decodeDelta: $out").snapshot
+        assertAll(
+            { assertEquals(GOLDEN_DELTA_FORMAT_1_RESULT, encode(rebuilt)) },
+            { assertEquals(goldenScenario().persist(), rebuilt, "the scenario's own state") },
+            { assertTrue(delta.ledger != LedgerDeltaFormat1(), "the rig: the ledger moved") },
+            { assertTrue(delta.ledger.records.remove.isNotEmpty(), "the rig: a forgotten edge's record is removed") },
+            { assertTrue(delta.ledger.forgotten != null, "the rig: the forgotten fold moved") },
+            { assertTrue(delta.allocatorMemory != MemoryDeltaFormat1(), "the rig: the wake memory moved") },
+            { assertTrue(delta.leases.put.isNotEmpty() && delta.leases.remove.isNotEmpty(), "the rig: leases opened and closed") },
+            { assertTrue(delta.lastApplied != null, "the rig: the topology moved") },
+            { assertEquals(2, LocalHeddle.restore(rebuilt, policy, epoch = 2L).persist().leases.size) },
+        )
+    }
+
+    /** The same delta in CBOR, both ways: the JSON golden's delta encodes to [GOLDEN_DELTA_FORMAT_1_CBOR], and that decodes to it. */
+    @OptIn(ExperimentalSerializationApi::class)
+    @Test
+    fun theGoldenDeltaInCbor() {
+        val full = decoded(GOLDEN_FORMAT_1)
+        val delta = Json.decodeFromString(LocalHeddleDelta.serializer(), GOLDEN_DELTA_FORMAT_1)
+        val hex = hexOf(Cbor.encodeToByteArray(LocalHeddleDelta.serializer(), delta))
+        assertAll(
+            { assertEquals(GOLDEN_DELTA_FORMAT_1_CBOR, hex, "delta format 1 changed in CBOR; the encoding is now:\n$hex\n") },
+            { assertEquals(LocalHeddle.decodeDelta(full, GOLDEN_DELTA_FORMAT_1, Json), LocalHeddle.decodeDelta(full, bytesOf(GOLDEN_DELTA_FORMAT_1_CBOR), Cbor)) },
+        )
+    }
+
+    /** A delta of a format this release does not read is refused by name, before its state is read. */
+    @Test
+    fun aNewerDeltaFormatIsRefusedByName() {
+        val full = decoded(GOLDEN_FORMAT_1)
+        check(GOLDEN_DELTA_FORMAT_1.startsWith("[1,")) { "the rig: the golden is format 1" }
+        assertAll(
+            {
+                assertEquals(
+                    RestoreResult.UnsupportedVersion(2, listOf(1)),
+                    LocalHeddle.decodeDelta(full, "[2," + GOLDEN_DELTA_FORMAT_1.removePrefix("[1,"), Json),
+                )
+            },
+            { assertEquals(RestoreResult.UnsupportedVersion(2, listOf(1)), LocalHeddle.decodeDelta(full, "[2,\"anything\"]", Json)) },
+            { assertEquals(listOf(1), LocalHeddleDelta.SUPPORTED_FORMAT_VERSIONS) },
+        )
+    }
+
+    /**
+     * Applied to a full copy it was not taken against, a delta that removes what that copy lacks,
+     * or puts what it already holds, is refused as corrupt, and so is a malformed envelope. The
+     * control: the same bytes against their own full copy restore.
+     */
+    @Test
+    fun aMismatchedFullCopyOrAMalformedEnvelopeIsCorrupt() {
+        val full = decoded(GOLDEN_FORMAT_1)
+        val rebuilt = (LocalHeddle.decodeDelta(full, GOLDEN_DELTA_FORMAT_1, Json) as RestoreResult.Restored).snapshot
+        val againstItsResult = LocalHeddle.decodeDelta(rebuilt, GOLDEN_DELTA_FORMAT_1, Json)
+        val pastState = GOLDEN_DELTA_FORMAT_1.dropLast(1) + ",1]"
+        assertAll(
+            { assertIs<RestoreResult.Restored>(LocalHeddle.decodeDelta(full, GOLDEN_DELTA_FORMAT_1, Json), "the control") },
+            { assertTrue(againstItsResult is RestoreResult.Corrupt && "full copy" in againstItsResult.reason, "got $againstItsResult") },
+            {
+                val out = LocalHeddle.decodeDelta(full, pastState, Json)
+                assertTrue(out is RestoreResult.Corrupt && "past its state" in out.reason, "got $out")
+            },
+            {
+                val out = LocalHeddle.decodeDelta(full, "[1]", Json)
+                assertTrue(out is RestoreResult.Corrupt && "a delta of format 1 has no state" in out.reason, "got $out")
+            },
+        )
+    }
+
+    /** Nothing changed since the full copy: the delta holds only the epoch and the capacity, and applies as the identity. */
+    @Test
+    fun anEmptyDeltaIsTheIdentity() {
+        val h = LocalHeddle.restore(decoded(GOLDEN_FORMAT_1), policy, epoch = 1L)
+        val full = h.persist()
+        val delta = h.persistSince(full)
+        assertAll(
+            { assertEquals("""[1,{"epoch":1,"totalSlots":2}]""", encode(delta)) },
+            { assertEquals(full, delta.applyTo(full)) },
+            { assertEquals(full, LocalHeddle.decodeDelta(full, encode(delta), Json).let { (it as RestoreResult.Restored).snapshot }) },
+        )
+    }
+
+    /**
+     * What a delta saves, on a tree of a realistic size: eight groups of six lanes, every lane
+     * served, four slots and a lease open under each. The full copy is measured against the delta
+     * one acquire makes, and against the delta after ten more calls. The numbers are printed for
+     * the record; the assertion is only that one call's delta is a small fraction of the whole.
+     */
+    @Test
+    fun aDeltaIsSmallBesideTheFullCopy() {
+        val tree = Topology("root", (1..8).map { g -> Group("g$g", Weight.of(1L + g % 3), (1..6).map { l -> Lane("l$l", Weight.of(1L + l % 2)) }) })
+        val leaves = (1..8).flatMap { g -> (1..6).map { l -> tree.groupId("g$g", "l$l") } }
+        val h = LocalHeddle.bootWhole(tree, LocalPolicy(defaultReservation = 2L), epoch = 0L)
+        h.reconcileCapacity(4L)
+        var clock = 0L
+        repeat(3) { leaves.forEach { leaf -> h.complete(h.lease(setOf(leaf), reservation = 2L, startedAt = clock++).id, 2L, waiting = emptySet()) } }
+        val open = (0 until 4).map { h.lease(leaves.toSet(), reservation = 2L, startedAt = clock++) }
+        check(open.size == 4)
+
+        val full = h.persist()
+        val fullBytes = encode(full).length
+        val picked = h.lease(leaves.toSet(), reservation = 2L, startedAt = clock++)
+        val oneCall = encode(h.persistSince(full)).length
+        repeat(5) {
+            val lease = h.lease(leaves.toSet(), reservation = 2L, startedAt = clock++)
+            h.complete(lease.id, 3L, waiting = leaves.toSet())
+        }
+        val elevenCalls = encode(h.persistSince(full)).length
+        println("DELTA-SIZE full=$fullBytes oneCall=$oneCall elevenCalls=$elevenCalls picked=${picked.leaf.value}")
+        assertAll(
+            { assertTrue(fullBytes > 20_000, "the rig: a full copy of realistic size, was $fullBytes") },
+            { assertTrue(oneCall * 10 < fullBytes, "one call's delta, $oneCall, is under a tenth of the full copy, $fullBytes") },
+            { assertTrue(elevenCalls < fullBytes, "eleven calls' delta, $elevenCalls, is under the full copy, $fullBytes") },
+        )
+    }
+
+    private fun hexOf(bytes: ByteArray): String = bytes.joinToString("") { (it.toInt() and 0xFF).toString(16).padStart(2, '0') }
+
+    private fun bytesOf(hex: String): ByteArray = ByteArray(hex.length / 2) { hex.substring(2 * it, 2 * it + 2).toInt(16).toByte() }
+}
