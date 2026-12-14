@@ -931,6 +931,7 @@ public final class us/tractat/kuilt/heddle/LocalHeddle {
 	public final fun getRoot-urUY4Jo ()Ljava/lang/String;
 	public final fun getTopology ()Lus/tractat/kuilt/heddle/Topology;
 	public final fun persist ()Lus/tractat/kuilt/heddle/LocalHeddleSnapshot;
+	public final fun persistSince (Lus/tractat/kuilt/heddle/LocalHeddleSnapshot;)Lus/tractat/kuilt/heddle/LocalHeddleDelta;
 	public final fun previewApply (Lus/tractat/kuilt/heddle/Topology;J)Lus/tractat/kuilt/heddle/TopologyPreview;
 	public final fun previewApply (Lus/tractat/kuilt/heddle/Topology;JLus/tractat/kuilt/heddle/Topology;)Lus/tractat/kuilt/heddle/PreviewOutcome;
 	public final fun previewPicks (Ljava/util/Map;Ljava/util/Set;J)Ljava/util/List;
@@ -961,8 +962,24 @@ public final class us/tractat/kuilt/heddle/LocalHeddle$Boot {
 public final class us/tractat/kuilt/heddle/LocalHeddle$Companion {
 	public final fun decode (Ljava/lang/String;Lkotlinx/serialization/StringFormat;)Lus/tractat/kuilt/heddle/RestoreResult;
 	public final fun decode ([BLkotlinx/serialization/BinaryFormat;)Lus/tractat/kuilt/heddle/RestoreResult;
+	public final fun decodeDelta (Lus/tractat/kuilt/heddle/LocalHeddleSnapshot;Ljava/lang/String;Lkotlinx/serialization/StringFormat;)Lus/tractat/kuilt/heddle/RestoreResult;
+	public final fun decodeDelta (Lus/tractat/kuilt/heddle/LocalHeddleSnapshot;[BLkotlinx/serialization/BinaryFormat;)Lus/tractat/kuilt/heddle/RestoreResult;
 	public final fun fromTopology (Lus/tractat/kuilt/heddle/Topology;Lus/tractat/kuilt/heddle/LocalPolicy;J)Lus/tractat/kuilt/heddle/LocalHeddle$Boot;
 	public final fun restore (Lus/tractat/kuilt/heddle/LocalHeddleSnapshot;Lus/tractat/kuilt/heddle/LocalPolicy;J)Lus/tractat/kuilt/heddle/LocalHeddle;
+}
+
+public final class us/tractat/kuilt/heddle/LocalHeddleDelta {
+	public static final field Companion Lus/tractat/kuilt/heddle/LocalHeddleDelta$Companion;
+	public static final field FORMAT_VERSION I
+	public final fun applyTo (Lus/tractat/kuilt/heddle/LocalHeddleSnapshot;)Lus/tractat/kuilt/heddle/LocalHeddleSnapshot;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/heddle/LocalHeddleDelta$Companion {
+	public final fun getSUPPORTED_FORMAT_VERSIONS ()Ljava/util/List;
+	public final fun serializer ()Lkotlinx/serialization/KSerializer;
 }
 
 public final class us/tractat/kuilt/heddle/LocalHeddleRevision : java/lang/Comparable {

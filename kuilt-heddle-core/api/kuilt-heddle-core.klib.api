@@ -1696,6 +1696,7 @@ final class us.tractat.kuilt.heddle/LocalHeddle { // us.tractat.kuilt.heddle/Loc
     final fun explain(us.tractat.kuilt.heddle/GroupId, kotlin.collections/Set<us.tractat.kuilt.heddle/GroupId>, kotlin.collections/Set<us.tractat.kuilt.heddle/GroupId>, kotlin/Long = ...): us.tractat.kuilt.heddle/WaitExplanation // us.tractat.kuilt.heddle/LocalHeddle.explain|explain(us.tractat.kuilt.heddle.GroupId;kotlin.collections.Set<us.tractat.kuilt.heddle.GroupId>;kotlin.collections.Set<us.tractat.kuilt.heddle.GroupId>;kotlin.Long){}[0]
     final fun extend(us.tractat.kuilt.heddle/LeaseId, kotlin/Long, kotlin.collections/Set<us.tractat.kuilt.heddle/GroupId>): us.tractat.kuilt.heddle/LeaseOutcome // us.tractat.kuilt.heddle/LocalHeddle.extend|extend(us.tractat.kuilt.heddle.LeaseId;kotlin.Long;kotlin.collections.Set<us.tractat.kuilt.heddle.GroupId>){}[0]
     final fun persist(): us.tractat.kuilt.heddle/LocalHeddleSnapshot // us.tractat.kuilt.heddle/LocalHeddle.persist|persist(){}[0]
+    final fun persistSince(us.tractat.kuilt.heddle/LocalHeddleSnapshot): us.tractat.kuilt.heddle/LocalHeddleDelta // us.tractat.kuilt.heddle/LocalHeddle.persistSince|persistSince(us.tractat.kuilt.heddle.LocalHeddleSnapshot){}[0]
     final fun previewApply(us.tractat.kuilt.heddle/Topology, kotlin/Long): us.tractat.kuilt.heddle/TopologyPreview // us.tractat.kuilt.heddle/LocalHeddle.previewApply|previewApply(us.tractat.kuilt.heddle.Topology;kotlin.Long){}[0]
     final fun previewApply(us.tractat.kuilt.heddle/Topology, kotlin/Long, us.tractat.kuilt.heddle/Topology): us.tractat.kuilt.heddle/PreviewOutcome // us.tractat.kuilt.heddle/LocalHeddle.previewApply|previewApply(us.tractat.kuilt.heddle.Topology;kotlin.Long;us.tractat.kuilt.heddle.Topology){}[0]
     final fun previewPicks(kotlin.collections/Map<us.tractat.kuilt.heddle/GroupId, kotlin.collections/List<kotlin/Long>>, kotlin.collections/Set<us.tractat.kuilt.heddle/GroupId>, kotlin/Long = ...): kotlin.collections/List<us.tractat.kuilt.heddle/GroupId> // us.tractat.kuilt.heddle/LocalHeddle.previewPicks|previewPicks(kotlin.collections.Map<us.tractat.kuilt.heddle.GroupId,kotlin.collections.List<kotlin.Long>>;kotlin.collections.Set<us.tractat.kuilt.heddle.GroupId>;kotlin.Long){}[0]
@@ -1733,8 +1734,27 @@ final class us.tractat.kuilt.heddle/LocalHeddle { // us.tractat.kuilt.heddle/Loc
 
         final fun decode(kotlin/ByteArray, kotlinx.serialization/BinaryFormat): us.tractat.kuilt.heddle/RestoreResult // us.tractat.kuilt.heddle/LocalHeddle.Companion.decode|decode(kotlin.ByteArray;kotlinx.serialization.BinaryFormat){}[0]
         final fun decode(kotlin/String, kotlinx.serialization/StringFormat): us.tractat.kuilt.heddle/RestoreResult // us.tractat.kuilt.heddle/LocalHeddle.Companion.decode|decode(kotlin.String;kotlinx.serialization.StringFormat){}[0]
+        final fun decodeDelta(us.tractat.kuilt.heddle/LocalHeddleSnapshot, kotlin/ByteArray, kotlinx.serialization/BinaryFormat): us.tractat.kuilt.heddle/RestoreResult // us.tractat.kuilt.heddle/LocalHeddle.Companion.decodeDelta|decodeDelta(us.tractat.kuilt.heddle.LocalHeddleSnapshot;kotlin.ByteArray;kotlinx.serialization.BinaryFormat){}[0]
+        final fun decodeDelta(us.tractat.kuilt.heddle/LocalHeddleSnapshot, kotlin/String, kotlinx.serialization/StringFormat): us.tractat.kuilt.heddle/RestoreResult // us.tractat.kuilt.heddle/LocalHeddle.Companion.decodeDelta|decodeDelta(us.tractat.kuilt.heddle.LocalHeddleSnapshot;kotlin.String;kotlinx.serialization.StringFormat){}[0]
         final fun fromTopology(us.tractat.kuilt.heddle/Topology, us.tractat.kuilt.heddle/LocalPolicy, kotlin/Long): us.tractat.kuilt.heddle/LocalHeddle.Boot // us.tractat.kuilt.heddle/LocalHeddle.Companion.fromTopology|fromTopology(us.tractat.kuilt.heddle.Topology;us.tractat.kuilt.heddle.LocalPolicy;kotlin.Long){}[0]
         final fun restore(us.tractat.kuilt.heddle/LocalHeddleSnapshot, us.tractat.kuilt.heddle/LocalPolicy, kotlin/Long): us.tractat.kuilt.heddle/LocalHeddle // us.tractat.kuilt.heddle/LocalHeddle.Companion.restore|restore(us.tractat.kuilt.heddle.LocalHeddleSnapshot;us.tractat.kuilt.heddle.LocalPolicy;kotlin.Long){}[0]
+    }
+}
+
+final class us.tractat.kuilt.heddle/LocalHeddleDelta { // us.tractat.kuilt.heddle/LocalHeddleDelta|null[0]
+    final fun applyTo(us.tractat.kuilt.heddle/LocalHeddleSnapshot): us.tractat.kuilt.heddle/LocalHeddleSnapshot // us.tractat.kuilt.heddle/LocalHeddleDelta.applyTo|applyTo(us.tractat.kuilt.heddle.LocalHeddleSnapshot){}[0]
+    final fun equals(kotlin/Any?): kotlin/Boolean // us.tractat.kuilt.heddle/LocalHeddleDelta.equals|equals(kotlin.Any?){}[0]
+    final fun hashCode(): kotlin/Int // us.tractat.kuilt.heddle/LocalHeddleDelta.hashCode|hashCode(){}[0]
+    final fun toString(): kotlin/String // us.tractat.kuilt.heddle/LocalHeddleDelta.toString|toString(){}[0]
+
+    final object Companion { // us.tractat.kuilt.heddle/LocalHeddleDelta.Companion|null[0]
+        final const val FORMAT_VERSION // us.tractat.kuilt.heddle/LocalHeddleDelta.Companion.FORMAT_VERSION|{}FORMAT_VERSION[0]
+            final fun <get-FORMAT_VERSION>(): kotlin/Int // us.tractat.kuilt.heddle/LocalHeddleDelta.Companion.FORMAT_VERSION.<get-FORMAT_VERSION>|<get-FORMAT_VERSION>(){}[0]
+
+        final val SUPPORTED_FORMAT_VERSIONS // us.tractat.kuilt.heddle/LocalHeddleDelta.Companion.SUPPORTED_FORMAT_VERSIONS|{}SUPPORTED_FORMAT_VERSIONS[0]
+            final fun <get-SUPPORTED_FORMAT_VERSIONS>(): kotlin.collections/List<kotlin/Int> // us.tractat.kuilt.heddle/LocalHeddleDelta.Companion.SUPPORTED_FORMAT_VERSIONS.<get-SUPPORTED_FORMAT_VERSIONS>|<get-SUPPORTED_FORMAT_VERSIONS>(){}[0]
+
+        final fun serializer(): kotlinx.serialization/KSerializer<us.tractat.kuilt.heddle/LocalHeddleDelta> // us.tractat.kuilt.heddle/LocalHeddleDelta.Companion.serializer|serializer(){}[0]
     }
 }
 
