@@ -111,6 +111,12 @@ The rest of the surface, by what you would ask it:
   its children's positions, rounded up, and writes format 1 with none. A
   consumer coming from 0.7.4 starts from its topology again: 0.7.4's snapshots are
   not read.
+- **The program logs the state behind each decision.** `persistSince(full)`
+  returns a `LocalHeddleDelta`, what changed since a full snapshot, for the cost
+  of what changed. Applied to that snapshot it equals `persist()`, and
+  `LocalHeddle.decodeDelta(full, …)` reads one back as a `RestoreResult`, and
+  refuses a delta paired with any snapshot but its own. Take each delta against
+  the latest full snapshot, never against another delta.
 
 Every refusal is a typed outcome (`AcquireOutcome`, `AdmitOutcome`, `LeaseOutcome`)
 that changes nothing, and the engine is not thread-safe: one writer, under your own

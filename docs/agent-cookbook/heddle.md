@@ -1601,6 +1601,31 @@ memory, the reconciled capacity and the topology last applied come back.
   after the old leases settle, `apply` the same topology again to land a removal that was still
   waiting. The `LocalPolicy` is not stored: pass the one the old engine ran with.
 
+**Logging the state behind every decision.** Writing `persist()` whole on each line repeats almost
+all of it. `persistSince(full)` → `LocalHeddleDelta` is what changed since `full`, a `persist()` you
+stored: about 1 KB for one pick on a 48-lane tree whose snapshot is 24 KB. Do not hand-roll a JSON
+Patch of the encoded state.
+
+<!-- verbatim from kuilt-heddle-core/src/commonSamples/kotlin/us/tractat/kuilt/heddle/LocalHeddleSamples.kt#sampleLocalDeltas -->
+```kotlin
+    // Each decision, then what changed since the full copy: the lease, its path's counters, the wake memory.
+    val lines = (0 until 3).map { i ->
+        heddle.acquire(queued, queued, startedAt = i.toLong())
+        Json.encodeToString(LocalHeddleDelta.serializer(), heddle.persistSince(full))
+    }
+
+    // Replaying the last line: decode the full copy, then apply that one delta to it.
+    val base = (LocalHeddle.decode(storedFull, Json) as RestoreResult.Restored).snapshot
+    val replayed = LocalHeddle.decodeDelta(base, lines.last(), Json)
+    check(replayed is RestoreResult.Restored && replayed.snapshot == heddle.persist())
+```
+
+`delta.applyTo(full) == persist()`, every part of it, the leases, the wake memory and the topology
+included, so `restore` takes it. `decodeDelta(full, bytes or text, format)` answers as `decode` does.
+A delta names its full copy by epoch and a 64-bit digest, so one paired with any other full copy is
+`Corrupt`, never a wrong `Restored`. Take each delta against the latest full copy, never against
+another delta. `LocalHeddleDelta.FORMAT_VERSION` is its own version line.
+
 **Settling the work that did not survive.** `reconcileLeases(live, now)` compares the leases the
 engine holds open with the ones whose work you still have running, reports both directions, and
 changes nothing. `orphaned` lists each open lease you did not name, with `elapsed`, which is

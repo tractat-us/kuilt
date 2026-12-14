@@ -152,6 +152,40 @@ internal fun sampleLocalPersistence() {
 }
 
 /**
+ * Record the state each decision was made on without writing the whole state every time: a full
+ * copy now and then, and between them only what changed since that copy. Each delta is taken
+ * against the latest full copy, so a replay reads one full copy and one delta.
+ */
+@Suppress("unused")
+internal fun sampleLocalDeltas() {
+    val tree = twoLanes()
+    val queued = setOf(tree.groupId("heavy"), tree.groupId("light"))
+    val policy = LocalPolicy(defaultReservation = 3L)
+    val (heddle, booted) = LocalHeddle.fromTopology(tree, policy, epoch = 0L)
+    check(booted.refusals.isEmpty())
+    heddle.reconcileCapacity(totalSlots = 2L)
+
+    // Under your scheduling lock: a full copy, kept in memory and stored.
+    val full = heddle.persist()
+    val storedFull = Json.encodeToString(LocalHeddleSnapshot.serializer(), full)
+
+    // Each decision, then what changed since the full copy: the lease, its path's counters, the wake memory.
+    val lines = (0 until 3).map { i ->
+        heddle.acquire(queued, queued, startedAt = i.toLong())
+        Json.encodeToString(LocalHeddleDelta.serializer(), heddle.persistSince(full))
+    }
+
+    // Replaying the last line: decode the full copy, then apply that one delta to it.
+    val base = (LocalHeddle.decode(storedFull, Json) as RestoreResult.Restored).snapshot
+    val replayed = LocalHeddle.decodeDelta(base, lines.last(), Json)
+    check(replayed is RestoreResult.Restored && replayed.snapshot == heddle.persist())
+
+    // The rebuilt state is one a restart can start from, its three leases open.
+    val restarted = LocalHeddle.restore(replayed.snapshot, policy, epoch = 1L)
+    check(restarted.persist().leases.size == 3)
+}
+
+/**
  * Change the tree while work is running. A reweight moves the leases open under it onto the new
  * edge, so they complete as if nothing happened; a removal waits for its own leases to finish.
  */
