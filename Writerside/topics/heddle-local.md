@@ -614,6 +614,54 @@ must be valid. The check does not ask whether every number is one an engine coul
 have reached. A huge but well-formed reservation still decodes. So read
 snapshots only from storage your own program writes.
 
+### Keeping a log of what changed
+
+Some programs keep a log: each decision the engine made, with the state it made
+it on, so the decision can be checked again later from the file alone. Saving
+the whole engine on every line repeats almost everything. With 48 lanes in the
+tree, one snapshot is about 24 KB as JSON, and one pick changes under 1 KB of
+it.
+
+So save a full snapshot now and then, and between them only what changed since
+that snapshot. `persistSince(full)` returns that change as a `LocalHeddleDelta`.
+To read a line back, decode its full snapshot, then hand both to
+`decodeDelta`:
+
+<!-- verbatim from kuilt-heddle-core/src/commonSamples/kotlin/us/tractat/kuilt/heddle/LocalHeddleSamples.kt#sampleLocalDeltas -->
+
+```kotlin
+// Under your scheduling lock: a full copy, kept in memory and stored.
+val full = heddle.persist()
+val storedFull = Json.encodeToString(LocalHeddleSnapshot.serializer(), full)
+
+// Each decision, then what changed since the full copy: the lease, its path's counters, the wake memory.
+val lines = (0 until 3).map { i ->
+    heddle.acquire(queued, queued, startedAt = i.toLong())
+    Json.encodeToString(LocalHeddleDelta.serializer(), heddle.persistSince(full))
+}
+
+// Replaying the last line: decode the full copy, then apply that one delta to it.
+val base = (LocalHeddle.decode(storedFull, Json) as RestoreResult.Restored).snapshot
+val replayed = LocalHeddle.decodeDelta(base, lines.last(), Json)
+check(replayed is RestoreResult.Restored && replayed.snapshot == heddle.persist())
+```
+
+Applied to its full snapshot, a delta gives back exactly what `persist` would
+have returned at that moment: the books, the open leases, the memory of who was
+quiet, the agent count and the tree. So `restore` takes it like any snapshot.
+
+Take every delta against the latest full snapshot, never against another
+delta. A replay then reads two things, however long the log. A delta grows with
+what changed since its full snapshot, so start a fresh one when the deltas get
+large.
+
+A delta is saved in the same two-item list as a snapshot, with a version line
+of its own: `LocalHeddleDelta.FORMAT_VERSION`. `decodeDelta` gives the same
+three answers as `decode`. It also answers `Corrupt` for a delta paired with a
+snapshot it plainly was not taken against, one missing something the delta
+removes, say. It cannot catch every wrong pairing, so store each delta with
+the name of its full snapshot.
+
 ## How fair is it?
 
 Over time, each lane gets its weight's share of the time while it has work

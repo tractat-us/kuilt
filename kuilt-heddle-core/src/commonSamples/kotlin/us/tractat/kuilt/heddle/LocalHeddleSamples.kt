@@ -180,9 +180,9 @@ internal fun sampleLocalDeltas() {
     val replayed = LocalHeddle.decodeDelta(base, lines.last(), Json)
     check(replayed is RestoreResult.Restored && replayed.snapshot == heddle.persist())
 
-    // The rebuilt state is one a restart can start from.
+    // The rebuilt state is one a restart can start from, its three leases open.
     val restarted = LocalHeddle.restore(replayed.snapshot, policy, epoch = 1L)
-    check(restarted.persistSince(replayed.snapshot).applyTo(replayed.snapshot).leases.size == 3)
+    check(restarted.persist().leases.size == 3)
 }
 
 /**
