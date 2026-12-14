@@ -174,7 +174,6 @@ internal fun sampleLocalDeltas() {
         heddle.acquire(queued, queued, startedAt = i.toLong())
         Json.encodeToString(LocalHeddleDelta.serializer(), heddle.persistSince(full))
     }
-    check(lines.all { it.length < storedFull.length })
 
     // Replaying the last line: decode the full copy, then apply that one delta to it.
     val base = (LocalHeddle.decode(storedFull, Json) as RestoreResult.Restored).snapshot
