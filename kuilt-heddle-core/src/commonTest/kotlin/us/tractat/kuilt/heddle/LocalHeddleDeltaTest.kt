@@ -63,8 +63,12 @@ class LocalHeddleDeltaTest {
      */
     @Test
     fun theScenarioWritesTheGoldenDelta() {
-        val text = encode(goldenScenario().persistSince(decoded(GOLDEN_FORMAT_1)))
-        assertEquals(GOLDEN_DELTA_FORMAT_1, text, "delta format 1 changed; the encoding is now:\n$text\n")
+        val h = goldenScenario()
+        val text = encode(h.persistSince(decoded(GOLDEN_FORMAT_1)))
+        assertAll(
+            { assertEquals(GOLDEN_DELTA_FORMAT_1, text, "delta format 1 changed; the encoding is now:\n$text\n") },
+            { assertEquals(decoded(GOLDEN_DELTA_FORMAT_1_RESULT), h.persist(), "the scenario's own state is the golden's result") },
+        )
     }
 
     /**
@@ -81,7 +85,7 @@ class LocalHeddleDeltaTest {
         val rebuilt = assertIs<RestoreResult.Restored>(out, "decodeDelta: $out").snapshot
         assertAll(
             { assertEquals(GOLDEN_DELTA_FORMAT_1_RESULT, encode(rebuilt)) },
-            { assertEquals(goldenScenario().persist(), rebuilt, "the scenario's own state") },
+            { assertEquals(DeltaBaseFormat1(epoch = 0L, digest = GOLDEN_FORMAT_1_DIGEST), delta.base, "the rig: it names its full copy") },
             { assertTrue(delta.ledger != LedgerDeltaFormat1(), "the rig: the ledger moved") },
             { assertTrue(delta.allocatorMemory.served.remove.isNotEmpty(), "the rig: a key the full copy held is removed") },
             { assertTrue(delta.ledger.forgotten != null, "the rig: the forgotten fold moved") },
@@ -135,7 +139,7 @@ class LocalHeddleDeltaTest {
         val pastState = GOLDEN_DELTA_FORMAT_1.dropLast(1) + ",1]"
         assertAll(
             { assertIs<RestoreResult.Restored>(LocalHeddle.decodeDelta(full, GOLDEN_DELTA_FORMAT_1, Json), "the control") },
-            { assertTrue(againstItsResult is RestoreResult.Corrupt && "full copy" in againstItsResult.reason, "got $againstItsResult") },
+            { assertTrue(againstItsResult is RestoreResult.Corrupt && "another full copy" in againstItsResult.reason, "got $againstItsResult") },
             {
                 val out = LocalHeddle.decodeDelta(full, pastState, Json)
                 assertTrue(out is RestoreResult.Corrupt && "past its state" in out.reason, "got $out")
@@ -147,14 +151,70 @@ class LocalHeddleDeltaTest {
         )
     }
 
-    /** Nothing changed since the full copy: the delta holds only the epoch and the capacity, and applies as the identity. */
+    /**
+     * The digest a delta names its full copy by is pinned: [GOLDEN_FORMAT_1]'s, on every target. A
+     * change to it is a change to what every stored delta names, and needs a new delta format.
+     */
+    @Test
+    fun theGoldenFullCopyHasAPinnedDigest() {
+        val full = decoded(GOLDEN_FORMAT_1)
+        assertAll(
+            { assertEquals(GOLDEN_FORMAT_1_DIGEST, full.digest, "the digest is now ${full.digest}") },
+            { assertEquals(full.digest, decoded(encode(full)).digest, "a full copy read back from storage names itself alike") },
+            { assertTrue(full.digest != decoded(GOLDEN_DELTA_FORMAT_1_RESULT).digest, "another snapshot, another digest") },
+        )
+    }
+
+    /**
+     * A delta paired with a full copy it was not taken against is refused, as the reviews of #4162
+     * found it was not before deltas named their base: the engine's previous full copy, its full
+     * copy from before a restart, and, for an empty delta, another engine's. Each control applies.
+     */
+    @Test
+    fun aDeltaAgainstAnotherFullCopyIsRefused() {
+        val h = LocalHeddle.bootWhole(pair, policy, epoch = 0L)
+        h.reconcileCapacity(2L)
+        val previous = h.persist()
+        h.lease(setOf(a, b), startedAt = 1L)
+        val latest = h.persist()
+        h.lease(setOf(a, b), startedAt = 2L)
+        val delta = encode(h.persistSince(latest))
+
+        val restarted = LocalHeddle.restore(latest, policy, epoch = 1L)
+        val afterRestart = restarted.persist()
+        restarted.lease(setOf(a, b), startedAt = 3L)
+        val crossRestart = encode(restarted.persistSince(afterRestart))
+
+        val empty = encode(h.persistSince(h.persist()))
+        val other = Topology("other", listOf(Lane("x"), Lane("y")))
+        val stranger = LocalHeddle.bootWhole(other, policy, epoch = 0L).also { e ->
+            e.reconcileCapacity(3L)
+            repeat(3) { e.lease(setOf(other.groupId("x"), other.groupId("y")), startedAt = it.toLong()) }
+        }.persist()
+
+        fun refused(out: RestoreResult) = out is RestoreResult.Corrupt && "another full copy" in out.reason
+        assertAll(
+            { assertIs<RestoreResult.Restored>(LocalHeddle.decodeDelta(latest, delta, Json), "the control: its own full copy") },
+            { assertTrue(refused(LocalHeddle.decodeDelta(previous, delta, Json)), "the previous full copy") },
+            { assertIs<RestoreResult.Restored>(LocalHeddle.decodeDelta(afterRestart, crossRestart, Json), "the control: after the restart") },
+            {
+                val out = LocalHeddle.decodeDelta(latest, crossRestart, Json)
+                assertTrue(out is RestoreResult.Corrupt && "epoch 1" in out.reason, "the full copy from before the restart: $out")
+            },
+            { assertIs<RestoreResult.Restored>(LocalHeddle.decodeDelta(h.persist(), empty, Json), "the control: the empty delta's own") },
+            { assertTrue(refused(LocalHeddle.decodeDelta(stranger, empty, Json)), "an empty delta onto another engine") },
+            { assertTrue(refused(LocalHeddle.decodeDelta(latest, empty, Json)), "an empty delta onto an earlier full copy") },
+        )
+    }
+
+    /** Nothing changed since the full copy: the delta holds only its base, the epoch and the capacity, and applies as the identity. */
     @Test
     fun anEmptyDeltaIsTheIdentity() {
         val h = LocalHeddle.restore(decoded(GOLDEN_FORMAT_1), policy, epoch = 1L)
         val full = h.persist()
         val delta = h.persistSince(full)
         assertAll(
-            { assertEquals("""[1,{"epoch":1,"totalSlots":2}]""", encode(delta)) },
+            { assertEquals("""[1,{"base":{"epoch":1,"digest":${full.digest}},"epoch":1,"totalSlots":2}]""", encode(delta)) },
             { assertEquals(full, delta.applyTo(full)) },
             { assertEquals(full, LocalHeddle.decodeDelta(full, encode(delta), Json).let { (it as RestoreResult.Restored).snapshot }) },
         )

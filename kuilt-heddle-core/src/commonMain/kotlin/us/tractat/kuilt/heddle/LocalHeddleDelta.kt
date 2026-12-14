@@ -56,12 +56,14 @@ import us.tractat.kuilt.math.Int128
  *
  * ## Applied to another full copy
  *
- * [applyTo] refuses, with an [IllegalArgumentException], a full copy this delta cannot have been
- * taken against: one that lacks a key the delta removes, or already holds a value the delta puts,
- * since a delta taken against its own full copy does neither. It also refuses a result that breaks
- * a bound every snapshot keeps (see [LocalHeddleSnapshot]). Any other mismatch is not seen: the
- * result is then a consistent state the engine may never have held. Keep each delta with the full
- * copy it was taken against.
+ * Refused. A delta names the full copy it was taken against, by that copy's epoch and a 64-bit
+ * digest of its encoded form, and [applyTo] throws [IllegalArgumentException] for any other:
+ * [LocalHeddle.decodeDelta] answers it as [RestoreResult.Corrupt], with a reason that says the
+ * delta was taken against another full copy. An older full copy of the same engine, one from
+ * before a restart, and one from another engine altogether are all refused, an empty delta's
+ * included. The digest is of the full copy as this release decodes it, so it matches whether the
+ * full copy was kept in memory or read back from storage. It also refuses a result that breaks a
+ * bound every snapshot keeps (see [LocalHeddleSnapshot]).
  *
  * ## The encoded form
  *
@@ -69,11 +71,19 @@ import us.tractat.kuilt.math.Int128
  * array or a CBOR array, with the version read first, so a format this release does not read is
  * refused by name ([RestoreResult.UnsupportedVersion]) rather than half-read. Its version line is
  * its own: [FORMAT_VERSION] is 1, the only format this release reads ([SUPPORTED_FORMAT_VERSIONS]).
+ * `state` opens with `base`, the full copy's epoch and digest, then the epoch and the capacity.
  * The values inside it, the records, counters, gauges, wake-memory entries, leases and topology,
  * are written as [LocalHeddleSnapshot] format 1 writes them, so a new snapshot format means a new
  * delta format too. Each part is left out when nothing in it changed. Equal deltas encode to equal
  * bytes: every map and set inside goes through a canonical serializer, and the leases are in id
  * order.
+ *
+ * A delta is a difference against its full copy **as the reader decodes that copy**, and its
+ * digest is of that decoded value. So a release that replays stored deltas must decode their full
+ * copies exactly as the release that wrote them did: a read-time translation of snapshot format 1,
+ * such as the one that turns a 0.7.5 origin into its children's positions, must give the same
+ * value in every release that may replay them, or the digest refuses every delta against that
+ * full copy.
  *
  * @sample us.tractat.kuilt.heddle.sampleLocalDeltas
  */
@@ -85,13 +95,12 @@ public class LocalHeddleDelta internal constructor(internal val state: DeltaForm
      * against: equal to the [LocalHeddle.persist] of the engine at the moment it was taken (see
      * "The contract").
      *
-     * @throws IllegalArgumentException when [full] is not a snapshot this delta can have been taken
+     * @throws IllegalArgumentException when [full] is not the full copy this delta was taken
      *   against, or the result breaks a bound every snapshot keeps (see "Applied to another full
      *   copy"). [LocalHeddle.decodeDelta] answers both as [RestoreResult.Corrupt].
      * @sample us.tractat.kuilt.heddle.sampleLocalDeltas
      */
-    public fun applyTo(full: LocalHeddleSnapshot): LocalHeddleSnapshot =
-        state.applyTo(SnapshotFormat1.of(full)).toSnapshot()
+    public fun applyTo(full: LocalHeddleSnapshot): LocalHeddleSnapshot = state.applyTo(full).toSnapshot()
 
     override fun equals(other: Any?): Boolean = other is LocalHeddleDelta && state == other.state
 
@@ -114,7 +123,7 @@ public class LocalHeddleDelta internal constructor(internal val state: DeltaForm
 
         /** What changed from [full] to [current]: see "The contract". */
         internal fun between(full: LocalHeddleSnapshot, current: LocalHeddleSnapshot): LocalHeddleDelta =
-            LocalHeddleDelta(DeltaFormat1.between(SnapshotFormat1.of(full), SnapshotFormat1.of(current)))
+            LocalHeddleDelta(DeltaFormat1.between(full, current))
     }
 }
 
@@ -143,16 +152,18 @@ internal object LocalHeddleDeltaSerializer : FormatEnvelopeSerializer<LocalHeddl
 
 /**
  * Delta format 1, field for field and in wire order: the difference between two [SnapshotFormat1]s.
- * [epoch] and [totalSlots] are always written; each other part is left out when nothing in it
- * changed, [lastApplied] by being `null`.
+ * [base] names the full copy it was taken against, and [epoch] and [totalSlots] are always written;
+ * each other part is left out when nothing in it changed, [lastApplied] by being `null`.
  *
  * Like [SnapshotFormat1], it nests values through their live serializers (the ledger's records,
  * counters and gauges, the wake memory's entries, [Topology]), so the rules in [SnapshotFormat1]'s
  * KDoc for changing those types hold here too. A later format adds a surrogate beside this one
- * rather than editing it.
+ * rather than editing it. Each part below has one arm per field of the snapshot part it diffs, in
+ * the same order, which `LocalHeddleDeltaShapeTest` holds them to.
  */
 @Serializable
 internal data class DeltaFormat1(
+    val base: DeltaBaseFormat1,
     val epoch: Long,
     val totalSlots: Long,
     val ledger: LedgerDeltaFormat1 = LedgerDeltaFormat1(),
@@ -160,18 +171,29 @@ internal data class DeltaFormat1(
     val leases: LeasesDeltaFormat1 = LeasesDeltaFormat1(),
     val lastApplied: Topology? = null,
 ) {
-    /** [base] with this delta applied. Throws [IllegalArgumentException] where [base] cannot be this delta's full copy. */
-    fun applyTo(base: SnapshotFormat1): SnapshotFormat1 = SnapshotFormat1(
-        epoch = epoch,
-        totalSlots = totalSlots,
-        ledger = ledger.applyTo(base.ledger),
-        allocatorMemory = allocatorMemory.applyTo(base.allocatorMemory),
-        leases = leases.applyTo(base.leases),
-        lastApplied = lastApplied.replacing(base.lastApplied, "the topology last applied"),
-    )
+    /**
+     * [full] with this delta applied. Throws [IllegalArgumentException] when [full] is not the full
+     * copy [base] names, or a part does not apply to it.
+     */
+    fun applyTo(full: LocalHeddleSnapshot): SnapshotFormat1 {
+        base.requireNames(full)
+        val from = SnapshotFormat1.of(full)
+        return SnapshotFormat1(
+            epoch = epoch,
+            totalSlots = totalSlots,
+            ledger = ledger.applyTo(from.ledger),
+            allocatorMemory = allocatorMemory.applyTo(from.allocatorMemory),
+            leases = leases.applyTo(from.leases),
+            lastApplied = lastApplied.replacing(from.lastApplied, "the topology last applied"),
+        )
+    }
 
     companion object {
-        fun between(full: SnapshotFormat1, current: SnapshotFormat1): DeltaFormat1 = DeltaFormat1(
+        fun between(full: LocalHeddleSnapshot, current: LocalHeddleSnapshot): DeltaFormat1 =
+            between(DeltaBaseFormat1.of(full), SnapshotFormat1.of(full), SnapshotFormat1.of(current))
+
+        private fun between(base: DeltaBaseFormat1, full: SnapshotFormat1, current: SnapshotFormat1): DeltaFormat1 = DeltaFormat1(
+            base = base,
             epoch = current.epoch,
             totalSlots = current.totalSlots,
             ledger = LedgerDeltaFormat1.between(full.ledger, current.ledger),
@@ -179,6 +201,28 @@ internal data class DeltaFormat1(
             leases = LeasesDeltaFormat1.between(full.leases, current.leases),
             lastApplied = current.lastApplied.takeUnless { it == full.lastApplied },
         )
+    }
+}
+
+/**
+ * The full copy a delta was taken against, by name: its [epoch], and the [digest] of its format 1
+ * surrogate ([LocalHeddleSnapshot.digest]). Both required, so every delta can be checked against
+ * the full copy it is applied to.
+ */
+@Serializable
+internal data class DeltaBaseFormat1(val epoch: Long, val digest: Long) {
+    /** Throws [IllegalArgumentException] unless [full] is the full copy this names. */
+    fun requireNames(full: LocalHeddleSnapshot) {
+        require(full.epoch == epoch) {
+            "the delta was taken against another full copy, of epoch $epoch, not this one of epoch ${full.epoch}"
+        }
+        require(full.digest == digest) {
+            "the delta was taken against another full copy: digest ${digest.toULong().toString(16)}, not this one's ${full.digest.toULong().toString(16)}"
+        }
+    }
+
+    companion object {
+        fun of(full: LocalHeddleSnapshot): DeltaBaseFormat1 = DeltaBaseFormat1(full.epoch, full.digest)
     }
 }
 

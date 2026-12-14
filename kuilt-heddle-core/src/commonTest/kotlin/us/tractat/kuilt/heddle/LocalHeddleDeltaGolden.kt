@@ -1,6 +1,12 @@
 package us.tractat.kuilt.heddle
 
 /**
+ * [GOLDEN_FORMAT_1]'s digest ([LocalHeddleSnapshot.digest]): what [GOLDEN_DELTA_FORMAT_1] names its
+ * full copy by. Frozen with [GOLDEN_DELTA_FORMAT_1].
+ */
+internal const val GOLDEN_FORMAT_1_DIGEST: Long = 0L
+
+/**
  * Delta format 1 of a [LocalHeddleDelta], encoded with a default `Json`: the golden scenario of
  * `LocalHeddleDeltaTest`, taken against [GOLDEN_FORMAT_1] as its full copy. It moves every part of
  * the snapshot: ledger entries put, a forgotten fold, wake-memory entries put and removed, leases

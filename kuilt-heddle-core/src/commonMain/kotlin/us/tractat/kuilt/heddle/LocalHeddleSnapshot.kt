@@ -132,6 +132,14 @@ public class LocalHeddleSnapshot internal constructor(
      */
     public val root: GroupId get() = lastApplied.groupId()
 
+    /**
+     * A 64-bit digest of this snapshot's format 1 surrogate ([digestOf]): what a [LocalHeddleDelta]
+     * names its full copy by. Equal snapshots have equal digests, on every platform and in every
+     * release that writes format 1 alike. Computed once, on first read, since a host takes many
+     * deltas against one full copy.
+     */
+    internal val digest: Long by lazy { digestOf(SnapshotFormat1.serializer(), SnapshotFormat1.of(this)) }
+
     /** Every open lease, in [LeaseId] order. */
     public val leases: List<Lease> get() = open.map { it.lease }
 
@@ -349,7 +357,15 @@ public sealed interface RestoreResult {
  *   decode, and so a value holding the default still encodes to the same bytes;
  * - a change that cannot be made that way (a rename, a removal, a new meaning for a field) needs a
  *   frozen surrogate of the nested type under this class, which format 1 then reads through, and
- *   only after that the change to the live type.
+ *   only after that the change to the live type;
+ * - a field added here, to [LedgerFormat1] or to [AllocatorMemory] needs its arm in the matching
+ *   part of [DeltaFormat1] in the same change, or a delta drops it and a replay resets it.
+ *   `LocalHeddleDeltaShapeTest` reds until it has one.
+ *
+ * [LocalHeddleDelta]s are taken against a format 1 snapshot as it decodes, so any read-time
+ * translation of format 1, as [LedgerFormat1.toLedger] translates a 0.7.5 origin, must decode a
+ * stored snapshot to the same value in every release that may replay deltas against it: see
+ * [LocalHeddleDelta]'s "The encoded form".
  */
 @Serializable
 internal class SnapshotFormat1(

@@ -19,7 +19,8 @@ import kotlin.test.fail
  *
  * - `persistSince(full).applyTo(full) == persist()`, in memory, through JSON and through CBOR;
  * - an engine restored from that result answers the next call as the live engine does, a pick
- *   included, and previews the same picks.
+ *   included, and previews the same picks;
+ * - the same delta applied to the engine's full copy from one call earlier is refused.
  *
  * The calls are [LocalHeddle.acquire], [LocalHeddle.admit], [LocalHeddle.extend],
  * [LocalHeddle.shrink], [LocalHeddle.cancel], [LocalHeddle.complete], [LocalHeddle.reconcileLeases]
@@ -51,7 +52,9 @@ class LocalHeddleDeltaPropertyTest {
             val run = Run(h)
             val takeAt = r.nextInt(steps / 2)
             var full: LocalHeddleSnapshot? = null
+            var earlier: LocalHeddleSnapshot? = null
             for (step in 0 until steps) {
+                if (step == takeAt - 1) earlier = h.persist()
                 if (step == takeAt) full = h.persist()
                 val base = full
                 if (base == null) {
@@ -60,6 +63,7 @@ class LocalHeddleDeltaPropertyTest {
                 }
                 val at = "seed $seed step $step"
                 val restored = verify(h, base, at)
+                earlier?.let { refuseAgainst(h, base, it, at) }
                 run.step(r, mirror = restored to at)
             }
             verify(h, checkNotNull(full), "seed $seed end")
@@ -82,7 +86,28 @@ class LocalHeddleDeltaPropertyTest {
             { assertTrue(tally.capacity >= 100, "points whose capacity moved ${tally.capacity}") },
             { assertTrue(tally.picksCompared >= 500, "real picks compared on a restored engine ${tally.picksCompared}") },
             { assertTrue(tally.callsCompared >= 2_000, "calls compared on a restored engine ${tally.callsCompared}") },
+            { assertTrue(tally.mismatchesRefused >= 2_000, "deltas refused against an earlier full copy ${tally.mismatchesRefused}") },
         )
+    }
+
+    /**
+     * The delta taken against [full], applied to [other], an earlier full copy of the same engine,
+     * is refused whenever the two differ: as an exception from [LocalHeddleDelta.applyTo], and as
+     * [RestoreResult.Corrupt] from [LocalHeddle.decodeDelta].
+     */
+    private fun refuseAgainst(h: LocalHeddle, full: LocalHeddleSnapshot, other: LocalHeddleSnapshot, at: String) {
+        if (other == full) return
+        val delta = h.persistSince(full)
+        val thrown = try {
+            delta.applyTo(other)
+            null
+        } catch (refused: IllegalArgumentException) {
+            refused
+        }
+        if (thrown == null) fail("a delta applied to an earlier full copy was not refused at $at")
+        val out = LocalHeddle.decodeDelta(other, Json.encodeToString(LocalHeddleDelta.serializer(), delta), Json)
+        if (out !is RestoreResult.Corrupt || "another full copy" !in out.reason) fail("decodeDelta onto an earlier full copy gave $out at $at")
+        tally.mismatchesRefused++
     }
 
     /**
@@ -252,11 +277,12 @@ class LocalHeddleDeltaPropertyTest {
         var capacity = 0
         var picksCompared = 0
         var callsCompared = 0
+        var mismatchesRefused = 0
 
         override fun toString(): String =
             "histories=$histories checked=$checked nonEmpty=$nonEmpty ledger=$ledger memory=$memory " +
                 "leasesAdded=$leasesAdded leasesChanged=$leasesChanged leasesClosed=$leasesClosed topology=$topology " +
-                "forgotten=$forgotten removedKeys=$removedKeys capacity=$capacity picksCompared=$picksCompared callsCompared=$callsCompared"
+                "forgotten=$forgotten removedKeys=$removedKeys capacity=$capacity picksCompared=$picksCompared callsCompared=$callsCompared mismatchesRefused=$mismatchesRefused"
     }
 
     /**
