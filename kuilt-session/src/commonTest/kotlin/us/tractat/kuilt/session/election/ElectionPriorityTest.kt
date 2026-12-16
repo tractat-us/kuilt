@@ -18,6 +18,7 @@ import us.tractat.kuilt.identity.RevocationList
 import us.tractat.kuilt.identity.test.fakeKeyStore
 import us.tractat.kuilt.identity.test.fakePersonaCache
 import us.tractat.kuilt.session.ActAs
+import us.tractat.kuilt.session.SeamReader
 import us.tractat.kuilt.session.SeamRoomFactory
 import us.tractat.kuilt.session.SessionRole
 import us.tractat.kuilt.session.admit.AdmissionPolicy
@@ -319,7 +320,7 @@ class ElectionPriorityTest {
 
     private fun TestScope.lobbyOver(seam: Seam, priority: Int) =
         SeamElectionLobby(
-            seam = seam,
+            reader = SeamReader(seam),
             factory = SeamRoomFactory(InMemoryLoom(), backgroundScope, clock, fakeKeyStore(90), actAs = { ActAs.Device }, deviceId = { "device" }),
             scope = backgroundScope,
             clock = clock,

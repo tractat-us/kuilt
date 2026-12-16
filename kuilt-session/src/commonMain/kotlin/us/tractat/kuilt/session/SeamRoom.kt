@@ -1327,7 +1327,7 @@ internal class SeamRoom(
 
     /**
      * Guards every mutation of the plain membership state:
-     * `admittedById`, `_roster`, `_rosterPeers`, `closed`, `hostLost`, `hostPeerId`, `incomingCollectJob`,
+     * `admittedById`, `_roster`, `_rosterPeers`, `closed`, `hostLost`, `hostPeerId`,
      * `detectors`, `channelViews`, `admitLanes`, `relayLanes`, `episodeDetectedAtMs` — and, shared with
      * [JoinerResumeMachine] (which is handed this same instance), the joiner-side resume state.
      *
@@ -1488,7 +1488,7 @@ internal class SeamRoom(
 
     /**
      * Roster-first read (mirroring `GameSession.attestedPrincipals`): when the underlying [seam]
-     * carries a [PrincipalRoster] (the mux-hub `RoomHubSeam`), expose its live map; otherwise a
+     * carries a [us.tractat.kuilt.core.PrincipalRoster] (the mux-hub `RoomHubSeam`), expose its live map; otherwise a
      * constant empty roster (the 2-peer relay path surfaces principals via [Member.principal]).
      */
     override val attestedPrincipals: StateFlow<Map<PeerId, Principal>>

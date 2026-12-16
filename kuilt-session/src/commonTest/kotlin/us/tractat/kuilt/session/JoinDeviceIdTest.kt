@@ -123,7 +123,7 @@ class JoinDeviceIdTest {
         // Two devices, two factories, two lobbies over one mesh. `electLobby` weaves `New` on every
         // peer, which a flat InMemoryLoom refuses twice, so the second peer weaves `Existing`.
         fun lobby(seam: Seam, device: Int) = SeamElectionLobby(
-            seam = seam,
+            reader = SeamReader(seam),
             factory = factory(loom, device, ids.getValue(device)),
             scope = backgroundScope,
             clock = clock,
@@ -168,7 +168,7 @@ class JoinDeviceIdTest {
         val stores = mapOf(10 to fakeKeyStore(10), 11 to fakeKeyStore(11))
         val ids = mapOf(10 to CountingId("before-wipe"), 11 to CountingId("before-wipe"))
         fun lobby(seam: Seam, device: Int) = SeamElectionLobby(
-            seam = seam,
+            reader = SeamReader(seam),
             factory = SeamRoomFactory(loom, backgroundScope, clock, stores.getValue(device), actAs = { ActAs.Device }, deviceId = ids.getValue(device).provider),
             scope = backgroundScope,
             clock = clock,

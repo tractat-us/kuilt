@@ -203,7 +203,7 @@ class HostAdmissionPolicyTest {
         // `electLobby` weaves `New` on every peer, which a flat InMemoryLoom refuses twice, so the
         // second peer weaves `Existing`.
         fun lobby(seam: Seam, device: Int) = SeamElectionLobby(
-            seam = seam,
+            reader = SeamReader(seam),
             factory = SeamRoomFactory(loom, backgroundScope, clock, stores[device], actAs = { ActAs.Device }, deviceId = { "test-device" }),
             scope = backgroundScope,
             clock = clock,

@@ -21,6 +21,7 @@ import us.tractat.kuilt.identity.RevocationList
 import us.tractat.kuilt.identity.test.fakeKeyStore
 import us.tractat.kuilt.identity.test.fakePersonaCache
 import us.tractat.kuilt.session.ActAs
+import us.tractat.kuilt.session.SeamReader
 import us.tractat.kuilt.session.SeamRoomFactory
 import us.tractat.kuilt.session.admit.AdmissionPolicy
 import us.tractat.kuilt.session.admit.HostAdmission
@@ -77,7 +78,7 @@ class FirstFreezeDroppedTest {
 
     private fun lobby(seam: Seam, loom: InMemoryLoom, scope: CoroutineScope) =
         SeamElectionLobby(
-            seam = seam, factory = factory(loom, scope), scope = scope,
+            reader = SeamReader(seam), factory = factory(loom, scope), scope = scope,
             clock = { Instant.fromEpochMilliseconds(0L) }, roomKey = null,
             actAs = ActAs.Device, priority = 0,
         )

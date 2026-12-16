@@ -43,6 +43,7 @@ import us.tractat.kuilt.liveness.HeartbeatPartitionDetector
 import us.tractat.kuilt.session.ActAs
 import us.tractat.kuilt.session.MembershipEvent
 import us.tractat.kuilt.session.Room
+import us.tractat.kuilt.session.SeamReader
 import us.tractat.kuilt.session.SeamRoomFactory
 import us.tractat.kuilt.session.admit.AdmissionPolicy
 import us.tractat.kuilt.session.admit.AdmitMessage
@@ -484,7 +485,7 @@ class AdoptionHandoverTest {
     /** [clock] must follow virtual time: the lobby's heartbeat detectors read it, and one that stands still never gives up. */
     private fun lobby(seam: Seam, loom: InMemoryLoom, scope: CoroutineScope, keys: DeviceKeyStore, clock: () -> Instant): ElectionLobby =
         SeamElectionLobby(
-            seam = seam,
+            reader = SeamReader(seam),
             factory = SeamRoomFactory(
                 loom, scope, clock = clock, deviceKeyStore = keys, actAs = { ActAs.Device }, deviceId = { "test-device" },
             ),

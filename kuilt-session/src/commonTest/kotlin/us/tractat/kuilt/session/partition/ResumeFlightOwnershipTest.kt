@@ -22,6 +22,7 @@ import us.tractat.kuilt.core.SeamState
 import us.tractat.kuilt.core.Swatch
 import us.tractat.kuilt.liveness.HeartbeatConfig
 import us.tractat.kuilt.session.FailureReason
+import us.tractat.kuilt.session.SendOnlySeam
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import us.tractat.kuilt.test.assertAll
 import kotlin.test.Test
@@ -134,7 +135,7 @@ class ResumeFlightOwnershipTest {
         runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
             val seam = FlightSeam(joinerId, hostId, hostListed = false).also { it.heal() }
             val machine = JoinerResumeMachine(
-                seam = seam,
+                seam = SendOnlySeam(seam),
                 scope = backgroundScope,
                 clock = { Instant.fromEpochMilliseconds(testScheduler.currentTime) },
                 heartbeatConfig = config,
@@ -207,15 +208,16 @@ class ResumeFlightOwnershipTest {
         val seam = FlightSeam(joinerId, hostId)
         val host = FlightResumeHost(hostId)
         var reweaves = 0
+        val sendOnly = SendOnlySeam(seam)
         val machine = JoinerResumeMachine(
-            seam = seam,
+            seam = sendOnly,
             scope = backgroundScope,
             clock = { Instant.fromEpochMilliseconds(testScheduler.currentTime) },
             heartbeatConfig = config,
             reweave = {
                 reweaves++
                 seam.heal()
-                seam
+                sendOnly
             },
             lock = ReentrantLock(),
             host = host,
@@ -237,7 +239,7 @@ private class FlightResumeHost(private val hostPeer: PeerId) : JoinerResumeHost 
     override fun restoreHostDetector(hostId: PeerId) {
         restored++
     }
-    override fun restartIncomingCollect() = Unit
+    override fun readHealedStream() = Unit
     override fun onReconnectStarted(hostId: PeerId, at: Instant, windowDeadline: Instant) = Unit
     override fun prepareReHello(): ByteArray = byteArrayOf(1)
     override fun forgetLatestHello() {}

@@ -148,7 +148,7 @@ class PersonaDeviceIdTest {
             val p = peers.getValue(device)
             val acting = ActAs.Persona(p.persona, p.personas)
             return SeamElectionLobby(
-                seam = seam,
+                reader = SeamReader(seam),
                 factory = joining(loom, p.store, { acting }, id),
                 scope = backgroundScope,
                 clock = clock,
