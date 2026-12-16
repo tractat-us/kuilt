@@ -29,8 +29,9 @@ The admission handshake and the device proof have their own ProVerif models, in
 signing recovery statements, in
 [the last section](#a-passkey-signing-recovery-statements-proverif).
 
-One model here is not about personas: a TLA+ model of how a replicator publishes its state to
-collectors without holding a lock (#4128), in [`publish/`](publish/README.md).
+Two models here are not about personas. A TLA+ model of how a replicator publishes its state to
+collectors without holding a lock (#4128) is in [`publish/`](publish/README.md). A TLA+ model of how a
+lobby elects a host and hands over to its room (#4335) is in [`election/`](election/README.md).
 
 ## Running it
 
