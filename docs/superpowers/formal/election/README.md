@@ -183,8 +183,9 @@ answering. #4334 has neither, because its lobby answers pings until the broadcas
 5. Peer 3 reads peer 1's `Commit` and broadcasts its `Hello`, which reaches both. Both rooms challenge it,
    it answers both, and both admit it.
 
-In the one reader's trace, the `Hello` reaches peer 2 while it is still a lobby, and is held for the room. With swapped readers it has to land later, after peer 2's lobby has stopped reading. So #4334 does
-not cause this, but it widens the window.
+In the one reader's trace, the `Hello` reaches peer 2 while it is still a lobby, and is held for the room.
+With swapped readers it has to land later, after peer 2's lobby has stopped reading. So #4334 does not
+cause this, but it widens the window.
 
 **An acknowledgement is a promise a member can make twice.** `host-election-design.md` says a decided
 round proves that every member had the same host *when it acknowledged*. That is true, and it is not enough.
