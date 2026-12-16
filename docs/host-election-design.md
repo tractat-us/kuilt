@@ -132,7 +132,11 @@ pre-adopt — parallel to `AdmitMessage`, distinct prefix so the two never colli
    (a seam tear, a roster drained to `{self}`, a member's heartbeat lost), or by being cancelled. A
    member whose lobby is open with nothing waiting in it causes none of those, so `start` has no
    overall bound; an app that wants one sets its own and re-enables Start itself.
-4. On unanimous ack: broadcast `Commit(self, epoch)`; `adopt(seam, role = Host, roomKey)`; return Room.
+4. On unanimous ack: `adopt(seam, role = Host, roomKey)`, then broadcast `Commit(self, epoch)`; return
+   Room. The room opens first, because a member answers `Commit` with the only `Hello` it ever sends
+   (#4331; see *Adopt once* below). If the room cannot open, no `Commit` goes out, the lobby reads its
+   seam again and `start` throws. If `start` is cancelled during the broadcast, it closes the room,
+   which nobody else holds.
 
 **Member (`awaitRoom`)**
 1. Await `Freeze(hostId, roster, epoch)` where `hostId == host.value` **and** `self ∈ roster`
@@ -175,13 +179,20 @@ lobby. A wrong freeze ends in a player-drop-and-retry, never an unhealable split
 
 ## Adopt once, at Commit — the seam handover
 
-At `Commit`, the lobby **stops its own coroutines** (the election observer and the `LobbyMessage`
+Once its round is decided, the lobby **stops its own coroutines** (the election observer and the `LobbyMessage`
 collector on `seam.incoming`) *before* calling `adopt`, then hands the seam to the new `SeamRoom`,
 which starts the single `seam.incoming` collector it is contractually allowed (ADR-034, single-collection).
 Serialised so exactly one collector is ever live. The `SeamRoom` now owns the seam for the game's
 lifetime — `leave()` → `seam.close()` is correct here (unlike the rebuild design, the seam is handed
 over exactly once and never shared with a successor). The lobby's `leave()` closes the seam **only if
 no Room has adopted it**.
+
+**The handover is finished before anything that invites an answer is sent.** A frame that arrives while
+nobody reads waits in the seam, but a frame the lobby's reader takes, or is holding when it is cancelled,
+is gone. So the host adopts and then sends `Commit`, and a member adopts and then sends `Hello`. Each
+answer, the `Hello` and then the `Challenge`, can only arrive once the room is the reader, or while it is
+about to be. A host that sent `Commit` first lost the `Hello` of a fast member, whose admission then
+timed out (#4331).
 
 ## Loose ends the review flagged (design-level resolutions)
 

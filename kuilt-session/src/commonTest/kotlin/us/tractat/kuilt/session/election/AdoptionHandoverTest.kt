@@ -5,6 +5,9 @@ package us.tractat.kuilt.session.election
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Delay
+import kotlinx.coroutines.InternalCoroutinesApi
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.Runnable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
@@ -17,9 +20,11 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.plus
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestDispatcher
 import kotlinx.coroutines.test.TestScope
-import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
 import us.tractat.kuilt.core.InMemoryLoom
 import us.tractat.kuilt.core.InMemoryTag
 import us.tractat.kuilt.core.Pattern
@@ -128,7 +133,7 @@ class AdoptionHandoverTest {
         val memberOutcome = async { rig.memberLobby.awaitRoom(memberName = "Member") }
 
         assertFailsWith<KeyStoreDown> { rig.hostLobby.start(memberName = "Host", admission = openHost()) }
-        runCurrent()
+        advanceTimeBy(SETTLED)
         val commitsAfterFailure = rig.host.commitsSent
         val readersAfterFailure = rig.host.readers
         val hostRoom = rig.hostLobby.start(memberName = "Host", admission = openHost())
@@ -151,7 +156,7 @@ class AdoptionHandoverTest {
         assertFailsWith<KeyStoreDown> { rig.hostLobby.start(memberName = "Host", admission = openHost()) }
 
         rig.hostLobby.leave()
-        runCurrent()
+        advanceTimeBy(SETTLED)
 
         assertAll(
             { assertIs<SeamState.Torn>(rig.host.state.value, "leave closes a seam no room owns") },
@@ -175,7 +180,7 @@ class AdoptionHandoverTest {
 
         starting.cancelAndJoin()
         rig.hostLobby.leave()
-        runCurrent()
+        advanceTimeBy(SETTLED)
 
         assertAll(
             { assertIs<SeamState.Torn>(rig.host.state.value, "the seam is closed") },
@@ -271,8 +276,14 @@ class AdoptionHandoverTest {
 
         /** Enough virtual time for everything already runnable to run. */
         val TURN = 1.milliseconds
+
+        /** Long enough for a stopped reader to end and for one waiting on it to begin. */
+        val SETTLED = STOPPING * 2
     }
 }
+
+/** How long a [HandoverSeam] reading takes to end once it is told to. */
+private val STOPPING = 1.milliseconds
 
 /**
  * A seam that says which reading of [incoming], counted from 1, took each `Hello` and `Challenge`, and
@@ -288,7 +299,10 @@ private class HandoverSeam(private val inner: Seam) : Seam by inner {
     var commitsSent = 0
         private set
 
-    /** How many readings of [incoming] are under way: one at most, by the [Seam] contract. */
+    /**
+     * How many readings of [incoming] are under way: one at most, by the [Seam] contract. A reading takes
+     * [STOPPING] to end, as one busy with a frame does, so a second that does not wait for it is caught.
+     */
     var readers = 0
         private set
     private var readings = 0
@@ -307,6 +321,7 @@ private class HandoverSeam(private val inner: Seam) : Seam by inner {
                 emit(frame)
             }
         } finally {
+            withContext(NonCancellable) { delay(STOPPING) }
             readers--
         }
     }
@@ -326,8 +341,12 @@ private class HandoverSeam(private val inner: Seam) : Seam by inner {
     }
 }
 
-/** Passes work to [inner], except between [hold] and [release], when it keeps it in order. */
-private class HeldDispatcher(private val inner: CoroutineDispatcher) : CoroutineDispatcher() {
+/**
+ * Passes work to [inner], except between [hold] and [release], when it keeps it in order. It is a [Delay]
+ * as [inner] is: a dispatcher that is not one sends every `delay` on it to the real clock.
+ */
+@OptIn(InternalCoroutinesApi::class)
+private class HeldDispatcher(private val inner: TestDispatcher) : CoroutineDispatcher(), Delay by inner {
     private var held: MutableList<Pair<CoroutineContext, Runnable>>? = null
     var holds = 0
         private set

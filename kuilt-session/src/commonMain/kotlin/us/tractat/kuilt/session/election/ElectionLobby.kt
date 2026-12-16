@@ -174,6 +174,10 @@ public interface ElectionLobby {
      * this peer's pings and never acknowledges, so this keeps retrying until that member calls [leave],
      * goes silent, or this call is cancelled. An app that wants a limit sets its own.
      *
+     * The room is open before the members are told to join it, so if it cannot open, this throws with
+     * nothing sent, and the lobby can be started again or left. Cancelling this once the members are
+     * being told closes the seam with the room, since nobody else holds it.
+     *
      * [admission] decides who the adopted room lets in, as it does for
      * [us.tractat.kuilt.session.RoomFactory.host]. It is asked here, on the call only the elected host
      * makes, so a member waiting in [awaitRoom] never supplies a policy it would not use.
