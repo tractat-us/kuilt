@@ -55,6 +55,11 @@ room opens, a joiner can only have said `Hello`, or `Hello` and then `Goodbye`, 
 the one that still holds. A sender can't push out another's `Hello`, and a full queue can't stall the
 election, because there is no queue to fill.
 
+**A held frame goes when its sender leaves, and strangers are capped.** A frame can arrive before its
+sender shows up in `Seam.peers`, so the reader holds frames from senders it has not seen there yet. It
+keeps at most 64 such senders and lets the oldest go first. A sender in the roster is never pushed out,
+and its frame is forgotten when it leaves.
+
 **Opening the room is one step.** Under the reader's lock, the held frames go to the room in the order
 they arrived, and the room becomes the place new frames go. A frame being sorted at that moment goes to
 one side or the other, never to neither.
@@ -89,7 +94,4 @@ describes the design above.
 
 ## Open
 
-- **When may a held frame be forgotten?** A frame can arrive before its sender shows up in `Seam.peers`,
-  so the roster can't be the test for keeping one. The proposal is to forget a sender when it leaves the
-  roster, and to cap the number of senders held. The cap's size is not chosen (#4334).
 - **What should a second collector of a raw seam do?** That is wider than sessions: #2741 and #3096.
