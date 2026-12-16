@@ -456,7 +456,7 @@ Heal(p, q) ==
 Notice(p, q) ==
     /\ p # q
     /\ p \notin closed
-    /\ q \in view[p] # Up(p, q)
+    /\ (q \in view[p]) # Up(p, q)
     /\ view' = [view EXCEPT ![p] = IF Up(p, q) THEN @ \cup {q} ELSE @ \ {q}]
     /\ held' = IF Up(p, q) THEN held ELSE [held EXCEPT ![p][q] = NoFrame]
     /\ UNCHANGED << phase, closed, links, wasCut, net, reader, hand, round, epoch, roster, acks,
