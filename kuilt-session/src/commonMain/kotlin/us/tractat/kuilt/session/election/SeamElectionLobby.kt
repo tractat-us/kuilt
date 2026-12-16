@@ -71,13 +71,12 @@ private class PromotedToHostSignal(val roster: Set<PeerId>) :
  * [Seam]-backed [ElectionLobby]. Owns the woven mesh [seam] until a [Room] adopts it.
  *
  * [reader] is the seam's one collector, for the lobby's life and the room's after it (#4334). It gives
- * this lobby every frame until the room opens ([receive]): [LobbyMessage]s are republished on
- * [lobbyMessages] for [start] to consume, and each host's newest round frame is latched in [hostRounds]
- * for [awaitRoom]. An admission frame that lands meanwhile is held by [reader] for the room, so adopting
- * stops and starts no collector, and a room that fails to open leaves this lobby reading as before.
+ * this lobby every frame until [retire] ([receive]): [LobbyMessage]s are republished on [lobbyMessages] for
+ * [start] to consume, and each host's newest round frame is latched in [hostRounds] for [awaitRoom].
+ * Adopting stops and starts no collector, so a room that fails to open leaves this lobby reading as before.
  *
- * **The host still opens its room before it broadcasts `Commit`** ([commitTo]), so a `Commit` always
- * invites a member into a room that exists (#4331).
+ * **The host opens its room before it broadcasts `Commit`** ([commitTo]), so a `Commit` always invites a
+ * member into a room that is there to hear its `Hello` (#4331).
  *
  * This lobby answers every heartbeat ping (see [answerPing]), so a peer's detector reads it as alive for
  * as long as it is, whichever role it is in and however long its user takes to act. It goes on after the
@@ -208,7 +207,7 @@ internal class SeamElectionLobby(
         reader.readFor(::receive)
     }
 
-    /** Take one frame [reader] read for this lobby: any frame before the room opens, then heartbeats alone. */
+    /** Take one frame [reader] read for this lobby: every frame, until [retire]. */
     private suspend fun receive(swatch: Swatch) {
         rawIncoming.emit(swatch)
         val sender = swatch.sender ?: return
@@ -331,7 +330,7 @@ internal class SeamElectionLobby(
         val role = AdoptRole.Host(admission)
         return try {
             // The freeze round runs INSIDE guardElection (collapse-abortable); adoption runs OUTSIDE it
-            // (finding #1) so a collapse signal cannot cancel adoptRoom mid-commit and wedge the lobby.
+            // (finding #1) so a collapse signal cannot cancel the adoption mid-commit and wedge the lobby.
             // Host monitors the current members (roster - self) for the silent-but-present collapse (#1480).
             val agreed = guardElection(collapseSignals = listOf(membersLostSignal())) {
                 runHostElection(role)
@@ -510,7 +509,7 @@ internal class SeamElectionLobby(
                 runMemberElection()
             }
             // Adoption OUTSIDE guardElection (finding #1): once the Commit is received the race is over,
-            // so the became-host/tear collapse signals can no longer cancel adoptRoom mid-commit.
+            // so the became-host/tear collapse signals can no longer cancel the adoption mid-commit.
             ElectionOutcome.Adopted(
                 adoptOnceDecided { reweave ->
                     factory.adoptJoiner(reader, memberName = memberName, roomKey = roomKey, reweave = reweave, joining = joining)
@@ -808,42 +807,35 @@ internal class SeamElectionLobby(
 
     /**
      * Adopt the seam through [adopt] once the election is decided: for the host when every member has
-     * acknowledged, for a member when it has read the `Commit`. Run OUTSIDE [guardElection], whose
-     * watchers are cancelled by now, so no collapse signal can cancel an adoption half way (finding #1).
-     * A tear that latched *before* we adopt is surfaced as a clean retryable [LobbyTornException]; a tear
-     * *during* the adoption is handled by the room's own `runTornWatcher` (a born-dead room).
-     */
-    private suspend fun adoptOnceDecided(adopt: suspend (reweave: suspend () -> SendOnlySeam) -> Room): Room {
-        (seam.state.value as? SeamState.Torn)?.let { throw LobbyTornException(it.reason) }
-        return adoptRoom(adopt)
-    }
-
-    /**
-     * Adopt the seam through [adopt], in the role the caller chose (the host with its admission, a member
-     * with the device id it read). The room takes over [reader] when it opens. Adopts at most once.
+     * acknowledged, for a member when it has read the `Commit`. Adopts at most once, and [reader] delivers
+     * to the room from the moment [adopt] returns it.
+     *
+     * Run OUTSIDE [guardElection], whose watchers are cancelled by now, so no collapse signal can cancel an
+     * adoption half way (finding #1). A tear that latched *before* we adopt is surfaced as a clean retryable
+     * [LobbyTornException]; a tear *during* the adoption is handled by the room's own `runTornWatcher` (a
+     * born-dead room).
      *
      * If the caller is cancelled first, or [adopt] throws, nothing has changed hands: this lobby goes on
      * receiving and answering, [leave] still closes the seam, and [start] can be called again.
      */
-    private suspend fun adoptRoom(adopt: suspend (reweave: suspend () -> SendOnlySeam) -> Room): Room =
-        adoptMutex.withLock {
+    private suspend fun adoptOnceDecided(adopt: suspend (reweave: suspend () -> SendOnlySeam) -> Room): Room {
+        (seam.state.value as? SeamState.Torn)?.let { throw LobbyTornException(it.reason) }
+        return adoptMutex.withLock {
             check(!adopted) { "lobby already adopted a room" }
-            openRoom(adopt).also { adopted = true }
+            // reweave = { seam }: the adopted mesh seam self-heals in place — a fabric that re-forms
+            // Woven→Weaving→Woven on a peer drop (and redials) rather than latching Torn. Returning the
+            // SAME seam lets a joiner's host-link tear run the resume path (wait for Woven, re-present
+            // the token) instead of dying on the immediate-terminal branch (#1618).
+            //
+            // This is the recovery half of #1618 Track A. On the phone that LOST its path, Track A
+            // drives every live connection to PathLost, the #1478 grace expires, NwSeam evicts the host
+            // from `peers`, and the detector reports TransportClosed — the one reason SeamRoom routes to
+            // attemptReconnect. Without a reweave that lane ends at HostLost(Unrecoverable) with no
+            // WindowOpened; with it, a path that returns inside the window resumes the same room instead
+            // of collapsing it and forcing a re-election. A tear past the window still ends terminal.
+            adopt { seam }.also { adopted = true }
         }
-
-    private suspend fun openRoom(adopt: suspend (reweave: suspend () -> SendOnlySeam) -> Room): Room =
-        // reweave = { seam }: the adopted mesh seam self-heals in place — a fabric that re-forms
-        // Woven→Weaving→Woven on a peer drop (and redials) rather than latching Torn. Returning the
-        // SAME seam lets a joiner's host-link tear run the resume path (wait for Woven, re-present
-        // the token) instead of dying on the immediate-terminal branch (#1618).
-        //
-        // This is the recovery half of #1618 Track A. On the phone that LOST its path, Track A
-        // drives every live connection to PathLost, the #1478 grace expires, NwSeam evicts the host
-        // from `peers`, and the detector reports TransportClosed — the one reason SeamRoom routes to
-        // attemptReconnect. Without a reweave that lane ends at HostLost(Unrecoverable) with no
-        // WindowOpened; with it, a path that returns inside the window resumes the same room instead
-        // of collapsing it and forcing a re-election. A tear past the window still ends terminal.
-        adopt { seam }
+    }
 
     private companion object {
         private val PONG = HeartbeatPartitionDetector.PONG_PREFIX.encodeToByteArray()

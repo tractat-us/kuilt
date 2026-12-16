@@ -958,7 +958,7 @@ private const val UNSUPPORTED_ALGORITHM = "unsupported-algorithm: a persona stat
  *
  * Additionally, a [HeartbeatPartitionDetector] is launched per admitted peer when the
  * admit handshake completes. The detector subscribes to [rawIncoming] (filtered by sender)
- * so it processes heartbeat ping/pong frames independently of the main loop.
+ * so it processes heartbeat ping/pong frames independently of [receive].
  *
  * Partition event semantics by role:
  * - **Joiner**: a host transport close (transport `Torn`, or a heartbeat `TransportClosed`)
@@ -1597,7 +1597,7 @@ internal class SeamRoom(
     private val memberInboxes = HashMap<PeerId, MemberInbox>()
 
     /**
-     * Broadcast bus for raw incoming [Swatch]es. The main loop fans every received
+     * Broadcast bus for raw incoming [Swatch]es. [receive] fans every received
      * swatch here so per-peer [HeartbeatPartitionDetector] instances can subscribe
      * independently without contending for the [Seam.incoming] channel.
      *
@@ -1821,7 +1821,7 @@ internal class SeamRoom(
      * [reconnectController].
      *
      * The machine shares this room's [lock] (see the [lock] KDoc) and drives room-side
-     * effects — detector silence/restore, incoming-collect restart, membership events,
+     * effects — detector silence/restore, reading the healed stream, membership events,
      * host-lost teardown — through the [JoinerResumeHost] callbacks below, each of which
      * takes the (reentrant) lock itself.
      */
@@ -2217,8 +2217,8 @@ internal class SeamRoom(
                 // A freeze-round tail frame that crossed the adopt boundary (#1439): on a mesh with no
                 // total delivery order, a peer's broadcast FreezeAck (or a late Reopen) can arrive after
                 // this peer received Commit and adopted. Drop it — without this it would fall through to
-                // [routeApplicationFrame] and surface as a bogus application [RoomFrame]. The lobby is
-                // given nothing but heartbeats once this room is open, so nothing else consumes it.
+                // [routeApplicationFrame] and surface as a bogus application [RoomFrame]. On a host
+                // whose `Commit` is still going out the lobby is given it too.
             }
             // Fires BEFORE the `isAdmittedPeer` arm below, so it inherits none of that arm's
             // gating — which is precisely why [handleRelayFrame] carries its own admission check.
@@ -4659,8 +4659,8 @@ internal class SeamRoom(
             }
             is KeyAdmission.WelcomeVerdict.Accepted -> lock.withLock {
                 // Taken once: a later copy is refused above, before it is read. Checked again here, at
-                // the write: a collector restarted while this one verified can re-deliver the same
-                // Welcome to a check of its own, and a newer challenge can have replaced the record.
+                // the write, because the lock was let go for the check: a newer challenge can have
+                // replaced the record meanwhile.
                 if (answered.welcomed || answeredChallenges[sender] !== answered) return@withLock false
                 answered.welcomed = true
                 val persona = verdict.hostPersona
