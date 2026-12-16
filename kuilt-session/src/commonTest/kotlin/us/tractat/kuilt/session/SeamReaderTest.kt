@@ -115,14 +115,14 @@ class SeamReaderTest {
     }
 
     @Test
-    fun `a stuck delivery on a link that healed in place costs that one frame`() = runTest {
+    fun `each stuck delivery on a link that healed in place costs that one frame`() = runTest {
         val rig = rig()
         rig.open()
         rig.beforeRoomTakes = { if (it == "stuck") awaitCancellation() }
-        rig.hears("1", "stuck", "2", "3")
+        rig.hears("1", "stuck", "2", "stuck", "3")
 
         rig.resumes()
-        advanceTimeBy(LIMIT + 1.seconds)
+        advanceTimeBy(LIMIT * 2 + 1.seconds)
 
         assertEquals(listOf("1", "2", "3"), rig.room)
     }
