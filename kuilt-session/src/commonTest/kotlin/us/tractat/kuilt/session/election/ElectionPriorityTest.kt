@@ -320,7 +320,7 @@ class ElectionPriorityTest {
 
     private fun TestScope.lobbyOver(seam: Seam, priority: Int) =
         SeamElectionLobby(
-            reader = SeamReader(seam),
+            reader = SeamReader(seam, backgroundScope),
             factory = SeamRoomFactory(InMemoryLoom(), backgroundScope, clock, fakeKeyStore(90), actAs = { ActAs.Device }, deviceId = { "device" }),
             scope = backgroundScope,
             clock = clock,

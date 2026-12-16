@@ -78,7 +78,7 @@ class FirstFreezeDroppedTest {
 
     private fun lobby(seam: Seam, loom: InMemoryLoom, scope: CoroutineScope) =
         SeamElectionLobby(
-            reader = SeamReader(seam), factory = factory(loom, scope), scope = scope,
+            reader = SeamReader(seam, scope), factory = factory(loom, scope), scope = scope,
             clock = { Instant.fromEpochMilliseconds(0L) }, roomKey = null,
             actAs = ActAs.Device, priority = 0,
         )

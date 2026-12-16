@@ -374,7 +374,7 @@ public class SeamRoomFactory(
         roomKey: String? = null,
         reweave: (suspend () -> Seam)? = null,
     ): Room {
-        val reader = SeamReader(seam)
+        val reader = SeamReader(seam, scope)
         val healed = reweave?.let { weave -> suspend { reader.seam.viewOf(weave()) } }
         return when (role) {
             is AdoptRole.Host -> rooms.adoptHost(reader, role, memberName, roomKey, healed, rooms.hostingDevice(role, actAs()))
@@ -423,7 +423,7 @@ public class SeamRoomFactory(
         // joiner too old to read that id (a device-acting peer chooses none and weaves as before).
         val seam = loom.weave(Rendezvous.New(pattern, PeerIdDerivation.of(acting, pattern, loom, instance)?.let(OldJoinerRefusal::hostAs)))
         return SeamElectionLobby(
-            reader = SeamReader(seam),
+            reader = SeamReader(seam, scope),
             factory = this,
             scope = scope,
             clock = clock,
@@ -725,7 +725,7 @@ private class SeamRooms(
         val seam = loom.weave(Rendezvous.New(pattern, chosen?.let(OldJoinerRefusal::hostAs)))
         val resolvedRoomId = roomId ?: mintRoomId(seam.selfId)
         return SeamRoom(
-            reader = SeamReader(seam),
+            reader = SeamReader(seam, scope),
             role = SessionRole.Host,
             admission = admission,
             // This peer's own roster name. Null → peer-id-derived (see SeamRoom.resolvedMemberName).
@@ -764,7 +764,7 @@ private class SeamRooms(
      */
     suspend fun join(tag: Tag, memberName: String?, joining: JoiningDevice, selfId: PeerId?): Room {
         val rendezvous = Rendezvous.Existing(tag, selfId)
-        val reader = SeamReader(loom.weave(rendezvous))
+        val reader = SeamReader(loom.weave(rendezvous), scope)
         return SeamRoom(
             reader = reader,
             role = SessionRole.Joiner,
@@ -941,8 +941,8 @@ private const val UNSUPPORTED_ALGORITHM = "unsupported-algorithm: a persona stat
  * the mutable [roster], and [events]/[incoming] shared flows.
  *
  * Two coroutines run per room (both parented to the provided [scope]):
- * 1. **Main loop** — opens the room to its [SeamReader], the one collector of [Seam.incoming], and
- *    from then on takes every frame from it ([receive]). Handles the admit protocol
+ * 1. **Receiving** — takes every frame from its [SeamReader], the one collector of [Seam.incoming],
+ *    from [start] on ([receive]). Handles the admit protocol
  *    (Hello/Welcome), routes application frames to [incoming], filters heartbeat frames
  *    from application delivery, and fans incoming swatches out to [rawIncoming] so that
  *    per-peer [HeartbeatPartitionDetector]s can subscribe without contending for the channel.
@@ -1929,6 +1929,12 @@ internal class SeamRoom(
     // ── Lifecycle ─────────────────────────────────────────────────────────────
 
     internal fun start() {
+        // Before anything is sent, and before [start] returns: the host's lobby sends `Commit` next, and a
+        // joiner's main loop its Hello. What they invite must find this room open (#4331, #4334).
+        //
+        // The old stream gets a third of the time a resume waits for the host's answer. That answer is on
+        // the new stream, so this leaves most of the wait for it, and most of the reconnect window.
+        reader.openRoom(::receive, readOut = heartbeatConfig.resumeTimeout / 3)
         // No fan-out writer is launched here any more (#2048): both queues are keyed by [PeerId], so
         // a lane and its writer are created together, under [lock], by the first enqueue for that
         // recipient ([admitLaneFor] / [relayLaneFor]). The #1781 ordering guarantee does not depend on
@@ -2101,8 +2107,8 @@ internal class SeamRoom(
     // ── Main loop ──────────────────────────────────────────────────────────────
 
     /**
-     * Sends [AdmitMessage.Hello] (joiner) once the fabric is [SeamState.Woven], then opens this room to
-     * [reader], which first hands over any admission frame that landed before this (#4334).
+     * Sends [AdmitMessage.Hello] (joiner) once the fabric is [SeamState.Woven]. The room has been reading
+     * since [start], so the host's answer finds it open.
      */
     private suspend fun runMainLoop() {
         if (_role.value == SessionRole.Joiner) {
@@ -2117,7 +2123,6 @@ internal class SeamRoom(
             // Arm the admit deadline (#1178): a dropped/refused Hello must fail loudly, not hang.
             lock.withLock { admitDeadlineJob = scope.launch { watchAdmitDeadline() } }
         }
-        reader.openRoom(::receive, scope)
     }
 
     /**

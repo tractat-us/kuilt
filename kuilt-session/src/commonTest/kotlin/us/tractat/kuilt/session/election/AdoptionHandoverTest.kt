@@ -427,7 +427,7 @@ class AdoptionHandoverTest {
     /** [clock] must follow virtual time: the lobby's heartbeat detectors read it, and one that stands still never gives up. */
     private fun lobby(seam: Seam, loom: InMemoryLoom, scope: CoroutineScope, keys: DeviceKeyStore, clock: () -> Instant): ElectionLobby =
         SeamElectionLobby(
-            reader = SeamReader(seam),
+            reader = SeamReader(seam, scope),
             factory = SeamRoomFactory(
                 loom, scope, clock = clock, deviceKeyStore = keys, actAs = { ActAs.Device }, deviceId = { "test-device" },
             ),

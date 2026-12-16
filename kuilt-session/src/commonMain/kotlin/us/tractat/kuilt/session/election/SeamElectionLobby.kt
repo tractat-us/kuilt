@@ -205,7 +205,7 @@ internal class SeamElectionLobby(
     // initializing, and they use the fields above.
     init {
         lobbyScope.launch { seam.peers.collect { onRosterChange() } }
-        reader.readFor(::receive, scope)
+        reader.readFor(::receive)
     }
 
     /** Take one frame [reader] read for this lobby: any frame before the room opens, then heartbeats alone. */

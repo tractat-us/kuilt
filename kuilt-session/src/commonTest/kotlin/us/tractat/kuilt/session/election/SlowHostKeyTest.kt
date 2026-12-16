@@ -191,7 +191,7 @@ class SlowHostKeyTest {
     private fun TestScope.lobby(seam: Seam, loom: InMemoryLoom, keys: DeviceKeyStore): ElectionLobby {
         val clock = { Instant.fromEpochMilliseconds(currentTime) }
         return SeamElectionLobby(
-            reader = SeamReader(seam),
+            reader = SeamReader(seam, backgroundScope),
             factory = SeamRoomFactory(
                 loom, backgroundScope, clock = clock, deviceKeyStore = keys, actAs = { ActAs.Device }, deviceId = { "test-device" },
             ),

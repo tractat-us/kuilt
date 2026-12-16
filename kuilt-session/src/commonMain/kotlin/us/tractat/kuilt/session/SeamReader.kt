@@ -1,19 +1,21 @@
 package us.tractat.kuilt.session
 
-import kotlinx.coroutines.CompletableDeferred
+import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.getAndUpdate
 import kotlinx.coroutines.flow.update
-import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.coroutines.launch
-import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Seam
+import us.tractat.kuilt.core.SeamState
 import us.tractat.kuilt.core.Swatch
-import us.tractat.kuilt.liveness.HeartbeatPartitionDetector
+import kotlin.time.Duration
+
+private val logger = KotlinLogging.logger("us.tractat.kuilt.session.SeamReader")
 
 /** Where a [SeamReader] delivers: the lobby, or the room. Called by one coroutine at a time. */
 internal fun interface FrameTarget {
@@ -23,75 +25,57 @@ internal fun interface FrameTarget {
 /**
  * The one collector of a seam's [Seam.incoming], for as long as a session holds that seam: what changes
  * is where it delivers, so no frame falls between two readers (#4334). The lobby and the room use the
- * seam through [seam], which cannot be read.
+ * seam through [seam], which cannot be read. It reads on [scope], from the first of [readFor] and
+ * [openRoom].
  *
- * Before [openRoom] a frame goes to the lobby, if there is one, and an admission frame is also held for
- * the room ([HeldAdmissions]). From [openRoom] on, every frame goes to the room.
+ * **Two switches, and neither looks at the other.** The lobby is given every frame from [readFor] until
+ * [dismissLobby], and the room every frame from [openRoom]. Each ignores what is not for it. The two
+ * overlap while a host's `Commit` is going out, because only the lobby answers pings from a peer the
+ * room has not admitted.
  *
- * **Heartbeats have a second rule.** An open room answers pings only from peers it has admitted, and a
- * member gives a silent host up while `Commit` is still on its way to it. So the lobby is given
- * heartbeats until [dismissLobby], whether or not the room is open.
- *
- * **Opening the room is one atomic step.** All that decides a frame's way is one immutable [Stage],
- * moved by compare-and-set, so a frame is either held before the room opens, and handed over, or
- * delivered to the room after. There is no lock, and nothing suspends inside a step.
- *
- * A reader that gets no room, or whose room could not open, goes on delivering to the lobby.
+ * **Nothing is held for a room that is not open.** A room opens before it sends the frame that invites
+ * an answer, the host's `Commit` or a joiner's `Hello`, so no answer can be early.
  */
-internal class SeamReader(private val wire: Seam) {
+internal class SeamReader(private val wire: Seam, private val scope: CoroutineScope) {
     val seam: SendOnlySeam = SendOnlySeam(wire)
 
-    private sealed interface Stage {
-        class Waiting(val held: HeldAdmissions) : Stage
-
-        /** [caughtUp] completes once [room] has had every held frame, and nothing newer reaches it before. */
-        class Open(val room: FrameTarget) : Stage {
-            val caughtUp = CompletableDeferred<Unit>()
-        }
-
-        data object Stopped : Stage
-    }
-
-    private val stage = MutableStateFlow<Stage>(Stage.Waiting(HeldAdmissions.None))
     private val lobby = MutableStateFlow<FrameTarget?>(null)
-    private val reading = MutableStateFlow<Job?>(null)
+    private val room = MutableStateFlow<Room?>(null)
+    private val job = MutableStateFlow<Job?>(null)
+    private val stopped = MutableStateFlow(false)
 
-    /** How many streams this reader has been told there are. A seam that heals in place only ever has one. */
+    /** How many streams this reader has been told there may be. */
     private val streams = MutableStateFlow(1)
 
-    /** Start reading on [scope], for [lobby]. Called once, before [openRoom]. */
-    fun readFor(lobby: FrameTarget, scope: CoroutineScope) {
+    private class Room(val target: FrameTarget, val readOut: Duration)
+
+    /** Start reading, for [lobby]. Called once, before [openRoom]. */
+    fun readFor(lobby: FrameTarget) {
         this.lobby.value = lobby
-        read(scope)
+        startReading()
     }
 
-    /** The lobby needs no more frames, heartbeats included. */
+    /** The lobby needs no more frames. */
     fun dismissLobby() {
         lobby.value = null
     }
 
     /**
-     * Make [room] the place frames go, and return once it has been given those held for it, oldest
-     * first. Starts reading on [scope] if no lobby did. Does nothing once [stop]ped.
+     * Give [room] every frame read from now on. Does nothing once [stop]ped.
+     *
+     * When the seam comes back over a new connection, the old connection's stream is read out for
+     * [readOut] at most, and then abandoned for the new one.
      */
-    suspend fun openRoom(room: FrameTarget, scope: CoroutineScope) {
-        val open = Stage.Open(room)
-        val before = stage.getAndUpdate { if (it is Stage.Waiting) open else it }
-        check(before !is Stage.Open) { "a seam is read for one room" }
-        if (before !is Stage.Waiting) return
-        try {
-            if (reading.value == null) read(scope)
-            before.held.frames.forEach { room.receive(it) }
-        } finally {
-            // Also when cancelled, which only a room that is ending does: the reader must not wait on it.
-            open.caughtUp.complete(Unit)
-        }
+    fun openRoom(room: FrameTarget, readOut: Duration) {
+        if (stopped.value) return
+        check(this.room.compareAndSet(null, Room(room, readOut))) { "a seam is read for one room" }
+        if (job.value == null) startReading()
     }
 
     /**
      * The seam was woven again, so a stream that ended with its connection has a successor: read it. A
-     * stream that is still live is left alone, and one that is ending is read to its end first. Safe to
-     * call for every attempt to resume.
+     * stream that is still live is left alone, and one that is ending is read out first. Safe to call for
+     * every attempt to resume.
      */
     fun readHealedStream() {
         streams.update { it + 1 }
@@ -99,103 +83,60 @@ internal class SeamReader(private val wire: Seam) {
 
     /** Stop for good. A reader that has not started never will. */
     fun stop() {
-        stage.value = Stage.Stopped
+        stopped.value = true
         dismissLobby()
-        reading.value?.cancel()
+        job.value?.cancel()
     }
 
-    private fun read(scope: CoroutineScope) {
-        val job = scope.launch {
-            launch { forgetLeavers() }
-            readStreams()
-        }
-        reading.value = job
-        // [stop] sets the stage and then looks for the job; this sets the job and then looks at the stage.
-        if (stage.value is Stage.Stopped) job.cancel()
+    private fun startReading() {
+        val started = scope.launch { readStreams() }
+        job.value = started
+        // [stop] sets the flag and then looks for the job; this sets the job and then looks at the flag.
+        if (stopped.value) started.cancel()
     }
 
     /**
-     * Read each stream to its end, and the next once [readHealedStream] has said there may be one. The
-     * count is read before collecting, so a stream announced while the last one was ending is not
-     * missed. On a seam that healed in place that reads an ended stream once more, which ends at once.
+     * Read each stream, and the next once [readHealedStream] has said there may be one. The count is read
+     * before collecting, so a stream announced while the last one was ending is not missed. On a seam that
+     * healed in place that reads an ended stream once more, which ends at once.
      */
     private suspend fun readStreams() {
         var read = 0
         while (true) {
             read = streams.first { it > read }
-            wire.incoming.collect { route(it) }
+            readStream()
         }
     }
 
-    private suspend fun route(frame: Swatch) {
-        val now = stage.updateAndGet { if (it is Stage.Waiting) it.holding(frame) else it }
-        when (now) {
-            is Stage.Waiting -> lobby.value?.receive(frame)
-            is Stage.Open -> {
-                lobby.value?.let { if (HeartbeatPartitionDetector.isHeartbeatFrame(frame.toByteArray())) it.receive(frame) }
-                now.caughtUp.join()
-                now.room.receive(frame)
-            }
-            Stage.Stopped -> {}
+    private suspend fun readStream() = coroutineScope {
+        val collecting = launch { wire.incoming.collect { deliver(it) } }
+        val limit = launch {
+            awaitOverdue()
+            collecting.cancel()
         }
-    }
-
-    private fun Stage.Waiting.holding(frame: Swatch): Stage.Waiting {
-        val sender = frame.sender
-        if (sender == null || frame.payloadSize == 0 || frame.byteAt(0) != RoomFramePrefix.Admit.byte) return this
-        return Stage.Waiting(held.plus(sender, frame, wire.peers.value))
+        collecting.join()
+        limit.cancel()
     }
 
     /**
-     * Drops a held frame when its sender leaves, until the room opens. Reads the roster inside the step,
-     * after the frames, rather than using the one emitted: a peer that left and is back with a new
-     * `Hello` is then never forgotten for the leave (#3610 is that race in the room).
+     * Return once the stream being read has had long enough to be read out: its connection has gone, the
+     * seam has another, and [Room.readOut] has passed since. A subscriber that has stopped collecting can
+     * hold one delivery for good, and the host's answer to a resume is on the new connection's stream.
+     *
+     * Only a seam that was [SeamState.Torn] has a new stream, so one that heals in place is never cut
+     * short, and neither is a torn seam that stays torn. A tear that another room on the same base heals
+     * before this coroutine sees it goes unnoticed, and then the old stream is waited for.
      */
-    private suspend fun forgetLeavers() = coroutineScope {
-        val watching = launch {
-            wire.peers.collect {
-                stage.update { if (it is Stage.Waiting) Stage.Waiting(it.held.within(wire.peers.value)) else it }
-            }
-        }
-        stage.first { it !is Stage.Waiting }
-        watching.cancel()
-    }
-}
-
-/**
- * The newest admission frame from each sender, in the order they arrived: all a room needs of what
- * reached its seam before it opened, because it ignores every other frame from a peer it has not
- * admitted, and a later admission frame from one sender replaces an earlier one.
- *
- * A frame can arrive before the fabric lists its sender, so one from a peer outside the roster is held
- * too, for at most [MAX_STRANGERS] such peers, the oldest giving way. A listed peer's frame never gives
- * way, and goes when the peer leaves. Immutable.
- */
-internal class HeldAdmissions private constructor(private val entries: List<Entry>) {
-    private class Entry(val sender: PeerId, val frame: Swatch, val listed: Boolean)
-
-    val frames: List<Swatch> get() = entries.map { it.frame }
-
-    /** With [frame] in place of any earlier one from [sender]. */
-    fun plus(sender: PeerId, frame: Swatch, roster: Set<PeerId>): HeldAdmissions {
-        val next = entries.filter { it.sender != sender } + Entry(sender, frame, listed = sender in roster)
-        val oldestStranger = next.firstOrNull { !it.listed }
-        return HeldAdmissions(if (next.count { !it.listed } > MAX_STRANGERS) next - listOfNotNull(oldestStranger).toSet() else next)
+    private suspend fun awaitOverdue() {
+        wire.state.first { it is SeamState.Torn }
+        wire.state.first { it !is SeamState.Torn }
+        val readOut = room.filterNotNull().first().readOut
+        delay(readOut)
+        logger.warn { "seam.reader.stream-abandoned self=${wire.selfId.value}: a new connection is up and the old one was not read out in $readOut, so a consumer has stopped collecting" }
     }
 
-    /** Without the frames of peers that were listed and are not in [roster] now. */
-    fun within(roster: Set<PeerId>): HeldAdmissions = HeldAdmissions(
-        entries.mapNotNull { entry ->
-            when {
-                entry.sender in roster -> Entry(entry.sender, entry.frame, listed = true)
-                entry.listed -> null
-                else -> entry
-            }
-        },
-    )
-
-    companion object {
-        const val MAX_STRANGERS = 64
-        val None = HeldAdmissions(emptyList())
+    private suspend fun deliver(frame: Swatch) {
+        lobby.value?.receive(frame)
+        room.value?.target?.receive(frame)
     }
 }

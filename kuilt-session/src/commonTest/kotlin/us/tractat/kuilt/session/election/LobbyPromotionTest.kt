@@ -58,7 +58,7 @@ class LobbyPromotionTest {
 
     private fun lobby(seam: Seam, loom: InMemoryLoom, scope: kotlinx.coroutines.CoroutineScope) =
         SeamElectionLobby(
-            reader = SeamReader(seam),
+            reader = SeamReader(seam, scope),
             factory = SeamRoomFactory(
                 loom,
                 scope,

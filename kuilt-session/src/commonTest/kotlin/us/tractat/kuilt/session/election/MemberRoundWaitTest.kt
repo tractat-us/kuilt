@@ -37,7 +37,7 @@ class MemberRoundWaitTest {
 
     private fun lobby(seam: FakeSeam, scope: CoroutineScope, commitTimeout: Duration = 10.seconds) =
         SeamElectionLobby(
-            reader = SeamReader(seam),
+            reader = SeamReader(seam, scope),
             factory = SeamRoomFactory(
                 InMemoryLoom(), scope, clock = { Instant.fromEpochMilliseconds(0L) },
                 deviceKeyStore = fakeKeyStore(0), actAs = { ActAs.Device }, deviceId = { "test-device" },

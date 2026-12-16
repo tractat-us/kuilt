@@ -30,7 +30,7 @@ internal fun SeamRoom(
     reconnectControllerFactory: JoinerReconnectControllerFactory? = null,
     entropy: RoomEntropy = RoomEntropy.Secure,
 ): SeamRoom {
-    val reader = SeamReader(seam)
+    val reader = SeamReader(seam, scope)
     return SeamRoom(
         reader = reader,
         role = role,

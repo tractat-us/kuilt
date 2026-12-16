@@ -75,7 +75,7 @@ class MeshRoomPartitionTest {
                 heartbeatConfig = fastHeartbeat,
             )
             fun lobby(seam: Seam) = SeamElectionLobby(
-                reader = SeamReader(seam),
+                reader = SeamReader(seam, backgroundScope),
                 factory = factory(),
                 scope = backgroundScope,
                 clock = clock,
