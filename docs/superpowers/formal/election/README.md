@@ -261,7 +261,9 @@ the highest id. One with the lowest would be elected by lobbies that it can't an
 - **The stretch when the lobby and the room both hear a frame.** Once its round is won, a lobby acts on
   nothing but pings, so the model stops giving it frames when the room opens. The code gives them to both.
 - **Starting over.** A member whose election collapsed stops there. The app would make a new lobby.
-- **The code itself.** The model follows a reading of `SeamElectionLobby`, `SeamRoom` and `SeamReader`, as of
-  #4333 at 94d68c5c92 and #4337 at eea06f5c0b. Nothing checks that it still matches them.
+- **The code itself.** The model follows a reading of `SeamElectionLobby` and `SeamRoom` as #4333 merged them
+  (fd91d0e736). For #4334 it follows the approved design, in which the reader holds nothing. #4337 did not have
+  that design yet at eea06f5c0b, so its code still has to be compared with the model. Nothing checks that
+  the two match.
 
 When the protocol changes, change the model in the same pull request and run the matrix.
