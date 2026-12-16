@@ -4,8 +4,8 @@ Three phones are in a lobby. They agree on a host, the host says "go", and the o
 game. For a moment in between, each phone stops listening as a lobby and starts listening as a room.
 A message that lands in that moment can vanish, and then a player is never let in (#4331).
 
-Tests missed that, because the bad timing is rare. This model tries every timing. It checks `main`'s
-old order, the fix in #4333, and the single reader of #4334 (its design is
+Tests missed that, because the bad timing is rare. This model tries every timing. It checks the
+order `main` had then, the fix in #4333, and the single reader of #4334 (its design is
 [`session.md`](../../../architecture/session.md), its code #4337).
 
 `Election.tla` is a TLA+ model checked by TLC. Gradle never builds it and CI never runs it. It
@@ -24,8 +24,14 @@ gate, because only they run the shipped code.
   key first. #4334 goes on answering until `Commit` is out.
 - **An old host goes on losing the `Hello`**, whatever its members run. An old *member* is fine with a
   new host, until that host leaves and the old member becomes the host.
-- **Open: a member can end up in two rooms.** It takes a phone that goes offline and comes back. `main`,
-  #4333 and #4334 all have it. See [below](#one-member-in-two-rooms).
+- **The room has to open at once.** #4334's reader holds nothing, so a frame that comes before the room
+  opens is gone. Open either room one step late, after the frame that brings its first visitor, and a
+  member is never let in.
+- **Open: two hosts can each list the same member** (#4339). It takes a phone that goes offline and comes
+  back. #4333 and #4334 both have it, and so did the old order.
+  See [below](#one-member-on-two-hosts-lists).
+- **Open: a device that joins directly while the others elect** can lose its `Hello`, or stop the election.
+  See [below](#joining-directly-during-the-election).
 
 ## Running it
 
@@ -43,19 +49,21 @@ docs/superpowers/formal/election/run-tlc.sh --matrix   # every row of election.e
 
 The matrix compares each verdict with `election.expected`, and exits 1 if one differs. **A failure
 that stops failing is a difference too.** So a change that makes the model blind to #4331 fails the
-run. It is 51 checks and took about 11 minutes on two workers of a busy laptop. `VARIANTS="oldOrder newOrder"`
+run. It is @N@ checks and took about @M@ minutes on two workers of a busy laptop. `VARIANTS="oldOrder newOrder"`
 limits it to those variants, and `MAX_FAULTS=2` searches deeper.
 
 ## What it models
 
-- **Three peers.** Peer 1 has the lowest id, so it is elected. If it goes, peer 2 takes over.
+- **Three peers.** Peer 1 has the lowest id, so it is elected. If it goes, peer 2 takes over. The
+  `directJoiner…` variants make the last peer a device with no lobby, which arrives at any moment.
 - **Six kinds of frame**: `Freeze`, `FreezeAck`, `Commit`, `Reopen`, `Hello`, `Challenge`. One sender's frames
   arrive in order. Frames from different senders can arrive in any order.
 - **A lobby's reader takes a frame in one step and acts on it in the next.** So it can lose a frame in
   two ways: it takes a room's frame and drops it, or it is cancelled with one in hand. `Losses` turns
   each on and off.
-- **The one reader of #4334** is never cancelled. It holds the newest admission frame from each sender
-  until the room opens, and forgets it if the sender leaves.
+- **The one reader of #4334** is never cancelled, and holds nothing. A frame goes to the lobby until the
+  room opens, and to the room from then on. The host's room opens before `Commit` goes out, and a member's
+  before its `Hello` does.
 - **Slow steps.** A device-key read or a `Commit` broadcast can take any time, and a member's heartbeat can
   give up during one if nobody answers it.
 - **Faults**, each at any moment: a freeze or commit timeout, a cancelled `start()`, a room that fails
@@ -74,8 +82,10 @@ Each has a config, `Election-<variant>.cfg`, and a one-line description at the t
 | `newOrder` | #4333: the key read, the round, the reader swap, then the room opens, then `Commit` |
 | `newOrderLateKey` | #4333 as it first was, at 8a002e42da: the key is read after the swap |
 | `oneReader` | #4334: the new order with one reader |
-| `oneReaderOldOrder` | one reader with the old order |
-| `brokenNoHold`, `brokenAckAnyone` | broken on purpose, to show that each property can fail |
+| `brokenLateOpen` | broken on purpose: #4334, but a member's room opens a step after its `Hello` |
+| `oneReaderOldOrder` | broken on purpose: #4334, but the host's room opens after its `Commit`s |
+| `brokenAckAnyone` | broken on purpose: a member acknowledges any host, not only the one it elects |
+| `directJoiner`, `directJoinerTwoMembers` | #4334, and a device that joins directly, beside one elected member or two |
 | `oldHost…`, `…OldMember`, `oldMemberPromoted` | old and new builds together |
 | `offline…` | a phone goes offline and comes back |
 
@@ -83,17 +93,20 @@ Each has a config, `Election-<variant>.cfg`, and a one-line description at the t
 
 | Property | Says |
 |---|---|
-| `OneHost` | safety: no member is in two open rooms at once |
+| `OneHost` | safety: no two open rooms list the same member |
 | `Admitted` | liveness: a member that reads a host's `Commit` is admitted by that host |
 | `NoneGivesUpOnALiveHost` | no member gives up on a host that is about to send it `Commit` |
+| `DirectAdmitted` | liveness: once there is a host, a direct joiner that has said `Hello` is admitted |
+| `DirectAdmittedUnlessDropped` | the same, unless a lobby dropped that `Hello` |
 
 `Admitted` is a little stronger than #4335 asked. It excuses a member only if that member or its host
 left, the link between them was cut, or an old host's `start()` ended with no room after `Commit`. The
 *other* member leaving is no excuse. Neither is a first `start()` that failed before a good one.
 
 The `Reach…` checks guard against a pass that means nothing. Each says that an interesting state never
-happens, so **a violation is the result we want**. The exception is `newOrder ReachHelloBeforeRoom`,
-which holds: under #4333 no `Hello` arrives before the room is open, and that is why it works.
+happens, so **a violation is the result we want**. Three hold, and say why a fix works. Under #4333 and
+#4334 no `Hello` arrives before the host's room is open (`ReachHelloBeforeRoom`). Under #4334 no `Challenge`
+arrives before the member's room is open (`ReachChallengeBeforeRoom`).
 
 ### What liveness assumes
 
@@ -171,31 +184,50 @@ Two silences can last longer than a member's heartbeat, which gives up after abo
 Both need no fault, only a slow step. The old order has neither: `Commit` goes out while the lobby is still
 answering. #4334 has neither, because its lobby answers pings until the broadcast has ended.
 
-### One member in two rooms
+### One member on two hosts' lists
 
-`offlineOneReader` finds this in 30 states. `offlineOldOrder` and `offlineNewOrder` find it too, in 38:
+`offlineOneReader` finds this in @T1@ steps. `offlineOldOrder` and `offlineNewOrder` find it in @T0@:
 
-1. Peer 1 goes offline. Peers 2 and 3 see it go, so peer 2 is now the host, and starts.
-2. Peer 1 comes back. Its link to peer 3 is seen first. Peer 1 starts too, and freezes a lobby of
-   1 and 3. Peer 2 has not seen it return.
-3. Peer 3 acknowledges peer 2. Then it sees peer 1, which it now elects, and acknowledges it as well.
-4. Each host now has every acknowledgement it asked for, so each opens a room.
-5. Peer 3 reads peer 1's `Commit` and broadcasts its `Hello`, which reaches both. Both rooms challenge it,
-   it answers both, and both admit it.
+@TRACE@
 
-In the one reader's trace, the `Hello` reaches peer 2 while it is still a lobby, and is held for the room.
-With swapped readers it has to land later, after peer 2's lobby has stopped reading. So #4334 does not
-cause this, but it widens the window.
+**The member itself plays in one room.** It settles on the first host whose `Welcome` it takes, and ignores
+the other's. Nobody tells the other host, so it goes on listing a player who isn't there. The first
+`Welcome` may come from the wrong host. `Welcome` is not in the model, so that part comes from the code.
+
+@COMPARE@
 
 **An acknowledgement is a promise a member can make twice.** `host-election-design.md` says a decided
 round proves that every member had the same host *when it acknowledged*. That is true, and it is not enough.
 
 This was checked against the code by reading it, not by running it. `SeamRoom.sendHello` broadcasts, and
-`answerChallenge` answers any sender whose challenge names the latest `Hello`. The member then follows
-whichever host's `Welcome` comes first, so it can also follow the wrong one.
+`answerChallenge` answers any sender whose challenge names the latest `Hello`.
 
-`offlineHelloToHost` tries a fix: send `Hello` only to the host whose `Commit` was read. It passes. The
-design doc lists a related idea, `adopt(expectedHost)`, as a follow-up. Neither is decided.
+`offlineHelloToHost` tries a fix: send `Hello` only to the host whose `Commit` was read. It passes. Two rooms
+still open. #4339 has the choices, and none is decided.
+
+### Joining directly during the election
+
+A device can join with no lobby: it opens its room and says `Hello`, once. `directJoiner` lets one arrive at
+any moment while a host and a member elect. No fault is needed for what follows.
+
+- **The lobby can drop its `Hello`.** A lobby has no use for one, and the host's room isn't open yet. The
+  joiner waits until its admission times out.
+- **That is the only way to lose it.** `DirectAdmittedUnlessDropped` passes. Once the room is open, even
+  while `Commit` is still going out, the `Hello` is answered.
+- **The gap starts before the last `FreezeAck`.** After that `FreezeAck` nothing stops the round, so a `Hello`
+  that comes before the room opens is lost (`ReachDirectLostLate`). But it can also be lost earlier in the
+  round (`ReachDirectLostEarly`). The joiner's arrival should abort the round, and the last `FreezeAck` can
+  get in first. If the host always acted on an arrival before it read another frame, only the late gap
+  would be left. That was tried in a scratch copy.
+- **A joiner that arrives sooner ends the election** (`ReachDirectEndsElection`). The host's next `Freeze`
+  waits for everyone in `Seam.peers`, the joiner included. A room never sends a `FreezeAck`, and doesn't answer
+  the lobby's pings. So the round can't finish, and after about 6 seconds the host's lobby gives up.
+
+The last one is built into the model from reading `awaitUnanimousAck`, `membersLostSignal` and
+`SeamRoom.dispatchIncoming`. None of this has been run in Kotlin.
+
+The elected members are not hurt by a lost `Hello`: `Admitted` passes in both variants. The joiner here has
+the highest id. One with the lowest would be elected by lobbies that it can't answer, which is not modelled.
 
 ## What it leaves out
 
@@ -207,9 +239,12 @@ design doc lists a related idea, `adopt(expectedHost)`, as a follow-up. Neither 
   host that is still there. Both rooms are reading by then, so no reader changes after it.
 - **Frames lost by the network.** Only a reader loses a frame, except when a phone goes offline.
 - **A room's reader that restarts on resume**, #4334's other half.
-- **Late joiners, priorities, and a host alone.** Three peers are there from the start, every priority
+- **Late lobbies, priorities, and a host alone.** Every lobby is there from the start, every priority
   is 0, and nobody hosts an empty room.
-- **The cap of 64 unknown senders** on held frames in #4334. There are only two senders.
+- **A direct joiner with faults**, or one whose `Hello` goes out before it can reach the host. The code
+  sends it as soon as the fabric is ready, and the model waits until the joiner sees everyone.
+- **A room opened by a joiner that a lobby's frames still reach.** Once its round is won, a lobby acts on
+  nothing but pings, so the model stops giving it frames when the room opens. The code gives them to both.
 - **Starting over.** A member whose election collapsed stops there. The app would make a new lobby.
 - **The code itself.** The model follows a reading of `SeamElectionLobby`, `SeamRoom` and `SeamReader`, as of
   #4333 at 94d68c5c92 and #4337 at eea06f5c0b. Nothing checks that it still matches them.
