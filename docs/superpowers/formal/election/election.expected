@@ -40,13 +40,16 @@ oneReader NoneGivesUpOnALiveHost holds
 oneReader ReachAllSeated violated
 oneReader ReachTwoHosts violated
 oneReader ReachTwoHostsOneSeated violated
-oneReader ReachChallengeBeforeRoom violated
+oneReader ReachHelloBeforeRoom holds
+oneReader ReachChallengeBeforeRoom holds
 oneReader ReachSecondStart violated
-oneReaderOldOrder Admitted holds
-oneReaderOldOrder ReachHelloBeforeRoom violated
 
-# Each property can fail.
-brokenNoHold Admitted violated
+# Each property can fail. The first two are #4334 with one room opened late: the member's, then the
+# host's. They show why a room must open before the frame that brings its first visitor goes out.
+brokenLateOpen Admitted violated
+brokenLateOpen ReachChallengeBeforeRoom violated
+oneReaderOldOrder Admitted violated
+oneReaderOldOrder ReachHelloBeforeRoom violated
 brokenAckAnyone OneHost violated
 
 # Mixed versions. An old host loses the Hello whatever its members run.
@@ -61,7 +64,20 @@ oneReaderHostOldMember Admitted holds
 oldMemberPromoted OneHost holds
 oldMemberPromoted Admitted violated
 
-# Open finding: a phone that goes offline and comes back can leave one member in two rooms.
+# Open finding: a device that joins directly during the election. The lobby drops its Hello, after the
+# last FreezeAck or before it, or its arrival ends the election. A room never loses its Hello.
+directJoiner OneHost holds
+directJoiner Admitted holds
+directJoiner DirectAdmitted violated
+directJoiner DirectAdmittedUnlessDropped holds
+directJoiner ReachDirectLostLate violated
+directJoiner ReachDirectLostEarly violated
+directJoiner ReachDirectEndsElection violated
+directJoinerTwoMembers TypeOK holds
+directJoinerTwoMembers OneHost holds
+directJoinerTwoMembers Admitted holds
+
+# Open finding: a phone that goes offline and comes back can leave one member on two hosts' lists (#4339).
 offlineOldOrder OneHost violated
 offlineNewOrder OneHost violated
 offlineOneReader OneHost violated

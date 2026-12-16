@@ -67,8 +67,8 @@ while read -r variant check expected; do
     {
         constants "$variant"
         case $check in
-            Admitted) printf 'SPECIFICATION FairSpec\nPROPERTIES\n    %s\n' "$check" ;;
-            *)        printf 'SPECIFICATION Spec\nINVARIANTS\n    %s\n' "$check" ;;
+            *Admitted*) printf 'SPECIFICATION FairSpec\nPROPERTIES\n    %s\n' "$check" ;;
+            *)          printf 'SPECIFICATION Spec\nINVARIANTS\n    %s\n' "$check" ;;
         esac
         echo "CHECK_DEADLOCK FALSE"
     } > "$OUT/$tag.cfg"
