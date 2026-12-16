@@ -187,11 +187,11 @@ no Room has adopted it**, or while the host's `start` has not returned its Room 
 
 **No collector stops or starts at the handover.** One `SeamReader` collects `seam.incoming` for the
 seam's whole life, as ADR-034's single-collection contract asks, and opening the room changes where it
-delivers. A `Hello` that lands before the room opens is held for it. How that works is in
-[`architecture/session.md`](architecture/session.md).
+delivers. How that works is in [`architecture/session.md`](architecture/session.md).
 
-**The host still opens its room before it sends `Commit`.** A `Commit` invites the members into a room, so
-there has to be one: if it cannot open, nobody was told to join it (#4331).
+**The host opens its room before it sends `Commit`.** A `Commit` invites the members into a room, so there
+has to be one: if it cannot open, nobody was told to join it, and once it is open no member's `Hello` can
+be early (#4331).
 
 **The lobby answers pings until the `Commit` broadcast has ended.** A room answers only members it has
 admitted, and a member gives a silent host up after about 6 s by default. A broadcast that is slow to go
