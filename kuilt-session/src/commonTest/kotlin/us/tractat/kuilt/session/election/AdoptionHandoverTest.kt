@@ -203,6 +203,33 @@ class AdoptionHandoverTest {
         )
     }
 
+    @Test
+    fun `a Commit broadcast that fails does not keep the host from its room`() = runTest {
+        val rig = rig()
+        rig.host.afterCommit = { throw IllegalStateException("the send failed") }
+
+        val seen = rig.elect()
+
+        assertAll(
+            { assertIs<MembershipEvent.Joined>(seen.memberSaw, "the Commit went out before the broadcast failed") },
+            { assertEquals(1, seen.hostRoster, "the host's roster") },
+        )
+    }
+
+    @Test
+    fun `a seam that tears during the Commit broadcast ends start and leaves nothing reading`() = runTest {
+        val rig = rig()
+        rig.host.afterCommit = { rig.host.close() }
+        val memberOutcome = backgroundScope.async { rig.memberLobby.awaitRoom(memberName = "Member") }
+
+        assertFailsWith<LobbyTornException> { rig.hostLobby.start(memberName = "Host", admission = openHost()) }
+        advanceTimeBy(SETTLED)
+
+        assertEquals(0, rig.host.readers, "nothing reads the seam")
+        memberOutcome.cancel()
+        rig.memberLobby.leave()
+    }
+
     private class Seen(val memberSaw: MembershipEvent, val hostRoster: Int)
 
     /**
