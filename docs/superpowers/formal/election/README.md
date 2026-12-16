@@ -243,7 +243,7 @@ the highest id. One with the lowest would be elected by lobbies that it can't an
   is 0, and nobody hosts an empty room.
 - **A direct joiner with faults**, or one whose `Hello` goes out before it can reach the host. The code
   sends it as soon as the fabric is ready, and the model waits until the joiner sees everyone.
-- **A room opened by a joiner that a lobby's frames still reach.** Once its round is won, a lobby acts on
+- **The stretch when the lobby and the room both hear a frame.** Once its round is won, a lobby acts on
   nothing but pings, so the model stops giving it frames when the room opens. The code gives them to both.
 - **Starting over.** A member whose election collapsed stops there. The app would make a new lobby.
 - **The code itself.** The model follows a reading of `SeamElectionLobby`, `SeamRoom` and `SeamReader`, as of
