@@ -1,0 +1,64 @@
+# Expected TLC 1.7.4 verdicts: <variant> <check> <holds|violated>. Checked by run-tlc.sh --matrix.
+# "violated" prints a counterexample. For a Reach... check it means the state was reached, which is
+# the wanted result.
+
+# The old order loses the Hello (#4331), once for each way. If these hold, the model has gone blind.
+oldOrder TypeOK holds
+oldOrder OneHost holds
+oldOrder NoneGivesUpOnALiveHost holds
+oldOrder Admitted violated
+oldOrder ReachAllSeated violated
+oldOrder ReachHelloBeforeRoom violated
+oldOrderDropped Admitted violated
+oldOrderCancelled Admitted violated
+# ...and losing it is the only thing wrong with the old order.
+oldOrderLossless Admitted holds
+oldOrderLossless ReachHelloBeforeRoom violated
+
+# #4333. A slow key read can still cost it a member, which the old order could not.
+newOrder TypeOK holds
+newOrder OneHost holds
+newOrder Admitted holds
+newOrder NoneGivesUpOnALiveHost violated
+newOrder ReachAllSeated violated
+newOrder ReachTwoHosts violated
+newOrder ReachTwoHostsOneSeated violated
+newOrder ReachHelloBeforeRoom holds
+newOrder ReachChallengeBeforeRoom violated
+newOrder ReachSecondStart violated
+
+# #4334.
+oneReader TypeOK holds
+oneReader OneHost holds
+oneReader Admitted holds
+oneReader NoneGivesUpOnALiveHost holds
+oneReader ReachAllSeated violated
+oneReader ReachTwoHosts violated
+oneReader ReachTwoHostsOneSeated violated
+oneReader ReachChallengeBeforeRoom violated
+oneReader ReachSecondStart violated
+oneReaderOldOrder Admitted holds
+oneReaderOldOrder ReachHelloBeforeRoom violated
+
+# Each property can fail.
+brokenNoHold Admitted violated
+brokenAckAnyone OneHost violated
+
+# Mixed versions. An old host loses the Hello whatever its members run.
+oldHostNewOrderMember OneHost holds
+oldHostNewOrderMember Admitted violated
+oldHostOneReaderMember OneHost holds
+oldHostOneReaderMember Admitted violated
+newOrderHostOldMember OneHost holds
+newOrderHostOldMember Admitted holds
+oneReaderHostOldMember OneHost holds
+oneReaderHostOldMember Admitted holds
+oldMemberPromoted OneHost holds
+oldMemberPromoted Admitted violated
+
+# Open finding: a phone that goes offline and comes back can leave one member in two rooms.
+offlineOldOrder OneHost violated
+offlineNewOrder OneHost violated
+offlineOneReader OneHost violated
+offlineHelloToHost OneHost holds
+offlineHelloToHost ReachTwoHostsOneSeated violated
