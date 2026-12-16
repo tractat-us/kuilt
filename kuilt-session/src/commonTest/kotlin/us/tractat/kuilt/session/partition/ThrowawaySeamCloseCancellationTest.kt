@@ -19,6 +19,7 @@ import us.tractat.kuilt.core.SeamState
 import us.tractat.kuilt.core.Swatch
 import us.tractat.kuilt.liveness.HeartbeatConfig
 import us.tractat.kuilt.session.FailureReason
+import us.tractat.kuilt.session.SendOnlySeam
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import us.tractat.kuilt.test.assertAll
 import kotlin.test.Test
@@ -61,11 +62,11 @@ class ThrowawaySeamCloseCancellationTest {
             )
             val host = RecordingResumeHost(hostId)
             val machine = JoinerResumeMachine(
-                seam = torn,
+                seam = SendOnlySeam(torn),
                 scope = backgroundScope,
                 clock = { Instant.fromEpochMilliseconds(0) },
                 heartbeatConfig = config,
-                reweave = { throwaway },
+                reweave = { SendOnlySeam(throwaway) },
                 lock = ReentrantLock(),
                 host = host,
             )
@@ -95,7 +96,7 @@ private class RecordingResumeHost(private val hostPeer: PeerId) : JoinerResumeHo
     override fun isClosed(): Boolean = false
     override fun silenceHostDetector(hostId: PeerId) = Unit
     override fun restoreHostDetector(hostId: PeerId) = Unit
-    override fun restartIncomingCollect() = Unit
+    override suspend fun <T> readingHealedStream(attempt: suspend () -> T): T = attempt()
     override fun onReconnectStarted(hostId: PeerId, at: Instant, windowDeadline: Instant) = Unit
     override fun prepareReHello(): ByteArray = byteArrayOf(1)
     override fun forgetLatestHello() {}

@@ -1,100 +1,95 @@
 # Sessions: who reads the wire
 
-When a group of phones picks a host and starts a game, two parts of kuilt take turns listening to the
-same connection. First the *lobby* listens, while the phones agree on a host. Then the *room* listens,
-for as long as they play. If a message lands while one is handing over to the other, it must not vanish.
-This page says how that is kept true.
+When a group of phones picks a host and starts a game, two parts of kuilt need to hear the same
+connection. First the *lobby*, while the phones agree on a host. Then the *room*, for as long as they
+play. If a message lands while one is handing over to the other, it must not vanish. So neither of them
+listens: one *reader* does, for the whole life of the connection, and passes each message to whichever
+of them it is for.
 
 How the phones agree on a host is in [`host-election-design.md`](../host-election-design.md).
 
 ## Invariants
 
 1. **At most one collector reads a seam's `incoming` at a time.** This is the `Seam.incoming` contract.
-   Enforcer: review. [Future](#future) replaces that with a type.
-2. **An admission frame that reaches a peer is seen by that peer's room, even if it lands before the room
-   opens.** `main` does not keep this yet: the elected host can lose a joiner's only `Hello` (#4331).
-   Enforcer: none until #4331 lands, and [Future](#future) after that.
+   Enforcer: a type. The lobby and the room hold a `SendOnlySeam`, which has no `incoming`, so a second
+   reader in either does not compile. Review still has to catch two `SeamReader`s made over one seam.
+2. **A frame a room invited finds that room open.** A host's `Commit` invites a `Hello`, and a joiner's
+   `Hello` invites a `Challenge`. Each room opens before it sends, so neither answer can be early.
+   Enforcer: tests. `SeamReaderTest` checks that a room of either role is open by the time `start`
+   returns, and `AdoptionHandoverTest` forces the two schedules in an election that would lose a frame.
+3. **A joiner's room goes on reading when its link comes back.** It loses no frame when the link healed in
+   place, and a subscriber that has stopped collecting can't keep it from a new connection. Enforcer:
+   tests, `ResumeReaderTest` and `StuckConsumerReconnectTest`. `StuckReconnectConcurrencyTest` runs the
+   second on real threads, with `-Pconcurrency.stress.tests=true`.
 
 ## Current design
 
-The lobby (`SeamElectionLobby`) collects `Seam.incoming` from the moment it is made. When the election is
-decided it cancels that collector, waits for it to stop, and adopts the seam into a room. The room
-(`SeamRoom`) then starts its own collector.
+### One reader for a seam's whole life
 
-A joiner's room also replaces its own collector. When the link to the host comes back,
-`SeamRoom.restartIncomingCollect` cancels the old one and starts another without waiting. It has to
-start again on a seam whose `incoming` belongs to one connection and ends with it, as a `MuxClientLoom`
-handle's does. An elected room's seam heals in place and keeps one stream, so there the old and the new
-collector read the same one.
+**What changes hands is where the reader delivers.** Nothing is cancelled at a handover. When the lobby
+and the room each had a collector, a swap lost a frame in two ways: the old collector took a frame meant
+for the new one, or was cancelled with a frame in hand (#4331, #4334).
 
-Each swap can lose a frame in two ways:
+An internal `SeamReader` in `:kuilt-session` collects `Seam.incoming`. The lobby's maker makes it, or the
+room's does when there was no lobby. It has two switches, and neither looks at the other:
 
-- **Taken and dropped.** The old reader receives a frame meant for the new one, and ignores it.
-- **Cancelled in hand.** The frame has been handed to the old reader, which is cancelled before it runs.
+| | On | Off |
+|---|---|---|
+| **Lobby** | when the lobby is made | when its work is done: for a host, once the `Commit` broadcast has ended |
+| **Room** | first thing in `start()`, before it sends anything | when the room is left |
+
+Whichever is on is given every frame, and ignores what is not for it. A room that fails to open turns
+nothing off, so the lobby goes on answering heartbeats and can start again.
+
+**The two overlap while a host's `Commit` goes out.** Members watch the host's heartbeat until they read
+`Commit`, and give it up after about 6 s of silence. An open room answers pings only from peers it has
+admitted, so the lobby goes on answering them. A peer admitted meanwhile can get two answers to one ping,
+which is harmless.
+
+**A device that joins directly can say `Hello` too early.** Nobody invited it, so invariant 2 does not
+cover it. If its `Hello` lands after the election is decided and before the host's room opens, or earlier
+still, the room never sees it. The device's join times out and it has to join again. One that
+arrives earlier in the round can end the election, because the host waits for an answer it never gives
+(#4342).
+
+### A resume
+
+**The reader goes on with the stream it has, and then looks for another.** A link that healed in place
+keeps its stream, so there is nothing to change. A `MuxClientLoom` handle's stream ends with its
+connection, and the reader collects the new connection's once it has read the old one out.
+
+**A delivery nobody takes is given up while a resume waits.** Delivery to a channel waits for a subscriber
+that has fallen behind. One that has stopped for good would hold the reader on the old stream, and the
+host's answer is on the new one. So while the room waits for that answer, and only then, the reader gives
+up a delivery that has been held for a third of `resumeTimeout`, logs it, and collects again. That is 5 s
+by default. It leaves the same attempt 10 s to hear the answer, and the window most of its 60 s.
+
+What that costs depends on the link. On a new connection it is whatever was still unread from the old one.
+On a link that healed in place it is the one frame that was held. A subscriber that is slow but still
+moving costs nothing.
+
+**The reader can't ask the seam whether its stream has ended.** A host can drop out of `peers` before the
+seam says `Torn`, and the resume then heals the connection before anyone has seen it torn. So the reader
+goes by the delivery, which it can see.
 
 ## Future
 
-### One reader for a seam's whole life (#4334)
-
-**A seam gets one reader, and what changes hands is where the reader delivers.** Nothing is cancelled at
-a handover, so neither way of losing a frame is left.
-
-An internal `SeamReader` in `:kuilt-session` collects `Seam.incoming`. The lobby makes it, or the room
-does when there was no lobby. It sorts each frame by the prefix the frame already carries:
-
-| Frame | Before the room opens | After |
-|---|---|---|
-| Lobby (`LobbyMessage`) | the lobby | dropped, as the room does today |
-| Heartbeat | the lobby, which answers it | the room, and see below |
-| Admission (`AdmitMessage`) | held for the room, the newest from each sender | the room |
-| Anything else | dropped | the room |
-
-**Only admission frames are held.** Before the room opens nobody is admitted, and a room ignores every
-other frame from a peer it has not admitted. Keeping the newest one per sender is enough. Before a host's
-room opens, a joiner can only have said `Hello`, or `Hello` and then `Goodbye`, and the last of those is
-the one that still holds. A sender can't push out another's `Hello`, and a full queue can't stall the
-election, because there is no queue to fill.
-
-**A held frame goes when its sender leaves, and strangers are capped.** A frame can arrive before its
-sender shows up in `Seam.peers`, so the reader holds frames from senders it has not seen there yet. It
-keeps at most 64 such senders and lets the oldest go first. A sender in the roster is never pushed out,
-and its frame is forgotten when it leaves.
-
-**Opening the room is one step.** Under the reader's lock, the held frames go to the room in the order
-they arrived, and the room becomes the place new frames go. A frame being sorted at that moment goes to
-one side or the other, never to neither.
-
-**Pings are answered until `Commit` is out.** Members watch the host's heartbeat until they read `Commit`,
-and give it up after about 6 s of silence. An open room answers pings only from peers it has admitted, so
-on its own it would leave every member unanswered while `Commit` is on its way. The reader goes on
-answering peers that are not admitted yet until that broadcast has ended. Reading the device key is slow
-for the same reason, so the host does it before the round, while the lobby is still answering.
-
-**A room that fails to open changes nothing.** The lobby is still where frames go, so it goes on
-answering heartbeats and can start again.
-
-**On resume, the reader starts again only if its stream has ended.** A stream that healed in place is
-still being read, so there is nothing to do. One that ended with its connection is collected afresh.
-
-**The types keep it true.** The lobby and the room are given a view of the seam that can send, close and
-report its peers and state, and that has no `incoming`. A second reader then does not compile.
-
-This changes no wire format and no public API. When it lands, #3095's guard no longer has to allow for a
-room that restarts its own reader.
-
 ### A model of the handshake (#4335)
 
-A TLA+ model of the election, from `Freeze` to the first admission. It comes after #4334, so that it
-describes the design above.
+A TLA+ model of the election, from `Freeze` to the first admission.
 
 ## Settled — don't reopen
 
-- **Fix the handover by ordering alone** (open the room, then send `Commit`). Good enough to stop #4331,
-  and it lands first. It leaves the swap in place, so the resume path and the next handover stay open.
+- **Fix the handover by ordering alone** (open the room, then send `Commit`). It stopped #4331 and the
+  order is kept, but it left the swap in place, with the resume path and the next handover still open.
 - **Have the joiner repeat `Hello`.** It repairs one frame, not the handover, and every repeat makes the
   host issue a new challenge.
-- **Queue every frame for the room.** A bounded queue must drop or stall when it fills, and a peer nobody
-  has admitted could fill it.
+- **Hold early admission frames for the room.** The reader kept the newest one from each sender, and at
+  most 64 strangers. No invited frame can be early, so this served only a device that joins directly, and
+  it cost a hand-over that had to be atomic. Queueing every frame is worse: a peer nobody has admitted
+  could fill the queue.
+- **Cut the old stream short when the seam was `Torn`.** On real threads about one joiner in ten was never
+  seen torn, and lost its host.
 - **Rely on a model instead.** A model checks the design it is given. It can't stop new code from
   starting a second reader.
 

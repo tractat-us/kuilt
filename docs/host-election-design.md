@@ -125,9 +125,8 @@ pre-adopt — parallel to `AdmitMessage`, distinct prefix so the two never colli
 
 **Host (`start`)**
 1. Reject early if `host.value != selfId` (`NotElectedHostException`).
-2. Read this device's key, once. The members watch this lobby's heartbeat until `Commit`, and nobody
-   answers it between step 4's adoption and the admission, so nothing slow may happen there.
-   Then snapshot `members = peers.value − self`; `epoch++`; broadcast `Freeze(self, peers.value, epoch)`.
+2. Read this device's key, once, so a key that cannot be read ends `start` before any member is asked to
+   freeze. Then snapshot `members = peers.value − self`; `epoch++`; broadcast `Freeze(self, peers.value, epoch)`.
 3. Await `FreezeAck(self, epoch)` from **every** member, within `freezeTimeout`. **Abort** on: any
    `peers` change, `host.value != self`, or timeout → broadcast `Reopen(epoch)`, return to step 1.
    `start` retries on its own, so an abort is not surfaced. It ends only by committing, by a collapse
@@ -137,7 +136,7 @@ pre-adopt — parallel to `AdmitMessage`, distinct prefix so the two never colli
 4. On unanimous ack: `adopt(seam, role = Host, roomKey)`, then broadcast `Commit(self, epoch)`; return
    Room. The room opens first, because a member answers `Commit` with the one `Hello` it sends to be
    admitted (#4331; see *Adopt once* below). If the room cannot open, no `Commit` goes out, the lobby
-   reads its seam again and `start` throws. If `start` is cancelled or the lobby is left during the
+   carries on as before and `start` throws. If `start` is cancelled or the lobby is left during the
    broadcast, the room is closed, since nobody else holds it.
 
 **Member (`awaitRoom`)**
@@ -181,25 +180,23 @@ lobby. A wrong freeze ends in a player-drop-and-retry, never an unhealable split
 
 ## Adopt once — the seam handover
 
-Once its round is decided, the lobby **stops its own coroutines** (the election observer and the `LobbyMessage`
-collector on `seam.incoming`) *before* calling `adopt`, then hands the seam to the new `SeamRoom`,
-which starts the single `seam.incoming` collector it is contractually allowed (ADR-034, single-collection).
-Serialised so exactly one collector is ever live. The `SeamRoom` now owns the seam for the game's
+Once its round is decided, the lobby hands the seam to a new `SeamRoom`, which owns it for the game's
 lifetime — `leave()` → `seam.close()` is correct here (unlike the rebuild design, the seam is handed
 over exactly once and never shared with a successor). The lobby's `leave()` closes the seam **only if
 no Room has adopted it**, or while the host's `start` has not returned its Room yet.
 
-**The handover is finished before anything that invites an answer is sent.** A frame that arrives while
-nobody reads waits in the seam, but a frame the lobby's reader takes, or is holding when it is cancelled,
-is gone. So the host adopts and then sends `Commit`, and a member adopts and then sends `Hello`. Each
-answer, the `Hello` and then the `Challenge`, can only arrive once the room is the reader, or while it is
-about to be. A host that sent `Commit` first lost the `Hello` of a fast member, whose admission then
-timed out (#4331).
+**No collector stops or starts at the handover.** One `SeamReader` collects `seam.incoming` for the
+seam's whole life, as ADR-034's single-collection contract asks, and opening the room changes where it
+delivers. How that works is in [`architecture/session.md`](architecture/session.md).
 
-**What this order costs.** A room answers pings only from members it has admitted. So from the host's
-adoption until a member's admission, that member hears nothing, and it gives up after its lobby
-heartbeat's limit, about 6 s by default. Reading the key beforehand leaves only the `Commit` broadcast in
-that gap. A link that stalls it for longer loses the members behind it, which #4334 covers.
+**The host opens its room before it sends `Commit`.** A `Commit` invites the members into a room, so there
+has to be one: if it cannot open, nobody was told to join it, and once it is open no member's `Hello` can
+be early (#4331).
+
+**The lobby answers pings until the `Commit` broadcast has ended.** A room answers only members it has
+admitted, and a member gives a silent host up after about 6 s by default. A broadcast that is slow to go
+out therefore costs nobody, up to `commitTimeout` (10 s). Past that `start` returns, the lobby is done,
+and a member that still has no `Commit` ends as `Torn`.
 
 ## Loose ends the review flagged (design-level resolutions)
 

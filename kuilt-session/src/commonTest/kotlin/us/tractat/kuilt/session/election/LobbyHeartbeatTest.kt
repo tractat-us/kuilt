@@ -19,6 +19,7 @@ import us.tractat.kuilt.identity.test.fakeKeyStore
 import us.tractat.kuilt.identity.test.fakePersonaCache
 import us.tractat.kuilt.liveness.HeartbeatPartitionDetector
 import us.tractat.kuilt.session.ActAs
+import us.tractat.kuilt.session.SeamReader
 import us.tractat.kuilt.session.SeamRoomFactory
 import us.tractat.kuilt.session.admit.AdmissionPolicy
 import us.tractat.kuilt.session.admit.HostAdmission
@@ -51,7 +52,7 @@ class LobbyHeartbeatTest {
     private fun TestScope.lobbyOver(seam: Seam): SeamElectionLobby {
         val clock = { Instant.fromEpochMilliseconds(testScheduler.currentTime) }
         return SeamElectionLobby(
-            seam = seam,
+            reader = SeamReader(seam, backgroundScope),
             factory = SeamRoomFactory(InMemoryLoom(), backgroundScope, clock = clock, deviceKeyStore = fakeKeyStore(nextDevice++), actAs = { ActAs.Device }, deviceId = { "test-device" }),
             scope = backgroundScope,
             clock = clock,
@@ -144,6 +145,41 @@ class LobbyHeartbeatTest {
             fake.deliver(host, LobbyMessage.encode(LobbyMessage.Commit(host.value, 1L)))
             assertIs<ElectionOutcome.Adopted>(outcome.await(), "adoption joins the responder, so a wedged pong must not hold it")
         }
+
+    /** The room speaks for this device now, and a lobby that went on answering would keep a peer waiting on it. */
+    @Test
+    fun `a member's lobby says nothing more once its room has the seam`() =
+        runTest(timeout = TEST_WEDGE_BACKSTOP) {
+            val self = PeerId("peer-z")
+            val host = PeerId("peer-a")
+            val other = PeerId("peer-c")
+            val late = PeerId("peer-d")
+            val seam = FakeSeam(selfId = self, initialPeers = setOf(self, host, other))
+            val outcome = backgroundScope.async { lobbyOver(seam).awaitRoom() }
+            runCurrent()
+            seam.deliver(other, ping)
+            runCurrent()
+            val pongsInLobby = seam.framesTo(other, HeartbeatPartitionDetector.PONG_PREFIX)
+            val announcedInLobby = seam.announcementsTo(other)
+            seam.deliver(host, LobbyMessage.encode(LobbyMessage.Freeze(host.value, setOf(host.value, other.value, self.value), epoch = 1L)))
+            runCurrent()
+            seam.deliver(host, LobbyMessage.encode(LobbyMessage.Commit(host.value, 1L)))
+            assertIs<ElectionOutcome.Adopted>(outcome.await(), "rig: the member adopted")
+
+            seam.deliver(other, ping)
+            seam.addPeer(late)
+            runCurrent()
+
+            assertAll(
+                { assertEquals(1, pongsInLobby, "rig: the lobby answered a ping") },
+                { assertEquals(1, announcedInLobby, "rig: the lobby announced its priority") },
+                { assertEquals(1, seam.framesTo(other, HeartbeatPartitionDetector.PONG_PREFIX), "no pong after the room has the seam") },
+                { assertEquals(0, seam.announcementsTo(late), "no announcement after the room has the seam") },
+            )
+        }
+
+    private fun FakeSeam.announcementsTo(peer: PeerId): Int =
+        directed.count { (to, bytes) -> to == peer && LobbyMessage.decode(bytes) is LobbyMessage.Priority }
 
     /** The other half of #2995: the host captured its detector set once, on entering `start`. */
     @Test

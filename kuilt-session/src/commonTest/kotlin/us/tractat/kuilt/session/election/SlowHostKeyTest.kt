@@ -26,6 +26,7 @@ import us.tractat.kuilt.identity.test.fakeKeyStore
 import us.tractat.kuilt.identity.test.fakePersonaCache
 import us.tractat.kuilt.session.ActAs
 import us.tractat.kuilt.session.MembershipEvent
+import us.tractat.kuilt.session.SeamReader
 import us.tractat.kuilt.session.SeamRoomFactory
 import us.tractat.kuilt.session.admit.AdmissionPolicy
 import us.tractat.kuilt.session.admit.HostAdmission
@@ -168,7 +169,7 @@ class SlowHostKeyTest {
     private fun TestScope.lobby(seam: Seam, loom: InMemoryLoom, keys: DeviceKeyStore): ElectionLobby {
         val clock = { Instant.fromEpochMilliseconds(currentTime) }
         return SeamElectionLobby(
-            seam = seam,
+            reader = SeamReader(seam, backgroundScope),
             factory = SeamRoomFactory(
                 loom, backgroundScope, clock = clock, deviceKeyStore = keys, actAs = { ActAs.Device }, deviceId = { "test-device" },
             ),

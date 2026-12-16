@@ -90,7 +90,7 @@ internal class MemberInbox(
     private val wakeup = Channel<Unit>(Channel.CONFLATED)
 
     /**
-     * Hold [frame] for the claimant. Never suspends — the room routes from its main loop — so a full inbox
+     * Hold [frame] for the claimant. Never suspends — the room routes on its seam's one reader — so a full inbox
      * is resolved here rather than waited out: an unclaimed one releases, a claimed one ends in failure.
      */
     fun offer(frame: RoomFrame) {

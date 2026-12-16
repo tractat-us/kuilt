@@ -26,6 +26,7 @@ import us.tractat.kuilt.identity.test.fakeKeyStore
 import us.tractat.kuilt.identity.test.fakePersonaCache
 import us.tractat.kuilt.session.ActAs
 import us.tractat.kuilt.session.Room
+import us.tractat.kuilt.session.SeamReader
 import us.tractat.kuilt.session.SeamRoomFactory
 import us.tractat.kuilt.session.SessionRole
 import us.tractat.kuilt.session.admit.AdmissionPolicy
@@ -52,7 +53,7 @@ class SeamElectionLobbyTest {
         SeamRoomFactory(loom, scope, clock = { kotlin.time.Instant.fromEpochMilliseconds(0L) }, deviceKeyStore = fakeKeyStore(nextDevice++), actAs = { ActAs.Device }, deviceId = { "test-device" })
 
     private fun lobby(seam: Seam, loom: InMemoryLoom, scope: CoroutineScope) =
-        SeamElectionLobby(seam = seam, factory = factory(loom, scope), scope = scope,
+        SeamElectionLobby(reader = SeamReader(seam, scope), factory = factory(loom, scope), scope = scope,
             clock = { kotlin.time.Instant.fromEpochMilliseconds(0L) }, roomKey = null,
             actAs = ActAs.Device, priority = 0,)
 
@@ -301,7 +302,7 @@ class SeamElectionLobbyTest {
             // Virtual-time clock so the detector's silence accounting advances under runTest.
             val clock = { Instant.fromEpochMilliseconds(testScheduler.currentTime) }
             val l = SeamElectionLobby(
-                seam = seam,
+                reader = SeamReader(seam, backgroundScope),
                 factory = SeamRoomFactory(InMemoryLoom(), backgroundScope, clock = clock, deviceKeyStore = fakeKeyStore(nextDevice++), actAs = { ActAs.Device }, deviceId = { "test-device" }),
                 scope = backgroundScope,
                 clock = clock,
@@ -343,7 +344,7 @@ class SeamElectionLobbyTest {
         val newHost = PeerId("peer-b")
         val seam = FakeSeam(selfId = self, initialPeers = setOf(self, oldHost, newHost))
         val clock = { Instant.fromEpochMilliseconds(testScheduler.currentTime) }
-        val l = SeamElectionLobby(seam, factory(InMemoryLoom(), backgroundScope), backgroundScope, clock, null, actAs = ActAs.Device, priority = 0)
+        val l = SeamElectionLobby(SeamReader(seam, backgroundScope), factory(InMemoryLoom(), backgroundScope), backgroundScope, clock, null, actAs = ActAs.Device, priority = 0)
         val outcome = backgroundScope.async { l.awaitRoom() }
         runCurrent()
         advanceTimeBy(1.seconds)
@@ -383,7 +384,7 @@ class SeamElectionLobbyTest {
         val laterHost = PeerId("peer-a")
         val seam = FakeSeam(selfId = self)
         val clock = { Instant.fromEpochMilliseconds(testScheduler.currentTime) }
-        val l = SeamElectionLobby(seam, factory(InMemoryLoom(), backgroundScope), backgroundScope, clock, null, actAs = ActAs.Device, priority = 0)
+        val l = SeamElectionLobby(SeamReader(seam, backgroundScope), factory(InMemoryLoom(), backgroundScope), backgroundScope, clock, null, actAs = ActAs.Device, priority = 0)
         val outcome = backgroundScope.async { l.awaitRoom() }
         runCurrent()
         advanceTimeBy(7.seconds)
@@ -412,7 +413,7 @@ class SeamElectionLobbyTest {
         val newHost = PeerId("peer-a")
         val seam = FakeSeam(selfId = self, initialPeers = setOf(self, oldHost))
         val clock = { Instant.fromEpochMilliseconds(testScheduler.currentTime) }
-        val l = SeamElectionLobby(seam, factory(InMemoryLoom(), backgroundScope), backgroundScope, clock, null, actAs = ActAs.Device, priority = 0)
+        val l = SeamElectionLobby(SeamReader(seam, backgroundScope), factory(InMemoryLoom(), backgroundScope), backgroundScope, clock, null, actAs = ActAs.Device, priority = 0)
         val outcome = backgroundScope.async { l.awaitRoom() }
         runCurrent()
         advanceTimeBy(1.seconds)

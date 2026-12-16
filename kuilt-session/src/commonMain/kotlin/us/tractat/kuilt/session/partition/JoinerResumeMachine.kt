@@ -19,11 +19,11 @@ import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.withTimeoutOrNull
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.PeerNotConnected
-import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.SeamState
 import us.tractat.kuilt.core.runCatchingCancellable
 import us.tractat.kuilt.liveness.HeartbeatConfig
 import us.tractat.kuilt.session.FailureReason
+import us.tractat.kuilt.session.SendOnlySeam
 import us.tractat.kuilt.session.admit.AdmitMessage
 import us.tractat.kuilt.session.admit.RejectCode
 import kotlin.time.Duration
@@ -33,7 +33,7 @@ private val logger = KotlinLogging.logger("us.tractat.kuilt.session.partition.Jo
 
 /**
  * The room-side operations [JoinerResumeMachine] needs but cannot own: they touch state
- * (roster, detectors, the incoming collector, terminal flags, membership events) that is
+ * (roster, detectors, the seam's reader, terminal flags, membership events) that is
  * shared with concerns well beyond resume.
  *
  * Implemented by the room. Every implementation must be **self-locking**: each method
@@ -90,10 +90,11 @@ internal interface JoinerResumeHost {
     fun restoreHostDetector(hostId: PeerId)
 
     /**
-     * Cancel and relaunch the room's single `Seam.incoming` collector, binding it to the
-     * healed generation (the previous collector is bound to the dead one).
+     * The seam is woven again: run [attempt], which waits for the host's answer, with the room reading the
+     * stream that answer comes on. That is the seam's next stream if the last one ended with its
+     * connection. A link that healed in place is still being read, and goes on being read (#4334).
      */
-    fun restartIncomingCollect()
+    suspend fun <T> readingHealedStream(attempt: suspend () -> T): T
 
     /**
      * A reconnect attempt is underway: the room emits the dual-role
@@ -181,7 +182,7 @@ internal data class ResumeRefusal(
  * - the **reconnect guard** (`reconnecting`) — the two racing tear-detection paths (transport
  *   `Torn` and heartbeat `TransportClosed`) both call [attemptReconnect]; exactly one wins;
  * - the **auto-reconnect loop** ([runReconnect], #1037) — re-weave the base, await `Woven`,
- *   restart the incoming collector, and say Hello again ([resume]), retrying under one
+ *   read the healed stream, and say Hello again ([resume]), retrying under one
  *   [HeartbeatConfig.reconnectWindow] budget before falling to
  *   [JoinerResumeHost.onReconnectFailed].
  *
@@ -209,11 +210,11 @@ internal data class ResumeRefusal(
  * @param host the room-side operations the machine drives (self-locking; see [JoinerResumeHost]).
  */
 internal class JoinerResumeMachine(
-    private val seam: Seam,
+    private val seam: SendOnlySeam,
     private val scope: CoroutineScope,
     private val clock: () -> Instant,
     private val heartbeatConfig: HeartbeatConfig,
-    private val reweave: (suspend () -> Seam)?,
+    private val reweave: (suspend () -> SendOnlySeam)?,
     private val lock: ReentrantLock,
     private val host: JoinerResumeHost,
 ) {
@@ -300,8 +301,8 @@ internal class JoinerResumeMachine(
      * Exposed via [inFlightReconnectJob] so the room's `leave()` cancels it: without this, a
      * `leave()` during an open reconnect window would leave [runReconnect] looping until the
      * window elapses — and each iteration re-weaves (for a resumable loom that *reopens* the
-     * channel `leave()` just closed), orphaning the transport and the relaunched incoming
-     * collector. Stored under [lock] with [reconnecting].
+     * channel `leave()` just closed), orphaning the transport and leaving the room's
+     * reader to read it. Stored under [lock] with [reconnecting].
      */
     private var reconnectJob: Job? = null
 
@@ -456,8 +457,8 @@ internal class JoinerResumeMachine(
      * When this machine has a [reweave] lambda and a known host it reports
      * [JoinerResumeHost.onReconnectStarted] (the room emits the dual-role `Partitioned` +
      * `WindowOpened` events), then, under a single [HeartbeatConfig.reconnectWindow] budget:
-     * re-weaves the base, waits for [SeamState.Woven], restarts the room's incoming collect on
-     * the fresh generation, and says Hello again ([resume]). The episode ends when the host's
+     * re-weaves the base, waits for [SeamState.Woven], has the room read the fresh generation's
+     * stream, and says Hello again ([resume]). The episode ends when the host's
      * `Welcome` to this member arrives — restored or a fresh admission, both a success (Amendment
      * C) — and the room's handler has already restored the host's liveness and emitted the closing
      * edge. On timeout / re-weave failure / a terminal refusal it marks the room host-lost
@@ -591,8 +592,7 @@ internal class JoinerResumeMachine(
                     if (seam.state.first { it is SeamState.Woven || it is SeamState.Torn } is SeamState.Torn) {
                         null
                     } else {
-                        host.restartIncomingCollect()
-                        resume()
+                        host.readingHealedStream { resume() }
                     }
                 }.getOrNull()
                 // A fresh admission settles its flight as WindowClosed — the seat was gone — and still

@@ -22,6 +22,7 @@ import us.tractat.kuilt.identity.RevocationList
 import us.tractat.kuilt.identity.test.fakeKeyStore
 import us.tractat.kuilt.identity.test.fakePersonaCache
 import us.tractat.kuilt.session.ActAs
+import us.tractat.kuilt.session.SeamReader
 import us.tractat.kuilt.session.SeamRoomFactory
 import us.tractat.kuilt.session.SessionRole
 import us.tractat.kuilt.session.admit.AdmissionPolicy
@@ -57,7 +58,7 @@ class LobbyPromotionTest {
 
     private fun lobby(seam: Seam, loom: InMemoryLoom, scope: kotlinx.coroutines.CoroutineScope) =
         SeamElectionLobby(
-            seam = seam,
+            reader = SeamReader(seam, scope),
             factory = SeamRoomFactory(
                 loom,
                 scope,

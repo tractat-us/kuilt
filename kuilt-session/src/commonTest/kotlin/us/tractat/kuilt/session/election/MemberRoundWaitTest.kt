@@ -11,6 +11,7 @@ import us.tractat.kuilt.core.InMemoryLoom
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.identity.test.fakeKeyStore
 import us.tractat.kuilt.session.ActAs
+import us.tractat.kuilt.session.SeamReader
 import us.tractat.kuilt.session.SeamRoomFactory
 import us.tractat.kuilt.test.FakeSeam
 import us.tractat.kuilt.test.assertAll
@@ -36,7 +37,7 @@ class MemberRoundWaitTest {
 
     private fun lobby(seam: FakeSeam, scope: CoroutineScope, commitTimeout: Duration = 10.seconds) =
         SeamElectionLobby(
-            seam = seam,
+            reader = SeamReader(seam, scope),
             factory = SeamRoomFactory(
                 InMemoryLoom(), scope, clock = { Instant.fromEpochMilliseconds(0L) },
                 deviceKeyStore = fakeKeyStore(0), actAs = { ActAs.Device }, deviceId = { "test-device" },
