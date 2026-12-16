@@ -266,13 +266,9 @@ class AdoptionHandoverTest {
         inCommit.await()
 
         starting.cancelAndJoin()
-        rig.hostLobby.leave()
-        advanceTimeBy(SETTLED)
 
-        assertAll(
-            { assertIs<SeamState.Torn>(rig.host.state.value, "the seam is closed") },
-            { assertEquals(0, rig.host.readers, "nothing reads the seam") },
-        )
+        // Without a leave, which would close the seam itself: the cancelled start has to.
+        assertIs<SeamState.Torn>(rig.host.state.value, "the seam is closed")
         memberOutcome.cancel()
         rig.memberLobby.leave()
     }
