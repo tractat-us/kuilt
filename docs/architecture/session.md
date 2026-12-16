@@ -45,7 +45,7 @@ does when there was no lobby. It sorts each frame by the prefix the frame alread
 | Frame | Before the room opens | After |
 |---|---|---|
 | Lobby (`LobbyMessage`) | the lobby | dropped, as the room does today |
-| Heartbeat | the lobby, which answers it | the room |
+| Heartbeat | the lobby, which answers it | the room, and see below |
 | Admission (`AdmitMessage`) | held for the room, the newest from each sender | the room |
 | Anything else | dropped | the room |
 
@@ -63,6 +63,12 @@ and its frame is forgotten when it leaves.
 **Opening the room is one step.** Under the reader's lock, the held frames go to the room in the order
 they arrived, and the room becomes the place new frames go. A frame being sorted at that moment goes to
 one side or the other, never to neither.
+
+**Pings are answered until `Commit` is out.** Members watch the host's heartbeat until they read `Commit`,
+and give it up after about 6 s of silence. An open room answers pings only from peers it has admitted, so
+on its own it would leave every member unanswered while `Commit` is on its way. The reader goes on
+answering peers that are not admitted yet until that broadcast has ended. Reading the device key is slow
+for the same reason, so the host does it before the round, while the lobby is still answering.
 
 **A room that fails to open changes nothing.** The lobby is still where frames go, so it goes on
 answering heartbeats and can start again.
