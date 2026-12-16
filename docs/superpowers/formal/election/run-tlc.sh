@@ -40,8 +40,11 @@ verdict() { # verdict <log>
 }
 
 constants() { # constants <variant>: its CONSTANTS block, with MAX_FAULTS if one was given
-    sed -n '/^CONSTANTS/,/MaxHeals/p' "$OUT/Election-$1.cfg" |
-        sed "s/MaxFaults = .*/MaxFaults = ${MAX_FAULTS:-&}/; s/MaxFaults = MaxFaults = /MaxFaults = /"
+    sed -n '/^CONSTANTS/,/MaxHeals/p' "$OUT/Election-$1.cfg" | if [ -n "${MAX_FAULTS:-}" ]; then
+        sed "s/MaxFaults = .*/MaxFaults = $MAX_FAULTS/"
+    else
+        cat
+    fi
 }
 
 if [ "${1:-}" != "--matrix" ]; then
