@@ -15,7 +15,7 @@ oldOrderCancelled Admitted violated
 oldOrderLossless Admitted holds
 oldOrderLossless ReachHelloBeforeRoom violated
 
-# #4333. A slow key read can still cost it a member, which the old order could not.
+# #4333. A Commit broadcast that stalls can still cost it a member, which the old order's could not.
 newOrder TypeOK holds
 newOrder OneHost holds
 newOrder Admitted holds
@@ -26,6 +26,11 @@ newOrder ReachTwoHostsOneSeated violated
 newOrder ReachHelloBeforeRoom holds
 newOrder ReachChallengeBeforeRoom violated
 newOrder ReachSecondStart violated
+
+# ...and as it first was, a slow key read could too, with no link stalling.
+newOrderLateKey OneHost holds
+newOrderLateKey Admitted holds
+newOrderLateKey NoneGivesUpOnALiveHost violated
 
 # #4334.
 oneReader TypeOK holds

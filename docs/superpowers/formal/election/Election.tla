@@ -13,8 +13,11 @@
 (*                                                                         *)
 (*   "commitFirst"  `main` before #4333: send Commit, then swap the        *)
 (*                  lobby's reader for the room's.                         *)
-(*   "openFirst"    #4333: swap the readers, open the room, then send      *)
-(*                  Commit. A room that can't open gives the seam back.    *)
+(*   "openFirst"    #4333: read the device key, run the round, swap the    *)
+(*                  readers, open the room, then send Commit. A room that  *)
+(*                  can't open gives the seam back.                        *)
+(*   "openFirstLateKey"  #4333 as it first was: the key is read after the  *)
+(*                  lobby's reader has stopped.                            *)
 (*   "oneReader"    #4334: openFirst's order, and one reader that is never *)
 (*                  stopped. It holds an admission frame until the room    *)
 (*                  opens.                                                 *)
@@ -33,8 +36,8 @@
 (*  - a frame is never lost by the network, only by a reader;              *)
 (*  - `Proof` and `Welcome` are folded into the member's reading of        *)
 (*    `Challenge`: both rooms are reading by then, so no reader changes;   *)
-(*  - a heartbeat gives up only on a silence that can last (see           *)
-(*    Heartbeats);                                                         *)
+(*  - a member whose Commit is on its way reads it before its heartbeat    *)
+(*    gives up (see Heartbeats);                                           *)
 (*  - every priority is 0, nobody joins late, and nobody hosts alone.      *)
 (***************************************************************************)
 EXTENDS Naturals, Sequences, FiniteSets, TLC
@@ -51,14 +54,15 @@ CONSTANTS
 
 Peers == 1..3
 Nobody == 0
-Builds == {"commitFirst", "openFirst", "oneReader", "oneReaderCommitFirst", "oneReaderNoHold"}
+Builds == {"commitFirst", "openFirst", "openFirstLateKey", "oneReader", "oneReaderCommitFirst",
+           "oneReaderNoHold"}
 ASSUME HostBuild \in Builds /\ MemberBuild \in Builds
 ASSUME Losses \subseteq {"dropped", "cancelled"}
 AllFaults == {
     "freezeTimeout",  \* the host gives up on a round and starts another
     "commitTimeout",  \* a member gives up on a Commit and acknowledges the same Freeze again
     "cancel",         \* the host's start() is cancelled
-    "openFail",       \* the device key can't be read, so the room can't open
+    "openFail",       \* the device key can't be read, or the room can't open
     "leave",          \* a peer closes its lobby or its room
     "cut",            \* one link goes
     "offline"}        \* one phone loses its network
@@ -66,6 +70,8 @@ ASSUME Faults \subseteq AllFaults
 
 Build(p) == IF p = 1 THEN HostBuild ELSE MemberBuild
 OneReader(p) == Build(p) \in {"oneReader", "oneReaderCommitFirst", "oneReaderNoHold"}
+\* These builds read the device key before the round. The others read it as the room opens.
+KeyFirst(p) == Build(p) \in {"openFirst", "oneReader", "oneReaderNoHold"}
 CommitsFirst(p) == Build(p) \in {"commitFirst", "oneReaderCommitFirst"}
 
 Frame(k, e) == [k |-> k, e |-> e]
@@ -94,7 +100,7 @@ VARIABLES
     joined,     \* the host whose Commit a member read
     seated,     \* seated[p]: the members p's room has admitted
     broke,      \* an old host whose start() ended after it had sent a Commit, with no room
-    gaveUpLive, \* a member's heartbeat gave up on a host that was only opening its room
+    gaveUpLive, \* a member's heartbeat gave up on a host that was about to send it Commit
     nFault, nHeal
 
 vars == << phase, view, closed, links, wasCut, net, reader, hand, held, round, epoch, roster,
@@ -105,8 +111,9 @@ world == << view, closed, links, wasCut >>
 
 Phases == {
     "idle",      \* a lobby, with no call waiting in it
+    "readingKey", \* host: reading the device key, before the round
     "freezing",  \* host: in the freeze round
-    "opening",   \* host: handing the seam over and reading the device key
+    "opening",   \* host: handing the seam over, and reading the device key if it has not yet
     "inviting",  \* host: sending Commit, one member at a time
     "hosting",   \* host: start() has returned a room
     "stuck",     \* an old host whose room failed to open: no room, no reader, leave() does nothing
@@ -248,7 +255,20 @@ Start(p) ==
     /\ phase[p] \in {"idle", "waiting"}
     /\ Elected(p) = p
     /\ view[p] # {p}
-    /\ NewRound(p, << >>)
+    /\ IF KeyFirst(p)
+       THEN /\ phase' = [phase EXCEPT ![p] = "readingKey"]
+            /\ UNCHANGED << net, epoch, roster, acks >>
+       ELSE NewRound(p, << >>)
+    /\ UNCHANGED << world, reader, hand, held, round, toInvite, open, acked, joined, seated,
+                    broke, gaveUpLive, budgets >>
+
+\* The key has been read, however long that took. The round is with whoever is still there.
+KeyRead(p) ==
+    /\ phase[p] = "readingKey"
+    /\ IF view[p] # {p} /\ Elected(p) = p
+       THEN NewRound(p, << >>)
+       ELSE /\ phase' = [phase EXCEPT ![p] = IF view[p] = {p} THEN "torn" ELSE "waiting"]
+            /\ UNCHANGED << net, epoch, roster, acks >>
     /\ UNCHANGED << world, reader, hand, held, round, toInvite, open, acked, joined, seated,
                     broke, gaveUpLive, budgets >>
 
@@ -301,7 +321,7 @@ TakeSeam(p) ==
     /\ open' = [open EXCEPT ![p] = TRUE]
     /\ held' = [held EXCEPT ![p] = [s \in Peers |-> NoFrame]]
 
-\* The device key has been read, however long that took.
+\* The room opens. A build that has not read the key yet may take any time to get here.
 OpenRoom(p) ==
     /\ phase[p] = "opening"
     /\ reader[p] \in {"none", "one"}
@@ -366,30 +386,33 @@ Drained(p) ==
                     acked, joined, seated, broke, gaveUpLive, budgets >>
 
 -----------------------------------------------------------------------------
-(* Heartbeats. A peer answers pings while its lobby is read. A silence     *)
-(* counts here only when it can outlast a heartbeat: the peer has gone,    *)
-(* has given up, or has stopped reading to open its room, which waits on   *)
-(* the device key. A member whose Commit is already on its way reads it    *)
-(* first, and nothing slow happens between an open room and its Commit, so *)
-(* those two short silences are left out.                                  *)
+(* Heartbeats. A lobby answers pings while it is read, and a room answers  *)
+(* only a member it has admitted. So a host goes quiet for a member that   *)
+(* is still waiting for its Commit in two places, and both can last: while *)
+(* it reads its key with the lobby's reader stopped, and while the Commit  *)
+(* broadcast stalls behind an open room. #4334's lobby answers until the   *)
+(* broadcast has ended. A member whose Commit is already on its way is     *)
+(* left out: it reads that first.                                          *)
 
 Silent(p, q) == ~Up(p, q) \/ phase[q] \in {"stuck", "torn"}
 OpeningUnread(q) == phase[q] = "opening" /\ reader[q] = "none"
+KeyReadUnanswered(q) == OpeningUnread(q) /\ ~KeyFirst(q)
+CommitUnanswered(q) == phase[q] = "inviting" /\ reader[q] = "room"
 
 MemberGivesUp(p) ==
     /\ phase[p] = "waiting"
     /\ LET q == Elected(p)
-           stillOpening == Up(p, q) /\ OpeningUnread(q) /\ p \in toInvite[q]
+           live == Up(p, q) /\ p \in toInvite[q] /\ (KeyReadUnanswered(q) \/ CommitUnanswered(q))
        IN
        /\ q # p
-       /\ Silent(p, q) \/ stillOpening
-       /\ gaveUpLive' = (gaveUpLive \/ stillOpening)
+       /\ Silent(p, q) \/ live
+       /\ gaveUpLive' = (gaveUpLive \/ live)
     /\ phase' = [phase EXCEPT ![p] = "torn"]
     /\ UNCHANGED << world, net, reader, hand, held, round, epoch, roster, acks, toInvite, open,
                     acked, joined, seated, broke, budgets >>
 
 HostGivesUp(p) ==
-    /\ phase[p] = "freezing"
+    /\ phase[p] \in {"readingKey", "freezing"}
     /\ \E q \in view[p] \ {p} : Silent(p, q) \/ OpeningUnread(q)
     /\ phase' = [phase EXCEPT ![p] = "torn"]
     /\ UNCHANGED << world, net, reader, hand, held, round, epoch, roster, acks, toInvite, open,
@@ -427,7 +450,7 @@ BackToLobby(p) ==
 \* The call to start() is cancelled.
 CancelStart(p) ==
     /\ Fault("cancel")
-    /\ \/ /\ phase[p] = "freezing"
+    /\ \/ /\ phase[p] \in {"readingKey", "freezing"}
           /\ phase' = [phase EXCEPT ![p] = "idle"]
           /\ UNCHANGED << world, net, reader, hand, held, round, epoch, roster, acks, toInvite,
                           open, acked, joined, seated, broke, gaveUpLive >>
@@ -441,12 +464,14 @@ CancelStart(p) ==
                                   toInvite, open, acked, joined, seated, gaveUpLive >>
              ELSE Close(p) /\ UNCHANGED broke
 
-\* The device key can't be read.
+\* The device key can't be read, or the room can't open.
 OpenFails(p) ==
     /\ Fault("openFail")
-    /\ phase[p] = "opening"
-    /\ reader[p] \in {"none", "one"}
-    /\ BackToLobby(p)
+    /\ \/ phase[p] = "opening" /\ reader[p] \in {"none", "one"} /\ BackToLobby(p)
+       \/ /\ phase[p] = "readingKey"
+          /\ phase' = [phase EXCEPT ![p] = "idle"]
+          /\ UNCHANGED << world, net, reader, hand, held, round, epoch, roster, acks, toInvite,
+                          open, acked, joined, seated, broke, gaveUpLive >>
 
 \* The user closes the app's lobby or room.
 Leave(p) ==
@@ -496,7 +521,7 @@ Notice(p, q) ==
 
 \* What the code does without being made to. Each of these is fair.
 Progress(p) ==
-    \/ Act(p) \/ StopLobbyReader(p) \/ Decide(p) \/ OpenRoom(p) \/ ReadCommit(p)
+    \/ KeyRead(p) \/ Act(p) \/ StopLobbyReader(p) \/ Decide(p) \/ OpenRoom(p) \/ ReadCommit(p)
     \/ SayHello(p) \/ JoinerReads(p) \/ RosterChanged(p)
 
 Next ==
@@ -510,7 +535,7 @@ Next ==
 
 Fairness ==
     /\ \A p \in Peers :
-        /\ WF_vars(Act(p)) /\ WF_vars(StopLobbyReader(p)) /\ WF_vars(Decide(p))
+        /\ WF_vars(KeyRead(p)) /\ WF_vars(Act(p)) /\ WF_vars(StopLobbyReader(p)) /\ WF_vars(Decide(p))
         /\ WF_vars(OpenRoom(p)) /\ WF_vars(ReadCommit(p)) /\ WF_vars(SayHello(p))
         /\ WF_vars(JoinerReads(p)) /\ WF_vars(RosterChanged(p))
     /\ \A p, q \in Peers : WF_vars(Take(p, q)) /\ WF_vars(Read(p, q)) /\ WF_vars(Invite(p, q))
@@ -548,7 +573,7 @@ Admitted ==
     \A m \in Peers : (joined[m] # Nobody) ~> (joined[m] # Nobody /\
                         (m \in seated[joined[m]] \/ Excused(m, joined[m])))
 
-\* Reading the device key never costs a host its members.
+\* Nothing slow on the host's side costs it a member: neither its key read nor its Commit broadcast.
 NoneGivesUpOnALiveHost == ~gaveUpLive
 
 -----------------------------------------------------------------------------
