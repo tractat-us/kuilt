@@ -617,10 +617,11 @@ jobs:
   # assumption (DeviceShell.kt). API 34, the level the fault tests' measurements were taken on, and
   # at or above API 33, below which the conformance suite assumes itself away.
   #
-  # The receipt is the row count, not the green. connectedDebugAndroidTest fails itself unless each
-  # device's result file holds `expectedDeviceTestRows` rows (kuilt-identity/build.gradle.kts), and
-  # the assert step below fails when there is no result file at all, or when any row was skipped:
-  # on this image a skip means a rig lost its root, which is a regression in the run, not a pass.
+  # The receipt is the rows, not the green. connectedDebugAndroidTest fails itself unless each
+  # device's result file holds every row the compiled device classes declare, by name (`DeviceRows`,
+  # kuilt-identity/build.gradle.kts), and the assert step below fails when there is no result file at
+  # all, or when any row was skipped: on this image a skip means a rig lost its root, which is a
+  # regression in the run, not a pass.
   #
   # ubuntu-latest, not macOS: Linux runners expose KVM, and a standard runner is free on a public
   # repo.

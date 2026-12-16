@@ -1,8 +1,13 @@
+import java.lang.reflect.Modifier
+import java.net.URLClassLoader
 import java.time.Duration
+import javax.xml.parsers.DocumentBuilderFactory
 import org.jetbrains.kotlin.gradle.ExperimentalWasmDsl
 import org.jetbrains.kotlin.gradle.plugin.mpp.NativeBuildType
 import org.jetbrains.kotlin.gradle.targets.js.testing.KotlinJsTest
 import org.jetbrains.kotlin.gradle.targets.native.tasks.KotlinNativeSimulatorTest
+import org.jetbrains.kotlin.gradle.tasks.KotlinCompile
+import org.w3c.dom.Element
 
 plugins {
     id("kuilt.kmp-library")
@@ -355,39 +360,114 @@ android {
 // source and compiles none of it, so without this they could stop compiling and nothing would say so.
 tasks.named("check") { dependsOn("compileDebugAndroidTestKotlinAndroid") }
 
-// How many rows each device's result file must hold. AGP reports a connected run that executed
-// nothing as a success, so without this an un-run class reads as green. Adding or removing a device
-// test means changing this number in the same commit. That includes a test added to
-// `:kuilt-conformance`'s `DeviceKeyStoreConformanceSuite` or the `PersonaKeyStoreConformanceSuite` it
-// extends, which the two device conformance classes inherit: #3863 added four to the first and the nightly went red
-// on 24. A row an assumption skipped still counts, and the verify names every skipped row, so a
+// Which rows each device's result file must hold, by name (#4174). AGP reports a connected run that
+// executed nothing as a success, so without this an un-run class reads as green. The rows are read
+// off the compiled device classes, inherited ones included: every `@Test` of every concrete class,
+// which is what AndroidJUnitRunner goes looking for in the APK. So a test added here, or to a
+// conformance suite a device class extends, is expected from the moment it compiles. This was a
+// number typed in by hand, and three times a new conformance row made it wrong and kept the nightly red.
+// Names, not a count, so the failure says which rows are missing, and one row cannot stand in for another.
+//
+// What it cannot see: a device class deleted from the source tree, which is then not expected either.
+// A row an assumption skipped still counts as run, and the report names every skipped row, so a
 // device that could not reach a rig says so. A run filtered to one class reds here by design.
-val expectedDeviceTestRows = 45
+object DeviceRows {
+    /** `class.method` for every test in [classDirs], resolved against [libraries] without initialising a class. */
+    fun expected(classDirs: Iterable<File>, libraries: Iterable<File>): Set<String> {
+        val urls = (classDirs + libraries).map { it.toURI().toURL() }.toTypedArray()
+        return URLClassLoader(urls, ClassLoader.getPlatformClassLoader()).use { loader ->
+            // Loaded by name first: the JVM silently drops an annotation whose class it cannot find.
+            val test = loader.loadClass("org.junit.Test").asSubclass(Annotation::class.java)
+            classDirs.flatMap { dir ->
+                dir.walkTopDown().filter { it.extension == "class" }
+                    .map { it.relativeTo(dir).invariantSeparatorsPath.removeSuffix(".class").replace('/', '.') }
+                    .map { Class.forName(it, false, loader) }
+                    .filterNot { Modifier.isAbstract(it.modifiers) }
+                    .flatMap { type -> type.methods.filter { it.isAnnotationPresent(test) }.map { "${type.name}.${it.name}" } }
+                    .toList()
+            }.toSet()
+        }.also { check(it.isNotEmpty()) { "device run: no test in the compiled device classes under $classDirs" } }
+    }
 
-tasks.matching { it.name == "connectedDebugAndroidTest" }.configureEach {
-    val results = layout.buildDirectory.dir("outputs/androidTest-results/connected/debug")
-    val expected = expectedDeviceTestRows
-    var startedAt = 0L
-    doFirst { startedAt = System.currentTimeMillis() }
-    doLast {
-        val dir = results.get().asFile
+    /** Fails unless every result file under [dir] was written since [startedAt] and holds exactly [expected]; returns a line per file. */
+    fun verify(dir: File, startedAt: Long, expected: Set<String>): List<String> {
         val files = dir.walkTopDown().filter { it.isFile && it.name.startsWith("TEST-") && it.extension == "xml" }.toList()
         check(files.isNotEmpty()) { "device run: no result file under $dir, so nothing ran" }
-        files.forEach { file ->
+        return files.map { file ->
             check(file.lastModified() >= startedAt) { "device run: $file predates this run, so it is stale" }
-            val xml = file.readText()
-            val rows = Regex("<testcase\\b").findAll(xml).count()
-            val skipped = Regex("""<testcase name="([^"]+)" classname="([^"]+)"[^>]*>\s*<skipped""").findAll(xml)
-                .map { "${it.groupValues[2].substringAfterLast('.')}.${it.groupValues[1]}" }
-                .toList()
-            check(rows == expected) { "device run: ${file.name} holds $rows rows, expected $expected" }
-            logger.lifecycle(
-                "device run: ${file.name}: $rows of $expected rows, ${skipped.size} skipped" +
-                    if (skipped.isEmpty()) "" else ": " + skipped.joinToString(),
-            )
+            val cases = DocumentBuilderFactory.newInstance().newDocumentBuilder().parse(file)
+                .getElementsByTagName("testcase")
+            val rows = (0 until cases.length).map { cases.item(it) as Element }
+                .associateBy { "${it.getAttribute("classname")}.${it.getAttribute("name")}" }
+            val missing = expected - rows.keys
+            val unexpected = rows.keys - expected
+            check(missing.isEmpty() && unexpected.isEmpty()) {
+                "device run: ${file.name} does not hold the ${expected.size} rows the device classes declare." +
+                    missing.joinToString("") { "\n  did not run: $it" } +
+                    unexpected.joinToString("") { "\n  ran, but is in no compiled device class: $it" }
+            }
+            val skipped = rows.filterValues { it.getElementsByTagName("skipped").length > 0 }.keys
+            "device run: ${file.name}: all ${rows.size} expected rows, ${skipped.size} skipped" +
+                if (skipped.isEmpty()) "" else ": " + skipped.joinToString()
         }
     }
 }
+
+val deviceTestCompile = provider { tasks.named<KotlinCompile>("compileDebugAndroidTestKotlinAndroid").get() }
+val deviceTestClasses = files(deviceTestCompile.flatMap { it.destinationDirectory })
+val deviceTestLibraries = files(deviceTestCompile.map { it.libraries })
+
+tasks.matching { it.name == "connectedDebugAndroidTest" }.configureEach {
+    val results = layout.buildDirectory.dir("outputs/androidTest-results/connected/debug")
+    val classes = deviceTestClasses
+    val libraries = deviceTestLibraries
+    inputs.files(classes, libraries).withPropertyName("deviceRowSources")
+    var startedAt = 0L
+    doFirst { startedAt = System.currentTimeMillis() }
+    doLast {
+        DeviceRows.verify(results.get().asFile, startedAt, DeviceRows.expected(classes, libraries)).forEach(logger::lifecycle)
+    }
+}
+
+// The POSITIVE CONTROL for the check above (#4174), in `check` because the check itself runs only
+// beside a device. It writes the result file of a run that executed every expected row, which must
+// pass, then drops one device class at a time, which must red naming that class's rows.
+val verifyDeviceRowsControl = tasks.register("verifyDeviceRowsControl") {
+    description = "Proves the device run's row check reds when a device class did not run (#4174)."
+    group = "verification"
+    val classes = deviceTestClasses
+    val libraries = deviceTestLibraries
+    val scratch = temporaryDir
+    inputs.files(classes, libraries).withPropertyName("deviceRowSources")
+    doLast {
+        val expected = DeviceRows.expected(classes, libraries)
+        fun failureOf(ran: Collection<String>?): String? {
+            scratch.deleteRecursively()
+            scratch.mkdirs()
+            if (ran != null) {
+                val cases = ran.joinToString("") { """<testcase name="${it.substringAfterLast('.')}" classname="${it.substringBeforeLast('.')}" time="0.1" />""" }
+                scratch.resolve("TEST-control.xml").writeText("<testsuite>$cases</testsuite>")
+            }
+            return try {
+                DeviceRows.verify(scratch, startedAt = 0L, expected)
+                null
+            } catch (e: IllegalStateException) {
+                e.message
+            }
+        }
+        failureOf(expected)?.let { error("control: a run of every expected row was refused: $it") }
+        check(failureOf(null) != null) { "control: a run with no result file passed" }
+        val byClass = expected.groupBy { it.substringBeforeLast('.') }
+        check(byClass.size > 1) { "control: dropping one class of $byClass is dropping the whole run" }
+        byClass.forEach { (type, rows) ->
+            val failure = checkNotNull(failureOf(expected - rows.toSet())) { "control: a run without $type passed" }
+            val unnamed = rows.filterNot { "did not run: $it" in failure }
+            check(unnamed.isEmpty()) { "control: a run without $type was refused without naming $unnamed: $failure" }
+            logger.lifecycle("control: a run without $type reds, naming its ${rows.size} rows")
+        }
+    }
+}
+tasks.named("check") { dependsOn(verifyDeviceRowsControl) }
 
 // The persona model checker's heavy runs (#3919). `jvmTest` runs PersonaModelCheckerTest at
 // DEFAULT_BOUND and excludes PersonaModelCheckerDeepTest and PersonaModelCheckerNightlyTest, whose
