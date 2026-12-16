@@ -48,7 +48,9 @@ which is harmless.
 
 **A device that joins directly can say `Hello` too early.** Nobody invited it, so invariant 2 does not
 cover it. If its `Hello` lands after the election is decided and before the host's room opens, or earlier
-still, the room never sees it. The device's join times out and it has to join again.
+still, the room never sees it. The device's join times out and it has to join again. One that
+arrives earlier in the round can end the election, because the host waits for an answer it never gives
+(#4342).
 
 ### A resume
 

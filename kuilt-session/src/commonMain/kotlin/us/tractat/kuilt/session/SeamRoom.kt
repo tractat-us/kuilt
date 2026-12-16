@@ -7067,7 +7067,7 @@ internal class SeamRoom(
 
     /**
      * Offer [frame] to its sender's inbox ([incomingFrom]). Taken off the map under [lock], offered
-     * outside it: the inbox resolves a full buffer itself without suspending, and the main loop routes
+     * outside it: the inbox resolves a full buffer itself without suspending, and the seam's reader routes
      * one frame at a time, so a sender's frames reach its inbox in arrival order.
      */
     private fun holdForMember(frame: RoomFrame) {

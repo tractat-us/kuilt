@@ -557,7 +557,7 @@ class LocalFabricTest {
      * A room over a seam whose [Seam.capability] the test drives, on [TestScope.backgroundScope]
      * with a fixed clock. A `null` roomId keeps every other room loop inert: there is no reconnect
      * controller (host-only, and gated on a non-null roomId), the torn watcher parks on a `Woven`
-     * seam, and the main loop only collects `incoming`.
+     * seam, and the reader only collects `incoming`.
      *
      * [role] defaults to [SessionRole.Host] — the inertest case — but is a parameter rather than a
      * constant precisely because the fold must run for a joiner too; see

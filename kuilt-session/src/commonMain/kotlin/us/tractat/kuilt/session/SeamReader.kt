@@ -97,9 +97,12 @@ internal class SeamReader(private val wire: Seam, private val scope: CoroutineSc
             // Read while [held] is under way, so it is the collection that made it.
             val collection = collecting.value
             if (withTimeoutOrNull(holdLimit) { deliveries.first { it != held } } != null) continue
-            logger.warn { "seam.reader.delivery-abandoned self=${wire.selfId.value}: a consumer held one frame for $holdLimit while a resume waited to read the host's answer" }
+            // The frame can be taken as the limit runs out, and the reader is then busy with the next one.
+            if (deliveries.value != held) continue
             collections.update { it + 1 }
             collection?.cancel()
+            // After the cancel: whatever runs between the check and the cancel gives the reader time to move on.
+            logger.warn { "seam.reader.delivery-abandoned self=${wire.selfId.value}: a consumer held one frame for $holdLimit while a resume waited to read the host's answer" }
             deliveries.first { it != held }
         }
     }
