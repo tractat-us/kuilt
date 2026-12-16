@@ -1862,7 +1862,12 @@ internal class SeamRoom(
                         lock.withLock { admittedById[hostId]?.let { startDetector(it) } }
                     }
 
-                    override fun readHealedStream() = reader.readHealedStream()
+                    override fun streamEnded() = reader.streamEnded()
+
+                    // A third of the time an attempt waits for the host's answer. That answer is on the new
+                    // stream, so this leaves most of the wait for it, and most of the reconnect window.
+                    override fun readHealedStream() = reader.readHealedStream(readOut = heartbeatConfig.resumeTimeout / 3)
+
 
                     override fun onReconnectStarted(hostId: PeerId, at: Instant, windowDeadline: Instant) {
                         // The level, not just the edge (#1723): without this the joiner's roster
@@ -1931,10 +1936,7 @@ internal class SeamRoom(
     internal fun start() {
         // Before anything is sent, and before [start] returns: the host's lobby sends `Commit` next, and a
         // joiner's main loop its Hello. What they invite must find this room open (#4331, #4334).
-        //
-        // The old stream gets a third of the time a resume waits for the host's answer. That answer is on
-        // the new stream, so this leaves most of the wait for it, and most of the reconnect window.
-        reader.openRoom(::receive, readOut = heartbeatConfig.resumeTimeout / 3)
+        reader.openRoom(::receive)
         // No fan-out writer is launched here any more (#2048): both queues are keyed by [PeerId], so
         // a lane and its writer are created together, under [lock], by the first enqueue for that
         // recipient ([admitLaneFor] / [relayLaneFor]). The #1781 ordering guarantee does not depend on

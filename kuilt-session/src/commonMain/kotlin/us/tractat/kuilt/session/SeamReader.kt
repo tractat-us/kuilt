@@ -1,17 +1,16 @@
 package us.tractat.kuilt.session
 
 import io.github.oshai.kotlinlogging.KotlinLogging
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import us.tractat.kuilt.core.Seam
-import us.tractat.kuilt.core.SeamState
 import us.tractat.kuilt.core.Swatch
 import kotlin.time.Duration
 
@@ -40,14 +39,23 @@ internal class SeamReader(private val wire: Seam, private val scope: CoroutineSc
     val seam: SendOnlySeam = SendOnlySeam(wire)
 
     private val lobby = MutableStateFlow<FrameTarget?>(null)
-    private val room = MutableStateFlow<Room?>(null)
+    private val room = MutableStateFlow<FrameTarget?>(null)
     private val job = MutableStateFlow<Job?>(null)
     private val stopped = MutableStateFlow(false)
 
     /** How many streams this reader has been told there may be. */
     private val streams = MutableStateFlow(1)
 
-    private class Room(val target: FrameTarget, val readOut: Duration)
+    /** The collection of [Seam.incoming] under way, or the last one. */
+    private val reading = MutableStateFlow<Reading?>(null)
+
+    private class Reading {
+        /** Its connection has gone for good, so it has an end. */
+        val ended = MutableStateFlow(false)
+
+        /** Completed when an [ended] stream has a successor, with how long it may still take to be read out. */
+        val succeeded = CompletableDeferred<Duration>()
+    }
 
     /** Start reading, for [lobby]. Called once, before [openRoom]. */
     fun readFor(lobby: FrameTarget) {
@@ -60,25 +68,29 @@ internal class SeamReader(private val wire: Seam, private val scope: CoroutineSc
         lobby.value = null
     }
 
-    /**
-     * Give [room] every frame read from now on. Does nothing once [stop]ped.
-     *
-     * When the seam comes back over a new connection, the old connection's stream is read out for
-     * [readOut] at most, and then abandoned for the new one.
-     */
-    fun openRoom(room: FrameTarget, readOut: Duration) {
+    /** Give [room] every frame read from now on. Does nothing once [stop]ped. */
+    fun openRoom(room: FrameTarget) {
         if (stopped.value) return
-        check(this.room.compareAndSet(null, Room(room, readOut))) { "a seam is read for one room" }
+        check(this.room.compareAndSet(null, room)) { "a seam is read for one room" }
         if (job.value == null) startReading()
     }
 
     /**
-     * The seam was woven again, so a stream that ended with its connection has a successor: read it. A
-     * stream that is still live is left alone, and one that is ending is read out first. Safe to call for
-     * every attempt to resume.
+     * The seam has torn, so the stream being read has an end. Said by the caller of [readHealedStream],
+     * before it has the seam woven again.
      */
-    fun readHealedStream() {
+    fun streamEnded() {
+        reading.value?.ended?.value = true
+    }
+
+    /**
+     * The seam was woven again, so a stream that ended has a successor: read it. An [ended][streamEnded]
+     * stream is read out first, for [readOut] at most. Any other is left alone, because a link that healed
+     * in place goes on with the stream it had. Safe to call for every attempt to resume.
+     */
+    fun readHealedStream(readOut: Duration) {
         streams.update { it + 1 }
+        reading.value?.takeIf { it.ended.value }?.succeeded?.complete(readOut)
     }
 
     /** Stop for good. A reader that has not started never will. */
@@ -108,35 +120,27 @@ internal class SeamReader(private val wire: Seam, private val scope: CoroutineSc
         }
     }
 
+    /**
+     * Read one stream to its end, or until it is overdue. A subscriber that has stopped collecting can hold
+     * one delivery for good, and the host's answer to a resume is on the new connection's stream, so a dead
+     * connection's stream is not waited for without a limit. What is left of it then is lost.
+     */
     private suspend fun readStream() = coroutineScope {
+        val current = Reading()
+        reading.value = current
         val collecting = launch { wire.incoming.collect { deliver(it) } }
         val limit = launch {
-            awaitOverdue()
+            val readOut = current.succeeded.await()
+            delay(readOut)
+            logger.warn { "seam.reader.stream-abandoned self=${wire.selfId.value}: a new connection is up and the old one was not read out in $readOut, so a consumer has stopped collecting" }
             collecting.cancel()
         }
         collecting.join()
         limit.cancel()
     }
 
-    /**
-     * Return once the stream being read has had long enough to be read out: its connection has gone, the
-     * seam has another, and [Room.readOut] has passed since. A subscriber that has stopped collecting can
-     * hold one delivery for good, and the host's answer to a resume is on the new connection's stream.
-     *
-     * Only a seam that was [SeamState.Torn] has a new stream, so one that heals in place is never cut
-     * short, and neither is a torn seam that stays torn. A tear that another room on the same base heals
-     * before this coroutine sees it goes unnoticed, and then the old stream is waited for.
-     */
-    private suspend fun awaitOverdue() {
-        wire.state.first { it is SeamState.Torn }
-        wire.state.first { it !is SeamState.Torn }
-        val readOut = room.filterNotNull().first().readOut
-        delay(readOut)
-        logger.warn { "seam.reader.stream-abandoned self=${wire.selfId.value}: a new connection is up and the old one was not read out in $readOut, so a consumer has stopped collecting" }
-    }
-
     private suspend fun deliver(frame: Swatch) {
         lobby.value?.receive(frame)
-        room.value?.target?.receive(frame)
+        room.value?.receive(frame)
     }
 }

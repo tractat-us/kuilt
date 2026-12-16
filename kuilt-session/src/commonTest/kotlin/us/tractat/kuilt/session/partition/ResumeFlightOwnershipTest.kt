@@ -239,6 +239,7 @@ private class FlightResumeHost(private val hostPeer: PeerId) : JoinerResumeHost 
     override fun restoreHostDetector(hostId: PeerId) {
         restored++
     }
+    override fun streamEnded() = Unit
     override fun readHealedStream() = Unit
     override fun onReconnectStarted(hostId: PeerId, at: Instant, windowDeadline: Instant) = Unit
     override fun prepareReHello(): ByteArray = byteArrayOf(1)

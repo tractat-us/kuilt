@@ -96,6 +96,7 @@ private class RecordingResumeHost(private val hostPeer: PeerId) : JoinerResumeHo
     override fun isClosed(): Boolean = false
     override fun silenceHostDetector(hostId: PeerId) = Unit
     override fun restoreHostDetector(hostId: PeerId) = Unit
+    override fun streamEnded() = Unit
     override fun readHealedStream() = Unit
     override fun onReconnectStarted(hostId: PeerId, at: Instant, windowDeadline: Instant) = Unit
     override fun prepareReHello(): ByteArray = byteArrayOf(1)
