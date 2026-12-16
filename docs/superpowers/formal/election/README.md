@@ -43,7 +43,7 @@ docs/superpowers/formal/election/run-tlc.sh --matrix   # every row of election.e
 
 The matrix compares each verdict with `election.expected`, and exits 1 if one differs. **A failure
 that stops failing is a difference too.** So a change that makes the model blind to #4331 fails the
-run. It is 51 checks and took @@MIN@@ minutes on two workers of a busy laptop. `VARIANTS="oldOrder newOrder"`
+run. It is 51 checks and took about 11 minutes on two workers of a busy laptop. `VARIANTS="oldOrder newOrder"`
 limits it to those variants, and `MAX_FAULTS=2` searches deeper.
 
 ## What it models
@@ -119,20 +119,25 @@ At most one fault in a run. `FAIL` is a counterexample, and every one here is ex
 | `oldOrderDropped` (no faults) | – | **FAIL** | – | 967 |
 | `oldOrderCancelled` (no faults) | – | **FAIL** | – | 798 |
 | `oldOrderLossless` | – | pass | – | 172,113 |
-| `newOrder` | pass | pass | **FAIL** | 136,565 |
-| `oneReader` | pass | pass | pass | 67,631 |
-| `oneReaderOldOrder` | – | pass | – | 88,548 |
-| `brokenNoHold` (no faults) | – | **FAIL** | – | 342 |
-| `brokenAckAnyone` | **FAIL** | – | – | 56,818 when found |
+| `newOrder` | pass | pass | **FAIL** | 144,909 |
+| `newOrderLateKey` | pass | pass | **FAIL** | 136,565 |
+| `oneReader` | pass | pass | pass | 78,659 |
+| `oneReaderOldOrder` | – | pass | – | 98,023 |
+| `brokenNoHold` (no faults) | – | **FAIL** | – | 343 |
+| `brokenAckAnyone` | **FAIL** | – | – | 57,998 * |
 | `oldHostNewOrderMember` (no faults) | pass | **FAIL** | – | 967 |
 | `oldHostOneReaderMember` (no faults) | pass | **FAIL** | – | 747 |
-| `newOrderHostOldMember` | pass | pass | – | 3,009 |
-| `oneReaderHostOldMember` | pass | pass | – | 1,734 |
-| `oldMemberPromoted` | pass | **FAIL** | – | 6,107 |
-| `offlineOldOrder` | **FAIL** | – | – | 4,247,943 when found |
-| `offlineNewOrder` | **FAIL** | – | – | 3,301,428 when found |
-| `offlineOneReader` | **FAIL** | – | – | 693,459 when found |
-| `offlineHelloToHost` | pass | – | – | 687,593 |
+| `newOrderHostOldMember` | pass | pass | – | 2,899 |
+| `oneReaderHostOldMember` | pass | pass | – | 1,754 |
+| `oldMemberPromoted` | pass | **FAIL** | – | 6,132 |
+| `offlineOldOrder` | **FAIL** | – | – | 4,248,040 * |
+| `offlineNewOrder` | **FAIL** | – | – | 3,379,921 * |
+| `offlineOneReader` | **FAIL** | – | – | 745,969 * |
+| `offlineHelloToHost` | pass | – | – | 722,450 |
+
+\* TLC stopped here, at the counterexample. These counts, and the order of steps in a trace, move a
+little from run to run. The others are the whole state space. Every `Reach…` check gave the verdict in
+`election.expected`.
 
 @@DEEP@@
 
@@ -141,10 +146,10 @@ At most one fault in a run. `FAIL` is a counterexample, and every one here is ex
 Both traces start the same way. The host freezes, both members acknowledge, and the host sends both a
 `Commit`. Its lobby is still reading. Member 2 reads `Commit`, stops its lobby's reader and says `Hello`.
 
-- **`oldOrderDropped`:** the host's lobby takes the `Hello` (state 30) and drops it, because it is no
-  lobby frame (31). Then the reader stops (32) and the room opens (33).
-- **`oldOrderCancelled`:** the host's lobby takes the `Hello` (28), and is cancelled with it in hand (29).
-  Then the room opens (30).
+- **`oldOrderDropped`:** the host's lobby takes the `Hello` and drops it, because it is no lobby frame.
+  Then the reader stops and the room opens.
+- **`oldOrderCancelled`:** the host's lobby takes the `Hello`, and is cancelled with it in hand. Then the
+  room opens.
 
 Either way the host is hosting, the member's room is reading, every queue is empty, and nothing more can
 happen. In the app, the member waits until its admission times out. These are the two ways #4331 reports.
@@ -166,7 +171,7 @@ answering. #4334 has neither, because its lobby answers pings until the broadcas
 
 ### One member in two rooms
 
-In 28 states under `offlineOneReader`, and the same under `main` and #4333:
+`offlineOneReader` finds this in 30 states. `offlineOldOrder` and `offlineNewOrder` find it too, in 38:
 
 1. Peer 1 goes offline. Peers 2 and 3 see it go, so peer 2 is now the host, and starts.
 2. Peer 1 comes back. Its link to peer 3 is seen first. Peer 1 starts too, and freezes a lobby of
@@ -176,8 +181,7 @@ In 28 states under `offlineOneReader`, and the same under `main` and #4333:
 5. Peer 3 reads peer 1's `Commit` and broadcasts its `Hello`, which reaches both. Both rooms challenge it,
    it answers both, and both admit it.
 
-In that trace the `Hello` reaches peer 2 while it is still a lobby, and the one reader holds it for the
-room. With swapped readers it has to land later, after peer 2's lobby has stopped reading. So #4334 does
+In the one reader's trace, the `Hello` reaches peer 2 while it is still a lobby, and is held for the room. With swapped readers it has to land later, after peer 2's lobby has stopped reading. So #4334 does
 not cause this, but it widens the window.
 
 **An acknowledgement is a promise a member can make twice.** `host-election-design.md` says a decided
