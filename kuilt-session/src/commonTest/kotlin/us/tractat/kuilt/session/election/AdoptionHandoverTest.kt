@@ -47,13 +47,17 @@ import us.tractat.kuilt.session.SeamRoomFactory
 import us.tractat.kuilt.session.admit.AdmissionPolicy
 import us.tractat.kuilt.session.admit.AdmitMessage
 import us.tractat.kuilt.session.admit.HostAdmission
+import us.tractat.kuilt.session.currentHello
+import us.tractat.kuilt.session.virtualClock
 import us.tractat.kuilt.test.assertAll
 import kotlin.coroutines.CoroutineContext
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
+import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
 
 /**
@@ -81,7 +85,7 @@ class AdoptionHandoverTest {
         assertAll(
             { assertIs<MembershipEvent.Joined>(seen.memberSaw, "the member's one Hello must reach the host's room") },
             { assertEquals(1, seen.hostRoster, "the host's roster") },
-            { assertEquals(listOf(ROOM_READER), rig.host.helloTakenBy, "which reading of the host's seam took the Hello") },
+            { assertEquals(listOf(ONLY_READING), rig.host.helloTakenBy, "which reading of the host's seam took the Hello") },
         )
     }
 
@@ -104,7 +108,7 @@ class AdoptionHandoverTest {
         assertAll(
             { assertIs<MembershipEvent.Joined>(seen.memberSaw, "the member's one Hello must reach the host's room") },
             { assertEquals(1, seen.hostRoster, "the host's roster") },
-            { assertEquals(listOf(ROOM_READER), rig.host.helloTakenBy, "which reading of the host's seam took the Hello") },
+            { assertEquals(listOf(ONLY_READING), rig.host.helloTakenBy, "which reading of the host's seam took the Hello") },
             { assertEquals(1, rig.hostDispatch.holds, "rig: the host's dispatcher was held once") },
         )
     }
@@ -125,7 +129,7 @@ class AdoptionHandoverTest {
 
         assertAll(
             { assertIs<MembershipEvent.Joined>(seen.memberSaw, "the member must answer the Challenge") },
-            { assertEquals(listOf(ROOM_READER), rig.member.challengeTakenBy, "which reading of the member's seam took the Challenge") },
+            { assertEquals(listOf(ONLY_READING), rig.member.challengeTakenBy, "which reading of the member's seam took the Challenge") },
         )
     }
 
@@ -337,6 +341,111 @@ class AdoptionHandoverTest {
         rig.memberLobby.leave()
     }
 
+    /** The seam has one reader, whichever of the lobby and the room it is reading for (#4334). */
+    @Test
+    fun `an elected room's seam is read once from its lobby on`() = runTest {
+        val rig = rig()
+
+        rig.elect()
+
+        assertAll(
+            { assertEquals(1, rig.host.readings, "readings of the host's seam") },
+            { assertEquals(1, rig.member.readings, "readings of the member's seam") },
+        )
+    }
+
+    /** A device that joins the room directly, while the phones are still in the lobby, says `Hello` once. */
+    @Test
+    fun `a Hello that lands while the lobby is electing reaches the room`() = runTest {
+        val host = hostAlone()
+        val member = HandPlayedMember(this, host)
+        member.onFreeze = { freeze ->
+            member.say(AdmitMessage.encode(currentHello("Early")))
+            member.say(LobbyMessage.encode(LobbyMessage.FreezeAck(freeze.hostId, freeze.epoch)))
+        }
+
+        val room = host.lobby.start(memberName = "Host", admission = openHost())
+        advanceTimeBy(SETTLED)
+
+        assertEquals(1, member.challenges, "the host's room must answer the Hello its lobby was handed")
+        room.leave()
+    }
+
+    @Test
+    fun `a Hello the lobby's reader is holding when the room opens reaches the room`() = runTest {
+        val host = hostAlone()
+        val member = HandPlayedMember(this, host)
+        member.onFreeze = { freeze -> member.say(LobbyMessage.encode(LobbyMessage.FreezeAck(freeze.hostId, freeze.epoch))) }
+        // Once the reader has passed the ack on it parks again, and stops being dispatched. The Hello is
+        // then handed to it before the election, decided by that ack, gets as far as opening the room.
+        host.seam.afterTaking = { frame ->
+            if (LobbyMessage.decode(frame) is LobbyMessage.FreezeAck) {
+                host.dispatch.hold()
+                backgroundScope.launch {
+                    member.say(AdmitMessage.encode(currentHello("Early")))
+                    delay(TURN)
+                    host.dispatch.release()
+                }
+            }
+        }
+
+        val room = host.lobby.start(memberName = "Host", admission = openHost())
+        advanceTimeBy(SETTLED)
+
+        assertAll(
+            { assertEquals(1, member.challenges, "the host's room must answer the Hello its lobby's reader held") },
+            { assertEquals(1, host.dispatch.holds, "rig: the host's dispatcher was held once") },
+        )
+        room.leave()
+    }
+
+    /** A lobby's heartbeat gives a silent host up after about 6 s, so a host busy for longer must still answer. */
+    @Test
+    fun `a host slow to read its device key keeps its member`() = runTest {
+        val rig = rig(hostKeys = Slow(fakeKeyStore(HOST_DEVICE), LONGER_THAN_A_HEARTBEAT))
+
+        val seen = rig.elect()
+
+        assertAll(
+            { assertIs<MembershipEvent.Joined>(seen.memberSaw, "the member waits for a host that answers its pings") },
+            { assertEquals(1, seen.hostRoster, "the host's roster") },
+        )
+    }
+
+    /** An open room answers only the members it has admitted, and nobody is admitted before the `Commit`. */
+    @Test
+    fun `a Commit slow to go out keeps its member`() = runTest {
+        val rig = rig()
+        rig.host.beforeCommit = { delay(LONGER_THAN_A_HEARTBEAT) }
+
+        val seen = rig.elect()
+
+        assertAll(
+            { assertIs<MembershipEvent.Joined>(seen.memberSaw, "the member waits for a host that answers its pings") },
+            { assertEquals(1, seen.hostRoster, "the host's roster") },
+        )
+    }
+
+    @Test
+    fun `the lobby stops answering pings once the Commit has gone out`() = runTest {
+        val host = hostAlone()
+        val member = HandPlayedMember(this, host)
+        member.onFreeze = { freeze -> member.say(LobbyMessage.encode(LobbyMessage.FreezeAck(freeze.hostId, freeze.epoch))) }
+        member.say(PING)
+        advanceTimeBy(SETTLED)
+        val answeredInLobby = member.pongs
+
+        val room = host.lobby.start(memberName = "Host", admission = openHost())
+        member.say(PING)
+        advanceTimeBy(SETTLED)
+
+        assertAll(
+            { assertEquals(1, answeredInLobby, "rig: a lobby answers a ping") },
+            { assertEquals(1, member.pongs, "a room answers nobody it has not admitted") },
+        )
+        room.leave()
+    }
+
     private class Seen(val memberSaw: MembershipEvent, val hostRoster: Int)
 
     /**
@@ -364,23 +473,59 @@ class AdoptionHandoverTest {
         val hostSeam = HandoverSeam(loom.weave(Rendezvous.New(Pattern(ROOM))))
         val memberSeam = HandoverSeam(loom.weave(Rendezvous.Existing(InMemoryTag(ROOM))))
         val hostDispatch = HeldDispatcher(StandardTestDispatcher(testScheduler))
-        val hostLobby = lobby(hostSeam, loom, backgroundScope + hostDispatch, hostKeys)
-        val memberLobby = lobby(memberSeam, loom, backgroundScope, fakeKeyStore(MEMBER_DEVICE))
+        val hostLobby = lobby(hostSeam, loom, backgroundScope + hostDispatch, hostKeys, virtualClock())
+        val memberLobby = lobby(memberSeam, loom, backgroundScope, fakeKeyStore(MEMBER_DEVICE), virtualClock())
         hostLobby.peers.first { it.size == 2 }
         memberLobby.peers.first { it.size == 2 }
         assertEquals(hostLobby.selfId, memberLobby.host.value, "rig: both lobbies elect the host's seam")
         return Rig(hostSeam, memberSeam, hostLobby, memberLobby, hostDispatch)
     }
 
-    private fun lobby(seam: Seam, loom: InMemoryLoom, scope: CoroutineScope, keys: DeviceKeyStore): ElectionLobby {
-        val epoch = { Instant.fromEpochMilliseconds(0L) }
-        return SeamElectionLobby(
+    /** [clock] must follow virtual time: the lobby's heartbeat detectors read it, and one that stands still never gives up. */
+    private fun lobby(seam: Seam, loom: InMemoryLoom, scope: CoroutineScope, keys: DeviceKeyStore, clock: () -> Instant): ElectionLobby =
+        SeamElectionLobby(
             seam = seam,
             factory = SeamRoomFactory(
-                loom, scope, clock = epoch, deviceKeyStore = keys, actAs = { ActAs.Device }, deviceId = { "test-device" },
+                loom, scope, clock = clock, deviceKeyStore = keys, actAs = { ActAs.Device }, deviceId = { "test-device" },
             ),
-            scope = scope, clock = epoch, roomKey = null, actAs = ActAs.Device, priority = 0,
+            scope = scope, clock = clock, roomKey = null, actAs = ActAs.Device, priority = 0,
         )
+
+    /** A host's lobby on a mesh of its own, for a [HandPlayedMember] to join. */
+    private class HostAlone(val loom: InMemoryLoom, val seam: HandoverSeam, val lobby: ElectionLobby, val dispatch: HeldDispatcher)
+
+    private suspend fun TestScope.hostAlone(): HostAlone {
+        val loom = InMemoryLoom()
+        val seam = HandoverSeam(loom.weave(Rendezvous.New(Pattern(ROOM))))
+        val dispatch = HeldDispatcher(StandardTestDispatcher(testScheduler))
+        return HostAlone(loom, seam, lobby(seam, loom, backgroundScope + dispatch, fakeKeyStore(HOST_DEVICE), virtualClock()), dispatch)
+    }
+
+    /** A peer with no lobby of its own: it says what the test has it say, and counts what it is told. */
+    private class HandPlayedMember private constructor(private val seam: Seam) {
+        var onFreeze: suspend (LobbyMessage.Freeze) -> Unit = {}
+        var challenges = 0
+            private set
+        var pongs = 0
+            private set
+
+        suspend fun say(frame: ByteArray) = seam.broadcast(frame)
+
+        private suspend fun listen() = seam.incoming.collect { swatch ->
+            val frame = swatch.toByteArray()
+            (LobbyMessage.decode(frame) as? LobbyMessage.Freeze)?.let { onFreeze(it) }
+            if (AdmitMessage.decode(frame) is AdmitMessage.Challenge) challenges++
+            if (frame.decodeToString().startsWith(HeartbeatPartitionDetector.PONG_PREFIX)) pongs++
+        }
+
+        companion object {
+            suspend operator fun invoke(scope: TestScope, host: HostAlone): HandPlayedMember {
+                val member = HandPlayedMember(host.loom.weave(Rendezvous.Existing(InMemoryTag(ROOM))))
+                scope.backgroundScope.launch { member.listen() }
+                host.lobby.peers.first { it.size == 2 }
+                return member
+            }
+        }
     }
 
     private fun openHost() = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), fakePersonaCache())
@@ -405,8 +550,11 @@ class AdoptionHandoverTest {
         const val HOST_DEVICE = 0
         const val MEMBER_DEVICE = 1
 
-        /** The second reading of a seam: the lobby's is the first. */
-        const val ROOM_READER = 2
+        /** The one reading of a seam, which serves its lobby and then its room. */
+        const val ONLY_READING = 1
+
+        /** Past the 6 s or so in which a lobby's heartbeat gives a silent host up, inside the 10 s a round waits. */
+        val LONGER_THAN_A_HEARTBEAT = 9.seconds
 
         /** Enough virtual time for everything already runnable to run. */
         val TURN = 1.milliseconds
@@ -427,6 +575,7 @@ private val PONG = HeartbeatPartitionDetector.PONG_PREFIX.encodeToByteArray()
  * runs a hook after each handover frame has been accepted and before the send returns.
  */
 private class HandoverSeam(private val inner: Seam) : Seam by inner {
+    var beforeCommit: suspend () -> Unit = {}
     var afterCommit: suspend () -> Unit = {}
     var afterHello: suspend () -> Unit = {}
     var afterChallenge: suspend () -> Unit = {}
@@ -436,6 +585,9 @@ private class HandoverSeam(private val inner: Seam) : Seam by inner {
 
     /** Runs when a reading of [incoming] has been told to end and has not ended yet. */
     var whenReaderStops: () -> Unit = {}
+
+    /** Runs when the reader has finished with a frame and is about to wait for the next. */
+    var afterTaking: (ByteArray) -> Unit = {}
 
     val helloTakenBy = mutableListOf<Int>()
     val challengeTakenBy = mutableListOf<Int>()
@@ -450,7 +602,10 @@ private class HandoverSeam(private val inner: Seam) : Seam by inner {
      */
     var readers = 0
         private set
-    private var readings = 0
+
+    /** How many readings there have ever been. */
+    var readings = 0
+        private set
 
     override val incoming: Flow<Swatch> = flow {
         val reading = ++readings
@@ -465,6 +620,7 @@ private class HandoverSeam(private val inner: Seam) : Seam by inner {
                 }
                 emit(frame)
                 if (LobbyMessage.decode(frame.toByteArray()) is LobbyMessage.FreezeAck) afterLastAck { emit(it) }
+                afterTaking(frame.toByteArray())
             }
         } finally {
             whenReaderStops()
@@ -474,8 +630,10 @@ private class HandoverSeam(private val inner: Seam) : Seam by inner {
     }
 
     override suspend fun broadcast(payload: ByteArray) {
+        val commit = LobbyMessage.decode(payload) is LobbyMessage.Commit
+        if (commit) beforeCommit()
         inner.broadcast(payload)
-        if (LobbyMessage.decode(payload) is LobbyMessage.Commit) {
+        if (commit) {
             commitsSent++
             afterCommit()
         }
@@ -526,6 +684,14 @@ private class FailsOnce(private val inner: DeviceKeyStore) : DeviceKeyStore by i
             failed = true
             throw KeyStoreDown()
         }
+        return inner.deviceKey()
+    }
+}
+
+/** [inner], except that its device key takes [readTime] to read. */
+private class Slow(private val inner: DeviceKeyStore, private val readTime: Duration) : DeviceKeyStore by inner {
+    override suspend fun deviceKey(): DeviceKey {
+        delay(readTime)
         return inner.deviceKey()
     }
 }
