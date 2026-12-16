@@ -1862,11 +1862,11 @@ internal class SeamRoom(
                         lock.withLock { admittedById[hostId]?.let { startDetector(it) } }
                     }
 
-                    override fun streamEnded() = reader.streamEnded()
-
-                    // A third of the time an attempt waits for the host's answer. That answer is on the new
-                    // stream, so this leaves most of the wait for it, and most of the reconnect window.
-                    override fun readHealedStream() = reader.readHealedStream(readOut = heartbeatConfig.resumeTimeout / 3)
+                    // A third of the time an attempt waits for the host's answer: long enough that only a
+                    // consumer that has stopped is given up on, and short enough to leave this same
+                    // attempt, and the reconnect window, time to hear that answer.
+                    override suspend fun <T> readingHealedStream(attempt: suspend () -> T): T =
+                        reader.readingHealedStream(holdLimit = heartbeatConfig.resumeTimeout / 3, attempt)
 
 
                     override fun onReconnectStarted(hostId: PeerId, at: Instant, windowDeadline: Instant) {

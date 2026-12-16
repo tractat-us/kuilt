@@ -1,15 +1,15 @@
 package us.tractat.kuilt.session
 
 import io.github.oshai.kotlinlogging.KotlinLogging
-import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.Swatch
 import kotlin.time.Duration
@@ -43,19 +43,12 @@ internal class SeamReader(private val wire: Seam, private val scope: CoroutineSc
     private val job = MutableStateFlow<Job?>(null)
     private val stopped = MutableStateFlow(false)
 
-    /** How many streams this reader has been told there may be. */
-    private val streams = MutableStateFlow(1)
+    /** How many times this reader has been told to collect [Seam.incoming]. */
+    private val collections = MutableStateFlow(1)
+    private val collecting = MutableStateFlow<Job?>(null)
 
-    /** The collection of [Seam.incoming] under way, or the last one. */
-    private val reading = MutableStateFlow<Reading?>(null)
-
-    private class Reading {
-        /** Its connection has gone for good, so it has an end. */
-        val ended = MutableStateFlow(false)
-
-        /** Completed when an [ended] stream has a successor, with how long it may still take to be read out. */
-        val succeeded = CompletableDeferred<Duration>()
-    }
+    /** Moves on as each delivery starts and as it ends, so it is odd while one is under way. */
+    private val deliveries = MutableStateFlow(0L)
 
     /** Start reading, for [lobby]. Called once, before [openRoom]. */
     fun readFor(lobby: FrameTarget) {
@@ -76,22 +69,42 @@ internal class SeamReader(private val wire: Seam, private val scope: CoroutineSc
     }
 
     /**
-     * The seam has torn, so the stream being read has an end. Said by the caller of [readHealedStream],
-     * before it has the seam woven again.
+     * The seam was woven again: run [attempt], which waits for an answer from the far side, and read the
+     * stream that answer comes on.
+     *
+     * A stream that ended with its connection has a successor, which is read once this one is read out. A
+     * link that healed in place goes on with the stream it had. Nothing here can tell which it was, because
+     * a seam can tear and be woven again without anyone seeing [SeamState.Torn][us.tractat.kuilt.core.SeamState.Torn].
+     *
+     * So a subscriber that has stopped collecting would hide the answer behind one delivery for good. While
+     * [attempt] runs, a delivery held for [holdLimit] is abandoned and the seam is collected afresh. On a
+     * new connection that leaves the old one's unread frames behind. On a link that healed in place it loses
+     * the one frame that was held.
      */
-    fun streamEnded() {
-        reading.value?.ended?.value = true
+    suspend fun <T> readingHealedStream(holdLimit: Duration, attempt: suspend () -> T): T = coroutineScope {
+        collections.update { it + 1 }
+        val abandoning = launch { abandonHeldDeliveries(holdLimit) }
+        try {
+            attempt()
+        } finally {
+            abandoning.cancel()
+        }
     }
 
-    /**
-     * The seam was woven again, so a stream that ended has a successor: read it. An [ended][streamEnded]
-     * stream is read out first, for [readOut] at most. Any other is left alone, because a link that healed
-     * in place goes on with the stream it had. Safe to call for every attempt to resume.
-     */
-    fun readHealedStream(readOut: Duration) {
-        streams.update { it + 1 }
-        reading.value?.takeIf { it.ended.value }?.succeeded?.complete(readOut)
+    private suspend fun abandonHeldDeliveries(holdLimit: Duration) {
+        while (true) {
+            val held = deliveries.first { it.isUnderWay() }
+            // Read while [held] is under way, so it is the collection that made it.
+            val collection = collecting.value
+            if (withTimeoutOrNull(holdLimit) { deliveries.first { it != held } } != null) continue
+            logger.warn { "seam.reader.delivery-abandoned self=${wire.selfId.value}: a consumer held one frame for $holdLimit while a resume waited to read the host's answer" }
+            collections.update { it + 1 }
+            collection?.cancel()
+            deliveries.first { it != held }
+        }
     }
+
+    private fun Long.isUnderWay(): Boolean = this % 2 == 1L
 
     /** Stop for good. A reader that has not started never will. */
     fun stop() {
@@ -108,39 +121,29 @@ internal class SeamReader(private val wire: Seam, private val scope: CoroutineSc
     }
 
     /**
-     * Read each stream, and the next once [readHealedStream] has said there may be one. The count is read
-     * before collecting, so a stream announced while the last one was ending is not missed. On a seam that
-     * healed in place that reads an ended stream once more, which ends at once.
+     * Collect, and again each time [readingHealedStream] says so. The count is read before collecting, so
+     * being told while a stream was ending is not missed. On a seam that healed in place that can collect an
+     * ended stream once more, which ends at once.
      */
-    private suspend fun readStreams() {
-        var read = 0
+    private suspend fun readStreams() = coroutineScope {
+        var collected = 0
         while (true) {
-            read = streams.first { it > read }
-            readStream()
+            collected = collections.first { it > collected }
+            launch {
+                // Set from inside, so it is there before the first delivery is.
+                collecting.value = coroutineContext.job
+                wire.incoming.collect { deliver(it) }
+            }.join()
         }
-    }
-
-    /**
-     * Read one stream to its end, or until it is overdue. A subscriber that has stopped collecting can hold
-     * one delivery for good, and the host's answer to a resume is on the new connection's stream, so a dead
-     * connection's stream is not waited for without a limit. What is left of it then is lost.
-     */
-    private suspend fun readStream() = coroutineScope {
-        val current = Reading()
-        reading.value = current
-        val collecting = launch { wire.incoming.collect { deliver(it) } }
-        val limit = launch {
-            val readOut = current.succeeded.await()
-            delay(readOut)
-            logger.warn { "seam.reader.stream-abandoned self=${wire.selfId.value}: a new connection is up and the old one was not read out in $readOut, so a consumer has stopped collecting" }
-            collecting.cancel()
-        }
-        collecting.join()
-        limit.cancel()
     }
 
     private suspend fun deliver(frame: Swatch) {
-        lobby.value?.receive(frame)
-        room.value?.receive(frame)
+        deliveries.update { it + 1 }
+        try {
+            lobby.value?.receive(frame)
+            room.value?.receive(frame)
+        } finally {
+            deliveries.update { it + 1 }
+        }
     }
 }

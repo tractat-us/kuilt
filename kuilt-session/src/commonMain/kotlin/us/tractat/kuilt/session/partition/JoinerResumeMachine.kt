@@ -90,17 +90,11 @@ internal interface JoinerResumeHost {
     fun restoreHostDetector(hostId: PeerId)
 
     /**
-     * The seam is torn, so the stream the room is reading is that of a connection that has gone (#4334).
-     * Called before the re-weave, and by the one coroutine that calls [readHealedStream], so it is never
-     * said of the stream after it.
+     * The seam is woven again: run [attempt], which waits for the host's answer, with the room reading the
+     * stream that answer comes on. That is the seam's next stream if the last one ended with its
+     * connection. A link that healed in place is still being read, and goes on being read (#4334).
      */
-    fun streamEnded()
-
-    /**
-     * The seam is woven again: read its next stream if the last one ended ([streamEnded]). A link that
-     * healed in place is still being read, and goes on being read (#4334).
-     */
-    fun readHealedStream()
+    suspend fun <T> readingHealedStream(attempt: suspend () -> T): T
 
     /**
      * A reconnect attempt is underway: the room emits the dual-role
@@ -558,7 +552,6 @@ internal class JoinerResumeMachine(
                     ok = true
                     continue
                 }
-                if (seam.state.value is SeamState.Torn) host.streamEnded()
                 val reweaved = runCatchingCancellable { reweaveFn() }
                 if (reweaved.isFailure) {
                     // Transient re-weave failure (base not back yet) — retry until the deadline. The
@@ -599,8 +592,7 @@ internal class JoinerResumeMachine(
                     if (seam.state.first { it is SeamState.Woven || it is SeamState.Torn } is SeamState.Torn) {
                         null
                     } else {
-                        host.readHealedStream()
-                        resume()
+                        host.readingHealedStream { resume() }
                     }
                 }.getOrNull()
                 // A fresh admission settles its flight as WindowClosed — the seat was gone — and still
