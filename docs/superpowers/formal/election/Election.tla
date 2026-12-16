@@ -33,7 +33,8 @@
 (*  - a frame is never lost by the network, only by a reader;              *)
 (*  - `Proof` and `Welcome` are folded into the member's reading of        *)
 (*    `Challenge`: both rooms are reading by then, so no reader changes;   *)
-(*  - a heartbeat gives up only on a silence that can last (see Heartbeats);*)
+(*  - a heartbeat gives up only on a silence that can last (see           *)
+(*    Heartbeats);                                                         *)
 (*  - every priority is 0, nobody joins late, and nobody hosts alone.      *)
 (***************************************************************************)
 EXTENDS Naturals, Sequences, FiniteSets, TLC
@@ -70,7 +71,6 @@ CommitsFirst(p) == Build(p) \in {"commitFirst", "oneReaderCommitFirst"}
 Frame(k, e) == [k |-> k, e |-> e]
 NoFrame == Frame("none", 0)
 RoundKinds == {"Freeze", "Commit", "Reopen"}
-AdmissionKinds == {"Hello", "Challenge"}
 EmptyHand == [from |-> Nobody, f |-> NoFrame]
 NoAck == <<Nobody, 0>>
 
@@ -204,8 +204,8 @@ Hear(p, s, f, left) ==
                                THEN [acks EXCEPT ![p] = @ \cup {s}] ELSE acks
                     /\ UNCHANGED << held, round >>
                ELSE IF reader[p] = "one" /\ Build(p) # "oneReaderNoHold"
-               THEN \* forgotten when its sender leaves, so not kept for one already gone
-                    /\ held' = IF s \in view[p] THEN [held EXCEPT ![p][s] = f] ELSE held
+               THEN \* kept for a sender not in `peers` too: it may not have shown up there yet
+                    /\ held' = [held EXCEPT ![p][s] = f]
                     /\ UNCHANGED << round, acks >>
                ELSE MayDrop(p) /\ UNCHANGED << held, round, acks >>
 
