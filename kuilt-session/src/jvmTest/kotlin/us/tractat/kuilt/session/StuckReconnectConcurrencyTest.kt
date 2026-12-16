@@ -3,7 +3,7 @@
 package us.tractat.kuilt.session
 
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Dispatchers // ALLOW-realDispatcher: the probe needs the host to drop out of peers, and the seam to tear and heal, between two looks of the resume, which a test dispatcher never schedules.
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -61,12 +61,12 @@ class StuckReconnectConcurrencyTest {
     }
 
     private suspend fun dropAndResume(): String {
-        val scope = CoroutineScope(Dispatchers.Default + Job()) // ALLOW-realDispatcher: the schedule under test needs real threads
+        val scope = CoroutineScope(Dispatchers.Default + Job())
         try {
             val source = InMemoryConnectionSource()
             val hostRoom = SeamRoom(
                 seam = MuxServerLoom(
-                    source, scope, PeerId("server"), RoomAuthorizer.AllowAll, dispatcher = Dispatchers.Default, random = Random(13L), // ALLOW-realDispatcher: as above
+                    source, scope, PeerId("server"), RoomAuthorizer.AllowAll, dispatcher = Dispatchers.Default, random = Random(13L),
                 ).host(Pattern(TABLE)),
                 role = SessionRole.Host,
                 memberName = TABLE,
@@ -82,7 +82,7 @@ class StuckReconnectConcurrencyTest {
                 override suspend fun weave(rendezvous: Rendezvous): Seam {
                     val (serverConn, clientConn) = connectionPair()
                     source.offer(serverConn)
-                    return hubMesh(PeerId("client"), listOf(clientConn), Dispatchers.Default, Random(++dials)) // ALLOW-realDispatcher: as above
+                    return hubMesh(PeerId("client"), listOf(clientConn), Dispatchers.Default, Random(++dials))
                 }
             }
             val client = MuxClientLoom(base, Rendezvous.New(Pattern("base")), scope) { TABLE }
