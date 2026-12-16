@@ -2,5 +2,12 @@
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
   "extends": [
     "local>tractat-us/renovate-config"
+  ],
+  "packageRules": [
+    {
+      "description": "Kotlin 2.5 is held for a consumer. A klib built by 2.5 has ABI version 2.5.0, which a 2.4 compiler refuses to read, and fireworks-compose stays on 2.4 until its Compose Multiplatform 1.12 upgrade (tractat-us/fireworks-compose#122). A kuilt release built with 2.5 could not be used in its wasm and iOS builds. The matcher covers every org.jetbrains.kotlin coordinate, the Gradle plugin ids included; kotlinx libraries do not match. Delete this rule once fireworks-compose is on Kotlin 2.5.",
+      "matchPackageNames": ["/^org\\.jetbrains\\.kotlin(\\.|:|$)/"],
+      "allowedVersions": "<2.5"
+    }
   ]
 }
