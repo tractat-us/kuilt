@@ -43,9 +43,9 @@ CONSTANTS
     MemberBuild,    \* the build peers 2 and 3 run
     Losses,         \* how a lobby's reader can lose a frame: a subset of {"dropped", "cancelled"}
     AckGate,        \* TRUE: a member acknowledges only the host it elects. FALSE is broken on purpose
-    Faults,         \* which faults can happen: a subset of {"cancel", "openFail", "leave", "cut"}
+    Faults,         \* which faults can happen: a subset of {"cancel", "openFail", "leave", "cut", "offline"}
     MaxFaults,      \* how many faults one run can have
-    MaxHeals,       \* how many cut links can come back
+    MaxHeals,       \* how many phones that went offline can come back
     MaxTimeouts,    \* how many freeze timeouts one run can have
     MaxReacks       \* how many commit timeouts, each of which acknowledges the same Freeze again
 
@@ -54,7 +54,7 @@ Nobody == 0
 Builds == {"commitFirst", "openFirst", "oneReader", "oneReaderCommitFirst", "oneReaderNoHold"}
 ASSUME HostBuild \in Builds /\ MemberBuild \in Builds
 ASSUME Losses \subseteq {"dropped", "cancelled"}
-ASSUME Faults \subseteq {"cancel", "openFail", "leave", "cut"}
+ASSUME Faults \subseteq {"cancel", "openFail", "leave", "cut", "offline"}
 
 Build(p) == IF p = 1 THEN HostBuild ELSE MemberBuild
 OneReader(p) == Build(p) \in {"oneReader", "oneReaderCommitFirst", "oneReaderNoHold"}
@@ -144,11 +144,12 @@ Init ==
     /\ nFault = 0 /\ nHeal = 0 /\ nTimeout = 0 /\ nReack = 0
 
 -----------------------------------------------------------------------------
-(* Reading. A reader takes a frame in one step and acts on it in another,  *)
-(* so it can be cancelled in between.                                      *)
+(* Reading. A lobby's reader takes a frame in one step and acts on it in   *)
+(* another, so it can be cancelled in between. The room's reader and the   *)
+(* one reader are never cancelled here, so they do both in one step.       *)
 
 Take(p, s) ==
-    /\ reader[p] # "none"
+    /\ reader[p] = "lobby"
     /\ p \notin closed
     /\ hand[p] = EmptyHand
     /\ net[s][p] # << >>
@@ -167,23 +168,21 @@ Admits(s, p) == IsHostRoom(s) /\ Up(s, p)
 \* a host that has finished its round sits on the frame instead.
 MayDrop(p) == "dropped" \in Losses \/ phase[p] \notin {"inviting", "opening"}
 
-Act(p) ==
-    LET s == hand[p].from
-        f == hand[p].f
-    IN
-    /\ hand[p] # EmptyHand
-    /\ hand' = [hand EXCEPT ![p] = EmptyHand]
+\* p's lobby or room hears frame f from s, which has left the queues as `left`.
+Hear(p, s, f, left) ==
     /\ UNCHANGED << phase, world, reader, epoch, roster, toInvite, open, acked, joined, broke,
                     gaveUpLive, budgets >>
     /\ IF RoomReads(p) THEN
             /\ UNCHANGED << held, round, acks >>
-            /\ IF f.k = "Hello" /\ IsHostRoom(p)
-               THEN Send(p, {s}, << Frame("Challenge", 0) >>) /\ UNCHANGED seated
-               ELSE IF f.k = "Challenge" /\ phase[p] = "inRoom" /\ Admits(s, p)
-               THEN seated' = [seated EXCEPT ![s] = @ \cup {p}] /\ UNCHANGED net
-               ELSE UNCHANGED << net, seated >>
+            /\ IF f.k = "Hello" /\ IsHostRoom(p) /\ s \in Reach(p)
+               THEN /\ net' = [left EXCEPT ![p][s] = Append(@, Frame("Challenge", 0))]
+                    /\ UNCHANGED seated
+               ELSE /\ net' = left
+                    /\ seated' = IF f.k = "Challenge" /\ phase[p] = "inRoom" /\ Admits(s, p)
+                                 THEN [seated EXCEPT ![s] = @ \cup {p}] ELSE seated
        ELSE
-            /\ UNCHANGED << net, seated >>
+            /\ net' = left
+            /\ UNCHANGED seated
             /\ IF f.k \in RoundKinds
                THEN round' = [round EXCEPT ![p][s] = f] /\ UNCHANGED << held, acks >>
                ELSE IF f.k = "FreezeAck"
@@ -195,6 +194,18 @@ Act(p) ==
                     /\ held' = IF s \in view[p] THEN [held EXCEPT ![p][s] = f] ELSE held
                     /\ UNCHANGED << round, acks >>
                ELSE MayDrop(p) /\ UNCHANGED << held, round, acks >>
+
+Act(p) ==
+    /\ hand[p] # EmptyHand
+    /\ hand' = [hand EXCEPT ![p] = EmptyHand]
+    /\ Hear(p, hand[p].from, hand[p].f, net)
+
+Read(p, s) ==
+    /\ reader[p] \in {"room", "one"}
+    /\ p \notin closed
+    /\ net[s][p] # << >>
+    /\ Hear(p, s, Head(net[s][p]), [net EXCEPT ![s][p] = Tail(@)])
+    /\ UNCHANGED hand
 
 \* `collectorJob.cancelAndJoin()`. A frame in hand is lost, unless "cancelled" is left out of
 \* Losses, when it goes back to the front of the seam.
@@ -430,24 +441,28 @@ Leave(p) ==
     /\ Close(p)
     /\ UNCHANGED broke
 
-Cut(p, q) ==
-    /\ Fault("cut")
-    /\ p < q
-    /\ Up(p, q)
-    /\ links' = links \ {Link(p, q)}
-    /\ wasCut' = wasCut \cup {Link(p, q)}
+Lose(lost) ==
+    /\ lost \cap links # {}
+    /\ links' = links \ lost
+    /\ wasCut' = wasCut \cup (lost \cap links)
     /\ UNCHANGED << phase, view, closed, net, reader, hand, held, round, epoch, roster, acks,
                     toInvite, open, acked, joined, seated, broke, gaveUpLive >>
 
-\* The link comes back. What was on its way may have been lost with the old connection.
-Heal(p, q) ==
+\* One link goes, for good.
+Cut(p, q) == Fault("cut") /\ p < q /\ Up(p, q) /\ Lose({Link(p, q)})
+
+\* A phone loses its network, and so all its links. It may come back.
+LinksOf(p) == {Link(p, q) : q \in Peers \ {p}}
+Offline(p) == Fault("offline") /\ p \notin closed /\ Lose(LinksOf(p))
+
+\* It comes back. What was on its way may have been lost with the old connections.
+ComeBack(p) ==
     /\ nHeal < MaxHeals
     /\ nHeal' = nHeal + 1
-    /\ p < q
-    /\ Link(p, q) \notin links
-    /\ links' = links \cup {Link(p, q)}
+    /\ LinksOf(p) \cap links = {}
+    /\ links' = links \cup LinksOf(p)
     /\ \/ UNCHANGED net
-       \/ net' = [net EXCEPT ![p][q] = << >>, ![q][p] = << >>]
+       \/ net' = [s \in Peers |-> [q \in Peers |-> IF p \in {s, q} THEN << >> ELSE net[s][q]]]
     /\ UNCHANGED << phase, view, closed, wasCut, reader, hand, held, round, epoch, roster, acks,
                     toInvite, open, acked, joined, seated, broke, gaveUpLive,
                     nFault, nTimeout, nReack >>
@@ -473,17 +488,17 @@ Next ==
     \/ \E p \in Peers :
         \/ Progress(p) \/ Start(p) \/ FreezeTimeout(p) \/ Drained(p)
         \/ MemberGivesUp(p) \/ HostGivesUp(p)
-        \/ CancelStart(p) \/ OpenFails(p) \/ Leave(p)
+        \/ CancelStart(p) \/ OpenFails(p) \/ Leave(p) \/ Offline(p) \/ ComeBack(p)
     \/ \E p, q \in Peers :
-        \/ Take(p, q) \/ Invite(p, q) \/ Acknowledge(p, q) \/ Notice(p, q)
-        \/ Cut(p, q) \/ Heal(p, q)
+        \/ Take(p, q) \/ Read(p, q) \/ Invite(p, q) \/ Acknowledge(p, q)
+        \/ Notice(p, q) \/ Cut(p, q)
 
 Fairness ==
     /\ \A p \in Peers :
         /\ WF_vars(Act(p)) /\ WF_vars(StopLobbyReader(p)) /\ WF_vars(Decide(p))
         /\ WF_vars(OpenRoom(p)) /\ WF_vars(ReadCommit(p)) /\ WF_vars(SayHello(p))
         /\ WF_vars(JoinerReads(p)) /\ WF_vars(RosterChanged(p))
-    /\ \A p, q \in Peers : WF_vars(Take(p, q)) /\ WF_vars(Invite(p, q))
+    /\ \A p, q \in Peers : WF_vars(Take(p, q)) /\ WF_vars(Read(p, q)) /\ WF_vars(Invite(p, q))
 
 Spec == Init /\ [][Next]_vars
 FairSpec == Spec /\ Fairness
