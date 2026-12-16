@@ -26,6 +26,7 @@ import us.tractat.kuilt.identity.test.fakeKeyStore
 import us.tractat.kuilt.identity.test.fakePersonaCache
 import us.tractat.kuilt.session.ActAs
 import us.tractat.kuilt.session.MembershipEvent
+import us.tractat.kuilt.session.SeamReader
 import us.tractat.kuilt.session.SeamRoomFactory
 import us.tractat.kuilt.session.admit.AdmissionPolicy
 import us.tractat.kuilt.session.admit.HostAdmission
@@ -164,11 +165,33 @@ class SlowHostKeyTest {
         hostLobby.leave()
     }
 
+    /** The same wait on the other side of the room opening (#4334): an open room answers only who it admitted. */
+    @Test
+    fun `a Commit that takes 8 s to go out still reaches the member`() = runTest {
+        val loom = InMemoryLoom()
+        val raw = loom.weave(Rendezvous.New(Pattern(ROOM)))
+        val slowCommit = object : Seam by raw {
+            override suspend fun broadcast(payload: ByteArray) {
+                if (LobbyMessage.decode(payload) is LobbyMessage.Commit) delay(8.seconds)
+                raw.broadcast(payload)
+            }
+        }
+        val hostLobby = lobby(slowCommit, loom, fakeKeyStore(0))
+        val memberLobby = lobby(loom.weave(Rendezvous.Existing(InMemoryTag(ROOM))), loom, fakeKeyStore(1))
+        hostLobby.peers.first { it.size == 2 }
+        val memberOutcome = async { memberLobby.awaitRoom(memberName = "Member") }
+        val hostRoom = hostLobby.start(memberName = "Host", admission = openHost())
+
+        val memberRoom = assertIs<ElectionOutcome.Adopted>(memberOutcome.await(), "the member must not give the host up").room
+        memberRoom.leave()
+        hostRoom.leave()
+    }
+
     /** The clock follows virtual time: the lobby's heartbeat detectors read it. */
     private fun TestScope.lobby(seam: Seam, loom: InMemoryLoom, keys: DeviceKeyStore): ElectionLobby {
         val clock = { Instant.fromEpochMilliseconds(currentTime) }
         return SeamElectionLobby(
-            seam = seam,
+            reader = SeamReader(seam),
             factory = SeamRoomFactory(
                 loom, backgroundScope, clock = clock, deviceKeyStore = keys, actAs = { ActAs.Device }, deviceId = { "test-device" },
             ),

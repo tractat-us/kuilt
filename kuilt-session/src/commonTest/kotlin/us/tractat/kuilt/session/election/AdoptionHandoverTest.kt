@@ -62,13 +62,13 @@ import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
 
 /**
- * No frame sent in answer to a `Commit` is lost while the host's seam passes from its lobby's reader to
- * its room's (#4331).
+ * No frame is lost, and no member given up, while the host's seam passes from its lobby to its room
+ * (#4331, #4334).
  *
- * A member adopts the moment it reads `Commit` and says `Hello` once. [Seam.incoming] has one reader at
- * a time, so a `Hello` that reaches the host while the lobby still reads is lost in one of two ways: the
- * lobby takes it and drops it as no lobby frame, or the lobby's reader is cancelled already holding it.
- * Both schedules are forced here rather than raced, in virtual time, through [HandoverSeam].
+ * A member adopts the moment it reads `Commit` and says `Hello` once. If the lobby and the room each read
+ * the seam for themselves, a `Hello` that lands while the lobby still reads is lost in one of two ways:
+ * the lobby takes it and drops it as no lobby frame, or its reader is cancelled already holding it. Both
+ * schedules are forced here rather than raced, in virtual time, through [HandoverSeam].
  */
 class AdoptionHandoverTest {
 
@@ -91,10 +91,10 @@ class AdoptionHandoverTest {
     }
 
     @Test
-    fun `a Hello handed to a reader that is then cancelled is admitted`() = runTest {
+    fun `a Hello handed to the reader before it can run is admitted`() = runTest {
         val rig = rig()
-        // The host's own coroutines stop being dispatched once the Commit is out, so a lobby reader still
-        // parked on the seam is handed the Hello and cancelled before it can run.
+        // The host's own coroutines stop being dispatched once the Commit is out, so the reader parked on
+        // the seam is handed the Hello and cannot run. One that the handover cancelled would lose it.
         rig.host.afterCommit = {
             rig.hostDispatch.hold()
             rig.helloSent.await()
@@ -115,8 +115,8 @@ class AdoptionHandoverTest {
     }
 
     /**
-     * The member's side of the same handover, which was always in order: the member stops its lobby's
-     * reader before its room says `Hello`, so the `Challenge` that answers it waits for the room's reader.
+     * The member's side of the same handover, which was always in order: its room says `Hello` before it
+     * opens, so the `Challenge` that answers it can land first, and must reach the room.
      */
     @Test
     fun `a Challenge that lands before the member's room reads is answered`() = runTest {
@@ -149,7 +149,7 @@ class AdoptionHandoverTest {
 
         assertAll(
             { assertEquals(0, commitsAfterFailure, "a Commit invites the members into a room, and there was none") },
-            { assertEquals(1, readersAfterFailure, "the lobby reads its seam again after the failure") },
+            { assertEquals(1, readersAfterFailure, "the lobby still reads its seam after the failure") },
             { assertIs<MembershipEvent.Joined>(memberSaw, "the second start admits the member") },
         )
         memberRoom.leave()
@@ -161,7 +161,7 @@ class AdoptionHandoverTest {
         val rig = rig()
         val memberOutcome = async { rig.memberLobby.awaitRoom(memberName = "Member") }
 
-        rig.cancelStartAsTheLobbyStopsReading()
+        rig.cancelStartOnceItsRoundIsAgreed()
         val commitsAfterCancel = rig.host.commitsSent
         val readersAfterCancel = rig.host.readers
         val hostRoom = rig.hostLobby.start(memberName = "Host", admission = openHost())
@@ -170,7 +170,7 @@ class AdoptionHandoverTest {
 
         assertAll(
             { assertEquals(0, commitsAfterCancel, "there was no room to invite the members into") },
-            { assertEquals(1, readersAfterCancel, "the lobby reads its seam again") },
+            { assertEquals(1, readersAfterCancel, "the lobby still reads its seam") },
             { assertIs<MembershipEvent.Joined>(memberSaw, "the second start admits the member") },
         )
         memberRoom.leave()
@@ -181,7 +181,7 @@ class AdoptionHandoverTest {
     fun `leaving after start was cancelled before its room opened closes the seam`() = runTest {
         val rig = rig()
         val memberOutcome = backgroundScope.async { rig.memberLobby.awaitRoom(memberName = "Member") }
-        rig.cancelStartAsTheLobbyStopsReading()
+        rig.cancelStartOnceItsRoundIsAgreed()
 
         rig.hostLobby.leave()
 
@@ -190,70 +190,12 @@ class AdoptionHandoverTest {
         rig.memberLobby.leave()
     }
 
-    /**
-     * The pong's coroutine is cancelled before it first runs, so nothing in it can say it is over. The
-     * lobby that reads again must not take that pong for one still on its way.
-     */
-    @Test
-    fun `a pong lost with the stopped reader does not silence the lobby that reads again`() = runTest {
-        val rig = rig()
-        val memberOutcome = backgroundScope.async { rig.memberLobby.awaitRoom(memberName = "Member") }
-        rig.host.afterLastAck = { deliver ->
-            rig.hostDispatch.hold()
-            deliver(Swatch(PING, sender = rig.member.selfId))
-            backgroundScope.launch {
-                delay(TURN)
-                rig.hostDispatch.release()
-            }
-        }
-        rig.cancelStartAsTheLobbyStopsReading()
-        val pongsBefore = rig.host.pongsSent
-
-        rig.member.sendTo(rig.host.selfId, PING)
-        advanceTimeBy(SETTLED)
-
-        assertAll(
-            { assertEquals(1, rig.hostDispatch.holds, "rig: the first pong was held back once") },
-            { assertEquals(pongsBefore + 1, rig.host.pongsSent, "the lobby answers the member's next ping") },
-        )
-        memberOutcome.cancel()
-        rig.memberLobby.leave()
-        rig.hostLobby.leave()
-    }
-
-    /** With nobody to acknowledge, the second start can reach its room before the first reader has ended. */
-    @Test
-    fun `a start that follows a cancelled one waits for the stopped reader`() = runTest {
-        val loom = InMemoryLoom()
-        val seam = HandoverSeam(loom.weave(Rendezvous.New(Pattern(ROOM))))
-        val lobby = lobby(seam, loom, backgroundScope, fakeKeyStore(HOST_DEVICE))
-        delay(TURN)
-        val stopping = CompletableDeferred<Unit>()
-        seam.whenReaderStops = { stopping.complete(Unit) }
-        val first = launch { lobby.start(memberName = "Host", admission = openHost()) }
-        stopping.await()
-        first.cancelAndJoin()
-        val readersAtSecondStart = seam.readers
-
-        // [HandoverSeam] fails a second reading that begins before the first has ended.
-        val room = lobby.start(memberName = "Host", admission = openHost())
-        delay(SETTLED)
-
-        assertAll(
-            { assertEquals(1, readersAtSecondStart, "rig: the first reader is still ending") },
-            { assertEquals(1, seam.readers, "only the room reads") },
-        )
-        room.leave()
-    }
-
-    /** Starts the host and cancels it once its round is agreed and the lobby's reader has been told to stop. */
-    private suspend fun Rig.cancelStartAsTheLobbyStopsReading() = coroutineScope {
-        val stopping = CompletableDeferred<Unit>()
-        host.whenReaderStops = { stopping.complete(Unit) }
+    /** Starts the host and cancels it when its round has just been agreed and its room is not open yet. */
+    private suspend fun Rig.cancelStartOnceItsRoundIsAgreed() = coroutineScope {
         val starting = launch { hostLobby.start(memberName = "Host", admission = openHost()) }
-        stopping.await()
-        starting.cancelAndJoin()
-        host.whenReaderStops = {}
+        host.afterTaking = { frame -> if (LobbyMessage.decode(frame) is LobbyMessage.FreezeAck) starting.cancel() }
+        starting.join()
+        host.afterTaking = {}
         delay(SETTLED)
     }
 
@@ -560,7 +502,7 @@ class AdoptionHandoverTest {
         /** Enough virtual time for everything already runnable to run. */
         val TURN = 1.milliseconds
 
-        /** Long enough for a stopped reader to end and for one waiting on it to begin. */
+        /** Long enough for a stopped reading to end, and for everything that follows it. */
         val SETTLED = STOPPING * 2
     }
 }
@@ -569,7 +511,6 @@ class AdoptionHandoverTest {
 private val STOPPING = 1.milliseconds
 
 private val PING = HeartbeatPartitionDetector.PING_PREFIX.encodeToByteArray()
-private val PONG = HeartbeatPartitionDetector.PONG_PREFIX.encodeToByteArray()
 
 /**
  * A seam that says which reading of [incoming], counted from 1, took each `Hello` and `Challenge`, and
@@ -581,20 +522,12 @@ private class HandoverSeam(private val inner: Seam) : Seam by inner {
     var afterHello: suspend () -> Unit = {}
     var afterChallenge: suspend () -> Unit = {}
 
-    /** Runs as the reader takes a `FreezeAck`, after it has handled it, and can hand it another frame. */
-    var afterLastAck: suspend (deliver: suspend (Swatch) -> Unit) -> Unit = {}
-
-    /** Runs when a reading of [incoming] has been told to end and has not ended yet. */
-    var whenReaderStops: () -> Unit = {}
-
     /** Runs when the reader has finished with a frame and is about to wait for the next. */
     var afterTaking: (ByteArray) -> Unit = {}
 
     val helloTakenBy = mutableListOf<Int>()
     val challengeTakenBy = mutableListOf<Int>()
     var commitsSent = 0
-        private set
-    var pongsSent = 0
         private set
 
     /**
@@ -620,11 +553,9 @@ private class HandoverSeam(private val inner: Seam) : Seam by inner {
                     else -> {}
                 }
                 emit(frame)
-                if (LobbyMessage.decode(frame.toByteArray()) is LobbyMessage.FreezeAck) afterLastAck { emit(it) }
                 afterTaking(frame.toByteArray())
             }
         } finally {
-            whenReaderStops()
             withContext(NonCancellable) { delay(STOPPING) }
             readers--
         }
@@ -644,7 +575,6 @@ private class HandoverSeam(private val inner: Seam) : Seam by inner {
     override suspend fun sendTo(peer: PeerId, payload: ByteArray) {
         inner.sendTo(peer, payload)
         if (AdmitMessage.decode(payload) is AdmitMessage.Challenge) afterChallenge()
-        if (payload.contentEquals(PONG)) pongsSent++
     }
 }
 
