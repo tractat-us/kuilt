@@ -216,6 +216,31 @@ class AdoptionHandoverTest {
         rig.hostLobby.leave()
     }
 
+    /** With nobody to acknowledge, the second start can reach its room before the first reader has ended. */
+    @Test
+    fun `a start that follows a cancelled one waits for the stopped reader`() = runTest {
+        val loom = InMemoryLoom()
+        val seam = HandoverSeam(loom.weave(Rendezvous.New(Pattern(ROOM))))
+        val lobby = lobby(seam, loom, backgroundScope, fakeKeyStore(HOST_DEVICE))
+        delay(TURN)
+        val stopping = CompletableDeferred<Unit>()
+        seam.whenReaderStops = { stopping.complete(Unit) }
+        val first = launch { lobby.start(memberName = "Host", admission = openHost()) }
+        stopping.await()
+        first.cancelAndJoin()
+        val readersAtSecondStart = seam.readers
+
+        // [HandoverSeam] fails a second reading that begins before the first has ended.
+        val room = lobby.start(memberName = "Host", admission = openHost())
+        delay(SETTLED)
+
+        assertAll(
+            { assertEquals(1, readersAtSecondStart, "rig: the first reader is still ending") },
+            { assertEquals(1, seam.readers, "only the room reads") },
+        )
+        room.leave()
+    }
+
     /** Starts the host and cancels it once its round is agreed and the lobby's reader has been told to stop. */
     private suspend fun Rig.cancelStartAsTheLobbyStopsReading() = coroutineScope {
         val stopping = CompletableDeferred<Unit>()

@@ -2,13 +2,17 @@
 
 package us.tractat.kuilt.session.election
 
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import us.tractat.kuilt.core.InMemoryLoom
 import us.tractat.kuilt.core.InMemoryTag
 import us.tractat.kuilt.core.Pattern
@@ -28,7 +32,9 @@ import us.tractat.kuilt.session.admit.HostAdmission
 import us.tractat.kuilt.test.assertAll
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
+import kotlin.test.assertNotNull
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
@@ -139,6 +145,23 @@ class SlowHostKeyTest {
 
         assertIs<LobbyTornException>(starting.await().exceptionOrNull(), "a torn seam has no room")
         memberLobby.leave()
+    }
+
+    /** A store's own timeout is a cancellation, but not of [ElectionLobby.start]: it must still end it. */
+    @Test
+    fun `a key read that times itself out ends the start`() = runTest {
+        val loom = InMemoryLoom()
+        val keys = object : DeviceKeyStore by fakeKeyStore(0) {
+            override suspend fun deviceKey(): DeviceKey = withTimeout(2.seconds) { awaitCancellation() }
+        }
+        val hostLobby = lobby(loom.weave(Rendezvous.New(Pattern(ROOM))), loom, keys)
+
+        val ended = withTimeoutOrNull(KEY_READ) {
+            assertFailsWith<TimeoutCancellationException> { hostLobby.start(memberName = "Host", admission = openHost()) }
+        }
+
+        assertNotNull(ended, "start must not wait for a key that will never come")
+        hostLobby.leave()
     }
 
     /** The clock follows virtual time: the lobby's heartbeat detectors read it. */

@@ -226,7 +226,8 @@ public interface ElectionLobby {
     public suspend fun awaitRoom(memberName: String? = null): ElectionOutcome
 
     /**
-     * Leave the lobby, closing the underlying seam — unless a [Room] has already adopted it. Idempotent.
+     * Leave the lobby, closing the underlying seam — unless [start] or [awaitRoom] has returned a [Room],
+     * which owns it from then on. While [start] is still running this ends it. Idempotent.
      *
      * **Abandoning a lobby requires this**, including after [ElectionOutcome.Torn], after a [start] that
      * threw, after cancelling [awaitRoom], or when [awaitRoom] was never called. Until then this peer

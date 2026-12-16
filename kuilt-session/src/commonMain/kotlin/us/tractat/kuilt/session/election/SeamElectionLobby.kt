@@ -198,11 +198,29 @@ internal class SeamElectionLobby(
     // Declared above [collectorJob] for the same reason as [pongsInFlight].
     private val hostRounds = MutableStateFlow<Map<PeerId, LobbyMessage>>(emptyMap())
 
+    // Held by whoever may read [Seam.incoming]: the lobby while it reads, [adoptRoom] while the room opens.
+    // Declared above [collectorJob] for the same reason as [pongsInFlight].
+    private val reading = Mutex()
+
     // Replaced only by [adoptRoom], when no room opened. Read and written under [adoptMutex].
     private var collectorJob: Job = scope.launch { collectLobby() }
 
-    /** Read the seam as a lobby until cancelled. One call at a time: [Seam.incoming] has one collector. */
-    private suspend fun collectLobby() = coroutineScope {
+    /**
+     * Read the seam as a lobby until cancelled, once the last reading has ended: [Seam.incoming] has one
+     * collector.
+     *
+     * A reading marks its sends before it launches them, and it may have been cancelled between the two,
+     * so a mark can stand for a pong or an announcement that never went out. Each reading starts with
+     * none: a mark that stayed would leave that peer's pings unanswered for good.
+     */
+    private suspend fun collectLobby() = reading.withLock {
+        pongsInFlight.value = emptySet()
+        announcedTo.value = emptySet()
+        answered.value = emptySet()
+        readSeam()
+    }
+
+    private suspend fun readSeam() = coroutineScope {
         // A child of the collector, so it ends with it at adoption and at [leave].
         launch { seam.peers.collect { onRosterChange() } }
         seam.incoming.collect { swatch ->
@@ -246,7 +264,7 @@ internal class SeamElectionLobby(
      * announcement sent on sight can reach a peer whose lobby is not listening yet, and the answer
      * covers it. Later announcements from the same peer change nothing and get no answer while it
      * stays, so two lobbies exchange at most two frames each way per stay ([onRosterChange] forgets a
-     * peer that leaves).
+     * peer that leaves), and as many again when a lobby reads its seam again ([collectLobby]).
      */
     private fun CoroutineScope.hearPriority(sender: PeerId, heard: Int) {
         if (sender == selfId) return
@@ -319,15 +337,16 @@ internal class SeamElectionLobby(
         // Host collapse (the transport-tear watcher in guardElection handles a fabric that latches Torn;
         // this function itself handles the membership-drain case where the seam stays Woven).
         answersPings.value = true
+        val role = AdoptRole.Host(admission)
         return try {
             // The freeze round runs INSIDE guardElection (collapse-abortable); adoption runs OUTSIDE it
             // (finding #1) so a collapse signal cannot cancel adoptRoom mid-commit and wedge the lobby.
             // Host monitors the current members (roster - self) for the silent-but-present collapse (#1480).
             val agreed = guardElection(collapseSignals = listOf(membersLostSignal())) {
-                runHostElection(admission)
+                runHostElection(role)
             }
             adoptOnceDecided { reweave ->
-                factory.adoptHost(seam, AdoptRole.Host(admission), memberName = memberName, roomKey = roomKey, reweave = reweave, device = agreed.device)
+                factory.adoptHost(seam, role, memberName = memberName, roomKey = roomKey, reweave = reweave, device = agreed.device)
                     .also { roomUnreturned = true }
             }.also { room -> commitTo(room, agreed.epoch) }
         } catch (e: LobbyTornException) {
@@ -353,7 +372,7 @@ internal class SeamElectionLobby(
      * Run the host freeze round until every member has acknowledged one, and return that round and the
      * device its room will speak as. Adoption, and the `Commit` that follows it, are the caller's job.
      */
-    private suspend fun runHostElection(admission: HostAdmission): AgreedRound {
+    private suspend fun runHostElection(role: AdoptRole.Host): AgreedRound {
         // Read elect(peers.value) rather than `host.value`: `host` is a stateIn-derived view of
         // the same roster and is at least one collector hop behind it, so a peer that has just been
         // told it was promoted (hostLeftSignal decides from `peers`) would otherwise race its own
@@ -365,7 +384,7 @@ internal class SeamElectionLobby(
         // Read before the round, not at adoption: the members watch this lobby's heartbeat until `Commit`,
         // and a slow key store would leave their pings unanswered once the lobby's reader has stopped.
         // The round below then agrees on whoever is still here.
-        val device = factory.hostingDevice(admission, actAs)
+        val device = factory.hostingDevice(role, actAs)
         while (true) {
             // Re-check role each attempt: a lower-id peer, or a higher priority, may have appeared
             // between retries.
@@ -696,6 +715,9 @@ internal class SeamElectionLobby(
                 try {
                     outcome.complete(body())
                 } catch (e: CancellationException) {
+                    // A cancellation of the body's own, such as a key store's `withTimeout`, cancels only
+                    // this job: without this the await below would never end.
+                    outcome.completeExceptionally(e)
                     throw e
                 } catch (e: Throwable) {
                     outcome.completeExceptionally(e)
@@ -818,29 +840,13 @@ internal class SeamElectionLobby(
             check(!adopted) { "lobby already adopted a room" }
             try {
                 collectorJob.cancelAndJoin()
-                openRoom(adopt).also { adopted = true }
+                // An earlier, cancelled adoption may have left a reading that is still ending.
+                reading.withLock { openRoom(adopt) }.also { adopted = true }
             } finally {
-                if (!adopted) resumeCollecting()
+                // Waits in turn for the stopped reading to end (see [collectLobby]).
+                if (!adopted) collectorJob = scope.launch { collectLobby() }
             }
         }
-
-    /**
-     * Read the seam as a lobby again, once the stopped collector has finished with it.
-     *
-     * Its sends are marked before they are launched, and it may have been cancelled between the two, so
-     * a mark can stand for a pong or an announcement that never went out. The new collector starts with
-     * none: a mark that stayed would leave that peer's pings unanswered for good.
-     */
-    private fun resumeCollecting() {
-        val stopped = collectorJob
-        collectorJob = scope.launch {
-            stopped.join()
-            pongsInFlight.value = emptySet()
-            announcedTo.value = emptySet()
-            answered.value = emptySet()
-            collectLobby()
-        }
-    }
 
     private suspend fun openRoom(adopt: suspend (reweave: suspend () -> Seam) -> Room): Room =
         // reweave = { seam }: the adopted mesh seam self-heals in place — a fabric that re-forms
