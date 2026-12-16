@@ -75,7 +75,6 @@ directJoiner ReachDirectLostEarly violated
 directJoiner ReachDirectEndsElection violated
 directJoinerTwoMembers TypeOK holds
 directJoinerTwoMembers OneHost holds
-directJoinerTwoMembers Admitted holds
 
 # Open finding: a phone that goes offline and comes back can leave one member on two hosts' lists (#4339).
 offlineOldOrder OneHost violated

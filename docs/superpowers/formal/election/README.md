@@ -49,7 +49,7 @@ docs/superpowers/formal/election/run-tlc.sh --matrix   # every row of election.e
 
 The matrix compares each verdict with `election.expected`, and exits 1 if one differs. **A failure
 that stops failing is a difference too.** So a change that makes the model blind to #4331 fails the
-run. It is @N@ checks and took about @M@ minutes on two workers of a busy laptop. `VARIANTS="oldOrder newOrder"`
+run. It is 62 checks and took about 20 minutes on two workers of a heavily loaded laptop. `VARIANTS="oldOrder newOrder"`
 limits it to those variants, and `MAX_FAULTS=2` searches deeper.
 
 ## What it models
@@ -134,25 +134,30 @@ At most one fault in a run. `FAIL` is a counterexample, and every one here is ex
 | `oldOrderLossless` | – | pass | – | 172,113 |
 | `newOrder` | pass | pass | **FAIL** | 144,909 |
 | `newOrderLateKey` | pass | pass | **FAIL** | 136,565 |
-| `oneReader` | pass | pass | pass | 78,659 |
-| `oneReaderOldOrder` | – | pass | – | 98,023 |
-| `brokenNoHold` (no faults) | – | **FAIL** | – | 343 |
-| `brokenAckAnyone` | **FAIL** | – | – | 57,998 * |
+| `oneReader` | pass | pass | pass | 54,184 |
+| `brokenLateOpen` (no faults) | – | **FAIL** | – | 343 |
+| `oneReaderOldOrder` | – | **FAIL** | – | 64,604 |
+| `brokenAckAnyone` | **FAIL** | – | – | 47,444 * |
 | `oldHostNewOrderMember` (no faults) | pass | **FAIL** | – | 967 |
-| `oldHostOneReaderMember` (no faults) | pass | **FAIL** | – | 747 |
+| `oldHostOneReaderMember` (no faults) | pass | **FAIL** | – | 350 |
 | `newOrderHostOldMember` | pass | pass | – | 2,899 |
 | `oneReaderHostOldMember` | pass | pass | – | 1,754 |
 | `oldMemberPromoted` | pass | **FAIL** | – | 6,132 |
-| `offlineOldOrder` | **FAIL** | – | – | 4,248,040 * |
-| `offlineNewOrder` | **FAIL** | – | – | 3,379,921 * |
-| `offlineOneReader` | **FAIL** | – | – | 745,969 * |
-| `offlineHelloToHost` | pass | – | – | 722,450 |
+| `directJoiner` (no faults) | pass | pass | – | 3,607 |
+| `directJoinerTwoMembers` (no faults) | pass | pass † | – | 259,196 |
+| `offlineOldOrder` | **FAIL** | – | – | 4,132,289 * |
+| `offlineNewOrder` | **FAIL** | – | – | 3,380,125 * |
+| `offlineOneReader` | **FAIL** | – | – | 641,342 * |
+| `offlineHelloToHost` | pass | – | – | 687,950 |
 
 \* TLC stopped here, at the counterexample. These counts, and the order of steps in a trace, move a
-little from run to run. The others are the whole state space. Every `Reach…` check gave the verdict in
+little from run to run. The others are the whole state space. `directJoiner` also fails `DirectAdmitted` and
+passes `DirectAdmittedUnlessDropped`. Every `Reach…` check gave the verdict in
 `election.expected`.
 
-With two faults in a run (`MAX_FAULTS=2`), `oneReader` still passes all three properties, over 1,505,355
+† Run once, in under 6 minutes, and left out of the matrix to keep it short. The variant's own config runs it.
+
+With two faults in a run (`MAX_FAULTS=2`), `oneReader` still passes all three properties, over 1,234,997
 states. `newOrder` passes `OneHost`, over 3,828,406. Its `Admitted` was not run that deep, and neither were
 the other variants.
 
@@ -186,15 +191,25 @@ answering. #4334 has neither, because its lobby answers pings until the broadcas
 
 ### One member on two hosts' lists
 
-`offlineOneReader` finds this in @T1@ steps. `offlineOldOrder` and `offlineNewOrder` find it in @T0@:
+`offlineOneReader` finds this in 30 steps. `offlineOldOrder` and `offlineNewOrder` find it in 38. The extra
+steps are only the model's, which spells out how a lobby's reader takes a frame and stops:
 
-@TRACE@
+1. Peer 1 goes offline. Peers 2 and 3 see it go, so peer 2 is now the host, and starts.
+2. Peer 1 comes back. Its link to peer 3 is seen first. Peer 1 starts too, and freezes a lobby of
+   1 and 3. Peer 2 has not seen it return.
+3. Peer 3 acknowledges peer 2. Then it sees peer 1, which it now elects, and acknowledges it as well.
+4. Each host now has every acknowledgement it asked for, so each opens a room.
+5. Peer 3 reads peer 1's `Commit` and broadcasts its `Hello`, which reaches both. Both rooms challenge it,
+   it answers both, and both admit it.
 
 **The member itself plays in one room.** It settles on the first host whose `Welcome` it takes, and ignores
 the other's. Nobody tells the other host, so it goes on listing a player who isn't there. The first
 `Welcome` may come from the wrong host. `Welcome` is not in the model, so that part comes from the code.
 
-@COMPARE@
+#4334 first held a `Hello` until the room opened, so one that reached peer 2 early still counted. Now a
+`Hello` that comes before peer 2's room opens is dropped, and peer 2 never lists the member. That closes one
+order of events, and the finding needs no more steps than before: peer 2's room opens first, and then the
+`Hello` lands.
 
 **An acknowledgement is a promise a member can make twice.** `host-election-design.md` says a decided
 round proves that every member had the same host *when it acknowledged*. That is true, and it is not enough.

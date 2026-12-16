@@ -81,7 +81,7 @@ while read -r variant check expected; do
     if [ "$got" = "$expected" ]; then mark="ok  "; else mark=DIFF; fi
     detail="${states:-?} states, ${secs}s"
     if [ "$got" = violated ]; then detail="$detail, trace of $trace"; fi
-    printf '%s %-23s %-24s %-9s (%s)\n' "$mark" "$variant" "$check" "$got" "$detail" | tee -a "$report"
+    printf '%s %-23s %-27s %-9s (%s)\n' "$mark" "$variant" "$check" "$got" "$detail" | tee -a "$report"
 done < "$OUT/rows"
 rows=$(wc -l < "$report")
 bad=$(grep -c '^DIFF' "$report" || true)
