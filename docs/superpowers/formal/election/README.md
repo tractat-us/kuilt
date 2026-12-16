@@ -5,7 +5,8 @@ game. For a moment in between, each phone stops listening as a lobby and starts 
 A message that lands in that moment can vanish, and then a player is never let in (#4331).
 
 Tests missed that, because the bad timing is rare. This model tries every timing. It checks `main`'s
-old order, the fix in #4333, and the single reader of #4334, whose design is in #4336.
+old order, the fix in #4333, and the single reader of #4334 (its design is
+[`session.md`](../../../architecture/session.md), its code #4337).
 
 `Election.tla` is a TLA+ model checked by TLC. Gradle never builds it and CI never runs it. It
 searches everything within the limits below, and proves nothing beyond them. The tests stay the
@@ -17,9 +18,10 @@ gate, because only they run the shipped code.
   it, with no fault at all. Take both ways away and the old order passes, so nothing else is wrong
   with it.
 - **#4333 and #4334 both fix that.** Every member that reads `Commit` is admitted.
-- **#4333 adds a wait that can cost a member.** While its host reads the device key, nobody answers
-  the members' heartbeats, and they have not been sent `Commit` yet. After about 6 seconds they give
-  up. #4334 goes on answering until the room opens.
+- **#4333 can still lose a member to a slow link.** Its room is open before `Commit` goes out, and a room
+  answers heartbeats only from players it has let in. So if `Commit` stalls, a member hears nothing for
+  about 6 seconds and gives up. As #4333 first was, a slow device-key read did the same; it now reads the
+  key first. #4334 goes on answering until `Commit` is out.
 - **An old host goes on losing the `Hello`**, whatever its members run. An old *member* is fine with a
   new host, until that host leaves and the old member becomes the host.
 - **Open: a member can end up in two rooms.** It takes a phone that goes offline and comes back. `main`,
@@ -41,7 +43,7 @@ docs/superpowers/formal/election/run-tlc.sh --matrix   # every row of election.e
 
 The matrix compares each verdict with `election.expected`, and exits 1 if one differs. **A failure
 that stops failing is a difference too.** So a change that makes the model blind to #4331 fails the
-run. It is 48 checks and took 12 minutes on two workers of a busy laptop. `VARIANTS="oldOrder newOrder"`
+run. It is 51 checks and took @@MIN@@ minutes on two workers of a busy laptop. `VARIANTS="oldOrder newOrder"`
 limits it to those variants, and `MAX_FAULTS=2` searches deeper.
 
 ## What it models
@@ -54,7 +56,8 @@ limits it to those variants, and `MAX_FAULTS=2` searches deeper.
   each on and off.
 - **The one reader of #4334** is never cancelled. It holds the newest admission frame from each sender
   until the room opens, and forgets it if the sender leaves.
-- **Slow steps.** A device-key read can take for ever, and a member's heartbeat can give up during it.
+- **Slow steps.** A device-key read or a `Commit` broadcast can take any time, and a member's heartbeat can
+  give up during one if nobody answers it.
 - **Faults**, each at any moment: a freeze or commit timeout, a cancelled `start()`, a room that fails
   to open, a peer that leaves, a link that is cut, a phone that goes offline. A run has at most one,
   unless `MAX_FAULTS` says more. Each peer notices that another has gone in its own time.
@@ -68,7 +71,8 @@ Each has a config, `Election-<variant>.cfg`, and a one-line description at the t
 | `oldOrder` | `main` before #4333: `Commit`, then the reader swap, then the room opens |
 | `oldOrderDropped`, `oldOrderCancelled` | the same, with only one way to lose a frame, and no faults |
 | `oldOrderLossless` | the same, with neither way: the control |
-| `newOrder` | #4333: the reader swap, then the room opens, then `Commit` |
+| `newOrder` | #4333: the key read, the round, the reader swap, then the room opens, then `Commit` |
+| `newOrderLateKey` | #4333 as it first was, at 8a002e42da: the key is read after the swap |
 | `oneReader` | #4334: the new order with one reader |
 | `oneReaderOldOrder` | one reader with the old order |
 | `brokenNoHold`, `brokenAckAnyone` | broken on purpose, to show that each property can fail |
@@ -81,7 +85,7 @@ Each has a config, `Election-<variant>.cfg`, and a one-line description at the t
 |---|---|
 | `OneHost` | safety: no member is in two open rooms at once |
 | `Admitted` | liveness: a member that reads a host's `Commit` is admitted by that host |
-| `NoneGivesUpOnALiveHost` | no member gives up on a host that is only opening its room |
+| `NoneGivesUpOnALiveHost` | no member gives up on a host that is about to send it `Commit` |
 
 `Admitted` is a little stronger than #4335 asked. It excuses a member only if that member or its host
 left, the link between them was cut, or an old host's `start()` ended with no room after `Commit`. The
@@ -145,16 +149,20 @@ Both traces start the same way. The host freezes, both members acknowledge, and 
 Either way the host is hosting, the member's room is reading, every queue is empty, and nothing more can
 happen. In the app, the member waits until its admission times out. These are the two ways #4331 reports.
 
-### Giving up on a host that is opening its room
+### Giving up on a live host
 
-Under `newOrder`, every member acknowledges, the host stops its lobby's reader, and it starts to read its
-device key. A lobby answers pings only while it reads, so a member's heartbeat gives up, after
-about 6 seconds in the code (`LOBBY_HEARTBEAT`). The room then opens without it. The shortest trace has 12 states, and the other member leaves in it.
-With no fault at all it takes @@GU@@.
+Two silences can last longer than a member's heartbeat, which gives up after about 6 seconds
+(`LOBBY_HEARTBEAT`). In both, every member has acknowledged and the host has not sent `Commit`.
 
-The old order could not do this, because `Commit` had already gone out. It is a trade, not a reason to
-reject #4333: a key read that slow should be rare, and losing the `Hello` was not. Reading the key before
-the lobby's reader stops, as a member's `awaitRoom` already does, would close it.
+- **The key read (`newOrderLateKey`).** The host stops its lobby's reader, then reads its device key.
+  Nobody answers the members' pings, and the room opens without them. #4333 now reads the key before the
+  round, while the lobby still answers.
+- **The `Commit` broadcast (`newOrder`).** The room is open, and answers pings only from a member it has
+  admitted. If the broadcast stalls on a link, the members still waiting give up. #4333 allows it 10
+  seconds.
+
+Both need no fault, only a slow step. The old order has neither: `Commit` goes out while the lobby is still
+answering. #4334 has neither, because its lobby answers pings until the broadcast has ended.
 
 ### One member in two rooms
 
@@ -184,10 +192,10 @@ design doc lists a related idea, `adopt(expectedHost)`, as a follow-up. Neither 
 
 ## What it leaves out
 
-- **Time.** A timeout can fire at any moment, and nothing has a length. So a key read longer than the
-  member's 30-second admission timeout is not covered.
-- **Two short silences.** A heartbeat never gives up between an open room and its `Commit`, or with a
-  `Commit` already on its way. A `Commit` broadcast that stalls for seconds is therefore not covered.
+- **Time.** A timeout can fire at any moment, and nothing has a length. So an old host whose key
+  read outlasts a member's 30-second admission timeout is not covered.
+- **A `Commit` already on its way.** A member never gives up while one is in the queue. And a broadcast
+  always ends: one that outlasts its 10 seconds, or that a member never gets, is not covered.
 - **`Proof` and `Welcome`.** A member counts as admitted once its room reads the `Challenge` from a
   host that is still there. Both rooms are reading by then, so no reader changes after it.
 - **Frames lost by the network.** Only a reader loses a frame, except when a phone goes offline.
@@ -196,6 +204,7 @@ design doc lists a related idea, `adopt(expectedHost)`, as a follow-up. Neither 
   is 0, and nobody hosts an empty room.
 - **The cap of 64 unknown senders** on held frames in #4334. There are only two senders.
 - **Starting over.** A member whose election collapsed stops there. The app would make a new lobby.
-- **The code itself.** #4334 was modelled from its design, before there was any code.
+- **The code itself.** The model follows a reading of `SeamElectionLobby`, `SeamRoom` and `SeamReader`, as of
+  #4333 at 94d68c5c92 and #4337 at eea06f5c0b. Nothing checks that it still matches them.
 
 When the protocol changes, change the model in the same pull request and run the matrix.
