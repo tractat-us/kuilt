@@ -7,6 +7,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.coroutineScope
@@ -30,6 +31,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import us.tractat.kuilt.core.CloseReason
 import us.tractat.kuilt.core.PeerId
@@ -71,6 +73,12 @@ private class PromotedToHostSignal(val roster: Set<PeerId>) :
  * for [awaitRoom]. At adopt time that collector is cancelled and
  * joined BEFORE [SeamRoomFactory.adopt] starts the room's own collector — preserving the
  * single-collection `incoming` contract (ADR-034).
+ *
+ * **A peer invites an answer only once the collector that will read it owns the seam.** The frame that
+ * opens a room's conversation is the host's `Commit`, which a member answers with the one `Hello` it ever
+ * sends, so [start] adopts first and commits after ([commitTo]). A `Hello` the lobby's collector could
+ * still take, or could still be holding when it is cancelled, is a member nobody admits (#4331). The
+ * member's side is in order for the same reason: it adopts first, and its room says `Hello` after.
  *
  * That collector also answers every heartbeat ping (see [answerPing]), so a peer's detector reads this
  * lobby as alive for as long as it is, whichever role it is in and however long its user takes to act.
@@ -185,7 +193,11 @@ internal class SeamElectionLobby(
     // Declared above [collectorJob] for the same reason as [pongsInFlight].
     private val hostRounds = MutableStateFlow<Map<PeerId, LobbyMessage>>(emptyMap())
 
-    private val collectorJob: Job = scope.launch {
+    // Replaced only by [adoptRoom], when a room failed to open. Read and written under [adoptMutex].
+    private var collectorJob: Job = scope.launch { collectLobby() }
+
+    /** Read the seam as a lobby until cancelled. One call at a time: [Seam.incoming] has one collector. */
+    private suspend fun collectLobby() = coroutineScope {
         // A child of the collector, so it ends with it at adoption and at [leave].
         launch { seam.peers.collect { onRosterChange() } }
         seam.incoming.collect { swatch ->
@@ -306,12 +318,12 @@ internal class SeamElectionLobby(
             // The freeze round runs INSIDE guardElection (collapse-abortable); adoption runs OUTSIDE it
             // (finding #1) so a collapse signal cannot cancel adoptRoom mid-commit and wedge the lobby.
             // Host monitors the current members (roster - self) for the silent-but-present collapse (#1480).
-            guardElection(collapseSignals = listOf(membersLostSignal())) {
+            val agreed = guardElection(collapseSignals = listOf(membersLostSignal())) {
                 runHostElection()
             }
-            adoptAfterCommit { reweave ->
+            adoptOnceDecided { reweave ->
                 factory.adoptHost(seam, AdoptRole.Host(admission), memberName = memberName, roomKey = roomKey, reweave = reweave, actAs = actAs)
-            }
+            }.also { room -> commitTo(room, agreed) }
         } catch (e: LobbyTornException) {
             stopAnsweringPings()
             throw e
@@ -331,8 +343,11 @@ internal class SeamElectionLobby(
         answersPings.value = false
     }
 
-    /** Run the host freeze round until it commits (broadcasting `Commit`); adoption is the caller's job. */
-    private suspend fun runHostElection() {
+    /**
+     * Run the host freeze round until every member has acknowledged one, and return that round's epoch.
+     * Adoption, and the `Commit` that follows it, are the caller's job.
+     */
+    private suspend fun runHostElection(): Long {
         // Read elect(peers.value) rather than `host.value`: `host` is a stateIn-derived view of
         // the same roster and is at least one collector hop behind it, so a peer that has just been
         // told it was promoted (hostLeftSignal decides from `peers`) would otherwise race its own
@@ -364,14 +379,40 @@ internal class SeamElectionLobby(
             // FreezeAck landing in the replay-0 gap between broadcast and subscribe is never lost.
             val committed = withTimeoutOrNull(freezeTimeout) { awaitUnanimousAck(roster, members, myEpoch) } ?: false
             logger.info { "lobby.freeze-round self=${selfId.value} epoch=$myEpoch members=${members.map { it.value }} committed=$committed" }
-            if (committed) {
-                runCatchingCancellable {
-                    seam.broadcast(LobbyMessage.encode(LobbyMessage.Commit(selfId.value, myEpoch)))
-                }
-                return
-            }
+            if (committed) return myEpoch
             // Aborted (membership changed, lost host, or timed out): reopen and retry.
             runCatchingCancellable { seam.broadcast(LobbyMessage.encode(LobbyMessage.Reopen(myEpoch))) }
+        }
+    }
+
+    /**
+     * Tell the members of round [agreed] to adopt, now that [room] owns the seam and will read what they
+     * answer. Every member has acknowledged, so a broadcast that fails or stalls past [commitTimeout]
+     * does not undo the room: a member it missed acknowledges again and then gives up by its own signals.
+     *
+     * [start] has not returned [room] yet, so if this does not complete nobody else can close it: it is
+     * left here, which closes the seam.
+     */
+    private suspend fun commitTo(room: Room, agreed: Long) {
+        var handedOver = false
+        try {
+            withTimeoutOrNull(commitTimeout) {
+                runCatchingCancellable { seam.broadcast(LobbyMessage.encode(LobbyMessage.Commit(selfId.value, agreed))) }
+                    .onFailure { logger.info { "lobby.commit.failed self=${selfId.value} epoch=$agreed: $it" } }
+            } ?: logger.info { "lobby.commit.stalled self=${selfId.value} epoch=$agreed after $commitTimeout" }
+            (seam.state.value as? SeamState.Torn)?.let { throw LobbyTornException(it.reason) }
+            handedOver = true
+        } finally {
+            if (!handedOver) closeUnreturned(room)
+        }
+    }
+
+    /** Leave a [room] the caller of [start] never received. Shielded, because that caller may be cancelled. */
+    private suspend fun closeUnreturned(room: Room) = withContext(NonCancellable) {
+        try {
+            room.leave()
+        } catch (failure: Throwable) {
+            logger.info { "lobby.unreturned-room.close-failed self=${selfId.value}: $failure" }
         }
     }
 
@@ -441,7 +482,7 @@ internal class SeamElectionLobby(
             // Adoption OUTSIDE guardElection (finding #1): once the Commit is received the race is over,
             // so the became-host/tear collapse signals can no longer cancel adoptRoom mid-commit.
             ElectionOutcome.Adopted(
-                adoptAfterCommit { reweave ->
+                adoptOnceDecided { reweave ->
                     factory.adoptJoiner(seam, memberName = memberName, roomKey = roomKey, reweave = reweave, joining = joining)
                 },
             )
@@ -731,15 +772,13 @@ internal class SeamElectionLobby(
     }
 
     /**
-     * Adopt the committed seam through [adopt] — run OUTSIDE [guardElection] so no collapse watcher can cancel
-     * it mid-commit (finding #1: cancelling [adoptRoom] after it latched `adopted` but before/while
-     * [SeamRoomFactory.adopt] ran wedged the lobby — `adopted == true` with no Room, `leave()` a no-op, a
-     * live orphaned seam, and any retry hitting `check(!adopted)`). By the time this runs the 2PC has
-     * committed and the watchers are cancelled, so adoption is uninterrupted. A tear that latched *before*
-     * we adopt is surfaced as a clean retryable [LobbyTornException]; a tear *during* the fast, now
-     * uncancellable adopt is handled by the room's own `runTornWatcher` (a born-dead room), not a wedge.
+     * Adopt the seam through [adopt] once the election is decided: for the host when every member has
+     * acknowledged, for a member when it has read the `Commit`. Run OUTSIDE [guardElection], whose
+     * watchers are cancelled by now, so no collapse signal can cancel an adoption half way (finding #1).
+     * A tear that latched *before* we adopt is surfaced as a clean retryable [LobbyTornException]; a tear
+     * *during* the adoption is handled by the room's own `runTornWatcher` (a born-dead room).
      */
-    private suspend fun adoptAfterCommit(adopt: suspend (reweave: suspend () -> Seam) -> Room): Room {
+    private suspend fun adoptOnceDecided(adopt: suspend (reweave: suspend () -> Seam) -> Room): Room {
         (seam.state.value as? SeamState.Torn)?.let { throw LobbyTornException(it.reason) }
         return adoptRoom(adopt)
     }
@@ -748,26 +787,44 @@ internal class SeamElectionLobby(
      * Stop the lobby's `incoming` collector, then adopt the seam through [adopt], in the role the
      * caller chose (the host with its admission, a member with the device id it read). Cancel-and-join guarantees
      * the lobby collector has fully stopped before the room starts its own collector (single-collection).
-     * Callable at most once.
+     * Adopts at most once.
+     *
+     * If [adopt] throws or the caller is cancelled first, no room owns the seam, so the lobby takes it
+     * back: its collector starts again, [leave] still closes the seam, and [start] can be called again.
      */
     private suspend fun adoptRoom(adopt: suspend (reweave: suspend () -> Seam) -> Room): Room =
         adoptMutex.withLock {
             check(!adopted) { "lobby already adopted a room" }
-            adopted = true
-            collectorJob.cancelAndJoin()
-            // reweave = { seam }: the adopted mesh seam self-heals in place — a fabric that re-forms
-            // Woven→Weaving→Woven on a peer drop (and redials) rather than latching Torn. Returning the
-            // SAME seam lets a joiner's host-link tear run the resume path (wait for Woven, re-present
-            // the token) instead of dying on the immediate-terminal branch (#1618).
-            //
-            // This is the recovery half of #1618 Track A. On the phone that LOST its path, Track A
-            // drives every live connection to PathLost, the #1478 grace expires, NwSeam evicts the host
-            // from `peers`, and the detector reports TransportClosed — the one reason SeamRoom routes to
-            // attemptReconnect. Without a reweave that lane ends at HostLost(Unrecoverable) with no
-            // WindowOpened; with it, a path that returns inside the window resumes the same room instead
-            // of collapsing it and forcing a re-election. A tear past the window still ends terminal.
-            adopt { seam }
+            try {
+                collectorJob.cancelAndJoin()
+                openRoom(adopt).also { adopted = true }
+            } finally {
+                if (!adopted) resumeCollecting()
+            }
         }
+
+    /** Read the seam as a lobby again, once the stopped collector has finished with it. */
+    private fun resumeCollecting() {
+        val stopped = collectorJob
+        collectorJob = scope.launch {
+            stopped.join()
+            collectLobby()
+        }
+    }
+
+    private suspend fun openRoom(adopt: suspend (reweave: suspend () -> Seam) -> Room): Room =
+        // reweave = { seam }: the adopted mesh seam self-heals in place — a fabric that re-forms
+        // Woven→Weaving→Woven on a peer drop (and redials) rather than latching Torn. Returning the
+        // SAME seam lets a joiner's host-link tear run the resume path (wait for Woven, re-present
+        // the token) instead of dying on the immediate-terminal branch (#1618).
+        //
+        // This is the recovery half of #1618 Track A. On the phone that LOST its path, Track A
+        // drives every live connection to PathLost, the #1478 grace expires, NwSeam evicts the host
+        // from `peers`, and the detector reports TransportClosed — the one reason SeamRoom routes to
+        // attemptReconnect. Without a reweave that lane ends at HostLost(Unrecoverable) with no
+        // WindowOpened; with it, a path that returns inside the window resumes the same room instead
+        // of collapsing it and forcing a re-election. A tear past the window still ends terminal.
+        adopt { seam }
 
     private companion object {
         private val PONG = HeartbeatPartitionDetector.PONG_PREFIX.encodeToByteArray()
