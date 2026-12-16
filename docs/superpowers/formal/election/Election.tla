@@ -33,7 +33,7 @@
 (*  - a frame is never lost by the network, only by a reader;              *)
 (*  - `Proof` and `Welcome` are folded into the member's reading of        *)
 (*    `Challenge`: both rooms are reading by then, so no reader changes;   *)
-(*  - a heartbeat gives up only on a silence that can last (see Silent);   *)
+(*  - a heartbeat gives up only on a silence that can last (see Heartbeats);*)
 (*  - every priority is 0, nobody joins late, and nobody hosts alone.      *)
 (***************************************************************************)
 EXTENDS Naturals, Sequences, FiniteSets, TLC
@@ -366,28 +366,31 @@ Drained(p) ==
                     acked, joined, seated, broke, gaveUpLive, budgets >>
 
 -----------------------------------------------------------------------------
-(* Heartbeats. A peer answers pings while its lobby is read. `Silent` is   *)
-(* a silence that can outlast a heartbeat: the peer has gone, has given    *)
-(* up, or has stopped reading to open its room, which waits on the device  *)
-(* key. The moment between an open room and the member's reading Commit is *)
-(* also silent, but nothing slow happens in it, so it is left out.         *)
+(* Heartbeats. A peer answers pings while its lobby is read. A silence     *)
+(* counts here only when it can outlast a heartbeat: the peer has gone,    *)
+(* has given up, or has stopped reading to open its room, which waits on   *)
+(* the device key. A member whose Commit is already on its way reads it    *)
+(* first, and nothing slow happens between an open room and its Commit, so *)
+(* those two short silences are left out.                                  *)
 
+Silent(p, q) == ~Up(p, q) \/ phase[q] \in {"stuck", "torn"}
 OpeningUnread(q) == phase[q] = "opening" /\ reader[q] = "none"
-Silent(p, q) == ~Up(p, q) \/ phase[q] \in {"stuck", "torn"} \/ OpeningUnread(q)
 
 MemberGivesUp(p) ==
     /\ phase[p] = "waiting"
-    /\ LET q == Elected(p) IN
+    /\ LET q == Elected(p)
+           stillOpening == Up(p, q) /\ OpeningUnread(q) /\ p \in toInvite[q]
+       IN
        /\ q # p
-       /\ Silent(p, q)
-       /\ gaveUpLive' = (gaveUpLive \/ (Up(p, q) /\ OpeningUnread(q)))
+       /\ Silent(p, q) \/ stillOpening
+       /\ gaveUpLive' = (gaveUpLive \/ stillOpening)
     /\ phase' = [phase EXCEPT ![p] = "torn"]
     /\ UNCHANGED << world, net, reader, hand, held, round, epoch, roster, acks, toInvite, open,
                     acked, joined, seated, broke, budgets >>
 
 HostGivesUp(p) ==
     /\ phase[p] = "freezing"
-    /\ \E q \in view[p] \ {p} : Silent(p, q)
+    /\ \E q \in view[p] \ {p} : Silent(p, q) \/ OpeningUnread(q)
     /\ phase' = [phase EXCEPT ![p] = "torn"]
     /\ UNCHANGED << world, net, reader, hand, held, round, epoch, roster, acks, toInvite, open,
                     acked, joined, seated, broke, gaveUpLive, budgets >>
