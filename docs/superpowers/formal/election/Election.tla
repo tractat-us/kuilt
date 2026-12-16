@@ -19,11 +19,16 @@
 (*   "openFirstLateKey"  #4333 as it first was: the key is read after the  *)
 (*                  lobby's reader has stopped.                            *)
 (*   "oneReader"    #4334: openFirst's order, and one reader that is never *)
-(*                  stopped. It holds an admission frame until the room    *)
-(*                  opens.                                                 *)
-(*   "oneReaderCommitFirst"  that reader under the old order.              *)
-(*   "oneReaderNoHold"       broken on purpose: one reader that drops an   *)
-(*                  admission frame when the room is not open yet.         *)
+(*                  stopped. It holds nothing. The room opens inside the   *)
+(*                  call that makes it: a host's before Commit goes out,   *)
+(*                  a member's before Hello does.                          *)
+(*   "oneReaderLateOpen"     broken on purpose: a member's room opens a    *)
+(*                  step after its Hello has gone.                         *)
+(*   "oneReaderCommitFirst"  broken on purpose: a host's room opens after  *)
+(*                  its Commits have gone, which is the old order.         *)
+(*                                                                         *)
+(* A device may also join directly, with no lobby, while the others are    *)
+(* electing (Direct). It opens its room and says Hello.                    *)
 (*                                                                         *)
 (* Abstractions. Each lets the model do more than the code can, unless it  *)
 (* is listed as a narrowing:                                               *)
@@ -38,13 +43,19 @@
 (*    `Challenge`: both rooms are reading by then, so no reader changes;   *)
 (*  - a member whose Commit is on its way reads it before its heartbeat    *)
 (*    gives up (see Heartbeats);                                           *)
-(*  - every priority is 0, nobody joins late, and nobody hosts alone.      *)
+(*  - an answer to a frame can always be sent, even if its sender is not   *)
+(*    in `peers` yet;                                                      *)
+(*  - a direct joiner says Hello once it sees every peer, and has the      *)
+(*    highest id, so nobody elects it;                                     *)
+(*  - every priority is 0, no lobby joins late, and nobody hosts alone.    *)
 (***************************************************************************)
 EXTENDS Naturals, Sequences, FiniteSets, TLC
 
 CONSTANTS
+    PeerCount,      \* how many phones there are, a direct joiner included
+    Direct,         \* who joins directly: {} or {PeerCount}
     HostBuild,      \* the build peer 1 runs
-    MemberBuild,    \* the build peers 2 and 3 run
+    MemberBuild,    \* the build every other peer runs
     Losses,         \* how a lobby's reader can lose a frame: a subset of {"dropped", "cancelled"}
     AckGate,        \* TRUE: a member acknowledges only the host it elects. FALSE is broken on purpose
     HelloToAll,     \* TRUE: a joiner broadcasts its Hello, as the code does. FALSE: only to its host
@@ -52,10 +63,11 @@ CONSTANTS
     MaxFaults,      \* how many of them one run can have
     MaxHeals        \* how many phones that went offline can come back
 
-Peers == 1..3
+Peers == 1..PeerCount
+ASSUME Direct \in {{}, {PeerCount}}
 Nobody == 0
 Builds == {"commitFirst", "openFirst", "openFirstLateKey", "oneReader", "oneReaderCommitFirst",
-           "oneReaderNoHold"}
+           "oneReaderLateOpen"}
 ASSUME HostBuild \in Builds /\ MemberBuild \in Builds
 ASSUME Losses \subseteq {"dropped", "cancelled"}
 AllFaults == {
@@ -69,9 +81,11 @@ AllFaults == {
 ASSUME Faults \subseteq AllFaults
 
 Build(p) == IF p = 1 THEN HostBuild ELSE MemberBuild
-OneReader(p) == Build(p) \in {"oneReader", "oneReaderCommitFirst", "oneReaderNoHold"}
+OneReader(p) == Build(p) \in {"oneReader", "oneReaderCommitFirst", "oneReaderLateOpen"}
 \* These builds read the device key before the round. The others read it as the room opens.
-KeyFirst(p) == Build(p) \in {"openFirst", "oneReader", "oneReaderNoHold"}
+KeyFirst(p) == Build(p) \in {"openFirst", "oneReader", "oneReaderLateOpen"}
+\* A member of these builds opens its room before its Hello goes out.
+OpensBeforeHello(p) == Build(p) \in {"oneReader", "oneReaderCommitFirst"}
 CommitsFirst(p) == Build(p) \in {"commitFirst", "oneReaderCommitFirst"}
 
 Frame(k, e) == [k |-> k, e |-> e]
@@ -89,7 +103,6 @@ VARIABLES
     net,        \* net[s][r]: frames from s that r has not read, oldest first
     reader,     \* who reads p's seam: "lobby", "none", "room", or "one"
     hand,       \* the frame p's reader has taken and not acted on
-    held,       \* held[p][s]: the admission frame the one reader keeps for p's room
     round,      \* round[p][s]: the newest Freeze, Commit or Reopen p's lobby heard from s
     epoch,      \* the host's round number
     roster,     \* the peers the current Freeze named
@@ -100,16 +113,18 @@ VARIABLES
     joined,     \* the host whose Commit a member read
     seated,     \* seated[p]: the members p's room has admitted
     broke,      \* an old host whose start() ended after it had sent a Commit, with no room
+    directLost, \* when peer 1's lobby dropped a direct joiner's Hello: "no", "early" or "late"
     gaveUpLive, \* a member's heartbeat gave up on a host that was about to send it Commit
     nFault, nHeal
 
-vars == << phase, view, closed, links, wasCut, net, reader, hand, held, round, epoch, roster,
-           acks, toInvite, open, acked, joined, seated, broke, gaveUpLive,
+vars == << phase, view, closed, links, wasCut, net, reader, hand, round, epoch, roster,
+           acks, toInvite, open, acked, joined, seated, broke, gaveUpLive, directLost,
            nFault, nHeal >>
-budgets == << nFault, nHeal >>
+budgets == << nFault, nHeal, directLost >>
 world == << view, closed, links, wasCut >>
 
 Phases == {
+    "away",      \* a direct joiner that has not arrived
     "idle",      \* a lobby, with no call waiting in it
     "readingKey", \* host: reading the device key, before the round
     "freezing",  \* host: in the freeze round
@@ -139,18 +154,17 @@ Fault(kind) ==
     /\ kind \in Faults
     /\ nFault < MaxFaults
     /\ nFault' = nFault + 1
-    /\ UNCHANGED nHeal
+    /\ UNCHANGED << nHeal, directLost >>
 
 Init ==
-    /\ phase = [p \in Peers |-> IF p = 1 THEN "idle" ELSE "waiting"]
-    /\ view = [p \in Peers |-> Peers]
+    /\ phase = [p \in Peers |-> IF p = 1 THEN "idle" ELSE IF p \in Direct THEN "away" ELSE "waiting"]
+    /\ view = [p \in Peers |-> IF p \in Direct THEN {p} ELSE Peers \ Direct]
     /\ closed = {}
-    /\ links = {Link(p, q) : p, q \in Peers} \ {{p} : p \in Peers}
+    /\ links = {Link(p, q) : p, q \in Peers \ Direct} \ {{p} : p \in Peers}
     /\ wasCut = {}
     /\ net = [s \in Peers |-> [r \in Peers |-> << >>]]
     /\ reader = [p \in Peers |-> IF OneReader(p) THEN "one" ELSE "lobby"]
     /\ hand = [p \in Peers |-> EmptyHand]
-    /\ held = [p \in Peers |-> [s \in Peers |-> NoFrame]]
     /\ round = [p \in Peers |-> [s \in Peers |-> NoFrame]]
     /\ epoch = [p \in Peers |-> 0]
     /\ roster = [p \in Peers |-> {}]
@@ -162,6 +176,7 @@ Init ==
     /\ seated = [p \in Peers |-> {}]
     /\ broke = [p \in Peers |-> FALSE]
     /\ gaveUpLive = FALSE
+    /\ directLost = "no"
     /\ nFault = 0 /\ nHeal = 0
 
 -----------------------------------------------------------------------------
@@ -176,7 +191,7 @@ Take(p, s) ==
     /\ net[s][p] # << >>
     /\ hand' = [hand EXCEPT ![p] = [from |-> s, f |-> Head(net[s][p])]]
     /\ net' = [net EXCEPT ![s][p] = Tail(@)]
-    /\ UNCHANGED << phase, world, reader, held, round, epoch, roster, acks, toInvite, open,
+    /\ UNCHANGED << phase, world, reader, round, epoch, roster, acks, toInvite, open,
                     acked, joined, seated, broke, gaveUpLive, budgets >>
 
 RoomReads(p) == reader[p] = "room" \/ (reader[p] = "one" /\ open[p])
@@ -189,13 +204,22 @@ Admits(s, p) == IsHostRoom(s) /\ Up(s, p)
 \* a host that has finished its round sits on the frame instead.
 MayDrop(p) == "dropped" \in Losses \/ phase[p] \notin {"inviting", "opening"}
 
-\* p's lobby or room hears frame f from s, which has left the queues as `left`.
+\* The host's lobby drops a direct joiner's Hello: "late" once it has every acknowledgement.
+NoteDirectLoss(p, s, f) ==
+    directLost' = IF p = 1 /\ s \in Direct /\ f.k = "Hello"
+                  THEN IF phase[p] = "opening" \/ (phase[p] = "freezing" /\ roster[p] \ {p} \subseteq acks[p])
+                       THEN "late" ELSE "early"
+                  ELSE directLost
+
+\* p's lobby or room hears frame f from s, which has left the queues as `left`. In #4334 a host's
+\* lobby hears every frame until the Commits are out, beside its room. After its round is won it only
+\* answers pings, so here it hears nothing once the room is open.
 Hear(p, s, f, left) ==
     /\ UNCHANGED << phase, world, reader, epoch, roster, toInvite, open, acked, joined, broke,
-                    gaveUpLive, budgets >>
+                    gaveUpLive, nFault, nHeal >>
     /\ IF RoomReads(p) THEN
-            /\ UNCHANGED << held, round, acks >>
-            /\ IF f.k = "Hello" /\ IsHostRoom(p) /\ s \in Reach(p)
+            /\ UNCHANGED << round, acks, directLost >>
+            /\ IF f.k = "Hello" /\ IsHostRoom(p) /\ Up(p, s)
                THEN /\ net' = [left EXCEPT ![p][s] = Append(@, Frame("Challenge", 0))]
                     /\ UNCHANGED seated
                ELSE /\ net' = left
@@ -205,16 +229,12 @@ Hear(p, s, f, left) ==
             /\ net' = left
             /\ UNCHANGED seated
             /\ IF f.k \in RoundKinds
-               THEN round' = [round EXCEPT ![p][s] = f] /\ UNCHANGED << held, acks >>
+               THEN round' = [round EXCEPT ![p][s] = f] /\ UNCHANGED << acks, directLost >>
                ELSE IF f.k = "FreezeAck"
                THEN /\ acks' = IF phase[p] = "freezing" /\ f.e = epoch[p]
                                THEN [acks EXCEPT ![p] = @ \cup {s}] ELSE acks
-                    /\ UNCHANGED << held, round >>
-               ELSE IF reader[p] = "one" /\ Build(p) # "oneReaderNoHold"
-               THEN \* kept for a sender not in `peers` too: it may not have shown up there yet
-                    /\ held' = [held EXCEPT ![p][s] = f]
-                    /\ UNCHANGED << round, acks >>
-               ELSE MayDrop(p) /\ UNCHANGED << held, round, acks >>
+                    /\ UNCHANGED << round, directLost >>
+               ELSE MayDrop(p) /\ NoteDirectLoss(p, s, f) /\ UNCHANGED << round, acks >>
 
 Act(p) ==
     /\ hand[p] # EmptyHand
@@ -237,7 +257,7 @@ StopLobbyReader(p) ==
     /\ hand' = [hand EXCEPT ![p] = EmptyHand]
     /\ net' = IF "cancelled" \in Losses \/ hand[p] = EmptyHand THEN net
               ELSE [net EXCEPT ![hand[p].from][p] = << hand[p].f >> \o @]
-    /\ UNCHANGED << phase, world, held, round, epoch, roster, acks, toInvite, open, acked,
+    /\ UNCHANGED << phase, world, round, epoch, roster, acks, toInvite, open, acked,
                     joined, seated, broke, gaveUpLive, budgets >>
 
 -----------------------------------------------------------------------------
@@ -259,7 +279,7 @@ Start(p) ==
        THEN /\ phase' = [phase EXCEPT ![p] = "readingKey"]
             /\ UNCHANGED << net, epoch, roster, acks >>
        ELSE NewRound(p, << >>)
-    /\ UNCHANGED << world, reader, hand, held, round, toInvite, open, acked, joined, seated,
+    /\ UNCHANGED << world, reader, hand, round, toInvite, open, acked, joined, seated,
                     broke, gaveUpLive, budgets >>
 
 \* The key has been read, however long that took. The round is with whoever is still there.
@@ -269,7 +289,7 @@ KeyRead(p) ==
        THEN NewRound(p, << >>)
        ELSE /\ phase' = [phase EXCEPT ![p] = IF view[p] = {p} THEN "torn" ELSE "waiting"]
             /\ UNCHANGED << net, epoch, roster, acks >>
-    /\ UNCHANGED << world, reader, hand, held, round, toInvite, open, acked, joined, seated,
+    /\ UNCHANGED << world, reader, hand, round, toInvite, open, acked, joined, seated,
                     broke, gaveUpLive, budgets >>
 
 \* The round aborts: Reopen, then another round, or an end if p is alone or no longer elected.
@@ -284,14 +304,14 @@ RosterChanged(p) ==
     /\ phase[p] = "freezing"
     /\ view[p] # roster[p]
     /\ AbortRound(p)
-    /\ UNCHANGED << world, reader, hand, held, round, toInvite, open, acked, joined, seated,
+    /\ UNCHANGED << world, reader, hand, round, toInvite, open, acked, joined, seated,
                     broke, gaveUpLive, budgets >>
 
 FreezeTimeout(p) ==
     /\ phase[p] = "freezing"
     /\ Fault("freezeTimeout")
     /\ AbortRound(p)
-    /\ UNCHANGED << world, reader, hand, held, round, toInvite, open, acked, joined, seated,
+    /\ UNCHANGED << world, reader, hand, round, toInvite, open, acked, joined, seated,
                     broke, gaveUpLive >>
 
 \* Every member has acknowledged.
@@ -301,7 +321,7 @@ Decide(p) ==
     /\ toInvite' = [toInvite EXCEPT ![p] = roster[p] \ {p}]
     /\ acks' = [acks EXCEPT ![p] = {}]
     /\ phase' = [phase EXCEPT ![p] = IF CommitsFirst(p) THEN "inviting" ELSE "opening"]
-    /\ UNCHANGED << world, net, reader, hand, held, round, epoch, roster, open, acked, joined,
+    /\ UNCHANGED << world, net, reader, hand, round, epoch, roster, open, acked, joined,
                     seated, broke, gaveUpLive, budgets >>
 
 \* `Commit` goes out one member at a time, so start() can be cancelled half way through it.
@@ -312,14 +332,13 @@ Invite(p, q) ==
     /\ toInvite' = [toInvite EXCEPT ![p] = @ \ {q}]
     /\ phase' = [phase EXCEPT ![p] =
             IF toInvite[p] # {q} THEN @ ELSE IF CommitsFirst(p) THEN "opening" ELSE "hosting"]
-    /\ UNCHANGED << world, reader, hand, held, round, epoch, roster, acks, open, acked, joined,
+    /\ UNCHANGED << world, reader, hand, round, epoch, roster, acks, open, acked, joined,
                     seated, broke, gaveUpLive, budgets >>
 
-\* The room becomes the one that reads, and takes what the one reader held for it.
+\* The room becomes the one that reads.
 TakeSeam(p) ==
     /\ reader' = [reader EXCEPT ![p] = IF OneReader(p) THEN "one" ELSE "room"]
     /\ open' = [open EXCEPT ![p] = TRUE]
-    /\ held' = [held EXCEPT ![p] = [s \in Peers |-> NoFrame]]
 
 \* The room opens. A build that has not read the key yet may take any time to get here.
 OpenRoom(p) ==
@@ -327,8 +346,7 @@ OpenRoom(p) ==
     /\ reader[p] \in {"none", "one"}
     /\ TakeSeam(p)
     /\ phase' = [phase EXCEPT ![p] = IF CommitsFirst(p) THEN "hosting" ELSE "inviting"]
-    /\ Send(p, {s \in Peers : held[p][s].k = "Hello"}, << Frame("Challenge", 0) >>)
-    /\ UNCHANGED << world, hand, round, epoch, roster, acks, toInvite, acked, joined, seated,
+    /\ UNCHANGED << world, net, hand, round, epoch, roster, acks, toInvite, acked, joined, seated,
                     broke, gaveUpLive, budgets >>
 
 -----------------------------------------------------------------------------
@@ -345,7 +363,7 @@ Acknowledge(p, q) ==
        /\ IF acked[p] = ack THEN Fault("commitTimeout") ELSE UNCHANGED budgets
        /\ acked' = [acked EXCEPT ![p] = ack]
        /\ Send(p, {q}, << Frame("FreezeAck", round[p][q].e) >>)
-    /\ UNCHANGED << phase, world, reader, hand, held, round, epoch, roster, acks, toInvite, open,
+    /\ UNCHANGED << phase, world, reader, hand, round, epoch, roster, acks, toInvite, open,
                     joined, seated, broke, gaveUpLive >>
 
 ReadCommit(p) ==
@@ -355,34 +373,51 @@ ReadCommit(p) ==
     /\ phase' = [phase EXCEPT ![p] = "joining"]
     /\ joined' = [joined EXCEPT ![p] = acked[p][1]]
     /\ acked' = [acked EXCEPT ![p] = NoAck]
-    /\ UNCHANGED << world, net, reader, hand, held, round, epoch, roster, acks, toInvite, open,
+    /\ UNCHANGED << world, net, reader, hand, round, epoch, roster, acks, toInvite, open,
+                    seated, broke, gaveUpLive, budgets >>
+
+\* #4334: the joiner's room opens inside the call that makes it, before its Hello goes out.
+JoinerOpens(p) ==
+    /\ phase[p] = "joining"
+    /\ OpensBeforeHello(p)
+    /\ ~open[p]
+    /\ TakeSeam(p)
+    /\ UNCHANGED << phase, world, net, hand, round, epoch, roster, acks, toInvite, acked, joined,
                     seated, broke, gaveUpLive, budgets >>
 
 \* The one Hello a joiner ever says. The code broadcasts it to everyone it can reach.
 SayHello(p) ==
     /\ phase[p] = "joining"
-    /\ reader[p] \in {"none", "one"}
+    /\ IF p \in Direct THEN Peers \ closed \subseteq view[p]
+       ELSE IF OpensBeforeHello(p) THEN open[p] ELSE reader[p] \in {"none", "one"}
     /\ Send(p, IF HelloToAll THEN Peers ELSE {joined[p]}, << Frame("Hello", 0) >>)
-    /\ phase' = [phase EXCEPT ![p] = "helloed"]
-    /\ UNCHANGED << world, reader, hand, held, round, epoch, roster, acks, toInvite, open, acked,
+    /\ phase' = [phase EXCEPT ![p] = IF open[p] THEN "inRoom" ELSE "helloed"]
+    /\ UNCHANGED << world, reader, hand, round, epoch, roster, acks, toInvite, open, acked,
                     joined, seated, broke, gaveUpLive, budgets >>
 
-\* The joiner's room starts reading, after its Hello has gone: `SeamRoom.runMainLoop`.
+\* The joiner's room starts reading after its Hello has gone: `SeamRoom.runMainLoop` before #4334.
 JoinerReads(p) ==
     /\ phase[p] = "helloed"
     /\ TakeSeam(p)
     /\ phase' = [phase EXCEPT ![p] = "inRoom"]
-    /\ seated' = [s \in Peers |->
-            IF held[p][s].k = "Challenge" /\ Admits(s, p) THEN seated[s] \cup {p} ELSE seated[s]]
-    /\ UNCHANGED << world, net, hand, round, epoch, roster, acks, toInvite, acked, joined, broke,
-                    gaveUpLive, budgets >>
+    /\ UNCHANGED << world, net, hand, round, epoch, roster, acks, toInvite, acked, joined, seated,
+                    broke, gaveUpLive, budgets >>
+
+\* A device joins directly. It has no lobby, and its room is open from the start.
+Arrive(p) ==
+    /\ phase[p] = "away"
+    /\ phase' = [phase EXCEPT ![p] = "joining"]
+    /\ TakeSeam(p)
+    /\ links' = links \cup {Link(p, q) : q \in Peers \ ({p} \cup closed)}
+    /\ UNCHANGED << view, closed, wasCut, net, hand, round, epoch, roster, acks, toInvite, acked,
+                    joined, seated, broke, gaveUpLive, budgets >>
 
 \* Everyone else has gone.
 Drained(p) ==
     /\ phase[p] = "waiting"
     /\ view[p] = {p}
     /\ phase' = [phase EXCEPT ![p] = "torn"]
-    /\ UNCHANGED << world, net, reader, hand, held, round, epoch, roster, acks, toInvite, open,
+    /\ UNCHANGED << world, net, reader, hand, round, epoch, roster, acks, toInvite, open,
                     acked, joined, seated, broke, gaveUpLive, budgets >>
 
 -----------------------------------------------------------------------------
@@ -392,7 +427,8 @@ Drained(p) ==
 (* it reads its key with the lobby's reader stopped, and while the Commit  *)
 (* broadcast stalls behind an open room. #4334's lobby answers until the   *)
 (* broadcast has ended. A member whose Commit is already on its way is     *)
-(* left out: it reads that first.                                          *)
+(* left out: it reads that first. A direct joiner never answers a lobby:   *)
+(* its room knows only the host that lets it in.                           *)
 
 Silent(p, q) == ~Up(p, q) \/ phase[q] \in {"stuck", "torn"}
 OpeningUnread(q) == phase[q] = "opening" /\ reader[q] = "none"
@@ -408,14 +444,14 @@ MemberGivesUp(p) ==
        /\ Silent(p, q) \/ live
        /\ gaveUpLive' = (gaveUpLive \/ live)
     /\ phase' = [phase EXCEPT ![p] = "torn"]
-    /\ UNCHANGED << world, net, reader, hand, held, round, epoch, roster, acks, toInvite, open,
+    /\ UNCHANGED << world, net, reader, hand, round, epoch, roster, acks, toInvite, open,
                     acked, joined, seated, broke, budgets >>
 
 HostGivesUp(p) ==
     /\ phase[p] \in {"readingKey", "freezing"}
-    /\ \E q \in view[p] \ {p} : Silent(p, q) \/ OpeningUnread(q)
+    /\ \E q \in view[p] \ {p} : Silent(p, q) \/ OpeningUnread(q) \/ q \in Direct
     /\ phase' = [phase EXCEPT ![p] = "torn"]
-    /\ UNCHANGED << world, net, reader, hand, held, round, epoch, roster, acks, toInvite, open,
+    /\ UNCHANGED << world, net, reader, hand, round, epoch, roster, acks, toInvite, open,
                     acked, joined, seated, broke, gaveUpLive, budgets >>
 
 -----------------------------------------------------------------------------
@@ -427,7 +463,6 @@ Close(p) ==
     /\ phase' = [phase EXCEPT ![p] = "gone"]
     /\ reader' = [reader EXCEPT ![p] = "none"]
     /\ hand' = [hand EXCEPT ![p] = EmptyHand]
-    /\ held' = [held EXCEPT ![p] = [s \in Peers |-> NoFrame]]
     /\ net' = [s \in Peers |-> [net[s] EXCEPT ![p] = << >>]]
     /\ round' = [round EXCEPT ![p] = [s \in Peers |-> NoFrame]]
     /\ acks' = [acks EXCEPT ![p] = {}]
@@ -444,7 +479,7 @@ BackToLobby(p) ==
               [] OTHER -> "lobby"]
     /\ hand' = IF OneReader(p) THEN hand ELSE [hand EXCEPT ![p] = EmptyHand]
     /\ broke' = [broke EXCEPT ![p] = @ \/ CommitsFirst(p)]
-    /\ UNCHANGED << world, net, held, round, epoch, roster, acks, toInvite, open, acked, joined,
+    /\ UNCHANGED << world, net, round, epoch, roster, acks, toInvite, open, acked, joined,
                     seated, gaveUpLive >>
 
 \* The call to start() is cancelled.
@@ -452,7 +487,7 @@ CancelStart(p) ==
     /\ Fault("cancel")
     /\ \/ /\ phase[p] \in {"readingKey", "freezing"}
           /\ phase' = [phase EXCEPT ![p] = "idle"]
-          /\ UNCHANGED << world, net, reader, hand, held, round, epoch, roster, acks, toInvite,
+          /\ UNCHANGED << world, net, reader, hand, round, epoch, roster, acks, toInvite,
                           open, acked, joined, seated, broke, gaveUpLive >>
        \/ phase[p] = "opening" /\ BackToLobby(p)
        \/ /\ phase[p] = "inviting"
@@ -460,7 +495,7 @@ CancelStart(p) ==
              THEN \* the lobby is still reading, but some members may hold a Commit
                   /\ phase' = [phase EXCEPT ![p] = "idle"]
                   /\ broke' = [broke EXCEPT ![p] = TRUE]
-                  /\ UNCHANGED << world, net, reader, hand, held, round, epoch, roster, acks,
+                  /\ UNCHANGED << world, net, reader, hand, round, epoch, roster, acks,
                                   toInvite, open, acked, joined, seated, gaveUpLive >>
              ELSE Close(p) /\ UNCHANGED broke
 
@@ -470,14 +505,14 @@ OpenFails(p) ==
     /\ \/ phase[p] = "opening" /\ reader[p] \in {"none", "one"} /\ BackToLobby(p)
        \/ /\ phase[p] = "readingKey"
           /\ phase' = [phase EXCEPT ![p] = "idle"]
-          /\ UNCHANGED << world, net, reader, hand, held, round, epoch, roster, acks, toInvite,
+          /\ UNCHANGED << world, net, reader, hand, round, epoch, roster, acks, toInvite,
                           open, acked, joined, seated, broke, gaveUpLive >>
 
 \* The user closes the app's lobby or room.
 Leave(p) ==
     /\ Fault("leave")
     /\ p \notin closed
-    /\ phase[p] # "stuck"
+    /\ phase[p] \notin {"stuck", "away"}
     /\ Close(p)
     /\ UNCHANGED broke
 
@@ -485,7 +520,7 @@ Lose(lost) ==
     /\ lost \cap links # {}
     /\ links' = links \ lost
     /\ wasCut' = wasCut \cup (lost \cap links)
-    /\ UNCHANGED << phase, view, closed, net, reader, hand, held, round, epoch, roster, acks,
+    /\ UNCHANGED << phase, view, closed, net, reader, hand, round, epoch, roster, acks,
                     toInvite, open, acked, joined, seated, broke, gaveUpLive >>
 
 \* One link goes, for good.
@@ -503,9 +538,9 @@ ComeBack(p) ==
     /\ links' = links \cup LinksOf(p)
     /\ \/ UNCHANGED net
        \/ net' = [s \in Peers |-> [q \in Peers |-> IF p \in {s, q} THEN << >> ELSE net[s][q]]]
-    /\ UNCHANGED << phase, view, closed, wasCut, reader, hand, held, round, epoch, roster, acks,
+    /\ UNCHANGED << phase, view, closed, wasCut, reader, hand, round, epoch, roster, acks,
                     toInvite, open, acked, joined, seated, broke, gaveUpLive,
-                    nFault >>
+                    nFault, directLost >>
 
 \* p's seam drops q from `peers`, or takes it back.
 Notice(p, q) ==
@@ -513,7 +548,6 @@ Notice(p, q) ==
     /\ p \notin closed
     /\ (q \in view[p]) # Up(p, q)
     /\ view' = [view EXCEPT ![p] = IF Up(p, q) THEN @ \cup {q} ELSE @ \ {q}]
-    /\ held' = IF Up(p, q) THEN held ELSE [held EXCEPT ![p][q] = NoFrame]
     /\ UNCHANGED << phase, closed, links, wasCut, net, reader, hand, round, epoch, roster, acks,
                     toInvite, open, acked, joined, seated, broke, gaveUpLive, budgets >>
 
@@ -526,7 +560,7 @@ Progress(p) ==
 
 Next ==
     \/ \E p \in Peers :
-        \/ Progress(p) \/ Start(p) \/ FreezeTimeout(p) \/ Drained(p)
+        \/ Progress(p) \/ Start(p) \/ FreezeTimeout(p) \/ Drained(p) \/ Arrive(p) \/ JoinerOpens(p)
         \/ MemberGivesUp(p) \/ HostGivesUp(p)
         \/ CancelStart(p) \/ OpenFails(p) \/ Leave(p) \/ Offline(p) \/ ComeBack(p)
     \/ \E p, q \in Peers :
@@ -538,6 +572,7 @@ Fairness ==
         /\ WF_vars(KeyRead(p)) /\ WF_vars(Act(p)) /\ WF_vars(StopLobbyReader(p)) /\ WF_vars(Decide(p))
         /\ WF_vars(OpenRoom(p)) /\ WF_vars(ReadCommit(p)) /\ WF_vars(SayHello(p))
         /\ WF_vars(JoinerReads(p)) /\ WF_vars(RosterChanged(p))
+        /\ WF_vars(JoinerOpens(p))
     /\ \A p, q \in Peers : WF_vars(Take(p, q)) /\ WF_vars(Read(p, q)) /\ WF_vars(Invite(p, q))
 
 Spec == Init /\ [][Next]_vars
@@ -558,7 +593,8 @@ TypeOK ==
     /\ \A p \in Peers : reader[p] = "room" => open[p]
     /\ \A p \in Peers : reader[p] = "none" => hand[p] = EmptyHand
 
-\* Safety: no member sits in two open rooms, so two peers never host the same member.
+\* Safety: no two open rooms list the same member, so two peers never host the same member. The
+\* member itself settles on the first host whose Welcome it takes. The other goes on listing it.
 OneHost ==
     \A p, q \in Peers : p # q /\ IsHostRoom(p) /\ IsHostRoom(q) => seated[p] \cap seated[q] = {}
 
@@ -573,18 +609,22 @@ Admitted ==
     \A m \in Peers : (joined[m] # Nobody) ~> (joined[m] # Nobody /\
                         (m \in seated[joined[m]] \/ Excused(m, joined[m])))
 
+\* A direct joiner that has said Hello is admitted once there is a host.
+DirectAdmitted ==
+    \A d \in Direct : (phase[d] = "inRoom" /\ IsHostRoom(1)) ~>
+                        (d \in seated[1] \/ 1 \in closed \/ d \in closed \/ Link(1, d) \in wasCut)
+
 \* Nothing slow on the host's side costs it a member: neither its key read nor its Commit broadcast.
 NoneGivesUpOnALiveHost == ~gaveUpLive
 
 -----------------------------------------------------------------------------
 (* Witnesses: each says a state is never reached, so TLC must violate it.  *)
 
-HelloIn(p) ==
-    \/ hand[p].f.k = "Hello"
-    \/ \E s \in Peers : held[p][s].k = "Hello" \/ \E i \in DOMAIN net[s][p] : net[s][p][i].k = "Hello"
+Waiting(s, p, k) == \E i \in DOMAIN net[s][p] : net[s][p][i].k = k
+HelloIn(p) == hand[p].f.k = "Hello" \/ \E s \in Peers \ Direct : Waiting(s, p, "Hello")
 
 \* Both members are in the host's room.
-ReachAllSeated == seated[1] # {2, 3}
+ReachAllSeated == seated[1] # Peers \ ({1} \cup Direct)
 \* Two peers have a room open at once, each as host: where OneHost could fail.
 ReachTwoHosts == ~(\E p, q \in Peers : p # q /\ IsHostRoom(p) /\ IsHostRoom(q))
 \* ...and one of them has a member in it.
@@ -593,9 +633,13 @@ ReachTwoHostsOneSeated ==
 \* A Hello is at an elected host whose round is won and whose room is not open.
 ReachHelloBeforeRoom == ~(\E p \in Peers : phase[p] \in {"inviting", "opening"} /\ ~open[p] /\ HelloIn(p))
 \* A Challenge is at a member whose room is not reading yet.
-ReachChallengeBeforeRoom ==
-    ~(\E p, s \in Peers : phase[p] = "helloed" /\
-        (held[p][s].k = "Challenge" \/ \E i \in DOMAIN net[s][p] : net[s][p][i].k = "Challenge"))
+ReachChallengeBeforeRoom == ~(\E p, s \in Peers : phase[p] = "helloed" /\ Waiting(s, p, "Challenge"))
 \* A start() failed or was cancelled, and a later one admitted both members.
-ReachSecondStart == ~(nFault > 0 /\ closed = {} /\ wasCut = {} /\ seated[1] = {2, 3})
+ReachSecondStart == ~(nFault > 0 /\ closed = {} /\ wasCut = {} /\ seated[1] = Peers \ ({1} \cup Direct))
+\* The host's lobby dropped a direct joiner's Hello and the host then opened its room: after its last
+\* acknowledgement, or before it.
+ReachDirectLostLate == ~(directLost = "late" /\ IsHostRoom(1))
+ReachDirectLostEarly == ~(directLost = "early" /\ IsHostRoom(1))
+\* A direct joiner ended the election, with no fault in the run.
+ReachDirectEndsElection == ~(nFault = 0 /\ phase[1] = "torn" /\ \E d \in Direct : d \in roster[1])
 =============================================================================
