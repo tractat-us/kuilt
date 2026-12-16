@@ -49,7 +49,7 @@ limits it to those variants, and `MAX_FAULTS=2` searches deeper.
 ## What it models
 
 - **Three peers.** Peer 1 has the lowest id, so it is elected. If it goes, peer 2 takes over.
-- **Six frames:** `Freeze`, `FreezeAck`, `Commit`, `Reopen`, `Hello`, `Challenge`. One sender's frames
+- **Six kinds of frame**: `Freeze`, `FreezeAck`, `Commit`, `Reopen`, `Hello`, `Challenge`. One sender's frames
   arrive in order. Frames from different senders can arrive in any order.
 - **A lobby's reader takes a frame in one step and acts on it in the next.** So it can lose a frame in
   two ways: it takes a room's frame and drops it, or it is cancelled with one in hand. `Losses` turns
@@ -101,7 +101,7 @@ which holds: under #4333 no `Hello` arrives before the room is open, and that is
 assumes only what the code does without being asked (weak fairness):
 
 - **A reader with a frame waiting reads it, and acts on it.** It is a running coroutine.
-- **A step a call has reached is taken:** stopping the lobby's reader, opening the room, sending each
+- **A step a call has reached is taken**: stopping the lobby's reader, opening the room, sending each
   `Commit`, saying `Hello`, starting a new round after the roster changes.
 - **A device-key read ends.** One that never did would hold `start()` for ever under any design. One
   that fails is a fault, modelled separately.
@@ -139,7 +139,9 @@ At most one fault in a run. `FAIL` is a counterexample, and every one here is ex
 little from run to run. The others are the whole state space. Every `Reach…` check gave the verdict in
 `election.expected`.
 
-@@DEEP@@
+With two faults in a run (`MAX_FAULTS=2`), `oneReader` still passes all three properties, over 1,505,355
+states. `newOrder` passes `OneHost`, over 3,828,406. Its `Admitted` was not run that deep, and neither were
+the other variants.
 
 ### The two ways #4331 loses the Hello
 
