@@ -174,6 +174,14 @@ public interface ElectionLobby {
      * this peer's pings and never acknowledges, so this keeps retrying until that member calls [leave],
      * goes silent, or this call is cancelled. An app that wants a limit sets its own.
      *
+     * This device's key is read first, and the room is open before the members are told to join it. So if
+     * the key cannot be read or the room cannot open, this throws and the lobby can be started again or
+     * left. Cancelling this once the members are being told closes the seam with the room, since nobody
+     * else holds it, and so does [leave].
+     *
+     * **The room can come back with nobody in it.** A member that could not be told in time, behind a link
+     * that stalled, gives up on its own ([ElectionOutcome.Torn]). Read [Room.roster] for who was admitted.
+     *
      * [admission] decides who the adopted room lets in, as it does for
      * [us.tractat.kuilt.session.RoomFactory.host]. It is asked here, on the call only the elected host
      * makes, so a member waiting in [awaitRoom] never supplies a policy it would not use.
@@ -218,7 +226,8 @@ public interface ElectionLobby {
     public suspend fun awaitRoom(memberName: String? = null): ElectionOutcome
 
     /**
-     * Leave the lobby, closing the underlying seam — unless a [Room] has already adopted it. Idempotent.
+     * Leave the lobby, closing the underlying seam — unless [start] or [awaitRoom] has returned a [Room],
+     * which owns it from then on. While [start] is still running this ends it. Idempotent.
      *
      * **Abandoning a lobby requires this**, including after [ElectionOutcome.Torn], after a [start] that
      * threw, after cancelling [awaitRoom], or when [awaitRoom] was never called. Until then this peer
