@@ -14,6 +14,7 @@ import us.tractat.kuilt.core.InMemoryTag
 import us.tractat.kuilt.core.Pattern
 import us.tractat.kuilt.core.Rendezvous
 import us.tractat.kuilt.core.Seam
+import us.tractat.kuilt.core.runCatchingCancellable
 import us.tractat.kuilt.identity.DeviceKey
 import us.tractat.kuilt.identity.DeviceKeyStore
 import us.tractat.kuilt.identity.RevocationList
@@ -117,7 +118,7 @@ class SlowHostKeyTest {
         val hostLobby = lobby(loom.weave(Rendezvous.New(Pattern(ROOM))), loom, SlowKeys(fakeKeyStore(0), KEY_READ))
         val memberLobby = lobby(loom.weave(Rendezvous.Existing(InMemoryTag(ROOM))), loom, fakeKeyStore(1))
         hostLobby.peers.first { it.size == 2 }
-        val starting = backgroundScope.async { runCatching { hostLobby.start(memberName = "Host", admission = openHost()) } }
+        val starting = backgroundScope.async { runCatchingCancellable { hostLobby.start(memberName = "Host", admission = openHost()) } }
         delay(1.seconds)
         memberLobby.leave()
 
@@ -132,7 +133,7 @@ class SlowHostKeyTest {
         val hostLobby = lobby(hostSeam, loom, SlowKeys(fakeKeyStore(0), KEY_READ))
         val memberLobby = lobby(loom.weave(Rendezvous.Existing(InMemoryTag(ROOM))), loom, fakeKeyStore(1))
         hostLobby.peers.first { it.size == 2 }
-        val starting = backgroundScope.async { runCatching { hostLobby.start(memberName = "Host", admission = openHost()) } }
+        val starting = backgroundScope.async { runCatchingCancellable { hostLobby.start(memberName = "Host", admission = openHost()) } }
         delay(1.seconds)
         hostSeam.close()
 

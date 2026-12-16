@@ -33,6 +33,7 @@ import us.tractat.kuilt.core.Rendezvous
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.SeamState
 import us.tractat.kuilt.core.Swatch
+import us.tractat.kuilt.core.runCatchingCancellable
 import us.tractat.kuilt.identity.DeviceKey
 import us.tractat.kuilt.identity.DeviceKeyStore
 import us.tractat.kuilt.identity.RevocationList
@@ -235,7 +236,7 @@ class AdoptionHandoverTest {
             awaitCancellation()
         }
         val memberOutcome = backgroundScope.async { rig.memberLobby.awaitRoom(memberName = "Member") }
-        val starting = backgroundScope.async { runCatching { rig.hostLobby.start(memberName = "Host", admission = openHost()) } }
+        val starting = backgroundScope.async { runCatchingCancellable { rig.hostLobby.start(memberName = "Host", admission = openHost()) } }
         inCommit.await()
 
         rig.hostLobby.leave()
