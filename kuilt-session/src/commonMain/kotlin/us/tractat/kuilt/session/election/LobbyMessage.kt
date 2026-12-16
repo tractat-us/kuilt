@@ -10,8 +10,9 @@ import us.tractat.kuilt.core.runCatchingCancellable
 import us.tractat.kuilt.session.RoomFramePrefix
 
 /**
- * Wire messages for the host-election freeze round (#1439). Sent over the raw lobby [seam] BEFORE any
- * [us.tractat.kuilt.session.Room] adopts it, so the framing is parallel to — and prefix-disjoint from —
+ * Wire messages for the host-election freeze round (#1439). Sent over the raw lobby [seam], all but
+ * `Commit` before any [us.tractat.kuilt.session.Room] adopts it. The host's room is already reading when
+ * `Commit` goes out, and a room skips a lobby frame. So the framing is parallel to — and prefix-disjoint from —
  * [us.tractat.kuilt.session.admit.AdmitMessage].
  *
  * Freeze round: `Freeze` (host→all) → `FreezeAck` (each member→host) → `Commit` (host→all, adopt now)

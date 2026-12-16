@@ -38,6 +38,7 @@ import us.tractat.kuilt.identity.DeviceKeyStore
 import us.tractat.kuilt.identity.RevocationList
 import us.tractat.kuilt.identity.test.fakeKeyStore
 import us.tractat.kuilt.identity.test.fakePersonaCache
+import us.tractat.kuilt.liveness.HeartbeatPartitionDetector
 import us.tractat.kuilt.session.ActAs
 import us.tractat.kuilt.session.MembershipEvent
 import us.tractat.kuilt.session.Room
@@ -128,7 +129,7 @@ class AdoptionHandoverTest {
     }
 
     @Test
-    fun `a host whose room cannot open sends no Commit and can start again`() = runTest {
+    fun `a host whose key cannot be read sends no Commit and can start again`() = runTest {
         val rig = rig(hostKeys = FailsOnce(fakeKeyStore(HOST_DEVICE)))
         val memberOutcome = async { rig.memberLobby.awaitRoom(memberName = "Member") }
 
@@ -150,17 +151,103 @@ class AdoptionHandoverTest {
     }
 
     @Test
-    fun `leaving after a room failed to open closes the seam and ends its reader`() = runTest {
-        val rig = rig(hostKeys = FailsOnce(fakeKeyStore(HOST_DEVICE)))
+    fun `cancelling start before its room opens leaves a lobby that can start again`() = runTest {
+        val rig = rig()
+        val memberOutcome = async { rig.memberLobby.awaitRoom(memberName = "Member") }
+
+        rig.cancelStartAsTheLobbyStopsReading()
+        val commitsAfterCancel = rig.host.commitsSent
+        val readersAfterCancel = rig.host.readers
+        val hostRoom = rig.hostLobby.start(memberName = "Host", admission = openHost())
+        val memberRoom = assertIs<ElectionOutcome.Adopted>(memberOutcome.await()).room
+        val memberSaw = memberRoom.admissionVerdict()
+
+        assertAll(
+            { assertEquals(0, commitsAfterCancel, "there was no room to invite the members into") },
+            { assertEquals(1, readersAfterCancel, "the lobby reads its seam again") },
+            { assertIs<MembershipEvent.Joined>(memberSaw, "the second start admits the member") },
+        )
+        memberRoom.leave()
+        hostRoom.leave()
+    }
+
+    @Test
+    fun `leaving after start was cancelled before its room opened closes the seam`() = runTest {
+        val rig = rig()
         val memberOutcome = backgroundScope.async { rig.memberLobby.awaitRoom(memberName = "Member") }
-        assertFailsWith<KeyStoreDown> { rig.hostLobby.start(memberName = "Host", admission = openHost()) }
+        rig.cancelStartAsTheLobbyStopsReading()
 
         rig.hostLobby.leave()
+
+        assertIs<SeamState.Torn>(rig.host.state.value, "leave closes a seam no room owns")
+        memberOutcome.cancel()
+        rig.memberLobby.leave()
+    }
+
+    /**
+     * The pong's coroutine is cancelled before it first runs, so nothing in it can say it is over. The
+     * lobby that reads again must not take that pong for one still on its way.
+     */
+    @Test
+    fun `a pong lost with the stopped reader does not silence the lobby that reads again`() = runTest {
+        val rig = rig()
+        val memberOutcome = backgroundScope.async { rig.memberLobby.awaitRoom(memberName = "Member") }
+        rig.host.afterLastAck = { deliver ->
+            rig.hostDispatch.hold()
+            deliver(Swatch(PING, sender = rig.member.selfId))
+            backgroundScope.launch {
+                delay(TURN)
+                rig.hostDispatch.release()
+            }
+        }
+        rig.cancelStartAsTheLobbyStopsReading()
+        val pongsBefore = rig.host.pongsSent
+
+        rig.member.sendTo(rig.host.selfId, PING)
         advanceTimeBy(SETTLED)
 
         assertAll(
-            { assertIs<SeamState.Torn>(rig.host.state.value, "leave closes a seam no room owns") },
-            { assertEquals(0, rig.host.readers, "nothing reads the seam after leave") },
+            { assertEquals(1, rig.hostDispatch.holds, "rig: the first pong was held back once") },
+            { assertEquals(pongsBefore + 1, rig.host.pongsSent, "the lobby answers the member's next ping") },
+        )
+        memberOutcome.cancel()
+        rig.memberLobby.leave()
+        rig.hostLobby.leave()
+    }
+
+    /** Starts the host and cancels it once its round is agreed and the lobby's reader has been told to stop. */
+    private suspend fun Rig.cancelStartAsTheLobbyStopsReading() = coroutineScope {
+        val stopping = CompletableDeferred<Unit>()
+        host.whenReaderStops = { stopping.complete(Unit) }
+        val starting = launch { hostLobby.start(memberName = "Host", admission = openHost()) }
+        stopping.await()
+        starting.cancelAndJoin()
+        host.whenReaderStops = {}
+        delay(SETTLED)
+    }
+
+    @Test
+    fun `leaving the lobby during the Commit broadcast closes the room nobody received`() = runTest {
+        val rig = rig()
+        val inCommit = CompletableDeferred<Unit>()
+        rig.host.afterCommit = {
+            inCommit.complete(Unit)
+            awaitCancellation()
+        }
+        val memberOutcome = backgroundScope.async { rig.memberLobby.awaitRoom(memberName = "Member") }
+        val starting = backgroundScope.async { runCatching { rig.hostLobby.start(memberName = "Host", admission = openHost()) } }
+        inCommit.await()
+
+        rig.hostLobby.leave()
+        val stateAfterLeave = rig.host.state.value
+        advanceTimeBy(SETTLED)
+        val endedAtOnce = starting.isCompleted
+        val startThrew = starting.await().exceptionOrNull()
+
+        assertAll(
+            { assertIs<SeamState.Torn>(stateAfterLeave, "leave closes the seam") },
+            { assertEquals(true, endedAtOnce, "start does not wait out the broadcast") },
+            { assertIs<LobbyTornException>(startThrew, "start has no room to return") },
         )
         memberOutcome.cancel()
         rig.memberLobby.leave()
@@ -217,15 +304,13 @@ class AdoptionHandoverTest {
     }
 
     @Test
-    fun `a seam that tears during the Commit broadcast ends start and leaves nothing reading`() = runTest {
+    fun `a seam that tears during the Commit broadcast ends start`() = runTest {
         val rig = rig()
         rig.host.afterCommit = { rig.host.close() }
         val memberOutcome = backgroundScope.async { rig.memberLobby.awaitRoom(memberName = "Member") }
 
         assertFailsWith<LobbyTornException> { rig.hostLobby.start(memberName = "Host", admission = openHost()) }
-        advanceTimeBy(SETTLED)
 
-        assertEquals(0, rig.host.readers, "nothing reads the seam")
         memberOutcome.cancel()
         rig.memberLobby.leave()
     }
@@ -312,6 +397,9 @@ class AdoptionHandoverTest {
 /** How long a [HandoverSeam] reading takes to end once it is told to. */
 private val STOPPING = 1.milliseconds
 
+private val PING = HeartbeatPartitionDetector.PING_PREFIX.encodeToByteArray()
+private val PONG = HeartbeatPartitionDetector.PONG_PREFIX.encodeToByteArray()
+
 /**
  * A seam that says which reading of [incoming], counted from 1, took each `Hello` and `Challenge`, and
  * runs a hook after each handover frame has been accepted and before the send returns.
@@ -321,9 +409,17 @@ private class HandoverSeam(private val inner: Seam) : Seam by inner {
     var afterHello: suspend () -> Unit = {}
     var afterChallenge: suspend () -> Unit = {}
 
+    /** Runs as the reader takes a `FreezeAck`, after it has handled it, and can hand it another frame. */
+    var afterLastAck: suspend (deliver: suspend (Swatch) -> Unit) -> Unit = {}
+
+    /** Runs when a reading of [incoming] has been told to end and has not ended yet. */
+    var whenReaderStops: () -> Unit = {}
+
     val helloTakenBy = mutableListOf<Int>()
     val challengeTakenBy = mutableListOf<Int>()
     var commitsSent = 0
+        private set
+    var pongsSent = 0
         private set
 
     /**
@@ -346,8 +442,10 @@ private class HandoverSeam(private val inner: Seam) : Seam by inner {
                     else -> {}
                 }
                 emit(frame)
+                if (LobbyMessage.decode(frame.toByteArray()) is LobbyMessage.FreezeAck) afterLastAck { emit(it) }
             }
         } finally {
+            whenReaderStops()
             withContext(NonCancellable) { delay(STOPPING) }
             readers--
         }
@@ -365,6 +463,7 @@ private class HandoverSeam(private val inner: Seam) : Seam by inner {
     override suspend fun sendTo(peer: PeerId, payload: ByteArray) {
         inner.sendTo(peer, payload)
         if (AdmitMessage.decode(payload) is AdmitMessage.Challenge) afterChallenge()
+        if (payload.contentEquals(PONG)) pongsSent++
     }
 }
 

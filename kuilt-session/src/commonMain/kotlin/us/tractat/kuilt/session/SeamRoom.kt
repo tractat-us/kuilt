@@ -376,7 +376,7 @@ public class SeamRoomFactory(
         reweave: (suspend () -> Seam)? = null,
     ): Room {
         return when (role) {
-            is AdoptRole.Host -> rooms.adoptHost(seam, role, memberName, roomKey, reweave, actAs())
+            is AdoptRole.Host -> rooms.adoptHost(seam, role, memberName, roomKey, reweave, rooms.hostingDevice(role.admission, actAs()))
             AdoptRole.Joiner -> rooms.adoptJoiner(seam, memberName, roomKey, reweave, joiningDevice(actAs()))
         }
     }
@@ -464,17 +464,23 @@ public class SeamRoomFactory(
     }
 
     /**
-     * Adopts [seam] as the host, speaking as [actAs], which the caller already read: the election lobby
-     * reads it once, when the lobby is made, so its host and its joiners speak as the one it read.
+     * The device a host speaks as, read and checked against [admission] before [adoptHost], because a key
+     * store can be slow or fail. [actAs] is what the election lobby read once, when it was made, so its
+     * host and its joiners speak as one.
+     *
+     * @throws IllegalArgumentException when [admission]'s persona cache checks another key scheme.
      */
+    internal suspend fun hostingDevice(admission: HostAdmission, actAs: ActAs): RoomDevice = rooms.hostingDevice(admission, actAs)
+
+    /** Adopts [seam] as the host, speaking as [device], which the caller read through [hostingDevice]. */
     internal suspend fun adoptHost(
         seam: Seam,
         role: AdoptRole.Host,
         memberName: String?,
         roomKey: String?,
         reweave: (suspend () -> Seam)?,
-        actAs: ActAs,
-    ): Room = rooms.adoptHost(seam, role, memberName, roomKey, reweave, actAs)
+        device: RoomDevice,
+    ): Room = rooms.adoptHost(seam, role, memberName, roomKey, reweave, device)
 
     /**
      * Adopts [seam] as a joiner that [joining] names, which the caller already read through
@@ -744,6 +750,10 @@ private class SeamRooms(
     /** Reads the key [actAs] names; a store that cannot produce one throws here, to the caller. */
     suspend fun device(actAs: ActAs): RoomDevice = RoomDevice.of(deviceKeyStore, actAs)
 
+    /** [device], refused when [admission] checks signatures in another scheme than it signs in. */
+    suspend fun hostingDevice(admission: HostAdmission, actAs: ActAs): RoomDevice =
+        device(actAs).also { KeyAdmission.requirePersonaScheme(admission, it.scheme) }
+
     /**
      * [joining] was read and checked by [SeamRoomFactory.joiningDevice]. [selfId] is the id the room
      * presents, or `null` for the loom's own.
@@ -779,17 +789,16 @@ private class SeamRooms(
         ).also { room -> room.start() }
     }
 
+    /** [device] was read and checked by [hostingDevice]. */
     suspend fun adoptHost(
         seam: Seam,
         role: AdoptRole.Host,
         memberName: String?,
         roomKey: String?,
         reweave: (suspend () -> Seam)?,
-        actAs: ActAs,
+        device: RoomDevice,
     ): Room {
         KeyAdmission.requireSignable(roomId = role.roomId)
-        val device = device(actAs)
-        KeyAdmission.requirePersonaScheme(role.admission, device.scheme)
         return adopted(seam, SessionRole.Host, role.admission, memberName, null, device, roomKey, reweave, roomId = role.roomId ?: mintRoomId(seam))
     }
 
