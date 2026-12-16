@@ -43,18 +43,25 @@ CONSTANTS
     MemberBuild,    \* the build peers 2 and 3 run
     Losses,         \* how a lobby's reader can lose a frame: a subset of {"dropped", "cancelled"}
     AckGate,        \* TRUE: a member acknowledges only the host it elects. FALSE is broken on purpose
-    Faults,         \* which faults can happen: a subset of {"cancel", "openFail", "leave", "cut", "offline"}
-    MaxFaults,      \* how many faults one run can have
-    MaxHeals,       \* how many phones that went offline can come back
-    MaxTimeouts,    \* how many freeze timeouts one run can have
-    MaxReacks       \* how many commit timeouts, each of which acknowledges the same Freeze again
+    HelloToAll,     \* TRUE: a joiner broadcasts its Hello, as the code does. FALSE: only to its host
+    Faults,         \* which faults can happen: a subset of AllFaults
+    MaxFaults,      \* how many of them one run can have
+    MaxHeals        \* how many phones that went offline can come back
 
 Peers == 1..3
 Nobody == 0
 Builds == {"commitFirst", "openFirst", "oneReader", "oneReaderCommitFirst", "oneReaderNoHold"}
 ASSUME HostBuild \in Builds /\ MemberBuild \in Builds
 ASSUME Losses \subseteq {"dropped", "cancelled"}
-ASSUME Faults \subseteq {"cancel", "openFail", "leave", "cut", "offline"}
+AllFaults == {
+    "freezeTimeout",  \* the host gives up on a round and starts another
+    "commitTimeout",  \* a member gives up on a Commit and acknowledges the same Freeze again
+    "cancel",         \* the host's start() is cancelled
+    "openFail",       \* the device key can't be read, so the room can't open
+    "leave",          \* a peer closes its lobby or its room
+    "cut",            \* one link goes
+    "offline"}        \* one phone loses its network
+ASSUME Faults \subseteq AllFaults
 
 Build(p) == IF p = 1 THEN HostBuild ELSE MemberBuild
 OneReader(p) == Build(p) \in {"oneReader", "oneReaderCommitFirst", "oneReaderNoHold"}
@@ -88,12 +95,12 @@ VARIABLES
     seated,     \* seated[p]: the members p's room has admitted
     broke,      \* an old host whose start() ended after it had sent a Commit, with no room
     gaveUpLive, \* a member's heartbeat gave up on a host that was only opening its room
-    nFault, nHeal, nTimeout, nReack
+    nFault, nHeal
 
 vars == << phase, view, closed, links, wasCut, net, reader, hand, held, round, epoch, roster,
            acks, toInvite, open, acked, joined, seated, broke, gaveUpLive,
-           nFault, nHeal, nTimeout, nReack >>
-budgets == << nFault, nHeal, nTimeout, nReack >>
+           nFault, nHeal >>
+budgets == << nFault, nHeal >>
 world == << view, closed, links, wasCut >>
 
 Phases == {
@@ -120,6 +127,13 @@ Send(p, targets, frames) ==
     net' = [net EXCEPT ![p] = [q \in Peers |->
         IF q \in targets \cap Reach(p) THEN net[p][q] \o frames ELSE net[p][q]]]
 
+\* One more of the run's faults.
+Fault(kind) ==
+    /\ kind \in Faults
+    /\ nFault < MaxFaults
+    /\ nFault' = nFault + 1
+    /\ UNCHANGED nHeal
+
 Init ==
     /\ phase = [p \in Peers |-> IF p = 1 THEN "idle" ELSE "waiting"]
     /\ view = [p \in Peers |-> Peers]
@@ -141,7 +155,7 @@ Init ==
     /\ seated = [p \in Peers |-> {}]
     /\ broke = [p \in Peers |-> FALSE]
     /\ gaveUpLive = FALSE
-    /\ nFault = 0 /\ nHeal = 0 /\ nTimeout = 0 /\ nReack = 0
+    /\ nFault = 0 /\ nHeal = 0
 
 -----------------------------------------------------------------------------
 (* Reading. A lobby's reader takes a frame in one step and acts on it in   *)
@@ -255,20 +269,20 @@ RosterChanged(p) ==
 
 FreezeTimeout(p) ==
     /\ phase[p] = "freezing"
-    /\ nTimeout < MaxTimeouts
-    /\ nTimeout' = nTimeout + 1
+    /\ Fault("freezeTimeout")
     /\ AbortRound(p)
     /\ UNCHANGED << world, reader, hand, held, round, toInvite, open, acked, joined, seated,
-                    broke, gaveUpLive, nFault, nHeal, nReack >>
+                    broke, gaveUpLive >>
 
 \* Every member has acknowledged.
 Decide(p) ==
     /\ phase[p] = "freezing"
     /\ roster[p] \ {p} \subseteq acks[p]
     /\ toInvite' = [toInvite EXCEPT ![p] = roster[p] \ {p}]
+    /\ acks' = [acks EXCEPT ![p] = {}]
     /\ phase' = [phase EXCEPT ![p] = IF CommitsFirst(p) THEN "inviting" ELSE "opening"]
-    /\ UNCHANGED << world, net, reader, hand, held, round, epoch, roster, acks, open, acked,
-                    joined, seated, broke, gaveUpLive, budgets >>
+    /\ UNCHANGED << world, net, reader, hand, held, round, epoch, roster, open, acked, joined,
+                    seated, broke, gaveUpLive, budgets >>
 
 \* `Commit` goes out one member at a time, so start() can be cancelled half way through it.
 Invite(p, q) ==
@@ -308,11 +322,11 @@ Acknowledge(p, q) ==
     /\ AckGate => q = Elected(p)
     /\ round[p][q].k = "Freeze"
     /\ LET ack == << q, round[p][q].e >> IN
-       /\ IF acked[p] = ack THEN nReack < MaxReacks /\ nReack' = nReack + 1 ELSE UNCHANGED nReack
+       /\ IF acked[p] = ack THEN Fault("commitTimeout") ELSE UNCHANGED budgets
        /\ acked' = [acked EXCEPT ![p] = ack]
        /\ Send(p, {q}, << Frame("FreezeAck", round[p][q].e) >>)
     /\ UNCHANGED << phase, world, reader, hand, held, round, epoch, roster, acks, toInvite, open,
-                    joined, seated, broke, gaveUpLive, nFault, nHeal, nTimeout >>
+                    joined, seated, broke, gaveUpLive >>
 
 ReadCommit(p) ==
     /\ phase[p] = "waiting"
@@ -320,14 +334,15 @@ ReadCommit(p) ==
     /\ round[p][acked[p][1]] = Frame("Commit", acked[p][2])
     /\ phase' = [phase EXCEPT ![p] = "joining"]
     /\ joined' = [joined EXCEPT ![p] = acked[p][1]]
+    /\ acked' = [acked EXCEPT ![p] = NoAck]
     /\ UNCHANGED << world, net, reader, hand, held, round, epoch, roster, acks, toInvite, open,
-                    acked, seated, broke, gaveUpLive, budgets >>
+                    seated, broke, gaveUpLive, budgets >>
 
-\* The one Hello a joiner ever says, broadcast to everyone it can reach.
+\* The one Hello a joiner ever says. The code broadcasts it to everyone it can reach.
 SayHello(p) ==
     /\ phase[p] = "joining"
     /\ reader[p] \in {"none", "one"}
-    /\ Send(p, Peers, << Frame("Hello", 0) >>)
+    /\ Send(p, IF HelloToAll THEN Peers ELSE {joined[p]}, << Frame("Hello", 0) >>)
     /\ phase' = [phase EXCEPT ![p] = "helloed"]
     /\ UNCHANGED << world, reader, hand, held, round, epoch, roster, acks, toInvite, open, acked,
                     joined, seated, broke, gaveUpLive, budgets >>
@@ -380,12 +395,6 @@ HostGivesUp(p) ==
 -----------------------------------------------------------------------------
 (* Faults.                                                                 *)
 
-Fault(kind) ==
-    /\ kind \in Faults
-    /\ nFault < MaxFaults
-    /\ nFault' = nFault + 1
-    /\ UNCHANGED << nHeal, nTimeout, nReack >>
-
 \* p's seam closes. Nothing reads what was sent to it, and the others find out when they find out.
 Close(p) ==
     /\ closed' = closed \cup {p}
@@ -394,8 +403,11 @@ Close(p) ==
     /\ hand' = [hand EXCEPT ![p] = EmptyHand]
     /\ held' = [held EXCEPT ![p] = [s \in Peers |-> NoFrame]]
     /\ net' = [s \in Peers |-> [net[s] EXCEPT ![p] = << >>]]
-    /\ UNCHANGED << view, links, wasCut, round, epoch, roster, acks, toInvite, open, acked,
-                    joined, seated, gaveUpLive >>
+    /\ round' = [round EXCEPT ![p] = [s \in Peers |-> NoFrame]]
+    /\ acks' = [acks EXCEPT ![p] = {}]
+    /\ toInvite' = [toInvite EXCEPT ![p] = {}]
+    /\ acked' = [acked EXCEPT ![p] = NoAck]
+    /\ UNCHANGED << view, links, wasCut, epoch, roster, open, joined, seated, gaveUpLive >>
 
 \* A room never opened, so the lobby has the seam again. An old host has no way back from there.
 BackToLobby(p) ==
@@ -465,7 +477,7 @@ ComeBack(p) ==
        \/ net' = [s \in Peers |-> [q \in Peers |-> IF p \in {s, q} THEN << >> ELSE net[s][q]]]
     /\ UNCHANGED << phase, view, closed, wasCut, reader, hand, held, round, epoch, roster, acks,
                     toInvite, open, acked, joined, seated, broke, gaveUpLive,
-                    nFault, nTimeout, nReack >>
+                    nFault >>
 
 \* p's seam drops q from `peers`, or takes it back.
 Notice(p, q) ==
