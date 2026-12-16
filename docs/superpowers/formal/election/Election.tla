@@ -614,6 +614,12 @@ DirectAdmitted ==
     \A d \in Direct : (phase[d] = "inRoom" /\ IsHostRoom(1)) ~>
                         (d \in seated[1] \/ 1 \in closed \/ d \in closed \/ Link(1, d) \in wasCut)
 
+\* The same, when no lobby dropped its Hello: a room never loses one.
+DirectAdmittedUnlessDropped ==
+    \A d \in Direct : (phase[d] = "inRoom" /\ IsHostRoom(1) /\ directLost = "no") ~>
+                        (d \in seated[1] \/ directLost # "no" \/ 1 \in closed \/ d \in closed
+                         \/ Link(1, d) \in wasCut)
+
 \* Nothing slow on the host's side costs it a member: neither its key read nor its Commit broadcast.
 NoneGivesUpOnALiveHost == ~gaveUpLive
 
