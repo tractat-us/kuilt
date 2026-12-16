@@ -142,6 +142,21 @@ class SeamReaderTest {
         assertEquals(said, rig.room)
     }
 
+    /** The limit runs out as the frame is taken, and by then the reader has gone on to the next one. */
+    @Test
+    fun `a frame taken just as the limit runs out does not cost the one after it`() = runTest {
+        val rig = rig()
+        rig.open()
+        rig.beforeRoomTakes = { delay(LIMIT) }
+        val said = List(6) { "$it" }
+        rig.hears(*said.toTypedArray())
+
+        rig.resumes()
+        advanceTimeBy(LIMIT * (said.size + 1))
+
+        assertEquals(said, rig.room)
+    }
+
     @Test
     fun `back-pressure is left alone when no resume is waiting`() = runTest {
         val rig = rig()
