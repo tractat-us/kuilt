@@ -29,9 +29,10 @@ The admission handshake and the device proof have their own ProVerif models, in
 signing recovery statements, in
 [the last section](#a-passkey-signing-recovery-statements-proverif).
 
-Two models here are not about personas, and both are TLA+. [`publish/`](publish/README.md) is how a
+Three models here are not about personas, and all are TLA+. [`publish/`](publish/README.md) is how a
 replicator publishes its state to collectors without holding a lock (#4128).
 [`nw-link-order/`](nw-link-order/README.md) is the order of what `NwSeam` writes on one link (#4369).
+[`election/`](election/README.md) is how a lobby elects a host and hands over to its room (#4335).
 
 ## Running it
 
