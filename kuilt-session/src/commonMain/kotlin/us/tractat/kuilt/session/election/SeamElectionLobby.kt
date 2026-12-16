@@ -372,9 +372,8 @@ internal class SeamElectionLobby(
             throw NotElectedHostException("not the elected host: host=${elect(peers.value)}, self=$selfId")
         }
         var everHadMembers = (peers.value - selfId).isNotEmpty()
-        // Read before the round, not at adoption: the members watch this lobby's heartbeat until `Commit`,
-        // and a slow key store would leave their pings unanswered once the lobby's reader has stopped.
-        // The round below then agrees on whoever is still here.
+        // Read before the round, not at adoption: a store that fails or is slow then holds up no member
+        // that has already acknowledged, and the round below agrees on whoever is still here.
         val device = factory.hostingDevice(role, actAs)
         while (true) {
             // Re-check role each attempt: a lower-id peer, or a higher priority, may have appeared
