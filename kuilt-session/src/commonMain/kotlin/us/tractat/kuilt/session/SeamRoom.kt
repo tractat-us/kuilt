@@ -43,7 +43,6 @@ import us.tractat.kuilt.core.PayloadTooLarge
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.PeerNotConnected
 import us.tractat.kuilt.core.Principal
-import us.tractat.kuilt.core.PrincipalRoster
 import us.tractat.kuilt.core.Rendezvous
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.SeamState
@@ -375,9 +374,11 @@ public class SeamRoomFactory(
         roomKey: String? = null,
         reweave: (suspend () -> Seam)? = null,
     ): Room {
+        val reader = SeamReader(seam)
+        val healed = reweave?.let { weave -> suspend { reader.seam.viewOf(weave()) } }
         return when (role) {
-            is AdoptRole.Host -> rooms.adoptHost(seam, role, memberName, roomKey, reweave, rooms.hostingDevice(role, actAs()))
-            AdoptRole.Joiner -> rooms.adoptJoiner(seam, memberName, roomKey, reweave, joiningDevice(actAs()))
+            is AdoptRole.Host -> rooms.adoptHost(reader, role, memberName, roomKey, healed, rooms.hostingDevice(role, actAs()))
+            AdoptRole.Joiner -> rooms.adoptJoiner(reader, memberName, roomKey, healed, joiningDevice(actAs()))
         }
     }
 
@@ -422,7 +423,7 @@ public class SeamRoomFactory(
         // joiner too old to read that id (a device-acting peer chooses none and weaves as before).
         val seam = loom.weave(Rendezvous.New(pattern, PeerIdDerivation.of(acting, pattern, loom, instance)?.let(OldJoinerRefusal::hostAs)))
         return SeamElectionLobby(
-            seam = seam,
+            reader = SeamReader(seam),
             factory = this,
             scope = scope,
             clock = clock,
@@ -473,28 +474,28 @@ public class SeamRoomFactory(
      */
     internal suspend fun hostingDevice(role: AdoptRole.Host, actAs: ActAs): RoomDevice = rooms.hostingDevice(role, actAs)
 
-    /** Adopts [seam] as the host, speaking as [device], which the caller read through [hostingDevice]. */
+    /** Adopts the seam [reader] reads as the host, speaking as [device], which the caller read through [hostingDevice]. */
     internal suspend fun adoptHost(
-        seam: Seam,
+        reader: SeamReader,
         role: AdoptRole.Host,
         memberName: String?,
         roomKey: String?,
-        reweave: (suspend () -> Seam)?,
+        reweave: (suspend () -> SendOnlySeam)?,
         device: RoomDevice,
-    ): Room = rooms.adoptHost(seam, role, memberName, roomKey, reweave, device)
+    ): Room = rooms.adoptHost(reader, role, memberName, roomKey, reweave, device)
 
     /**
-     * Adopts [seam] as a joiner that [joining] names, which the caller already read through
+     * Adopts the seam [reader] reads as a joiner that [joining] names, which the caller already read through
      * [joiningDevice] — the lobby reads it when [ElectionLobby.awaitRoom] is called, before the
      * election runs, and adopts with that same pair.
      */
     internal suspend fun adoptJoiner(
-        seam: Seam,
+        reader: SeamReader,
         memberName: String?,
         roomKey: String?,
-        reweave: (suspend () -> Seam)?,
+        reweave: (suspend () -> SendOnlySeam)?,
         joining: JoiningDevice,
-    ): Room = rooms.adoptJoiner(seam, memberName, roomKey, reweave, joining)
+    ): Room = rooms.adoptJoiner(reader, memberName, roomKey, reweave, joining)
 
     public companion object {
         /**
@@ -722,9 +723,9 @@ private class SeamRooms(
         KeyAdmission.requirePersonaScheme(admission, device.scheme)
         // A chosen id refuses a joiner too old to read it; a device-acting host chooses none.
         val seam = loom.weave(Rendezvous.New(pattern, chosen?.let(OldJoinerRefusal::hostAs)))
-        val resolvedRoomId = roomId ?: mintRoomId(seam)
+        val resolvedRoomId = roomId ?: mintRoomId(seam.selfId)
         return SeamRoom(
-            seam = seam,
+            reader = SeamReader(seam),
             role = SessionRole.Host,
             admission = admission,
             // This peer's own roster name. Null → peer-id-derived (see SeamRoom.resolvedMemberName).
@@ -763,9 +764,9 @@ private class SeamRooms(
      */
     suspend fun join(tag: Tag, memberName: String?, joining: JoiningDevice, selfId: PeerId?): Room {
         val rendezvous = Rendezvous.Existing(tag, selfId)
-        val seam = loom.weave(rendezvous)
+        val reader = SeamReader(loom.weave(rendezvous))
         return SeamRoom(
-            seam = seam,
+            reader = reader,
             role = SessionRole.Joiner,
             // This peer's own roster name. Null → peer-id-derived (see SeamRoom.resolvedMemberName).
             // Deliberately NOT tag.sessionName — the discovered session name names the session being
@@ -787,43 +788,43 @@ private class SeamRooms(
             // [MuxClientLoom]) this heals the same [seam] handle onto a fresh base; for a
             // non-resumable Loom it is a no-op with respect to auto-resume (see the `reweave` KDoc
             // contract).
-            reweave = { loom.weave(rendezvous) },
+            reweave = { reader.seam.viewOf(loom.weave(rendezvous)) },
             entropy = entropy,
         ).also { room -> room.start() }
     }
 
     /** [device] was read and checked by [hostingDevice]. */
     suspend fun adoptHost(
-        seam: Seam,
+        reader: SeamReader,
         role: AdoptRole.Host,
         memberName: String?,
         roomKey: String?,
-        reweave: (suspend () -> Seam)?,
+        reweave: (suspend () -> SendOnlySeam)?,
         device: RoomDevice,
-    ): Room = adopted(seam, SessionRole.Host, role.admission, memberName, null, device, roomKey, reweave, roomId = role.roomId ?: mintRoomId(seam))
+    ): Room = adopted(reader, SessionRole.Host, role.admission, memberName, null, device, roomKey, reweave, roomId = role.roomId ?: mintRoomId(reader.seam.selfId))
 
     /** [joining] was read and checked by [SeamRoomFactory.joiningDevice]. */
     suspend fun adoptJoiner(
-        seam: Seam,
+        reader: SeamReader,
         memberName: String?,
         roomKey: String?,
-        reweave: (suspend () -> Seam)?,
+        reweave: (suspend () -> SendOnlySeam)?,
         joining: JoiningDevice,
-    ): Room = adopted(seam, SessionRole.Joiner, admission = null, memberName, joining.id, joining.device, roomKey, reweave, roomId = null)
+    ): Room = adopted(reader, SessionRole.Joiner, admission = null, memberName, joining.id, joining.device, roomKey, reweave, roomId = null)
 
     private suspend fun adopted(
-        seam: Seam,
+        reader: SeamReader,
         role: SessionRole,
         admission: HostAdmission?,
         memberName: String?,
         deviceId: String?,
         device: RoomDevice,
         roomKey: String?,
-        reweave: (suspend () -> Seam)?,
+        reweave: (suspend () -> SendOnlySeam)?,
         roomId: RoomId?,
     ): Room {
         return SeamRoom(
-            seam = seam,
+            reader = reader,
             role = role,
             admission = admission,
             memberName = memberName,
@@ -866,8 +867,8 @@ private class SeamRooms(
      * mints, which is what [Room.roomId] promises. A caller that needs an identity to outlive the
      * process supplies its own via [host]/[adopt].
      */
-    private fun mintRoomId(seam: Seam): RoomId =
-        RoomId("${seam.selfId.value}-room-${clock().toEpochMilliseconds()}-${roomSequence.getAndIncrement()}")
+    private fun mintRoomId(selfId: PeerId): RoomId =
+        RoomId("${selfId.value}-room-${clock().toEpochMilliseconds()}-${roomSequence.getAndIncrement()}")
 }
 
 /**
@@ -940,7 +941,8 @@ private const val UNSUPPORTED_ALGORITHM = "unsupported-algorithm: a persona stat
  * the mutable [roster], and [events]/[incoming] shared flows.
  *
  * Two coroutines run per room (both parented to the provided [scope]):
- * 1. **Main loop** — the single collector of [Seam.incoming]. Handles the admit protocol
+ * 1. **Main loop** — opens the room to its [SeamReader], the one collector of [Seam.incoming], and
+ *    from then on takes every frame from it ([receive]). Handles the admit protocol
  *    (Hello/Welcome), routes application frames to [incoming], filters heartbeat frames
  *    from application delivery, and fans incoming swatches out to [rawIncoming] so that
  *    per-peer [HeartbeatPartitionDetector]s can subscribe without contending for the channel.
@@ -950,9 +952,9 @@ private const val UNSUPPORTED_ALGORITHM = "unsupported-algorithm: a persona stat
  *    window or falls to terminal [MembershipEvent.HostLost] — see the `reweave` constructor
  *    parameter (#1037).
  *
- * The joiner's main-loop [Seam.incoming] collector runs in its own child job so a reconnect can
- * cancel it and re-subscribe on the healed generation (`ResumableChannel.incoming` binds the base
- * once at collection start, so the old collector goes silent after a re-weave).
+ * The reader outlives a reconnect. A link that heals in place keeps its stream, which the reader goes on
+ * reading; a `ResumableChannel.incoming` ends with its generation, and the reader then reads the healed
+ * one (#4334).
  *
  * Additionally, a [HeartbeatPartitionDetector] is launched per admitted peer when the
  * admit handshake completes. The detector subscribes to [rawIncoming] (filtered by sender)
@@ -981,7 +983,7 @@ private const val UNSUPPORTED_ALGORITHM = "unsupported-algorithm: a persona stat
  * become silent no-ops. No auto-election is performed.
  *
  * **Thread safety**: all mutable membership state (`admittedById`, `closed`, `hostLost`,
- * `hostPeerId`, `incomingCollectJob`, `admissionFailed`, `admitDeadlineJob`, `detectors`,
+ * `hostPeerId`, `admissionFailed`, `admitDeadlineJob`, `detectors`,
  * `channelViews`, `admitLanes`, `relayLanes`, `episodeDetectedAtMs`) is guarded by an atomicfu
  * [reentrantLock]. The joiner-side reconnect state (`pendingResume`, `reconnecting`,
  * `reconnectJob`) lives in [JoinerResumeMachine], which **shares the same lock instance**
@@ -1165,7 +1167,7 @@ private sealed interface ExpiryVerdict {
 }
 
 internal class SeamRoom(
-    private val seam: Seam,
+    private val reader: SeamReader,
     role: SessionRole,
     /**
      * **Host only, and required for a host.** Decides every newcomer whose proven key holds no seat
@@ -1275,7 +1277,7 @@ internal class SeamRoom(
      * whether the loom is resumable, so for factory-created joiners the same-instance-heal check —
      * not `reweave == null` — is what decides resumable vs. non-resumable at tear time.
      */
-    private val reweave: (suspend () -> Seam)? = null,
+    private val reweave: (suspend () -> SendOnlySeam)? = null,
     /**
      * **Host only.** Optional override for the per-joiner reconnect-window controller (#1614).
      *
@@ -1292,6 +1294,8 @@ internal class SeamRoom(
      */
     private val entropy: RoomEntropy = RoomEntropy.Secure,
 ) : Room {
+    private val seam: SendOnlySeam = reader.seam
+
     override val selfId: PeerId = seam.selfId
 
     /** This peer's roster name: the caller-supplied [memberName], else its own peer id. */
@@ -1488,7 +1492,7 @@ internal class SeamRoom(
      * constant empty roster (the 2-peer relay path surfaces principals via [Member.principal]).
      */
     override val attestedPrincipals: StateFlow<Map<PeerId, Principal>>
-        get() = (seam as? PrincipalRoster)?.attestedPrincipals ?: EMPTY_ATTESTED_ROSTER
+        get() = seam.attestedPrincipals ?: EMPTY_ATTESTED_ROSTER
 
     /**
      * Admitted roster as a [StateFlow] of [PeerId]s, including self.
@@ -1653,17 +1657,6 @@ internal class SeamRoom(
 
     /** **Joiner only.** The member that took this room's seat over, once the host said so. Guarded by [lock]. */
     private var supersededBy: PeerId? = null
-
-    /**
-     * **Joiner only.** The child job running the current [seam]-`incoming` collect.
-     *
-     * After a re-weave heals [seam] onto a fresh generation, the old collect is still bound to
-     * the dead generation (`ResumableChannel.incoming` binds `current()` once at collection start),
-     * so it must be cancelled and relaunched or the host's answer to a reconnect is never delivered. Tracked
-     * here so the [JoinerResumeMachine]'s reconnect (via [restartIncomingCollect]) can restart it
-     * and [leave] can cancel it.
-     */
-    private var incomingCollectJob: Job? = null
 
     /**
      * **Joiner only.** Completed once this joiner is admitted (its own self-admission
@@ -1869,8 +1862,7 @@ internal class SeamRoom(
                         lock.withLock { admittedById[hostId]?.let { startDetector(it) } }
                     }
 
-                    override fun restartIncomingCollect() =
-                        this@SeamRoom.restartIncomingCollect()
+                    override fun readHealedStream() = reader.readHealedStream()
 
                     override fun onReconnectStarted(hostId: PeerId, at: Instant, windowDeadline: Instant) {
                         // The level, not just the edge (#1723): without this the joiner's roster
@@ -2109,11 +2101,8 @@ internal class SeamRoom(
     // ── Main loop ──────────────────────────────────────────────────────────────
 
     /**
-     * Sends [AdmitMessage.Hello] (joiner) once the fabric is [SeamState.Woven], then launches the
-     * single [seam]-`incoming` collector via [restartIncomingCollect].
-     *
-     * The collect runs in its own child job ([incomingCollectJob]) rather than inline so a joiner
-     * reconnect ([JoinerResumeMachine]) can cancel it and relaunch on the healed generation.
+     * Sends [AdmitMessage.Hello] (joiner) once the fabric is [SeamState.Woven], then opens this room to
+     * [reader], which first hands over any admission frame that landed before this (#4334).
      */
     private suspend fun runMainLoop() {
         if (_role.value == SessionRole.Joiner) {
@@ -2128,7 +2117,7 @@ internal class SeamRoom(
             // Arm the admit deadline (#1178): a dropped/refused Hello must fail loudly, not hang.
             lock.withLock { admitDeadlineJob = scope.launch { watchAdmitDeadline() } }
         }
-        restartIncomingCollect()
+        reader.openRoom(::receive, scope)
     }
 
     /**
@@ -2168,29 +2157,17 @@ internal class SeamRoom(
     }
 
     /**
-     * (Re)starts the single collector of [seam]-`incoming`, fanning each swatch to [rawIncoming]
-     * (for per-peer detectors) and routing it through the admit protocol / to [incoming].
-     *
-     * Cancels any prior collector first. After a re-weave the previous collector is bound to the
-     * dead generation (see [incomingCollectJob]); restarting binds a fresh collector to the healed
-     * generation, so the host's answer to a re-Hello — buffered in the new channel's spool — is delivered.
-     * The flip is under [lock]; the coroutine body's suspend work runs on the launched child.
+     * Take one frame [reader] read for this room: fan it to [rawIncoming] (for per-peer detectors) and
+     * route it through the admit protocol / to [incoming].
      */
-    private fun restartIncomingCollect() {
-        lock.withLock {
-            incomingCollectJob?.cancel()
-            incomingCollectJob = scope.launch {
-                seam.incoming.collect { swatch ->
-                    rawIncoming.emit(swatch)
-                    // Channel views collect [channelIncoming], never [rawIncoming] — this is the
-                    // direct half of the union that field's KDoc describes. Suspending `emit`, not
-                    // `tryEmit`: this path can back-pressure, and dropping a directly-delivered
-                    // frame here would be a strictly worse contract than the one it replaced.
-                    if (RoomChannel.isChannelFrame(swatch)) channelIncoming.emit(swatch)
-                    dispatchIncoming(swatch)
-                }
-            }
-        }
+    private suspend fun receive(swatch: Swatch) {
+        rawIncoming.emit(swatch)
+        // Channel views collect [channelIncoming], never [rawIncoming] — this is the
+        // direct half of the union that field's KDoc describes. Suspending `emit`, not
+        // `tryEmit`: this path can back-pressure, and dropping a directly-delivered
+        // frame here would be a strictly worse contract than the one it replaced.
+        if (RoomChannel.isChannelFrame(swatch)) channelIncoming.emit(swatch)
+        dispatchIncoming(swatch)
     }
 
     private suspend fun dispatchIncoming(swatch: Swatch) {
@@ -2233,8 +2210,8 @@ internal class SeamRoom(
                 // A freeze-round tail frame that crossed the adopt boundary (#1439): on a mesh with no
                 // total delivery order, a peer's broadcast FreezeAck (or a late Reopen) can arrive after
                 // this peer received Commit and adopted. Drop it — without this it would fall through to
-                // [routeApplicationFrame] and surface as a bogus application [RoomFrame]. The lobby's own
-                // collector was cancel-and-joined before adopt, so nothing else consumes it.
+                // [routeApplicationFrame] and surface as a bogus application [RoomFrame]. The lobby is
+                // given nothing but heartbeats once this room is open, so nothing else consumes it.
             }
             // Fires BEFORE the `isAdmittedPeer` arm below, so it inherits none of that arm's
             // gating — which is precisely why [handleRelayFrame] carries its own admission check.
@@ -3580,8 +3557,7 @@ internal class SeamRoom(
      * path: `Seam.withPrincipal`).
      */
     private fun attestedPrincipal(peerId: PeerId): Principal? =
-        (seam as? PrincipalRoster)?.attestedPrincipals?.value?.get(peerId)
-            ?: (seam as? PrincipalAttested)?.principal
+        seam.attestedPrincipals?.value?.get(peerId) ?: seam.principal
 
     /**
      * **Under [lock].** Add [joinerPeerId] as a connected member with [identity] and [key], and enqueue
@@ -5157,7 +5133,7 @@ internal class SeamRoom(
      * very eviction the detector exists for.
      *
      * [Seam.peers] is a [StateFlow], so collecting it here does not contend with the
-     * single-collection [Seam.incoming] contract (ADR-034) held by [runMainLoop].
+     * single-collection [Seam.incoming] contract (ADR-034) held by [reader].
      */
     private suspend fun runDetectorRouteWatcher() {
         var previous = emptySet<PeerId>()
@@ -5196,7 +5172,7 @@ internal class SeamRoom(
      * The detector is given a [PerPeerSeam] — a thin adapter that filters [rawIncoming]
      * to frames from [member.id] only. This lets the detector subscribe to per-peer
      * ping/pong traffic without competing for the single-consumer [Seam.incoming] channel
-     * that the main loop already holds.
+     * that [reader] already holds.
      *
      * A separate coroutine collects the detector's events and maps them to [MembershipEvent]s.
      *
@@ -7439,7 +7415,6 @@ internal class SeamRoom(
             Triple(
                 _role.value == SessionRole.Joiner && reason is LeaveReason.Normal,
                 loopJobs + listOfNotNull(
-                    incomingCollectJob,
                     resumeMachine?.inFlightReconnectJob(),
                     admitDeadlineJob,
                 ),
@@ -7495,6 +7470,7 @@ internal class SeamRoom(
             memberInboxes.values.toList().also { memberInboxes.clear() }
         }.forEach { it.close() }
         jobsToCancel.forEach { it.cancel() }
+        reader.stop()
         detectorJobsToCancel.forEach { it.cancel() }
         seam.close(
             when (reason) {
@@ -7511,7 +7487,7 @@ internal class SeamRoom(
  *
  * [HeartbeatPartitionDetector] subscribes to [incoming] to process pings/pongs for
  * a specific peer. Since [Seam.incoming] is a channel-backed flow (single-consumer),
- * we cannot let every detector collect it directly. Instead, [SeamRoom.runMainLoop]
+ * we cannot let every detector collect it directly. Instead, [SeamRoom.receive]
  * fans each inbound swatch to [rawIncoming] (a [MutableSharedFlow]) and each
  * [PerPeerSeam] filters to its assigned [targetPeerId].
  *
@@ -7522,7 +7498,7 @@ internal class SeamRoom(
  * one impl for its lobby-phase [HeartbeatPartitionDetector]s (#1480) rather than forking it.
  */
 internal class PerPeerSeam(
-    private val delegate: Seam,
+    private val delegate: SendOnlySeam,
     private val targetPeerId: PeerId,
     private val rawIncoming: MutableSharedFlow<Swatch>,
 ) : Seam {
