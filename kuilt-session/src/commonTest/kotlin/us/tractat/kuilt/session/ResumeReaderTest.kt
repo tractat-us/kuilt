@@ -49,16 +49,16 @@ class ResumeReaderTest {
         val rig = rig()
         val heard = mutableListOf<String>()
         backgroundScope.launch { rig.room.incoming.collect { heard += it.payload.decodeToString() } }
-        rig.fromHost("before")
+        rig.fromHost("one")
         // The room's own coroutine runs this between the heal and the restart of its reader. The reader is
         // parked on the seam, so it is handed the frame, and has not run when the room moves on.
-        rig.onReweave = { rig.fake.deliver(HOST, "during".encodeToByteArray()) }
+        rig.onReweave = { rig.fake.deliver(HOST, "two".encodeToByteArray()) }
 
         rig.dropAndHeal()
-        rig.fromHost("after")
+        rig.fromHost("three")
 
         assertAll(
-            { assertEquals(listOf("before", "during", "after"), heard, "what the host said, in order") },
+            { assertEquals(listOf("one", "two", "three"), heard, "what the host said, in order") },
             { assertEquals(1, rig.reHellos(), "rig: the room resumed") },
         )
         rig.room.leave()
@@ -90,7 +90,8 @@ class ResumeReaderTest {
         runCurrent()
 
         assertAll(
-            { assertEquals(List(MORE_THAN_BUFFERED) { it }, heard, "every channel frame, once and in order") },
+            { assertEquals(emptyList(), List(MORE_THAN_BUFFERED) { it } - heard.toSet(), "channel frames lost") },
+            { assertEquals(heard.sorted().distinct(), heard, "channel frames came once and in order") },
             { assertTrue(takenBeforeDrop < MORE_THAN_BUFFERED, "rig: the reader was stopped mid-delivery (took $takenBeforeDrop)") },
             { assertEquals(1, rig.reHellos(), "rig: the room resumed") },
         )
@@ -130,11 +131,13 @@ class ResumeReaderTest {
             }
         }
 
-        /** Run once, at the next re-weave. */
+        /** Run once, at the next re-weave, when the link is whole again. */
         var onReweave: suspend () -> Unit = {}
         lateinit var room: SeamRoom
 
+        /** The link heals in place here, and drops nothing from then on: it drops what it is given while weaving. */
         suspend fun reweave(): Seam {
+            link.recover()
             val hook = onReweave
             onReweave = {}
             hook()
@@ -150,11 +153,9 @@ class ResumeReaderTest {
             test.runCurrent()
         }
 
-        /** The host leaves the link, the room starts to resume, and the link heals in place. */
+        /** The host leaves the link, and the room resumes on it. */
         fun dropAndHeal() {
             link.enterWeaving()
-            test.runCurrent()
-            link.recover()
             test.runCurrent()
         }
     }
