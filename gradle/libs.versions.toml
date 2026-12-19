@@ -30,7 +30,7 @@ cryptography-kotlin = "0.6.0"
 chicory = "1.7.5"
 lincheck = "4.0"
 vanniktechMavenPublish = "0.37.0"
-otel = "1.69.0"
+otel = "1.69.1"
 json-schema-validator = "0.5.5"
 # KSP versions ≥2.3.0 are decoupled from the Kotlin version (KSP2 only) — no
 # Kotlin-prefix matching required, works with the catalog's Kotlin 2.3.x.
