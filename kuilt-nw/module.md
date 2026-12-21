@@ -213,6 +213,10 @@ cover — and nothing below real hardware does — `NWBrowser`/Bonjour discovery
 Local-Network-Privacy denial path, or IPv6-required behaviour. Those are proven
 only by the Phase-0 on-device spike and the hardware-validation pass.
 
+The one exception is opt-in. `NwDiscoverySourceRealnetTest` lists a peer over real
+Bonjour on one Mac and sees it leave. It runs only with `-Pnw.realnet.tests=true`,
+and never in CI.
+
 **The JVM bridge — coverage layers (maintainers).** The macOS-desktop JVM path
 (`BridgeNwApi` over JNA → `libkuilt.dylib` → `RealNwApi`) is proven in three
 layers, none of which alone is enough: (1) `BridgeNwApiTest` runs on **every**
