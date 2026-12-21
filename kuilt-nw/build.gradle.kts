@@ -79,6 +79,9 @@ if (runConcurrencyStress) {
 }
 
 kotlin {
+    // The module that declares @NwInternalApi is the one place it is not a warning sign.
+    compilerOptions { optIn.add("us.tractat.kuilt.nw.NwInternalApi") }
+
     val macosLibName = "kuilt"
     macosArm64 { binaries.sharedLib { baseName = macosLibName } }
 

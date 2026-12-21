@@ -17,15 +17,17 @@ import org.kotlincrypto.macs.hmac.sha2.HmacSHA256
  * Both fields carry value semantics over their byte contents (mirroring
  * [NwBytesReceived]) so two derivations of the same inputs compare equal.
  *
- * `internal`: nothing outside this module consumes PSK material — the public entry
- * points ([nwHost]/[nwJoin]) take a `roomKey: String`, and the only type that holds
- * an [NwPskMaterial] ([RealNwApi]) is itself `internal`. Keeping it off the public
- * surface also keeps mutable key bytes unreachable to consumers.
+ * Not for consumers ([NwInternalApi]): the public entry points take a `roomKey: String`.
+ * It is `public` only so that `:kuilt-nw-sockets` can hold it. [toString] is redacted,
+ * because the default one prints [hashCode], which is computed from the key bytes.
  */
-internal class NwPskMaterial(
-    val psk: ByteArray,
-    val identity: ByteArray,
+@NwInternalApi
+public class NwPskMaterial(
+    public val psk: ByteArray,
+    public val identity: ByteArray,
 ) {
+    override fun toString(): String = "NwPskMaterial(redacted)"
+
     override fun equals(other: Any?): Boolean {
         if (this === other) return true
         if (other !is NwPskMaterial) return false
@@ -69,11 +71,11 @@ internal class NwPskMaterial(
  * KMP-uniform: HMAC-SHA256 comes from KotlinCrypto, so the derivation computes
  * byte-identically on JVM, Android, iOS, macOS, and wasmJs.
  *
- * `internal`: the derivation is a module-internal detail of [nwHost]/[nwJoin]; no
- * public consumer can build a secured `NwApi` from an [NwPskMaterial] today, so it
- * stays off the pre-1.0 public surface until one exists.
+ * Not for consumers ([NwInternalApi]): kuilt's own bindings of this protocol share the
+ * derivation, so that an iPhone and a socket peer given one room key hold one key.
  */
-internal object NwPsk {
+@NwInternalApi
+public object NwPsk {
     private const val SALT_PREFIX = "kuilt-nw|"
     private val PSK_INFO = "tls-psk|v1".encodeToByteArray()
     private val IDENTITY_INFO = "psk-id|v1".encodeToByteArray()
@@ -88,7 +90,7 @@ internal object NwPsk {
      * `psk = HMAC-SHA256(PRK, "tls-psk|v1" || 0x01)` and
      * `identity = HMAC-SHA256(PRK, "psk-id|v1" || 0x01)` — 32 bytes each.
      */
-    fun derive(roomKey: String, serviceType: String): NwPskMaterial {
+    public fun derive(roomKey: String, serviceType: String): NwPskMaterial {
         val salt = (SALT_PREFIX + serviceType).encodeToByteArray()
         val prk = HmacSHA256(salt).doFinal(roomKey.encodeToByteArray())
         val psk = HmacSHA256(prk).doFinal(PSK_INFO + COUNTER_BYTE)
