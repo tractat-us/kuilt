@@ -1,11 +1,19 @@
 package us.tractat.kuilt.nw
 
+import com.sun.jna.Pointer
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.job
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runTest
 import us.tractat.kuilt.core.FabricAvailability
+import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.test.assertAll
+import java.lang.ref.Reference.reachabilityFence
+import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -17,6 +25,9 @@ import kotlin.test.assertTrue
  * [FakeNwNativeLib] deliver-through, exercising the callback → staging-channel →
  * SharedFlow path, availability gating, and result-code mapping. The real
  * dylib-backed conformance is the gated Task 4.2 loopback test.
+ *
+ * A bridge holds its native callbacks' target weakly, so one that a test reads only through its flows can be
+ * collected mid-test, and then its events are dropped. Such a test ends with a [reachabilityFence] on it.
  */
 class BridgeNwApiTest {
 
@@ -55,6 +66,7 @@ class BridgeNwApiTest {
         testScheduler.runCurrent()
 
         assertEquals(listOf(1, 2, 3), received)
+        reachabilityFence(joiner)
     }
 
     @Test
@@ -66,6 +78,34 @@ class BridgeNwApiTest {
         assertFailsWith<NwSendFailedException> {
             host.send(NwConnectionId("dead"), byteArrayOf(9))
         }
+    }
+
+    /** Every call here hops through `withContext`, which refuses a caller already cancelled (#4378). */
+    @Test
+    fun aSeamClosedByACancelledCallerStillStopsBothRoles() = runTest {
+        val stops = mutableListOf<String>()
+        val watched = object : NwNativeLib by FakeNwNativeLib() {
+            override fun nw_stop_listening(handle: Pointer?): Int = 0.also { stops += "listening" }
+            override fun nw_stop_browsing(handle: Pointer?): Int = 0.also { stops += "browsing" }
+        }
+        val api = BridgeNwApi(watched, FakeNwNativeLib.HOST, StandardTestDispatcher(testScheduler))
+        val seam = NwSeam(PeerId("us"), api, CoroutineScope(coroutineContext + SupervisorJob()), Random(0))
+        var cancelledBeforeClosing = false
+
+        launch {
+            coroutineContext.job.cancel()
+            cancelledBeforeClosing = !coroutineContext.job.isActive
+            seam.close()
+        }.join()
+        testScheduler.runCurrent()
+        val tornDown = seam.tornDown.isCompleted
+        api.close()
+
+        assertAll(
+            { assertTrue(cancelledBeforeClosing, "rig: the closer was already cancelled") },
+            { assertTrue(tornDown, "rig: the seam said it was done with the bridge") },
+            { assertEquals(listOf("listening", "browsing"), stops) },
+        )
     }
 
     @Test
@@ -123,6 +163,7 @@ class BridgeNwApiTest {
                 )
             },
         )
+        reachabilityFence(host)
     }
 
     @Test
@@ -146,6 +187,7 @@ class BridgeNwApiTest {
             { assertEquals(listOf(NwConnectionClosed(NwConnectionId(FakeNwNativeLib.HOST_CONN), null)), hostClosed) },
             { assertEquals(listOf(NwConnectionClosed(NwConnectionId(FakeNwNativeLib.JOINER_CONN), null)), joinerClosed) },
         )
+        reachabilityFence(host)
     }
 
     @Test
@@ -312,5 +354,6 @@ class BridgeNwApiTest {
         testScheduler.runCurrent()
 
         assertEquals(listOf(42), received)
+        reachabilityFence(joiner)
     }
 }

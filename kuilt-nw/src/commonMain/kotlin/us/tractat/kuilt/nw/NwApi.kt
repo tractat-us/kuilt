@@ -71,7 +71,11 @@ public class NwSendFailedException(message: String) : Exception(message)
  *
  * ## The end of a session
  * A closing seam stops collecting, calls [disconnect] on every connection it knows of, then [stopListening] and
- * [stopBrowsing]. It cannot name a dial still in progress, or a connection that opened too late for it to hear
+ * [stopBrowsing], one after the other, whether or not its caller is cancelled. A [startListening] or
+ * [startBrowsing] still in progress is cancelled and waited for first, so none overlaps or follows the stops.
+ * `close` waits for each of these calls, so they must return.
+ *
+ * The seam cannot name a dial still in progress, or a connection that opened too late for it to hear
  * of. So **after that a binding must hold no connection**: it closes any it still has, gives up what it is
  * dialling, and refuses what comes later, until [startListening] or [startBrowsing] begins the next session.
  * Otherwise the far end keeps a link that nobody here reads (#4367).
