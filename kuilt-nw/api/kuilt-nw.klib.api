@@ -7,6 +7,10 @@
 // - Show declarations: true
 
 // Library unique name: <us.tractat.kuilt:kuilt-nw>
+open annotation class us.tractat.kuilt.nw/NwInternalApi : kotlin/Annotation { // us.tractat.kuilt.nw/NwInternalApi|null[0]
+    constructor <init>() // us.tractat.kuilt.nw/NwInternalApi.<init>|<init>(){}[0]
+}
+
 final enum class us.tractat.kuilt.nw/NwInterfaceType : kotlin/Enum<us.tractat.kuilt.nw/NwInterfaceType> { // us.tractat.kuilt.nw/NwInterfaceType|null[0]
     enum entry Cellular // us.tractat.kuilt.nw/NwInterfaceType.Cellular|null[0]
     enum entry Loopback // us.tractat.kuilt.nw/NwInterfaceType.Loopback|null[0]
@@ -302,6 +306,19 @@ final class us.tractat.kuilt.nw/NwPeerTag : us.tractat.kuilt.core/Tag { // us.tr
     final fun toString(): kotlin/String // us.tractat.kuilt.nw/NwPeerTag.toString|toString(){}[0]
 }
 
+final class us.tractat.kuilt.nw/NwPskMaterial { // us.tractat.kuilt.nw/NwPskMaterial|null[0]
+    constructor <init>(kotlin/ByteArray, kotlin/ByteArray) // us.tractat.kuilt.nw/NwPskMaterial.<init>|<init>(kotlin.ByteArray;kotlin.ByteArray){}[0]
+
+    final val identity // us.tractat.kuilt.nw/NwPskMaterial.identity|{}identity[0]
+        final fun <get-identity>(): kotlin/ByteArray // us.tractat.kuilt.nw/NwPskMaterial.identity.<get-identity>|<get-identity>(){}[0]
+    final val psk // us.tractat.kuilt.nw/NwPskMaterial.psk|{}psk[0]
+        final fun <get-psk>(): kotlin/ByteArray // us.tractat.kuilt.nw/NwPskMaterial.psk.<get-psk>|<get-psk>(){}[0]
+
+    final fun equals(kotlin/Any?): kotlin/Boolean // us.tractat.kuilt.nw/NwPskMaterial.equals|equals(kotlin.Any?){}[0]
+    final fun hashCode(): kotlin/Int // us.tractat.kuilt.nw/NwPskMaterial.hashCode|hashCode(){}[0]
+    final fun toString(): kotlin/String // us.tractat.kuilt.nw/NwPskMaterial.toString|toString(){}[0]
+}
+
 final class us.tractat.kuilt.nw/NwRoomHost : us.tractat.kuilt.session/RoomHost { // us.tractat.kuilt.nw/NwRoomHost|null[0]
     constructor <init>(us.tractat.kuilt.core/Loom, us.tractat.kuilt.core/Pattern, us.tractat.kuilt.identity/DeviceKeyStore, kotlin.coroutines/SuspendFunction0<us.tractat.kuilt.session/ActAs>, us.tractat.kuilt.session.admit/HostAdmission) // us.tractat.kuilt.nw/NwRoomHost.<init>|<init>(us.tractat.kuilt.core.Loom;us.tractat.kuilt.core.Pattern;us.tractat.kuilt.identity.DeviceKeyStore;kotlin.coroutines.SuspendFunction0<us.tractat.kuilt.session.ActAs>;us.tractat.kuilt.session.admit.HostAdmission){}[0]
 
@@ -352,6 +369,10 @@ final object us.tractat.kuilt.nw/NwDiscoveryKind : us.tractat.kuilt.core.discove
         final fun <get-id>(): kotlin/String // us.tractat.kuilt.nw/NwDiscoveryKind.id.<get-id>|<get-id>(){}[0]
 }
 
+final object us.tractat.kuilt.nw/NwPsk { // us.tractat.kuilt.nw/NwPsk|null[0]
+    final fun derive(kotlin/String, kotlin/String): us.tractat.kuilt.nw/NwPskMaterial // us.tractat.kuilt.nw/NwPsk.derive|derive(kotlin.String;kotlin.String){}[0]
+}
+
 final fun us.tractat.kuilt.nw/encodeFrame(kotlin/ByteArray, kotlin/Int = ...): kotlin/ByteArray // us.tractat.kuilt.nw/encodeFrame|encodeFrame(kotlin.ByteArray;kotlin.Int){}[0]
 
 // Targets: [apple]
@@ -376,10 +397,16 @@ final fun us.tractat.kuilt.nw.bridge/nw_connect(kotlinx.cinterop/CPointer<out ko
 final fun us.tractat.kuilt.nw.bridge/nw_disconnect(kotlinx.cinterop/CPointer<out kotlinx.cinterop/CPointed>?, kotlinx.cinterop/CPointer<kotlinx.cinterop/ByteVarOf<kotlin/Byte>>?): kotlin/Int // us.tractat.kuilt.nw.bridge/nw_disconnect|nw_disconnect(kotlinx.cinterop.CPointer<out|kotlinx.cinterop.CPointed>?;kotlinx.cinterop.CPointer<kotlinx.cinterop.ByteVarOf<kotlin.Byte>>?){}[0]
 
 // Targets: [macosArm64]
+final fun us.tractat.kuilt.nw.bridge/nw_loopback_rendezvous_await_port(kotlinx.cinterop/CPointer<out kotlinx.cinterop/CPointed>?, kotlin/Int): kotlin/Int // us.tractat.kuilt.nw.bridge/nw_loopback_rendezvous_await_port|nw_loopback_rendezvous_await_port(kotlinx.cinterop.CPointer<out|kotlinx.cinterop.CPointed>?;kotlin.Int){}[0]
+
+// Targets: [macosArm64]
 final fun us.tractat.kuilt.nw.bridge/nw_loopback_rendezvous_create(): kotlinx.cinterop/CPointer<out kotlinx.cinterop/CPointed>? // us.tractat.kuilt.nw.bridge/nw_loopback_rendezvous_create|nw_loopback_rendezvous_create(){}[0]
 
 // Targets: [macosArm64]
 final fun us.tractat.kuilt.nw.bridge/nw_loopback_rendezvous_destroy(kotlinx.cinterop/CPointer<out kotlinx.cinterop/CPointed>?) // us.tractat.kuilt.nw.bridge/nw_loopback_rendezvous_destroy|nw_loopback_rendezvous_destroy(kotlinx.cinterop.CPointer<out|kotlinx.cinterop.CPointed>?){}[0]
+
+// Targets: [macosArm64]
+final fun us.tractat.kuilt.nw.bridge/nw_loopback_rendezvous_set_port(kotlinx.cinterop/CPointer<out kotlinx.cinterop/CPointed>?, kotlin/Int): kotlin/Int // us.tractat.kuilt.nw.bridge/nw_loopback_rendezvous_set_port|nw_loopback_rendezvous_set_port(kotlinx.cinterop.CPointer<out|kotlinx.cinterop.CPointed>?;kotlin.Int){}[0]
 
 // Targets: [macosArm64]
 final fun us.tractat.kuilt.nw.bridge/nw_runtime_create(kotlinx.cinterop/CPointer<kotlinx.cinterop/ByteVarOf<kotlin/Byte>>?, kotlin/Int, kotlinx.cinterop/CPointer<kotlinx.cinterop/ByteVarOf<kotlin/Byte>>?, kotlin/Int): kotlinx.cinterop/CPointer<out kotlinx.cinterop/CPointed>? // us.tractat.kuilt.nw.bridge/nw_runtime_create|nw_runtime_create(kotlinx.cinterop.CPointer<kotlinx.cinterop.ByteVarOf<kotlin.Byte>>?;kotlin.Int;kotlinx.cinterop.CPointer<kotlinx.cinterop.ByteVarOf<kotlin.Byte>>?;kotlin.Int){}[0]

@@ -801,6 +801,7 @@ kuilt-core         the contract + InMemoryLoom + MuxSeam + NamedMux + CompositeL
   │     └── kuilt-tcp   raw TCP fabric (JVM/Android)            → kuilt-stream
   ├── kuilt-websocket   Ktor WebSocket fabric (Far)            → kuilt-core
   ├── kuilt-nw          Apple Network.framework fabric (Near, iOS/macOS)  → kuilt-core
+  │     └── kuilt-nw-sockets  TLS-PSK link that fabric accepts (JVM/Android)  → kuilt-nw
   ├── kuilt-nearby      Google Nearby fabric (Android)         → kuilt-core
   ├── kuilt-webrtc      WebRTC data-channel fabric (wasmJs)    → kuilt-core
   └── kuilt-mdns        Bonjour discovery → WebSocket session  → kuilt-core + kuilt-websocket

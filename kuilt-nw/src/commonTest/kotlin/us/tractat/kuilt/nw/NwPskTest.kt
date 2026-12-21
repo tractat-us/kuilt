@@ -69,4 +69,12 @@ class NwPskTest {
             { assertEquals("b005a19f5f3fe1e48a3259e3a547ca9ce4d1a41f85587625824e836970c34c87", m.identity.decodeToString()) },
         )
     }
+
+    /** The default `toString` prints `hashCode`, which this class computes from the key bytes. */
+    @Test
+    fun printingTheMaterialRevealsNothingDerivedFromTheKey() {
+        val one = NwPsk.derive("swatch-oyster-42", "_kuilt._tcp")
+        val other = NwPsk.derive("swatch-oyster-43", "_kuilt._tcp")
+        assertEquals(one.toString(), other.toString())
+    }
 }
