@@ -409,9 +409,9 @@ internal class SocketNwApi(
         val work: Job = scope.launch(start = CoroutineStart.LAZY) { run() }
 
         init {
-            // Whichever way it ends, even if it never started. While hanging up, the goodbye closes the link.
+            // Whichever way it ends, even if it never started.
             work.invokeOnCompletion {
-                if (!isHangingUp) link.drop()
+                link.drop()
                 reportClosed(failure.takeUnless { isHangingUp })
             }
         }
