@@ -49,6 +49,8 @@ val nearby = discoveryRoster(listOf(appleNwDiscoverySource("_kuilt._tcp")), scop
 return nearby.map { peers -> peers.filter { it.peerKey != selfId.value } }
 ```
 
+On a Windows or Linux JVM it is `desktopNwDiscoverySource(serviceType)`, from `:kuilt-nw-sockets`, and the rest is the same.
+
 A listed peer is nearby and advertising, no more. `peerKey` is the id its seam will show, but the list is for display: pick a host from `Seam.peers`. The tag has no room key, so you cannot join with it. An empty list may also mean the person refused the iOS Local Network prompt, which browsing can raise; kuilt cannot tell you which.
 
 ### A peer id off the wire, straight into a `Set<PeerId>`
@@ -245,6 +247,23 @@ cue to offer another fabric. Launch the JVM with `--enable-native-access=ALL-UNN
 leave the room, then call `loom.close()`: it destroys the dylib runtime at once, or as soon as a call
 into the dylib still in flight returns, rather than whenever a `Cleaner` notices the dropped loom. A
 weave still waiting for its first peer fails at once with the close's `IllegalStateException`.
+
+### A Windows or Linux desktop and an iPhone
+
+**Intent:** the same, where there is no Network.framework: you are about to put a relay between them, or to
+write TLS-PSK and mDNS yourself.
+**Primitive:** `desktopNwLoom(serviceType, roomKey)` (`:kuilt-nw-sockets`, JVM). The phone keeps calling
+`appleNwLoom`:
+
+<!-- verbatim from kuilt-nw-sockets/src/commonSamples/kotlin/us/tractat/kuilt/nw/sockets/samples/DesktopNwSamples.kt#meetIPhonesFromADesktop -->
+```kotlin
+val seam = loom.host(Pattern("quick-play", roomKey = roomCode)) // returns once somebody is there
+```
+
+Both must be on one local network that passes multicast, and the desktop's firewall must let the app receive.
+Nothing says so when that is missing, so `availability()` is `Unknown`, never `Available`: set a
+`weaveTimeout` you can bear, and offer another fabric when it runs out. Do not refuse on `Unknown`. Close the
+loom when done, because its threads outlive a loom that is only dropped.
 
 ## A cancelled dial
 

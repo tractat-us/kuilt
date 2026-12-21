@@ -116,16 +116,36 @@ return roomFactoryOver(loom).electLobby(Pattern("quick-play", roomKey = roomCode
 Underneath, the JVM loom drives a bundled native library (`libkuilt.dylib`)
 that runs the same Network.framework code the phone does.
 
-This works on Apple-silicon macOS and nowhere else. On any other JVM — Linux,
+`appleNwLoom` works on Apple-silicon macOS and nowhere else. On any other JVM — Linux,
 Windows, Intel Macs — you still get a loom, but its `availability()` reports
 `Unavailable` with the reason, and hosting or joining on it fails fast with an
-`IllegalStateException`. Check the availability first and offer the mDNS or
-WebSocket fabrics there instead.
+`IllegalStateException`. Windows and Linux have a loom of their own, next.
 
 When the app is done with the fabric, leave the room and then call `close()` on
 the loom. That shuts the native library's side down at once, or as soon as a
 call into it finishes, rather than whenever the garbage collector gets to it.
 A lobby still waiting for its first peer stops waiting and fails straight away.
+
+## Running it from Windows or Linux
+
+A PC can sit down at the same table. Add `kuilt-nw-sockets` and call `desktopNwLoom`
+where the phone calls `appleNwLoom`. The service type and the code are the same:
+
+<!-- verbatim from kuilt-nw-sockets/src/commonSamples/kotlin/us/tractat/kuilt/nw/sockets/samples/DesktopNwSamples.kt#meetIPhonesFromADesktop -->
+```kotlin
+val seam = loom.host(Pattern("quick-play", roomKey = roomCode)) // returns once somebody is there
+```
+
+Two things are different from a phone:
+
+- **They must share a network.** Phones can meet over radio alone. A PC meets
+  them on the Wi-Fi they are both on, and guest networks often keep devices apart.
+- **The PC cannot tell whether it can be found.** A firewall that drops the traffic
+  says nothing. So `availability()` answers `Unknown`, and the way to find out is to
+  try. If nobody turns up in time, offer the WebSocket fabric.
+
+To list who is nearby without joining, use `desktopNwDiscoverySource`. Close the loom
+when the app is done with it.
 
 ## When two devices see each other but never connect
 
