@@ -710,6 +710,10 @@ internal class RealNwApi(
     private var listener: nw_listener_t? = null
     private var browser: nw_browser_t? = null
 
+    // Which of the two roles have been started and not stopped. Guarded by [lock].
+    private var listening = false
+    private var browsing = false
+
     private val connectionCounter = atomic(0L)
 
     override fun availability(): FabricAvailability = FabricAvailability.Available
@@ -798,6 +802,7 @@ internal class RealNwApi(
         // retry loop would see a stale Failed the instant it looked, and spin).
         advertising.value = serviceName
         val generation = lock.withLock {
+            listening = true
             listenGeneration += 1
             _listenerState.value = NwListenerState.Starting
             listenGeneration
@@ -887,17 +892,37 @@ internal class RealNwApi(
     override suspend fun stopListening() {
         // Retire the generation and clear the state in the SAME critical section that drops the handle, so a
         // publish already in flight from the outgoing listener cannot land after the clear (#2449).
-        val doomed = lock.withLock {
-            val current = listener ?: return@withLock null
-            listener = null
-            listenGeneration += 1
-            _listenerState.value = NwListenerState.Unknown
-            // Nothing is advertised any more, and "unknown" is the honest answer — retaining the last name
-            // would let a formation dump claim this peer is still discoverable under it (#2420).
-            _advertisedName.value = null
-            current
-        } ?: return
-        nw_listener_cancel(doomed)
+        val (doomed, abandoned) = lock.withLock {
+            listening = false
+            val current = listener
+            if (current != null) {
+                listener = null
+                listenGeneration += 1
+                _listenerState.value = NwListenerState.Unknown
+                // Nothing is advertised any more, and "unknown" is the honest answer — retaining the last name
+                // would let a formation dump claim this peer is still discoverable under it (#2420).
+                _advertisedName.value = null
+            }
+            current to abandonedLocked()
+        }
+        doomed?.let { nw_listener_cancel(it) }
+        abandoned.forEach { nw_connection_cancel(it) }
+    }
+
+    /**
+     * Every connection, if neither role is running any more, for the caller to cancel OUTSIDE [lock]; else none.
+     *
+     * Stopping both is how a session ends ([NwApi.stopListening]), and nobody else can hang these up: the seam
+     * cannot name a dial that has not opened, or a link that opened too late for it to hear of (#4367). The
+     * bridge's dylib runs this same code, so the JVM is covered by it too.
+     */
+    private fun abandonedLocked(): List<nw_connection_t> {
+        if (listening || browsing) return emptyList()
+        return connections.map { (id, entry) ->
+            log.debug { "nw.api.abandoned id=${id.value} opened=${entry.wasReady} (neither listening nor browsing) → cancel" }
+            entry.closing = true
+            entry.connection
+        }
     }
 
     /**
@@ -1073,6 +1098,7 @@ internal class RealNwApi(
     // ── join role ────────────────────────────────────────────────────────────
 
     override suspend fun startBrowsing(serviceType: String) {
+        lock.withLock { browsing = true }
         if (loopback != null) {
             // No nw_browser: synthesize the single peer endpoint directly. A host side (dial == false)
             // discovers nothing; a joiner awaits the host's real bound port from the rendezvous, then
@@ -1124,8 +1150,12 @@ internal class RealNwApi(
     }
 
     override suspend fun stopBrowsing() {
-        val doomed = lock.withLock { browser.also { browser = null } } ?: return
-        nw_browser_cancel(doomed)
+        val (doomed, abandoned) = lock.withLock {
+            browsing = false
+            browser.also { browser = null } to abandonedLocked()
+        }
+        doomed?.let { nw_browser_cancel(it) }
+        abandoned.forEach { nw_connection_cancel(it) }
     }
 
     override suspend fun connect(endpoint: NwEndpoint) {
@@ -1242,10 +1272,25 @@ internal class RealNwApi(
      * new-connection handler (inbound, [endpoint] == null) and [connect] (outbound). The strong
      * ref is taken here (under the lock) and dropped exactly once, in [onState] on
      * `failed`/`cancelled` — the sole ref-drop site, which guarantees cancel always precedes drop.
+     *
+     * Refused once neither role is running (#4367): a redial or an accept can already be on its way when the
+     * session ends. The queue and handler are set before the ref is taken, because from then on a stop on
+     * another thread may cancel this connection, and its `cancelled` must be delivered even if it is never started.
      */
     private fun retainAndStart(connection: nw_connection_t, endpoint: NwEndpoint?) {
         val id = NwConnectionId("nw-${connectionCounter.incrementAndGet()}")
-        lock.withLock { connections[id] = ConnectionEntry(connection, endpoint) } // strong ref
+        nw_connection_set_queue(connection, queue)
+        // Thread the second block param — the nw_error_t — into onState (previously dropped as `_`), so a
+        // FAILED handshake's actual reason (TLS alert / OSStatus) is captured instead of thrown away (#1560).
+        nw_connection_set_state_changed_handler(connection) { state, error -> onState(id, connection, state, error) }
+        val retained = lock.withLock {
+            (listening || browsing).also { if (it) connections[id] = ConnectionEntry(connection, endpoint) } // strong ref
+        }
+        if (!retained) {
+            log.debug { "nw.api.refused id=${id.value} dialled=${endpoint?.id ?: "<inbound>"} (neither listening nor browsing)" }
+            nw_connection_cancel(connection)
+            return
+        }
         // INFO, like `nw.api.browse-result` and for the same reason: this is the ONLY line that binds a
         // dial to the connection id every later line is keyed on, and only INFO+ survives a device
         // capture. At debug, diagnosing #2416 meant inferring which endpoint `nw-1`/`nw-2` had been armed
@@ -1258,10 +1303,6 @@ internal class RealNwApi(
                 "dialled=${endpoint?.id ?: "<inbound>"} name=${endpoint?.serviceName ?: "-"} " +
                 "resolved=${endpoint?.identityResolved} self=${advertising.value}"
         }
-        nw_connection_set_queue(connection, queue)
-        // Thread the second block param — the nw_error_t — into onState (previously dropped as `_`), so a
-        // FAILED handshake's actual reason (TLS alert / OSStatus) is captured instead of thrown away (#1560).
-        nw_connection_set_state_changed_handler(connection) { state, error -> onState(id, connection, state, error) }
         nw_connection_start(connection)
     }
 
@@ -1380,7 +1421,7 @@ internal class RealNwApi(
 
     /**
      * Drop the strong ref for [id] and emit `connectionClosed`. Reason mapping: a locally-initiated
-     * cancel ([ConnectionEntry.closing] set by [disconnect]/[stopListening]) is graceful (reason
+     * cancel ([ConnectionEntry.closing] set by [disconnect]/[abandonedLocked]) is graceful (reason
      * null); a `failed`, or a `cancelled` we did not initiate, carries a non-null reason.
      */
     private fun closeConnection(id: NwConnectionId, failed: Boolean) {

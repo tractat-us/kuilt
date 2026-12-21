@@ -2445,10 +2445,12 @@ internal class NwSeam(
     /** What [close] owes the binding once [latchTorn] has run. Called once, by the closer that won the latch. */
     private suspend fun releaseTransport() {
         val targets = lock.withLock {
-            // Draining losers are torn down too — they are live sockets this seam owns, and `registry` (the
-            // winners) does not name them. Their bound jobs die with [scope] in [latchTorn]; their ordering
-            // holds die with the [spool] the same call closes, so nothing is left to release them to.
-            val snapshot = registry.values.map { it.connId } + draining.keys
+            // Every link, not only the winners in `registry`. A draining loser is a live socket this seam owns,
+            // and so is a link whose hello has not arrived, which only `conns` names: the far end has our hello
+            // and would list us for as long as it stayed open (#4367). The losers' bound jobs die with [scope] in
+            // [latchTorn]; their ordering holds die with the [spool] the same call closes, so nothing is left to
+            // release them to.
+            val snapshot = registry.values.map { it.connId }.toSet() + draining.keys + conns.keys
             registry.clear()
             draining.clear()
             conns.forEach { (connId, cs) -> tombstoneLocked(connId, reached = cs.resolvedPeerId) } // #1528: every cleared conn is dead — no resurrection on a late frame
