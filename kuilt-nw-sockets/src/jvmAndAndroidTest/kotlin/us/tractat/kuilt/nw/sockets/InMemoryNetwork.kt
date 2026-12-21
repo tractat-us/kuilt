@@ -13,6 +13,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
+import us.tractat.kuilt.core.FabricAvailability
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import kotlin.time.Duration
@@ -35,6 +36,8 @@ internal class InMemoryNetwork(private val withdrawal: Duration = Duration.ZERO)
 
     /** Everything any peer has published here, in order. */
     val published: List<Advertisement> get() = synchronized(lock) { everPublished.toList() }
+
+    override val availability: FabricAvailability = FabricAvailability.Available
 
     override fun advertise(advertisement: Advertisement): Flow<String> = flow {
         val address = InetSocketAddress(InetAddress.getLoopbackAddress(), advertisement.port)

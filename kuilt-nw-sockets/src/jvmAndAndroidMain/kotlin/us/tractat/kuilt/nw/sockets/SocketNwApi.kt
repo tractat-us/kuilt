@@ -42,7 +42,6 @@ import us.tractat.kuilt.nw.NwConnectionOpened
 import us.tractat.kuilt.nw.NwEndpoint
 import us.tractat.kuilt.nw.NwListenerState
 import us.tractat.kuilt.nw.NwSendFailedException
-import java.net.Inet6Address
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.nio.channels.AsynchronousServerSocketChannel
@@ -163,7 +162,8 @@ internal class SocketNwApi(
         }
     }
 
-    override fun availability(): FabricAvailability = FabricAvailability.Available
+    /** Sockets work anywhere. Finding somebody to connect to is what may not. */
+    override fun availability(): FabricAvailability = discovery.availability
 
     /**
      * Frees the port, says goodbye on every connection and stops. Everything afterwards is refused. Returns
@@ -383,12 +383,6 @@ internal class SocketNwApi(
             attempt.cancel()
         }
     }
-
-    /**
-     * What tells one address from another. Java leaves the interface out when it compares two IPv6 addresses,
-     * but the same link-local address on another interface is another place.
-     */
-    private fun InetSocketAddress.place(): Any = this to (address as? Inet6Address)?.scopeId
 
     override suspend fun disconnect(connectionId: NwConnectionId) {
         lock.withLock { connections[connectionId] }?.hangUp()

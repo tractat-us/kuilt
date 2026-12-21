@@ -27,6 +27,8 @@ kotlin {
             dependencies { implementation(libs.bouncycastle.tls) }
         }
         jvmMain.get().dependsOn(jvmAndAndroidMain)
+        // Android has NsdManager for this, so JmDNS is the JVM's alone.
+        jvmMain.dependencies { implementation(libs.jmdns) }
         androidMain.get().dependsOn(jvmAndAndroidMain)
 
         // The link ships on both, so its tests run on both.
