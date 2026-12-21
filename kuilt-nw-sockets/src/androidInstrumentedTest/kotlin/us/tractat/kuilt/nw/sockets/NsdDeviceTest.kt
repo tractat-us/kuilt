@@ -45,7 +45,8 @@ class NsdDeviceTest {
     /** Another in each test, since Android goes on listing a peer for a second after its goodbye. */
     private val ownType = "_k${freshPeerId().value.take(8)}._tcp"
 
-    private val discovery = NsdDiscovery(AndroidNsd(context.applicationContext))
+    private val nsd = AndroidNsd(context.applicationContext)
+    private val discovery = NsdDiscovery(nsd)
 
     private fun onThePhone(body: suspend CoroutineScope.() -> Unit) = runBlocking(Dispatchers.Default) { withTimeout(120.seconds) { body() } }
 
@@ -166,9 +167,22 @@ class NsdDeviceTest {
     @Test
     fun namesWithNobodyBehindThemDoNotHideAPeer() = onThePhone {
         val name = freshPeerId().value
-        repeat(5) { PretendPeer(ownType, "nobody-$it").use { nobody -> nobody.announceNameOnly(seconds = 120) } }
+        val nobodies = List(5) { "nobody-$it" }
         watching(discovery.browse(ownType)) { seen ->
-            delay(2.seconds) // so that the five are asked about first
+            val heard = Channel<DiscoveryEvent>(Channel.UNLIMITED)
+            val listening = nsd.discover(ownType) { heard.trySend(it) }
+            // Android remembers only what somebody is looking for, so they are announced until it has heard all five.
+            val announcing = launch {
+                while (true) {
+                    nobodies.forEach { PretendPeer(ownType, it).use { nobody -> nobody.announceNameOnly(seconds = 120) } }
+                    delay(200.milliseconds)
+                }
+            }
+            val missing = nobodies.toMutableSet()
+            while (missing.isNotEmpty()) missing -= assertIs<DiscoveryEvent.Found>(heard.receive()).service.name
+            announcing.cancelAndJoin()
+            listening.stop()
+            delay(1.seconds) // for the browse to ask about them
             PretendPeer(ownType, name).use { peer ->
                 peer.announcing(port = 47131, seconds = 120) {
                     val first = seen.receive()
