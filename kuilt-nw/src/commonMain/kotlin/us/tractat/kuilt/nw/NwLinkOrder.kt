@@ -10,9 +10,9 @@ import kotlinx.coroutines.CompletableDeferred
  * `sendTo` and `broadcast`. The far end drops a link whose first frame is not a hello, and closes one after
  * its goodbye, so a frame written out of turn is lost. Each writer asks this class for its turn:
  *
- *  - **Whoever reaches the link first writes the hello.** [helloFirst] returns once the hello is written,
- *    whoever wrote it, and only then may the link be published. The wait is for that one write. It is never
- *    for the opened event, which a binding may drop.
+ *  - **Whoever reaches the link first writes the hello.** [helloFirst] returns once the hello has been
+ *    handed to the transport, whoever did it, and only then may the link be published. The wait is for that
+ *    one write. It is never for the opened event, which a binding may drop.
  *  - **The last writer says goodbye.** A send is counted from [beginSend], in the critical section that
  *    chose this link, to the end of [send]. [retire] hands the goodbye to the caller when no send is in
  *    flight, and to the last of them otherwise.
@@ -24,7 +24,7 @@ import kotlinx.coroutines.CompletableDeferred
  */
 internal class NwLinkOrder {
 
-    private enum class Hello { Unwritten, Writing, Written, Refused }
+    private enum class Hello { Unwritten, Writing, Written }
 
     private enum class Goodbye { NotDue, Owed, Writing, Written }
 
@@ -38,45 +38,45 @@ internal class NwLinkOrder {
 
     private val writes = atomic(Writes())
 
-    /** Completes with whether the hello was written. Its writer completes it, however the write ends. */
-    private val helloSettled = CompletableDeferred<Boolean>()
+    /** Completed by the hello's writer, however the write ends. */
+    private val helloDone = CompletableDeferred<Unit>()
 
     // ── the hello ─────────────────────────────────────────────────────────────
 
     /**
-     * Write our hello with [write] unless another coroutine has it, without waiting for that one. [write]
-     * says whether the link took it. `null` means the hello is somebody else's.
+     * Write our hello with [write] unless another coroutine has it. `false` if one has: this does not wait
+     * for it.
+     *
+     * A [write] that throws, or is cancelled, counts as written. The transport refuses a frame only on a link
+     * that is dead ([NwApi.send]), so the link's own teardown follows, and nobody must be left waiting.
      */
-    suspend fun offerHello(write: suspend () -> Boolean): Boolean? {
-        if (!claimHello()) return null
-        var written = false
+    suspend fun offerHello(write: suspend () -> Unit): Boolean {
+        if (!claimHello()) return false
         try {
-            written = write()
+            write()
         } finally {
-            settleHello(written)
+            helloWritten()
         }
-        return written
+        return true
     }
 
-    /**
-     * Return once our hello is settled, writing it with [write] if nobody has it. `true` if it is on the
-     * link, which may now be published; `false` if the link refused it.
-     */
-    suspend fun helloFirst(write: suspend () -> Boolean): Boolean = offerHello(write) ?: helloSettled.await()
+    /** Return once our hello has been written, writing it with [write] if nobody has it. The link may then be published. */
+    suspend fun helloFirst(write: suspend () -> Unit) {
+        if (!offerHello(write)) helloDone.await()
+    }
 
-    /** `true` for the one caller that must write the hello and then call [settleHello]. */
+    /** `true` for the one caller that must write the hello and then call [helloWritten]. */
     internal fun claimHello(): Boolean =
-        step { if (it.hello == Hello.Unwritten) it.copy(hello = Hello.Writing) else it }.let { (before, _) ->
-            before.hello == Hello.Unwritten
-        }
+        step { if (it.hello == Hello.Unwritten) it.copy(hello = Hello.Writing) else it }
+            .let { (before, _) -> before.hello == Hello.Unwritten }
 
-    internal fun settleHello(written: Boolean) {
-        step { it.copy(hello = if (written) Hello.Written else Hello.Refused) }
-        helloSettled.complete(written)
+    internal fun helloWritten() {
+        step { it.copy(hello = Hello.Written) }
+        helloDone.complete(Unit)
     }
 
-    /** Whether our hello is on the link, so that data may follow it. */
-    internal val helloWritten: Boolean get() = writes.value.hello == Hello.Written
+    /** Whether the link may be published: our hello is ahead of anything that will now be sent on it. */
+    internal val mayPublish: Boolean get() = writes.value.hello == Hello.Written
 
     // ── data ──────────────────────────────────────────────────────────────────
 

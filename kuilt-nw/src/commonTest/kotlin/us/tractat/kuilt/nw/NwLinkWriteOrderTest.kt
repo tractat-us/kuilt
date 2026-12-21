@@ -194,11 +194,11 @@ class NwLinkWriteOrderTest {
         }
 
     /**
-     * A refused hello. The loop that waits for it is the one that reads every link, so it must be let go;
-     * and a link our hello cannot go out on can never carry anything else, so it goes.
+     * A refused hello must let go of the loop that waits for it, which is the one that reads every link. The
+     * link was dead, as a refusal always means.
      */
     @Test
-    fun aRefusedHelloCostsItsLinkAndNothingElse() =
+    fun aRefusedHelloDoesNotStopTheSeamReadingItsOtherLinks() =
         runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
             val radio = FakeNwRadio()
             val a = device(radio, "a")
@@ -206,9 +206,11 @@ class NwLinkWriteOrderTest {
             val c = device(radio, "c")
             val gate = FirstSendGate()
             a.api.beforeSend = { _, _ -> gate.pass() }
-            val refused = radio.dial("a", "b")
+            val dead = radio.dial("a", "b")
             pump()
+            val stopped = gate.stopped
 
+            b.api.disconnect(dead.accepterConnectionId)
             gate.refuse()
             pump()
             radio.dial("c", "a")
@@ -217,10 +219,9 @@ class NwLinkWriteOrderTest {
             pump()
 
             assertAll(
-                { assertTrue(!radio.isLive(refused.dialerConnectionId), "the link our hello was refused on is closed") },
-                { assertEquals(setOf(a.seam.selfId, c.seam.selfId), a.seam.peers.value) },
+                { assertEquals(1, stopped, "rig: our hello was still being written") },
                 { assertEquals(listOf(FIRST), a.saw(), "the seam must still be reading its other links") },
-                { assertEquals(setOf(b.seam.selfId), b.seam.peers.value) },
+                { assertEquals(setOf(a.seam.selfId, c.seam.selfId), a.seam.peers.value) },
             )
         }
 
@@ -256,7 +257,7 @@ class NwLinkWriteOrderTest {
             val radio = FakeNwRadio()
             val a = device(radio, "a")
             a.api.holdOpened = { it.endpoint != null }
-            radio.injectSelfDial("a")
+            radio.injectDialLandingOnSelf("a", dialledEndpointId = a.seam.selfId.value)
             pump()
             val held = a.api.heldOpenedCount
             val linksBefore = radio.liveLinkCount
@@ -268,7 +269,7 @@ class NwLinkWriteOrderTest {
             assertAll(
                 { assertEquals(1, held, "rig: the dialled end's opened event was held") },
                 { assertEquals(0, linksBefore, "rig: the self-connection was already dropped") },
-                { assertEquals(setOf("ep-a"), a.seam.settledEndpoints.value) },
+                { assertEquals(setOf("peer-a"), a.seam.settledEndpoints.value) },
                 { assertEquals(sentBefore, radio.sentFrames.size, "nothing may be written on a link we have dropped") },
                 { assertEquals(emptyList(), a.seam.formationSnapshot().links, "the dropped link must not come back") },
             )

@@ -625,28 +625,26 @@ internal class NwSeam(
             // could go stale before the locked reconcile ran.
             if (created) reconcileStates()
             log.debug { "nw.seam.opened connId=${connId.value} self=${selfId.value} → NwHello, unless it has been sent" }
-            // `null`: the bytes loop has it, and this loop has other links to open.
-            if (cs.order.offerHello { writeHello(connId, cs) } == false) disconnectAndEvictConn(connId)
+            // Not if the bytes loop has it, and no wait for that: this loop has other links to open.
+            cs.order.offerHello { writeHello(connId, cs) }
         }
     }
 
     /**
-     * Hand our hello on [connId] to the transport, as [NwLinkOrder] asks for it. `false` if the transport
-     * refused it, and the link must then go: the far end refuses anything else we could send on it, so
-     * publishing the peer there would lose every message in silence.
+     * Hand our hello on [connId] to the transport, when [NwLinkOrder] says so. A refusal means the link is
+     * dead, and its teardown signals remove it, so it is only logged.
      *
-     * `ensureActive`, not a rethrow by type: a cancellation the binding minted is a refused hello, and
+     * `ensureActive`, not a rethrow by type: a cancellation the binding minted is one refused hello, and
      * rethrowing it would end the loop this runs on.
      */
-    private suspend fun writeHello(connId: NwConnectionId, cs: ConnState): Boolean =
+    private suspend fun writeHello(connId: NwConnectionId, cs: ConnState) {
         try {
             api.send(connId, encodeFrame(NwWire.encodeHello(selfId, cs.nonce), maxFrameBytes))
-            true
         } catch (failure: Exception) {
             currentCoroutineContext().ensureActive()
-            log.info { "nw.seam.identity-send-failed connId=${connId.value} self=${selfId.value}: $failure → disconnect + evict" }
-            false
+            log.debug { "nw.seam.identity-send-failed connId=${connId.value} self=${selfId.value}: ${failure.message}" }
         }
+    }
 
     // ── loop 2: bytesReceived — demux + inline handshake ────────────────────────
 
@@ -933,10 +931,7 @@ internal class NwSeam(
         }
         // Resolving publishes the link, and the app may write to it at once, so our own hello goes out first
         // (#4369). At most this waits for one write; the lock below then re-checks that the link is still here.
-        if (wire is NwWireFrame.Hello && !cs.order.helloFirst { writeHello(connId, cs) }) {
-            disconnectAndEvictConn(connId)
-            return
-        }
+        if (wire is NwWireFrame.Hello) cs.order.helloFirst { writeHello(connId, cs) }
         val outcome = lock.withLock {
             val resolved = cs.resolvedPeerId
             // #1528 finding 2: getOrCreateConn and this classify are two lock acquisitions, so a
