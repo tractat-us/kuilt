@@ -1,6 +1,8 @@
 package us.tractat.kuilt.nw.sockets
 
 import kotlinx.coroutines.flow.Flow
+import us.tractat.kuilt.core.FabricAvailability
+import java.net.Inet6Address
 import java.net.InetSocketAddress
 
 /**
@@ -15,6 +17,9 @@ import java.net.InetSocketAddress
  * `NwLoom` listens again.
  */
 internal interface PeerDiscovery {
+    /** Whether peers can be found here, as far as it can tell without trying. It says `Unknown` rather than guess. */
+    val availability: FabricAvailability
+
     /**
      * Publishes [advertisement] while collected. Emits the name it is published under once the network has
      * accepted it, and again whenever that changes: a name somebody else already holds is altered. Emits
@@ -66,3 +71,9 @@ internal data class FoundPeer(val name: String, val peerId: String?, val address
         require(addresses.none { it.isUnresolved }) { "resolve the addresses first: dialling must not look names up" }
     }
 }
+
+/**
+ * What tells one address from another. Java leaves the interface out when it compares two IPv6 addresses, but
+ * the same link-local address on another interface is another place.
+ */
+internal fun InetSocketAddress.place(): Any = this to (address as? Inet6Address)?.scopeId

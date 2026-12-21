@@ -236,8 +236,8 @@ fun moduleDescription(module: String): String = when (module) {
         "Apple Network.framework peer-to-peer fabric for kuilt: nearby devices find each other " +
             "and connect directly, with no server."
     "kuilt-nw-sockets" ->
-        "Encrypted socket links between JVM or Android and Apple's Network.framework: TLS 1.2 " +
-            "with a pre-shared key, dialled or accepted."
+        "Puts a Windows or Linux desktop in the same room as the iPhones on its Wi-Fi, over " +
+            "Bonjour and encrypted sockets that Apple's Network.framework accepts."
     "kuilt-nearby" -> "Google Nearby Connections fabric for kuilt."
     "kuilt-webrtc" -> "WebRTC data-channel fabric for kuilt."
     "kuilt-mdns" -> "Bonjour/mDNS discovery for kuilt."

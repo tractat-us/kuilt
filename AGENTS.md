@@ -63,7 +63,7 @@ full rows — what each module holds and depends on — are in [`docs/modules.md
 | `:kuilt-websocket` | all | Ktor WebSocket fabric; its server side is JVM/Android only. |
 | `:kuilt-tcp` | JVM, Android | Raw TCP fabric: `TcpLoom.host`/`join`, real IO only. |
 | `:kuilt-nw` | all (Apple impl) | Apple Network.framework full-mesh fabric (`appleNwLoom`, `NwRoomHost`). |
-| `:kuilt-nw-sockets` | JVM, Android | `NwLoom` over TLS-PSK sockets, meeting Network.framework peers; internal until it has discovery. |
+| `:kuilt-nw-sockets` | JVM, Android | `desktopNwLoom`: a Windows or Linux JVM in a room with iPhones; no Android entry point yet. |
 | `:kuilt-nearby` | all (Android impl) | Google Nearby Connections fabric. |
 | `:kuilt-webrtc` | all (browser/wasmJs) | WebRTC data-channel fabric. |
 | `:kuilt-mdns` | JVM, Android, iOS | Bonjour/mDNS discovery. |

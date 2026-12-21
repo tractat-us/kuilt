@@ -6,6 +6,8 @@ plugins {
 // warning from JDK 24 on. Same flag, same reason, as :kuilt-nw.
 tasks.withType<Test>().configureEach {
     jvmArgs("--enable-native-access=ALL-UNNAMED")
+    // DesktopBonjourTest multicasts on the real network, so it runs only with -Pmdns.multicast.tests=true.
+    providers.gradleProperty("mdns.multicast.tests").orNull?.let { systemProperty("mdns.multicast.tests", it) }
 }
 
 kotlin {
@@ -14,7 +16,8 @@ kotlin {
 
     sourceSets {
         commonMain.dependencies {
-            implementation(project(":kuilt-nw"))
+            // `api`: what the factories here give back is an `NwLoom`.
+            api(project(":kuilt-nw"))
             implementation(libs.kotlinx.coroutines.core)
             implementation(libs.kotlinx.atomicfu)
             implementation(libs.kotlin.logging)
@@ -27,6 +30,8 @@ kotlin {
             dependencies { implementation(libs.bouncycastle.tls) }
         }
         jvmMain.get().dependsOn(jvmAndAndroidMain)
+        // Android has NsdManager for this, so JmDNS is the JVM's alone.
+        jvmMain.dependencies { implementation(libs.jmdns) }
         androidMain.get().dependsOn(jvmAndAndroidMain)
 
         // The link ships on both, so its tests run on both.
@@ -53,4 +58,19 @@ kotlin {
             runtimeOnly(libs.logback)
         }
     }
+}
+
+// DesktopNwCheck and all it needs in one folder, `build/desktop-check`, to copy to a Windows or Linux
+// computer that has Java and nothing else. No CI machine has an iPhone on its Wi-Fi (#4362).
+val desktopCheckClasses = tasks.register<Jar>("desktopCheckClasses") {
+    archiveBaseName = "desktop-check"
+    from(kotlin.jvm().compilations.named("main").map { it.output.allOutputs })
+    from(kotlin.jvm().compilations.named("test").map { it.output.allOutputs })
+}
+tasks.register<Sync>("desktopCheck") {
+    // Without Logback, which would bury what the program says under JmDNS's own account of every packet.
+    val libraries = configurations.named("jvmTestRuntimeClasspath")
+        .map { jars -> jars.filter { it.extension == "jar" && !it.name.startsWith("logback") } }
+    from(desktopCheckClasses, libraries)
+    into(layout.buildDirectory.dir("desktop-check"))
 }

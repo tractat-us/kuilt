@@ -42,7 +42,6 @@ import us.tractat.kuilt.nw.NwConnectionOpened
 import us.tractat.kuilt.nw.NwEndpoint
 import us.tractat.kuilt.nw.NwListenerState
 import us.tractat.kuilt.nw.NwSendFailedException
-import java.net.Inet6Address
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.nio.channels.AsynchronousServerSocketChannel
@@ -77,8 +76,9 @@ private val LISTENER_FAILED = NwListenerState.Failed(domain = 0, code = 0)
  *  - [send] waits while the peer is not reading. It is not cut short by its caller being cancelled, because
  *    half a frame would end the connection. The rest goes out behind the caller's back.
  *
- * It never reports [NwConnState.PathLost], and does not notice a peer that vanished without closing. Its
- * [pathState] is always unknown.
+ * It reports [NwConnState.PathLost] when this machine loses the address a connection is on, as it does by moving
+ * to another Wi-Fi: such a connection says nothing by itself and would look healthy for many minutes. It does
+ * not notice a *peer* that vanished without closing. Its [pathState] is always unknown.
  *
  * Safe to use from any thread. Its timeouts are real time, whatever clock the caller is on.
  *
@@ -89,6 +89,7 @@ private val LISTENER_FAILED = NwListenerState.Failed(domain = 0, code = 0)
  * @param dialTimeout how long [connect] may take, over all of a peer's addresses.
  * @param withdrawalTimeout how long a new listener waits for the last one's name to be given up. Less than the
  *   ten seconds after which `NwLoom` takes a listener that has said nothing for a failed one.
+ * @param addressCheck how often each connection's own address is looked for with [isOurs].
  */
 internal class SocketNwApi(
     private val sockets: PskSockets,
@@ -98,6 +99,8 @@ internal class SocketNwApi(
     private val dialHeadStart: Duration = 250.milliseconds,
     private val dialTimeout: Duration = 10.seconds,
     private val withdrawalTimeout: Duration = 5.seconds,
+    private val addressCheck: Duration = 3.seconds,
+    private val isOurs: (InetAddress) -> Boolean = ::isOnThisMachine,
 ) : NwApi, AutoCloseable {
 
     private val work = SupervisorJob(scope.coroutineContext.job)
@@ -163,7 +166,8 @@ internal class SocketNwApi(
         }
     }
 
-    override fun availability(): FabricAvailability = FabricAvailability.Available
+    /** Sockets work anywhere. Finding somebody to connect to is what may not. */
+    override fun availability(): FabricAvailability = discovery.availability
 
     /**
      * Frees the port, says goodbye on every connection and stops. Everything afterwards is refused. Returns
@@ -384,12 +388,6 @@ internal class SocketNwApi(
         }
     }
 
-    /**
-     * What tells one address from another. Java leaves the interface out when it compares two IPv6 addresses,
-     * but the same link-local address on another interface is another place.
-     */
-    private fun InetSocketAddress.place(): Any = this to (address as? Inet6Address)?.scopeId
-
     override suspend fun disconnect(connectionId: NwConnectionId) {
         lock.withLock { connections[connectionId] }?.hangUp()
     }
@@ -457,11 +455,28 @@ internal class SocketNwApi(
         private suspend fun run() {
             try {
                 _connectionOpened.emit(NwConnectionOpened(id, dialled))
-                handOverEverything()
+                coroutineScope {
+                    val watching = launch { watchOwnAddress() }
+                    handOverEverything()
+                    watching.cancel()
+                }
             } catch (broken: PskSocketException) {
                 failure = broken.message
             }
             if (isHangingUp) awaitCancellation() // ending now would cut our own goodbye off
+        }
+
+        private suspend fun watchOwnAddress() {
+            val address = link.ownAddress ?: return // closed already
+            while (true) {
+                delay(addressCheck)
+                val state = if (isOurs(address)) NwConnState.Viable else NwConnState.PathLost
+                lock.withLock {
+                    if (id !in connections || _connectionStates.value[id] == state) return@withLock
+                    _connectionStates.value += id to state
+                    log.info { "nw.sockets.path id=${id.value} address=${address.hostAddress} state=$state" }
+                }
+            }
         }
 
         /** Returns once the link has closed **and** its last bytes have been taken: a close reported sooner loses them. */

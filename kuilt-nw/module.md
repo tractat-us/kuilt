@@ -42,7 +42,8 @@ return nearby.map { peers -> peers.filter { it.peerKey != selfId.value } }
 
 The list is for display. Choose a host from `Seam.peers`, never from here. It
 exists on the Apple targets only: the desktop bridge does not yet report a device
-that has gone away. An empty list can also mean that the person refused the iOS
+that has gone away. On a Windows or Linux desktop, `desktopNwDiscoverySource` in
+`:kuilt-nw-sockets` gives the same list. An empty list can also mean that the person refused the iOS
 Local Network prompt, which browsing can raise.
 
 ## One session per loom
@@ -116,7 +117,8 @@ the desktop sees one id. `nwHost`/`nwJoin` are the one-shot forms, one line over
 This is **macOS-arm64 only**. On any other JVM (Linux, Windows, Intel Macs) the dylib does not load.
 `appleNwLoom` still returns a loom, whose `availability()` reports `Unavailable` with the reason, and a
 weave on it throws `IllegalStateException` before anything listens, as `nwHost`/`nwJoin` do. Check the
-availability and offer the mDNS/WebSocket fabrics there instead.
+availability, and offer `desktopNwLoom` from `:kuilt-nw-sockets` there instead: it joins the same mesh
+over plain sockets.
 
 Close the loom when the app is done with it. `NwLoom.close()` releases the dylib's native runtime at
 once, or, if a call into the dylib is still running, as soon as that call returns. Close the room or the

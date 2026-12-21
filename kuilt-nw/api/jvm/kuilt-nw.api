@@ -171,6 +171,32 @@ public final class us/tractat/kuilt/nw/NwEndpoint {
 	public fun toString ()Ljava/lang/String;
 }
 
+public abstract interface class us/tractat/kuilt/nw/NwEndpointChange {
+	public abstract fun getEndpoint ()Lus/tractat/kuilt/nw/NwEndpoint;
+}
+
+public final class us/tractat/kuilt/nw/NwEndpointChange$Found : us/tractat/kuilt/nw/NwEndpointChange {
+	public fun <init> (Lus/tractat/kuilt/nw/NwEndpoint;)V
+	public final fun component1 ()Lus/tractat/kuilt/nw/NwEndpoint;
+	public final fun copy (Lus/tractat/kuilt/nw/NwEndpoint;)Lus/tractat/kuilt/nw/NwEndpointChange$Found;
+	public static synthetic fun copy$default (Lus/tractat/kuilt/nw/NwEndpointChange$Found;Lus/tractat/kuilt/nw/NwEndpoint;ILjava/lang/Object;)Lus/tractat/kuilt/nw/NwEndpointChange$Found;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun getEndpoint ()Lus/tractat/kuilt/nw/NwEndpoint;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/nw/NwEndpointChange$Lost : us/tractat/kuilt/nw/NwEndpointChange {
+	public fun <init> (Lus/tractat/kuilt/nw/NwEndpoint;)V
+	public final fun component1 ()Lus/tractat/kuilt/nw/NwEndpoint;
+	public final fun copy (Lus/tractat/kuilt/nw/NwEndpoint;)Lus/tractat/kuilt/nw/NwEndpointChange$Lost;
+	public static synthetic fun copy$default (Lus/tractat/kuilt/nw/NwEndpointChange$Lost;Lus/tractat/kuilt/nw/NwEndpoint;ILjava/lang/Object;)Lus/tractat/kuilt/nw/NwEndpointChange$Lost;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun getEndpoint ()Lus/tractat/kuilt/nw/NwEndpoint;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
 public final class us/tractat/kuilt/nw/NwFabric_jvmKt {
 	public static final fun appleNwLoom-lWcsQt4 (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Lus/tractat/kuilt/core/DeliveryPolicy;JJ)Lus/tractat/kuilt/nw/NwLoom;
 	public static synthetic fun appleNwLoom-lWcsQt4$default (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Lus/tractat/kuilt/core/DeliveryPolicy;JJILjava/lang/Object;)Lus/tractat/kuilt/nw/NwLoom;
@@ -306,6 +332,7 @@ public final class us/tractat/kuilt/nw/NwPathStatus : java/lang/Enum {
 }
 
 public final class us/tractat/kuilt/nw/NwPeerDiscoverySource : us/tractat/kuilt/core/discovery/PeerDiscoverySource {
+	public fun <init> (Lkotlinx/coroutines/flow/Flow;)V
 	public fun departures ()Lkotlinx/coroutines/flow/Flow;
 	public fun discoveries ()Lkotlinx/coroutines/flow/Flow;
 	public fun getKind ()Lus/tractat/kuilt/core/discovery/DiscoveryKind;

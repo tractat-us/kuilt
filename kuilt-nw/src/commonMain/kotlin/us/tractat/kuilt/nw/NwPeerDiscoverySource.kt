@@ -6,10 +6,10 @@ import kotlinx.atomicfu.locks.withLock
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.awaitCancellation
-import kotlinx.coroutines.channels.ProducerScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.channelFlow
+import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import us.tractat.kuilt.core.Tag
@@ -49,8 +49,9 @@ public data class NwPeerTag(
  * **It only browses.** It never advertises, listens or dials, so other devices do not see this one
  * because of it. Each collection opens a browser of its own and stops it when the collection ends, so
  * starting or stopping one cannot disturb a weave on the same device. Nothing runs while nobody
- * collects. Build one with `appleNwDiscoverySource` on the Apple targets, and fold it into a list
- * with [us.tractat.kuilt.core.discovery.discoveryRoster].
+ * collects. Build one with `appleNwDiscoverySource` on the Apple targets, or with
+ * `desktopNwDiscoverySource` from `:kuilt-nw-sockets` on a desktop JVM, and fold it into a list with
+ * [us.tractat.kuilt.core.discovery.discoveryRoster].
  *
  * **For display only, never an election input.** Two devices browsing at the same moment can hold
  * different lists. Pick a host from [us.tractat.kuilt.core.Seam.peers] once connected; the argument is
@@ -71,11 +72,16 @@ public data class NwPeerTag(
  *
  * @sample us.tractat.kuilt.nw.samples.whoIsNearby
  */
-public class NwPeerDiscoverySource internal constructor(
-    private val serviceType: String,
-    /** Builds the api for one collection. Never hand back a loom's: an [NwApi] holds one browser. */
-    private val newApi: () -> NwBrowseApi,
+public class NwPeerDiscoverySource @NwInternalApi public constructor(
+    /**
+     * Who comes and goes, in order. **Cold**: each collection browses on its own account, reports the peers
+     * already there, and stops when the collection ends.
+     */
+    private val browsing: Flow<NwEndpointChange>,
 ) : PeerDiscoverySource {
+
+    /** @param newApi builds the api for one collection. Never hand back a loom's: an [NwApi] holds one browser. */
+    internal constructor(serviceType: String, newApi: () -> NwBrowseApi) : this(browsingWith(serviceType, newApi))
 
     override val kind: DiscoveryKind = NwDiscoveryKind
 
@@ -86,14 +92,12 @@ public class NwPeerDiscoverySource internal constructor(
      * A peer can be sighted before its TXT record arrives. Its id is not known yet, so it is held back
      * until the record does. A peer that publishes no id is never listed.
      */
-    override fun discoveries(): Flow<NwPeerTag> = browse { api ->
-        launch(start = CoroutineStart.UNDISPATCHED) {
-            api.endpointChanges.collect { change ->
-                val endpoint = change.endpoint
-                if (change is NwEndpointChange.Found && endpoint.identityResolved) {
-                    send(NwPeerTag(endpoint.id, endpoint.serviceName))
-                }
-            }
+    override fun discoveries(): Flow<NwPeerTag> = browsing.mapNotNull { change ->
+        val endpoint = change.endpoint
+        if (change is NwEndpointChange.Found && endpoint.identityResolved) {
+            NwPeerTag(endpoint.id, endpoint.serviceName)
+        } else {
+            null
         }
     }
 
@@ -111,43 +115,41 @@ public class NwPeerDiscoverySource internal constructor(
      *
      * Best effort: a peer that goes away without a goodbye is reported only once the OS notices.
      */
-    override fun departures(): Flow<String> = browse { api ->
+    override fun departures(): Flow<String> = channelFlow {
         val sighted = SightedPeers()
-        launch(start = CoroutineStart.UNDISPATCHED) {
-            api.endpointChanges.collect { change ->
-                val departure = when (change) {
-                    is NwEndpointChange.Found -> sighted.found(change.endpoint)
-                    is NwEndpointChange.Lost -> sighted.lost(change.endpoint)
-                }
-                // A coroutine each, so one peer's wait does not hold up another's goodbye.
-                if (departure != null) launch {
-                    delay(DEPARTURE_GRACE)
-                    if (sighted.confirm(departure)) send(departure.peerKey)
-                }
+        browsing.collect { change ->
+            val departure = when (change) {
+                is NwEndpointChange.Found -> sighted.found(change.endpoint)
+                is NwEndpointChange.Lost -> sighted.lost(change.endpoint)
+            }
+            // A coroutine each, so one peer's wait does not hold up another's goodbye.
+            if (departure != null) launch {
+                delay(DEPARTURE_GRACE)
+                if (sighted.confirm(departure)) send(departure.peerKey)
             }
         }
     }
+}
 
-    /**
-     * One browser, for one collection. [subscribe] attaches the collector, and must do so before it
-     * returns: [NwApi]'s event flows are hot with no replay, and a peer that is already advertising
-     * can be reported from inside [NwApi.startBrowsing].
-     *
-     * The start is inside the `try`, so a cancellation that lands during it still stops the browser.
-     */
-    private fun <T> browse(subscribe: ProducerScope<T>.(NwBrowseApi) -> Unit): Flow<T> = channelFlow {
-        val api = newApi()
-        subscribe(api)
-        try {
-            api.startBrowsing(serviceType)
-            awaitCancellation()
-        } finally {
-            withContext(NonCancellable) {
-                try {
-                    api.stopBrowsing()
-                } catch (failure: Throwable) {
-                    logger.debug(failure) { "nw.discovery.stop-failed type=$serviceType" }
-                }
+/**
+ * One browser for each collection, on an api of its own. The collector is attached before browsing starts:
+ * [NwApi]'s event flows are hot with no replay, and a peer that is already advertising can be reported from
+ * inside [NwApi.startBrowsing].
+ *
+ * The start is inside the `try`, so a cancellation that lands during it still stops the browser.
+ */
+private fun browsingWith(serviceType: String, newApi: () -> NwBrowseApi): Flow<NwEndpointChange> = channelFlow {
+    val api = newApi()
+    launch(start = CoroutineStart.UNDISPATCHED) { api.endpointChanges.collect { send(it) } }
+    try {
+        api.startBrowsing(serviceType)
+        awaitCancellation()
+    } finally {
+        withContext(NonCancellable) {
+            try {
+                api.stopBrowsing()
+            } catch (failure: Throwable) {
+                logger.debug(failure) { "nw.discovery.stop-failed type=$serviceType" }
             }
         }
     }

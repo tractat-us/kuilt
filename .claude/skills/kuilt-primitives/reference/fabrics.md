@@ -1,6 +1,6 @@
 # kuilt-primitives — fabrics
 
-Routes for moving frames: discovery, a peer id off the wire, a hub id bound to a key, framing a byte stream, TCP, a Mac desktop JVM in a phone's room, a cancelled dial, a key proof on a dial and its check at the server, a hub dialled as a persona, sending to yourself, payload limits, long-lived pumps, a seam's terminal state, durable storage, a host-minted TLS certificate.
+Routes for moving frames: discovery, a peer id off the wire, a hub id bound to a key, framing a byte stream, TCP, a desktop in a phone's room, a cancelled dial, a key proof on a dial and its check at the server, a hub dialled as a persona, sending to yourself, payload limits, long-lived pumps, a seam's terminal state, durable storage, a host-minted TLS certificate.
 Each `Jump to` names a section of `docs/agent-cookbook/<file>`; fetch it by the ladder in this skill's `SKILL.md`.
 Rows pair `;`-separated groups in order.
 
@@ -8,11 +8,11 @@ Rows pair `;`-separated groups in order.
 |---|---|---|
 |merging discovery feeds into one roster; a `try`/`catch` per browse feed|`discoveryRoster` (`onSourceFailure`)|`fabrics.md#discovery`|
 |a sweeper over a discovery list — departed peers on screen|`PeerDiscoverySource.departures()` + `DiscoverySourceConformanceSuite`|`fabrics.md#peers-pile-up-and-are-never-removed`|
-|a weave only to see who is nearby|`appleNwDiscoverySource` (Apple)|`fabrics.md#who-is-nearby-before-anyone-joins`|
+|a weave only to see who is nearby|`appleNwDiscoverySource`; JVM `desktopNwDiscoverySource`|`fabrics.md#who-is-nearby-before-anyone-joins`|
 |a peer-supplied id straight into a `Set<PeerId>`|`PeerIdentityRegistry`|`fabrics.md#a-peer-id-off-the-wire-straight-into-a-setpeerid`|
 |a 4-byte length prefix, a reassembly loop over a socket|`framed()` → `handshaking()`|`fabrics.md#your-own-transport`|
 |that, over plain TCP|`TcpLoom.host`/`.join`|`fabrics.md#plain-tcp-is-already-assembled`|
-|A relay or a hand-wrapped dylib kept only so a Mac desktop JVM can join a phone's room|`appleNwLoom(serviceType, roomKey)` on the JVM too (`:kuilt-nw`)|`fabrics.md#a-mac-and-an-iphone-in-one-room`|
+|a relay so a desktop can join a phone's room|Mac JVM: `appleNwLoom` (`:kuilt-nw`); Windows, Linux: `desktopNwLoom` (`:kuilt-nw-sockets`)|`fabrics.md#a-mac-and-an-iphone-in-one-room`|
 |a bare `webSocketSession`; a socket a cancelled dial left open|`ownedWebSocketSession`|`fabrics.md#a-cancelled-dial`|
 |a self-signed or trust-all TLS cert, a pin on the leaf, a leaf left to expire, a server sending its leaf alone|`HostCertificateAuthority` + `HostTlsIdentity.needsReissue`; serve with `hostTlsConnector`; `caPinningTrustManager(CaPin, clock)` (JVM/Android)|`fabrics.md#a-host-minted-certificate`|
 |a signed token in a dial's query, one proof cached for every reconnect, the origin to sign read from the server|`DeviceProofDialer` as the loom's `weft` (`dialContext(url)`)|`fabrics.md#proving-the-devices-key-on-every-dial`|
