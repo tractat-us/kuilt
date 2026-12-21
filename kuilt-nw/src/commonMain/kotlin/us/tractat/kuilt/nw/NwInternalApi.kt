@@ -6,7 +6,7 @@ package us.tractat.kuilt.nw
  *
  * The TLS pre-shared key is derived here ([NwPsk]), and the link that uses it on the JVM and Android
  * lives in `:kuilt-nw-sockets`, so that Apple-only consumers do not carry a TLS library. That binding
- * also builds an [NwLoom] that closes it. Kotlin's `internal` cannot cross a module boundary, so those
+ * also builds an [NwLoom] that closes it, and an [NwPeerDiscoverySource] over its own browser. Kotlin's `internal` cannot cross a module boundary, so those
  * declarations are `public` in the binary and gated here instead. An app never needs them: it passes a
  * room key to a factory, or its own [NwApi] to [NwLoom]'s other constructor.
  *

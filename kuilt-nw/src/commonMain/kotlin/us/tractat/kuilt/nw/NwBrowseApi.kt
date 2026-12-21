@@ -2,15 +2,16 @@ package us.tractat.kuilt.nw
 
 import kotlinx.coroutines.flow.Flow
 
-/** One change the browser reported, in the shape [NwBrowseApi.endpointChanges] orders it. */
-internal sealed interface NwEndpointChange {
-    val endpoint: NwEndpoint
+/** One change a browser reported, in the shape [NwPeerDiscoverySource] reads. */
+@NwInternalApi
+public sealed interface NwEndpointChange {
+    public val endpoint: NwEndpoint
 
     /** [endpoint] appeared, or was reported anew. */
-    data class Found(override val endpoint: NwEndpoint) : NwEndpointChange
+    public data class Found(override val endpoint: NwEndpoint) : NwEndpointChange
 
-    /** [endpoint] went away. */
-    data class Lost(override val endpoint: NwEndpoint) : NwEndpointChange
+    /** [endpoint] went away. Its name is what identifies it: a goodbye need not say whose it was. */
+    public data class Lost(override val endpoint: NwEndpoint) : NwEndpointChange
 }
 
 /**
@@ -21,8 +22,8 @@ internal sealed interface NwEndpointChange {
  * lock around the collectors does not help, because it excludes and does not order. Here both events
  * go through one flow, so order is a property of the stream and not of who gets scheduled first.
  *
- * `internal`, so it does not widen [NwApi]. A binding that wants to back [NwPeerDiscoverySource]
- * implements it.
+ * `internal`, so it does not widen [NwApi]. Apple's binding implements it to back
+ * [NwPeerDiscoverySource]. A binding in another module hands that class its own ordered flow.
  */
 internal interface NwBrowseApi : NwApi {
     /**
