@@ -42,7 +42,8 @@ private const val SOCKET_THREAD_COUNT = 2
  * reason, and never `Available`. Only a weave can tell.
  *
  * It looks on every IPv4 network the computer is on, and follows it to another. After a change of Wi-Fi it can
- * take twenty seconds to be found again. Links that broke are dialled again by the loom.
+ * take twenty seconds to be found again. The loom then redials whoever it was connected to, and the session
+ * comes back, now and then only after some more tries.
  *
  * **Close the loom when you are done with it**, after the seam. Its threads and sockets go within seconds, once
  * the peers have been told goodbye. A loom that is only dropped keeps them, and an open seam keeps the process
@@ -55,6 +56,8 @@ private const val SOCKET_THREAD_COUNT = 2
  * @param selfId this peer's stable identity; defaults to a fresh random one per loom.
  * @param policy inbound delivery policy for each woven seam.
  * @param weaveTimeout how long [NwLoom.weave] waits for the first peer before failing.
+ * @param wovenPathGrace how long a connection is kept once this computer has lost the address it runs on. It
+ *   works again if the address comes back in time.
  * @sample us.tractat.kuilt.nw.sockets.samples.meetIPhonesFromADesktop
  */
 public fun desktopNwLoom(
@@ -63,12 +66,14 @@ public fun desktopNwLoom(
     selfId: PeerId = freshPeerId(),
     policy: DeliveryPolicy = DeliveryPolicy.Reliable,
     weaveTimeout: Duration = NwLoom.DEFAULT_WEAVE_TIMEOUT,
+    wovenPathGrace: Duration = NwLoom.DEFAULT_WOVEN_PATH_GRACE,
 ): NwLoom = desktopNwLoom(
     serviceType = serviceType,
     roomKey = roomKey,
     selfId = selfId,
     policy = policy,
     weaveTimeout = weaveTimeout,
+    wovenPathGrace = wovenPathGrace,
     discovery = mdnsDiscovery(),
     // Every address there is, so that a change of network needs no new port.
     listenAddress = InetSocketAddress(0).address,
@@ -81,6 +86,7 @@ internal fun desktopNwLoom(
     selfId: PeerId,
     policy: DeliveryPolicy,
     weaveTimeout: Duration,
+    wovenPathGrace: Duration,
     discovery: PeerDiscovery,
     listenAddress: InetAddress,
 ): NwLoom {
@@ -100,6 +106,7 @@ internal fun desktopNwLoom(
         selfId = selfId,
         policy = policy,
         weaveTimeout = weaveTimeout,
+        wovenPathGrace = wovenPathGrace,
     )
     // It now waits for nothing but the binding, whose own work ends once the loom is closed and the goodbyes are said.
     work.complete()

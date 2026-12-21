@@ -35,7 +35,7 @@ class DesktopNwFabricTest {
     private val network = InMemoryNetwork(withdrawal = 200.milliseconds)
 
     private fun loom(name: String): NwLoom = desktopNwLoom(
-        SERVICE_TYPE, ROOM_KEY, PeerId(name), DeliveryPolicy.Reliable, weaveTimeout = 30.seconds, network, InetAddress.getLoopbackAddress(),
+        SERVICE_TYPE, ROOM_KEY, PeerId(name), DeliveryPolicy.Reliable, weaveTimeout = 30.seconds, NwLoom.DEFAULT_WOVEN_PATH_GRACE, network, InetAddress.getLoopbackAddress(),
     )
 
     private fun socketThreads(): Set<Thread> = Thread.getAllStackTraces().keys.filter { it.name.startsWith(SOCKET_THREADS) }.toSet()

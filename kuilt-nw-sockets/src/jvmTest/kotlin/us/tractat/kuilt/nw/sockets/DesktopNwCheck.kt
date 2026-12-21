@@ -18,13 +18,13 @@ import kotlin.time.TimeSource
  * For a person at a Windows or Linux computer with an iPhone on the same Wi-Fi: weave with it, and say
  * everything that happens. `./gradlew :kuilt-nw-sockets:desktopCheck` puts it in a folder to copy across.
  *
- * Its arguments are the service type, the room key and, if you like, the peer id. It runs until Enter is
- * pressed, or for as many seconds as `-Dseconds=` says, and then closes the loom and says what is left.
+ * It runs until Enter is pressed, or for as many seconds as it is told to, and then closes the loom and says
+ * what is left.
  */
 fun main(args: Array<String>) {
     System.setProperty("kotlin-logging-to-jul", "true") // kuilt's own warnings, with no logging library to set up
-    if (args.size !in 2..3) {
-        println("usage: DesktopNwCheck <service type> <room key> [peer id]")
+    if (args.size !in 2..4) {
+        println("usage: DesktopNwCheck <service type> <room key> [peer id] [seconds to run]")
         exitProcess(2)
     }
     val (serviceType, roomKey) = args
@@ -54,7 +54,7 @@ fun main(args: Array<String>) {
                 seam.close()
             }
         }
-        untilToldToStop()
+        args.getOrNull(3)?.let { delay(it.toInt().seconds) } ?: withContext(Dispatchers.IO) { readlnOrNull() }
         say("closing")
         watching.cancel()
         watching.join()
@@ -64,9 +64,4 @@ fun main(args: Array<String>) {
     val patience = TimeSource.Monotonic.markNow()
     while (mine().isNotEmpty() && patience.elapsedNow() < 20.seconds) Thread.sleep(100)
     say("closed; threads left: ${mine().map { it.name }}")
-}
-
-private suspend fun untilToldToStop() {
-    val seconds = System.getProperty("seconds")?.toInt()
-    if (seconds != null) delay(seconds.seconds) else withContext(Dispatchers.IO) { readlnOrNull() }
 }

@@ -1,18 +1,53 @@
 # Module kuilt-nw-sockets
 
-An encrypted link over ordinary sockets that Apple's Network.framework accepts, for the JVM and
-Android.
+Puts a Windows or Linux desktop in the same room as the iPhones on its Wi-Fi.
 
 `:kuilt-nw` lets nearby devices find each other and connect directly, but only where Apple's
-Network.framework exists. What that framework puts on the network is standard: TCP, and TLS 1.2 with a
-key both sides already hold. This module speaks the same thing from Android, Windows or Linux.
+Network.framework exists. What that framework puts on the network is standard: Bonjour to be found, TCP,
+and TLS 1.2 with a key both sides already hold. This module speaks the same thing without it.
 
-**There is nothing here for an app to call yet.** Everything is `internal`. An `NwLoom` runs over these
-sockets and shares a session with one over Network.framework. But nothing here can find a peer: that part
-is plugged in from outside, and only the tests have one so far.
+## What an app calls
 
-## What it provides
+On the JVM:
 
+- `desktopNwLoom(serviceType, roomKey)` is the loom, as `appleNwLoom` is on Apple's devices. Peers with the
+  same service type and room key end up in one session.
+- `desktopNwDiscoverySource(serviceType)` only lists who is nearby. It needs no room key, and nobody sees you.
+
+On a Mac use `appleNwLoom` from `:kuilt-nw` instead. It also reaches phones that are not on the Mac's Wi-Fi.
+
+**Android has nothing to call yet.** The sockets work there, but nothing on Android can find a peer.
+
+## What it needs from the network
+
+- **One local network that passes multicast.** Phones find each other over radio alone. A desktop has to be on
+  the same Wi-Fi. Guest networks often keep their devices apart.
+- **A firewall that lets the app receive.** UDP port 5353 is how peers are found. A TCP port the system picks
+  is how they connect.
+- **IPv4.** Peers are looked for on every IPv4 network the computer has. IPv6 addresses found that way are
+  dialled as well.
+
+When one of these is missing nothing reports an error: nobody is found. So `availability()` answers
+`Unknown` and says why. It never answers `Available`.
+
+## How peers are found
+
+- **Every network counts as one.** A laptop can be on Wi-Fi and a cable at once, and have container networks
+  besides. A peer seen on two is one peer, with the addresses of both. It is lost when the last one loses it.
+- **Changing networks is noticed within seconds.** The computer is advertised and listed again in about 20
+  seconds. A session it was in comes back by itself, but [can take longer](https://github.com/tractat-us/kuilt/issues/4372).
+- **A taken name is altered.** If somebody on the network already has this peer's name, it is published as
+  `name (2)`. That is logged and does no harm: peers know each other by an id beside the name.
+- **What strangers see** is the service type, the peer's id, its addresses and its port. The room key is never
+  published, nor is anything made from it.
+- **A killed process stays listed**, for up to an hour, on devices that had seen it. Closing the loom says
+  goodbye first.
+
+## Inside
+
+Everything else is `internal`.
+
+- `MdnsDiscovery` does the finding, with one JmDNS for each network.
 - `socketNwLoom` builds an `NwLoom` over sockets. Framing, membership and redialling are `:kuilt-nw`'s own.
 - `SocketNwApi` is the binding under it: listening, dialling, sending and receiving, as `NwApi` asks.
 - `PeerDiscovery` is where peer finding plugs in. It publishes a name, a port and a peer id, and reports who
@@ -50,6 +85,7 @@ is plugged in from outside, and only the tests have one so far.
 - **Bytes that fail their check end the link.** What arrived intact before them is delivered first, and
   every later `receive` throws.
 - **A vanished peer is not noticed.** The link stays open until a send fails. Liveness belongs above it.
+  What is noticed is this computer leaving the network the link runs on.
 
 ## Why a separate module
 
@@ -60,6 +96,21 @@ does not depend on this module.
 BouncyCastle's three jars each contain `META-INF/versions/9/OSGI-INF/MANIFEST.MF`. An Android app may
 need to exclude that path under `packaging.resources` for its build to merge them.
 
+## Trying it beside an iPhone
+
+`./gradlew :kuilt-nw-sockets:desktopCheck` fills `kuilt-nw-sockets/build/desktop-check` with everything a
+computer with Java 17 or later needs. Copy the folder there and run this beside it, with the service type and
+room key the phone's app uses:
+
+```
+java -cp "desktop-check/*" us.tractat.kuilt.nw.sockets.DesktopNwCheckKt _kuilt._tcp room-code
+```
+
+It lists the networks it looks on, whoever is nearby, and what happens to the session. Enter ends it.
+
+`-Pmdns.multicast.tests=true` runs `DesktopBonjourTest`, which meets Apple's own loom on one Mac. macOS has to
+allow the app that starts Gradle to use the local network.
+
 ## Targets
 
-JVM and Android.
+JVM and Android. Finding peers is on the JVM only.
