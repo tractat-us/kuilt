@@ -250,8 +250,9 @@ private val seamMonotonicMillis: () -> Long = kotlin.time.TimeSource.Monotonic.m
  *   Production default [DEFAULT_INBOUND_SILENCE_PROBE]; tests inject a small value and drive it with
  *   `advanceTimeBy`.
  * @param drainBound how long a deduplicated loser is drained before the seam gives up on the remote's
- *   `GOODBYE` and disconnects it anyway (#2425). A **zombie-link backstop**, never the mechanism: the
- *   healthy path terminates in-band on the goodbye, milliseconds after the swap, with no timer involved.
+ *   `GOODBYE` and disconnects it anyway (#2425). A **zombie-link backstop**, never the mechanism: on
+ *   a healthy link the remote's frames are released by its goodbye, milliseconds after the swap, with no
+ *   timer involved. It also disposes of the link where a binding is slow to report the remote's close (#4363).
  *   Production default [DEFAULT_DRAIN_BOUND]; tests inject a small value and drive it with `advanceTimeBy`.
  *   Injected via [scope]'s (test) dispatcher, so it advances under virtual time.
  * @param orderingHoldCapacity how many winner-link frames the per-peer ordering hold will buffer for a
@@ -382,11 +383,15 @@ internal class NwSeam(
 
         /**
          * The link closed under the drain — a close event, a `Closed` state, a send failure, a refused frame.
-         * Routine at the end that said goodbye second: the far end closes the link on reading it (#4369).
+         * Routine at the end that said goodbye second: the far end closes the link on reading that (#4369).
          */
         LinkLoss("error"),
 
-        /** [drainBound] expired with no goodbye and no close: a zombie link, backstopped. */
+        /**
+         * [drainBound] expired first. A zombie link, or one whose close the binding was slow to report: Apple's
+         * can take longer than [DEFAULT_DRAIN_BOUND] to notice that the far end closed (#4363). In that second
+         * case the far end's goodbye has already released the ordering hold, so only the socket has waited.
+         */
         Bound("bound"),
     }
 
