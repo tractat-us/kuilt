@@ -34,16 +34,6 @@ class JmdnsResponderTest {
     }
 
     @Test
-    fun aServiceReadsAsThePeerThatPublishedIt() {
-        assertEquals(FoundPeer("desktop", "desktop-id", emptyList()), serviceFor(us).foundOn(wifi))
-    }
-
-    @Test
-    fun aServiceWithoutAnIdHasNone() {
-        assertEquals(null, serviceFor(us.copy(peerId = "")).foundOn(wifi).peerId)
-    }
-
-    @Test
     fun addressesComeLikeliestFirstAndLinkLocalOnesKnowTheirInterface() {
         val linkLocal = InetAddress.getByName("fe80::1")
         val dialled = addressesOn(wifi, listOf(linkLocal, InetAddress.getByName("2001:db8::1"), InetAddress.getByName("192.168.1.30")), 7000)
@@ -51,6 +41,18 @@ class JmdnsResponderTest {
             { assertEquals(listOf("192.168.1.30", "2001:db8:0:0:0:0:0:1", "fe80:0:0:0:0:0:0:1%3"), dialled.map { it.address.hostAddress }) },
             { assertEquals(wifi.index, (dialled.last().address as Inet6Address).scopeId) },
             { assertTrue(dialled.all { it.port == 7000 }) },
+        )
+    }
+
+    /** Anybody can announce addresses for somebody else's name. */
+    @Test
+    fun madeUpAddressesDoNotPushOutOneOnThisNetwork() {
+        val madeUp = (1..200).map { InetAddress.getByName("10.9.9.$it") }
+        val real = InetAddress.getByName("192.168.1.30")
+        val dialled = addressesOn(wifi, madeUp + real, 7000).map { it.address }
+        assertAll(
+            { assertEquals(real, dialled.first()) },
+            { assertEquals(ADDRESSES_OF_A_KIND, dialled.size) },
         )
     }
 }

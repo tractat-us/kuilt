@@ -164,6 +164,13 @@ class SocketNwApiTest {
         assertFalse(isOnThisMachine(InetAddress.getByName("192.0.2.1"))) // set aside for examples, so nobody has it
     }
 
+    /** A socket and the list of interfaces may name different interfaces for one IPv6 address. */
+    @Test
+    fun anAddressIsOursWhateverInterfaceItNames() {
+        val loopback = InetAddress.getByName("::1").address
+        assertTrue(isOnThisMachine(Inet6Address.getByAddress(null, loopback, 4321)))
+    }
+
     @Test
     fun bytesCrossBothWaysAndAHangUpEndsBothSidesWithNoReason() = onLoopback {
         withAPair { host, atHost, guest, atGuest ->

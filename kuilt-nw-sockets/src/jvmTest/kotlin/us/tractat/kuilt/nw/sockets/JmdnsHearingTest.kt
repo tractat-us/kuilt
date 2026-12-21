@@ -13,16 +13,24 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
+import us.tractat.kuilt.test.assertAll
 import java.net.InetAddress
+import java.net.InetSocketAddress
 import java.net.NetworkInterface
 import java.util.concurrent.CopyOnWriteArrayList
 import javax.jmdns.impl.Announcement
+import javax.jmdns.impl.DNSRecord
 import javax.jmdns.impl.malformedAddress
 import javax.jmdns.impl.multicastOnLoopback
+import javax.jmdns.impl.stopListeningAtTheNextRecord
 import javax.jmdns.impl.takeIn
 import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
+import kotlin.time.measureTime
 
 /**
  * What a browse makes of what the real JmDNS hears. JmDNS runs on loopback, where nobody else is, and is handed
@@ -102,5 +110,77 @@ class JmdnsHearingTest {
                 }
             }
         }
+    }
+
+    /** Its name is remembered for over an hour after the rest has run out. */
+    @Test
+    fun aPeerThatLeftDoesNotComeBackByItself() = browsing { seen ->
+        current.dns.takeIn(phone(lasting = 2).everything)
+        seen.awaitPort(7000, "it is listed")
+        withTimeoutSaying("it is lost") { seen.receiveAsFlow().first { it is PeerSighting.Lost } }
+        current.askAgain(SERVICE_TYPE)
+        delay(4.seconds)
+        assertEquals(null, seen.tryReceive().getOrNull())
+    }
+
+    @Test
+    fun aPeerIsHeldBackUntilItsIdArrives() = browsing { seen ->
+        val phone = phone()
+        current.dns.takeIn(phone.everything - phone.text)
+        delay(HEARING_CHECK * 4)
+        val beforehand = seen.tryReceive().getOrNull()
+        current.dns.takeIn(listOf(phone.text))
+        assertAll(
+            { assertEquals(null, beforehand) },
+            { assertEquals(PeerSighting.Found(FoundPeer("phone", "phone", listOf(InetSocketAddress("192.168.1.30", 7000)))), runBlocking { seen.receive() }) },
+        )
+    }
+
+    @Test
+    fun aNameMayHoldCapitalsAndDots() {
+        assertEquals(listOf("Ann's No. 1"), hearing(Announcement("Ann's No. 1", SERVICE_TYPE, 7000, listOf("192.168.1.30"), id = "ann").everything).map { it.name })
+    }
+
+    /** Anybody can announce it for somebody else's name. */
+    @Test
+    fun aMalformedAddressDoesNotHideTheOthers() {
+        assertEquals(
+            listOf(InetSocketAddress("192.168.1.30", 7000)),
+            hearing(phone().everything + malformedAddress("phone-host.local.")).single().addresses,
+        )
+    }
+
+    private fun hearing(records: List<DNSRecord>): List<FoundPeer> = JmdnsResponder(loopback).use { responder ->
+        responder.dns.takeIn(records)
+        responder.heard(SERVICE_TYPE)
+    }
+
+    /** Asking about each takes a fifth of a second, and nothing else is done meanwhile, closing included. */
+    @Test
+    fun hundredsOfMadeUpNamesAreNotAllAskedAboutAtOnce() = JmdnsResponder(loopback).use { responder ->
+        responder.watch(SERVICE_TYPE)
+        responder.dns.takeIn((1..300).map { Announcement("nobody-$it", SERVICE_TYPE, 7000, emptyList()).pointer })
+        val taken = measureTime { responder.askAgain(SERVICE_TYPE) }
+        assertTrue(taken < 20.seconds, "took $taken, and all of them would take a minute")
+    }
+
+    @Test
+    fun oneThatNoLongerListensIsNotWorking() = JmdnsResponder(loopback).use { responder ->
+        val before = responder.dns.hasAllItsThreads
+        responder.dns.stopListeningAtTheNextRecord()
+        multicastOnLoopback(phone().everything)
+        val givenUp = System.nanoTime() + 10.seconds.inWholeNanoseconds
+        while (responder.dns.hasAllItsThreads && System.nanoTime() < givenUp) Thread.sleep(20)
+        assertAll(
+            { assertTrue(before, "the rig: they were found, and were running") },
+            { assertFalse(responder.dns.hasAllItsThreads) },
+            { assertFalse(responder.isWorking) },
+        )
+    }
+
+    private fun <T> JmdnsResponder.use(body: (JmdnsResponder) -> T): T = try {
+        body(this)
+    } finally {
+        close()
     }
 }

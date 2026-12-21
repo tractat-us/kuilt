@@ -66,3 +66,12 @@ internal fun multicastOnLoopback(records: List<DNSRecord>) {
         it.send(ByteBuffer.wrap(message.data()), InetSocketAddress(InetAddress.getByName(DNSConstants.MDNS_GROUP), DNSConstants.MDNS_PORT))
     }
 }
+
+/**
+ * Ends the thread that listens as soon as it hears a record. By an [Error], because the exceptions a packet can
+ * cause are caught before they get that far.
+ */
+internal fun JmDNSImpl.stopListeningAtTheNextRecord() {
+    val listener = DNSListener { _, _, _ -> throw NotImplementedError("the listening thread ends here, on purpose") }
+    addListener(listener, null)
+}

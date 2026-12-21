@@ -19,7 +19,12 @@ internal data class LocalNetwork(val device: String, val index: Int, val address
      * a docked laptop's cable and Wi-Fi are. Self-assigned addresses are on one subnet everywhere, so they say
      * nothing.
      */
-    val link: Any get() = if (address.isLinkLocalAddress) device else BigInteger(1, address.address).shiftRight(32 - prefixLength) to prefixLength
+    val link: Any get() = if (address.isLinkLocalAddress) device else networkPart(address) to prefixLength
+
+    /** Whether [other] could be on this network, going by its number. */
+    operator fun contains(other: Inet4Address): Boolean = networkPart(other) == networkPart(address)
+
+    private fun networkPart(of: Inet4Address): BigInteger = BigInteger(1, of.address).shiftRight(32 - prefixLength)
 
     companion object {
         /**
@@ -55,7 +60,8 @@ internal data class LocalNetwork(val device: String, val index: Int, val address
 
 /**
  * One network for each link. A name advertised twice on one link collides with itself, and one of the two is
- * renamed. Those in [current] win, so that plugging in a cable does not disturb what already works.
+ * renamed. One that works is not given up for another: those in [failed], the latest last, are the last choice, and
+ * those in [current] win over the rest, so that plugging in a cable does not disturb what already works.
  */
-internal fun List<LocalNetwork>.onePerLink(current: Set<LocalNetwork>): List<LocalNetwork> =
-    sortedBy { it !in current }.distinctBy { it.link }
+internal fun List<LocalNetwork>.onePerLink(current: Set<LocalNetwork>, failed: List<LocalNetwork>): List<LocalNetwork> =
+    sortedWith(compareBy({ failed.indexOf(it) }, { it !in current })).distinctBy { it.link }

@@ -42,6 +42,12 @@ When one of these is missing nothing reports an error: nobody is found. So `avai
   published, nor is anything made from it.
 - **A killed process stays listed**, for up to an hour, on devices that had seen it. Closing the loom says
   goodbye first.
+- **A phone that falls silent** stays listed here for up to two minutes. One that comes back, or comes back on
+  another port, is seen within a second of saying so.
+- **Strangers can get in the way.** Anybody on the network can announce anything under any name. A record that
+  makes no sense is skipped. Made-up names are asked about eight at a time, and at most four addresses of each
+  kind are kept for one peer. Somebody determined can still fill the list with names, delay a real peer, or
+  claim its name. They cannot join without the room key.
 
 ## Inside
 

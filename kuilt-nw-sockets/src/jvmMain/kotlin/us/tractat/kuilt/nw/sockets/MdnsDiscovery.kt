@@ -2,9 +2,9 @@ package us.tractat.kuilt.nw.sockets
 
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
-import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
@@ -30,6 +30,9 @@ internal val NETWORK_CHECK = 3.seconds
 internal val AFTER_FAILURE = 5.seconds
 
 internal val NAME_CHECK = 250.milliseconds
+
+/** How long a change in who is nearby can go unnoticed. It only reads memory, so it does not slow down. */
+internal val HEARING_CHECK = 500.milliseconds
 
 private val FIRST_ASK_AGAIN = 5.seconds
 private val SLOWEST_ASK_AGAIN = 60.seconds
@@ -82,48 +85,67 @@ internal class MdnsDiscovery(
             .collect { send(it) }
     }
 
+    /**
+     * Compares what every network has now with what was last said, over and over. JmDNS also announces changes,
+     * but not all of them: nothing about a peer that comes back after a silence, nor about one that comes back on
+     * another port. Whatever is missed here is put right half a second later.
+     */
     override fun browse(serviceType: String): Flow<PeerSighting> = channelFlow {
-        val reports = Channel<Report>(Channel.UNLIMITED)
+        val heard = MutableStateFlow(emptyMap<LocalNetwork, List<FoundPeer>>())
         launch {
-            onEveryNetwork { _, responder ->
-                val listening = Listening()
-                reports.trySend(Report.Began(listening))
+            onEveryNetwork { network, responder ->
                 try {
-                    mayBlock { responder.watch(serviceType) { reports.trySend(Report.Sighted(listening, it)) } }
-                    var pause = FIRST_ASK_AGAIN
+                    mayBlock { responder.watch(serviceType) }
+                    launch { askEverMoreSlowly(serviceType, responder) }
                     while (true) {
-                        delay(pause)
-                        mayBlock { responder.askAgain(serviceType) }
-                        pause = (pause * 2).coerceAtMost(SLOWEST_ASK_AGAIN)
+                        val now = responder.heard(serviceType)
+                        heard.update { it + (network to now) }
+                        delay(HEARING_CHECK)
                     }
                 } finally {
-                    reports.trySend(Report.Ended(listening))
+                    heard.update { it - network }
                 }
             }
         }
-        val merged = MergedSightings()
-        for (report in reports) merged.take(report).forEach { send(it) }
+        var known = emptyMap<String, FoundPeer>()
+        heard.collect { byNetwork ->
+            val now = merged(byNetwork.values)
+            changes(known, now).forEach { send(it) }
+            known = now
+        }
+    }
+
+    private suspend fun askEverMoreSlowly(serviceType: String, responder: MdnsResponder) {
+        var pause = FIRST_ASK_AGAIN
+        while (true) {
+            delay(pause)
+            mayBlock { responder.askAgain(serviceType) }
+            pause = (pause * 2).coerceAtMost(SLOWEST_ASK_AGAIN)
+        }
     }
 
     /** Runs [work] on each network for as long as this machine is on it. Ends only by being cancelled. */
-    private suspend fun onEveryNetwork(work: suspend (LocalNetwork, MdnsResponder) -> Unit): Unit = coroutineScope {
+    private suspend fun onEveryNetwork(work: suspend CoroutineScope.(LocalNetwork, MdnsResponder) -> Unit): Unit = coroutineScope {
         val running = LinkedHashMap<LocalNetwork, Job>()
+        val failed = FailedNetworks()
         while (true) {
             running.values.removeAll { it.isCompleted }
             val here = mayBlock(networks)
-            val wanted = here.onePerLink(current = running.filterValues { it.isActive }.keys)
+            val wanted = here.onePerLink(current = running.filterValues { it.isActive }.keys, failed = failed.latestLast)
             running.filterKeys { it !in wanted }.values.forEach { it.cancel() }
             // One still closing on the same interface would take the new one's name for a rival, so that goes first.
             val busy = running.keys.map { it.device }
-            wanted.filter { it.device !in busy }.forEach { running[it] = launch { onNetwork(it, work) } }
+            wanted.filter { it.device !in busy }.forEach { running[it] = launch { onNetwork(it, failed, work) } }
             delay(NETWORK_CHECK)
         }
     }
 
-    private suspend fun onNetwork(network: LocalNetwork, work: suspend (LocalNetwork, MdnsResponder) -> Unit) {
+    /** Whatever ends the work here, the network is left alone for a while, so a failure that recurs costs little. */
+    private suspend fun onNetwork(network: LocalNetwork, failed: FailedNetworks, work: suspend CoroutineScope.(LocalNetwork, MdnsResponder) -> Unit) {
         val where = "device=${network.device} address=${network.address.hostAddress}/${network.prefixLength}"
         try {
             serve(network) { responder ->
+                failed.forget(network)
                 log.info { "nw.mdns.joined $where" }
                 work(network, responder)
             }
@@ -132,11 +154,12 @@ internal class MdnsDiscovery(
             currentCoroutineContext().ensureActive()
             log.warn(failure) { "nw.mdns.failed $where retryIn=$AFTER_FAILURE" }
         }
+        failed.add(network)
         delay(AFTER_FAILURE)
     }
 
     /** Runs [work] with a responder until that breaks down, and does not finish until it is closed. */
-    private suspend fun serve(network: LocalNetwork, work: suspend (MdnsResponder) -> Unit) {
+    private suspend fun serve(network: LocalNetwork, work: suspend CoroutineScope.(MdnsResponder) -> Unit) {
         // Cancelled while opening, it would otherwise open a responder and lose it.
         val responder = withContext(NonCancellable) { mayBlock { open(network) } }
         try {
@@ -151,4 +174,13 @@ internal class MdnsDiscovery(
     }
 
     private suspend fun <T> mayBlock(body: () -> T): T = withContext(blocking) { body() }
+}
+
+/** The networks that have failed since they last worked. */
+private class FailedNetworks {
+    private val networks = MutableStateFlow(emptyList<LocalNetwork>())
+    val latestLast: List<LocalNetwork> get() = networks.value
+
+    fun add(network: LocalNetwork): Unit = networks.update { it - network + network }
+    fun forget(network: LocalNetwork): Unit = networks.update { it - network }
 }

@@ -51,8 +51,11 @@ class MdnsDiscoveryTest {
         val seen = collecting(discovery.browse(SERVICE_TYPE))
         settle()
         mdns.on(wifi).hears(found("phone", "192.168.1.30"))
+        settle()
         mdns.on(cable).hears(found("phone", "10.0.0.30"))
+        settle()
         mdns.on(wifi).hears(PeerSighting.Lost("phone"))
+        settle()
         mdns.on(cable).hears(PeerSighting.Lost("phone"))
         settle()
         assertEquals(
@@ -167,6 +170,7 @@ class MdnsDiscoveryTest {
         settle()
         val broken = mdns.on(wifi)
         broken.hears(found("phone", "192.168.1.30"))
+        settle()
         broken.isWorking = false
         settle(NETWORK_CHECK * 2 + AFTER_FAILURE + 1.seconds)
         mdns.on(wifi).hears(found("phone", "192.168.1.30"))
@@ -179,13 +183,39 @@ class MdnsDiscoveryTest {
 
     @Test
     fun aNetworkThatCannotBeUsedIsTriedAgain() = runTest {
-        mdns.refuses = true
+        mdns.refusing = setOf(wifi, cable)
         collecting(discovery.advertise(us))
         settle()
         assertEquals(emptyList(), mdns.opened)
-        mdns.refuses = false
+        mdns.refusing = emptySet()
         settle(AFTER_FAILURE + NETWORK_CHECK + 1.seconds)
         assertEquals(setOf(wifi, cable), mdns.opened.map { it.network }.toSet())
+    }
+
+    /** Somebody on the network may be able to break one at will. That must not keep this machine busy. */
+    @Test
+    fun oneThatKeepsBreakingIsNotReplacedInAHurry() = runTest {
+        mdns.here = listOf(wifi)
+        mdns.breaksAtOnce = true
+        collecting(discovery.browse(SERVICE_TYPE))
+        settle(60.seconds)
+        assertTrue(mdns.opened.size in 3..(60.seconds / AFTER_FAILURE).toInt() + 1, "opened ${mdns.opened.size} times in a minute")
+    }
+
+    @Test
+    fun anInterfaceThatFailsGivesWayToAnotherOnTheSameSubnet() = runTest {
+        val dock = network("eth1", index = 7, "192.168.1.77")
+        mdns.here = listOf(wifi, dock)
+        mdns.refusing = setOf(wifi)
+        collecting(discovery.browse(SERVICE_TYPE))
+        settle(NETWORK_CHECK * 2)
+        val inPlace = mdns.opened.map { it.network }
+        mdns.refusing = emptySet()
+        settle(60.seconds)
+        assertAll(
+            { assertEquals(listOf(dock), inPlace) },
+            { assertEquals(listOf(dock), mdns.opened.map { it.network }, "and what works is not given up again") },
+        )
     }
 
     @Test

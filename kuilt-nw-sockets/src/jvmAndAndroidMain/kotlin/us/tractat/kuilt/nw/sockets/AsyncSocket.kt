@@ -118,9 +118,16 @@ private class ResumeOnCompletion<T>(
     }
 }
 
-/** Whether this machine still has [address]. `true` if it cannot say, since the answer `false` costs a connection. */
+/**
+ * Whether this machine still has [address]. `true` if it cannot say, since the answer `false` costs a connection.
+ *
+ * By its bytes alone. An IPv6 address also names an interface, and Java compares that too, though a socket and the
+ * list of interfaces need not agree on it.
+ */
 internal fun isOnThisMachine(address: InetAddress): Boolean = try {
-    NetworkInterface.getByInetAddress(address)?.isUp ?: false
+    NetworkInterface.getNetworkInterfaces()?.asSequence()?.any { device ->
+        device.inetAddresses.asSequence().any { it.address.contentEquals(address.address) } && device.isUp
+    } ?: true
 } catch (_: SocketException) {
     true
 }

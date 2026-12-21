@@ -15,15 +15,21 @@ import kotlin.time.Duration
 internal class FakeMdns(vararg networks: LocalNetwork) {
     var here: List<LocalNetwork> = networks.toList()
 
-    /** While set, opening a responder fails. */
-    var refuses: Boolean = false
+    /** Opening a responder on one of these fails. */
+    var refusing: Set<LocalNetwork> = emptySet()
+
+    /** While set, a responder no sooner opens than it breaks. */
+    var breaksAtOnce: Boolean = false
     val opened = mutableListOf<FakeResponder>()
 
     fun open(network: LocalNetwork): MdnsResponder {
-        if (refuses) throw IOException("port taken")
+        if (network in refusing) throw IOException("port taken")
         // What JmDNS cannot take: a second one on an interface would contest the name the first still holds.
         check(opened.none { it.network.device == network.device && !it.isClosed }) { "opened ${network.device} twice" }
-        return FakeResponder(network).also { opened += it }
+        return FakeResponder(network).also {
+            it.isWorking = !breaksAtOnce
+            opened += it
+        }
     }
 
     /** The one running on [network]. */
@@ -33,7 +39,8 @@ internal class FakeMdns(vararg networks: LocalNetwork) {
 }
 
 internal class FakeResponder(val network: LocalNetwork) : MdnsResponder {
-    private var tell: ((PeerSighting) -> Unit)? = null
+    private var watched: String? = null
+    private val nearby = LinkedHashMap<String, FoundPeer>()
     var published: Advertisement? = null
         private set
     var timesAsked: Int = 0
@@ -48,9 +55,14 @@ internal class FakeResponder(val network: LocalNetwork) : MdnsResponder {
         published = advertisement
     }
 
-    override fun watch(serviceType: String, onSighting: (PeerSighting) -> Unit) {
-        check(tell == null) { "watched twice" }
-        tell = onSighting
+    override fun watch(serviceType: String) {
+        check(watched == null) { "watched twice" }
+        watched = serviceType
+    }
+
+    override fun heard(serviceType: String): List<FoundPeer> {
+        check(serviceType == watched) { "nobody is looking for $serviceType" }
+        return nearby.values.toList()
     }
 
     override fun askAgain(serviceType: String) {
@@ -62,7 +74,12 @@ internal class FakeResponder(val network: LocalNetwork) : MdnsResponder {
     }
 
     /** Works after [close] too, as a JmDNS thread that was already running does. */
-    fun hears(sighting: PeerSighting): Unit = checkNotNull(tell) { "nobody is watching" }(sighting)
+    fun hears(sighting: PeerSighting) {
+        when (sighting) {
+            is PeerSighting.Found -> nearby[sighting.peer.name] = sighting.peer
+            is PeerSighting.Lost -> nearby -= sighting.name
+        }
+    }
 }
 
 /** Runs what may block, taking [each] over every call of it, on the clock of [scope]. */
