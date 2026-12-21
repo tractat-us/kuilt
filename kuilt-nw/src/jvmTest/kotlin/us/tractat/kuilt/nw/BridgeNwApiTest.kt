@@ -1,11 +1,18 @@
 package us.tractat.kuilt.nw
 
+import com.sun.jna.Pointer
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.job
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runTest
 import us.tractat.kuilt.core.FabricAvailability
+import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.test.assertAll
+import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -66,6 +73,34 @@ class BridgeNwApiTest {
         assertFailsWith<NwSendFailedException> {
             host.send(NwConnectionId("dead"), byteArrayOf(9))
         }
+    }
+
+    /** Every call here hops through `withContext`, which refuses a caller already cancelled (#4378). */
+    @Test
+    fun aSeamClosedByACancelledCallerStillStopsBothRoles() = runTest {
+        val stops = mutableListOf<String>()
+        val watched = object : NwNativeLib by FakeNwNativeLib() {
+            override fun nw_stop_listening(handle: Pointer?): Int = 0.also { stops += "listening" }
+            override fun nw_stop_browsing(handle: Pointer?): Int = 0.also { stops += "browsing" }
+        }
+        val api = BridgeNwApi(watched, FakeNwNativeLib.HOST, StandardTestDispatcher(testScheduler))
+        val seam = NwSeam(PeerId("us"), api, CoroutineScope(coroutineContext + SupervisorJob()), Random(0))
+        var cancelledBeforeClosing = false
+
+        launch {
+            coroutineContext.job.cancel()
+            cancelledBeforeClosing = !coroutineContext.job.isActive
+            seam.close()
+        }.join()
+        testScheduler.runCurrent()
+        val tornDown = seam.tornDown.isCompleted
+        api.close()
+
+        assertAll(
+            { assertTrue(cancelledBeforeClosing, "rig: the closer was already cancelled") },
+            { assertTrue(tornDown, "rig: the seam said it was done with the bridge") },
+            { assertEquals(listOf("listening", "browsing"), stops) },
+        )
     }
 
     @Test
