@@ -27,7 +27,7 @@ internal class PskClient(crypto: TlsCrypto, material: NwPskMaterial) :
     override fun getSupportedCipherSuites(): IntArray = ONLY_SUITE.copyOf()
 }
 
-internal class PskServer(crypto: TlsCrypto, material: NwPskMaterial) :
+internal open class PskServer(crypto: TlsCrypto, material: NwPskMaterial) :
     PSKTlsServer(crypto, OneIdentity(material)) {
     override fun getSupportedVersions(): Array<ProtocolVersion> = ProtocolVersion.TLSv12.only()
     override fun getSupportedCipherSuites(): IntArray = ONLY_SUITE.copyOf()
