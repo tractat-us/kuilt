@@ -144,6 +144,8 @@ kotlin {
             implementation(libs.kotlin.testJunit)
             implementation(libs.kotlinx.coroutines.test)
             implementation(libs.logback)
+            // NwLinkOrderLincheckTest: Lincheck runs NwLinkOrder through its interleavings (#4369).
+            implementation(libs.lincheck)
         }
         // kotlin-logging needs an SLF4J backend on the Android unit-test variant too — otherwise the
         // first actual logger USE (now on the happy path, not just error paths) throws
