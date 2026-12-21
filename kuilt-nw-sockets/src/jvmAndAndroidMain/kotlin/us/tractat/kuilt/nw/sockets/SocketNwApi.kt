@@ -92,6 +92,7 @@ internal class SocketNwApi(
     scope: CoroutineScope,
     private val dialHeadStart: Duration = 250.milliseconds,
     private val dialTimeout: Duration = 10.seconds,
+    private val withdrawalTimeout: Duration = 5.seconds,
 ) : NwApi, AutoCloseable {
 
     private val work = SupervisorJob(scope.coroutineContext.job)

@@ -1,8 +1,10 @@
 package us.tractat.kuilt.nw.sockets
 
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.buffer
 import kotlinx.coroutines.flow.callbackFlow
@@ -10,15 +12,19 @@ import kotlinx.coroutines.flow.filterIsInstance
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.withContext
 import java.net.InetAddress
 import java.net.InetSocketAddress
+import kotlin.time.Duration
 
 /**
  * Every peer on one imaginary network, in memory. The peers and their ports are real, so what is found here
  * can be dialled. It behaves as Bonjour does: whoever comes second to a name is renamed, and a newcomer hears
  * about everyone already there.
+ *
+ * @param withdrawal how long a name stays taken after its advertiser is told to stop.
  */
-internal class InMemoryNetwork : PeerDiscovery {
+internal class InMemoryNetwork(private val withdrawal: Duration = Duration.ZERO) : PeerDiscovery {
     private class Listed(val serviceType: String, val peer: FoundPeer)
     private class Browser(val serviceType: String, val tell: (PeerSighting) -> Unit)
 
@@ -43,6 +49,7 @@ internal class InMemoryNetwork : PeerDiscovery {
             emit(name)
             awaitCancellation()
         } finally {
+            withContext(NonCancellable) { delay(withdrawal) }
             unlist(name)
         }
     }

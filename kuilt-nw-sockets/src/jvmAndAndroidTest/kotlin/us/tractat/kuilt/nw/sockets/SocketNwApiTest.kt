@@ -9,13 +9,16 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.job
 import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import us.tractat.kuilt.nw.NwConnState
 import us.tractat.kuilt.nw.NwConnectionId
@@ -24,8 +27,11 @@ import us.tractat.kuilt.nw.NwListenerState
 import us.tractat.kuilt.nw.NwSendFailedException
 import us.tractat.kuilt.test.assertAll
 import java.io.ByteArrayOutputStream
+import java.net.Inet6Address
 import java.net.InetAddress
 import java.net.InetSocketAddress
+import java.nio.channels.AsynchronousChannelGroup
+import java.security.SecureRandom
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.locks.LockSupport
 import kotlin.random.Random
@@ -35,7 +41,9 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
 
 /**
  * [SocketNwApi] on its own, over real loopback sockets, for what `NwLoom` relies on and cannot itself show.
@@ -48,7 +56,8 @@ class SocketNwApiTest {
         discovery: PeerDiscovery,
         scope: CoroutineScope = this.scope,
         listenAddress: InetAddress = InetAddress.getLoopbackAddress(),
-    ) = SocketNwApi(sockets(key), discovery, listenAddress, scope, dialHeadStart = 100.milliseconds)
+        withdrawalTimeout: Duration = 5.seconds,
+    ) = SocketNwApi(sockets(key), discovery, listenAddress, scope, dialHeadStart = 100.milliseconds, withdrawalTimeout = withdrawalTimeout)
 
     /** A binding with somebody reading it, as a seam would. [reading] held back is a reader that has stalled. */
     private inner class Peer(val api: SocketNwApi, scope: CoroutineScope) {
@@ -327,6 +336,66 @@ class SocketNwApiTest {
         api.close()
     }
 
+    /** The old advertisement goes slowly, and a new one that did not wait for it would be renamed. */
+    @Test
+    fun listeningAgainKeepsTheNameHoweverSlowlyTheOldOneIsWithdrawn() = onLoopback {
+        val network = InMemoryNetwork(withdrawal = 200.milliseconds)
+        val peer = peer(network)
+        suspend fun nameNow(): String? {
+            peer.api.listenerState.first { it == NwListenerState.Ready }
+            return peer.api.advertisedName.value
+        }
+        peer.api.startListening("host", SERVICE_TYPE)
+        val first = nameNow()
+        peer.api.startListening("host", SERVICE_TYPE)
+        val whileListening = nameNow()
+        peer.api.stopListening()
+        peer.api.startListening("host", SERVICE_TYPE)
+        val afterStopping = nameNow()
+        // Twice at once: the middle one ends before it has advertised, and the last still has the first to wait for.
+        peer.api.startListening("host", SERVICE_TYPE)
+        peer.api.startListening("host", SERVICE_TYPE)
+        val afterTwo = nameNow()
+        assertEquals(List(4) { "host" }, listOf(first, whileListening, afterStopping, afterTwo))
+        peer.close()
+    }
+
+    /** The other test's twin: a name that is never let go must not keep a peer from being found at all. */
+    @Test
+    fun aNameThatIsNeverWithdrawnIsNotWaitedForForever() = onLoopback {
+        val peer = Peer(binding(InMemoryNetwork(withdrawal = 3.seconds), withdrawalTimeout = 100.milliseconds), scope)
+        peer.api.startListening("host", SERVICE_TYPE)
+        peer.api.listenerState.first { it == NwListenerState.Ready }
+        peer.api.startListening("host", SERVICE_TYPE)
+        withTimeout(2.seconds) { peer.api.listenerState.first { it == NwListenerState.Ready } }
+        assertEquals("host (2)", peer.api.advertisedName.value)
+        peer.close()
+    }
+
+    /** The port dies while names are still coming in, and none of them may bring the listener back to life. */
+    @Test
+    fun aNameArrivingAsThePortDiesDoesNotHideTheFailure() = onLoopback {
+        val chatty = object : PeerDiscovery by InMemoryNetwork() {
+            override fun advertise(advertisement: Advertisement): Flow<String> = flow { while (true) emit(advertisement.name) }
+        }
+        withContext(Dispatchers.Default) {
+            repeat(200) {
+                val doomed = AsynchronousChannelGroup.withFixedThreadPool(1, daemons)
+                val owner = CoroutineScope(Dispatchers.Default + Job(currentCoroutineContext()[Job]))
+                val api = SocketNwApi(PskSockets(key, doomed, SecureRandom()), chatty, InetAddress.getLoopbackAddress(), owner)
+                api.startListening("host", SERVICE_TYPE)
+                api.listenerState.first { it == NwListenerState.Ready }
+                doomed.shutdownNow()
+                withTimeoutOrNull(500.milliseconds) { api.listenerState.first { it is NwListenerState.Failed } }
+                delay(1.milliseconds)
+                val after = api.listenerState.value to api.advertisedName.value
+                api.close()
+                owner.coroutineContext.job.cancelAndJoin()
+                assertEquals(NwListenerState.Failed(domain = 0, code = 0) to null, after)
+            }
+        }
+    }
+
     // ── finding ──────────────────────────────────────────────────────────────
 
     /** Bonjour gives the name first, then the address and the TXT record, in either order. */
@@ -374,6 +443,22 @@ class SocketNwApiTest {
         mute.close()
         host.close()
         guest.close()
+    }
+
+    /** One link-local address on two interfaces is two places, though Java calls the two equal. */
+    @Test
+    fun addressesThatDifferOnlyByInterfaceAreBothTried() = onLoopback {
+        val network = InMemoryNetwork()
+        val peer = peer(network)
+        val linkLocal = InetAddress.getByName("fe80::1").address
+        // No machine has these interfaces, so both fail at once, and the failure says how many were tried.
+        val addresses = listOf(9_998, 9_999, 9_999).map { InetSocketAddress(Inet6Address.getByAddress(null, linkLocal, it), 9) }
+        assertEquals(1, addresses.distinct().size, "Java now tells them apart, so this proves nothing")
+        network.list(SERVICE_TYPE, FoundPeer("host", "host", addresses))
+        peer.api.startBrowsing(SERVICE_TYPE)
+        val failure = assertFailsWith<PskSocketException> { peer.api.connect(peer.found.receive()) }
+        assertTrue("none of 2 addresses answered" in failure.message.orEmpty(), failure.allMessages())
+        peer.close()
     }
 
     /** [NwApi][us.tractat.kuilt.nw.NwApi] has no way to say that browsing failed, so it has to recover by itself. */
@@ -449,7 +534,43 @@ class SocketNwApiTest {
         host.api.awaitClosed(connection)
         assertFailsWith<PskSocketException> { sockets(key).dial(port) }
         host.api.listenerState.first { it == NwListenerState.Unknown }
+
+        assertFailsWith<IllegalStateException> { host.api.startListening("host", SERVICE_TYPE) }
+        assertFailsWith<IllegalStateException> { host.api.startBrowsing(SERVICE_TYPE) }
+        assertEquals(NwListenerState.Unknown, host.api.listenerState.value)
         host.session.cancelAndJoin()
+    }
+
+    /** A handshake that finishes just as the scope goes must not be recorded as open, since nothing will close it. */
+    @Test
+    fun nothingIsLeftOpenWhenTheScopeIsCancelledDuringAHandshake() = onLoopback {
+        val opened = AtomicInteger()
+        withContext(Dispatchers.Default) {
+            repeat(300) { round ->
+                val network = InMemoryNetwork()
+                val owner = CoroutineScope(Dispatchers.Default + Job(currentCoroutineContext()[Job]))
+                val host = Peer(binding(network, scope = owner), scope = this)
+                host.api.startListening("host", SERVICE_TYPE)
+                val port = network.awaitListed("host").addresses.single()
+                val dialling = List(4) {
+                    launch {
+                        try {
+                            sockets(key).dial(port).drop()
+                        } catch (_: PskSocketException) {
+                            // The scope went first.
+                        }
+                    }
+                }
+                LockSupport.parkNanos(Random(round).nextLong(2_500_000))
+                owner.coroutineContext.job.cancelAndJoin()
+                dialling.joinAll()
+                val states = host.api.connectionStates.value.values
+                opened.addAndGet(states.size)
+                host.session.cancelAndJoin()
+                assertTrue(states.all { it is NwConnState.Closed }, "round $round left $states")
+            }
+        }
+        assertTrue(opened.get() > 0, "no connection ever opened")
     }
 
     /** Closing straight after hanging up is what a loom does. The goodbye must still go out. */
@@ -487,8 +608,9 @@ class SocketNwApiTest {
                             launch {
                                 try {
                                     peer.api.connect(it)
-                                } catch (_: PskSocketException) {
-                                    closedMidDial.incrementAndGet()
+                                } catch (failure: PskSocketException) {
+                                    // Not when the other side closed first, which fails in another way.
+                                    if (failure.message == "this binding closed while dialling") closedMidDial.incrementAndGet()
                                 }
                             }
                         }

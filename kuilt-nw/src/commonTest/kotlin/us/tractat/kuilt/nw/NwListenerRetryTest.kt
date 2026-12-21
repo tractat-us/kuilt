@@ -18,6 +18,7 @@ import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 
 /**
@@ -179,6 +180,38 @@ class NwListenerRetryTest {
                         "the listener is left visibly Failed, not silently Unknown — was ${pair.apiA.listenerState.value}",
                     )
                 },
+            )
+        }
+
+    /**
+     * A binding that never reports a device path keeps listening after the bound, slowly.
+     *
+     * Nothing would ever wake such a campaign, so giving up would last for the life of the seam: a laptop
+     * off the network for 16 s could not be found again. [FakeNwApi.pathState] is left `null` here, as on
+     * every binding with no path monitor.
+     */
+    @Test
+    fun withNoPathSignalAListenerThatFailedPastTheBoundIsAdvertisedAgainOnceTheNetworkReturns() =
+        runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+            val pair = wovenPair()
+            assertEquals(null, pair.apiA.pathState.value, "the rig must be a binding that reports no path")
+            pair.apiA.listenFailure = NwListenerState.Failed(NW_ERROR_DOMAIN_DNS, DNS_DEFUNCT_CONNECTION)
+            pair.apiA.emitListenerFailed(domain = NW_ERROR_DOMAIN_DNS, code = DNS_DEFUNCT_CONNECTION)
+            testScheduler.advanceTimeBy(PAST_A_WHOLE_CAMPAIGN.inWholeMilliseconds)
+            testScheduler.runCurrent()
+            val early = pair.apiA.startListeningCalls
+            testScheduler.advanceTimeBy(10.minutes.inWholeMilliseconds)
+            testScheduler.runCurrent()
+            val inTenMinutes = pair.apiA.startListeningCalls - early
+
+            pair.apiA.listenFailure = null
+            testScheduler.advanceTimeBy(1.minutes.inWholeMilliseconds)
+            testScheduler.runCurrent()
+
+            assertAll(
+                { assertTrue(early >= NwLoom.MAX_LISTEN_ATTEMPTS, "the failures must run past the bound: $early listens") },
+                { assertTrue(inTenMinutes in 10..20, "it goes on, but slowly: $inTenMinutes listens in ten minutes") },
+                { assertEquals(NwListenerState.Ready, pair.apiA.listenerState.value, "the network is back, and so is the listener") },
             )
         }
 
