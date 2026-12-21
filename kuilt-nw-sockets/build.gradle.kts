@@ -83,8 +83,9 @@ kotlin {
 
 android {
     defaultConfig { testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner" }
-    // Each of BouncyCastle's jars has one, and an APK cannot hold two. Only the device tests' APK is built here.
-    packaging { resources.excludes += "META-INF/versions/9/OSGI-INF/MANIFEST.MF" }
+    // Several jars bring one of each, and an APK cannot hold two: BouncyCastle the first, and what the tests use the
+    // others. The only APK built here is the device tests'.
+    packaging { resources.excludes += listOf("META-INF/versions/9/OSGI-INF/MANIFEST.MF", "META-INF/LICENSE*.md") }
 }
 
 // Compiled in every build, although they run in none.

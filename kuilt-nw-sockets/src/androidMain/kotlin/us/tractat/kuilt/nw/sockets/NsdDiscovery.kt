@@ -159,7 +159,7 @@ internal class NsdDiscovery(private val nsd: Nsd) : PeerDiscovery {
 private fun Duration.doubled(): Duration = (this * 2).coerceAtMost(SLOWEST_RETRY)
 
 /** Runs [ask], which is a call into the system and may throw anything unchecked. */
-private inline fun <T> asking(what: String, ask: () -> T): T = try {
+internal inline fun <T> asking(what: String, ask: () -> T): T = try {
     ask()
 } catch (failure: RuntimeException) {
     throw NsdFailure("could not $what", failure)

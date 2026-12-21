@@ -79,7 +79,7 @@ internal class AndroidNsd(private val appContext: Context) : Nsd {
 
             override fun onServiceInfoCallbackUnregistered() = Unit
         }
-        watching.registerServiceInfoCallback(service.asServiceInfo(), Runnable::run, callback)
+        asking("follow ${service.name}") { watching.registerServiceInfoCallback(service.asServiceInfo(), Runnable::run, callback) }
         awaitClose { NsdTask { watching.unregisterServiceInfoCallback(callback) }.stopIfRunning() }
     }.conflate() // only what is known last is of any use
 }
@@ -169,7 +169,7 @@ internal fun List<InetAddress>.withInterfaces(candidates: () -> List<Int>): List
 /** The interfaces that have a link-local address of their own, and so can reach others'. */
 private fun linkLocalInterfaces(): List<Int> = try {
     NetworkInterface.getNetworkInterfaces()?.toList().orEmpty()
-        .filter { device -> device.isUp && !device.isLoopback && device.inetAddresses.asSequence().any { it is Inet6Address && it.isLinkLocalAddress } }
+        .filter { device -> device.isUp && !device.isLoopback && device.supportsMulticast() && device.inetAddresses.asSequence().any { it is Inet6Address && it.isLinkLocalAddress } }
         .map { it.index }
 } catch (_: SocketException) {
     emptyList()
