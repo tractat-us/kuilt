@@ -70,6 +70,28 @@ public fun appleNwLoom(
 )
 
 /**
+ * Build a source that lists the peers advertising [serviceType] nearby, so an app can show who is
+ * around before anyone hosts or joins. It takes no room key, because it only browses.
+ *
+ * Nothing touches the radio until one of its flows is collected. The first collection can raise the
+ * iOS Local Network prompt. [NwPeerDiscoverySource] says what the list is good for, and why a device
+ * has to filter itself out of it.
+ *
+ * @param serviceType the Bonjour service type to browse, the same one the peers' looms advertise
+ *   (e.g. `"_kuilt._tcp"`). The app must declare it in `NSBonjourServices`.
+ */
+public fun appleNwDiscoverySource(serviceType: String): NwPeerDiscoverySource =
+    NwPeerDiscoverySource(serviceType) { RealNwApi(throwawayPsk(serviceType)) }
+
+/**
+ * Key material for a [RealNwApi] that will only browse. A browser opens no connection, so no key is
+ * ever used. This one comes from a fresh random id that is then dropped, so if such an api ever did
+ * dial or listen, the handshake would fail, never fall back to an open link.
+ */
+private fun throwawayPsk(serviceType: String): NwPskMaterial =
+    NwPsk.derive(roomKey = freshPeerId().value, serviceType = serviceType)
+
+/**
  * Start hosting a peer-to-peer session over Apple's local radios, encrypted with a code you
  * share out of band.
  *
