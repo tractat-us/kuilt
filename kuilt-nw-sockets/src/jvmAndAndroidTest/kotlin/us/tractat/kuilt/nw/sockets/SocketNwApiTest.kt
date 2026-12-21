@@ -32,12 +32,14 @@ import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.nio.channels.AsynchronousChannelGroup
 import java.security.SecureRandom
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.locks.LockSupport
 import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -126,6 +128,41 @@ class SocketNwApiTest {
     }
 
     // ── connections ──────────────────────────────────────────────────────────
+
+    @Test
+    fun aConnectionWhoseAddressThisMachineLostHasLostItsPathUntilItIsBack() = onLoopback {
+        val network = InMemoryNetwork()
+        val onTheNetwork = AtomicBoolean(true)
+        val host = peer(network)
+        val guest = Peer(
+            SocketNwApi(sockets(key), network, InetAddress.getLoopbackAddress(), scope, addressCheck = 20.milliseconds, isOurs = { onTheNetwork.get() }),
+            scope,
+        )
+        host.api.startListening("host", SERVICE_TYPE)
+        guest.api.startBrowsing(SERVICE_TYPE)
+        guest.api.connect(guest.found.receive())
+        val link = guest.opened.receive()
+        withTimeout(10.seconds) {
+            onTheNetwork.set(false)
+            guest.api.connectionStates.first { it[link] == NwConnState.PathLost }
+            onTheNetwork.set(true)
+            guest.api.connectionStates.first { it[link] == NwConnState.Viable }
+            // Closed for good, whatever becomes of the address.
+            guest.api.disconnect(link)
+            guest.api.awaitClosed(link)
+            onTheNetwork.set(false)
+            delay(100.milliseconds)
+        }
+        assertIs<NwConnState.Closed>(guest.api.stateOf(link))
+        host.close()
+        guest.close()
+    }
+
+    @Test
+    fun thisMachineKnowsItsOwnAddresses() {
+        assertTrue(isOnThisMachine(InetAddress.getLoopbackAddress()))
+        assertFalse(isOnThisMachine(InetAddress.getByName("192.0.2.1"))) // set aside for examples, so nobody has it
+    }
 
     @Test
     fun bytesCrossBothWaysAndAHangUpEndsBothSidesWithNoReason() = onLoopback {

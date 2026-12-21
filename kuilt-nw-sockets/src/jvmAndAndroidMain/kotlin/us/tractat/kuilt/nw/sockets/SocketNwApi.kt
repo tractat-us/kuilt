@@ -88,6 +88,7 @@ private val LISTENER_FAILED = NwListenerState.Failed(domain = 0, code = 0)
  * @param dialTimeout how long [connect] may take, over all of a peer's addresses.
  * @param withdrawalTimeout how long a new listener waits for the last one's name to be given up. Less than the
  *   ten seconds after which `NwLoom` takes a listener that has said nothing for a failed one.
+ * @param addressCheck how often each connection's own address is looked for with [isOurs].
  */
 internal class SocketNwApi(
     private val sockets: PskSockets,
@@ -97,6 +98,8 @@ internal class SocketNwApi(
     private val dialHeadStart: Duration = 250.milliseconds,
     private val dialTimeout: Duration = 10.seconds,
     private val withdrawalTimeout: Duration = 5.seconds,
+    private val addressCheck: Duration = 3.seconds,
+    private val isOurs: (InetAddress) -> Boolean = ::isOnThisMachine,
 ) : NwApi, AutoCloseable {
 
     private val work = SupervisorJob(scope.coroutineContext.job)

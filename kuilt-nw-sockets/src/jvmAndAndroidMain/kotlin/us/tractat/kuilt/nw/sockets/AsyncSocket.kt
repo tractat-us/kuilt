@@ -5,6 +5,9 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import java.io.IOException
 import java.net.InetAddress
 import java.net.InetSocketAddress
+import java.net.NetworkInterface
+import java.net.SocketAddress
+import java.net.SocketException
 import java.net.StandardSocketOptions
 import java.nio.ByteBuffer
 import java.nio.channels.AsynchronousServerSocketChannel
@@ -24,12 +27,16 @@ internal class AsyncSocket(private val channel: AsynchronousSocketChannel) {
     val isOpen: Boolean get() = channel.isOpen
 
     /** Who connected, or `null` if they have already gone. */
-    val peerAddress: InetAddress?
-        get() = try {
-            (channel.remoteAddress as? InetSocketAddress)?.address
-        } catch (_: IOException) {
-            null
-        }
+    val peerAddress: InetAddress? get() = addressOf { channel.remoteAddress }
+
+    /** Which of this machine's addresses it is on, or `null` once it is closed. */
+    val ownAddress: InetAddress? get() = addressOf { channel.localAddress }
+
+    private inline fun addressOf(end: () -> SocketAddress?): InetAddress? = try {
+        (end() as? InetSocketAddress)?.address
+    } catch (_: IOException) {
+        null
+    }
 
     suspend fun connect(address: InetSocketAddress) {
         try {
@@ -109,4 +116,11 @@ private class ResumeOnCompletion<T>(
     override fun failed(failure: Throwable, attachment: Any?) {
         continuation.resumeWithException(failure)
     }
+}
+
+/** Whether this machine still has [address]. `true` if it cannot say, since the answer `false` costs a connection. */
+internal fun isOnThisMachine(address: InetAddress): Boolean = try {
+    NetworkInterface.getByInetAddress(address)?.isUp ?: false
+} catch (_: SocketException) {
+    true
 }

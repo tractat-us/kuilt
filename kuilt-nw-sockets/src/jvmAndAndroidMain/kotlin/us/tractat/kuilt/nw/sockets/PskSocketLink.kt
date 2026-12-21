@@ -6,6 +6,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.IOException
+import java.net.InetAddress
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.time.Duration
 
@@ -36,6 +37,9 @@ internal class PskSocketLink(
     private val incoming = ByteArray(READ_CHUNK_BYTES)
 
     val isOpen: Boolean get() = socket.isOpen
+
+    /** Which of this machine's addresses it runs on, or `null` once it is closed. */
+    val ownAddress: InetAddress? get() = socket.ownAddress
 
     /**
      * Waits for bytes from the peer. Returns `null` once the link is closed, by [close] or by the peer
