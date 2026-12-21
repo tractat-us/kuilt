@@ -73,14 +73,17 @@ private val seamMonotonicMillis: () -> Long = kotlin.time.TimeSource.Monotonic.m
  * start from the `init` block at the **foot** of this class; see it for why that position is
  * load-bearing rather than stylistic (#2462).
  *
- *  1. **connectionOpened** — sends our identity frame (a [NwFrameType.Hello] carrying an [NwHello]: this
- *     peer's [PeerId] plus this connection's per-connection dedup nonce).
+ *  1. **connectionOpened** — learns which endpoint a dialled connection was for, and sends our identity
+ *     frame (a [NwFrameType.Hello] carrying an [NwHello]: this peer's [PeerId] plus this connection's
+ *     per-connection dedup nonce), unless collector 2 already has.
  *  2. **bytesReceived** — the demux + inline handshake. Each decoded frame is classified by its leading
  *     [NwFrameType] byte (#2425): a [NwFrameType.Hello] on an unresolved connection resolves identity, a
  *     [NwFrameType.Data] on a resolved one is stamped with that sender and handed to the bounded
  *     [deliveryStage] (drained by [deliveryDrainLoop] into [incoming]) so a slow local consumer never
  *     wedges this shared loop's reads for other connections' handshakes (#1415), and a
- *     [NwFrameType.Goodbye] on a draining link ends that drain. **Either type in the wrong position is refused**,
+ *     [NwFrameType.Goodbye] on a draining link ends that drain. A remote hello can arrive before the opened
+ *     event does, so this collector sends our own hello first if nobody has (#4369), and resolves the
+ *     link only once it is written. **Either type in the wrong position is refused**,
  *     which is what the type byte bought: classification used to be POSITIONAL ("the first frame is the
  *     hello"), so a duplicate hello reached the consumer as data and an early data frame was fed to
  *     `NwHello.decode`.
@@ -110,6 +113,13 @@ private val seamMonotonicMillis: () -> Long = kotlin.time.TimeSource.Monotonic.m
  *     never strand an armed timer, miss a loss, or lose a close; the seam acts ONLY on a state's PRESENCE,
  *     NEVER on a key's absence.
  *
+ * ## Hello first, goodbye last (#4369)
+ * Several coroutines write on one link: collectors 1 and 2, and every caller of [broadcast]/[sendTo]. Each
+ * [ConnState] holds an [NwLinkOrder], and every write goes through it. A link is published only once our
+ * hello is on it, so no data can overtake the hello. A send is counted on the link in the critical section
+ * that chose it, so a link retired meanwhile gets its goodbye from the last of those sends, behind the data.
+ * An app's send never makes a collector wait, and never waits for one.
+ *
  * ## Duplicate-dial dedup (canonical-nonce rule, direction-free)
  * A full mesh double-dials each pair, producing two connections to the same peer. Each [ConnState]
  * mints a random [nonce][ConnState.nonce] **once, when it is created** (in the `getOrPut` factory —
@@ -136,7 +146,9 @@ private val seamMonotonicMillis: () -> Long = kotlin.time.TimeSource.Monotonic.m
  *    its peer — the #1528 misparse hazard does not apply, because we know whose it is;
  *  - it is **never selected for a send**: [broadcast]/[sendTo] route through [registry], which names the
  *    winner, and [auditRegistryLocked] reports a [registry] entry that ever names a draining connId;
- *  - it is sent exactly **one [NwFrameType.Goodbye]**, outside [lock], as the last thing written to it;
+ *  - it is sent exactly **one [NwFrameType.Goodbye]**, outside [lock], as the last thing written to it. A
+ *    send that chose this link before it was displaced and has not finished writes the goodbye instead of
+ *    the demux loop, and ends the drain if the remote's goodbye has already come (#4369);
  *  - it terminates on the remote's `GOODBYE` | a terminal close/receive error | the injected [drainBound],
  *    and only THEN is it disconnected, removed from [conns] and tombstoned. Every #1528 tombstone
  *    obligation is relocated to drain-end, not removed.
@@ -283,6 +295,10 @@ internal class NwSeam(
      */
     private class ConnState(val nonce: ByteArray, maxFrameBytes: Int) {
         val framer: NwFramer = NwFramer(maxFrameBytes)
+
+        /** Whose turn it is to write on this connection. Thread-safe by itself, unlike the rest (#4369). */
+        val order: NwLinkOrder = NwLinkOrder()
+
         var resolvedPeerId: PeerId? = null
 
         /**
@@ -312,7 +328,7 @@ internal class NwSeam(
 
         /**
          * Frames this seam has HANDED TO THE TRANSPORT on this connection (#2420) — counted under [lock] in
-         * [broadcast]/[sendTo] at the moment the connId is chosen. Handed, not delivered, and the distinction
+         * [routeLocked] at the moment the connection is chosen. Handed, not delivered, and the distinction
          * is not pedantry: on the Apple binding a send failure is not reported back to the seam at all, so a
          * count taken here is the only measure of "the consumer wrote this much to this link" that exists.
          * It is what turns `nw.seam.publish-swap` from a window into a quantity.
@@ -321,12 +337,13 @@ internal class NwSeam(
     }
 
     /**
-     * The live connection carrying a resolved peer, the canonical nonce both ends agreed on, and WHEN the
+     * The live connection carrying a resolved peer, its state, the canonical nonce both ends agreed on, and WHEN the
      * peer was published on this connection ([nowMillis]) — the start of the publish-then-swap window that
      * `nw.seam.publish-swap` measures.
      */
     private data class Winner(
         val connId: NwConnectionId,
+        val cs: ConnState,
         val canonicalNonce: String,
         val publishedAtMillis: Long,
     )
@@ -378,6 +395,7 @@ internal class NwSeam(
      */
     private class Drain(
         val peer: PeerId,
+        val order: NwLinkOrder,
         val arm: DrainArm,
         /** The winner the peer is (or stayed) bound to, for the report's `now-on=`. */
         val winner: NwConnectionId,
@@ -407,23 +425,30 @@ internal class NwSeam(
     /**
      * Bounded FIFO of connIds recently removed from [conns] (#1528). A late/buffered data frame can arrive
      * on a connection AFTER it was evicted (dedup loser, self-connection drop, close, [removeByConn]); without
-     * this set [getOrCreateConnForBytes] would RESURRECT a fresh [ConnState] (`resolvedPeerId == null`) and
+     * this set [getOrCreateConn] would RESURRECT a fresh [ConnState] (`resolvedPeerId == null`) and
      * misparse that DATA frame as an [NwHello] — throwing out of the decode (killing the receive loop) or
      * registering a phantom peer. Every removal site records the connId here; the bytes loop then DROPS a
      * frame for a connId that is not in [conns] but IS tombstoned. Genuinely-new connIds (never seen, never
      * tombstoned) still create a [ConnState] — preserving the #1509 lost-wakeup reconcile where the bytes loop
-     * is the first to observe a new connection. A [LinkedHashSet] gives O(1) membership + insertion order for
+     * is the first to observe a new connection. A [LinkedHashMap] gives O(1) membership + insertion order for
      * pruning; capped at [TOMBSTONE_CAP] so a long-lived churny seam can't grow it without bound (in-flight
      * buffered frames arrive within milliseconds of removal, so a modest cap is ample). Guarded by [lock].
+     *
+     * The value is who the connection had resolved to, [selfId] for a self-connection, or `null` if it never
+     * resolved. An opened event can be handled after its connection has come and gone, and its dialled
+     * endpoint is still worth learning (#4369).
      */
-    private val tombstones = LinkedHashSet<NwConnectionId>()
+    private val tombstones = LinkedHashMap<NwConnectionId, PeerId?>()
 
-    /** Record [connId] as recently-removed, pruning the oldest tombstone past [TOMBSTONE_CAP]. Called under [lock]. */
-    private fun tombstoneLocked(connId: NwConnectionId) {
-        if (tombstones.add(connId) && tombstones.size > TOMBSTONE_CAP) {
-            val oldest = tombstones.iterator().next()
-            tombstones.remove(oldest)
-        }
+    /**
+     * Record [connId] as recently-removed, pruning the oldest tombstone past [TOMBSTONE_CAP]. A connection
+     * can be removed twice, by its close event and its closed state; the first record stands, because only
+     * that caller still knew who it had [reached]. Called under [lock].
+     */
+    private fun tombstoneLocked(connId: NwConnectionId, reached: PeerId?) {
+        if (connId in tombstones) return
+        tombstones[connId] = reached
+        if (tombstones.size > TOMBSTONE_CAP) tombstones.remove(tombstones.keys.first())
     }
 
     /**
@@ -584,12 +609,12 @@ internal class NwSeam(
                 return@collect
             }
             val connId = event.connectionId
-            // Get-or-create the ConnState (minting its nonce once) and snapshot the nonce under the
-            // lock; send the identity frame OUTSIDE the lock (best-effort).
-            val (cs, created) = getOrCreateConn(connId)
-            // Record the dialled endpoint (outbound only; null inbound) so the peer's endpoint id can feed
-            // [settledEndpoints] (#1513). Set under the lock like every other ConnState mutation.
-            if (event.endpoint != null) lock.withLock { cs.endpoint = event.endpoint }
+            // Get-or-create the ConnState (minting its nonce once) and learn the dialled endpoint, in one
+            // critical section; the identity frame goes out OUTSIDE the lock.
+            val (cs, created) = openConn(connId, event.endpoint) ?: run {
+                log.debug { "nw.seam.opened.after-close connId=${connId.value} self=${selfId.value} dialled=${event.endpoint?.id} (removed conn)" }
+                return@collect
+            }
             // #1509/#1522 lost-wakeup guard: a [NwConnState] observed for this connId BEFORE it entered
             // `conns` was skipped (PathLost arm-skipped, Closed filtered), and connectionStates is
             // latest-value STATE that will not re-emit an unchanged value. Now that `conns` has caught up,
@@ -599,11 +624,29 @@ internal class NwSeam(
             // (#1566) — we no longer capture `connectionStates.value` here on the caller's thread, where it
             // could go stale before the locked reconcile ran.
             if (created) reconcileStates()
-            log.debug { "nw.seam.opened connId=${connId.value} self=${selfId.value} → sending NwHello" }
-            runCatchingCancellable { api.send(connId, encodeFrame(NwWire.encodeHello(selfId, cs.nonce), maxFrameBytes)) }
-                .onFailure { log.debug { "nw.seam.identity-send-failed connId=${connId.value} self=${selfId.value}: ${it.message}" } }
+            log.debug { "nw.seam.opened connId=${connId.value} self=${selfId.value} → NwHello, unless it has been sent" }
+            // `null`: the bytes loop has it, and this loop has other links to open.
+            if (cs.order.offerHello { writeHello(connId, cs) } == false) disconnectAndEvictConn(connId)
         }
     }
+
+    /**
+     * Hand our hello on [connId] to the transport, as [NwLinkOrder] asks for it. `false` if the transport
+     * refused it, and the link must then go: the far end refuses anything else we could send on it, so
+     * publishing the peer there would lose every message in silence.
+     *
+     * `ensureActive`, not a rethrow by type: a cancellation the binding minted is a refused hello, and
+     * rethrowing it would end the loop this runs on.
+     */
+    private suspend fun writeHello(connId: NwConnectionId, cs: ConnState): Boolean =
+        try {
+            api.send(connId, encodeFrame(NwWire.encodeHello(selfId, cs.nonce), maxFrameBytes))
+            true
+        } catch (failure: Exception) {
+            currentCoroutineContext().ensureActive()
+            log.info { "nw.seam.identity-send-failed connId=${connId.value} self=${selfId.value}: $failure → disconnect + evict" }
+            false
+        }
 
     // ── loop 2: bytesReceived — demux + inline handshake ────────────────────────
 
@@ -683,7 +726,7 @@ internal class NwSeam(
     private suspend fun demuxChunk(connId: NwConnectionId, bytes: ByteArray) {
         // Snapshot (get-or-create, minting its nonce once) the ConnState under the lock; decode OUTSIDE it.
         // A frame for a TOMBSTONED (recently-removed) connId is DROPPED — not resurrected (#1528).
-        val (cs, created) = getOrCreateConnForBytes(connId) ?: run {
+        val (cs, created) = getOrCreateConn(connId) ?: run {
             log.debug { "nw.seam.bytes.dropped-tombstoned connId=${connId.value} self=${selfId.value} (removed conn)" }
             return
         }
@@ -734,35 +777,38 @@ internal class NwSeam(
      * first enters [conns], its owning loop re-reconciles the latest viability state so a `viable=false`
      * that arrived (and was arm-skipped) before the connection was tracked is not silently lost.
      *
-     * The bytes loop uses the tombstone-aware [getOrCreateConnForBytes] instead, so a late frame on an
-     * evicted connId cannot resurrect it (#1528); this variant is the [connectionOpenedLoop] path, where a
-     * connId is genuinely (re)opening and must always get a [ConnState].
+     * Returns `null` when [connId] is not in [conns] but IS [tombstones]-marked (recently removed). Creating
+     * a fresh [ConnState] for it would RESURRECT the evicted connection, and [bytesReceivedLoop] would misparse
+     * its late/buffered DATA as a fresh [NwHello] (a phantom peer, or a decode throw that kills the loop)
+     * (#1528). A genuinely-new connId — never seen AND never tombstoned — still creates one, preserving the
+     * #1509 lost-wakeup reconcile where the bytes loop is the first to observe a new connection. Connection
+     * ids are never reused, so an opened event for a tombstoned one is late, not a reopening (#4369).
      */
-    private fun getOrCreateConn(connId: NwConnectionId): Pair<ConnState, Boolean> = lock.withLock {
+    private fun getOrCreateConn(connId: NwConnectionId): Pair<ConnState, Boolean>? = lock.withLock {
         val existing = conns[connId]
-        if (existing != null) {
-            existing to false
-        } else {
-            ConnState(random.nextBytes(NONCE_BYTES), maxFrameBytes).also { conns[connId] = it } to true
+        when {
+            existing != null -> existing to false
+            connId in tombstones -> null // evicted conn — do not resurrect
+            else -> ConnState(random.nextBytes(NONCE_BYTES), maxFrameBytes).also { conns[connId] = it } to true
         }
     }
 
     /**
-     * Bytes-loop variant of [getOrCreateConn] (#1528): returns the [ConnState] plus whether it was newly
-     * inserted, or `null` when a frame arrives for a connId that is NOT in [conns] but IS [tombstones]-marked
-     * (recently removed). Returning `null` makes [bytesReceivedLoop] DROP the frame rather than RESURRECT the
-     * evicted connection and misparse its late/buffered DATA as a fresh [NwHello] (a phantom peer, or a decode
-     * throw that kills the loop). A genuinely-new connId — never seen AND never tombstoned — still creates a
-     * [ConnState], preserving the #1509 lost-wakeup reconcile where the bytes loop is the first to observe a
-     * new connection. Only tombstoned connIds are dropped; the never-seen case is unchanged.
+     * [getOrCreateConn] for [connectionOpenedLoop], which also learns the [dialled] endpoint (`null` for an
+     * inbound connection) in the same critical section (#1513).
+     *
+     * The bytes loop may have been here first, and then [resolveIdentity] had no endpoint to learn. So if
+     * the connection has already resolved, or has resolved and gone, the endpoint is learned here (#4369).
+     * Otherwise [settledEndpoints] would miss it, and the loom would go on dialling a peer it already has.
      */
-    private fun getOrCreateConnForBytes(connId: NwConnectionId): Pair<ConnState, Boolean>? = lock.withLock {
-        val existing = conns[connId]
-        when {
-            existing != null -> existing to false
-            connId in tombstones -> null // evicted conn — drop the late/buffered frame, do not resurrect
-            else -> ConnState(random.nextBytes(NONCE_BYTES), maxFrameBytes).also { conns[connId] = it } to true
+    private fun openConn(connId: NwConnectionId, dialled: NwEndpoint?): Pair<ConnState, Boolean>? = lock.withLock {
+        val opened = getOrCreateConn(connId)
+        if (dialled != null) {
+            opened?.first?.endpoint = dialled
+            val reached = if (opened != null) opened.first.resolvedPeerId else tombstones[connId]
+            if (reached != null) learnEndpointLocked(connId, reached, dialled)
         }
+        opened
     }
 
     /** What identity resolution asks the caller to do OUTSIDE [lock] (#2425). */
@@ -795,12 +841,12 @@ internal class NwSeam(
         /**
          * A [NwFrameType.Goodbye] arrived — the remote has finished writing on this link (#2425).
          *
-         * [endsDrain] is true when this connection is one we are draining, which is the case the frame
+         * [draining] is true when this connection is one we are draining, which is the case the frame
          * exists for: it is FIFO behind every byte the remote wrote into the publish-then-swap window, so
          * its arrival is the in-band proof that the tail is complete. On any other link it is reported and
          * otherwise ignored — see the arm in [processFrame] for why that is not a defect.
          */
-        data class Goodbye(val peer: PeerId?, val endsDrain: Boolean) : FrameOutcome
+        data class Goodbye(val peer: PeerId?, val draining: Boolean) : FrameOutcome
 
         /**
          * A [NwFrameType.Hello] on a connection that has ALREADY resolved (#2425 slice 1).
@@ -823,7 +869,7 @@ internal class NwSeam(
         data class DataBeforeHello(val payloadBytes: Int) : FrameOutcome
 
         /**
-         * The connection is no longer the live one when classified (#1528 finding 2): [getOrCreateConnForBytes]
+         * The connection is no longer the live one when classified (#1528 finding 2): [getOrCreateConn]
          * and [processFrame] are two lock acquisitions, so a removal path can tombstone/replace the connId
          * between them. Resolving identity on a dead conn would register `registry[peer] = Winner(deadConnId)`
          * — an unevictable zombie. Detected under the lock (`conns[connId] !== cs` or the connId is tombstoned)
@@ -885,9 +931,15 @@ internal class NwSeam(
             evictCorruptConn(connId, "body decode failed: ${e.message}")
             return
         }
+        // Resolving publishes the link, and the app may write to it at once, so our own hello goes out first
+        // (#4369). At most this waits for one write; the lock below then re-checks that the link is still here.
+        if (wire is NwWireFrame.Hello && !cs.order.helloFirst { writeHello(connId, cs) }) {
+            disconnectAndEvictConn(connId)
+            return
+        }
         val outcome = lock.withLock {
             val resolved = cs.resolvedPeerId
-            // #1528 finding 2: getOrCreateConnForBytes and this classify are two lock acquisitions, so a
+            // #1528 finding 2: getOrCreateConn and this classify are two lock acquisitions, so a
             // removal path can tombstone/replace [connId] between them. Resolving identity on a dead conn
             // would register registry[peer] = Winner(deadConnId) — an unevictable zombie. If this cs is no
             // longer the live one (replaced) or its connId was tombstoned, DROP the frame.
@@ -931,7 +983,7 @@ internal class NwSeam(
                         FrameOutcome.Data(resolved, fromDrainingLink = drain != null)
                     }
 
-                    NwWireFrame.Goodbye -> FrameOutcome.Goodbye(resolved, endsDrain = connId in draining)
+                    NwWireFrame.Goodbye -> FrameOutcome.Goodbye(resolved, draining = connId in draining)
                 }
             }
         }
@@ -964,8 +1016,14 @@ internal class NwSeam(
                 is ResolveAction.Drain -> startDrain(action.connId, action.peer)
             }
             // The remote has finished writing on this link (#2425).
-            is FrameOutcome.Goodbye -> if (outcome.endsDrain) {
-                endDrain(connId, DrainOutcome.Goodbye)
+            is FrameOutcome.Goodbye -> if (outcome.draining) {
+                if (cs.order.theirGoodbye()) {
+                    endDrain(connId, DrainOutcome.Goodbye)
+                } else {
+                    // Our own goodbye is still owed, behind a send in flight. Closing now would lose that
+                    // message, and waiting here would stop every link's reads, so its writer ends the drain (#4369).
+                    log.debug { "nw.seam.drain.send-in-flight connId=${connId.value} self=${selfId.value} → its writer ends the drain" }
+                }
             } else {
                 // A goodbye on a link we are NOT draining. Both ends dedup onto the same link, so this is
                 // the remote having deduped before us: our own second hello has not arrived yet, so from
@@ -1065,38 +1123,13 @@ internal class NwSeam(
         // consumer keying on `peers`/`host`/`Torn`. Leave `resolvedPeerId` null, drop the ConnState, and
         // return the connId so the caller disconnects the self-link (its later close is then a no-op).
         if (remoteId == selfId) {
-            // Remember this endpoint resolved to self so NwLoom stops redialing it (#1513); the self-dial
-            // via Rendezvous.New is otherwise indistinguishable from a real peer at the loom's name check.
-            //
-            // But settle it ONLY when the dialled id can actually BE ours (#2416). Identity and dial target
-            // are keyed on different things: the id comes from the TXT record, while the dial goes to a
-            // Bonjour NAME that mDNS re-resolves at connect time — so whenever two advertisers hold one
-            // name, a dial armed FOR a real peer can land here, until conflict resolution renames one of
-            // them. ADR-005 stops THIS peer from ever being one of those two advertisers, but not a pair of
-            // older-build peers on a shared session name, so the guard stays. `identityResolved` is exactly
-            // the provenance flag that tells the two apart (`RealNwApi.onBrowseResult`: it is `true` iff the
-            // id came from a TXT record):
-            //   - NOT resolved  → the id is the fallback serviceName, which may well be ours. Settling is
-            //     the #1709/#1513 behaviour and is safe: the key is a name, not a peer identity, and a
-            //     later resolved sighting arms a fresh redialer.
-            //   - resolved      → the id is a real PeerId. Ours only if it equals `selfId`; anything else is
-            //     ANOTHER peer's stable id, reached by a misresolved dial.
-            // Recording another peer's id here is not untidy, it is fatal: `selfEndpointIds` feeds
-            // `settledEndpoints`, `NwLoom.redialLoop` parks on a settled endpoint until it un-settles, and
-            // this set is cleared only on full teardown — never per entry. So one mDNS race would blacklist
-            // a reachable peer for the seam's entire lifetime. Observed on hardware 2026-08-15: two phones
-            // 30 cm apart at -27 dBm, mutually discovered, that could never form a session.
             val dialled = cs.endpoint
-            val dialledIsOurs = dialled != null && (!dialled.identityResolved || dialled.id == selfId.value)
-            if (dialled != null && dialledIsOurs) {
-                selfEndpointIds += dialled.id
-                refreshSettledLocked()
-            }
+            val settledAsSelf = dialled != null && learnEndpointLocked(connId, remoteId, dialled)
             conns.remove(connId)
-            tombstoneLocked(connId) // #1528: a late frame on the dropped self-conn must not resurrect it
+            tombstoneLocked(connId, reached = selfId) // #1528: a late frame on the dropped self-conn must not resurrect it
             log.info {
                 "nw.seam.self-connection connId=${connId.value} self=${selfId.value} " +
-                    "dialled=${dialled?.id} resolved=${dialled?.identityResolved} settled-as-self=$dialledIsOurs " +
+                    "dialled=${dialled?.id} resolved=${dialled?.identityResolved} settled-as-self=$settledAsSelf " +
                     "→ dropped (dialed own endpoint)"
             }
             return ResolveAction.Disconnect(connId)
@@ -1104,37 +1137,11 @@ internal class NwSeam(
         cs.resolvedPeerId = remoteId
         // Learn this peer's endpoint from ANY connection that carried one (winner OR dedup-loser), so the
         // peer's endpoint is known even when the surviving link is inbound (endpoint == null) — #1513.
-        cs.endpoint?.let { dialled ->
-            peerEndpoint[remoteId] = dialled.id
-            // The SUCCESS-path twin of the self-connection guard below: we dialled a name that mDNS
-            // re-resolved, and the peer that answered is not the one whose id we dialled. #2417 made the
-            // self case say so; this makes the general case say so too, which is ADR-005's `peerEndpoint[B]
-            // = C` sibling — B's endpoint is recorded under C, so C is reported settled while un-connected
-            // and its redialer parks. Deliberately a WARNING and NOT a guard: ADR-005 rejects guarding here
-            // (the endpoint-id and PeerId spaces did not coincide on an older JVM bridge build, so a guard
-            // would refuse a legitimate endpoint), and removes the ambiguity at the source instead. Bounded —
-            // at most one line per connection resolution.
-            //
-            // KNOWN FALSE POSITIVE, stated in the message rather than suppressed: a peer on an older JVM
-            // bridge build advertises a TXT id from its dylib's own UUID space while it answers as its
-            // loom's id, so every healthy connection to one trips this. Since #3954 `RealNwApi` publishes
-            // the name the loom advertises, which is the loom's id, so a current bridge peer no longer does.
-            // There is no sound way to tell the old case apart from here, and a heuristic that guessed could
-            // hide a REAL mismatch on the Apple path, where this line is the incident. So the caveat is
-            // carried in the text.
-            if (dialled.identityResolved && dialled.id != remoteId.value) {
-                log.warn {
-                    "nw.seam.dialled-mismatch connId=${connId.value} self=${selfId.value} " +
-                        "dialled=${dialled.id} answered=${remoteId.value} → recorded peerEndpoint" +
-                        "[${remoteId.value}]=${dialled.id}; the dial resolved to a different device " +
-                        "(#2416) — EXPECTED when the dialled peer runs an older JVM bridge build"
-                }
-            }
-        }
+        cs.endpoint?.let { learnEndpointLocked(connId, remoteId, it) }
         val canonical = canonicalLinkNonce(cs.nonce, remoteNonce)
         val existing = registry[remoteId]
         if (existing == null) {
-            registry[remoteId] = Winner(connId, canonical, nowMillis())
+            registry[remoteId] = Winner(connId, cs, canonical, nowMillis())
             addRemotePeer(remoteId) // refreshes settledEndpoints
             // INFO, and carrying the DIALLED endpoint next to the peer that answered. Every other verdict
             // on this path is already INFO (self-connection, closed, torn), so leaving the SUCCESS verdict
@@ -1147,8 +1154,6 @@ internal class NwSeam(
             }
             return null
         }
-        // Peer already registered; we may have just learned its endpoint from this (possibly loser) link.
-        refreshSettledLocked()
         if (existing.connId == connId) {
             return null // idempotent; same connection re-resolving
         }
@@ -1171,13 +1176,12 @@ internal class NwSeam(
             // closed. Since #2425 the displaced link is DRAINED rather than cancelled, so those writes are
             // carried instead of destroyed; read its outbound count here, at the swap, because that count is
             // what makes the report a quantity rather than a hypothesis.
-            val displaced = conns[existing.connId]
+            val displaced = existing.cs
             // ONE reading of the clock, used for both the window that is closing and the one that is
             // opening — so the two cannot disagree by however long this critical section takes.
             val swappedAtMillis = nowMillis()
             val visibleForMillis = swappedAtMillis - existing.publishedAtMillis
-            val writtenToDisplaced = displaced?.outboundFrames ?: 0
-            registry[remoteId] = Winner(connId, canonical, swappedAtMillis) // new winner; peer stays present
+            registry[remoteId] = Winner(connId, cs, canonical, swappedAtMillis) // new winner; peer stays present
             // The FOURTH wake site, and the one it is easiest to miss: this rebinds an EXISTING peer onto
             // a fresh ConnState whose `silenceReported` is false, so `watchdogPendingLocked` flips false →
             // true without going through [addRemotePeer] (the peer was already present) or the
@@ -1190,12 +1194,13 @@ internal class NwSeam(
             // its inbound frames stay attributed to this peer, and both obligations move to drain-end.
             draining[existing.connId] = Drain(
                 peer = remoteId,
+                order = displaced.order,
                 arm = DrainArm.Replace,
                 winner = connId,
-                loserDialled = displaced?.endpoint?.id ?: INBOUND_LINK,
+                loserDialled = displaced.endpoint?.id ?: INBOUND_LINK,
                 winnerDialled = cs.endpoint?.id ?: INBOUND_LINK,
                 visibleForMillis = visibleForMillis,
-                framesWritten = writtenToDisplaced,
+                framesWritten = displaced.outboundFrames,
             )
             log.info {
                 "nw.seam.dedup.replace remote=${remoteId.value} self=${selfId.value} " +
@@ -1211,10 +1216,11 @@ internal class NwSeam(
             // to hand over.
             draining[connId] = Drain(
                 peer = remoteId,
+                order = cs.order,
                 arm = DrainArm.Keep,
                 winner = existing.connId,
                 loserDialled = cs.endpoint?.id ?: INBOUND_LINK,
-                winnerDialled = conns[existing.connId]?.endpoint?.id ?: INBOUND_LINK,
+                winnerDialled = existing.cs.endpoint?.id ?: INBOUND_LINK,
                 // The peer was never published here, so there is no local window to measure and nothing was
                 // ever routed to this link. Zeroes are the honest reading, not placeholders.
                 visibleForMillis = 0,
@@ -1223,11 +1229,75 @@ internal class NwSeam(
             log.info {
                 "nw.seam.dedup.keep remote=${remoteId.value} self=${selfId.value} " +
                     "winner=${existing.connId.value}(nonce=${existing.canonicalNonce}, " +
-                    "dialled=${conns[existing.connId]?.endpoint?.id ?: INBOUND_LINK}) " +
+                    "dialled=${existing.cs.endpoint?.id ?: INBOUND_LINK}) " +
                     "loser=${connId.value}(nonce=$canonical) → drain loser"
             }
             ResolveAction.Drain(connId, remoteId)
         }
+    }
+
+    /**
+     * Record that the dial of [dialled] on [connId] reached [remoteId], which may be [selfId]. Returns whether
+     * the endpoint may be settled for whoever it reached. Called under [lock], from [resolveIdentity], or from
+     * [openConn] when the opened event that carries the endpoint is handled after the connection resolved.
+     */
+    private fun learnEndpointLocked(connId: NwConnectionId, remoteId: PeerId, dialled: NwEndpoint): Boolean {
+        if (remoteId == selfId) {
+            // Remember this endpoint resolved to self so NwLoom stops redialing it (#1513); the self-dial
+            // via Rendezvous.New is otherwise indistinguishable from a real peer at the loom's name check.
+            //
+            // But settle it ONLY when the dialled id can actually BE ours (#2416). Identity and dial target
+            // are keyed on different things: the id comes from the TXT record, while the dial goes to a
+            // Bonjour NAME that mDNS re-resolves at connect time — so whenever two advertisers hold one
+            // name, a dial armed FOR a real peer can land here, until conflict resolution renames one of
+            // them. ADR-005 stops THIS peer from ever being one of those two advertisers, but not a pair of
+            // older-build peers on a shared session name, so the guard stays. `identityResolved` is exactly
+            // the provenance flag that tells the two apart (`RealNwApi.onBrowseResult`: it is `true` iff the
+            // id came from a TXT record):
+            //   - NOT resolved  → the id is the fallback serviceName, which may well be ours. Settling is
+            //     the #1709/#1513 behaviour and is safe: the key is a name, not a peer identity, and a
+            //     later resolved sighting arms a fresh redialer.
+            //   - resolved      → the id is a real PeerId. Ours only if it equals `selfId`; anything else is
+            //     ANOTHER peer's stable id, reached by a misresolved dial.
+            // Recording another peer's id here is not untidy, it is fatal: `selfEndpointIds` feeds
+            // `settledEndpoints`, `NwLoom.redialLoop` parks on a settled endpoint until it un-settles, and
+            // this set is cleared only on full teardown — never per entry. So one mDNS race would blacklist
+            // a reachable peer for the seam's entire lifetime. Observed on hardware 2026-08-15: two phones
+            // 30 cm apart at -27 dBm, mutually discovered, that could never form a session.
+            val dialledIsOurs = !dialled.identityResolved || dialled.id == selfId.value
+            if (dialledIsOurs) {
+                selfEndpointIds += dialled.id
+                refreshSettledLocked()
+            }
+            return dialledIsOurs
+        }
+        peerEndpoint[remoteId] = dialled.id
+        // The SUCCESS-path twin of the self case above: we dialled a name that mDNS
+        // re-resolved, and the peer that answered is not the one whose id we dialled. #2417 made the
+        // self case say so; this makes the general case say so too, which is ADR-005's `peerEndpoint[B]
+        // = C` sibling — B's endpoint is recorded under C, so C is reported settled while un-connected
+        // and its redialer parks. Deliberately a WARNING and NOT a guard: ADR-005 rejects guarding here
+        // (the endpoint-id and PeerId spaces did not coincide on an older JVM bridge build, so a guard
+        // would refuse a legitimate endpoint), and removes the ambiguity at the source instead. Bounded —
+        // at most one line per connection resolution.
+        //
+        // KNOWN FALSE POSITIVE, stated in the message rather than suppressed: a peer on an older JVM
+        // bridge build advertises a TXT id from its dylib's own UUID space while it answers as its
+        // loom's id, so every healthy connection to one trips this. Since #3954 `RealNwApi` publishes
+        // the name the loom advertises, which is the loom's id, so a current bridge peer no longer does.
+        // There is no sound way to tell the old case apart from here, and a heuristic that guessed could
+        // hide a REAL mismatch on the Apple path, where this line is the incident. So the caveat is
+        // carried in the text.
+        if (dialled.identityResolved && dialled.id != remoteId.value) {
+            log.warn {
+                "nw.seam.dialled-mismatch connId=${connId.value} self=${selfId.value} " +
+                    "dialled=${dialled.id} answered=${remoteId.value} → recorded peerEndpoint" +
+                    "[${remoteId.value}]=${dialled.id}; the dial resolved to a different device " +
+                    "(#2416) — EXPECTED when the dialled peer runs an older JVM bridge build"
+            }
+        }
+        refreshSettledLocked()
+        return true
     }
 
     // ── the graceful displacement drain (#2425) ─────────────────────────────────
@@ -1240,12 +1310,12 @@ internal class NwSeam(
      *     classifies is already buffered rather than delivered ahead of the drained link's tail;
      *  2. **arm [drainBound]**, the zombie-link backstop — attached to the [Drain] under [lock] so a drain
      *     that already ended (a close that raced this) cannot leave a stray timer behind;
-     *  3. **write exactly one [NwFrameType.Goodbye]**, the last thing this seam ever puts on this link. It
+     *  3. **retire the link**, so exactly one [NwFrameType.Goodbye] is written, the last thing this seam ever
+     *     puts on it: here, or by the last send that chose this link before it was displaced (#4369). It
      *     is FIFO behind every window frame, which is what makes it a sound end-of-tail marker one layer
      *     above a transport that (#2467) will not give us a FIN at all.
      *
-     * A goodbye the transport refuses outright means the link is already gone, so the drain ends
-     * immediately rather than waiting out a bound on a link that can never deliver anything.
+     * This runs on the demux loop, so it never waits for that send.
      */
     private suspend fun startDrain(connId: NwConnectionId, peer: PeerId) {
         armOrderingHold(peer)
@@ -1253,12 +1323,8 @@ internal class NwSeam(
             delay(drainBound)
             endDrain(connId, DrainOutcome.Bound)
         }
-        val armed = lock.withLock {
-            val drain = draining[connId] ?: return@withLock false
-            drain.boundJob = bound
-            true
-        }
-        if (!armed) {
+        val drain = lock.withLock { draining[connId]?.also { it.boundJob = bound } }
+        if (drain == null) {
             // The drain ended between resolveIdentity releasing the lock and this line — a close event or a
             // Closed state on the loser. Nothing to arm; the timer would fire against a tombstoned connId.
             //
@@ -1277,16 +1343,42 @@ internal class NwSeam(
             return
         }
         bound.start()
+        if (drain.order.retire()) sayGoodbye(connId, drain)
+    }
+
+    /**
+     * Write our goodbye on [connId], a link nothing will be sent on again, and end [drain] if the far end's
+     * goodbye has already come. Runs OUTSIDE [lock], for the one caller [NwLinkOrder] gave the goodbye to.
+     *
+     * A goodbye the transport refuses outright means the link is already gone, so the drain ends
+     * immediately rather than waiting out a bound on a link that can never deliver anything.
+     */
+    private suspend fun sayGoodbye(connId: NwConnectionId, drain: Drain) {
         val sent = runCatchingCancellable {
             api.send(connId, encodeFrame(NwWire.encodeGoodbye(), maxFrameBytes))
         }
         if (sent.isFailure) {
             log.info {
-                "nw.seam.drain.goodbye-refused connId=${connId.value} self=${selfId.value} peer=${peer.value} " +
+                "nw.seam.drain.goodbye-refused connId=${connId.value} self=${selfId.value} peer=${drain.peer.value} " +
                     ": ${sent.exceptionOrNull()} → ending the drain now (#2425)"
             }
             endDrain(connId, DrainOutcome.LinkLoss)
+            return
         }
+        if (drain.order.goodbyeWritten()) endDrain(connId, DrainOutcome.Goodbye)
+    }
+
+    /**
+     * The last send on a retired link has finished, so the goodbye is due (#4369). On [scope] rather than in
+     * the caller, which is an app's `sendTo` or `broadcast`: ending the drain can wait for room on
+     * [deliveryStage], which only the app's reading makes, and the caller may have been cancelled.
+     * `UNDISPATCHED`, so that the goodbye is written before the caller moves on.
+     *
+     * Nothing to do if the drain is over: [drainBound] expired, or the link was lost, or this seam closed.
+     */
+    private fun lastSendFinished(connId: NwConnectionId) {
+        val drain = lock.withLock { draining[connId] } ?: return
+        scope.launch(start = CoroutineStart.UNDISPATCHED) { sayGoodbye(connId, drain) }
     }
 
     /**
@@ -1318,8 +1410,8 @@ internal class NwSeam(
      * End the drain of [connId] and dispose of the link: remove it from [conns], tombstone it (the #1528
      * obligation, relocated here from the dedup arms), disconnect it, and release the peer's ordering hold.
      *
-     * Reached from the two terminators that own the link's disposal — the remote's `GOODBYE` and
-     * [drainBound]. A drain whose link died under it does NOT come through here: [removeByConn] and
+     * Reached from the terminators that own the link's disposal — the later of the two goodbyes, a goodbye of
+     * ours that was refused, and [drainBound]. A drain whose link died under it does NOT come through here: [removeByConn] and
      * [connectionClosedLoop] already remove and tombstone the connection on every arm, so they take the
      * drain in their own critical section and call [settleDrain] directly.
      *
@@ -1328,7 +1420,9 @@ internal class NwSeam(
      * but not yet put on the wire: `nw_connection_cancel` discards them, and `RealNwApi.send` is
      * fire-and-forget, so the seam has no send-completion to wait on. It is a far smaller window than the
      * one this fix closes — today's cancel lands ~1 ms after publish, this one lands after a full goodbye
-     * exchange — but it is not zero, and the honest bound on it is the transport's, not ours.
+     * exchange — but it is not zero, and the honest bound on it is the transport's, not ours. It is at its
+     * widest when a send was in flight as the remote's goodbye came: that send's frame and our goodbye are
+     * handed over and the link is disconnected in one breath (#4369).
      */
     private suspend fun endDrain(connId: NwConnectionId, outcome: DrainOutcome) {
         var graceJob: Job? = null
@@ -1336,7 +1430,7 @@ internal class NwSeam(
             val taken = takeDrainLocked(connId, outcome) ?: return@withLock null
             graceJob = graceJobs.remove(connId) // any pending path-loss timer on the drained link is moot
             conns.remove(connId)
-            tombstoneLocked(connId) // #1528, relocated: late bytes on the drained link must not resurrect it
+            tombstoneLocked(connId, reached = taken.drain.peer) // #1528, relocated: late bytes on the drained link must not resurrect it
             auditRegistryLocked("drain-end")
             taken
         } ?: return
@@ -1592,7 +1686,7 @@ internal class NwSeam(
                     // left that could ever release it.
                     endedDrain = takeDrainLocked(event.connectionId, DrainOutcome.LinkLoss)
                     val cs = conns.remove(event.connectionId)
-                    tombstoneLocked(event.connectionId) // #1528: a closed conn is dead — drop any late/buffered bytes on it
+                    tombstoneLocked(event.connectionId, reached = cs?.resolvedPeerId) // #1528: a closed conn is dead — drop any late/buffered bytes on it
                     if (cs == null) { verdict = "unknown-conn"; return@run }
                     val peer = cs.resolvedPeerId
                     if (peer == null) { verdict = "unresolved-conn (no peer to evict)"; return@run }
@@ -2091,6 +2185,7 @@ internal class NwSeam(
         val winner = registry[peer] ?: return@withLock null
         draining[winner.connId] = Drain(
             peer = peer,
+            order = winner.cs.order,
             arm = DrainArm.Replace,
             winner = winner.connId,
             loserDialled = INBOUND_LINK,
@@ -2204,30 +2299,49 @@ internal class NwSeam(
             log.debug { "nw.seam.broadcast.over-budget self=${selfId.value} payload=${payload.size}B budget=${maxPayloadBytes}B → dropped (best-effort)" }
             return
         }
-        // #2420: count what is handed to each link in the SAME locked snapshot that chooses the targets, so
-        // the count and the routing decision cannot disagree. The over-budget drop already returned above,
-        // so nothing counted here is a frame this seam declined to send.
-        //
-        // #2425: the snapshot is taken from [registry], which names WINNERS only — a draining loser is in
-        // [conns] but never here, so it can never be selected. [auditRegistryLocked] asserts that rather
-        // than leaving it to this comment. The residual it does NOT close is the one this seam cannot:
-        // a broadcast whose targets were snapshotted just before a dedup can still put one frame on a link
-        // a concurrent [startDrain] then says goodbye on, so that frame races past the goodbye. Its
-        // ordering was undefined anyway — it was issued concurrently with the swap — and the drain still
-        // carries it, so the frame is delivered; only its position relative to the goodbye is unpinned.
-        val targets = lock.withLock {
-            registry.values.map { winner ->
-                conns[winner.connId]?.let { it.outboundFrames += 1 }
-                winner.connId
+        val frame = encodeFrame(NwWire.encodeData(payload), maxFrameBytes)
+        // Each peer's link is chosen as its turn comes, not all of them up front: a send holds back its
+        // link's goodbye, and one still queued behind another link's write would hold it back for nothing (#4369).
+        for (peer in lock.withLock { registry.keys.toList() }) {
+            val route = lock.withLock { routeLocked(peer) } ?: continue
+            sendOn(route, frame) {
+                log.info { "nw.seam.broadcast.send-failed connId=${route.connId.value} self=${selfId.value}: ${it.message} → removeByConn" }
             }
         }
-        val frame = encodeFrame(NwWire.encodeData(payload), maxFrameBytes)
-        for (connId in targets) {
-            runCatchingCancellable { api.send(connId, frame) }
-                .onFailure {
-                    log.info { "nw.seam.broadcast.send-failed connId=${connId.value} self=${selfId.value}: ${it.message} → removeByConn" }
-                    removeByConn(connId)
+    }
+
+    /**
+     * Choose the link to [peer] and count a send on it, or `null` if there is none. **Called under [lock]**,
+     * and followed by exactly one [sendOn].
+     *
+     * Choosing and counting are ONE critical section because the bytes loop can run [resolveIdentity]'s
+     * dedup-REPLACE arm the moment this lock is released. Then `frames-written-to-published-link` already
+     * includes this frame (#2420), and the displaced link's goodbye already waits for it (#4369).
+     *
+     * [registry] names WINNERS only: a draining loser is in [conns] but never here, so it can never be chosen
+     * (#2425). [auditRegistryLocked] asserts that rather than leaving it to this comment.
+     */
+    private fun routeLocked(peer: PeerId): Winner? = registry[peer]?.also {
+        it.cs.order.beginSend()
+        it.cs.outboundFrames += 1
+    }
+
+    /**
+     * Hand [frame] to the transport on [route], and settle what the link is owed. If the link was displaced
+     * after [routeLocked] chose it, the frame still goes out ahead of its goodbye, so it is delivered. The one
+     * exception is a send that takes longer than [drainBound], whose link is closed under it.
+     *
+     * A refused frame costs the link, which is evicted before this returns. Releasing the peer's ordering hold
+     * can wait for the app to read, so that part does not run in the app's own call (see [lastSendFinished]).
+     */
+    private suspend fun sendOn(route: Winner, frame: ByteArray, onRefused: (Throwable) -> Unit) {
+        route.cs.order.send(onGoodbyeDue = { lastSendFinished(route.connId) }) {
+            runCatchingCancellable { api.send(route.connId, frame) }.onFailure { refusal ->
+                onRefused(refusal)
+                evictConn(route.connId)?.let { ended ->
+                    scope.launch(start = CoroutineStart.UNDISPATCHED) { settleDrain(ended) }
                 }
+            }
         }
     }
 
@@ -2236,30 +2350,17 @@ internal class NwSeam(
         // `registry` keys remotes only, so without this a self-send fell out as PeerNotConnected —
         // false for an id this seam's own `peers` names (#2428).
         require(peer != selfId) { "Cannot send to self — use broadcast if you intend to loop back" }
-        // Addressed and reporting, per contract: the over-budget refusal is decided BEFORE the encode, so
-        // the caller learns the number it should have respected and the link below is never implicated.
-        // COMPUTED here and THROWN below, so `PeerNotConnected` keeps its precedence over `PayloadTooLarge`
-        // for a peer that is both absent and over-budget — moving the throw up here would silently swap
-        // which of the two refusals a caller sees.
-        val oversize = oversizeOrNull(payload)
-        // #2420: the routing decision and the outbound count are taken in ONE critical section, the rule
-        // [broadcast] already states. Split across two acquisitions they can disagree: this seam must be
-        // correct under a multi-threaded dispatcher, so the bytes loop can run [resolveIdentity]'s dedup-
-        // REPLACE arm in between — `conns[connId]` is then gone, the increment silently no-ops, and the
-        // frame still goes out on the displaced link. That would drop precisely the send that
-        // `frames-written-to-published-link` exists to count: the one stranded by the swap.
-        val connId = lock.withLock {
-            val winner = registry[peer]?.connId ?: return@withLock null
-            // Count only what is actually handed to the transport, never a frame this seam refuses.
-            if (oversize == null) conns[winner]?.let { it.outboundFrames += 1 }
-            winner
-        } ?: throw PeerNotConnected(peer)
-        oversize?.let { throw it }
-        runCatchingCancellable { api.send(connId, encodeFrame(NwWire.encodeData(payload), maxFrameBytes)) }
-            .onFailure {
-                log.info { "nw.seam.sendTo.send-failed peer=${peer.value} connId=${connId.value} self=${selfId.value}: ${it.message} → removeByConn" }
-                removeByConn(connId)
-            }
+        // Addressed and reporting, per contract: an over-budget payload is refused before anything is
+        // encoded or counted, so the link is never implicated. `PeerNotConnected` takes precedence for a peer
+        // that is both absent and over-budget.
+        oversizeOrNull(payload)?.let { oversize ->
+            throw if (lock.withLock { peer in registry }) oversize else PeerNotConnected(peer)
+        }
+        val frame = encodeFrame(NwWire.encodeData(payload), maxFrameBytes)
+        val route = lock.withLock { routeLocked(peer) } ?: throw PeerNotConnected(peer)
+        sendOn(route, frame) {
+            log.info { "nw.seam.sendTo.send-failed peer=${peer.value} connId=${route.connId.value} self=${selfId.value}: ${it.message} → removeByConn" }
+        }
     }
 
     /**
@@ -2274,6 +2375,11 @@ internal class NwSeam(
      * ending that drain releases the peer's ordering hold, which writes to [deliveryStage].
      */
     private suspend fun removeByConn(connId: NwConnectionId) {
+        evictConn(connId)?.let { settleDrain(it) }
+    }
+
+    /** The part of [removeByConn] that does not suspend. Returns the drain the caller must still settle, if any. */
+    private fun evictConn(connId: NwConnectionId): EndedDrain? {
         var verdict = "no-op"
         var graceJob: Job? = null
         var endedDrain: EndedDrain? = null
@@ -2288,7 +2394,7 @@ internal class NwSeam(
                 // orphan it.
                 endedDrain = takeDrainLocked(connId, DrainOutcome.LinkLoss)
                 val cs = conns.remove(connId)
-                tombstoneLocked(connId) // #1528: this conn is being torn — drop any late/buffered bytes on it
+                tombstoneLocked(connId, reached = cs?.resolvedPeerId) // #1528: this conn is being torn — drop any late/buffered bytes on it
                 if (cs == null) { verdict = "unknown-conn"; return@run }
                 val peer = cs.resolvedPeerId
                 if (peer == null) { verdict = "unresolved-conn"; return@run }
@@ -2303,7 +2409,7 @@ internal class NwSeam(
         }
         graceJob?.cancel()
         log.info { "nw.seam.removeByConn connId=${connId.value} self=${selfId.value}: $verdict" }
-        endedDrain?.let { settleDrain(it) }
+        return endedDrain
     }
 
     // ── close ─────────────────────────────────────────────────────────────────
@@ -2329,7 +2435,7 @@ internal class NwSeam(
             val snapshot = registry.values.map { it.connId } + draining.keys
             registry.clear()
             draining.clear()
-            conns.keys.forEach { tombstoneLocked(it) } // #1528: every cleared conn is dead — no resurrection on a late frame
+            conns.forEach { (connId, cs) -> tombstoneLocked(connId, reached = cs.resolvedPeerId) } // #1528: every cleared conn is dead — no resurrection on a late frame
             conns.clear()
             graceJobs.clear() // scope cancellation (in latchTorn) stops the jobs; just drop the refs
             peerEndpoint.clear()
