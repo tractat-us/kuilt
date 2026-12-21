@@ -109,7 +109,7 @@ internal class MdnsDiscovery(
         }
         var known = emptyMap<String, FoundPeer>()
         heard.collect { byNetwork ->
-            val now = merged(byNetwork.values)
+            val now = merged(byNetwork.values.flatten())
             changes(known, now).forEach { send(it) }
             known = now
         }

@@ -1,0 +1,82 @@
+package us.tractat.kuilt.nw.sockets
+
+import android.content.Context
+import us.tractat.kuilt.core.DeliveryPolicy
+import us.tractat.kuilt.core.PeerId
+import us.tractat.kuilt.core.freshPeerId
+import us.tractat.kuilt.nw.NwLoom
+import us.tractat.kuilt.nw.NwPeerDiscoverySource
+import kotlin.time.Duration
+
+/**
+ * Put an Android phone in the same room as the iPhones and desktops on its Wi-Fi.
+ *
+ * This is `appleNwLoom` for Android, and takes the same two things: the [serviceType] the peers advertise, and the
+ * [roomKey] they were all given some other way. Each finds the others over Bonjour, and any two that hold the key
+ * connect directly, with no server.
+ *
+ * The [roomKey] is a **bearer secret, not a label**. The key that encrypts every link is derived from it, so
+ * whoever does not hold it cannot connect. It is never advertised, nor is anything made from it. What
+ * everybody on the network does see is the [serviceType] and the peer's id.
+ *
+ * **It needs a network that lets them meet.** Everyone has to be on one local network that passes multicast.
+ * Guest networks often keep their devices apart and say nothing, and then a weave finds nobody. iPhones also reach
+ * each other with no Wi-Fi at all, and an Android phone cannot. So [NwLoom.availability] answers `Unknown`, with
+ * the reason, and never `Available`. Only a weave can tell.
+ *
+ * **An app that targets Android 17 (API 37) has to ask for `ACCESS_LOCAL_NETWORK` first.** Declare it in the app's
+ * manifest and request it before weaving. Refused, nobody is found and nothing says why. An app that targets an
+ * earlier version needs neither, and should not declare it.
+ *
+ * Weave while the app is on screen. Android lets a phone hear multicast only for an app that is.
+ *
+ * **Close the loom when you are done with it**, after the seam. Its threads and sockets go within seconds, once
+ * the peers have been told goodbye. A loom that is only dropped keeps them.
+ *
+ * Weave on a real clock: the loom takes its own timeouts from whoever calls it.
+ *
+ * @param context any context; only its application context is kept.
+ * @param serviceType the Bonjour service type both advertised and browsed (e.g. `"_kuilt._tcp"`).
+ * @param roomKey the shared secret, handed out some other way.
+ * @param selfId this peer's stable identity; defaults to a fresh random one per loom.
+ * @param policy inbound delivery policy for each woven seam.
+ * @param weaveTimeout how long [NwLoom.weave] waits for the first peer before failing.
+ * @param wovenPathGrace how long a connection is kept once this phone has lost the address it runs on. It
+ *   works again if the address comes back in time.
+ * @sample us.tractat.kuilt.nw.sockets.samples.meetIPhonesFromAnAndroidPhone
+ */
+public fun androidNwLoom(
+    context: Context,
+    serviceType: String,
+    roomKey: String,
+    selfId: PeerId = freshPeerId(),
+    policy: DeliveryPolicy = DeliveryPolicy.Reliable,
+    weaveTimeout: Duration = NwLoom.DEFAULT_WEAVE_TIMEOUT,
+    wovenPathGrace: Duration = NwLoom.DEFAULT_WOVEN_PATH_GRACE,
+): NwLoom = loomOver(
+    discovery = nsdDiscovery(context),
+    serviceType = serviceType,
+    roomKey = roomKey,
+    selfId = selfId,
+    policy = policy,
+    weaveTimeout = weaveTimeout,
+    wovenPathGrace = wovenPathGrace,
+)
+
+/**
+ * List the peers advertising [serviceType] on this phone's networks, so an app can show who is around before
+ * anyone hosts or joins. It is `appleNwDiscoverySource` for Android.
+ *
+ * It only browses, and needs no room key. Nothing touches the network until one of its flows is collected, and it
+ * stops looking when the collection ends. [NwPeerDiscoverySource] says what the list is good for, and why a device
+ * has to filter itself out of it. An empty list does not mean that nobody is there, for the reasons [androidNwLoom]
+ * gives.
+ *
+ * @param context any context; only its application context is kept.
+ * @param serviceType the Bonjour service type to browse, the same one the peers' looms advertise.
+ * @sample us.tractat.kuilt.nw.sockets.samples.whoIsNearbyOnAnAndroidPhone
+ */
+public fun androidNwDiscoverySource(context: Context, serviceType: String): NwPeerDiscoverySource =
+    discoverySourceOver(nsdDiscovery(context), serviceType)
+
+private fun nsdDiscovery(context: Context) = NsdDiscovery(AndroidNsd(context.applicationContext))

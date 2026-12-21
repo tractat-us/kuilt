@@ -116,11 +116,12 @@ robolectric = { module = "org.robolectric:robolectric", version.ref = "robolectr
 # androidx.activity — kuilt-nearby test runtime only: Robolectric reflects every GoogleApiAvailability
 # method, including its ActivityResultLauncher overload, and GMS's transitive Activity predates it.
 androidx-activity = { module = "androidx.activity:activity", version.ref = "androidx-activity" }
-# androidx.annotation — kuilt-identity androidMain: `@RequiresApi(26)` on the Android key store, so a
-# consumer's lint flags a call below the API its java.nio.file grants store needs.
+# androidx.annotation — kuilt-nw-sockets androidMain, at compile time only: `@RequiresApi(34)` on what needs
+# NsdManager's service callbacks.
 androidx-annotation = { module = "androidx.annotation:annotation", version.ref = "androidx-annotation" }
-# androidx.test runner — kuilt-identity androidInstrumentedTest only: the Android Keystore store against
-# a real `AndroidKeyStore` provider on a device or emulator (#3226). On no published classpath.
+# androidx.test runner — androidInstrumentedTest only, on a device or emulator: kuilt-identity's store against a
+# real `AndroidKeyStore` provider (#3226), and kuilt-nw-sockets against the real NsdManager (#4373). On no
+# published classpath.
 androidx-test-runner = { module = "androidx.test:runner", version.ref = "androidx-test-runner" }
 # ionspin bignum — arbitrary-precision arithmetic for SRA commutative encryption in kuilt-deal:
 ionspin-bignum = { module = "com.ionspin.kotlin:bignum", version.ref = "ionspin-bignum" }

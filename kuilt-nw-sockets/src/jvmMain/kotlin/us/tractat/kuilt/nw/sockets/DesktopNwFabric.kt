@@ -1,28 +1,12 @@
 package us.tractat.kuilt.nw.sockets
 
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.flow.map
 import us.tractat.kuilt.core.DeliveryPolicy
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.freshPeerId
-import us.tractat.kuilt.nw.NwEndpoint
-import us.tractat.kuilt.nw.NwEndpointChange
 import us.tractat.kuilt.nw.NwLoom
 import us.tractat.kuilt.nw.NwPeerDiscoverySource
-import java.net.InetAddress
-import java.net.InetSocketAddress
-import java.nio.channels.AsynchronousChannelGroup
-import java.security.SecureRandom
-import java.util.concurrent.atomic.AtomicInteger
 import kotlin.time.Duration
-
-/** The threads that complete socket operations are called this, and a number. */
-internal const val SOCKET_THREADS: String = "kuilt-nw-sockets-"
-
-/** They only hand results over, so two are plenty however many peers there are. */
-private const val SOCKET_THREAD_COUNT = 2
 
 /**
  * Put a Windows or Linux desktop in the same room as the iPhones on its Wi-Fi.
@@ -67,52 +51,15 @@ public fun desktopNwLoom(
     policy: DeliveryPolicy = DeliveryPolicy.Reliable,
     weaveTimeout: Duration = NwLoom.DEFAULT_WEAVE_TIMEOUT,
     wovenPathGrace: Duration = NwLoom.DEFAULT_WOVEN_PATH_GRACE,
-): NwLoom = desktopNwLoom(
+): NwLoom = loomOver(
+    discovery = mdnsDiscovery(),
     serviceType = serviceType,
     roomKey = roomKey,
     selfId = selfId,
     policy = policy,
     weaveTimeout = weaveTimeout,
     wovenPathGrace = wovenPathGrace,
-    discovery = mdnsDiscovery(),
-    // Every address there is, so that a change of network needs no new port.
-    listenAddress = InetSocketAddress(0).address,
 )
-
-/** As the public one, given how to find peers and where to accept them. */
-internal fun desktopNwLoom(
-    serviceType: String,
-    roomKey: String,
-    selfId: PeerId,
-    policy: DeliveryPolicy,
-    weaveTimeout: Duration,
-    wovenPathGrace: Duration,
-    discovery: PeerDiscovery,
-    listenAddress: InetAddress,
-): NwLoom {
-    val started = AtomicInteger()
-    val group = AsynchronousChannelGroup.withFixedThreadPool(SOCKET_THREAD_COUNT) { work ->
-        Thread(work, SOCKET_THREADS + started.incrementAndGet()).apply { isDaemon = true }
-    }
-    val work = SupervisorJob()
-    val loom = socketNwLoom(
-        serviceType = serviceType,
-        roomKey = roomKey,
-        discovery = discovery,
-        listenAddress = listenAddress,
-        group = group,
-        scope = CoroutineScope(work + Dispatchers.Default),
-        secureRandom = SecureRandom(),
-        selfId = selfId,
-        policy = policy,
-        weaveTimeout = weaveTimeout,
-        wovenPathGrace = wovenPathGrace,
-    )
-    // It now waits for nothing but the binding, whose own work ends once the loom is closed and the goodbyes are said.
-    work.complete()
-    work.invokeOnCompletion { group.shutdown() }
-    return loom
-}
 
 /**
  * List the peers advertising [serviceType] on this computer's networks, so an app can show who is around
@@ -128,14 +75,5 @@ internal fun desktopNwLoom(
  */
 public fun desktopNwDiscoverySource(serviceType: String): NwPeerDiscoverySource =
     discoverySourceOver(mdnsDiscovery(), serviceType)
-
-internal fun discoverySourceOver(discovery: PeerDiscovery, serviceType: String): NwPeerDiscoverySource =
-    NwPeerDiscoverySource(discovery.browse(serviceType).map { it.asEndpointChange() })
-
-private fun PeerSighting.asEndpointChange(): NwEndpointChange = when (this) {
-    is PeerSighting.Found ->
-        NwEndpointChange.Found(NwEndpoint(id = peer.peerId ?: peer.name, serviceName = peer.name, identityResolved = peer.peerId != null))
-    is PeerSighting.Lost -> NwEndpointChange.Lost(NwEndpoint(id = name, serviceName = name, identityResolved = false))
-}
 
 private fun mdnsDiscovery() = MdnsDiscovery(LocalNetwork::all, ::JmdnsResponder, blocking = Dispatchers.IO)

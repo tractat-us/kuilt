@@ -2,8 +2,16 @@ package us.tractat.kuilt.nw.sockets
 
 import kotlinx.coroutines.flow.Flow
 import us.tractat.kuilt.core.FabricAvailability
+import java.net.Inet4Address
 import java.net.Inet6Address
+import java.net.InetAddress
 import java.net.InetSocketAddress
+
+/** The TXT key a peer's id is under. Apple's binding writes and reads the same one. */
+internal const val TXT_KEY_PEER_ID: String = "pid"
+
+/** How many addresses are kept for one peer, of IPv4, of routable IPv6 and of link-local IPv6 each. */
+internal const val ADDRESSES_OF_A_KIND = 4
 
 /**
  * How peers on one network find each other: publishing this peer, and watching for others. The sockets know
@@ -77,3 +85,18 @@ internal data class FoundPeer(val name: String, val peerId: String?, val address
  * the same link-local address on another interface is another place.
  */
 internal fun InetSocketAddress.place(): Any = this to (address as? Inet6Address)?.scopeId
+
+/** The same address on the interface numbered [index], for a link-local one, which means nothing without. */
+internal fun Inet6Address.on(index: Int): Inet6Address = Inet6Address.getByAddress(null, address, index)
+
+/**
+ * What to dial for a peer that is said to be at [addresses]: IPv4 first, then routable IPv6, then link-local.
+ *
+ * Anybody on the network can add to another's addresses, so only a few of each kind are kept, those that come first.
+ */
+internal fun likeliestFirst(addresses: List<InetAddress>, port: Int): List<InetSocketAddress> {
+    val (v4, v6) = addresses.partition { it is Inet4Address }
+    val (local, global) = v6.partition { it.isLinkLocalAddress }
+    return listOf(v4, global, local)
+        .flatMap { kind -> kind.map { InetSocketAddress(it, port) }.distinctBy { it.place() }.take(ADDRESSES_OF_A_KIND) }
+}
