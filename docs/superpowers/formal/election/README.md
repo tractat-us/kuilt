@@ -5,8 +5,8 @@ game. For a moment in between, each phone stops listening as a lobby and starts 
 A message that lands in that moment can vanish, and then a player is never let in (#4331).
 
 Tests missed that, because the bad timing is rare. This model tries every timing. It checks the
-order `main` had then, the fix in #4333, and the single reader of #4334 (its design is
-[`session.md`](../../../architecture/session.md), its code #4337).
+order `main` had then, the fix in #4333, and the single reader of #4334, which `main` has had since
+#4337. Its design is in [`session.md`](../../../architecture/session.md).
 
 `Election.tla` is a TLA+ model checked by TLC. Gradle never builds it and CI never runs it. It
 searches everything within the limits below, and proves nothing beyond them. The tests stay the
@@ -21,7 +21,7 @@ gate, because only they run the shipped code.
 - **#4333 can still lose a member to a slow link.** Its room is open before `Commit` goes out, and a room
   answers heartbeats only from players it has let in. So if `Commit` stalls, a member hears nothing for
   about 6 seconds and gives up. As #4333 first was, a slow device-key read did the same; it now reads the
-  key first. #4334 goes on answering until `Commit` is out.
+  key first. #4334 goes on answering until `Commit` is out, or for 10 seconds if it stalls.
 - **An old host goes on losing the `Hello`**, whatever its members run. An old *member* is fine with a
   new host, until that host leaves and the old member becomes the host.
 - **The room has to open at once.** #4334's reader holds nothing, so a frame that comes before the room
@@ -61,7 +61,7 @@ limits it to those variants, and `MAX_FAULTS=2` searches deeper.
 - **A lobby's reader takes a frame in one step and acts on it in the next.** So it can lose a frame in
   two ways: it takes a room's frame and drops it, or it is cancelled with one in hand. `Losses` turns
   each on and off.
-- **The one reader of #4334** is never cancelled, and holds nothing. A frame goes to the lobby until the
+- **The one reader of #4334** is not cancelled during an election, and holds nothing. A frame goes to the lobby until the
   room opens, and to the room from then on. The host's room opens before `Commit` goes out, and a member's
   before its `Hello` does.
 - **Slow steps.** A device-key read or a `Commit` broadcast can take any time, and a member's heartbeat can
@@ -81,7 +81,7 @@ Each has a config, `Election-<variant>.cfg`, and a one-line description at the t
 | `oldOrderLossless` | the same, with neither way: the control |
 | `newOrder` | #4333: the key read, the round, the reader swap, then the room opens, then `Commit` |
 | `newOrderLateKey` | #4333 as it first was, at 8a002e42da: the key is read after the swap |
-| `oneReader` | #4334: the new order with one reader |
+| `oneReader` | #4334, `main` since #4337: the new order with one reader |
 | `brokenLateOpen` | broken on purpose: #4334, but a member's room opens a step after its `Hello` |
 | `oneReaderOldOrder` | broken on purpose: #4334, but the host's room opens after its `Commit`s |
 | `brokenAckAnyone` | broken on purpose: a member acknowledges any host, not only the one it elects |
@@ -249,21 +249,26 @@ the highest id. One with the lowest would be elected by lobbies that it can't an
 - **Time.** A timeout can fire at any moment, and nothing has a length. So an old host whose key
   read outlasts a member's 30-second admission timeout is not covered.
 - **A `Commit` already on its way.** A member never gives up while one is in the queue. And a broadcast
-  always ends: one that outlasts its 10 seconds, or that a member never gets, is not covered.
+  always ends: one that outlasts its 10 seconds, or that a member never gets, is not covered. In the code
+  the host then keeps its room and its lobby stops answering, so a member that was never sent `Commit`
+  hears nothing and gives up.
 - **`Proof` and `Welcome`.** A member counts as admitted once its room reads the `Challenge` from a
   host that is still there. Both rooms are reading by then, so no reader changes after it.
 - **Frames lost by the network.** Only a reader loses a frame, except when a phone goes offline.
-- **A room's reader that restarts on resume**, #4334's other half.
+- **A resume**, #4334's other half. While a joiner's room waits for its host after a lost link, the reader
+  gives up a delivery that has been held too long. That happens only after admission, where the model ends.
+- **A member that stops waiting for its room.** Its `awaitRoom()` can be cancelled, or its room can fail to
+  open.
 - **Late lobbies, priorities, and a host alone.** Every lobby is there from the start, every priority
   is 0, and nobody hosts an empty room.
 - **A direct joiner with faults**, or one whose `Hello` goes out before it can reach the host. The code
   sends it as soon as the fabric is ready, and the model waits until the joiner sees everyone.
 - **The stretch when the lobby and the room both hear a frame.** Once its round is won, a lobby acts on
-  nothing but pings, so the model stops giving it frames when the room opens. The code gives them to both.
+  nothing but pings, so the model stops giving it frames when the room opens. The code gives them to both,
+  the lobby first.
 - **Starting over.** A member whose election collapsed stops there. The app would make a new lobby.
-- **The code itself.** The model follows a reading of `SeamElectionLobby` and `SeamRoom` as #4333 merged them
-  (fd91d0e736). For #4334 it follows the approved design, in which the reader holds nothing. #4337 did not have
-  that design yet at eea06f5c0b, so its code still has to be compared with the model. Nothing checks that
-  the two match.
+- **The code itself.** The model follows a reading of the code: `SeamElectionLobby` and `SeamRoom` as #4333
+  merged them (fd91d0e736), and the one reader as #4337 merged it (1fabf91470). That last one was compared with the
+  model action by action on 2026-12-16. Nothing checks that the two still match.
 
 When the protocol changes, change the model in the same pull request and run the matrix.
