@@ -41,6 +41,7 @@ class NwLinkWriteOrderTest {
 
         /** A goodbye on the wire: the length prefix and the type byte. No other frame here is this small. */
         const val GOODBYE_FRAME_BYTES = Int.SIZE_BYTES + NwWire.TYPE_BYTES
+        fun ByteArray.isGoodbye(): Boolean = size == GOODBYE_FRAME_BYTES
 
         const val FIRST = "the-first-message"
         const val AFTER = "written-after-the-swap"
@@ -79,27 +80,37 @@ class NwLinkWriteOrderTest {
         val winner: Link = dial.outbound
         val hostEndOfLoser: NwConnectionId = loser.accepterConnectionId
         val joinerEndOfLoser: NwConnectionId = loser.dialerConnectionId
+        val hostEndOfWinner: NwConnectionId = winner.dialerConnectionId
+        val joinerEndOfWinner: NwConnectionId = winner.accepterConnectionId
 
         /** What the host asked the transport to carry on the losing link, in order, its hello left out. */
         fun hostWroteOnLoser(): List<String> = radio.sentFrames
             .filter { it.connectionId == hostEndOfLoser }.drop(1)
-            .map { if (it.sizeBytes == GOODBYE_FRAME_BYTES) "goodbye" else it.bytes.decodeToString().takeLast(FIRST.length) }
+            .map { if (it.bytes.isGoodbye()) "goodbye" else it.bytes.decodeToString().takeLast(FIRST.length) }
     }
 
     private fun TestScope.device(
         radio: FakeNwRadio,
         name: String,
-        seed: Int = 1,
+        random: Random = Random(1),
         collect: Boolean = true,
     ): Device {
         val api = FakeNwApi(radio, deviceId = name, serviceName = "svc-$name")
         val scope = CoroutineScope(backgroundScope.coroutineContext + Job(backgroundScope.coroutineContext[Job]))
-        val seam = NwSeam(PeerId("peer-$name"), api, scope, Random(seed.toLong()), drainBound = DRAIN_BOUND)
+        val seam = NwSeam(PeerId("peer-$name"), api, scope, random, drainBound = DRAIN_BOUND)
         val device = Device(api, seam)
         if (collect) {
             backgroundScope.launch(start = CoroutineStart.UNDISPATCHED) { seam.incoming.collect { device.received += it } }
         }
         return device
+    }
+
+    /** Mints a smaller nonce for each link, so that the newest of several links to one peer always wins. */
+    private class NewestLinkWins : Random() {
+        private var next = Byte.MAX_VALUE
+        override fun nextBits(bitCount: Int): Int = 0
+        override fun nextBytes(array: ByteArray, fromIndex: Int, toIndex: Int): ByteArray =
+            array.also { it.fill(next--, fromIndex, toIndex) }
     }
 
     /** Drain the current virtual instant. Never advances time. */
@@ -108,10 +119,16 @@ class NwLinkWriteOrderTest {
     private suspend fun FakeNwRadio.dial(from: String, to: String): Link =
         connect(from, NwEndpoint(id = "ep-$to", serviceName = "svc-$to"))
 
-    private suspend fun TestScope.publishedOnTheLoser(collectAtHost: Boolean = true): Pair {
-        val radio = FakeNwRadio()
-        val host = device(radio, "host", HOST_SEED, collectAtHost)
-        val joiner = device(radio, "joiner", JOINER_SEED)
+    private suspend fun TestScope.publishedOnTheLoser(
+        collectAtHost: Boolean = true,
+        radio: FakeNwRadio = FakeNwRadio(),
+        host: Device = device(radio, "host", Random(HOST_SEED), collectAtHost),
+        before: suspend () -> Unit = {},
+    ): Pair {
+        before()
+        pump()
+        val joiner = device(radio, "joiner", Random(JOINER_SEED))
+        val alreadyThere = host.seam.peers.value.size
         testScheduler.runCurrent()
         val dial = radio.injectDoubleDial("host", "joiner")
         radio.holdSends(dial.outbound.dialerConnectionId)
@@ -119,7 +136,7 @@ class NwLinkWriteOrderTest {
         pump()
         val pair = Pair(radio, host, joiner, dial)
         assertAll(
-            { assertEquals(2, host.seam.peers.value.size, "rig: the host published the joiner") },
+            { assertEquals(alreadyThere + 1, host.seam.peers.value.size, "rig: the host published the joiner") },
             { assertEquals(2, joiner.seam.peers.value.size, "rig: the joiner published the host") },
         )
         return pair
@@ -127,8 +144,8 @@ class NwLinkWriteOrderTest {
 
     /** Let the winner's hellos through: both ends dedup, and the loser is drained. */
     private suspend fun TestScope.displace(pair: Pair) {
-        pair.radio.releaseSends(pair.winner.dialerConnectionId)
-        pair.radio.releaseSends(pair.winner.accepterConnectionId)
+        pair.radio.releaseSends(pair.hostEndOfWinner)
+        pair.radio.releaseSends(pair.joinerEndOfWinner)
         pump()
     }
 
@@ -303,7 +320,7 @@ class NwLinkWriteOrderTest {
                 { assertTrue(send.isCompleted) },
                 { assertEquals(listOf(FIRST, AFTER), pair.joiner.saw(), "sent: ${pair.radio.sentFrames}") },
                 { assertEquals(listOf(FIRST, "goodbye"), pair.hostWroteOnLoser()) },
-                { assertEquals(1, pair.radio.liveLinkCount, "the last writer ends the drain: no timer has run") },
+                { assertEquals(1, pair.radio.liveLinkCount, "the far end closes the link when it reads our goodbye: no timer has run") },
             )
         }
 
@@ -377,7 +394,7 @@ class NwLinkWriteOrderTest {
             )
         }
 
-    /** A send that never returns must not keep the link, or the peer's frames, past the bound. */
+    /** A send that never returns must not keep the link past the bound. */
     @Test
     fun theDrainBoundStillEndsADrainWhoseSendIsStuck() =
         runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
@@ -387,10 +404,7 @@ class NwLinkWriteOrderTest {
             val send = launch { pair.host.seam.sendTo(pair.joiner.seam.selfId, FIRST.encodeToByteArray()) }
             pump()
             displace(pair)
-            pair.joiner.seam.sendTo(pair.host.seam.selfId, AFTER.encodeToByteArray())
-            pump()
             val beforeTheBound = pair.radio.liveLinkCount
-            val sawBeforeTheBound = pair.host.saw()
 
             testScheduler.advanceTimeBy(DRAIN_BOUND)
             pump()
@@ -399,20 +413,206 @@ class NwLinkWriteOrderTest {
 
             assertAll(
                 { assertEquals(2, beforeTheBound, "rig: the stuck send held the drain open") },
-                { assertEquals(emptyList(), sawBeforeTheBound, "rig: the ordering hold was armed") },
                 { assertEquals(1, pair.radio.liveLinkCount) },
-                { assertEquals(listOf(AFTER), pair.host.saw()) },
+                { assertEquals(2, pair.host.seam.peers.value.size, "the peer is on the other link and stays") },
                 { assertTrue(send.isCompleted) },
             )
         }
 
+    // ── what our own unfinished send must not hold up ─────────────────────────
+
     /**
-     * Ending a drain hands the peer's held frames to the bounded delivery stage, which may have no room until
-     * the app reads. So the send that ends a drain must not wait for it: an app that sends and reads in one
-     * coroutine would wait for itself.
+     * The far end's goodbye says that everything it wrote on the old link is here, so what it writes on the
+     * new one can be delivered. Our own send, stuck on the old link, has nothing to do with that.
      */
     @Test
-    fun theSendThatEndsADrainDoesNotWaitForTheAppToRead() =
+    fun thePeersFramesAreReleasedByItsGoodbyeWhileOurSendIsStillStuck() =
+        runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+            val pair = publishedOnTheLoser()
+            pair.host.api.beforeSend = FirstSendGate().let { gate -> { _, _ -> gate.pass() } }
+            backgroundScope.launch { pair.host.seam.sendTo(pair.joiner.seam.selfId, FIRST.encodeToByteArray()) }
+            pump()
+            pair.radio.holdSends(pair.joinerEndOfLoser)
+            displace(pair)
+            pair.joiner.seam.sendTo(pair.host.seam.selfId, AFTER.encodeToByteArray())
+            pump()
+            val beforeItsGoodbye = pair.host.saw()
+
+            pair.radio.releaseSends(pair.joinerEndOfLoser)
+            pump()
+
+            assertAll(
+                { assertEquals(emptyList(), beforeItsGoodbye, "rig: the frame was held until the old link's tail was in") },
+                { assertEquals(listOf(AFTER), pair.host.saw(), "no timer has run, and our send is still stuck") },
+                { assertEquals(2, pair.radio.liveLinkCount, "rig: the old link still waits for our send") },
+            )
+        }
+
+    /** The same when the far end retired the link before we did, so its goodbye came before our drain began. */
+    @Test
+    fun thePeersFramesAreNotHeldWhenItsGoodbyeCameBeforeOurDrain() =
+        runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+            val pair = publishedOnTheLoser()
+            pair.host.api.beforeSend = FirstSendGate().let { gate -> { _, _ -> gate.pass() } }
+            backgroundScope.launch { pair.host.seam.sendTo(pair.joiner.seam.selfId, FIRST.encodeToByteArray()) }
+            pump()
+            pair.radio.releaseSends(pair.hostEndOfWinner)
+            pump()
+            val goodbyeCame = pair.radio.sentFrames.last { it.connectionId == pair.joinerEndOfLoser }
+            val drainingYet = pair.host.seam.formationSnapshot().links.count { it.role == "draining" }
+            pair.joiner.seam.sendTo(pair.host.seam.selfId, AFTER.encodeToByteArray())
+
+            pair.radio.releaseSends(pair.joinerEndOfWinner)
+            pump()
+
+            assertAll(
+                { assertTrue(goodbyeCame.bytes.isGoodbye() && goodbyeCame.fate == SendFate.Delivered, "rig: $goodbyeCame") },
+                { assertEquals(0, drainingYet, "rig: the host had not retired the link when the goodbye came") },
+                { assertEquals(1, pair.host.seam.formationSnapshot().links.count { it.role == "draining" }, "rig") },
+                { assertEquals(listOf(AFTER), pair.host.saw(), "no timer has run, and our send is still stuck") },
+            )
+        }
+
+    /**
+     * Two links to one peer drain at once. The first has had its tail and waits only for our send. When it
+     * ends, the second link's tail is still to come, and frames on the live link must go on waiting for it.
+     */
+    @Test
+    fun aDrainThatEndsLateDoesNotReleaseWhatANewerDrainIsHolding() =
+        runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+            val radio = FakeNwRadio()
+            val host = device(radio, "host", NewestLinkWins())
+            val joiner = device(radio, "joiner", NewestLinkWins())
+            radio.dial("host", "joiner")
+            pump()
+            val gate = FirstSendGate()
+            host.api.beforeSend = { _, _ -> gate.pass() }
+            launch { host.seam.sendTo(joiner.seam.selfId, FIRST.encodeToByteArray()) }
+            pump()
+            val second = radio.dial("host", "joiner")
+            pump()
+            radio.holdSends(second.accepterConnectionId)
+            radio.holdSends(second.dialerConnectionId) // else the joiner reads our goodbye and closes over its own tail
+            joiner.seam.sendTo(host.seam.selfId, "tail".encodeToByteArray())
+            radio.dial("host", "joiner")
+            pump()
+            joiner.seam.sendTo(host.seam.selfId, AFTER.encodeToByteArray())
+            pump()
+            val drainingAtOnce = radio.liveLinkCount
+
+            gate.open()
+            pump()
+            val whenTheFirstDrainEnded = host.saw()
+            val liveThen = radio.liveLinkCount
+            radio.releaseSends(second.accepterConnectionId)
+            radio.releaseSends(second.dialerConnectionId)
+            pump()
+
+            assertAll(
+                { assertEquals(3, drainingAtOnce, "rig: two links were draining beside the live one") },
+                { assertEquals(2, liveThen, "rig: the first drain ended") },
+                { assertEquals(emptyList(), whenTheFirstDrainEnded, "the second link's tail was still to come") },
+                { assertEquals(listOf("tail", AFTER), host.saw()) },
+                { assertEquals(1, radio.liveLinkCount) },
+            )
+        }
+
+    // ── who closes the link ───────────────────────────────────────────────────
+
+    /**
+     * The far end has said goodbye and is only reading, so it closes the link when it reaches ours. If we
+     * closed it as soon as we had written, the transport could still be carrying the message.
+     */
+    @Test
+    fun theLaterWriterLeavesTheCloseToTheFarEnd() =
+        runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+            val pair = publishedOnTheLoser()
+            val gate = FirstSendGate()
+            pair.host.api.beforeSend = { _, _ -> gate.pass() }
+            launch { pair.host.seam.sendTo(pair.joiner.seam.selfId, FIRST.encodeToByteArray()) }
+            pump()
+            displace(pair)
+            pair.radio.holdSends(pair.hostEndOfLoser)
+            gate.open()
+            pump()
+            val liveWhileCarried = pair.radio.liveLinkCount
+            val written = pair.hostWroteOnLoser()
+
+            pair.radio.releaseSends(pair.hostEndOfLoser)
+            pump()
+
+            assertAll(
+                { assertEquals(listOf(FIRST, "goodbye"), written, "rig: both were accepted and neither had arrived") },
+                { assertEquals(2, liveWhileCarried, "the link must stay up while it carries them") },
+                { assertEquals(listOf(FIRST), pair.joiner.saw(), "sent: ${pair.radio.sentFrames}") },
+                { assertEquals(1, pair.radio.liveLinkCount, "the far end closed it: no timer has run") },
+            )
+        }
+
+    /**
+     * Each end reads the other's goodbye before its own write has returned. Neither read the other's before
+     * writing, so neither may leave the close to the other.
+     */
+    @Test
+    fun goodbyesThatCrossStillCloseTheLink() =
+        runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+            val pair = publishedOnTheLoser()
+            val mayWrite = CompletableDeferred<Unit>()
+            val mayReturn = CompletableDeferred<Unit>()
+            var crossing = 0
+            for ((from, to) in listOf(pair.host to pair.joiner, pair.joiner to pair.host)) {
+                from.api.beforeSend = { _, _ -> mayWrite.await() }
+                from.api.afterSend = { _, bytes ->
+                    if (bytes.isGoodbye()) {
+                        crossing++
+                        mayReturn.await()
+                    }
+                }
+                launch { from.seam.sendTo(to.seam.selfId, FIRST.encodeToByteArray()) }
+            }
+            pump()
+            displace(pair)
+            mayWrite.complete(Unit)
+            pump()
+            val crossed = crossing
+            val liveMeanwhile = pair.radio.liveLinkCount
+
+            mayReturn.complete(Unit)
+            pump()
+
+            assertAll(
+                { assertEquals(2, crossed, "rig: both goodbyes were on the link and neither write had returned") },
+                { assertEquals(2, liveMeanwhile, "rig: the link was still up") },
+                { assertEquals(listOf(FIRST), pair.joiner.saw()) },
+                { assertEquals(listOf(FIRST), pair.host.saw()) },
+                { assertEquals(1, pair.radio.liveLinkCount, "no timer has run") },
+            )
+        }
+
+    // ── what an app's call must not wait for ──────────────────────────────────
+
+    /**
+     * Ending a drain hands the peer's held frames to the bounded delivery stage, which may have no room until
+     * the app reads. So a send that ends a drain must not wait for it: an app that sends and reads in one
+     * coroutine would wait for itself. Here the send is refused, which ends the drain at once.
+     */
+    @Test
+    fun aRefusedSendDoesNotWaitForTheAppToRead() =
+        aSendReturnsWhileNobodyReads { gate, _ -> gate.refuse() }
+
+    /** The same when the message went out and the goodbye after it was refused. */
+    @Test
+    fun aSendWhoseGoodbyeIsRefusedDoesNotWaitForTheAppToRead() =
+        aSendReturnsWhileNobodyReads { gate, pair ->
+            val passOne = pair.host.api.beforeSend
+            pair.host.api.beforeSend = { connId, bytes ->
+                if (bytes.isGoodbye()) throw NwSendFailedException("the transport refused the goodbye")
+                passOne?.invoke(connId, bytes)
+            }
+            gate.open()
+        }
+
+    private fun aSendReturnsWhileNobodyReads(endTheDrain: (FirstSendGate, Pair) -> Unit) =
         runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
             val pair = publishedOnTheLoser(collectAtHost = false)
             // The spool, the frame the delivery loop is holding, and the stage. One more would stop the bytes loop.
@@ -426,21 +626,57 @@ class NwLinkWriteOrderTest {
             pair.host.api.beforeSend = { _, _ -> gate.pass() }
             val send = launch { pair.host.seam.sendTo(pair.joiner.seam.selfId, FIRST.encodeToByteArray()) }
             pump()
+            pair.radio.holdSends(pair.joinerEndOfLoser)
             displace(pair)
             pair.joiner.seam.sendTo(pair.host.seam.selfId, AFTER.encodeToByteArray())
             pump()
 
-            gate.open()
+            endTheDrain(gate, pair)
             pump()
             val returnedUnread = send.isCompleted
+            val stillDraining = pair.host.seam.formationSnapshot().links.count { it.role == "draining" }
             backgroundScope.launch { pair.host.seam.incoming.collect { pair.host.received += it } }
             pump()
 
             assertAll(
+                { assertEquals(0, stillDraining, "rig: the drain ended, so the held frame was on its way to the app") },
                 { assertTrue(returnedUnread, "the send must return while nobody is reading") },
-                { assertEquals(listOf(FIRST), pair.joiner.saw()) },
                 { assertEquals(fullStage + 1, pair.host.received.size) },
                 { assertEquals(AFTER, pair.host.saw().last()) },
+            )
+        }
+
+    /**
+     * A broadcast is still writing to one peer when another peer's link is displaced. It has not chosen that
+     * peer's link yet, so it holds up nothing there, and the message goes out on the new link.
+     */
+    @Test
+    fun aBroadcastChoosesEachPeersLinkWhenItsTurnComes() =
+        runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+            val radio = FakeNwRadio()
+            val host = device(radio, "host", Random(HOST_SEED))
+            val first = device(radio, "first")
+            val pair = publishedOnTheLoser(radio = radio, host = host, before = { radio.dial("first", "host") })
+            val gate = FirstSendGate()
+            host.api.beforeSend = { _, _ -> gate.pass() }
+            val send = launch { host.seam.broadcast(FIRST.encodeToByteArray()) }
+            pump()
+            val stopped = gate.stopped
+
+            displace(pair)
+            val onTheOldLink = pair.hostWroteOnLoser()
+            val live = radio.liveLinkCount
+            gate.open()
+            pump()
+
+            assertAll(
+                { assertEquals(1, stopped, "rig: the broadcast was still writing to the first peer") },
+                { assertEquals(listOf("goodbye"), onTheOldLink, "nothing was owed on the displaced link") },
+                { assertEquals(2, live, "one link to each peer: no timer has run") },
+                { assertEquals(listOf(FIRST), first.saw()) },
+                { assertEquals(listOf(FIRST), pair.joiner.saw()) },
+                { assertEquals(listOf("goodbye"), pair.hostWroteOnLoser(), "the message went out on the live link") },
+                { assertTrue(send.isCompleted) },
             )
         }
 

@@ -310,6 +310,10 @@ internal class FakeNwApi(
     @Volatile
     var beforeSend: (suspend (NwConnectionId, ByteArray) -> Unit)? = null
 
+    /** Test hook for #4369: the same at the end of every [send]. The frame is on the link; its writer does not know. */
+    @Volatile
+    var afterSend: (suspend (NwConnectionId, ByteArray) -> Unit)? = null
+
     /**
      * Test hook for #4369: a [NwConnectionOpened] this matches is kept back until [releaseOpened]. The link
      * is open and carries bytes meanwhile, so the seam reads the far end's hello before its own opened event.
@@ -445,6 +449,7 @@ internal class FakeNwApi(
         if (failSend) throw NwSendFailedException("simulated send failure on device '$deviceId'")
         beforeSend?.invoke(connectionId, bytes)
         radio.send(deviceId, connectionId, bytes)
+        afterSend?.invoke(connectionId, bytes)
     }
 
     // ── emit routers (called by the radio) ─────────────────────────────────────
