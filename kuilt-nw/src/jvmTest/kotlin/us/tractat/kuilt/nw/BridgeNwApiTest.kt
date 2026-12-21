@@ -12,6 +12,7 @@ import kotlinx.coroutines.test.runTest
 import us.tractat.kuilt.core.FabricAvailability
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.test.assertAll
+import java.lang.ref.Reference.reachabilityFence
 import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -24,6 +25,9 @@ import kotlin.test.assertTrue
  * [FakeNwNativeLib] deliver-through, exercising the callback → staging-channel →
  * SharedFlow path, availability gating, and result-code mapping. The real
  * dylib-backed conformance is the gated Task 4.2 loopback test.
+ *
+ * A bridge holds its native callbacks' target weakly, so one that a test reads only through its flows can be
+ * collected mid-test, and then its events are dropped. Such a test ends with a [reachabilityFence] on it.
  */
 class BridgeNwApiTest {
 
@@ -62,6 +66,7 @@ class BridgeNwApiTest {
         testScheduler.runCurrent()
 
         assertEquals(listOf(1, 2, 3), received)
+        reachabilityFence(joiner)
     }
 
     @Test
@@ -158,6 +163,7 @@ class BridgeNwApiTest {
                 )
             },
         )
+        reachabilityFence(host)
     }
 
     @Test
@@ -181,6 +187,7 @@ class BridgeNwApiTest {
             { assertEquals(listOf(NwConnectionClosed(NwConnectionId(FakeNwNativeLib.HOST_CONN), null)), hostClosed) },
             { assertEquals(listOf(NwConnectionClosed(NwConnectionId(FakeNwNativeLib.JOINER_CONN), null)), joinerClosed) },
         )
+        reachabilityFence(host)
     }
 
     @Test
@@ -347,5 +354,6 @@ class BridgeNwApiTest {
         testScheduler.runCurrent()
 
         assertEquals(listOf(42), received)
+        reachabilityFence(joiner)
     }
 }
