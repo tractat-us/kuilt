@@ -3,7 +3,7 @@
 #
 #   TLA2TOOLS=<path to tla2tools.jar> OUT=<scratch dir> run-tlc.sh <hello> <goodbye> <lossy> <property>
 #       checks one property of one design. <lossy> is none, one or both: the peers that may miss an
-#       opened event. For example: run-tlc.sh helloFirst lastWriter one Delivered
+#       opened event. For example: run-tlc.sh helloFirst firstCloses one Delivered
 #   TLA2TOOLS=... OUT=... run-tlc.sh --matrix
 #       checks every row of expected.txt, prints the verdicts, and fails if any differs.
 #
@@ -27,7 +27,7 @@ fi
 
 [ $# -eq 4 ] || { echo "usage: run-tlc.sh <hello> <goodbye> <lossy> <property> | --matrix" >&2; exit 2; }
 case $3 in none) lossy='{}' ;; one) lossy='{"a"}' ;; both) lossy='{"a", "b"}' ;; *) echo "lossy: $3" >&2; exit 2 ;; esac
-case $4 in HelloFirst | NothingLost) kind=INVARIANT ;; *) kind=PROPERTY ;; esac
+case $4 in HelloFirst | NothingLost | LastWordKept | NoneCutOff) kind=INVARIANT ;; *) kind=PROPERTY ;; esac
 # TLC looks for a config beside its spec, and unpacks its modules into java.io.tmpdir. Runs are
 # concurrent, so each has a directory of its own for both.
 run=$OUT/$1-$2-$3-$4
