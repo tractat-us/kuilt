@@ -209,13 +209,24 @@ internal interface NwNativeLib : Library {
                 "on Linux/Windows."
 
         /**
-         * Loads the dylib if available, else returns `null`. Idempotent — JNA
-         * caches `Native.load` per (name, interface) pair. Returns `null` on
+         * The one loaded dylib, held for the life of the process (#4364).
+         *
+         * JNA's own cache holds a library weakly. Without this reference, the dylib is collected once every
+         * caller has dropped it, and the next load unpacks and maps a **second** copy beside the first. Both
+         * register the same Objective-C classes, so calls from one land in the other and can crash the process.
+         *
+         * A load that throws is not remembered: `lazy` runs again on the next read.
+         */
+        private val library: NwNativeLib by lazy { Native.load(LIBRARY_NAME, NwNativeLib::class.java) }
+
+        /**
+         * Loads the dylib if available, else returns `null`. Idempotent: once a load succeeds, every call
+         * returns that same [library]. A failed load is tried again on the next call. Returns `null` on
          * Linux/Windows (never even attempts the load).
          */
         fun load(): NwNativeLib? {
             if (!isMacOs) return null
-            return runCatchingCancellable { Native.load(LIBRARY_NAME, NwNativeLib::class.java) }.getOrNull()
+            return runCatchingCancellable { library }.getOrNull()
         }
 
         /**
