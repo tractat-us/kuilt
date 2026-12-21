@@ -23,7 +23,7 @@ class SocketNwConformanceTest : SeamConformanceSuite() {
 
     override fun newLoomPair(): Pair<Loom, Loom> {
         val network = InMemoryNetwork()
-        return looms.loom(network, seed = 0).weavingOnARealClock() to looms.loom(network, seed = 1).weavingOnARealClock()
+        return looms.droppableLoom(network, seed = 0).weavingOnARealClock() to looms.droppableLoom(network, seed = 1).weavingOnARealClock()
     }
 
     override fun duplicatePeerIdDeclaration(): ObligationDeclaration = ObligationDeclaration.Gap(CapabilityGaps.DUPLICATE_PEER_ID)

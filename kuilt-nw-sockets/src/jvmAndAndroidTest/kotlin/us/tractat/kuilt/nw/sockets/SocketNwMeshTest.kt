@@ -9,7 +9,10 @@ import us.tractat.kuilt.core.Pattern
 import us.tractat.kuilt.core.Seam
 import kotlin.test.AfterTest
 
-/** [MeshConformanceSuite] for `NwLoom`s over [SocketNwApi]: everyone finds, dials and accepts everyone, over real sockets. */
+/**
+ * [MeshConformanceSuite] for `NwLoom`s over [SocketNwApi]: everyone finds, dials and accepts everyone, over
+ * real sockets. The looms come from [socketNwLoom], as an app's will.
+ */
 class SocketNwMeshTest : MeshConformanceSuite() {
     private val looms = SocketLooms()
 

@@ -35,8 +35,21 @@ internal class SocketLooms : AutoCloseable {
     private val looms = mutableListOf<NwLoom>()
     private val bindings = mutableListOf<SocketNwApi>()
 
-    /** As [socketNwLoom] builds one, but keeping hold of the binding, for [dropEveryConnection]. */
-    fun loom(network: PeerDiscovery, seed: Int): NwLoom {
+    fun loom(network: PeerDiscovery, seed: Int): NwLoom = socketNwLoom(
+        serviceType = SERVICE_TYPE,
+        roomKey = ROOM_KEY,
+        discovery = network,
+        listenAddress = InetAddress.getLoopbackAddress(),
+        group = group,
+        scope = scope,
+        secureRandom = SecureRandom(),
+        selfId = PeerId("peer-$seed"),
+        random = Random(seed),
+        weaveTimeout = 60.seconds,
+    ).also { looms += it }
+
+    /** As [loom], but built by hand to keep hold of the binding, for [dropEveryConnection]. */
+    fun droppableLoom(network: PeerDiscovery, seed: Int): NwLoom {
         val sockets = PskSockets(keyFor(ROOM_KEY), group, SecureRandom())
         val binding = SocketNwApi(sockets, network, InetAddress.getLoopbackAddress(), scope).also { bindings += it }
         return NwLoom(
@@ -51,7 +64,7 @@ internal class SocketLooms : AutoCloseable {
         ).also { looms += it }
     }
 
-    /** Ends every open connection from underneath the seams. Returns how many there were. */
+    /** Ends every open connection of the [droppableLoom]s from underneath the seams. Returns how many there were. */
     suspend fun dropEveryConnection(): Int = bindings.sumOf { binding ->
         val open = binding.connectionStates.value.filterValues { it is NwConnState.Viable }.keys
         open.forEach { binding.disconnect(it) }
