@@ -41,6 +41,7 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlin.test.fail
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
@@ -114,6 +115,15 @@ class SocketNwApiTest {
 
     private suspend fun SocketNwApi.awaitClosed(id: NwConnectionId): NwConnState.Closed =
         assertIs<NwConnState.Closed>(connectionStates.first { it[id] is NwConnState.Closed }[id])
+
+    /**
+     * Waits until every connection there has been is closed, and returns how many that is. Waits even after a
+     * join: a job's completion handlers, which record the close, may still be running once `join` has returned.
+     */
+    private suspend fun SocketNwApi.awaitAllClosed(round: Int): Int {
+        val states = withTimeoutOrNull(5.seconds) { connectionStates.first { all -> all.values.all { it is NwConnState.Closed } } }
+        return states?.size ?: fail("round $round left ${connectionStates.value.values}")
+    }
 
     // ── connections ──────────────────────────────────────────────────────────
 
@@ -564,10 +574,8 @@ class SocketNwApiTest {
                 LockSupport.parkNanos(Random(round).nextLong(2_500_000))
                 owner.coroutineContext.job.cancelAndJoin()
                 dialling.joinAll()
-                val states = host.api.connectionStates.value.values
-                opened.addAndGet(states.size)
+                opened.addAndGet(host.api.awaitAllClosed(round))
                 host.session.cancelAndJoin()
-                assertTrue(states.all { it is NwConnState.Closed }, "round $round left $states")
             }
         }
         assertTrue(opened.get() > 0, "no connection ever opened")
@@ -620,8 +628,7 @@ class SocketNwApiTest {
                     }
                 }.joinAll()
                 for (peer in peers) {
-                    val states = peer.api.connectionStates.first { states -> states.values.all { it is NwConnState.Closed } }
-                    opened.addAndGet(states.size)
+                    opened.addAndGet(peer.api.awaitAllClosed(round))
                     peer.session.cancelAndJoin()
                 }
             }
