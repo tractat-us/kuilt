@@ -3,6 +3,7 @@ package us.tractat.kuilt.nw
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
@@ -11,12 +12,15 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import us.tractat.kuilt.core.InMemoryTag
 import us.tractat.kuilt.core.PeerId
+import us.tractat.kuilt.core.Tag
+import us.tractat.kuilt.core.discovery.discoveryRoster
 import us.tractat.kuilt.test.assertAll
 import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.minutes
 
 /** What [NwPeerDiscoverySource] does beyond the shared discovery contract (#4355). */
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -167,6 +171,44 @@ class NwPeerDiscoverySourceTest {
         assertEquals(listOf("alice"), gone)
     }
 
+    @Test
+    fun aRenamedPeerStaysInTheRoster() = runTest {
+        val rig = NwDiscoverySourceRig()
+        val alice = rig.radio.phone("alice")
+        val roster = discoveryRoster(listOf(rig.source), backgroundScope)
+        rig.awaitBrowsing()
+        alice.startListening("alice", DISCOVERY_TYPE)
+        runCurrent()
+        assertEquals(setOf<Tag>(NwPeerTag("alice", "alice")), roster.value, "rig: listed before the rename")
+
+        rig.radio.renameService(alice.deviceId, "alice (2)")
+        delay(LONG_AFTER)
+
+        assertEquals(setOf<Tag>(NwPeerTag("alice", "alice (2)")), roster.value)
+    }
+
+    @Test
+    fun aBurstThatEndsWithThePeerUpKeepsItInTheRoster() = runTest {
+        val rig = NwDiscoverySourceRig()
+        val roster = discoveryRoster(listOf(rig.source), backgroundScope)
+        rig.awaitBrowsing()
+        val alice = NwEndpoint("alice", "alice")
+        rig.sessions.forEach { it.emitEndpointFound(alice) }
+        runCurrent()
+        assertEquals(setOf<Tag>(NwPeerTag("alice", "alice")), roster.value, "rig: listed before the burst")
+
+        // Nothing is collected between these, so a source that reads arrivals and goodbyes separately
+        // sees both arrivals first and the goodbye last.
+        rig.sessions.forEach { browser ->
+            browser.emitEndpointFound(NwEndpoint("bob", "bob"))
+            browser.emitEndpointLost(alice)
+            browser.emitEndpointFound(alice)
+        }
+        delay(LONG_AFTER)
+
+        assertEquals(setOf("alice", "bob"), roster.value.map { it.peerKey }.toSet())
+    }
+
     /** Collect `departures()` while [drive] feeds its browser, and return what it emitted. */
     private suspend fun TestScope.departuresOf(drive: suspend (FakeNwApi) -> Unit): List<String> {
         val rig = NwDiscoverySourceRig()
@@ -180,5 +222,10 @@ class NwPeerDiscoverySourceTest {
         runCurrent()
         assertFalse(rig.radio.isBrowsing(browser.deviceId))
         return gone
+    }
+
+    private companion object {
+        /** Virtual time by which anything the source was still going to do has happened. */
+        val LONG_AFTER = 1.minutes
     }
 }
