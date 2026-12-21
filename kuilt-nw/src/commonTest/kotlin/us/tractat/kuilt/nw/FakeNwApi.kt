@@ -298,6 +298,43 @@ internal class FakeNwApi(
     @Volatile
     var reportsCloseStates: Boolean = true
 
+    /**
+     * Test hook for #4369: runs at the top of [send], before the radio is asked anything. It is the point
+     * between a seam choosing a link and its frame reaching the transport, where a thread can be preempted.
+     *
+     * Not [FakeNwRadio.holdSends], which holds a frame the transport has already ACCEPTED: `send` has
+     * returned by then, and the frame's place on the link is fixed. While this hook is suspended the caller
+     * is still inside [send], and other frames can go out on the same link ahead of it. A throw from it is
+     * a refused send.
+     */
+    @Volatile
+    var beforeSend: (suspend (NwConnectionId, ByteArray) -> Unit)? = null
+
+    /** Test hook for #4369: the same at the end of every [send]. The frame is on the link; its writer does not know. */
+    @Volatile
+    var afterSend: (suspend (NwConnectionId, ByteArray) -> Unit)? = null
+
+    /**
+     * Test hook for #4369: a [NwConnectionOpened] this matches is kept back until [releaseOpened]. The link
+     * is open and carries bytes meanwhile, so the seam reads the far end's hello before its own opened event.
+     * On the real bindings the two arrive on separate flows, with nothing ordering them.
+     */
+    @Volatile
+    var holdOpened: ((NwConnectionOpened) -> Boolean)? = null
+
+    /** Opened events [holdOpened] is keeping back, in order. Guarded by [lock]. */
+    private val heldOpened = mutableListOf<NwConnectionOpened>()
+
+    /** How many opened events are held right now: the rig receipt for [holdOpened]. */
+    internal val heldOpenedCount: Int get() = lock.withLock { heldOpened.size }
+
+    /** Stop holding opened events and emit the held ones, in order. */
+    internal suspend fun releaseOpened() {
+        holdOpened = null
+        val held = lock.withLock { heldOpened.toList().also { heldOpened.clear() } }
+        for (event in held) _connectionOpened.emit(event)
+    }
+
     override fun availability(): FabricAvailability = FabricAvailability.Available
 
     /**
@@ -410,7 +447,9 @@ internal class FakeNwApi(
 
     override suspend fun send(connectionId: NwConnectionId, bytes: ByteArray) {
         if (failSend) throw NwSendFailedException("simulated send failure on device '$deviceId'")
+        beforeSend?.invoke(connectionId, bytes)
         radio.send(deviceId, connectionId, bytes)
+        afterSend?.invoke(connectionId, bytes)
     }
 
     // ── emit routers (called by the radio) ─────────────────────────────────────
@@ -425,6 +464,10 @@ internal class FakeNwApi(
     }
     internal suspend fun emitConnectionOpened(event: NwConnectionOpened) {
         lock.withLock { liveConnIds += event.connectionId } // #1618: track liveness for the device-path self-loss demotion
+        if (holdOpened?.invoke(event) == true) {
+            lock.withLock { heldOpened += event }
+            return
+        }
         _connectionOpened.emit(event)
     }
     internal suspend fun emitBytesReceived(event: NwBytesReceived) = _bytesReceived.emit(event)

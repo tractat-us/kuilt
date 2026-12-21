@@ -287,7 +287,7 @@ class NwChunkedReceiveTest {
      * The resurrection is guarded twice over, and only one of the two is the bytes loop's own. With a
      * binding that publishes a [NwConnState.Closed] STATE, a resurrected connection is a NEW entry in
      * `conns`, which trips the #1509 lost-wakeup `reconcileStates` and is removed again in the same
-     * breath — so deleting the tombstone check from `getOrCreateConnForBytes` changes nothing
+     * breath — so deleting the tombstone check from `getOrCreateConn` changes nothing
      * observable and this test goes green on a guard it is not testing. [NwApi.connectionStates]
      * carries a shared empty default, so a binding that publishes no state at all is supported by
      * construction; for THAT binding the tombstone check is the only thing standing between a buried
