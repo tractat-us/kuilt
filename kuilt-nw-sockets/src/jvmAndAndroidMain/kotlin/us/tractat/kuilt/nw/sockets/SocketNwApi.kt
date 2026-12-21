@@ -84,7 +84,7 @@ private val LISTENER_FAILED = NwListenerState.Failed(domain = 0, code = 0)
  *
  * @param listenAddress where to accept peers; the port is always one the system picks.
  * @param scope what everything here runs in, and on. Cancelling it ends everything as [close] does, but says
- *   no goodbyes.
+ *   no goodbyes. [connectionStates] and [listenerState] may say so only a moment after it has been joined.
  * @param dialHeadStart how long one address of a peer has to answer before the next is tried as well.
  * @param dialTimeout how long [connect] may take, over all of a peer's addresses.
  * @param withdrawalTimeout how long a new listener waits for the last one's name to be given up. Less than the
