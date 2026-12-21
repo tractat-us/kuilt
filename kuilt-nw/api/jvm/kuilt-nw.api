@@ -197,6 +197,9 @@ public final class us/tractat/kuilt/nw/NwInterfaceType : java/lang/Enum {
 	public static fun values ()[Lus/tractat/kuilt/nw/NwInterfaceType;
 }
 
+public abstract interface annotation class us/tractat/kuilt/nw/NwInternalApi : java/lang/annotation/Annotation {
+}
+
 public abstract interface class us/tractat/kuilt/nw/NwListenerState {
 }
 
@@ -294,6 +297,20 @@ public final class us/tractat/kuilt/nw/NwPathStatus : java/lang/Enum {
 	public static fun getEntries ()Lkotlin/enums/EnumEntries;
 	public static fun valueOf (Ljava/lang/String;)Lus/tractat/kuilt/nw/NwPathStatus;
 	public static fun values ()[Lus/tractat/kuilt/nw/NwPathStatus;
+}
+
+public final class us/tractat/kuilt/nw/NwPsk {
+	public static final field INSTANCE Lus/tractat/kuilt/nw/NwPsk;
+	public final fun derive (Ljava/lang/String;Ljava/lang/String;)Lus/tractat/kuilt/nw/NwPskMaterial;
+}
+
+public final class us/tractat/kuilt/nw/NwPskMaterial {
+	public fun <init> ([B[B)V
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getIdentity ()[B
+	public final fun getPsk ()[B
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
 }
 
 public final class us/tractat/kuilt/nw/NwRoomHost : us/tractat/kuilt/session/RoomHost {
