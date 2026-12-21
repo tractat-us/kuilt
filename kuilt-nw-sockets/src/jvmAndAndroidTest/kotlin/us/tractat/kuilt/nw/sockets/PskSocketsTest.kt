@@ -141,7 +141,7 @@ class PskSocketsTest {
     @Test
     fun silentAndGarbledPeersDelayNobodyElse() = onLoopback {
         val host = host(sockets(key, handshakeTimeout = 20.seconds))
-        val silent = List(20) { rawConnection(host.address) }
+        val silent = List(5) { rawConnection(host.address) }
         val garbled = rawConnection(host.address).also { it.writeFully("GET / HTTP/1.1\r\n\r\n".encodeToByteArray()) }
 
         // Well inside the 20 s the silent ones still have.

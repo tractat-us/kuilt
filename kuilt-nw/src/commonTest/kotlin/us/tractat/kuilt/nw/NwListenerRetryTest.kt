@@ -18,6 +18,7 @@ import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 
 /**
@@ -63,6 +64,15 @@ class NwListenerRetryTest {
 
         /** Comfortably past a whole give-up campaign (0.5 + 1 + 2 + 4 + 8 s), so the plateau is the loom's, not the clock's. */
         val PAST_A_WHOLE_CAMPAIGN = 60.seconds
+
+        /** The path of a binding that reports one. Without any, a campaign slows down and never gives up. */
+        val ON_CELLULAR = NwPathState(
+            status = NwPathStatus.Satisfied,
+            interfaces = setOf(NwInterfaceType.Cellular),
+            isExpensive = false,
+            isConstrained = false,
+            unsatisfiedReason = null,
+        )
 
         /** Bounded pump: run current-virtual-time tasks until [cond] or the cap. Never hangs. */
         fun TestScope.pumpUntil(maxPumps: Int = 500, cond: () -> Boolean): Boolean {
@@ -143,7 +153,7 @@ class NwListenerRetryTest {
     @Test
     fun consecutiveListenerFailuresStopAfterTheAttemptBound() =
         runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
-            val pair = wovenPair()
+            val pair = wovenPair { it.emitPathState(ON_CELLULAR) }
             val listensAtWeave = pair.apiA.startListeningCalls
 
             // Every subsequent bind is refused too, so nothing resets the consecutive-failure counter.
@@ -183,6 +193,38 @@ class NwListenerRetryTest {
         }
 
     /**
+     * A binding that never reports a device path keeps listening after the bound, slowly.
+     *
+     * Nothing would ever wake such a campaign, so giving up would last for the life of the seam: a laptop
+     * off the network for 16 s could not be found again. [FakeNwApi.pathState] is left `null` here, as on
+     * every binding with no path monitor.
+     */
+    @Test
+    fun withNoPathSignalAListenerThatFailedPastTheBoundIsAdvertisedAgainOnceTheNetworkReturns() =
+        runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+            val pair = wovenPair()
+            assertEquals(null, pair.apiA.pathState.value, "the rig must be a binding that reports no path")
+            pair.apiA.listenFailure = NwListenerState.Failed(NW_ERROR_DOMAIN_DNS, DNS_DEFUNCT_CONNECTION)
+            pair.apiA.emitListenerFailed(domain = NW_ERROR_DOMAIN_DNS, code = DNS_DEFUNCT_CONNECTION)
+            testScheduler.advanceTimeBy(PAST_A_WHOLE_CAMPAIGN.inWholeMilliseconds)
+            testScheduler.runCurrent()
+            val early = pair.apiA.startListeningCalls
+            testScheduler.advanceTimeBy(10.minutes.inWholeMilliseconds)
+            testScheduler.runCurrent()
+            val inTenMinutes = pair.apiA.startListeningCalls - early
+
+            pair.apiA.listenFailure = null
+            testScheduler.advanceTimeBy(1.minutes.inWholeMilliseconds)
+            testScheduler.runCurrent()
+
+            assertAll(
+                { assertTrue(early >= NwLoom.MAX_LISTEN_ATTEMPTS, "the failures must run past the bound: $early listens") },
+                { assertTrue(inTenMinutes in 10..20, "it goes on, but slowly: $inTenMinutes listens in ten minutes") },
+                { assertEquals(NwListenerState.Ready, pair.apiA.listenerState.value, "the network is back, and so is the listener") },
+            )
+        }
+
+    /**
      * A device-path change re-arms a campaign that had given up.
      *
      * This is the free trigger the field capture proves was on the table and unwatched: `pathState` fired
@@ -193,7 +235,7 @@ class NwListenerRetryTest {
     @Test
     fun aDevicePathChangeReArmsAListenCampaignThatGaveUp() =
         runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
-            val pair = wovenPair()
+            val pair = wovenPair { it.emitPathState(ON_CELLULAR) }
             pair.apiA.listenFailure = NwListenerState.Failed(NW_ERROR_DOMAIN_DNS, DNS_DEFUNCT_CONNECTION)
             pair.apiA.emitListenerFailed(domain = NW_ERROR_DOMAIN_DNS, code = DNS_DEFUNCT_CONNECTION)
             testScheduler.advanceTimeBy(PAST_A_WHOLE_CAMPAIGN.inWholeMilliseconds)
@@ -366,7 +408,10 @@ class NwListenerRetryTest {
     @Test
     fun aThrowingInitialListenSeedsTheCampaignRatherThanParkingIt() =
         runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
-            val pair = wovenPair { it.listenThrows = true }
+            val pair = wovenPair {
+                it.emitPathState(ON_CELLULAR) // or the campaign would never end, and nor would the test
+                it.listenThrows = true
+            }
             val listensAtWeave = pair.apiA.startListeningCalls
 
             testScheduler.advanceTimeBy(NwLoom.INITIAL_LISTEN_BACKOFF.inWholeMilliseconds + 1)
@@ -396,7 +441,7 @@ class NwListenerRetryTest {
     @Test
     fun aSynchronouslyThrowingRelistenStillAdvancesTheCampaign() =
         runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
-            val pair = wovenPair()
+            val pair = wovenPair { it.emitPathState(ON_CELLULAR) }
             val listensAtWeave = pair.apiA.startListeningCalls
 
             pair.apiA.listenThrows = true

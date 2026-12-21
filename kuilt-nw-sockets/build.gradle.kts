@@ -17,6 +17,7 @@ kotlin {
             implementation(project(":kuilt-nw"))
             implementation(libs.kotlinx.coroutines.core)
             implementation(libs.kotlinx.atomicfu)
+            implementation(libs.kotlin.logging)
         }
 
         // Wired by hand like :kuilt-tcp. BouncyCastle stays in this module: :kuilt-nw must not
@@ -31,7 +32,11 @@ kotlin {
         // The link ships on both, so its tests run on both.
         val jvmAndAndroidTest by creating {
             dependsOn(commonTest.get())
-            dependencies { implementation(project(":kuilt-test")) }
+            dependencies {
+                implementation(project(":kuilt-test"))
+                implementation(project(":kuilt-conformance"))
+                implementation(libs.kotlinx.coroutines.test)
+            }
         }
         jvmTest.get().dependsOn(jvmAndAndroidTest)
         androidUnitTest.get().dependsOn(jvmAndAndroidTest)
@@ -44,6 +49,8 @@ kotlin {
         }
         androidUnitTest.dependencies {
             implementation(libs.kotlin.testJunit)
+            // kotlin-logging needs an SLF4J backend on this variant too, or the first log line throws.
+            runtimeOnly(libs.logback)
         }
     }
 }

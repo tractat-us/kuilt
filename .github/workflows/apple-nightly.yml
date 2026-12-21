@@ -424,8 +424,9 @@ jobs:
       # is exactly the regression that would silently undo #2487: anything that stops the dylib
       # reaching the test classpath returns the suite to a clean, invisible skip.
       #
-      # PskAppleInteropTest (#4357) is the same shape: the socket link against the real
-      # Network.framework, skipped on Linux, and this is the only lane that runs it.
+      # PskAppleInteropTest (#4357) and AppleWeaveTest (#4361) are the same shape: the socket link, and a
+      # whole NwLoom over it, against the real Network.framework. Skipped on Linux, and this is the only
+      # lane that runs them.
       - name: Assert the bridge suites EXECUTED (#2487)
         if: ${{ !cancelled() }}
         run: |
@@ -434,7 +435,8 @@ jobs:
           read_attr() { sed -n 's/.*[[:space:]]'"$1"'="\([0-9]*\)".*/\1/p' "$XML" | head -1; }
           for XML in \
             kuilt-nw/build/test-results/jvmTest/TEST-us.tractat.kuilt.nw.NwBridgeLoopbackConformanceTest.xml \
-            kuilt-nw-sockets/build/test-results/jvmTest/TEST-us.tractat.kuilt.nw.sockets.PskAppleInteropTest.xml
+            kuilt-nw-sockets/build/test-results/jvmTest/TEST-us.tractat.kuilt.nw.sockets.PskAppleInteropTest.xml \
+            kuilt-nw-sockets/build/test-results/jvmTest/TEST-us.tractat.kuilt.nw.sockets.AppleWeaveTest.xml
           do
             SUITE=$(basename "$XML" .xml)
             if [ ! -f "$XML" ]; then

@@ -238,6 +238,7 @@ final class us.tractat.kuilt.nw/NwFramer { // us.tractat.kuilt.nw/NwFramer|null[
 
 final class us.tractat.kuilt.nw/NwLoom : kotlin/AutoCloseable, us.tractat.kuilt.core/Loom { // us.tractat.kuilt.nw/NwLoom|null[0]
     constructor <init>(us.tractat.kuilt.nw/NwApi, kotlin/String, us.tractat.kuilt.core/PeerId = ..., us.tractat.kuilt.core/DeliveryPolicy = ..., kotlin.random/Random = ..., kotlin.time/Duration = ..., kotlin.time/Duration = ...) // us.tractat.kuilt.nw/NwLoom.<init>|<init>(us.tractat.kuilt.nw.NwApi;kotlin.String;us.tractat.kuilt.core.PeerId;us.tractat.kuilt.core.DeliveryPolicy;kotlin.random.Random;kotlin.time.Duration;kotlin.time.Duration){}[0]
+    constructor <init>(us.tractat.kuilt.nw/NwApi, kotlin/String, us.tractat.kuilt.core/PeerId, us.tractat.kuilt.core/DeliveryPolicy, kotlin.random/Random, kotlin.time/Duration, kotlin.time/Duration, kotlin/AutoCloseable) // us.tractat.kuilt.nw/NwLoom.<init>|<init>(us.tractat.kuilt.nw.NwApi;kotlin.String;us.tractat.kuilt.core.PeerId;us.tractat.kuilt.core.DeliveryPolicy;kotlin.random.Random;kotlin.time.Duration;kotlin.time.Duration;kotlin.AutoCloseable){}[0]
 
     final val selfId // us.tractat.kuilt.nw/NwLoom.selfId|{}selfId[0]
         final fun <get-selfId>(): us.tractat.kuilt.core/PeerId // us.tractat.kuilt.nw/NwLoom.selfId.<get-selfId>|<get-selfId>(){}[0]

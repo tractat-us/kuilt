@@ -233,7 +233,8 @@ public interface NwApi {
      *
      * **A [NwListenerState.Failed] here is not a connection teardown.** Established peers keep working —
      * only new *inbound* links are refused — which is precisely why the failure is invisible until someone
-     * tries to (re)join. `NwLoom` re-listens with bounded back-off, re-armed on a [pathState] change.
+     * tries to (re)join. `NwLoom` re-listens with bounded back-off, re-armed on a [pathState] change,
+     * or goes on slowly if [pathState] is `null`.
      */
     public val listenerState: StateFlow<NwListenerState>
         get() = EMPTY_LISTENER_STATE
