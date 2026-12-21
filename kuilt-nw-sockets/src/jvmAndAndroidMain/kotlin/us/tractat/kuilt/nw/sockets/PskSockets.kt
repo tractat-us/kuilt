@@ -57,7 +57,11 @@ internal class PskSockets(
      */
     suspend fun dial(address: InetSocketAddress): PskSocketLink {
         require(!address.isUnresolved) { "resolve the address before dialling it" }
-        val socket = AsyncSocket(AsynchronousSocketChannel.open(group))
+        val socket = try {
+            AsyncSocket(AsynchronousSocketChannel.open(group))
+        } catch (failure: IOException) {
+            throw PskSocketException("could not open a socket: ${failure.message}", failure)
+        }
         return establish(socket) {
             socket.connect(address)
             PskTls.client(crypto, material)
@@ -150,11 +154,15 @@ internal class PskSockets(
         }
     }
 
+    /**
+     * Returns once the peer has proved it holds the key. It may already have sent data and said goodbye
+     * by then, in the same breath: that is still a link, and [PskSocketLink.receive] reports both.
+     */
     private suspend fun shakeHands(socket: AsyncSocket, tls: PskTls) {
         val received = ByteArray(HANDSHAKE_READ_BYTES)
         while (true) {
             socket.writeFully(tls.takeOutput())
-            if (tls.isConnected) return
+            if (tls.isHandshakeDone) return
             val count = socket.read(received)
             if (count < 0) throw PskSocketException("the peer hung up during the handshake")
             try {
@@ -163,6 +171,8 @@ internal class PskSockets(
                 tellPeerWhy(socket, tls)
                 throw failure
             }
+            // The peer may be gone, so our answer to its goodbye can fail. It is the link's to send.
+            if (tls.isHandshakeDone && tls.isClosed) return
         }
     }
 

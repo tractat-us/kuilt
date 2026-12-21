@@ -41,6 +41,9 @@ internal class PskSocketLink(
      * Waits for bytes from the peer. Returns `null` once the link is closed, by [close] or by the peer
      * saying goodbye. A link cut without a goodbye throws, because bytes may be missing.
      *
+     * If the peer sends something that is not valid TLS, the bytes that arrived intact before it come out
+     * first, since each was checked on its own. Every later call throws.
+     *
      * One caller at a time.
      *
      * @throws PskSocketException if the connection was cut, or carried something that is not valid TLS.
@@ -48,7 +51,7 @@ internal class PskSocketLink(
     suspend fun receive(): ByteArray? = try {
         breaking("receive") { nextBytes() }
     } catch (failure: PskSocketException) {
-        if (closing.get()) null else throw failure
+        if (closing.get() && tls.failure == null) null else throw failure
     }
 
     /**
@@ -90,8 +93,10 @@ internal class PskSocketLink(
     private suspend fun nextBytes(): ByteArray? {
         while (true) {
             tls.takePlaintext()?.let { return it }
+            tls.failure?.let { throw it }
             if (tls.isClosed) {
-                answerPeerGoodbye()
+                sendWaitingAlert()
+                closeUnlessClosing()
                 return null
             }
             val count = socket.read(incoming)
@@ -103,9 +108,10 @@ internal class PskSocketLink(
     private suspend fun takeIn(count: Int) {
         try {
             tls.offer(incoming, count)
-        } catch (failure: IOException) {
+        } catch (_: IOException) {
+            // Kept in `tls.failure`, and thrown once what arrived before it has been handed over.
             sendWaitingAlert()
-            throw failure
+            closeUnlessClosing()
         }
     }
 
@@ -121,16 +127,16 @@ internal class PskSocketLink(
         }
     }
 
-    private suspend fun answerPeerGoodbye() {
-        sendWaitingAlert()
-        socket.close()
+    /** [close] closes the socket itself, within its time limit, once its goodbye has gone out. */
+    private fun closeUnlessClosing() {
+        if (!closing.get()) socket.close()
     }
 
     /** Runs [block]; any IO failure ends the link, whose stream is no longer usable. */
     private suspend fun <T> breaking(operation: String, block: suspend () -> T): T = try {
         block()
     } catch (failure: IOException) {
-        socket.close()
+        closeUnlessClosing()
         throw failure as? PskSocketException
             ?: PskSocketException("$operation failed, ${describeTlsFailure(failure)}", failure)
     }

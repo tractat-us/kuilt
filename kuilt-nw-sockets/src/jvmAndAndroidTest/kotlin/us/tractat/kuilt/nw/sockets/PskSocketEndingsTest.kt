@@ -36,10 +36,10 @@ class PskSocketEndingsTest {
             val socket = server.acceptSocket()
             val tls = PskTls.server(crypto, key)
             val buffer = ByteArray(4096)
-            while (!tls.isConnected) {
+            while (!tls.isHandshakeDone) {
                 tls.offer(buffer, socket.read(buffer))
                 val reply = tls.takeOutput()
-                socket.writeFully(if (tls.isConnected) reply + extra(tls) else reply)
+                socket.writeFully(if (tls.isHandshakeDone) reply + extra(tls) else reply)
             }
             socket to tls
         }
@@ -97,8 +97,8 @@ class PskSocketEndingsTest {
                 assertAll(
                     { assertTrue(failures.all { "refused here: bad_record_mac" in it.message.orEmpty() }, failures.toString()) },
                     { assertFalse(link.isOpen) },
-                    { assertTrue(peer.isHungUpOn()) },
                 )
+                assertTrue(peer.isHungUpOn())
                 link.close()
                 assertFailsWith<PskSocketException>("closing afterwards must not hide it") { link.receive() }
                 peer.close()
@@ -114,7 +114,7 @@ class PskSocketEndingsTest {
         val socket = AsyncSocket(channel).also { it.connect(host.address) }
         val tls = PskTls.client(crypto, key)
         val buffer = ByteArray(4096)
-        while (!tls.isConnected) {
+        while (!tls.isHandshakeDone) {
             socket.writeFully(tls.takeOutput())
             tls.offer(buffer, socket.read(buffer))
         }

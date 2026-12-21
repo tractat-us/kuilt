@@ -7,6 +7,7 @@ import org.bouncycastle.tls.CipherSuite
 import org.bouncycastle.tls.PSKTlsClient
 import org.bouncycastle.tls.PSKTlsServer
 import org.bouncycastle.tls.ProtocolVersion
+import org.bouncycastle.tls.RenegotiationPolicy
 import org.bouncycastle.tls.TlsClientProtocol
 import org.bouncycastle.tls.TlsFatalAlert
 import org.bouncycastle.tls.TlsFatalAlertReceived
@@ -21,14 +22,35 @@ import java.security.MessageDigest
 /** What Network.framework negotiates for a TLS 1.2 pre-shared key. There is no fallback from it. */
 private val ONLY_SUITE = intArrayOf(CipherSuite.TLS_PSK_WITH_AES_128_GCM_SHA256)
 
+/** Notes that the peer has proved it holds the key, which stays true once the session is over. */
+internal interface HandshakeWitness {
+    val isHandshakeDone: Boolean
+}
+
 internal class PskClient(crypto: TlsCrypto, material: NwPskMaterial) :
-    PSKTlsClient(crypto, material.identity, material.psk) {
+    PSKTlsClient(crypto, material.identity, material.psk), HandshakeWitness {
+    override var isHandshakeDone: Boolean = false
+        private set
+
+    override fun notifyHandshakeComplete() {
+        super.notifyHandshakeComplete()
+        isHandshakeDone = true
+    }
+
     override fun getSupportedVersions(): Array<ProtocolVersion> = ProtocolVersion.TLSv12.only()
     override fun getSupportedCipherSuites(): IntArray = ONLY_SUITE.copyOf()
 }
 
 internal open class PskServer(crypto: TlsCrypto, material: NwPskMaterial) :
-    PSKTlsServer(crypto, OneIdentity(material)) {
+    PSKTlsServer(crypto, OneIdentity(material)), HandshakeWitness {
+    override var isHandshakeDone: Boolean = false
+        private set
+
+    override fun notifyHandshakeComplete() {
+        super.notifyHandshakeComplete()
+        isHandshakeDone = true
+    }
+
     override fun getSupportedVersions(): Array<ProtocolVersion> = ProtocolVersion.TLSv12.only()
     override fun getSupportedCipherSuites(): IntArray = ONLY_SUITE.copyOf()
 
@@ -48,6 +70,18 @@ private class OneIdentity(private val material: NwPskMaterial) : TlsPSKIdentityM
         if (MessageDigest.isEqual(identity, material.identity)) material.psk.copyOf() else null
 }
 
+/*
+ * A peer may ask to renegotiate at any time, and may be ignored. Refusing, BouncyCastle's default, queues
+ * a reply each time, so a peer that kept asking could make this side hold any amount of them.
+ */
+private class PskClientProtocol : TlsClientProtocol() {
+    override fun getRenegotiationPolicy(): Int = RenegotiationPolicy.IGNORE
+}
+
+private class PskServerProtocol : TlsServerProtocol() {
+    override fun getRenegotiationPolicy(): Int = RenegotiationPolicy.IGNORE
+}
+
 /**
  * One side of a TLS session, turning bytes from the network into bytes for the app and back. It does no
  * IO: BouncyCastle's non-blocking mode takes what arrived and hands back what to send, so a slow or
@@ -56,20 +90,39 @@ private class OneIdentity(private val material: NwPskMaterial) : TlsPSKIdentityM
  * Safe to use from several threads. Bytes to send come out in the order they must go on the wire, so a
  * caller that takes and writes them must not let another caller do the same in between.
  */
-internal class PskTls private constructor(private val protocol: TlsProtocol) {
+internal class PskTls private constructor(
+    private val protocol: TlsProtocol,
+    private val witness: HandshakeWitness,
+) {
     private val lock = reentrantLock()
 
-    val isConnected: Boolean get() = lock.withLock { protocol.isConnected }
+    private var failedWith: IOException? = null
 
-    /** True once either side has said goodbye, or the session has failed. */
+    /** True once the peer has proved it holds the key, even if the session has ended since. */
+    val isHandshakeDone: Boolean get() = lock.withLock { witness.isHandshakeDone }
+
+    /** True once either side has said goodbye, or the session has failed: [failure] tells which. */
     val isClosed: Boolean get() = lock.withLock { protocol.isClosed }
 
-    /** Hands over [count] bytes from the network. Bytes arriving after the session closed are dropped. */
+    /** Why the session broke, or `null` if it has not. BouncyCastle itself only says that it is closed. */
+    val failure: IOException? get() = lock.withLock { failedWith }
+
+    /**
+     * Hands over [count] bytes from the network. Bytes arriving after the session closed are dropped.
+     *
+     * @throws IOException if they are not valid here. [failure] then keeps the reason.
+     */
     fun offer(ciphertext: ByteArray, count: Int): Unit = lock.withLock {
-        if (!protocol.isClosed) protocol.offerInput(ciphertext, 0, count)
+        if (protocol.isClosed) return
+        try {
+            protocol.offerInput(ciphertext, 0, count)
+        } catch (failure: IOException) {
+            failedWith = failure
+            throw failure
+        }
     }
 
-    /** The app bytes decrypted so far, or `null` when there are none. */
+    /** The app bytes decrypted so far, or `null` when there are none. They stay available once the session is over. */
     fun takePlaintext(): ByteArray? = lock.withLock {
         protocol.availableInputBytes.takeIf { it > 0 }
             ?.let { size -> ByteArray(size).also { protocol.readInput(it, 0, size) } }
@@ -94,10 +147,10 @@ internal class PskTls private constructor(private val protocol: TlsProtocol) {
 
     companion object {
         fun client(crypto: TlsCrypto, material: NwPskMaterial): PskTls =
-            PskTls(TlsClientProtocol().apply { connect(PskClient(crypto, material)) })
+            PskClient(crypto, material).let { PskTls(PskClientProtocol().apply { connect(it) }, it) }
 
         fun server(crypto: TlsCrypto, material: NwPskMaterial): PskTls =
-            PskTls(TlsServerProtocol().apply { accept(PskServer(crypto, material)) })
+            PskServer(crypto, material).let { PskTls(PskServerProtocol().apply { accept(it) }, it) }
     }
 }
 
