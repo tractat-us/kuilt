@@ -115,13 +115,16 @@ private fun String.asLabel(): String {
     return if (label.size <= LONGEST_NAME) label.decodeToString() else label.copyOf(LONGEST_NAME).decodeToString().trimEnd('\uFFFD')
 }
 
-/** This service as a peer heard on [network]. */
-internal fun ServiceInfo.foundOn(network: LocalNetwork): FoundPeer = FoundPeer(
-    name = name,
+/**
+ * This service as a peer heard on [network]. JmDNS can have its addresses a moment before its id. They are left
+ * out until then, because the loom would take the name for the id and go on dialling that.
+ */
+internal fun ServiceInfo.foundOn(network: LocalNetwork): FoundPeer {
     // As bytes, because as a string JmDNS gives "true" for a key with nothing after it.
-    peerId = getPropertyBytes(TXT_KEY_PEER_ID)?.decodeToString()?.takeIf { it.isNotEmpty() },
-    addresses = addressesOn(network, inetAddresses.toList(), port),
-)
+    val peerId = getPropertyBytes(TXT_KEY_PEER_ID)?.decodeToString()?.takeIf { it.isNotEmpty() }
+    val addresses = if (peerId == null) emptyList() else addressesOn(network, inetAddresses.toList(), port)
+    return FoundPeer(name, peerId, addresses)
+}
 
 /**
  * [addresses] as this machine can dial them, likeliest first. A link-local IPv6 address means nothing without

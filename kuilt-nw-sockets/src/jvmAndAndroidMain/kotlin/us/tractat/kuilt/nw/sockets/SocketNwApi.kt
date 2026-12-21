@@ -76,8 +76,9 @@ private val LISTENER_FAILED = NwListenerState.Failed(domain = 0, code = 0)
  *  - [send] waits while the peer is not reading. It is not cut short by its caller being cancelled, because
  *    half a frame would end the connection. The rest goes out behind the caller's back.
  *
- * It never reports [NwConnState.PathLost], and does not notice a peer that vanished without closing. Its
- * [pathState] is always unknown.
+ * It reports [NwConnState.PathLost] when this machine loses the address a connection is on, as it does by moving
+ * to another Wi-Fi: such a connection says nothing by itself and would look healthy for many minutes. It does
+ * not notice a *peer* that vanished without closing. Its [pathState] is always unknown.
  *
  * Safe to use from any thread. Its timeouts are real time, whatever clock the caller is on.
  *
@@ -454,11 +455,28 @@ internal class SocketNwApi(
         private suspend fun run() {
             try {
                 _connectionOpened.emit(NwConnectionOpened(id, dialled))
-                handOverEverything()
+                coroutineScope {
+                    val watching = launch { watchOwnAddress() }
+                    handOverEverything()
+                    watching.cancel()
+                }
             } catch (broken: PskSocketException) {
                 failure = broken.message
             }
             if (isHangingUp) awaitCancellation() // ending now would cut our own goodbye off
+        }
+
+        private suspend fun watchOwnAddress() {
+            val address = link.ownAddress ?: return // closed already
+            while (true) {
+                delay(addressCheck)
+                val state = if (isOurs(address)) NwConnState.Viable else NwConnState.PathLost
+                lock.withLock {
+                    if (id !in connections || _connectionStates.value[id] == state) return@withLock
+                    _connectionStates.value += id to state
+                    log.info { "nw.sockets.path id=${id.value} address=${address.hostAddress} state=$state" }
+                }
+            }
         }
 
         /** Returns once the link has closed **and** its last bytes have been taken: a close reported sooner loses them. */
