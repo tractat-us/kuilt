@@ -1,3 +1,6 @@
+import org.jetbrains.kotlin.gradle.ExperimentalKotlinGradlePluginApi
+import org.jetbrains.kotlin.gradle.plugin.KotlinSourceSetTree
+
 plugins {
     id("kuilt.kmp-library")
 }
@@ -13,6 +16,12 @@ tasks.withType<Test>().configureEach {
 kotlin {
     // NwPsk and NwPskMaterial: the key derivation is :kuilt-nw's, shared rather than copied.
     compilerOptions { optIn.add("us.tractat.kuilt.nw.NwInternalApi") }
+
+    // Lets the device tests share the source set the other tests share.
+    androidTarget {
+        @OptIn(ExperimentalKotlinGradlePluginApi::class)
+        instrumentedTestVariant { sourceSetTree.set(KotlinSourceSetTree.test) }
+    }
 
     sourceSets {
         commonMain.dependencies {
@@ -33,6 +42,8 @@ kotlin {
         // Android has NsdManager for this, so JmDNS is the JVM's alone.
         jvmMain.dependencies { implementation(libs.jmdns) }
         androidMain.get().dependsOn(jvmAndAndroidMain)
+        // `@RequiresApi` alone, which nobody needs at run time.
+        androidMain.dependencies { compileOnly(libs.androidx.annotation) }
 
         // The link ships on both, so its tests run on both.
         val jvmAndAndroidTest by creating {
@@ -57,8 +68,28 @@ kotlin {
             // kotlin-logging needs an SLF4J backend on this variant too, or the first log line throws.
             runtimeOnly(libs.logback)
         }
+        // The real NsdManager, and everything the unit tests do once more, because those run on the host's JDK:
+        // BouncyCastle and asynchronous sockets are Android's own here. With a device or an emulator attached, run
+        // `:kuilt-nw-sockets:connectedDebugAndroidTest`. Nothing in `build` does, since a PR runner has none.
+        getByName("androidInstrumentedTest") {
+            dependsOn(jvmAndAndroidTest)
+            dependencies {
+                implementation(libs.kotlin.testJunit)
+                implementation(libs.androidx.test.runner)
+            }
+        }
     }
 }
+
+android {
+    defaultConfig { testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner" }
+    // Several jars bring one of each, and an APK cannot hold two: BouncyCastle the first, and what the tests use the
+    // others. The only APK built here is the device tests'.
+    packaging { resources.excludes += listOf("META-INF/versions/9/OSGI-INF/MANIFEST.MF", "META-INF/LICENSE*.md") }
+}
+
+// Compiled in every build, although they run in none.
+tasks.named("check") { dependsOn("compileDebugAndroidTestKotlinAndroid") }
 
 // DesktopNwCheck and all it needs in one folder, `build/desktop-check`, to copy to a Windows or Linux
 // computer that has Java and nothing else. No CI machine has an iPhone on its Wi-Fi (#4362).

@@ -17,14 +17,8 @@ import javax.jmdns.impl.constants.DNSRecordClass
 import javax.jmdns.impl.constants.DNSRecordType
 import kotlin.random.Random
 
-/** The TXT key a peer's id is under. Apple's binding writes and reads the same one. */
-internal const val TXT_KEY_PEER_ID: String = "pid"
-
 /** A DNS label holds 63 bytes. This leaves room for the number a renamed service gets. */
 private const val LONGEST_NAME = 58
-
-/** How many addresses are kept for one peer, of IPv4, of routable IPv6 and of link-local IPv6 each. */
-internal const val ADDRESSES_OF_A_KIND = 4
 
 /** How many names are asked about at a time. */
 private const val ASKED_AT_ONCE = 8
@@ -189,17 +183,11 @@ private fun DNSRecord.contents(): ServiceInfo? = try {
 }
 
 /**
- * [addresses] as this machine can dial them, likeliest first. A link-local IPv6 address means nothing without
- * the interface it was heard on, and does not carry it.
- *
- * Anybody can add to another's addresses, so only a few of each kind are kept: those heard first, and before them
- * any on this very network, where a peer heard here should have one.
+ * [addresses] as this machine can dial them. A link-local IPv6 address means nothing without the interface it was
+ * heard on, and does not carry it. Among IPv4 addresses the likeliest are any on this very network, where a peer
+ * heard here should have one.
  */
 internal fun addressesOn(network: LocalNetwork, addresses: List<InetAddress>, port: Int): List<InetSocketAddress> {
-    val (v4, v6) = addresses.partition { it is Inet4Address }
-    val (local, global) = v6.partition { it.isLinkLocalAddress }
-    val scoped = local.map { Inet6Address.getByAddress(null, it.address, network.index) }
-    return listOf(v4.sortedBy { it as Inet4Address !in network }, global, scoped)
-        .flatMap { it.distinct().take(ADDRESSES_OF_A_KIND) }
-        .map { InetSocketAddress(it, port) }
+    val scoped = addresses.map { if (it is Inet6Address && it.isLinkLocalAddress) it.on(network.index) else it }
+    return likeliestFirst(scoped.sortedBy { it is Inet4Address && it !in network }, port)
 }

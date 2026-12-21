@@ -42,8 +42,8 @@ return nearby.map { peers -> peers.filter { it.peerKey != selfId.value } }
 
 The list is for display. Choose a host from `Seam.peers`, never from here. It
 exists on the Apple targets only: the desktop bridge does not yet report a device
-that has gone away. On a Windows or Linux desktop, `desktopNwDiscoverySource` in
-`:kuilt-nw-sockets` gives the same list. An empty list can also mean that the person refused the iOS
+that has gone away. `:kuilt-nw-sockets` gives the same list on a Windows or Linux desktop, with
+`desktopNwDiscoverySource`, and on Android, with `androidNwDiscoverySource`. An empty list can also mean that the person refused the iOS
 Local Network prompt, which browsing can raise.
 
 ## One session per loom

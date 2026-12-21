@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  INTERNET is what sockets and NsdManager both ask for. It is granted at install and never prompts.
+
+  ACCESS_LOCAL_NETWORK is NOT declared here, on purpose. Android 17 asks for it, but only of apps that target API 37,
+  and Google's guide tells every other app not to declare it. Which one an app is, only the app knows. It is also a
+  permission a person is prompted for, so the app has to ask in any case.
+-->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <uses-permission android:name="android.permission.INTERNET" />
+</manifest>

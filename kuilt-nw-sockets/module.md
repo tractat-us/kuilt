@@ -1,6 +1,6 @@
 # Module kuilt-nw-sockets
 
-Puts a Windows or Linux desktop in the same room as the iPhones on its Wi-Fi.
+Puts an Android phone, or a Windows or Linux desktop, in the same room as the iPhones on its Wi-Fi.
 
 `:kuilt-nw` lets nearby devices find each other and connect directly, but only where Apple's
 Network.framework exists. What that framework puts on the network is standard: Bonjour to be found, TCP,
@@ -16,25 +16,48 @@ On the JVM:
 
 On a Mac use `appleNwLoom` from `:kuilt-nw` instead. It also reaches phones that are not on the Mac's Wi-Fi.
 
-**Android has nothing to call yet.** The sockets work there, but nothing on Android can find a peer.
+On Android, `androidNwLoom(context, serviceType, roomKey)` and `androidNwDiscoverySource(context, serviceType)` do
+the same. Any context will do. [Android has a few rules of its own](#on-android).
 
 ## What it needs from the network
 
-- **One local network that passes multicast.** Phones find each other over radio alone. A desktop has to be on
-  the same Wi-Fi. Guest networks often keep their devices apart.
-- **A firewall that lets the app receive.** UDP port 5353 is how peers are found. A TCP port the system picks
+- **One local network that passes multicast.** iPhones find each other over radio alone. Everybody else has to
+  be on the same Wi-Fi. Guest networks often keep their devices apart.
+- **On a desktop, a firewall that lets the app receive.** UDP port 5353 is how peers are found. A TCP port the system picks
   is how they connect.
-- **IPv4.** Peers are looked for on every IPv4 network the computer has. IPv6 addresses found that way are
+- **On a desktop, IPv4.** Peers are looked for on every IPv4 network the computer has. IPv6 addresses found that way are
   dialled as well.
 
 When one of these is missing nothing reports an error: nobody is found. So `availability()` answers
 `Unknown` and says why. It never answers `Available`.
 
+## On Android
+
+- **Android 17 has a permission for this.** An app that targets API 37 or later has to declare
+  `ACCESS_LOCAL_NETWORK` in its manifest and ask the person for it, before it hosts, joins or lists anybody.
+  Without it nobody is found and no link opens, and nothing says why. Android may put up a list of devices of its
+  own instead, and whatever is picked there is not seen here. An app that targets an earlier version needs
+  nothing, and should not declare it. This module's manifest declares only `INTERNET`.
+- **Be on screen.** Android lets a phone hear multicast for the app that is in front. In the background peers go
+  unheard.
+- **Android 14 or later says more.** It reports every address of a peer, and any change at once. Before that it
+  gives one address, and a peer's new port is noticed within about ten seconds.
+- **Before Android 14, vanished peers cost something.** A peer that leaves without a goodbye while it is being
+  looked up stays looked for, and an app cannot stop that. This module keeps up to 16 such searches apart from the
+  rest, so that they hold nobody up. Each ends only when a device takes that name again, and a loom with a fresh
+  id never does. So 16 crashes or dropped connections in the life of the app use them all up, and so can anybody on
+  the network, on purpose, by advertising names that never answer. From then on nobody new is found. Peers already
+  listed stay listed as they last were, and a move or departure of theirs goes unseen until the app restarts.
+- **Changing networks** needs nothing from the app. The phone is advertised and lists peers on the new network by
+  itself.
+
 ## How peers are found
+
+On Android the system's own `NsdManager` does this. On a desktop it is JmDNS, and the times below are its.
 
 - **Every network counts as one.** A laptop can be on Wi-Fi and a cable at once, and have container networks
   besides. A peer seen on two is one peer, with the addresses of both. It is lost when the last one loses it.
-- **Changing networks is noticed within seconds.** The computer is advertised and listed again in about 20
+- **Changing networks is noticed within seconds.** A computer is advertised and listed again in about 20
   seconds. A session it was in comes back by itself, but [can take longer](https://github.com/tractat-us/kuilt/issues/4372).
 - **A taken name is altered.** If somebody on the network already has this peer's name, it is published as
   `name (2)`. That is logged and does no harm: peers know each other by an id beside the name.
@@ -45,7 +68,7 @@ When one of these is missing nothing reports an error: nobody is found. So `avai
 - **A phone that falls silent** stays listed here for up to two minutes. One that comes back, or comes back on
   another port, is seen within a second of saying so.
 - **Strangers can get in the way.** Anybody on the network can announce anything under any name. A record that
-  makes no sense is skipped. Made-up names are asked about eight at a time, and at most four addresses of each
+  makes no sense is skipped. Made-up names are asked about eight at a time, or 64 on Android, and at most four addresses of each
   kind are kept for one peer. Somebody determined can still fill the list with names, delay a real peer, or
   claim its name. They cannot join without the room key.
 
@@ -53,7 +76,8 @@ When one of these is missing nothing reports an error: nobody is found. So `avai
 
 Everything else is `internal`.
 
-- `MdnsDiscovery` does the finding, with one JmDNS for each network.
+- `MdnsDiscovery` does the finding on a desktop, with one JmDNS for each network.
+- `NsdDiscovery` does it on Android, over `NsdManager`.
 - `socketNwLoom` builds an `NwLoom` over sockets. Framing, membership and redialling are `:kuilt-nw`'s own.
 - `SocketNwApi` is the binding under it: listening, dialling, sending and receiving, as `NwApi` asks.
 - `PeerDiscovery` is where peer finding plugs in. It publishes a name, a port and a peer id, and reports who
@@ -91,7 +115,7 @@ Everything else is `internal`.
 - **Bytes that fail their check end the link.** What arrived intact before them is delivered first, and
   every later `receive` throws.
 - **A vanished peer is not noticed.** The link stays open until a send fails. Liveness belongs above it.
-  What is noticed is this computer leaving the network the link runs on.
+  What is noticed is this device leaving the network the link runs on.
 
 ## Why a separate module
 
@@ -117,6 +141,13 @@ It lists the networks it looks on, whoever is nearby, and what happens to the se
 `-Pmdns.multicast.tests=true` runs `DesktopBonjourTest`, which meets Apple's own loom on one Mac. macOS has to
 allow the app that starts Gradle to use the local network.
 
+## Trying it on Android
+
+With a phone or an emulator attached, `./gradlew :kuilt-nw-sockets:connectedDebugAndroidTest` runs the socket tests on
+Android's own runtime, and `NsdDeviceTest` against the real `NsdManager`. Two looms on the one device find each other,
+weave and part. One test turns the Wi-Fi off and on, and only on an emulator. There is nothing to install yet for
+trying it beside an iPhone.
+
 ## Targets
 
-JVM and Android. Finding peers is on the JVM only.
+JVM and Android.

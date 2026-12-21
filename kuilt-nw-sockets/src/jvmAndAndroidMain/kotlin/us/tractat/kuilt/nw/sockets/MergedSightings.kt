@@ -4,8 +4,8 @@ package us.tractat.kuilt.nw.sockets
  * Everybody heard on several networks, by name. A peer is known by its addresses on all of them, and is there
  * for as long as any one network has it.
  */
-internal fun merged(heard: Collection<List<FoundPeer>>): Map<String, FoundPeer> =
-    heard.flatten().groupBy { it.name }.mapValues { (name, same) ->
+internal fun merged(heard: Collection<FoundPeer>): Map<String, FoundPeer> =
+    heard.groupBy { it.name }.mapValues { (name, same) ->
         FoundPeer(name, peerId = same.first().peerId, addresses = same.flatMap { it.addresses }.distinctBy { it.place() })
     }
 
