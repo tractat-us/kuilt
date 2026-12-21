@@ -184,10 +184,10 @@ public class NwUnreachableException(message: String) : Exception(message)
  * @param wovenPathGrace how long a path-lost (`ready → waiting`) connection is given to recover before
  *   the woven seam tears it as [CloseReason.Unreachable] (#1478); default [DEFAULT_WOVEN_PATH_GRACE]
  *   (10s), injectable for tests.
- * @param ownedBinding what [close] releases: the binding when this module's factory opened it for this
- *   loom alone, else [NOT_OWNED].
+ * @param ownedBinding what [close] releases: the binding when a kuilt factory opened it for this loom
+ *   alone, else [NOT_OWNED]. Shared with `:kuilt-nw-sockets`, whose factory owns its binding too.
  */
-public class NwLoom internal constructor(
+public class NwLoom @NwInternalApi public constructor(
     private val api: NwApi,
     private val serviceType: String,
     public val selfId: PeerId,

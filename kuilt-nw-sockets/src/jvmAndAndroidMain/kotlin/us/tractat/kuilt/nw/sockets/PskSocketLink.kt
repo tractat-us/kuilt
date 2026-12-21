@@ -90,6 +90,12 @@ internal class PskSocketLink(
         }
     }
 
+    /** Closes the socket at once, with no goodbye. For an owner that cannot wait, or has nothing left to say. */
+    fun drop() {
+        closing.set(true)
+        socket.close()
+    }
+
     private suspend fun nextBytes(): ByteArray? {
         while (true) {
             tls.takePlaintext()?.let { return it }

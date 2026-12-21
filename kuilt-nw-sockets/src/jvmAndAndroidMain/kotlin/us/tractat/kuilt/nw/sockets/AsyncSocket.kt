@@ -3,12 +3,14 @@ package us.tractat.kuilt.nw.sockets
 import kotlinx.coroutines.CancellableContinuation
 import kotlinx.coroutines.suspendCancellableCoroutine
 import java.io.IOException
+import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.StandardSocketOptions
 import java.nio.ByteBuffer
 import java.nio.channels.AsynchronousServerSocketChannel
 import java.nio.channels.AsynchronousSocketChannel
 import java.nio.channels.CompletionHandler
+import java.nio.channels.UnsupportedAddressTypeException
 import kotlin.coroutines.resumeWithException
 
 /**
@@ -21,8 +23,21 @@ internal class AsyncSocket(private val channel: AsynchronousSocketChannel) {
 
     val isOpen: Boolean get() = channel.isOpen
 
+    /** Who connected, or `null` if they have already gone. */
+    val peerAddress: InetAddress?
+        get() = try {
+            (channel.remoteAddress as? InetSocketAddress)?.address
+        } catch (_: IOException) {
+            null
+        }
+
     suspend fun connect(address: InetSocketAddress) {
-        awaitIo<Void?>(onCancel = ::close) { channel.connect(address, null, it) }
+        try {
+            awaitIo<Void?>(onCancel = ::close) { channel.connect(address, null, it) }
+        } catch (failure: UnsupportedAddressTypeException) {
+            // An IPv6 address on a machine set to IPv4 only. Unchecked, but no more a bug than a refusal is.
+            throw IOException("this system cannot reach that kind of address", failure)
+        }
         sendSmallFramesAtOnce()
     }
 

@@ -1,20 +1,26 @@
 package us.tractat.kuilt.nw.sockets
 
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import org.bouncycastle.tls.crypto.TlsCrypto
 import org.bouncycastle.tls.crypto.impl.bc.BcTlsCrypto
 import us.tractat.kuilt.nw.NwPskMaterial
 import java.io.IOException
+import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.nio.channels.AsynchronousChannelGroup
 import java.nio.channels.AsynchronousServerSocketChannel
 import java.nio.channels.AsynchronousSocketChannel
 import java.nio.channels.ClosedChannelException
 import java.security.SecureRandom
+import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
@@ -39,6 +45,7 @@ private const val HANDSHAKE_READ_BYTES = 4 * 1024
  * @param random the source of the handshake's random values.
  * @param handshakeTimeout how long a peer has to prove it holds the key, connecting included.
  * @param closeTimeout how long [PskSocketLink.close] may wait to say goodbye.
+ * @param unfinishedLimit how many connections [serve] lets be part way through proving themselves at once.
  */
 internal class PskSockets(
     private val material: NwPskMaterial,
@@ -46,6 +53,7 @@ internal class PskSockets(
     random: SecureRandom,
     private val handshakeTimeout: Duration = 10.seconds,
     private val closeTimeout: Duration = 2.seconds,
+    private val unfinishedLimit: HandshakeLimit = HandshakeLimit(total = 64, perAddress = 8),
 ) {
     private val crypto: TlsCrypto = BcTlsCrypto(random)
 
@@ -69,6 +77,70 @@ internal class PskSockets(
     }
 
     /**
+     * Connects to one peer that may be reached at any of [addresses], only some of which work. Tries them in
+     * order, starting the next as soon as the last fails or after [headStart], so a dead one costs that and
+     * not its whole timeout. The first to finish its handshake goes to [onConnected], which then owns it, and
+     * every other socket is closed, one that finishes a moment later included.
+     *
+     * [onConnected] runs before anything here can be cancelled, so the link is never lost on the way to it.
+     * It must not block or throw. Returns once it has run.
+     *
+     * @param within how long all of it may take.
+     * @throws PskSocketException if no address answered in time.
+     */
+    suspend fun dialAny(
+        addresses: List<InetSocketAddress>,
+        headStart: Duration,
+        within: Duration,
+        onConnected: (PskSocketLink) -> Unit,
+    ) {
+        val won = AtomicBoolean(false)
+        val failures = ConcurrentLinkedQueue<PskSocketException>()
+        withTimeoutOrNull(within) {
+            coroutineScope {
+                val attempts = Job(coroutineContext.job)
+                for (address in addresses) {
+                    val attempt = launch(attempts) {
+                        try {
+                            val link = dial(address)
+                            if (won.compareAndSet(false, true)) {
+                                onConnected(link)
+                                attempts.cancelChildren()
+                            } else {
+                                link.close()
+                            }
+                        } catch (failure: PskSocketException) {
+                            failures += failure
+                        }
+                    }
+                    withTimeoutOrNull(headStart) { attempt.join() } // a win elsewhere ends this wait too
+                    if (won.get()) break
+                }
+                if (won.get()) attempts.cancelChildren()
+                attempts.complete()
+            }
+        }
+        if (won.get()) return
+        val last = failures.lastOrNull()
+        throw PskSocketException("none of ${addresses.size} addresses answered within $within: ${last?.message}", last)
+    }
+
+    /** Binds a server socket to [address], on a port the system picks, for [serve]. */
+    fun listenOn(address: InetAddress): AsynchronousServerSocketChannel {
+        val server = try {
+            AsynchronousServerSocketChannel.open(group)
+        } catch (failure: IOException) {
+            throw PskSocketException("could not open a server socket: ${failure.message}", failure)
+        }
+        try {
+            return server.bind(InetSocketAddress(address, 0))
+        } catch (failure: IOException) {
+            server.closeQuietly()
+            throw PskSocketException("could not listen: ${failure.message}", failure)
+        }
+    }
+
+    /**
      * Accepts peers on [server] until cancelled or until [server] is closed, and closes it on the way out.
      *
      * Each connection proves itself on its own, so one that says nothing, or sends something that is not
@@ -77,19 +149,33 @@ internal class PskSockets(
      * coroutine's context, possibly at once on several threads, and must not block. A throw from either
      * ends the call.
      *
-     * The number of connections still proving themselves is not limited, only the time each has to do it.
+     * Connections still proving themselves are limited in number, both altogether and from one address, by
+     * [unfinishedLimit]. One over the limit is closed at once and reported to [onRefused].
      */
     suspend fun serve(
         server: AsynchronousServerSocketChannel,
         onAccepted: (PskSocketLink) -> Unit,
         onRefused: (PskSocketException) -> Unit,
     ) {
+        val unfinished = UnfinishedHandshakes(unfinishedLimit)
         try {
             coroutineScope {
                 while (true) {
                     val socket = nextSocket(server, onRefused) ?: break
+                    val from = socket.peerAddress
+                    if (from == null || !unfinished.begin(from)) {
+                        socket.close()
+                        onRefused(PskSocketException(if (from == null) "the peer hung up at once" else "too many unfinished handshakes"))
+                        continue
+                    }
                     // UNDISPATCHED, so that a cancellation landing here still reaches the code that closes the socket.
-                    launch(start = CoroutineStart.UNDISPATCHED) { admit(socket, onAccepted, onRefused) }
+                    launch(start = CoroutineStart.UNDISPATCHED) {
+                        try {
+                            admit(socket, onAccepted, onRefused)
+                        } finally {
+                            unfinished.end(from)
+                        }
+                    }
                 }
             }
         } finally {

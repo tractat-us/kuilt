@@ -1,0 +1,442 @@
+package us.tractat.kuilt.nw.sockets
+
+import io.github.oshai.kotlinlogging.KotlinLogging
+import kotlinx.atomicfu.atomic
+import kotlinx.atomicfu.locks.reentrantLock
+import kotlinx.atomicfu.locks.withLock
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.job
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.plus
+import us.tractat.kuilt.core.FabricAvailability
+import us.tractat.kuilt.nw.NwApi
+import us.tractat.kuilt.nw.NwBytesReceived
+import us.tractat.kuilt.nw.NwConnState
+import us.tractat.kuilt.nw.NwConnectionClosed
+import us.tractat.kuilt.nw.NwConnectionId
+import us.tractat.kuilt.nw.NwConnectionOpened
+import us.tractat.kuilt.nw.NwEndpoint
+import us.tractat.kuilt.nw.NwListenerState
+import us.tractat.kuilt.nw.NwSendFailedException
+import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.nio.channels.AsynchronousServerSocketChannel
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
+
+private val log = KotlinLogging.logger("us.tractat.kuilt.nw.sockets.SocketNwApi")
+
+private const val EVENT_BUFFER = 64
+
+/** How many closed connections stay in [SocketNwApi.connectionStates]. As many as the Apple binding keeps. */
+private const val CLOSED_KEPT = 1024
+
+private val FIRST_BROWSE_RETRY = 1.seconds
+private val SLOWEST_BROWSE_RETRY = 30.seconds
+
+/** Java gives no error number, so a listener failure carries none. The log line has the reason. */
+private val LISTENER_FAILED = NwListenerState.Failed(domain = 0, code = 0)
+
+/**
+ * [NwApi] over ordinary sockets, so that an `NwLoom` runs on the JVM and Android and joins the same mesh as
+ * an iPhone. [sockets] makes the encrypted links and [discovery] finds the peers.
+ *
+ * **One collection of [bytesReceived] is one session.** A connection nobody reads is of no use, and its peer
+ * would wait on it for ever. So when the collector goes, every connection it had is closed, and none is
+ * accepted until there is another. `NwLoom` works this way already: its seam collects before it listens, and
+ * stops as it closes.
+ *
+ * Unlike Network.framework's, this binding suspends where it can wait:
+ *  - [connect] returns once the connection is open, and throws if it could not be.
+ *  - [send] waits while the peer is not reading. It is not cut short by its caller being cancelled, because
+ *    half a frame would end the connection. The rest goes out behind the caller's back.
+ *
+ * It never reports [NwConnState.PathLost], and does not notice a peer that vanished without closing. Its
+ * [pathState] is always unknown.
+ *
+ * Safe to use from any thread. Its timeouts are real time, whatever clock the caller is on.
+ *
+ * @param listenAddress where to accept peers; the port is always one the system picks.
+ * @param scope what everything here runs in, and on. Cancelling it does what [close] does.
+ * @param dialHeadStart how long one address of a peer has to answer before the next is tried as well.
+ * @param dialTimeout how long [connect] may take, over all of a peer's addresses.
+ */
+internal class SocketNwApi(
+    private val sockets: PskSockets,
+    private val discovery: PeerDiscovery,
+    private val listenAddress: InetAddress,
+    scope: CoroutineScope,
+    private val dialHeadStart: Duration = 250.milliseconds,
+    private val dialTimeout: Duration = 10.seconds,
+) : NwApi, AutoCloseable {
+
+    private val scope: CoroutineScope = scope + SupervisorJob(scope.coroutineContext.job)
+    private val lock = reentrantLock()
+    private val connectionCount = atomic(0L)
+
+    // ── guarded by [lock], under which nothing suspends ──────────────────────
+    private var closed = false
+    private var isRead = false
+    private var listener: Listener? = null
+    private var browser: Job? = null
+    private val connections = LinkedHashMap<NwConnectionId, Connection>()
+    private val closedIds = ArrayDeque<NwConnectionId>()
+
+    /** Everyone in sight, by advertised name. Kept when browsing stops, so that they can still be dialled. */
+    private val inSight = LinkedHashMap<String, FoundPeer>()
+
+    private val _connectionStates = MutableStateFlow<Map<NwConnectionId, NwConnState>>(emptyMap())
+    private val _listenerState = MutableStateFlow<NwListenerState>(NwListenerState.Unknown)
+    private val _advertisedName = MutableStateFlow<String?>(null)
+    // ─────────────────────────────────────────────────────────────────────────
+
+    private val _endpointFound = MutableSharedFlow<NwEndpoint>(extraBufferCapacity = EVENT_BUFFER)
+    private val _endpointLost = MutableSharedFlow<NwEndpoint>(extraBufferCapacity = EVENT_BUFFER)
+    private val _connectionOpened = MutableSharedFlow<NwConnectionOpened>(extraBufferCapacity = EVENT_BUFFER)
+    private val _connectionClosed = MutableSharedFlow<NwConnectionClosed>(extraBufferCapacity = EVENT_BUFFER)
+
+    /** No buffer: a connection reads on only once its last bytes have been taken, and so its peer has to wait. */
+    private val arrivals = Channel<Arrival>(Channel.RENDEZVOUS)
+
+    override val endpointFound: Flow<NwEndpoint> = _endpointFound.asSharedFlow()
+    override val endpointLost: Flow<NwEndpoint> = _endpointLost.asSharedFlow()
+    override val connectionOpened: Flow<NwConnectionOpened> = _connectionOpened.asSharedFlow()
+    override val connectionClosed: Flow<NwConnectionClosed> = _connectionClosed.asSharedFlow()
+    override val connectionStates: StateFlow<Map<NwConnectionId, NwConnState>> = _connectionStates.asStateFlow()
+    override val listenerState: StateFlow<NwListenerState> = _listenerState.asStateFlow()
+    override val advertisedName: StateFlow<String?> = _advertisedName.asStateFlow()
+
+    override val bytesReceived: Flow<NwBytesReceived> = flow {
+        lock.withLock {
+            check(!isRead) { "bytesReceived already has a collector: a second would take some of the first one's bytes" }
+            isRead = true
+        }
+        try {
+            for (arrival in arrivals) {
+                // Left over from the session before, if its connection has not quite finished closing.
+                if (!arrival.from.isHangingUp) emit(NwBytesReceived(arrival.from.id, arrival.bytes))
+                arrival.taken.complete(Unit)
+            }
+        } finally {
+            val unread = lock.withLock {
+                isRead = false
+                connections.values.toList()
+            }
+            unread.forEach { it.hangUp() }
+        }
+    }
+
+    override fun availability(): FabricAvailability = FabricAvailability.Available
+
+    /**
+     * Lets go of every socket, thread of work and port. What is under way is cut short, so a peer still
+     * connected may see its connection break; close the seam first to say goodbye. Everything afterwards is
+     * refused. Returns before the last of it has gone: the scope given at construction can be waited on.
+     */
+    override fun close() {
+        val (listening, open) = lock.withLock {
+            closed = true
+            retireListener() to connections.values.toList()
+        }
+        listening?.stop()
+        open.forEach { it.hangUp() }
+        scope.coroutineContext.job.cancel()
+    }
+
+    private fun checkOpen(): Unit = check(!closed) { "this binding is closed" }
+
+    // ── being found ──────────────────────────────────────────────────────────
+
+    /** Binds a new port and advertises it. How that went is [listenerState]'s to say, never a throw. */
+    override suspend fun startListening(serviceName: String, serviceType: String) {
+        val server = try {
+            sockets.listenOn(listenAddress)
+        } catch (failure: PskSocketException) {
+            log.warn { "nw.sockets.listen-failed name=$serviceName: $failure" }
+            null
+        }
+        val next = server?.let { Listener(it, serviceName, serviceType) }
+        val previous = lock.withLock {
+            if (closed) next?.stop()
+            checkOpen()
+            retireListener().also {
+                listener = next
+                _listenerState.value = if (next == null) LISTENER_FAILED else NwListenerState.Starting
+            }
+        }
+        previous?.stop()
+        next?.work?.start()
+    }
+
+    override suspend fun stopListening() {
+        lock.withLock { retireListener() }?.stop()
+    }
+
+    /** Call under [lock]. The caller stops what this returns. */
+    private fun retireListener(): Listener? = listener.also {
+        listener = null
+        _listenerState.value = NwListenerState.Unknown
+        _advertisedName.value = null
+    }
+
+    /** One bound port and its advertisement. Either failing ends both. */
+    private inner class Listener(
+        private val server: AsynchronousServerSocketChannel,
+        private val name: String,
+        private val serviceType: String,
+    ) {
+        val work: Job = scope.launch(start = CoroutineStart.LAZY) { run() }
+
+        init {
+            work.invokeOnCompletion { server.closeQuietly() } // even if it never started
+        }
+
+        /** Frees the port before returning. The advertisement is withdrawn soon after. */
+        fun stop() {
+            work.cancel()
+            server.closeQuietly()
+        }
+
+        private suspend fun run() = coroutineScope {
+            val serving = launch {
+                sockets.serve(
+                    server,
+                    onAccepted = { admit(it, dialled = null) },
+                    onRefused = { log.debug { "nw.sockets.refused: ${it.message}" } },
+                )
+            }
+            advertise()
+            serving.cancel()
+        }
+
+        private suspend fun advertise() {
+            // ADR-005: the loom advertises its peer id as the name, so the name as asked for is the id.
+            val port = (server.localAddress as InetSocketAddress).port
+            val failure = endOf(discovery.advertise(Advertisement(serviceType, name, port, peerId = name))) { published ->
+                if (published != name) log.warn { "nw.sockets.renamed requested=$name advertised=$published" }
+                publish(NwListenerState.Ready, published)
+            }
+            log.warn { "nw.sockets.advertise-failed name=$name: $failure" }
+            publish(LISTENER_FAILED, published = null)
+        }
+
+        /** Says nothing once another listener has taken over. */
+        private fun publish(state: NwListenerState, published: String?): Unit = lock.withLock {
+            if (listener !== this) return
+            _advertisedName.value = published
+            _listenerState.value = state
+        }
+    }
+
+    // ── finding ──────────────────────────────────────────────────────────────
+
+    override suspend fun startBrowsing(serviceType: String) {
+        val next = scope.launch(start = CoroutineStart.LAZY) { browse(serviceType) }
+        val previous = lock.withLock {
+            checkOpen()
+            inSight.clear()
+            browser.also { browser = next }
+        }
+        previous?.cancel()
+        next.start()
+    }
+
+    override suspend fun stopBrowsing() {
+        lock.withLock { browser.also { browser = null } }?.cancel()
+    }
+
+    /** Browses until cancelled. [NwApi] has no way to report that browsing failed, so trying again is ours to do. */
+    private suspend fun browse(serviceType: String) {
+        var pause = FIRST_BROWSE_RETRY
+        while (true) {
+            val failure = endOf(discovery.browse(serviceType)) { sighting ->
+                pause = FIRST_BROWSE_RETRY
+                when (sighting) {
+                    is PeerSighting.Found -> update(sighting.peer.name, sighting.peer)
+                    is PeerSighting.Lost -> update(sighting.name, null)
+                }
+            }
+            log.warn { "nw.sockets.browse-failed type=$serviceType retryIn=$pause: $failure" }
+            // Nobody will say when these leave, so they are gone until seen again.
+            lock.withLock { inSight.keys.toList() }.forEach { update(it, null) }
+            delay(pause)
+            pause = (pause * 2).coerceAtMost(SLOWEST_BROWSE_RETRY)
+        }
+    }
+
+    /** Takes in what is now known of the peer advertised as [name], and reports what that changes. */
+    private suspend fun update(name: String, now: FoundPeer?) {
+        val browsing = currentCoroutineContext().job
+        val before = lock.withLock {
+            if (browser !== browsing) return
+            if (now == null) inSight.remove(name) else inSight.put(name, now)
+        }?.endpoint()
+        val after = now?.endpoint()
+        if (before != null && before != after) _endpointLost.emit(before)
+        if (after != null) _endpointFound.emit(after)
+    }
+
+    /** How the loom sees this peer, or `null` while it has no address and so cannot be dialled. */
+    private fun FoundPeer.endpoint(): NwEndpoint? =
+        if (addresses.isEmpty()) null else NwEndpoint(id = peerId ?: name, serviceName = name, identityResolved = peerId != null)
+
+    /**
+     * Collects [reports] until they end, which means that discovery stopped working, and returns why. The
+     * implementation is somebody else's library, so it may fail with anything.
+     */
+    private suspend fun <T> endOf(reports: Flow<T>, onReport: suspend (T) -> Unit): String = try {
+        reports.collect { onReport(it) }
+        "it stopped"
+    } catch (failure: Exception) {
+        currentCoroutineContext().ensureActive()
+        failure.toString()
+    }
+
+    // ── connections ──────────────────────────────────────────────────────────
+
+    /**
+     * Dials every address known for [endpoint] and returns once one has connected.
+     *
+     * @throws PskSocketException if none did, or none is known.
+     */
+    override suspend fun connect(endpoint: NwEndpoint) {
+        val addresses = lock.withLock {
+            checkOpen()
+            inSight.values.filter { it.endpoint()?.id == endpoint.id }.flatMap { it.addresses }.distinct()
+        }
+        if (addresses.isEmpty()) throw PskSocketException("no address is known for ${endpoint.id}")
+        val dialling = scope.async {
+            sockets.dialAny(addresses, dialHeadStart, dialTimeout) { admit(it, dialled = endpoint) }
+        }
+        try {
+            dialling.awaitOr { throw PskSocketException("this binding closed while dialling") }
+        } finally {
+            dialling.cancel()
+        }
+    }
+
+    override suspend fun disconnect(connectionId: NwConnectionId) {
+        lock.withLock { connections[connectionId] }?.hangUp()
+    }
+
+    override suspend fun send(connectionId: NwConnectionId, bytes: ByteArray) {
+        val connection = lock.withLock { connections[connectionId] }?.takeUnless { it.isHangingUp }
+            ?: throw NwSendFailedException("no open connection ${connectionId.value}")
+        // UNDISPATCHED, so that it takes its place in the order of sends before this returns or suspends.
+        val sending = scope.async(start = CoroutineStart.UNDISPATCHED) { connection.link.send(bytes) }
+        try {
+            sending.awaitOr { throw NwSendFailedException("connection ${connectionId.value} closed during a send") }
+        } catch (failure: PskSocketException) {
+            throw NwSendFailedException("connection ${connectionId.value}: ${failure.message}")
+        }
+    }
+
+    /** Waits for our own work. If that was cancelled and the caller was not, the caller gets [ifCancelled]. */
+    private suspend fun <T> Deferred<T>.awaitOr(ifCancelled: () -> Nothing): T = try {
+        await()
+    } catch (_: CancellationException) {
+        currentCoroutineContext().ensureActive()
+        ifCancelled()
+    }
+
+    /** Takes over [link], to run it as a connection or, if nobody is there to read it, to close it. */
+    private fun admit(link: PskSocketLink, dialled: NwEndpoint?) {
+        val connection = Connection(NwConnectionId("socket-${connectionCount.incrementAndGet()}"), link, dialled)
+        val wanted = lock.withLock {
+            if (closed || !isRead) return@withLock false
+            connections[connection.id] = connection
+            _connectionStates.value += connection.id to NwConnState.Viable
+            true
+        }
+        if (wanted) connection.work.start() else connection.hangUp()
+    }
+
+    private class Arrival(val from: Connection, val bytes: ByteArray) {
+        val taken = CompletableDeferred<Unit>()
+    }
+
+    private inner class Connection(val id: NwConnectionId, val link: PskSocketLink, private val dialled: NwEndpoint?) {
+        private val hangingUp = atomic(false)
+
+        /** This side has chosen to close it, so nothing more is sent on it and what arrives is not wanted. */
+        val isHangingUp: Boolean get() = hangingUp.value
+
+        /** Why it broke, if it broke. Written by [work] and read once that has completed. */
+        private var failure: String? = null
+
+        val work: Job = scope.launch(start = CoroutineStart.LAZY) { run() }
+
+        init {
+            // Whichever way it ends, even if it never started.
+            work.invokeOnCompletion {
+                link.drop()
+                reportClosed(failure.takeUnless { isHangingUp })
+            }
+        }
+
+        /** Says goodbye and closes, without making the caller wait for a peer that has stopped reading. */
+        fun hangUp() {
+            if (!hangingUp.compareAndSet(expect = false, update = true)) return
+            // UNDISPATCHED, so that it begins even if the scope has just been cancelled.
+            scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                try {
+                    link.close()
+                } finally {
+                    work.cancel()
+                }
+            }
+        }
+
+        private suspend fun run() {
+            try {
+                _connectionOpened.emit(NwConnectionOpened(id, dialled))
+                handOverEverything()
+            } catch (broken: PskSocketException) {
+                failure = broken.message
+            }
+        }
+
+        /** Returns once the link has closed **and** its last bytes have been taken: a close reported sooner loses them. */
+        private suspend fun handOverEverything() {
+            while (true) {
+                val bytes = link.receive() ?: return
+                if (isHangingUp) continue
+                val arrival = Arrival(this, bytes)
+                arrivals.send(arrival)
+                arrival.taken.await()
+            }
+        }
+
+        /** The state first, since the event may be lost. */
+        private fun reportClosed(reason: String?) {
+            lock.withLock {
+                if (connections.remove(id) == null) return // it was turned away, so nobody has heard of it
+                closedIds.addLast(id)
+                val forgotten = if (closedIds.size > CLOSED_KEPT) closedIds.removeFirst() else null
+                _connectionStates.value = _connectionStates.value - listOfNotNull(forgotten).toSet() + (id to NwConnState.Closed(reason))
+            }
+            log.debug { "nw.sockets.closed id=${id.value} reason=$reason" }
+            _connectionClosed.tryEmit(NwConnectionClosed(id, reason))
+        }
+    }
+}
