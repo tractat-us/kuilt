@@ -42,7 +42,7 @@ private const val TAG = "NsdDeviceTest"
 class NsdDeviceTest {
     private val context: Context = InstrumentationRegistry.getInstrumentation().targetContext
 
-    /** One for each test, since Android goes on listing a peer for a second after its goodbye. */
+    /** Another in each test, since Android goes on listing a peer for a second after its goodbye. */
     private val ownType = "_k${freshPeerId().value.take(8)}._tcp"
 
     private val discovery = NsdDiscovery(AndroidNsd(context.applicationContext))
@@ -179,8 +179,8 @@ class NsdDeviceTest {
     }
 
     /**
-     * Everything here was started before the Wi-Fi went, and nothing is started again. It takes an emulator, whose
-     * Wi-Fi a test may turn off, and which the test itself does not go through.
+     * Everything here is started before the Wi-Fi goes, and nothing is started again. Only on an emulator, which
+     * nobody else is using and which is not tested over its own Wi-Fi.
      */
     @Test
     fun aPhoneIsBackWithItsPeersWhenItsWifiIs() = onThePhone {
