@@ -16,11 +16,13 @@ import kotlinx.coroutines.CompletableDeferred
  *  - **The last writer says goodbye.** A send is counted from [beginSend], in the critical section that
  *    chose this link, to the end of [send]. [retire] hands the goodbye to the caller when no send is in
  *    flight, and to the last of them otherwise.
- *  - **The later of the two goodbyes ends the drain.** Exactly one of [theirGoodbye] and [goodbyeWritten]
- *    returns `true`.
+ *  - **Whoever said goodbye first closes the link**, on reading the other's, which has everything the other
+ *    wrote ahead of it. An end that read the far end's goodbye before writing its own leaves the close to the
+ *    far end: closing over what it has just written could lose it. If the two crossed, neither end knows who
+ *    was first, so both close. [theirGoodbye] and [goodbyeWritten] return `true` to the caller that must.
  *
- * The decisions do not suspend: each is one atomic step on [writes]. `NwLinkOrderLincheckTest` runs them
- * through their interleavings, and `docs/superpowers/formal/nw-link-order/` models the design.
+ * Every decision is one atomic step on [writes]. `NwLinkOrderLincheckTest` runs them through their
+ * interleavings, and `docs/superpowers/formal/nw-link-order/` models the design.
  */
 internal class NwLinkOrder {
 
@@ -28,12 +30,15 @@ internal class NwLinkOrder {
 
     private enum class Goodbye { NotDue, Owed, Writing, Written }
 
+    /** When the far end's goodbye came, measured against ours. */
+    private enum class Theirs { NotCome, BeforeOurs, Crossed, AfterOurs }
+
     private data class Writes(
         val hello: Hello = Hello.Unwritten,
         /** Sends that have chosen this link and not finished with it. */
         val sends: Int = 0,
         val goodbye: Goodbye = Goodbye.NotDue,
-        val theirGoodbyeCame: Boolean = false,
+        val theirs: Theirs = Theirs.NotCome,
     )
 
     private val writes = atomic(Writes())
@@ -66,17 +71,14 @@ internal class NwLinkOrder {
     }
 
     /** `true` for the one caller that must write the hello and then call [helloWritten]. */
-    internal fun claimHello(): Boolean =
+    private fun claimHello(): Boolean =
         step { if (it.hello == Hello.Unwritten) it.copy(hello = Hello.Writing) else it }
             .let { (before, _) -> before.hello == Hello.Unwritten }
 
-    internal fun helloWritten() {
+    private fun helloWritten() {
         step { it.copy(hello = Hello.Written) }
         helloDone.complete(Unit)
     }
-
-    /** Whether the link may be published: our hello is ahead of anything that will now be sent on it. */
-    internal val mayPublish: Boolean get() = writes.value.hello == Hello.Written
 
     // ── data ──────────────────────────────────────────────────────────────────
 
@@ -104,7 +106,7 @@ internal class NwLinkOrder {
     }
 
     /** `true` if the caller must now write the goodbye and then call [goodbyeWritten]. */
-    internal fun endSend(): Boolean =
+    private fun endSend(): Boolean =
         step {
             val left = it.sends - 1
             it.copy(sends = left, goodbye = if (left == 0 && it.goodbye == Goodbye.Owed) Goodbye.Writing else it.goodbye)
@@ -122,13 +124,28 @@ internal class NwLinkOrder {
             it.copy(goodbye = if (it.sends == 0) Goodbye.Writing else Goodbye.Owed)
         }.let { (_, after) -> after.goodbye == Goodbye.Writing }
 
-    /** Our goodbye is on the link. `true` if the far end's came first, so the caller must end the drain. */
+    /**
+     * Our goodbye is on the link. `true` if the far end's came while we were writing it, so the caller must
+     * close the link: the far end may be in the same position, and waiting for us.
+     */
     fun goodbyeWritten(): Boolean =
-        step { it.copy(goodbye = Goodbye.Written) }.let { (_, after) -> after.theirGoodbyeCame }
+        step { it.copy(goodbye = Goodbye.Written) }.let { (_, after) -> after.theirs == Theirs.Crossed }
 
-    /** The far end has written its last. `true` if we have too, so the caller must end the drain. */
+    /** The far end has written its last. `true` if we had too, so the caller must close the link. */
     fun theirGoodbye(): Boolean =
-        step { it.copy(theirGoodbyeCame = true) }.let { (_, after) -> after.goodbye == Goodbye.Written }
+        step {
+            if (it.theirs != Theirs.NotCome) return@step it
+            it.copy(
+                theirs = when (it.goodbye) {
+                    Goodbye.NotDue, Goodbye.Owed -> Theirs.BeforeOurs
+                    Goodbye.Writing -> Theirs.Crossed
+                    Goodbye.Written -> Theirs.AfterOurs
+                },
+            )
+        }.let { (_, after) -> after.theirs == Theirs.AfterOurs }
+
+    /** Whether everything the far end will ever write on this link has been read. */
+    val theirTailIsIn: Boolean get() = writes.value.theirs != Theirs.NotCome
 
     /** Apply [change] atomically and return the state before it and after it. */
     private inline fun step(change: (Writes) -> Writes): Pair<Writes, Writes> {

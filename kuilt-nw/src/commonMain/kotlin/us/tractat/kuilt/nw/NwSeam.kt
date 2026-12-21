@@ -148,10 +148,11 @@ private val seamMonotonicMillis: () -> Long = kotlin.time.TimeSource.Monotonic.m
  *    winner, and [auditRegistryLocked] reports a [registry] entry that ever names a draining connId;
  *  - it is sent exactly **one [NwFrameType.Goodbye]**, outside [lock], as the last thing written to it. A
  *    send that chose this link before it was displaced and has not finished writes the goodbye instead of
- *    the demux loop, and ends the drain if the remote's goodbye has already come (#4369);
- *  - it terminates on the remote's `GOODBYE` | a terminal close/receive error | the injected [drainBound],
- *    and only THEN is it disconnected, removed from [conns] and tombstoned. Every #1528 tombstone
- *    obligation is relocated to drain-end, not removed.
+ *    the demux loop (#4369);
+ *  - it terminates when both ends have said goodbye | a terminal close/receive error | the injected
+ *    [drainBound], and only THEN is it disconnected, removed from [conns] and tombstoned. The end that said
+ *    goodbye first disconnects, on reading the other's, and the other's drain ends on that close (#4369).
+ *    Every #1528 tombstone obligation is relocated to drain-end, not removed.
  *
  * **Both dedup arms drain.** The keep arm also dropped its loser abruptly, and since both ends dedup onto
  * the same physical link, *our* keep-arm loser is the *remote's* replace-arm loser — with its window
@@ -168,9 +169,10 @@ private val seamMonotonicMillis: () -> Long = kotlin.time.TimeSource.Monotonic.m
  * [Seam.incoming] promises frames in send order. The remote's stream is strictly loser-then-winner — it
  * writes on the link it published, rebinds, then writes on the winner — but *cross-link* ordering is not a
  * transport guarantee, so draining without a hold would trade silent loss for silent reordering. So a
- * per-peer hold ([orderingHolds]) is armed at the dedup and released at that peer's last drain-end;
- * while it is armed, frames arriving on the peer's WINNER link are buffered and frames arriving on its
- * DRAINING link are delivered immediately.
+ * per-peer hold ([orderingHolds]) is armed at the dedup and released once every draining link to that peer
+ * has had its tail: the remote's `GOODBYE`, or the end of the drain if none comes. While it is armed, frames
+ * arriving on the peer's WINNER link are buffered and frames arriving on its DRAINING link are delivered
+ * immediately. Our own unfinished send keeps the link open, never the hold (#4369).
  *
  * **The hold buffers and continues; it can never suspend the demux loop.** Both links' bytes arrive
  * through the single [bytesReceivedLoop], so a hold that suspended that loop on a winner frame could
@@ -375,10 +377,13 @@ internal class NwSeam(
 
     /** How a drain ended (#2425) — the field that says whether the mechanism worked or was backstopped. */
     private enum class DrainOutcome(val label: String) {
-        /** The remote's in-band `GOODBYE` arrived: everything it wrote on this link is now behind us. */
+        /** Both ends have said goodbye, and it fell to this one to close the link. */
         Goodbye("goodbye"),
 
-        /** The link died under the drain — a close event, a `Closed` state, a send failure, a refused frame. */
+        /**
+         * The link closed under the drain — a close event, a `Closed` state, a send failure, a refused frame.
+         * Routine at the end that said goodbye second: the far end closes the link on reading it (#4369).
+         */
         LinkLoss("error"),
 
         /** [drainBound] expired with no goodbye and no close: a zombie link, backstopped. */
@@ -566,14 +571,26 @@ internal class NwSeam(
     private val stageMutex = Mutex()
 
     /**
-     * Peers whose winner-link frames are being held pending a drain-end (#2425): peer → the frames
-     * buffered so far, in arrival order. **Guarded by [stageMutex] only** — never by [lock] — so the
-     * hold decision and the [deliveryStage] write it guards are one atomic step.
+     * Peers whose winner-link frames are being held pending a draining link's tail (#2425). **Guarded by
+     * [stageMutex] only** — never by [lock] — so the hold decision and the [deliveryStage] write it guards
+     * are one atomic step.
      *
-     * A peer's presence as a key IS the armed flag; the list may be empty. Bounded by
+     * A peer's presence as a key IS the armed flag; there may be no frames yet. Bounded by
      * [orderingHoldCapacity], after which the hold releases early (see [stageInboundData]).
      */
-    private val orderingHolds = mutableMapOf<PeerId, MutableList<ByteArray>>()
+    private val orderingHolds = mutableMapOf<PeerId, OrderingHold>()
+
+    /**
+     * The frames held for one peer, in arrival order, and the draining links whose tails they wait for.
+     *
+     * The links are named, not counted, because a drain reports its tail more than once: when the goodbye
+     * comes and again when the drain ends. Redial churn can leave two drains to one peer running, and a late
+     * second report from the older must not release what the newer is still holding (#4369).
+     */
+    private class OrderingHold {
+        val awaiting = mutableSetOf<NwConnectionId>()
+        val frames = mutableListOf<ByteArray>()
+    }
 
     // Single latch flag, read/written across every path (receive/close/send).
     private val closed = atomic(false)
@@ -819,7 +836,7 @@ internal class NwSeam(
         data class Disconnect(val connId: NwConnectionId) : ResolveAction
 
         /** [connId] lost the dedup and is now DRAINING toward [peer] (#2425): send its `GOODBYE`, arm its bound. */
-        data class Drain(val connId: NwConnectionId, val peer: PeerId) : ResolveAction
+        data class Drain(val connId: NwConnectionId, val peer: PeerId, val order: NwLinkOrder) : ResolveAction
     }
 
     /** Outcome of classifying one frame under [lock]; the suspend action runs OUTSIDE the lock. */
@@ -842,7 +859,7 @@ internal class NwSeam(
          * [draining] is true when this connection is one we are draining, which is the case the frame
          * exists for: it is FIFO behind every byte the remote wrote into the publish-then-swap window, so
          * its arrival is the in-band proof that the tail is complete. On any other link it is reported and
-         * otherwise ignored — see the arm in [processFrame] for why that is not a defect.
+         * remembered, for the drain that is about to begin — see the arm in [processFrame].
          */
         data class Goodbye(val peer: PeerId?, val draining: Boolean) : FrameOutcome
 
@@ -1008,21 +1025,23 @@ internal class NwSeam(
                         .onFailure { log.debug { "nw.dedup disconnect failed connId=${action.connId.value}" } }
                 }
                 // The dedup loser: drained, not cancelled (#2425).
-                is ResolveAction.Drain -> startDrain(action.connId, action.peer)
+                is ResolveAction.Drain -> startDrain(action)
             }
             // The remote has finished writing on this link (#2425).
-            is FrameOutcome.Goodbye -> if (outcome.draining) {
-                if (cs.order.theirGoodbye()) {
-                    endDrain(connId, DrainOutcome.Goodbye)
-                } else {
-                    // Our own goodbye is still owed, behind a send in flight. Closing now would lose that
-                    // message, and waiting here would stop every link's reads, so its writer ends the drain (#4369).
-                    log.debug { "nw.seam.drain.send-in-flight connId=${connId.value} self=${selfId.value} → its writer ends the drain" }
+            is FrameOutcome.Goodbye -> if (cs.order.theirGoodbye()) {
+                endDrain(connId, DrainOutcome.Goodbye)
+            } else if (outcome.draining) {
+                // Our own goodbye is still to come, behind a send in flight, and the far end closes the link
+                // when it reads that (#4369). Its tail is in now, though, so its frames on the live link go free.
+                val released = outcome.peer?.let { releaseOrderingHold(it, drained = connId) }
+                log.debug {
+                    "nw.seam.drain.send-in-flight connId=${connId.value} self=${selfId.value} hold-released=$released " +
+                        "→ the far end closes the link once our last send is through"
                 }
             } else {
                 // A goodbye on a link we are NOT draining. Both ends dedup onto the same link, so this is
                 // the remote having deduped before us: our own second hello has not arrived yet, so from
-                // here this link is still the live one. Deliberately no action — rebinding on the remote's
+                // here this link is still the live one. No action beyond remembering it — rebinding on the remote's
                 // say-so would mean acting on a decision we cannot yet verify, and the remote keeps READING
                 // this link for its whole drain, so writes we make in the interval still land. Our own
                 // dedup runs when the second hello arrives, milliseconds later, and reaches the same
@@ -1202,7 +1221,7 @@ internal class NwSeam(
                     "winner=${connId.value}(nonce=$canonical, dialled=${cs.endpoint?.id ?: INBOUND_LINK}) " +
                     "loser=${existing.connId.value}(nonce=${existing.canonicalNonce}) → drain loser"
             }
-            ResolveAction.Drain(existing.connId, remoteId)
+            ResolveAction.Drain(existing.connId, remoteId, displaced.order)
         } else {
             // The KEEP arm drains too (#2425). It looks like the harmless half — the peer was never
             // published on this link locally, so there is no local window — but both ends dedup onto the
@@ -1227,7 +1246,7 @@ internal class NwSeam(
                     "dialled=${existing.cs.endpoint?.id ?: INBOUND_LINK}) " +
                     "loser=${connId.value}(nonce=$canonical) → drain loser"
             }
-            ResolveAction.Drain(connId, remoteId)
+            ResolveAction.Drain(connId, remoteId, cs.order)
         }
     }
 
@@ -1298,10 +1317,10 @@ internal class NwSeam(
     // ── the graceful displacement drain (#2425) ─────────────────────────────────
 
     /**
-     * Begin draining [connId], the link [peer]'s dedup just displaced. Runs OUTSIDE [lock].
+     * Begin draining the link a dedup just displaced. Runs OUTSIDE [lock].
      *
      * Three things happen, in this order, and the order is load-bearing:
-     *  1. **arm the ordering hold** for [peer], so the very next winner-link frame this demux loop
+     *  1. **arm the ordering hold** for the peer, so the very next winner-link frame this demux loop
      *     classifies is already buffered rather than delivered ahead of the drained link's tail;
      *  2. **arm [drainBound]**, the zombie-link backstop — attached to the [Drain] under [lock] so a drain
      *     that already ended (a close that raced this) cannot leave a stray timer behind;
@@ -1312,8 +1331,10 @@ internal class NwSeam(
      *
      * This runs on the demux loop, so it never waits for that send.
      */
-    private suspend fun startDrain(connId: NwConnectionId, peer: PeerId) {
-        armOrderingHold(peer)
+    private suspend fun startDrain(action: ResolveAction.Drain) {
+        val (connId, peer, order) = action
+        // No tail to wait for if the remote retired this link first: its goodbye has been read already (#4369).
+        if (!order.theirTailIsIn) armOrderingHold(peer, draining = connId)
         val bound = scope.launch(start = CoroutineStart.LAZY) {
             delay(drainBound)
             endDrain(connId, DrainOutcome.Bound)
@@ -1323,17 +1344,14 @@ internal class NwSeam(
             // The drain ended between resolveIdentity releasing the lock and this line — a close event or a
             // Closed state on the loser. Nothing to arm; the timer would fire against a tombstoned connId.
             //
-            // The hold armed two lines up is the part that must not be left behind: the drain-end that won
-            // this race released the peer's hold BEFORE we armed it, so nothing is left that would ever
-            // release ours and every frame from that peer would buffer until the cap. Undo it — unless
-            // another drain to the same peer is still running, in which case the hold is now that drain's
-            // and releasing it here would deliver ahead of ITS tail.
+            // The hold armed above is the part that must not be left behind: the drain-end that won this race
+            // may have settled the hold BEFORE we armed it, so nothing is left that would ever release ours
+            // and every frame from that peer would buffer until the cap. Undo it.
             bound.cancel()
-            val stillDraining = lock.withLock { draining.values.any { it.peer == peer } }
-            val orphaned = if (stillDraining) 0 else releaseOrderingHold(peer)
+            val orphaned = releaseOrderingHold(peer, drained = connId)
             log.debug {
                 "nw.seam.drain.start-raced connId=${connId.value} self=${selfId.value} peer=${peer.value} " +
-                    "(drain already ended; released $orphaned held frame(s), still-draining=$stillDraining)"
+                    "(drain already ended; hold-released=$orphaned)"
             }
             return
         }
@@ -1342,8 +1360,8 @@ internal class NwSeam(
     }
 
     /**
-     * Write our goodbye on [connId], a link nothing will be sent on again, and end [drain] if the far end's
-     * goodbye has already come. Runs OUTSIDE [lock], for the one caller [NwLinkOrder] gave the goodbye to.
+     * Write our goodbye on [connId], a link nothing will be sent on again, and close the link if the far end's
+     * goodbye crossed it. Runs OUTSIDE [lock], for the one caller [NwLinkOrder] gave the goodbye to.
      *
      * A goodbye the transport refuses outright means the link is already gone, so the drain ends
      * immediately rather than waiting out a bound on a link that can never deliver anything.
@@ -1367,7 +1385,8 @@ internal class NwSeam(
      * The last send on a retired link has finished, so the goodbye is due (#4369). On [scope] rather than in
      * the caller, which is an app's `sendTo` or `broadcast`: ending the drain can wait for room on
      * [deliveryStage], which only the app's reading makes, and the caller may have been cancelled.
-     * `UNDISPATCHED`, so that the goodbye is written before the caller moves on.
+     * `UNDISPATCHED`, so that the goodbye is offered to the transport at once. If [NwApi.send] suspends on it,
+     * the caller goes on without waiting.
      *
      * Nothing to do if the drain is over: [drainBound] expired, or the link was lost, or this seam closed.
      */
@@ -1384,40 +1403,33 @@ internal class NwSeam(
         val connId: NwConnectionId,
         val drain: Drain,
         val outcome: DrainOutcome,
-        /** No OTHER drain to this peer is still running, so the peer's ordering hold may be released. */
-        val lastForPeer: Boolean,
     )
 
     /**
      * Remove any drain on [connId] under [lock], returning what the caller must settle outside it, or
      * `null` when [connId] was not draining. **Called under [lock].**
-     *
-     * [EndedDrain.lastForPeer] is computed here rather than at release time because redial churn can leave
-     * two drains to one peer in flight: releasing the hold on the first would deliver winner frames ahead
-     * of the second drain's tail, which is the reordering the hold exists to prevent.
      */
-    private fun takeDrainLocked(connId: NwConnectionId, outcome: DrainOutcome): EndedDrain? {
-        val drain = draining.remove(connId) ?: return null
-        return EndedDrain(connId, drain, outcome, lastForPeer = draining.values.none { it.peer == drain.peer })
-    }
+    private fun takeDrainLocked(connId: NwConnectionId, outcome: DrainOutcome): EndedDrain? =
+        draining.remove(connId)?.let { EndedDrain(connId, it, outcome) }
 
     /**
      * End the drain of [connId] and dispose of the link: remove it from [conns], tombstone it (the #1528
      * obligation, relocated here from the dedup arms), disconnect it, and release the peer's ordering hold.
      *
-     * Reached from the terminators that own the link's disposal — the later of the two goodbyes, a goodbye of
-     * ours that was refused, and [drainBound]. A drain whose link died under it does NOT come through here: [removeByConn] and
-     * [connectionClosedLoop] already remove and tombstone the connection on every arm, so they take the
-     * drain in their own critical section and call [settleDrain] directly.
+     * Reached from the terminators that own the link's disposal: the goodbyes, when [NwLinkOrder] leaves the
+     * close to this end, a goodbye of ours that was refused, and [drainBound]. A drain whose link closed under
+     * it does NOT come through here: [removeByConn] and [connectionClosedLoop] already remove and tombstone
+     * the connection on every arm, so they take the drain in their own critical section and call
+     * [settleDrain] directly.
      *
      * ## The residual this cannot close, recorded rather than hidden
-     * Disposing on the remote's goodbye can still destroy bytes of OUR OWN that the transport has accepted
-     * but not yet put on the wire: `nw_connection_cancel` discards them, and `RealNwApi.send` is
-     * fire-and-forget, so the seam has no send-completion to wait on. It is a far smaller window than the
-     * one this fix closes — today's cancel lands ~1 ms after publish, this one lands after a full goodbye
-     * exchange — but it is not zero, and the honest bound on it is the transport's, not ours. It is at its
-     * widest when a send was in flight as the remote's goodbye came: that send's frame and our goodbye are
-     * handed over and the link is disconnected in one breath (#4369).
+     * Closing can still destroy bytes of OUR OWN that the transport has accepted but not yet put on the wire:
+     * `nw_connection_cancel` may discard them, and `RealNwApi.send` is fire-and-forget, so the seam has no
+     * send-completion to wait on. A goodbye that answers ours proves that ours was read, and everything ahead
+     * of it. But one that was written before the remote read ours looks the same from here, and then what we
+     * wrote last may still be on its way. So the exposure is goodbyes that cross, and it narrows as the
+     * remote's takes longer to come. The end that had already read the remote's goodbye before writing its own
+     * is not exposed: it leaves the close to the remote (#4369).
      */
     private suspend fun endDrain(connId: NwConnectionId, outcome: DrainOutcome) {
         var graceJob: Job? = null
@@ -1445,7 +1457,7 @@ internal class NwSeam(
     private suspend fun settleDrain(ended: EndedDrain) {
         val thisJob = currentCoroutineContext()[Job]
         ended.drain.boundJob?.takeIf { it !== thisJob }?.cancel()
-        val released = if (ended.lastForPeer) releaseOrderingHold(ended.drain.peer) else -1
+        val released = releaseOrderingHold(ended.drain.peer, drained = ended.connId)
         val drain = ended.drain
         // The uniform mechanism receipt, on BOTH arms and at INFO: `drained=` is what proves the drain
         // carried something rather than merely ran, and `via=` says which of the three terminators fired.
@@ -1454,7 +1466,7 @@ internal class NwSeam(
         log.info {
             "nw.seam.drain-end connId=${ended.connId.value} self=${selfId.value} peer=${drain.peer.value} " +
                 "arm=${drain.arm.label} via=${ended.outcome.label} drained=${drain.drainedFrames} " +
-                "hold-released=${if (released < 0) "no(another drain to this peer is still running)" else released} " +
+                "hold-released=${released ?: "no(another link to this peer still has its tail to come)"} " +
                 "live-link=${drain.winner.value}(dialled=${drain.winnerDialled}) " +
                 "state=${_state.value} peers=${_peers.value.map { it.value }}"
         }
@@ -1480,25 +1492,29 @@ internal class NwSeam(
     // ── the receiver ordering hold (#2425) ──────────────────────────────────────
 
     /**
-     * Arm [peer]'s ordering hold: from now until its last drain ends, frames arriving on its LIVE link are
-     * buffered instead of delivered. Idempotent — a second concurrent drain to one peer keeps the first
+     * Arm [peer]'s ordering hold: from now until the tail of [draining] is in, frames arriving on the peer's
+     * LIVE link are buffered instead of delivered. A second concurrent drain to one peer joins the first
      * hold and its contents rather than starting a fresh, empty one.
      */
-    private suspend fun armOrderingHold(peer: PeerId) {
-        stageMutex.withMutex { orderingHolds.getOrPut(peer) { mutableListOf() } }
+    private suspend fun armOrderingHold(peer: PeerId, draining: NwConnectionId) {
+        stageMutex.withMutex { orderingHolds.getOrPut(peer) { OrderingHold() }.awaiting += draining }
     }
 
     /**
-     * Release [peer]'s ordering hold, flushing everything it buffered into [deliveryStage] in arrival
-     * order, and return how many frames that was (0 if no hold was armed).
+     * No more is to come from [peer] on [drained]. If no other link's tail is awaited, release the peer's
+     * ordering hold, flushing everything it buffered into [deliveryStage] in arrival order, and return how
+     * many frames that was (0 if no hold was armed). `null` if the hold still waits for another link.
      *
      * The flush happens under [stageMutex], so a frame arriving on the demux loop mid-flush queues behind
      * the buffer rather than overtaking it. That is the entire reason the mutex exists.
      */
-    private suspend fun releaseOrderingHold(peer: PeerId): Int = stageMutex.withMutex {
-        val held = orderingHolds.remove(peer) ?: return@withMutex 0
-        for (frame in held) sendStagedLocked(peer, frame)
-        held.size
+    private suspend fun releaseOrderingHold(peer: PeerId, drained: NwConnectionId): Int? = stageMutex.withMutex {
+        val hold = orderingHolds[peer] ?: return@withMutex 0
+        hold.awaiting -= drained
+        if (hold.awaiting.isNotEmpty()) return@withMutex null
+        orderingHolds.remove(peer)
+        for (frame in hold.frames) sendStagedLocked(peer, frame)
+        hold.frames.size
     }
 
     /**
@@ -1529,13 +1545,13 @@ internal class NwSeam(
         stageMutex.withMutex {
             val hold = if (fromDrainingLink) null else orderingHolds[sender]
             if (hold != null) {
-                if (hold.size < orderingHoldCapacity) {
-                    hold += frame
+                if (hold.frames.size < orderingHoldCapacity) {
+                    hold.frames += frame
                     return@withMutex
                 }
-                overflowed = hold.size
+                overflowed = hold.frames.size
                 orderingHolds.remove(sender)
-                for (buffered in hold) sendStagedLocked(sender, buffered)
+                for (buffered in hold.frames) sendStagedLocked(sender, buffered)
             }
             sendStagedLocked(sender, frame)
         }
