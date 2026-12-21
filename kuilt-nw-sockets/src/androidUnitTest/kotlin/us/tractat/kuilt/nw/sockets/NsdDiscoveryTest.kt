@@ -254,6 +254,31 @@ class NsdDiscoveryTest {
         assertIs<PeerSighting.Found>(seen.single())
     }
 
+    /** Earlier failures must not slow the return of a service that had been followed after them. */
+    @Test
+    fun aServiceThatWasFollowedIsTriedAgainSoonAfterItFails() = runTest {
+        val nsd = FakeNsd(backgroundScope)
+        collecting(NsdDiscovery(nsd).browse(SERVICE_TYPE))
+        nsd.searches.single().finds(tablet)
+        settle()
+        suspend fun TestScope.untilFollowedAgain(): Long {
+            val before = currentTime
+            while (tablet !in nsd.followed) settle()
+            return currentTime - before
+        }
+        repeat(4) {
+            nsd.refuseToFollow(tablet)
+            settle()
+            untilFollowedAgain()
+        }
+        nsd.tell(tablet, peer("tablet"))
+        settle(ASK_AGAIN)
+        nsd.refuseToFollow(tablet)
+        settle()
+        val waited = untilFollowedAgain()
+        assertTrue(waited <= (TURN + 2.seconds).inWholeMilliseconds, "waited $waited ms")
+    }
+
     /** Anybody on the network can make up names. They must not cost the phone more than so much, or hide a peer. */
     @Test
     fun anyNumberOfNamesWithNobodyBehindThemHideNobody() = runTest {

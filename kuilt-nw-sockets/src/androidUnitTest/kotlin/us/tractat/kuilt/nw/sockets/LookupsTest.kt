@@ -114,13 +114,58 @@ class LookupsTest {
         settle(10.seconds)
         assertAll(
             { assertEquals(2, lines.size) },
-            { assertEquals(listOf<FoundPeer?>(null), seen.toList()) },
+            { assertEquals(emptyList(), seen.toList(), "nobody has asked it anything yet") },
         )
         lineOf(service("gone-1")).answers(null)
         settle()
         lineOf(phone).answers(peer("phone"))
         settle()
         assertEquals(peer("phone"), seen.last())
+    }
+
+    /** Waiting for a line is not waiting for an answer: a peer that has answered stays until it is asked and fails to. */
+    @Test
+    fun aListedPeerIsKeptWhileEveryLineIsStuck() = runTest {
+        val lookups = lookups(most = 2)
+        val seen = following(lookups, phone)
+        lineOf(phone).answers(peer("phone"))
+        runCurrent()
+        listOf(service("gone-1"), service("gone-2")).forEach { following(lookups, it).job.cancelAndJoin() }
+        settle(ASK_AGAIN + ANSWER_LIMIT * 4)
+        assertAll(
+            { assertEquals(listOf<FoundPeer?>(peer("phone")), seen.toList()) },
+            { assertEquals(null, lines.firstOrNull { it.underWay == phone }, "the rig: it is waiting for a line") },
+        )
+        // A line frees up, and then it is asked, and its silence counts.
+        lineOf(service("gone-1")).answers(null)
+        settle(ANSWER_LIMIT + 1.seconds)
+        assertEquals(listOf(peer("phone"), null), seen.toList())
+    }
+
+    @Test
+    fun aLineThatRefusesItsFirstLookupIsKept() = runTest {
+        var refusals = 1
+        var made = 0
+        val lookups = Lookups(most = 4) {
+            made++
+            LookupLine { _, answer -> if (refusals-- > 0) throw IllegalStateException("not now") else answer(peer("phone")) }
+        }
+        val seen = following(lookups, phone)
+        settle(10.seconds)
+        assertAll(
+            { assertEquals(peer("phone"), seen.last()) },
+            { assertEquals(1, made, "a line was made and dropped") },
+        )
+    }
+
+    /** Called back at once and then throwing, a line must not be counted free twice. */
+    @Test
+    fun aLineThatAnswersAndThenThrowsIsFreedOnce() = runTest {
+        val lookups = Lookups(most = 1) { LookupLine { _, answer -> answer(null); error("and then this") } }
+        following(lookups, phone)
+        following(lookups, tablet)
+        settle(10.seconds)
+        // A semaphore released twice throws, and the second follower would have it.
     }
 
     @Test
