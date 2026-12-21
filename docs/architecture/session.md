@@ -17,6 +17,8 @@ How the phones agree on a host is in [`host-election-design.md`](../host-electio
    `Hello` invites a `Challenge`. Each room opens before it sends, so neither answer can be early.
    Enforcer: tests. `SeamReaderTest` checks that a room of either role is open by the time `start`
    returns, and `AdoptionHandoverTest` forces the two schedules in an election that would lose a frame.
+   [A TLA+ model](../superpowers/formal/election/README.md) checks the order for an election of three
+   phones, under every timing. CI does not run it, and nothing checks that it still matches the code.
 3. **A joiner's room goes on reading when its link comes back.** It loses no frame when the link healed in
    place, and a subscriber that has stopped collecting can't keep it from a new connection. Enforcer:
    tests, `ResumeReaderTest` and `StuckConsumerReconnectTest`. `StuckReconnectConcurrencyTest` runs the
@@ -46,11 +48,12 @@ nothing off, so the lobby goes on answering heartbeats and can start again.
 admitted, so the lobby goes on answering them. A peer admitted meanwhile can get two answers to one ping,
 which is harmless.
 
-**A device that joins directly can say `Hello` too early.** Nobody invited it, so invariant 2 does not
-cover it. If its `Hello` lands after the election is decided and before the host's room opens, or earlier
-still, the room never sees it. The device's join times out and it has to join again. One that
-arrives earlier in the round can end the election, because the host waits for an answer it never gives
-(#4342).
+**A device that joins directly during an election can be left out, or can end it (#4342).** Nobody invited
+it, so invariant 2 does not cover it. If its `Hello` lands before the host's room opens, the room never
+sees it, so its join times out and it has to join again. That can happen after the last `FreezeAck`, or
+just before it if the ack beats the news that the device has arrived. If that news comes first, the host
+freezes again and waits for the device to acknowledge too. A room never does, so after about 6 s the host
+gives the election up.
 
 ### A resume
 
@@ -71,12 +74,6 @@ moving costs nothing.
 **The reader can't ask the seam whether its stream has ended.** A host can drop out of `peers` before the
 seam says `Torn`, and the resume then heals the connection before anyone has seen it torn. So the reader
 goes by the delivery, which it can see.
-
-## Future
-
-### A model of the handshake (#4335)
-
-A TLA+ model of the election, from `Freeze` to the first admission.
 
 ## Settled — don't reopen
 
