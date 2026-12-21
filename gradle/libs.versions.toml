@@ -79,8 +79,8 @@ ktor-serverCio = { module = "io.ktor:ktor-server-cio", version.ref = "ktor" }
 ktor-serverTestHost = { module = "io.ktor:ktor-server-test-host-jvm", version.ref = "ktor" }
 # jmdns — JVM/Android Bonjour/mDNS service discovery for kuilt-mdns:
 jmdns = { module = "org.jmdns:jmdns", version.ref = "jmdns" }
-# BouncyCastle's own TLS stack, for kuilt-nw-sockets: neither the JDK nor Android offers a TLS
-# pre-shared-key suite. Brings bcprov and bcutil with it.
+# BouncyCastle's own TLS stack, for kuilt-nw-sockets: the JDK has no TLS pre-shared-key suites and
+# Android has deprecated its own. Brings bcprov and bcutil with it.
 bouncycastle-tls = { module = "org.bouncycastle:bctls-jdk18on", version.ref = "bouncycastle" }
 # kotlin-logging — the logging facade every kuilt module that logs uses (through SLF4J on JVM and
 # Android, which it does not depend on; the kuilt.kmp-library plugin adds slf4j-api beside it, #3744):
