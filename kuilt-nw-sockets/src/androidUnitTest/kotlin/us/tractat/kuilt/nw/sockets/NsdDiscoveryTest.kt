@@ -265,10 +265,13 @@ class NsdDiscoveryTest {
         settle()
         val atFirst = nsd.followed.size
         val sharesTheFirst = tablet in nsd.followed
-        settle(TURN * 3)
+        val before = currentTime
+        while (tablet !in nsd.followed && currentTime - before < 60_000) settle()
+        val waited = currentTime - before
         nsd.tell(tablet, peer("tablet"))
         settle()
         assertAll(
+            { assertTrue(waited <= (TURN * 2).inWholeMilliseconds, "it waited $waited ms, behind two rounds of others") },
             { assertEquals(FOLLOWED_AT_ONCE, atFirst) },
             { assertFalse(sharesTheFirst, "the rig: it has to wait for a place") },
             { assertEquals(listOf<PeerSighting>(found(peer("tablet"))), seen.toList()) },

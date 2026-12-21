@@ -16,6 +16,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.runningFold
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -187,7 +188,13 @@ class NsdDeviceTest {
         val looms = List(2) { androidNwLoom(context, ownType, ROOM_KEY, weaveTimeout = 60.seconds, wovenPathGrace = 1.seconds) }
         val (first, second) = looms.map { async { it.host(Pattern("table", roomKey = ROOM_KEY)) } }.awaitAll()
         val both = looms.map { it.selfId }.toSet()
-        watching(discovery.browse(ownType)) { seen ->
+        val listed = discovery.browse(ownType).runningFold(emptySet<String>()) { names, sighting ->
+            when (sighting) {
+                is PeerSighting.Found -> names + sighting.peer.name
+                is PeerSighting.Lost -> names - sighting.name
+            }
+        }
+        watching(listed) { names ->
             watching(first.peers) { peers ->
                 assertEquals(both, peers.receive())
                 shell("svc wifi disable")
@@ -203,7 +210,10 @@ class NsdDeviceTest {
                 first.peers.first { it == both }
             }
             PretendPeer(ownType, "latecomer", onlyOn = "wlan0").use { peer ->
-                peer.announcing(port = 47301, seconds = 120) { seen.awaitPort("latecomer", 47301) }
+                peer.announcing(port = 47301, seconds = 120) {
+                    val everybody = both.map { it.value }.toSet() + "latecomer"
+                    for (now in names) if (now == everybody) break
+                }
             }
         }
         watching(second.incoming) { heard ->
