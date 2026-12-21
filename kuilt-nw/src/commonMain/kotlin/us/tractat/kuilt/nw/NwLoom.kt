@@ -151,6 +151,13 @@ public class NwUnreachableException(message: String) : Exception(message)
  * listens or browses. That is the same exception type as a second rendezvous above, so tell the two apart by
  * [availability] before weaving rather than by the exception.
  *
+ * ## Closing a seam
+ * `close` on a woven seam hangs up every link, then stops listening and browsing, and finishes even if its caller
+ * is cancelled halfway (#4378). **So a `withTimeout` around it does not cut it short.** It waits for a listen or a
+ * browse still starting, and then for one short call per link and two more. This library's own bindings do not
+ * wait for the network or a peer in any of them. An [NwApi] of yours that never returns from one keeps `close`
+ * waiting for ever, and the next [weave] fails after [weaveTimeout].
+ *
  * ## Closing (#4192)
  * [close] ends the loom: every later [weave] throws [IllegalStateException] and [capability] reports
  * [FabricAvailability.Unavailable], and a weave still waiting for its first peer fails promptly with that
@@ -559,8 +566,8 @@ public class NwLoom @NwInternalApi public constructor(
         // The listen and the browse sit inside the `try` for the same reason: a caller cancelled at either
         // used to leak only a seam, and now it would also leave that seam holding this loom's one session.
         try {
-            ListenSupervisor(api, seamScope, serviceName, serviceType, selfId).startSeededWithInitialListen()
-            runCatchingCancellable { api.startBrowsing(serviceType) }
+            ListenSupervisor(api, seam, seamScope, serviceName, serviceType, selfId).startSeededWithInitialListen()
+            runCatchingCancellable { seam.startRole { startBrowsing(serviceType) } }
                 .onFailure { log.debug { "nw.browse failed serviceType=$serviceType selfId=${selfId.value}" } }
             withTimeout(weaveTimeout) { awaitFirstPeerTornOrClosed(seam) }
             // A loom closed while this weave waited ends it here, promptly and with the close's reason; the
@@ -810,12 +817,15 @@ public class NwLoom @NwInternalApi public constructor(
  * up**, so there it goes on, one listen every [NwLoom.NO_PATH_SIGNAL_WAIT] plus the back-off (#4361).
  *
  * ## Scope and logging
- * Runs on the seam [scope], so [Seam.close] cancels it. Every attempt logs at `error` with `attempt=` and
- * `retryIn=`, so a terminal give-up is distinguishable in a field capture from a first failure that
+ * Runs on the seam [scope], so [Seam.close] cancels it. It listens through [NwSeam.startRole], so that a listen
+ * in progress then is over before the close stops the listener (#4374).
+ *
+ * Every attempt logs at `error` with `attempt=` and `retryIn=`, so a terminal give-up is distinguishable in a field capture from a first failure that
  * recovered — the distinction the original single unconditional line could not make.
  */
 private class ListenSupervisor(
     private val api: NwApi,
+    private val seam: NwSeam,
     private val scope: CoroutineScope,
     private val serviceName: String,
     private val serviceType: String,
@@ -926,7 +936,7 @@ private class ListenSupervisor(
      */
     private suspend fun listenOnce(phase: String): NwListenerState.Failed? =
         try {
-            api.startListening(serviceName, serviceType)
+            seam.startRole { startListening(serviceName, serviceType) }
             null
         } catch (failure: Throwable) {
             currentCoroutineContext().ensureActive()

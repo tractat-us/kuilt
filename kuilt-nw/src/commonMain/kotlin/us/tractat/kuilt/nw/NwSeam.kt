@@ -11,6 +11,8 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
@@ -612,6 +614,13 @@ internal class NwSeam(
      * nobody closes.
      */
     internal val tornDown: Deferred<Unit> get() = _tornDown
+
+    /**
+     * The parent of every start [startRole] has in progress, and what makes one after [close] impossible (#4374).
+     * [latchTorn] cancels it with [scope]. [releaseTransport] then waits for it before it stops the roles, and a
+     * child of a cancelled job never runs. Only starts go in here, because [close] can itself run on [scope].
+     */
+    private val roleStarts = SupervisorJob(scope.coroutineContext.job)
 
     // Stamped onto every delivered Swatch; incremented from the single bytes loop but atomic for safety.
     private val seq = atomic(0L)
@@ -2430,19 +2439,49 @@ internal class NwSeam(
 
     // ── close ─────────────────────────────────────────────────────────────────
 
+    /**
+     * Run [start], which starts listening or browsing, on the binding. Every start for this session goes through
+     * here, so that none can follow [close]'s stops (#4374).
+     *
+     * Once this seam is closed it does nothing and returns, and a start in progress is cancelled: [state] says why.
+     * Throws what [start] throws.
+     */
+    internal suspend fun startRole(start: suspend NwApi.() -> Unit) {
+        val starting = scope.async(roleStarts) { api.start() }
+        try {
+            starting.await()
+        } catch (cancelled: CancellationException) {
+            currentCoroutineContext().ensureActive()
+            // This caller was not cancelled. So it was [close] that ended the start, or the binding, which has to say so.
+            if (!closed.value) throw cancelled
+            log.debug { "nw.seam.start-refused self=${selfId.value}: closed" }
+        } finally {
+            starting.cancel()
+        }
+    }
+
+    /**
+     * Hangs up and stops both roles before it returns, even if its caller is cancelled (#4378): a listener or
+     * browser left running would outlive the session. So a `withTimeout` around this does not cut it short, and
+     * it takes as long as the binding's calls do. See *Closing a seam* in [NwLoom].
+     */
     override suspend fun close(reason: CloseReason) {
         log.debug { "nw.seam.close.requested self=${selfId.value} reason=$reason state=${_state.value}" }
         // Single-shot: if a self-driven Torn (last-peer drop) already fired, this no-ops.
         if (!latchTorn(reason)) return
         try {
-            releaseTransport()
+            withContext(NonCancellable) { releaseTransport() }
         } finally {
-            // `finally`: a closer cancelled halfway has still finished touching the binding.
+            // `finally`, so that a failure in there cannot leave the next weave waiting for this session.
             scope.coroutineContext.job.invokeOnCompletion { _tornDown.complete(Unit) }
         }
     }
 
-    /** What [close] owes the binding once [latchTorn] has run. Called once, by the closer that won the latch. */
+    /**
+     * What [close] owes the binding once [latchTorn] has run. Called once, by the closer that won the latch, and
+     * shielded from its cancellation. So a `CancellationException` in here is the binding's own, and [lastCall]
+     * lets none of them skip the calls that follow.
+     */
     private suspend fun releaseTransport() {
         val targets = lock.withLock {
             // Every link, not only the winners in `registry`. A draining loser is a live socket this seam owns,
@@ -2466,7 +2505,7 @@ internal class NwSeam(
             snapshot
         }
         for (connId in targets) {
-            runCatchingCancellable { api.disconnect(connId) }
+            lastCall("disconnect") { disconnect(connId) }
         }
         // Drop whatever the ordering holds were carrying (#2425). [latchTorn] has already closed the spool,
         // so there is nowhere left to deliver it; this just stops a torn seam retaining a hold's worth of
@@ -2479,10 +2518,20 @@ internal class NwSeam(
         // `RealNwApi` — leaking the listener/browser/queue/`RealNwApi` per weave. `RealNwApi` already implements
         // cancel-first-then-drop for both handles (and both are documented no-ops if not started); it just was
         // never told to. Best-effort: a stop failure must not mask the close.
-        runCatchingCancellable { api.stopListening() }
-            .onFailure { log.debug { "nw.seam.close.stopListening-failed self=${selfId.value}: ${it.message}" } }
-        runCatchingCancellable { api.stopBrowsing() }
-            .onFailure { log.debug { "nw.seam.close.stopBrowsing-failed self=${selfId.value}: ${it.message}" } }
+        //
+        // A start in progress ends first (#4374): `RealNwApi` cannot be stopped halfway through one, and would put
+        // its new listener in place after the stop.
+        roleStarts.join()
+        lastCall("stopListening") { stopListening() }
+        lastCall("stopBrowsing") { stopBrowsing() }
+    }
+
+    private suspend fun lastCall(name: String, call: suspend NwApi.() -> Unit) {
+        try {
+            api.call()
+        } catch (failure: Throwable) {
+            log.debug { "nw.seam.close.$name-failed self=${selfId.value}: $failure" }
+        }
     }
 
     /**
