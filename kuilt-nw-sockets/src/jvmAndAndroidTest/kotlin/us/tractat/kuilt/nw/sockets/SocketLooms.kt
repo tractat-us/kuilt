@@ -12,6 +12,7 @@ import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Rendezvous
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.TransportCapability
+import us.tractat.kuilt.nw.NwConnState
 import us.tractat.kuilt.nw.NwLoom
 import java.net.InetAddress
 import java.nio.channels.AsynchronousChannelGroup
@@ -19,7 +20,6 @@ import java.security.SecureRandom
 import java.util.concurrent.TimeUnit
 import kotlin.random.Random
 import kotlin.test.assertTrue
-import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 
 internal const val ROOM_KEY: String = "swatch-oyster-42"
@@ -32,19 +32,22 @@ internal class SocketLooms : AutoCloseable {
     private val group = AsynchronousChannelGroup.withFixedThreadPool(2, daemons)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val looms = mutableListOf<NwLoom>()
+    private val bindings = mutableListOf<SocketNwApi>()
 
-    fun loom(network: PeerDiscovery, seed: Int, weaveTimeout: Duration = 60.seconds): NwLoom = socketNwLoom(
-        serviceType = SERVICE_TYPE,
-        roomKey = ROOM_KEY,
-        discovery = network,
-        listenAddress = InetAddress.getLoopbackAddress(),
-        group = group,
-        scope = scope,
-        secureRandom = SecureRandom(),
-        selfId = PeerId("peer-$seed"),
-        random = Random(seed),
-        weaveTimeout = weaveTimeout,
-    ).also { looms += it }
+    /** As [socketNwLoom] builds one, but keeping hold of the binding, for [dropEveryConnection]. */
+    fun loom(network: PeerDiscovery, seed: Int): NwLoom {
+        val sockets = PskSockets(keyFor(ROOM_KEY), group, SecureRandom())
+        val binding = SocketNwApi(sockets, network, InetAddress.getLoopbackAddress(), scope).also { bindings += it }
+        return NwLoom(binding, SERVICE_TYPE, PeerId("peer-$seed"), random = Random(seed), weaveTimeout = 60.seconds, ownedBinding = binding)
+            .also { looms += it }
+    }
+
+    /** Ends every open connection from underneath the seams. Returns how many there were. */
+    suspend fun dropEveryConnection(): Int = bindings.sumOf { binding ->
+        val open = binding.connectionStates.value.filterValues { it is NwConnState.Viable }.keys
+        open.forEach { binding.disconnect(it) }
+        open.size
+    }
 
     override fun close() {
         looms.forEach { it.close() }

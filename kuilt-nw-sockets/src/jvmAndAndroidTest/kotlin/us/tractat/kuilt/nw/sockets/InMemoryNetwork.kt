@@ -2,8 +2,14 @@ package us.tractat.kuilt.nw.sockets
 
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.buffer
+import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.flow.filterIsInstance
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.map
 import java.net.InetAddress
 import java.net.InetSocketAddress
 
@@ -14,19 +20,20 @@ import java.net.InetSocketAddress
  */
 internal class InMemoryNetwork : PeerDiscovery {
     private class Listed(val serviceType: String, val peer: FoundPeer)
-    private class Browser(val serviceType: String, val sightings: Channel<PeerSighting>)
+    private class Browser(val serviceType: String, val tell: (PeerSighting) -> Unit)
 
     private val lock = Any()
     private val listed = LinkedHashMap<String, Listed>()
     private val browsers = mutableListOf<Browser>()
+    private val everPublished = mutableListOf<Advertisement>()
 
     /** Everything any peer has published here, in order. */
-    val published = mutableListOf<Advertisement>()
+    val published: List<Advertisement> get() = synchronized(lock) { everPublished.toList() }
 
     override fun advertise(advertisement: Advertisement): Flow<String> = flow {
         val address = InetSocketAddress(InetAddress.getLoopbackAddress(), advertisement.port)
         val name = synchronized(lock) {
-            published += advertisement
+            everPublished += advertisement
             val free = generateSequence(1) { it + 1 }.map { if (it == 1) advertisement.name else "${advertisement.name} ($it)" }
                 .first { it !in listed }
             list(advertisement.serviceType, FoundPeer(free, advertisement.peerId, listOf(address)))
@@ -40,18 +47,19 @@ internal class InMemoryNetwork : PeerDiscovery {
         }
     }
 
-    override fun browse(serviceType: String): Flow<PeerSighting> = flow {
-        val browser = Browser(serviceType, Channel(Channel.UNLIMITED))
+    /** A `callbackFlow`, as over a real library: it reports from whichever thread changed something. */
+    override fun browse(serviceType: String): Flow<PeerSighting> = callbackFlow {
+        val browser = Browser(serviceType) { trySend(it) }
         synchronized(lock) {
-            listed.values.filter { it.serviceType == serviceType }.forEach { browser.sightings.trySend(PeerSighting.Found(it.peer)) }
+            listed.values.filter { it.serviceType == serviceType }.forEach { browser.tell(PeerSighting.Found(it.peer)) }
             browsers += browser
         }
-        try {
-            for (sighting in browser.sightings) emit(sighting)
-        } finally {
-            synchronized(lock) { browsers -= browser }
-        }
-    }
+        awaitClose { synchronized(lock) { browsers -= browser } }
+    }.buffer(Channel.UNLIMITED)
+
+    /** Waits for a peer to be advertised as [name]. */
+    suspend fun awaitListed(name: String): FoundPeer =
+        browse(SERVICE_TYPE).filterIsInstance<PeerSighting.Found>().map { it.peer }.first { it.name == name }
 
     /** Adds a peer nobody is running, or replaces what is known of one. */
     fun list(serviceType: String, peer: FoundPeer): Unit = synchronized(lock) {
@@ -65,6 +73,6 @@ internal class InMemoryNetwork : PeerDiscovery {
     }
 
     private fun tellBrowsers(serviceType: String, sighting: PeerSighting) {
-        browsers.filter { it.serviceType == serviceType }.forEach { it.sightings.trySend(sighting) }
+        browsers.filter { it.serviceType == serviceType }.forEach { it.tell(sighting) }
     }
 }

@@ -6,6 +6,8 @@ import us.tractat.kuilt.conformance.ObligationDeclaration
 import us.tractat.kuilt.conformance.SeamCapabilities
 import us.tractat.kuilt.conformance.SeamConformanceSuite
 import us.tractat.kuilt.core.Loom
+import us.tractat.kuilt.core.Seam
+import us.tractat.kuilt.core.SeamState
 import kotlin.test.AfterTest
 
 /**
@@ -37,5 +39,16 @@ class SocketNwConformanceTest : SeamConformanceSuite() {
 
     override fun payloadBudgetGap(): String? = null
 
-    override fun midSessionDeathDeclaration(): ObligationDeclaration = ObligationDeclaration.Gap(CapabilityGaps.MID_SESSION_DEATH)
+    override suspend fun injectMidSessionDeath(host: Seam, joiner: Seam): Boolean {
+        check(host.state.value is SeamState.Woven && joiner.state.value is SeamState.Woven) {
+            "both must be woven before the connections go: host=${host.state.value} joiner=${joiner.state.value}"
+        }
+        return looms.dropEveryConnection() > 0
+    }
+
+    /** `NwConformanceTest` shows this on virtual time. Here it shows that the connections went and nothing tore. */
+    override fun midSessionDeathDeclaration(): ObligationDeclaration = ObligationDeclaration.NotApplicable.ContractDiffers(
+        "NwSeam treats a lost peer as recoverable (#1513): losing the last one goes back to Weaving and keeps " +
+            "incoming open, so that NwLoom can redial. Only close() or a weave timeout tears it.",
+    )
 }

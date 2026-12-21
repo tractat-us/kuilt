@@ -13,6 +13,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
@@ -28,6 +29,7 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.plus
+import kotlinx.coroutines.selects.select
 import us.tractat.kuilt.core.FabricAvailability
 import us.tractat.kuilt.nw.NwApi
 import us.tractat.kuilt.nw.NwBytesReceived
@@ -91,7 +93,11 @@ internal class SocketNwApi(
     private val dialTimeout: Duration = 10.seconds,
 ) : NwApi, AutoCloseable {
 
-    private val scope: CoroutineScope = scope + SupervisorJob(scope.coroutineContext.job)
+    private val work = SupervisorJob(scope.coroutineContext.job)
+    private val scope: CoroutineScope = scope + work
+
+    /** Cancelled by [close], unlike the rest of [work], which it lets finish. */
+    private val dialling: CoroutineScope = this.scope + SupervisorJob(work)
     private val lock = reentrantLock()
     private val connectionCount = atomic(0L)
 
@@ -150,18 +156,20 @@ internal class SocketNwApi(
     override fun availability(): FabricAvailability = FabricAvailability.Available
 
     /**
-     * Lets go of every socket, thread of work and port. What is under way is cut short, so a peer still
-     * connected may see its connection break; close the seam first to say goodbye. Everything afterwards is
-     * refused. Returns before the last of it has gone: the scope given at construction can be waited on.
+     * Frees the port, says goodbye on every connection and stops. Everything afterwards is refused. Returns
+     * before the last goodbye has gone out: the children of the scope given at construction can be waited on,
+     * and take no longer than a goodbye may.
      */
     override fun close() {
-        val (listening, open) = lock.withLock {
+        val open = lock.withLock {
             closed = true
-            retireListener() to connections.values.toList()
+            retireListener()?.stop()
+            browser?.cancel()
+            connections.values.toList()
         }
-        listening?.stop()
+        dialling.cancel()
         open.forEach { it.hangUp() }
-        scope.coroutineContext.job.cancel()
+        work.complete()
     }
 
     private fun checkOpen(): Unit = check(!closed) { "this binding is closed" }
@@ -219,15 +227,19 @@ internal class SocketNwApi(
         }
 
         private suspend fun run() = coroutineScope {
-            val serving = launch {
-                sockets.serve(
-                    server,
-                    onAccepted = { admit(it, dialled = null) },
-                    onRefused = { log.debug { "nw.sockets.refused: ${it.message}" } },
-                )
-            }
-            advertise()
-            serving.cancel()
+            val parts = listOf(launch { serve() }, launch { advertise() })
+            select { parts.forEach { part -> part.onJoin {} } }
+            publish(LISTENER_FAILED, published = null)
+            parts.forEach { it.cancel() }
+        }
+
+        private suspend fun serve() {
+            sockets.serve(
+                server,
+                onAccepted = { admit(it, dialled = null) },
+                onRefused = { log.debug { "nw.sockets.refused: ${it.message}" } },
+            )
+            log.warn { "nw.sockets.port-closed name=$name" }
         }
 
         private suspend fun advertise() {
@@ -238,7 +250,6 @@ internal class SocketNwApi(
                 publish(NwListenerState.Ready, published)
             }
             log.warn { "nw.sockets.advertise-failed name=$name: $failure" }
-            publish(LISTENER_FAILED, published = null)
         }
 
         /** Says nothing once another listener has taken over. */
@@ -268,26 +279,30 @@ internal class SocketNwApi(
 
     /** Browses until cancelled. [NwApi] has no way to report that browsing failed, so trying again is ours to do. */
     private suspend fun browse(serviceType: String) {
+        val browsing = currentCoroutineContext().job
         var pause = FIRST_BROWSE_RETRY
         while (true) {
             val failure = endOf(discovery.browse(serviceType)) { sighting ->
                 pause = FIRST_BROWSE_RETRY
                 when (sighting) {
-                    is PeerSighting.Found -> update(sighting.peer.name, sighting.peer)
-                    is PeerSighting.Lost -> update(sighting.name, null)
+                    is PeerSighting.Found -> update(browsing, sighting.peer.name, sighting.peer)
+                    is PeerSighting.Lost -> update(browsing, sighting.name, null)
                 }
             }
             log.warn { "nw.sockets.browse-failed type=$serviceType retryIn=$pause: $failure" }
             // Nobody will say when these leave, so they are gone until seen again.
-            lock.withLock { inSight.keys.toList() }.forEach { update(it, null) }
+            lock.withLock { inSight.keys.toList() }.forEach { update(browsing, it, null) }
             delay(pause)
             pause = (pause * 2).coerceAtMost(SLOWEST_BROWSE_RETRY)
         }
     }
 
-    /** Takes in what is now known of the peer advertised as [name], and reports what that changes. */
-    private suspend fun update(name: String, now: FoundPeer?) {
-        val browsing = currentCoroutineContext().job
+    /**
+     * Takes in what is now known of the peer advertised as [name], and reports what that changes. [browsing]
+     * says which browse this is from, since one that has been replaced has no more to say. The coroutine
+     * running this cannot tell: a `callbackFlow` reports from one of its own.
+     */
+    private suspend fun update(browsing: Job, name: String, now: FoundPeer?) {
         val before = lock.withLock {
             if (browser !== browsing) return
             if (now == null) inSight.remove(name) else inSight.put(name, now)
@@ -318,21 +333,21 @@ internal class SocketNwApi(
     /**
      * Dials every address known for [endpoint] and returns once one has connected.
      *
-     * @throws PskSocketException if none did, or none is known.
+     * @throws PskSocketException if none did, or none is known, or this binding is closed.
      */
     override suspend fun connect(endpoint: NwEndpoint) {
         val addresses = lock.withLock {
-            checkOpen()
+            if (closed) throw PskSocketException("this binding is closed")
             inSight.values.filter { it.endpoint()?.id == endpoint.id }.flatMap { it.addresses }.distinct()
         }
         if (addresses.isEmpty()) throw PskSocketException("no address is known for ${endpoint.id}")
-        val dialling = scope.async {
+        val attempt = dialling.async {
             sockets.dialAny(addresses, dialHeadStart, dialTimeout) { admit(it, dialled = endpoint) }
         }
         try {
-            dialling.awaitOr { throw PskSocketException("this binding closed while dialling") }
+            attempt.awaitOr { throw PskSocketException("this binding closed while dialling") }
         } finally {
-            dialling.cancel()
+            attempt.cancel()
         }
     }
 
@@ -388,9 +403,9 @@ internal class SocketNwApi(
         val work: Job = scope.launch(start = CoroutineStart.LAZY) { run() }
 
         init {
-            // Whichever way it ends, even if it never started.
+            // Whichever way it ends, even if it never started. While hanging up, the goodbye closes the link.
             work.invokeOnCompletion {
-                link.drop()
+                if (!isHangingUp) link.drop()
                 reportClosed(failure.takeUnless { isHangingUp })
             }
         }
@@ -398,7 +413,7 @@ internal class SocketNwApi(
         /** Says goodbye and closes, without making the caller wait for a peer that has stopped reading. */
         fun hangUp() {
             if (!hangingUp.compareAndSet(expect = false, update = true)) return
-            // UNDISPATCHED, so that it begins even if the scope has just been cancelled.
+            // UNDISPATCHED, so that it begins, and so closes the link, even if the scope has been cancelled.
             scope.launch(start = CoroutineStart.UNDISPATCHED) {
                 try {
                     link.close()
