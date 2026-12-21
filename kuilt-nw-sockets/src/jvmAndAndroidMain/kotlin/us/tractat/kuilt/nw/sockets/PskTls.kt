@@ -29,7 +29,7 @@ internal interface HandshakeWitness {
 
 internal class PskClient(crypto: TlsCrypto, material: NwPskMaterial) :
     PSKTlsClient(crypto, material.identity, material.psk), HandshakeWitness {
-    override var isHandshakeDone: Boolean = false
+    final override var isHandshakeDone: Boolean = false
         private set
 
     override fun notifyHandshakeComplete() {
@@ -43,7 +43,7 @@ internal class PskClient(crypto: TlsCrypto, material: NwPskMaterial) :
 
 internal open class PskServer(crypto: TlsCrypto, material: NwPskMaterial) :
     PSKTlsServer(crypto, OneIdentity(material)), HandshakeWitness {
-    override var isHandshakeDone: Boolean = false
+    final override var isHandshakeDone: Boolean = false
         private set
 
     override fun notifyHandshakeComplete() {
