@@ -884,7 +884,7 @@ class NwPublishSwapWindowTest {
      * physical link, so a keep-arm loser here is a REPLACE-arm loser at the far end — with its window
      * frames already in flight toward us. Dropping and tombstoning it, as the keep arm used to, discards
      * exactly the bytes the remote's drain is trying to hand over: they arrive on a tombstoned connId and
-     * `getOrCreateConnForBytes` drops them without a word.
+     * `getOrCreateConn` drops them without a word.
      *
      * ## The rig, and why it is cross-silenced rather than the usual scenario
      * The two ends must resolve on DIFFERENT links first — that is what puts one on the replace arm and

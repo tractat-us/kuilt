@@ -1042,7 +1042,7 @@ class NwSeamTest {
 
     @Test
     fun aHelloOnATombstonedButReTrackedConnIsNotResolvedIntoAZombiePeer() = runTest(StandardTestDispatcher()) {
-        // #1528 finding 2 (stale-cs classify guard). getOrCreateConnForBytes and processFrame are TWO lock
+        // #1528 finding 2 (stale-cs classify guard). getOrCreateConn and processFrame are TWO lock
         // acquisitions; under a MULTI-threaded dispatcher a removal path can run between them, tombstoning the
         // connId, after which processFrame would resolveIdentity on a dead conn and register
         // registry[peer] = Winner(deadConnId) — an UNEVICTABLE zombie (every eviction path bails "unknown-conn"
