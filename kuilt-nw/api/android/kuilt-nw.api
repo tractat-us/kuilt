@@ -108,6 +108,11 @@ public final class us/tractat/kuilt/nw/NwConnectionOpened {
 	public fun toString ()Ljava/lang/String;
 }
 
+public final class us/tractat/kuilt/nw/NwDiscoveryKind : us/tractat/kuilt/core/discovery/DiscoveryKind {
+	public static final field INSTANCE Lus/tractat/kuilt/nw/NwDiscoveryKind;
+	public fun getId ()Ljava/lang/String;
+}
+
 public final class us/tractat/kuilt/nw/NwEndpoint {
 	public fun <init> (Ljava/lang/String;Ljava/lang/String;Z)V
 	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;ZILkotlin/jvm/internal/DefaultConstructorMarker;)V
@@ -245,6 +250,26 @@ public final class us/tractat/kuilt/nw/NwPathStatus : java/lang/Enum {
 	public static fun getEntries ()Lkotlin/enums/EnumEntries;
 	public static fun valueOf (Ljava/lang/String;)Lus/tractat/kuilt/nw/NwPathStatus;
 	public static fun values ()[Lus/tractat/kuilt/nw/NwPathStatus;
+}
+
+public final class us/tractat/kuilt/nw/NwPeerDiscoverySource : us/tractat/kuilt/core/discovery/PeerDiscoverySource {
+	public fun departures ()Lkotlinx/coroutines/flow/Flow;
+	public fun discoveries ()Lkotlinx/coroutines/flow/Flow;
+	public fun getKind ()Lus/tractat/kuilt/core/discovery/DiscoveryKind;
+}
+
+public final class us/tractat/kuilt/nw/NwPeerTag : us/tractat/kuilt/core/Tag {
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun copy (Ljava/lang/String;Ljava/lang/String;)Lus/tractat/kuilt/nw/NwPeerTag;
+	public static synthetic fun copy$default (Lus/tractat/kuilt/nw/NwPeerTag;Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Lus/tractat/kuilt/nw/NwPeerTag;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun getPeerKey ()Ljava/lang/String;
+	public fun getRoomKey ()Ljava/lang/String;
+	public fun getSessionName ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
 }
 
 public final class us/tractat/kuilt/nw/NwRoomHost : us/tractat/kuilt/session/RoomHost {

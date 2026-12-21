@@ -68,13 +68,14 @@ For lobby-sized sessions that is a handful of connections and costs nothing.
 To show who is nearby before anyone commits, browse without joining. This needs
 no code, and other devices do not see you because of it:
 
+<!-- verbatim from kuilt-nw/src/commonSamples/kotlin/us/tractat/kuilt/nw/samples/NwLoomSamples.kt#whoIsNearby -->
 ```kotlin
 val nearby = discoveryRoster(listOf(appleNwDiscoverySource("_kuilt._tcp")), scope)
-nearby.collect { peers -> render(peers) }
+// A device that is advertising sees itself, so leave it out of its own list.
+return nearby.map { peers -> peers.filter { it.peerKey != selfId.value } }
 ```
 
-The list is for display only. A device that is also hosting or joining sees
-itself in it, so leave your own id out.
+The list is for display only. Choose a host after connecting, never from here.
 
 Once you are hosting or joining, the loom keeps its own list of the devices it has found:
 
