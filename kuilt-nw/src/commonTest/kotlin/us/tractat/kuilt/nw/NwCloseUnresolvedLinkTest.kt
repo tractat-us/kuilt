@@ -48,6 +48,7 @@ class NwCloseUnresolvedLinkTest {
             val listedByStayer = stayer.peers.value
             val listedByLeaver = leaver.peers.value
             val wasLive = radio.isLive(link.dialerConnectionId)
+            val held = radio.inFlightOn(link.accepterConnectionId).size
 
             leaver.close()
             pump()
@@ -56,7 +57,7 @@ class NwCloseUnresolvedLinkTest {
                 { assertTrue(wasLive, "rig: the link was open") },
                 { assertEquals(setOf(leaver.selfId), listedByLeaver, "rig: the stayer's hello had not arrived") },
                 { assertEquals(setOf(stayer.selfId, leaver.selfId), listedByStayer, "rig: ours had") },
-                { assertEquals(1, radio.inFlightOn(link.accepterConnectionId).size, "rig: that hello was held") },
+                { assertEquals(1, held, "rig: that hello was held") },
                 { assertFalse(radio.isLive(link.dialerConnectionId), "the link must be hung up") },
                 { assertEquals(setOf(stayer.selfId), stayer.peers.value, "the far end must stop listing us") },
             )

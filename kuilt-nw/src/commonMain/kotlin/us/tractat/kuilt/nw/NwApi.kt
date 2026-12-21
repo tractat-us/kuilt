@@ -70,11 +70,11 @@ public class NwSendFailedException(message: String) : Exception(message)
  * interface only moves raw bytes over an already-open connection.
  *
  * ## The end of a session
- * A seam closes by calling [disconnect] on every connection it knows of, then [stopListening], then
- * [stopBrowsing]. That cannot reach a dial still in progress, or a connection that opened too late for the
- * seam to hear of it. So a binding that is neither listening nor browsing, and has no session above it, **must
- * hold no connection**: it closes what it has, gives up what it is dialling, and refuses what comes later, until
- * one of the two is started again. Otherwise the far end keeps a link that nobody here reads (#4367).
+ * A closing seam stops collecting, calls [disconnect] on every connection it knows of, then [stopListening] and
+ * [stopBrowsing]. It cannot name a dial still in progress, or a connection that opened too late for it to hear
+ * of. So **after that a binding must hold no connection**: it closes any it still has, gives up what it is
+ * dialling, and refuses what comes later, until [startListening] or [startBrowsing] begins the next session.
+ * Otherwise the far end keeps a link that nobody here reads (#4367).
  */
 public interface NwApi {
 
