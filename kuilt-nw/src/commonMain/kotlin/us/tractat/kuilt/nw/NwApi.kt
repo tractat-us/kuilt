@@ -68,6 +68,13 @@ public class NwSendFailedException(message: String) : Exception(message)
  * joins (browse + connect) concurrently, and every accepted or dialled link gets its
  * own [NwConnectionId]. Framing and handshake semantics live above this layer — this
  * interface only moves raw bytes over an already-open connection.
+ *
+ * ## The end of a session
+ * A seam closes by calling [disconnect] on every connection it knows of, then [stopListening], then
+ * [stopBrowsing]. That cannot reach a dial still in progress, or a connection that opened too late for the
+ * seam to hear of it. So a binding that is neither listening nor browsing, and has no session above it, **must
+ * hold no connection**: it closes what it has, gives up what it is dialling, and refuses what comes later, until
+ * one of the two is started again. Otherwise the far end keeps a link that nobody here reads (#4367).
  */
 public interface NwApi {
 
@@ -79,7 +86,7 @@ public interface NwApi {
     /** Begin advertising [serviceName] under Bonjour service type [serviceType] and accept inbound connections. */
     public suspend fun startListening(serviceName: String, serviceType: String)
 
-    /** Stop listening/advertising. No-op if not listening. */
+    /** Stop listening/advertising. No-op if not listening. With browsing stopped too, the session is over: see [NwApi]. */
     public suspend fun stopListening()
 
     // ── join role ────────────────────────────────────────────────────────────
@@ -87,7 +94,7 @@ public interface NwApi {
     /** Begin browsing for endpoints advertising Bonjour service type [serviceType]. */
     public suspend fun startBrowsing(serviceType: String)
 
-    /** Stop browsing. No-op if not browsing. */
+    /** Stop browsing. No-op if not browsing. With listening stopped too, the session is over: see [NwApi]. */
     public suspend fun stopBrowsing()
 
     /** Dial a discovered [endpoint], establishing a new outbound connection. */
