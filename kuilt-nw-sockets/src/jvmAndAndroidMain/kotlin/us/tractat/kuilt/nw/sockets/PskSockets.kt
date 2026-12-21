@@ -16,7 +16,6 @@ import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.nio.channels.AsynchronousChannelGroup
 import java.nio.channels.AsynchronousServerSocketChannel
-import java.nio.channels.AsynchronousSocketChannel
 import java.nio.channels.ClosedChannelException
 import java.security.SecureRandom
 import java.util.concurrent.ConcurrentLinkedQueue
@@ -66,7 +65,7 @@ internal class PskSockets(
     suspend fun dial(address: InetSocketAddress): PskSocketLink {
         require(!address.isUnresolved) { "resolve the address before dialling it" }
         val socket = try {
-            AsyncSocket(AsynchronousSocketChannel.open(group))
+            group.openSocket()
         } catch (failure: IOException) {
             throw PskSocketException("could not open a socket: ${failure.message}", failure)
         }
@@ -128,7 +127,7 @@ internal class PskSockets(
     /** Binds a server socket to [address], on a port the system picks, for [serve]. */
     fun listenOn(address: InetAddress): AsynchronousServerSocketChannel {
         val server = try {
-            AsynchronousServerSocketChannel.open(group)
+            group.openServerSocket()
         } catch (failure: IOException) {
             throw PskSocketException("could not open a server socket: ${failure.message}", failure)
         }
@@ -141,7 +140,8 @@ internal class PskSockets(
     }
 
     /**
-     * Accepts peers on [server] until cancelled or until [server] is closed, and closes it on the way out.
+     * Accepts peers on [server] until cancelled, or until [server] is closed or its channel group is shut down.
+     * Closes [server] on the way out.
      *
      * Each connection proves itself on its own, so one that says nothing, or sends something that is not
      * TLS, delays no other. A peer that proves it holds the key arrives at [onAccepted], which then owns
@@ -183,7 +183,7 @@ internal class PskSockets(
         }
     }
 
-    /** The next connection, or `null` once [server] is closed. Outlasts a refusal by the system. */
+    /** The next connection, or `null` once [server] or its channel group is of no more use. Outlasts a refusal by the system. */
     private suspend fun nextSocket(
         server: AsynchronousServerSocketChannel,
         onRefused: (PskSocketException) -> Unit,

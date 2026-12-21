@@ -12,6 +12,8 @@ import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.yield
 import us.tractat.kuilt.nw.NwPskMaterial
 import us.tractat.kuilt.test.assertAll
+import java.net.Inet6Address
+import java.net.InetAddress
 import java.net.InetSocketAddress
 import kotlin.random.Random
 import kotlin.test.Test
@@ -186,6 +188,15 @@ class PskSocketsTest {
         val address = gone.localAddress as InetSocketAddress
         gone.close()
         assertFailsWith<PskSocketException> { sockets(key).dial(address) }
+    }
+
+    /** Java closes the socket first and gives the reason second, and the closing must not become the reason. */
+    @Test
+    fun aDialThatFailsAtOnceSaysWhy() = onLoopback {
+        val linkLocal = InetAddress.getByName("fe80::1").address
+        val noSuchInterface = InetSocketAddress(Inet6Address.getByAddress(null, linkLocal, 9_998), 9)
+        val failure = assertFailsWith<PskSocketException> { sockets(key).dial(noSuchInterface) }
+        assertFalse("ClosedChannelException" in failure.allMessages(), failure.allMessages())
     }
 
     // ── cancelling ───────────────────────────────────────────────────────────
