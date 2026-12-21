@@ -7,7 +7,6 @@ import org.bouncycastle.tls.CipherSuite
 import org.bouncycastle.tls.PSKTlsClient
 import org.bouncycastle.tls.PSKTlsServer
 import org.bouncycastle.tls.ProtocolVersion
-import org.bouncycastle.tls.RenegotiationPolicy
 import org.bouncycastle.tls.TlsClientProtocol
 import org.bouncycastle.tls.TlsFatalAlert
 import org.bouncycastle.tls.TlsFatalAlertReceived
@@ -71,15 +70,16 @@ private class OneIdentity(private val material: NwPskMaterial) : TlsPSKIdentityM
 }
 
 /*
- * A peer may ask to renegotiate at any time, and may be ignored. Refusing, BouncyCastle's default, queues
- * a reply each time, so a peer that kept asking could make this side hold any amount of them.
+ * A peer may ask to renegotiate at any time, and may be ignored. BouncyCastle refuses, which queues a
+ * reply each time, so a peer that kept asking could make this side hold any amount of them. Its
+ * `RenegotiationPolicy.IGNORE` is no use here: it is only consulted when the peer has a certificate.
  */
 private class PskClientProtocol : TlsClientProtocol() {
-    override fun getRenegotiationPolicy(): Int = RenegotiationPolicy.IGNORE
+    override fun refuseRenegotiation(): Unit = Unit
 }
 
 private class PskServerProtocol : TlsServerProtocol() {
-    override fun getRenegotiationPolicy(): Int = RenegotiationPolicy.IGNORE
+    override fun refuseRenegotiation(): Unit = Unit
 }
 
 /**

@@ -94,7 +94,7 @@ internal suspend fun PskSocketLink.receiveExactly(count: Int): ByteArray {
 internal suspend fun AsyncSocket.isHungUpOn(): Boolean {
     val buffer = ByteArray(1024)
     return try {
-        while (read(buffer) >= 0) Unit
+        do { val count = read(buffer) } while (count >= 0)
         true
     } catch (_: IOException) {
         true

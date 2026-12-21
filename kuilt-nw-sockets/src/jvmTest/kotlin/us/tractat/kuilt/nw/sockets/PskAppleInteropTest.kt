@@ -29,7 +29,8 @@ import kotlin.test.assertTrue
  * `libkuilt.dylib`, over loopback. Each side proves only that the other accepts it, which two copies of
  * [PskSockets] agreeing with each other cannot show.
  *
- * Loopback on one Mac: this says nothing about a phone, a real network, or Bonjour. Skipped off macOS.
+ * Loopback on one Mac: this says nothing about a phone, a real network, or Bonjour. Skipped off macOS,
+ * so CI runs it only in the nightly Apple workflow.
  */
 class PskAppleInteropTest {
     private val key = keyFor("swatch-oyster-42")

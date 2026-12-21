@@ -414,38 +414,45 @@ jobs:
       - name: JVM bridge tests on a real macOS host (#2487)
         if: ${{ !cancelled() }}
         run: >-
-          ./gradlew :kuilt-nw:jvmTest --max-workers=2
+          ./gradlew :kuilt-nw:jvmTest :kuilt-nw-sockets:jvmTest --continue --max-workers=2
           -Dorg.gradle.jvmargs="-Xmx2g -Dfile.encoding=UTF-8"
           -Dkotlin.daemon.jvmargs="-Xmx3g"
 
       # A green tick here is NOT the receipt — a suite that self-skips is also green. The signal is
-      # that NwBridgeLoopbackConformanceTest reports at least one test that was not skipped; only
-      # that suite's XML is checked. Fails the step (and so the lane) if the XML is
-      # missing, empty, or all-skipped, which is exactly the regression that would silently undo
-      # #2487: anything that stops the dylib reaching the test classpath returns the suite to a
-      # clean, invisible skip.
-      - name: Assert the bridge suite EXECUTED (#2487)
+      # that each suite below reports at least one test that was not skipped; only those suites' XML is
+      # checked. Fails the step (and so the lane) if an XML is missing, empty, or all-skipped, which
+      # is exactly the regression that would silently undo #2487: anything that stops the dylib
+      # reaching the test classpath returns the suite to a clean, invisible skip.
+      #
+      # PskAppleInteropTest (#4357) is the same shape: the socket link against the real
+      # Network.framework, skipped on Linux, and this is the only lane that runs it.
+      - name: Assert the bridge suites EXECUTED (#2487)
         if: ${{ !cancelled() }}
         run: |
           set -euo pipefail
-          XML=kuilt-nw/build/test-results/jvmTest/TEST-us.tractat.kuilt.nw.NwBridgeLoopbackConformanceTest.xml
-          if [ ! -f "$XML" ]; then
-            echo "::error::$XML is absent — the bridge conformance suite did not run at all."
-            exit 1
-          fi
           # Attribute order is not guaranteed, so read each independently rather than positionally.
           read_attr() { sed -n 's/.*[[:space:]]'"$1"'="\([0-9]*\)".*/\1/p' "$XML" | head -1; }
-          TESTS=$(read_attr tests); SKIPPED=$(read_attr skipped)
-          echo "NwBridgeLoopbackConformanceTest: tests=${TESTS:-?} skipped=${SKIPPED:-?}"
-          if [ -z "${TESTS:-}" ] || [ "$TESTS" -eq 0 ]; then
-            echo "::error::Bridge suite reported no tests — dylib absent from the test classpath?"
-            exit 1
-          fi
-          if [ "${SKIPPED:-0}" -eq "$TESTS" ]; then
-            echo "::error::All $TESTS bridge tests SKIPPED — NwNativeLib.load() returned null. False green."
-            exit 1
-          fi
-          echo "Bridge suite executed $((TESTS - ${SKIPPED:-0}))/$TESTS tests on a real macOS host."
+          for XML in \
+            kuilt-nw/build/test-results/jvmTest/TEST-us.tractat.kuilt.nw.NwBridgeLoopbackConformanceTest.xml \
+            kuilt-nw-sockets/build/test-results/jvmTest/TEST-us.tractat.kuilt.nw.sockets.PskAppleInteropTest.xml
+          do
+            SUITE=$(basename "$XML" .xml)
+            if [ ! -f "$XML" ]; then
+              echo "::error::$XML is absent — the suite did not run at all."
+              exit 1
+            fi
+            TESTS=$(read_attr tests); SKIPPED=$(read_attr skipped)
+            echo "$SUITE: tests=${TESTS:-?} skipped=${SKIPPED:-?}"
+            if [ -z "${TESTS:-}" ] || [ "$TESTS" -eq 0 ]; then
+              echo "::error::$SUITE reported no tests — dylib absent from the test classpath?"
+              exit 1
+            fi
+            if [ "${SKIPPED:-0}" -eq "$TESTS" ]; then
+              echo "::error::All $TESTS tests of $SUITE SKIPPED — the dylib did not load. False green."
+              exit 1
+            fi
+            echo "$SUITE executed $((TESTS - ${SKIPPED:-0}))/$TESTS tests on a real macOS host."
+          done
 
       - name: Upload test reports
         if: always()
@@ -457,6 +464,8 @@ jobs:
             build/stamp-probe/
             kuilt-nw/build/reports/tests/
             kuilt-nw/build/test-results/
+            kuilt-nw-sockets/build/reports/tests/
+            kuilt-nw-sockets/build/test-results/
 
   # ── abi ──────────────────────────────────────────────────────────────────
   # The macOS half of the ABI gate (#2684). ci.yml's build-jvm runs `checkKotlinAbi` on every PR
