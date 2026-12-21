@@ -20,13 +20,15 @@ private const val LONGEST_NAME = 58
 
 /** [MdnsResponder] over JmDNS. It needs JmDNS's `impl` package, for what the public one leaves out. */
 internal class JmdnsResponder(private val network: LocalNetwork) : MdnsResponder {
-    private val dns: SingleUseJmdns
+    /** Tests feed it what a network would. */
+    internal val dns: JmDNSImpl get() = jmdns
+    private val jmdns: SingleUseJmdns
 
     init {
         // A name of its own. The machine's belongs to the system's responder, which would contest it. It is
         // set on the address too, or JmDNS asks the network's DNS server for one and waits for the answer.
         val host = "kuilt-${freshPeerId().value}"
-        dns = SingleUseJmdns(InetAddress.getByAddress(host, network.address.address), host)
+        jmdns = SingleUseJmdns(InetAddress.getByAddress(host, network.address.address), host)
     }
 
     @Volatile
@@ -35,7 +37,7 @@ internal class JmdnsResponder(private val network: LocalNetwork) : MdnsResponder
     /** Names seen whose peer id has yet to arrive. */
     private val unresolved: MutableSet<String> = ConcurrentHashMap.newKeySet()
 
-    override val isWorking: Boolean get() = !dns.hasBroken
+    override val isWorking: Boolean get() = !jmdns.hasBroken
 
     // JmDNS says nothing when it renames a service, so this has to be asked.
     override val publishedName: String? get() = published?.takeIf { it.isAnnouncing || it.isAnnounced }?.name
