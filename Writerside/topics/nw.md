@@ -66,7 +66,7 @@ The result is a full mesh: every device holds a direct link to every other one.
 For lobby-sized sessions that is a handful of connections and costs nothing.
 
 To show who is nearby before anyone commits, browse without joining. This needs
-no code, and other devices do not see you because of it:
+no room code, and other devices do not see you because of it:
 
 <!-- verbatim from kuilt-nw/src/commonSamples/kotlin/us/tractat/kuilt/nw/samples/NwLoomSamples.kt#whoIsNearby -->
 ```kotlin

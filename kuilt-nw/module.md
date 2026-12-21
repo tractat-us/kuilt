@@ -31,7 +31,7 @@ to exchange frames.
 
 An app can list the devices around it before anyone hosts or joins.
 `appleNwDiscoverySource(serviceType)` only browses: it does not advertise, does
-not connect, and needs no code. It can run beside a live session.
+not connect, and needs no room code. It can run beside a live session.
 
 <!-- verbatim from kuilt-nw/src/commonSamples/kotlin/us/tractat/kuilt/nw/samples/NwLoomSamples.kt#whoIsNearby -->
 ```kotlin
@@ -213,9 +213,9 @@ cover — and nothing below real hardware does — `NWBrowser`/Bonjour discovery
 Local-Network-Privacy denial path, or IPv6-required behaviour. Those are proven
 only by the Phase-0 on-device spike and the hardware-validation pass.
 
-The one exception is opt-in. `NwDiscoverySourceRealnetTest` lists a peer over real
-Bonjour on one Mac and sees it leave. It runs only with `-Pnw.realnet.tests=true`,
-and never in CI.
+Two opt-in tests do use real Bonjour, on one Mac. `NwDiscoverySourceRealnetTest`
+lists a peer and sees it leave, and `NwBridgeBonjourTest` joins two desktop looms.
+Both run only with `-Pnw.realnet.tests=true`, and never in CI.
 
 **The JVM bridge — coverage layers (maintainers).** The macOS-desktop JVM path
 (`BridgeNwApi` over JNA → `libkuilt.dylib` → `RealNwApi`) is proven in three

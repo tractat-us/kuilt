@@ -12,7 +12,7 @@ internal const val DISCOVERY_TYPE = "_kuilt._tcp"
  */
 internal class NwDiscoverySourceRig(
     val radio: FakeNwRadio = FakeNwRadio(),
-    private val decorate: (FakeNwApi) -> NwApi = { it },
+    private val decorate: (FakeNwApi) -> NwBrowseApi = { it },
 ) {
     /** One api per collection, in the order the collections began. */
     val sessions = mutableListOf<FakeNwApi>()

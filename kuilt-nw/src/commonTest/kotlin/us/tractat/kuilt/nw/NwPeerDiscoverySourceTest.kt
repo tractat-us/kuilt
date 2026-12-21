@@ -20,6 +20,8 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
 
 /** What [NwPeerDiscoverySource] does beyond the shared discovery contract (#4355). */
@@ -80,7 +82,7 @@ class NwPeerDiscoverySourceTest {
     @Test
     fun aCancellationThatLandsDuringTheStartStillStopsTheBrowser() = runTest {
         val rig = NwDiscoverySourceRig { fake ->
-            object : NwApi by fake {
+            object : NwBrowseApi by fake {
                 override suspend fun startBrowsing(serviceType: String) {
                     fake.startBrowsing(serviceType)
                     awaitCancellation()
@@ -172,6 +174,50 @@ class NwPeerDiscoverySourceTest {
     }
 
     @Test
+    fun aPeerThatReallyLeavesIsReportedAfterTheGraceAndHoldsUpNobodyElse() = runTest {
+        val rig = NwDiscoverySourceRig()
+        val gone = mutableListOf<Pair<String, Duration>>()
+        val collecting = launch { rig.source.departures().collect { gone += it to now() } }
+        rig.awaitBrowsing()
+        val browser = rig.sessions.single()
+        val start = now()
+
+        browser.comeAndGo("alice")
+        delay(DEPARTURE_GRACE / 2)
+        browser.comeAndGo("bob")
+        delay(LONG_AFTER)
+
+        assertEquals(
+            listOf("alice" to DEPARTURE_GRACE, "bob" to DEPARTURE_GRACE * 1.5),
+            gone.map { (id, at) -> id to at - start },
+            "each peer waits out its own grace and no other's",
+        )
+        collecting.cancel()
+    }
+
+    @Test
+    fun aPeerThatReturnsWithinTheGraceHasNotLeft() = runTest {
+        val gone = departuresOf { browser ->
+            browser.comeAndGo("alice")
+            delay(DEPARTURE_GRACE - 1.milliseconds)
+            browser.emitEndpointFound(NwEndpoint("alice", "alice"))
+        }
+        assertEquals(emptyList(), gone)
+    }
+
+    @Test
+    fun aSecondAbsenceGetsAFullGraceOfItsOwn() = runTest {
+        val gone = departuresOf { browser ->
+            browser.comeAndGo("alice")
+            delay(DEPARTURE_GRACE / 2)
+            browser.comeAndGo("alice")
+            delay(DEPARTURE_GRACE - 1.milliseconds) // past the first grace, just inside the second
+            browser.emitEndpointFound(NwEndpoint("alice", "alice"))
+        }
+        assertEquals(emptyList(), gone)
+    }
+
+    @Test
     fun aRenamedPeerStaysInTheRoster() = runTest {
         val rig = NwDiscoverySourceRig()
         val alice = rig.radio.phone("alice")
@@ -209,6 +255,13 @@ class NwPeerDiscoverySourceTest {
         assertEquals(setOf("alice", "bob"), roster.value.map { it.peerKey }.toSet())
     }
 
+    private suspend fun FakeNwApi.comeAndGo(id: String) {
+        emitEndpointFound(NwEndpoint(id, id))
+        emitEndpointLost(NwEndpoint(id, id))
+    }
+
+    private fun TestScope.now(): Duration = testScheduler.currentTime.milliseconds
+
     /** Collect `departures()` while [drive] feeds its browser, and return what it emitted. */
     private suspend fun TestScope.departuresOf(drive: suspend (FakeNwApi) -> Unit): List<String> {
         val rig = NwDiscoverySourceRig()
@@ -217,7 +270,7 @@ class NwPeerDiscoverySourceTest {
         rig.awaitBrowsing()
         val browser = rig.sessions.single()
         drive(browser)
-        runCurrent()
+        delay(LONG_AFTER)
         collecting.cancel()
         runCurrent()
         assertFalse(rig.radio.isBrowsing(browser.deviceId))
