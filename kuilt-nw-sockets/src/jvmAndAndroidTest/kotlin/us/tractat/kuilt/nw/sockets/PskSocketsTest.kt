@@ -1,14 +1,18 @@
 package us.tractat.kuilt.nw.sockets
 
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers // ALLOW-realDispatcher: one test uses a link from several threads at once, over real sockets
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.yield
 import us.tractat.kuilt.nw.NwPskMaterial
 import us.tractat.kuilt.test.assertAll
+import java.net.InetSocketAddress
 import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
@@ -17,6 +21,7 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.microseconds
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeSource
@@ -40,6 +45,7 @@ class PskSocketsTest {
 
     // ── carrying bytes ───────────────────────────────────────────────────────
 
+    /** On several threads, since sending and receiving share one TLS session. */
     @Test
     fun largePayloadsCrossBothWaysAtOnce() = onLoopback {
         val host = host(sockets(key))
@@ -48,7 +54,7 @@ class PskSocketsTest {
         val up = Random(1).nextBytes(3_000_000)
         val down = Random(2).nextBytes(3_000_001)
 
-        coroutineScope {
+        withContext(Dispatchers.Default) {
             launch { dialled.send(up) }
             launch { accepted.send(down) }
             val (gotUp, gotDown) = awaitAll(
@@ -85,6 +91,21 @@ class PskSocketsTest {
         assertEquals("still here", dialled.receiveExactly(10).decodeToString())
         dialled.close()
         accepted.close()
+    }
+
+    @Test
+    fun aHandlerThatThrowsEndsServingAndItsLinkIsClosed() = onLoopback {
+        val server = boundServer()
+        val address = server.localAddress as InetSocketAddress
+        coroutineScope {
+            val dialling = async { sockets(key).dial(address) }
+            val failure = assertFailsWith<IllegalStateException> {
+                sockets(key).serve(server, onAccepted = { error("no room") }, onRefused = {})
+            }
+            assertEquals("no room", failure.message)
+            assertFailsWith<PskSocketException> { dialling.await().receive() }
+        }
+        assertFalse(server.isOpen)
     }
 
     // ── refusing ─────────────────────────────────────────────────────────────
@@ -150,7 +171,7 @@ class PskSocketsTest {
     @Test
     fun diallingAHostThatNeverSpeaksGivesUpInTime() = onLoopback {
         val mute = boundServer()
-        val address = mute.localAddress as java.net.InetSocketAddress
+        val address = mute.localAddress as InetSocketAddress
         val failure = assertFailsWith<PskSocketException> { sockets(key, handshakeTimeout = 300.milliseconds).dial(address) }
         assertTrue("no TLS handshake within" in failure.message.orEmpty(), failure.allMessages())
         val fromDialler = mute.acceptSocket()
@@ -162,7 +183,7 @@ class PskSocketsTest {
     @Test
     fun diallingAPortNobodyListensOnFails() = onLoopback {
         val gone = boundServer()
-        val address = gone.localAddress as java.net.InetSocketAddress
+        val address = gone.localAddress as InetSocketAddress
         gone.close()
         assertFailsWith<PskSocketException> { sockets(key).dial(address) }
     }
@@ -173,7 +194,7 @@ class PskSocketsTest {
     fun cancellingADialInMidHandshakeClosesItsSocket() = onLoopback {
         val mute = boundServer()
         coroutineScope {
-            val dialling = launch { sockets(key).dial(mute.localAddress as java.net.InetSocketAddress) }
+            val dialling = launch { sockets(key).dial(mute.localAddress as InetSocketAddress) }
             val fromDialler = mute.acceptSocket()
             // The client's hello has arrived, so the dial is past connecting and waiting for an answer.
             assertTrue(fromDialler.read(ByteArray(1024)) > 0)
@@ -190,21 +211,18 @@ class PskSocketsTest {
     @Test
     fun cancellingADialAtAnyMomentLeavesNoSocket() = onLoopback {
         val host = host(sockets(key))
-        var finished = 0
+        var cancelled = 0
         repeat(60) { step ->
             coroutineScope {
-                val dialling = async { sockets(key).dial(host.address) }
-                delay((step * 100L).milliseconds / 1000)
-                repeat(step % 8) { kotlinx.coroutines.yield() }
+                val dialling = async(start = CoroutineStart.UNDISPATCHED) { sockets(key).dial(host.address) }
+                val start = TimeSource.Monotonic.markNow()
+                while (start.elapsedNow() < (step * 50).microseconds) yield()
                 dialling.cancel()
                 dialling.join()
-                if (!dialling.isCancelled) {
-                    finished++
-                    dialling.await().close()
-                }
+                if (dialling.isCancelled) cancelled++ else dialling.await().close()
             }
         }
-        assertTrue(finished < 60, "every dial finished before it was cancelled, so this tested nothing")
+        assertTrue(cancelled >= 3, "only $cancelled of 60 dials were cut short, so this tested almost nothing")
         host.stop()
         while (true) (host.accepted.tryReceive().getOrNull() ?: break).close()
     }
@@ -244,9 +262,7 @@ class PskSocketsTest {
             }
             assertContentEquals(last, accepted.receiveExactly(last.size))
         }
-        assertAll(
-            { assertFalse(dialled.isOpen) },
-        )
+        assertFalse(dialled.isOpen)
         assertNull(accepted.receive(), "a goodbye is an end, not a failure")
         assertFalse(accepted.isOpen)
         assertNull(dialled.receive())
