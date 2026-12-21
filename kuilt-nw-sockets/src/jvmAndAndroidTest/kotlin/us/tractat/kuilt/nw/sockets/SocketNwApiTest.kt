@@ -6,6 +6,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers // ALLOW-realDispatcher: one test opens, uses and closes connections from several threads at once
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
@@ -428,6 +429,27 @@ class SocketNwApiTest {
             assertFailsWith<IllegalStateException> { host.api.startListening("host", SERVICE_TYPE) }
             assertFailsWith<IllegalStateException> { host.api.startBrowsing(SERVICE_TYPE) }
         }
+    }
+
+    /** An app that ends its scope without closing the loom must not leave a port open. */
+    @Test
+    fun cancellingTheScopeEndsEverythingToo() = onLoopback {
+        val network = InMemoryNetwork()
+        val owner = CoroutineScope(scope.coroutineContext + Job(scope.coroutineContext[Job]))
+        val host = Peer(binding(network, scope = owner), scope)
+        host.api.startListening("host", SERVICE_TYPE)
+        host.api.startBrowsing(SERVICE_TYPE)
+        val port = network.awaitListed("host").addresses.single()
+        val link = sockets(key).dial(port)
+        val connection = host.opened.receive()
+        host.api.listenerState.first { it == NwListenerState.Ready }
+
+        owner.cancel()
+        assertFailsWith<PskSocketException> { link.receive() } // cut off, with no goodbye
+        host.api.awaitClosed(connection)
+        assertFailsWith<PskSocketException> { sockets(key).dial(port) }
+        host.api.listenerState.first { it == NwListenerState.Unknown }
+        host.session.cancelAndJoin()
     }
 
     /** Closing straight after hanging up is what a loom does. The goodbye must still go out. */

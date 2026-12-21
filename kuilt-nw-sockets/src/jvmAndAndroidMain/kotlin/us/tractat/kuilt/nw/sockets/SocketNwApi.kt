@@ -80,7 +80,8 @@ private val LISTENER_FAILED = NwListenerState.Failed(domain = 0, code = 0)
  * Safe to use from any thread. Its timeouts are real time, whatever clock the caller is on.
  *
  * @param listenAddress where to accept peers; the port is always one the system picks.
- * @param scope what everything here runs in, and on. Cancelling it does what [close] does.
+ * @param scope what everything here runs in, and on. Cancelling it ends everything as [close] does, but says
+ *   no goodbyes.
  * @param dialHeadStart how long one address of a peer has to answer before the next is tried as well.
  * @param dialTimeout how long [connect] may take, over all of a peer's addresses.
  */
@@ -214,10 +215,17 @@ internal class SocketNwApi(
         private val name: String,
         private val serviceType: String,
     ) {
+        // Read now, because it cannot be once the server is closed, and stopping may do that at any time.
+        private val port = (server.localAddress as InetSocketAddress).port
+
         val work: Job = scope.launch(start = CoroutineStart.LAZY) { run() }
 
         init {
-            work.invokeOnCompletion { server.closeQuietly() } // even if it never started
+            // Whichever way it ends, even if it never started. Cancelled from outside, nobody else says so.
+            work.invokeOnCompletion { cancelled ->
+                server.closeQuietly()
+                if (cancelled != null) lock.withLock { if (listener === this) retireListener() }
+            }
         }
 
         /** Frees the port before returning. The advertisement is withdrawn soon after. */
@@ -244,8 +252,8 @@ internal class SocketNwApi(
 
         private suspend fun advertise() {
             // ADR-005: the loom advertises its peer id as the name, so the name as asked for is the id.
-            val port = (server.localAddress as InetSocketAddress).port
-            val failure = endOf(discovery.advertise(Advertisement(serviceType, name, port, peerId = name))) { published ->
+            val advertisement = Advertisement(serviceType, name, port, peerId = name)
+            val failure = endOf({ discovery.advertise(advertisement) }) { published ->
                 if (published != name) log.warn { "nw.sockets.renamed requested=$name advertised=$published" }
                 publish(NwListenerState.Ready, published)
             }
@@ -263,14 +271,12 @@ internal class SocketNwApi(
     // ── finding ──────────────────────────────────────────────────────────────
 
     override suspend fun startBrowsing(serviceType: String) {
-        val next = scope.launch(start = CoroutineStart.LAZY) { browse(serviceType) }
-        val previous = lock.withLock {
+        lock.withLock {
             checkOpen()
+            browser?.cancel()
             inSight.clear()
-            browser.also { browser = next }
-        }
-        previous?.cancel()
-        next.start()
+            scope.launch(start = CoroutineStart.LAZY) { browse(serviceType) }.also { browser = it }
+        }.start()
     }
 
     override suspend fun stopBrowsing() {
@@ -282,7 +288,7 @@ internal class SocketNwApi(
         val browsing = currentCoroutineContext().job
         var pause = FIRST_BROWSE_RETRY
         while (true) {
-            val failure = endOf(discovery.browse(serviceType)) { sighting ->
+            val failure = endOf({ discovery.browse(serviceType) }) { sighting ->
                 pause = FIRST_BROWSE_RETRY
                 when (sighting) {
                     is PeerSighting.Found -> update(browsing, sighting.peer.name, sighting.peer)
@@ -317,11 +323,11 @@ internal class SocketNwApi(
         if (addresses.isEmpty()) null else NwEndpoint(id = peerId ?: name, serviceName = name, identityResolved = peerId != null)
 
     /**
-     * Collects [reports] until they end, which means that discovery stopped working, and returns why. The
-     * implementation is somebody else's library, so it may fail with anything.
+     * Collects what [start] gives until it ends, which means that discovery stopped working, and returns why.
+     * The implementation is somebody else's library, so it may fail with anything.
      */
-    private suspend fun <T> endOf(reports: Flow<T>, onReport: suspend (T) -> Unit): String = try {
-        reports.collect { onReport(it) }
+    private suspend fun <T> endOf(start: () -> Flow<T>, onReport: suspend (T) -> Unit): String = try {
+        start().collect { onReport(it) }
         "it stopped"
     } catch (failure: Exception) {
         currentCoroutineContext().ensureActive()

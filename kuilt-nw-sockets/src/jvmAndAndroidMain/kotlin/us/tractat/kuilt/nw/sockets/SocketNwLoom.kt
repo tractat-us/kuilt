@@ -20,7 +20,8 @@ import kotlin.time.Duration
  *
  * @param discovery finds peers, and is told nothing about [roomKey].
  * @param listenAddress where to accept peers.
- * @param group the threads that complete socket operations. The caller owns it.
+ * @param group the threads that complete socket operations. The caller owns it, and shuts it down only once
+ *   what ran in [scope] has ended.
  * @param scope what the binding runs in, and on. Its work ends soon after the loom is closed.
  */
 internal fun socketNwLoom(
