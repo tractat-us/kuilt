@@ -8,6 +8,14 @@ tasks.withType<Test>().configureEach {
     if (flag != null) systemProperty("nw.realnet.tests", flag)
 }
 
+// The Kotlin/Native half of that gate (#4355). A native test cannot read the flag and skip itself: it
+// would report a pass. So `*RealnetTest` is left out at the task level, and an un-run probe is absent
+// from the results. `AbstractTestTask`, not `Test`, for the reason given on the stress block below.
+val runRealnet = providers.gradleProperty("nw.realnet.tests").orNull == "true"
+tasks.withType<AbstractTestTask>().configureEach {
+    if (!runRealnet) filter.excludeTestsMatching("*RealnetTest")
+}
+
 // The JVM tests load `libkuilt.dylib` through JNA, and JNA's `System.load` is a restricted method:
 // from JDK 24 the JVM prints a native-access warning on stderr the first time it is called (#2842).
 // It refuses nothing today, but stderr cleanliness is itself evidence on this module's hangs (see

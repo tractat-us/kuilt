@@ -76,13 +76,14 @@ internal class FakeNwApi(
      * identity unknown (`id = serviceName`) and only a later [FakeNwRadio.resolveTxt] supplies it.
      */
     private val txtResolvedOnAdvertise: Boolean = true,
-) : NwApi {
+) : NwBrowseApi {
 
     /** Guards this device's own bookkeeping — see the class KDoc's *Threading* section (#2481). */
     private val lock = reentrantLock()
 
     private val _endpointFound = MutableSharedFlow<NwEndpoint>(extraBufferCapacity = 16)
     private val _endpointLost = MutableSharedFlow<NwEndpoint>(extraBufferCapacity = 16)
+    private val _endpointChanges = MutableSharedFlow<NwEndpointChange>(extraBufferCapacity = ENDPOINT_CHANGE_BUFFER)
     private val _connectionOpened = MutableSharedFlow<NwConnectionOpened>(extraBufferCapacity = 16)
     private val _bytesReceived = MutableSharedFlow<NwBytesReceived>(extraBufferCapacity = 64)
     private val _connectionClosed = MutableSharedFlow<NwConnectionClosed>(extraBufferCapacity = 16)
@@ -127,6 +128,7 @@ internal class FakeNwApi(
 
     override val endpointFound: Flow<NwEndpoint> = _endpointFound.asSharedFlow()
     override val endpointLost: Flow<NwEndpoint> = _endpointLost.asSharedFlow()
+    override val endpointChanges: Flow<NwEndpointChange> = _endpointChanges.asSharedFlow()
     override val connectionOpened: Flow<NwConnectionOpened> = _connectionOpened.asSharedFlow()
 
     /**
@@ -413,8 +415,14 @@ internal class FakeNwApi(
 
     // ── emit routers (called by the radio) ─────────────────────────────────────
 
-    internal suspend fun emitEndpointFound(event: NwEndpoint) = _endpointFound.emit(event)
-    internal suspend fun emitEndpointLost(event: NwEndpoint) = _endpointLost.emit(event)
+    internal suspend fun emitEndpointFound(event: NwEndpoint) {
+        _endpointFound.emit(event)
+        _endpointChanges.emit(NwEndpointChange.Found(event))
+    }
+    internal suspend fun emitEndpointLost(event: NwEndpoint) {
+        _endpointLost.emit(event)
+        _endpointChanges.emit(NwEndpointChange.Lost(event))
+    }
     internal suspend fun emitConnectionOpened(event: NwConnectionOpened) {
         lock.withLock { liveConnIds += event.connectionId } // #1618: track liveness for the device-path self-loss demotion
         _connectionOpened.emit(event)
