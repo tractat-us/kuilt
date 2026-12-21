@@ -27,6 +27,24 @@ val seam = nwJoin(NwTag("kitchen-game", peerKey = myId, roomKey = code), "_kuilt
 Both calls return a `Seam` that is already connected to the other peers, ready
 to exchange frames.
 
+## Seeing who is nearby first
+
+An app can list the devices around it before anyone hosts or joins.
+`appleNwDiscoverySource(serviceType)` only browses: it does not advertise, does
+not connect, and needs no room code. It can run beside a live session.
+
+<!-- verbatim from kuilt-nw/src/commonSamples/kotlin/us/tractat/kuilt/nw/samples/NwLoomSamples.kt#whoIsNearby -->
+```kotlin
+val nearby = discoveryRoster(listOf(appleNwDiscoverySource("_kuilt._tcp")), scope)
+// A device that is advertising sees itself, so leave it out of its own list.
+return nearby.map { peers -> peers.filter { it.peerKey != selfId.value } }
+```
+
+The list is for display. Choose a host from `Seam.peers`, never from here. It
+exists on the Apple targets only: the desktop bridge does not yet report a device
+that has gone away. An empty list can also mean that the person refused the iOS
+Local Network prompt, which browsing can raise.
+
 ## One session per loom
 
 A device has one connection to the radio, and that connection carries one
@@ -194,6 +212,10 @@ cover — and nothing below real hardware does — `NWBrowser`/Bonjour discovery
 `includePeerToPeer`, AWDL routing, TLS over a real peer-to-peer path, the
 Local-Network-Privacy denial path, or IPv6-required behaviour. Those are proven
 only by the Phase-0 on-device spike and the hardware-validation pass.
+
+Two opt-in tests do use real Bonjour, on one Mac. `NwDiscoverySourceRealnetTest`
+lists a peer and sees it leave, and `NwBridgeBonjourTest` joins two desktop looms.
+Both run only with `-Pnw.realnet.tests=true`, and never in CI.
 
 **The JVM bridge — coverage layers (maintainers).** The macOS-desktop JVM path
 (`BridgeNwApi` over JNA → `libkuilt.dylib` → `RealNwApi`) is proven in three

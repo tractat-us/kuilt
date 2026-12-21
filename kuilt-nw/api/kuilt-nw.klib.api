@@ -282,6 +282,30 @@ final class us.tractat.kuilt.nw/NwPathState { // us.tractat.kuilt.nw/NwPathState
     final fun toString(): kotlin/String // us.tractat.kuilt.nw/NwPathState.toString|toString(){}[0]
 }
 
+final class us.tractat.kuilt.nw/NwPeerDiscoverySource : us.tractat.kuilt.core.discovery/PeerDiscoverySource { // us.tractat.kuilt.nw/NwPeerDiscoverySource|null[0]
+    final val kind // us.tractat.kuilt.nw/NwPeerDiscoverySource.kind|{}kind[0]
+        final fun <get-kind>(): us.tractat.kuilt.core.discovery/DiscoveryKind // us.tractat.kuilt.nw/NwPeerDiscoverySource.kind.<get-kind>|<get-kind>(){}[0]
+
+    final fun departures(): kotlinx.coroutines.flow/Flow<kotlin/String> // us.tractat.kuilt.nw/NwPeerDiscoverySource.departures|departures(){}[0]
+    final fun discoveries(): kotlinx.coroutines.flow/Flow<us.tractat.kuilt.nw/NwPeerTag> // us.tractat.kuilt.nw/NwPeerDiscoverySource.discoveries|discoveries(){}[0]
+}
+
+final class us.tractat.kuilt.nw/NwPeerTag : us.tractat.kuilt.core/Tag { // us.tractat.kuilt.nw/NwPeerTag|null[0]
+    constructor <init>(kotlin/String, kotlin/String) // us.tractat.kuilt.nw/NwPeerTag.<init>|<init>(kotlin.String;kotlin.String){}[0]
+
+    final val peerKey // us.tractat.kuilt.nw/NwPeerTag.peerKey|{}peerKey[0]
+        final fun <get-peerKey>(): kotlin/String // us.tractat.kuilt.nw/NwPeerTag.peerKey.<get-peerKey>|<get-peerKey>(){}[0]
+    final val sessionName // us.tractat.kuilt.nw/NwPeerTag.sessionName|{}sessionName[0]
+        final fun <get-sessionName>(): kotlin/String // us.tractat.kuilt.nw/NwPeerTag.sessionName.<get-sessionName>|<get-sessionName>(){}[0]
+
+    final fun component1(): kotlin/String // us.tractat.kuilt.nw/NwPeerTag.component1|component1(){}[0]
+    final fun component2(): kotlin/String // us.tractat.kuilt.nw/NwPeerTag.component2|component2(){}[0]
+    final fun copy(kotlin/String = ..., kotlin/String = ...): us.tractat.kuilt.nw/NwPeerTag // us.tractat.kuilt.nw/NwPeerTag.copy|copy(kotlin.String;kotlin.String){}[0]
+    final fun equals(kotlin/Any?): kotlin/Boolean // us.tractat.kuilt.nw/NwPeerTag.equals|equals(kotlin.Any?){}[0]
+    final fun hashCode(): kotlin/Int // us.tractat.kuilt.nw/NwPeerTag.hashCode|hashCode(){}[0]
+    final fun toString(): kotlin/String // us.tractat.kuilt.nw/NwPeerTag.toString|toString(){}[0]
+}
+
 final class us.tractat.kuilt.nw/NwPskMaterial { // us.tractat.kuilt.nw/NwPskMaterial|null[0]
     constructor <init>(kotlin/ByteArray, kotlin/ByteArray) // us.tractat.kuilt.nw/NwPskMaterial.<init>|<init>(kotlin.ByteArray;kotlin.ByteArray){}[0]
 
@@ -340,11 +364,19 @@ final value class us.tractat.kuilt.nw/NwConnectionId { // us.tractat.kuilt.nw/Nw
     final fun toString(): kotlin/String // us.tractat.kuilt.nw/NwConnectionId.toString|toString(){}[0]
 }
 
+final object us.tractat.kuilt.nw/NwDiscoveryKind : us.tractat.kuilt.core.discovery/DiscoveryKind { // us.tractat.kuilt.nw/NwDiscoveryKind|null[0]
+    final val id // us.tractat.kuilt.nw/NwDiscoveryKind.id|{}id[0]
+        final fun <get-id>(): kotlin/String // us.tractat.kuilt.nw/NwDiscoveryKind.id.<get-id>|<get-id>(){}[0]
+}
+
 final object us.tractat.kuilt.nw/NwPsk { // us.tractat.kuilt.nw/NwPsk|null[0]
     final fun derive(kotlin/String, kotlin/String): us.tractat.kuilt.nw/NwPskMaterial // us.tractat.kuilt.nw/NwPsk.derive|derive(kotlin.String;kotlin.String){}[0]
 }
 
 final fun us.tractat.kuilt.nw/encodeFrame(kotlin/ByteArray, kotlin/Int = ...): kotlin/ByteArray // us.tractat.kuilt.nw/encodeFrame|encodeFrame(kotlin.ByteArray;kotlin.Int){}[0]
+
+// Targets: [apple]
+final fun us.tractat.kuilt.nw/appleNwDiscoverySource(kotlin/String): us.tractat.kuilt.nw/NwPeerDiscoverySource // us.tractat.kuilt.nw/appleNwDiscoverySource|appleNwDiscoverySource(kotlin.String){}[0]
 
 // Targets: [apple]
 final fun us.tractat.kuilt.nw/appleNwLoom(kotlin/String, kotlin/String, us.tractat.kuilt.core/PeerId = ..., us.tractat.kuilt.core/DeliveryPolicy = ..., kotlin.time/Duration = ..., kotlin.time/Duration = ...): us.tractat.kuilt.nw/NwLoom // us.tractat.kuilt.nw/appleNwLoom|appleNwLoom(kotlin.String;kotlin.String;us.tractat.kuilt.core.PeerId;us.tractat.kuilt.core.DeliveryPolicy;kotlin.time.Duration;kotlin.time.Duration){}[0]

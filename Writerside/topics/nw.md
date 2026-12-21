@@ -65,12 +65,23 @@ picking the same survivor.
 The result is a full mesh: every device holds a direct link to every other one.
 For lobby-sized sessions that is a handful of connections and costs nothing.
 
-If you want a lobby view — a list of who is nearby before anyone commits — build
-the loom directly and read its discovery roster:
+To show who is nearby before anyone commits, browse without joining. This needs
+no room code, and other devices do not see you because of it:
+
+<!-- verbatim from kuilt-nw/src/commonSamples/kotlin/us/tractat/kuilt/nw/samples/NwLoomSamples.kt#whoIsNearby -->
+```kotlin
+val nearby = discoveryRoster(listOf(appleNwDiscoverySource("_kuilt._tcp")), scope)
+// A device that is advertising sees itself, so leave it out of its own list.
+return nearby.map { peers -> peers.filter { it.peerKey != selfId.value } }
+```
+
+The list is for display only. Choose a host after connecting, never from here.
+
+Once you are hosting or joining, the loom keeps its own list of the devices it has found:
 
 ```kotlin
 val loom = appleNwLoom(serviceType = "_kuilt._tcp", roomKey = code)
-loom.visiblePeers.collect { nearby -> render(nearby) }
+loom.visiblePeers.collect { found -> render(found) }
 ```
 
 `appleNwLoom` replaced the older `MultipeerPeerLinkFactory`, and `NwRoomHost`

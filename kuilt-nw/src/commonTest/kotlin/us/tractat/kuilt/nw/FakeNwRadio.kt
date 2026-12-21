@@ -630,6 +630,9 @@ internal class FakeNwRadio {
         lock.withLock { browsing.remove(deviceId) }
     }
 
+    /** Whether [deviceId]'s browser is running right now (#4355). */
+    fun isBrowsing(deviceId: String): Boolean = lock.withLock { deviceId in browsing }
+
     // ── connect / data / close ─────────────────────────────────────────────────
 
     /**

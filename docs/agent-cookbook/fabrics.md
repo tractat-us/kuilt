@@ -37,6 +37,20 @@ runCurrent()
 check(roster.value.map { it.peerKey }.toSet() == setOf("bob"))
 ```
 
+### Who is nearby, before anyone joins
+
+**Intent:** you want to show the phones around you before the person taps "play". You are about to weave an `NwLoom` just to read `visiblePeers`, which also advertises this device and dials everyone it finds. Or you are about to wrap `NWBrowser` yourself.
+**Primitive:** `appleNwDiscoverySource(serviceType)` (`:kuilt-nw`, Apple targets). It is a `PeerDiscoverySource` that only browses, and it has a browser of its own, so it can run beside a live weave. Fold it with `discoveryRoster`:
+
+<!-- verbatim from kuilt-nw/src/commonSamples/kotlin/us/tractat/kuilt/nw/samples/NwLoomSamples.kt#whoIsNearby -->
+```kotlin
+val nearby = discoveryRoster(listOf(appleNwDiscoverySource("_kuilt._tcp")), scope)
+// A device that is advertising sees itself, so leave it out of its own list.
+return nearby.map { peers -> peers.filter { it.peerKey != selfId.value } }
+```
+
+A listed peer is nearby and advertising, no more. `peerKey` is the id its seam will show, but the list is for display: pick a host from `Seam.peers`. The tag has no room key, so you cannot join with it. An empty list may also mean the person refused the iOS Local Network prompt, which browsing can raise; kuilt cannot tell you which.
+
 ### A peer id off the wire, straight into a `Set<PeerId>`
 
 **Intent:** you are writing a fabric, and a remote has just told you who it is — a display name, a handshake payload, a native callback's string. You are about to write `PeerId(bytes.decodeToString())` and `peers.update { it + peer }`, and decide the session is over when `peers == setOf(selfId)`.

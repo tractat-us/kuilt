@@ -49,4 +49,14 @@ class AppleNwLoomFactoryTest {
         )
         assertNotNull(loom)
     }
+
+    /** Building the source, and asking for its flows, starts no browser: both flows are cold (#4355). */
+    @Test
+    fun buildsADiscoverySourceThatNeedsNoRoomKey() {
+        val source = appleNwDiscoverySource(serviceType = "_kuilt._tcp")
+
+        assertEquals(NwDiscoveryKind, source.kind)
+        assertNotNull(source.discoveries())
+        assertNotNull(source.departures())
+    }
 }

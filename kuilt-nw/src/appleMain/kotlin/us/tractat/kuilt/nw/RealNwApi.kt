@@ -256,7 +256,7 @@ internal data class NwConnectionFailure(
 internal class RealNwApi(
     private val pskMaterial: NwPskMaterial,
     private val loopback: NwLoopbackConfig? = null,
-) : NwApi {
+) : NwBrowseApi {
 
     /**
      * The service name the latest [startListening] asked to advertise, or `null` before the first. `NwLoom`
@@ -272,6 +272,7 @@ internal class RealNwApi(
 
     private val _endpointFound = MutableSharedFlow<NwEndpoint>(extraBufferCapacity = EVENT_BUFFER)
     private val _endpointLost = MutableSharedFlow<NwEndpoint>(extraBufferCapacity = EVENT_BUFFER)
+    private val _endpointChanges = MutableSharedFlow<NwEndpointChange>(extraBufferCapacity = ENDPOINT_CHANGE_BUFFER)
     private val _connectionOpened = MutableSharedFlow<NwConnectionOpened>(extraBufferCapacity = EVENT_BUFFER)
     private val _connectionClosed = MutableSharedFlow<NwConnectionClosed>(extraBufferCapacity = EVENT_BUFFER)
 
@@ -357,6 +358,9 @@ internal class RealNwApi(
 
     override val endpointFound: Flow<NwEndpoint> = _endpointFound.asSharedFlow()
     override val endpointLost: Flow<NwEndpoint> = _endpointLost.asSharedFlow()
+
+    /** In browser order: every browse callback runs on the serial [queue], and publishes before it returns. */
+    override val endpointChanges: Flow<NwEndpointChange> = _endpointChanges.asSharedFlow()
     override val connectionOpened: Flow<NwConnectionOpened> = _connectionOpened.asSharedFlow()
     override val connectionClosed: Flow<NwConnectionClosed> = _connectionClosed.asSharedFlow()
 
@@ -1079,7 +1083,7 @@ internal class RealNwApi(
                 val ep = nw_endpoint_create_host(LOOPBACK_HOST, port.toString())
                 if (ep != null) {
                     lock.withLock { endpointsById[LOOPBACK_PEER_ID] = ep }
-                    _endpointFound.tryEmit(NwEndpoint(id = LOOPBACK_PEER_ID, serviceName = LOOPBACK_PEER_ID))
+                    publishFound(NwEndpoint(id = LOOPBACK_PEER_ID, serviceName = LOOPBACK_PEER_ID))
                 }
                 log.debug { "nw.browse loopback dial 127.0.0.1:$port" }
             } else {
@@ -1620,7 +1624,17 @@ internal class RealNwApi(
         // publish TXT" — we cannot know that here: an absent record and a record still in flight are the
         // same `null`. It is exactly "is this id a real per-peer identity, or the serviceName backstop",
         // which is what NwLoom needs to decide whether the endpoint could be its own.
-        _endpointFound.tryEmit(NwEndpoint(id = id, serviceName = name, identityResolved = txtPeerId != null))
+        publishFound(NwEndpoint(id = id, serviceName = name, identityResolved = txtPeerId != null))
+    }
+
+    private fun publishFound(endpoint: NwEndpoint) {
+        _endpointFound.tryEmit(endpoint)
+        _endpointChanges.tryEmit(NwEndpointChange.Found(endpoint))
+    }
+
+    private fun publishLost(endpoint: NwEndpoint) {
+        _endpointLost.tryEmit(endpoint)
+        _endpointChanges.tryEmit(NwEndpointChange.Lost(endpoint))
     }
 
     private fun onBrowseResultRemoved(result: nw_browse_result_t) {
@@ -1633,7 +1647,7 @@ internal class RealNwApi(
         val txtPeerId = readPeerIdFromTxt(result)
         val id = txtPeerId ?: name
         lock.withLock { endpointsById.remove(id) }
-        _endpointLost.tryEmit(NwEndpoint(id = id, serviceName = name, identityResolved = txtPeerId != null))
+        publishLost(NwEndpoint(id = id, serviceName = name, identityResolved = txtPeerId != null))
     }
 
     /**
