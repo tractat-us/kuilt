@@ -27,9 +27,11 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.job
+import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.plus
 import kotlinx.coroutines.selects.select
+import kotlinx.coroutines.withTimeoutOrNull
 import us.tractat.kuilt.core.FabricAvailability
 import us.tractat.kuilt.nw.NwApi
 import us.tractat.kuilt.nw.NwBytesReceived
@@ -40,6 +42,7 @@ import us.tractat.kuilt.nw.NwConnectionOpened
 import us.tractat.kuilt.nw.NwEndpoint
 import us.tractat.kuilt.nw.NwListenerState
 import us.tractat.kuilt.nw.NwSendFailedException
+import java.net.Inet6Address
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.nio.channels.AsynchronousServerSocketChannel
@@ -84,6 +87,8 @@ private val LISTENER_FAILED = NwListenerState.Failed(domain = 0, code = 0)
  *   no goodbyes.
  * @param dialHeadStart how long one address of a peer has to answer before the next is tried as well.
  * @param dialTimeout how long [connect] may take, over all of a peer's addresses.
+ * @param withdrawalTimeout how long a new listener waits for the last one's name to be given up. Less than the
+ *   ten seconds after which `NwLoom` takes a listener that has said nothing for a failed one.
  */
 internal class SocketNwApi(
     private val sockets: PskSockets,
@@ -107,6 +112,9 @@ internal class SocketNwApi(
     private var closed = false
     private var isRead = false
     private var listener: Listener? = null
+
+    /** Listeners that were replaced or stopped and are still withdrawing their advertisement. */
+    private val retired = mutableSetOf<Job>()
     private var browser: Job? = null
     private val connections = LinkedHashMap<NwConnectionId, Connection>()
     private val closedIds = ArrayDeque<NwConnectionId>()
@@ -160,7 +168,7 @@ internal class SocketNwApi(
     /**
      * Frees the port, says goodbye on every connection and stops. Everything afterwards is refused. Returns
      * before the last goodbye has gone out: the children of the scope given at construction can be waited on,
-     * and take no longer than a goodbye may.
+     * and take as long as a goodbye may, or as withdrawing the advertisement does if that is longer.
      */
     override fun close() {
         val open = lock.withLock {
@@ -174,7 +182,10 @@ internal class SocketNwApi(
         work.complete()
     }
 
-    private fun checkOpen(): Unit = check(!closed) { "this binding is closed" }
+    /** Call under [lock]. Cancelling the scope from outside closes this as surely as [close] does. */
+    private val isClosed: Boolean get() = closed || !work.isActive
+
+    private fun checkOpen(): Unit = check(!isClosed) { "this binding is closed" }
 
     // ── being found ──────────────────────────────────────────────────────────
 
@@ -183,12 +194,12 @@ internal class SocketNwApi(
         val server = try {
             sockets.listenOn(listenAddress)
         } catch (failure: PskSocketException) {
-            log.warn { "nw.sockets.listen-failed name=$serviceName: $failure" }
+            log.warn(failure) { "nw.sockets.listen-failed name=$serviceName" }
             null
         }
         val next = server?.let { Listener(it, serviceName, serviceType) }
         val previous = lock.withLock {
-            if (closed) next?.stop()
+            if (isClosed) next?.stop()
             checkOpen()
             retireListener().also {
                 listener = next
@@ -204,7 +215,8 @@ internal class SocketNwApi(
     }
 
     /** Call under [lock]. The caller stops what this returns. */
-    private fun retireListener(): Listener? = listener.also {
+    private fun retireListener(): Listener? = listener.also { old ->
+        if (old != null && !old.work.isCompleted) retired += old.work
         listener = null
         _listenerState.value = NwListenerState.Unknown
         _advertisedName.value = null
@@ -221,6 +233,9 @@ internal class SocketNwApi(
 
         val work: Job
 
+        /** Set under [lock] once either part has ended, since the other may still have something to say. */
+        private var isOver = false
+
         /** Frees the port before returning. The advertisement is withdrawn soon after. */
         fun stop() {
             work.cancel()
@@ -230,7 +245,11 @@ internal class SocketNwApi(
         private suspend fun run() = coroutineScope {
             val parts = listOf(launch { serve() }, launch { advertise() })
             select { parts.forEach { part -> part.onJoin {} } }
-            publish(LISTENER_FAILED, published = null)
+            // At once, and not after the advertisement is withdrawn, which can take as long as it likes.
+            lock.withLock {
+                publish(LISTENER_FAILED, published = null)
+                isOver = true
+            }
             parts.forEach { it.cancel() }
         }
 
@@ -244,18 +263,21 @@ internal class SocketNwApi(
         }
 
         private suspend fun advertise() {
+            // The name may still be taken by the last listener here, and then this one would be renamed.
+            withTimeoutOrNull(withdrawalTimeout) { lock.withLock { retired.toList() }.joinAll() }
+                ?: log.warn { "nw.sockets.withdraw-slow name=$name waited=$withdrawalTimeout" }
             // ADR-005: the loom advertises its peer id as the name, so the name as asked for is the id.
             val advertisement = Advertisement(serviceType, name, port, peerId = name)
             val failure = endOf({ discovery.advertise(advertisement) }) { published ->
                 if (published != name) log.warn { "nw.sockets.renamed requested=$name advertised=$published" }
                 publish(NwListenerState.Ready, published)
             }
-            log.warn { "nw.sockets.advertise-failed name=$name: $failure" }
+            log.warn(failure) { "nw.sockets.advertise-failed name=$name" }
         }
 
-        /** Says nothing once another listener has taken over. */
+        /** Says nothing once this listener is over or another has taken its place. */
         private fun publish(state: NwListenerState, published: String?): Unit = lock.withLock {
-            if (listener !== this) return
+            if (isOver || listener !== this) return
             _advertisedName.value = published
             _listenerState.value = state
         }
@@ -265,7 +287,10 @@ internal class SocketNwApi(
             // Whichever way it ends, even if it never started. Cancelled from outside, nobody else says so.
             work.invokeOnCompletion { cancelled ->
                 server.closeQuietly()
-                if (cancelled != null) lock.withLock { if (listener === this) retireListener() }
+                lock.withLock {
+                    if (cancelled != null && listener === this) retireListener()
+                    retired -= work
+                }
             }
         }
     }
@@ -297,7 +322,7 @@ internal class SocketNwApi(
                     is PeerSighting.Lost -> update(browsing, sighting.name, null)
                 }
             }
-            log.warn { "nw.sockets.browse-failed type=$serviceType retryIn=$pause: $failure" }
+            log.warn(failure) { "nw.sockets.browse-failed type=$serviceType retryIn=$pause" }
             // Nobody will say when these leave, so they are gone until seen again.
             lock.withLock { inSight.keys.toList() }.forEach { update(browsing, it, null) }
             delay(pause)
@@ -325,15 +350,15 @@ internal class SocketNwApi(
         if (addresses.isEmpty()) null else NwEndpoint(id = peerId ?: name, serviceName = name, identityResolved = peerId != null)
 
     /**
-     * Collects what [start] gives until it ends, which means that discovery stopped working, and returns why.
-     * The implementation is somebody else's library, so it may fail with anything.
+     * Collects what [start] gives until it ends, which means that discovery stopped working, and returns why,
+     * or `null` if it ended without a word. The implementation is somebody else's library, so it may fail with anything.
      */
-    private suspend fun <T> endOf(start: () -> Flow<T>, onReport: suspend (T) -> Unit): String = try {
+    private suspend fun <T> endOf(start: () -> Flow<T>, onReport: suspend (T) -> Unit): Exception? = try {
         start().collect { onReport(it) }
-        "it stopped"
+        null
     } catch (failure: Exception) {
         currentCoroutineContext().ensureActive()
-        failure.toString()
+        failure
     }
 
     // ── connections ──────────────────────────────────────────────────────────
@@ -345,8 +370,8 @@ internal class SocketNwApi(
      */
     override suspend fun connect(endpoint: NwEndpoint) {
         val addresses = lock.withLock {
-            if (closed) throw PskSocketException("this binding is closed")
-            inSight.values.filter { it.endpoint()?.id == endpoint.id }.flatMap { it.addresses }.distinct()
+            if (isClosed) throw PskSocketException("this binding is closed")
+            inSight.values.filter { it.endpoint()?.id == endpoint.id }.flatMap { it.addresses }.distinctBy { it.place() }
         }
         if (addresses.isEmpty()) throw PskSocketException("no address is known for ${endpoint.id}")
         val attempt = dialling.async {
@@ -358,6 +383,12 @@ internal class SocketNwApi(
             attempt.cancel()
         }
     }
+
+    /**
+     * What tells one address from another. Java leaves the interface out when it compares two IPv6 addresses,
+     * but the same link-local address on another interface is another place.
+     */
+    private fun InetSocketAddress.place(): Any = this to (address as? Inet6Address)?.scopeId
 
     override suspend fun disconnect(connectionId: NwConnectionId) {
         lock.withLock { connections[connectionId] }?.hangUp()
@@ -387,7 +418,7 @@ internal class SocketNwApi(
     private fun admit(link: PskSocketLink, dialled: NwEndpoint?) {
         val connection = Connection(NwConnectionId("socket-${connectionCount.incrementAndGet()}"), link, dialled)
         val wanted = lock.withLock {
-            if (closed || !isRead) return@withLock false
+            if (isClosed || !isRead) return@withLock false
             connections[connection.id] = connection
             _connectionStates.value += connection.id to NwConnState.Viable
             true

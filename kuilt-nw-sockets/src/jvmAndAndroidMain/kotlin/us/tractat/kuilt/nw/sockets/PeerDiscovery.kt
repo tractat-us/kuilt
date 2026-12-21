@@ -10,14 +10,18 @@ import java.net.InetSocketAddress
  *
  * Both flows are cold. Collecting one starts the work, cancelling the collector stops it, and the
  * implementation lets go of everything it holds then. Both kinds of library report on threads of their own,
- * which is what `callbackFlow` is for. A flow that throws or completes has stopped working, and
- * [SocketNwApi] starts another.
+ * which is what `callbackFlow` is for. A flow that throws or completes has stopped working.
+ * [SocketNwApi] then browses again by itself. It reports a failed advertisement as a failed listener, and
+ * `NwLoom` listens again.
  */
 internal interface PeerDiscovery {
     /**
      * Publishes [advertisement] while collected. Emits the name it is published under once the network has
      * accepted it, and again whenever that changes: a name somebody else already holds is altered. Emits
      * nothing before then, and throws if it cannot be published.
+     *
+     * **When its collector is cancelled, it must not finish until the name has been withdrawn.** A peer that
+     * stops and starts again waits for that, and would otherwise find its own old name taken and be renamed.
      */
     fun advertise(advertisement: Advertisement): Flow<String>
 
@@ -54,7 +58,8 @@ internal sealed interface PeerSighting {
  * @property name the name it is advertised under, which no two peers share at one time.
  * @property peerId from its TXT record, or `null` while that has not arrived.
  * @property addresses **every** address it might be reached at, likeliest first, or none yet. A laptop has
- *   several and only some work, and nothing here can tell which.
+ *   several and only some work, and nothing here can tell which. Two peers compare as equal when their
+ *   IPv6 addresses differ only by interface, as Java's own addresses do.
  */
 internal data class FoundPeer(val name: String, val peerId: String?, val addresses: List<InetSocketAddress>) {
     init {

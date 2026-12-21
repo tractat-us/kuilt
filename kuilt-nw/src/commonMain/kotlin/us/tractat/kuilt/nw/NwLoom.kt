@@ -723,7 +723,8 @@ public class NwLoom @NwInternalApi public constructor(
 
         /**
          * How many CONSECUTIVE listener failures a campaign absorbs before it gives up and parks on a
-         * device-path change (#2449).
+         * device-path change (#2449). With no path signal to wait for, it slows down instead of giving up:
+         * see [NO_PATH_SIGNAL_WAIT].
          *
          * The failure is **recoverable by re-creating the listener**, which is what makes retrying right at
          * all: Apple's own `com.apple.network:listener` log shows `Error advertising bonjour service: DNS
@@ -739,6 +740,16 @@ public class NwLoom @NwInternalApi public constructor(
          * most likely to arrive precisely when a retry would now succeed.
          */
         internal const val MAX_LISTEN_ATTEMPTS: Int = 6
+
+        /**
+         * How long a campaign past [MAX_LISTEN_ATTEMPTS] waits between listens, on top of the back-off it had
+         * reached, while [NwApi.pathState] is `null` (#4361). That is a binding with no path monitor, so no
+         * path change will ever say that the network is back, and giving up would last as long as the seam.
+         *
+         * Long, because the next listen is no likelier to succeed than the last. Not longer, because it is
+         * also how long a peer can stay impossible to find after its network has returned.
+         */
+        internal val NO_PATH_SIGNAL_WAIT: Duration = 30.seconds
 
         /**
          * How long the listen campaign will sit on a NON-VERDICT listener state before treating the stall as
@@ -785,15 +796,18 @@ public class NwLoom @NwInternalApi public constructor(
  *
  * Bounded because a signal cannot tell a transient re-registration failure from one that will keep
  * failing: back off ([NwLoom.INITIAL_LISTEN_BACKOFF] → double → [NwLoom.MAX_LISTEN_BACKOFF]) for at most
- * [NwLoom.MAX_LISTEN_ATTEMPTS] CONSECUTIVE failures, then stop rather than advertise forever.
+ * [NwLoom.MAX_LISTEN_ATTEMPTS] CONSECUTIVE failures, then stop rather than advertise forever. (Without a
+ * path signal it slows down instead of stopping, as below.)
  *
  * ## The path-change trigger
  * Stopping is not final: a [NwApi.pathState] change re-arms a fresh campaign, and also cuts a pending
  * back-off short. This is not a speculative extra — the interface churn IS the cause, so a path change is
  * the single event most likely to arrive exactly when a retry would now succeed. In the field capture
  * `pathState` fired dozens of times through the dead window, including a real cellular↔Wi-Fi flap 70 s
- * before the host's listener failed, and nothing was watching any of it. On a binding whose `pathState`
- * never updates (the never-updating default) the give-up is simply permanent, which is honest.
+ * before the host's listener failed, and nothing was watching any of it.
+ *
+ * **On a binding that reports no path (`pathState` is `null`) nothing would ever wake a campaign that gave
+ * up**, so there it goes on, one listen every [NwLoom.NO_PATH_SIGNAL_WAIT] plus the back-off (#4361).
  *
  * ## Scope and logging
  * Runs on the seam [scope], so [Seam.close] cancels it. Every attempt logs at `error` with `attempt=` and
@@ -838,22 +852,28 @@ private class ListenSupervisor(
             pendingFailure = null
             consecutiveFailures += 1
             if (consecutiveFailures >= NwLoom.MAX_LISTEN_ATTEMPTS) {
+                val hasPathSignal = api.pathState.value != null
                 log.error {
                     "nw.listen.gave-up self=${selfId.value} serviceName=$serviceName " +
                         "attempt=$consecutiveFailures/${NwLoom.MAX_LISTEN_ATTEMPTS} " +
                         "nw_error domain=${nwErrorDomainName(failure.domain)}(${failure.domain}) code=${failure.code} " +
                         "— this peer is UNREACHABLE INBOUND (existing links keep working); " +
-                        "no further listen until the device network path changes"
+                        if (hasPathSignal) {
+                            "no further listen until the device network path changes"
+                        } else {
+                            "no path signal to wait for, so listening again in ${NwLoom.NO_PATH_SIGNAL_WAIT + backoff}"
+                        }
                 }
-                awaitPathChange()
-                log.error {
-                    "nw.listen.path-changed self=${selfId.value} serviceName=$serviceName " +
-                        "path=${api.pathState.value} → re-arming the listen campaign that had given up"
+                if (awaitPathChangeOrTimeToGoOn(hasPathSignal)) {
+                    log.error {
+                        "nw.listen.path-changed self=${selfId.value} serviceName=$serviceName " +
+                            "path=${api.pathState.value} → re-arming the listen campaign that had given up"
+                    }
+                    // Reset the ATTEMPT count but deliberately NOT the back-off. A campaign that exhausted its
+                    // attempts re-arms at whatever interval it had reached, so sustained path churn cannot use
+                    // the give-up branch as a fast path back to a 0.5 s cadence.
+                    consecutiveFailures = 0
                 }
-                // Reset the ATTEMPT count but deliberately NOT the back-off. A campaign that exhausted its
-                // attempts re-arms at whatever interval it had reached, so sustained path churn cannot use
-                // the give-up branch as a fast path back to a 0.5 s cadence.
-                consecutiveFailures = 0
             } else {
                 log.error {
                     "nw.listen.retry self=${selfId.value} serviceName=$serviceName " +
@@ -980,13 +1000,22 @@ private class ListenSupervisor(
     }
 
     /**
-     * Suspend until the device's network path CHANGES from whatever it is right now. On a binding whose
-     * [NwApi.pathState] is the never-updating default this parks forever — deliberately: no path signal
-     * means no re-arm trigger, which is exactly the pre-#2449 behaviour for that binding.
+     * Suspend until the device's network path CHANGES from whatever it is right now. On a binding that reports no path
+     * this parks forever, so a caller that must go on there has to bound it.
      */
     private suspend fun awaitPathChange() {
         val observedAt = api.pathState.value
         api.pathState.first { it != observedAt }
+    }
+
+    /**
+     * Where a campaign past its bound waits. `true` once the path has changed. Without a path signal, `false`
+     * after [NwLoom.NO_PATH_SIGNAL_WAIT], because no change may ever come.
+     */
+    private suspend fun awaitPathChangeOrTimeToGoOn(hasPathSignal: Boolean): Boolean {
+        if (!hasPathSignal) return withTimeoutOrNull(NwLoom.NO_PATH_SIGNAL_WAIT) { awaitPathChange(); true } ?: false
+        awaitPathChange()
+        return true
     }
 }
 

@@ -65,6 +65,15 @@ class NwListenerRetryTest {
         /** Comfortably past a whole give-up campaign (0.5 + 1 + 2 + 4 + 8 s), so the plateau is the loom's, not the clock's. */
         val PAST_A_WHOLE_CAMPAIGN = 60.seconds
 
+        /** The path of a binding that reports one. Without any, a campaign slows down and never gives up. */
+        val ON_CELLULAR = NwPathState(
+            status = NwPathStatus.Satisfied,
+            interfaces = setOf(NwInterfaceType.Cellular),
+            isExpensive = false,
+            isConstrained = false,
+            unsatisfiedReason = null,
+        )
+
         /** Bounded pump: run current-virtual-time tasks until [cond] or the cap. Never hangs. */
         fun TestScope.pumpUntil(maxPumps: Int = 500, cond: () -> Boolean): Boolean {
             repeat(maxPumps) {
@@ -144,7 +153,7 @@ class NwListenerRetryTest {
     @Test
     fun consecutiveListenerFailuresStopAfterTheAttemptBound() =
         runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
-            val pair = wovenPair()
+            val pair = wovenPair { it.emitPathState(ON_CELLULAR) }
             val listensAtWeave = pair.apiA.startListeningCalls
 
             // Every subsequent bind is refused too, so nothing resets the consecutive-failure counter.
@@ -226,7 +235,7 @@ class NwListenerRetryTest {
     @Test
     fun aDevicePathChangeReArmsAListenCampaignThatGaveUp() =
         runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
-            val pair = wovenPair()
+            val pair = wovenPair { it.emitPathState(ON_CELLULAR) }
             pair.apiA.listenFailure = NwListenerState.Failed(NW_ERROR_DOMAIN_DNS, DNS_DEFUNCT_CONNECTION)
             pair.apiA.emitListenerFailed(domain = NW_ERROR_DOMAIN_DNS, code = DNS_DEFUNCT_CONNECTION)
             testScheduler.advanceTimeBy(PAST_A_WHOLE_CAMPAIGN.inWholeMilliseconds)
@@ -399,7 +408,10 @@ class NwListenerRetryTest {
     @Test
     fun aThrowingInitialListenSeedsTheCampaignRatherThanParkingIt() =
         runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
-            val pair = wovenPair { it.listenThrows = true }
+            val pair = wovenPair {
+                it.emitPathState(ON_CELLULAR) // or the campaign would never end, and nor would the test
+                it.listenThrows = true
+            }
             val listensAtWeave = pair.apiA.startListeningCalls
 
             testScheduler.advanceTimeBy(NwLoom.INITIAL_LISTEN_BACKOFF.inWholeMilliseconds + 1)
@@ -429,7 +441,7 @@ class NwListenerRetryTest {
     @Test
     fun aSynchronouslyThrowingRelistenStillAdvancesTheCampaign() =
         runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
-            val pair = wovenPair()
+            val pair = wovenPair { it.emitPathState(ON_CELLULAR) }
             val listensAtWeave = pair.apiA.startListeningCalls
 
             pair.apiA.listenThrows = true
