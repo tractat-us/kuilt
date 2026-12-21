@@ -139,7 +139,10 @@ internal class NsdDiscovery(private val nsd: Nsd) : PeerDiscovery {
                 coroutineScope {
                     val following = launch(start = CoroutineStart.UNDISPATCHED) {
                         try {
-                            nsd.follow(service).collect { peer -> heard.update { if (peer == null) it - service else it + (service to peer) } }
+                            nsd.follow(service).collect { peer ->
+                                if (peer != null) pause = FIRST_RETRY // what failed before has passed
+                                heard.update { if (peer == null) it - service else it + (service to peer) }
+                            }
                         } catch (failure: NsdFailure) {
                             log.debug(failure) { "nw.nsd.follow-failed name=${service.name}" }
                         }

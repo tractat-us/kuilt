@@ -42,9 +42,12 @@ When one of these is missing nothing reports an error: nobody is found. So `avai
   unheard.
 - **Android 14 or later says more.** It reports every address of a peer, and any change at once. Before that it
   gives one address, and a peer's new port is noticed within about ten seconds.
-- **Before Android 14, vanished peers cost something.** Android goes on looking for a peer that left without a
-  goodbye, and an app cannot stop it. This module keeps up to 16 such searches apart from the rest, so that they
-  hold nobody up. If 16 peers have vanished, no new one is found until one of them comes back or the app restarts.
+- **Before Android 14, vanished peers cost something.** A peer that leaves without a goodbye while it is being
+  looked up stays looked for, and an app cannot stop that. This module keeps up to 16 such searches apart from the
+  rest, so that they hold nobody up. Each ends only when a device takes that name again, and a loom with a fresh
+  id never does. So 16 crashes or dropped connections in the life of the app use them all up, and so can anybody on
+  the network, on purpose, by advertising names that never answer. From then on nobody new is found. Peers already
+  listed stay listed as they last were, and a move or departure of theirs goes unseen until the app restarts.
 - **Changing networks** needs nothing from the app. The phone is advertised and lists peers on the new network by
   itself.
 
