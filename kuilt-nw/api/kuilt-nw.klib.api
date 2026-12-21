@@ -111,6 +111,37 @@ sealed interface us.tractat.kuilt.nw/NwConnState { // us.tractat.kuilt.nw/NwConn
     }
 }
 
+sealed interface us.tractat.kuilt.nw/NwEndpointChange { // us.tractat.kuilt.nw/NwEndpointChange|null[0]
+    abstract val endpoint // us.tractat.kuilt.nw/NwEndpointChange.endpoint|{}endpoint[0]
+        abstract fun <get-endpoint>(): us.tractat.kuilt.nw/NwEndpoint // us.tractat.kuilt.nw/NwEndpointChange.endpoint.<get-endpoint>|<get-endpoint>(){}[0]
+
+    final class Found : us.tractat.kuilt.nw/NwEndpointChange { // us.tractat.kuilt.nw/NwEndpointChange.Found|null[0]
+        constructor <init>(us.tractat.kuilt.nw/NwEndpoint) // us.tractat.kuilt.nw/NwEndpointChange.Found.<init>|<init>(us.tractat.kuilt.nw.NwEndpoint){}[0]
+
+        final val endpoint // us.tractat.kuilt.nw/NwEndpointChange.Found.endpoint|{}endpoint[0]
+            final fun <get-endpoint>(): us.tractat.kuilt.nw/NwEndpoint // us.tractat.kuilt.nw/NwEndpointChange.Found.endpoint.<get-endpoint>|<get-endpoint>(){}[0]
+
+        final fun component1(): us.tractat.kuilt.nw/NwEndpoint // us.tractat.kuilt.nw/NwEndpointChange.Found.component1|component1(){}[0]
+        final fun copy(us.tractat.kuilt.nw/NwEndpoint = ...): us.tractat.kuilt.nw/NwEndpointChange.Found // us.tractat.kuilt.nw/NwEndpointChange.Found.copy|copy(us.tractat.kuilt.nw.NwEndpoint){}[0]
+        final fun equals(kotlin/Any?): kotlin/Boolean // us.tractat.kuilt.nw/NwEndpointChange.Found.equals|equals(kotlin.Any?){}[0]
+        final fun hashCode(): kotlin/Int // us.tractat.kuilt.nw/NwEndpointChange.Found.hashCode|hashCode(){}[0]
+        final fun toString(): kotlin/String // us.tractat.kuilt.nw/NwEndpointChange.Found.toString|toString(){}[0]
+    }
+
+    final class Lost : us.tractat.kuilt.nw/NwEndpointChange { // us.tractat.kuilt.nw/NwEndpointChange.Lost|null[0]
+        constructor <init>(us.tractat.kuilt.nw/NwEndpoint) // us.tractat.kuilt.nw/NwEndpointChange.Lost.<init>|<init>(us.tractat.kuilt.nw.NwEndpoint){}[0]
+
+        final val endpoint // us.tractat.kuilt.nw/NwEndpointChange.Lost.endpoint|{}endpoint[0]
+            final fun <get-endpoint>(): us.tractat.kuilt.nw/NwEndpoint // us.tractat.kuilt.nw/NwEndpointChange.Lost.endpoint.<get-endpoint>|<get-endpoint>(){}[0]
+
+        final fun component1(): us.tractat.kuilt.nw/NwEndpoint // us.tractat.kuilt.nw/NwEndpointChange.Lost.component1|component1(){}[0]
+        final fun copy(us.tractat.kuilt.nw/NwEndpoint = ...): us.tractat.kuilt.nw/NwEndpointChange.Lost // us.tractat.kuilt.nw/NwEndpointChange.Lost.copy|copy(us.tractat.kuilt.nw.NwEndpoint){}[0]
+        final fun equals(kotlin/Any?): kotlin/Boolean // us.tractat.kuilt.nw/NwEndpointChange.Lost.equals|equals(kotlin.Any?){}[0]
+        final fun hashCode(): kotlin/Int // us.tractat.kuilt.nw/NwEndpointChange.Lost.hashCode|hashCode(){}[0]
+        final fun toString(): kotlin/String // us.tractat.kuilt.nw/NwEndpointChange.Lost.toString|toString(){}[0]
+    }
+}
+
 sealed interface us.tractat.kuilt.nw/NwListenerState { // us.tractat.kuilt.nw/NwListenerState|null[0]
     final class Failed : us.tractat.kuilt.nw/NwListenerState { // us.tractat.kuilt.nw/NwListenerState.Failed|null[0]
         constructor <init>(kotlin/Int, kotlin/Int) // us.tractat.kuilt.nw/NwListenerState.Failed.<init>|<init>(kotlin.Int;kotlin.Int){}[0]
@@ -284,6 +315,8 @@ final class us.tractat.kuilt.nw/NwPathState { // us.tractat.kuilt.nw/NwPathState
 }
 
 final class us.tractat.kuilt.nw/NwPeerDiscoverySource : us.tractat.kuilt.core.discovery/PeerDiscoverySource { // us.tractat.kuilt.nw/NwPeerDiscoverySource|null[0]
+    constructor <init>(kotlinx.coroutines.flow/Flow<us.tractat.kuilt.nw/NwEndpointChange>) // us.tractat.kuilt.nw/NwPeerDiscoverySource.<init>|<init>(kotlinx.coroutines.flow.Flow<us.tractat.kuilt.nw.NwEndpointChange>){}[0]
+
     final val kind // us.tractat.kuilt.nw/NwPeerDiscoverySource.kind|{}kind[0]
         final fun <get-kind>(): us.tractat.kuilt.core.discovery/DiscoveryKind // us.tractat.kuilt.nw/NwPeerDiscoverySource.kind.<get-kind>|<get-kind>(){}[0]
 
