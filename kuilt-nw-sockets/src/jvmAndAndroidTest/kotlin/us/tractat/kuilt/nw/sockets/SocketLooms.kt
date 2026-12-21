@@ -7,6 +7,7 @@ import kotlinx.coroutines.job
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import us.tractat.kuilt.core.DeliveryPolicy
 import us.tractat.kuilt.core.Loom
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Rendezvous
@@ -38,8 +39,16 @@ internal class SocketLooms : AutoCloseable {
     fun loom(network: PeerDiscovery, seed: Int): NwLoom {
         val sockets = PskSockets(keyFor(ROOM_KEY), group, SecureRandom())
         val binding = SocketNwApi(sockets, network, InetAddress.getLoopbackAddress(), scope).also { bindings += it }
-        return NwLoom(binding, SERVICE_TYPE, PeerId("peer-$seed"), random = Random(seed), weaveTimeout = 60.seconds, ownedBinding = binding)
-            .also { looms += it }
+        return NwLoom(
+            api = binding,
+            serviceType = SERVICE_TYPE,
+            selfId = PeerId("peer-$seed"),
+            policy = DeliveryPolicy.Reliable,
+            random = Random(seed),
+            weaveTimeout = 60.seconds,
+            wovenPathGrace = NwLoom.DEFAULT_WOVEN_PATH_GRACE,
+            ownedBinding = binding,
+        ).also { looms += it }
     }
 
     /** Ends every open connection from underneath the seams. Returns how many there were. */

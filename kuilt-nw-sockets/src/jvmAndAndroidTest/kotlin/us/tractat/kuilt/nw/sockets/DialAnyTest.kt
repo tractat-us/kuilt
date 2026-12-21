@@ -11,14 +11,12 @@ import kotlinx.coroutines.withTimeout
 import us.tractat.kuilt.test.assertAll
 import java.net.InetSocketAddress
 import java.util.concurrent.atomic.AtomicInteger
-import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration
-import kotlin.time.Duration.Companion.microseconds
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeSource
@@ -108,14 +106,13 @@ class DialAnyTest {
     }
 
     /**
-     * Both addresses work and are dialled almost together, so both handshakes often finish. The host reads
+     * Both addresses work and are dialled together, so both handshakes often finish. The host reads
      * every link it accepts to its end, so this finishes only if each loser was closed.
      */
     @Test
     fun whenTwoAddressesBothConnectOnlyOneIsKept() = onLoopback {
         val near = host(sockets(key))
         val far = host(sockets(key))
-        val random = Random(11)
         val rounds = 150
         val accepted = AtomicInteger()
         val used = AtomicInteger()
@@ -129,7 +126,7 @@ class DialAnyTest {
                 }
             }
             repeat(rounds) {
-                val link = sockets(key).dialOne(listOf(near.address, far.address), headStart = random.nextInt(3_000).microseconds)
+                val link = sockets(key).dialOne(listOf(near.address, far.address), headStart = Duration.ZERO)
                 link.send(byteArrayOf(7))
                 link.close()
             }

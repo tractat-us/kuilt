@@ -26,15 +26,14 @@ import java.io.ByteArrayOutputStream
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.locks.LockSupport
 import kotlin.random.Random
 import kotlin.test.Test
-import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
-import kotlin.time.Duration.Companion.microseconds
 import kotlin.time.Duration.Companion.milliseconds
 
 /**
@@ -121,10 +120,8 @@ class SocketNwApiTest {
             )
 
             guest.api.disconnect(atGuest)
-            assertAll(
-                { assertNull(host.api.awaitClosed(atHost).reason) },
-                { assertNull(guest.api.awaitClosed(atGuest).reason) },
-            )
+            assertNull(host.api.awaitClosed(atHost).reason)
+            assertNull(guest.api.awaitClosed(atGuest).reason)
             assertNull(host.closed.receive())
             assertFailsWith<NwSendFailedException> { host.api.send(atHost, byteArrayOf(1)) }
             assertFailsWith<NwSendFailedException> { guest.api.send(atGuest, byteArrayOf(1)) }
@@ -171,7 +168,7 @@ class SocketNwApiTest {
 
             host.reading.complete(Unit)
             val whole = pieces.fold(ByteArrayOutputStream()) { all, piece -> all.apply { write(piece) } }.toByteArray()
-            assertContentEquals(whole, host.receiveExactly(whole.size))
+            assertTrue(host.receiveExactly(whole.size).contentEquals(whole), "bytes were lost, or arrived out of order")
             sending.join()
         }
     }
@@ -205,8 +202,8 @@ class SocketNwApiTest {
 
             host.reading.complete(Unit)
             guest.api.send(atGuest, "after".encodeToByteArray())
-            assertContentEquals(big, host.receiveExactly(big.size))
-            assertEquals("after", host.receiveExactly(5).decodeToString())
+            val got = host.receiveExactly(big.size + 5)
+            assertTrue(got.contentEquals(big + "after".encodeToByteArray()), "bytes were lost, or arrived out of order")
         }
     }
 
@@ -337,20 +334,24 @@ class SocketNwApiTest {
         val network = InMemoryNetwork()
         val peer = peer(network)
         val address = listOf(InetSocketAddress(InetAddress.getLoopbackAddress(), 9))
-        peer.api.startBrowsing(SERVICE_TYPE)
-        network.list(SERVICE_TYPE, FoundPeer("Kim's laptop", peerId = null, addresses = emptyList()))
-        network.list(SERVICE_TYPE, FoundPeer("Kim's laptop", peerId = null, addresses = address))
-        network.list(SERVICE_TYPE, FoundPeer("Kim's laptop", peerId = "kim", addresses = address))
-        network.unlist("Kim's laptop")
-
         val byName = NwEndpoint("Kim's laptop", "Kim's laptop", identityResolved = false)
         val byId = NwEndpoint("kim", "Kim's laptop", identityResolved = true)
-        val found = List(2) { peer.found.receive() }
-        val lost = List(2) { peer.lost.receive() }
+
+        peer.api.startBrowsing(SERVICE_TYPE)
+        network.list(SERVICE_TYPE, FoundPeer("Kim's laptop", peerId = null, addresses = emptyList()))
+        delay(50.milliseconds)
+        assertNull(peer.found.tryReceive().getOrNull(), "it cannot be dialled yet")
+
+        network.list(SERVICE_TYPE, FoundPeer("Kim's laptop", peerId = null, addresses = address))
+        val first = peer.found.receive()
+        network.list(SERVICE_TYPE, FoundPeer("Kim's laptop", peerId = "kim", addresses = address))
+        val second = peer.found.receive()
+        assertEquals(byName, peer.lost.receive())
+        network.unlist("Kim's laptop")
+        assertEquals(byId, peer.lost.receive())
         assertAll(
-            { assertEquals(listOf(byName, byId), found) },
-            { assertEquals(listOf(false, true), found.map { it.identityResolved }) }, // which equality leaves out
-            { assertEquals(listOf(byName, byId), lost) },
+            { assertEquals(listOf(byName, byId), listOf(first, second)) },
+            { assertEquals(listOf(false, true), listOf(first, second).map { it.identityResolved }) }, // which equality leaves out
         )
         assertFailsWith<PskSocketException> { peer.api.connect(byId) }
         peer.close()
@@ -452,24 +453,26 @@ class SocketNwApiTest {
                 val network = InMemoryNetwork()
                 val random = Random(round)
                 val peers = List(2) { Peer(binding(network, scope = this), scope = this) }
-                val diallers = peers.mapIndexed { index, peer ->
+                peers.forEachIndexed { index, peer ->
                     peer.api.startListening("peer-$index", SERVICE_TYPE)
                     peer.api.startBrowsing(SERVICE_TYPE)
-                    launch {
-                        for (endpoint in peer.found) launch {
-                            try {
-                                peer.api.connect(endpoint)
-                            } catch (_: PskSocketException) {
-                                closedMidDial.incrementAndGet()
-                            }
-                        }
-                    }
                 }
                 peers.map { peer ->
-                    val pause = random.nextInt(20_000).microseconds
+                    val pause = random.nextLong(3_000_000)
                     launch {
-                        delay(pause)
+                        val endpoint = withTimeoutOrNull(20.milliseconds) { peer.found.receive() } // or the other has closed already
+                        val dialling = endpoint?.let {
+                            launch {
+                                try {
+                                    peer.api.connect(it)
+                                } catch (_: PskSocketException) {
+                                    closedMidDial.incrementAndGet()
+                                }
+                            }
+                        }
+                        LockSupport.parkNanos(pause) // a dial here takes about a millisecond, and `delay` counts in whole ones
                         peer.api.close()
+                        dialling?.join()
                     }
                 }.joinAll()
                 for (peer in peers) {
@@ -477,7 +480,6 @@ class SocketNwApiTest {
                     opened.addAndGet(states.size)
                     peer.session.cancelAndJoin()
                 }
-                diallers.forEach { it.cancelAndJoin() }
             }
         }
         assertAll(
