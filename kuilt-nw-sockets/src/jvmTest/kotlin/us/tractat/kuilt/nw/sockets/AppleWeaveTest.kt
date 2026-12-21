@@ -11,7 +11,6 @@ import kotlinx.coroutines.withTimeout
 import us.tractat.kuilt.core.Pattern
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Seam
-import us.tractat.kuilt.nw.NwConnState
 import us.tractat.kuilt.nw.NwLoom
 import us.tractat.kuilt.test.assertAll
 import java.net.InetAddress
@@ -19,9 +18,7 @@ import java.net.InetSocketAddress
 import java.security.SecureRandom
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
-import kotlin.time.TimeSource
 
 /**
  * An `NwLoom` over sockets and an `NwLoom` over Apple's real Network.framework, weaving one session and
@@ -96,51 +93,12 @@ class AppleWeaveTest {
         )
     }
 
-    /** Closes [leaver], and returns how long [other] took to see that it had gone. */
-    private suspend fun leave(leaver: Seam, other: Seam): Duration = withTimeout(20.seconds) {
-        val started = TimeSource.Monotonic.markNow()
+    /**
+     * Closes [leaver] and waits for [other] to see that it has gone. We see it in milliseconds.
+     * Network.framework takes close to 3 s, and just as long when it is another Network.framework that left.
+     */
+    private suspend fun leave(leaver: Seam, other: Seam) {
         leaver.close()
-        other.peers.first { it == setOf(other.selfId) }
-        started.elapsedNow()
-    }
-
-    @Test
-    fun measure() = onLoopback {
-        val key = keyFor(ROOM_KEY)
-        suspend fun CoroutineScope.show(what: String, runtime: Apple?, block: suspend () -> Duration) {
-            val took = block()
-            println("LEAVE $what $took reasons=${runtime?.api?.connectionStates?.value?.values?.filterIsInstance<NwConnState.Closed>()?.map { it.reason }}")
-        }
-        repeat(4) {
-            Apple(key, dials = false).use { runtime ->
-                val network = InMemoryNetwork()
-                withLooms(network, runtime) { ours, theirs ->
-                    val w = async { theirs.host(session) }
-                    network.list(SERVICE_TYPE, FoundPeer("apple", "apple", listOf(InetSocketAddress(InetAddress.getLoopbackAddress(), runtime.meeting.awaitPort()))))
-                    val o = ours.host(session); val t = w.await()
-                    if (it % 2 == 0) { show("sockets leave, apple notices", runtime) { leave(o, t) }; t.close() }
-                    else { show("apple leaves, sockets notice", runtime) { leave(t, o) }; o.close() }
-                }
-            }
-        }
-        repeat(4) {
-            val meeting = AppleMeeting()
-            Apple(key, dials = false, meeting).use { a -> Apple(key, dials = true, meeting).use { b ->
-                withContext(Dispatchers.Default) {
-                    val la = NwLoom(a.api, SERVICE_TYPE, selfId = PeerId("a")); val lb = NwLoom(b.api, SERVICE_TYPE, selfId = PeerId("b"))
-                    val (sa, sb) = listOf(async { la.host(session) }, async { lb.host(session) }).awaitAll()
-                    if (it % 2 == 0) { show("apple host leaves, apple dialler notices", b) { leave(sa, sb) }; sb.close() }
-                    else { show("apple dialler leaves, apple host notices", a) { leave(sb, sa) }; sa.close() }
-                    la.close(); lb.close()
-                }
-            } }
-        }
-        repeat(3) {
-            val looms = SocketLooms()
-            val network = InMemoryNetwork()
-            val (sa, sb) = withContext(Dispatchers.Default) { listOf(async { looms.loom(network, 0).host(session) }, async { looms.loom(network, 1).host(session) }).awaitAll() }
-            show("sockets leave, sockets notice", null) { leave(sa, sb) }
-            sb.close(); looms.close()
-        }
+        withTimeout(20.seconds) { other.peers.first { it == setOf(other.selfId) } }
     }
 }

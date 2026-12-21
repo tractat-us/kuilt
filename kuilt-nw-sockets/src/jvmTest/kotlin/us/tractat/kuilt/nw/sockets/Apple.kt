@@ -38,14 +38,14 @@ internal class Apple(key: NwPskMaterial, val dials: Boolean, val meeting: AppleM
     val opened = Channel<String>(Channel.UNLIMITED)
     val closed = Channel<String>(Channel.UNLIMITED)
 
-    /** The same events as `NwApi` reports them, for an `NwLoom` over this runtime. */
-    val api: NwApi = AppleNwApi()
-
     private val foundEvents = events<NwEndpoint>()
     private val openedEvents = events<NwConnectionOpened>()
     private val bytesEvents = events<NwBytesReceived>()
     private val closedEvents = events<NwConnectionClosed>()
     private val states = MutableStateFlow<Map<NwConnectionId, NwConnState>>(emptyMap())
+
+    /** The same events as `NwApi` reports them, for an `NwLoom` over this runtime. */
+    val api: NwApi = AppleNwApi()
 
     // Held here because JNA frees a callback nobody references, and the dylib would then call freed memory.
     private val onFound = AppleLib.Found { id, name ->
