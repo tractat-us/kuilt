@@ -123,7 +123,12 @@ internal class PskSockets(
         } catch (failure: PskSocketException) {
             return onRefused(failure)
         }
-        onAccepted(link)
+        try {
+            onAccepted(link)
+        } catch (failure: Throwable) {
+            socket.close() // it did not take the link, so nobody else will close it
+            throw failure
+        }
     }
 
     /** Runs the handshake [begin] starts, within the time allowed, and closes [socket] unless it succeeds. */
