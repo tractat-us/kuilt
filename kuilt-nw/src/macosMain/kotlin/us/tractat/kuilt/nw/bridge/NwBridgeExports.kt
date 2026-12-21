@@ -31,12 +31,14 @@ import kotlinx.cinterop.readBytes
 import kotlinx.cinterop.toKString
 import kotlinx.cinterop.usePinned
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
 import platform.posix.memcpy
 import us.tractat.kuilt.core.runCatchingCancellable
 import us.tractat.kuilt.nw.NwLoopbackConfig
 import us.tractat.kuilt.nw.NwLoopbackRendezvous
 import kotlin.experimental.ExperimentalNativeApi
 import kotlin.native.CName
+import kotlin.time.Duration.Companion.milliseconds
 
 // ── lifecycle ────────────────────────────────────────────────────────────────
 
@@ -105,6 +107,30 @@ public fun nw_loopback_rendezvous_create(): COpaquePointer? =
 @Suppress("ktlint:standard:function-naming")
 public fun nw_loopback_rendezvous_destroy(handle: COpaquePointer?) {
     handle?.asStableRef<NwLoopbackRendezvous>()?.dispose()
+}
+
+/**
+ * Test support: waits up to [timeoutMillis] for the host sharing this rendezvous to bind, and returns
+ * its `127.0.0.1` port, or `-1` if it did not in time. For a peer outside the dylib to dial that host.
+ */
+@OptIn(ExperimentalForeignApi::class, ExperimentalNativeApi::class)
+@CName("nw_loopback_rendezvous_await_port")
+@Suppress("ktlint:standard:function-naming")
+public fun nw_loopback_rendezvous_await_port(handle: COpaquePointer?, timeoutMillis: Int): Int {
+    val rendezvous = handle?.asStableRef<NwLoopbackRendezvous>()?.get() ?: return -1
+    return runBlocking { withTimeoutOrNull(timeoutMillis.milliseconds) { rendezvous.hostPort.await() } } ?: -1
+}
+
+/**
+ * Test support: gives the joiner sharing this rendezvous the `127.0.0.1` [port] to dial, bound by a peer
+ * outside the dylib. Returns `0`, or `-1` if a host already published one.
+ */
+@OptIn(ExperimentalForeignApi::class, ExperimentalNativeApi::class)
+@CName("nw_loopback_rendezvous_set_port")
+@Suppress("ktlint:standard:function-naming")
+public fun nw_loopback_rendezvous_set_port(handle: COpaquePointer?, port: Int): Int {
+    val rendezvous = handle?.asStableRef<NwLoopbackRendezvous>()?.get() ?: return -1
+    return if (rendezvous.hostPort.complete(port)) 0 else -1
 }
 
 /**
