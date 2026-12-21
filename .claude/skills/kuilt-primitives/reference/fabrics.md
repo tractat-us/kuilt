@@ -8,11 +8,11 @@ Rows pair `;`-separated groups in order.
 |---|---|---|
 |merging discovery feeds into one roster; a `try`/`catch` per browse feed|`discoveryRoster` (`onSourceFailure`)|`fabrics.md#discovery`|
 |a sweeper over a discovery list — departed peers on screen|`PeerDiscoverySource.departures()` + `DiscoverySourceConformanceSuite`|`fabrics.md#peers-pile-up-and-are-never-removed`|
-|a weave only to see who is nearby|`appleNwDiscoverySource`; JVM `desktopNwDiscoverySource`|`fabrics.md#who-is-nearby-before-anyone-joins`|
+|a weave only to see who is nearby|`appleNwDiscoverySource`; JVM `desktopNwDiscoverySource`; Android `androidNwDiscoverySource`|`fabrics.md#who-is-nearby-before-anyone-joins`|
 |a peer-supplied id straight into a `Set<PeerId>`|`PeerIdentityRegistry`|`fabrics.md#a-peer-id-off-the-wire-straight-into-a-setpeerid`|
 |a 4-byte length prefix, a reassembly loop over a socket|`framed()` → `handshaking()`|`fabrics.md#your-own-transport`|
 |that, over plain TCP|`TcpLoom.host`/`.join`|`fabrics.md#plain-tcp-is-already-assembled`|
-|a relay so a desktop can join a phone's room|Mac JVM: `appleNwLoom` (`:kuilt-nw`); Windows, Linux: `desktopNwLoom` (`:kuilt-nw-sockets`)|`fabrics.md#a-mac-and-an-iphone-in-one-room`|
+|a relay so a desktop or Android can join an iPhone's room|Mac JVM: `appleNwLoom` (`:kuilt-nw`); `:kuilt-nw-sockets`: PC `desktopNwLoom`, Android `androidNwLoom`|`fabrics.md#a-mac-and-an-iphone-in-one-room`|
 |a bare `webSocketSession`; a socket a cancelled dial left open|`ownedWebSocketSession`|`fabrics.md#a-cancelled-dial`|
 |a self-signed or trust-all TLS cert, a pin on the leaf, a leaf left to expire, a server sending its leaf alone|`HostCertificateAuthority` + `HostTlsIdentity.needsReissue`; serve with `hostTlsConnector`; `caPinningTrustManager(CaPin, clock)` (JVM/Android)|`fabrics.md#a-host-minted-certificate`|
 |a signed token in a dial's query, one proof cached for every reconnect, the origin to sign read from the server|`DeviceProofDialer` as the loom's `weft` (`dialContext(url)`)|`fabrics.md#proving-the-devices-key-on-every-dial`|

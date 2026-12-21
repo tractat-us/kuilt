@@ -147,6 +147,29 @@ Two things are different from a phone:
 To list who is nearby without joining, use `desktopNwDiscoverySource`. Close the loom
 when the app is done with it.
 
+## Running it from Android
+
+An Android phone joins the same way. Add `kuilt-nw-sockets` and call `androidNwLoom`
+with your app's context, the service type and the code. From there it is the same
+session as on an iPhone:
+
+<!-- verbatim from kuilt-nw-sockets/src/commonSamples/kotlin/us/tractat/kuilt/nw/sockets/samples/AndroidNwSamples.kt#meetIPhonesFromAnAndroidPhone -->
+```kotlin
+val seam = loom.host(Pattern("quick-play", roomKey = roomCode)) // returns once somebody is there
+```
+
+Three things to know:
+
+- **They must share a Wi-Fi network.** iPhones can meet over radio alone, and an
+  Android phone cannot. As on a PC, `availability()` answers `Unknown`.
+- **Android 17 asks the person first.** If your app targets API 37 or later, declare
+  `ACCESS_LOCAL_NETWORK` in its manifest and request it before you host or join.
+  Without it nobody is found, and nothing says so. An app that targets an earlier
+  version should leave it out.
+- **Stay on screen while you look.** Android lets only the app in front hear the others.
+
+`androidNwDiscoverySource` lists who is nearby. Close the loom here too.
+
 ## When two devices see each other but never connect
 
 Both phones are in the lobby, the signal is strong, and no session ever forms.

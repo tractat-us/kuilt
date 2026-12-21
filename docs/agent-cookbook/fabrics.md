@@ -49,7 +49,7 @@ val nearby = discoveryRoster(listOf(appleNwDiscoverySource("_kuilt._tcp")), scop
 return nearby.map { peers -> peers.filter { it.peerKey != selfId.value } }
 ```
 
-On a Windows or Linux JVM it is `desktopNwDiscoverySource(serviceType)`, from `:kuilt-nw-sockets`, and the rest is the same.
+On a Windows or Linux JVM it is `desktopNwDiscoverySource(serviceType)`, from `:kuilt-nw-sockets`, and on Android `androidNwDiscoverySource(context, serviceType)`, from the same module. The rest is the same.
 
 A listed peer is nearby and advertising, no more. `peerKey` is the id its seam will show, but the list is for display: pick a host from `Seam.peers`. The tag has no room key, so you cannot join with it. An empty list may also mean the person refused the iOS Local Network prompt, which browsing can raise; kuilt cannot tell you which.
 
@@ -264,6 +264,21 @@ Both must be on one local network that passes multicast, and the desktop's firew
 Nothing says so when that is missing, so `availability()` is `Unknown`, never `Available`: set a
 `weaveTimeout` you can bear, and offer another fabric when it runs out. Do not refuse on `Unknown`. Close the
 loom when done, because its threads outlive a loom that is only dropped.
+
+### An Android phone and an iPhone
+
+**Intent:** the same on Android: you are about to use Nearby Connections, which no iPhone speaks, or to drive
+`NsdManager` and sockets yourself.
+**Primitive:** `androidNwLoom(context, serviceType, roomKey)` (`:kuilt-nw-sockets`, Android), any context.
+
+<!-- verbatim from kuilt-nw-sockets/src/commonSamples/kotlin/us/tractat/kuilt/nw/sockets/samples/AndroidNwSamples.kt#meetIPhonesFromAnAndroidPhone -->
+```kotlin
+val seam = loom.host(Pattern("quick-play", roomKey = roomCode)) // returns once somebody is there
+```
+
+All that is said of a desktop holds, and they need a Wi-Fi network in common. An app that targets API 37 must
+declare and request `ACCESS_LOCAL_NETWORK` before it weaves, or it finds nobody and is not told why. Do not declare
+it for a lower target. Weave while the app is in front: Android keeps multicast from the others.
 
 ## A cancelled dial
 
