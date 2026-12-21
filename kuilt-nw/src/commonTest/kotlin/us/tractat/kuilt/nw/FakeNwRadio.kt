@@ -633,9 +633,6 @@ internal class FakeNwRadio {
     /** Whether [deviceId]'s browser is running right now (#4355). */
     fun isBrowsing(deviceId: String): Boolean = lock.withLock { deviceId in browsing }
 
-    /** Whether [deviceId] is advertising right now (#4355). */
-    fun isListening(deviceId: String): Boolean = lock.withLock { deviceId in listening }
-
     // ── connect / data / close ─────────────────────────────────────────────────
 
     /**
