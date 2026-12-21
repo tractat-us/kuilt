@@ -200,10 +200,17 @@ internal interface AppleLib : Library {
     }
 
     companion object {
+        /**
+         * Held for as long as the process runs. JNA itself keeps only a weak reference, and once that is
+         * collected the next load maps a **second** copy of the dylib beside the first. The two share one
+         * Objective-C runtime, so one's calls land in the other, and the process crashes.
+         */
+        private val library: AppleLib by lazy { Native.load("kuilt", AppleLib::class.java) }
+
         fun load(): AppleLib {
             val onAppleSilicon = "mac" in System.getProperty("os.name").lowercase() && System.getProperty("os.arch") == "aarch64"
             if (!onAppleSilicon) throw AssumptionViolatedException("Network.framework needs a Mac")
-            return Native.load("kuilt", AppleLib::class.java)
+            return library
         }
     }
 }

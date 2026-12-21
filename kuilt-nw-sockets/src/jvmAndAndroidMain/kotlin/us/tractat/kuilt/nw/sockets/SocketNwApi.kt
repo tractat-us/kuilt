@@ -218,15 +218,7 @@ internal class SocketNwApi(
         // Read now, because it cannot be once the server is closed, and stopping may do that at any time.
         private val port = (server.localAddress as InetSocketAddress).port
 
-        val work: Job = scope.launch(start = CoroutineStart.LAZY) { run() }
-
-        init {
-            // Whichever way it ends, even if it never started. Cancelled from outside, nobody else says so.
-            work.invokeOnCompletion { cancelled ->
-                server.closeQuietly()
-                if (cancelled != null) lock.withLock { if (listener === this) retireListener() }
-            }
-        }
+        val work: Job
 
         /** Frees the port before returning. The advertisement is withdrawn soon after. */
         fun stop() {
@@ -265,6 +257,15 @@ internal class SocketNwApi(
             if (listener !== this) return
             _advertisedName.value = published
             _listenerState.value = state
+        }
+
+        init {
+            work = scope.launch(start = CoroutineStart.LAZY) { run() }
+            // Whichever way it ends, even if it never started. Cancelled from outside, nobody else says so.
+            work.invokeOnCompletion { cancelled ->
+                server.closeQuietly()
+                if (cancelled != null) lock.withLock { if (listener === this) retireListener() }
+            }
         }
     }
 
@@ -406,15 +407,7 @@ internal class SocketNwApi(
         /** Why it broke, if it broke. Written by [work] and read once that has completed. */
         private var failure: String? = null
 
-        val work: Job = scope.launch(start = CoroutineStart.LAZY) { run() }
-
-        init {
-            // Whichever way it ends, even if it never started.
-            work.invokeOnCompletion {
-                link.drop()
-                reportClosed(failure.takeUnless { isHangingUp })
-            }
-        }
+        val work: Job
 
         /** Says goodbye and closes, without making the caller wait for a peer that has stopped reading. */
         fun hangUp() {
@@ -460,6 +453,15 @@ internal class SocketNwApi(
             }
             log.debug { "nw.sockets.closed id=${id.value} reason=$reason" }
             _connectionClosed.tryEmit(NwConnectionClosed(id, reason))
+        }
+
+        init {
+            work = scope.launch(start = CoroutineStart.LAZY) { run() }
+            // Whichever way it ends, even if it never started.
+            work.invokeOnCompletion {
+                link.drop()
+                reportClosed(failure.takeUnless { isHangingUp })
+            }
         }
     }
 }
