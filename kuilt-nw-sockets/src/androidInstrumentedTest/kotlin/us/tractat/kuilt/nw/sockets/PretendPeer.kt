@@ -22,11 +22,11 @@ private const val FLUSH = 0x8000
  * A peer that is not there: it puts on the phone's own networks what another device's Bonjour would, and the
  * phone hears itself. Unlike a real one it can fall silent, and say how long it is to be remembered.
  */
-internal class PretendPeer(serviceType: String, private val name: String) : AutoCloseable {
+internal class PretendPeer(serviceType: String, private val name: String, onlyOn: String? = null) : AutoCloseable {
     private val group = InetSocketAddress(InetAddress.getByName("224.0.0.251"), MDNS_PORT)
     private val socket = MulticastSocket(MDNS_PORT) // an answer from any other port is not believed
     private val devices = NetworkInterface.getNetworkInterfaces().toList()
-        .filter { device -> device.isUp && !device.isLoopback && device.supportsMulticast() && device.inetAddresses.asSequence().any { it is Inet4Address } }
+        .filter { device -> (onlyOn == null || device.name == onlyOn) && device.isUp && !device.isLoopback && device.supportsMulticast() && device.inetAddresses.asSequence().any { it is Inet4Address } }
 
     private val type = "$serviceType.local".split('.')
     private val instance = listOf(name) + type

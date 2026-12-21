@@ -23,7 +23,9 @@ import org.junit.Assume.assumeTrue
 import us.tractat.kuilt.core.Pattern
 import us.tractat.kuilt.core.freshPeerId
 import us.tractat.kuilt.test.assertAll
+import java.net.Inet4Address
 import java.net.InetAddress
+import java.net.NetworkInterface
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
@@ -176,34 +178,45 @@ class NsdDeviceTest {
     }
 
     /**
-     * The phone stays on its mobile network, over which both looms can go on: they are on one device. That takes an
-     * emulator, whose mobile network has a multicast interface.
+     * Everything here was started before the Wi-Fi went, and nothing is started again. It takes an emulator, whose
+     * Wi-Fi a test may turn off, and which the test itself does not go through.
      */
     @Test
-    fun aSessionOutlivesTheWifiItWasOn() = onThePhone {
+    fun aPhoneIsBackWithItsPeersWhenItsWifiIs() = onThePhone {
         assumeTrue("only on an emulator: this turns the Wi-Fi off", Build.HARDWARE == "ranchu")
         val looms = List(2) { androidNwLoom(context, ownType, ROOM_KEY, weaveTimeout = 60.seconds, wovenPathGrace = 1.seconds) }
         val (first, second) = looms.map { async { it.host(Pattern("table", roomKey = ROOM_KEY)) } }.awaitAll()
         val both = looms.map { it.selfId }.toSet()
-        try {
+        watching(discovery.browse(ownType)) { seen ->
             watching(first.peers) { peers ->
                 assertEquals(both, peers.receive())
                 shell("svc wifi disable")
-                delay(20.seconds)
-                shell("svc wifi enable")
-                delay(20.seconds)
+                try {
+                    // The emulator's mobile network has multicast too. Android 12 uses it, and there the two may still
+                    // be together on that. Later versions leave mobile networks alone.
+                    if (Build.VERSION.SDK_INT >= 34) assertEquals(setOf(looms.first().selfId), peers.receive())
+                    while (hasIpv4("wlan0")) delay(100.milliseconds)
+                } finally {
+                    shell("svc wifi enable")
+                }
+                while (!hasIpv4("wlan0")) delay(100.milliseconds)
+                first.peers.first { it == both }
             }
-            watching(second.incoming) { heard ->
-                first.broadcast("still here".encodeToByteArray())
-                assertEquals("still here", heard.receive().toByteArray().decodeToString())
+            PretendPeer(ownType, "latecomer", onlyOn = "wlan0").use { peer ->
+                peer.announcing(port = 47301, seconds = 120) { seen.awaitPort("latecomer", 47301) }
             }
-        } finally {
-            shell("svc wifi enable")
-            first.close()
-            second.close()
-            looms.forEach { it.close() }
         }
+        watching(second.incoming) { heard ->
+            first.broadcast("still here".encodeToByteArray())
+            assertEquals("still here", heard.receive().toByteArray().decodeToString())
+        }
+        first.close()
+        second.close()
+        looms.forEach { it.close() }
     }
+
+    private fun hasIpv4(device: String) =
+        NetworkInterface.getByName(device)?.inetAddresses?.asSequence().orEmpty().any { it is Inet4Address }
 
     private fun shell(command: String) {
         val said = InstrumentationRegistry.getInstrumentation().uiAutomation.executeShellCommand(command)

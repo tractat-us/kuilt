@@ -145,7 +145,7 @@ internal class NsdDiscovery(private val nsd: Nsd) : PeerDiscovery {
                         }
                     }
                     // Whoever makes up names could otherwise hold every place, and nobody else would be found.
-                    while (following.isActive && (service in heard.value || places.availablePermits > 0)) delay(TURN)
+                    do delay(TURN) while (following.isActive && (service in heard.value || places.availablePermits > 0))
                     following.cancel()
                 }
             }
