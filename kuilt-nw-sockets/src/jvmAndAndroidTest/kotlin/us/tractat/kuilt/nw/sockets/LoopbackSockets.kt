@@ -47,15 +47,16 @@ internal fun onLoopback(body: suspend Loopback.() -> Unit) {
     }
 }
 
-private val daemons = ThreadFactory { Thread(it, "psk-loopback").apply { isDaemon = true } }
+internal val daemons = ThreadFactory { Thread(it, "psk-loopback").apply { isDaemon = true } }
 
-internal class Loopback(val group: AsynchronousChannelGroup, private val scope: CoroutineScope) {
+internal class Loopback(val group: AsynchronousChannelGroup, val scope: CoroutineScope) {
 
     fun sockets(
         key: NwPskMaterial,
         handshakeTimeout: Duration = 20.seconds,
         closeTimeout: Duration = 2.seconds,
-    ): PskSockets = PskSockets(key, group, SecureRandom(), handshakeTimeout, closeTimeout)
+        unfinishedLimit: HandshakeLimit = HandshakeLimit(total = 64, perAddress = 8),
+    ): PskSockets = PskSockets(key, group, SecureRandom(), handshakeTimeout, closeTimeout, unfinishedLimit)
 
     /** A server socket bound to a port the system picked, handed over still bound. */
     fun boundServer(): AsynchronousServerSocketChannel = AsynchronousServerSocketChannel.open(group)

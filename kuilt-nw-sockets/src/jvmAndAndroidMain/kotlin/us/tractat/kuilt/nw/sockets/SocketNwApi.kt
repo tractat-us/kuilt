@@ -12,6 +12,7 @@ import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
@@ -414,6 +415,7 @@ internal class SocketNwApi(
             } catch (broken: PskSocketException) {
                 failure = broken.message
             }
+            if (isHangingUp) awaitCancellation() // ending now would cut our own goodbye off
         }
 
         /** Returns once the link has closed **and** its last bytes have been taken: a close reported sooner loses them. */
