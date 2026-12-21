@@ -209,6 +209,7 @@ public final class us/tractat/kuilt/nw/NwListenerState$Waiting : us/tractat/kuil
 public final class us/tractat/kuilt/nw/NwLoom : java/lang/AutoCloseable, us/tractat/kuilt/core/Loom {
 	public static final field Companion Lus/tractat/kuilt/nw/NwLoom$Companion;
 	public synthetic fun <init> (Lus/tractat/kuilt/nw/NwApi;Ljava/lang/String;Ljava/lang/String;Lus/tractat/kuilt/core/DeliveryPolicy;Lkotlin/random/Random;JJILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public synthetic fun <init> (Lus/tractat/kuilt/nw/NwApi;Ljava/lang/String;Ljava/lang/String;Lus/tractat/kuilt/core/DeliveryPolicy;Lkotlin/random/Random;JJLjava/lang/AutoCloseable;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public synthetic fun <init> (Lus/tractat/kuilt/nw/NwApi;Ljava/lang/String;Ljava/lang/String;Lus/tractat/kuilt/core/DeliveryPolicy;Lkotlin/random/Random;JJLkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public fun availability ()Lus/tractat/kuilt/core/FabricAvailability;
 	public fun capability ()Lus/tractat/kuilt/core/TransportCapability;
