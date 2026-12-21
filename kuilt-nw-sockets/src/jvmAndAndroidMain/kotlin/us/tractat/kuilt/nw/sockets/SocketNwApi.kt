@@ -42,6 +42,7 @@ import us.tractat.kuilt.nw.NwConnectionOpened
 import us.tractat.kuilt.nw.NwEndpoint
 import us.tractat.kuilt.nw.NwListenerState
 import us.tractat.kuilt.nw.NwSendFailedException
+import java.io.IOException
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.nio.channels.AsynchronousServerSocketChannel
@@ -195,13 +196,12 @@ internal class SocketNwApi(
 
     /** Binds a new port and advertises it. How that went is [listenerState]'s to say, never a throw. */
     override suspend fun startListening(serviceName: String, serviceType: String) {
-        val server = try {
-            sockets.listenOn(listenAddress)
-        } catch (failure: PskSocketException) {
+        val next = try {
+            Listener(sockets.listenOn(listenAddress), serviceName, serviceType)
+        } catch (failure: IOException) {
             log.warn(failure) { "nw.sockets.listen-failed name=$serviceName" }
             null
         }
-        val next = server?.let { Listener(it, serviceName, serviceType) }
         val previous = lock.withLock {
             if (isClosed) next?.stop()
             checkOpen()
@@ -232,7 +232,8 @@ internal class SocketNwApi(
         private val name: String,
         private val serviceType: String,
     ) {
-        // Read now, because it cannot be once the server is closed, and stopping may do that at any time.
+        // Read now, because it cannot be once the server is closed, and stopping may do that at any time. If the
+        // channel group has closed it already, this throws, and there is nothing to release.
         private val port = (server.localAddress as InetSocketAddress).port
 
         val work: Job

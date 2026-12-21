@@ -185,7 +185,9 @@ class PskSocketsTest {
         val gone = boundServer()
         val address = gone.localAddress as InetSocketAddress
         gone.close()
-        assertFailsWith<PskSocketException> { sockets(key).dial(address) }
+        val failure = assertFailsWith<PskSocketException> { sockets(key).dial(address) }
+        // Java closes the socket before it says so, and the closing must not become the reason.
+        assertFalse("ClosedChannelException" in failure.allMessages(), failure.allMessages())
     }
 
     // ── cancelling ───────────────────────────────────────────────────────────
