@@ -94,6 +94,12 @@ internal class MuxBase<K>(
     /** Lifecycle of the underlying [delegate] [Seam]. */
     val baseState: StateFlow<SeamState> get() = delegate.state
 
+    /** The id every channel presents: the [delegate]'s own. */
+    val selfId: PeerId get() = delegate.selfId
+
+    /** The [delegate]'s live verdict, which every channel forwards. */
+    val baseCapability: StateFlow<TransportCapability> get() = delegate.capability
+
     private val lock = reentrantLock()
     private val channels = mutableMapOf<K, ChannelView>()
 

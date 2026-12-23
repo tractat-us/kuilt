@@ -89,6 +89,12 @@ public class NamedMux internal constructor(
      */
     public val baseState: StateFlow<SeamState> get() = base.baseState
 
+    /** The id every channel of this mux presents: its base's own. */
+    internal val selfId: PeerId get() = base.selfId
+
+    /** The base's live verdict, which every channel forwards ([loom] answers with it). */
+    internal val baseCapability: StateFlow<TransportCapability> get() = base.baseCapability
+
     /**
      * Returns a [Seam] view carrying only frames named [name].
      *
