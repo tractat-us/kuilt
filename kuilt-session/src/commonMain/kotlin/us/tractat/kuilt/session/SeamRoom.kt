@@ -34,6 +34,8 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.selects.select
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import us.tractat.kuilt.core.CloseReason
 import us.tractat.kuilt.core.FabricAvailability
 import us.tractat.kuilt.core.FlushOutcome
@@ -112,6 +114,13 @@ import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
 
 private val logger = KotlinLogging.logger("us.tractat.kuilt.session.SeamRoom")
+
+/**
+ * How long a joiner waits for its `Hello` to be challenged before it says it again (#4386): long enough
+ * that a host on a slow link answers first, short enough that a `Hello` a host's room could not hear
+ * yet costs a second, not the admit deadline.
+ */
+private val HELLO_REPEAT_INTERVAL: Duration = 1.seconds
 
 /**
  * The process-wide room counter behind [SeamRoomFactory.mintRoomId] — see its KDoc for why the mint
@@ -1684,6 +1693,13 @@ internal class SeamRoom(
     private var admitDeadlineJob: Job? = null
 
     /**
+     * **Joiner only.** Orders a repeated `Hello` against the proof that answers it: held by
+     * [sayHelloUntilChallenged] across its check and send, and by [answerChallenge] from its record to
+     * its proof, so no `Hello` goes out after a proof for it.
+     */
+    private val helloLine = Mutex()
+
+    /**
      * The host's [PeerId] as seen from a [SessionRole.Joiner].
      *
      * Identified when the joiner receives a [AdmitMessage.Welcome] whose
@@ -2121,9 +2137,41 @@ internal class SeamRoom(
             // handshake permanently stuck. SeamState.Woven is the fabric-agnostic
             // signal that the link is live and the broadcast will be carried.
             seam.state.first { it is SeamState.Woven }
-            sendHello()
+            val hello = sendHello()
             // Arm the admit deadline (#1178): a dropped/refused Hello must fail loudly, not hang.
             lock.withLock { admitDeadlineJob = scope.launch { watchAdmitDeadline() } }
+            sayHelloUntilChallenged(hello)
+        }
+    }
+
+    /**
+     * **Joiner only.** Say [hello] again every [HELLO_REPEAT_INTERVAL] until a challenge answering it
+     * is answered, or the room is admitted, fails or closes, all of which the admit deadline bounds.
+     *
+     * A `Hello` can reach a host whose room is not listening yet, and nothing answers it then: a
+     * room on a channel of a seam that carries other traffic hears nothing sent before it opened
+     * that channel, since a mux drops a frame for a channel nobody has opened (#4386). Saying it
+     * again is what lets the host's room, once open, hear it.
+     *
+     * The same `Hello`, nonce and all, so a challenge already on its way still answers it, and a host
+     * that hears it twice challenges it twice, which [PendingChallenges] holds as the newer replacing
+     * the older. It never goes out after a proof: [helloLine] orders the check and the send here
+     * against [answerChallenge]'s record and proof, so a proof is always the last frame its `Hello`
+     * leads to. A host that has seated this joiner therefore never hears its `Hello` again.
+     */
+    private suspend fun sayHelloUntilChallenged(hello: AdmitMessage.Hello) {
+        val bytes = AdmitMessage.encode(hello)
+        while (withTimeoutOrNull(HELLO_REPEAT_INTERVAL) { admitted.await() } == null) {
+            helloLine.withLock {
+                val unanswered = lock.withLock {
+                    !closed && !hostLost && !admissionFailed && supersededBy == null &&
+                        answersLatestHello(hello.joinerNonce) &&
+                        answeredChallenges.values.none { it.challenge.joinerNonce.contentEquals(hello.joinerNonce) }
+                }
+                if (!unanswered) return
+                logger.debug { "room.hello.repeat self=${selfId.value}: no challenge has answered it yet" }
+                runCatchingCancellable { seam.broadcast(bytes) }
+            }
         }
     }
 
@@ -3983,9 +4031,10 @@ internal class SeamRoom(
         GrantIssuer.retryDelayMillis(retry, clock().toEpochMilliseconds(), lock.withLock { membership.lastSentNotAfter }, periodMs)
 
     /** The first admission's Hello, broadcast: this joiner does not know its host yet. */
-    private suspend fun sendHello() {
+    private suspend fun sendHello(): AdmitMessage.Hello {
         val hello = lock.withLock { newHello() }
         runCatchingCancellable { seam.broadcast(AdmitMessage.encode(hello)) }
+        return hello
     }
 
     /**
@@ -4465,32 +4514,36 @@ internal class SeamRoom(
                 return
             }
         }
-        // Single use belongs to the Hello, not to the record (personas Task 5.3): a challenge for a
-        // Hello this sender's Welcome already admitted, the host's own replayed, is not answered again,
-        // so it cannot make the exchange new and have the same Welcome taken twice. A late answer to
-        // an earlier Hello is dropped too, rather than replace a newer record. Both are read under the
-        // lock at the write, since the latest Hello can move while the challenge is verified.
-        val unanswerable = lock.withLock {
-            val held = answeredChallenges[sender]
-            when {
-                !answersLatestHello(answer.challenge.joinerNonce) -> "it answers an earlier Hello"
-                held != null && held.welcomed && held.challenge.joinerNonce.contentEquals(answer.challenge.joinerNonce) ->
-                    "a Welcome from it already admitted that Hello"
-                else -> {
-                    answeredChallenges[sender] = AnsweredChallenge(answer.challenge)
-                    null
+        // Under [helloLine] from the record to the proof, so a repeated Hello ([sayHelloUntilChallenged])
+        // never follows the proof it would void.
+        helloLine.withLock {
+            // Single use belongs to the Hello, not to the record (personas Task 5.3): a challenge for a
+            // Hello this sender's Welcome already admitted, the host's own replayed, is not answered again,
+            // so it cannot make the exchange new and have the same Welcome taken twice. A late answer to
+            // an earlier Hello is dropped too, rather than replace a newer record. Both are read under the
+            // lock at the write, since the latest Hello can move while the challenge is verified.
+            val unanswerable = lock.withLock {
+                val held = answeredChallenges[sender]
+                when {
+                    !answersLatestHello(answer.challenge.joinerNonce) -> "it answers an earlier Hello"
+                    held != null && held.welcomed && held.challenge.joinerNonce.contentEquals(answer.challenge.joinerNonce) ->
+                        "a Welcome from it already admitted that Hello"
+                    else -> {
+                        answeredChallenges[sender] = AnsweredChallenge(answer.challenge)
+                        null
+                    }
                 }
             }
+            if (unanswerable != null) {
+                logger.info { "room.challenge.ignored from=${sender.value}: $unanswerable" }
+                return
+            }
+            val passes = passesFrom(answer.hostKey, answer.challenge.hostPersona, answer.proof.roomId, signer = device.key.id)
+            // A proof names a persona only for a joiner admitted as one; a device shows none.
+            val statements = if (answer.proof.joinerPersona != null) device.personaStatements() else emptyList()
+            runCatchingCancellable { seam.sendTo(sender, AdmitMessage.encode(AdmitMessage.Proof(answer.proof.wire, passes, statements))) }
+                .onFailure { logger.debug { "room.proof.send-failed to=${sender.value}: $it" } }
         }
-        if (unanswerable != null) {
-            logger.info { "room.challenge.ignored from=${sender.value}: $unanswerable" }
-            return
-        }
-        val passes = passesFrom(answer.hostKey, answer.challenge.hostPersona, answer.proof.roomId, signer = device.key.id)
-        // A proof names a persona only for a joiner admitted as one; a device shows none.
-        val statements = if (answer.proof.joinerPersona != null) device.personaStatements() else emptyList()
-        runCatchingCancellable { seam.sendTo(sender, AdmitMessage.encode(AdmitMessage.Proof(answer.proof.wire, passes, statements))) }
-            .onFailure { logger.debug { "room.proof.send-failed to=${sender.value}: $it" } }
     }
 
     /**
