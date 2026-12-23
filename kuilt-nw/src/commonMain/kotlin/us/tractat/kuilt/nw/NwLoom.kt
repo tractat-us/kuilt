@@ -111,12 +111,21 @@ public class NwUnreachableException(message: String) : Exception(message)
  * itself. One session at a time still holds, so a weave choosing another id while a session is live
  * is refused like any other second rendezvous.
  *
- * ## Await-first-peer
- * [weave] does not return until the seam has resolved its first remote peer (mirrors the role-split
- * conformance contract: `host()`/`join()` both return *connected* seams). If no peer resolves within
- * [weaveTimeout] the seam is closed [CloseReason.Unreachable] and [weave] throws
- * [NwUnreachableException] — a plain exception, NOT a `CancellationException`, so a caller wrapping
+ * ## Await-first-peer, or return alone
+ * By default ([NwWeaveReturn.OnFirstPeer]) [weave] does not return until the seam has resolved its first
+ * remote peer (mirrors the role-split conformance contract: `host()`/`join()` both return *connected*
+ * seams). If no peer resolves within [weaveTimeout] the seam is closed [CloseReason.Unreachable] and [weave]
+ * throws [NwUnreachableException] — a plain exception, NOT a `CancellationException`, so a caller wrapping
  * `weave` in `runCatchingCancellable` sees a fabric failure rather than its own cancellation.
+ *
+ * A loom built with [NwWeaveReturn.AtOnce] returns as soon as the seam is listening and browsing, with this
+ * peer alone in it and its state `Weaving` (#4384). The seam goes on advertising and accepting until it is
+ * closed, and peers join it as they arrive. That is the lobby a device opens first: alone, it has to stay
+ * listed until somebody comes. A repeat of the same rendezvous gets the live seam at once too.
+ *
+ * **[weaveTimeout] of [Duration.INFINITE] is not a way to wait alone.** The weave would never return while
+ * alone, and the formation dump below, whose first interval is half the timeout, would never fire on this
+ * loom's seams, even on one stuck for an hour.
  *
  * ## One session at a time (#3031)
  * A device has one [NwApi] and [NwApi.bytesReceived] has one collector, so this loom holds at most one live
@@ -187,10 +196,13 @@ public class NwUnreachableException(message: String) : Exception(message)
  * @param weaveTimeout how long [weave] waits for the first peer before throwing
  *   [NwUnreachableException] (default [DEFAULT_WEAVE_TIMEOUT]). Injectable (#1447 item 1) so a
  *   "wait for a friend" lobby can pass a generous value and hold the session open far longer than the
- *   default; deliberately NOT infinite by default. Tests inject a small value.
+ *   default; deliberately NOT infinite by default. Tests inject a small value. It also bounds the wait for a
+ *   previous session to finish closing, and sets the formation dump's schedule, under either [weaveReturns].
  * @param wovenPathGrace how long a path-lost (`ready → waiting`) connection is given to recover before
  *   the woven seam tears it as [CloseReason.Unreachable] (#1478); default [DEFAULT_WOVEN_PATH_GRACE]
  *   (10s), injectable for tests.
+ * @param weaveReturns when [weave] returns: once the seam has a peer (default [NwWeaveReturn.OnFirstPeer]),
+ *   or at once, alone ([NwWeaveReturn.AtOnce]); see *Await-first-peer, or return alone* above.
  * @param ownedBinding what [close] releases: the binding when a kuilt factory opened it for this loom
  *   alone, else [NOT_OWNED]. Shared with `:kuilt-nw-sockets`, whose factory owns its binding too.
  */
@@ -371,7 +383,8 @@ public class NwLoom @NwInternalApi public constructor(
      * `2.5 × weaveTimeout`, past the timeout that closes the seam. The repeating schedule is for the seam
      * that WOVE and then lost its peer for good: #1513 re-forms `Woven → Weaving` rather than tearing, so
      * that seam lives for as long as the consumer holds it, and it is the shape a device sits in for an
-     * hour.
+     * hour. A seam woven with [NwWeaveReturn.AtOnce] lives as long from the start, so one that sees a peer
+     * it cannot reach gets the whole schedule too.
      *
      * **No timer is armed on a device that has seen nobody.** The park below is not an optimisation: a
      * timer that re-arms forever with nothing to report is a coroutine that never lets its scheduler go
