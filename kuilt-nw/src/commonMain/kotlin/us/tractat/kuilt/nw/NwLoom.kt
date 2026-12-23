@@ -256,7 +256,14 @@ public class NwLoom @NwInternalApi public constructor(
         val scope: CoroutineScope,
         val redial: RedialCoordinator,
         val requestedServiceName: String,
-    )
+    ) {
+        /**
+         * Set once the weave that started this session is about to return its seam: listening, browsing and, under
+         * [NwWeaveReturn.OnFirstPeer], reached. A repeat under [NwWeaveReturn.AtOnce] waits for it, so that it is
+         * not handed a seam still being set up, which the starter may yet discard (#4384 review).
+         */
+        val formed = MutableStateFlow(false)
+    }
 
     /** Guards [formation]. A plain lock, not confinement: [dumpFormationState] is callable from any thread. */
     private val formationLock = reentrantLock()
@@ -459,9 +466,10 @@ public class NwLoom @NwInternalApi public constructor(
     }
 
     /**
-     * Answer a repeat of the rendezvous with the session already held, keeping [weave]'s promise of a connected
-     * seam. Never closes it on the way out, by timeout or by this caller's cancellation: the seam belongs to
-     * whoever started it, and a peer may yet come back.
+     * Answer a repeat of the rendezvous with the session already held, keeping [weave]'s promise: under
+     * [NwWeaveReturn.OnFirstPeer] a seam with a peer, under [NwWeaveReturn.AtOnce] one its starter has finished
+     * setting up ([Formation.formed]). Never closes it on the way out, by timeout or by this caller's cancellation:
+     * the seam belongs to whoever started it, and a peer may yet come back.
      *
      * Returns `null` when the seam closes during the wait, which says nothing about whether a peer can be
      * reached: a room emits `HostLost` before its `leave` closes the seam, so a consumer reacting to it gets
@@ -472,17 +480,29 @@ public class NwLoom @NwInternalApi public constructor(
         log.info { "nw.loom.weave-repeat self=${session.selfId.value} rendezvous=${session.rendezvous::class.simpleName} state=${seam.state.value} → the live seam" }
         val settled = when (weaveReturns) {
             NwWeaveReturn.OnFirstPeer -> withTimeoutOrNull(weaveTimeout) { awaitFirstPeerTornOrClosed(seam) } != null
-            NwWeaveReturn.AtOnce -> true // a lone seam is the answer, as it was to the weave that started it
+            // A lone seam is the answer, as it was to the weave that started it, once that weave has set it up. A
+            // starter that fails or is cancelled first discards it, which tears it, and this caller goes round again.
+            NwWeaveReturn.AtOnce -> withTimeoutOrNull(weaveTimeout) { awaitFormedTornOrClosed(session) } != null
         }
         // Closed first: the starter's own weave discards an unreturned seam on close, so `Torn` here can be
         // that discard, and rounding again would only reach the same refusal later.
         if (isClosed()) refuseClosed()
         if (seam.state.value is SeamState.Torn) return null
         if (settled) return seam
+        val unmet = when (weaveReturns) {
+            NwWeaveReturn.OnFirstPeer -> "has no peer"
+            NwWeaveReturn.AtOnce -> "was still being set up"
+        }
         throw NwUnreachableException(
-            "nw weave: the session on serviceType=$serviceType has no peer after $weaveTimeout | ${render(session)}",
+            "nw weave: the session on serviceType=$serviceType $unmet after $weaveTimeout | ${render(session)}",
         )
     }
+
+    /** As [awaitFirstPeerTornOrClosed], with the session [formed][Formation.formed] in place of a first peer. */
+    private suspend fun awaitFormedTornOrClosed(session: Formation): Boolean =
+        combine(session.formed, session.seam.state, closed) { formed, state, loomClosed ->
+            formed || state is SeamState.Torn || loomClosed
+        }.first { it }
 
     /**
      * Wait until [seam] has a peer, tears, or this loom is [closed]. Returns `true` so a `withTimeoutOrNull`
@@ -626,6 +646,7 @@ public class NwLoom @NwInternalApi public constructor(
             throw NwUnreachableException("nw weave: the seam tore before it reached a peer: ${torn.reason}")
         }
         log.debug { "nw.loom.wove self=${selfId.value} peers=${seam.peers.value.map { it.value }} state=${seam.state.value}" }
+        session.formed.value = true
         return seam
     }
 
