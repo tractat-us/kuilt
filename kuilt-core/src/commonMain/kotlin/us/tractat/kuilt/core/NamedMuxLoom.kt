@@ -22,9 +22,19 @@ package us.tractat.kuilt.core
  * room under the seam's id.
  *
  * **A channel's peers are the seam's peers.** Every peer of the seam is listed on every channel,
- * whether or not it has opened that channel, and a frame reaching a peer that has not opened the
- * channel is dropped there. So an election over a channel elects among every peer of the seam, and
- * commits only once each of them takes part.
+ * whether or not it has opened that channel. So an election over a channel elects among every peer of
+ * the seam, and commits only once each of them takes part.
+ *
+ * **Host first, then tell the lobby.** A frame reaching a peer that has not opened its channel is
+ * dropped there, and a joiner says its `Hello` once. So the host opens the room, which opens its
+ * channel, before it tells the lobby the table exists, and a joiner joins only once it has heard that
+ * from the host. The host's channel is then open before any joiner can know to send to it, so the
+ * `Hello` always finds it, however the news travels. A joiner that sends before the host's room is
+ * open loses its `Hello` and times out.
+ *
+ * **One room per channel.** Two rooms on one open channel read one stream, and each frame reaches
+ * only one of them. A weave again returns the open channel, so host or join a name once per device
+ * until that room leaves.
  *
  * The mux owns the seam: closing a channel leaves the seam up, and [NamedMux.closeBase] ends it.
  *

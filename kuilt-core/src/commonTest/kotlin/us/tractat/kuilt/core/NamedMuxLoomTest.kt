@@ -4,7 +4,9 @@ package us.tractat.kuilt.core
 
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.job
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import us.tractat.kuilt.test.assertAll
 import kotlin.test.Test
@@ -12,6 +14,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertIs
 import kotlin.test.assertNotSame
 import kotlin.test.assertSame
+import kotlin.test.assertTrue
 
 /** [NamedMux.loom]: a loom whose every weave is a channel of a seam already woven (#4386). */
 class NamedMuxLoomTest {
@@ -95,5 +98,29 @@ class NamedMuxLoomTest {
     fun `the loom's capability is its seam's`() = runTest(UnconfinedTestDispatcher()) {
         val seam = InMemoryLoom().host(Pattern("lobby"))
         assertEquals(seam.capability.value, NamedMux(seam, backgroundScope).loom(byName).capability())
+    }
+
+    /**
+     * A closed channel stops reading: its reader and its two pumps end with it, so a name sat at and
+     * left many times leaves nothing running behind. Counted as the coroutines under the mux's scope,
+     * since every view's work is a child of it.
+     */
+    @Test
+    fun `a closed channel leaves nothing running`() = runTest(UnconfinedTestDispatcher()) {
+        val mux = NamedMux(InMemoryLoom().host(Pattern("lobby")), backgroundScope)
+        val loom = mux.loom(byName)
+        val scopeJob = backgroundScope.coroutineContext.job
+        runCurrent()
+        val before = scopeJob.children.count()
+        val sitting = loom.host(Pattern("table/7"))
+        runCurrent()
+        val open = scopeJob.children.count()
+        sitting.close()
+        runCurrent()
+        val after = scopeJob.children.count()
+        assertAll(
+            { assertTrue(open > before, "precondition: an open channel runs work under the mux's scope, $before then $open") },
+            { assertEquals(before, after, "a closed channel's work has ended, $open while open") },
+        )
     }
 }

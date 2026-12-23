@@ -5,13 +5,10 @@ package us.tractat.kuilt.session
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestResult
 import kotlinx.coroutines.test.TestScope
-import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeoutOrNull
@@ -26,15 +23,14 @@ import us.tractat.kuilt.identity.RevocationList
 import us.tractat.kuilt.identity.test.fakeKeyStore
 import us.tractat.kuilt.identity.test.fakePersonaCache
 import us.tractat.kuilt.session.admit.AdmissionPolicy
-import us.tractat.kuilt.session.admit.AdmitMessage
 import us.tractat.kuilt.session.admit.HostAdmission
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import us.tractat.kuilt.test.assertAll
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
-import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
 
@@ -102,21 +98,53 @@ class RoomOverChannelTest {
         }
 
     /**
-     * The seat reads that the table exists, from the lobby, before the host has opened the table's
-     * channel. [NamedMux] drops a frame for a channel nobody has opened, so the seat's first `Hello`
-     * is lost at the host. It must still be admitted once the host's room is open.
+     * The rule a table on a channel rests on: the host opens its room, and only then tells the lobby the
+     * table exists. The seat learns the table's id from that word alone, so its `Hello` cannot be sent
+     * before the host's channel is open, however the word travels.
      */
     @Test
-    fun `a seat that says Hello before its host's room is open is admitted`(): TestResult =
+    fun `a seat that hears of the table from its host after the room opened is admitted`(): TestResult =
+        runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+            val (a, b) = devices("a", "b")
+            val heard = async { b.lobby.incoming.first().decodeToString() }
+            runCurrent()
+            val host = a.hostTable("kitchen")
+            a.lobby.broadcast("kitchen".encodeToByteArray())
+            val seat = b.factory.join(InMemoryTag(heard.await()))
+            val wasAdmitted = admitted(seat)
+            assertAll(
+                { assertTrue(wasAdmitted, "the seat is admitted to the table it heard of") },
+                { assertEquals(setOf(PeerId("b")), host.roster.value.map { it.id }.toSet(), "the host seated it") },
+            )
+        }
+
+    /**
+     * Why the host goes first. A `Hello` sent before the host's room is open reaches a channel nobody
+     * has opened, and [NamedMux] drops it. A joiner says its `Hello` once, so the seat is never
+     * admitted, and fails its admission when its admit timeout runs out.
+     */
+    @Test
+    fun `a Hello sent before the host's room is open is dropped`(): TestResult =
         runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
             val (a, b) = devices("a", "b")
             val seat = b.factory.join(InMemoryTag("7"))
+            val failure = async { seat.events.first { it is MembershipEvent.AdmissionFailed } }
             // The seat's Hello goes out now, onto a channel the host has not opened.
-            advanceTimeBy(1.seconds)
             runCurrent()
-            assertTrue(seat.roster.value.isEmpty(), "precondition: nobody has admitted the seat yet")
-            a.hostTable("7")
-            assertTrue(admitted(seat), "the seat is admitted once its host's room is open, within its admit timeout")
+            val host = a.hostTable("7")
+            val wasAdmitted = admitted(seat)
+            val failed = failure.await()
+            assertAll(
+                { assertFalse(wasAdmitted, "the seat whose Hello was dropped is not admitted") },
+                { assertEquals(emptySet(), host.roster.value, "the host, open after the Hello, never heard it") },
+                {
+                    assertEquals(
+                        AdmissionFailure.TimedOut,
+                        (failed as MembershipEvent.AdmissionFailed).reason,
+                        "the seat fails its admission on its admit timeout",
+                    )
+                },
+            )
         }
 
     /** A room that leaves closes its channel; sitting down at the same table again opens it afresh. */
@@ -145,47 +173,8 @@ class RoomOverChannelTest {
             }
         }
 
-    /**
-     * A host slow to answer: every frame it sends takes [SLOW_LINK], longer than a joiner waits before
-     * saying its `Hello` again. The joiner says it more than once, and still none of its `Hello`s
-     * reaches the host after its proof, which a `Hello` repeated once challenged would do.
-     */
-    @Test
-    fun `a seat whose host is slow says Hello again but never after its proof`(): TestResult =
-        runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
-            val (a, b) = devices("a", "b")
-            val hostReads = mutableListOf<AdmitMessage>()
-            val slowChannel = SlowRecordingSeam(a.mux.channel("table/7"), hostReads)
-            a.factory.adopt(
-                slowChannel,
-                AdoptRole.Host(HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), fakePersonaCache())),
-            )
-            val seat = b.factory.join(InMemoryTag("7"))
-            val wasAdmitted = admitted(seat)
-            val firstProof = hostReads.indexOfFirst { it is AdmitMessage.Proof }
-            val hellos = hostReads.filterIsInstance<AdmitMessage.Hello>().size
-            val hellosAfterProof = hostReads.drop(firstProof + 1).count { it is AdmitMessage.Hello }
-            assertAll(
-                { assertTrue(wasAdmitted, "the seat is admitted through the slow host") },
-                { assertTrue(hellos > 1, "precondition: the seat said its Hello again while the host was slow, read $hellos") },
-                { assertTrue(firstProof >= 0, "precondition: the host read a proof") },
-                { assertEquals(0, hellosAfterProof, "no Hello reaches the host after the seat's proof: read ${hostReads.map { it::class.simpleName }}") },
-            )
-        }
-
-    /** [inner], recording each admit message the host reads in [reads], and taking [SLOW_LINK] over every send to one peer. */
-    private class SlowRecordingSeam(private val inner: Seam, private val reads: MutableList<AdmitMessage>) : Seam by inner {
-        override val incoming = inner.incoming.onEach { frame -> AdmitMessage.decode(frame.toByteArray())?.let(reads::add) }
-
-        override suspend fun sendTo(peer: PeerId, payload: ByteArray) {
-            delay(SLOW_LINK)
-            inner.sendTo(peer, payload)
-        }
-    }
-
     private companion object {
         val ADMIT_TIMEOUT = 10.seconds
-        val SLOW_LINK = 1500.milliseconds
     }
 }
 

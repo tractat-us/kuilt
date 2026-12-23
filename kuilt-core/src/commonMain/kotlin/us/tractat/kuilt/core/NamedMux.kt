@@ -127,13 +127,6 @@ public class NamedMux internal constructor(
     }
 
     /**
-     * [channel], for a session resumed from [previous], a mux over an earlier base of the same link
-     * (#4179). A view created here opens with the id [previous]'s view of [name] last took from its
-     * far side, provisionally, so a resumed channel can reach a hub room hosted as a chosen id before
-     * the hub says the id again. Only a hub link's framing ever takes such a word, so over any other
-     * framing this is [channel].
-     */
-    /**
      * [channel], opening a fresh view of [name] in place of one that was closed while the base lives on,
      * for [loom], whose weave must hand back a channel a room can use (#4386).
      */
@@ -142,6 +135,13 @@ public class NamedMux internal constructor(
         return base.openChannel(name)
     }
 
+    /**
+     * [channel], for a session resumed from [previous], a mux over an earlier base of the same link
+     * (#4179). A view created here opens with the id [previous]'s view of [name] last took from its
+     * far side, provisionally, so a resumed channel can reach a hub room hosted as a chosen id before
+     * the hub says the id again. Only a hub link's framing ever takes such a word, so over any other
+     * framing this is [channel].
+     */
     internal fun resumedChannel(name: String, previous: NamedMux): Seam = base.resumedChannel(name, previous.base)
 
     /**
