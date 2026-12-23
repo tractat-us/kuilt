@@ -50,6 +50,8 @@ import kotlin.time.Duration
  *   departed peer, which liveness detection already provides more cheaply. Reach for it when you
  *   deliberately need eviction on a shorter fuse than the shipping default — chiefly a test or
  *   hardware harness aiming at a narrow timing band — not to make an app "feel more responsive".
+ * @param weaveReturns when [NwLoom.weave] returns: once it has a peer (default), or at once, alone, with a seam
+ *   that goes on advertising until it is closed ([NwWeaveReturn.AtOnce]), for a lobby a device may open first.
  */
 public fun appleNwLoom(
     serviceType: String,

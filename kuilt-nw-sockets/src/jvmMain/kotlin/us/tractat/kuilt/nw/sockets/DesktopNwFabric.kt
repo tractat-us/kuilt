@@ -43,6 +43,8 @@ import kotlin.time.Duration
  * @param weaveTimeout how long [NwLoom.weave] waits for the first peer before failing.
  * @param wovenPathGrace how long a connection is kept once this computer has lost the address it runs on. It
  *   works again if the address comes back in time.
+ * @param weaveReturns when [NwLoom.weave] returns: once it has a peer (default), or at once, alone, with a seam
+ *   that goes on advertising until it is closed ([NwWeaveReturn.AtOnce]), for a lobby a device may open first.
  * @sample us.tractat.kuilt.nw.sockets.samples.meetIPhonesFromADesktop
  */
 public fun desktopNwLoom(

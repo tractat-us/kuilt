@@ -53,6 +53,8 @@ import kotlin.time.Duration
  * @param wovenPathGrace how long a connection whose network path has vanished is given to come back
  *   before the woven seam gives up on it (default [NwLoom.DEFAULT_WOVEN_PATH_GRACE]); see the Apple
  *   `appleNwLoom` for why shortening it is not a latency knob.
+ * @param weaveReturns when [NwLoom.weave] returns: once it has a peer (default), or at once, alone, with a seam
+ *   that goes on advertising until it is closed ([NwWeaveReturn.AtOnce]), for a lobby a device may open first.
  * @throws IllegalStateException on a Mac whose `libkuilt.dylib` speaks another bridge protocol version,
  *   or refuses to open a runtime: a stale or wrong-architecture dylib on the classpath.
  * @sample us.tractat.kuilt.nw.samples.electOneLobbyOnDesktopAndPhone
