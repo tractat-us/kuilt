@@ -5,15 +5,14 @@ package us.tractat.kuilt.session
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
-import kotlinx.coroutines.flow.filterIsInstance
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestResult
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withTimeoutOrNull
 import us.tractat.kuilt.core.InMemoryLoom
 import us.tractat.kuilt.core.InMemoryTag
 import us.tractat.kuilt.core.NamedMux
@@ -69,15 +68,12 @@ class RoomOverChannelTest {
     private suspend fun Device.hostTable(id: String): Room =
         factory.host(Pattern(id), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), fakePersonaCache()))
 
-    /** Whether [room] is admitted: its host listed in its roster, or `false` once its admission failed. */
-    private suspend fun TestScope.admitted(room: Room): Boolean {
-        val listed = async { room.roster.first { it.isNotEmpty() }; true }
-        val failed = async { room.events.filterIsInstance<MembershipEvent.AdmissionFailed>().first(); false }
-        return select {
-            listed.onAwait { it }
-            failed.onAwait { it }
-        }.also { listed.cancel(); failed.cancel() }
-    }
+    /**
+     * Whether [room] is admitted: its host listed in its roster within twice its admit timeout, on the
+     * virtual clock. A room that failed its admission, or was born torn, never lists anyone.
+     */
+    private suspend fun admitted(room: Room): Boolean =
+        withTimeoutOrNull(ADMIT_TIMEOUT * 2) { room.roster.first { it.isNotEmpty() } } != null
 
     @Test
     fun `a table's room runs on its channel while the lobby channel carries on`(): TestResult =
@@ -92,10 +88,12 @@ class RoomOverChannelTest {
             host.broadcast(byteArrayOf(1))
             val lobbyFrame = async { lobbyAtB.incoming.first() }
             a.lobby.broadcast(byteArrayOf(2))
+            val atSeat = roomFrame.await().payload.toList()
+            val atLobby = lobbyFrame.await().toByteArray().toList()
 
             assertAll(
-                { assertEquals(listOf<Byte>(1), roomFrame.await().payload.toList(), "the room's frame reaches the seat") },
-                { assertEquals(listOf<Byte>(2), lobbyFrame.await().toByteArray().toList(), "the lobby's frame reaches the lobby channel, and nothing of the room's came first") },
+                { assertEquals(listOf<Byte>(1), atSeat, "the room's frame reaches the seat") },
+                { assertEquals(listOf<Byte>(2), atLobby, "the lobby's frame reaches the lobby channel, and nothing of the room's came first") },
                 { assertEquals(setOf(PeerId("b")), host.roster.value.map { it.id }.toSet(), "the host seats the joiner by the seam's own id") },
             )
         }
