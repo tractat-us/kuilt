@@ -7,6 +7,7 @@ import us.tractat.kuilt.core.FabricAvailability
 import us.tractat.kuilt.core.Loom
 import us.tractat.kuilt.core.Pattern
 import us.tractat.kuilt.core.PeerId
+import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.Tag
 import us.tractat.kuilt.core.discovery.discoveryRoster
 import us.tractat.kuilt.nw.NwLoom
@@ -43,4 +44,17 @@ internal fun whoIsNearby(
     val nearby = discoveryRoster(listOf(appleNwDiscoverySource("_kuilt._tcp")), scope)
     // A device that is advertising sees itself, so leave it out of its own list.
     return nearby.map { peers -> peers.filter { it.peerKey != selfId.value } }
+}
+
+/**
+ * The first device to open a nearby lobby (#4384). Alone, it still gets its seam at once, and the seam goes on
+ * advertising, so whoever comes later finds it and joins. [lobbyLoom] is the caller's, built with
+ * `weaveReturns = NwWeaveReturn.AtOnce` by `appleNwLoom`, `desktopNwLoom` or `androidNwLoom`, and passed in so
+ * that the sample compiles everywhere.
+ */
+internal suspend fun openALobbyAlone(lobbyLoom: NwLoom, roomCode: String): Seam {
+    // Returns with nobody else there: `peers` is this device alone and the state is Weaving, until somebody comes.
+    // Nothing times out. When the lobby ends, close the seam, then the loom: on a desktop or an Android phone
+    // only the loom's close gives back its sockets and threads.
+    return lobbyLoom.host(Pattern("lobby", roomKey = roomCode))
 }

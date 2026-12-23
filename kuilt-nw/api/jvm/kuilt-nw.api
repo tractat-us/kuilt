@@ -198,8 +198,8 @@ public final class us/tractat/kuilt/nw/NwEndpointChange$Lost : us/tractat/kuilt/
 }
 
 public final class us/tractat/kuilt/nw/NwFabric_jvmKt {
-	public static final fun appleNwLoom-lWcsQt4 (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Lus/tractat/kuilt/core/DeliveryPolicy;JJ)Lus/tractat/kuilt/nw/NwLoom;
-	public static synthetic fun appleNwLoom-lWcsQt4$default (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Lus/tractat/kuilt/core/DeliveryPolicy;JJILjava/lang/Object;)Lus/tractat/kuilt/nw/NwLoom;
+	public static final fun appleNwLoom-trNbGOU (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Lus/tractat/kuilt/core/DeliveryPolicy;JJLus/tractat/kuilt/nw/NwWeaveReturn;)Lus/tractat/kuilt/nw/NwLoom;
+	public static synthetic fun appleNwLoom-trNbGOU$default (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Lus/tractat/kuilt/core/DeliveryPolicy;JJLus/tractat/kuilt/nw/NwWeaveReturn;ILjava/lang/Object;)Lus/tractat/kuilt/nw/NwLoom;
 	public static final fun nwHost (Lus/tractat/kuilt/core/Pattern;Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public static final fun nwJoin (Lus/tractat/kuilt/core/Tag;Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 }
@@ -283,9 +283,9 @@ public final class us/tractat/kuilt/nw/NwListenerState$Waiting : us/tractat/kuil
 
 public final class us/tractat/kuilt/nw/NwLoom : java/lang/AutoCloseable, us/tractat/kuilt/core/Loom {
 	public static final field Companion Lus/tractat/kuilt/nw/NwLoom$Companion;
-	public synthetic fun <init> (Lus/tractat/kuilt/nw/NwApi;Ljava/lang/String;Ljava/lang/String;Lus/tractat/kuilt/core/DeliveryPolicy;Lkotlin/random/Random;JJILkotlin/jvm/internal/DefaultConstructorMarker;)V
-	public synthetic fun <init> (Lus/tractat/kuilt/nw/NwApi;Ljava/lang/String;Ljava/lang/String;Lus/tractat/kuilt/core/DeliveryPolicy;Lkotlin/random/Random;JJLjava/lang/AutoCloseable;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
-	public synthetic fun <init> (Lus/tractat/kuilt/nw/NwApi;Ljava/lang/String;Ljava/lang/String;Lus/tractat/kuilt/core/DeliveryPolicy;Lkotlin/random/Random;JJLkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public synthetic fun <init> (Lus/tractat/kuilt/nw/NwApi;Ljava/lang/String;Ljava/lang/String;Lus/tractat/kuilt/core/DeliveryPolicy;Lkotlin/random/Random;JJLus/tractat/kuilt/nw/NwWeaveReturn;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public synthetic fun <init> (Lus/tractat/kuilt/nw/NwApi;Ljava/lang/String;Ljava/lang/String;Lus/tractat/kuilt/core/DeliveryPolicy;Lkotlin/random/Random;JJLus/tractat/kuilt/nw/NwWeaveReturn;Ljava/lang/AutoCloseable;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public synthetic fun <init> (Lus/tractat/kuilt/nw/NwApi;Ljava/lang/String;Ljava/lang/String;Lus/tractat/kuilt/core/DeliveryPolicy;Lkotlin/random/Random;JJLus/tractat/kuilt/nw/NwWeaveReturn;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public fun availability ()Lus/tractat/kuilt/core/FabricAvailability;
 	public fun capability ()Lus/tractat/kuilt/core/TransportCapability;
 	public fun close ()V
@@ -405,5 +405,13 @@ public final class us/tractat/kuilt/nw/NwUnsatisfiedReason : java/lang/Enum {
 	public static fun getEntries ()Lkotlin/enums/EnumEntries;
 	public static fun valueOf (Ljava/lang/String;)Lus/tractat/kuilt/nw/NwUnsatisfiedReason;
 	public static fun values ()[Lus/tractat/kuilt/nw/NwUnsatisfiedReason;
+}
+
+public final class us/tractat/kuilt/nw/NwWeaveReturn : java/lang/Enum {
+	public static final field AtOnce Lus/tractat/kuilt/nw/NwWeaveReturn;
+	public static final field OnFirstPeer Lus/tractat/kuilt/nw/NwWeaveReturn;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lus/tractat/kuilt/nw/NwWeaveReturn;
+	public static fun values ()[Lus/tractat/kuilt/nw/NwWeaveReturn;
 }
 

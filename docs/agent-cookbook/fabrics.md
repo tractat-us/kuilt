@@ -280,6 +280,27 @@ All that is said of a desktop holds, and they need a Wi-Fi network in common. An
 declare and request `ACCESS_LOCAL_NETWORK` before it weaves, or it finds nobody and is not told why. Do not declare
 it for a lower target. Weave while the app is in front: Android keeps multicast from the others.
 
+### A lobby the first device opens alone
+
+**Intent:** a nearby lobby that devices join and leave, where whoever opens it first is alone. You are about to
+re-weave in a loop each time `weave` throws `NwUnreachableException`, which leaves gaps in which the device is not
+listed, or to pass a `weaveTimeout` of `Duration.INFINITE`, which never returns while alone and silences the
+formation dump.
+**Primitive:** `weaveReturns = NwWeaveReturn.AtOnce` on `appleNwLoom`, `desktopNwLoom` or `androidNwLoom`
+(`:kuilt-nw`, `:kuilt-nw-sockets`), for example `appleNwLoom("_kuilt._tcp", roomCode, weaveReturns = NwWeaveReturn.AtOnce)`:
+
+<!-- verbatim from kuilt-nw/src/commonSamples/kotlin/us/tractat/kuilt/nw/samples/NwLoomSamples.kt#openALobbyAlone -->
+```kotlin
+// Returns with nobody else there: `peers` is this device alone and the state is Weaving, until somebody comes.
+// Nothing times out. When the lobby ends, close the seam, then the loom: on a desktop or an Android phone
+// only the loom's close gives back its sockets and threads.
+return lobbyLoom.host(Pattern("lobby", roomKey = roomCode))
+```
+
+The seam goes on advertising and accepting, and turns `Woven` when the first peer arrives. A peer whose own loom
+keeps the default still returns once it has reached this one, so only the device that may be first needs the
+option. The weave timeout still bounds the wait for a previous session to finish closing.
+
 ## A cancelled dial
 
 **Intent:** you are opening a WebSocket with Ktor's `webSocketSession`, or you wrote a wrapper to stop

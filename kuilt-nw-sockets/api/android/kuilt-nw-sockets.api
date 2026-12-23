@@ -1,6 +1,6 @@
 public final class us/tractat/kuilt/nw/sockets/AndroidNwFabricKt {
 	public static final fun androidNwDiscoverySource (Landroid/content/Context;Ljava/lang/String;)Lus/tractat/kuilt/nw/NwPeerDiscoverySource;
-	public static final fun androidNwLoom-XMp6_Co (Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Lus/tractat/kuilt/core/DeliveryPolicy;JJ)Lus/tractat/kuilt/nw/NwLoom;
-	public static synthetic fun androidNwLoom-XMp6_Co$default (Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Lus/tractat/kuilt/core/DeliveryPolicy;JJILjava/lang/Object;)Lus/tractat/kuilt/nw/NwLoom;
+	public static final fun androidNwLoom-ihQqobQ (Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Lus/tractat/kuilt/core/DeliveryPolicy;JJLus/tractat/kuilt/nw/NwWeaveReturn;)Lus/tractat/kuilt/nw/NwLoom;
+	public static synthetic fun androidNwLoom-ihQqobQ$default (Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Lus/tractat/kuilt/core/DeliveryPolicy;JJLus/tractat/kuilt/nw/NwWeaveReturn;ILjava/lang/Object;)Lus/tractat/kuilt/nw/NwLoom;
 }
 

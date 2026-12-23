@@ -111,12 +111,22 @@ public class NwUnreachableException(message: String) : Exception(message)
  * itself. One session at a time still holds, so a weave choosing another id while a session is live
  * is refused like any other second rendezvous.
  *
- * ## Await-first-peer
- * [weave] does not return until the seam has resolved its first remote peer (mirrors the role-split
- * conformance contract: `host()`/`join()` both return *connected* seams). If no peer resolves within
- * [weaveTimeout] the seam is closed [CloseReason.Unreachable] and [weave] throws
- * [NwUnreachableException] — a plain exception, NOT a `CancellationException`, so a caller wrapping
+ * ## Await-first-peer, or return alone
+ * By default ([NwWeaveReturn.OnFirstPeer]) [weave] does not return until the seam has resolved its first
+ * remote peer (mirrors the role-split conformance contract: `host()`/`join()` both return *connected*
+ * seams). If no peer resolves within [weaveTimeout] the seam is closed [CloseReason.Unreachable] and [weave]
+ * throws [NwUnreachableException] — a plain exception, NOT a `CancellationException`, so a caller wrapping
  * `weave` in `runCatchingCancellable` sees a fabric failure rather than its own cancellation.
+ *
+ * A loom built with [NwWeaveReturn.AtOnce] returns as soon as the seam is listening and browsing, with this
+ * peer alone in it and its state `Weaving` (#4384). The seam goes on advertising and accepting until it is
+ * closed, and peers join it as they arrive. That is the lobby a device opens first: alone, it has to stay
+ * listed until somebody comes. A repeat of the same rendezvous gets the live seam too, once the weave that
+ * started it has it listening and browsing; if that weave fails or is cancelled first, the repeat starts afresh.
+ *
+ * **[weaveTimeout] of [Duration.INFINITE] is not a way to wait alone.** The weave would never return while
+ * alone, and the `nw.loom.formation-stuck` WARN that [dumpFormationState] feeds, first logged at half the
+ * timeout, would never be logged for this loom's seams, even one stuck for an hour.
  *
  * ## One session at a time (#3031)
  * A device has one [NwApi] and [NwApi.bytesReceived] has one collector, so this loom holds at most one live
@@ -187,10 +197,13 @@ public class NwUnreachableException(message: String) : Exception(message)
  * @param weaveTimeout how long [weave] waits for the first peer before throwing
  *   [NwUnreachableException] (default [DEFAULT_WEAVE_TIMEOUT]). Injectable (#1447 item 1) so a
  *   "wait for a friend" lobby can pass a generous value and hold the session open far longer than the
- *   default; deliberately NOT infinite by default. Tests inject a small value.
+ *   default; deliberately NOT infinite by default. Tests inject a small value. It also bounds the wait for a
+ *   previous session to finish closing, and sets the formation dump's schedule, under either [weaveReturns].
  * @param wovenPathGrace how long a path-lost (`ready → waiting`) connection is given to recover before
  *   the woven seam tears it as [CloseReason.Unreachable] (#1478); default [DEFAULT_WOVEN_PATH_GRACE]
  *   (10s), injectable for tests.
+ * @param weaveReturns when [weave] returns: once the seam has a peer (default [NwWeaveReturn.OnFirstPeer]),
+ *   or at once, alone ([NwWeaveReturn.AtOnce]); see *Await-first-peer, or return alone* above.
  * @param ownedBinding what [close] releases: the binding when a kuilt factory opened it for this loom
  *   alone, else [NOT_OWNED]. Shared with `:kuilt-nw-sockets`, whose factory owns its binding too.
  */
@@ -202,6 +215,7 @@ public class NwLoom @NwInternalApi public constructor(
     private val random: Random,
     private val weaveTimeout: Duration,
     private val wovenPathGrace: Duration,
+    private val weaveReturns: NwWeaveReturn,
     private val ownedBinding: AutoCloseable,
 ) : Loom, AutoCloseable {
 
@@ -217,7 +231,8 @@ public class NwLoom @NwInternalApi public constructor(
         random: Random = Random.Default,
         weaveTimeout: Duration = DEFAULT_WEAVE_TIMEOUT,
         wovenPathGrace: Duration = DEFAULT_WOVEN_PATH_GRACE,
-    ) : this(api, serviceType, selfId, policy, random, weaveTimeout, wovenPathGrace, ownedBinding = NOT_OWNED)
+        weaveReturns: NwWeaveReturn = NwWeaveReturn.OnFirstPeer,
+    ) : this(api, serviceType, selfId, policy, random, weaveTimeout, wovenPathGrace, weaveReturns, ownedBinding = NOT_OWNED)
 
     private val _visiblePeers = MutableStateFlow<Set<NwEndpoint>>(emptySet())
 
@@ -242,7 +257,14 @@ public class NwLoom @NwInternalApi public constructor(
         val scope: CoroutineScope,
         val redial: RedialCoordinator,
         val requestedServiceName: String,
-    )
+    ) {
+        /**
+         * Set once the weave that started this session is about to return its seam: listening, browsing and, under
+         * [NwWeaveReturn.OnFirstPeer], reached. A repeat under [NwWeaveReturn.AtOnce] waits for it, so that it is
+         * not handed a seam still being set up, which the starter may yet discard (#4384 review).
+         */
+        val formed = MutableStateFlow(false)
+    }
 
     /** Guards [formation]. A plain lock, not confinement: [dumpFormationState] is callable from any thread. */
     private val formationLock = reentrantLock()
@@ -369,7 +391,8 @@ public class NwLoom @NwInternalApi public constructor(
      * `2.5 × weaveTimeout`, past the timeout that closes the seam. The repeating schedule is for the seam
      * that WOVE and then lost its peer for good: #1513 re-forms `Woven → Weaving` rather than tearing, so
      * that seam lives for as long as the consumer holds it, and it is the shape a device sits in for an
-     * hour.
+     * hour. A seam woven with [NwWeaveReturn.AtOnce] lives as long from the start, so one that sees a peer
+     * it cannot reach gets the whole schedule too.
      *
      * **No timer is armed on a device that has seen nobody.** The park below is not an optimisation: a
      * timer that re-arms forever with nothing to report is a coroutine that never lets its scheduler go
@@ -444,9 +467,10 @@ public class NwLoom @NwInternalApi public constructor(
     }
 
     /**
-     * Answer a repeat of the rendezvous with the session already held, keeping [weave]'s promise of a connected
-     * seam. Never closes it on the way out, by timeout or by this caller's cancellation: the seam belongs to
-     * whoever started it, and a peer may yet come back.
+     * Answer a repeat of the rendezvous with the session already held, keeping [weave]'s promise: under
+     * [NwWeaveReturn.OnFirstPeer] a seam with a peer, under [NwWeaveReturn.AtOnce] one its starter has finished
+     * setting up ([Formation.formed]). Never closes it on the way out, by timeout or by this caller's cancellation:
+     * the seam belongs to whoever started it, and a peer may yet come back.
      *
      * Returns `null` when the seam closes during the wait, which says nothing about whether a peer can be
      * reached: a room emits `HostLost` before its `leave` closes the seam, so a consumer reacting to it gets
@@ -455,16 +479,31 @@ public class NwLoom @NwInternalApi public constructor(
     private suspend fun awaitHeldSession(session: Formation): Seam? {
         val seam = session.seam
         log.info { "nw.loom.weave-repeat self=${session.selfId.value} rendezvous=${session.rendezvous::class.simpleName} state=${seam.state.value} → the live seam" }
-        val settled = withTimeoutOrNull(weaveTimeout) { awaitFirstPeerTornOrClosed(seam) } != null
+        val settled = when (weaveReturns) {
+            NwWeaveReturn.OnFirstPeer -> withTimeoutOrNull(weaveTimeout) { awaitFirstPeerTornOrClosed(seam) } != null
+            // A lone seam is the answer, as it was to the weave that started it, once that weave has set it up. A
+            // starter that fails or is cancelled first discards it, which tears it, and this caller goes round again.
+            NwWeaveReturn.AtOnce -> withTimeoutOrNull(weaveTimeout) { awaitFormedTornOrClosed(session) } != null
+        }
         // Closed first: the starter's own weave discards an unreturned seam on close, so `Torn` here can be
         // that discard, and rounding again would only reach the same refusal later.
         if (isClosed()) refuseClosed()
         if (seam.state.value is SeamState.Torn) return null
         if (settled) return seam
+        val unmet = when (weaveReturns) {
+            NwWeaveReturn.OnFirstPeer -> "has no peer"
+            NwWeaveReturn.AtOnce -> "was still being set up"
+        }
         throw NwUnreachableException(
-            "nw weave: the session on serviceType=$serviceType has no peer after $weaveTimeout | ${render(session)}",
+            "nw weave: the session on serviceType=$serviceType $unmet after $weaveTimeout | ${render(session)}",
         )
     }
+
+    /** As [awaitFirstPeerTornOrClosed], with the session [formed][Formation.formed] in place of a first peer. */
+    private suspend fun awaitFormedTornOrClosed(session: Formation): Boolean =
+        combine(session.formed, session.seam.state, closed) { formed, state, loomClosed ->
+            formed || state is SeamState.Torn || loomClosed
+        }.first { it }
 
     /**
      * Wait until [seam] has a peer, tears, or this loom is [closed]. Returns `true` so a `withTimeoutOrNull`
@@ -569,7 +608,12 @@ public class NwLoom @NwInternalApi public constructor(
             ListenSupervisor(api, seam, seamScope, serviceName, serviceType, selfId).startSeededWithInitialListen()
             runCatchingCancellable { seam.startRole { startBrowsing(serviceType) } }
                 .onFailure { log.debug { "nw.browse failed serviceType=$serviceType selfId=${selfId.value}" } }
-            withTimeout(weaveTimeout) { awaitFirstPeerTornOrClosed(seam) }
+            // A loom that weaves alone does not wait: its seam goes on listening and browsing, and peers join it
+            // later (#4384). The checks below still run, so a closed loom or a seam already torn is still refused.
+            when (weaveReturns) {
+                NwWeaveReturn.OnFirstPeer -> withTimeout(weaveTimeout) { awaitFirstPeerTornOrClosed(seam) }
+                NwWeaveReturn.AtOnce -> Unit
+            }
             // A loom closed while this weave waited ends it here, promptly and with the close's reason; the
             // arm below discards the seam. Checked even when a peer also arrived: a closed loom returns no seam.
             if (isClosed()) refuseClosed()
@@ -603,6 +647,7 @@ public class NwLoom @NwInternalApi public constructor(
             throw NwUnreachableException("nw weave: the seam tore before it reached a peer: ${torn.reason}")
         }
         log.debug { "nw.loom.wove self=${selfId.value} peers=${seam.peers.value.map { it.value }} state=${seam.state.value}" }
+        session.formed.value = true
         return seam
     }
 

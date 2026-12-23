@@ -36,7 +36,7 @@ import kotlin.time.Duration
  * @param selfId      this peer's stable identity; defaults to a fresh random UUID per loom (#1405).
  * @param policy      inbound delivery policy for each woven [Seam] (default [DeliveryPolicy.Reliable]).
  * @param weaveTimeout how long [NwLoom.weave] waits for the first peer before failing
- *   (default [NwLoom.DEFAULT_WEAVE_TIMEOUT]).
+ *   (default [NwLoom.DEFAULT_WEAVE_TIMEOUT]), when it waits for one at all: see [weaveReturns].
  * @param wovenPathGrace how long a connection whose network path has vanished (`ready → waiting`) is
  *   given to come back before the woven seam gives up on it — evicting the peer from [Seam.peers] and
  *   tearing the connection as unreachable (#1478). Default [NwLoom.DEFAULT_WOVEN_PATH_GRACE] (10s).
@@ -50,6 +50,8 @@ import kotlin.time.Duration
  *   departed peer, which liveness detection already provides more cheaply. Reach for it when you
  *   deliberately need eviction on a shorter fuse than the shipping default — chiefly a test or
  *   hardware harness aiming at a narrow timing band — not to make an app "feel more responsive".
+ * @param weaveReturns when [NwLoom.weave] returns: once it has a peer (default), or at once, alone, with a seam
+ *   that goes on advertising until it is closed ([NwWeaveReturn.AtOnce]), for a lobby a device may open first.
  */
 public fun appleNwLoom(
     serviceType: String,
@@ -58,6 +60,7 @@ public fun appleNwLoom(
     policy: DeliveryPolicy = DeliveryPolicy.Reliable,
     weaveTimeout: Duration = NwLoom.DEFAULT_WEAVE_TIMEOUT,
     wovenPathGrace: Duration = NwLoom.DEFAULT_WOVEN_PATH_GRACE,
+    weaveReturns: NwWeaveReturn = NwWeaveReturn.OnFirstPeer,
 ): NwLoom = NwLoom(
     // RealNwApi takes the TXT record's id from the name the loom advertises, which is the id the session
     // presents (ADR-005), so the two agree by construction, a chosen id included (Option A #1502, #3954).
@@ -67,6 +70,7 @@ public fun appleNwLoom(
     policy = policy,
     weaveTimeout = weaveTimeout,
     wovenPathGrace = wovenPathGrace,
+    weaveReturns = weaveReturns,
 )
 
 /**

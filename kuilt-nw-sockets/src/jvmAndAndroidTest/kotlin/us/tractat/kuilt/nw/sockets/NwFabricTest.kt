@@ -19,6 +19,7 @@ import us.tractat.kuilt.core.Pattern
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.nw.NwLoom
 import us.tractat.kuilt.nw.NwPeerTag
+import us.tractat.kuilt.nw.NwWeaveReturn
 import us.tractat.kuilt.test.assertAll
 import java.net.InetAddress
 import kotlin.test.Test
@@ -31,8 +32,9 @@ import kotlin.time.Duration.Companion.seconds
 class NwFabricTest {
     private val network = InMemoryNetwork(withdrawal = 200.milliseconds)
 
-    private fun loom(name: String): NwLoom = loomOver(
-        network, SERVICE_TYPE, ROOM_KEY, PeerId(name), DeliveryPolicy.Reliable, weaveTimeout = 30.seconds, NwLoom.DEFAULT_WOVEN_PATH_GRACE, InetAddress.getLoopbackAddress(),
+    private fun loom(name: String, weaveReturns: NwWeaveReturn = NwWeaveReturn.OnFirstPeer): NwLoom = loomOver(
+        network, SERVICE_TYPE, ROOM_KEY, PeerId(name), DeliveryPolicy.Reliable, weaveTimeout = 30.seconds, NwLoom.DEFAULT_WOVEN_PATH_GRACE, weaveReturns,
+        InetAddress.getLoopbackAddress(),
     )
 
     @Test
@@ -51,6 +53,32 @@ class NwFabricTest {
                 looms.forEach { it.close() }
                 awaitEnd(ours) // which also takes every socket being closed: a group ends no sooner
                 seams.forEach { it.close() }
+            }
+        }
+    }
+
+    /**
+     * A loom built to weave alone returns before anybody is there, and stays reachable: a second loom that only
+     * then starts weaving joins it (#4384). The deadline around the lone weave is a third of the loom's weave
+     * timeout, so a weave that waited for its first peer could only end by running into it.
+     */
+    @Test
+    fun aLoomThatWeavesAloneReturnsAtOnceAndIsFoundLater() = runBlocking {
+        withContext(Dispatchers.Default) {
+            val looms = listOf(loom("first", NwWeaveReturn.AtOnce), loom("later"))
+            try {
+                val first = withTimeout(10.seconds) { looms[0].host(Pattern("lobby")) }
+                val aloneAtReturn = first.peers.value
+                val later = withTimeout(60.seconds) { looms[1].host(Pattern("lobby")) }
+                withTimeout(60.seconds) { first.peers.first { it.size == 2 } }
+                assertAll(
+                    { assertEquals(setOf(PeerId("first")), aloneAtReturn, "the lone weave returned with no peer") },
+                    { assertEquals(setOf(PeerId("first"), PeerId("later")), first.peers.value, "the later loom joined it") },
+                    { assertEquals(setOf(PeerId("first"), PeerId("later")), later.peers.value) },
+                )
+                listOf(first, later).forEach { it.close() }
+            } finally {
+                looms.forEach { it.close() }
             }
         }
     }

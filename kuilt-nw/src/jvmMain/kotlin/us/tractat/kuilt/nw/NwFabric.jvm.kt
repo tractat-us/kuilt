@@ -49,10 +49,12 @@ import kotlin.time.Duration
  * @param selfId      this peer's stable identity; defaults to a fresh random UUID per loom (#1405).
  * @param policy      inbound delivery policy for each woven [Seam] (default [DeliveryPolicy.Reliable]).
  * @param weaveTimeout how long [NwLoom.weave] waits for the first peer before failing
- *   (default [NwLoom.DEFAULT_WEAVE_TIMEOUT]).
+ *   (default [NwLoom.DEFAULT_WEAVE_TIMEOUT]), when it waits for one at all: see [weaveReturns].
  * @param wovenPathGrace how long a connection whose network path has vanished is given to come back
  *   before the woven seam gives up on it (default [NwLoom.DEFAULT_WOVEN_PATH_GRACE]); see the Apple
  *   `appleNwLoom` for why shortening it is not a latency knob.
+ * @param weaveReturns when [NwLoom.weave] returns: once it has a peer (default), or at once, alone, with a seam
+ *   that goes on advertising until it is closed ([NwWeaveReturn.AtOnce]), for a lobby a device may open first.
  * @throws IllegalStateException on a Mac whose `libkuilt.dylib` speaks another bridge protocol version,
  *   or refuses to open a runtime: a stale or wrong-architecture dylib on the classpath.
  * @sample us.tractat.kuilt.nw.samples.electOneLobbyOnDesktopAndPhone
@@ -64,6 +66,7 @@ public fun appleNwLoom(
     policy: DeliveryPolicy = DeliveryPolicy.Reliable,
     weaveTimeout: Duration = NwLoom.DEFAULT_WEAVE_TIMEOUT,
     wovenPathGrace: Duration = NwLoom.DEFAULT_WOVEN_PATH_GRACE,
+    weaveReturns: NwWeaveReturn = NwWeaveReturn.OnFirstPeer,
 ): NwLoom = appleNwLoom(
     lib = NwNativeLib.load(),
     opener = NwRuntimeOpener.Bonjour,
@@ -73,6 +76,7 @@ public fun appleNwLoom(
     policy = policy,
     weaveTimeout = weaveTimeout,
     wovenPathGrace = wovenPathGrace,
+    weaveReturns = weaveReturns,
 )
 
 /**
@@ -89,6 +93,7 @@ internal fun appleNwLoom(
     policy: DeliveryPolicy,
     weaveTimeout: Duration,
     wovenPathGrace: Duration,
+    weaveReturns: NwWeaveReturn,
 ): NwLoom {
     val bridge = lib?.let { openBridge(it, serviceType, roomKey, opener) }
     return NwLoom(
@@ -99,6 +104,7 @@ internal fun appleNwLoom(
         random = Random.Default,
         weaveTimeout = weaveTimeout,
         wovenPathGrace = wovenPathGrace,
+        weaveReturns = weaveReturns,
         // This loom is the only holder of the bridge it opened, so closing the loom destroys its runtime.
         ownedBinding = bridge ?: NwLoom.NOT_OWNED,
     )

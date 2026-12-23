@@ -139,6 +139,7 @@ class NwLoomCloseTest {
         random = Random(0),
         weaveTimeout = NwLoom.DEFAULT_WEAVE_TIMEOUT,
         wovenPathGrace = NwLoom.DEFAULT_WOVEN_PATH_GRACE,
+        weaveReturns = NwWeaveReturn.OnFirstPeer,
         ownedBinding = owned,
     )
 

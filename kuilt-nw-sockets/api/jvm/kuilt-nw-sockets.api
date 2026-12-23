@@ -1,6 +1,6 @@
 public final class us/tractat/kuilt/nw/sockets/DesktopNwFabricKt {
 	public static final fun desktopNwDiscoverySource (Ljava/lang/String;)Lus/tractat/kuilt/nw/NwPeerDiscoverySource;
-	public static final fun desktopNwLoom-lWcsQt4 (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Lus/tractat/kuilt/core/DeliveryPolicy;JJ)Lus/tractat/kuilt/nw/NwLoom;
-	public static synthetic fun desktopNwLoom-lWcsQt4$default (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Lus/tractat/kuilt/core/DeliveryPolicy;JJILjava/lang/Object;)Lus/tractat/kuilt/nw/NwLoom;
+	public static final fun desktopNwLoom-trNbGOU (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Lus/tractat/kuilt/core/DeliveryPolicy;JJLus/tractat/kuilt/nw/NwWeaveReturn;)Lus/tractat/kuilt/nw/NwLoom;
+	public static synthetic fun desktopNwLoom-trNbGOU$default (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Lus/tractat/kuilt/core/DeliveryPolicy;JJLus/tractat/kuilt/nw/NwWeaveReturn;ILjava/lang/Object;)Lus/tractat/kuilt/nw/NwLoom;
 }
 

@@ -6,6 +6,7 @@ import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.freshPeerId
 import us.tractat.kuilt.nw.NwLoom
 import us.tractat.kuilt.nw.NwPeerDiscoverySource
+import us.tractat.kuilt.nw.NwWeaveReturn
 import kotlin.time.Duration
 
 /**
@@ -39,9 +40,12 @@ import kotlin.time.Duration
  * @param roomKey the shared secret, handed out some other way.
  * @param selfId this peer's stable identity; defaults to a fresh random one per loom.
  * @param policy inbound delivery policy for each woven seam.
- * @param weaveTimeout how long [NwLoom.weave] waits for the first peer before failing.
+ * @param weaveTimeout how long [NwLoom.weave] waits for the first peer before failing, when it waits for one at all:
+ *   see [weaveReturns].
  * @param wovenPathGrace how long a connection is kept once this computer has lost the address it runs on. It
  *   works again if the address comes back in time.
+ * @param weaveReturns when [NwLoom.weave] returns: once it has a peer (default), or at once, alone, with a seam
+ *   that goes on advertising until it is closed ([NwWeaveReturn.AtOnce]), for a lobby a device may open first.
  * @sample us.tractat.kuilt.nw.sockets.samples.meetIPhonesFromADesktop
  */
 public fun desktopNwLoom(
@@ -51,6 +55,7 @@ public fun desktopNwLoom(
     policy: DeliveryPolicy = DeliveryPolicy.Reliable,
     weaveTimeout: Duration = NwLoom.DEFAULT_WEAVE_TIMEOUT,
     wovenPathGrace: Duration = NwLoom.DEFAULT_WOVEN_PATH_GRACE,
+    weaveReturns: NwWeaveReturn = NwWeaveReturn.OnFirstPeer,
 ): NwLoom = loomOver(
     discovery = mdnsDiscovery(),
     serviceType = serviceType,
@@ -59,6 +64,7 @@ public fun desktopNwLoom(
     policy = policy,
     weaveTimeout = weaveTimeout,
     wovenPathGrace = wovenPathGrace,
+    weaveReturns = weaveReturns,
 )
 
 /**
