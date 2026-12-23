@@ -41,6 +41,11 @@ import kotlinx.coroutines.flow.StateFlow
  * so the caller can send immediately and collect the reply later. The shared upstream uses
  * `replay = 0`: frames emitted before the matching channel is created are still discarded.
  *
+ * ## A room on a channel
+ *
+ * [loom] makes this mux a [Loom] whose every weave is a channel, so a room factory can host and join
+ * a room on a channel of a seam that already carries other traffic, and never weave that seam again.
+ *
  * ## Channel identity
  *
  * [channel] is idempotent: calling it twice with the same [name][channel] returns the same
@@ -65,6 +70,9 @@ import kotlinx.coroutines.flow.StateFlow
  * directly). This deliberate owner-driven design avoids fragile last-channel reference-counting
  * and keeps lifecycle ownership clear: the entity that opened the [delegate] is the entity that
  * closes it.
+ *
+ * [channel] goes on returning a closed view. A weave through [loom] opens a fresh one in its place
+ * while the base lives on, and the closed view, closed for good, stops reading the base.
  *
  * A send on a closed view is **refused** with an [IllegalStateException], as [Seam] requires of
  * any torn seam — it used to be swallowed, which was only defensible while the view still claimed

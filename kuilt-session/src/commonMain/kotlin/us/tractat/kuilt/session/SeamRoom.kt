@@ -238,8 +238,13 @@ public typealias JoinerReconnectControllerFactory =
  * [admitTimeout] bounds the joiner's admit handshake: if no
  * [AdmitMessage.Welcome] arrives within this window after the joiner's `Hello`,
  * the room surfaces a terminal [MembershipEvent.AdmissionFailed] with
- * [AdmissionFailure.TimedOut] instead of waiting forever (#1178). A host uses it too, as how long
+ * [AdmissionFailure.TimedOut] instead of waiting forever (#1178). Inside the window a joiner says
+ * the same `Hello` again every second until a challenge answers it, so a host whose room was not
+ * yet listening still hears it (#4386). A host uses it too, as how long
  * a challenge it sent stays open for the joiner's proof (#3211).
+ *
+ * To host and join rooms on channels of a seam the device has already woven, such as a table's room
+ * beside a lobby, build the factory over [us.tractat.kuilt.core.NamedMux.loom].
  *
  * @sample us.tractat.kuilt.session.sampleTabInstance
  * @see SeamRoomFactory.systemClock for the production convenience constructor.
