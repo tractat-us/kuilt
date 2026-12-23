@@ -22,7 +22,6 @@ import us.tractat.kuilt.core.Pattern
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Rendezvous
 import us.tractat.kuilt.core.Seam
-import us.tractat.kuilt.core.loom
 import us.tractat.kuilt.identity.RevocationList
 import us.tractat.kuilt.identity.test.fakeKeyStore
 import us.tractat.kuilt.identity.test.fakePersonaCache
@@ -42,8 +41,8 @@ import kotlin.time.Instant
 /**
  * Rooms on channels of one woven seam (#4386): a lobby below the mux and a room per table on a
  * channel `table/<id>`, all over a seam each device wove once. Each device builds its
- * [SeamRoomFactory] over [NamedMux.loom], so hosting and joining a table opens a channel and weaves
- * nothing.
+ * [SeamRoomFactory] over [NamedMux.loom] ([tableChannelsSample]), so hosting and joining a table opens a
+ * channel and weaves nothing.
  */
 class RoomOverChannelTest {
 
@@ -51,7 +50,7 @@ class RoomOverChannelTest {
     private class Device(seam: Seam, scope: CoroutineScope, index: Int) {
         val mux = NamedMux(seam, scope)
         val factory = SeamRoomFactory(
-            loom = mux.loom { rendezvous -> "table/${rendezvous.sessionName}" },
+            loom = tableChannelsSample(mux),
             scope = scope,
             clock = { Instant.fromEpochMilliseconds(0) },
             deviceKeyStore = fakeKeyStore(index),
@@ -190,9 +189,3 @@ class RoomOverChannelTest {
     }
 }
 
-/** The session name a rendezvous names, which picks a table's channel. */
-private val Rendezvous.sessionName: String
-    get() = when (this) {
-        is Rendezvous.New -> pattern.sessionName
-        is Rendezvous.Existing -> tag.sessionName
-    }

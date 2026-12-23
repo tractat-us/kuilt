@@ -562,6 +562,27 @@ public suspend fun handleEveryElectionOutcomeSample(lobby: ElectionLobby, admiss
 
 **Abandoning a lobby requires `leave()`.** A lobby left open stays on the mesh, and it answers its peers' heartbeat pings until its own election collapses. So a host's `start()`, which has no overall bound, keeps retrying for an acknowledgement from a member that has walked away without leaving.
 
+## A room on a channel of a woven seam
+
+**Intent:** a device holds one woven seam, with a lobby on it, and a table's room has to ride that same seam rather than weave another.
+**Primitive:** `NamedMux.loom(nameOf)` (`:kuilt-core`), a `Loom` that weaves nothing and hands out the mux's channel `nameOf(rendezvous)`. Build a `SeamRoomFactory` over it and `host`, `join` and `adopt` as usual: each table rides its own channel, and the lobby another.
+
+<!-- verbatim from kuilt-session/src/commonSamples/kotlin/us/tractat/kuilt/session/ChannelRoomSamples.kt#tableChannelsSample -->
+```kotlin
+public fun tableChannelsSample(mux: NamedMux): Loom =
+    mux.loom { rendezvous ->
+        when (rendezvous) {
+            is Rendezvous.New -> "table/${rendezvous.pattern.sessionName}"
+            is Rendezvous.Existing -> "table/${rendezvous.tag.sessionName}"
+        }
+    }
+```
+
+- **Weaving again is the same channel.** A joiner's resume weaves again and gets the handle it holds, which heals when the seam heals in place and tears for good when the seam does. A room that leaves closes its channel, and the next weave of that name opens a fresh one, so a device can sit down at a table again.
+- **A channel presents the seam's own id.** A weave that chooses another id throws `IllegalArgumentException`, and so does a room acting as a persona, which derives an id per room. Over one seam, every table this device sits at shows the same id.
+- **A channel's peers are every peer of the seam,** whether or not it opened that channel. A room seats by admission, so that is harmless to `host` and `join`. `electLobby` over a channel elects among every peer of the seam, and commits only once each of them takes part.
+- **A `Hello` sent before the host's room opens is said again.** A mux drops a frame for a channel nobody has opened, so a joiner that reads the table before its host has opened it would lose its `Hello`. The joiner says the same `Hello` every second until a challenge answers it, within its admit timeout.
+
 ## Device identity & return
 
 **Intent:** recognise a device when it comes back — a phone that dropped off the Wi-Fi, an app that was closed and reopened — and you are reaching for a device id the device tells you, a token you mint and hand out, or a hand-rolled public-key fingerprint.
