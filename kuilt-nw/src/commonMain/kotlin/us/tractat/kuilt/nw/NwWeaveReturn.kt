@@ -22,6 +22,8 @@ public enum class NwWeaveReturn {
      * For a lobby that devices join and leave: the device that opens it first is alone, and has to stay listed
      * until somebody comes (#4384). A weave on a closed loom still throws, and so does one whose seam tears while
      * it is being set up.
+     *
+     * @sample us.tractat.kuilt.nw.samples.openALobbyAlone
      */
     AtOnce,
 }
