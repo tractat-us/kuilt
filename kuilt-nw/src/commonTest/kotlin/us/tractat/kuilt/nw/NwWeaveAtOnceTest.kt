@@ -1,5 +1,6 @@
 package us.tractat.kuilt.nw
 
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.launch
@@ -11,10 +12,13 @@ import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Rendezvous
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.SeamState
+import us.tractat.kuilt.core.runCatchingCancellable
 import us.tractat.kuilt.test.assertAll
 import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertIs
+import kotlin.test.assertNull
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.seconds
@@ -127,5 +131,80 @@ class NwWeaveAtOnceTest {
             { assertTrue(!radio.isBrowsing("dev-0"), "the close stopped browsing") },
             { assertTrue(seam.state.value is SeamState.Torn, "the seam is torn") },
         )
+    }
+
+    /**
+     * A repeat weave that arrives while the starter is still setting the seam up waits for it, rather than taking a
+     * seam that is not listening yet. When the starter is then cancelled, its seam is discarded, and the repeat goes
+     * round again and starts a session of its own, as an [NwWeaveReturn.OnFirstPeer] repeat does, rather than
+     * returning a seam already torn.
+     */
+    @Test
+    fun aRepeatWhileTheStarterIsStillListeningWaitsAndOutlivesTheStartersCancellation() = runTest(StandardTestDispatcher()) {
+        val api = ListenGatedApi(FakeNwApi(FakeNwRadio(), deviceId = "dev-0", serviceName = "peer-A"))
+        val loom = aloneLoom(api, "peer-A")
+        val starter = launch(start = CoroutineStart.UNDISPATCHED) { loom.weave(LOBBY) }
+        assertTrue(pumpUntil { api.listensWaiting == 1 }, "the rig: the starter is held inside its listen")
+        var repeat: Result<Seam>? = null
+        launch(start = CoroutineStart.UNDISPATCHED) { repeat = runCatchingCancellable { loom.weave(LOBBY) } }
+        testScheduler.runCurrent()
+        val repeatBeforeTheListen = repeat
+
+        starter.cancel()
+        assertTrue(pumpUntil { starter.isCompleted }, "the starter unwound")
+        pumpUntil { api.listensStarted == 2 }
+        api.releaseListens()
+        pumpUntil { repeat != null }
+        val seam = repeat?.getOrNull()
+
+        assertAll(
+            { assertNull(repeatBeforeTheListen, "the repeat did not return while the starter was still listening") },
+            { assertEquals(2, api.listensStarted, "the repeat went round again and its own session listened") },
+            { assertEquals(SeamState.Weaving, seam?.state?.value, "the repeat's seam is live, not the starter's torn one: $repeat") },
+        )
+        seam?.close()
+    }
+
+    /** Closing the loom leaves a lone seam it already returned open: that seam is the caller's to close. */
+    @Test
+    fun closingTheLoomLeavesTheLoneSeamOpenAndRefusesAnotherWeave() = runTest(StandardTestDispatcher()) {
+        val api = FakeNwApi(FakeNwRadio(), deviceId = "dev-0", serviceName = "peer-A")
+        val loom = aloneLoom(api, "peer-A")
+        val seam = loom.weave(LOBBY)
+
+        loom.close()
+        testScheduler.runCurrent()
+        val refused = runCatchingCancellable { loom.weave(LOBBY) }.exceptionOrNull()
+
+        assertAll(
+            { assertEquals(SeamState.Weaving, seam.state.value, "the lone seam is still open") },
+            { assertEquals(0, api.stopListeningCalls, "it is still listening") },
+            { assertIs<IllegalStateException>(refused, "a weave on the closed loom is refused") },
+        )
+        seam.close()
+    }
+
+    /** An [NwApi] whose every [startListening] waits for [releaseListens], so a weave can be held inside its listen. */
+    private class ListenGatedApi(private val inner: FakeNwApi) : NwApi by inner {
+        private val gate = CompletableDeferred<Unit>()
+        var listensStarted = 0
+            private set
+        var listensWaiting = 0
+            private set
+
+        fun releaseListens() {
+            gate.complete(Unit)
+        }
+
+        override suspend fun startListening(serviceName: String, serviceType: String) {
+            listensStarted += 1
+            listensWaiting += 1
+            try {
+                gate.await()
+            } finally {
+                listensWaiting -= 1
+            }
+            inner.startListening(serviceName, serviceType)
+        }
     }
 }
