@@ -107,11 +107,15 @@ public class NamedMux internal constructor(
      * @throws IllegalArgumentException if [name]'s UTF-8 encoding is empty or exceeds 255 bytes.
      */
     public fun channel(name: String): Seam {
+        requireChannelName(name)
+        return base.channel(name)
+    }
+
+    private fun requireChannelName(name: String) {
         val nameBytes = name.encodeToByteArray()
         require(nameBytes.size in 1..NamedFrame.MAX_NAME_BYTES) {
             "channel name must encode to 1..${NamedFrame.MAX_NAME_BYTES} UTF-8 bytes, was ${nameBytes.size}"
         }
-        return base.channel(name)
     }
 
     /**
@@ -121,6 +125,15 @@ public class NamedMux internal constructor(
      * the hub says the id again. Only a hub link's framing ever takes such a word, so over any other
      * framing this is [channel].
      */
+    /**
+     * [channel], opening a fresh view of [name] in place of one that was closed while the base lives on,
+     * for [loom], whose weave must hand back a channel a room can use (#4386).
+     */
+    internal fun openChannel(name: String): Seam {
+        requireChannelName(name)
+        return base.openChannel(name)
+    }
+
     internal fun resumedChannel(name: String, previous: NamedMux): Seam = base.resumedChannel(name, previous.base)
 
     /**

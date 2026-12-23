@@ -41,7 +41,7 @@ private class NamedMuxLoom(private val mux: NamedMux, private val nameOf: (Rende
         require(chosen == null || chosen == mux.selfId) {
             "a channel presents its seam's id ${mux.selfId.value}, so a weave cannot choose ${chosen?.value}"
         }
-        return mux.channel(nameOf(rendezvous))
+        return mux.openChannel(nameOf(rendezvous))
     }
 
     /** The seam's verdict now: a channel is carried by the seam it is a view of. */
