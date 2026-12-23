@@ -55,6 +55,15 @@ just before it if the ack beats the news that the device has arrived. If that ne
 freezes again and waits for the device to acknowledge too. A room never does, so after about 6 s the host
 gives the election up.
 
+### A room on a channel
+
+**A room can ride a channel of a seam that carries other traffic** (#4386). `NamedMux.loom` hands out a
+channel per weave, so a table's room opens `table/<id>` beside the lobby's channels. The mux drops a
+frame for a channel nobody has opened, so invariant 2 needs the host to go first: it opens the room
+before it tells the lobby the table exists, and a seat joins only on that word. The `Hello` then finds
+the room open. A seat that joins before then is the device that joins directly, above, and its join
+times out.
+
 ### A resume
 
 **The reader goes on with the stream it has, and then looks for another.** A link that healed in place

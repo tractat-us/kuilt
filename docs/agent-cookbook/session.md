@@ -581,7 +581,8 @@ public fun tableChannelsSample(mux: NamedMux): Loom =
 - **Weaving again is the same channel.** A joiner's resume weaves again and gets the handle it holds, which heals when the seam heals in place and tears for good when the seam does. A room that leaves closes its channel, and the next weave of that name opens a fresh one, so a device can sit down at a table again.
 - **A channel presents the seam's own id.** A weave that chooses another id throws `IllegalArgumentException`, and so does a room acting as a persona, which derives an id per room. Over one seam, every table this device sits at shows the same id.
 - **A channel's peers are every peer of the seam,** whether or not it opened that channel. A room seats by admission, so that is harmless to `host` and `join`. `electLobby` over a channel elects among every peer of the seam, and commits only once each of them takes part.
-- **A `Hello` sent before the host's room opens is said again.** A mux drops a frame for a channel nobody has opened, so a joiner that reads the table before its host has opened it would lose its `Hello`. The joiner says the same `Hello` every second until a challenge answers it, within its admit timeout.
+- **Host first, then tell the lobby.** A mux drops a frame for a channel nobody has opened, and a joiner says its `Hello` once. So the host hosts the room, which opens `table/<id>`, before it tells the lobby the table exists, and a seat joins only on the host's own word. The channel is then open before any seat can know to send to it. A seat that joins on anyone else's word, such as the device that pressed Start, can send before the host's room opens, lose its `Hello`, and time out.
+- **One room per channel.** Two rooms on one open channel read one stream, and each frame reaches only one of them. Host or join a name once per device until that room leaves.
 
 ## Device identity & return
 
