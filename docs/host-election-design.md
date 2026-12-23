@@ -204,7 +204,7 @@ and a member that still has no `Commit` ends as `Torn`.
   your friend" UX must not crash. Build the `NwLoom` with `weaveReturns = NwWeaveReturn.AtOnce` (#4384):
   the weave then returns at once with the device alone in a seam that keeps advertising, and peers join it
   as they arrive. A large `weaveTimeout` or a retry loop is not the answer: the first leaves the weave
-  waiting and the formation dump silent, the second leaves gaps in which the device is not listed.
+  waiting and the formation dump late or silent, the second leaves gaps in which the device is not listed.
   (kuilt-nw concern.)
 - **`NwLoom.visiblePeers` is accumulate-only (never removes) — ghosts forever.** The lobby's live
   membership is `Seam.peers`, never `visiblePeers`. Documented on `ElectionLobby.peers`.
