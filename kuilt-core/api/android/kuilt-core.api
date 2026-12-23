@@ -279,6 +279,10 @@ public final class us/tractat/kuilt/core/NamedMux {
 	public final fun getBaseState ()Lkotlinx/coroutines/flow/StateFlow;
 }
 
+public final class us/tractat/kuilt/core/NamedMuxLoomKt {
+	public static final fun loom (Lus/tractat/kuilt/core/NamedMux;Lkotlin/jvm/functions/Function1;)Lus/tractat/kuilt/core/Loom;
+}
+
 public final class us/tractat/kuilt/core/Overflow : java/lang/Enum {
 	public static final field DROP_LATEST Lus/tractat/kuilt/core/Overflow;
 	public static final field DROP_OLDEST Lus/tractat/kuilt/core/Overflow;

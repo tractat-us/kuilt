@@ -232,6 +232,9 @@ public typealias JoinerReconnectControllerFactory =
  * [AdmissionFailure.TimedOut] instead of waiting forever (#1178). A host uses it too, as how long
  * a challenge it sent stays open for the joiner's proof (#3211).
  *
+ * To host and join rooms on channels of a seam the device has already woven, such as a table's room
+ * beside a lobby, build the factory over [us.tractat.kuilt.core.NamedMux.loom].
+ *
  * @sample us.tractat.kuilt.session.sampleTabInstance
  * @see SeamRoomFactory.systemClock for the production convenience constructor.
  */

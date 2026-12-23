@@ -5,6 +5,7 @@ import kotlinx.atomicfu.locks.reentrantLock
 import kotlinx.atomicfu.locks.withLock
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -94,6 +95,12 @@ internal class MuxBase<K>(
     /** Lifecycle of the underlying [delegate] [Seam]. */
     val baseState: StateFlow<SeamState> get() = delegate.state
 
+    /** The id every channel presents: the [delegate]'s own. */
+    val selfId: PeerId get() = delegate.selfId
+
+    /** The [delegate]'s live verdict, which every channel forwards. */
+    val baseCapability: StateFlow<TransportCapability> get() = delegate.capability
+
     private val lock = reentrantLock()
     private val channels = mutableMapOf<K, ChannelView>()
 
@@ -121,6 +128,21 @@ internal class MuxBase<K>(
      */
     fun channel(key: K): Seam =
         lock.withLock { channels.getOrPut(key) { ChannelView(key, framing.forKey(key), opening = null) } }
+
+    /**
+     * [channel], opening a fresh view in place of one that was closed while the base lives on (#4386).
+     * A view torn with its base is returned as it is, since a fresh one would be born torn too.
+     *
+     * The closed view stays closed, and closing it again touches nothing the fresh one holds.
+     */
+    fun openChannel(key: K): Seam = lock.withLock {
+        val held = channels[key]
+        if (held != null && (held.state.value !is SeamState.Torn || delegate.state.value is SeamState.Torn)) {
+            held
+        } else {
+            ChannelView(key, framing.forKey(key), opening = null).also { channels[key] = it }
+        }
+    }
 
     /**
      * [channel], for a session resumed from [previous], a mux over an earlier base (#4179). A view
@@ -206,6 +228,14 @@ internal class MuxBase<K>(
         private val gate = SeamStateGate(delegate.state.value)
 
         /**
+         * Parent of this view's reader and pumps, cancelled when the view tears, so a closed view stops
+         * reading the shared stream. Without it every view a name ever had would read on, which
+         * [openChannel] would make one per sitting.
+         */
+        private val viewJob = Job(scope.coroutineContext[Job])
+        private val viewScope = CoroutineScope(scope.coroutineContext + viewJob)
+
+        /**
          * Who the base's one far side presents as on this channel ([ChannelFraming.presentedAs]).
          * Applied to [peers], to the sender of every frame [incoming] delivers, and to [sendTo]'s
          * target. Guarded by [viewLock], and read only through [livePresented]. `null` for good on
@@ -238,7 +268,7 @@ internal class MuxBase<K>(
             //
             // One collector reads both this channel's frames and the word on who its far side
             // presents as, so the word is applied before any frame the far side sent after it.
-            scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            viewScope.launch(start = CoroutineStart.UNDISPATCHED) {
                 sharedIncoming.collect { swatch ->
                     val presentedAs = framing.presentedAs(swatch)
                     if (presentedAs != null) {
@@ -256,7 +286,7 @@ internal class MuxBase<K>(
             // Both pumps answer CONTINUE after tearing: once `torn` is latched every later mirror is a
             // no-op, so carrying on changes nothing a consumer can see.
             delegate.state.pumpIn(
-                scope = scope,
+                scope = viewScope,
                 onFailure = { _, failure ->
                     tear(CloseReason.Error(failure))
                     PumpVerdict.CONTINUE
@@ -264,7 +294,7 @@ internal class MuxBase<K>(
                 name = "mux-view-state[$key]",
             ) { next -> mirrorState(next) }
             delegate.peers.pumpIn(
-                scope = scope,
+                scope = viewScope,
                 // A view that can no longer track the base's roster would go on advertising a stale
                 // one — the same lie as a closed view's. Latch terminal instead.
                 onFailure = { _, failure ->
@@ -378,7 +408,10 @@ internal class MuxBase<K>(
                 gate.tear(reason)
                 true
             }
-            if (won) spool.close()
+            if (won) {
+                spool.close()
+                viewJob.cancel()
+            }
             return won
         }
 

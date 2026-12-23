@@ -41,6 +41,11 @@ import kotlinx.coroutines.flow.StateFlow
  * so the caller can send immediately and collect the reply later. The shared upstream uses
  * `replay = 0`: frames emitted before the matching channel is created are still discarded.
  *
+ * ## A room on a channel
+ *
+ * [loom] makes this mux a [Loom] whose every weave is a channel, so a room factory can host and join
+ * a room on a channel of a seam that already carries other traffic, and never weave that seam again.
+ *
  * ## Channel identity
  *
  * [channel] is idempotent: calling it twice with the same [name][channel] returns the same
@@ -66,6 +71,9 @@ import kotlinx.coroutines.flow.StateFlow
  * and keeps lifecycle ownership clear: the entity that opened the [delegate] is the entity that
  * closes it.
  *
+ * [channel] goes on returning a closed view. A weave through [loom] opens a fresh one in its place
+ * while the base lives on, and the closed view, closed for good, stops reading the base.
+ *
  * A send on a closed view is **refused** with an [IllegalStateException], as [Seam] requires of
  * any torn seam — it used to be swallowed, which was only defensible while the view still claimed
  * to be [SeamState.Woven] (#2372).
@@ -89,6 +97,12 @@ public class NamedMux internal constructor(
      */
     public val baseState: StateFlow<SeamState> get() = base.baseState
 
+    /** The id every channel of this mux presents: its base's own. */
+    internal val selfId: PeerId get() = base.selfId
+
+    /** The base's live verdict, which every channel forwards ([loom] answers with it). */
+    internal val baseCapability: StateFlow<TransportCapability> get() = base.baseCapability
+
     /**
      * Returns a [Seam] view carrying only frames named [name].
      *
@@ -101,11 +115,24 @@ public class NamedMux internal constructor(
      * @throws IllegalArgumentException if [name]'s UTF-8 encoding is empty or exceeds 255 bytes.
      */
     public fun channel(name: String): Seam {
+        requireChannelName(name)
+        return base.channel(name)
+    }
+
+    private fun requireChannelName(name: String) {
         val nameBytes = name.encodeToByteArray()
         require(nameBytes.size in 1..NamedFrame.MAX_NAME_BYTES) {
             "channel name must encode to 1..${NamedFrame.MAX_NAME_BYTES} UTF-8 bytes, was ${nameBytes.size}"
         }
-        return base.channel(name)
+    }
+
+    /**
+     * [channel], opening a fresh view of [name] in place of one that was closed while the base lives on,
+     * for [loom], whose weave must hand back a channel a room can use (#4386).
+     */
+    internal fun openChannel(name: String): Seam {
+        requireChannelName(name)
+        return base.openChannel(name)
     }
 
     /**
