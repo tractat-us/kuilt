@@ -10,6 +10,7 @@ import us.tractat.kuilt.nw.NwEndpoint
 import us.tractat.kuilt.nw.NwEndpointChange
 import us.tractat.kuilt.nw.NwLoom
 import us.tractat.kuilt.nw.NwPeerDiscoverySource
+import us.tractat.kuilt.nw.NwWeaveReturn
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.nio.channels.AsynchronousChannelGroup
@@ -37,6 +38,7 @@ internal fun loomOver(
     policy: DeliveryPolicy,
     weaveTimeout: Duration,
     wovenPathGrace: Duration,
+    weaveReturns: NwWeaveReturn,
     listenAddress: InetAddress = InetSocketAddress(0).address,
 ): NwLoom {
     val started = AtomicInteger()
@@ -56,6 +58,7 @@ internal fun loomOver(
         policy = policy,
         weaveTimeout = weaveTimeout,
         wovenPathGrace = wovenPathGrace,
+        weaveReturns = weaveReturns,
     )
     // It now waits for nothing but the binding, whose own work ends once the loom is closed and the goodbyes are said.
     work.complete()

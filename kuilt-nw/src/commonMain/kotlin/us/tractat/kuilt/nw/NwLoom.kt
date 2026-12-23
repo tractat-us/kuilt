@@ -202,6 +202,7 @@ public class NwLoom @NwInternalApi public constructor(
     private val random: Random,
     private val weaveTimeout: Duration,
     private val wovenPathGrace: Duration,
+    private val weaveReturns: NwWeaveReturn,
     private val ownedBinding: AutoCloseable,
 ) : Loom, AutoCloseable {
 
@@ -217,7 +218,8 @@ public class NwLoom @NwInternalApi public constructor(
         random: Random = Random.Default,
         weaveTimeout: Duration = DEFAULT_WEAVE_TIMEOUT,
         wovenPathGrace: Duration = DEFAULT_WOVEN_PATH_GRACE,
-    ) : this(api, serviceType, selfId, policy, random, weaveTimeout, wovenPathGrace, ownedBinding = NOT_OWNED)
+        weaveReturns: NwWeaveReturn = NwWeaveReturn.OnFirstPeer,
+    ) : this(api, serviceType, selfId, policy, random, weaveTimeout, wovenPathGrace, weaveReturns, ownedBinding = NOT_OWNED)
 
     private val _visiblePeers = MutableStateFlow<Set<NwEndpoint>>(emptySet())
 

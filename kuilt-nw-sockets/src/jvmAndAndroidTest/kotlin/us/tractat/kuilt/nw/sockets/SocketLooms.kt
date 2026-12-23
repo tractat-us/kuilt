@@ -15,6 +15,7 @@ import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.TransportCapability
 import us.tractat.kuilt.nw.NwConnState
 import us.tractat.kuilt.nw.NwLoom
+import us.tractat.kuilt.nw.NwWeaveReturn
 import java.net.InetAddress
 import java.nio.channels.AsynchronousChannelGroup
 import java.security.SecureRandom
@@ -60,6 +61,7 @@ internal class SocketLooms : AutoCloseable {
             random = Random(seed),
             weaveTimeout = 60.seconds,
             wovenPathGrace = NwLoom.DEFAULT_WOVEN_PATH_GRACE,
+            weaveReturns = NwWeaveReturn.OnFirstPeer,
             ownedBinding = binding,
         ).also { looms += it }
     }

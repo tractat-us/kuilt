@@ -58,6 +58,7 @@ public fun appleNwLoom(
     policy: DeliveryPolicy = DeliveryPolicy.Reliable,
     weaveTimeout: Duration = NwLoom.DEFAULT_WEAVE_TIMEOUT,
     wovenPathGrace: Duration = NwLoom.DEFAULT_WOVEN_PATH_GRACE,
+    weaveReturns: NwWeaveReturn = NwWeaveReturn.OnFirstPeer,
 ): NwLoom = NwLoom(
     // RealNwApi takes the TXT record's id from the name the loom advertises, which is the id the session
     // presents (ADR-005), so the two agree by construction, a chosen id included (Option A #1502, #3954).
@@ -67,6 +68,7 @@ public fun appleNwLoom(
     policy = policy,
     weaveTimeout = weaveTimeout,
     wovenPathGrace = wovenPathGrace,
+    weaveReturns = weaveReturns,
 )
 
 /**

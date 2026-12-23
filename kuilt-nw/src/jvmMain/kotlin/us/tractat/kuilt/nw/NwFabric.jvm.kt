@@ -64,6 +64,7 @@ public fun appleNwLoom(
     policy: DeliveryPolicy = DeliveryPolicy.Reliable,
     weaveTimeout: Duration = NwLoom.DEFAULT_WEAVE_TIMEOUT,
     wovenPathGrace: Duration = NwLoom.DEFAULT_WOVEN_PATH_GRACE,
+    weaveReturns: NwWeaveReturn = NwWeaveReturn.OnFirstPeer,
 ): NwLoom = appleNwLoom(
     lib = NwNativeLib.load(),
     opener = NwRuntimeOpener.Bonjour,
@@ -73,6 +74,7 @@ public fun appleNwLoom(
     policy = policy,
     weaveTimeout = weaveTimeout,
     wovenPathGrace = wovenPathGrace,
+    weaveReturns = weaveReturns,
 )
 
 /**
@@ -89,6 +91,7 @@ internal fun appleNwLoom(
     policy: DeliveryPolicy,
     weaveTimeout: Duration,
     wovenPathGrace: Duration,
+    weaveReturns: NwWeaveReturn,
 ): NwLoom {
     val bridge = lib?.let { openBridge(it, serviceType, roomKey, opener) }
     return NwLoom(
@@ -99,6 +102,7 @@ internal fun appleNwLoom(
         random = Random.Default,
         weaveTimeout = weaveTimeout,
         wovenPathGrace = wovenPathGrace,
+        weaveReturns = weaveReturns,
         // This loom is the only holder of the bridge it opened, so closing the loom destroys its runtime.
         ownedBinding = bridge ?: NwLoom.NOT_OWNED,
     )

@@ -6,6 +6,7 @@ import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.freshPeerId
 import us.tractat.kuilt.nw.NwLoom
 import us.tractat.kuilt.nw.NwPsk
+import us.tractat.kuilt.nw.NwWeaveReturn
 import java.net.InetAddress
 import java.nio.channels.AsynchronousChannelGroup
 import java.security.SecureRandom
@@ -37,8 +38,9 @@ internal fun socketNwLoom(
     random: Random = Random.Default,
     weaveTimeout: Duration = NwLoom.DEFAULT_WEAVE_TIMEOUT,
     wovenPathGrace: Duration = NwLoom.DEFAULT_WOVEN_PATH_GRACE,
+    weaveReturns: NwWeaveReturn = NwWeaveReturn.OnFirstPeer,
 ): NwLoom {
     val sockets = PskSockets(NwPsk.derive(roomKey, serviceType), group, secureRandom)
     val binding = SocketNwApi(sockets, discovery, listenAddress, scope)
-    return NwLoom(binding, serviceType, selfId, policy, random, weaveTimeout, wovenPathGrace, ownedBinding = binding)
+    return NwLoom(binding, serviceType, selfId, policy, random, weaveTimeout, wovenPathGrace, weaveReturns, ownedBinding = binding)
 }

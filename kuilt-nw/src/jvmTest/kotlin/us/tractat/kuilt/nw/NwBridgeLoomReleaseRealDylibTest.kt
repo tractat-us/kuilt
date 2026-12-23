@@ -82,6 +82,7 @@ class NwBridgeLoomReleaseRealDylibTest {
                 policy = DeliveryPolicy.Reliable,
                 weaveTimeout = WEAVE_TIMEOUT,
                 wovenPathGrace = NwLoom.DEFAULT_WOVEN_PATH_GRACE,
+                weaveReturns = NwWeaveReturn.OnFirstPeer,
             )
             val (hostSeam, joinerSeam) = weavePair(hostLoom, joinerLoom)
             val wovenBeforeClose = hostSeam.peers.value
@@ -198,6 +199,7 @@ class NwBridgeLoomReleaseRealDylibTest {
         random = Random(1),
         weaveTimeout = WEAVE_TIMEOUT,
         wovenPathGrace = NwLoom.DEFAULT_WOVEN_PATH_GRACE,
+        weaveReturns = NwWeaveReturn.OnFirstPeer,
         ownedBinding = bridge,
     )
 

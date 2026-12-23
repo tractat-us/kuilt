@@ -6,6 +6,7 @@ import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.freshPeerId
 import us.tractat.kuilt.nw.NwLoom
 import us.tractat.kuilt.nw.NwPeerDiscoverySource
+import us.tractat.kuilt.nw.NwWeaveReturn
 import kotlin.time.Duration
 
 /**
@@ -51,6 +52,7 @@ public fun desktopNwLoom(
     policy: DeliveryPolicy = DeliveryPolicy.Reliable,
     weaveTimeout: Duration = NwLoom.DEFAULT_WEAVE_TIMEOUT,
     wovenPathGrace: Duration = NwLoom.DEFAULT_WOVEN_PATH_GRACE,
+    weaveReturns: NwWeaveReturn = NwWeaveReturn.OnFirstPeer,
 ): NwLoom = loomOver(
     discovery = mdnsDiscovery(),
     serviceType = serviceType,
@@ -59,6 +61,7 @@ public fun desktopNwLoom(
     policy = policy,
     weaveTimeout = weaveTimeout,
     wovenPathGrace = wovenPathGrace,
+    weaveReturns = weaveReturns,
 )
 
 /**
