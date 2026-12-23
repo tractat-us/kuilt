@@ -9,7 +9,6 @@ import kotlinx.coroutines.test.runTest
 import us.tractat.kuilt.test.assertAll
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
 import kotlin.test.assertNotSame
 import kotlin.test.assertSame
@@ -29,10 +28,12 @@ class NamedMuxLoomTest {
         val mux = NamedMux(InMemoryLoom().host(Pattern("lobby")), backgroundScope)
         val loom = mux.loom(byName)
         val hosted = loom.host(Pattern("table/7"))
+        val joined = loom.join(InMemoryTag("table/7"))
+        val other = loom.host(Pattern("table/8"))
         assertAll(
-            { assertSame(hosted, loom.join(InMemoryTag("table/7")), "a join of the same name is the same channel") },
+            { assertSame(hosted, joined, "a join of the same name is the same channel") },
             { assertSame(hosted, mux.channel("table/7"), "the channel is the mux's own view of that name") },
-            { assertNotSame(hosted, loom.host(Pattern("table/8")), "another name is another channel") },
+            { assertNotSame(hosted, other, "another name is another channel") },
         )
     }
 
@@ -49,11 +50,12 @@ class NamedMuxLoomTest {
 
         val received = async { fresh.incoming.first() }
         muxB.channel("table/7").broadcast(byteArrayOf(7))
+        val carried = received.await().toByteArray().toList()
         assertAll(
             { assertIs<SeamState.Torn>(first.state.value, "precondition: the first sitting's channel is closed") },
             { assertNotSame(first, fresh, "a weave after a close opens a fresh channel, not the closed one") },
             { assertIs<SeamState.Woven>(fresh.state.value, "the fresh channel is live, and the stale close did not reach it") },
-            { assertEquals(listOf<Byte>(7), received.await().toByteArray().toList(), "the fresh channel carries the name's frames") },
+            { assertEquals(listOf<Byte>(7), carried, "the fresh channel carries the name's frames") },
         )
     }
 
@@ -75,12 +77,16 @@ class NamedMuxLoomTest {
         val seam = InMemoryLoom().host(Pattern("lobby"))
         val loom = NamedMux(seam, backgroundScope).loom(byName)
         val asItself = loom.weave(Rendezvous.Existing(InMemoryTag("table/7"), seam.selfId))
+        val refused = try {
+            loom.weave(Rendezvous.Existing(InMemoryTag("table/7"), PeerId("someone-else")))
+            null
+        } catch (refusal: IllegalArgumentException) {
+            refusal
+        }
         assertAll(
             { assertEquals(seam.selfId, asItself.selfId, "naming the seam's own id is allowed, and presents it") },
             {
-                assertFailsWith<IllegalArgumentException>("a channel cannot present an id its seam does not have") {
-                    loom.weave(Rendezvous.Existing(InMemoryTag("table/7"), PeerId("someone-else")))
-                }
+                assertIs<IllegalArgumentException>(refused, "a channel cannot present an id its seam does not have")
             },
         )
     }
