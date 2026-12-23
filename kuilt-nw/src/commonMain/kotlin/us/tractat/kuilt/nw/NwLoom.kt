@@ -457,7 +457,10 @@ public class NwLoom @NwInternalApi public constructor(
     private suspend fun awaitHeldSession(session: Formation): Seam? {
         val seam = session.seam
         log.info { "nw.loom.weave-repeat self=${session.selfId.value} rendezvous=${session.rendezvous::class.simpleName} state=${seam.state.value} → the live seam" }
-        val settled = withTimeoutOrNull(weaveTimeout) { awaitFirstPeerTornOrClosed(seam) } != null
+        val settled = when (weaveReturns) {
+            NwWeaveReturn.OnFirstPeer -> withTimeoutOrNull(weaveTimeout) { awaitFirstPeerTornOrClosed(seam) } != null
+            NwWeaveReturn.AtOnce -> true // a lone seam is the answer, as it was to the weave that started it
+        }
         // Closed first: the starter's own weave discards an unreturned seam on close, so `Torn` here can be
         // that discard, and rounding again would only reach the same refusal later.
         if (isClosed()) refuseClosed()
@@ -571,7 +574,12 @@ public class NwLoom @NwInternalApi public constructor(
             ListenSupervisor(api, seam, seamScope, serviceName, serviceType, selfId).startSeededWithInitialListen()
             runCatchingCancellable { seam.startRole { startBrowsing(serviceType) } }
                 .onFailure { log.debug { "nw.browse failed serviceType=$serviceType selfId=${selfId.value}" } }
-            withTimeout(weaveTimeout) { awaitFirstPeerTornOrClosed(seam) }
+            // A loom that weaves alone does not wait: its seam goes on listening and browsing, and peers join it
+            // later (#4384). The checks below still run, so a closed loom or a seam already torn is still refused.
+            when (weaveReturns) {
+                NwWeaveReturn.OnFirstPeer -> withTimeout(weaveTimeout) { awaitFirstPeerTornOrClosed(seam) }
+                NwWeaveReturn.AtOnce -> Unit
+            }
             // A loom closed while this weave waited ends it here, promptly and with the close's reason; the
             // arm below discards the seam. Checked even when a peer also arrived: a closed loom returns no seam.
             if (isClosed()) refuseClosed()
