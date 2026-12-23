@@ -32,13 +32,19 @@ internal class AsyncSocket(private val channel: AsynchronousSocketChannel) {
     val isOpen: Boolean get() = channel.isOpen
 
     /** Who connected, or `null` if they have already gone. */
-    val peerAddress: InetAddress? get() = addressOf { channel.remoteAddress }
+    val peerAddress: InetAddress? get() = peerEnd?.address
 
     /** Which of this machine's addresses it is on, or `null` once it is closed. */
-    val ownAddress: InetAddress? get() = addressOf { channel.localAddress }
+    val ownAddress: InetAddress? get() = ownEnd?.address
 
-    private inline fun addressOf(end: () -> SocketAddress?): InetAddress? = try {
-        (end() as? InetSocketAddress)?.address
+    /** The peer's address and port, or `null` if they have already gone. */
+    val peerEnd: InetSocketAddress? get() = endOf { channel.remoteAddress }
+
+    /** This end's address and port, or `null` once it is closed. */
+    val ownEnd: InetSocketAddress? get() = endOf { channel.localAddress }
+
+    private inline fun endOf(end: () -> SocketAddress?): InetSocketAddress? = try {
+        end() as? InetSocketAddress
     } catch (_: IOException) {
         null
     }
