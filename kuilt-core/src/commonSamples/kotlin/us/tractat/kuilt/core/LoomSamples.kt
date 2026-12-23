@@ -132,6 +132,35 @@ internal fun sampleNamedMuxChannels() = runTest(UnconfinedTestDispatcher()) {
     check(received.await().decodeToString() == "hello")
 }
 
+/**
+ * Host and join a table's session on a channel of a seam each device wove once, through
+ * [NamedMux.loom]. The lobby rides another channel of the same seam, and nothing weaves twice.
+ */
+@Suppress("unused")
+internal fun sampleNamedMuxLoom() = runTest(UnconfinedTestDispatcher()) {
+    val mesh = InMemoryLoom()
+    val muxA = NamedMux(mesh.host(Pattern("lobby")), backgroundScope)
+    val muxB = NamedMux(mesh.join(InMemoryTag("lobby")), backgroundScope)
+
+    // Each session lands on the channel its name picks.
+    val tableOf: (Rendezvous) -> String = { rendezvous ->
+        when (rendezvous) {
+            is Rendezvous.New -> "table/${rendezvous.pattern.sessionName}"
+            is Rendezvous.Existing -> "table/${rendezvous.tag.sessionName}"
+        }
+    }
+    val hosted = muxA.loom(tableOf).host(Pattern("7"))
+    val joined = muxB.loom(tableOf).join(InMemoryTag("7"))
+
+    // The table's seam is the mux's channel, so weaving it again is the same seam.
+    check(hosted === muxA.channel("table/7"))
+    check(muxB.loom(tableOf).join(InMemoryTag("7")) === joined)
+
+    val received = async { joined.incoming.first() }
+    hosted.broadcast("deal".encodeToByteArray())
+    check(received.await().decodeToString() == "deal")
+}
+
 // ── MuxClientLoom ─────────────────────────────────────────────────────────────
 
 /**

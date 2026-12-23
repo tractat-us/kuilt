@@ -44,6 +44,9 @@ class CoreSamplesRunTest {
     fun namedMuxChannelsHolds(): TestResult = sampleNamedMuxChannels()
 
     @Test
+    fun namedMuxLoomHolds(): TestResult = sampleNamedMuxLoom()
+
+    @Test
     fun muxClientLoomHolds(): TestResult = sampleMuxClientLoom()
 
     @Test
