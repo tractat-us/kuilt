@@ -121,11 +121,12 @@ public class NwUnreachableException(message: String) : Exception(message)
  * A loom built with [NwWeaveReturn.AtOnce] returns as soon as the seam is listening and browsing, with this
  * peer alone in it and its state `Weaving` (#4384). The seam goes on advertising and accepting until it is
  * closed, and peers join it as they arrive. That is the lobby a device opens first: alone, it has to stay
- * listed until somebody comes. A repeat of the same rendezvous gets the live seam at once too.
+ * listed until somebody comes. A repeat of the same rendezvous gets the live seam too, once the weave that
+ * started it has it listening and browsing; if that weave fails or is cancelled first, the repeat starts afresh.
  *
  * **[weaveTimeout] of [Duration.INFINITE] is not a way to wait alone.** The weave would never return while
- * alone, and the formation dump below, whose first interval is half the timeout, would never fire on this
- * loom's seams, even on one stuck for an hour.
+ * alone, and the `nw.loom.formation-stuck` WARN that [dumpFormationState] feeds, first logged at half the
+ * timeout, would never be logged for this loom's seams, even one stuck for an hour.
  *
  * ## One session at a time (#3031)
  * A device has one [NwApi] and [NwApi.bytesReceived] has one collector, so this loom holds at most one live

@@ -36,7 +36,7 @@ import kotlin.time.Duration
  * @param selfId      this peer's stable identity; defaults to a fresh random UUID per loom (#1405).
  * @param policy      inbound delivery policy for each woven [Seam] (default [DeliveryPolicy.Reliable]).
  * @param weaveTimeout how long [NwLoom.weave] waits for the first peer before failing
- *   (default [NwLoom.DEFAULT_WEAVE_TIMEOUT]).
+ *   (default [NwLoom.DEFAULT_WEAVE_TIMEOUT]), when it waits for one at all: see [weaveReturns].
  * @param wovenPathGrace how long a connection whose network path has vanished (`ready → waiting`) is
  *   given to come back before the woven seam gives up on it — evicting the peer from [Seam.peers] and
  *   tearing the connection as unreachable (#1478). Default [NwLoom.DEFAULT_WOVEN_PATH_GRACE] (10s).

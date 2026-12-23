@@ -12,7 +12,6 @@ import us.tractat.kuilt.core.Tag
 import us.tractat.kuilt.core.discovery.discoveryRoster
 import us.tractat.kuilt.nw.NwLoom
 import us.tractat.kuilt.nw.NwPeerDiscoverySource
-import us.tractat.kuilt.nw.NwWeaveReturn
 import us.tractat.kuilt.session.SeamRoomFactory
 import us.tractat.kuilt.session.election.ElectionLobby
 
@@ -49,15 +48,13 @@ internal fun whoIsNearby(
 
 /**
  * The first device to open a nearby lobby (#4384). Alone, it still gets its seam at once, and the seam goes on
- * advertising, so whoever comes later finds it and joins. The loom is passed in so that the sample compiles
- * everywhere: `appleNwLoom`, `desktopNwLoom` and `androidNwLoom` all take `weaveReturns`.
+ * advertising, so whoever comes later finds it and joins. [lobbyLoom] is the caller's, built with
+ * `weaveReturns = NwWeaveReturn.AtOnce` by `appleNwLoom`, `desktopNwLoom` or `androidNwLoom`, and passed in so
+ * that the sample compiles everywhere.
  */
-internal suspend fun openALobbyAlone(
-    nwLoom: (serviceType: String, roomKey: String, weaveReturns: NwWeaveReturn) -> NwLoom,
-    roomCode: String,
-): Seam {
-    val loom = nwLoom("_kuilt._tcp", roomCode, NwWeaveReturn.AtOnce)
+internal suspend fun openALobbyAlone(lobbyLoom: NwLoom, roomCode: String): Seam {
     // Returns with nobody else there: `peers` is this device alone and the state is Weaving, until somebody comes.
-    // Nothing times out, so the seam is yours to close, and then the loom.
-    return loom.host(Pattern("lobby", roomKey = roomCode))
+    // Nothing times out. When the lobby ends, close the seam, then the loom: on a desktop or an Android phone
+    // only the loom's close gives back its sockets and threads.
+    return lobbyLoom.host(Pattern("lobby", roomKey = roomCode))
 }

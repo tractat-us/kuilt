@@ -287,14 +287,14 @@ re-weave in a loop each time `weave` throws `NwUnreachableException`, which leav
 listed, or to pass a `weaveTimeout` of `Duration.INFINITE`, which never returns while alone and silences the
 formation dump.
 **Primitive:** `weaveReturns = NwWeaveReturn.AtOnce` on `appleNwLoom`, `desktopNwLoom` or `androidNwLoom`
-(`:kuilt-nw`, `:kuilt-nw-sockets`):
+(`:kuilt-nw`, `:kuilt-nw-sockets`), for example `appleNwLoom("_kuilt._tcp", roomCode, weaveReturns = NwWeaveReturn.AtOnce)`:
 
 <!-- verbatim from kuilt-nw/src/commonSamples/kotlin/us/tractat/kuilt/nw/samples/NwLoomSamples.kt#openALobbyAlone -->
 ```kotlin
-val loom = nwLoom("_kuilt._tcp", roomCode, NwWeaveReturn.AtOnce)
 // Returns with nobody else there: `peers` is this device alone and the state is Weaving, until somebody comes.
-// Nothing times out, so the seam is yours to close, and then the loom.
-return loom.host(Pattern("lobby", roomKey = roomCode))
+// Nothing times out. When the lobby ends, close the seam, then the loom: on a desktop or an Android phone
+// only the loom's close gives back its sockets and threads.
+return lobbyLoom.host(Pattern("lobby", roomKey = roomCode))
 ```
 
 The seam goes on advertising and accepting, and turns `Woven` when the first peer arrives. A peer whose own loom

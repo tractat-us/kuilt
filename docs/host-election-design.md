@@ -201,11 +201,11 @@ and a member that still has no `Commit` ends as `Torn`.
 ## Loose ends the review flagged (design-level resolutions)
 
 - **`NwLoom.weave` throws `NwUnreachableException` after 30 s alone** — the "open the lobby and wait for
-  your friend" UX must not crash. `electLobby` weaves the mesh; for a lobby that waits, the `NwLoom`
-  is configured with a generous/large `weaveTimeout` by the consumer (the knob already exists on
-  `NwLoom`), or `electLobby` retries the weave until a peer appears or the caller cancels. A truly-alone
-  peer (n=1) simply hasn't woven yet — the UI shows "waiting for players"; when the first peer arrives,
-  weave returns and election runs. (kuilt-nw concern; documented on `electLobby`.)
+  your friend" UX must not crash. Build the `NwLoom` with `weaveReturns = NwWeaveReturn.AtOnce` (#4384):
+  the weave then returns at once with the device alone in a seam that keeps advertising, and peers join it
+  as they arrive. A large `weaveTimeout` or a retry loop is not the answer: the first leaves the weave
+  waiting and the formation dump silent, the second leaves gaps in which the device is not listed.
+  (kuilt-nw concern.)
 - **`NwLoom.visiblePeers` is accumulate-only (never removes) — ghosts forever.** The lobby's live
   membership is `Seam.peers`, never `visiblePeers`. Documented on `ElectionLobby.peers`.
 - **`Room.role` KDoc says "May change in 1C (host-election)."** No longer true under this design — role

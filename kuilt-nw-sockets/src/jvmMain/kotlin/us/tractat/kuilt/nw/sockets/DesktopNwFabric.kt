@@ -40,7 +40,8 @@ import kotlin.time.Duration
  * @param roomKey the shared secret, handed out some other way.
  * @param selfId this peer's stable identity; defaults to a fresh random one per loom.
  * @param policy inbound delivery policy for each woven seam.
- * @param weaveTimeout how long [NwLoom.weave] waits for the first peer before failing.
+ * @param weaveTimeout how long [NwLoom.weave] waits for the first peer before failing, when it waits for one at all:
+ *   see [weaveReturns].
  * @param wovenPathGrace how long a connection is kept once this computer has lost the address it runs on. It
  *   works again if the address comes back in time.
  * @param weaveReturns when [NwLoom.weave] returns: once it has a peer (default), or at once, alone, with a seam
