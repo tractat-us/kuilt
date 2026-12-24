@@ -162,7 +162,13 @@ class SignedRosterCopyTest {
             return s.names(peer)
         }
         // A fresh peer per row, so one row taken cannot make a later row read as taken.
-        suspend fun genuine(peer: String) = forgedCopy(PeerId(peer)).copy(displayName = peer).rosteredBy(hostDevice, roomId.value)
+        suspend fun genuine(peer: String) =
+            forgedCopy(PeerId(peer)).copy(displayName = peer, deviceId = "device-$peer").rosteredBy(hostDevice, roomId.value)
+        // A device the host let back in on its pass, named with the id it held before, or with none
+        // when the host has forgotten it.
+        suspend fun genuineReturn(peer: String, previous: String? = "old-$peer") =
+            forgedCopy(PeerId(peer)).copy(displayName = peer, returnKind = ReturnKind.Returning, previousPeerId = previous)
+                .rosteredBy(hostDevice, roomId.value)
         val signedEntry = assertNotNull(genuine("carol").rosterEntry)
 
         val directSignature = taken(mallory, forgedCopy(mallory).copy(rosterEntry = admitted.hostWelcome))
@@ -174,6 +180,12 @@ class SignedRosterCopyTest {
         val renamed = taken(PeerId("m7"), genuine("m7").copy(displayName = "Mallory"))
         val markedReturning = taken(PeerId("m8"), genuine("m8").copy(returnKind = ReturnKind.Returning, previousPeerId = "bob"))
         val swappedPersona = taken(PeerId("m9"), genuine("m9").copy(persona = OTHER_PERSONA))
+        val otherSession = taken(PeerId("m10"), genuine("m10").copy(sessionId = "session-mallory"))
+        val otherDevice = taken(PeerId("m11"), genuine("m11").copy(deviceId = "device-mallory"))
+        val otherPrevious = taken(PeerId("m12"), genuineReturn("m12").copy(previousPeerId = "bob"))
+        // Naming no previous id, so only the mark tells this copy from a plain admission's.
+        val strippedReturn = taken(PeerId("m13"), genuineReturn("m13", previous = null).copy(returnKind = null))
+        val asSignedReturn = taken(PeerId("erin"), genuineReturn("erin"))
         val asSigned = taken(PeerId("carol"), genuine("carol"))
         val burst = taken(PeerId("dave"), genuine("dave").copy(roomId = null, answers = admitted.challenge.joinerNonce))
         assertAll(
@@ -187,6 +199,11 @@ class SignedRosterCopyTest {
             { assertTrue(!renamed, "a real entry renamed is refused") },
             { assertTrue(!markedReturning, "a real entry marked returning is refused") },
             { assertTrue(!swappedPersona, "a real entry with another persona is refused") },
+            { assertTrue(!otherSession, "a real entry with another session id is refused") },
+            { assertTrue(!otherDevice, "a real entry with another device id is refused") },
+            { assertTrue(!otherPrevious, "a real return naming another previous peer id is refused") },
+            { assertTrue(!strippedReturn, "a real return with its mark stripped is refused") },
+            { assertTrue(asSignedReturn, "control: the host's own copy of a return is taken") },
             { assertTrue(asSigned, "control: the host's own copy is taken") },
             { assertTrue(burst, "control: the host's own burst Welcome is taken too") },
         )
