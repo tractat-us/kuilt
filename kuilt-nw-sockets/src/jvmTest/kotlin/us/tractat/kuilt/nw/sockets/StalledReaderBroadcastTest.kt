@@ -65,13 +65,16 @@ class StalledReaderBroadcastTest {
             val cHearsTheClose = async { withTimeoutOrNull(WITHIN) { c.peers.first { a.selfId !in it } } != null }
             val sent = withTimeoutOrNull(WITHIN) { repeat(FRAMES) { a.broadcast(ByteArray(FRAME_BYTES)) } } != null
             cStops.await()
+            val bGotEverything = atB.await()
+            val cDropped = aDropsC.await()
+            val closeHeard = cHearsTheClose.await()
 
             assertAll(
                 { assertEquals(C_READS, cRead, "C should have read $C_READS frames before it stopped: the rig never reached C") },
                 { assertTrue(sent, "A's broadcasts were held up by C for longer than $WITHIN") },
-                { assertTrue(atB.await(), "B did not get all $FRAMES frames within $WITHIN") },
-                { assertTrue(aDropsC.await(), "A never gave up on C within $WITHIN") },
-                { assertTrue(cHearsTheClose.await(), "C never heard its link to A close within $WITHIN") },
+                { assertTrue(bGotEverything, "B did not get all $FRAMES frames within $WITHIN") },
+                { assertTrue(cDropped, "A never gave up on C within $WITHIN") },
+                { assertTrue(closeHeard, "C never heard its link to A close within $WITHIN") },
             )
             listOf(a, b, c).forEach { it.close() }
         }
