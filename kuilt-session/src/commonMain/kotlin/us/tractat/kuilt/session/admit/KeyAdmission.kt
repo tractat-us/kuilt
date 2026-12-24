@@ -498,8 +498,9 @@ internal object KeyAdmission {
 
     /**
      * A member's check of [welcome], a roster copy or bootstrap `Welcome` naming another member of the
-     * room (#4123), against [challenge], the challenge from its host this member answered: the key
-     * the host proved, and the room it named.
+     * room (#4123), against [challenge]: that of the exchange whose direct `Welcome` this member took
+     * from its host, or before it took one, the challenge it answered. The key the host proved there,
+     * and the room it named.
      *
      * The `Welcome` must carry a [HostRosterEntry] that decodes, names that host key and that room, is
      * signed by that key, and signs every field the member writes into its roster entry: the peer id

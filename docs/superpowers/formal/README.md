@@ -332,7 +332,14 @@ Known gaps:
 - A roster entry's freshness. An entry names no time or recipient, so one the host signed while a
   member was seated can be shown again after that member has left, and B7 says nothing against
   that. The rest of the host's word to its members (`Farewell`, `Paused`, `Unpaused`) is unsigned
-  and not modelled.
+  and not modelled (#4426). Stripping a bootstrap Welcome's `answers` is the same class (#4425).
+- A re-Hello. Each `Joiner` session here is a fresh exchange that takes roster entries only under the
+  host key it was welcomed by, which is what the room does (#4123). Nothing ties one joiner's
+  sessions together, though, so the model cannot say that a host key, once taken, is kept. The room
+  keeps none: at a re-Hello, a whole exchange forged under the host's peer id with another key is
+  taken, and that key then signs the roster. Whether a joiner should pin its host's key and room
+  across re-Hellos is an open design question, because a host restarted under the same peer id looks
+  the same on the wire.
 - The joiner's own check of the host key against revocations it holds is not modelled.
 - `DeviceProof` v2's revocation is not modelled; it has BR's shape.
 - Passes (`Grant`) enter only as an opaque value riding beside the Welcome (B6). Their own

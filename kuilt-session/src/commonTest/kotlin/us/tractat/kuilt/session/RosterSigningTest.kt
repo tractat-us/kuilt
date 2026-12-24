@@ -10,6 +10,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withTimeoutOrNull
 import us.tractat.kuilt.core.InMemoryLoom
 import us.tractat.kuilt.core.InMemoryTag
 import us.tractat.kuilt.core.Pattern
@@ -71,6 +72,13 @@ class RosterSigningTest {
         return Rooms(host, carol, bob, carolHeard, joinAs)
     }
 
+    /**
+     * [room]'s first [MembershipEvent.AdmissionFailed], or `null` when none comes within a few signing
+     * budgets of virtual time: an admitted Bob never fails, and a red should say so, not wedge.
+     */
+    private suspend fun refusalOf(room: Room): MembershipEvent.AdmissionFailed? =
+        withTimeoutOrNull(budget * 3) { room.events.filterIsInstance<MembershipEvent.AdmissionFailed>().first() }
+
     private fun List<MembershipEvent>.joinedNames(): List<String> = filterIsInstance<MembershipEvent.Joined>().map { it.member.identity.displayName }
 
     /**
@@ -94,10 +102,10 @@ class RosterSigningTest {
         r.host.roster.first { roster -> roster.any { it.identity.displayName == "Dave" } }
         val bobSeatedWhileDaveWas = r.host.roster.value.any { it.identity.displayName == "Bob" }
         gate.complete(Unit)
-        val failed = r.bob.events.filterIsInstance<MembershipEvent.AdmissionFailed>().first()
-        dave.roster.first { roster -> roster.any { it.identity.displayName == "Carol" } }
+        val failed = refusalOf(r.bob)
+        withTimeoutOrNull(budget) { dave.roster.first { roster -> roster.any { it.identity.displayName == "Carol" } } }
         runCurrent()
-        val code = (failed.reason as? AdmissionFailure.Rejected)?.code
+        val code = (failed?.reason as? AdmissionFailure.Rejected)?.code
         assertAll(
             { assertTrue(bobSeatedWhileDaveWas, "rig: Bob held a seat when Dave's burst was built") },
             { assertEquals(RejectCode.HostFailed, code, "Bob is refused for the host's failure: $failed") },
@@ -119,16 +127,15 @@ class RosterSigningTest {
     @Test
     fun aSignatureLaterThanTheBudgetCountsAsAFailureForEveryone() = runTest {
         val fast = rooms { delay(2.seconds) }
-        fast.bob.roster.first { it.isNotEmpty() }
-        fast.carol.roster.first { roster -> roster.any { it.identity.displayName == "Bob" } }
+        withTimeoutOrNull(budget) { fast.carol.roster.first { roster -> roster.any { it.identity.displayName == "Bob" } } }
         val fastBobOnCarol = fast.carol.roster.value.any { it.identity.displayName == "Bob" }
         fast.leave()
 
         val slow = rooms { delay(budget + 5.seconds) }
-        val failed = slow.bob.events.filterIsInstance<MembershipEvent.AdmissionFailed>().first()
+        val failed = refusalOf(slow.bob)
         delay(budget)
         runCurrent()
-        val code = (failed.reason as? AdmissionFailure.Rejected)?.code
+        val code = (failed?.reason as? AdmissionFailure.Rejected)?.code
         assertAll(
             { assertTrue(fastBobOnCarol, "control: a signature inside the budget names Bob to Carol") },
             { assertEquals(RejectCode.HostFailed, code, "a late signature refuses Bob: $failed") },
