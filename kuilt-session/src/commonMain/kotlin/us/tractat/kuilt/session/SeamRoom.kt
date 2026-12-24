@@ -8,6 +8,7 @@ import kotlinx.atomicfu.locks.reentrantLock
 import kotlinx.atomicfu.locks.withLock
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.ExperimentalForInheritanceCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
@@ -1650,6 +1651,7 @@ internal class SeamRoom(
      */
     private val channelIncoming = MutableSharedFlow<Swatch>(extraBufferCapacity = 256)
 
+    /** The room's loops, made by [start] and cancelled by [leave]. Guarded by [lock]. */
     private var loopJobs: List<Job> = emptyList()
 
     /**
@@ -1946,9 +1948,6 @@ internal class SeamRoom(
     // ── Lifecycle ─────────────────────────────────────────────────────────────
 
     internal fun start() {
-        // Before anything is sent, and before [start] returns: the host's lobby sends `Commit` next, and a
-        // joiner's main loop its Hello. What they invite must find this room open (#4331, #4334).
-        reader.openRoom(onFailure = ::readerFailed, room = ::receive)
         // No fan-out writer is launched here any more (#2048): both queues are keyed by [PeerId], so
         // a lane and its writer are created together, under [lock], by the first enqueue for that
         // recipient ([admitLaneFor] / [relayLaneFor]). The #1781 ordering guarantee does not depend on
@@ -1962,18 +1961,34 @@ internal class SeamRoom(
         // exactly what the per-call `scope.launch`es this queue replaced did, since [leave] never
         // cancelled those either. (Only *may*: see the close site in [leave].) Otherwise they die
         // with [scope], or with their recipient — see [discardLanes].
-        val jobs = mutableListOf(
-            scope.launch { runMainLoop() },
-            scope.launch { runTornWatcher() },
-            scope.launch { runDetectorRouteWatcher() },
+        //
+        // The loops are made LAZY and handed to [leave] under [lock] before the reader can tell this room
+        // anything (#4340). A reader that has failed tells the room as it opens, and one on another thread
+        // can fail at any moment after: either ends the room through [leave], which cancels what
+        // [loopJobs] holds, and a cancelled lazy job never starts. A room that is closed already starts none.
+        val jobs = buildList {
+            add(scope.launch(start = CoroutineStart.LAZY) { runMainLoop() })
+            add(scope.launch(start = CoroutineStart.LAZY) { runTornWatcher() })
+            add(scope.launch(start = CoroutineStart.LAZY) { runDetectorRouteWatcher() })
             // Deliberately outside every role gate: self-reachability is a fact about this peer's
             // own end of the fabric, so a host needs it exactly as much as a joiner does.
-            scope.launch { localFabricLoop() },
-        )
-        if (reconnectController != null) {
-            jobs += scope.launch { runReconnectEventLoop(reconnectController) }
+            add(scope.launch(start = CoroutineStart.LAZY) { localFabricLoop() })
+            if (reconnectController != null) {
+                add(scope.launch(start = CoroutineStart.LAZY) { runReconnectEventLoop(reconnectController) })
+            }
         }
-        loopJobs = jobs
+        val alreadyClosed = lock.withLock {
+            loopJobs = jobs
+            closed
+        }
+        if (alreadyClosed) {
+            jobs.forEach { it.cancel() }
+            return
+        }
+        // Before anything is sent, and before [start] returns: the host's lobby sends `Commit` next, and a
+        // joiner's main loop its Hello. What they invite must find this room open (#4331, #4334).
+        reader.openRoom(onFailure = ::readerFailed, room = ::receive)
+        jobs.forEach { it.start() }
     }
 
     // ── Local fabric: this peer's own reachability, as a level plus edges ──────
