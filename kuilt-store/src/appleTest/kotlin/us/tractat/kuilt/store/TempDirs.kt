@@ -3,18 +3,19 @@
 package us.tractat.kuilt.store
 
 import platform.Foundation.NSFileManager
-import platform.Foundation.NSTemporaryDirectory
+import us.tractat.kuilt.test.testTemporaryDirectory
 
 /**
- * A path under `NSTemporaryDirectory()` that nothing else in this run uses, and that nothing left
+ * A path under [testTemporaryDirectory] that nothing else in this run uses, and that nothing left
  * behind by a *previous* run occupies either.
  *
  * Both halves matter. The counter is what keeps two stores alive inside one test apart — the
  * conformance suite's `twoFreshStoresDoNotShareState` holds two at once and asserts they share
  * nothing, which a reused path would make false by construction. Removing whatever is already there
- * is what keeps a fresh store fresh across runs: `NSTemporaryDirectory()` outlives the process, so a
- * name derived from a counter alone comes back on the next run holding the last run's files, and
- * every absence assertion in either suite would then be checking yesterday's state.
+ * is what keeps a fresh store fresh across runs: a test binary run outside Gradle gets
+ * `NSTemporaryDirectory()`, which outlives the process, so a name derived from a counter alone
+ * comes back on the next run holding the last run's files, and every absence assertion in either
+ * suite would then be checking yesterday's state.
  *
  * A counter rather than a random name, because a test's randomness is a dependency like any other and
  * an unseeded one here would make a failure unreproducible.
@@ -25,7 +26,7 @@ import platform.Foundation.NSTemporaryDirectory
  * counter would hand the two classes overlapping directory names.
  */
 internal fun freshTempPath(prefix: String): String {
-    val path = NSTemporaryDirectory() + "$prefix-${nextTempId++}"
+    val path = testTemporaryDirectory() + "$prefix-${nextTempId++}"
     NSFileManager.defaultManager.removeItemAtPath(path, error = null)
     return path
 }

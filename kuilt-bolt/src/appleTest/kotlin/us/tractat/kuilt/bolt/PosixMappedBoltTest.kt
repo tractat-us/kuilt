@@ -13,7 +13,6 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.io.Buffer
 import kotlinx.io.readByteArray
 import platform.Foundation.NSFileManager
-import platform.Foundation.NSTemporaryDirectory
 import platform.posix.O_CREAT
 import platform.posix.O_EXCL
 import platform.posix.O_RDWR
@@ -29,6 +28,7 @@ import us.tractat.kuilt.crdt.ReplicaId
 import us.tractat.kuilt.crdt.RgaOp
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import us.tractat.kuilt.test.assertAll
+import us.tractat.kuilt.test.testTemporaryDirectory
 import kotlin.random.Random
 import kotlin.test.AfterTest
 import kotlin.test.Test
@@ -257,7 +257,7 @@ class PosixMappedBoltTest {
      */
     @Test
     fun anUnusableDirectoryNamesItsErrnoAndRefusesTheAppend() = runTest(timeout = TEST_WEDGE_BACKSTOP) {
-        // Inside a tracked directory rather than loose in NSTemporaryDirectory(), so the @AfterTest
+        // Inside a tracked directory rather than loose in testTemporaryDirectory(), so the @AfterTest
         // sweep reaches it. Loose, it accumulated one zero-byte file per run forever — the same
         // unbounded growth the archive cleanup fixed, on the one path that cleanup did not cover.
         val enclosing = boltTestDirectory()
@@ -717,7 +717,7 @@ class PosixMappedBoltTest {
 }
 
 /**
- * A fresh, empty directory under `NSTemporaryDirectory()`, so no test shares an archive with another.
+ * A fresh, empty directory under [testTemporaryDirectory], so no test shares an archive with another.
  *
  * Every path handed out is remembered so [removeBoltTestDirectories] can delete exactly those and
  * nothing else. A mapped archive pre-allocates its segments eagerly, so a suite that leaves them
@@ -725,7 +725,7 @@ class PosixMappedBoltTest {
  * simulator keeps its temporary directory across runs.
  */
 internal fun boltTestDirectory(): String {
-    val directory = NSTemporaryDirectory() + "kuilt-bolt-test-${Random.nextLong()}/"
+    val directory = testTemporaryDirectory() + "kuilt-bolt-test-${Random.nextLong()}/"
     createdBoltTestDirectories += directory
     return directory
 }
@@ -734,7 +734,7 @@ internal fun boltTestDirectory(): String {
  * Delete the directories [boltTestDirectory] handed out, and forget them.
  *
  * **Only those paths — never a pattern sweep of the shared temporary directory.** Concurrent
- * sessions run against this repo, and a glob over `NSTemporaryDirectory()` cannot tell this run's
+ * sessions run against this repo, and a glob over the temporary directory cannot tell this run's
  * archives from a sibling worker's live ones.
  */
 internal fun removeBoltTestDirectories() {

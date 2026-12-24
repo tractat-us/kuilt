@@ -121,8 +121,8 @@ androidComponents {
 // make `kuilt-*` folders with `createTempDirectory` and never delete them: one Mac collected about
 // 41,000 in three weeks. Pointing the property here, in one place, means no test needs cleanup code,
 // and a crashed run's leftovers last only until the next run. `Test` covers `jvmTest` and AGP's
-// `testDebugUnitTest`; the Kotlin/Native and wasm test tasks are not `Test` tasks and are left alone
-// (see #4347 for why `TMPDIR` cannot move `NSTemporaryDirectory()`).
+// `testDebugUnitTest`. The Kotlin/Native test tasks are not `Test` tasks and get the next block; the
+// wasm ones are left alone.
 //
 // The folder is an absolute path, so it travels through an argument provider whose only property is
 // `@Internal`: as a `systemProperty` or `jvmArgs` entry it would be an `@Input`, and two checkouts

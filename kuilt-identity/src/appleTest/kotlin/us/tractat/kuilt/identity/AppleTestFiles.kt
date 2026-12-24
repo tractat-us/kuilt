@@ -7,7 +7,6 @@ import kotlinx.cinterop.convert
 import kotlinx.cinterop.usePinned
 import platform.Foundation.NSData
 import platform.Foundation.NSFileManager
-import platform.Foundation.NSTemporaryDirectory
 import platform.Foundation.NSUUID
 import platform.Foundation.create
 import platform.posix.F_OK
@@ -19,10 +18,11 @@ import platform.posix.memcpy
 import us.tractat.kuilt.conformance.DeviceKeyStoreFixture
 import us.tractat.kuilt.store.NSFileManagerDurableStore
 import us.tractat.kuilt.store.StoreKey
+import us.tractat.kuilt.test.testTemporaryDirectory
 
-/** A new, empty directory under the temporary directory, named [prefix] plus a fresh UUID. */
+/** A new, empty directory under [testTemporaryDirectory], named [prefix] plus a fresh UUID. */
 internal fun freshDirectory(prefix: String): String {
-    val path = NSTemporaryDirectory().trimEnd('/') + "/$prefix-${NSUUID().UUIDString}"
+    val path = testTemporaryDirectory() + "$prefix-${NSUUID().UUIDString}"
     check(NSFileManager.defaultManager.createDirectoryAtPath(path, withIntermediateDirectories = true, attributes = null, error = null)) {
         "precondition: could not create $path"
     }
