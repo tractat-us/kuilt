@@ -25,8 +25,6 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers // ALLOW-realDispatcher: real sockets and URLSession, whose delegate needs a queue the test is not blocking
 import kotlinx.coroutines.Runnable
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
@@ -40,6 +38,7 @@ import kotlinx.io.IOException
 import us.tractat.kuilt.core.Loom
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Seam
+import us.tractat.kuilt.test.RealThreadTestScope
 import kotlin.coroutines.CoroutineContext
 import kotlin.test.AfterTest
 import kotlin.test.Test
@@ -62,16 +61,17 @@ import kotlin.time.Duration.Companion.seconds
  */
 class WeaveCancelledOnDarwinTest {
 
-    private val rigScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val rigScope = RealThreadTestScope(Dispatchers.Default)
     private val selector = SelectorManager(Dispatchers.Default)
     private val gate = GatedDispatcher(Dispatchers.Default)
     private val clients = mutableListOf<HttpClient>()
 
     @AfterTest
     fun tearDown() {
-        rigScope.cancel()
+        rigScope.job.cancel()
         clients.forEach { it.close() }
         selector.close()
+        rigScope.assertNoneEscaped()
     }
 
     /**
