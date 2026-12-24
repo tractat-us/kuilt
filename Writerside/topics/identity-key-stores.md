@@ -69,7 +69,7 @@ turn the device into a stranger.
 | iPhone and iPad | Replaced, with a warning | `IllegalStateException`: the Keychain before the first unlock after a restart |
 | Mac | Replaced, with a warning | `IllegalStateException`: a key file that cannot be read |
 | Android | A key that fails its check, or that the Keystore reports invalid, missing or corrupt: replaced, with a warning | `IllegalStateException` while the Keystore says the fault will pass. Any other failure, and every failure below Android 13, also throws and keeps the key, until the Keystore has failed for an hour; then the key is replaced |
-| Browser | A record that is not a non-extractable P-256 pair, or fails its check: replaced, with a warning | `IllegalStateException`: a database upgraded by a newer page, a closing connection, a full disk |
+| Browser | A record that is not a non-extractable P-256 pair, or fails its check: replaced, with a warning | `IllegalStateException`: a database upgraded by a newer page, a closing connection, a full disk, a key the browser cannot decrypt while the key that wraps it is out of reach |
 
 The passes follow the same rule. Damaged ones are dropped, never fatal, and
 ones the store cannot read right now are refused rather than rewritten. A
