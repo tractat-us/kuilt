@@ -22,7 +22,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock as withMutex
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import us.tractat.kuilt.core.CloseReason
 import us.tractat.kuilt.core.DeliveryPolicy
@@ -600,9 +599,10 @@ public class NwLoom @NwInternalApi public constructor(
         // the seam is returned, the caller can never close() it — so we MUST close it here, or its scope
         // (a parentless SupervisorJob, NOT cancelled by the caller) leaks the RedialCoordinator loops,
         // which then dial every discovered endpoint at the backoff ceiling forever (#1513). Two exit paths:
-        //  - timeout: the fabric never wove → close Unreachable and throw NwUnreachableException (NOT the
-        //    raw TimeoutCancellationException, which a runCatchingCancellable caller would mistake for its
-        //    own cancellation and rethrow);
+        //  - timeout: the fabric never wove → close Unreachable and throw NwUnreachableException (NOT a
+        //    TimeoutCancellationException, which a runCatchingCancellable caller would mistake for its own
+        //    cancellation and rethrow). `withTimeoutOrNull` rather than a catch of that type, which would
+        //    take the caller's own shorter `withTimeout` for ours (#4393);
         //  - ANY other throwable — crucially the CALLER cancelling while we await the first peer (the "wait
         //    for a friend" back-out: a user leaving the lobby, a withTimeout wrapper, scope teardown) —
         //    close the seam (under NonCancellable so the in-flight cancellation can't skip the close) and
@@ -610,20 +610,25 @@ public class NwLoom @NwInternalApi public constructor(
         //
         // The listen and the browse sit inside the `try` for the same reason: a caller cancelled at either
         // used to leak only a seam, and now it would also leave that seam holding this loom's one session.
-        try {
+        val settled = try {
             ListenSupervisor(api, seam, seamScope, serviceName, serviceType, selfId).startSeededWithInitialListen()
-            runCatchingCancellable { seam.startRole { startBrowsing(serviceType) } }
-                .onFailure { log.debug { "nw.browse failed serviceType=$serviceType selfId=${selfId.value}" } }
+            browseOnce(session)
             // A loom that weaves alone does not wait: its seam goes on listening and browsing, and peers join it
             // later (#4384). The checks below still run, so a closed loom or a seam already torn is still refused.
-            when (weaveReturns) {
-                NwWeaveReturn.OnFirstPeer -> withTimeout(weaveTimeout) { awaitFirstPeerTornOrClosed(seam) }
-                NwWeaveReturn.AtOnce -> Unit
+            val waited = when (weaveReturns) {
+                NwWeaveReturn.OnFirstPeer -> withTimeoutOrNull(weaveTimeout) { awaitFirstPeerTornOrClosed(seam) } != null
+                NwWeaveReturn.AtOnce -> true
             }
             // A loom closed while this weave waited ends it here, promptly and with the close's reason; the
             // arm below discards the seam. Checked even when a peer also arrived: a closed loom returns no seam.
             if (isClosed()) refuseClosed()
-        } catch (_: TimeoutCancellationException) {
+            waited
+        } catch (e: Throwable) {
+            log.info { "nw.loom.weave-aborted self=${selfId.value} serviceType=$serviceType reason=${e::class.simpleName} → closing seam so redial stops" }
+            discardUnreturnedSeam(seam)
+            throw e
+        }
+        if (!settled) {
             log.info { "nw.loom.weave-timeout self=${selfId.value} serviceType=$serviceType after=$weaveTimeout → Unreachable" }
             // UNCONDITIONALLY, and BEFORE the discard — a failed weave must leave behind the state that
             // explains it, not a bare "timed out". Unconditional because the trigger's "did we see anybody"
@@ -643,10 +648,6 @@ public class NwLoom @NwInternalApi public constructor(
             throw NwUnreachableException(
                 "nw weave timed out: no peer reached for serviceType=$serviceType within $weaveTimeout | $state",
             )
-        } catch (e: Throwable) {
-            log.info { "nw.loom.weave-aborted self=${selfId.value} serviceType=$serviceType reason=${e::class.simpleName} → closing seam so redial stops" }
-            discardUnreturnedSeam(seam)
-            throw e
         }
         // Torn without a timeout: the seam's own byte stream failed, or a repeat caller already holding it closed it.
         (seam.state.value as? SeamState.Torn)?.let { torn ->
@@ -656,6 +657,22 @@ public class NwLoom @NwInternalApi public constructor(
         log.debug { seam.membership.value.let { "nw.loom.wove self=${selfId.value} peers=${it.peers.map { p -> p.value }} state=${it.state}" } }
         session.formed.value = true
         return seam
+    }
+
+    /**
+     * Start browsing. A browse that fails does not end the weave: a peer that finds this one can still dial it.
+     *
+     * [ensureActive] rather than `runCatchingCancellable`, as in [ListenSupervisor]'s `listenOnce`: a binding
+     * that runs a `withTimeout` of its own throws a [TimeoutCancellationException] here without cancelling this
+     * caller, and rethrown out of [weave] it would pass for the caller's cancellation (#4393).
+     */
+    private suspend fun browseOnce(session: Formation) {
+        try {
+            session.seam.startRole { startBrowsing(serviceType) }
+        } catch (failure: Throwable) {
+            currentCoroutineContext().ensureActive()
+            log.debug(failure) { "nw.browse failed serviceType=$serviceType selfId=${session.selfId.value}" }
+        }
     }
 
     /**
