@@ -68,7 +68,8 @@ private val logger = KotlinLogging.logger("us.tractat.kuilt.gossip.GossipView")
  *
  * @param selfId this peer's id; never selected into the view.
  * @param seam the base multi-peer seam; per-peer detectors send ping/pong through it.
- * @param roster the live full-membership set (includes [selfId]); the view's source of truth.
+ * @param roster the base seam's live roster (includes [selfId]): the whole room on a full mesh,
+ *   only the direct links on a partial one. The view's source of truth.
  * @param rawIncoming a fan-out of the base seam's inbound frames. The owner (e.g.
  *   `GossipSeam`) is the single collector of `seam.incoming` and re-publishes each
  *   [Swatch] here, so the per-peer detectors can subscribe without contending for

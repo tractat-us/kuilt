@@ -36,7 +36,7 @@ import kotlin.time.Instant
 private val logger = KotlinLogging.logger("us.tractat.kuilt.gossip.GossipSeam")
 
 /**
- * A partial-mesh [Seam] over a [base] full-membership seam, exposing **two views
+ * A partial-mesh [Seam] over a [base] seam, exposing **two views
  * of the endpoints** (`docs/gossip-mesh-design.md`):
  *
  * - **active-neighbour view** ([activePeers]) — the ~k peers this node pushes
