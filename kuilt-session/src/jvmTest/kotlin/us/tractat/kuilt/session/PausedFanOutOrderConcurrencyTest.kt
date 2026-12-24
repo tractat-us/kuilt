@@ -7,10 +7,8 @@ import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers // ALLOW-realDispatcher: the probe parks a consumer's event collector INLINE on the room's deciding thread, which needs Dispatchers.Unconfined (resumed in the emitter's frame) and real threads to run the readmission while that thread is parked; a test dispatcher serialises both.
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
@@ -45,6 +43,7 @@ import us.tractat.kuilt.session.partition.JoinerReconnectEvent
 import us.tractat.kuilt.session.partition.ProvenResume
 import us.tractat.kuilt.session.partition.ResumeResult
 import us.tractat.kuilt.session.partition.RoomId
+import us.tractat.kuilt.test.RealThreadTestScope
 import us.tractat.kuilt.test.StageTracker
 import us.tractat.kuilt.test.assertAll
 import us.tractat.kuilt.test.runConcurrencyStress
@@ -160,6 +159,7 @@ class PausedFanOutOrderConcurrencyTest {
         val rig = Rig(RoomDevice.of(fakeKeyStore(0), actAs = ActAs.Device), heartbeat)
         try {
             body(rig)
+            rig.scope.assertNoneEscaped()
         } finally {
             rig.shutdown()
         }
@@ -167,7 +167,7 @@ class PausedFanOutOrderConcurrencyTest {
 
     private class Rig(device: RoomDevice, heartbeat: HeartbeatConfig) {
         private val executor = Executors.newFixedThreadPool(4)
-        val scope = CoroutineScope(SupervisorJob() + executor.asCoroutineDispatcher())
+        val scope = RealThreadTestScope(executor.asCoroutineDispatcher())
         // Bounded: at most a few admit frames are ever in flight here.
         private val inbound = Channel<Swatch>(capacity = 8)
         private val peers = MutableStateFlow(setOf(HOST, MEMBER))

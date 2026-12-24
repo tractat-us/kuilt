@@ -9,10 +9,8 @@ import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
-import kotlinx.coroutines.CoroutineScope
 // ALLOW-realDispatcher: the events collector must run inside the room's own emit, on the room's thread, to act between failAdmission's critical section and its leave without a test hook in production
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
@@ -33,6 +31,7 @@ import us.tractat.kuilt.core.Swatch
 import us.tractat.kuilt.identity.test.fakeKeyStore
 import us.tractat.kuilt.session.admit.AdmitMessage
 import us.tractat.kuilt.session.admit.RejectCode
+import us.tractat.kuilt.test.RealThreadTestScope
 import us.tractat.kuilt.test.assertAll
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -69,8 +68,8 @@ class SupersededAfterAdmissionFailureTest {
 
     private suspend fun probe() {
         Executors.newFixedThreadPool(2).asCoroutineDispatcher().use { dispatcher ->
-            val scope = CoroutineScope(dispatcher + SupervisorJob())
-            val events = CoroutineScope(Dispatchers.Unconfined + SupervisorJob())
+            val scope = RealThreadTestScope(dispatcher)
+            val events = RealThreadTestScope(Dispatchers.Unconfined)
             val seam = HandSeam(self, host)
             try {
                 val room = SeamRoomFactory(InMemoryLoom(), scope, { Clock.System.now() }, fakeKeyStore(1), actAs = { ActAs.Device }, deviceId = { "device-1" })
@@ -122,6 +121,8 @@ class SupersededAfterAdmissionFailureTest {
                     { assertTrue(closed, "the room ended") },
                     { assertEquals(1, terminal.size, "one ending: ${terminal.map { it.describe() }}") },
                     { assertTrue(terminal.singleOrNull() is MembershipEvent.AdmissionFailed, "the admission failure: ${terminal.map { it.describe() }}") },
+                    { scope.assertNoneEscaped() },
+                    { events.assertNoneEscaped() },
                 )
             } finally {
                 events.cancel()

@@ -16,7 +16,6 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
@@ -56,6 +55,7 @@ import us.tractat.kuilt.session.partition.JoinerReconnectEvent
 import us.tractat.kuilt.session.partition.ProvenResume
 import us.tractat.kuilt.session.partition.ResumeResult
 import us.tractat.kuilt.session.partition.RoomId
+import us.tractat.kuilt.test.RealThreadTestScope
 import us.tractat.kuilt.test.StageTracker
 import us.tractat.kuilt.test.assertAll
 import us.tractat.kuilt.test.runConcurrencyStress
@@ -184,6 +184,7 @@ class ProvenRestoreConcurrencyTest {
                         { assertEquals(0, carolLastNotWelcome, "carol's last frame naming bob is his Welcome: $failures") },
                         { assertTrue(expiryFirst > 0, "the expiry's section ran first in some round") },
                         { assertTrue(proofFirst + expiryBetweenProofSections > 0, "the Proof's release ran first in some round") },
+                        { rig.scope.assertNoneEscaped() },
                     )
                 } finally {
                     rig.close()
@@ -280,6 +281,7 @@ class ProvenRestoreConcurrencyTest {
                         { assertEquals(0, notSeated, "bob is seated after every round: $failures") },
                         { assertTrue(healFirst > 0, "the heal ran first in some round") },
                         { assertTrue(releaseFirst > 0, "the release ran first in some round") },
+                        { rig.scope.assertNoneEscaped() },
                     )
                 } finally {
                     rig.close()
@@ -380,6 +382,7 @@ class ProvenRestoreConcurrencyTest {
                         { assertEquals(0, carolLastNotWelcome, "carol's last frame naming a readmitted bob is his Welcome: $failures") },
                         { assertTrue(releaseFirst > 0, "the release ran first in some round") },
                         { assertTrue(lossFirst > 0, "the loss ran first in some round") },
+                        { rig.scope.assertNoneEscaped() },
                     )
                 } finally {
                     rig.close()
@@ -473,6 +476,7 @@ class ProvenRestoreConcurrencyTest {
                         { assertEquals(0, carolWrongLast, "carol last heard Farewell(old) and Welcome(new): $failures") },
                         { assertTrue(expiryFirst > 0, "the expiry's section ran first in some round") },
                         { assertTrue(proofFirst > 0, "the Proof's release ran first in some round") },
+                        { rig.scope.assertNoneEscaped() },
                     )
                 } finally {
                     rig.close()
@@ -586,6 +590,7 @@ class ProvenRestoreConcurrencyTest {
                         { assertEquals(0, carolMisordered, "carol hears the outcome in order: $failures") },
                         { assertTrue(healFirst > 0, "the heal ran first in some round") },
                         { assertTrue(supersedeFirst > 0, "the supersession ran first in some round") },
+                        { rig.scope.assertNoneEscaped() },
                     )
                 } finally {
                     rig.close()
@@ -705,6 +710,7 @@ class ProvenRestoreConcurrencyTest {
                         { assertEquals(0, twoAsks, "one exchange asks about the seat: $failures") },
                         { assertTrue(lowerIdWon > 0, "the lower id took the seat over in some round") },
                         { assertTrue(higherIdWon > 0, "the higher id took the seat over in some round") },
+                        { rig.scope.assertNoneEscaped() },
                     )
                 } finally {
                     rig.close()
@@ -858,6 +864,7 @@ class ProvenRestoreConcurrencyTest {
                         { assertTrue(newWon > 0, "the new id took the seat over first in some round") },
                         { assertTrue(toldAtProof > 0, "in some round the old exchange was challenged before the takeover, and told at its proof") },
                         { assertTrue(slowChallenged > 0, "in some round the host's late challenge reached the old exchange and was answered") },
+                        { rig.scope.assertNoneEscaped() },
                     )
                 } finally {
                     rig.close()
@@ -948,6 +955,7 @@ class ProvenRestoreConcurrencyTest {
                         { assertEquals(STALE_WELCOME_ROUNDS, completed, "every round ran: $failures") },
                         { assertEquals(0, settledByStale, "a stale Welcome settles no caller's flight: $failures") },
                         { assertEquals(completed, honest, "the honest Welcome settled every round's call") },
+                        { rig.scope.assertNoneEscaped() },
                     )
                 } finally {
                     rig.close()
@@ -985,7 +993,7 @@ class ProvenRestoreConcurrencyTest {
             Executors.newCachedThreadPool().asCoroutineDispatcher().use { callers ->
             Executors.newFixedThreadPool(2).asCoroutineDispatcher().use { dispatcher ->
                 val rig = JoinerRig(dispatcher, RoomDevice.of(fakeKeyStore(0), actAs = ActAs.Device))
-                val callerScope = CoroutineScope(SupervisorJob() + callers)
+                val callerScope = RealThreadTestScope(callers)
                 var checkFirst = 0
                 var installFirst = 0
                 var wrongOrdering = 0
@@ -1100,6 +1108,8 @@ class ProvenRestoreConcurrencyTest {
                         { assertEquals(0, inGap, "no caller installs its flight between the check and the take: $failures") },
                         { assertEquals(0, settledByStale, "a stale Reject settles no caller's flight: $failures") },
                         { assertEquals(STALE_REJECT_ROUNDS, honest, "the honest Welcome settled every round's call") },
+                        { rig.scope.assertNoneEscaped() },
+                        { callerScope.assertNoneEscaped() },
                     )
                 } finally {
                     rig.room.rejectCheckedForTest = null
@@ -1129,7 +1139,7 @@ class ProvenRestoreConcurrencyTest {
      * collector has finished handling, and [proofCount] the Proofs the joiner sent.
      */
     private class JoinerRig(dispatcher: CoroutineDispatcher, device: RoomDevice) {
-        val scope = CoroutineScope(SupervisorJob() + dispatcher)
+        val scope = RealThreadTestScope(dispatcher)
         // Bounded, as every Swatch delivery channel is (forbidUnboundedSwatchDelivery): a round sends a few frames.
         val inbound = Channel<Swatch>(capacity = 64)
         val framesHandled = MutableStateFlow(0)
@@ -1256,7 +1266,7 @@ class ProvenRestoreConcurrencyTest {
         /** How long a detector waits on a partitioned peer before its `PeerLost`. */
         detectorWindow: Duration = 100_000.hours,
     ) {
-        val scope = CoroutineScope(SupervisorJob() + dispatcher)
+        val scope = RealThreadTestScope(dispatcher)
         val peers = MutableStateFlow(setOf(host, bob, carol))
         // Bounded, as every Swatch delivery channel is (forbidUnboundedSwatchDelivery): a round sends a few frames.
         val inbound = Channel<Swatch>(capacity = 64)

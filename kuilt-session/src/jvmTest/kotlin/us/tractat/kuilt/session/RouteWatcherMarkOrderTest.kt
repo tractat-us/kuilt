@@ -5,8 +5,6 @@ package us.tractat.kuilt.session
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
@@ -26,6 +24,7 @@ import us.tractat.kuilt.identity.test.fakePersonaCache
 import us.tractat.kuilt.session.admit.AdmissionPolicy
 import us.tractat.kuilt.session.admit.AdmitMessage
 import us.tractat.kuilt.session.admit.HostAdmission
+import us.tractat.kuilt.test.RealThreadTestScope
 import us.tractat.kuilt.test.FakeSeam
 import us.tractat.kuilt.test.assertAll
 import kotlin.test.Test
@@ -64,7 +63,7 @@ class RouteWatcherMarkOrderTest {
 
     private suspend fun probe() {
         Executors.newFixedThreadPool(2).asCoroutineDispatcher().use { dispatcher ->
-            val scope = CoroutineScope(dispatcher + SupervisorJob())
+            val scope = RealThreadTestScope(dispatcher)
             val fake = FakeSeam(selfId = hostId, initialPeers = setOf(hostId, bob))
             val seam = BlockingReadSeam(fake, without = bob)
             try {
@@ -99,6 +98,7 @@ class RouteWatcherMarkOrderTest {
                     { assertTrue(stillHeld, "rig: the watcher was still held when the challenge went out") },
                     { assertTrue(actedBeforeProof, "rig: the watcher acted on its read before bob's proof arrived") },
                     { assertTrue(admitted, "bob's proof finds the challenge opened after the watcher's read") },
+                    { scope.assertNoneEscaped() },
                 )
                 room.leave()
             } finally {
