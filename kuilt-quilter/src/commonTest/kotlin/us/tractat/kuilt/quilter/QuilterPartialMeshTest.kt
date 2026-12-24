@@ -272,15 +272,20 @@ class QuilterHubLeafTest {
     @Test
     fun underTheDefaultTopologyALeafLeftOutHearsOnlyByAntiEntropy() = runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
         val runs = SEEDS.map { leafRun(it, topology = { RandomKRegular(it) }, leafLinksLast = false) }
-        println("#4389 hub-leaf default at start: ${runs.count { !it.inView }}/${runs.size} out; $runs")
         assertLeftOutLeafWaitsForRounds(runs)
     }
 
+    /**
+     * The hub's view keeps the neighbours it already holds and has no free slot, so a fifth link
+     * that forms later is never drawn: the leaf is left out under every seed, not one in five.
+     */
     @Test
     fun underTheDefaultTopologyALeafThatLinksLastIsLeftOut() = runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
         val runs = SEEDS.map { leafRun(it, topology = { RandomKRegular(it) }, leafLinksLast = true) }
-        println("#4389 hub-leaf default linked last: ${runs.count { !it.inView }}/${runs.size} out; $runs")
-        assertLeftOutLeafWaitsForRounds(runs)
+        assertAll(
+            { assertTrue(runs.none { it.inView }, "a link that forms after the view is full is never drawn: $runs") },
+            { assertLeftOutLeafWaitsForRounds(runs) },
+        )
     }
 
     private fun assertLeftOutLeafWaitsForRounds(runs: List<LeafRun>) {
@@ -338,10 +343,11 @@ private val HUB_WITH_LEAF = MeshShape(6, (0 until 5).flatMap { i -> (i + 1 until
 private val SEEDS = (0L until 20L).toList()
 
 /**
- * Rounds a left-out leaf may take. Only the hub's own round reaches it, and the hub draws the leaf
- * with probability 1/5 per round, so a miss after 40 rounds is under one in 7,000.
+ * Rounds a left-out leaf may take. Only a round of the hub's that draws the leaf, one in five, can
+ * heal it, and the slowest of the 26 left-out runs measured took 45 rounds, so this is a margin over
+ * a long tail rather than a bound the configuration fixes.
  */
-private const val LEAF_ROUNDS = 40
+private const val LEAF_ROUNDS = 200
 
 private data class LeafRun(val seed: Long, val inView: Boolean, val hubGcPinned: Boolean, val latencyMs: Long?)
 
