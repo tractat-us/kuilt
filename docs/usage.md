@@ -149,7 +149,9 @@ mints a new id sends the new one. The host records it as the member's
 **Host loss is terminal — there is no auto-election.** When a joiner's link to
 the host drops permanently, the room emits `MembershipEvent.HostLost` and
 `broadcast`/`sendTo` become silent no-ops. The room does not promote a new host;
-the consumer decides what to do (tear down, start a new session, etc.).
+the consumer decides what to do (tear down, start a new session, etc.). A room of either role that
+can no longer read its seam ends the same way, with `Left(self, LeaveReason.Error(…))`: treat that as
+terminal too.
 
 **Reconnect/resume.** Keep the existing room after a transport tear. A
 `SeamRoomFactory` joiner says Hello again automatically within the host's reconnect

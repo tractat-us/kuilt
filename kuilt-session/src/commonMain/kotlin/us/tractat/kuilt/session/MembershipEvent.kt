@@ -279,9 +279,10 @@ public sealed interface MembershipEvent {
      *
      * [reason] separates an active host refusal from silence — see [AdmissionFailure].
      *
-     * A refusal and silence are two of the three ways a never-admitted joiner ends. The third is not
-     * this event: a joiner refused because its peer id was superseded under its own key ends
-     * `Left(self, LeaveReason.Superseded(by))` instead ([Left]), and a room ends one way only.
+     * A refusal and silence are two of the four ways a never-admitted joiner ends. The other two are not
+     * this event, and a room ends one way only. A joiner refused because its peer id was superseded
+     * under its own key ends `Left(self, LeaveReason.Superseded(by))` instead ([Left]). One that can no
+     * longer read its seam ends `Left(self, LeaveReason.Error(…))` (#4340), and that is terminal too.
      */
     public data class AdmissionFailed(val reason: AdmissionFailure, val at: Instant) : MembershipEvent
 }
