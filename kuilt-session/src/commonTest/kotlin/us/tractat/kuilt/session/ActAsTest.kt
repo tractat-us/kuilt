@@ -408,4 +408,37 @@ class ActAsTest {
             { assertEquals(0, counting.weaves, "no seam was woven") },
         )
     }
+
+    /**
+     * The lobby reads the provider before it weaves, as [cancellingWhileTheProviderSuspendsWeavesNothing]
+     * pins for `host` and `join`: cancelled while its provider is suspended, `electLobby` ends
+     * cancelled and leaves no seam behind to close.
+     */
+    @Test
+    fun cancellingTheLobbyWhileTheProviderSuspendsWeavesNothing() = runTest {
+        val counting = CountingLoom(InMemoryLoom())
+        var providerCancelled = 0
+        val stuck: suspend () -> ActAs = {
+            try {
+                awaitCancellation()
+            } finally {
+                providerCancelled++
+            }
+        }
+        val lobbying = async {
+            SeamRoomFactory(counting, backgroundScope, clock, fakeKeyStore(94), actAs = stuck, deviceId = { "phone" })
+                .electLobby(Pattern("cancelled-lobby"), priority = 0)
+        }
+        runCurrent()
+        val waiting = !lobbying.isCompleted
+        lobbying.cancel()
+        runCurrent()
+
+        assertAll(
+            { assertTrue(waiting, "rig: the lobby was waiting on the provider when cancelled") },
+            { assertTrue(lobbying.isCancelled, "the lobby ended cancelled") },
+            { assertEquals(1, providerCancelled, "the cancellation reached the suspended provider") },
+            { assertEquals(0, counting.weaves, "no seam was woven") },
+        )
+    }
 }
