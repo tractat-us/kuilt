@@ -22,3 +22,45 @@ spokes (the hosted star). It wraps
 the result as a `GossipSeam : Seam` exposing two views — the active neighbours
 (deltas + GC) and full membership (anti-entropy sampling). See
 `docs/gossip-mesh-design.md`.
+
+## A lobby where not every device links to every other
+
+A hostless nearby lobby is one `Quilter` per device over one `GossipSeam` on a mesh
+where each phone links only to the phones in range of it. That works without any
+setting changed, but one setting decides how quickly a lobby catches up after a
+device walks into range.
+
+**A write on a connected lobby crosses every hop at once.** The relay carries it
+device to device with no timer on the path, so in a line of four, or in two groups
+joined through one phone, the far end has the write as soon as the frames arrive.
+Anti-entropy plays no part.
+
+**A write made while there was no path crosses later, one hop per anti-entropy
+round.** When a bridge phone arrives, or a split heals, the two devices on the new
+link swap whole states at once. No device re-sends a state it merged, so every
+device further away learns the write only from a round, `QuilterConfig`'s
+`antiEntropyInterval`, one minute by default. Measured in the tests that pin this,
+the far end caught up after two or three rounds: two to three minutes at the
+default, four to six seconds at two-second rounds.
+
+**So a lobby sets `antiEntropyInterval` to a few seconds.** A round between
+devices that already agree costs two frames of about a hundred bytes, whatever the
+state's size, so two-second rounds cost each phone about fifty bytes a second.
+
+Nothing else needs setting. Gossip fanout does not matter here: a phone in a nearby
+lobby has fewer direct links than the active view holds, so it relays to all of
+them. The default `deltaTargets` is right too, because `peers` on a partial mesh
+lists direct links only, and those are the devices whose acks a replica waits for.
+
+Two things a lobby should expect rather than fix:
+
+- **A device two hops away is not in `peers`, and a `sendTo` to it fails.**
+  `Quilter`'s ack, resend and whole-state replies to such a device fail with
+  `PeerNotConnected` and leave only a debug log. A delta that arrives behind a gap
+  from a far writer waits for the next round instead of being re-sent.
+- **The first relayed frame from a writer a device has not heard before waits up to
+  `reorderGrace`, two seconds by default,** in case earlier frames are still on the
+  way. Writes after a new link forms can therefore take that long to show.
+
+The tests are `QuilterPartialMeshTest` in `kuilt-quilter`, on the partial-mesh
+harness `inMemoryGossipMeshOf` in `kuilt-gossip-test`.
