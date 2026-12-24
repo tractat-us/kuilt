@@ -4,9 +4,6 @@ import io.ktor.client.plugins.websocket.WebSockets
 import io.ktor.server.testing.testApplication
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.cancel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.first
@@ -17,6 +14,8 @@ import us.tractat.kuilt.cluster.voterMeshOverWebSockets
 import us.tractat.kuilt.raft.Committed
 import us.tractat.kuilt.raft.NodeId
 import us.tractat.kuilt.raft.RaftConfig
+import us.tractat.kuilt.test.RealThreadTestScope
+import us.tractat.kuilt.test.withoutJobOrHandler
 import us.tractat.kuilt.websocket.KtorConnectionSource
 import kotlin.coroutines.ContinuationInterceptor
 import kotlin.random.Random
@@ -96,7 +95,7 @@ class VoterMeshOverSeamsE2ETest {
                 val sourceC = KtorConnectionSource(application, pathC)
 
                 val httpClient = createClient { install(WebSockets) }
-                val serverScope = CoroutineScope(coroutineContext + Job())
+                val serverScope = RealThreadTestScope(coroutineContext.withoutJobOrHandler())
 
                 // ── Form the K_3 inter-server mesh over real loopback WebSockets ────────
                 val mesh = serverScope.voterMeshOverWebSockets(
@@ -142,7 +141,7 @@ class VoterMeshOverSeamsE2ETest {
 
                 // ── Teardown ────────────────────────────────────────────────────────────
                 mesh.close()
-                serverScope.cancel()
+                serverScope.close()
             }
         }
 }

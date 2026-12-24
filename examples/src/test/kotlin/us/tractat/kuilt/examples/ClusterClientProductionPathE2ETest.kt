@@ -4,8 +4,6 @@ import io.ktor.client.plugins.websocket.WebSockets
 import io.ktor.server.testing.testApplication
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.cancel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -26,6 +24,8 @@ import us.tractat.kuilt.raft.RaftConfig
 import us.tractat.kuilt.session.ActAs
 import us.tractat.kuilt.session.admit.AdmissionPolicy
 import us.tractat.kuilt.session.admit.HostAdmission
+import us.tractat.kuilt.test.RealThreadTestScope
+import us.tractat.kuilt.test.withoutJobOrHandler
 import us.tractat.kuilt.websocket.KtorClientLoom
 import us.tractat.kuilt.websocket.KtorRoomHost
 import us.tractat.kuilt.websocket.WebSocketAdvertisement
@@ -121,7 +121,7 @@ class ClusterClientProductionPathE2ETest {
             val clientCommitted = CompletableDeferred<ByteArray>()
 
             coroutineScope {
-                val serverScope = CoroutineScope(coroutineContext + Job())
+                val serverScope = RealThreadTestScope(coroutineContext.withoutJobOrHandler())
                 val cluster = serverScope.serverCluster(
                     host = host,
                     voterIds = listOf(voterId),
@@ -130,7 +130,7 @@ class ClusterClientProductionPathE2ETest {
 
                 serverScope.launch { cluster.start() }
 
-                val clientScope = CoroutineScope(coroutineContext + Job())
+                val clientScope = RealThreadTestScope(coroutineContext.withoutJobOrHandler())
                 val clusterConfig = ClusterConfig(
                     voters = setOf(voterId),
                     learners = setOf(clientNodeId),
@@ -160,9 +160,9 @@ class ClusterClientProductionPathE2ETest {
                 assertContentEquals(command, payload, "client committed payload must match proposed command")
 
                 client.close()
-                clientScope.cancel()
+                clientScope.close()
                 cluster.close()
-                serverScope.cancel()
+                serverScope.close()
             }
         }
 }

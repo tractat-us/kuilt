@@ -3,7 +3,6 @@ package us.tractat.kuilt.examples
 import io.ktor.client.plugins.websocket.WebSockets
 import io.ktor.server.testing.testApplication
 import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.coroutineScope
@@ -26,6 +25,8 @@ import us.tractat.kuilt.session.ActAs
 import us.tractat.kuilt.session.SeamRoomFactory
 import us.tractat.kuilt.session.admit.AdmissionPolicy
 import us.tractat.kuilt.session.admit.HostAdmission
+import us.tractat.kuilt.test.RealThreadTestScope
+import us.tractat.kuilt.test.withoutJobOrHandler
 import us.tractat.kuilt.websocket.KtorClientLoom
 import us.tractat.kuilt.websocket.KtorRoomHost
 import us.tractat.kuilt.websocket.WebSocketAdvertisement
@@ -172,7 +173,7 @@ class RelayRoomTest {
                 // cancellation does not propagate to the outer coroutineScope. Cancelling this
                 // scope terminates room background coroutines (runMainLoop, runPeersWatcher, etc.)
                 // and the node's actor loop, so the outer coroutineScope can complete cleanly.
-                val clientScope = CoroutineScope(coroutineContext + Job())
+                val clientScope = RealThreadTestScope(coroutineContext.withoutJobOrHandler())
                 val clientRoom = SeamRoomFactory.systemClock(
                     loom = clientLoom,
                     scope = clientScope,
@@ -234,7 +235,7 @@ class RelayRoomTest {
                 // Tear down the client: close the node first (sends EngineCommand.Close),
                 // then cancel the client scope which stops all room background coroutines.
                 clientNode.close()
-                clientScope.cancel()
+                clientScope.close()
                 serverJob.cancel()
             }
         }

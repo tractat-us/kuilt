@@ -5,7 +5,6 @@ import io.ktor.server.testing.testApplication
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.coroutineScope
@@ -33,6 +32,8 @@ import us.tractat.kuilt.raft.RaftConfig
 import us.tractat.kuilt.session.ActAs
 import us.tractat.kuilt.session.admit.AdmissionPolicy
 import us.tractat.kuilt.session.admit.HostAdmission
+import us.tractat.kuilt.test.RealThreadTestScope
+import us.tractat.kuilt.test.withoutJobOrHandler
 import us.tractat.kuilt.websocket.KtorClientLoom
 import us.tractat.kuilt.websocket.KtorRoomHost
 import us.tractat.kuilt.websocket.WebSocketAdvertisement
@@ -122,7 +123,7 @@ class ClusterClientMultiClientHardeningE2ETest {
 
             coroutineScope {
                 // ── Server: shared M=3 mesh + two relay hosts ─────────────────────────
-                val serverScope = CoroutineScope(coroutineContext + Job())
+                val serverScope = RealThreadTestScope(coroutineContext.withoutJobOrHandler())
                 val cluster = serverScope.serverCluster(
                     host = hostA,
                     voterIds = listOf(voterA, voterB, voterC),
@@ -142,8 +143,8 @@ class ClusterClientMultiClientHardeningE2ETest {
                     }
                 }
 
-                val relayScopeA = CoroutineScope(coroutineContext + Job())
-                val relayScopeB = CoroutineScope(coroutineContext + Job())
+                val relayScopeA = RealThreadTestScope(coroutineContext.withoutJobOrHandler())
+                val relayScopeB = RealThreadTestScope(coroutineContext.withoutJobOrHandler())
                 relayScopeA.launch { cluster.start() }
                 relayScopeB.launch { cluster.runRelay(hostB) }
 
@@ -156,8 +157,8 @@ class ClusterClientMultiClientHardeningE2ETest {
                     voters = setOf(voterA, voterB, voterC),
                     learners = setOf(clientAlphaId, clientBetaId),
                 )
-                val alphaScope = CoroutineScope(coroutineContext + Job())
-                val betaScope = CoroutineScope(coroutineContext + Job())
+                val alphaScope = RealThreadTestScope(coroutineContext.withoutJobOrHandler())
+                val betaScope = RealThreadTestScope(coroutineContext.withoutJobOrHandler())
                 val clientAlpha: ClusterClient = alphaScope.clusterClient(
                     loom = alphaLoom,
                     clusterEndpoints = ClusterEndpoints(listOf(advA, advB)),
@@ -291,11 +292,12 @@ class ClusterClientMultiClientHardeningE2ETest {
                 // ── Teardown ──────────────────────────────────────────────────────────
                 clientAlpha.close()
                 clientBeta.close()
-                alphaScope.cancel()
-                betaScope.cancel()
+                alphaScope.close()
+                betaScope.close()
                 cluster.close()
-                serverScope.cancel()
-                relayScopeB.cancel()
+                serverScope.close()
+                relayScopeB.close()
+                relayScopeA.close()
             }
         }
 

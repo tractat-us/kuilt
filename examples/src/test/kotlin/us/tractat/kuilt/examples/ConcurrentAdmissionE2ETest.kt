@@ -4,9 +4,7 @@ import io.ktor.client.plugins.websocket.WebSockets
 import io.ktor.server.testing.testApplication
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
-import kotlinx.coroutines.cancel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -30,6 +28,8 @@ import us.tractat.kuilt.raft.RaftConfig
 import us.tractat.kuilt.session.ActAs
 import us.tractat.kuilt.session.admit.AdmissionPolicy
 import us.tractat.kuilt.session.admit.HostAdmission
+import us.tractat.kuilt.test.RealThreadTestScope
+import us.tractat.kuilt.test.withoutJobOrHandler
 import us.tractat.kuilt.websocket.KtorClientLoom
 import us.tractat.kuilt.websocket.KtorRoomHost
 import us.tractat.kuilt.websocket.WebSocketAdvertisement
@@ -90,7 +90,7 @@ class ConcurrentAdmissionE2ETest {
         val host = KtorRoomHost(application, path, serverPeerId, roomPattern, InMemoryDeviceKeyStore(), actAs = { ActAs.Device }, admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), PersonaCache.inMemory(64)))
 
         coroutineScope {
-            val serverScope = CoroutineScope(coroutineContext + Job())
+            val serverScope = RealThreadTestScope(coroutineContext.withoutJobOrHandler())
             val cluster = serverScope.serverCluster(
                 host = host,
                 voterIds = listOf(voterA, voterB, voterC),
@@ -102,8 +102,8 @@ class ConcurrentAdmissionE2ETest {
 
             // Both clients connect concurrently — neither waits for the other to be
             // fully admitted before connecting, so their admissions race.
-            val alphaScope = CoroutineScope(coroutineContext + Job())
-            val betaScope = CoroutineScope(coroutineContext + Job())
+            val alphaScope = RealThreadTestScope(coroutineContext.withoutJobOrHandler())
+            val betaScope = RealThreadTestScope(coroutineContext.withoutJobOrHandler())
 
             val bothVoters = setOf(voterA, voterB, voterC)
             val clientAlpha = alphaScope.clusterClient(
@@ -161,10 +161,10 @@ class ConcurrentAdmissionE2ETest {
 
             clientAlpha.close()
             clientBeta.close()
-            alphaScope.cancel()
-            betaScope.cancel()
+            alphaScope.close()
+            betaScope.close()
             cluster.close()
-            serverScope.cancel()
+            serverScope.close()
         }
     }
 
