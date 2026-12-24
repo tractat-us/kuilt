@@ -710,7 +710,16 @@ class KeyAdmissionTest {
         say(seam, hostId, challengeFor(hello, hostKey))
         assertEquals(1, seam.proofsTo(hostId).size, "rig: the joiner answered the challenge")
 
-        // An intro naming another key than the challenge proved is ignored; the proven one is accepted.
+        // A challenge alone is anyone's to sign, so an intro before the Welcome is ignored (#4429).
+        say(seam, hostId, hostIntro(hostKey.id))
+        assertTrue(room.roster.value.isEmpty(), "an intro ahead of the host's Welcome is ignored")
+        val direct = AdmitMessage.Welcome(
+            assignedPeerId = bob.value, displayName = "Bob", sessionId = bob.value, key = fakeDidKey(1),
+            roomId = ROOM.value, answers = hello.joinerNonce, membership = "membership-1",
+        ).signedBy(hostKey, ROOM.value, ByteArray(Challenge.NONCE_SIZE) { 7 })
+        say(seam, hostId, direct)
+
+        // An intro naming another key than the exchange proved is ignored; the proven one is accepted.
         say(seam, hostId, hostIntro(fakeDidKey(205)))
         assertTrue(room.roster.value.isEmpty(), "an intro naming another key is ignored")
         say(seam, hostId, hostIntro(hostKey.id))

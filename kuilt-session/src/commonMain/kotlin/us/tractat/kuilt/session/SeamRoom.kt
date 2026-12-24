@@ -175,8 +175,9 @@ public typealias JoinerReconnectControllerFactory =
  * (tests, and apps that choose not to be remembered). Every room this factory makes shares it, since
  * they are all the same device. Its key travels in every `Hello` and on every [Member]. A host
  * admits a joiner only once the joiner has signed a proof under that key, so on a host every
- * member's key is verified; on a joiner the host's own entry is verified (the host signed its
- * challenge under that key) and every other member's key is host-asserted (#3211; see [Member]).
+ * member's key is verified; on a joiner the host's own entry is verified (the host signed, under
+ * that key, the exchange whose `Welcome` admitted the joiner) and every other member's key is
+ * host-asserted (#3211, #4429; see [Member]).
  * [host], [join] and [adopt] each read the key from it once, before the room exists, and throw to
  * their caller when the store cannot produce one; a room never reads the store for its key (see
  * [RoomDevice]).
@@ -1807,8 +1808,8 @@ internal class SeamRoom(
     /**
      * **Joiner only.** Each fabric sender whose challenge this joiner verified, and the challenge it
      * answered last from it, whose [Challenge.hostKey] is the key that sender proved. A `Welcome` is
-     * accepted only from a sender here, and a host intro only when it names this key, so the host's
-     * entry on a joiner's roster carries a key the host proved. Guarded by [lock].
+     * accepted only from a sender here. A host intro is checked against [welcomedChallenges] instead,
+     * since a challenge alone is anyone's to sign (#4429). Guarded by [lock].
      *
      * The challenge is also the exchange the direct `Welcome` from that sender must be signed over
      * ([KeyAdmission.checkWelcome], personas Task 5.3), and it names the Hello it answered
@@ -4949,7 +4950,8 @@ internal class SeamRoom(
      * The **first** Welcome this member accepts identifies its host: every Welcome is minted by
      * the host, so that first sender is the host, and it is recorded for [HostLost] detection
      * (#1994). Only a sender whose challenge this joiner verified can send one it accepts, and the
-     * host intro must name the key that challenge proved (#3211). Waiting for the self-introduction shape instead left the host unidentified across
+     * host intro must name the key proved by the exchange whose direct `Welcome` this joiner took
+     * from it (#3211, #4429). Waiting for the self-introduction shape instead left the host unidentified across
      * the whole admit burst — see the comment on the assignment below, which also states what
      * that narrowing costs on a flat loom.
      *
@@ -5098,11 +5100,18 @@ internal class SeamRoom(
 
             // Key-proving gate (#3211): every Welcome comes from the host, and a host has signed a
             // challenge before it sends one. So a Welcome from a sender whose challenge this joiner
-            // has not verified is dropped, whatever its shape, and the host's intro (it names its
-            // sender) must carry the very key that challenge was signed with. This is what makes the
-            // host's own entry on this roster a proven key; every other entry is host-asserted.
-            val provenKey = provenHostKey(sender) ?: return null
-            if (assignedId == sender && welcome.key != provenKey) return null
+            // has not verified is dropped, whatever its shape.
+            //
+            // The host's intro (it names its sender) carries no roster signature, and must carry the
+            // key proved by the exchange whose direct Welcome this joiner last took from the sender
+            // ([welcomedChallenges]), not merely the challenge it answered last: anyone can sign a
+            // challenge for the nonce a Hello sends in the clear, so an intro checked against that
+            // one would let a forger plant the host's entry under its own key ahead of the real
+            // exchange, and the real intro would then be ignored as already known (#4429). The host
+            // sends its intro last in its burst, after the direct Welcome, so an honest intro always
+            // finds that Welcome taken; one that arrives before it is dropped.
+            if (provenHostKey(sender) == null) return null
+            if (assignedId == sender && welcome.key != welcomedChallenges[sender]?.hostKey) return null
 
             // Identify the host from the FIRST Welcome we accept, whatever its shape (#1994).
             //
