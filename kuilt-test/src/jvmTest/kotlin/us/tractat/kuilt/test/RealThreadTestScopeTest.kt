@@ -14,6 +14,7 @@ import java.util.concurrent.Executors
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertIs
 import kotlin.test.assertNull
 import kotlin.test.assertSame
 
@@ -50,14 +51,15 @@ class RealThreadTestScopeTest {
     fun aThrowOnThePoolFailsTheTestThatThrewWhenTheScopeCloses() = onAPool { pool ->
         runTest { }
         val boom = IllegalStateException("thrown on the test's own thread")
-        val closed = assertFailsWith<AssertionError>("the scope's close failed the test that threw") {
+        val closed = thrownBy {
             RealThreadTestScope(pool).use { scope ->
                 runBlocking { scope.launch { throw boom }.join() }
             }
         }
         val next = nextRunTest()
         assertAll(
-            { assertSame(boom, closed.cause, "with the throw as the cause") },
+            { assertIs<AssertionError>(closed, "the scope's close failed the test that threw") },
+            { assertSame(boom, closed?.cause, "with the throw as the cause") },
             { assertNull(next, "and the next runTest saw nothing") },
         )
     }
@@ -73,32 +75,36 @@ class RealThreadTestScopeTest {
                 scope.launch { throw first }.join()
                 scope.launch { throw second }.join()
             }
-            assertFailsWith<AssertionError> { scope.assertNoneEscaped() }
+            thrownBy { scope.assertNoneEscaped() }
         } finally {
             scope.cancel()
         }
         val next = nextRunTest()
         assertAll(
             { assertEquals(listOf<Throwable>(first, second), scope.escaped, "both throws kept, in order") },
-            { assertSame(first, reported.cause, "the first is the cause") },
-            { assertEquals(listOf<Throwable>(second), reported.suppressedExceptions, "the rest ride on it") },
+            { assertIs<AssertionError>(reported, "assertNoneEscaped failed") },
+            { assertSame(first, reported?.cause, "the first is the cause") },
+            { assertEquals(listOf<Throwable>(second), reported?.suppressedExceptions, "the rest ride on it") },
             { assertNull(next, "and the next runTest saw nothing") },
         )
     }
 
     @Test
     fun aBodyThatFailsKeepsItsOwnFailureWithTheEscapesSuppressedOnIt() = onAPool { pool ->
+        runTest { }
         val boom = IllegalStateException("thrown on the test's own thread")
         val body = AssertionError("the body's own failure")
-        val thrown = assertFailsWith<AssertionError> {
+        val thrown = thrownBy {
             RealThreadTestScope(pool).use { scope ->
                 runBlocking { scope.launch { throw boom }.join() }
                 throw body
             }
         }
+        val next = nextRunTest()
         assertAll(
             { assertSame(body, thrown, "the body's failure is what the test reports") },
-            { assertSame(boom, thrown.suppressedExceptions.singleOrNull()?.cause, "with the escape on it") },
+            { assertSame(boom, thrown?.suppressedExceptions?.singleOrNull()?.cause, "with the escape on it") },
+            { assertNull(next, "and the next runTest saw nothing") },
         )
     }
 
@@ -127,8 +133,15 @@ class RealThreadTestScopeTest {
             .use(body)
 
     /** What the next `runTest` threw before running anything, or null. */
-    private fun nextRunTest(): Throwable? = try {
-        runTest { }
+    private fun nextRunTest(): Throwable? = thrownBy { runTest { } }
+
+    /**
+     * What [block] threw, or null. Each arm records its outcomes this way and reads [nextRunTest]
+     * before it asserts anything, so a failed assertion cannot skip the read and leave a leak queued
+     * for the arm that runs after it.
+     */
+    private fun thrownBy(block: () -> Unit): Throwable? = try {
+        block()
         null
     } catch (failure: Throwable) {
         failure
