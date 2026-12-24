@@ -33,10 +33,15 @@ import kotlin.time.Duration.Companion.seconds
 import kotlin.time.measureTime
 
 /**
- * What a browse makes of what the real JmDNS hears. JmDNS runs on loopback, where nobody else is, and is handed
- * the records a peer would send.
+ * What a browse makes of what the real JmDNS hears. JmDNS runs on loopback and is handed the records a peer would
+ * send.
+ *
+ * Loopback is not private: multicast sent there reaches every process on the machine, another worktree's run of
+ * this class included. So each test browses for a [type] of its own, and what another run announces is never what
+ * it listens for.
  */
 class JmdnsHearingTest {
+    private val type = aTypeOfItsOwn()
     private val device = NetworkInterface.getByInetAddress(InetAddress.getLoopbackAddress())
     private val loopback = network(device.name, device.index, "127.0.0.1", prefixLength = 8)
     private val opened = CopyOnWriteArrayList<JmdnsResponder>()
@@ -45,7 +50,7 @@ class JmdnsHearingTest {
     private val current get() = opened.last()
 
     private fun phone(port: Int = 7000, lasting: Int = 120) =
-        Announcement("phone", SERVICE_TYPE, port, listOf("192.168.1.30"), lasting = lasting.seconds)
+        Announcement("phone", type, port, listOf("192.168.1.30"), lasting = lasting.seconds)
 
     /** Never replaced. JmDNS cannot send on macOS's loopback, and would be taken for broken because of it. */
     private fun openForGood(network: LocalNetwork): MdnsResponder {
@@ -60,7 +65,7 @@ class JmdnsHearingTest {
             withTimeout(60.seconds) {
                 val discovery = MdnsDiscovery({ listOf(loopback) }, ::openForGood, Dispatchers.IO)
                 val seen = Channel<PeerSighting>(Channel.UNLIMITED)
-                val browse = launch { discovery.browse(SERVICE_TYPE).collect { seen.send(it) } }
+                val browse = launch { discovery.browse(type).collect { seen.send(it) } }
                 while (opened.isEmpty()) delay(10.milliseconds)
                 delay(200.milliseconds) // until it has been told what to look for
                 coroutineScope { body(seen) }
@@ -102,7 +107,7 @@ class JmdnsHearingTest {
         delay(500.milliseconds)
         withTimeoutSaying("another peer is heard") {
             while (true) {
-                multicastOnLoopback(Announcement("tablet", SERVICE_TYPE, 7002, listOf("192.168.1.31")).everything)
+                multicastOnLoopback(Announcement("tablet", type, 7002, listOf("192.168.1.31")).everything)
                 delay(500.milliseconds)
                 while (true) {
                     val sighting = seen.tryReceive().getOrNull() ?: break
@@ -118,7 +123,7 @@ class JmdnsHearingTest {
         current.dns.takeIn(phone(lasting = 2).everything)
         seen.awaitPort(7000, "it is listed")
         withTimeoutSaying("it is lost") { seen.receiveAsFlow().first { it is PeerSighting.Lost } }
-        current.askAgain(SERVICE_TYPE)
+        current.askAgain(type)
         delay(4.seconds)
         assertEquals(null, seen.tryReceive().getOrNull())
     }
@@ -136,9 +141,23 @@ class JmdnsHearingTest {
         )
     }
 
+    /** Sent for real, as another run sends it. The phone comes after it, so the stranger would be heard first. */
+    @Test
+    fun anotherRunsPeerIsNotHeard() = browsing { seen ->
+        multicastOnLoopback(Announcement("stranger", aTypeOfItsOwn(), 7003, listOf("192.168.1.32")).everything)
+        multicastOnLoopback(phone().everything)
+        val heard = mutableListOf<PeerSighting>()
+        withTimeoutSaying("the rig: what is sent on loopback is heard") {
+            seen.receiveAsFlow().first { heard += it; it is PeerSighting.Found && it.peer.addresses.any { at -> at.port == 7000 } }
+        }
+        delay(HEARING_CHECK * 2)
+        while (true) heard += seen.tryReceive().getOrNull() ?: break
+        assertEquals(listOf("phone"), heard.filterIsInstance<PeerSighting.Found>().map { it.peer.name }.distinct())
+    }
+
     @Test
     fun aNameMayHoldCapitalsAndDots() {
-        assertEquals(listOf("Ann's No. 1"), hearing(Announcement("Ann's No. 1", SERVICE_TYPE, 7000, listOf("192.168.1.30"), id = "ann").everything).map { it.name })
+        assertEquals(listOf("Ann's No. 1"), hearing(Announcement("Ann's No. 1", type, 7000, listOf("192.168.1.30"), id = "ann").everything).map { it.name })
     }
 
     /** Anybody can announce it for somebody else's name. */
@@ -152,15 +171,15 @@ class JmdnsHearingTest {
 
     private fun hearing(records: List<DNSRecord>): List<FoundPeer> = JmdnsResponder(loopback).use { responder ->
         responder.dns.takeIn(records)
-        responder.heard(SERVICE_TYPE)
+        responder.heard(type)
     }
 
     /** Asking about each takes a fifth of a second, and nothing else is done meanwhile, closing included. */
     @Test
     fun hundredsOfMadeUpNamesAreNotAllAskedAboutAtOnce() = JmdnsResponder(loopback).use { responder ->
-        responder.watch(SERVICE_TYPE)
-        responder.dns.takeIn((1..300).map { Announcement("nobody-$it", SERVICE_TYPE, 7000, emptyList()).pointer })
-        val taken = measureTime { responder.askAgain(SERVICE_TYPE) }
+        responder.watch(type)
+        responder.dns.takeIn((1..300).map { Announcement("nobody-$it", type, 7000, emptyList()).pointer })
+        val taken = measureTime { responder.askAgain(type) }
         assertTrue(taken < 20.seconds, "took $taken, and all of them would take a minute")
     }
 
@@ -184,3 +203,6 @@ class JmdnsHearingTest {
         close()
     }
 }
+
+/** A service type for one test, so that nothing another run sends on loopback is of it. */
+internal fun aTypeOfItsOwn(): String = SERVICE_TYPE
