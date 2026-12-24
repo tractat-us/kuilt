@@ -71,11 +71,17 @@ import kotlin.time.Duration.Companion.seconds
  * resume (re-emitting tags after a drop) lives in a separate concern; this [Loom] handles only
  * the server-side re-association.
  *
- * "Same identity" means the same self-asserted [PeerId], not the same authenticated principal. The
- * loom trusts its authenticator's mapping of an id to a link, and [authorizer] never sees a
- * principal, so a connection attested as someone else that announces a live peer's id takes that
- * id over, its unicast traffic included. See [RoomHubSeam] for what that does and does not promise,
- * and what will close it (#3790).
+ * "Same identity" means the same [PeerId] under the same principal. **An id held under one principal
+ * is never taken over under another while its link lives; the same principal may always reconnect**
+ * (#3790). The hold is this loom's, across all its rooms, and starts when the link connects: a link
+ * announcing an id that a live link holds under a different principal joins no room, not even one the
+ * holder has not joined. Nor does it join when it carries no principal at all. It is refused
+ * silently: it stays open, its frames for every room are dropped, and [authorizer] is not asked. Each
+ * frame is judged afresh, so the first one after the holder's last link ends is let in.
+ *
+ * A link lives until its teardown. A half-open one keeps the id from other principals until the
+ * transport notices it is dead, so the [source] should detect that (WebSocket pings do). See
+ * [RoomHubSeam] for what a principal must be for this to serve a returning peer, and why.
  *
  * [join] throws [UnsupportedOperationException] — this is a server-only [Loom].
  *
@@ -155,8 +161,12 @@ public class MuxServerLoom(
 
     private val lock = reentrantLock()
 
-    /** Live connections: peerId → record. Replaced on reconnect; removed when the link tears. */
-    private val connRecords = mutableMapOf<PeerId, ConnRecord>()
+    /**
+     * The live links holding each id, oldest first: every link [claimLocked] let in, until it tears. A
+     * reconnect adds one, since the link it replaces may still be live and still hold the id. The
+     * attested links under one id all carry the same principal. An id with no link has no entry.
+     */
+    private val connRecords = mutableMapOf<PeerId, List<ConnRecord>>()
 
     private val _connectedPeers = MutableStateFlow<Set<PeerId>>(emptySet())
 
@@ -167,9 +177,9 @@ public class MuxServerLoom(
      *
      * Generic loom-level connection observability, independent of any room membership: a peer is in
      * this set as soon as it connects, before it has announced itself into any room. Kept in step
-     * with [connRecords] under [lock] — a reconnect (same [PeerId] over a fresh transport) does not
-     * perturb the set, and a superseded record's later teardown does not spuriously remove a resumed
-     * peer (teardown removes only when the current record still matches).
+     * with [connRecords] under [lock], so a peer with several live links (a reconnect whose old link
+     * has not ended yet) leaves the set only when the last of them tears. A link refused because its id
+     * is held under another principal is not counted, and its teardown removes nobody.
      *
      * A single [MutableStateFlow] read is safe to observe from any collector; per the single-emission
      * contract a downstream that needs to react to appear/disappear collects it once. `:kuilt-cluster`
@@ -193,7 +203,9 @@ public class MuxServerLoom(
     private val launchedJobs = mutableListOf<Job>()
 
     /**
-     * One live connection: the handshaked [rawSeam] plus a cache of per-room [OutboundSender]s
+     * One live connection: the handshaked [rawSeam], the host-verified
+     * [principal] it was admitted with (`null` when it carried no attestation), plus a cache of per-room
+     * [OutboundSender]s
      * so the same handle instance is reused across frames (identity-stable for reconnect-safe
      * deregister).
      *
@@ -202,7 +214,7 @@ public class MuxServerLoom(
      * [readLoop] needs. Outbound framing is the trivial direction — the sender simply prefixes
      * the [NamedFrame] header and broadcasts on [rawSeam] directly.
      */
-    private inner class ConnRecord(val rawSeam: Seam) {
+    private inner class ConnRecord(val rawSeam: Seam, val principal: Principal?) {
         private val senderLock = reentrantLock()
         private val senders = mutableMapOf<String, OutboundSender>()
 
@@ -315,10 +327,12 @@ public class MuxServerLoom(
             rawSeam = seam
             seam.addLink(conn)
             val connPeerId = seam.peers.first { peers -> peers.any { it != selfId } }.first { it != selfId }
-            val record = ConnRecord(seam)
+            // The mesh published the principal with the link, so it is there once the peer is.
+            val record = ConnRecord(seam, seam.attestedPrincipals.value[connPeerId])
             lock.withLock {
-                connRecords[connPeerId] = record
-                _connectedPeers.value = connRecords.keys.toSet()
+                // A link refused the id is read all the same: it is judged again on every frame, and
+                // its Hello, which counts only as its first frame, must not be lost meanwhile.
+                claimLocked(connPeerId, record)
                 registered = true
             }
 
@@ -345,15 +359,26 @@ public class MuxServerLoom(
     }
 
     /**
+     * Whether [record]'s link holds [connPeerId], taking the hold if no live link has it under a
+     * different principal ([holdsAgainst]). A link let in once stays in until its teardown. Caller
+     * holds [lock], so of two links racing for a free id exactly one gets it.
+     */
+    private fun claimLocked(connPeerId: PeerId, record: ConnRecord): Boolean {
+        val holders = connRecords[connPeerId].orEmpty()
+        if (record in holders) return true
+        if (holders.any { it.principal.holdsAgainst(record.principal) }) return false
+        connRecords[connPeerId] = holders + record
+        _connectedPeers.value = connRecords.keys.toSet()
+        return true
+    }
+
+    /**
      * The single collection of one connection's inbound stream. Each frame is demuxed by its
-     * [NamedFrame] name header and pushed into the matching live room (if any). When the seam
+     * [NamedFrame] name header and pushed into the matching live room (if any), unless the link's id is
+     * held under another principal ([claimLocked]): then the frame is dropped here. When the seam
      * tears, the connection is deregistered from every room it joined.
      */
     private suspend fun readLoop(connPeerId: PeerId, record: ConnRecord) {
-        // The host-verified principal for this connection, read from the per-connection mesh that
-        // admitted the link during `admit()` (before this read loop runs) — so it is already
-        // populated. Null when the connection carried no attestation.
-        val principal = (record.rawSeam as? PrincipalRoster)?.attestedPrincipals?.value?.get(connPeerId)
         try {
             // Keep the undispatched prefix inside this teardown guard, but yield before reading
             // buffered frames: synchronous authorizer work must not extend the admitting caller's
@@ -372,8 +397,8 @@ public class MuxServerLoom(
                     return@collect
                 }
                 val name = NamedFrame.decodeName(frame) ?: return@collect
-                val room = lock.withLock { rooms[name] } ?: return@collect
-                room.deliver(connPeerId, NamedFrame.strip(frame), record.senderFor(name), principal)
+                val room = lock.withLock { if (claimLocked(connPeerId, record)) rooms[name] else null } ?: return@collect
+                room.deliver(connPeerId, NamedFrame.strip(frame), record.senderFor(name), record.principal)
             }
         } finally {
             teardownConnection(connPeerId, record)
@@ -392,7 +417,10 @@ public class MuxServerLoom(
         runCatchingCancellable { record.rawSeam.close() }
     }
 
-    /** Deregister [record] from every room it joined and drop it from [connRecords] (if still current). */
+    /**
+     * Deregister [record] from every room it joined, then give up its hold on the id. In that order, so
+     * the next holder never finds a room still registered to this link.
+     */
     private fun teardownConnection(connPeerId: PeerId, record: ConnRecord) {
         val (snapshot, knownSenders) = lock.withLock {
             rooms.toMap() to record.knownSenders()
@@ -401,10 +429,9 @@ public class MuxServerLoom(
             snapshot[channelName]?.deregister(connPeerId, sender)
         }
         lock.withLock {
-            if (connRecords[connPeerId] === record) {
-                connRecords.remove(connPeerId)
-                _connectedPeers.value = connRecords.keys.toSet()
-            }
+            val remaining = connRecords[connPeerId].orEmpty() - record
+            if (remaining.isEmpty()) connRecords.remove(connPeerId) else connRecords[connPeerId] = remaining
+            _connectedPeers.value = connRecords.keys.toSet()
         }
     }
 

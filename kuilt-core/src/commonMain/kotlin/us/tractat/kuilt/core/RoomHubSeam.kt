@@ -36,6 +36,13 @@ internal fun interface OutboundSender {
     val wire: SpokeWire get() = SpokeWire.Legacy
 }
 
+/**
+ * Whether an id whose live link was attested as this principal is held against a link attested as
+ * [claimant]: against every other principal and against none, and never against the same one. An
+ * unattested holder (`null`) holds it against nobody.
+ */
+internal fun Principal?.holdsAgainst(claimant: Principal?): Boolean = this != null && this != claimant
+
 /** What a hub can tell one spoke's link about a room, beyond the room's frames (protocol 16). */
 internal sealed interface SpokeWire {
     /**
@@ -87,40 +94,32 @@ internal sealed interface SpokeWire {
  * stale entry; the stale connection's later [deregister] is a no-op because its [OutboundSender]
  * is no longer the registered one — the resumed membership survives the old connection's teardown.
  *
- * The one replacement that is **refused** is an unattested link claiming an id whose live link the
- * host verified (#2357) — a peer id is self-asserted and public, so without that guard anyone could
- * take both the roster entry and the unicast route of a verified peer, presenting no credential.
- * See [principals]. Attested → attested replacement is unaffected, and so is a deployment that
- * attests nothing at all.
+ * ## An id held under one principal
  *
- * ## What an attested principal does and does not promise
+ * **An id held under one principal is never taken over under another while its link lives; the same
+ * principal may always reconnect** (#2357, #3790). A peer id is self-asserted and public, so without
+ * this anyone who can open a link could take a verified peer's roster entry and unicast route. A link
+ * attested as a different principal, or as none, is refused while the holder's link is registered.
+ * Both halves are refused together: the roster entry and the sender.
  *
- * **A hub trusts its authenticator's mapping of a peer id to a link, and nothing more** (#3790). A
- * peer id is self-asserted and public, and the hub maps it to whichever attested link last announced
- * it. So a link authenticated as one principal can take over an id a link authenticated as another
- * principal holds: it announces the id and sends one frame. From then on [peers] reads the same,
- * [attestedPrincipals] names the newcomer's principal, and [sendTo] for that id reaches the
- * newcomer's link, a room's `Welcome` included.
+ * - **"Its link lives" means registered here**: from the frame that registered the link until
+ *   [deregister]. The hub cannot tell a dead link it has not noticed from a quiet one, so an id stays
+ *   held until the transport reports the drop. That wait falls only on a *different* principal.
+ * - **The same principal replaces its own link on its first frame**, noticed dead or not. So a
+ *   principal must be stable across a peer's reconnects: one naming a session or a token, not an
+ *   account or a device, locks a returning peer out until its old link is noticed dead.
+ * - **A refusal is silent**, as an authorizer denial is. The link stays open, its frame is dropped,
+ *   and its next frame is judged afresh, so the frame after the holder's link ends may register it.
+ * - **An unattested link holds nothing against an attested one**, which replaces it. Two unattested
+ *   links replace each other, so a hub that attests nothing is unaffected.
  *
- * So read [attestedPrincipals] as *who the link this id reaches now was authenticated as*. It does
- * not say the id belongs to that principal. Nor does it say who sent a frame you read from
- * [incoming]: the roster moves when [deliver] takes a frame, and you read that frame later, off a
- * spool, so a roster read made as you read a frame can already describe a link that announced the
- * id after that frame was sent.
+ * The first principal to announce a free id holds it. The hub does not know whose id it "should" be.
+ * So [attestedPrincipals] says who the link this id reaches now was authenticated as, and not that
+ * the id belongs to that principal. A frame you read from [incoming] was delivered earlier, off a
+ * spool: if its link has ended since, the roster may already name the id's next holder (#3808).
  *
- * The room layer narrows this and cannot close it. `SeamRoom` captures an id's principal when it
- * takes a joiner's Hello and ends the exchange if the id's principal later changes (#3773). It cannot
- * see a takeover that landed before it took the Hello. Ada's Hello is spooled, Mallory's link takes
- * the id, and the room captures Mallory's principal beside Ada's Hello. If Mallory's link sends again
- * after Ada's next frame, every later check agrees with that capture, and the request a host's
- * policy sees carries Ada's proven key beside Mallory's principal.
- *
- * Peer ids bound to a device key (#3781) do not close it here. They are a `LinkAdmission`, which a
- * `Mesh` hub runs on each link, so a `Mesh` hub can refuse a link announcing an id under another
- * key. This seam has no admission hook that sees a link's principal: its [authorizer] sees a peer
- * id and a channel name, never a principal. So on this seam the gap stays open under #3790. A hub
- * that stamps each delivered frame with the principal of the link that delivered it (#3808)
- * narrows it, since a reader then gets a frame's own principal rather than a roster read.
+ * This is a hub's rule. A `Mesh` keeps one link per id, chosen by a tiebreak both ends must agree on,
+ * so it cannot refuse on what one end alone knows (#2387). Its defence is a `LinkAdmission`.
  *
  * ## Thread safety
  *
@@ -220,9 +219,9 @@ public class RoomHubSeam internal constructor(
      * A peer that has **never** been admitted with an attestation is absent from the map — never a
      * `null`-valued entry.
      *
-     * **Presence here is what makes an id defended (#2357).** An entry means the host verified this
-     * peer on a link that is still live, and [deliver] will refuse to let a link it verified as
-     * nothing take that id over — so this map and [registered] cannot come to describe different
+     * **Presence here is what makes an id defended (#2357, #3790).** An entry means the host verified
+     * this peer on a link that is still live, and [deliver] refuses the id to a link attested as
+     * anyone else, or as nobody — so this map and [registered] cannot come to describe different
      * connections for one peer. It follows that the two agree on more than their key sets: whatever
      * [attestedPrincipals] reports for a peer is a verification of the connection [sendTo] reaches.
      *
@@ -305,11 +304,10 @@ public class RoomHubSeam internal constructor(
      * before the room ever sees a frame). It is recorded in [attestedPrincipals] at registration; a
      * `null` principal leaves a first-time peer unattested (absent from the roster).
      *
-     * A reconnect (same [connPeerId], fresh [sender]) re-registers and an attested one refreshes the
-     * entry, whichever principal it is attested as: a different principal takes the id over, as the
-     * class KDoc says (#3790) — **unless** the id is already attested and this link is not, which is refused outright
-     * and structurally, exactly as an authorizer rejection is (#2357; see [principals] and
-     * [refusesLocked]). A deployment that attests nothing never meets that guard.
+     * A reconnect (same [connPeerId], fresh [sender]) re-registers when it carries the same principal,
+     * or when the id was held unattested. While an attested link holds the id, a link attested as
+     * another principal or as none is refused structurally, exactly as an authorizer rejection is; see
+     * [refusesLocked]. A deployment that attests nothing never meets that guard.
      *
      * Suspends only outside the lock (authorizer + spool delivery). Thread-safe.
      */
@@ -336,10 +334,7 @@ public class RoomHubSeam internal constructor(
                 registered[connPeerId] = sender
                 _peers.update { it + connPeerId }
                 // With the guard in [refusesLocked], a `null` principal here means this id has no
-                // attestation to erase, so the old `principals.remove(connPeerId)` could only ever be
-                // a no-op — writing it would suggest a forgetting that can no longer happen. Attested →
-                // attested supersession is deliberately untouched (and still mandated by
-                // `PrincipalAttestationConformanceSuite.rosterUpdatesPrincipalOnReconnect`).
+                // attestation to erase, and a non-null one either adds an entry or rewrites the same.
                 //
                 // The republication stays UNCONDITIONAL: `deliver`'s contract is that the roster has
                 // decided about this peer by the time it returns, and a harness may be awaiting the
@@ -369,14 +364,14 @@ public class RoomHubSeam internal constructor(
         // still reads non-terminal. Reading `state` here would admit exactly the registration this
         // guard exists to reject.
         if (closed) return true
-        // THE DISPOSSESSION GUARD (#2357). A link the host verified as NOTHING may not take
-        // over a peer id the host has already verified on a link that is still live.
+        // THE DISPOSSESSION GUARD (#2357, #3790). An id the host verified on a link that is still
+        // live goes to no link attested as anyone else, or as nobody.
         //
         // Everything an attacker needs is the peer id, and that is not a secret — it is the
         // self-asserted preamble field every peer broadcasts. Dial a second connection
         // alongside the victim's (hers is never torn), announce her id, send one frame, and
-        // before this guard you took both halves of her identity: `principals` dropped her
-        // entry and `registered` became your sender, so `sendTo(her, …)` delivered to you.
+        // before this guard you took both halves of her identity: `principals` stopped naming
+        // her and `registered` became your sender, so `sendTo(her, …)` delivered to you.
         // `authorizer` cannot stop it — [RoomAuthorizer.authorize] never receives a
         // [Principal], so the policy is not merely unimplemented but unexpressible.
         //
@@ -391,13 +386,16 @@ public class RoomHubSeam internal constructor(
         // attested link. A peer whose link dropped is out of both maps and rejoins freely,
         // attested or not.
         //
+        // A [MuxServerLoom] refuses most such links before they reach a room, since it holds an id
+        // across all its rooms. This one still decides alone for the link the loom let in while the
+        // id was held unattested, and keeps the room's own maps true whoever drives it.
+        //
         // Refusal is structural and silent — not registered, not in [_peers], frame dropped —
         // byte-identical in shape to an authorizer denial. Silent because kuilt-core is
         // logger-free by contract, and because the only caller of [deliver] is a
         // per-connection read loop that a throw would tear down. The cost is that a
-        // deployment cannot see it is under attack; the nearest signal is that its
-        // [RoomAuthorizer] was invoked for a frame that never registered.
-        return principal == null && connPeerId in principals
+        // deployment cannot see it is under attack (#2388).
+        return principals[connPeerId].holdsAgainst(principal)
     }
 
     /**

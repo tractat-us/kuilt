@@ -3183,10 +3183,11 @@ internal class SeamRoom(
      * refuses ([retireOnHelloLink]).
      *
      * The link can change at any suspension of an exchange, outside [lock]: while the proof is checked,
-     * a pass is checked, the reconnect window is asked, or the policy decides. A hub re-registers an id
-     * from a fresh connection on its first frame, and a peer id is no secret, so a second link
-     * authenticated as someone else can take the id over without a Hello, and the challenge stays
-     * current (#3773's review). Nothing the exchange could do then is about the second link: not asking
+     * a pass is checked, the reconnect window is asked, or the policy decides. A mux hub gives an id to
+     * a link authenticated as someone else only once the holder's link has ended (#3790), and a mesh
+     * may do so before (#2387). A peer id is no secret, so either way that second link can take the id
+     * without a Hello, and the challenge stays current (#3773's review). Nothing the exchange could do
+     * then is about the second link: not asking
      * the policy, which would put the second link's principal beside the first link's key in one
      * request; not an admit, which would seat the second link under the first one's key; not the seat
      * release an admit unlocks ([settleRelease]); and not a refusal, which would carry the first
@@ -3199,9 +3200,9 @@ internal class SeamRoom(
      * The baseline itself has the same blind spot, one step earlier. It is read from the roster when
      * the room takes the Hello, and the hub updated that roster when it *delivered* the Hello, before
      * the spool handed it on. A second link that takes the id in that gap is the baseline, and this
-     * check then passes whenever that link holds the id. Closing it needs the Hello's own principal,
-     * stamped on the frame by the hub (#3808); until then a hub trusts its authenticator's mapping of
-     * id to link (#3790, documented on `RoomHubSeam`).
+     * check then passes whenever that link holds the id. On a mux hub that needs the Hello's own link
+     * to have ended in the gap (#3790). Closing the rest needs the Hello's own principal, stamped on
+     * the frame by the hub (#3808).
      *
      * Nothing is sent because the only link this id reaches now is one that never said Hello, as when
      * a sender leaves the seam mid-exchange ([runDetectorRouteWatcher]). The joiner whose Hello it was
@@ -4216,8 +4217,9 @@ internal class SeamRoom(
         // Read here, in frame order with the Hello: the link the whole exchange is about (#3773's
         // review). Read any later, a hub that re-registered the id meanwhile would name another link.
         // It is still a roster read, made after the hub delivered the Hello into the spool, so a link
-        // that took the id between that delivery and here is the one it names. Only a principal
-        // stamped on the frame itself closes that (#3790, #3808).
+        // that took the id between that delivery and here is the one it names. On a mux hub the Hello's
+        // link must have ended for that (#3790). Only a principal stamped on the frame itself closes
+        // it (#3808).
         val helloPrincipal = attestedPrincipal(sender)
         val generation = pendingChallenges.open(sender, keyed, hostNonce, clock() + admitTimeout, principal = helloPrincipal)
         scope.launch { sendChallenge(sender, keyed, hostNonce, generation, helloPrincipal) }

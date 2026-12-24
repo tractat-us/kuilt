@@ -151,8 +151,9 @@ public interface Room {
     /**
      * Host-verified principals of currently-linked peers, keyed by the [PeerId] each one's link
      * announced — the roster analogue of the per-member [Member.principal]. A principal vouches for
-     * the link, not for the id: on a hub an id reaches whichever attested link last announced it,
-     * so an entry can change principal while the peer stays (#3790; see
+     * the link, not for the id. On a mux hub an entry names one principal for as long as that
+     * principal's link lives (#3790); on a mesh a second link can take the id over, so an entry can
+     * change principal while the peer stays (#2387; see
      * [us.tractat.kuilt.core.PrincipalRoster.attestedPrincipals]).
      *
      * [Member.principal] stays the *primary* per-member surface (it co-locates the self-asserted

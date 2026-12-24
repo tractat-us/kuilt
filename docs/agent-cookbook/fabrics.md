@@ -610,7 +610,8 @@ On a Ktor hub the whole path is three arguments: `KtorDeviceProof.principal(gate
 and `weft = { dialer.dialContext(url) }` over a `DeviceProofDialer`. `KeyedHostedOverlayTest` in
 `:kuilt-websocket` runs exactly that. It binds ids on a `Mesh` hub only: a `MuxServerLoom`'s rooms
 take no `LinkAdmission`, and their `RoomAuthorizer` never sees a principal, so keyed ids bind
-nothing there.
+nothing there. What such a hub does by itself is refuse a connected peer's id to a link attested as
+another principal, or as none, until that peer's link ends; see `RoomHubSeam`.
 
 ## Sending to yourself
 

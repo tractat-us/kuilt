@@ -136,12 +136,12 @@ class AdmissionRequestPrincipalTest {
 
     /**
      * The policy decides about one link, and another takes its id before it answers (#3773's review).
-     * Ada's link says Hello and proves her key. While the policy is asked about her, a second
-     * connection, authenticated as Mallory, announces her peer id, which is no secret, and sends one
-     * frame and no Hello, so the challenge the policy was asked about stays current. The hub replaces
-     * one attested principal with another on purpose (`rosterUpdatesPrincipalOnReconnect`), so the
-     * room reads Mallory for that id from then on, and every frame it sends the id reaches Mallory's
-     * link. The policy is then released with [firstAnswer], and any later ask is admitted.
+     * Ada's link says Hello and proves her key. While the policy is asked about her, her link ends, and
+     * a second connection, authenticated as Mallory, that was announcing her peer id all along, sends
+     * a frame and no Hello. The hub refused that connection while Ada's link lived, and lets it have
+     * the id now, so the room reads Mallory for that id from then on, and every frame it sends the id
+     * reaches Mallory's link. The policy is then released with [firstAnswer], and any later ask is
+     * admitted.
      *
      * The rig counts the hub's roster turning to Mallory, read off the hub seam the room was built
      * on, and the policy is released only once it has, so a run in which the link never changed waits
@@ -186,7 +186,11 @@ class AdmissionRequestPrincipalTest {
                     if (principal == MALLORY) reRegistrations.update { it + 1 }
                 }
             }
-            val adaLoom = fabric.clientLoom(joiner, Random(1L), principal = ADA)
+            val adaLink = fabric.clientSeam(joiner, Random(1L), principal = ADA)
+            val adaChannel = NamedMux(adaLink, backgroundScope).channel("room")
+            val adaLoom = object : Loom {
+                override suspend fun weave(rendezvous: Rendezvous): Seam = adaChannel
+            }
             backgroundScope.launch {
                 SeamRoomFactory(adaLoom, backgroundScope, clock = zeroClock, deviceKeyStore = fakeKeyStore(1), actAs = { ActAs.Device }, deviceId = { "device-1" }).join(InMemoryTag("room"))
             }
@@ -197,6 +201,11 @@ class AdmissionRequestPrincipalTest {
             backgroundScope.launch {
                 malloryChannel.incoming.collect { frame -> AdmitMessage.decode(frame.toByteArray())?.let { heard += it } }
             }
+            malloryChannel.broadcast(byteArrayOf())
+            testScheduler.runCurrent()
+            assertEquals(ADA, roster.attestedPrincipals.value[joiner], "the hub keeps the id Ada's while her link lives")
+            adaLink.close()
+            roster.attestedPrincipals.first { joiner !in it }
             malloryChannel.broadcast(byteArrayOf())
             reRegistrations.first { it > 0 }
             release.complete(Unit)

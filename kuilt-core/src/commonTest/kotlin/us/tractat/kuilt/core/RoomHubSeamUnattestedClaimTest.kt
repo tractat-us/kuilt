@@ -2,7 +2,6 @@
 
 package us.tractat.kuilt.core
 
-import kotlinx.atomicfu.atomic
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -58,9 +57,11 @@ import kotlin.test.assertTrue
  * frame dropped — and nothing is logged, because `kuilt-core` is logger-free by contract and the one
  * caller of `deliver` is a per-connection read loop that a throw would tear down (and with it, on a
  * non-supervised scope, more than the offending connection). The cost is real and worth naming: a
- * deployment cannot tell it is under attack. The nearest signal it does get is that its
- * [RoomAuthorizer] is invoked for every refused frame — which is exactly what [authorizeCalls]
- * counts below, and is what makes the negative assertions here non-vacuous.
+ * deployment cannot tell it is under attack. Its
+ * [RoomAuthorizer] is not invoked for a refused frame either: [MuxServerLoom] holds an id across all
+ * its rooms, so it drops the frame first. The hub's own count of frames read is what makes the
+ * negative assertions here non-vacuous. The other half of the rule, a claimant attested as someone
+ * else, is [HubHeldIdTest]'s.
  */
 class RoomHubSeamUnattestedClaimTest {
 
@@ -68,11 +69,9 @@ class RoomHubSeamUnattestedClaimTest {
     fun unattestedClaimCannotDispossessAnAttestedLink() =
         runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
             val dispatcher = requireNotNull(coroutineContext[ContinuationInterceptor])
-            val authorizeCalls = atomic(0)
             val fabric = InMemoryRoomFabric(
                 backgroundScope,
                 dispatcher,
-                authorizer = RoomAuthorizer { _, _ -> authorizeCalls.incrementAndGet(); true },
                 random = Random(0),
             )
             val room = fabric.serverLoom.host(Pattern(ROOM))
@@ -95,7 +94,8 @@ class RoomHubSeamUnattestedClaimTest {
                 roster.attestedPrincipals.value[alice],
                 "rig: the host-verified admission is on the roster before the claim",
             )
-            val callsAfterAlice = authorizeCalls.value
+            val framesRead = (fabric.serverLoom as MuxServerLoom).framesReadForTest
+            val readAfterAlice = framesRead.value
 
             // mallory: a SECOND, concurrent link claiming alice's id. alice's client is never closed.
             val malloryClient = fabric.clientSeam(alice, Random(2), principal = null)
@@ -115,15 +115,10 @@ class RoomHubSeamUnattestedClaimTest {
             val rosterAfter = roster.attestedPrincipals.value
 
             assertAll(
-                // The rig, and the reason the three negatives below are not vacuous: mallory's frame
-                // really did reach the hub's admission path. Without this, a test in which mallory
-                // never connected at all would pass every other assertion here.
-                {
-                    assertTrue(
-                        authorizeCalls.value > callsAfterAlice,
-                        "rig: the claimant's frame reached the room's admission gate and was refused there",
-                    )
-                },
+                // The rig, and the reason the three negatives below are not vacuous: the hub really did
+                // read mallory's frame. Without this, a test in which mallory never connected at all
+                // would pass every other assertion here.
+                { assertEquals(readAfterAlice + 1, framesRead.value, "rig: the hub read the claimant's frame, and refused it") },
                 {
                     assertEquals(
                         aliceKey,
@@ -261,14 +256,16 @@ class RoomHubSeamUnattestedClaimTest {
             invariant("unattested peer joins")
             room.deliver(alice, frame(), claimantLink, null)
             invariant("unattested claim on the attested id is refused")
-            room.deliver(alice, frame(), aliceRelink, Principal("verified-alice-2"))
-            invariant("attested peer re-registers, attested")
+            room.deliver(alice, frame(), claimantLink, Principal("verified-mallory"))
+            invariant("another principal's claim on the attested id is refused")
+            room.deliver(alice, frame(), aliceRelink, Principal("verified-alice"))
+            invariant("attested peer re-registers under the same principal")
             room.deregister(bob, bobLink)
             invariant("unattested peer leaves")
             room.deregister(alice, aliceRelink)
             invariant("attested peer leaves")
             room.deliver(alice, frame(), aliceRejoin, Principal("verified-alice-3"))
-            invariant("attested peer rejoins")
+            invariant("the freed id is attested as another principal")
             room.close()
             invariant("hub closed")
 

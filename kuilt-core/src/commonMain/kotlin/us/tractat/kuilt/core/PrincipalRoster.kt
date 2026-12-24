@@ -19,9 +19,9 @@ public interface PrincipalRoster {
      *
      * A principal vouches for a **link**, not for the id it is keyed by. A peer id is
      * self-asserted, so an entry says who the link this id reaches now was authenticated as. It
-     * does not say the id belongs to that principal, or who sent a frame already delivered. A
-     * hub maps an id to whichever attested link last announced it (#3790; see
-     * [RoomHubSeam]).
+     * does not say the id belongs to that principal, or who sent a frame already delivered.
+     * A mux hub ([RoomHubSeam]) never moves an id to a different principal while the holder's link
+     * lives (#3790). A mesh can (#2387; see [us.tractat.kuilt.core.fabric.Mesh]).
      */
     public val attestedPrincipals: StateFlow<Map<PeerId, Principal>>
 }

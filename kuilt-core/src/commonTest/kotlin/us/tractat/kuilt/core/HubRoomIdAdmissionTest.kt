@@ -84,17 +84,19 @@ class HubRoomIdAdmissionTest {
     }
 
     /**
-     * A link the hub verified as nothing may not take a peer id an attested link holds (#2357), and
-     * it is not told the room's id on the way to that refusal.
+     * A link the hub verified as nothing, or as someone else, may not take a peer id an attested link
+     * holds (#2357, #3790), and it is not told the room's id on the way to that refusal.
      */
     @Test
     fun aSpokeTheDispossessionGuardRefusesIsToldNothing() = runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
         val room = room(CHOSEN)
         val ada = Spoke()
         val claimant = Spoke()
+        val attestedClaimant = Spoke()
 
         room.deliver(ADA, frame(ADA), ada, Principal("verified-ada"))
         room.deliver(ADA, frame(ADA), claimant, principal = null)
+        room.deliver(ADA, frame(ADA), attestedClaimant, Principal("verified-mallory"))
 
         room.broadcast(byteArrayOf(7))
 
@@ -102,6 +104,8 @@ class HubRoomIdAdmissionTest {
             { assertEquals(listOf(HubControl.RoomId(TABLE, CHOSEN)), ada.told, "control: the attested spoke is told the id") },
             { assertEquals(emptyList(), claimant.told, "the unattested claimant is told nothing") },
             { assertEquals(false, claimant.admitted, "and is not registered") },
+            { assertEquals(emptyList(), attestedClaimant.told, "nor is the claimant attested as someone else") },
+            { assertEquals(false, attestedClaimant.admitted, "which is not registered either") },
         )
     }
 
