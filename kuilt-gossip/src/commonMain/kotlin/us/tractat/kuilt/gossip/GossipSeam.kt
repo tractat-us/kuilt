@@ -186,7 +186,13 @@ public class GossipSeam(
 
     override val selfId: PeerId get() = base.selfId
 
-    /** Full-membership view (includes [selfId]); the anti-entropy sampling pool. */
+    /**
+     * The base seam's roster (includes [selfId]); the anti-entropy sampling pool. On a full-mesh
+     * base that is the whole room. On a partial mesh, where not every device links to every other,
+     * it is this device's direct links only: a device two hops away is reached by [broadcast]'s
+     * relay but is not listed here, and a [sendTo] to it fails with
+     * [us.tractat.kuilt.core.PeerNotConnected].
+     */
     override val peers: StateFlow<Set<PeerId>> get() = base.peers
 
     /**

@@ -123,7 +123,6 @@ class QuilterPartialMeshTest {
             split.lobby.write(0, "w2")
             val bound = GossipSeam.DEFAULT_REORDER_GRACE + FAST_ROUNDS.antiEntropyInterval * ROUNDS_PER_HOP
             val elapsed = split.lobby.timeUntil(bound) { "w2" in split.lobby.state(3) }
-            println("#4389 gap interval=${FAST_ROUNDS.antiEntropyInterval}: first heal ${split.firstHeal}ms, w2 ${elapsed}ms; failures=${split.far.failures}")
             assertNotNull(elapsed, "w2 reaches device 3 within $bound")
         }
 
@@ -180,7 +179,6 @@ class QuilterPartialMeshTest {
         val linkedAt = testScheduler.currentTime
         val elapsed = lobby.timeUntil(config.antiEntropyInterval * ROUNDS_PER_HOP) { "w" in lobby.state(5) }
 
-        println("#4389 bridge-heal interval=${config.antiEntropyInterval}: ${elapsed}ms")
         assertNotNull(elapsed, "B's far end converges within $ROUNDS_PER_HOP rounds")
         assertTrue(
             elapsed >= lobby.nextRoundAfter(linkedAt) - linkedAt,
@@ -213,7 +211,6 @@ class QuilterPartialMeshTest {
         val held = lobby.timeUntil(config.antiEntropyInterval * ROUNDS_PER_HOP) { "w2" in lobby.state(3) }
         val elapsed = held?.let { it + relayed }
 
-        println("#4389 gap interval=${config.antiEntropyInterval}: first heal ${firstHeal}ms, relayed ${relayed}ms, held delta ${elapsed}ms; failures=${far.failures}")
         assertNotNull(elapsed, "the held delta lands within $ROUNDS_PER_HOP rounds")
         assertTrue(
             elapsed >= lobby.nextRoundAfter(wroteAt) - wroteAt,
