@@ -78,6 +78,7 @@ class LogTapWebSocketTest {
             sessionName = "puller",
         )
 
+        // Under runTest (Ktor's testApplication), and the context brings its TestScope's handler, so a throw here fails this test (#4416).
         val replicatorScope = CoroutineScope(coroutineContext + SupervisorJob())
 
         val extracted = withTimeout(15_000) {

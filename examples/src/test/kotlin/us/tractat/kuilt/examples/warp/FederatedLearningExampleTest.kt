@@ -7,11 +7,8 @@ import io.ktor.client.engine.okhttp.OkHttp
 import io.ktor.client.plugins.websocket.WebSockets
 import io.ktor.server.engine.embeddedServer
 import io.ktor.server.netty.Netty
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers // ALLOW-realDispatcher: the WebSocket variant runs against a real embedded Ktor server — real sockets need a real dispatcher
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
-import kotlinx.coroutines.cancel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
@@ -27,6 +24,7 @@ import us.tractat.kuilt.crdt.ReplicaId
 import us.tractat.kuilt.quilter.MonotonicMillis
 import us.tractat.kuilt.quilter.QuilterConfig
 import us.tractat.kuilt.raft.test.raftSimTest
+import us.tractat.kuilt.test.RealThreadTestScope
 import us.tractat.kuilt.warp.BobbinHash
 import us.tractat.kuilt.warp.ChicoryWasmRuntime
 import us.tractat.kuilt.warp.ClaimStrategy
@@ -234,7 +232,7 @@ class FederatedLearningExampleTest {
         server.start(wait = false)
         val port = runBlocking { server.engine.resolvedConnectors().first().port }
         val httpClient = HttpClient(OkHttp) { install(WebSockets) }
-        val nodeScope = CoroutineScope(Dispatchers.Default + SupervisorJob())
+        val nodeScope = RealThreadTestScope(Dispatchers.Default)
         val runtimes = List(2) { ChicoryWasmRuntime() }
 
         try {
@@ -295,10 +293,11 @@ class FederatedLearningExampleTest {
                 assertTrue(relayModel == clientModel, "both peers agree over the wire: relay=$relayModel client=$clientModel")
 
                 nodes.forEach { it.close() }
+                nodeScope.assertNoneEscaped()
             }
         } finally {
             runtimes.forEach { it.close() }
-            nodeScope.cancel()
+            nodeScope.job.cancel()
             httpClient.close()
             server.stop(gracePeriodMillis = 100, timeoutMillis = 2_000)
         }

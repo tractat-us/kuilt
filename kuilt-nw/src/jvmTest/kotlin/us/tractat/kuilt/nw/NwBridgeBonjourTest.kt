@@ -83,6 +83,7 @@ class NwBridgeBonjourTest {
             observers += observer
 
             val sighting = async(start = CoroutineStart.UNDISPATCHED) { observer.endpointFound.first { it.serviceName == selfId.value } }
+            // No handler is needed (#4416): the one launch catches all but cancellation, which no handler is ever handed.
             val weaving = CoroutineScope(Dispatchers.Default + SupervisorJob())
             weaving.launch {
                 runCatchingCancellable { loom.weave(Rendezvous.New(Pattern(sessionName = "quick-play", roomKey = ROOM_KEY))) }

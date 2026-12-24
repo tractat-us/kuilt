@@ -2,9 +2,7 @@
 
 package us.tractat.kuilt.session
 
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers // ALLOW-realDispatcher: the probe needs the host to drop out of peers, and the seam to tear and heal, between two looks of the resume, which a test dispatcher never schedules.
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.awaitCancellation
@@ -30,6 +28,7 @@ import us.tractat.kuilt.liveness.HeartbeatConfig
 import us.tractat.kuilt.session.admit.AdmissionPolicy
 import us.tractat.kuilt.session.admit.HostAdmission
 import us.tractat.kuilt.session.partition.RoomId
+import us.tractat.kuilt.test.RealThreadTestScope
 import us.tractat.kuilt.test.fabric.InMemoryConnectionSource
 import us.tractat.kuilt.test.fabric.connectionPair
 import us.tractat.kuilt.test.runConcurrencyStress
@@ -61,7 +60,7 @@ class StuckReconnectConcurrencyTest {
     }
 
     private suspend fun dropAndResume(): String {
-        val scope = CoroutineScope(Dispatchers.Default + Job())
+        val scope = RealThreadTestScope(Dispatchers.Default)
         try {
             val source = InMemoryConnectionSource()
             val hostRoom = SeamRoom(
@@ -106,10 +105,12 @@ class StuckReconnectConcurrencyTest {
             delay(SUBSCRIBED)
 
             client.closeBase()
-            return when (val end = joinerRoom.events.first { it is MembershipEvent.Resumed || it is MembershipEvent.HostLost }) {
+            val ending = when (val end = joinerRoom.events.first { it is MembershipEvent.Resumed || it is MembershipEvent.HostLost }) {
                 is MembershipEvent.Resumed -> "Resumed"
                 else -> "$end"
             }
+            scope.assertNoneEscaped()
+            return ending
         } finally {
             scope.cancel()
         }

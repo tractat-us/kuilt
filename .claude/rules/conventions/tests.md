@@ -46,8 +46,11 @@ too; these are the rules for tests, conformance suites and claims made from a te
 - **A root scope on real threads is a `RealThreadTestScope` (`:kuilt-test`), not a bare
   `CoroutineScope(SupervisorJob() + pool)`.** With no handler, a throw on the test's own threads
   fails the next `runTest` in the JVM as `UncaughtExceptionsBeforeTest`, and the test that threw
-  passes. Put `scope.assertNoneEscaped()` in the test's assertions, or `use` the scope. No scan
-  enforces this yet (#4416). Reading the symptom when it fires is in
+  passes. Put `scope.assertNoneEscaped()` in the test's assertions, or `use` the scope. A plain
+  `Job()` root has the same hazard, and so does one built from `runBlocking`'s context, which has
+  no handler. No scan enforces this, by decision: whether a throw can escape depends on what runs on
+  the scope and on which context it inherits, which no lexical filter sees (#4416 has the
+  measurement). Reading the symptom when it fires is in
   `docs/testing-coroutine-determinism.md` § *Diagnosing a cross-test `UncaughtExceptionsBeforeTest`*.
 
 ## Claims made from a run

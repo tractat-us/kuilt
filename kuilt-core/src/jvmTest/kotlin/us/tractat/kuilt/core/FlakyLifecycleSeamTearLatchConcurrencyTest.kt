@@ -3,9 +3,7 @@
 package us.tractat.kuilt.core
 
 import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers // ALLOW-realDispatcher: the lost-terminal-Torn race this probe exists to catch is real-OS-thread only — a confined or virtual-time dispatcher serialises tear() against enterWeaving()/recover() and the probe passes identically before and after the fix it guards.
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.cancel
@@ -14,6 +12,7 @@ import kotlin.test.Test
 import kotlin.test.assertIs
 import us.tractat.kuilt.test.FakeSeam
 import us.tractat.kuilt.test.FlakyLifecycleSeam
+import us.tractat.kuilt.test.RealThreadTestScope
 import us.tractat.kuilt.test.runConcurrencyStress
 
 /**
@@ -58,7 +57,7 @@ class FlakyLifecycleSeamTearLatchConcurrencyTest {
         repeat(ITERATIONS) { iter ->
             // A scope per iteration: the seam's constructor launches a delegate-peers collector that
             // never completes, so a shared scope would accumulate one live collector per iteration.
-            val seamScope = CoroutineScope(Dispatchers.Default + SupervisorJob())
+            val seamScope = RealThreadTestScope(Dispatchers.Default)
             try {
                 val seam = FlakyLifecycleSeam(FakeSeam(), seamScope)
                 stage.at("iter=$iter flap+tear") { "iter=$iter state=${seam.state.value}" }
@@ -88,6 +87,7 @@ class FlakyLifecycleSeamTearLatchConcurrencyTest {
                     seam.state.value,
                     "iter=$iter: a lifecycle flap clobbered the terminal Torn — the tear did not latch",
                 )
+                seamScope.assertNoneEscaped()
             } finally {
                 seamScope.cancel()
             }

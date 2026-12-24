@@ -80,6 +80,7 @@ class ScopedCloseableCloseOnceConcurrencyTest {
     fun concurrentCloseRunsOnCloseExactlyOnce() = runConcurrencyStress { stage ->
         // Dispatcher-free parent: the instances under test launch nothing, so the only threading in
         // play is the closers' own. Cancelled at the end so no ownJob outlives the probe.
+        // No handler is needed (#4416): with nothing launched on it, no throw can reach this root.
         val parent = CoroutineScope(SupervisorJob())
         val roundStart = CyclicBarrier(CLOSERS + 1)
         val roundEnd = CyclicBarrier(CLOSERS + 1)

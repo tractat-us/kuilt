@@ -3,16 +3,14 @@ package us.tractat.kuilt.cluster
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.cio.CIO
 import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers // ALLOW-realDispatcher: a real socket and a real client, so real time
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import us.tractat.kuilt.raft.NodeId
 import us.tractat.kuilt.raft.RaftConfig
+import us.tractat.kuilt.test.RealThreadTestScope
 import java.io.IOException
 import java.net.InetAddress
 import java.net.ServerSocket
@@ -45,7 +43,7 @@ import io.ktor.client.plugins.websocket.WebSockets as ClientWebSockets
  */
 class WebSocketVoterDialCancelledTest {
 
-    private val rigScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val rigScope = RealThreadTestScope(Dispatchers.Default)
     private val farEnd = HeldUpgrade()
     private val httpClient = HttpClient(CIO) { install(ClientWebSockets) }
 
@@ -58,9 +56,10 @@ class WebSocketVoterDialCancelledTest {
 
     @AfterTest
     fun tearDown() {
-        rigScope.cancel()
+        rigScope.job.cancel()
         farEnd.close()
         httpClient.close()
+        rigScope.assertNoneEscaped()
     }
 
     @Test

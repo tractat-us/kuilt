@@ -22,9 +22,7 @@ import kotlinx.coroutines.CoroutineName
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers // ALLOW-realDispatcher: real sockets and a real client, whose dial must run while the caller's thread is held
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
-import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
@@ -37,6 +35,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import us.tractat.kuilt.core.Loom
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Seam
+import us.tractat.kuilt.test.RealThreadTestScope
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -83,7 +82,7 @@ import io.ktor.server.websocket.WebSockets as ServerWebSockets
  */
 class WeaveCancelledMidDialTest {
 
-    private val rigScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val rigScope = RealThreadTestScope(Dispatchers.Default)
     private val server = HeldHandshakeServer(OBSERVATION)
     private val clients = mutableListOf<HttpClient>()
     private val callerThread = HeldCallerThread()
@@ -92,10 +91,11 @@ class WeaveCancelledMidDialTest {
     @AfterTest
     fun tearDown() {
         callerThread.close()
-        rigScope.cancel()
+        rigScope.job.cancel()
         server.close()
         clients.forEach { it.close() }
         nettyServer?.stop(gracePeriodMillis = 100, timeoutMillis = 1_000)
+        rigScope.assertNoneEscaped()
     }
 
     private fun client(engine: HttpClientEngineFactory<*> = CIO): HttpClient =
