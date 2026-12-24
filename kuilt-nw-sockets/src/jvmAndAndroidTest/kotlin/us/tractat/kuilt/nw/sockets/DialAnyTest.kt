@@ -154,7 +154,13 @@ class DialAnyTest {
             readers.joinAll()
         }
         assertAll(
-            { assertEquals(rounds, used.get(), "each round must have exactly one link that carries bytes. ${unmatched(kept, accepted.toList())}") },
+            {
+                assertEquals(
+                    emptyList<String>(),
+                    mismatches(kept, accepted.toList()),
+                    "each round must have exactly one link that carries bytes, and no other link may; ${accepted.size} accepted in all",
+                )
+            },
             { assertTrue(accepted.size > rounds, "both never connected, so the race under test never happened") },
         )
     }
@@ -166,15 +172,14 @@ class DialAnyTest {
 
     private data class Accepted(val ends: Ends, val carried: Boolean)
 
-    /** Which rounds' links no host read bytes from, and which links carried bytes though no round kept them. */
-    private fun unmatched(kept: List<Ends>, accepted: List<Accepted>): String {
+    /** Each round whose link no host read bytes from, then each link that carried bytes though no round kept it. */
+    private fun mismatches(kept: List<Ends>, accepted: List<Accepted>): List<String> {
         val carrying = accepted.filter { it.carried }.map { it.ends }.toMutableList()
         val missing = kept.withIndex().filterNot { (_, ends) -> carrying.remove(ends) }
-        val rounds = missing.joinToString("; ") { (round, ends) ->
+        return missing.map { (round, ends) ->
             val atHost = if (accepted.any { it.ends == ends }) "accepted, but carried nothing" else "never accepted"
             "round $round kept $ends: $atHost"
-        }
-        return "Rounds without one: [$rounds]. Carried bytes but kept by no round: $carrying. ${accepted.size} links accepted in all."
+        } + carrying.map { "$it carried bytes, but no round kept it" }
     }
 
     /** Reads to the end, and says whether there was anything before it. */
