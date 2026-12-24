@@ -26,7 +26,9 @@ import kotlin.time.Duration.Companion.seconds
  * **Red by design until #4368's fix lands, so `@Ignore`d.** Measured on `main` (f4deff3028, a 16-core Mac):
  * A's 560th broadcast of 16 KiB never returns, because `NwSeam.broadcast` sends to one peer after another
  * and `SocketNwApi.send` waits for the OS to take the bytes. B then gets nothing more, and nothing ever
- * closes C's link. Remove the `@Ignore` in the PR that fixes it: this is that PR's positive control.
+ * closes C's link. Run without the `@Ignore` there, it fails the first two of its three assertions after
+ * 32 s, and the third, the rig's own, holds. Remove the `@Ignore` in the PR that fixes it: this is that PR's
+ * positive control.
  *
  * It says nothing about *how* the fix gives up on C (a full queue, a stall timer, either closing the link),
  * only that it does, within [WITHIN]. Its rig fires only if C really fell behind: [FRAMES] × [FRAME_BYTES]
