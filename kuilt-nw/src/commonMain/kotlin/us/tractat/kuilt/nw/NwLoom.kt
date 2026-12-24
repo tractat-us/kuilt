@@ -510,10 +510,16 @@ public class NwLoom @NwInternalApi public constructor(
      * around it can tell finishing from expiring. The closed arm is what lets [close] end a weave still
      * waiting here, rather than leave it to run out [weaveTimeout] against a released binding and then blame
      * an unreachable peer (#4192 review).
+     *
+     * Waits on [NwSeam.membership], the roster and lifecycle as one value, rather than on `peers` and
+     * `state` combined (#4395). A combine runs one collector per flow, so it can emit the new roster beside
+     * the old state; and before the two were one value, a seam returned here on its first remote could
+     * still read `Weaving`. A [NwMembership.Live] with a remote IS `Woven`, so the seam this returns reads
+     * `Woven` from the moment it has a peer: one read of [NwSeam.membership] is always a pair the seam held.
      */
     private suspend fun awaitFirstPeerTornOrClosed(seam: NwSeam): Boolean =
-        combine(seam.peers, seam.state, closed) { peers, state, loomClosed ->
-            peers.size > 1 || state is SeamState.Torn || loomClosed
+        combine(seam.membership, closed) { membership, loomClosed ->
+            membership.peers.size > 1 || membership is NwMembership.Torn || loomClosed
         }.first { it }
 
     /** Build a session and take the [formation] slot. The listen, the browse and the wait are [formSession]'s. */
@@ -646,7 +652,8 @@ public class NwLoom @NwInternalApi public constructor(
         (seam.state.value as? SeamState.Torn)?.let { torn ->
             throw NwUnreachableException("nw weave: the seam tore before it reached a peer: ${torn.reason}")
         }
-        log.debug { "nw.loom.wove self=${selfId.value} peers=${seam.peers.value.map { it.value }} state=${seam.state.value}" }
+        // One read of the pair: `peers.value` then `state.value` could straddle a write (#4395).
+        log.debug { seam.membership.value.let { "nw.loom.wove self=${selfId.value} peers=${it.peers.map { p -> p.value }} state=${it.state}" } }
         session.formed.value = true
         return seam
     }

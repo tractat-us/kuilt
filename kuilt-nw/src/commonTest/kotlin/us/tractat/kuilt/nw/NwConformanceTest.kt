@@ -191,7 +191,7 @@ class NwConformanceTest : SeamConformanceSuite() {
     /** #2591: the joiner starts at `{ selfId }` and grows only through the join path. */
     override fun joinerRosterOrigin(): JoinerRosterOrigin =
         JoinerRosterOrigin.TheJoinPath(
-            "NwSeam._peers opens at { selfId } and grows only from a connection this seam resolved. Each " +
+            "NwSeam.peers opens at { selfId } and grows only from a connection this seam resolved. Each " +
             "loom has its own FakeNwApi with its own event flows and its own selfId; only the radio is " +
             "shared, and a radio is a transport bus, not a roster.",
         )

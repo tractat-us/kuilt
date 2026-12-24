@@ -492,37 +492,45 @@ internal class NwSeam(
     internal val settledEndpoints: StateFlow<Set<String>> = _settledEndpoints.asStateFlow()
 
     /**
-     * The roster. Written ONLY through [publishPeersLocked], and therefore only under [lock] and only
-     * while this seam has not begun tearing down — the collapse [latchTorn] publishes is **final**, not
-     * merely last-so-far (#2648).
+     * The roster and the lifecycle, as ONE value (#4395): see [NwMembership] for why two flows could be
+     * read in a combination this seam never held, in all three directions a transition runs. [peers] and
+     * [state] are projections of it, so each write moves both at once. One read of [membership] is always
+     * a pair this seam held; a read of [peers] and then of [state] is two reads, and a write can land
+     * between them.
+     *
+     * Written ONLY under [lock]: the live transitions through [publishLiveLocked], and the terminal one
+     * by [latchTorn]. The live writer refuses every publish once [closed] is set, so the collapse
+     * [latchTorn] publishes is **final**, not merely last-so-far (#2648).
      *
      * The guard is what makes the collapse safe to move ahead of the `Torn` write rather than merely
      * earlier. [close] used to collapse in a SECOND lock acquisition after [latchTorn] had already
      * published `Torn`, so a receive-loop coroutine blocked on [lock] could resolve an identity in
      * between and re-add a remote to a seam that was already `Torn` — healed only because the collapse
-     * came afterwards. Moving the collapse ahead of the latch without this guard would turn that
-     * self-healing window into a permanent contract violation: the collapse would run first, the late
-     * [addRemotePeer] would resurrect the peer, and nothing would run after it to discard it again.
+     * came afterwards. Since #4395 the collapse and `Torn` are one value, and the guard is what keeps a
+     * late [addRemotePeer] from publishing a [NwMembership.Live] over it.
      *
-     * The guard reads [closed] rather than a second marker, and rather than `_state`. `_state` is
-     * unusable for it — between the collapse and the latch this seam is not yet `Torn`, so a publish
-     * landing there would be admitted (the argument `BridgePeerLink.publishRoster` makes at length).
-     * [closed] is not `_state`: it is CAS-set at the very top of [latchTorn], strictly BEFORE the lock
-     * that collapses is even taken, so it is *conservative* — it refuses a publish in the window before
-     * the collapse too, and every publish it refuses there is one the imminent collapse would have
-     * discarded anyway. Reusing it keeps "teardown has begun" a single fact; this file already reads it
-     * for exactly that in five loops.
+     * The guard reads [closed] rather than a second marker, and rather than the published state, because
+     * [closed] is CAS-set at the very top of [latchTorn], strictly BEFORE the lock that latches is even
+     * taken, so it is *conservative*: it refuses a publish in the window before the latch too, and every
+     * publish it refuses there is one the imminent latch would have replaced anyway. Reusing it keeps
+     * "teardown has begun" a single fact; this file already reads it for exactly that in five loops.
+     *
+     * Not a `SeamStateGate`, and not a bare `MutableStateFlow<SeamState>` either. The gate latches a
+     * lifecycle alone and cannot carry the roster beside it; this flow's terminal latch is the same
+     * argument the bare state flow it replaced was exempted on: every writer, terminal and live alike,
+     * takes this seam's own [lock], and the check and the write are one critical section.
      */
-    private val _peers = MutableStateFlow(setOf(selfId))
-    override val peers: StateFlow<Set<PeerId>> = _peers.asStateFlow()
+    private val _membership = MutableStateFlow<NwMembership>(NwMembership.Live(setOf(selfId)))
+
+    /** The roster and lifecycle as one snapshot: what a reader that needs the PAIR reads (#4395). */
+    internal val membership: StateFlow<NwMembership> = _membership.asStateFlow()
+
+    override val peers: StateFlow<Set<PeerId>> = Projection(_membership) { it.peers }
 
     // Weaving until the first remote peer resolves, then Woven; re-forms Woven→Weaving on last-remote
-    // loss (recoverable, #1513); latches Torn ONLY through close(), never on peer loss.
-    // ALLOW-bareSeamState: all three writers take this seam's own [lock] — `latchTorn`'s terminal
-    // `Torn`, `addRemotePeer`'s `Weaving → Woven` and `evictPeerLocked`'s `Woven → Weaving`. The
-    // check and the write are one critical section, which is the property the gate exists to add.
-    private val _state = MutableStateFlow<SeamState>(SeamState.Weaving)
-    override val state: StateFlow<SeamState> = _state.asStateFlow()
+    // loss (recoverable, #1513); latches Torn ONLY through close(), never on peer loss. Derived from
+    // [_membership], so it moves in the same write as the roster it follows from.
+    override val state: StateFlow<SeamState> = Projection(_membership) { it.state }
 
     // Live capability (#1541/#1554): ROLES seeded from [staticRoles] and thereafter driven by the injected
     // path monitor ([NwApi.pathState]). The monitor moves [TransportCapability.availability] as the real-world
@@ -709,9 +717,9 @@ internal class NwSeam(
         try {
             when (failure) {
                 PumpFailure.ITEM ->
-                    log.error(cause) { "nw.seam.bytes.item-failed self=${selfId.value} peers=${_peers.value.map { it.value }} → tearing" }
+                    log.error(cause) { "nw.seam.bytes.item-failed self=${selfId.value} peers=${peers.value.map { it.value }} → tearing" }
                 PumpFailure.UPSTREAM ->
-                    log.error(cause) { "nw.seam.bytes.stream-failed self=${selfId.value} peers=${_peers.value.map { it.value }} → tearing" }
+                    log.error(cause) { "nw.seam.bytes.stream-failed self=${selfId.value} peers=${peers.value.map { it.value }} → tearing" }
             }
         } finally {
             // `close` cancels `scope`, which is what this coroutine runs on, and has work to do after that.
@@ -1063,7 +1071,7 @@ internal class NwSeam(
                 // is the one line that would explain a formation where the two ends' dedups disagreed.
                 log.info {
                     "nw.seam.drain.goodbye-unmatched connId=${connId.value} self=${selfId.value} " +
-                        "peer=${outcome.peer?.value} state=${_state.value} " +
+                        "peer=${outcome.peer?.value} state=${state.value} " +
                         "→ the remote is draining this link and this seam has not deduped it yet (#2425)"
                 }
             }
@@ -1482,7 +1490,7 @@ internal class NwSeam(
                 "arm=${drain.arm.label} via=${ended.outcome.label} drained=${drain.drainedFrames} " +
                 "hold-released=${released ?: "no(another link to this peer still has its tail to come)"} " +
                 "live-link=${drain.winner.value}(dialled=${drain.winnerDialled}) " +
-                "state=${_state.value} peers=${_peers.value.map { it.value }}"
+                "state=${state.value} peers=${peers.value.map { it.value }}"
         }
         if (drain.arm != DrainArm.Replace) return
         // WARN, and separate from the verdict above, because it reports a CONDITION rather than a decision:
@@ -1497,7 +1505,7 @@ internal class NwSeam(
                 "now-on=${drain.winner.value}(dialled=${drain.winnerDialled}) " +
                 "visible-for=${drain.visibleForMillis}ms frames-written-to-published-link=${drain.framesWritten} " +
                 "drained=${drain.drainedFrames} via=${ended.outcome.label} " +
-                "state=${_state.value} peers=${_peers.value.map { it.value }} " +
+                "state=${state.value} peers=${peers.value.map { it.value }} " +
                 "→ the peer was moved off a link it was reachable on; that link was DRAINED rather than " +
                 "cancelled, so what was written into the window was carried across (#2425)"
         }
@@ -1596,31 +1604,52 @@ internal class NwSeam(
     }
 
     /**
-     * The single writer of [_peers]. **Called under [lock]**, which is what lets it be a plain
-     * read-then-write: [lock] already serialises every roster writer, so a `_peers.update { }` CAS would
-     * add nothing here — and could not carry the guard anyway, since the collapse stores `setOf(selfId)`,
-     * frequently the value the flow already holds, so a concurrent `compareAndSet` succeeds against it
-     * rather than retrying (`BridgePeerLink.publishRoster`).
+     * The single live writer of [_membership]. **Called under [lock]**, which is what lets it be a plain
+     * read-then-write: [lock] already serialises every writer, so a `_membership.update { }` CAS would
+     * add nothing here — and could not carry the guard anyway (`BridgePeerLink.publishRoster`).
      *
-     * Refuses every publish once [closed] is set: see [_peers] for why the collapse must be final and why
-     * the guard keys on [closed]. Deliberately guards the SUBTRACTIVE writer ([evictPeerLocked]) too. That
-     * one cannot resurrect a peer today and so is safe by arithmetic rather than by rule, which is exactly
-     * the kind of accident this is meant to stop resting on: "nothing is published after the collapse" is
-     * a property of the flow, not of which operations happen to be subtractive.
+     * Takes the new roster and publishes it as a [NwMembership.Live], whose state follows from it, so the
+     * roster and `Woven`/`Weaving` change in one write (#4395).
+     *
+     * Two guards, each enough alone once the seam is torn, and each with a window the other does not cover:
+     *  - **[closed]** refuses from the moment teardown begins, before [latchTorn] has published `Torn`, so a
+     *    publish landing in that gap is refused rather than replaced. See [_membership] for why the collapse
+     *    must be final and why this keys on [closed].
+     *  - **The [NwMembership.Torn] arm** refuses because the value is terminal, whatever the flag says. A
+     *    `Torn` membership reads `peers == { selfId }`, so without it a lost [closed] check would let a late
+     *    [addRemotePeer] write `Live({ selfId, remote })` over `Torn` and un-tear the seam.
+     * `NwSeamLiveAfterTornTest` drives the add path into a torn seam and reds only with both removed.
+     *
+     * Deliberately guards the SUBTRACTIVE writer ([evictPeerLocked]) too. That one cannot resurrect a peer
+     * and so is safe by arithmetic rather than by rule, which is exactly the kind of accident this is meant
+     * to stop resting on: "nothing is published after the collapse" is a property of the flow, not of which
+     * operations happen to be subtractive.
      */
-    private fun publishPeersLocked(transform: (Set<PeerId>) -> Set<PeerId>) {
+    private fun publishLiveLocked(transform: (Set<PeerId>) -> Set<PeerId>) {
         if (closed.value) return
-        _peers.value = transform(_peers.value)
+        when (val current = _membership.value) {
+            is NwMembership.Torn -> return
+            is NwMembership.Live -> _membership.value = NwMembership.Live(transform(current.peers))
+        }
     }
 
-    /** Add [remoteId] to the peer set and flip Weaving→Woven. Called under [lock]. */
+    /**
+     * TEST-ONLY rig for [publishLiveLocked]'s guards (#4395): run [addRemotePeer] for [remoteId] under [lock],
+     * as a receive loop resolving a `Hello` does. On a live seam that is an ordinary add; on a torn one it is
+     * the late add both guards exist to refuse, which no test dispatcher can otherwise schedule after the
+     * latch (`NwSeamConcurrencyTest` reaches it on real threads, behind `-Pconcurrency.stress.tests=true`).
+     *
+     * `internal`, and named so that its only plausible caller is a test. Nothing in production calls it.
+     */
+    internal fun addRemotePeerForGuardRig(remoteId: PeerId): Unit = lock.withLock { addRemotePeer(remoteId) }
+
+    /** Add [remoteId] to the peer set, which flips Weaving→Woven in the same write. Called under [lock]. */
     private fun addRemotePeer(remoteId: PeerId) {
-        publishPeersLocked { it + remoteId }
-        val wove = _state.value is SeamState.Weaving
-        if (wove) _state.value = SeamState.Woven
+        val wove = _membership.value.state is SeamState.Weaving
+        publishLiveLocked { it + remoteId }
         refreshSettledLocked()
         wakeWatchdogLocked() // a newly-settled link has never been reported — see [inboundSilenceLoop]
-        log.debug { "nw.seam.peer-added remote=${remoteId.value} self=${selfId.value} peers=${_peers.value.map { it.value }} state=${_state.value}${if (wove) " (Weaving→Woven)" else ""}" }
+        log.debug { "nw.seam.peer-added remote=${remoteId.value} self=${selfId.value} peers=${peers.value.map { it.value }} state=${state.value}${if (wove && state.value is SeamState.Woven) " (Weaving→Woven)" else ""}" }
     }
 
     /**
@@ -1675,16 +1704,14 @@ internal class NwSeam(
      */
     private fun evictPeerLocked(peer: PeerId) {
         registry.remove(peer)
-        publishPeersLocked { it - peer }
+        // The re-form is the same write: a roster with no remote left IS a Weaving one (#4395).
+        publishLiveLocked { it - peer }
         refreshSettledLocked()
-        if (registry.isEmpty() && _state.value is SeamState.Woven) {
-            _state.value = SeamState.Weaving
-        }
     }
 
     /** Log line for a completed [evictPeerLocked]; reads post-eviction [peers]/[state] under [lock]. */
     private fun evictVerdict(peer: PeerId): String =
-        "evicted peer=${peer.value} → peers=${_peers.value.map { it.value }} state=${_state.value} (reform, not tear)"
+        "evicted peer=${peer.value} → peers=${peers.value.map { it.value }} state=${state.value} (reform, not tear)"
 
     // ── loop 3: connectionClosed ────────────────────────────────────────────────
 
@@ -2020,7 +2047,7 @@ internal class NwSeam(
                 "nw.seam.registry.orphan self=${selfId.value} peer=${peer.value} connId=${winner.connId.value} " +
                     "site=$site binding=$binding nonce=${winner.canonicalNonce} " +
                     "tombstoned=${winner.connId in tombstones} " +
-                    "state=${_state.value} peers=${_peers.value.map { it.value }} " +
+                    "state=${state.value} peers=${peers.value.map { it.value }} " +
                     "registry=${registry.map { (p, w) -> "${p.value}→${w.connId.value}" }} " +
                     "conns=${conns.keys.map { it.value }} draining=${draining.keys.map { it.value }} " +
                     "→ CONTRACT VIOLATION: this seam still routes ${peer.value} over a connection it no " +
@@ -2158,8 +2185,8 @@ internal class NwSeam(
                 lines += "nw.seam.inbound-silent self=${selfId.value} peer=${peer.value} " +
                     "connId=${winner.connId.value} dialled=${cs.endpoint?.id ?: "<inbound>"} " +
                     "resolved=${cs.endpoint?.identityResolved} frames-in=${cs.inboundFrames} " +
-                    "silent-for>=$inboundSilenceProbe state=${_state.value} " +
-                    "peers=${_peers.value.map { it.value }} " +
+                    "silent-for>=$inboundSilenceProbe state=${state.value} " +
+                    "peers=${peers.value.map { it.value }} " +
                     "registry=${registry.map { (p, w) -> "${p.value}→${w.connId.value}" }} " +
                     "→ the link is settled and reported live, and nothing has traversed it (#2425)"
             }
@@ -2244,8 +2271,8 @@ internal class NwSeam(
         val transport = api.connectionStates.value
         val live = registry.values.associateBy { it.connId }
         NwSeamSnapshot(
-            state = _state.value.toString(),
-            peers = _peers.value.map { it.value },
+            state = state.value.toString(),
+            peers = peers.value.map { it.value },
             settled = _settledEndpoints.value.sorted().map { "$it(${settledProvenanceLocked(it)})" },
             links = conns.entries.sortedBy { it.key.value }.map { (connId, cs) ->
                 NwLinkState(
@@ -2316,7 +2343,7 @@ internal class NwSeam(
         }
 
     override suspend fun broadcast(payload: ByteArray) {
-        check(_state.value !is SeamState.Torn) { closedMessage }
+        check(state.value !is SeamState.Torn) { closedMessage }
         // Best-effort by contract: an over-budget payload is DROPPED, not reported. Every link under
         // this seam shares one ceiling, so — unlike a mesh of independently-framed links — there is no
         // subset that could still carry it, and the drop is whole rather than per link.
@@ -2371,7 +2398,7 @@ internal class NwSeam(
     }
 
     override suspend fun sendTo(peer: PeerId, payload: ByteArray) {
-        check(_state.value !is SeamState.Torn) { closedMessage }
+        check(state.value !is SeamState.Torn) { closedMessage }
         // `registry` keys remotes only, so without this a self-send fell out as PeerNotConnected —
         // false for an id this seam's own `peers` names (#2428).
         require(peer != selfId) { "Cannot send to self — use broadcast if you intend to loop back" }
@@ -2466,7 +2493,7 @@ internal class NwSeam(
      * it takes as long as the binding's calls do. See *Closing a seam* in [NwLoom].
      */
     override suspend fun close(reason: CloseReason) {
-        log.debug { "nw.seam.close.requested self=${selfId.value} reason=$reason state=${_state.value}" }
+        log.debug { "nw.seam.close.requested self=${selfId.value} reason=$reason state=${state.value}" }
         // Single-shot: if a self-driven Torn (last-peer drop) already fired, this no-ops.
         if (!latchTorn(reason)) return
         try {
@@ -2500,7 +2527,7 @@ internal class NwSeam(
             _settledEndpoints.value = emptySet()
             // The roster collapse used to live HERE, one lock acquisition too late (#2648) — it is now
             // published atomically with the `Torn` latch in [latchTorn], which this method has already
-            // called. Nothing replaces it: [publishPeersLocked] refuses every write from here on, so the
+            // called. Nothing replaces it: [publishLiveLocked] refuses every write from here on, so the
             // registry/conns clearing below cannot disturb the collapsed roster.
             snapshot
         }
@@ -2541,33 +2568,33 @@ internal class NwSeam(
      * `NwLoom.weave` timeout (which routes through [close] as [CloseReason.Unreachable]), or a failed byte
      * stream. Peer loss no longer tears (it re-forms to [SeamState.Weaving] via [evictPeerLocked]).
      *
-     * The terminal `_state = Torn` write is taken UNDER [lock] so it serializes against the locked
-     * state-machine writers ([evictPeerLocked]'s `Woven → Weaving`, [addRemotePeer]'s `Weaving → Woven`).
-     * Without the lock, a writer could read `is Woven`/`is Weaving`, be preempted by this Torn write, then
-     * complete its read-then-write and **clobber terminal Torn back to Weaving/Woven** — un-tearing a seam
-     * whose [incoming] is already completed and scope cancelled (breaking `stateStaysTornAfterClose`). Under
-     * the lock, a writer that runs after this reads `Torn` (neither `Woven` nor `Weaving`) and makes no
-     * transition. Both writes are non-suspend, so this respects the no-suspend-under-lock rule; the [closed]
-     * CAS stays outside the lock as the single-latch gate. [scope] cancellation runs after releasing it.
+     * The terminal [NwMembership.Torn] write is taken UNDER [lock] so it serializes against the locked
+     * live writer ([publishLiveLocked], which carries [evictPeerLocked]'s `Woven → Weaving` and
+     * [addRemotePeer]'s `Weaving → Woven`). Without the lock, a writer could read the live roster, be
+     * preempted by this write, then complete its read-then-write and **clobber terminal Torn back to
+     * Weaving/Woven** — un-tearing a seam whose [incoming] is already completed and scope cancelled
+     * (breaking `stateStaysTornAfterClose`). Under the lock, a writer that runs after this sees [closed] and
+     * publishes nothing. The write is non-suspend, so this respects the no-suspend-under-lock rule; the
+     * [closed] CAS stays outside the lock as the single-latch gate. [scope] cancellation runs after
+     * releasing it.
      */
     private fun latchTorn(reason: CloseReason): Boolean {
         if (!closed.compareAndSet(expect = false, update = true)) {
             log.debug { "nw.seam.latchTorn.noop self=${selfId.value} (already torn) reason=$reason" }
             return false
         }
-        log.info { "nw.seam.TORN self=${selfId.value} reason=$reason peers-were=${_peers.value.map { it.value }}" }
+        log.info { "nw.seam.TORN self=${selfId.value} reason=$reason peers-were=${peers.value.map { it.value }}" }
         lock.withLock {
             // #2648: the collapse is published ATOMICALLY WITH the terminal latch, not after it. A torn
             // fabric can reach nobody, so `Seam.peers` requires the collapsed roster to be observable by
             // anyone the `Torn` write wakes. [close] used to do this in a SECOND lock acquisition after
-            // this method returned, so a `state` collector resuming inline inside the write below read
-            // `Torn` alongside the pre-close roster — every time, not as a race (`NwCloseCollapseOrderTest`
-            // measured 200 of 200). Ahead of the `_state` write and inside the SAME critical section is
-            // the "atomically with" the contract allows; the write itself must stay under [lock] for the
-            // separate reason this method's KDoc gives. The [closed] CAS above already refuses every later
-            // publish (see [_peers]), which is what makes going first safe rather than merely early.
-            _peers.value = setOf(selfId)
-            _state.value = SeamState.Torn(reason)
+            // this method returned, so a `state` collector resuming inline inside the write read `Torn`
+            // alongside the pre-close roster — every time, not as a race (`NwCloseCollapseOrderTest`
+            // measured 200 of 200). Since #4395 the two are one value, [NwMembership.Torn], whose roster
+            // is this seam alone by construction: no reader can see `Torn` with the old roster, nor the
+            // collapsed roster with `Woven` (`NwPeersStatePairTest`). The [closed] CAS above already
+            // refuses every later live publish (see [_membership]), so the collapse is final.
+            _membership.value = NwMembership.Torn(selfId, reason)
             spool.close()
         }
         scope.coroutineContext[Job]?.cancel()
