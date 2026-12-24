@@ -3,13 +3,14 @@ plugins {
     alias(libs.plugins.kotlinSerialization)
 }
 
-// The lattice-law TCK (`LatticeLawSuite`, `LatticeLawHarness`, `CompactableLatticeLawSuite`): every
-// `Quilted` type, in kuilt or a consumer, binds it from its own `commonTest`. It lived in
-// `:kuilt-conformance` until #4132, which put `:kuilt-identity`, `:kuilt-session`, `:kuilt-raft` and
-// `:kuilt-store` on the test classpath of every module that only wanted to check a lattice — so an
-// identity edit re-ran `:kuilt-heddle-core`'s whole suite. Its main dependencies are `:kuilt-crdt`
-// and kotlin-test, and they must stay that narrow: a project edge added here reaches the test
-// classpath of every binding.
+// The lattice-law TCK (`LatticeLawSuite`, `LatticeLawHarness`, `CompactableLatticeLawSuite`) and the
+// smaller `QuiltedConformanceSuite`: every `Quilted` type, in kuilt or a consumer, binds them from its
+// own `commonTest`. They lived in `:kuilt-conformance` until #4132 and #4158, which put
+// `:kuilt-identity`, `:kuilt-session`, `:kuilt-raft` and `:kuilt-store` on the test classpath of
+// every module that only wanted to check a lattice — so an identity edit re-ran `:kuilt-heddle-core`'s
+// whole suite, and every CRDT binding in `:kuilt-conformance`. Its main dependencies are
+// `:kuilt-crdt` and kotlin-test, and they must stay that narrow: a project edge added here reaches
+// the test classpath of every binding.
 //
 // `*Probe` — the measuring instruments, gated by -Plattice.vacuity.breakdown=true
 // (`VacuityBreakdownProbe`). A probe asserts nothing about any binding, so it is off by default and
