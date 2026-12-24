@@ -125,10 +125,7 @@ jobs:
       # JDK 25, like every job. On this aarch64 runner it is also a floor: JDK 21-23 miscompile hot
       # integer code under C2 once it warms up (#1597), so this job must not go below 25.
       - name: Set up JDK 25
-        uses: actions/setup-java@v6
-        with:
-          java-version: '25.0.5+100000002.0.LTS'
-          distribution: 'temurin'
+        uses: ./.github/actions/setup-jdk
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v6
@@ -301,10 +298,7 @@ jobs:
 
       # JDK 25 floor on aarch64, as in the `apple` job (#1597).
       - name: Set up JDK 25
-        uses: actions/setup-java@v6
-        with:
-          java-version: '25.0.5+100000002.0.LTS'
-          distribution: 'temurin'
+        uses: ./.github/actions/setup-jdk
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v6
@@ -498,10 +492,7 @@ jobs:
 
       # JDK 25 floor on aarch64, as in the `apple` job (#1597).
       - name: Set up JDK 25
-        uses: actions/setup-java@v6
-        with:
-          java-version: '25.0.5+100000002.0.LTS'
-          distribution: 'temurin'
+        uses: ./.github/actions/setup-jdk
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v6
@@ -561,10 +552,7 @@ jobs:
       - uses: actions/checkout@v7
 
       - name: Set up JDK 25
-        uses: actions/setup-java@v6
-        with:
-          java-version: '25.0.5+100000002.0.LTS'
-          distribution: 'temurin'
+        uses: ./.github/actions/setup-jdk
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v6
@@ -648,10 +636,7 @@ jobs:
       - uses: actions/checkout@v7
 
       - name: Set up JDK 25
-        uses: actions/setup-java@v6
-        with:
-          java-version: '25.0.5+100000002.0.LTS'
-          distribution: 'temurin'
+        uses: ./.github/actions/setup-jdk
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v6
@@ -754,10 +739,7 @@ jobs:
       - uses: actions/checkout@v7
 
       - name: Set up JDK 25
-        uses: actions/setup-java@v6
-        with:
-          java-version: '25.0.5+100000002.0.LTS'
-          distribution: 'temurin'
+        uses: ./.github/actions/setup-jdk
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v6
