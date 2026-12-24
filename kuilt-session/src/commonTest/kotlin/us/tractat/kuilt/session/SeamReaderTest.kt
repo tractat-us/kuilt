@@ -15,6 +15,7 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import us.tractat.kuilt.core.DeliveryPolicy
 import us.tractat.kuilt.core.PeerId
+import us.tractat.kuilt.core.SeamState
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.Spool
 import us.tractat.kuilt.core.Swatch
@@ -30,6 +31,7 @@ import us.tractat.kuilt.test.FakeSeam
 import us.tractat.kuilt.test.assertAll
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.seconds
 
 /** Where a [SeamReader] delivers each frame, and what it does when its stream ends or a delivery sticks (#4334). */
@@ -207,12 +209,92 @@ class SeamReaderTest {
 
         val unread = SeamReader(FakeSeam(), backgroundScope)
         unread.stop()
-        unread.openRoom { rig.room += "late" }
+        unread.openRoom(onFailure = {}) { rig.room += "late" }
         runCurrent()
 
         assertAll(
             { assertEquals(listOf("1"), rig.lobby) },
             { assertEquals(emptyList(), rig.room) },
+        )
+    }
+
+    /** One throw ends the only reader of the seam, so both the lobby and the room are told rather than left deaf (#4340). */
+    @Test
+    fun `a delivery that throws stops the reader and tells the lobby and the room why`() = runTest {
+        val rig = rig()
+        rig.open()
+        rig.beforeLobbyTakes = { if (it == "bad") throw IllegalStateException("boom") }
+        rig.hears("1", "bad", "2")
+        rig.resumes()
+
+        assertAll(
+            { assertEquals(listOf("1"), rig.room, "nothing is delivered after the throw") },
+            { assertEquals(listOf("boom"), rig.lobbyFailures.map { it.message }, "the lobby is told once") },
+            { assertEquals(listOf("boom"), rig.roomFailures.map { it.message }, "the room is told once") },
+            { assertEquals(1, rig.wire.readings, "a reader that failed is not started again by a resume") },
+        )
+    }
+
+    @Test
+    fun `a stream that throws stops the reader and tells the room why`() = runTest {
+        val wire = object : Seam by FakeSeam(selfId = ME, initialPeers = setOf(ME, ANN)) {
+            override val incoming: Flow<Swatch> = flow { throw IllegalStateException("stream broke") }
+        }
+        val reader = SeamReader(wire, backgroundScope)
+        val failures = mutableListOf<Throwable>()
+        reader.openRoom(onFailure = { failures += it }) { }
+        runCurrent()
+
+        assertEquals(listOf("stream broke"), failures.map { it.message })
+    }
+
+    @Test
+    fun `a room opened on a reader that has already failed is told at once`() = runTest {
+        val rig = rig()
+        rig.beforeLobbyTakes = { throw IllegalStateException("boom") }
+        rig.hears("1")
+        val toldBeforeOpening = rig.roomFailures.toList()
+        rig.open()
+
+        assertAll(
+            { assertEquals(listOf("boom"), rig.lobbyFailures.map { it.message }, "rig: the reader failed in the lobby") },
+            { assertEquals(emptyList(), toldBeforeOpening) },
+            { assertEquals(listOf("boom"), rig.roomFailures.map { it.message }) },
+        )
+    }
+
+    /** The room's half of #4340: a reader that fails ends the room, which says why, rather than going quiet. */
+    @Test
+    fun `a room of either role whose reader fails ends and reports why`() = runTest {
+        val outcomes = SessionRole.entries.associateWith { role ->
+            val wire = FakeSeam(selfId = ME, initialPeers = setOf(ME, ANN))
+            val reader = SeamReader(wire, backgroundScope)
+            reader.readFor(onFailure = {}) { throw IllegalStateException("boom") }
+            val room = roomOn(reader, role)
+            val events = mutableListOf<MembershipEvent>()
+            backgroundScope.launch { room.events.collect { events += it } }
+            room.start()
+            runCurrent()
+            val stateBefore = wire.state.value
+
+            wire.deliver(ANN, "hi".encodeToByteArray())
+            runCurrent()
+
+            Triple(stateBefore, events.filterIsInstance<MembershipEvent.Left>(), wire.state.value)
+        }
+
+        assertAll(
+            *outcomes.flatMap { (role, outcome) ->
+                val (before, left, after) = outcome
+                listOf(
+                    { assertEquals(SeamState.Woven, before, "rig: the $role room was running before the throw") },
+                    {
+                        val reason = left.singleOrNull { it.peerId == ME }?.reason
+                        assertTrue(reason is LeaveReason.Error && "boom" in reason.message, "the $role room says it ended, and why: $left")
+                    },
+                    { assertTrue(after is SeamState.Torn, "the $role room let go of its seam: $after") },
+                )
+            }.toTypedArray(),
         )
     }
 
@@ -225,7 +307,7 @@ class SeamReaderTest {
         val notOpen = SessionRole.entries.filter { role ->
             val reader = SeamReader(FakeSeam(selfId = ME, initialPeers = setOf(ME, ANN)), backgroundScope)
             roomOn(reader, role).start()
-            runCatchingCancellable { reader.openRoom { } }.isSuccess
+            runCatchingCancellable { reader.openRoom(onFailure = {}) { } }.isSuccess
         }
 
         assertEquals(emptyList(), notOpen, "a seam is read for one room, so an open one refuses another")
@@ -248,7 +330,11 @@ class SeamReaderTest {
         val room = mutableListOf<String>()
         var beforeRoomTakes: suspend (String) -> Unit = {}
 
-        fun open() = reader.openRoom { frame ->
+        val lobbyFailures = mutableListOf<Throwable>()
+        val roomFailures = mutableListOf<Throwable>()
+        var beforeLobbyTakes: suspend (String) -> Unit = {}
+
+        fun open() = reader.openRoom(onFailure = { roomFailures += it }) { frame ->
             val text = frame.decodeToString()
             beforeRoomTakes(text)
             room += text
@@ -269,7 +355,11 @@ class SeamReaderTest {
     }
 
     private fun TestScope.rig(): Rig = Rig(this, Reconnecting()).also { rig ->
-        rig.reader.readFor { rig.lobby += it.decodeToString() }
+        rig.reader.readFor(onFailure = { rig.lobbyFailures += it }) { frame ->
+            val text = frame.decodeToString()
+            rig.beforeLobbyTakes(text)
+            rig.lobby += text
+        }
         runCurrent()
     }
 
