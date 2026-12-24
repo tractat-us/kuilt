@@ -3,9 +3,7 @@ package us.tractat.kuilt.demo.cli
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.cio.CIO
 import io.ktor.client.plugins.websocket.WebSockets
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers // ALLOW-realDispatcher: end-to-end test over a REAL WebSocket relay — real sockets need a real dispatcher
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
@@ -18,6 +16,7 @@ import us.tractat.kuilt.demo.RelaySpokeLoom
 import us.tractat.kuilt.demo.StitchClock
 import us.tractat.kuilt.demo.relay.PatchworkRelay
 import us.tractat.kuilt.quilter.QuilterConfig
+import us.tractat.kuilt.test.RealThreadTestScope
 import us.tractat.kuilt.test.assertAll
 import us.tractat.kuilt.websocket.WebSocketAdvertisement
 import kotlin.test.Test
@@ -48,7 +47,7 @@ class RelayConvergenceIntegrationTest {
 
     @Test
     fun cliPeersConvergeAndTunnelStitchesMergeOverTheRealRelay() = runBlocking {
-        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val scope = RealThreadTestScope(Dispatchers.Default)
         val httpClient = HttpClient(CIO) { install(WebSockets) }
         val relay = PatchworkRelay.start(scope, port = 0)
         try {
@@ -102,6 +101,7 @@ class RelayConvergenceIntegrationTest {
                 alice.quilt.value == merged && bob.quilt.value == merged
             }
             assertTrue(bob.connected.value, "bob is back online")
+            scope.assertNoneEscaped()
         } finally {
             relay.close()
             httpClient.close()

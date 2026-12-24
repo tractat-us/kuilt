@@ -1,6 +1,5 @@
 package us.tractat.kuilt.deal.test
 
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers // ALLOW-realDispatcher: timing benchmark under runBlocking (not runTest) — Dispatchers.Unconfined needed for a zero-overhead scope around real crypto operations
 import kotlinx.coroutines.runBlocking
 import org.junit.Assume
@@ -8,6 +7,7 @@ import org.junit.Before
 import org.junit.Test
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.deal.SraScheme
+import us.tractat.kuilt.test.RealThreadTestScope
 import kotlin.test.assertTrue
 import kotlin.time.measureTime
 
@@ -39,7 +39,7 @@ class DealBenchmark {
     @Test
     fun fullCyclePoker52CardsTwoPlayers() = runBlocking {
         val ids = listOf(PeerId("alice"), PeerId("bob"))
-        val scope = CoroutineScope(Dispatchers.Unconfined)
+        val scope = RealThreadTestScope(Dispatchers.Unconfined)
         val (alice, bob) = fakeDealSessionPair(ids[0], ids[1], { SraScheme() }, scope)
 
         val deck = (1..52).map { "card:$it".encodeToByteArray() }
@@ -59,12 +59,13 @@ class DealBenchmark {
             elapsed.inWholeSeconds < 30,
             "Full poker cycle took ${elapsed.inWholeMilliseconds}ms — exceeds the 30s catastrophic-regression bound",
         )
+        scope.close()
     }
 
     @Test
     fun fullCycleTwoPlayers50Cards() = runBlocking {
         val ids = listOf(PeerId("alice"), PeerId("bob"))
-        val scope = CoroutineScope(Dispatchers.Unconfined)
+        val scope = RealThreadTestScope(Dispatchers.Unconfined)
         val (alice, bob) = fakeDealSessionPair(ids[0], ids[1], { SraScheme() }, scope)
 
         val deck = (1..50).map { "card:$it".encodeToByteArray() }
@@ -85,5 +86,6 @@ class DealBenchmark {
             elapsed.inWholeSeconds < 30,
             "Full holder-blind deal cycle took ${elapsed.inWholeMilliseconds}ms — exceeds the 30s catastrophic-regression bound",
         )
+        scope.close()
     }
 }

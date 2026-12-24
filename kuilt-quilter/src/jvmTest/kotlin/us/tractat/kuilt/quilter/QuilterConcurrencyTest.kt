@@ -380,7 +380,7 @@ class QuilterConcurrencyTest {
     @Test
     fun concurrentMutateIncrementsAreNotLost() = runTest(timeout = CONCURRENCY_PROBE_WEDGE_BACKSTOP) {
         withContext(Dispatchers.Default) {
-            val scope = CoroutineScope(Dispatchers.Default + SupervisorJob())
+            val scope = RealThreadTestScope(Dispatchers.Default)
             try {
                 val loom = InMemoryLoom()
                 val seam = loom.host(Pattern("mutate-atomicity"))
@@ -410,6 +410,7 @@ class QuilterConcurrencyTest {
                     "same-replica increments were max-joined away — mutate must run its " +
                         "transform inside the lock to be the atomic RMW its KDoc promises",
                 )
+                scope.assertNoneEscaped()
             } finally {
                 scope.cancel()
             }
@@ -436,7 +437,7 @@ class QuilterConcurrencyTest {
     @Test
     fun concurrentMutateOrSkipIncrementsAreNotLost() = runTest(timeout = CONCURRENCY_PROBE_WEDGE_BACKSTOP) {
         withContext(Dispatchers.Default) {
-            val scope = CoroutineScope(Dispatchers.Default + SupervisorJob())
+            val scope = RealThreadTestScope(Dispatchers.Default)
             try {
                 val loom = InMemoryLoom()
                 val seam = loom.host(Pattern("mutate-or-skip-atomicity"))
@@ -466,6 +467,7 @@ class QuilterConcurrencyTest {
                     "same-replica increments were max-joined away — mutateOrSkip must read the " +
                         "state and run its transform INSIDE the lock, not merely publish there",
                 )
+                scope.assertNoneEscaped()
             } finally {
                 scope.cancel()
             }
@@ -502,7 +504,7 @@ class QuilterConcurrencyTest {
 
         withContext(Dispatchers.Default) {
             repeat(rounds) { round ->
-                val scope = CoroutineScope(Dispatchers.Default + SupervisorJob())
+                val scope = RealThreadTestScope(Dispatchers.Default)
                 try {
                     val accepted = AtomicInteger()
                     val refused = AtomicInteger()
@@ -554,6 +556,7 @@ class QuilterConcurrencyTest {
                     )
                     if (accepted.get() > 0 && refused.get() > 0) racedRounds++
                     roundsRun++
+                    scope.assertNoneEscaped()
                 } finally {
                     scope.cancel()
                 }

@@ -4,11 +4,8 @@ import io.ktor.network.selector.SelectorManager
 import io.ktor.network.sockets.InetSocketAddress
 import io.ktor.network.sockets.aSocket
 import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers // ALLOW-realDispatcher: real sockets on a real clock. The consumer's pace has to be real, or a burst and a close outrun nothing, and runTest's clock would skip it.
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
-import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
@@ -24,6 +21,7 @@ import us.tractat.kuilt.core.FlushOutcome
 import us.tractat.kuilt.core.Pattern
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Seam
+import us.tractat.kuilt.test.RealThreadTestScope
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import us.tractat.kuilt.test.assertAll
 import java.util.concurrent.atomic.AtomicInteger
@@ -51,13 +49,13 @@ import kotlin.time.Duration.Companion.milliseconds
  * consumer and no frames coming back, and every frame arrives.
  */
 class TcpFlushPeerTrafficLimitTest {
-    private val rigScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val rigScope = RealThreadTestScope(Dispatchers.Default)
     private val selector = SelectorManager(Dispatchers.IO)
 
     @AfterTest
     fun tearDown() {
         selector.close()
-        rigScope.cancel()
+        rigScope.close()
     }
 
     private class Trial(val outcome: FlushOutcome, val arrived: List<Int>, val peerFramesSent: Int)
