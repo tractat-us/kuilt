@@ -5,6 +5,8 @@ import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 import org.jetbrains.kotlin.gradle.dsl.abi.ExperimentalAbiValidation
 import org.jetbrains.kotlin.gradle.targets.js.testing.KotlinJsTest
 import org.jetbrains.kotlin.gradle.targets.js.testing.karma.KotlinKarma
+import org.jetbrains.kotlin.gradle.targets.native.tasks.KotlinNativeSimulatorTest
+import org.jetbrains.kotlin.gradle.targets.native.tasks.KotlinNativeTest
 
 plugins {
     id("kuilt.publish")
@@ -135,6 +137,26 @@ tasks.withType<Test>().configureEach {
     val testTmpDir = File(temporaryDir, "java.io.tmpdir")
     jvmArgumentProviders.add(TestTmpDirArgument(testTmpDir))
     doFirst("empty java.io.tmpdir (#4347)") {
+        testTmpDir.deleteRecursively()
+        testTmpDir.mkdirs()
+    }
+}
+
+// The Apple half of the same arrangement (#4347). `NSTemporaryDirectory()` ignores `TMPDIR`, so no
+// variable can move it; instead each Kotlin/Native test task names its own folder in
+// `KUILT_TEST_TMPDIR`, and `testTemporaryDirectory()` in `:kuilt-test`'s appleMain reads it before
+// falling back to `NSTemporaryDirectory()`. A test binary on the iOS simulator sees only the variables
+// `simctl spawn` passes through, which are the ones prefixed `SIMCTL_CHILD_`, with the prefix removed.
+//
+// `tracked = false` keeps the absolute path out of the task's inputs, as the `@Internal` provider does
+// for the JVM. KGP marks these tasks `@DisableCachingByDefault`, so it costs no cache hit today; it
+// keeps two checkouts' tasks from differing in an input that names the checkout. CI deletes the
+// folder before it uploads test reports, matching it by name with the JVM one.
+tasks.withType<KotlinNativeTest>().configureEach {
+    val testTmpDir = File(temporaryDir, "native.tmpdir")
+    val variable = if (this is KotlinNativeSimulatorTest) "SIMCTL_CHILD_KUILT_TEST_TMPDIR" else "KUILT_TEST_TMPDIR"
+    environment(variable, testTmpDir.absolutePath, tracked = false)
+    doFirst("empty native.tmpdir (#4347)") {
         testTmpDir.deleteRecursively()
         testTmpDir.mkdirs()
     }
