@@ -1808,8 +1808,10 @@ internal class SeamRoom(
     /**
      * **Joiner only.** Each fabric sender whose challenge this joiner verified, and the challenge it
      * answered last from it, whose [Challenge.hostKey] is the key that sender proved. A `Welcome` is
-     * accepted only from a sender here. A host intro is checked against [welcomedChallenges] instead,
-     * since a challenge alone is anyone's to sign (#4429). Guarded by [lock].
+     * accepted only from a sender here. Nothing taken after a `Welcome` is checked against this
+     * record: a host intro, a roster entry and a pass, on the `Welcome` or renewed, are checked against
+     * [welcomedChallenges], since a challenge alone is anyone's to sign, and at a re-Hello a forged one
+     * is the latest until the real `Welcome` comes (#4123, #4429, #4433). Guarded by [lock].
      *
      * The challenge is also the exchange the direct `Welcome` from that sender must be signed over
      * ([KeyAdmission.checkWelcome], personas Task 5.3), and it names the Hello it answered
@@ -1833,15 +1835,6 @@ internal class SeamRoom(
     private class AnsweredChallenge(val challenge: Challenge) {
         var welcomed: Boolean = false
     }
-
-    /** **Joiner only; under [lock].** The key [sender]'s challenge proved, if this joiner answered one. */
-    private fun provenHostKey(sender: PeerId): DidKey? = answeredChallenges[sender]?.challenge?.hostKey
-
-    /**
-     * **Joiner only; under [lock].** The persona [sender]'s signed challenge named, if this joiner
-     * answered one from a host acting as a persona: the issuer a persona pass from it must name.
-     */
-    private fun provenHostPersona(sender: PeerId): PersonaId? = answeredChallenges[sender]?.challenge?.hostPersona
 
     /**
      * **Joiner only.** The persona each sender proved it acts as, in the signed direct `Welcome` that
@@ -4971,9 +4964,11 @@ internal class SeamRoom(
         val closed = lock.withLock {
             acceptWelcome(sender, welcome, dropped, provisionalUnder)?.let { restored ->
                 // The Welcome answering the latest Hello carries this member's pass (#3221), issued
-                // by the sender whose challenge this joiner verified: acceptWelcome checked both. It
-                // names that Hello, so the pass on it is fresh, never a replay.
-                pass = welcome.grant?.let { wire -> provenHostKey(sender)?.let { IssuedPass(sender, wire, it, provenHostPersona(sender), fresh = true) } }
+                // by the key its exchange proved: checkDirectWelcome checked the Welcome against that
+                // exchange and recorded it in welcomedChallenges, which is what the pass is checked
+                // against, as a renewal is (#4433). It names that Hello, so the pass on it is fresh,
+                // never a replay.
+                pass = welcome.grant?.let { wire -> welcomedChallenges[sender]?.let { IssuedPass(sender, wire, it.hostKey, it.hostPersona, fresh = true) } }
                 closeReconnect(sender, restored)
             }
         }
@@ -4986,7 +4981,8 @@ internal class SeamRoom(
 
     /**
      * A pass a host sent this joiner: [wire] from [sender], whose proven key is [hostKey] and the
-     * persona its signed challenge named, [hostPersona] (`null` for a host acting as its device).
+     * persona its signed challenge named, [hostPersona] (`null` for a host acting as its device), both
+     * from the exchange whose direct `Welcome` this joiner last took from it ([welcomedChallenges]).
      * [fresh]: it came on the `Welcome` answering this joiner's latest Hello, so it cannot be a replay
      * ([DeviceKeyStore.keepFreshGrant]); a renewal names no Hello and is not.
      */
@@ -4994,15 +4990,19 @@ internal class SeamRoom(
 
     /**
      * **Joiner only.** A pass renewed by the host while this member is connected (#3221). Taken only
-     * from the identified host, as a `Farewell` is, and checked against the key that host's challenge
-     * proved ([answeredChallenges]).
+     * from the identified host, as a `Farewell` is, and checked against the key, and the persona,
+     * named by the challenge of the exchange whose direct `Welcome` this member last took from it
+     * ([welcomedChallenges]). Not the challenge it answered last ([answeredChallenges]): at a re-Hello
+     * anyone can sign a challenge for the nonce the Hello sends in the clear, and until the real
+     * `Welcome` comes that one is the latest, so a renewal checked against it would keep a pass the
+     * forger signed and drop the host's (#4433).
      */
     private fun handleGrantRenewal(sender: PeerId, renewal: AdmitMessage.GrantRenewal) {
         val pass = lock.withLock {
-            provenHostKey(sender)?.takeIf { sender == hostPeerId }?.let { IssuedPass(sender, renewal.grant, it, provenHostPersona(sender), fresh = false) }
+            welcomedChallenges[sender]?.takeIf { sender == hostPeerId }?.let { IssuedPass(sender, renewal.grant, it.hostKey, it.hostPersona, fresh = false) }
         }
         if (pass == null) {
-            logger.info { "room.grant.dropped from=${sender.value}: not this room's host" }
+            logger.info { "room.grant.dropped from=${sender.value}: not this room's host, or no Welcome from it was taken" }
             return
         }
         scope.launch { keepPass(pass) }
@@ -5110,7 +5110,7 @@ internal class SeamRoom(
             // exchange, and the real intro would then be ignored as already known (#4429). The host
             // sends its intro last in its burst, after the direct Welcome, so an honest intro always
             // finds that Welcome taken; one that arrives before it is dropped.
-            if (provenHostKey(sender) == null) return null
+            if (sender !in answeredChallenges) return null
             if (assignedId == sender && welcome.key != welcomedChallenges[sender]?.hostKey) return null
 
             // Identify the host from the FIRST Welcome we accept, whatever its shape (#1994).
