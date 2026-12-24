@@ -2,10 +2,7 @@
 
 package us.tractat.kuilt.nearby
 
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers // ALLOW-realDispatcher: the roster watcher must run on a DIFFERENT OS thread from close(), because this probe suspends the watcher *inside* its check-then-act on `_state` and then tears the seam from the test thread — under any test dispatcher the two are one thread and the window cannot exist.
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.emptyFlow
@@ -16,6 +13,7 @@ import us.tractat.kuilt.core.CloseReason
 import us.tractat.kuilt.core.FabricAvailability
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.SeamState
+import us.tractat.kuilt.test.RealThreadTestScope
 import us.tractat.kuilt.test.assertAll
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -157,7 +155,7 @@ class NearbySeamStateLatchConcurrencyTest {
 
     @Test
     fun aRosterPromotionCaughtMidFlightCannotStampWovenOverTheTerminalTorn() {
-        val scope = CoroutineScope(Dispatchers.Default + SupervisorJob())
+        val scope = RealThreadTestScope(Dispatchers.Default)
         val weavePeers = MutableStateFlow<Set<PeerId>>(emptySet())
         val seam = NearbySeam(
             selfId = self,
@@ -213,7 +211,7 @@ class NearbySeamStateLatchConcurrencyTest {
         // could read `state` before the clobber lands and pass by racing the race. Bounded for the
         // same reason as the close above.
         runBlocking {
-            withTimeout(RENDEZVOUS_BACKSTOP_SECONDS.seconds) { scope.coroutineContext[Job]?.join() }
+            withTimeout(RENDEZVOUS_BACKSTOP_SECONDS.seconds) { scope.job.join() }
         }
 
         assertAll(
@@ -245,6 +243,7 @@ class NearbySeamStateLatchConcurrencyTest {
                         "every consumer on `state.first { it is Torn }` hangs forever",
                 )
             },
+            { scope.assertNoneEscaped() },
         )
     }
 }
