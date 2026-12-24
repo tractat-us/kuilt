@@ -3,9 +3,7 @@
 package us.tractat.kuilt.core
 
 import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers // ALLOW-realDispatcher: TieredSeam's lost-terminal-Torn race (#1363) only manifests under a real multi-threaded dispatcher — the state-pump's `if (!latched) _state = …` and close()'s publish race only on genuinely parallel threads.
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -21,6 +19,7 @@ import kotlinx.coroutines.yield
 import kotlin.test.Test
 import kotlin.test.assertIs
 import kotlin.time.Duration.Companion.seconds
+import us.tractat.kuilt.test.RealThreadTestScope
 import us.tractat.kuilt.test.runConcurrencyStress
 
 /**
@@ -65,7 +64,7 @@ class TieredSeamCloseTornConcurrencyTest {
         val iterations = 6000
         val selfId = PeerId("peer-1")
         repeat(iterations) { iter ->
-            val pumpScope = CoroutineScope(Dispatchers.Default + Job())
+            val pumpScope = RealThreadTestScope(Dispatchers.Default)
             val local = ControllableSeam(selfId)
             val peer = ControllableSeam(selfId)
             val tiered = tieredSeam(local = local, peer = peer, scope = pumpScope)
@@ -103,7 +102,7 @@ class TieredSeamCloseTornConcurrencyTest {
                 )
             }
             assertIs<SeamState.Torn>(tiered.state.value, "iter=$iter: state must be Torn after close()")
-            pumpScope.cancel()
+            pumpScope.close()
         }
     }
 }
