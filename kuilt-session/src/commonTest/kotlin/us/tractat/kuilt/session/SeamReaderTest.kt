@@ -13,6 +13,7 @@ import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import us.tractat.kuilt.core.CloseReason
 import us.tractat.kuilt.core.DeliveryPolicy
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.SeamState
@@ -292,7 +293,10 @@ class SeamReaderTest {
                         val reason = left.singleOrNull { it.peerId == ME }?.reason
                         assertTrue(reason is LeaveReason.Error && "boom" in reason.message, "the $role room says it ended, and why: $left")
                     },
-                    { assertTrue(after is SeamState.Torn, "the $role room let go of its seam: $after") },
+                    {
+                        val reason = (after as? SeamState.Torn)?.reason
+                        assertTrue(reason is CloseReason.Error && "boom" in reason.throwable.message.orEmpty(), "the $role room closed its seam on the error: $after")
+                    },
                 )
             }.toTypedArray(),
         )

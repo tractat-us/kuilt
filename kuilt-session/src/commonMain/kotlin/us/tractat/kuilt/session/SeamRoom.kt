@@ -2171,6 +2171,7 @@ internal class SeamRoom(
             if (closed || hostLost || admissionFailed || readerFailed || admitted.isCompleted || supersededBy != null) return
             admissionFailed = true
         }
+        endingClaimedForTest?.invoke("admission-failed")
         emitEvent(MembershipEvent.AdmissionFailed(reason, at))
         leave(LeaveReason.Error("admission failed: $reason"))
     }
@@ -5108,8 +5109,24 @@ internal class SeamRoom(
      * on #3614).
      */
     private suspend fun endSuperseded(by: PeerId) {
-        if (lock.withLock { claimSuperseded(by) }) announceSuperseded(by)
+        if (lock.withLock { claimSuperseded(by) }) {
+            endingClaimedForTest?.invoke("superseded")
+            announceSuperseded(by)
+        }
     }
+
+    /** **Test-visibility.** End this room as superseded by [by]. */
+    internal suspend fun endSupersededForTest(by: PeerId) = endSuperseded(by)
+
+    /** **Test-visibility.** Fail this joiner's admission with [reason]. */
+    internal suspend fun failAdmissionForTest(reason: AdmissionFailure, at: Instant) = failAdmission(reason, at)
+
+    /**
+     * **Test-visibility.** Run once an ending has been claimed under [lock] and before it is announced, given
+     * its name: the window in which a second ending must find the first already claimed. Null in production.
+     */
+    @Volatile
+    internal var endingClaimedForTest: (suspend (ending: String) -> Unit)? = null
 
     /**
      * **Joiner only; under [lock].** Claim this room's ending as superseded by [by]: false when it is
@@ -5143,6 +5160,7 @@ internal class SeamRoom(
             if (closed || hostLost || admissionFailed || readerFailed || supersededBy != null) return
             readerFailed = true
         }
+        endingClaimedForTest?.invoke("reader-failed")
         val reason = LeaveReason.Error("$READER_FAILED: $cause")
         logger.warn { "room.reader-failed self=${selfId.value}: ending the room" }
         emitEvent(MembershipEvent.Left(selfId, reason))
@@ -6921,8 +6939,14 @@ internal class SeamRoom(
     }
 
     private suspend fun markHostLost(at: Instant, reason: FailureReason) {
-        if (claimHostLost()) announceHostLost(at, reason)
+        if (claimHostLost()) {
+            endingClaimedForTest?.invoke("host-lost")
+            announceHostLost(at, reason)
+        }
     }
+
+    /** **Test-visibility.** End this room as host-lost, as every path that finds the host gone does. */
+    internal suspend fun markHostLostForTest(at: Instant, reason: FailureReason) = markHostLost(at, reason)
 
     /**
      * Sets [hostLost] and returns whether this call set it: the one place the flag is raised. A
