@@ -3,8 +3,6 @@ package us.tractat.kuilt.websocket
 import io.ktor.client.plugins.websocket.WebSockets as ClientWebSockets
 import io.ktor.server.testing.testApplication
 import kotlinx.coroutines.CoroutineDispatcher
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.first
@@ -16,6 +14,8 @@ import us.tractat.kuilt.core.MuxServerLoom
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Rendezvous
 import us.tractat.kuilt.core.RoomAuthorizer
+import us.tractat.kuilt.test.RealThreadTestScope
+import us.tractat.kuilt.test.withoutJobOrHandler
 import kotlin.random.Random
 
 /**
@@ -37,7 +37,7 @@ class KtorMeshClientLoomHubAdmitTest {
             val clientId = PeerId("client")
 
             // MuxServerLoom's accept pump runs forever; give it a scope we cancel at teardown.
-            val hubScope = CoroutineScope(currentCoroutineContext() + Job())
+            val hubScope = RealThreadTestScope(currentCoroutineContext().withoutJobOrHandler())
             MuxServerLoom(
                 source = source,
                 scope = hubScope,
@@ -73,6 +73,7 @@ class KtorMeshClientLoomHubAdmitTest {
                     clientId in seam.peers.value,
                     "mesh spoke should always include its own id ($clientId)",
                 )
+                hubScope.assertNoneEscaped()
             } finally {
                 hubScope.cancel()
             }

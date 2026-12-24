@@ -10,7 +10,6 @@ import io.ktor.server.testing.testApplication
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
@@ -34,7 +33,9 @@ import us.tractat.kuilt.identity.InMemoryDeviceKeyStore
 import us.tractat.kuilt.identity.PersonaCache
 import us.tractat.kuilt.identity.ProofNonces
 import us.tractat.kuilt.identity.RevocationList
+import us.tractat.kuilt.test.RealThreadTestScope
 import us.tractat.kuilt.test.assertAll
+import us.tractat.kuilt.test.withoutJobOrHandler
 import us.tractat.kuilt.websocket.DeviceProofDialer.Companion.WIRE_BASE64
 import kotlin.coroutines.ContinuationInterceptor
 import kotlin.random.Random
@@ -85,6 +86,7 @@ class KeyedHostedOverlayTest {
                     { assertContentEquals(PAYLOAD, adaGot, "Ada's link survives and keeps her traffic") },
                     { assertEquals(emptyList<DidKey>(), rig.newcomers, "rig: both devices held a valid pass") },
                 )
+                rig.assertNoneEscaped()
             } finally {
                 rig.close()
             }
@@ -115,6 +117,7 @@ class KeyedHostedOverlayTest {
                     { assertEquals(Principal(rig.malloryKey.value), rosterAfter[rig.adaId], "Mallory's link holds Ada's id") },
                     { assertContentEquals(PAYLOAD, malloryGot, "Mallory's link takes the traffic sent to Ada's id") },
                 )
+                rig.assertNoneEscaped()
             } finally {
                 rig.close()
             }
@@ -130,7 +133,7 @@ class KeyedHostedOverlayTest {
      */
     private class Rig(
         private val builder: ApplicationTestBuilder,
-        private val scope: CoroutineScope,
+        private val scope: RealThreadTestScope,
         private val dials: CoroutineScope,
         private val dispatcher: CoroutineDispatcher,
         private val serverKey: DidKey,
@@ -172,6 +175,8 @@ class KeyedHostedOverlayTest {
             dials.cancel()
             scope.cancel()
         }
+
+        fun assertNoneEscaped() = scope.assertNoneEscaped()
 
         private suspend fun weave(loom: KtorMeshClientLoom): Seam =
             loom.weave(Rendezvous.Existing(WebSocketAdvertisement(url = HUB_URL, serverPeerId = HUB_ID, sessionName = "spoke")))
@@ -219,9 +224,10 @@ class KeyedHostedOverlayTest {
                     principalExtractor = KtorDeviceProof.principal(gate, { newcomers += it; false }),
                 )
                 builder.application.routing { deviceProofNonce(gate) }
-                val scope = CoroutineScope(currentCoroutineContext() + Job())
+                val scope = RealThreadTestScope(currentCoroutineContext().withoutJobOrHandler())
                 val hub = scope.hostedOverlay(HUB_ID, source, dispatcher, Random(1L), { Clock.System.now() }, admission = recording)
                 return Rig(
+                    // Safe (#4423): only async runs on the second scope, and an async keeps its throw in its Deferred.
                     builder, scope, CoroutineScope(currentCoroutineContext() + SupervisorJob()), dispatcher, serverKey,
                     ada, mallory, ada.deviceKey().id, malloryKey, hub, malloryDecided, newcomers,
                 )

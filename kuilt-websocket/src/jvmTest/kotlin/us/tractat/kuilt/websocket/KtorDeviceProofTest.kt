@@ -15,7 +15,6 @@ import io.ktor.server.testing.ApplicationTestBuilder
 import io.ktor.server.testing.testApplication
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.first
@@ -38,7 +37,9 @@ import us.tractat.kuilt.identity.InMemoryDeviceKeyStore
 import us.tractat.kuilt.identity.PersonaCache
 import us.tractat.kuilt.identity.ProofNonces
 import us.tractat.kuilt.identity.RevocationList
+import us.tractat.kuilt.test.RealThreadTestScope
 import us.tractat.kuilt.test.assertAll
+import us.tractat.kuilt.test.withoutJobOrHandler
 import us.tractat.kuilt.websocket.DeviceProofDialer.Companion.PASS_QUERY_PARAM
 import us.tractat.kuilt.websocket.DeviceProofDialer.Companion.PROOF_QUERY_PARAM
 import us.tractat.kuilt.websocket.DeviceProofDialer.Companion.WIRE_BASE64
@@ -74,7 +75,7 @@ class KtorDeviceProofTest {
             application.routing { deviceProofNonce(server.gate) }
             val dispatcher = currentCoroutineContext()[ContinuationInterceptor] as CoroutineDispatcher
             val hub = hubMesh(HUB_ID, emptyList(), dispatcher, Random(1L))
-            val scope = CoroutineScope(currentCoroutineContext() + Job())
+            val scope = RealThreadTestScope(currentCoroutineContext().withoutJobOrHandler())
             scope.launch { hub.addLink(source.accept()) }
             val dialer = dialerFor(device, server, client)
             val loom = spoke(dispatcher) { dialer.dialContext(HUB_URL) }
@@ -86,6 +87,7 @@ class KtorDeviceProofTest {
                     { assertEquals(Principal(key.value), roster[CLIENT_ID], "the proven key is the link's principal") },
                     { assertEquals(emptyList<DidKey>(), newcomers, "a device with a valid pass is not asked about as a newcomer") },
                 )
+                scope.assertNoneEscaped()
             } finally {
                 scope.cancel()
             }
@@ -110,7 +112,7 @@ class KtorDeviceProofTest {
             }
             application.routing { deviceProofNonce(server.gate) }
             val dispatcher = currentCoroutineContext()[ContinuationInterceptor] as CoroutineDispatcher
-            val scope = CoroutineScope(currentCoroutineContext() + Job())
+            val scope = RealThreadTestScope(currentCoroutineContext().withoutJobOrHandler())
             val once = dialerFor(device, server, client).dialContext(HUB_URL)
             val loom = spoke(dispatcher) { once }
 
@@ -123,6 +125,7 @@ class KtorDeviceProofTest {
                     { assertEquals(Principal(key.value), first, "the first dial is proven") },
                     { assertNull(second, "the replayed dial gets no principal") },
                 )
+                scope.assertNoneEscaped()
             } finally {
                 scope.cancel()
             }
@@ -281,7 +284,7 @@ class KtorDeviceProofTest {
             )
             application.routing { deviceProofNonce(server.gate) }
             val dispatcher = currentCoroutineContext()[ContinuationInterceptor] as CoroutineDispatcher
-            val scope = CoroutineScope(currentCoroutineContext() + Job())
+            val scope = RealThreadTestScope(currentCoroutineContext().withoutJobOrHandler())
             val bare = InMemoryDeviceKeyStore() // holds no pass at all
             val bareKey = bare.deviceKey().id
             var dialer = dialerFor(device, server, client)
@@ -316,6 +319,7 @@ class KtorDeviceProofTest {
                         )
                     },
                 )
+                scope.assertNoneEscaped()
             } finally {
                 scope.cancel()
             }

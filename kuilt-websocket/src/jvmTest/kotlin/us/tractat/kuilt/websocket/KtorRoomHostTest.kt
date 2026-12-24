@@ -3,7 +3,6 @@ package us.tractat.kuilt.websocket
 import io.ktor.client.plugins.websocket.WebSockets as ClientWebSockets
 import io.ktor.server.testing.testApplication
 import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
@@ -42,8 +41,10 @@ import us.tractat.kuilt.session.admit.AdmissionPolicy
 import us.tractat.kuilt.session.admit.HostAdmission
 import us.tractat.kuilt.store.InMemoryDurableStore
 import us.tractat.kuilt.test.FakeSeam
+import us.tractat.kuilt.test.RealThreadTestScope
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import us.tractat.kuilt.test.assertAll
+import us.tractat.kuilt.test.withoutJobOrHandler
 import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -192,7 +193,7 @@ class KtorRoomHostTest {
 
             coroutineScope {
                 val hostJob = launch { host.start { awaitCancellation() } }
-                val clientScope = CoroutineScope(coroutineContext + Job())
+                val clientScope = RealThreadTestScope(coroutineContext.withoutJobOrHandler())
                 val joined = withTimeout(10_000) {
                     SeamRoomFactory.systemClock(clientLoom, clientScope, InMemoryDeviceKeyStore(), actAs = { ActAs.Device }, deviceId = { "client-device" })
                         .join(advertisement)
@@ -207,7 +208,7 @@ class KtorRoomHostTest {
                     { assertEquals(persona.persona.key.id, hostSeen, "the client sees the host's persona key") },
                 )
                 joined.leave()
-                clientScope.cancel()
+                clientScope.close()
                 hostJob.cancel()
             }
         }
@@ -238,7 +239,7 @@ class KtorRoomHostTest {
 
             coroutineScope {
                 val hostJob = launch { host.start { awaitCancellation() } }
-                val clientScope = CoroutineScope(coroutineContext + Job())
+                val clientScope = RealThreadTestScope(coroutineContext.withoutJobOrHandler())
                 val joined = withTimeout(10_000) {
                     SeamRoomFactory.systemClock(clientLoom, clientScope, InMemoryDeviceKeyStore(), actAs = { ActAs.Device }, deviceId = { "client-device" })
                         .join(advertisement)
@@ -252,7 +253,7 @@ class KtorRoomHostTest {
                     },
                 )
                 joined.leave()
-                clientScope.cancel()
+                clientScope.close()
                 hostJob.cancel()
             }
         }

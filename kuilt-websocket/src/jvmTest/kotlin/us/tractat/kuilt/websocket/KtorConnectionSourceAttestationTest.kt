@@ -6,8 +6,6 @@ import io.ktor.client.request.header
 import io.ktor.server.testing.testApplication
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.currentCoroutineContext
@@ -19,6 +17,8 @@ import us.tractat.kuilt.core.Principal
 import us.tractat.kuilt.core.PrincipalAttested
 import us.tractat.kuilt.core.Rendezvous
 import us.tractat.kuilt.core.fabric.hubMesh
+import us.tractat.kuilt.test.RealThreadTestScope
+import us.tractat.kuilt.test.withoutJobOrHandler
 import kotlin.coroutines.ContinuationInterceptor
 import kotlin.random.Random
 import kotlin.test.Test
@@ -46,7 +46,7 @@ class KtorConnectionSourceAttestationTest {
             val hub = hubMesh(hubId, emptyList(), dispatcher, Random(1L))
 
             // Accept-pump for exactly one spoke, standing in for hostedOverlay's loop.
-            val pumpScope = CoroutineScope(currentCoroutineContext() + Job())
+            val pumpScope = RealThreadTestScope(currentCoroutineContext().withoutJobOrHandler())
             pumpScope.launch { hub.addLink(source.accept()) }
 
             val httpClient = createClient {
@@ -68,6 +68,7 @@ class KtorConnectionSourceAttestationTest {
                 )
                 val roster = withTimeout(5_000) { hub.attestedPrincipals.first { clientId in it } }
                 assertEquals(Principal("user-alice"), roster[clientId])
+                pumpScope.assertNoneEscaped()
             } finally {
                 pumpScope.cancel()
             }
@@ -98,7 +99,7 @@ class KtorConnectionSourceAttestationTest {
             val clientId = PeerId("client")
             val hub = hubMesh(hubId, emptyList(), dispatcher, Random(1L))
 
-            val pumpScope = CoroutineScope(currentCoroutineContext() + Job())
+            val pumpScope = RealThreadTestScope(currentCoroutineContext().withoutJobOrHandler())
             val accepted = pumpScope.async { source.accept().also { hub.addLink(it) } }
 
             val loom = KtorMeshClientLoom(
@@ -128,6 +129,7 @@ class KtorConnectionSourceAttestationTest {
                 )
                 val roster = withTimeout(5_000) { hub.attestedPrincipals.first { clientId in it } }
                 assertEquals(Principal("user-alice"), roster[clientId])
+                pumpScope.assertNoneEscaped()
             } finally {
                 pumpScope.cancel()
             }

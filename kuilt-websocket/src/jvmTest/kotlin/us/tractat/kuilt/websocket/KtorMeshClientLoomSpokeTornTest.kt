@@ -3,8 +3,6 @@ package us.tractat.kuilt.websocket
 import io.ktor.client.plugins.websocket.WebSockets as ClientWebSockets
 import io.ktor.server.testing.testApplication
 import kotlinx.coroutines.CoroutineDispatcher
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.first
@@ -15,6 +13,8 @@ import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Rendezvous
 import us.tractat.kuilt.core.SeamState
 import us.tractat.kuilt.core.fabric.hubMesh
+import us.tractat.kuilt.test.RealThreadTestScope
+import us.tractat.kuilt.test.withoutJobOrHandler
 import kotlin.coroutines.ContinuationInterceptor
 import kotlin.random.Random
 import kotlin.test.Test
@@ -44,7 +44,7 @@ class KtorMeshClientLoomSpokeTornTest {
             val hub = hubMesh(hubId, emptyList(), dispatcher, Random(1L))
 
             // Accept-pump for exactly one spoke, standing in for hostedOverlay's loop.
-            val pumpScope = CoroutineScope(currentCoroutineContext() + Job())
+            val pumpScope = RealThreadTestScope(currentCoroutineContext().withoutJobOrHandler())
             pumpScope.launch { hub.addLink(source.accept()) }
 
             val httpClient = createClient { install(ClientWebSockets) }
@@ -79,6 +79,7 @@ class KtorMeshClientLoomSpokeTornTest {
                 )
                 // … and complete incoming (a late collector on the drained spool terminates).
                 withTimeout(5_000) { spoke.incoming.toList() }
+                pumpScope.assertNoneEscaped()
             } finally {
                 pumpScope.cancel()
             }
