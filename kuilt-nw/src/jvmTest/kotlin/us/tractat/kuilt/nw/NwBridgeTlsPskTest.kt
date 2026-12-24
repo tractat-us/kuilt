@@ -155,6 +155,7 @@ class NwBridgeTlsPskTest {
 
             // The host must be listening for the joiner to dial anything. It never reaches a peer either, so
             // its own timeout is swallowed; the joiner's outcome is the assertion.
+            // No handler is needed (#4416): the one launch catches all but cancellation, which no handler is ever handed.
             val hostScope = CoroutineScope(Dispatchers.Default + SupervisorJob())
             hostScope.launch {
                 runCatchingCancellable { hostLoom.weave(Rendezvous.New(Pattern(sessionName = "host", roomKey = ROOM_KEY))) }

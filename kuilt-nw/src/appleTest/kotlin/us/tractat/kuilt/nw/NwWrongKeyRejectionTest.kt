@@ -79,6 +79,7 @@ class NwWrongKeyRejectionTest {
             // Drive the host in the background so it binds the listener and publishes the port the joiner
             // dials. It will never resolve a peer (the joiner's handshake is rejected), so it too times out
             // — swallow that; the joiner's outcome is the assertion. Cancelled in `finally` so no loop leaks.
+            // No handler is needed (#4416): the one launch catches all but cancellation, which no handler is ever handed.
             val hostScope = CoroutineScope(Dispatchers.Default + SupervisorJob())
             hostScope.launch {
                 runCatchingCancellable { hostLoom.weave(Rendezvous.New(Pattern(sessionName = "host", roomKey = ROOM_KEY))) }

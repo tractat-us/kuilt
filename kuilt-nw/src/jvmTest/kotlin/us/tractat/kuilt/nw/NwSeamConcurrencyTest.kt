@@ -19,6 +19,7 @@ import kotlinx.coroutines.yield
 import us.tractat.kuilt.core.CloseReason
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.SeamState
+import us.tractat.kuilt.test.RealThreadTestScope
 import us.tractat.kuilt.test.StageTracker
 import us.tractat.kuilt.test.assertAll
 import us.tractat.kuilt.test.runConcurrencyStress
@@ -392,7 +393,7 @@ class NwSeamConcurrencyTest {
             // stops demuxing. The seam is then wedged on *backpressure* — a property this probe is
             // not about — and every later stage inherits it. The sibling probe never notices because
             // it only ever awaits the hub, and the hub receives nothing.
-            val consumers = CoroutineScope(Dispatchers.Default + SupervisorJob())
+            val consumers = RealThreadTestScope(Dispatchers.Default)
             for (n in nodes) consumers.launch { n.seam.incoming.collect { /* discard: the point is that it drains */ } }
 
             stage.at("iter=$iter form star") { dump(iter, radio, nodes) }
@@ -494,6 +495,7 @@ class NwSeamConcurrencyTest {
             assertAll(
                 { assertNoCollectorLeaked(nodes, iter, radio) },
                 { assertRegistryAndConnsAgree(nodes, iter, radio) },
+                { consumers.assertNoneEscaped() },
             )
             consumers.cancel()
             teardown(nodes)
