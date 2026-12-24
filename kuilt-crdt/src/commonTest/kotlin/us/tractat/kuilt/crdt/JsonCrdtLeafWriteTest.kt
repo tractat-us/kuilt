@@ -99,6 +99,25 @@ class JsonCrdtLeafWriteTest {
         )
     }
 
+    /**
+     * The one gap the read-then-write pattern leaves: after a remove the key has no register to
+     * read, so the re-add starts from an empty one and mints `(W, 1)` again. Same pin as above.
+     */
+    @Test
+    fun `known limitation — the first write after a remove and re-add can be hidden and the next heals it`() {
+        val readded = base.piece { it.remove(KEY) }.piece { it.set(KEY, it.fromRead(w, "b")) }
+        val fromP = base.withReplica(p).piece { it.set(KEY, it.fromRead(p, "p")) }
+        val merged = readded.piece(fromP)
+        val healed = merged.piece { it.set(KEY, it.fromRead(w, "c")) }
+
+        assertAll(
+            { assertEquals(setOf("b"), readded.values()) },
+            { assertEquals(setOf("p"), merged.values(), "correct multi-value is [b, p]") },
+            { assertEquals(merged, fromP.piece(readded)) },
+            { assertEquals(setOf("c"), healed.values()) },
+        )
+    }
+
     /** W writes "Draft" and P concurrently writes "Final", each from the register it read. */
     private fun conflictOnBothPeers(): JsonCrdt {
         val start = JsonCrdt.empty(w)

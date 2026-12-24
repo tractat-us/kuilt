@@ -156,17 +156,30 @@ check(alpha == bravo)
 one key, but that key's value is the whole rebuilt subtree
 ([#2469](https://github.com/tractat-us/kuilt/issues/2469)).
 
+**Build each leaf from the register you just read**, `current.register.set(replica, value)`, and
+from `MVRegister.empty()` only for a key nobody has written. A leaf built from an empty register
+mints the writer's first dot again, so a peer that saw the writer's earlier value hides the new one
+for good, and writing again cannot resolve a conflict (#4113). Writing from the register just read
+does both.
+
 <!-- verbatim from kuilt-crdt/src/commonSamples/kotlin/us/tractat/kuilt/crdt/CrdtSamples.kt#sampleJsonCrdt -->
 ```kotlin
+// A leaf write starts from the register this replica just read, so it replaces every value
+// the writer has seen. Only a key nobody has written yet starts from an empty register.
+fun JsonCrdt.text(key: String, writer: ReplicaId, value: String): JsonNode.Leaf {
+    val current = (this[key] as? JsonNode.Leaf)?.register ?: MVRegister.empty()
+    return JsonNode.Leaf(current.set(writer, JsonValue.Str(value)))
+}
+
 // Two peers have converged on a document with a title and a long body.
 var alpha = JsonCrdt.empty(a)
-    .piece { it.set("title", text(a, "Draft")) }
-    .piece { it.set("body", text(a, "a very long document body")) }
+    .piece { it.set("title", it.text("title", a, "Draft")) }
+    .piece { it.set("body", it.text("body", a, "a very long document body")) }
 var bravo = alpha.withReplica(b)
 
 // B retitles the document and puts only that key on the wire. The body does not travel —
 // that is the whole saving, and it holds however large the rest of the document gets.
-val retitle = bravo.set("title", text(b, "Final"))
+val retitle = bravo.set("title", bravo.text("title", b, "Final"))
 check(retitle.delta.keys == setOf("title"))
 check(retitle.delta["body"] == null)
 ```
