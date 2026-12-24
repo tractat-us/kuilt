@@ -43,14 +43,17 @@ device further away learns the write only from a round, `QuilterConfig`'s
 the far end caught up after two or three rounds: two to three minutes at the
 default, four to six seconds at two-second rounds.
 
-**So a lobby sets `antiEntropyInterval` to a few seconds.** A round between
-devices that already agree costs two frames of about a hundred bytes, whatever the
-state's size, so two-second rounds cost each phone about fifty bytes a second.
+**So a lobby sets `antiEntropyInterval` to a few seconds.** A round sends one
+device a digest of the state, not the state, and the state follows only when the
+two disagree, so a round between devices that already agree stays small however
+large the state grows.
 
-Nothing else needs setting. Gossip fanout does not matter here: a phone in a nearby
-lobby has fewer direct links than the active view holds, so it relays to all of
-them. The default `deltaTargets` is right too, because `peers` on a partial mesh
-lists direct links only, and those are the devices whose acks a replica waits for.
+Nothing else needs setting. The active view holds at least four neighbours, so a
+phone with four links or fewer relays to every one of them; one with more relays to
+a random four or so, and the rest hear the write from those neighbours' relays, a
+case these tests do not measure. The default `deltaTargets` is right too, because
+`peers` on a partial mesh lists direct links only, and those are the devices whose
+acks a replica waits for.
 
 Two things a lobby should expect rather than fix:
 
