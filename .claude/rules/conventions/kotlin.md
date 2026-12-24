@@ -204,10 +204,14 @@ is in `docs-sync.md`.
   `forbidCancellationRethrowAroundBound` (#2292) takes the one **unshielded** case where the
   ambiguity is decidable — a rethrow written *directly around a `withTimeout`*, where the
   cancellation reaching it can only be the bound's own — in both its `try`/`catch` and its
-  `runCatchingCancellable` spellings. It also takes the opposite mistake (#4393), a
-  `catch (…: TimeoutCancellationException)` with no `ensureActive()` in it: a caller's own shorter
-  `withTimeout` arrives as the same type and is reported as yours. Prefer `withTimeoutOrNull`, which
-  answers `null` only for its own expiry. The third,
+  `runCatchingCancellable` spellings. It also takes the opposite mistake (#4393), any
+  `catch (…: TimeoutCancellationException)`: a caller's own shorter `withTimeout` arrives as the
+  same type and is reported as yours, and so does a `withTimeout` inside your block. An
+  `ensureActive()` in that clause does **not** fix it and does not clear the guard (#4406). It asks
+  whether your *caller* cancelled you, which settles the first case only: a timeout from inside the
+  block leaves your job active, so it falls through and is reported as your own expiry. Use
+  `withTimeoutOrNull(…) ?: throw …`, which answers `null` only for its own expiry. If the block can
+  itself return `null`, bound its type `T : Any` or wrap the result, so the two stay apart. The third,
   `forbidCancellationSwallowingCatch` (#2598), covers the narrow-catch shape above across the WHOLE
   tree, production and test: it clears an arm carrying `ensureActive()`, an arm sitting behind an
   earlier `catch (…: CancellationException) { throw … }` on the same `try`, or an `// ALLOW-ise:`
