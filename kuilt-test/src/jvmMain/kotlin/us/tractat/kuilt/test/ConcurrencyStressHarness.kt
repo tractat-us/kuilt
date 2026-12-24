@@ -4,14 +4,11 @@ package us.tractat.kuilt.test
 
 import kotlinx.coroutines.CoroutineName
 import kotlinx.coroutines.Dispatchers // ALLOW-realDispatcher: real-OS-thread harness — see the concurrency probes that use it.
-import kotlinx.coroutines.TimeoutCancellationException
-import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.debug.CoroutineInfo
 import kotlinx.coroutines.debug.DebugProbes
 import kotlinx.coroutines.debug.State
-import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.ByteArrayOutputStream
 import java.io.PrintStream
 import java.lang.management.ManagementFactory
@@ -36,7 +33,7 @@ import kotlin.time.Duration.Companion.minutes
  * unrelated PR — exactly the #1135 symptom.
  *
  * This harness converts that pathological hang into a **fast, self-naming failure**:
- *  - the whole body runs under a single [withTimeout] hard cap (default [cap]), far above any
+ *  - the whole body runs under a single [withTimeoutOrNull] hard cap (default [cap]), far above any
  *    healthy or slow-but-recovering run yet far below the 15-minute task budget, so a genuine
  *    non-convergence fails in minutes, not the whole CI budget — and it fails *this test method*
  *    only, so the rest of the suite still produces XML;
@@ -80,12 +77,10 @@ public fun runConcurrencyStress(
     try {
         runBlocking(Dispatchers.Default) {
             val stage = StageTracker()
-            try {
-                withTimeout(cap) { body(stage) }
-            } catch (e: TimeoutCancellationException) {
-                currentCoroutineContext().ensureActive()
-                throw AssertionError(hangReport(stage, cap), e)
-            }
+            // `withTimeoutOrNull` answers null only when THIS cap ran out (#4406). A body's own
+            // `withTimeout` throws its `TimeoutCancellationException` straight through, as the body's
+            // failure; a by-type `catch` with `ensureActive()` reported that one as a hang.
+            withTimeoutOrNull(cap) { body(stage) } ?: throw AssertionError(hangReport(stage, cap))
         }
     } finally {
         DebugProbes.uninstall()
@@ -238,7 +233,7 @@ private fun coroutineCensus(): String {
         append(infos.size).append(" tracked coroutines: ")
         append(State.entries.filter { it in byState }.joinToString { "$it=${byState[it]}" }).append('\n')
         append(
-            "SCOPE — read this before drawing a conclusion from an ABSENCE. `withTimeout` cancels its " +
+            "SCOPE — read this before drawing a conclusion from an ABSENCE. `withTimeoutOrNull` cancels its " +
                 "block and joins its children before this report runs, so the probe body's own coroutines " +
                 "(the awaiting `first {}` collector, any `async` flood/churn) are gone BY CONSTRUCTION and " +
                 "their absence carries no information. What survives is the system under test's pumps, " +
