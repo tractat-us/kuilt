@@ -246,9 +246,10 @@ class SignedRosterCopyTest {
     }
 
     /**
-     * The record goes with the entry. A planted entry that leaves before the `Welcome` takes its
-     * record with it, so when the real host seats a member under that id again, the real entry is
-     * judged on its own check and stays.
+     * A real entry is judged on its own check. A planted entry that leaves before the `Welcome` leaves
+     * its record behind only if nothing clears it, and the real host then seats a member under that id
+     * again: the real entry must stay. Either the record leaving with its entry, or the new entry's
+     * record replacing it, is enough; this reds only when both are gone.
      */
     @Test
     fun aRealEntryUnderAnIdWhosePlantLeftStays() = runTest(timeout = TEST_WEDGE_BACKSTOP) {
