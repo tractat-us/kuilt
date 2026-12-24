@@ -401,8 +401,64 @@ class SignedRosterCopyTest {
         s.room.leave()
     }
 
+    /**
+     * [welcome] encoded with its room id written as the empty string. It is encoded naming
+     * [SENTINEL_ROOM], and that one CBOR text string is replaced: a `Welcome` naming a blank room
+     * can no longer be built (#4432), so a forger's bytes are written by hand.
+     */
+    private fun withBlankRoomId(welcome: AdmitMessage.Welcome): ByteArray {
+        require(welcome.roomId == SENTINEL_ROOM) { "encode the Welcome naming the sentinel room" }
+        val bytes = AdmitMessage.encode(welcome)
+        // The key "roomId" (a 6-byte text string, 0x66) and its value, the 1-byte text string "~" (0x61).
+        val named = byteArrayOf(0x66) + "roomId".encodeToByteArray() + byteArrayOf(0x61) + SENTINEL_ROOM.encodeToByteArray()
+        val at = (0..bytes.size - named.size).single { i -> named.indices.all { bytes[i + it] == named[it] } }
+        // The same key, and the empty text string (0x60).
+        val blank = byteArrayOf(0x66) + "roomId".encodeToByteArray() + byteArrayOf(0x60)
+        return bytes.copyOfRange(0, at) + blank + bytes.copyOfRange(at + named.size, bytes.size)
+    }
+
+    private fun Scripted.proofsToHost(): Int =
+        fake.directed.count { it.first == hostId && AdmitMessage.decode(it.second) is AdmitMessage.Proof }
+
+    /**
+     * A `Welcome` naming a blank room names no [RoomId], and is refused where it is decoded; the
+     * joiner goes on handling frames (#4432). A forger under the host's peer id answers the clear
+     * nonce of the joiner's first Hello with a challenge naming room `""`, then sends a roster copy
+     * for that room signed by its own key, which the check before the first `Welcome` passes on that
+     * challenge (#4123). Red before the fix: the joiner adopted the room id from the copy,
+     * `RoomId("")` threw inside the frame loop, and the real host's challenge after it went
+     * unanswered.
+     */
+    @Test
+    fun aWelcomeNamingABlankRoomIsRefusedAndTheNextFrameIsHandled() = runTest(timeout = TEST_WEDGE_BACKSTOP) {
+        val s = unadmitted()
+        val hello = s.hello()
+        val forger = fakeDeviceKey(9)
+        val blankRoom = Challenge.signV2(
+            forger, null, "", null, hostId.value, bob.value,
+            assertNotNull(hello.joinerNonce), ByteArray(Challenge.NONCE_SIZE) { 3 },
+        )
+        s.from(hostId, AdmitMessage.Challenge(blankRoom.wire))
+        val answeredForgery = s.proofsToHost() == 1
+        s.fake.deliver(hostId, withBlankRoomId(forgedCopy(mallory).copy(roomId = SENTINEL_ROOM).rosteredBy(forger, "")))
+        testScheduler.runCurrent()
+        s.from(hostId, AdmitMessage.Challenge(challengeFor(hello).wire))
+        val answeredHost = s.proofsToHost() == 2
+        assertAll(
+            { assertTrue(answeredForgery, "rig: the joiner answered the forged challenge") },
+            { assertTrue(answeredHost, "the real host's challenge, the frame after the refused one, is answered") },
+            { assertTrue(!s.names(mallory), "the refused copy adds no one: ${s.room.roster.value.map { it.id.value }}") },
+        )
+        admit(s, hello)
+        assertEquals(roomId, s.room.roomId.value, "the room id is the one the real host's Welcome names")
+        s.room.leave()
+    }
+
     private companion object {
         const val MEMBERSHIP = "membership-1"
+
+        /** The one-character room id [withBlankRoomId] replaces with the empty string. */
+        const val SENTINEL_ROOM = "~"
 
         /** A persona id that parses, and names a persona nobody in this room was admitted as. */
         const val OTHER_PERSONA = "persona:z29d2S7vB453rNYFdR5Ycwt7y9haRT5fwVwL9zTmBhfV2"
