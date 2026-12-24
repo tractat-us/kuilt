@@ -51,6 +51,10 @@ public sealed interface MembershipEvent {
      * ever admitted: a new process reusing a superseded peer id under the same key, refused at its
      * first Hello (Decided 32). It is then the room's only terminal event, in place of
      * [AdmissionFailed].
+     *
+     * One naming this room itself with [LeaveReason.Error] ends it too: the room could no longer read its
+     * seam, because taking a frame threw or the seam's incoming stream failed (#4340). Its message says
+     * which error. The room then leaves with the same reason, on either role and at any point in its life.
      */
     public data class Left(val peerId: PeerId, val reason: LeaveReason) : MembershipEvent
 
