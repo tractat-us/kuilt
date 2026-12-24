@@ -535,6 +535,23 @@ class AndroidKeystorePersonaKeyStoreTest {
                 check(keystore.holds(signing) && headFile(handle).exists()) { "rig: no persona key under $handle to damage" }
                 keystore.delete(signing)
             }
+
+            /**
+             * The head file made unreadable to the process, as a file with the wrong owner or mode is, and
+             * checked: a superuser reads straight through, and a readable file would pass the property.
+             */
+            override suspend fun makeUnreadable(handle: PersonaKeyHandle) {
+                val head = headFile(handle)
+                check(head.exists()) { "rig: no head file under $handle to make unreadable" }
+                check(head.setReadable(false, false)) { "rig: could not take read permission from $head" }
+                val refused = try {
+                    head.readBytes()
+                    false
+                } catch (_: IOException) {
+                    true
+                }
+                check(refused) { "rig: $head is still readable without read permission, as it is to a superuser; this test cannot run as root" }
+            }
         }
 
         /** Every regular file in the directory but the lock files: what a backup holds. */

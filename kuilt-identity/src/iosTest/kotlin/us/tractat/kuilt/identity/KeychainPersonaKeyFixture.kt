@@ -15,6 +15,8 @@ import us.tractat.kuilt.conformance.PersonaKeyStoreFixture
  * - **failed write:** the next `SecItemAdd` or `SecItemUpdate` answers `errSecIO` and changes nothing.
  *   In `signNext` that is the one update that carries the head, since the key and the head are one item.
  * - **damaged key:** the item's data cut to half its length, so it is no longer a record.
+ * - **unreadable key:** every copy of the item answers `errSecInteractionNotAllowed` until it is
+ *   deleted, as a locked Keychain does.
  * - **backup:** a copy of every item in the fake, put back whole.
  */
 internal fun keychainPersonaKeyFixture(): PersonaKeyStoreFixture {
@@ -37,6 +39,10 @@ internal fun keychainPersonaKeyFixture(): PersonaKeyStoreFixture {
         override suspend fun damageKey(handle: PersonaKeyHandle) {
             val held = checkNotNull(keychain.held(service, handle.value)) { "precondition: a persona key item to damage" }
             keychain.plant(service, handle.value, held.copyOf(held.size / 2))
+        }
+
+        override suspend fun makeUnreadable(handle: PersonaKeyHandle) {
+            check(keychain.refuseReads(service, handle.value)) { "precondition: a persona key item to make unreadable" }
         }
     }
 }

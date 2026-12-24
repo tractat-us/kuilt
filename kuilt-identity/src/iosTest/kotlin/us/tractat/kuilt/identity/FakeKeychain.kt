@@ -4,6 +4,7 @@ import kotlinx.atomicfu.locks.reentrantLock
 import kotlinx.atomicfu.locks.withLock
 import platform.Security.errSecDuplicateItem
 import platform.Security.errSecIO
+import platform.Security.errSecInteractionNotAllowed
 import platform.Security.errSecItemNotFound
 import platform.Security.errSecSuccess
 
@@ -24,6 +25,7 @@ internal class FakeKeychain : KeychainBackend {
     private val lock = reentrantLock()
     private val items = HashMap<Pair<String, String>, ByteArray>()
     private var failNext = false
+    private val unreadable = HashSet<Pair<String, String>>()
 
     /** While set, every call answers this status, as a Keychain that cannot be reached right now. */
     var refusing: Int? = null
@@ -46,6 +48,7 @@ internal class FakeKeychain : KeychainBackend {
     override fun copy(service: String, account: String): KeychainCopy = lock.withLock {
         refusing?.let { return KeychainCopy(it, null) }
         val held = items[service to account] ?: return KeychainCopy(errSecItemNotFound, null)
+        if (service to account in unreadable) return KeychainCopy(errSecInteractionNotAllowed, null)
         if (answeringWithoutData) return KeychainCopy(errSecSuccess, null)
         KeychainCopy(errSecSuccess, held.copyOf())
     }
@@ -78,6 +81,7 @@ internal class FakeKeychain : KeychainBackend {
     override fun delete(service: String, account: String): Int = lock.withLock {
         refusing?.let { return it }
         if (items.remove(service to account) == null) return errSecItemNotFound
+        unreadable -= service to account
         deletes++
         errSecSuccess
     }
@@ -105,6 +109,14 @@ internal class FakeKeychain : KeychainBackend {
     fun restore(snapshot: Map<Pair<String, String>, ByteArray>): Unit = lock.withLock {
         items.clear()
         snapshot.forEach { (key, data) -> items[key] = data.copyOf() }
+    }
+
+    /**
+     * Makes every copy of the item under [service] and [account] answer `errSecInteractionNotAllowed`
+     * until it is deleted, as a Keychain that will not answer for that item would. Whether there is one.
+     */
+    fun refuseReads(service: String, account: String): Boolean = lock.withLock {
+        (service to account in items).also { if (it) unreadable += service to account }
     }
 
     private fun consumeFailure(): Boolean = failNext.also { failNext = false }

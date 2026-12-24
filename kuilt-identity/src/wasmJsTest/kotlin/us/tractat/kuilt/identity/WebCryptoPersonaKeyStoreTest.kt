@@ -141,6 +141,8 @@ class WebCryptoPersonaKeyStoreTest {
     internal class Fixture(private val database: String) : PersonaKeyStoreFixture {
         private var armed = false
 
+        private val unreadable = HashSet<PersonaKeyHandle>()
+
         override suspend fun newStore(): DeviceKeyStore = store()
 
         override suspend fun reopen(): DeviceKeyStore {
@@ -176,6 +178,17 @@ class WebCryptoPersonaKeyStoreTest {
             }
         }
 
+        /**
+         * Every read of the record that is there fails as an IndexedDB error does, through the store's
+         * own rig: nothing a test can do to a real IndexedDB makes one record fail to read.
+         */
+        override suspend fun makeUnreadable(handle: PersonaKeyHandle) {
+            val key = WebCryptoDeviceKeyStore.PERSONA_KEY_PREFIX + handle.value
+            val stored = idbCall<JsAny?>("reading the record") { onSuccess, onError -> idbGetValue(database, key, onSuccess, onError) }
+            checkNotNull(stored) { "rig: there is no record under $handle to make unreadable" }
+            unreadable += handle
+        }
+
         private fun store(): WebCryptoDeviceKeyStore = WebCryptoDeviceKeyStore(
             database,
             IndexedDbGrantMedium(database),
@@ -190,6 +203,7 @@ class WebCryptoPersonaKeyStoreTest {
 
                 override fun settle(deliver: () -> Unit) = deliver()
             },
+            refusesRead = { it in unreadable },
         )
 
         /** A rig armed and never reached by a head write would leave its property green by absence. */

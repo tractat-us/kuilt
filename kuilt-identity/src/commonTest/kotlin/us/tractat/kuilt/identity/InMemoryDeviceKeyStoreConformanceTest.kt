@@ -19,6 +19,11 @@ import us.tractat.kuilt.conformance.PersonaKeyStoreFixture
  * in-process [InMemoryDeviceKeyStore.Medium]: a reopen is a new store over it, holding the same device
  * key, grants and persona records; a backup is a copy of its persona records; a failed write is the
  * medium refusing one; and a damaged key is a record the medium marks as failing its read-back.
+ *
+ * An unreadable key is the same mark. Nothing in memory has a read that can fail, so a record this
+ * store cannot read and one that fails its read-back are one state here, and both refuse with
+ * [IllegalStateException]. The unreadable-record property has its teeth in the platform stores, whose
+ * reads can fail with an exception of their own.
  */
 class InMemoryDeviceKeyStoreConformanceTest : DeviceKeyStoreConformanceSuite() {
     override suspend fun newFixture(): DeviceKeyStoreFixture =
@@ -39,5 +44,7 @@ class InMemoryDeviceKeyStoreConformanceTest : DeviceKeyStoreConformanceSuite() {
         override fun failNextWrite() = medium.failNextWrite()
 
         override suspend fun damageKey(handle: PersonaKeyHandle) = medium.damage(handle)
+
+        override suspend fun makeUnreadable(handle: PersonaKeyHandle) = medium.damage(handle)
     }
 }

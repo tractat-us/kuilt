@@ -21,6 +21,7 @@ import us.tractat.kuilt.conformance.PersonaKeyStoreFixture
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import us.tractat.kuilt.test.assertAll
 import java.io.IOException
+import java.nio.file.AccessDeniedException
 import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.Path
@@ -52,7 +53,8 @@ import kotlin.time.Duration.Companion.seconds
  *   rest and writing the copies;
  * - **failed write:** the store's own hook throws once, after the new file is written and forced and
  *   before it is renamed into place, which is where a full disk or a refused rename fails;
- * - **damaged key:** the key file truncated to half its length, so it no longer parses.
+ * - **damaged key:** the key file truncated to half its length, so it no longer parses;
+ * - **unreadable key:** the key file's mode set to `000`, so opening it is refused (`EACCES`).
  */
 internal fun filePersonaKeyFixture(): PersonaKeyStoreFixture {
     val directory = createTempDirectory("kuilt-persona-key")
@@ -81,7 +83,26 @@ internal fun filePersonaKeyFixture(): PersonaKeyStoreFixture {
             check(Files.exists(file, NOFOLLOW_LINKS)) { "rig: no key file under $handle to damage" }
             file.writeBytes(file.readBytes().let { it.copyOf(it.size / 2) })
         }
+
+        override suspend fun makeUnreadable(handle: PersonaKeyHandle) = denyReads(keyFile(directory, handle))
     }
+}
+
+/**
+ * Sets [file]'s mode to `000`, as a file with the wrong owner or mode is to the process, and checks
+ * that a read is now refused: a superuser reads straight through the mode, and a rig that left the
+ * file readable would pass whatever it was meant to check.
+ */
+internal fun denyReads(file: Path) {
+    check(Files.exists(file, NOFOLLOW_LINKS)) { "rig: no file at $file to make unreadable" }
+    Files.setPosixFilePermissions(file, emptySet())
+    val refused = try {
+        Files.readAllBytes(file)
+        false
+    } catch (_: AccessDeniedException) {
+        true
+    }
+    check(refused) { "rig: $file is still readable at mode 000, as it is to a superuser; this test cannot run as root" }
 }
 
 /**
@@ -91,6 +112,29 @@ internal fun filePersonaKeyFixture(): PersonaKeyStoreFixture {
  * force that fails after the commit, and a forget that sweeps what a crash left.
  */
 class FilePersonaKeyStoreTest {
+    /**
+     * A key file that is there and cannot be read is the interface's [IllegalStateException], from
+     * [FileDeviceKeyStore.personaKey] and from a held key's [PersonaDeviceKey.lastSigned], carrying the
+     * `IOException` that says why. The conformance suite checks the type; this checks the cause, which
+     * only a file store has.
+     */
+    @Test
+    fun unreadableKeyFileThrowsIllegalStateWithTheIOExceptionAsItsCause(): TestResult = runTest(timeout = TEST_WEDGE_BACKSTOP) {
+        val directory = createTempDirectory("kuilt-persona-key")
+        val key = FileDeviceKeyStore(directory).newPersonaKey()
+        denyReads(keyFile(directory, key.handle))
+
+        val read = thrownBy { FileDeviceKeyStore(directory).personaKey(key.handle) }
+        val head = thrownBy { key.lastSigned() }
+
+        assertAll(
+            { assertIs<IllegalStateException>(read, "personaKey: $read") },
+            { assertIs<AccessDeniedException>(read?.cause, "with the refused open as its cause: ${read?.cause}") },
+            { assertIs<IllegalStateException>(head, "lastSigned: $head") },
+            { assertIs<AccessDeniedException>(head?.cause, "with the refused open as its cause: ${head?.cause}") },
+        )
+    }
+
     /**
      * A forget erases every key file and every temporary file a crash left for a key, one whose key
      * file was never renamed into place included. Only lock files are left, which hold nothing.
