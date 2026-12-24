@@ -222,6 +222,7 @@ class NearbySeamTearDownTest {
         val api = ControllableNearbyApi()
         // Safe (#4423): it runs only on this test's scheduler or inline in it, so a throw lands while this test runs and fails it.
         val closingScope = CoroutineScope(UnconfinedTestDispatcher(testScheduler) + SupervisorJob())
+        // Safe (#4423): it runs only on this test's scheduler or inline in it, so a throw lands while this test runs and fails it.
         val otherScope = CoroutineScope(UnconfinedTestDispatcher(testScheduler) + SupervisorJob())
         val remote = PeerId("remote")
         // ONE roster flow handed to both seams. Since #1878 the loom does not build this — it mints

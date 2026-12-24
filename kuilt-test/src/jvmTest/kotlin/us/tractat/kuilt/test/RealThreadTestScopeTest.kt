@@ -234,9 +234,11 @@ class RealThreadTestScopeTest {
     }
 
     /**
-     * A failure that is not a cancellation is still what the test reports. Crossing a coroutine
-     * boundary replaces it with a copy whose cause is the original, so the escapes go on the end of
-     * the cause chain, which the copy keeps.
+     * A failure that is not a cancellation is still what the test reports. Here it crosses a
+     * coroutine boundary before [closingAll] catches it, so what is caught is a copy whose cause is
+     * the original, and at the next boundary that copy is unwrapped to the original and copied
+     * again. Something suppressed on the caught copy would be lost; on the original, the end of the
+     * cause chain, it is kept.
      */
     @Test
     fun aFailureThatCrossesABoundaryKeepsTheEscapeInItsCauseChain() = onAPool { pool ->
@@ -247,7 +249,7 @@ class RealThreadTestScopeTest {
                 withContext(pool) {
                     closingAll(scope) {
                         scope.launch { throw boom }.join()
-                        throw AssertionError("the body's own failure")
+                        withContext(pool) { throw AssertionError("the body's own failure") }
                     }
                 }
             }
