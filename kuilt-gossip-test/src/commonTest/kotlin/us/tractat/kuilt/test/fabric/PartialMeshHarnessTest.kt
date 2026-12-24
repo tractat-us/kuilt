@@ -49,7 +49,7 @@ class PartialMeshHarnessTest {
         mesh.seams[0].broadcast("hello".encodeToByteArray())
         runCurrent()
 
-        assertEquals(listOf(PeerId("device-0") to "hello"), received, "the far end gets it once, stamped with its origin")
+        assertEquals(listOf<Pair<PeerId?, String>>(PeerId("device-0") to "hello"), received, "the far end gets it once, stamped with its origin")
     }
 
     private fun ids(vararg indices: Int): Set<PeerId> = indices.map { PeerId("device-$it") }.toSet()
