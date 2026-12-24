@@ -1,0 +1,44 @@
+name: Set up JDK
+description: Installs the pinned Temurin JDK from Adoptium's GitHub release and refuses any other file.
+
+# Not actions/setup-java: it asks api.adoptium.net where the build is, and on 2026-12-24 that API
+# went offline (HTTP 403) and took every build with it. The build is pinned, so nothing needs asking.
+# The sha256 decides what is accepted. It needs no secret, so a fork's PR works too.
+#
+# To move the pin: change VERSION, then each sha256 to that of a file whose .sig verifies against
+# Adoptium's signing key (3B04D753C9050D9A5D343F39843C48A565F8F04B). Renovate does not see this pin.
+
+runs:
+  using: composite
+  steps:
+    - name: Install the pinned JDK
+      shell: bash
+      env:
+        VERSION: 25.0.5.1+2
+      run: |
+        set -euo pipefail
+        fail() { echo "::error title=JDK setup failed::$1"; exit 1; }
+        case "$RUNNER_OS-$RUNNER_ARCH" in
+          Linux-X64)   target=x64_linux;     want=760f91b22c3efc9bd1b64ff950598231be82928cc807e30691a0e7a2995a62c0 ;;
+          Linux-ARM64) target=aarch64_linux; want=c37879e0d08eeb1baa69fcbb7758cd455b7b1c0ceab1e2a136ccb1713c530984 ;;
+          macOS-ARM64) target=aarch64_mac;   want=248353ea41be39d5d2c1c67c7ce0ae4d1668966aacd0c5308464bc1be42f677b ;;
+          *) fail "no pinned JDK for $RUNNER_OS $RUNNER_ARCH" ;;
+        esac
+        major=${VERSION%%.*}
+        name=OpenJDK${major}U-jdk_${target}_hotspot_${VERSION/+/_}.tar.gz
+        url=https://github.com/adoptium/temurin$major-binaries/releases/download/jdk-${VERSION/+/%2B}/$name
+
+        dir=$(mktemp -d "$RUNNER_TEMP/jdk.XXXXXX")
+        curl -fsSL --proto '=https' --connect-timeout 15 --max-time 300 --retry 5 --retry-all-errors \
+          -o "$dir/$name" "$url" || fail "could not download $url"
+        got=$(shasum -a 256 "$dir/$name" | cut -d' ' -f1)
+        [ "$got" = "$want" ] || fail "$name has sha256 $got, expected $want. Do not update the pin to match without checking why."
+
+        mkdir "$dir/x"
+        tar -xzf "$dir/$name" -C "$dir/x"
+        rm "$dir/$name"
+        home=$(echo "$dir"/x/*)
+        [ "$RUNNER_OS" != macOS ] || home=$home/Contents/Home
+        "$home/bin/java" -version
+        { echo "JAVA_HOME=$home"; echo "JAVA_HOME_${major}_$RUNNER_ARCH=$home"; } >> "$GITHUB_ENV"
+        echo "$home/bin" >> "$GITHUB_PATH"
