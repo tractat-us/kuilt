@@ -35,7 +35,6 @@ import us.tractat.kuilt.core.Rendezvous
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.SeamState
 import us.tractat.kuilt.core.freshPeerId
-import us.tractat.kuilt.core.runCatchingCancellable
 import kotlin.random.Random
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
@@ -1494,12 +1493,16 @@ private class RedialCoordinator(
                 continue
             }
             val attempt = lock.withLock { redialers[endpointId]?.let { it.attempts += 1; it.attempts } } ?: return
-            runCatchingCancellable { api.connect(endpoint) }
-                .onFailure {
-                    log.debug {
-                        "nw.loom.redial-failed endpoint=$endpointId self=${selfId.value} attempt=$attempt: ${it.message}"
-                    }
+            try {
+                api.connect(endpoint)
+            } catch (failure: Throwable) {
+                // Not `runCatchingCancellable`: a binding that times out its own dial throws a cancellation
+                // here without cancelling this loop, and rethrown it would end the campaign silently.
+                currentCoroutineContext().ensureActive()
+                log.debug {
+                    "nw.loom.redial-failed endpoint=$endpointId self=${selfId.value} attempt=$attempt: ${failure.message}"
                 }
+            }
             // Snapshot the backoff, advance it (doubling to the ceiling), and draw the jitter — all under
             // the lock so [jitterRandom] is never touched concurrently by another redial coroutine.
             val step = lock.withLock {
