@@ -319,7 +319,10 @@ internal class AndroidKeystorePersonaKeys(
     /**
      * The head record under [handle], or `null` when there is no head file.
      *
-     * @throws IllegalStateException when the file is not a head record.
+     * @throws IllegalStateException when the file is not a head record, or is there and cannot be read
+     *   (its owner or mode, a bad block), with the [IOException] as its cause: `IOException` is not
+     *   what [personaKey] promises, and a persona store that catches the promised type to hide one
+     *   persona would let it stop every persona opening instead.
      */
     private fun readHead(handle: PersonaKeyHandle): HeadRecord? {
         val file = headFile(directory, handle)
@@ -327,6 +330,8 @@ internal class AndroidKeystorePersonaKeys(
             Files.readAllBytes(file.toPath())
         } catch (_: java.nio.file.NoSuchFileException) {
             return null
+        } catch (e: IOException) {
+            throw IllegalStateException("kuilt-identity: persona key $handle's head file cannot be read (${e::class.simpleName}); it is left as it is", e)
         }
         return HeadRecord.decode(bytes) ?: refuse(handle, "its head file is not a persona key head record")
     }
