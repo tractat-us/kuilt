@@ -229,6 +229,7 @@ class CompositeResilienceTest {
     fun allPliesTornGoesToWeavingAndRecoversToWovenOnReattach() = runTest {
         // Dynamic desired set so a fresh ply can be attached after the originals tear.
         val dispatcher = UnconfinedTestDispatcher(testScheduler)
+        // Safe (#4423): it runs only on this test's scheduler or inline in it, so a throw lands while this test runs and fails it.
         val plyScope = CoroutineScope(dispatcher + SupervisorJob())
         val plyALoomScoped = FlakyLifecycleLoom(InMemoryLoom(), plyScope)
         val plyBLoomScoped = FlakyLifecycleLoom(InMemoryLoom(), plyScope)
@@ -305,6 +306,7 @@ class CompositeResilienceTest {
      */
     private fun TestScope.twoFlakyPlies(): TwoFlakyPlySetup {
         val dispatcher = UnconfinedTestDispatcher(testScheduler)
+        // Safe (#4423): it runs only on this test's scheduler or inline in it, so a throw lands while this test runs and fails it.
         val plyScope = CoroutineScope(dispatcher + SupervisorJob())
         val plyALoom = FlakyLifecycleLoom(InMemoryLoom(), plyScope)
         val plyBLoom = FlakyLifecycleLoom(InMemoryLoom(), plyScope)

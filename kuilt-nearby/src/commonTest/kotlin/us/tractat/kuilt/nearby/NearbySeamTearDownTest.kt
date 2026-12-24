@@ -114,6 +114,7 @@ class NearbySeamTearDownTest {
     @Test
     fun lastEndpointDisconnectLatchesTornAndCompletesIncoming() = runTest {
         val api = ControllableNearbyApi()
+        // Safe (#4423): it runs only on this test's scheduler or inline in it, so a throw lands while this test runs and fails it.
         val scope = CoroutineScope(UnconfinedTestDispatcher(testScheduler) + SupervisorJob())
         val remote = PeerId("remote")
         val seam = wovenSeam(api, scope, mapOf("ep-remote" to remote))
@@ -130,6 +131,7 @@ class NearbySeamTearDownTest {
     @Test
     fun partialDisconnectDoesNotLatchTorn() = runTest {
         val api = ControllableNearbyApi()
+        // Safe (#4423): it runs only on this test's scheduler or inline in it, so a throw lands while this test runs and fails it.
         val scope = CoroutineScope(UnconfinedTestDispatcher(testScheduler) + SupervisorJob())
         val a = PeerId("a")
         val b = PeerId("b")
@@ -152,6 +154,7 @@ class NearbySeamTearDownTest {
     @Test
     fun aTornSeamAdvertisesExactlyItsOwnId() = runTest {
         val api = ControllableNearbyApi()
+        // Safe (#4423): it runs only on this test's scheduler or inline in it, so a throw lands while this test runs and fails it.
         val scope = CoroutineScope(UnconfinedTestDispatcher(testScheduler) + SupervisorJob())
         val remote = PeerId("remote")
         val seam = wovenSeam(api, scope, mapOf("ep-remote" to remote))
@@ -183,6 +186,7 @@ class NearbySeamTearDownTest {
     @Test
     fun theCollapsedRosterIsAlreadyPublishedWhenTornBecomesObservable() = runTest {
         val api = ControllableNearbyApi()
+        // Safe (#4423): it runs only on this test's scheduler or inline in it, so a throw lands while this test runs and fails it.
         val scope = CoroutineScope(UnconfinedTestDispatcher(testScheduler) + SupervisorJob())
         val seam = wovenSeam(api, scope, mapOf("ep-remote" to PeerId("remote")))
 
@@ -216,6 +220,7 @@ class NearbySeamTearDownTest {
     @Test
     fun closingOneSeamDoesNotEvictItFromAnotherSeamsRoster() = runTest {
         val api = ControllableNearbyApi()
+        // Safe (#4423): it runs only on this test's scheduler or inline in it, so a throw lands while this test runs and fails it.
         val closingScope = CoroutineScope(UnconfinedTestDispatcher(testScheduler) + SupervisorJob())
         val otherScope = CoroutineScope(UnconfinedTestDispatcher(testScheduler) + SupervisorJob())
         val remote = PeerId("remote")
@@ -264,6 +269,7 @@ class NearbySeamTearDownTest {
     @Test
     fun remoteDrivenTearAlsoCollapsesTheRosterToSelfId() = runTest {
         val api = ControllableNearbyApi()
+        // Safe (#4423): it runs only on this test's scheduler or inline in it, so a throw lands while this test runs and fails it.
         val scope = CoroutineScope(UnconfinedTestDispatcher(testScheduler) + SupervisorJob())
         val seam = wovenSeam(api, scope, mapOf("ep-remote" to PeerId("remote")))
 
