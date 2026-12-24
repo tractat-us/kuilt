@@ -6,12 +6,17 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.job
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
+import us.tractat.kuilt.core.PumpFailure
+import us.tractat.kuilt.core.PumpVerdict
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.Swatch
+import us.tractat.kuilt.core.pumpIn
 import kotlin.time.Duration
 
 private val logger = KotlinLogging.logger("us.tractat.kuilt.session.SeamReader")
@@ -19,6 +24,15 @@ private val logger = KotlinLogging.logger("us.tractat.kuilt.session.SeamReader")
 /** Where a [SeamReader] delivers: the lobby, or the room. Called by one coroutine at a time. */
 internal fun interface FrameTarget {
     suspend fun receive(frame: Swatch)
+}
+
+/**
+ * What a [SeamReader]'s lobby or room is told when the reader has stopped for good on an error, so nothing more
+ * will be delivered to it. Called at most once per target, from the reader's own frame: it must not suspend
+ * or block, so a target that has work to do launches it.
+ */
+internal fun interface ReaderFailed {
+    fun failed(cause: Throwable)
 }
 
 /**
@@ -34,12 +48,21 @@ internal fun interface FrameTarget {
  *
  * **Nothing is held for a room that is not open.** A room opens before it sends the frame that invites
  * an answer, the host's `Commit` or a joiner's `Hello`, so no answer can be early.
+ *
+ * **An error ends the reader, and says so (#4340).** It reads through [pumpIn], so a throw out of a
+ * delivery, or out of [Seam.incoming] itself, cannot end the process or leave the seam unread in silence.
+ * A failed delivery stops the reader rather than going on: the lobby and the room build each frame on the
+ * last, and the one that threw may have been half taken. Each target is told through its [ReaderFailed],
+ * and one that registers after the failure is told as it does, and nothing is read again, even for a resume.
  */
 internal class SeamReader(private val wire: Seam, private val scope: CoroutineScope) {
     val seam: SendOnlySeam = SendOnlySeam(wire)
 
-    private val lobby = MutableStateFlow<FrameTarget?>(null)
-    private val room = MutableStateFlow<FrameTarget?>(null)
+    private val lobby = MutableStateFlow<Reading?>(null)
+    private val room = MutableStateFlow<Reading?>(null)
+
+    /** Why this reader stopped, once it has failed. Set once. */
+    private val failure = MutableStateFlow<Throwable?>(null)
     private val job = MutableStateFlow<Job?>(null)
     private val stopped = MutableStateFlow(false)
 
@@ -50,10 +73,23 @@ internal class SeamReader(private val wire: Seam, private val scope: CoroutineSc
     /** Moves on as each delivery starts and as it ends, so it is odd while one is under way. */
     private val deliveries = MutableStateFlow(0L)
 
+    /** A target, and what it is told if the reader fails. */
+    private class Reading(val target: FrameTarget, private val onFailure: ReaderFailed) {
+        private val told = MutableStateFlow(false)
+
+        /** At most once: the reader's failure and a target arriving after it can both get here. */
+        fun tell(cause: Throwable) {
+            if (told.compareAndSet(expect = false, update = true)) onFailure.failed(cause)
+        }
+    }
+
     /** Start reading, for [lobby]. Called once, before [openRoom]. */
-    fun readFor(lobby: FrameTarget) {
-        this.lobby.value = lobby
+    fun readFor(onFailure: ReaderFailed, lobby: FrameTarget) {
+        val reading = Reading(lobby, onFailure)
+        this.lobby.value = reading
         startReading()
+        // [fail] sets the failure and then looks for the targets; this sets the target and then looks at the failure.
+        failure.value?.let(reading::tell)
     }
 
     /** The lobby needs no more frames. */
@@ -61,11 +97,16 @@ internal class SeamReader(private val wire: Seam, private val scope: CoroutineSc
         lobby.value = null
     }
 
-    /** Give [room] every frame read from now on. Does nothing once [stop]ped. */
-    fun openRoom(room: FrameTarget) {
+    /**
+     * Give [room] every frame read from now on, and tell it through [onFailure] if the reader fails, at once
+     * if it already has. Does nothing once [stop]ped.
+     */
+    fun openRoom(onFailure: ReaderFailed, room: FrameTarget) {
         if (stopped.value) return
-        check(this.room.compareAndSet(null, room)) { "a seam is read for one room" }
+        val reading = Reading(room, onFailure)
+        check(this.room.compareAndSet(null, reading)) { "a seam is read for one room" }
         if (job.value == null) startReading()
+        failure.value?.let(reading::tell)
     }
 
     /**
@@ -124,27 +165,49 @@ internal class SeamReader(private val wire: Seam, private val scope: CoroutineSc
     }
 
     /**
-     * Collect, and again each time [readingHealedStream] says so. The count is read before collecting, so
-     * being told while a stream was ending is not missed. On a seam that healed in place that can collect an
-     * ended stream once more, which ends at once.
+     * Collect, and again each time [readingHealedStream] says so, until a collection fails. The count is read
+     * before collecting, so being told while a stream was ending is not missed. On a seam that healed in place
+     * that can collect an ended stream once more, which ends at once.
+     *
+     * A collection that [abandonHeldDeliveries] cancels is our own cancellation, which [pumpIn] passes on
+     * rather than reporting, so it ends that one collection and nothing more.
      */
     private suspend fun readStreams() = coroutineScope {
         var collected = 0
-        while (true) {
+        while (failure.value == null) {
             collected = collections.first { it > collected }
-            launch {
+            wire.incoming
                 // Set from inside, so it is there before the first delivery is.
-                collecting.value = coroutineContext.job
-                wire.incoming.collect { deliver(it) }
-            }.join()
+                .onStart { collecting.value = currentCoroutineContext().job }
+                .pumpIn(
+                    scope = this,
+                    onFailure = { half, cause ->
+                        fail(half, cause)
+                        PumpVerdict.STOP
+                    },
+                    name = "seam-reader[${wire.selfId.value}]#$collected",
+                ) { deliver(it) }
+                .join()
         }
+    }
+
+    /** Stop for good on [cause], and tell the lobby and the room. Never throws: it runs in [pumpIn]'s guard. */
+    private fun fail(half: PumpFailure, cause: Throwable) {
+        if (!failure.compareAndSet(null, cause)) return
+        val what = when (half) {
+            PumpFailure.ITEM -> "a delivery threw"
+            PumpFailure.UPSTREAM -> "the seam's incoming stream failed"
+        }
+        logger.error(cause) { "seam.reader.failed self=${wire.selfId.value}: $what, so this seam is read no more" }
+        lobby.value?.tell(cause)
+        room.value?.tell(cause)
     }
 
     private suspend fun deliver(frame: Swatch) {
         deliveries.update { it + 1 }
         try {
-            lobby.value?.receive(frame)
-            room.value?.receive(frame)
+            lobby.value?.target?.receive(frame)
+            room.value?.target?.receive(frame)
         } finally {
             deliveries.update { it + 1 }
         }

@@ -934,6 +934,9 @@ private const val PERSONA_UNPROVEN = "persona-unproven: the statements shown do 
 /** The reason a host refuses a joiner whose version-2 Welcome it could not sign (spec § A9). */
 private const val UNSIGNED_WELCOME = "host-failed: the host could not sign its Welcome"
 
+/** How a room whose seam reader failed names its ending, ahead of the failure itself (#4340). */
+private const val READER_FAILED = "seam reader failed"
+
 /** The reason a host refuses a persona proof among whose statements is one in an algorithm it cannot read (spec § A1). */
 private const val UNSUPPORTED_ALGORITHM = "unsupported-algorithm: a persona statement shown uses an algorithm this host cannot read"
 
@@ -1678,6 +1681,12 @@ internal class SeamRoom(
     private var admissionFailed = false
 
     /**
+     * Latches once this room's [SeamReader] has failed and the room has claimed its ending for it
+     * ([endBecauseReaderFailed]), so it ends once, and no other ending follows. Guarded by [lock].
+     */
+    private var readerFailed = false
+
+    /**
      * **Joiner only.** The child job running the admit-deadline watcher ([watchAdmitDeadline]),
      * or null on a host / after teardown. Tracked so [leave] cancels it. The watcher itself
      * hands the actual failure off to a *detached* coroutine so [leave]'s cancellation of this
@@ -1939,7 +1948,7 @@ internal class SeamRoom(
     internal fun start() {
         // Before anything is sent, and before [start] returns: the host's lobby sends `Commit` next, and a
         // joiner's main loop its Hello. What they invite must find this room open (#4331, #4334).
-        reader.openRoom(::receive)
+        reader.openRoom(onFailure = ::readerFailed, room = ::receive)
         // No fan-out writer is launched here any more (#2048): both queues are keyed by [PeerId], so
         // a lane and its writer are created together, under [lock], by the first enqueue for that
         // recipient ([admitLaneFor] / [relayLaneFor]). The #1781 ordering guarantee does not depend on
@@ -2159,7 +2168,7 @@ internal class SeamRoom(
      */
     private suspend fun failAdmission(reason: AdmissionFailure, at: Instant) {
         lock.withLock {
-            if (closed || hostLost || admissionFailed || admitted.isCompleted || supersededBy != null) return
+            if (closed || hostLost || admissionFailed || readerFailed || admitted.isCompleted || supersededBy != null) return
             admissionFailed = true
         }
         emitEvent(MembershipEvent.AdmissionFailed(reason, at))
@@ -5112,9 +5121,32 @@ internal class SeamRoom(
      * room a second time (review of #3697).
      */
     private fun claimSuperseded(by: PeerId): Boolean {
-        if (closed || hostLost || admissionFailed || supersededBy != null) return false
+        if (closed || hostLost || admissionFailed || readerFailed || supersededBy != null) return false
         supersededBy = by
         return true
+    }
+
+    /**
+     * The [SeamReader] stopped on [cause], so no frame reaches this room again (#4340). Ended on a detached
+     * coroutine, as [failAdmission] is: [leave] cancels the room's loops, and must not cancel its own ending.
+     */
+    private fun readerFailed(cause: Throwable) {
+        scope.launch { endBecauseReaderFailed(cause) }
+    }
+
+    /**
+     * End a room whose reader failed, saying why: `Left(self, Error)`, then [leave] with the same reason, which
+     * closes the seam with [CloseReason.Error]. A room that is ending already for another reason keeps that one.
+     */
+    private suspend fun endBecauseReaderFailed(cause: Throwable) {
+        lock.withLock {
+            if (closed || hostLost || admissionFailed || readerFailed || supersededBy != null) return
+            readerFailed = true
+        }
+        val reason = LeaveReason.Error("$READER_FAILED: $cause")
+        logger.warn { "room.reader-failed self=${selfId.value}: ending the room" }
+        emitEvent(MembershipEvent.Left(selfId, reason))
+        leave(reason)
     }
 
     /** The second half of [endSuperseded], for a caller whose [claimSuperseded] returned `true`. */
@@ -6897,7 +6929,7 @@ internal class SeamRoom(
      * superseded room is never host-lost: it was told why it ended, and its own `leave()` follows.
      */
     private fun claimHostLost(): Boolean = lock.withLock {
-        if (supersededBy != null) return false
+        if (supersededBy != null || readerFailed) return false
         val was = hostLost
         hostLost = true
         !was
