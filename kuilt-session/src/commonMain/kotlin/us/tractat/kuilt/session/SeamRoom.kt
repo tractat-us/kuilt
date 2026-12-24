@@ -5168,7 +5168,7 @@ internal class SeamRoom(
 
     /**
      * End a room whose reader failed, saying why: `Left(self, Error)`, then [leave] with the same reason, which
-     * closes the seam with [CloseReason.Error]. A room that is ending already for another reason keeps that one.
+     * closes the seam with a [CloseReason.Error] carrying [cause] itself. A room that is ending already for another reason keeps that one.
      */
     private suspend fun endBecauseReaderFailed(cause: Throwable) {
         lock.withLock {
@@ -5179,7 +5179,7 @@ internal class SeamRoom(
         val reason = LeaveReason.Error("$READER_FAILED: $cause")
         logger.warn { "room.reader-failed self=${selfId.value}: ending the room" }
         emitEvent(MembershipEvent.Left(selfId, reason))
-        leave(reason)
+        leave(reason, closeCause = cause)
     }
 
     /** The second half of [endSuperseded], for a caller whose [claimSuperseded] returned `true`. */
@@ -7488,7 +7488,10 @@ internal class SeamRoom(
         }.also { currentCoroutineContext().cancelChildren() }
     }
 
-    override suspend fun leave(reason: LeaveReason) {
+    override suspend fun leave(reason: LeaveReason): Unit = leave(reason, closeCause = null)
+
+    /** [leave], closing the seam on [closeCause] when [reason] is an [LeaveReason.Error] and there is one. */
+    private suspend fun leave(reason: LeaveReason, closeCause: Throwable?) {
         // Flip closed + snapshot jobs under lock; announce, cancel, and close outside.
         val plan = lock.withLock {
             if (closed) return
@@ -7556,7 +7559,7 @@ internal class SeamRoom(
         seam.close(
             when (reason) {
                 is LeaveReason.Normal -> CloseReason.Normal
-                is LeaveReason.Error -> CloseReason.Error(RuntimeException(reason.message))
+                is LeaveReason.Error -> CloseReason.Error(closeCause ?: RuntimeException(reason.message))
                 is LeaveReason.PartitionExpired, is LeaveReason.Superseded, is LeaveReason.Unobserved -> CloseReason.Normal
             },
         )

@@ -87,9 +87,8 @@ internal class SeamReader(private val wire: Seam, private val scope: CoroutineSc
     fun readFor(onFailure: ReaderFailed, lobby: FrameTarget) {
         val reading = Reading(lobby, onFailure)
         this.lobby.value = reading
+        // Set before reading starts, so a failure finds it.
         startReading()
-        // [fail] sets the failure and then looks for the targets; this sets the target and then looks at the failure.
-        failure.value?.let(reading::tell)
     }
 
     /** The lobby needs no more frames. */
@@ -106,6 +105,7 @@ internal class SeamReader(private val wire: Seam, private val scope: CoroutineSc
         val reading = Reading(room, onFailure)
         check(this.room.compareAndSet(null, reading)) { "a seam is read for one room" }
         if (job.value == null) startReading()
+        // [fail] sets the failure and then looks for the room; this sets the room and then looks at the failure.
         failure.value?.let(reading::tell)
     }
 

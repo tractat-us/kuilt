@@ -295,7 +295,7 @@ class SeamReaderTest {
                     },
                     {
                         val reason = (after as? SeamState.Torn)?.reason
-                        assertTrue(reason is CloseReason.Error && "boom" in reason.throwable.message.orEmpty(), "the $role room closed its seam on the error: $after")
+                        assertTrue(reason is CloseReason.Error && reason.throwable.message == "boom", "the $role room closed its seam on the error itself: $after")
                     },
                 )
             }.toTypedArray(),
