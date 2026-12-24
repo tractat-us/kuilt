@@ -14,11 +14,11 @@ internal class IntMaxConvergenceTest : LatticeLawSuite<IntMax>() {
         // A max-lattice over a total order: every join is trivial, nothing is ever retired, and the
         // laws are free. That is the point of binding it — it is the reference for what a free pass
         // looks like, so a real type accidentally reading like this is recognisable.
-        alphabet = listOf(
-            LatticeOp("raise", OpKind.ASSERT) { state, _, random ->
+        alphabet = {
+            op("raise", OpKind.ASSERT) { state, _, random ->
                 IntMax(state.value + random.nextInt(1, 100))
-            },
-        ),
+            }
+        },
         // Both waivers, which is the other half of being the reference free pass. `raise` only ever
         // moves the value up, so there is nothing to retire; and the reachable states are a chain,
         // so no generator can produce a concurrent pair — measured 48.4% strict-ancestor pairs

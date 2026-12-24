@@ -219,7 +219,7 @@ internal class CodecLawSelfTest {
         },
     ): LatticeLawHarness<TaggedCell> = LatticeLawHarness(
         initial = TaggedCell("", 0L, 0, 0),
-        alphabet = listOf(LatticeOp("set", OpKind.ASSERT, op)),
+        alphabet = { op("set", OpKind.ASSERT, op) },
         serializer = codec,
         floors = VacuityFloors.NOTHING_TO_RETIRE,
         replicaCount = 3,

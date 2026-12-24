@@ -57,6 +57,12 @@ final class <#A: kotlin/Any?> us.tractat.kuilt.conformance.lattice/CompactionSte
         final fun <get-state>(): #A // us.tractat.kuilt.conformance.lattice/CompactionStep.state.<get-state>|<get-state>(){}[0]
 }
 
+final class <#A: kotlin/Any?> us.tractat.kuilt.conformance.lattice/LatticeAlphabet { // us.tractat.kuilt.conformance.lattice/LatticeAlphabet|null[0]
+    final fun criticalShapes(kotlin.collections/List<kotlin.collections/List<kotlin/String>>) // us.tractat.kuilt.conformance.lattice/LatticeAlphabet.criticalShapes|criticalShapes(kotlin.collections.List<kotlin.collections.List<kotlin.String>>){}[0]
+    final fun op(kotlin/String, us.tractat.kuilt.conformance.lattice/OpKind, kotlin/Function3<#A, kotlin/Int, kotlin.random/Random, #A>) // us.tractat.kuilt.conformance.lattice/LatticeAlphabet.op|op(kotlin.String;us.tractat.kuilt.conformance.lattice.OpKind;kotlin.Function3<1:0,kotlin.Int,kotlin.random.Random,1:0>){}[0]
+    final fun ops(kotlin.collections/List<us.tractat.kuilt.conformance.lattice/LatticeOp<#A>>) // us.tractat.kuilt.conformance.lattice/LatticeAlphabet.ops|ops(kotlin.collections.List<us.tractat.kuilt.conformance.lattice.LatticeOp<1:0>>){}[0]
+}
+
 final class <#A: kotlin/Any?> us.tractat.kuilt.conformance.lattice/LatticeOp { // us.tractat.kuilt.conformance.lattice/LatticeOp|null[0]
     constructor <init>(kotlin/String, us.tractat.kuilt.conformance.lattice/OpKind, kotlin/Function3<#A, kotlin/Int, kotlin.random/Random, #A>) // us.tractat.kuilt.conformance.lattice/LatticeOp.<init>|<init>(kotlin.String;us.tractat.kuilt.conformance.lattice.OpKind;kotlin.Function3<1:0,kotlin.Int,kotlin.random.Random,1:0>){}[0]
 
@@ -71,7 +77,7 @@ final class <#A: kotlin/Any?> us.tractat.kuilt.conformance.lattice/LatticeOp { /
 }
 
 final class <#A: us.tractat.kuilt.crdt/Quilted<#A>> us.tractat.kuilt.conformance.lattice/LatticeLawHarness { // us.tractat.kuilt.conformance.lattice/LatticeLawHarness|null[0]
-    constructor <init>(#A, kotlin.collections/List<us.tractat.kuilt.conformance.lattice/LatticeOp<#A>>, kotlinx.serialization/KSerializer<#A>, kotlin.collections/List<kotlin.collections/List<kotlin/String>> = ..., us.tractat.kuilt.conformance.lattice/VacuityFloors = ..., kotlin/Int = ..., kotlin/Int = ..., us.tractat.kuilt.conformance.lattice/CrdtCompactor<#A>? = ...) // us.tractat.kuilt.conformance.lattice/LatticeLawHarness.<init>|<init>(1:0;kotlin.collections.List<us.tractat.kuilt.conformance.lattice.LatticeOp<1:0>>;kotlinx.serialization.KSerializer<1:0>;kotlin.collections.List<kotlin.collections.List<kotlin.String>>;us.tractat.kuilt.conformance.lattice.VacuityFloors;kotlin.Int;kotlin.Int;us.tractat.kuilt.conformance.lattice.CrdtCompactor<1:0>?){}[0]
+    constructor <init>(#A, kotlinx.serialization/KSerializer<#A>, us.tractat.kuilt.conformance.lattice/VacuityFloors = ..., kotlin/Int = ..., kotlin/Int = ..., us.tractat.kuilt.conformance.lattice/CrdtCompactor<#A>? = ..., kotlin/Function1<us.tractat.kuilt.conformance.lattice/LatticeAlphabet<#A>, kotlin/Unit>) // us.tractat.kuilt.conformance.lattice/LatticeLawHarness.<init>|<init>(1:0;kotlinx.serialization.KSerializer<1:0>;us.tractat.kuilt.conformance.lattice.VacuityFloors;kotlin.Int;kotlin.Int;us.tractat.kuilt.conformance.lattice.CrdtCompactor<1:0>?;kotlin.Function1<us.tractat.kuilt.conformance.lattice.LatticeAlphabet<1:0>,kotlin.Unit>){}[0]
     constructor <init>(#A, us.tractat.kuilt.conformance.lattice/OperationGenerator<#A>, kotlinx.serialization/KSerializer<#A>, kotlin/Int = ..., kotlin/Int = ...) // us.tractat.kuilt.conformance.lattice/LatticeLawHarness.<init>|<init>(1:0;us.tractat.kuilt.conformance.lattice.OperationGenerator<1:0>;kotlinx.serialization.KSerializer<1:0>;kotlin.Int;kotlin.Int){}[0]
 
     final val alphabet // us.tractat.kuilt.conformance.lattice/LatticeLawHarness.alphabet|{}alphabet[0]

@@ -32,9 +32,11 @@ internal class CompactionCoverageSelfTest {
         val live = RgaConvergenceTest().newHarness()
         return LatticeLawHarness(
             initial = live.initial,
-            alphabet = live.alphabet,
+            alphabet = {
+                ops(live.alphabet)
+                criticalShapes(live.criticalShapes)
+            },
             serializer = live.serializer,
-            criticalShapes = live.criticalShapes,
             floors = live.floors,
             replicaCount = live.replicaCount,
             opsPerReplica = live.opsPerReplica,
@@ -104,13 +106,13 @@ internal class CompactionCoverageSelfTest {
         val sharedAuthor = LatticeLawHarness(
             initial = Rga.empty<String>(),
             // Every replica writes as R0 regardless of its index — the premise breaker.
-            alphabet = listOf(
-                LatticeOp("insert-head-as-R0", OpKind.ASSERT) { state, _, random ->
+            alphabet = {
+                op("insert-head-as-R0", OpKind.ASSERT) { state, _, random ->
                     state.insertAt(ReplicaId("R0"), 0, "v${random.nextInt(100)}").first
-                },
-            ),
+                }
+                criticalShapes(emptyList())
+            },
             serializer = Rga.wireSerializer(String.serializer()),
-            criticalShapes = emptyList(),
             floors = live.floors,
             replicaCount = 3,
             opsPerReplica = 4,

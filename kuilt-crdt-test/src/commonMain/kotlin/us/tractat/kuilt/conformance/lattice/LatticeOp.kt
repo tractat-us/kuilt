@@ -169,7 +169,7 @@ public class LatticeOp<S>(
  * Returns `[[assertA, retire, assertB]]` for an alphabet with at least one [OpKind.RETIRE] op, and
  * an empty list for a grow-only one. `assertA` and `assertB` are the first two [OpKind.ASSERT] ops
  * in declaration order — **so declaration order is load-bearing**, and a binding that needs a
- * particular word should pass `criticalShapes` explicitly rather than rely on this.
+ * particular word should declare it with [LatticeAlphabet.criticalShapes] rather than rely on this.
  *
  * **Why re-assert with a *second* op.** A lattice that wrongly keeps a retired contribution and one
  * that correctly drops it can land on the identical state, and then the shape asserts nothing. The

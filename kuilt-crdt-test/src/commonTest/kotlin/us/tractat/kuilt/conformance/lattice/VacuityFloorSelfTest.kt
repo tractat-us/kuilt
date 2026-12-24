@@ -75,7 +75,7 @@ internal class VacuityFloorSelfTest {
         }
         return LatticeLawHarness(
             initial = real.initial,
-            alphabet = asserting,
+            alphabet = { ops(asserting) },
             serializer = real.serializer,
             floors = real.floors,
             replicaCount = real.replicaCount,
@@ -305,17 +305,21 @@ internal class VacuityFloorSelfTest {
         harness: LatticeLawHarness<S>,
     ): LatticeLawHarness<S> = LatticeLawHarness(
         initial = harness.initial,
-        alphabet = harness.alphabet.map { op ->
-            if (op.kind != OpKind.RETIRE) {
-                op
-            } else {
-                LatticeOp(op.name, op.kind) { state, replicaIndex, random ->
-                    if (replicaIndex == 0) op.apply(state, replicaIndex, random) else state
-                }
-            }
+        alphabet = {
+            ops(
+                harness.alphabet.map { op ->
+                    if (op.kind != OpKind.RETIRE) {
+                        op
+                    } else {
+                        LatticeOp(op.name, op.kind) { state, replicaIndex, random ->
+                            if (replicaIndex == 0) op.apply(state, replicaIndex, random) else state
+                        }
+                    }
+                },
+            )
+            criticalShapes(harness.criticalShapes)
         },
         serializer = harness.serializer,
-        criticalShapes = harness.criticalShapes,
         floors = harness.floors,
         replicaCount = harness.replicaCount,
         opsPerReplica = harness.opsPerReplica,

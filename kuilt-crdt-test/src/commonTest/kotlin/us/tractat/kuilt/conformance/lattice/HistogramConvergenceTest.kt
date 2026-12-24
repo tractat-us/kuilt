@@ -52,20 +52,20 @@ internal class HistogramConvergenceTest : LatticeLawSuite<Histogram>() {
         initial = Histogram.empty(BOUNDARIES),
         // Grow-only: every cell is a `GCounter` and `record` only ever increments one, so no op
         // takes an observation back and `defaultCriticalShapes` yields none.
-        alphabet = listOf(
-            LatticeOp("record-own-bucket", OpKind.ASSERT) { state, replicaIndex, _ ->
+        alphabet = {
+            op("record-own-bucket", OpKind.ASSERT) { state, replicaIndex, _ ->
                 val replica = ReplicaId("R$replicaIndex")
                 state.piece(state.record(replica, inBucket(replicaIndex * 6)))
-            },
-            LatticeOp("record-roam", OpKind.ASSERT) { state, replicaIndex, random ->
+            }
+            op("record-roam", OpKind.ASSERT) { state, replicaIndex, random ->
                 val replica = ReplicaId("R$replicaIndex")
                 state.piece(state.record(replica, inBucket(random.nextInt(BUCKET_COUNT))))
-            },
-            LatticeOp("record-negative", OpKind.ASSERT) { state, replicaIndex, random ->
+            }
+            op("record-negative", OpKind.ASSERT) { state, replicaIndex, random ->
                 val replica = ReplicaId("R$replicaIndex")
                 state.piece(state.record(replica, -inBucket(random.nextInt(BUCKET_COUNT))))
-            },
-        ),
+            }
+        },
         // No RETIRE op, for the reason argued above — a recorded value is never un-recorded.
         floors = VacuityFloors.NOTHING_TO_RETIRE,
         serializer = Histogram.serializer(),

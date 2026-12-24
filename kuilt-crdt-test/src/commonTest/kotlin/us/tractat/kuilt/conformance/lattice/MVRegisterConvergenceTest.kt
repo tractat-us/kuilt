@@ -15,11 +15,11 @@ internal class MVRegisterConvergenceTest : LatticeLawSuite<MVRegister<String>>()
         // contradiction: see `OpKind`'s "where a surface may answer differently". A rate has to be
         // able to come out low, and this alphabet is one op — declaring it RETIRE would make the
         // retirement floor below identically `1 - noOpRate`, cleared by the no-op ceiling alone.
-        alphabet = listOf(
-            LatticeOp("set", OpKind.ASSERT) { state, replicaIndex, random ->
+        alphabet = {
+            op("set", OpKind.ASSERT) { state, replicaIndex, random ->
                 state.set(ReplicaId("R$replicaIndex"), "v-${random.nextInt(0, 10)}")
-            },
-        ),
+            }
+        },
         // No RETIRE op, for the reason argued above.
         floors = VacuityFloors.NOTHING_TO_RETIRE,
         serializer = MVRegister.serializer(String.serializer()),

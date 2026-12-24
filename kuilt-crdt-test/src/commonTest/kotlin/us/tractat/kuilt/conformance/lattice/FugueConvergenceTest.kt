@@ -12,21 +12,21 @@ internal class FugueConvergenceTest : CompactableLatticeLawSuite<Fugue<String>>(
         // Pinned head ops so the derived shape `insert-head · remove-head · insert-roam` retires
         // exactly the element it just inserted; the roaming pair keeps the random-position
         // behaviour that forces concurrent same-anchor siblings.
-        alphabet = listOf(
-            LatticeOp("insert-head", OpKind.ASSERT) { state, replicaIndex, random ->
+        alphabet = {
+            op("insert-head", OpKind.ASSERT) { state, replicaIndex, random ->
                 state.insertAt(ReplicaId("R$replicaIndex"), 0, "v$replicaIndex.${random.nextInt(100)}").first
-            },
-            LatticeOp("insert-roam", OpKind.ASSERT) { state, replicaIndex, random ->
+            }
+            op("insert-roam", OpKind.ASSERT) { state, replicaIndex, random ->
                 val index = random.nextInt(state.size + 1)
                 state.insertAt(ReplicaId("R$replicaIndex"), index, "v$replicaIndex.${random.nextInt(100)}").first
-            },
-            LatticeOp("remove-head", OpKind.RETIRE) { state, _, _ ->
+            }
+            op("remove-head", OpKind.RETIRE) { state, _, _ ->
                 if (state.size > 0) state.removeAt(0)?.first ?: state else state
-            },
-            LatticeOp("remove-roam", OpKind.RETIRE) { state, _, random ->
+            }
+            op("remove-roam", OpKind.RETIRE) { state, _, random ->
                 if (state.size > 0) state.removeAt(random.nextInt(state.size))?.first ?: state else state
-            },
-        ),
+            }
+        },
         // No-op ceiling tightened from the shared 25% default. Measured over seeds `0..15` — the
         // window `generatorIsNotVacuous` runs — this binding reads **7.1%**; the ceiling sits at
         // 12%, a 4.9-point margin. See `VacuityFloors.maxNoOpSteps` for the rule and for why the

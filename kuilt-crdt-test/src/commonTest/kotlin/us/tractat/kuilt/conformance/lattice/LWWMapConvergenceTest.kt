@@ -97,30 +97,30 @@ internal class LWWMapConvergenceTest : LatticeLawSuite<LWWMap<String, String>>()
         // absorb re-aligns them to the max, so concurrent writes to one key at one timestamp are
         // common and `piece`'s replicaId tie-break decides them. The tie stays observable, because
         // `mapValue` differs by replica at the same timestamp.
-        alphabet = listOf(
-            LatticeOp("set-focus", OpKind.ASSERT) { state, replicaIndex, _ ->
+        alphabet = {
+            op("set-focus", OpKind.ASSERT) { state, replicaIndex, _ ->
                 write(state, replicaIndex, FOCUS_KEY, retire = false)
-            },
-            LatticeOp("remove-focus", OpKind.RETIRE) { state, replicaIndex, _ ->
+            }
+            op("remove-focus", OpKind.RETIRE) { state, replicaIndex, _ ->
                 write(state, replicaIndex, FOCUS_KEY, retire = true)
-            },
-            LatticeOp("set-roam", OpKind.ASSERT) { state, replicaIndex, random ->
+            }
+            op("set-roam", OpKind.ASSERT) { state, replicaIndex, random ->
                 write(state, replicaIndex, "k-${random.nextInt(0, 3)}", retire = false)
-            },
-            LatticeOp("remove-roam", OpKind.RETIRE) { state, replicaIndex, random ->
+            }
+            op("remove-roam", OpKind.RETIRE) { state, replicaIndex, random ->
                 write(state, replicaIndex, "k-${random.nextInt(0, 3)}", retire = true)
-            },
-        ),
-        // Named rather than defaulted: `defaultCriticalShapes` takes the first two ASSERT ops in
-        // declaration order, which would make `set-roam` the re-assert — and a re-assert that
-        // wanders onto another key says nothing about the key that was retired.
-        //
-        // One op serves both ends of the word and the shape still discriminates, because the clock
-        // has moved between them: `set-focus` at timestamp 0, `remove-focus` at 1, `set-focus` at
-        // 2. The re-assert outranks the tombstone and carries a value the first assert did not, so
-        // a join that kept the retirement reads back null and one that dropped the re-assert reads
-        // back the first value. Neither is the right answer, so neither can hide.
-        criticalShapes = listOf(listOf("set-focus", "remove-focus", "set-focus")),
+            }
+            // Named rather than defaulted: `defaultCriticalShapes` takes the first two ASSERT ops in
+            // declaration order, which would make `set-roam` the re-assert — and a re-assert that
+            // wanders onto another key says nothing about the key that was retired.
+            //
+            // One op serves both ends of the word and the shape still discriminates, because the clock
+            // has moved between them: `set-focus` at timestamp 0, `remove-focus` at 1, `set-focus` at
+            // 2. The re-assert outranks the tombstone and carries a value the first assert did not, so
+            // a join that kept the retirement reads back null and one that dropped the re-assert reads
+            // back the first value. Neither is the right answer, so neither can hide.
+            criticalShapes(listOf(listOf("set-focus", "remove-focus", "set-focus")))
+        },
         // No-op ceiling tightened from the shared 25% default. Measured over seeds `0..15` — the
         // window `generatorIsNotVacuous` runs — this binding reads **0.0%**; the ceiling sits at
         // 9%, a 9.0-point margin. See `VacuityFloors.maxNoOpSteps` for the rule and for why the

@@ -18,9 +18,9 @@ internal class TwoPhaseSetConvergenceTest : LatticeLawSuite<TwoPhaseSet<String>>
         // two-phase set is permanent, so re-adding what was just removed puts the element into a
         // set it is already in: the state does not move and the shape would assert nothing. The
         // harness would say so rather than let it pass; naming a distinct element is the fix.
-        alphabet = listOf(
-            LatticeOp("add", OpKind.ASSERT) { state, _, _ -> state.piece(state.add(FOCUS)) },
-            LatticeOp("add-other", OpKind.ASSERT) { state, _, _ -> state.piece(state.add(OTHER)) },
+        alphabet = {
+            op("add", OpKind.ASSERT) { state, _, _ -> state.piece(state.add(FOCUS)) }
+            op("add-other", OpKind.ASSERT) { state, _, _ -> state.piece(state.add(OTHER)) }
             // Both roaming ops draw from what is **actionable**, not from the whole pool, and in a
             // two-phase set that is a sharper constraint than it is anywhere else: an element is
             // single-shot. Once added it can never be added again, once removed it can never come
@@ -35,12 +35,12 @@ internal class TwoPhaseSetConvergenceTest : LatticeLawSuite<TwoPhaseSet<String>>
             // than silently becoming a no-op. Two replicas that have added the same number of
             // elements derive the same fallback, which is the cross-replica collision the fixed
             // pool was there for in the first place.
-            LatticeOp("add-roam", OpKind.ASSERT) { state, _, random ->
+            op("add-roam", OpKind.ASSERT) { state, _, random ->
                 val addable = POOL.filter { it !in state.added && it !in state.removed }
                 val element = if (addable.isEmpty()) "e${state.added.size}" else addable[random.nextInt(addable.size)]
                 state.piece(state.add(element))
-            },
-            LatticeOp("remove", OpKind.RETIRE) { state, _, _ -> state.piece(state.remove(FOCUS)) },
+            }
+            op("remove", OpKind.RETIRE) { state, _, _ -> state.piece(state.remove(FOCUS)) }
             // Roams over the elements the state actually holds, so the tombstone it writes is one
             // that changes what the set reads back. `sorted()` because `elements` is `added -
             // removed`, backed by a `HashMap` on JVM and Android and by an insertion-ordered map on
@@ -48,12 +48,12 @@ internal class TwoPhaseSetConvergenceTest : LatticeLawSuite<TwoPhaseSet<String>>
             // trajectories from one seed. The empty-state fallback keeps "removing something never
             // added" reachable: in a two-phase set that is *not* the identity, it writes a
             // tombstone that pre-empts a later add, which is worth exercising.
-            LatticeOp("remove-roam", OpKind.RETIRE) { state, _, random ->
+            op("remove-roam", OpKind.RETIRE) { state, _, random ->
                 val live = state.elements.sorted()
                 val element = if (live.isEmpty()) POOL[random.nextInt(POOL.size)] else live[random.nextInt(live.size)]
                 state.piece(state.remove(element))
-            },
-        ),
+            }
+        },
         // No-op ceiling tightened from the shared 25% default. Measured over seeds `0..15` — the
         // window `generatorIsNotVacuous` runs — this binding reads **19.3%**; the ceiling sits at
         // 22%, a 2.7-point margin. See `VacuityFloors.maxNoOpSteps` for the rule and for why the

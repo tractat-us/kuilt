@@ -37,31 +37,30 @@ internal class JsonCrdtConvergenceTest : LatticeLawSuite<JsonCrdt>() {
         // than another leaf is what makes the re-assertion visible — a lattice that let the retired
         // leaf survive would have to reconcile it against the object, and the cross-type tiebreak
         // is where that shows.
-        // Typed on purpose (#4152): six or more untyped ops make the self-bound's type inference exponential.
-        alphabet = listOf<LatticeOp<JsonCrdt>>(
-            LatticeOp("set-leaf", OpKind.ASSERT) { state, replicaIndex, random ->
+        alphabet = {
+            op("set-leaf", OpKind.ASSERT) { state, replicaIndex, random ->
                 val r = replicaIds[replicaIndex]
                 state.withReplica(r).piece { it.set(focusKey, leafNode(r, "v${random.nextInt(4)}")) }
-            },
-            LatticeOp("set-obj", OpKind.ASSERT) { state, replicaIndex, _ ->
+            }
+            op("set-obj", OpKind.ASSERT) { state, replicaIndex, _ ->
                 val r = replicaIds[replicaIndex]
                 state.withReplica(r).piece { it.set(focusKey, objNode(r, "f" to leafNode(r, "obj"))) }
-            },
-            LatticeOp("set-leaf-roam", OpKind.ASSERT) { state, replicaIndex, random ->
+            }
+            op("set-leaf-roam", OpKind.ASSERT) { state, replicaIndex, random ->
                 val r = replicaIds[replicaIndex]
                 state.withReplica(r).piece { it.set(keys[random.nextInt(keys.size)], leafNode(r, "v${random.nextInt(4)}")) }
-            },
-            LatticeOp("set-arr-roam", OpKind.ASSERT) { state, replicaIndex, random ->
+            }
+            op("set-arr-roam", OpKind.ASSERT) { state, replicaIndex, random ->
                 val r = replicaIds[replicaIndex]
                 state.withReplica(r).piece { it.set(keys[random.nextInt(keys.size)], arrNode(r, leafNode(r, "item"))) }
-            },
-            LatticeOp("remove", OpKind.RETIRE) { state, replicaIndex, _ ->
+            }
+            op("remove", OpKind.RETIRE) { state, replicaIndex, _ ->
                 state.withReplica(replicaIds[replicaIndex]).piece { it.remove(focusKey) }
-            },
-            LatticeOp("remove-roam", OpKind.RETIRE) { state, replicaIndex, random ->
+            }
+            op("remove-roam", OpKind.RETIRE) { state, replicaIndex, random ->
                 state.withReplica(replicaIds[replicaIndex]).piece { it.remove(keys[random.nextInt(keys.size)]) }
-            },
-        ),
+            }
+        },
         // No-op ceiling tightened from the shared 25% default. Measured over seeds `0..15` — the
         // window `generatorIsNotVacuous` runs — this binding reads **11.5%**; the ceiling sits at
         // 15%, a 3.5-point margin. See `VacuityFloors.maxNoOpSteps` for the rule and for why the

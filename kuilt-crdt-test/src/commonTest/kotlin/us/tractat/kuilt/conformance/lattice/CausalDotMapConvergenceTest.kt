@@ -26,31 +26,31 @@ private val FOCUS = KEYS[0]
 internal class CausalDotMapConvergenceTest : LatticeLawSuite<Causal<DotMap<String, DotSet>>>() {
     override fun newHarness(): LatticeLawHarness<Causal<DotMap<String, DotSet>>> = LatticeLawHarness(
         initial = Causal(DotMap(), DotContext.EMPTY),
-        alphabet = listOf(
-            LatticeOp("add", OpKind.ASSERT) { state, replicaIndex, _ ->
+        alphabet = {
+            op("add", OpKind.ASSERT) { state, replicaIndex, _ ->
                 addTo(state, FOCUS, replicaIndex)
-            },
-            LatticeOp("add-roam", OpKind.ASSERT) { state, replicaIndex, random ->
+            }
+            op("add-roam", OpKind.ASSERT) { state, replicaIndex, random ->
                 addTo(state, KEYS[random.nextInt(KEYS.size)], replicaIndex)
-            },
-            LatticeOp("remove", OpKind.RETIRE) { state, _, _ ->
+            }
+            op("remove", OpKind.RETIRE) { state, _, _ ->
                 removeFrom(state, FOCUS)
-            },
+            }
             // Removes a key the state ACTUALLY HOLDS rather than one drawn from the whole pool.
             // A remove of an absent key is a no-op, and a no-op step spends a pool slot on nothing:
             // `ORMapConvergenceTest`'s generator burns 10 of its 29 steps exactly that way. Keys are
             // sorted so the pick is a function of the seed and not of map iteration order, which
             // differs between the JVM and the other targets.
-            LatticeOp("remove-roam", OpKind.RETIRE) { state, _, random ->
+            op("remove-roam", OpKind.RETIRE) { state, _, random ->
                 val held = state.store.entries.keys.sorted()
                 if (held.isEmpty()) state else removeFrom(state, held[random.nextInt(held.size)])
-            },
-        ),
-        // Declared rather than derived: the default would re-assert with `add-roam`, whose key comes
-        // from `random` and so need not land back on what `remove` retired. Re-adding the SAME key
-        // is the shape that matters — `add` mints a fresh dot, so a lattice that let the retired dot
-        // survive keeps `k-0 → {d1, d2}` where a correct one keeps `k-0 → {d2}`.
-        criticalShapes = listOf(listOf("add", "remove", "add")),
+            }
+            // Declared rather than derived: the default would re-assert with `add-roam`, whose key comes
+            // from `random` and so need not land back on what `remove` retired. Re-adding the SAME key
+            // is the shape that matters — `add` mints a fresh dot, so a lattice that let the retired dot
+            // survive keeps `k-0 → {d1, d2}` where a correct one keeps `k-0 → {d2}`.
+            criticalShapes(listOf(listOf("add", "remove", "add")))
+        },
         // No-op ceiling tightened from the shared 25% default. Measured over seeds `0..15` — the
         // window `generatorIsNotVacuous` runs — this binding reads **9.1%**; the ceiling sits at
         // 15%, a 5.9-point margin. See `VacuityFloors.maxNoOpSteps` for the rule and for why the

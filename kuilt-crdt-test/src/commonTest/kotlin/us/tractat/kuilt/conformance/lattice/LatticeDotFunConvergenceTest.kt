@@ -24,29 +24,29 @@ private typealias Counters = Causal<LatticeDotFun<GCounter>>
 internal class LatticeDotFunConvergenceTest : LatticeLawSuite<Counters>() {
     override fun newHarness(): LatticeLawHarness<Counters> = LatticeLawHarness(
         initial = Causal(LatticeDotFun(), DotContext.EMPTY),
-        alphabet = listOf(
-            LatticeOp("write", OpKind.ASSERT) { state, replicaIndex, _ ->
+        alphabet = {
+            op("write", OpKind.ASSERT) { state, replicaIndex, _ ->
                 write(state, ReplicaId("R$replicaIndex"))
-            },
+            }
             // With nothing to bump it writes instead, so it is an assert on every state, the lattice
             // bottom included (the harness leads every replica with one, #2145).
-            LatticeOp("bump", OpKind.ASSERT) { state, replicaIndex, random ->
+            op("bump", OpKind.ASSERT) { state, replicaIndex, random ->
                 val held = state.store.dots.sorted()
                 if (held.isEmpty()) {
                     write(state, ReplicaId("R$replicaIndex"))
                 } else {
                     bump(state, held[random.nextInt(held.size)], ReplicaId("R$replicaIndex"), random.nextLong(1L, 4L))
                 }
-            },
+            }
             // Removes a dot the state holds, never an absent one: a remove of nothing is a no-op
             // step and spends a pool slot on nothing.
-            LatticeOp("remove", OpKind.RETIRE) { state, _, random ->
+            op("remove", OpKind.RETIRE) { state, _, random ->
                 val held = state.store.dots.sorted()
                 if (held.isEmpty()) state else remove(state, held[random.nextInt(held.size)])
-            },
-        ),
-        // A dot bumped and then removed must stay removed when a concurrent bump of it arrives.
-        criticalShapes = listOf(listOf("write", "bump", "remove", "write")),
+            }
+            // A dot bumped and then removed must stay removed when a concurrent bump of it arrives.
+            criticalShapes(listOf(listOf("write", "bump", "remove", "write")))
+        },
         serializer = Causal.serializer(LatticeDotFun.serializer(GCounter.serializer())),
         replicaCount = 3,
         opsPerReplica = 8,

@@ -30,22 +30,22 @@ internal class ORMapConvergenceTest : LatticeLawSuite<ORMap<String, GCounter>>()
         // contribution survived the join or not: measured 0 violations against a lattice provably
         // broken in exactly this way. Re-asserting 1 after retiring 4 separates the two — `{R0:1}`
         // if the retirement was honoured, `{R0:4}` if it was not — and finds it on every seed.
-        alphabet = listOf(
-            LatticeOp("put-high", OpKind.ASSERT) { state, replicaIndex, _ ->
+        alphabet = {
+            op("put-high", OpKind.ASSERT) { state, replicaIndex, _ ->
                 val r = ReplicaId("R$replicaIndex")
                 state.piece { it.put(r, FOCUS_KEY, GCounter.of(r to HIGH_COUNT)) }
-            },
-            LatticeOp("put-low", OpKind.ASSERT) { state, replicaIndex, _ ->
+            }
+            op("put-low", OpKind.ASSERT) { state, replicaIndex, _ ->
                 val r = ReplicaId("R$replicaIndex")
                 state.piece { it.put(r, FOCUS_KEY, GCounter.of(r to LOW_COUNT)) }
-            },
-            LatticeOp("put-roam", OpKind.ASSERT) { state, replicaIndex, random ->
+            }
+            op("put-roam", OpKind.ASSERT) { state, replicaIndex, random ->
                 val r = ReplicaId("R$replicaIndex")
                 state.piece { it.put(r, "k-${random.nextInt(0, 3)}", GCounter.of(r to random.nextLong(1L, 4L))) }
-            },
-            LatticeOp("remove", OpKind.RETIRE) { state, _, _ ->
+            }
+            op("remove", OpKind.RETIRE) { state, _, _ ->
                 state.piece { it.remove(FOCUS_KEY) }
-            },
+            }
             // Roams over the keys the state **actually holds**, not over the key pool. Drawing
             // from the pool spent 102 of 126 draws (81%) removing a key that was not there, which
             // absorbs the lattice identity and changes nothing — on its own it was 20% of every
@@ -70,12 +70,12 @@ internal class ORMapConvergenceTest : LatticeLawSuite<ORMap<String, GCounter>>()
             // where it is not are `TwoPhaseSet` and `LWWRegister`, and
             // `VacuityFloorSelfTest.aBottomStateRetireIsEffectiveOnTheBindingsThatWriteATombstone`
             // is where that is stated and pinned.
-            LatticeOp("remove-roam", OpKind.RETIRE) { state, _, random ->
+            op("remove-roam", OpKind.RETIRE) { state, _, random ->
                 val held = state.keys.sorted()
                 val key = if (held.isEmpty()) "k-${random.nextInt(0, 3)}" else held[random.nextInt(held.size)]
                 state.piece { it.remove(key) }
-            },
-        ),
+            }
+        },
         // No-op ceiling tightened from the shared 25% default. Measured over seeds `0..15` — the
         // window `generatorIsNotVacuous` runs — this binding reads **4.2%**; the ceiling sits at
         // 10%, a 5.8-point margin. See `VacuityFloors.maxNoOpSteps` for the rule and for why the

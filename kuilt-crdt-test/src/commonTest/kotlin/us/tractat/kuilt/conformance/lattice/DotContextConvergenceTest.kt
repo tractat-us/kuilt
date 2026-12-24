@@ -39,31 +39,31 @@ private const val PEER_SEQ_SPREAD = 5
 internal class DotContextConvergenceTest : LatticeLawSuite<DotContext>() {
     override fun newHarness(): LatticeLawHarness<DotContext> = LatticeLawHarness(
         initial = DotContext.EMPTY,
-        alphabet = listOf(
+        alphabet = {
             // The contiguous step: seq = vv + 1, so it extends the vector AND cascades through any
             // cloud dots waiting at vv + 2, vv + 3, … This is the gap-FILLING op.
-            LatticeOp("witness-next", OpKind.ASSERT) { state, replicaIndex, _ ->
+            op("witness-next", OpKind.ASSERT) { state, replicaIndex, _ ->
                 state.add(state.nextDot(replicaOf(replicaIndex)))
-            },
+            }
             // The non-contiguous step: at least vv + 2, so it cannot compact and must park in the
             // cloud. This is the gap-MAKING op, and the pair is what gets a non-empty cloud into the
             // pool on every seed rather than on the seeds where a uniform draw happened to skip one.
-            LatticeOp("witness-gap", OpKind.ASSERT) { state, replicaIndex, random ->
+            op("witness-gap", OpKind.ASSERT) { state, replicaIndex, random ->
                 val replica = replicaOf(replicaIndex)
                 val start = state.nextDot(replica).seq + 1L + random.nextInt(GAP_SPREAD)
                 state.add(Dot(replica, unwitnessedSeq(state, replica, start)))
-            },
+            }
             // A dot belonging to somebody else. `causalPool`'s occasional gossip already unions
             // peer histories in, but only along whole states; this reaches a peer's seq range
             // directly, so one replica's cloud can hold a gap another replica's vector later fills.
             // Sound because a `DotContext` carries no payload keyed by a dot — witnessing is a set
             // union, and the same dot witnessed twice is the same history.
-            LatticeOp("witness-peer", OpKind.ASSERT) { state, replicaIndex, random ->
+            op("witness-peer", OpKind.ASSERT) { state, replicaIndex, random ->
                 val peer = replicaOf((replicaIndex + 1 + random.nextInt(REPLICA_COUNT - 1)) % REPLICA_COUNT)
                 val start = 1L + random.nextInt(PEER_SEQ_SPREAD)
                 state.add(Dot(peer, unwitnessedSeq(state, peer, start)))
-            },
-        ),
+            }
+        },
         // A `DotContext` records the dots it has witnessed and never un-witnesses one — compaction
         // moves a dot from the cloud into the vector, which is a change of representation and not a
         // withdrawal. So there is no RETIRE op to declare, as the alphabet above already says.

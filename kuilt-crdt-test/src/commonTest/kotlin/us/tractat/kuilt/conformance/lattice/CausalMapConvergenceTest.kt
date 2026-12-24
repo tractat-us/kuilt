@@ -32,22 +32,22 @@ private val FOCUS = OUTERS[0]
 internal class CausalMapConvergenceTest : LatticeLawSuite<Doc>() {
     override fun newHarness(): LatticeLawHarness<Doc> = LatticeLawHarness(
         initial = CausalMap.empty(),
-        alphabet = listOf(
-            LatticeOp("write", OpKind.ASSERT) { state, replicaIndex, random ->
+        alphabet = {
+            op("write", OpKind.ASSERT) { state, replicaIndex, random ->
                 write(state, ReplicaId("R$replicaIndex"), FOCUS, FIELDS[random.nextInt(FIELDS.size)], random.nextInt(10))
-            },
-            LatticeOp("write-roam", OpKind.ASSERT) { state, replicaIndex, random ->
+            }
+            op("write-roam", OpKind.ASSERT) { state, replicaIndex, random ->
                 val outer = OUTERS[random.nextInt(OUTERS.size)]
                 write(state, ReplicaId("R$replicaIndex"), outer, FIELDS[random.nextInt(FIELDS.size)], random.nextInt(10))
-            },
+            }
             // Removes FOCUS, which the critical shape needs; when FOCUS is absent it removes the
             // first key held instead, so the step is not spent on a no-op.
-            LatticeOp("remove", OpKind.RETIRE) { state, _, _ ->
+            op("remove", OpKind.RETIRE) { state, _, _ ->
                 val target = if (FOCUS in state.keys) FOCUS else state.keys.sorted().firstOrNull()
                 if (target == null) state else state.piece(state.remove(target))
-            },
+            }
             // Removes a field the state holds, never an absent one, which would be a no-op step.
-            LatticeOp("remove-field", OpKind.RETIRE) { state, replicaIndex, random ->
+            op("remove-field", OpKind.RETIRE) { state, replicaIndex, random ->
                 val held = state.keys.sorted().flatMap { outer ->
                     state[outer]?.entries?.keys.orEmpty().sorted().map { outer to it }
                 }
@@ -57,11 +57,11 @@ internal class CausalMapConvergenceTest : LatticeLawSuite<Doc>() {
                     val (outer, field) = held[random.nextInt(held.size)]
                     removeField(state, ReplicaId("R$replicaIndex"), outer, field)
                 }
-            },
-        ),
-        // Remove and recreate one key: under a per-value context the recreated write reissued the
-        // dot the remove had retired.
-        criticalShapes = listOf(listOf("write", "remove", "write")),
+            }
+            // Remove and recreate one key: under a per-value context the recreated write reissued the
+            // dot the remove had retired.
+            criticalShapes(listOf(listOf("write", "remove", "write")))
+        },
         serializer = CausalMap.serializer(
             String.serializer(),
             DotMap.serializer(String.serializer(), DotFun.serializer(Int.serializer())),

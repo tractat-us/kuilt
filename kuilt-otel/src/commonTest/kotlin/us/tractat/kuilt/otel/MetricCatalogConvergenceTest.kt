@@ -40,14 +40,13 @@ private fun replica(replicaIndex: Int): ReplicaId = ReplicaId("R$replicaIndex")
 internal class MetricCatalogConvergenceTest : LatticeLawSuite<MetricCatalog>() {
     override fun newHarness(): LatticeLawHarness<MetricCatalog> = LatticeLawHarness(
         initial = MetricCatalog(),
-        // Each op states its type argument: inferring them cost about 80 s per native target (#2191).
-        alphabet = listOf(
-            LatticeOp<MetricCatalog>("sum", OpKind.ASSERT) { state, replicaIndex, random ->
+        alphabet = {
+            op("sum", OpKind.ASSERT) { state, replicaIndex, random ->
                 val key = random.key(MetricKind.SUM)
                 val cell = state.sums[key] ?: GCounter.ZERO
                 state.piece(MetricCatalog(sums = mapOf(key to cell.inc(replica(replicaIndex)).delta)))
-            },
-            LatticeOp<MetricCatalog>("labelled", OpKind.ASSERT) { state, replicaIndex, _ ->
+            }
+            op("labelled", OpKind.ASSERT) { state, replicaIndex, _ ->
                 val pairs = listOf("a" to "1", "b" to "2")
                 val key = MetricKey(
                     "labelled",
@@ -56,13 +55,13 @@ internal class MetricCatalogConvergenceTest : LatticeLawSuite<MetricCatalog>() {
                 )
                 val cell = state.sums[key] ?: GCounter.ZERO
                 state.piece(MetricCatalog(sums = mapOf(key to cell.inc(replica(replicaIndex)).delta)))
-            },
-            LatticeOp<MetricCatalog>("doubleSum", OpKind.ASSERT) { state, replicaIndex, random ->
+            }
+            op("doubleSum", OpKind.ASSERT) { state, replicaIndex, random ->
                 val key = random.key(MetricKind.SUM)
                 val cell = state.doubleSums[key] ?: GCounterDouble.of()
                 state.piece(MetricCatalog(doubleSums = mapOf(key to cell.inc(replica(replicaIndex), 1.5).delta)))
-            },
-            LatticeOp<MetricCatalog>("gauge", OpKind.ASSERT) { state, replicaIndex, random ->
+            }
+            op("gauge", OpKind.ASSERT) { state, replicaIndex, random ->
                 val key = random.key(MetricKind.GAUGE)
                 val cell = LWWRegister.empty<Double>().set(
                     replica(replicaIndex),
@@ -70,19 +69,19 @@ internal class MetricCatalogConvergenceTest : LatticeLawSuite<MetricCatalog>() {
                     random.nextInt(100).toDouble(),
                 )
                 state.piece(MetricCatalog(gauges = mapOf(key to cell)))
-            },
-            LatticeOp<MetricCatalog>("cardinality", OpKind.ASSERT) { state, _, random ->
+            }
+            op("cardinality", OpKind.ASSERT) { state, _, random ->
                 val key = random.key(MetricKind.CARDINALITY)
                 val cell = state.cardinalities[key] ?: HyperLogLog.empty(precision = 4)
                 state.piece(MetricCatalog(cardinalities = mapOf(key to cell.piece(cell.add("u${random.nextLong()}")))))
-            },
-            LatticeOp<MetricCatalog>("histogram", OpKind.ASSERT) { state, replicaIndex, random ->
+            }
+            op("histogram", OpKind.ASSERT) { state, replicaIndex, random ->
                 val key = random.key(MetricKind.EXPONENTIAL_HISTOGRAM)
                 val cell = state.histograms[key] ?: DDSketch.empty()
                 val value = random.nextInt(1, 1_000).toDouble()
                 state.piece(MetricCatalog(histograms = mapOf(key to cell.add(replica(replicaIndex), value).delta)))
-            },
-        ),
+            }
+        },
         // No RETIRE op: every field only grows. Eviction is a local cap and is never replicated, as
         // MetricCatalog's own KDoc states, so nothing here takes a value back.
         floors = VacuityFloors.NOTHING_TO_RETIRE,
