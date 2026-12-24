@@ -8,6 +8,7 @@ import kotlinx.atomicfu.locks.reentrantLock
 import kotlinx.atomicfu.locks.withLock
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.ExperimentalForInheritanceCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
@@ -934,6 +935,9 @@ private const val PERSONA_UNPROVEN = "persona-unproven: the statements shown do 
 /** The reason a host refuses a joiner whose version-2 Welcome it could not sign (spec § A9). */
 private const val UNSIGNED_WELCOME = "host-failed: the host could not sign its Welcome"
 
+/** How a room whose seam reader failed names its ending, ahead of the failure itself (#4340). */
+private const val READER_FAILED = "seam reader failed"
+
 /** The reason a host refuses a persona proof among whose statements is one in an algorithm it cannot read (spec § A1). */
 private const val UNSUPPORTED_ALGORITHM = "unsupported-algorithm: a persona statement shown uses an algorithm this host cannot read"
 
@@ -1647,6 +1651,7 @@ internal class SeamRoom(
      */
     private val channelIncoming = MutableSharedFlow<Swatch>(extraBufferCapacity = 256)
 
+    /** The room's loops, made by [start] and cancelled by [leave]. Guarded by [lock]. */
     private var loopJobs: List<Job> = emptyList()
 
     /**
@@ -1676,6 +1681,12 @@ internal class SeamRoom(
      * during initial join and the admit-deadline elapsing — emit exactly one event. Guarded by [lock].
      */
     private var admissionFailed = false
+
+    /**
+     * Latches once this room's [SeamReader] has failed and the room has claimed its ending for it
+     * ([endBecauseReaderFailed]), so it ends once, and no other ending follows. Guarded by [lock].
+     */
+    private var readerFailed = false
 
     /**
      * **Joiner only.** The child job running the admit-deadline watcher ([watchAdmitDeadline]),
@@ -1937,9 +1948,6 @@ internal class SeamRoom(
     // ── Lifecycle ─────────────────────────────────────────────────────────────
 
     internal fun start() {
-        // Before anything is sent, and before [start] returns: the host's lobby sends `Commit` next, and a
-        // joiner's main loop its Hello. What they invite must find this room open (#4331, #4334).
-        reader.openRoom(::receive)
         // No fan-out writer is launched here any more (#2048): both queues are keyed by [PeerId], so
         // a lane and its writer are created together, under [lock], by the first enqueue for that
         // recipient ([admitLaneFor] / [relayLaneFor]). The #1781 ordering guarantee does not depend on
@@ -1953,18 +1961,34 @@ internal class SeamRoom(
         // exactly what the per-call `scope.launch`es this queue replaced did, since [leave] never
         // cancelled those either. (Only *may*: see the close site in [leave].) Otherwise they die
         // with [scope], or with their recipient — see [discardLanes].
-        val jobs = mutableListOf(
-            scope.launch { runMainLoop() },
-            scope.launch { runTornWatcher() },
-            scope.launch { runDetectorRouteWatcher() },
+        //
+        // The loops are made LAZY and handed to [leave] under [lock] before the reader can tell this room
+        // anything (#4340). A reader that has failed tells the room as it opens, and one on another thread
+        // can fail at any moment after: either ends the room through [leave], which cancels what
+        // [loopJobs] holds, and a cancelled lazy job never starts. A room that is closed already starts none.
+        val jobs = buildList {
+            add(scope.launch(start = CoroutineStart.LAZY) { runMainLoop() })
+            add(scope.launch(start = CoroutineStart.LAZY) { runTornWatcher() })
+            add(scope.launch(start = CoroutineStart.LAZY) { runDetectorRouteWatcher() })
             // Deliberately outside every role gate: self-reachability is a fact about this peer's
             // own end of the fabric, so a host needs it exactly as much as a joiner does.
-            scope.launch { localFabricLoop() },
-        )
-        if (reconnectController != null) {
-            jobs += scope.launch { runReconnectEventLoop(reconnectController) }
+            add(scope.launch(start = CoroutineStart.LAZY) { localFabricLoop() })
+            if (reconnectController != null) {
+                add(scope.launch(start = CoroutineStart.LAZY) { runReconnectEventLoop(reconnectController) })
+            }
         }
-        loopJobs = jobs
+        val alreadyClosed = lock.withLock {
+            loopJobs = jobs
+            closed
+        }
+        if (alreadyClosed) {
+            jobs.forEach { it.cancel() }
+            return
+        }
+        // Before anything is sent, and before [start] returns: the host's lobby sends `Commit` next, and a
+        // joiner's main loop its Hello. What they invite must find this room open (#4331, #4334).
+        reader.openRoom(onFailure = ::readerFailed, room = ::receive)
+        jobs.forEach { it.start() }
     }
 
     // ── Local fabric: this peer's own reachability, as a level plus edges ──────
@@ -2159,9 +2183,10 @@ internal class SeamRoom(
      */
     private suspend fun failAdmission(reason: AdmissionFailure, at: Instant) {
         lock.withLock {
-            if (closed || hostLost || admissionFailed || admitted.isCompleted || supersededBy != null) return
+            if (closed || hostLost || admissionFailed || readerFailed || admitted.isCompleted || supersededBy != null) return
             admissionFailed = true
         }
+        endingClaimedForTest?.invoke("admission-failed")
         emitEvent(MembershipEvent.AdmissionFailed(reason, at))
         leave(LeaveReason.Error("admission failed: $reason"))
     }
@@ -5099,8 +5124,24 @@ internal class SeamRoom(
      * on #3614).
      */
     private suspend fun endSuperseded(by: PeerId) {
-        if (lock.withLock { claimSuperseded(by) }) announceSuperseded(by)
+        if (lock.withLock { claimSuperseded(by) }) {
+            endingClaimedForTest?.invoke("superseded")
+            announceSuperseded(by)
+        }
     }
+
+    /** **Test-visibility.** End this room as superseded by [by]. */
+    internal suspend fun endSupersededForTest(by: PeerId) = endSuperseded(by)
+
+    /** **Test-visibility.** Fail this joiner's admission with [reason]. */
+    internal suspend fun failAdmissionForTest(reason: AdmissionFailure, at: Instant) = failAdmission(reason, at)
+
+    /**
+     * **Test-visibility.** Run once an ending has been claimed under [lock] and before it is announced, given
+     * its name: the window in which a second ending must find the first already claimed. Null in production.
+     */
+    @Volatile
+    internal var endingClaimedForTest: (suspend (ending: String) -> Unit)? = null
 
     /**
      * **Joiner only; under [lock].** Claim this room's ending as superseded by [by]: false when it is
@@ -5112,9 +5153,33 @@ internal class SeamRoom(
      * room a second time (review of #3697).
      */
     private fun claimSuperseded(by: PeerId): Boolean {
-        if (closed || hostLost || admissionFailed || supersededBy != null) return false
+        if (closed || hostLost || admissionFailed || readerFailed || supersededBy != null) return false
         supersededBy = by
         return true
+    }
+
+    /**
+     * The [SeamReader] stopped on [cause], so no frame reaches this room again (#4340). Ended on a detached
+     * coroutine, as [failAdmission] is: [leave] cancels the room's loops, and must not cancel its own ending.
+     */
+    private fun readerFailed(cause: Throwable) {
+        scope.launch { endBecauseReaderFailed(cause) }
+    }
+
+    /**
+     * End a room whose reader failed, saying why: `Left(self, Error)`, then [leave] with the same reason, which
+     * closes the seam with a [CloseReason.Error] carrying [cause] itself. A room that is ending already for another reason keeps that one.
+     */
+    private suspend fun endBecauseReaderFailed(cause: Throwable) {
+        lock.withLock {
+            if (closed || hostLost || admissionFailed || readerFailed || supersededBy != null) return
+            readerFailed = true
+        }
+        endingClaimedForTest?.invoke("reader-failed")
+        val reason = LeaveReason.Error("$READER_FAILED: $cause")
+        logger.warn { "room.reader-failed self=${selfId.value}: ending the room" }
+        emitEvent(MembershipEvent.Left(selfId, reason))
+        leave(reason, closeCause = cause)
     }
 
     /** The second half of [endSuperseded], for a caller whose [claimSuperseded] returned `true`. */
@@ -6889,15 +6954,21 @@ internal class SeamRoom(
     }
 
     private suspend fun markHostLost(at: Instant, reason: FailureReason) {
-        if (claimHostLost()) announceHostLost(at, reason)
+        if (claimHostLost()) {
+            endingClaimedForTest?.invoke("host-lost")
+            announceHostLost(at, reason)
+        }
     }
+
+    /** **Test-visibility.** End this room as host-lost, as every path that finds the host gone does. */
+    internal suspend fun markHostLostForTest(at: Instant, reason: FailureReason) = markHostLost(at, reason)
 
     /**
      * Sets [hostLost] and returns whether this call set it: the one place the flag is raised. A
      * superseded room is never host-lost: it was told why it ended, and its own `leave()` follows.
      */
     private fun claimHostLost(): Boolean = lock.withLock {
-        if (supersededBy != null) return false
+        if (supersededBy != null || readerFailed) return false
         val was = hostLost
         hostLost = true
         !was
@@ -7417,7 +7488,10 @@ internal class SeamRoom(
         }.also { currentCoroutineContext().cancelChildren() }
     }
 
-    override suspend fun leave(reason: LeaveReason) {
+    override suspend fun leave(reason: LeaveReason): Unit = leave(reason, closeCause = null)
+
+    /** [leave], closing the seam on [closeCause] when [reason] is an [LeaveReason.Error] and there is one. */
+    private suspend fun leave(reason: LeaveReason, closeCause: Throwable?) {
         // Flip closed + snapshot jobs under lock; announce, cancel, and close outside.
         val plan = lock.withLock {
             if (closed) return
@@ -7485,7 +7559,7 @@ internal class SeamRoom(
         seam.close(
             when (reason) {
                 is LeaveReason.Normal -> CloseReason.Normal
-                is LeaveReason.Error -> CloseReason.Error(RuntimeException(reason.message))
+                is LeaveReason.Error -> CloseReason.Error(closeCause ?: RuntimeException(reason.message))
                 is LeaveReason.PartitionExpired, is LeaveReason.Superseded, is LeaveReason.Unobserved -> CloseReason.Normal
             },
         )

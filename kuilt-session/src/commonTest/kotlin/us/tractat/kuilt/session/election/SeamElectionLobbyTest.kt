@@ -7,7 +7,9 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
@@ -21,6 +23,7 @@ import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Rendezvous
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.SeamState
+import us.tractat.kuilt.core.Swatch
 import us.tractat.kuilt.identity.RevocationList
 import us.tractat.kuilt.identity.test.fakeKeyStore
 import us.tractat.kuilt.identity.test.fakePersonaCache
@@ -56,6 +59,23 @@ class SeamElectionLobbyTest {
         SeamElectionLobby(reader = SeamReader(seam, scope), factory = factory(loom, scope), scope = scope,
             clock = { kotlin.time.Instant.fromEpochMilliseconds(0L) }, roomKey = null,
             actAs = ActAs.Device, priority = 0,)
+
+    /** A lobby whose only reader failed would hear nothing again, so it lets go of its seam and says why (#4340). */
+    @Test
+    fun `a lobby whose reader fails tears its seam with the failure as the reason`() = runTest {
+        val fake = FakeSeam(selfId = PeerId("peer-1"), initialPeers = setOf(PeerId("peer-1"), PeerId("peer-2")))
+        val seam = object : Seam by fake {
+            override val incoming: Flow<Swatch> = flow { throw IllegalStateException("stream broke") }
+        }
+        val l = lobby(seam, InMemoryLoom(), backgroundScope)
+        runCurrent()
+
+        val reason = (l.state.value as? SeamState.Torn)?.reason
+        assertTrue(
+            reason is CloseReason.Error && reason.throwable.message == "stream broke",
+            "the lobby's seam tore, carrying the failure: ${l.state.value}",
+        )
+    }
 
     @Test
     fun `all peers elect the same lowest-id host`() =

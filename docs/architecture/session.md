@@ -43,6 +43,13 @@ room's does when there was no lobby. It has two switches, and neither looks at t
 Whichever is on is given every frame, and ignores what is not for it. A room that fails to open turns
 nothing off, so the lobby goes on answering heartbeats and can start again.
 
+**An error ends the reader, and both sides hear why (#4340).** The reader collects through `pumpIn`, so a
+throw out of a delivery, or out of `Seam.incoming`, cannot end the process or leave the seam unread in
+silence. It stops for good rather than read on: each frame builds on the last one, and the frame that threw
+may be half applied. The room emits `Left(self, LeaveReason.Error(…))` and leaves with that reason. A lobby
+that no room has adopted closes its seam with the error, so `state` reads `Torn` and an election under way
+ends in `LobbyTornException`. Enforcer: tests, `SeamReaderTest` and `SeamElectionLobbyTest`.
+
 **The two overlap while a host's `Commit` goes out.** Members watch the host's heartbeat until they read
 `Commit`, and give it up after about 6 s of silence. An open room answers pings only from peers it has
 admitted, so the lobby goes on answering them. A peer admitted meanwhile can get two answers to one ping,

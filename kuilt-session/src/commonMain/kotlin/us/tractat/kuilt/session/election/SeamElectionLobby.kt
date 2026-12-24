@@ -204,7 +204,25 @@ internal class SeamElectionLobby(
     // initializing, and they use the fields above.
     init {
         lobbyScope.launch { seam.peers.collect { onRosterChange() } }
-        reader.readFor(::receive)
+        reader.readFor(onFailure = ::readerFailed, lobby = ::receive)
+    }
+
+    /** The [SeamReader] stopped on [cause], so this lobby hears nothing again (#4340). Detached, as its work locks. */
+    private fun readerFailed(cause: Throwable) {
+        scope.launch { closeBecauseReaderFailed(cause) }
+    }
+
+    /**
+     * Close the seam with [cause] as its reason, unless a room has it: that room was told too, and ends itself.
+     * The tear is how the lobby says why it ended: [state] reads it, and an election under way ends with a
+     * [LobbyTornException] carrying it.
+     */
+    private suspend fun closeBecauseReaderFailed(cause: Throwable) {
+        adoptMutex.withLock {
+            if (adopted) return
+            retire()
+            seam.close(CloseReason.Error(cause))
+        }
     }
 
     /** Take one frame [reader] read for this lobby: every frame, until [retire]. */

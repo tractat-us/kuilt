@@ -51,6 +51,10 @@ public sealed interface MembershipEvent {
      * ever admitted: a new process reusing a superseded peer id under the same key, refused at its
      * first Hello (Decided 32). It is then the room's only terminal event, in place of
      * [AdmissionFailed].
+     *
+     * One naming this room itself with [LeaveReason.Error] ends it too: the room could no longer read its
+     * seam, because taking a frame threw or the seam's incoming stream failed (#4340). Its message says
+     * which error. The room then leaves with the same reason, on either role and at any point in its life.
      */
     public data class Left(val peerId: PeerId, val reason: LeaveReason) : MembershipEvent
 
@@ -275,9 +279,10 @@ public sealed interface MembershipEvent {
      *
      * [reason] separates an active host refusal from silence — see [AdmissionFailure].
      *
-     * A refusal and silence are two of the three ways a never-admitted joiner ends. The third is not
-     * this event: a joiner refused because its peer id was superseded under its own key ends
-     * `Left(self, LeaveReason.Superseded(by))` instead ([Left]), and a room ends one way only.
+     * A refusal and silence are two of the four ways a never-admitted joiner ends. The other two are not
+     * this event, and a room ends one way only. A joiner refused because its peer id was superseded
+     * under its own key ends `Left(self, LeaveReason.Superseded(by))` instead ([Left]). One that can no
+     * longer read its seam ends `Left(self, LeaveReason.Error(…))` (#4340), and that is terminal too.
      */
     public data class AdmissionFailed(val reason: AdmissionFailure, val at: Instant) : MembershipEvent
 }

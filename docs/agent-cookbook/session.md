@@ -102,6 +102,11 @@ an admission timeout. The host cannot tell the old process from a new one reusin
 are told, admitted before or not. Once the new id's seat is gone, the old id is admitted like any
 other. Nothing expires on a timer.
 
+**A room that can no longer read its seam ends with `Left(self, LeaveReason.Error(…))`** (#4340). Taking a
+frame threw, or the seam's incoming stream failed, so nothing more would arrive. Treat it as terminal, as
+you treat `HostLost`, `AdmissionFailed` and `Left(self, Superseded)`: it can come on either role, before
+admission too, and the room has already left.
+
 <!-- verbatim from kuilt-session/src/commonSamples/kotlin/us/tractat/kuilt/session/AgentCookbookSamples.kt#watchTheReturnSample -->
 ```kotlin
 public suspend fun watchTheReturnSample(room: Room) {
