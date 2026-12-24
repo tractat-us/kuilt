@@ -279,9 +279,9 @@ class HostTlsServingTest {
                 "Skipped: set -Pserver.realnet.tests=true to bind and dial a LAN address",
                 System.getProperty("server.realnet.tests") == "true",
             )
-            val lan = NetworkInterface.networkInterfaces().asSequence()
+            val lan = NetworkInterface.getNetworkInterfaces().asSequence()
                 .filter { it.isUp && !it.isLoopback }
-                .flatMap { it.inetAddresses().asSequence() }
+                .flatMap { it.inetAddresses.asSequence() }
                 .firstOrNull { it is Inet4Address && it.isSiteLocalAddress }
             Assume.assumeTrue("Skipped: no up, non-loopback interface has a private IPv4 address", lan != null)
             return checkNotNull(lan)
