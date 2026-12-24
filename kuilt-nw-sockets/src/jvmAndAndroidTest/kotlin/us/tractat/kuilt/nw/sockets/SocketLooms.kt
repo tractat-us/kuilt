@@ -1,9 +1,6 @@
 package us.tractat.kuilt.nw.sockets
 
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers // ALLOW-realDispatcher: real loopback sockets, which no test scheduler can drive, and several threads so that races can happen
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.job
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
@@ -16,6 +13,7 @@ import us.tractat.kuilt.core.TransportCapability
 import us.tractat.kuilt.nw.NwConnState
 import us.tractat.kuilt.nw.NwLoom
 import us.tractat.kuilt.nw.NwWeaveReturn
+import us.tractat.kuilt.test.RealThreadTestScope
 import java.net.InetAddress
 import java.nio.channels.AsynchronousChannelGroup
 import java.security.SecureRandom
@@ -28,11 +26,12 @@ internal const val ROOM_KEY: String = "swatch-oyster-42"
 
 /**
  * Real looms over real loopback sockets, for a suite that builds its own and never closes them. [close] ends
- * them all and then **checks that nothing is left**: no coroutine, no socket, no port and no thread.
+ * them all and then **checks that nothing is left**: no coroutine, no socket, no port and no thread, and that
+ * nothing on the looms' own threads threw.
  */
 internal class SocketLooms : AutoCloseable {
     private val group = AsynchronousChannelGroup.withFixedThreadPool(2, daemons)
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val scope = RealThreadTestScope(Dispatchers.Default)
     private val looms = mutableListOf<NwLoom>()
     private val bindings = mutableListOf<SocketNwApi>()
 
@@ -76,9 +75,10 @@ internal class SocketLooms : AutoCloseable {
     override fun close() {
         looms.forEach { it.close() }
         try {
-            runBlocking { withTimeout(10.seconds) { scope.coroutineContext.job.children.forEach { it.join() } } }
+            runBlocking { withTimeout(10.seconds) { scope.job.children.forEach { it.join() } } }
             group.shutdown()
             assertTrue(group.awaitTermination(10, TimeUnit.SECONDS), "closing the looms left a socket open")
+            scope.assertNoneEscaped()
         } finally {
             group.shutdownNow()
         }
