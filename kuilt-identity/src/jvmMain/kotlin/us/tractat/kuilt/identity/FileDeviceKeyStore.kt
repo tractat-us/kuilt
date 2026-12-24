@@ -173,8 +173,9 @@ public class FileDeviceKeyStore internal constructor(
      * The key kept under [handle], self-tested as the device key is.
      *
      * @throws IllegalStateException when its file is there and fails the self-test. Unlike the device
-     *   key, it is not replaced or moved: a new key would not be the persona's.
-     * @throws java.io.IOException when its file cannot be read for any reason but its absence.
+     *   key, it is not replaced or moved: a new key would not be the persona's. Also when its file
+     *   cannot be read for any reason but its absence, with the [java.io.IOException] as its cause,
+     *   where the device key throws the `IOException` itself.
      */
     override suspend fun personaKey(handle: PersonaKeyHandle): PersonaDeviceKey? = personaKeys.personaKey(handle)
 
