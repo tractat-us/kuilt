@@ -174,10 +174,10 @@ public interface PersonaKeyStore {
      * A store may take the handle's lock to read, so this can wait behind a [PersonaDeviceKey.signNext]
      * on the same handle, and must not be called from that handle's own `compose`.
      *
-     * @throws IllegalStateException when the record kept under [handle] fails its read-back, or the
-     *   store cannot read it. Only this type, whatever the platform's own failure, which it carries as
-     *   the cause: a file store's `IOException` for a file it may not open, say. A persona store hides
-     *   the one persona whose key throws it and opens the rest; any other type stops them all.
+     * @throws IllegalStateException when the record kept under [handle] fails its read-back, or is
+     *   there but cannot be read. It carries the platform's own exception as the cause where there is
+     *   one: a file store's `IOException` for a file it may not open, say. A persona store hides the
+     *   one persona whose key throws it and opens the rest; any other type stops them all.
      */
     public suspend fun personaKey(handle: PersonaKeyHandle): PersonaDeviceKey?
 
