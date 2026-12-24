@@ -193,7 +193,9 @@ who owns the network and may steal any device's key (#3990, part of #3987).
 10.1), read from the source, and is the positive control.
 `admission-v2.pv` is the exchange as the personas spec changes it: Challenge and proof v2 (task
 5.1), a joiner admitted as a persona (5.2), the host's persona in the Welcome (5.3), `DeviceProof`
-v2 (7.1), and the membership and pass a signed Welcome covers (5.5, spec § A9). Gradle never builds them.
+v2 (7.1), the membership and pass a signed Welcome covers (5.5, spec § A9), and a member's view of
+the roster: the roster copy a host sends every other member when it admits one (#4123). Gradle never
+builds them.
 
 A ProVerif `true` is a proof for any number of devices, personas and sessions, but only of the
 model: symbolic cryptography, the switches as set, the assumptions below. `false` comes with an
@@ -265,9 +267,10 @@ that moved. A row takes about a second; the whole file takes about 15 seconds.
 | Admission seen by the joiner | A4 | B4 | a Welcomed joiner was admitted by that host |
 | The room asked for | A5 | B5 | a joiner whose Hello named a room is Welcomed only into it |
 | What rides beside the Welcome | | B6 | the membership id and the pass a Welcomed joiner keeps are the ones its host gave that exchange, so a rewritten membership, or a pass stripped or swapped, is refused (spec § A9) |
+| A member's roster | | B7 | a member that adds a roster entry for a peer id, key and persona was told so by its host, in its room (#4123). Not injective: an entry names no time, so one the host made can be shown again |
 | Revocation | | BR | a thief holding a revoked key is not admitted as its persona, even on a handshake begun before |
 | Device proof | D1 | D2 | a server accepts a proof once, only as the device made it out: subject, (v2) persona, audience, path, nonce |
-| Rigs fire | S1–S3 | S1–S5 | each event a lemma speaks of is reached at all; `false` is the wanted verdict. v2's S4 is BR's control: the straddling host does admit, only not the revoked key. S5 is B6's, and a correspondence rather than plain reachability: `JoinerKeeps ==> Compromised(hk)`. False means some run keeps a membership and a pass with the host's key intact, so B6 is not true only because the honest Welcome never arrives. A mutant whose joiner checks the pass's digest against the pass itself, so no honest Welcome is ever kept, reads B6 true and S5 true; reachability alone stayed false there, since a stolen host key still reaches `JoinerKeeps` |
+| Rigs fire | S1–S3 | S1–S6 | each event a lemma speaks of is reached at all; `false` is the wanted verdict. v2's S4 is BR's control: the straddling host does admit, only not the revoked key. S5 is B6's, and a correspondence rather than plain reachability: `JoinerKeeps ==> Compromised(hk)`. False means some run keeps a membership and a pass with the host's key intact, so B6 is not true only because the honest Welcome never arrives. A mutant whose joiner checks the pass's digest against the pass itself, so no honest Welcome is ever kept, reads B6 true and S5 true; reachability alone stayed false there, since a stolen host key still reaches `JoinerKeeps`. S6 is B7's, the same correspondence for `MemberLists` |
 
 Because B1 excuses only the admitted key's own theft, it is also the lemma that stealing one device
 of a persona never lets the attacker be admitted as another device of it.
@@ -291,9 +294,11 @@ Every switch but `JOINER_CHECKS_TARGET` is `true` in the shipped code.
 | `WELCOME_SIGNED` | false | proposed fix: the host signs the Welcome over room, both keys, both personas and both nonces |
 | `WELCOME_SIGNS_MEMBERSHIP`, `WELCOME_SIGNS_GRANT` | true | `HostWelcome` version 2 also signs the membership id and the pass's SHA-256 digest (spec § A9). They act only under `WELCOME_SIGNED`. The return kind and previous peer id are signed the same way and left out of the model |
 | `JOINER_CHECKS_TARGET` | false | proposed fix: the joiner refuses a challenge for another room than its Hello named |
+| `ROSTER_SIGNED` | false | the ruling on #4123, shipped in protocol 18: the host signs each roster copy, and a member checks it. False is the gap as it was found |
+| `ROSTER_SIGNS_ROOM`, `ROSTER_SIGNS_PEER` | true | the signed roster entry names the room and the member's peer id. They act only under `ROSTER_SIGNED`. The shipped entry also signs the display name, session id, device id and returning mark, which are left out of the model |
 | `DP_SIGN_PERSONA`, `DP_SIGN_SUBJECT`, `DP_SIGN_AUDIENCE`, `DP_SIGN_RESOURCE` | true | the plan's "nonce signature" covers each field |
 
-### Results (2026-12-03, ProVerif 2.05)
+### Results (2026-12-24, ProVerif 2.05)
 
 `proverif-expected.txt` holds every row, one letter per lemma. The rows that matter:
 
@@ -316,11 +321,18 @@ Every switch but `JOINER_CHECKS_TARGET` is `true` in the shipped code.
 | v2 as specified | B6 false | an unsigned Welcome lets the path rewrite the membership or swap the pass |
 | v2 `WELCOME_SIGNED=true` | B6 true | version 2 pins the membership and the pass to the exchange |
 | v2 `WELCOME_SIGNED=true` with `WELCOME_SIGNS_MEMBERSHIP=false` or `WELCOME_SIGNS_GRANT=false` | B6 false | each is load-bearing: a welcome signed over the exchange alone (version 1) still lets the path rewrite the membership, or strip or swap the pass |
-| v2 `WELCOME_SIGNED=true`, `JOINER_CHECKS_TARGET=true`, `HOST_PERSONA_IN_PROOF=true` | all true | every proposed fix together |
+| v2 as specified | B7 false | an unsigned roster copy under the host's peer id adds a roster entry the host never made (#4123) |
+| v2 `ROSTER_SIGNED=true` | B7 true | a signed roster entry is taken only as its host made it |
+| v2 `ROSTER_SIGNED=true` with `ROSTER_SIGNS_ROOM=false` or `ROSTER_SIGNS_PEER=false` | B7 false | each is load-bearing: a host runs many rooms under one key, so an entry naming no room is taken in another, and one naming no peer id is moved to another |
+| v2 `WELCOME_SIGNED=true`, `JOINER_CHECKS_TARGET=true`, `HOST_PERSONA_IN_PROOF=true`, `ROSTER_SIGNED=true` | all true | every proposed fix together |
 
 The findings F1–F6 are written up on #3990.
 
 Known gaps:
+- A roster entry's freshness. An entry names no time or recipient, so one the host signed while a
+  member was seated can be shown again after that member has left, and B7 says nothing against
+  that. The rest of the host's word to its members (`Farewell`, `Paused`, `Unpaused`) is unsigned
+  and not modelled.
 - The joiner's own check of the host key against revocations it holds is not modelled.
 - `DeviceProof` v2's revocation is not modelled; it has BR's shape.
 - Passes (`Grant`) enter only as an opaque value riding beside the Welcome (B6). Their own

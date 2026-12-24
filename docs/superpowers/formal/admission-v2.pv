@@ -2,7 +2,8 @@
   admission-v2.pv — the admission exchange and DeviceProof as the personas design changes them
   (#3990, part of #3987): Challenge v2 and admission proof v2 (plan task 5.1), a joiner admitted
   as a persona (5.2), the host's persona proven in the Welcome (5.3), DeviceProof v2 (7.1), and
-  what the signed Welcome covers beside it (5.5, spec § Crypto agility A9).
+  what the signed Welcome covers beside it (5.5, spec § Crypto agility A9), and a member's view of
+  the roster: the roster copy a host sends every other member when it admits one (#4123).
 
   Sources, read 2026-12-02:
     docs/superpowers/specs/2026-12-01-personas-design.md  § Rooms (New statement versions, What a
@@ -42,6 +43,13 @@
     WELCOME_SIGNS_MEMBERSHIP and WELCOME_SIGNS_GRANT, default true; they act only under
     WELCOME_SIGNED. The return kind and previous peer id are signed the same way and add nothing a
     third field would show, so they are left out.
+  - Whether a roster copy is signed (#4123). A host tells every other member who it admitted in a
+    roster copy. Until protocol 18 it was unsigned, and the member took it only from its host's peer
+    id, which the attacker writes. ROSTER_SIGNED, default false as the gap was found; true is the
+    ruling, which protocol 18 ships. ROSTER_SIGNS_ROOM and ROSTER_SIGNS_PEER, default true, drop the
+    room or the member's peer id from the signed entry; they act only under ROSTER_SIGNED. The shipped
+    entry also signs the member's display name, session id, device id and returning mark; they add
+    nothing a third field would show, so they are left out, as the Welcome's return kind is.
   - The plan's hub URL carries "the persona id, the key, the pass and the nonce signature". Read
     literally, the signature might cover the nonce alone. DP_SIGN_PERSONA and the other DP_SIGN_*
     switches cover each field.
@@ -89,6 +97,9 @@ letfun WELCOME_SIGNED         = false.  (* proposed fix: the host signs the Welc
 letfun WELCOME_SIGNS_MEMBERSHIP = true. (* § A9: the signed Welcome covers the membership id *)
 letfun WELCOME_SIGNS_GRANT    = true.   (* § A9: the signed Welcome covers the pass, by digest *)
 letfun JOINER_CHECKS_TARGET   = false.  (* proposed fix: refuse a challenge for another room *)
+letfun ROSTER_SIGNED          = false.  (* #4123: the host signs each roster copy *)
+letfun ROSTER_SIGNS_ROOM      = true.   (* the signed roster entry names the room *)
+letfun ROSTER_SIGNS_PEER      = true.   (* the signed roster entry names the member's peer id *)
 letfun DP_SIGN_PERSONA        = true.   (* device proof v2 signs the persona id *)
 letfun DP_SIGN_SUBJECT        = true.
 letfun DP_SIGN_AUDIENCE       = true.
@@ -122,6 +133,7 @@ const noKey: pkey.
 const noNonce: nonce.
 const noText: bitstring.
 const noPersona: persona.
+const noPeer: peer.
 
 (* Personas the attacker makes: any key it likes may be put in one. *)
 fun attP(bitstring): persona.
@@ -136,6 +148,10 @@ fun welcome2(nonce, bitstring, bitstring): bitstring [data].
 (* version 1's seven fields, then the membership id and the pass's digest (noText when unsigned) *)
 fun welcomeSigned(room, pkey, persona, pkey, persona, nonce, nonce, bitstring, bitstring): bitstring [data].
 fun dproof2(pkey, persona, bitstring, bitstring, nonce): bitstring [data].
+(* a roster copy: the member's peer id, key and persona, unsigned beside its entry *)
+fun rosterCopy(peer, pkey, persona): bitstring [data].
+(* the signed roster entry: room, host key, member peer id, member key, member persona *)
+fun rosterSigned(room, pkey, peer, pkey, persona): bitstring [data].
 
 (* ---------------- events ---------------- *)
 event Compromised(pkey).
@@ -152,6 +168,10 @@ event JoinerInRoom(room, room).
 event HostGives(pkey, persona, pkey, persona, nonce, bitstring, bitstring).
 (* joiner key, joiner persona, host key, host persona, host nonce, membership id, pass *)
 event JoinerKeeps(pkey, persona, pkey, persona, nonce, bitstring, bitstring).
+(* host key, room, member peer, member key, member persona: the host tells its members it admitted this one *)
+event HostLists(pkey, room, peer, pkey, persona).
+(* member key, room, host key, listed peer, listed key, listed persona: a member adds the entry *)
+event MemberLists(pkey, room, pkey, peer, pkey, persona).
 (* persona, key: admitted by a host whose handshake straddled the revocation *)
 event AdmittedAfterRevocation(persona, pkey).
 (* subject, persona, audience, resource, nonce *)
@@ -205,6 +225,13 @@ query jk: pkey, jP: persona, hk: pkey, hP: persona, nH: nonce, m: bitstring, g: 
   event(JoinerKeeps(jk, jP, hk, hP, nH, m, g)) ==>
     event(HostGives(hk, hP, jk, jP, nH, m, g)) || event(Compromised(hk)).
 
+(* B7 a member's roster (#4123): a member that adds an entry for a peer id, key and persona was told
+   so by its host, in its room. FALSE while the roster copy is unsigned: the attacker writes the
+   host's peer id. Not injective: an entry names no time, so one the host made can be shown again. *)
+query mk: pkey, r: room, hk: pkey, p: peer, k: pkey, P: persona;
+  event(MemberLists(mk, r, hk, p, k, P)) ==>
+    event(HostLists(hk, r, p, k, P)) || event(Compromised(hk)).
+
 (* BR revocation: once the revocation of (pR, kR) has reached a host, the thief holding kR is not
    admitted as pR, even on a handshake it began before. Reachability: "not event" is the verdict
    wanted. With the check at the Hello, it is reached. *)
@@ -231,6 +258,11 @@ query p: persona, k: pkey; event(AdmittedAfterRevocation(p, k)).
    when the honest path deadlocks. Wanted verdict false: some run keeps them with the key intact. *)
 query jk: pkey, jP: persona, hk: pkey, hP: persona, nH: nonce, m: bitstring, g: bitstring;
   event(JoinerKeeps(jk, jP, hk, hP, nH, m, g)) ==> event(Compromised(hk)).
+
+(* S6 B7's rig, a correspondence as S5 is: a member adds an entry with its host's key NOT stolen.
+   Wanted verdict false. *)
+query mk: pkey, r: room, hk: pkey, p: peer, k: pkey, P: persona;
+  event(MemberLists(mk, r, hk, p, k, P)) ==> event(Compromised(hk)).
 
 (* ---------------- processes ---------------- *)
 
@@ -261,7 +293,14 @@ let Joiner(skJ: skey, jP: persona, jp: peer, did: bitstring, tgt: room) =
     get valid(=hP, =hk) [precise] in
     event JoinerWelcomed(pk(skJ), jP, tgt, r, hk, hP, nH);
     event JoinerKeeps(pk(skJ), jP, hk, hP, nH, m, g);
-    if tgt <> anyRoom then event JoinerInRoom(tgt, r).
+    ( ( if tgt <> anyRoom then event JoinerInRoom(tgt, r) )
+    (* a member now: it adds every roster copy from its host's peer id that checks *)
+    | ( ! in(c, (=hs, rc: bitstring, rsig: bitstring));
+          let rosterCopy(mp: peer, mk: pkey, mP: persona) = rc in
+          if ROSTER_SIGNED = false ||
+             verify(rsig, rosterSigned(if ROSTER_SIGNS_ROOM then r else noRoom, hk,
+                                       if ROSTER_SIGNS_PEER then mp else noPeer, mk, mP), hk) = true then
+          event MemberLists(pk(skJ), r, hk, mp, mk, mP) ) ).
 
 let Host(skH: skey, hP: persona, hp: peer, r: room) =
   ! in(c, (jp: peer, hm: bitstring));
@@ -290,7 +329,12 @@ let Host(skH: skey, hP: persona, hp: peer, r: room) =
     event HostGives(pk(skH), hP, jk, jP, nH, m, g);
     let sm = (if WELCOME_SIGNS_MEMBERSHIP then m else noText) in
     let sg = (if WELCOME_SIGNS_GRANT then digest(g) else noText) in
-    out(c, (hp, welcome2(nJ, m, g), sign(welcomeSigned(r, jk, jP, pk(skH), hP, nJ, nH, sm, sg), skH))).
+    out(c, (hp, welcome2(nJ, m, g), sign(welcomeSigned(r, jk, jP, pk(skH), hP, nJ, nH, sm, sg), skH)));
+    (* the roster copy every other member is sent, with the entry signed beside it *)
+    event HostLists(pk(skH), r, jp, jk, jP);
+    out(c, (hp, rosterCopy(jp, jk, jP),
+            sign(rosterSigned(if ROSTER_SIGNS_ROOM then r else noRoom, pk(skH),
+                              if ROSTER_SIGNS_PEER then jp else noPeer, jk, jP), skH))).
 
 let Device(skD: skey, p: persona) =
   ! in(c, (aud: bitstring, res: bitstring, n: nonce));
