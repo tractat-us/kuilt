@@ -3,6 +3,7 @@
 package us.tractat.kuilt.session
 
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -29,14 +30,16 @@ class ReaderFailedRoomTest {
      */
     @Test
     fun `a room whose reader failed before it opened runs none of its loops`() = runTest {
-        val eager = CoroutineScope(backgroundScope.coroutineContext + UnconfinedTestDispatcher(testScheduler))
+        val roomJob = Job(backgroundScope.coroutineContext[Job])
+        val eager = CoroutineScope(backgroundScope.coroutineContext + roomJob + UnconfinedTestDispatcher(testScheduler))
         val wire = FakeSeam(selfId = ME, initialPeers = setOf(ME, HOST))
         val reader = SeamReader(wire, eager)
         reader.readFor(onFailure = {}) { throw IllegalStateException("boom") }
         wire.deliver(HOST, "hi".encodeToByteArray())
-        val room = joinerOn(reader, eager)
+        // With somewhere to weave again, a torn watcher left running would set out to resume the ended room.
+        val room = joinerOn(reader, eager, reweave = { FakeSeam(selfId = ME, initialPeers = setOf(ME, HOST)) })
         val events = mutableListOf<MembershipEvent>()
-        eager.launch { room.events.collect { events += it } }
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { room.events.collect { events += it } }
 
         room.start()
         advanceTimeBy(HEARTBEAT.reconnectWindow * 2)
@@ -45,6 +48,7 @@ class ReaderFailedRoomTest {
         assertAll(
             { assertEquals(listOf(MembershipEvent.Left::class), events.map { it::class }, "the room's one event is its ending: $events") },
             { assertEquals(emptyList(), wire.broadcasts.map { it.decodeToString() }, "an ended room says no Hello") },
+            { assertEquals(emptyList(), roomJob.children.filter { it.isActive }.toList(), "nothing of the ended room is left running") },
         )
     }
 
@@ -135,7 +139,11 @@ class ReaderFailedRoomTest {
         )
     }
 
-    private suspend fun TestScope.joinerOn(reader: SeamReader, scope: CoroutineScope) = SeamRoom(
+    private suspend fun TestScope.joinerOn(
+        reader: SeamReader,
+        scope: CoroutineScope,
+        reweave: (suspend () -> us.tractat.kuilt.core.Seam)? = null,
+    ) = SeamRoom(
         reader = reader,
         role = SessionRole.Joiner,
         scope = scope,
@@ -143,6 +151,7 @@ class ReaderFailedRoomTest {
         device = RoomDevice.of(fakeKeyStore(0), actAs = ActAs.Device),
         heartbeatConfig = HEARTBEAT,
         roomId = RoomId("room-1"),
+        reweave = reweave?.let { weave -> suspend { reader.seam.viewOf(weave()) } },
     )
 
     private companion object {
