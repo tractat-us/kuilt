@@ -86,6 +86,7 @@ abstract interface us.tractat.kuilt.conformance/AnonymousRoomsRig { // us.tracta
 abstract interface us.tractat.kuilt.conformance/PersonaKeyStoreFixture { // us.tractat.kuilt.conformance/PersonaKeyStoreFixture|null[0]
     abstract fun failNextWrite() // us.tractat.kuilt.conformance/PersonaKeyStoreFixture.failNextWrite|failNextWrite(){}[0]
     abstract suspend fun damageKey(us.tractat.kuilt.identity/PersonaKeyHandle) // us.tractat.kuilt.conformance/PersonaKeyStoreFixture.damageKey|damageKey(us.tractat.kuilt.identity.PersonaKeyHandle){}[0]
+    abstract suspend fun makeUnreadable(us.tractat.kuilt.identity/PersonaKeyHandle) // us.tractat.kuilt.conformance/PersonaKeyStoreFixture.makeUnreadable|makeUnreadable(us.tractat.kuilt.identity.PersonaKeyHandle){}[0]
     abstract suspend fun newStore(): us.tractat.kuilt.identity/DeviceKeyStore // us.tractat.kuilt.conformance/PersonaKeyStoreFixture.newStore|newStore(){}[0]
     abstract suspend fun reopen(): us.tractat.kuilt.identity/DeviceKeyStore // us.tractat.kuilt.conformance/PersonaKeyStoreFixture.reopen|reopen(){}[0]
     abstract suspend fun snapshot(): us.tractat.kuilt.conformance/PersonaKeyStoreBackup // us.tractat.kuilt.conformance/PersonaKeyStoreFixture.snapshot|snapshot(){}[0]
@@ -1172,6 +1173,9 @@ abstract class us.tractat.kuilt.conformance/PersonaKeyStoreConformanceSuite { //
     // Targets: [apple]
     final fun signNextTakesConsecutiveSeqAndChainsPrev() // us.tractat.kuilt.conformance/PersonaKeyStoreConformanceSuite.signNextTakesConsecutiveSeqAndChainsPrev|signNextTakesConsecutiveSeqAndChainsPrev(){}[0]
 
+    // Targets: [apple]
+    final fun unreadableKeyRecordIsRefusedWithIllegalStateListedAndForgettable() // us.tractat.kuilt.conformance/PersonaKeyStoreConformanceSuite.unreadableKeyRecordIsRefusedWithIllegalStateListedAndForgettable|unreadableKeyRecordIsRefusedWithIllegalStateListedAndForgettable(){}[0]
+
     // Targets: [wasmJs]
     final fun concurrentSignNextInOneProcessNeverSharesASeq(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/PersonaKeyStoreConformanceSuite.concurrentSignNextInOneProcessNeverSharesASeq|concurrentSignNextInOneProcessNeverSharesASeq(){}[0]
 
@@ -1207,6 +1211,9 @@ abstract class us.tractat.kuilt.conformance/PersonaKeyStoreConformanceSuite { //
 
     // Targets: [wasmJs]
     final fun signNextTakesConsecutiveSeqAndChainsPrev(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/PersonaKeyStoreConformanceSuite.signNextTakesConsecutiveSeqAndChainsPrev|signNextTakesConsecutiveSeqAndChainsPrev(){}[0]
+
+    // Targets: [wasmJs]
+    final fun unreadableKeyRecordIsRefusedWithIllegalStateListedAndForgettable(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/PersonaKeyStoreConformanceSuite.unreadableKeyRecordIsRefusedWithIllegalStateListedAndForgettable|unreadableKeyRecordIsRefusedWithIllegalStateListedAndForgettable(){}[0]
 }
 
 abstract class us.tractat.kuilt.conformance/PrincipalAttestationConformanceSuite { // us.tractat.kuilt.conformance/PrincipalAttestationConformanceSuite|null[0]
