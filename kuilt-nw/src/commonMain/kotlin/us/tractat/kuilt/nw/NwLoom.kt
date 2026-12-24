@@ -510,10 +510,16 @@ public class NwLoom @NwInternalApi public constructor(
      * around it can tell finishing from expiring. The closed arm is what lets [close] end a weave still
      * waiting here, rather than leave it to run out [weaveTimeout] against a released binding and then blame
      * an unreachable peer (#4192 review).
+     *
+     * Waits on [NwSeam.membership], the roster and lifecycle as one value, rather than on `peers` and
+     * `state` combined (#4395). A combine runs one collector per flow, so it can emit the new roster beside
+     * the old state; and before the two were one value, a seam returned here on its first remote could
+     * still read `Weaving`. A [NwMembership.Live] with a remote IS `Woven`, so the seam this returns reads
+     * `Woven` from the moment it has a peer.
      */
     private suspend fun awaitFirstPeerTornOrClosed(seam: NwSeam): Boolean =
-        combine(seam.peers, seam.state, closed) { peers, state, loomClosed ->
-            peers.size > 1 || state is SeamState.Torn || loomClosed
+        combine(seam.membership, closed) { membership, loomClosed ->
+            membership.peers.size > 1 || membership is NwMembership.Torn || loomClosed
         }.first { it }
 
     /** Build a session and take the [formation] slot. The listen, the browse and the wait are [formSession]'s. */
