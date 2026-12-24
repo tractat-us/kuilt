@@ -17,6 +17,8 @@ import us.tractat.kuilt.identity.AdmissionProof
 import us.tractat.kuilt.identity.Challenge
 import us.tractat.kuilt.identity.DeviceKeyStore
 import us.tractat.kuilt.identity.DidKey
+import us.tractat.kuilt.identity.Grant
+import us.tractat.kuilt.identity.GrantScope
 import us.tractat.kuilt.identity.PersonaStore
 import us.tractat.kuilt.identity.RevocationList
 import us.tractat.kuilt.identity.test.FakeKeyScheme
@@ -63,6 +65,7 @@ import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration
+import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
@@ -495,6 +498,63 @@ class ReHelloReconnectTest {
             { assertTrue(heldCarol, "the entry the real host signed is taken after the forged challenge") },
             { assertEquals(setOf(hostId, eve, carol), s.room.roster.value.map { it.id }.toSet(), since.render()) },
         )
+        s.room.leave()
+    }
+
+    /** A pass for Bob's device in this room, issued by [issuer] and good for an hour from now. */
+    private suspend fun TestScope.passFrom(issuer: us.tractat.kuilt.identity.DeviceKey): Grant = Grant.issue(
+        issuer, fakeDidKey(1), GrantScope.Room(roomId.value),
+        testScheduler.currentTime + 1, testScheduler.currentTime + 1.hours.inWholeMilliseconds,
+    )
+
+    /**
+     * A pass renewal is checked against the key proved by the exchange whose direct `Welcome` admitted
+     * this member, not the challenge it answered last (#4433). At a re-Hello a forger under the host's
+     * peer id answers the clear nonce with a challenge of its own, which Bob answers; until the real
+     * host's `Welcome` comes, that challenge is the latest. A renewal the forger signs must not be
+     * kept, and the real host's must be. Red before the fix on both counts: the forger's pass was
+     * kept under its key, and the host's dropped as issued by another.
+     */
+    @Test
+    fun aForgedChallengeAtAReHelloDoesNotMoveTheKeyPassRenewalsAreCheckedAgainst() = runTest(timeout = TEST_WEDGE_BACKSTOP) {
+        val store = fakeKeyStore(1)
+        val s = scripted(store = store)
+        val reHello = assertNotNull(s.dropAndHeal(), "the reconnect says Hello again")
+        val proofs = s.sentToHost().count { it is AdmitMessage.Proof }
+        val forger = fakeDeviceKey(9)
+        val forged = Challenge.signV2(
+            forger, null, roomId.value, null, hostId.value, bob.value,
+            assertNotNull(reHello.joinerNonce), HOST_NONCE,
+        )
+        s.fromHost(AdmitMessage.Challenge(forged.wire))
+        val answeredForgery = s.sentToHost().count { it is AdmitMessage.Proof } == proofs + 1
+        val forgedPass = passFrom(forger)
+        s.fromHost(AdmitMessage.GrantRenewal(forgedPass.wire))
+        val genuinePass = passFrom(hostDevice)
+        s.fromHost(AdmitMessage.GrantRenewal(genuinePass.wire))
+
+        val held = store.grants()
+        assertAll(
+            { assertTrue(answeredForgery, "rig: Bob answered the forged challenge") },
+            { assertTrue(forgedPass !in held, "the forger's renewal is not kept: $held") },
+            { assertTrue(genuinePass in held, "the real host's renewal is kept: $held") },
+        )
+        s.room.leave()
+    }
+
+    /**
+     * Control for the test above: at the same point of a re-Hello, with no forgery and the real host's
+     * challenge answered ahead of its `Welcome`, a renewal the real host signs is kept.
+     */
+    @Test
+    fun aGenuineRenewalAtAReHelloIsKept() = runTest(timeout = TEST_WEDGE_BACKSTOP) {
+        val store = fakeKeyStore(1)
+        val s = scripted(store = store)
+        val reHello = assertNotNull(s.dropAndHeal(), "the reconnect says Hello again")
+        s.challenge(reHello)
+        val genuinePass = passFrom(hostDevice)
+        s.fromHost(AdmitMessage.GrantRenewal(genuinePass.wire))
+        assertTrue(genuinePass in store.grants(), "the real host's renewal is kept: ${store.grants()}")
         s.room.leave()
     }
 
