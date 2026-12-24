@@ -315,18 +315,22 @@ internal fun sampleJsonCrdt() {
     val a = ReplicaId("A")
     val b = ReplicaId("B")
 
-    fun text(writer: ReplicaId, value: String) =
-        JsonNode.Leaf(MVRegister.empty<JsonValue>().set(writer, JsonValue.Str(value)))
+    // A leaf write starts from the register this replica just read, so it replaces every value
+    // the writer has seen. Only a key nobody has written yet starts from an empty register.
+    fun JsonCrdt.text(key: String, writer: ReplicaId, value: String): JsonNode.Leaf {
+        val current = (this[key] as? JsonNode.Leaf)?.register ?: MVRegister.empty()
+        return JsonNode.Leaf(current.set(writer, JsonValue.Str(value)))
+    }
 
     // Two peers have converged on a document with a title and a long body.
     var alpha = JsonCrdt.empty(a)
-        .piece { it.set("title", text(a, "Draft")) }
-        .piece { it.set("body", text(a, "a very long document body")) }
+        .piece { it.set("title", it.text("title", a, "Draft")) }
+        .piece { it.set("body", it.text("body", a, "a very long document body")) }
     var bravo = alpha.withReplica(b)
 
     // B retitles the document and puts only that key on the wire. The body does not travel —
     // that is the whole saving, and it holds however large the rest of the document gets.
-    val retitle = bravo.set("title", text(b, "Final"))
+    val retitle = bravo.set("title", bravo.text("title", b, "Final"))
     check(retitle.delta.keys == setOf("title"))
     check(retitle.delta["body"] == null)
 
@@ -334,13 +338,26 @@ internal fun sampleJsonCrdt() {
     bravo = bravo.piece(retitle)
     check(alpha == bravo)
 
-    // Both scalar writes are retained, because neither observed the other: the leaf is a
-    // multi-value register the caller resolves by writing again once it has read both.
-    val title = alpha["title"] as JsonNode.Leaf
-    check(title.register.values == setOf(JsonValue.Str("Draft"), JsonValue.Str("Final")))
+    // B had read "Draft" before writing "Final", so "Final" replaces it.
+    fun JsonCrdt.title() = (this["title"] as JsonNode.Leaf).register.values
+    check(alpha.title() == setOf(JsonValue.Str("Final")))
+
+    // Writes that did not see each other are both kept: the leaf is a multi-value register.
+    val byA = alpha.piece { it.set("title", it.text("title", a, "Final, by A")) }
+    val byB = bravo.piece { it.set("title", it.text("title", b, "Final, by B")) }
+    alpha = byA.piece(byB)
+    bravo = byB.piece(byA)
+    check(alpha.title() == setOf(JsonValue.Str("Final, by A"), JsonValue.Str("Final, by B")))
+
+    // Whoever reads both resolves the conflict by writing again from that same register.
+    val settle = alpha.set("title", alpha.text("title", a, "Final"))
+    alpha = alpha.piece(settle)
+    bravo = bravo.piece(settle)
+    check(alpha.title() == setOf(JsonValue.Str("Final")))
+    check(alpha == bravo)
 
     // A concurrent write beats a concurrent remove: B's write mints a tag A's remove never saw.
-    val concurrent = alpha.withReplica(b).set("title", text(b, "Revived"))
+    val concurrent = bravo.set("title", bravo.text("title", b, "Revived"))
     check("title" in alpha.piece(alpha.remove("title")).piece(concurrent).keys)
 
     // A remove ships the retired tags and nothing else — its delta holds no key at all.
