@@ -8,7 +8,7 @@ Rows pair `;`-separated groups in order.
 |You're about to write…|Use instead|Jump to|
 |---|---|---|
 |a bare `webSocketSession`; a socket a cancelled dial left open|`ownedWebSocketSession`|`fabrics.md#a-cancelled-dial`|
-|a self-signed or trust-all TLS cert, a pin on the leaf, a leaf left to expire, a server sending its leaf alone|`HostCertificateAuthority` + `HostTlsIdentity.needsReissue`; serve with `hostTlsConnector`; `caPinningTrustManager(CaPin, clock)` (JVM/Android)|`fabrics.md#a-host-minted-certificate`|
+|a self-signed or trust-all TLS cert, a pin on the leaf, a leaf left to expire, a server sending its leaf alone, a restart to serve a renewed leaf|`HostCertificateAuthority` + `HostTlsIdentity.needsReissue`; serve with `hostTlsConnector`, or `renewableHostTlsConnector` (Netty, JVM); `caPinningTrustManager(CaPin, clock)` (JVM/Android)|`fabrics.md#a-host-minted-certificate`|
 |a signed token in a dial's query, one proof cached for every reconnect, the origin to sign read from the server|`DeviceProofDialer` as the loom's `weft` (`dialContext(url)`)|`fabrics.md#proving-the-devices-key-on-every-dial`|
 |a nonce `GET` of your own, `kuilt-proof` read by hand, a hub newcomer put to an `AdmissionPolicy`|`deviceProofNonce`, `call.deviceProof(gate)`, `KtorDeviceProof.principal(gate, newcomer)` (JVM/Android)|`fabrics.md#checking-a-devices-key-at-the-server`|
 |a hub link's first frame read by hand, a persona id put on a hub link|session-aware `KtorConnectionSource` + `KtorDeviceProof.principal(gate, newcomer, graphFrameTimeout, judgements)`, `HubPrincipal`|`fabrics.md#a-hub-that-proves-a-persona`|

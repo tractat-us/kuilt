@@ -864,6 +864,13 @@ assertEquals(loaded.leafCertificate.publicKey, identity.leafCertificate.publicKe
 embeddedServer(Netty, configure = { hostTlsConnector(identity, host = LOOPBACK_HOST, port = 0) }) { respond() },
 ```
 
+**Renewing without a restart.** On the JVM, a Netty server can take `renewableHostTlsConnector(identity, host, port)` instead, where `identity` is a function the server calls for each new connection. Keep the current identity where it reads it, such as an `AtomicReference`, and store the reissued one there. The next handshake presents the new leaf, and a `wss` session already open keeps its own. It turns the engine's HTTP/2 off, because with HTTP/2 on Ktor builds a TLS connection's pipeline only after its handshake. `HostTlsRenewalTest` reissues while a session is open:
+
+<!-- verbatim from kuilt-websocket/src/jvmTest/kotlin/us/tractat/kuilt/websocket/tls/HostTlsRenewalTest.kt#serve -->
+```kotlin
+embeddedServer(Netty, configure = { renewableHostTlsConnector(identity, host = LOOPBACK_HOST, port = 0) }) { respond() },
+```
+
 A peer hands the trust manager to its client engine. OkHttp takes it beside a socket factory:
 
 <!-- verbatim from kuilt-websocket/src/jvmTest/kotlin/us/tractat/kuilt/websocket/tls/HostTlsServingTest.kt#okHttpGet -->
