@@ -60,6 +60,7 @@ class GatedLoopbackWebSocketTest {
             serverPeerId = serverLoom.selfPeerId,
             sessionName = "puller",
         )
+        // Under runTest (Ktor's testApplication), and the context brings its TestScope's handler, so a throw here fails this test (#4416).
         val replicatorScope = CoroutineScope(coroutineContext + SupervisorJob())
 
         val extracted = withTimeout(15_000) {
@@ -98,6 +99,7 @@ class GatedLoopbackWebSocketTest {
             serverPeerId = serverLoom.selfPeerId,
             sessionName = "attacker",
         )
+        // Under runTest (Ktor's testApplication), and the context brings its TestScope's handler, so a throw here fails this test (#4416).
         val replicatorScope = CoroutineScope(coroutineContext + SupervisorJob())
         // Short pull timeout so the refusal is observed quickly under real time.
         val config = LogTapConfig(pullTimeout = 3.seconds)

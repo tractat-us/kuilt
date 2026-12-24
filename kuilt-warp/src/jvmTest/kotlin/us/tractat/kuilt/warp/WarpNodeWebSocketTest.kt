@@ -19,7 +19,6 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers // ALLOW-realDispatcher: real-IO test over Netty/OkHttp — Dispatchers.Default is required; virtual-time dispatchers cannot drive real sockets
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
-import kotlinx.coroutines.cancel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
@@ -48,6 +47,7 @@ import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertTrue
 import us.tractat.kuilt.quilter.QuilterConfig
+import us.tractat.kuilt.test.RealThreadTestScope
 import us.tractat.kuilt.test.assertAll
 import kotlin.time.Duration.Companion.seconds
 
@@ -99,7 +99,7 @@ class WarpNodeWebSocketTest {
 
     // WarpNode background coroutines run on Dispatchers.Default — real-IO exception; see file header.
     @Suppress("InjectDispatcher")
-    private val nodeScope = CoroutineScope(Dispatchers.Default + SupervisorJob())
+    private val nodeScope = RealThreadTestScope(Dispatchers.Default)
 
     @BeforeTest
     fun setUp() {
@@ -120,9 +120,10 @@ class WarpNodeWebSocketTest {
 
     @AfterTest
     fun tearDown() {
-        nodeScope.cancel()
+        nodeScope.job.cancel()
         if (this::httpClient.isInitialized) httpClient.close()
         if (this::server.isInitialized) server.stop(gracePeriodMillis = 100, timeoutMillis = 2_000)
+        nodeScope.assertNoneEscaped()
     }
 
     /**
