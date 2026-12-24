@@ -43,6 +43,12 @@ too; these are the rules for tests, conformance suites and claims made from a te
   one assertion of six and a reader scanning for "did it red" would have ticked it off. Where a suite
   already pairs subclasses over complementary configurations, **thread the budget through a new hook
   the way the existing hooks do** — hardcoding it collapses every subclass onto one configuration.
+- **A root scope on real threads is a `RealThreadTestScope` (`:kuilt-test`), not a bare
+  `CoroutineScope(SupervisorJob() + pool)`.** With no handler, a throw on the test's own threads
+  fails the next `runTest` in the JVM as `UncaughtExceptionsBeforeTest`, and the test that threw
+  passes. Put `scope.assertNoneEscaped()` in the test's assertions, or `use` the scope. No scan
+  enforces this yet (#4416). Reading the symptom when it fires is in
+  `docs/testing-coroutine-determinism.md` § *Diagnosing a cross-test `UncaughtExceptionsBeforeTest`*.
 
 ## Claims made from a run
 
