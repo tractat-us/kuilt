@@ -2,13 +2,17 @@
 
 package us.tractat.kuilt.raft.test
 
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withTimeout
 import us.tractat.kuilt.core.DeliveryPolicy
 import us.tractat.kuilt.raft.RaftRole
 import kotlin.test.Test
+import kotlin.test.assertFailsWith
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
 /**
@@ -98,5 +102,14 @@ class MultiNodeRaftSimTest {
         val entry = sim.proposeOnLeader(byteArrayOf(1))
         sim.awaitCommit(entry.index, on = sim.nodeIds)
         sim.checkInvariants()
+    }
+
+    /** The dump says "timed out after `within`", so a caller who gives up sooner must not get it. */
+    @Test
+    fun aCallersShorterTimeoutIsNotReportedAsAFailedAwait() = raftSimTest(n = 3) { sim ->
+        sim.awaitLeader()
+        assertFailsWith<TimeoutCancellationException> {
+            withTimeout(100.milliseconds) { sim.awaitTrue("never", within = 300.milliseconds) { false } }
+        }
     }
 }

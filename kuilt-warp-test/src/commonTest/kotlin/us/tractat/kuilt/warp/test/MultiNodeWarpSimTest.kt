@@ -2,6 +2,8 @@
 
 package us.tractat.kuilt.warp.test
 
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.withTimeout
 import us.tractat.kuilt.test.assertAll
 import us.tractat.kuilt.warp.TaskId
 import kotlin.test.Test
@@ -76,5 +78,13 @@ class MultiNodeWarpSimTest {
             { assertTrue("neverConverges" in message, "await description present: $message") },
             { assertTrue(sim.peer(0).value in message, "per-node lines present: $message") },
         )
+    }
+
+    /** The dump says "timed out after `within`", so a caller who gives up sooner must not get it. */
+    @Test
+    fun aCallersShorterTimeoutIsNotReportedAsNonConvergence() = warpSimTest(n = 2) { sim ->
+        assertFailsWith<TimeoutCancellationException> {
+            withTimeout(100.milliseconds) { sim.awaitTrue("neverConverges", within = 300.milliseconds) { false } }
+        }
     }
 }
