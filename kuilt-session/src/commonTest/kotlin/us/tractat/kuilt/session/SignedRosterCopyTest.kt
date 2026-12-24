@@ -180,6 +180,36 @@ class SignedRosterCopyTest {
     }
 
     /**
+     * The same plant, under the id of a member the real host then names ahead of the `Welcome`. The
+     * joiner already holds the forger's entry for that id when the real copy comes, so the real copy
+     * changes nothing; the forger's entry must still not stay. On the first cut of the fix it stayed,
+     * because the real copy's check was recorded over the forger's.
+     */
+    @Test
+    fun anEntryPlantedUnderARealMembersIdIsNotKeptByTheRealCopy() = runTest(timeout = TEST_WEDGE_BACKSTOP) {
+        val s = unadmitted()
+        val hello = s.hello()
+        val forger = fakeDeviceKey(9)
+        val carol = PeerId("carol")
+        s.from(hostId, AdmitMessage.Challenge(challengeFor(hello, forger).wire))
+        s.from(hostId, forgedCopy(carol).rosteredBy(forger, roomId.value))
+        assertTrue(s.room.roster.value.any { it.id == carol && it.identity.displayName == "Mallory" }, "rig: the forger's entry was taken")
+        admit(s, hello) {
+            s.from(hostId, forgedCopy(carol).copy(displayName = "Carol").rosteredBy(hostDevice, roomId.value))
+        }
+        assertAll(
+            { assertTrue(s.names(hostId), "rig: the real host admitted the joiner") },
+            {
+                assertTrue(
+                    s.room.roster.value.none { it.id == carol && it.identity.displayName == "Mallory" },
+                    "the forger's entry does not stay: ${s.room.roster.value.map { it.id.value to it.identity.displayName }}",
+                )
+            },
+        )
+        s.room.leave()
+    }
+
+    /**
      * A copy a non-host peer sends under its own id was ignored before #4123 too, by the gate that
      * takes a `Welcome` only from the identified host (#1180). It stays ignored.
      */
