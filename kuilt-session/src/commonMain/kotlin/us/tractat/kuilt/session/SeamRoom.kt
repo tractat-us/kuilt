@@ -3619,6 +3619,11 @@ internal class SeamRoom(
      * **Under [lock].** Add [joinerPeerId] as a connected member with [identity] and [key], and enqueue
      * its roster `Welcome` on every other member's fan-out lane (#3630).
      *
+     * That `Welcome` carries the [HostRosterEntry] this host signs for the member (#4123), and signing
+     * suspends, so it is started here as a [Deferred] in [signedRosterWelcomes] and the lanes take its
+     * place now and wait for it there. Every later burst names the member with the same signed
+     * `Welcome` ([sendAdmissionBurst]).
+     *
      * The enqueue is in this section, the one that admits, and so before the suspending direct
      * `Welcome` to the joiner ([sendAdmissionBurst]). Whatever a later section decides about the new
      * member is then enqueued behind it on every lane: a `Paused` from its detector, or the `Farewell`
@@ -3769,7 +3774,8 @@ internal class SeamRoom(
      * [AdmitMessage.Welcome.hostWelcome], this host's signature over the exchange (ProVerif finding
      * F3), and, from a host acting as a persona, the persona statements that prove this host's key
      * valid for it now. They go here, after the joiner's proof verified, never on the challenge, so a
-     * `Hello` gets no graph back. Every member Welcome and the intro carry neither; the intro names
+     * `Hello` gets no graph back. Every member Welcome and the intro carry neither; a member Welcome
+     * carries the member's own [HostRosterEntry] instead (#4123). The intro names
      * the host's persona, which is how every member's roster comes to show it.
      *
      * It is signed here, over [signing]'s exchange, as version 2 (personas Task 5.5), since it signs the
@@ -5007,7 +5013,8 @@ internal class SeamRoom(
             // A burst's member Welcomes and its intro name the Hello the burst answers (#3615). One
             // naming an older Hello comes from an earlier burst, whose view of the roster may be
             // stale by now: a member it names may have left since, so it neither counts nor adds
-            // anyone. A roster fan-out copy names no Hello and is always taken.
+            // anyone. A roster fan-out copy names no Hello and is taken whenever it gets here, which
+            // is only once its signed entry checked ([checkRosterWelcome], #4123).
             if (welcome.answers != null && !answersLatestHello(welcome.answers)) {
                 logger.debug { "room.welcome.stale-burst from=${sender.value} names=${assignedId.value}: an earlier burst" }
                 return null
@@ -6497,7 +6504,7 @@ internal class SeamRoom(
     private sealed interface AdmitLaneItem
 
     /**
-     * One queued admit fan-out for one recipient: a frame encoded once for the whole fan-out. [frame]
+     * One queued admit fan-out for one recipient: a frame shared by the whole fan-out. [frame]
      * gives it, suspending until a roster `Welcome` is signed (#4123), or `null` when it could not be,
      * and the frame is then dropped. It holds the item's place in the lane either way.
      */
@@ -6628,7 +6635,8 @@ internal class SeamRoom(
      * nothing suspend-capable sits inside a critical section either way.
      *
      * The frame is encoded **once** and the same [ByteArray] is shared by every lane, so keying by
-     * recipient costs one small queue item per recipient rather than a copy of the frame.
+     * recipient costs one small queue item per recipient rather than a copy of the frame. A roster
+     * `Welcome` is signed once too ([enqueueFanOut]).
      *
      * A **terminal** room enqueues nothing: [leave] flips `closed` under this same [lock], so a
      * fan-out raised by an in-flight handler after [leave] cannot resurrect a send — matching
