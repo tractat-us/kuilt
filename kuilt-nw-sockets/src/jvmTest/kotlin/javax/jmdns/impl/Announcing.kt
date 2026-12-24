@@ -23,7 +23,9 @@ internal class Announcement(
     lasting: Duration = 120.seconds,
 ) {
     private val type = "$serviceType.local."
-    private val host = "$name-host.local."
+
+    /** Of [serviceType] too, so that an address another run announces for the same name is not taken for this one's. */
+    val host: String = "$name-host-${serviceType.removePrefix("_").substringBefore('.')}.local."
     private val ttl = lasting.inWholeSeconds.toInt()
 
     /** It exists. Responders let this one live far longer than the rest. */
