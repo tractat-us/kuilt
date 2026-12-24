@@ -18,7 +18,10 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import us.tractat.kuilt.test.assertAll
 import us.tractat.kuilt.websocket.LOOPBACK_HOST
+import org.junit.Assume
+import java.net.Inet4Address
 import java.net.InetAddress
+import java.net.NetworkInterface
 import java.security.KeyStore
 import java.security.cert.X509Certificate
 import javax.net.ssl.SSLContext
@@ -42,8 +45,13 @@ import kotlin.time.toJavaDuration
  * the check that fired, so a timeout or a hostname mismatch cannot pass for one.
  *
  * Both clients also check the dialled host against the leaf's names (OkHttp's hostname verifier
- * after the handshake, CIO inside it); every leaf here names `127.0.0.1`, which is what they dial,
- * so a refusal below is never that check.
+ * after the handshake, CIO inside it); every leaf on a loopback row names `127.0.0.1`, which is what
+ * they dial, so a refusal there is never that check.
+ *
+ * The two LAN rows are where that check is the subject. They bind a private address of a real
+ * interface and dial it, so the address in the leaf is the one a peer on the network would dial;
+ * the refusal twin's leaf names a different address in the same block. They need
+ * `-Pserver.realnet.tests=true`, the flag `WebSocketPeerLinkRealNetworkTest` reads.
  *
  * Servers are built outside any `runBlocking`, so their jobs are roots that [tearDown] stops; inside
  * a `runBlocking` the scoped `embeddedServer` overload would parent the server to it and deadlock.
@@ -118,9 +126,39 @@ class HostTlsServingTest {
         assertBothRefuse(leafOnlyPort, trust, NO_PINNED_CA)
     }
 
-    private fun assertBothAccept(port: Int, trust: X509TrustManager) = assertAll(
-        { assertEquals(BODY, okHttpGet(port, trust)) },
-        { assertEquals(BODY, cioGet(port, trust)) },
+    @Test
+    fun okHttpAndCioCompleteAPinnedRequestToTheLanAddressTheLeafNames() {
+        val lan = lanAddressOrSkip()
+        val identity = lanAuthority().issue(leafNaming(lan), LeafLifetime.Maximum, mintClock)
+        val port = serveOn(lan, identity)
+
+        assertBothAccept(port, caPinningTrustManager(identity.caPin, mintClock), lan.hostAddress)
+    }
+
+    @Test
+    fun aLeafNamingAnotherLanAddressIsRefusedAtTheAddressDialled() {
+        val lan = lanAddressOrSkip()
+        val authority = lanAuthority()
+        val honestPort = serveOn(lan, authority.issue(leafNaming(lan), LeafLifetime.Maximum, mintClock))
+        // Same CA, same loopback names: only the LAN address differs, so the CA pin passes and only
+        // each client's check of the address it dialled against the leaf's can refuse it.
+        val elsewherePort = serveOn(lan, authority.issue(leafNaming(neighbourOf(lan)), LeafLifetime.Maximum, mintClock))
+        val trust = caPinningTrustManager(authority.pin, mintClock)
+
+        assertBothAccept(honestPort, trust, lan.hostAddress)
+        assertAll(
+            { assertRefused(arrayOf("Hostname ${lan.hostAddress} not verified")) { okHttpGet(elsewherePort, trust, lan.hostAddress) } },
+            {
+                assertRefused(arrayOf("No server host: ${lan.hostAddress} in the server certificate")) {
+                    cioGet(elsewherePort, trust, lan.hostAddress)
+                }
+            },
+        )
+    }
+
+    private fun assertBothAccept(port: Int, trust: X509TrustManager, host: String = LOOPBACK_HOST) = assertAll(
+        { assertEquals(BODY, okHttpGet(port, trust, host)) },
+        { assertEquals(BODY, cioGet(port, trust, host)) },
     )
 
     private fun assertBothRefuse(port: Int, trust: X509TrustManager, vararg because: String) = assertAll(
@@ -150,7 +188,7 @@ class HostTlsServingTest {
         }
     }
 
-    private fun okHttpGet(port: Int, trust: X509TrustManager): String {
+    private fun okHttpGet(port: Int, trust: X509TrustManager, host: String = LOOPBACK_HOST): String {
         val context = SSLContext.getInstance("TLS").apply { init(null, arrayOf(trust), null) }
         val client = OkHttpClient.Builder()
             .sslSocketFactory(context.socketFactory, trust)
@@ -158,16 +196,16 @@ class HostTlsServingTest {
             .callTimeout(FENCE.toJavaDuration())
             .build()
         try {
-            return client.newCall(Request.Builder().url("https://$LOOPBACK_HOST:$port/").build()).execute().use { it.body.string() }
+            return client.newCall(Request.Builder().url("https://$host:$port/").build()).execute().use { it.body.string() }
         } finally {
             client.dispatcher.executorService.shutdown()
             client.connectionPool.evictAll()
         }
     }
 
-    private fun cioGet(port: Int, trust: X509TrustManager): String = runBlocking {
+    private fun cioGet(port: Int, trust: X509TrustManager, host: String = LOOPBACK_HOST): String = runBlocking {
         HttpClient(CIO) { engine { https { trustManager = trust } } }.use { client ->
-            withTimeout(FENCE) { client.get("https://$LOOPBACK_HOST:$port/").bodyAsText() }
+            withTimeout(FENCE) { client.get("https://$host:$port/").bodyAsText() }
         }
     }
 
@@ -175,6 +213,19 @@ class HostTlsServingTest {
     private fun serve(identity: HostTlsIdentity): Int = start(
         embeddedServer(Netty, configure = { hostTlsConnector(identity, host = LOOPBACK_HOST, port = 0) }) { respond() },
     )
+
+    /**
+     * Serve [identity] on a free port of [address] alone, and return the port. The live connector
+     * must report [address], or the row would be dialling a socket it did not bind.
+     */
+    private fun serveOn(address: InetAddress, identity: HostTlsIdentity): Int {
+        val server = embeddedServer(Netty, configure = { hostTlsConnector(identity, host = address.hostAddress, port = 0) }) { respond() }
+        start(server)
+        val bound = runBlocking { server.engine.resolvedConnectors().single() }
+        println("LAN row: bound ${bound.type.name} ${bound.host}:${bound.port}; the leaf names ${identity.names}")
+        assertEquals(address.hostAddress, bound.host)
+        return bound.port
+    }
 
     /** What a misconfigured host does: the leaf's key with a chain of the leaf alone. */
     private fun serveLeafOnly(identity: HostTlsIdentity): Int {
@@ -203,9 +254,37 @@ class HostTlsServingTest {
         return runBlocking { server.engine.resolvedConnectors().single().port }
     }
 
+    /**
+     * The leaf a LAN host carries: its loopback names and [lan]. Naming loopback too keeps CIO's IP
+     * check live, since CIO waves through any address when the leaf names no IP at all.
+     */
+    private fun leafNaming(lan: InetAddress) = HostNames(listOf("localhost"), listOf(InetAddress.getByName(LOOPBACK_HOST), lan))
+
+    /** The address one bit away from [address]: in the same private block, and not this box's. */
+    private fun neighbourOf(address: InetAddress): InetAddress =
+        InetAddress.getByAddress(address.address.also { it[it.lastIndex] = (it.last().toInt() xor 1).toByte() })
+
     private companion object {
         const val BODY = "served over the pinned chain"
         const val NO_PINNED_CA = "no certificate in the server's chain carries the pinned CA key"
         val FENCE = 60.seconds
+
+        /**
+         * A private IPv4 address of an up, non-loopback interface: one [PermittedNames.LocalNetwork]
+         * lets the CA vouch for. The LAN rows bind a real interface, so they run only with
+         * `-Pserver.realnet.tests=true`, and skip, recorded as skipped, on a box with no such address.
+         */
+        fun lanAddressOrSkip(): InetAddress {
+            Assume.assumeTrue(
+                "Skipped: set -Pserver.realnet.tests=true to bind and dial a LAN address",
+                System.getProperty("server.realnet.tests") == "true",
+            )
+            val lan = NetworkInterface.networkInterfaces().asSequence()
+                .filter { it.isUp && !it.isLoopback }
+                .flatMap { it.inetAddresses().asSequence() }
+                .firstOrNull { it is Inet4Address && it.isSiteLocalAddress }
+            Assume.assumeTrue("Skipped: no up, non-loopback interface has a private IPv4 address", lan != null)
+            return checkNotNull(lan)
+        }
     }
 }
