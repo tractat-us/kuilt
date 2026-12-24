@@ -52,6 +52,22 @@ class ReaderFailedRoomTest {
         )
     }
 
+    /** The same rule from the other side: a room left before it starts starts nothing. */
+    @Test
+    fun `a room left before it starts runs none of its loops`() = runTest {
+        val roomJob = Job(backgroundScope.coroutineContext[Job])
+        val scope = CoroutineScope(backgroundScope.coroutineContext + roomJob)
+        val wire = FakeSeam(selfId = ME, initialPeers = setOf(ME, HOST))
+        val room = joinerOn(SeamReader(wire, scope), scope)
+        room.leave()
+
+        room.start()
+        advanceTimeBy(HEARTBEAT.reconnectWindow * 2)
+        runCurrent()
+
+        assertEquals(emptyList(), roomJob.children.filter { it.isActive }.toList(), "nothing of the left room is running")
+    }
+
     /** Which of two endings claimed first, and the one that arrives in its window. */
     private enum class Rival(val claim: String, val terminal: (MembershipEvent) -> Boolean) {
         HostLost("host-lost", { it is MembershipEvent.HostLost }),
