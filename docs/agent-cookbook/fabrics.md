@@ -881,8 +881,8 @@ Ktor CIO takes it in its `https` block:
 <!-- verbatim from kuilt-websocket/src/jvmTest/kotlin/us/tractat/kuilt/websocket/tls/HostTlsServingTest.kt#cioGet -->
 ```kotlin
 HttpClient(CIO) { engine { https { trustManager = trust } } }.use { client ->
-    withTimeout(FENCE) { client.get("https://$LOOPBACK_HOST:$port/").bodyAsText() }
+    withTimeout(FENCE) { client.get("https://$host:$port/").bodyAsText() }
 }
 ```
 
-The trust manager checks the chain, not the address dialled. Both clients check that themselves against the leaf's names: OkHttp's hostname verifier after the handshake, CIO's TLS during it. So dial a name or address the leaf carries.
+The trust manager checks the chain, not the address dialled. Both clients check that themselves against the leaf's names: OkHttp's hostname verifier after the handshake, CIO's TLS during it. So dial a name or address the leaf carries. The test's two LAN rows check this off loopback: with `-Pserver.realnet.tests=true` they bind a private address of a real interface and dial it, and a leaf naming another address in the same block is refused by both clients.
