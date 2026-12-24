@@ -9,6 +9,7 @@ import kotlinx.atomicfu.locks.withLock
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.ExperimentalForInheritanceCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
@@ -65,6 +66,7 @@ import us.tractat.kuilt.identity.GrantScope
 import us.tractat.kuilt.identity.GrantSubject
 import us.tractat.kuilt.identity.GrantTrust
 import us.tractat.kuilt.identity.GrantVerdict
+import us.tractat.kuilt.identity.HostRosterEntry
 import us.tractat.kuilt.identity.HostWelcome
 import us.tractat.kuilt.identity.PersonaCache
 import us.tractat.kuilt.identity.PersonaGraph
@@ -1484,6 +1486,25 @@ internal class SeamRoom(
     private val memberships = mutableMapOf<PeerId, Membership>()
 
     /**
+     * **Host only.** Each current member's roster `Welcome`, signed (#4123): the roster copy
+     * [admitMember] fanned out when it seated the member, carrying the [HostRosterEntry] this host
+     * signed over it ([AdmitMessage.Welcome.rosterEntry]). Every later joiner's bootstrap `Welcome`
+     * naming the member is this one, naming the joiner's Hello, so it carries the same entry and the
+     * fields that entry signs ([sendAdmissionBurst]). A value completes with `null` when signing
+     * failed, logged; that member's copy is never sent, and its own admission is refused.
+     *
+     * Signing suspends and [admitMember] runs under [lock], so the value is a [Deferred], started in
+     * that section and awaited outside it: by each lane's writer, which keeps the copy's place in the
+     * lane while it waits ([runAdmitFanOutWriter]), and by the bursts that name the member.
+     *
+     * Guarded by [lock], with the invariant `signedRosterWelcomes.keys == admittedById.keys` whenever
+     * [lock] is free: [admitMember] adds an entry in the section that admits the member, [detachMember]
+     * drops it in the one that removes it, and [leave] clears it with the roster. A dropped value is
+     * left to complete, never cancelled: a burst may be awaiting it.
+     */
+    private val signedRosterWelcomes = mutableMapOf<PeerId, Deferred<AdmitMessage.Welcome?>>()
+
+    /**
      * **Host only.** Each member's pass-renewal loop ([renewGrants], #3221), started once its direct
      * `Welcome` is sent and restarted by every later one. Guarded by [lock]; a loop leaves with its
      * membership ([detachMember]) and with the room ([leave]), so `grantRenewals.keys ⊆
@@ -2383,7 +2404,7 @@ internal class SeamRoom(
                 // Checked here, in frame order, and inline: the signed Welcome suspends to verify, and
                 // the rest of its burst — the member Welcomes, the host's intro — and anything after it
                 // must not overtake it (personas Task 5.3).
-                if (_role.value == SessionRole.Joiner && checkDirectWelcome(sender, msg)) {
+                if (_role.value == SessionRole.Joiner && checkDirectWelcome(sender, msg) && checkRosterWelcome(sender, msg)) {
                     handleWelcome(sender, msg)
                 }
             }
@@ -3650,8 +3671,14 @@ internal class SeamRoom(
         // [memberships]. `closed`: addToRoster admitted nobody, so there is no member to name.
         val membership = Membership(newMembershipId(), admittedAtMs, terms, passForm)
         if (!closed) memberships[joinerPeerId] = membership
-        // No-op once closed: [fanOutToOtherMembers] checks [closed] too, and addToRoster admitted nobody.
-        fanOutToOtherMembers(joinerPeerId, rosterWelcome(member, returning))
+        // No-op once closed: addToRoster admitted nobody. Signed off the lock, since signing suspends;
+        // the copy takes its place on every lane now, in this section, and is sent once signed (#4123).
+        if (!closed) {
+            val unsigned = rosterWelcome(member, returning)
+            val signed = scope.async { signRosterWelcome(unsigned, member.persona) }
+            signedRosterWelcomes[joinerPeerId] = signed
+            enqueueFanOut(joinerPeerId, signed.asFrame(), label = "Welcome")
+        }
         return SeatOutcome.Admitted(AdmissionBurst(member, existing, membership, returning))
     }
 
@@ -3672,6 +3699,35 @@ internal class SeamRoom(
         previousPeerId = returning?.previousId?.value,
         persona = member.persona?.value,
     )
+
+    /**
+     * **Host only; outside [lock].** [welcome], the roster `Welcome` naming a member admitted as
+     * [persona] (`null` for its device), with this host's [HostRosterEntry] over it (#4123): this room,
+     * this host's key, and every field a member writes into its roster entry. Signed from [welcome]
+     * itself, so the signed fields and the sent ones cannot differ. `null` when signing fails, logged.
+     */
+    private suspend fun signRosterWelcome(welcome: AdmitMessage.Welcome, persona: PersonaId?): AdmitMessage.Welcome? = try {
+        val entry = HostRosterEntry.sign(
+            host = device.key,
+            roomId = signedRoomId(),
+            peerId = welcome.assignedPeerId,
+            memberKey = welcome.key,
+            memberPersona = persona,
+            displayName = welcome.displayName,
+            sessionId = welcome.sessionId,
+            deviceId = welcome.deviceId,
+            returning = welcome.returnKind == ReturnKind.Returning,
+            previousPeerId = welcome.previousPeerId,
+        )
+        welcome.copy(rosterEntry = entry.wire)
+    } catch (failure: Throwable) {
+        currentCoroutineContext().ensureActive()
+        logger.warn(failure) { "room.roster.sign-failed peer=${welcome.assignedPeerId}: its roster copy is not sent" }
+        null
+    }
+
+    /** The encoded frame of a roster `Welcome` once it is signed, or `null` when it could not be. */
+    private fun Deferred<AdmitMessage.Welcome?>.asFrame(): suspend () -> ByteArray? = { await()?.let(AdmitMessage::encode) }
 
     /** **Under [lock].** [peerId]'s membership, which a held seat always has ([memberships]). */
     private fun membershipOf(peerId: PeerId): Membership =
@@ -3725,6 +3781,9 @@ internal class SeamRoom(
      */
     private suspend fun sendAdmissionBurst(burst: AdmissionBurst, answers: ByteArray, returnKind: ReturnKind?, signing: WelcomeSigning, freshSeat: Boolean) {
         val member = burst.member
+        // A fresh seat's roster copy went on the other members' lanes when it was seated, and is sent
+        // once signed. Unsigned, no member holds the seat the joiner would be told it has (#4123).
+        if (freshSeat && signedRosterWelcome(member.id) == null) return refuseUnsignedWelcome(burst, answers, freshSeat)
         val welcome = rosterWelcome(member, burst.returning)
         val attemptedAt = clock().toEpochMilliseconds()
         val issued = issueGrant(member.id, member.key, burst.membership)
@@ -3735,20 +3794,13 @@ internal class SeamRoom(
         val directSent = runCatchingCancellable { seam.sendTo(member.id, direct) }.isSuccess
 
         for (existing in burst.existing) {
-            // Names the Hello the burst answers, as the intro does, so a joiner can drop it when it
-            // arrives after the joiner has said a newer Hello (#3615): an earlier burst's view of who
-            // is a member may be stale by then.
-            val existingWelcome = AdmitMessage.encode(
-                AdmitMessage.Welcome(
-                    assignedPeerId = existing.id.value,
-                    displayName = existing.identity.displayName,
-                    sessionId = existing.identity.sessionId,
-                    key = existing.key,
-                    deviceId = existing.identity.deviceId,
-                    answers = answers,
-                    persona = existing.persona?.value,
-                ),
-            )
+            // The member's own signed roster Welcome (#4123), naming the Hello the burst answers, as
+            // the intro does, so a joiner can drop it when it arrives after the joiner has said a newer
+            // Hello (#3615): an earlier burst's view of who is a member may be stale by then. A member
+            // whose copy could not be signed is left out: no other member holds it either, and its own
+            // admission is being refused.
+            val signed = signedRosterWelcome(existing.id) ?: continue
+            val existingWelcome = AdmitMessage.encode(signed.copy(roomId = null, answers = answers))
             runCatchingCancellable { seam.sendTo(member.id, existingWelcome) }
         }
 
@@ -3778,6 +3830,13 @@ internal class SeamRoom(
             PassIssue.Withheld -> Unit
         }
     }
+
+    /**
+     * **Host only; outside [lock].** [peerId]'s signed roster `Welcome` ([signedRosterWelcomes]), once
+     * signed; `null` when it could not be signed, or [peerId] is no longer a member.
+     */
+    private suspend fun signedRosterWelcome(peerId: PeerId): AdmitMessage.Welcome? =
+        lock.withLock { signedRosterWelcomes[peerId] }?.await()
 
     /**
      * A joiner's version-2 `Welcome` could not be signed once its seat was decided
@@ -4694,6 +4753,47 @@ internal class SeamRoom(
                 val persona = verdict.hostPersona
                 if (persona != null) provenHostPersonas[sender] = persona else provenHostPersonas.remove(sender)
                 true
+            }
+        }
+    }
+
+    /**
+     * **Joiner only.** Whether [welcome] from [sender] may go on to [handleWelcome]: always, except a
+     * `Welcome` naming another member — a roster copy, or a bootstrap `Welcome` of a burst — which
+     * must pass [KeyAdmission.checkRosterEntry] (#4123). That means the host's signature, by the key
+     * [sender]'s challenge proved and for the room that challenge named, over every field this room
+     * writes into the member's roster entry. So a `Welcome` forged under the host's peer id adds no
+     * one, in either shape: the burst's nonce travels in the clear in the joiner's Hello.
+     *
+     * Before this room answered a challenge from [sender] it knows no host key to check against, and
+     * the `Welcome` is dropped, as [acceptWelcome] drops any `Welcome` from such a sender. That is no
+     * loss: a host sends a member no `Welcome` naming another member until it has seated it, and it
+     * seats it only on a proof that answered its challenge.
+     *
+     * A refused `Welcome` is logged and dropped, never answered, and ends nothing; a check that cannot
+     * run here is logged and treated the same way. Runs outside [lock], since the check suspends, and
+     * inline on the frame loop, as [checkDirectWelcome] does, so a `Farewell` behind the copy cannot
+     * overtake it.
+     */
+    private suspend fun checkRosterWelcome(sender: PeerId, welcome: AdmitMessage.Welcome): Boolean {
+        if (welcome.assignedPeerId == selfId.value || welcome.assignedPeerId == sender.value) return true
+        val challenge = lock.withLock { answeredChallenges[sender]?.challenge }
+        if (challenge == null) {
+            logger.info { "room.roster.refused from=${sender.value} names=${welcome.assignedPeerId}: no challenge from it was answered" }
+            return false
+        }
+        val verdict = try {
+            KeyAdmission.checkRosterEntry(welcome, challenge, device.scheme)
+        } catch (failure: Throwable) {
+            currentCoroutineContext().ensureActive()
+            logger.warn(failure) { "room.roster.check-failed from=${sender.value} names=${welcome.assignedPeerId}" }
+            return false
+        }
+        return when (verdict) {
+            KeyAdmission.RosterVerdict.Accepted -> true
+            is KeyAdmission.RosterVerdict.Refused -> {
+                logger.info { "room.roster.refused from=${sender.value} names=${welcome.assignedPeerId}: ${verdict.reason}" }
+                false
             }
         }
     }
@@ -6396,9 +6496,13 @@ internal class SeamRoom(
     /** What an admit lane queues: a frame to send, or a [flush]'s marker. */
     private sealed interface AdmitLaneItem
 
-    /** One queued admit fan-out for one recipient: a frame encoded once for the whole fan-out. */
+    /**
+     * One queued admit fan-out for one recipient: a frame encoded once for the whole fan-out. [frame]
+     * gives it, suspending until a roster `Welcome` is signed (#4123), or `null` when it could not be,
+     * and the frame is then dropped. It holds the item's place in the lane either way.
+     */
     private class AdmitFanOut(
-        val bytes: ByteArray,
+        val frame: suspend () -> ByteArray?,
         /** [AdmitMessage] subclass name, carried purely so a dropped frame is nameable in the log. */
         val label: String,
     ) : AdmitLaneItem
@@ -6533,6 +6637,16 @@ internal class SeamRoom(
      * with that gate still never sees an exception.
      */
     private fun fanOutToOtherMembers(subject: PeerId, message: AdmitMessage) {
+        val bytes = AdmitMessage.encode(message)
+        enqueueFanOut(subject, { bytes }, label = message::class.simpleName ?: "AdmitMessage")
+    }
+
+    /**
+     * [fanOutToOtherMembers] for a [frame] that may not exist yet: a roster `Welcome` waiting on its
+     * signature (#4123). Enqueued now, in the caller's section, so its place on every lane is the
+     * caller's; [runAdmitFanOutWriter] waits for the frame in that place.
+     */
+    private fun enqueueFanOut(subject: PeerId, frame: suspend () -> ByteArray?, label: String) {
         val lanes = lock.withLock {
             if (closed) return
             admittedById.keys
@@ -6540,10 +6654,8 @@ internal class SeamRoom(
                 .mapNotNull { peer -> admitLaneFor(peer)?.let { peer to it } }
         }
         if (lanes.isEmpty()) return
-        val label = message::class.simpleName ?: "AdmitMessage"
-        val bytes = AdmitMessage.encode(message)
         lanes.forEach { (recipient, queue) ->
-            val queued = queue.trySend(AdmitFanOut(bytes = bytes, label = label)).isSuccess
+            val queued = queue.trySend(AdmitFanOut(frame = frame, label = label)).isSuccess
             if (!queued) {
                 // The lane is UNLIMITED, so the only way `trySend` fails is a closed or cancelled
                 // channel: the room went terminal, or this recipient left the roster, between the
@@ -6632,11 +6744,20 @@ internal class SeamRoom(
                 is AdmitFanOut -> item
             }
             try {
-                val accepted = withTimeoutOrNull(fanOutSendBudget) {
-                    seam.sendTo(recipient, fanOut.bytes)
-                } != null
-                if (!accepted) {
-                    logger.debug {
+                // The wait for a roster Welcome's signature shares the send's budget (#4123): a
+                // signer that never answers must not hold this lane any longer than a wedged link.
+                val sent = withTimeoutOrNull(fanOutSendBudget) {
+                    val bytes = fanOut.frame() ?: return@withTimeoutOrNull false
+                    seam.sendTo(recipient, bytes)
+                    true
+                }
+                when (sent) {
+                    true -> Unit
+                    false -> logger.debug {
+                        "room.fanout.drop self=${selfId.value} to=${recipient.value} " +
+                            "message=${fanOut.label} reason=unsigned"
+                    }
+                    null -> logger.debug {
                         "room.fanout.drop self=${selfId.value} to=${recipient.value} " +
                             "message=${fanOut.label} reason=send-budget-exceeded " +
                             "budget=$fanOutSendBudget"
@@ -7074,6 +7195,8 @@ internal class SeamRoom(
         // its device's return is announced under this id, and is let in on that pass even if it never
         // arrived. A takeover is not a departure: the device holds the seat still.
         val membership = memberships.remove(peerId)
+        // Dropped with the member, never cancelled: a burst may be awaiting it (#4123).
+        signedRosterWelcomes.remove(peerId)
         val lastPass = membership?.lastPass
         if (lastPass != null && reason !is LeaveReason.Superseded) {
             checkNotNull(departedMembers) { "only a host signs a pass" }.record(holderOf(leaving.key, leaving.persona), peerId, lastPass, clock().toEpochMilliseconds())
@@ -7545,6 +7668,7 @@ internal class SeamRoom(
             windowOpenedEpisodeMs.clear()
             // With the members it belongs to, keeping `memberships.keys == admittedById.keys`.
             memberships.clear()
+            signedRosterWelcomes.clear()
             grantRenewals.values.forEach { it.cancel() }
             grantRenewals.clear()
             supersededIds.clear()

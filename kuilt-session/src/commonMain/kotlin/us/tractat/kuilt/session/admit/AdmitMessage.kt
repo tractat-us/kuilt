@@ -52,7 +52,9 @@ import us.tractat.kuilt.identity.Challenge as ChallengeStatement
  * Host   → Joiner : Welcome(…, answers = joinerNonce, membership)   or   Reject(code, answers = joinerNonce)
  * Host   → Joiner : Welcome(member…, answers = joinerNonce) …, Welcome(host, answers = joinerNonce)
  * ```
- * A roster copy to the other members names no Hello.
+ * A roster copy to the other members names no Hello. Since v18 (#4123) it, and every bootstrap
+ * Welcome naming another member, carries the host's signature over the entry it names
+ * ([Welcome.rosterEntry]), which every member checks before it adds the entry.
  */
 @Serializable
 @OptIn(ExperimentalSerializationApi::class)
@@ -172,14 +174,16 @@ public sealed interface AdmitMessage {
      * [key] — the device key of the member [assignedPeerId] names (v3, #3210), on all four shapes:
      *   the direct Welcome and its roster copy carry the joiner's key from its [Hello]; a bootstrap
      *   Welcome carries an existing member's key as the host recorded it; the host intro carries the
-     *   host's own key. Every one is the host's assertion. **Required on the wire**, unlike
+     *   host's own key. Every one is the host's assertion, and since v18 (#4123) the host signs it on
+     *   the roster copy and the bootstrap Welcome ([rosterEntry]). **Required on the wire**, unlike
      *   [Hello.key]: a v2 host, the only sender of a keyless Welcome, refuses a v3 Hello before it
      *   admits anyone, so a v3 joiner never receives one.
      * [returnKind] — set on the direct Welcome when the host restored a seat it was holding rather
      *   than admitting a new member (v5, #3212): under the same peer id, or, taking over a
      *   partitioned seat of the same key, under a new one (v6, #3213). [ReturnKind.Returning] (v9,
      *   #3222) marks a device let back in on its pass, and rides the roster copy as well, so every
-     *   member hears it. `null` is an ordinary admission. It describes the host's decision; a joiner reads a restore from [membership]
+     *   member hears it. Since v18 it rides every later bootstrap Welcome naming that member too, as
+     *   its [rosterEntry] signs it, and a joiner reads it only on a roster copy. `null` is an ordinary admission. It describes the host's decision; a joiner reads a restore from [membership]
      *   instead, since only that names *which* membership came back.
      * [answers] — the [Hello.joinerNonce] of the Hello this Welcome answers (v7, #3215), on the direct
      *   Welcome, the bootstrap Welcomes and the host intro; never on a roster copy. A joiner takes a
@@ -205,7 +209,8 @@ public sealed interface AdmitMessage {
      * [previousPeerId] — on a Welcome marked [ReturnKind.Returning] (v9, #3222), the direct one and its
      *   roster copy: the peer id this device last held a seat under in this room, while the host
      *   still remembers it. `null` when it does not: the host restarted since, or the last pass it
-     *   gave that membership has run out. `null` on every other Welcome.
+     *   gave that membership has run out. Since v18 also on a bootstrap Welcome naming such a member,
+     *   as its [rosterEntry] signs it. `null` on every other Welcome.
      * [persona] — the [us.tractat.kuilt.identity.PersonaId] value of the persona the member this
      *   Welcome names was admitted as (v11, personas Task 5.2), on the direct Welcome, its roster copy
      *   and the bootstrap Welcome naming that member: the host checked the member's [Proof] showed its
@@ -232,6 +237,17 @@ public sealed interface AdmitMessage {
      *   over 256 KiB unread, and reads none of it unless [hostWelcome] verified first. The host sends
      *   it only once the joiner's own proof has verified, so a `Hello` never gets a graph back. Empty
      *   everywhere else. Compared by content, element by element.
+     * [rosterEntry] — the wire form of a signed `us.tractat.kuilt.identity.HostRosterEntry` (v18,
+     *   #4123), on the roster copy and on every bootstrap Welcome: the host's signature, with the key
+     *   that signed its challenge, over the room and everything a member writes into its roster entry
+     *   for [assignedPeerId] — [key], [persona], [displayName], [sessionId], [deviceId], and the
+     *   [ReturnKind.Returning] mark with its [previousPeerId]. A member refuses a Welcome naming
+     *   another member without a good one, or whose fields are not the ones signed, so a frame forged
+     *   under the host's peer id cannot add a roster entry. The host signs each member's entry once,
+     *   when it seats the member, and sends that entry on every Welcome naming the member after it, so
+     *   a later joiner's bootstrap Welcome carries the mark the member was seated with. `null` on the
+     *   direct Welcome and the host intro, whose member the joiner checks another way. Opaque here.
+     *   Compared by content.
      */
     @Serializable
     @SerialName("welcome")
@@ -250,6 +266,7 @@ public sealed interface AdmitMessage {
         val persona: String? = null,
         val hostWelcome: ByteArray? = null,
         val hostPersonaStatements: List<ByteArray> = emptyList(),
+        val rosterEntry: ByteArray? = null,
     ) : AdmitMessage {
         init {
             require(answers == null || answers.size == Hello.JOINER_NONCE_SIZE) {
@@ -277,7 +294,8 @@ public sealed interface AdmitMessage {
                 persona == other.persona &&
                 hostWelcome.contentEquals(other.hostWelcome) &&
                 hostPersonaStatements.size == other.hostPersonaStatements.size &&
-                hostPersonaStatements.indices.all { hostPersonaStatements[it].contentEquals(other.hostPersonaStatements[it]) }
+                hostPersonaStatements.indices.all { hostPersonaStatements[it].contentEquals(other.hostPersonaStatements[it]) } &&
+                rosterEntry.contentEquals(other.rosterEntry)
 
         override fun hashCode(): Int {
             var result = assignedPeerId.hashCode()
@@ -293,6 +311,7 @@ public sealed interface AdmitMessage {
             result = 31 * result + (previousPeerId?.hashCode() ?: 0)
             result = 31 * result + (persona?.hashCode() ?: 0)
             result = 31 * result + hostWelcome.contentHashCode()
+            result = 31 * result + rosterEntry.contentHashCode()
             return hostPersonaStatements.fold(result) { hash, wire -> 31 * hash + wire.contentHashCode() }
         }
     }

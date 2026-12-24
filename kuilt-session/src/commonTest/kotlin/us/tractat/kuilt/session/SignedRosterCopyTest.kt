@@ -14,6 +14,7 @@ import us.tractat.kuilt.identity.HostWelcome
 import us.tractat.kuilt.identity.test.fakeDeviceKey
 import us.tractat.kuilt.identity.test.fakeKeyStore
 import us.tractat.kuilt.session.admit.AdmitMessage
+import us.tractat.kuilt.session.admit.ReturnKind
 import us.tractat.kuilt.session.partition.RoomId
 import us.tractat.kuilt.test.FakeSeam
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
@@ -56,8 +57,11 @@ class SignedRosterCopyTest {
         fun names(peer: PeerId): Boolean = room.roster.value.any { it.id == peer }
     }
 
+    /** What [admitted] leaves: the rig, the challenge the joiner answered, and the signed welcome that admitted it. */
+    private class Admitted(val s: Scripted, val challenge: Challenge, val hostWelcome: ByteArray)
+
     /** A joiner the scripted host admitted: challenged, welcomed under a signed `Welcome`, then the intro. */
-    private suspend fun TestScope.admitted(): Pair<Scripted, Challenge> {
+    private suspend fun TestScope.admitted(): Admitted {
         val fake = FakeSeam(selfId = bob, initialPeers = setOf(bob, hostId))
         val room = SeamRoomFactory(
             loom = InMemoryLoom(),
@@ -90,7 +94,7 @@ class SignedRosterCopyTest {
         )
         s.from(hostId, AdmitMessage.Welcome(hostId.value, "Host", hostId.value, hostDevice.id, answers = answers))
         assertTrue(s.names(hostId), "rig: the joiner was admitted and holds its host")
-        return s to challenge
+        return Admitted(s, challenge, signed)
     }
 
     /** The roster copy a forger writes for [peer]: the shape a host fans out, with nothing signed. */
@@ -108,7 +112,7 @@ class SignedRosterCopyTest {
      */
     @Test
     fun aForgedRosterCopyUnderTheHostsIdIsIgnored() = runTest(timeout = TEST_WEDGE_BACKSTOP) {
-        val (s, _) = admitted()
+        val s = admitted().s
         val before = s.room.roster.value
         s.from(hostId, forgedCopy(mallory))
         assertAll(
@@ -124,8 +128,9 @@ class SignedRosterCopyTest {
      */
     @Test
     fun aForgedBurstWelcomeUnderTheHostsIdIsIgnored() = runTest(timeout = TEST_WEDGE_BACKSTOP) {
-        val (s, challenge) = admitted()
-        s.from(hostId, forgedCopy(mallory).copy(roomId = null, answers = challenge.joinerNonce))
+        val admitted = admitted()
+        val s = admitted.s
+        s.from(hostId, forgedCopy(mallory).copy(roomId = null, answers = admitted.challenge.joinerNonce))
         assertTrue(!s.names(mallory), "the forged entry is not on the roster: ${s.room.roster.value.map { it.id.value }}")
         s.room.leave()
     }
@@ -136,13 +141,62 @@ class SignedRosterCopyTest {
      */
     @Test
     fun aRosterCopyFromANonHostPeerIsIgnored() = runTest(timeout = TEST_WEDGE_BACKSTOP) {
-        val (s, _) = admitted()
+        val s = admitted().s
         s.from(mallory, forgedCopy(mallory))
         assertTrue(!s.names(mallory), "the entry is not on the roster: ${s.room.roster.value.map { it.id.value }}")
         s.room.leave()
     }
 
+    /**
+     * Each forgery the entry's signature is there to stop, sent under the host's peer id to its own
+     * admitted joiner, adds nobody. Every row carries a real entry the host signed, or one signed as it
+     * would be by another key, so only the one field named differs from a copy the member takes. The
+     * controls are the host's own copy and its own burst `Welcome`, each taken.
+     */
+    @Test
+    fun aRosterCopyIsTakenOnlyAsTheHostSignedIt() = runTest(timeout = TEST_WEDGE_BACKSTOP) {
+        val admitted = admitted()
+        val s = admitted.s
+        suspend fun taken(peer: PeerId, welcome: AdmitMessage.Welcome): Boolean {
+            s.from(hostId, welcome)
+            return s.names(peer)
+        }
+        // A fresh peer per row, so one row taken cannot make a later row read as taken.
+        suspend fun genuine(peer: String) = forgedCopy(PeerId(peer)).copy(displayName = peer).rosteredBy(hostDevice, roomId.value)
+        val signedEntry = assertNotNull(genuine("carol").rosterEntry)
+
+        val directSignature = taken(mallory, forgedCopy(mallory).copy(rosterEntry = admitted.hostWelcome))
+        val otherRoom = taken(PeerId("m2"), forgedCopy(PeerId("m2")).rosteredBy(hostDevice, "room-2"))
+        val otherRoomBeside = taken(PeerId("m3"), genuine("m3").copy(roomId = "room-2"))
+        val otherKey = taken(PeerId("m4"), forgedCopy(PeerId("m4")).rosteredBy(fakeDeviceKey(9), roomId.value))
+        val movedPeerId = taken(PeerId("m5"), genuine("carol").copy(assignedPeerId = "m5"))
+        val swappedKey = taken(PeerId("m6"), genuine("m6").copy(key = TEST_KEY_B))
+        val renamed = taken(PeerId("m7"), genuine("m7").copy(displayName = "Mallory"))
+        val markedReturning = taken(PeerId("m8"), genuine("m8").copy(returnKind = ReturnKind.Returning, previousPeerId = "bob"))
+        val swappedPersona = taken(PeerId("m9"), genuine("m9").copy(persona = OTHER_PERSONA))
+        val asSigned = taken(PeerId("carol"), genuine("carol"))
+        val burst = taken(PeerId("dave"), genuine("dave").copy(roomId = null, answers = admitted.challenge.joinerNonce))
+        assertAll(
+            { assertTrue(signedEntry.isNotEmpty(), "rig: the genuine copy carries an entry") },
+            { assertTrue(!directSignature, "a direct Welcome's signature is no roster entry") },
+            { assertTrue(!otherRoom, "an entry signed for another room is refused") },
+            { assertTrue(!otherRoomBeside, "and so is one naming another room beside the signed one") },
+            { assertTrue(!otherKey, "an entry another key signed is refused") },
+            { assertTrue(!movedPeerId, "a real entry moved to another peer id is refused") },
+            { assertTrue(!swappedKey, "a real entry with its key swapped is refused") },
+            { assertTrue(!renamed, "a real entry renamed is refused") },
+            { assertTrue(!markedReturning, "a real entry marked returning is refused") },
+            { assertTrue(!swappedPersona, "a real entry with another persona is refused") },
+            { assertTrue(asSigned, "control: the host's own copy is taken") },
+            { assertTrue(burst, "control: the host's own burst Welcome is taken too") },
+        )
+        s.room.leave()
+    }
+
     private companion object {
         const val MEMBERSHIP = "membership-1"
+
+        /** A persona id that parses, and names a persona nobody in this room was admitted as. */
+        const val OTHER_PERSONA = "persona:z29d2S7vB453rNYFdR5Ycwt7y9haRT5fwVwL9zTmBhfV2"
     }
 }

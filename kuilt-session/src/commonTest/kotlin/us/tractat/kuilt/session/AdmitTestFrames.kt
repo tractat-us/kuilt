@@ -12,12 +12,15 @@ import us.tractat.kuilt.identity.AdmissionProof
 import us.tractat.kuilt.identity.Challenge
 import us.tractat.kuilt.identity.DeviceKey
 import us.tractat.kuilt.identity.DidKey
+import us.tractat.kuilt.identity.HostRosterEntry
 import us.tractat.kuilt.identity.HostWelcome
+import us.tractat.kuilt.identity.PersonaId
 import us.tractat.kuilt.identity.test.fakeDeviceKey
 import us.tractat.kuilt.identity.test.fakeDidKey
 import us.tractat.kuilt.session.admit.AdmitMessage
 import us.tractat.kuilt.session.admit.KeyAdmission
 import us.tractat.kuilt.session.admit.ProtocolVersion
+import us.tractat.kuilt.session.admit.ReturnKind
 
 /**
  * `AdmitMessage.encode(Hello("Ada", "s-1", targetRoom = "room-7", protocolVersion = 2))` as hex: the
@@ -142,6 +145,27 @@ internal suspend fun AdmitMessage.Welcome.signedBy(host: DeviceKey, roomId: Stri
         returnKind = KeyAdmission.signedByte(returnKind),
         previousPeerId = previousPeerId,
         grant = grant,
+    ).wire,
+)
+
+/**
+ * This `Welcome` naming another member with the roster entry [host] signs beside it, as a hand-built
+ * host must send a roster copy or a burst's member `Welcome`: since protocol 18 a member takes neither
+ * unsigned (#4123). Signed for [roomId], the room the challenge [host] signed named, and over every
+ * field of this `Welcome` a member writes into its roster, so the member finds each one the one signed.
+ */
+internal suspend fun AdmitMessage.Welcome.rosteredBy(host: DeviceKey, roomId: String): AdmitMessage.Welcome = copy(
+    rosterEntry = HostRosterEntry.sign(
+        host = host,
+        roomId = roomId,
+        peerId = assignedPeerId,
+        memberKey = key,
+        memberPersona = persona?.let { checkNotNull(PersonaId.parse(it)) { "a rostered persona parses" } },
+        displayName = displayName,
+        sessionId = sessionId,
+        deviceId = deviceId,
+        returning = returnKind == ReturnKind.Returning,
+        previousPeerId = previousPeerId,
     ).wire,
 )
 

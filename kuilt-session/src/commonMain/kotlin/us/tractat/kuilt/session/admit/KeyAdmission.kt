@@ -8,6 +8,7 @@ import us.tractat.kuilt.identity.Challenge
 import us.tractat.kuilt.identity.DeviceKey
 import us.tractat.kuilt.identity.DidKey
 import us.tractat.kuilt.identity.EchoedTarget
+import us.tractat.kuilt.identity.HostRosterEntry
 import us.tractat.kuilt.identity.HostWelcome
 import us.tractat.kuilt.identity.IdentityInternalApi
 import us.tractat.kuilt.identity.Inception
@@ -493,6 +494,57 @@ internal object KeyAdmission {
             is PersonaJudgement.Unproven, PersonaJudgement.AsDevice ->
                 WelcomeVerdict.Refused("its host statements do not hold the challenge key valid for ${hostPersona.value}")
         }
+    }
+
+    /**
+     * A member's check of [welcome], a roster copy or bootstrap `Welcome` naming another member of the
+     * room (#4123), against [challenge], the challenge from its host this member answered: the key
+     * the host proved, and the room it named.
+     *
+     * The `Welcome` must carry a [HostRosterEntry] that decodes, names that host key and that room, is
+     * signed by that key, and signs every field the member writes into its roster entry: the peer id
+     * the `Welcome` names, its key, persona, display name, session id and device id, and the
+     * [ReturnKind.Returning] mark with its previous peer id. The room the `Welcome` names beside it
+     * must be the signed one, or none, as a bootstrap `Welcome` names none. A direct `Welcome`'s
+     * signature carried as the entry does not decode as one, so it is refused like any other.
+     *
+     * A refused `Welcome` adds nobody and ends nothing: anyone who can put a frame on the link under the
+     * host's peer id could send one.
+     *
+     * It names no time, so an entry the host signed while a member was seated can be shown again after
+     * that member has left; this check does not tell the two apart.
+     *
+     * @throws IllegalStateException when [scheme] cannot run on this platform at all.
+     */
+    suspend fun checkRosterEntry(welcome: AdmitMessage.Welcome, challenge: Challenge, scheme: KeyScheme): RosterVerdict {
+        val wire = welcome.rosterEntry ?: return RosterVerdict.Refused("it is unsigned")
+        val entry = HostRosterEntry.decode(wire) ?: return RosterVerdict.Refused("its signed entry does not decode")
+        val fault = when {
+            entry.hostKey != challenge.hostKey -> "it names another host key than the challenge"
+            entry.roomId != challenge.roomId -> "it names another room than the challenge"
+            welcome.roomId != null && welcome.roomId != entry.roomId -> "its room is not the one it signs"
+            welcome.assignedPeerId != entry.peerId -> "its peer id is not the one it signs"
+            welcome.key != entry.memberKey -> "its key is not the one it signs"
+            welcome.persona != entry.memberPersona?.value -> "its persona is not the one it signs"
+            welcome.displayName != entry.displayName -> "its display name is not the one it signs"
+            welcome.sessionId != entry.sessionId -> "its session id is not the one it signs"
+            welcome.deviceId != entry.deviceId -> "its device id is not the one it signs"
+            welcome.returnKind != ReturnKind.Returning.takeIf { entry.returning } -> "its return mark is not the one it signs"
+            welcome.previousPeerId != entry.previousPeerId -> "its previous peer id is not the one it signs"
+            else -> null
+        }
+        if (fault != null) return RosterVerdict.Refused(fault)
+        if (!entry.isSignedByHost(scheme)) return RosterVerdict.Refused("the host key did not sign it")
+        return RosterVerdict.Accepted
+    }
+
+    /** What [checkRosterEntry] made of a `Welcome` naming another member. */
+    internal sealed interface RosterVerdict {
+        /** Signed by the host, over the fields the `Welcome` carries. */
+        data object Accepted : RosterVerdict
+
+        /** Not an entry to add, for [reason]: the member drops it. */
+        class Refused(val reason: String) : RosterVerdict
     }
 
     /**

@@ -78,8 +78,10 @@ class RoomLifecycleFlapTest {
         val hostRoom = device(0).host(Pattern("host"), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), fakePersonaCache()))
         val joinerRoom = device(1).join(InMemoryTag("joiner"))
 
-        // Both rooms reach a non-empty roster (admit handshake completed).
+        // Both rooms reach a non-empty roster (admit handshake completed). The joiner's is the one
+        // that says its Welcome arrived: the host sends it after the roster changes (#4123).
         hostRoom.roster.first { it.isNotEmpty() }
+        joinerRoom.roster.first { it.isNotEmpty() }
 
         // Flap the host's underlying seam (links[0] is the host seam).
         loom.links[0].blip(weavingFor = 150.milliseconds)
@@ -185,6 +187,8 @@ class RoomLifecycleFlapTest {
         ).also { it.start() }
 
         hostRoom.roster.first { it.isNotEmpty() }
+        // The joiner's Welcome is sent after the host's roster changes (#4123): wait for it to land.
+        joinerRoom.roster.first { it.isNotEmpty() }
 
         // Collect HostLost asynchronously before dropping so the event is not missed.
         val hostLostDeferred = async {

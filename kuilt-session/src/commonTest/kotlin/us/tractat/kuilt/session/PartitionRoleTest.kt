@@ -260,6 +260,8 @@ class PartitionRoleTest {
         ).also { it.start() }
 
         hostRoom.roster.first { it.size == 1 }
+        // The joiner's Welcome is sent after the host's roster changes (#4123): wait for it to land.
+        joinerRoom.roster.first { it.isNotEmpty() }
         val joinerPeerId = hostRoom.roster.value.first().id
 
         // Partition: joiner's link drops all frames → host detector reports PeerUnresponsive.
@@ -328,7 +330,7 @@ class PartitionRoleTest {
             admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), fakePersonaCache()),
         ).also { it.start() }
 
-        SeamRoom(
+        val joinerRoom = SeamRoom(
             seam = loom.join(InMemoryTag("Bob")),
             role = SessionRole.Joiner,
             memberName = "Bob",
@@ -339,6 +341,8 @@ class PartitionRoleTest {
         ).also { it.start() }
 
         hostRoom.roster.first { it.size == 1 }
+        // The joiner's Welcome is sent after the host's roster changes (#4123): wait for it to land.
+        joinerRoom.roster.first { it.isNotEmpty() }
 
         // Verify initial liveness is Connected.
         assertEquals(Liveness.Connected, hostRoom.roster.value.first().liveness)

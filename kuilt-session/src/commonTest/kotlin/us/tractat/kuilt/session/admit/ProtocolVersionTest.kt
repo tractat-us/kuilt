@@ -55,24 +55,27 @@ import kotlin.test.assertTrue
  * (Decided 30), and the minimum moves up with it: a v16 joiner would still answer a version-1
  * challenge, so it is refused, as every older one is.
  *
+ * v18 (#4123) has the host sign every roster entry it tells a member of, and every member check it.
+ * A v17 member would take a forged one, so it is refused.
+ *
  * A version-less peer predates #1569 and stays locked out, as it has been since v2 (#1994).
  */
 class ProtocolVersionTest {
 
     @Test
-    fun `the version line is 17 and admits only 17`() {
+    fun `the version line is 18 and admits only 18`() {
         assertAll(
-            { assertEquals(17, ProtocolVersion.CURRENT) },
-            { assertEquals(17, ProtocolVersion.MIN_SUPPORTED) },
-            { assertEquals(17, ProtocolVersion.MAX_SUPPORTED) },
+            { assertEquals(18, ProtocolVersion.CURRENT) },
+            { assertEquals(18, ProtocolVersion.MIN_SUPPORTED) },
+            { assertEquals(18, ProtocolVersion.MAX_SUPPORTED) },
         )
     }
 
     @Test
-    fun `only version 17 is admitted`() {
+    fun `only version 18 is admitted`() {
         assertAll(
             // Positive control: a gate that refused everything would satisfy the negatives.
-            { assertTrue(ProtocolVersion.isSupported(17)) },
+            { assertTrue(ProtocolVersion.isSupported(18)) },
             { assertFalse(ProtocolVersion.isSupported(null)) },
             { assertFalse(ProtocolVersion.isSupported(1)) },
             { assertFalse(ProtocolVersion.isSupported(2), "a v2 peer sends no device key") },
@@ -90,7 +93,8 @@ class ProtocolVersionTest {
             { assertFalse(ProtocolVersion.isSupported(14)) },
             { assertFalse(ProtocolVersion.isSupported(15)) },
             { assertFalse(ProtocolVersion.isSupported(16), "a v16 peer still answers a version-1 challenge") },
-            { assertFalse(ProtocolVersion.isSupported(18)) },
+            { assertFalse(ProtocolVersion.isSupported(17), "a v17 peer checks no roster entry") },
+            { assertFalse(ProtocolVersion.isSupported(19)) },
         )
     }
 }

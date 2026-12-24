@@ -27,6 +27,7 @@ import us.tractat.kuilt.identity.test.fakePersonaCache
 import us.tractat.kuilt.liveness.HeartbeatConfig
 import us.tractat.kuilt.liveness.HeartbeatPartitionDetector
 import us.tractat.kuilt.session.ActAs
+import us.tractat.kuilt.session.rosteredBy
 import us.tractat.kuilt.session.signedBy
 import us.tractat.kuilt.session.AdmissionFailure
 import us.tractat.kuilt.session.AdmitTap
@@ -139,8 +140,9 @@ class ReHelloReconnectTest {
         }
 
         /**
-         * The host's Welcome naming [peer] to this joiner, never its membership. An admission burst's
-         * names the Hello the burst [answers]; a roster fan-out copy names none.
+         * The host's Welcome naming [peer] to this joiner, never its membership, signed as a roster
+         * entry (#4123). An admission burst's names the Hello the burst [answers]; a roster fan-out
+         * copy names none.
          */
         suspend fun rosterWelcome(peer: PeerId, answers: ByteArray? = null) {
             fromHost(
@@ -150,7 +152,7 @@ class ReHelloReconnectTest {
                     sessionId = "session-${peer.value}",
                     key = fakeDidKey(KEY_INDEX.getValue(peer)),
                     answers = answers,
-                ),
+                ).rosteredBy(hostDevice, roomId.value),
             )
         }
 
