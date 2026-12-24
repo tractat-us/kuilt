@@ -28,7 +28,7 @@ import kotlin.time.Duration.Companion.seconds
  * suspended phone looks like until iOS reclaims its socket.
  *
  * **Red by design until #4368's fix lands, so `@Ignore`d.** On `main` (f4deff3028, a 16-core Mac), without the
- * `@Ignore`, it fails four of its five assertions after about 32 s. Remove the `@Ignore` in the PR that fixes
+ * `@Ignore`, it fails four of its five assertions after 30 s, and the rig check holds. Remove the `@Ignore` in the PR that fixes
  * it: this is that PR's positive control.
  *
  * What it asks of a fix: A's broadcasts and B's frames are not held up for long, **and A drops C from `peers`,
