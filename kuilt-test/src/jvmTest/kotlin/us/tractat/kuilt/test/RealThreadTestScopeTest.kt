@@ -10,6 +10,9 @@ import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.test.runTest
 import java.util.concurrent.Executors
 import kotlin.coroutines.ContinuationInterceptor
@@ -171,6 +174,36 @@ class RealThreadTestScopeTest {
             { assertSame(body, thrown, "the body's failure is what the test reports") },
             { assertSame(boom, thrown?.suppressedExceptions?.singleOrNull()?.cause, "with the escape on it, once") },
             { assertTrue(a.job.isCancelled && quiet.job.isCancelled, "both scopes were cancelled") },
+        )
+    }
+
+    /**
+     * The shape that matters in a hub test: a coroutine on the scope throws, so the test times out.
+     * The `TimeoutCancellationException` that leaves `runTest` is a copy made at a coroutine boundary,
+     * so the escape has to be on the original, its cause, to reach the report.
+     */
+    @Test
+    fun aTimeoutThatLeavesRunTestCarriesTheEscapeInItsCauseChain() = onAPool { pool ->
+        val boom = IllegalStateException("the accept loop threw")
+        val scope = RealThreadTestScope(pool)
+        val thrown = thrownBy {
+            runTest {
+                closingAll(scope) {
+                    scope.launch { throw boom }.join()
+                    withTimeout(10) { awaitCancellation() }
+                }
+            }
+        }
+        val chain = generateSequence(thrown) { it.cause }.toList()
+        assertAll(
+            { assertIs<TimeoutCancellationException>(thrown, "rig: the test timed out") },
+            {
+                assertSame(
+                    boom,
+                    chain.flatMap { it.suppressedExceptions }.singleOrNull()?.cause,
+                    "the escape rides once on the timeout's cause chain: $chain",
+                )
+            },
         )
     }
 

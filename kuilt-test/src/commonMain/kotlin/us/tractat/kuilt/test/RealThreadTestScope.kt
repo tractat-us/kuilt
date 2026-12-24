@@ -86,10 +86,16 @@ public class RealThreadTestScope(context: CoroutineContext) : CoroutineScope, Au
      * returned when it is null. After a body that returned this is [close]. After one that failed it
      * throws nothing, and the escapes ride on [failure] as suppressed, so a `finally` can call it
      * without hiding the body's own failure.
+     *
+     * They go on the last throwable in [failure]'s cause chain, which is [failure] itself when it has
+     * no cause. A failure that crosses a coroutine boundary on its way out of the test, such as the
+     * `TimeoutCancellationException` a `withTimeout` throws, is replaced there by a copy whose cause
+     * is the throwable it was copied from. Something suppressed on the copy we caught would be lost,
+     * and on that original it is still printed (#4423).
      */
     public fun closeAfter(failure: Throwable?) {
         job.cancel()
-        if (failure == null) assertNoneEscaped() else escapeError(escaped)?.let(failure::addSuppressed)
+        if (failure == null) assertNoneEscaped() else escapeError(escaped)?.let(rootCause(failure)::addSuppressed)
     }
 }
 
@@ -97,8 +103,9 @@ public class RealThreadTestScope(context: CoroutineContext) : CoroutineScope, Au
  * Runs [block], then cancels every one of [scopes] and reports what their coroutines threw. All are
  * cancelled before any is checked, so one scope's throw cannot leave another running. When [block]
  * returns, the escapes are this call's failure. When it fails, its own failure is what the test
- * reports, and the escapes ride on it as suppressed, as with `use`. A timeout is a failure too, so a
- * test that times out because a coroutine on a scope threw reports that throw with it.
+ * reports, and the escapes ride on it as suppressed, where [RealThreadTestScope.closeAfter] puts
+ * them. A timeout is a failure too, so a test that times out because a coroutine on a scope threw
+ * reports that throw with it.
  */
 public inline fun <R> closingAll(vararg scopes: RealThreadTestScope, block: () -> R): R {
     val result = try {
@@ -111,6 +118,17 @@ public inline fun <R> closingAll(vararg scopes: RealThreadTestScope, block: () -
     scopes.forEach { it.job.cancel() }
     escapeError(scopes.flatMap { it.escaped })?.let { throw it }
     return result
+}
+
+/** The last throwable in [failure]'s cause chain, stopping at a throwable seen before. */
+private fun rootCause(failure: Throwable): Throwable {
+    val seen = mutableSetOf(failure)
+    var root = failure
+    while (true) {
+        val next = root.cause ?: return root
+        if (!seen.add(next)) return root
+        root = next
+    }
 }
 
 /** The error that reports [failures], or null when there are none: the first is its cause, the rest suppressed. */
