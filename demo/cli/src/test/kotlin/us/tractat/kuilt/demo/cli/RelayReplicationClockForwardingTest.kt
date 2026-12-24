@@ -3,9 +3,7 @@ package us.tractat.kuilt.demo.cli
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.cio.CIO
 import io.ktor.client.plugins.websocket.WebSockets
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers // ALLOW-realDispatcher: the relay is a REAL Netty WebSocket hub — real sockets need a real dispatcher
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
@@ -16,6 +14,7 @@ import us.tractat.kuilt.demo.RelaySpokeLoom
 import us.tractat.kuilt.demo.StitchClock
 import us.tractat.kuilt.demo.relay.PatchworkRelay
 import us.tractat.kuilt.quilter.MonotonicMillis
+import us.tractat.kuilt.test.RealThreadTestScope
 import us.tractat.kuilt.websocket.WebSocketAdvertisement
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.random.Random
@@ -56,7 +55,7 @@ class RelayReplicationClockForwardingTest {
 
     @Test
     fun theRelaysReplicatorReadsTheInjectedClockAndRandom() = runBlocking {
-        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val scope = RealThreadTestScope(Dispatchers.Default)
         val httpClient = HttpClient(CIO) { install(WebSockets) }
         val clock = CountingClock()
         val random = CountingRandom()
@@ -78,6 +77,7 @@ class RelayReplicationClockForwardingTest {
 
             awaitCondition("the relay's replicator reads the injected clock") { clock.reads > 0 }
             awaitCondition("the relay's replicator draws from the injected random") { random.draws > 0 }
+            scope.assertNoneEscaped()
         } finally {
             relay.close()
             httpClient.close()
