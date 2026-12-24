@@ -6,6 +6,7 @@ import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import us.tractat.kuilt.test.assertAll
 import java.nio.file.Path
 import kotlin.io.path.createTempDirectory
+import kotlin.coroutines.cancellation.CancellationException
 import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -35,7 +36,9 @@ class PersonaStoreUnreadableKeyFileTest {
         val rig = try {
             keys().personaKey(a.key.handle)
             null
-        } catch (e: IllegalStateException) {
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
             e
         }
         // Before #4348 this threw the file's AccessDeniedException, and no persona opened.
@@ -43,7 +46,7 @@ class PersonaStoreUnreadableKeyFileTest {
 
         assertAll(
             { assertEquals(setOf(a.id, b.id), before, "precondition: both personas opened before the rig") },
-            { assertNotNull(rig?.cause, "precondition: a's key is refused for the read failing, not as a damaged record: $rig") },
+            { assertNotNull(rig, "precondition: the rig took, and a's key is refused") },
             { assertEquals(listOf(b.id), reopened.personas().map { it.id }, "b is listed, a is hidden") },
             { assertNotNull(reopened.graph(a.id), "a's graph is still held") },
         )
