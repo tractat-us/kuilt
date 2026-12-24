@@ -14,6 +14,7 @@ import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
 import java.util.concurrent.Executors
 import kotlin.coroutines.ContinuationInterceptor
 import kotlin.test.Test
@@ -188,9 +189,12 @@ class RealThreadTestScopeTest {
         val scope = RealThreadTestScope(pool)
         val thrown = thrownBy {
             runTest {
-                closingAll(scope) {
-                    scope.launch { throw boom }.join()
-                    withTimeout(10) { awaitCancellation() }
+                // A second boundary, as Ktor's testApplication has: it is where the copy is made again.
+                withContext(pool) {
+                    closingAll(scope) {
+                        scope.launch { throw boom }.join()
+                        withTimeout(10) { awaitCancellation() }
+                    }
                 }
             }
         }
