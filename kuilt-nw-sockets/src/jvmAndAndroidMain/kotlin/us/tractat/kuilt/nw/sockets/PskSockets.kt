@@ -1,5 +1,7 @@
 package us.tractat.kuilt.nw.sockets
 
+import io.github.oshai.kotlinlogging.KotlinLogging
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancelChildren
@@ -28,6 +30,8 @@ import kotlin.time.Duration.Companion.seconds
 private val ACCEPT_RETRY_DELAY = 100.milliseconds
 
 private const val HANDSHAKE_READ_BYTES = 4 * 1024
+
+private val log = KotlinLogging.logger("us.tractat.kuilt.nw.sockets.PskSockets")
 
 /**
  * Opens encrypted links to peers that hold the same key, over TCP. The other end can be this class or
@@ -205,12 +209,23 @@ internal class PskSockets(
         onAccepted: (PskSocketLink) -> Unit,
         onRefused: (PskSocketException) -> Unit,
     ) {
+        // Taken now: a failed handshake closes the socket, and a closed socket names neither end.
+        val peer = socket.peerEnd
+        val serverPort = socket.ownEnd?.port
+        var tls: PskTls? = null
         val link = try {
             establish(socket) {
                 socket.sendSmallFramesAtOnce()
-                PskTls.server(crypto, material)
+                PskTls.server(crypto, material).also { tls = it }
             }
+        } catch (cancelled: CancellationException) {
+            // The peer finishes first, so it may hold a link this end has just thrown away. Say so, or it reads as a lost byte.
+            if (tls?.isHandshakeDone == true) log.debug { "nw.sockets.admit-cancelled-after-handshake peer=$peer serverPort=$serverPort" }
+            throw cancelled
         } catch (failure: PskSocketException) {
+            if (tls?.isHandshakeDone == true) {
+                log.debug(failure) { "nw.sockets.admit-refused-after-handshake peer=$peer serverPort=$serverPort" }
+            }
             return onRefused(failure)
         }
         try {
