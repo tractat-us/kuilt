@@ -901,6 +901,9 @@ private const val MEMBERSHIP_ID_BYTES = 16
  */
 private const val MAX_PRESENTED_PASSES = 8
 
+/** Why a joiner drops a roster entry its host's first `Welcome` refuted (#4123). */
+private const val REFUTED_ENTRY = "roster-entry-refuted: signed by a key the host's Welcome did not prove"
+
 /**
  * Buffer depth of [Room.incoming] — how far behind a subscriber of that one shared stream may fall
  * before [SeamRoom] drops what it cannot hand over.
@@ -1835,6 +1838,17 @@ internal class SeamRoom(
      * checked moves it. Guarded by [lock].
      */
     private val welcomedChallenges = mutableMapOf<PeerId, Challenge>()
+
+    /**
+     * **Joiner only.** The roster entries taken from each sender before this joiner took any direct
+     * `Welcome` from it, each with the challenge it was checked against then ([checkRosterWelcome]).
+     * When that `Welcome` comes, every entry checked under another host key or room than its exchange
+     * named is dropped ([refuteProvisionalEntries]): it was checked against a challenge anyone could
+     * have signed, and the host's own exchange says it was not the host's. Emptied for a sender then,
+     * and bounded by the roster, since a newer entry for a member replaces its record. Guarded by
+     * [lock].
+     */
+    private val provisionalEntries = mutableMapOf<PeerId, MutableMap<PeerId, Challenge>>()
 
     // ── Reconnect / resume state ───────────────────────────────────────────────
 
@@ -4807,6 +4821,7 @@ internal class SeamRoom(
             logger.warn(failure) { "room.welcome.check-failed from=${sender.value}" }
             return false
         }
+        val refuted = mutableListOf<DetachedMember>()
         return when (verdict) {
             is KeyAdmission.WelcomeVerdict.Refused -> {
                 logger.info { "room.welcome.refused from=${sender.value}: ${verdict.reason}" }
@@ -4819,10 +4834,29 @@ internal class SeamRoom(
                 if (answered.welcomed || answeredChallenges[sender] !== answered) return@withLock false
                 answered.welcomed = true
                 welcomedChallenges[sender] = answered.challenge
+                refuted += refuteProvisionalEntries(sender, answered.challenge)
                 val persona = verdict.hostPersona
                 if (persona != null) provenHostPersonas[sender] = persona else provenHostPersonas.remove(sender)
                 true
-            }
+            }.also { refuted.forEach { it.close() } }
+        }
+    }
+
+    /**
+     * **Joiner only; under [lock].** Drop each entry [sender] gave this joiner before its first direct
+     * `Welcome` that was checked under another host key or room than [welcomed], the challenge of the
+     * exchange that `Welcome` closed (#4123). A forger under the host's peer id can answer the clear
+     * nonce of this joiner's first Hello with a challenge of its own and an entry its key signed,
+     * ahead of the real host's challenge; this is where that entry goes. An honest host's entries were
+     * all checked under its own key and room, so none of them is touched. Returns the inboxes to close
+     * outside [lock].
+     */
+    private fun refuteProvisionalEntries(sender: PeerId, welcomed: Challenge): List<DetachedMember> {
+        val entries = provisionalEntries.remove(sender) ?: return emptyList()
+        return entries.mapNotNull { (member, checked) ->
+            if (checked.hostKey == welcomed.hostKey && checked.roomId == welcomed.roomId) return@mapNotNull null
+            logger.warn { "room.roster.refuted from=${sender.value} names=${member.value}: its entry was signed by a key the host's Welcome did not prove" }
+            detachMember(member, LeaveReason.Error(REFUTED_ENTRY))
         }
     }
 
@@ -4838,8 +4872,12 @@ internal class SeamRoom(
      *
      * Until this room has taken a direct `Welcome` from [sender], the challenge it answered from it
      * stands in: a member seated meanwhile is named down this joiner's fan-out lane, which can run
-     * ahead of the joiner's own burst. A forged challenge then costs this joiner the exchange anyway,
-     * since the direct `Welcome` is checked against the same record. With neither, the `Welcome` is
+     * ahead of the joiner's own burst, and is taken then, in frame order, so a `Farewell` behind it
+     * still finds it. That challenge is anyone's to sign for the nonce the Hello sent in the clear, so
+     * each entry taken on it is kept in [provisionalEntries] and checked again when the `Welcome`
+     * comes: one signed under another key or room than the host's exchange named is dropped then
+     * ([refuteProvisionalEntries]). It shows on [events] as a `Joined` and then a `Left` with
+     * [LeaveReason.Error], before this room is admitted. With no challenge answered, the `Welcome` is
      * dropped. That is no loss: a host sends a member no `Welcome` naming another member until it has
      * seated it, and it seats it only on a proof that answered its challenge.
      *
@@ -4850,7 +4888,8 @@ internal class SeamRoom(
      */
     private suspend fun checkRosterWelcome(sender: PeerId, welcome: AdmitMessage.Welcome): Boolean {
         if (welcome.assignedPeerId == selfId.value || welcome.assignedPeerId == sender.value) return true
-        val challenge = lock.withLock { welcomedChallenges[sender] ?: answeredChallenges[sender]?.challenge }
+        val welcomed = lock.withLock { welcomedChallenges[sender] }
+        val challenge = welcomed ?: lock.withLock { answeredChallenges[sender]?.challenge }
         if (challenge == null) {
             logger.info { "room.roster.refused from=${sender.value} names=${welcome.assignedPeerId}: no challenge from it was answered" }
             return false
@@ -4863,7 +4902,15 @@ internal class SeamRoom(
             return false
         }
         return when (verdict) {
-            KeyAdmission.RosterVerdict.Accepted -> true
+            KeyAdmission.RosterVerdict.Accepted -> {
+                if (welcomed == null) {
+                    lock.withLock {
+                        // Taken on the answered challenge alone: checked again once a Welcome proves the key.
+                        if (welcomedChallenges[sender] == null) provisionalEntries.getOrPut(sender) { mutableMapOf() }[PeerId(welcome.assignedPeerId)] = challenge
+                    }
+                }
+                true
+            }
             is KeyAdmission.RosterVerdict.Refused -> {
                 logger.info { "room.roster.refused from=${sender.value} names=${welcome.assignedPeerId}: ${verdict.reason}" }
                 false
