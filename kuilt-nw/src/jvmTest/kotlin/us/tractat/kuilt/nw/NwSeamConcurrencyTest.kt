@@ -545,7 +545,7 @@ class NwSeamConcurrencyTest {
      * Before #2648 that healed, because the collapse came *after* this window. Moving the collapse ahead
      * of the latch — the ordering fix alone — would make it permanent instead: the collapse runs first,
      * the late `addRemotePeer` resurrects the peer, and nothing runs afterwards to discard it. So this
-     * probe pins `publishPeersLocked`'s `closed` guard specifically, and the ordering test pins the move;
+     * probe pins `publishLiveLocked`'s `closed` guard specifically, and the ordering test pins the move;
      * neither substitutes for the other, and shipping the move without the guard is strictly worse than
      * shipping neither.
      *
