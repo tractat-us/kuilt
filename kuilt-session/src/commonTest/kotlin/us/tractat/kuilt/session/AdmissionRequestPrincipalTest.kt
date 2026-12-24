@@ -143,6 +143,10 @@ class AdmissionRequestPrincipalTest {
      * reaches Mallory's link. The policy is then released with [firstAnswer], and any later ask is
      * admitted.
      *
+     * Ada's link ending is enough for the room to end the exchange, so these runs do not pin the
+     * room's own check that the principal is still the Hello's. The tests below that re-attest an id
+     * in place do.
+     *
      * The rig counts the hub's roster turning to Mallory, read off the hub seam the room was built
      * on, and the policy is released only once it has, so a run in which the link never changed waits
      * out the wedge backstop rather than passing. [check] runs once a pass of the exchange has settled
