@@ -60,6 +60,15 @@ public interface Room {
      *
      * Every [Member] here is *somebody else* — this set excludes this peer. For this peer's own
      * reachability, the self-attributed counterpart is [localFabric].
+     *
+     * **On a member, every entry is the host's word, and checked as such.** The host's own entry
+     * carries the key that signed the challenge this member answered. Every other entry was added
+     * from a `Welcome` the host signed for this room, over that member's peer id, key, persona and
+     * identity (protocol 18, #4123); one that is unsigned, signed by another key or for another room,
+     * or rewritten on the way, is dropped and the roster stays as it was. So nobody on the link can add
+     * an entry the host never made. What the signature does not say is *when*: an entry the host made
+     * for a member that has since left can be shown again. A [Member.liveness] change, a departure,
+     * and the host's other word about its members are not signed.
      */
     public val roster: StateFlow<Set<Member>>
 

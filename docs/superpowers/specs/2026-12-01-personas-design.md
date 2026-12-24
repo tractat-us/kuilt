@@ -1442,7 +1442,10 @@ it signs (the `Challenge` included) says which version its host speaks (*Rejecte
 slice 5 put the new `Welcome` field on one of its two lists. This design lists it unsigned (*my call*): on
 the direct `Welcome` it echoes the joiner's own delegation, and on a roster copy, which carries no
 `HostWelcome`, it is the host's word like every other field there. Signing it would take a
-`HostWelcome` version 3 for no reader who could check it.
+`HostWelcome` version 3 for no reader who could check it. *Since #4123 (protocol 18) a roster copy
+and a bootstrap `Welcome` carry a signed `HostRosterEntry`, and `WelcomeSignedFieldsTest` holds every
+`Welcome` field to that entry's lists too: the new field is either signed by a version 2 of the
+entry, which every member can check, or listed unsigned there with its reason.*
 
 bee reaches its verifier through its own channel (the Claude token), with `DelegationTrust`, so
 this carriage is not on bee's path.
@@ -1450,18 +1453,20 @@ this carriage is not on bee's path.
 ### ProtocolVersion and the wire chain
 
 Every wire change bumps `ProtocolVersion` by one. Phase 1's chain ended at 17, where
-`MIN_SUPPORTED` rose to meet `CURRENT` (`ProtocolVersion.kt`, *Version 17*).
+`MIN_SUPPORTED` rose to meet `CURRENT` (`ProtocolVersion.kt`, *Version 17*). *#4123 took 18 for
+signed roster entries, and raised `MIN_SUPPORTED` with it, since a v17 member takes a forged entry,
+so the numbers below are one higher than this section first said.*
 
-- **Only the room carriage changes a wire**, to 18. The delegation codec, `DelegationTrust`, the
+- **Only the room carriage changes a wire**, to 19. The delegation codec, `DelegationTrust`, the
   published list and the approval hook put no byte on any message kuilt sends. Until the carriage
   slice, an app moves the bytes itself, as it does phase 1's `endorse` and `revoke`. A later slice
   that carries a delegation on a hub link changes the hub's wire, and bumps again.
-- **`MIN_SUPPORTED` stays 17 through phase 3** (*my call*, Decided 30's reasoning). The new
-  `Proof` fields and the new `Welcome` field are optional CBOR keys. A v17 joiner sends none, so a
-  v18 host admits it as a plain persona, and as a member it reads `actingFor` on a roster copy as
+- **`MIN_SUPPORTED` stays 18 through phase 3** (*my call*, Decided 30's reasoning). The new
+  `Proof` fields and the new `Welcome` field are optional CBOR keys. A v18 joiner sends none, so a
+  v19 host admits it as a plain persona, and as a member it reads `actingFor` on a roster copy as
   an unknown key, which `AdmitMessage`'s codec skips (`ignoreUnknownKeys`). Raising the minimum
   would strand fireworks-compose's TestFlight builds and bee's bridges for no safety gain. If a
-  later phase 3 change makes a v17 peer unsafe, one bump raises it.
+  later phase 3 change makes a v18 peer unsafe, one bump raises it.
 
 ### Room for a coordinator (#4243)
 
@@ -1554,7 +1559,7 @@ delegation, since a public writer without the hook would break *Approval and aut
    list the agent shows does not make its person heard.
 5. **Room carriage**: the `Proof` fields (the delegation, the person's statements, and a person's
    own published list), the host's check, `AdmissionRequest`'s verdict and `Member.actingFor`;
-   `ProtocolVersion` 18, `MIN_SUPPORTED` 17.
+   `ProtocolVersion` 19, `MIN_SUPPORTED` 18 (#4123 took 18).
 6. **Host-held agents**: minting and holding an agent persona in a store and a `DeviceKeyStore` of
    their own, and the person's page delegating to it.
 7. **Approve-once and auto mode**: re-signing silently from the issued delegations, `AutoMode` and
@@ -1573,7 +1578,7 @@ delegation lives:
 
 A token-carried verifier needs no `ProtocolVersion` change at all: the app moves the bytes. A
 room-carried one needs slice 5, the only slice that changes a wire and so the only one that bumps
-`ProtocolVersion`, to 18. Slice 5 also carries the person's published list, so it lands after
+`ProtocolVersion`, to 19. Slice 5 also carries the person's published list, so it lands after
 slice 4 even for a room that sees only short delegations.
 bee chose long-lived delegations (*Rejected*), so bee's path is slices 1–4. Slices 1–3 let it sign
 and check short ones first.
