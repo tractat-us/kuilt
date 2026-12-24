@@ -23,8 +23,7 @@ import kotlinx.serialization.encoding.Encoder
  * - *Nested values* — recursed via [JsonNode.piece]: objects merge their maps,
  *   arrays merge their op-logs, leaves merge their multi-value registers.
  * - *Concurrent scalar writes* — the [JsonNode.Leaf]'s [MVRegister] retains all
- *   concurrent values; the caller resolves by calling `set` again once they read
- *   the multi-value state.
+ *   concurrent values; the caller resolves by writing again from the register it read.
  * - *Cross-type conflicts* (e.g. one replica replaces an object with a scalar
  *   concurrently with the other replica adding a key to the object) — the richer
  *   structural type wins: `Object > Array > Leaf`. **This is a data-loss decision,
@@ -33,6 +32,15 @@ import kotlinx.serialization.encoding.Encoder
  *   both values via [MVRegister], but a Leaf-vs-Object cross-type conflict does not.
  *   This is a deliberate v1 simplification; a future version may model cross-type
  *   conflicts as a multi-valued register at the type level.
+ *
+ * **Write a leaf from the register just read.** A leaf write is a new register, and it replaces
+ * exactly the values that register has seen. Build it from the key's current one —
+ * `JsonNode.Leaf(current.register.set(replica, value))` — and from [MVRegister.empty] only for a
+ * key that has never been written. A leaf built from an empty register on a written key mints the
+ * writer's first dot again. A peer that saw the writer's earlier value already counts that dot as
+ * seen, so the new value is hidden on every replica, the writer's own included, until the writer
+ * writes from a register it read. Such a leaf also supersedes none of the other writers' values,
+ * so it cannot resolve a conflict (#4113). The read-then-write pattern does both.
  *
  * **Every mutator returns the change rather than a new document**: [set] and [remove] hand back a
  * [Patch] holding just the key they touched, which is what belongs on the wire. [piece] absorbs
@@ -51,6 +59,11 @@ import kotlinx.serialization.encoding.Encoder
  *   explicit compact is triggered by the caller.
  * - *Conflict-free re-typing* — concurrent changes of a key's type are resolved
  *   by the precedence rule above, not by surfacing a conflict.
+ * - *The leaf register is the caller's to build* — [set] accepts any register, so nothing stops a
+ *   leaf built from [MVRegister.empty] on a written key. Even the read-then-write pattern has one
+ *   gap: after [remove] and a re-add the key's register starts empty again, so the re-add can be
+ *   hidden the same way behind a peer's concurrent rewrite, and the writer's next write heals it. Deriving the
+ *   register inside the type, from a context that survives the remove, is the same root as #3126.
  *
  * **Serialization.** Use [JsonCrdt.serializer] to obtain a [KSerializer]. The
  * [replica] id is *not* included in the wire format — it is a local identity.

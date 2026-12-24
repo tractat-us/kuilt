@@ -432,13 +432,19 @@ propagates any `Quilted<S>` over a `Seam` with no application-level merge
 calls. For collaborative JSON documents, use `JsonCrdt`:
 
 ```kotlin
+// A leaf write starts from the register just read, so it replaces what this peer has seen.
+// Only a key nobody has written yet starts from an empty register.
+fun JsonCrdt.text(key: String, value: String): JsonNode.Leaf {
+    val current = (this[key] as? JsonNode.Leaf)?.register ?: MVRegister.empty()
+    return JsonNode.Leaf(current.set(replica, JsonValue.Str(value)))
+}
+
 // set/remove return a Patch carrying the one key they touched — that is what goes
 // on the wire, whatever else the document holds.
-val title = JsonNode.Leaf(MVRegister.empty<JsonValue>().set(replica, JsonValue.Str("Hello")))
-quilter.mutate { it.set("title", title) }
+quilter.mutate { it.set("title", it.text("title", "Hello")) }
 
 // Outside a replicator, absorb the patch to hold the resulting document:
-val doc = JsonCrdt.empty(ReplicaId("my-peer")).piece { it.set("title", title) }
+val doc = JsonCrdt.empty(replica).piece { it.set("title", it.text("title", "Hello")) }
 
 // After deserialization, set the replica id before mutating. Reuse an earlier id only
 // if `bytes` holds every write ever made under it and nobody else is writing as it
@@ -447,6 +453,9 @@ val received: JsonCrdt = cbor.decodeFromByteArray(JsonCrdt.serializer(), bytes)
     .withReplica(ReplicaId("my-peer"))
 ```
 
+A leaf built from `MVRegister.empty()` on a key that already has a value can be hidden for good
+behind a peer that saw this writer's earlier value, and cannot resolve a conflict
+([#4113](https://github.com/tractat-us/kuilt/issues/4113)); write from the register just read.
 See the `JsonCrdt` and `JsonNode` KDoc for conflict-resolution semantics and
 the cross-type precedence rule (`Object > Array > Leaf`). A write nested inside an
 existing object still rebuilds that object, so its frame is the size of the
