@@ -77,17 +77,17 @@ internal class LWWRegisterConvergenceTest : LatticeLawSuite<LWWRegister<String>>
         // The bands are offset by `nextRoundBase(state.timestamp)` rather than absolute: see that
         // function for why #2087 requires it. Sparsity, ordering and parity are all preserved,
         // because the offset is a multiple of an even `ROUND`.
-        alphabet = listOf(
-            LatticeOp("set-low", OpKind.ASSERT) { state, replicaIndex, random ->
+        alphabet = {
+            op("set-low", OpKind.ASSERT) { state, replicaIndex, random ->
                 val replica = ReplicaId("R$replicaIndex")
                 val timestamp = nextRoundBase(state.timestamp) + 2 * random.nextLong(0L, 5L)
                 state.set(replica, timestamp, registerValue(replica, timestamp))
-            },
-            LatticeOp("set-highest", OpKind.ASSERT) { state, replicaIndex, random ->
+            }
+            op("set-highest", OpKind.ASSERT) { state, replicaIndex, random ->
                 val replica = ReplicaId("R$replicaIndex")
                 val timestamp = nextRoundBase(state.timestamp) + 2 * random.nextLong(10L, 15L)
                 state.set(replica, timestamp, registerValue(replica, timestamp))
-            },
+            }
             // `LWWRegister.unset` is a last-writer-wins *tombstone*: it competes under `piece`
             // exactly like a set and, once it wins, `value` reads null. That withdraws an
             // observation an earlier op made, which is what OpKind.RETIRE names. The binding
@@ -95,15 +95,15 @@ internal class LWWRegisterConvergenceTest : LatticeLawSuite<LWWRegister<String>>
             // there — the #2100 vacuity shape. (`OpKind`'s KDoc used to read "LWWRegister has no
             // removal at all", which this binding contradicted out loud; #2146 removed the claim
             // and now records why it was wrong.)
-            LatticeOp("unset-high", OpKind.RETIRE) { state, replicaIndex, random ->
+            op("unset-high", OpKind.RETIRE) { state, replicaIndex, random ->
                 val timestamp = nextRoundBase(state.timestamp) + 2 * random.nextLong(5L, 10L) + 1
                 state.unset(ReplicaId("R$replicaIndex"), timestamp)
-            },
-        ),
-        // Named rather than defaulted: `defaultCriticalShapes` takes the first two ASSERT ops in
-        // declaration order, and a shape that re-asserts from the *lowest* band cannot outrank the
-        // tombstone it is meant to survive.
-        criticalShapes = listOf(listOf("set-low", "unset-high", "set-highest")),
+            }
+            // Named rather than defaulted: `defaultCriticalShapes` takes the first two ASSERT ops in
+            // declaration order, and a shape that re-asserts from the *lowest* band cannot outrank the
+            // tombstone it is meant to survive.
+            criticalShapes(listOf(listOf("set-low", "unset-high", "set-highest")))
+        },
         // A total order, so the concurrency floor is waived — and the *reason* it is a total order
         // is worth recording, because it was manufactured until very recently. This binding read
         // 1.7% concurrent pairs while it was minting one `(replica, timestamp)` tag for two

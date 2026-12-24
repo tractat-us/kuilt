@@ -17,16 +17,16 @@ internal class MovableTreeConvergenceTest : CompactableLatticeLawSuite<MovableTr
         // ts is monotone per replica within one history (the log grows by one per op), and
         // (replica, ts) is globally unique because each harness replica is distinct — the
         // MovableTree.addNode contract.
-        alphabet = listOf(
-            LatticeOp("add-under-root", OpKind.ASSERT) { state, replicaIndex, random ->
+        alphabet = {
+            op("add-under-root", OpKind.ASSERT) { state, replicaIndex, random ->
                 state.addNode(
                     ReplicaId("R$replicaIndex"),
                     state.moveLogSize + 1L,
                     MovableTree.ROOT_ID,
                     "n$replicaIndex.${random.nextInt(100)}",
                 ).tree
-            },
-            LatticeOp("add-roam", OpKind.ASSERT) { state, replicaIndex, random ->
+            }
+            op("add-roam", OpKind.ASSERT) { state, replicaIndex, random ->
                 val anchors = listOf(MovableTree.ROOT_ID) + nodesOf(state)
                 state.addNode(
                     ReplicaId("R$replicaIndex"),
@@ -34,16 +34,16 @@ internal class MovableTreeConvergenceTest : CompactableLatticeLawSuite<MovableTr
                     anchors[random.nextInt(anchors.size)],
                     "n$replicaIndex.${random.nextInt(100)}",
                 ).tree
-            },
-            LatticeOp("move-last-under-first", OpKind.RETIRE) { state, replicaIndex, _ ->
+            }
+            op("move-last-under-first", OpKind.RETIRE) { state, replicaIndex, _ ->
                 val nodes = nodesOf(state)
                 if (nodes.size < 2) {
                     state
                 } else {
                     state.move(ReplicaId("R$replicaIndex"), state.moveLogSize + 1L, nodes.last(), nodes.first()).first
                 }
-            },
-            LatticeOp("move-roam", OpKind.RETIRE) { state, replicaIndex, random ->
+            }
+            op("move-roam", OpKind.RETIRE) { state, replicaIndex, random ->
                 val nodes = nodesOf(state)
                 if (nodes.size < 2) {
                     state
@@ -57,14 +57,16 @@ internal class MovableTreeConvergenceTest : CompactableLatticeLawSuite<MovableTr
                         candidates[random.nextInt(candidates.size)],
                     ).first
                 }
-            },
-        ),
-        // Four steps, not the default three: `move` needs two nodes before it can retire anything,
-        // so the word opens with two adds. The third step is the retirement (the second node leaves
-        // the root for the first), the fourth re-asserts under the root the move just vacated.
-        criticalShapes = listOf(
-            listOf("add-under-root", "add-under-root", "move-last-under-first", "add-under-root"),
-        ),
+            }
+            // Four steps, not the default three: `move` needs two nodes before it can retire anything,
+            // so the word opens with two adds. The third step is the retirement (the second node leaves
+            // the root for the first), the fourth re-asserts under the root the move just vacated.
+            criticalShapes(
+                listOf(
+                    listOf("add-under-root", "add-under-root", "move-last-under-first", "add-under-root"),
+                ),
+            )
+        },
         // No-op ceiling tightened from the shared 25% default. Measured over seeds `0..15` — the
         // window `generatorIsNotVacuous` runs — this binding reads **9.2%**; the ceiling sits at
         // 12%, a 2.8-point margin. See `VacuityFloors.maxNoOpSteps` for the rule and for why the

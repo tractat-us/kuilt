@@ -36,12 +36,12 @@ internal class GCounterDoubleConvergenceTest : LatticeLawSuite<GCounterDouble>()
         // Grow-only: `inc` requires a positive `by` and the join is elementwise max, so no op can
         // take an observation back and `defaultCriticalShapes` yields none. Same reading as
         // `GCounterConvergenceTest`, reached the same way — off the type, not off its name.
-        alphabet = listOf(
-            LatticeOp("inc", OpKind.ASSERT) { state, replicaIndex, random ->
+        alphabet = {
+            op("inc", OpKind.ASSERT) { state, replicaIndex, random ->
                 val replica = ReplicaId("R$replicaIndex")
                 state.piece(state.inc(replica, by = random.nextInt(1, 6) * 0.5))
-            },
-        ),
+            }
+        },
         // No RETIRE op, for the reason argued above — an increment is never taken back.
         floors = VacuityFloors.NOTHING_TO_RETIRE,
         serializer = GCounterDouble.serializer(),

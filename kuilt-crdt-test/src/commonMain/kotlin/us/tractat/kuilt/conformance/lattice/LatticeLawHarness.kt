@@ -165,16 +165,41 @@ public class CodecReport(
  * even though a JVM green is not.)
  */
 @OptIn(ExperimentalSerializationApi::class, ExperimentalStdlibApi::class)
-public class LatticeLawHarness<S : Quilted<S>>(
+public class LatticeLawHarness<S : Quilted<S>> private constructor(
     public val initial: S,
-    public val alphabet: List<LatticeOp<S>>,
     public val serializer: KSerializer<S>,
-    public val criticalShapes: List<List<String>> = defaultCriticalShapes(alphabet),
-    public val floors: VacuityFloors = VacuityFloors.DEFAULT,
-    public val replicaCount: Int = 3,
-    public val opsPerReplica: Int = 8,
-    public val compactor: CrdtCompactor<S>? = null,
+    public val floors: VacuityFloors,
+    public val replicaCount: Int,
+    public val opsPerReplica: Int,
+    public val compactor: CrdtCompactor<S>?,
+    declared: LatticeAlphabet<S>,
 ) {
+    /**
+     * Bind a type by its alphabet, declared in [alphabet] over the state type this call has
+     * already fixed: `alphabet = { op("add", OpKind.ASSERT) { … }; … }`.
+     *
+     * The alphabet is a builder rather than a `List` so that a binding cannot reach the shape that
+     * made type inference exponential (#4152); [LatticeAlphabet] says why. Critical shapes, when a
+     * binding names them, are declared in the same block with [LatticeAlphabet.criticalShapes].
+     */
+    public constructor(
+        initial: S,
+        serializer: KSerializer<S>,
+        floors: VacuityFloors = VacuityFloors.DEFAULT,
+        replicaCount: Int = 3,
+        opsPerReplica: Int = 8,
+        compactor: CrdtCompactor<S>? = null,
+        alphabet: LatticeAlphabet<S>.() -> Unit,
+    ) : this(
+        initial = initial,
+        serializer = serializer,
+        floors = floors,
+        replicaCount = replicaCount,
+        opsPerReplica = opsPerReplica,
+        compactor = compactor,
+        declared = LatticeAlphabet<S>().apply(alphabet),
+    )
+
     /**
      * Bind a type that has not declared an alphabet yet.
      *
@@ -182,7 +207,7 @@ public class LatticeLawHarness<S : Quilted<S>>(
      * critical shapes — there are no op names for a shape to be a word over. That is the honest
      * reading, not a degradation to route around: an undeclared binding also declares no
      * [OpKind.RETIRE] op, so it reads as non-retiring to anything that measures retirement, which
-     * is what an undeclared binding should read as. Prefer the primary constructor.
+     * is what an undeclared binding should read as. Prefer the alphabet constructor.
      */
     public constructor(
         initial: S,
@@ -192,13 +217,25 @@ public class LatticeLawHarness<S : Quilted<S>>(
         opsPerReplica: Int = 8,
     ) : this(
         initial = initial,
-        alphabet = listOf(LatticeOp(UNDECLARED_OP, OpKind.ASSERT, gen::applyRandomOp)),
         serializer = serializer,
-        criticalShapes = emptyList(),
         floors = VacuityFloors.DEFAULT,
         replicaCount = replicaCount,
         opsPerReplica = opsPerReplica,
+        compactor = null,
+        declared = LatticeAlphabet<S>().apply {
+            op(UNDECLARED_OP, OpKind.ASSERT, gen::applyRandomOp)
+            criticalShapes(emptyList())
+        },
     )
+
+    /** The ops the binding declared, in declaration order. */
+    public val alphabet: List<LatticeOp<S>> = declared.builtOps()
+
+    /**
+     * Words over [alphabet]'s op names, run on replica 0 ahead of the random exploration: the
+     * binding's own when it declared them, [defaultCriticalShapes] otherwise.
+     */
+    public val criticalShapes: List<List<String>> = declared.builtShapes()
 
     /**
      * The alphabet as a uniform random draw — the shape the pool builder consumes.

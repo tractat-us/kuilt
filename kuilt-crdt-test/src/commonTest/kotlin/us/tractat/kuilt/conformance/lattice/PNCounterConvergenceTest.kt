@@ -13,14 +13,14 @@ internal class PNCounterConvergenceTest : LatticeLawSuite<PNCounter>() {
         // and a decrement adds to the second one, so the observable value falls while every prior
         // contribution stays exactly where it was. Retirement is about what a later op takes back,
         // not about which direction a number moves.
-        alphabet = listOf(
-            LatticeOp("inc", OpKind.ASSERT) { state, replicaIndex, random ->
+        alphabet = {
+            op("inc", OpKind.ASSERT) { state, replicaIndex, random ->
                 state.piece(state.increment(ReplicaId("R$replicaIndex"), random.nextLong(1L, 4L)))
-            },
-            LatticeOp("dec", OpKind.ASSERT) { state, replicaIndex, random ->
+            }
+            op("dec", OpKind.ASSERT) { state, replicaIndex, random ->
                 state.piece(state.decrement(ReplicaId("R$replicaIndex"), random.nextLong(1L, 4L)))
-            },
-        ),
+            }
+        },
         // No RETIRE op, for the reason argued above — both tallies are grow-only.
         floors = VacuityFloors.NOTHING_TO_RETIRE,
         serializer = PNCounter.serializer(),

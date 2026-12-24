@@ -14,16 +14,16 @@ private val FOCUS = ELEMENTS[0]
 internal class ORSetConvergenceTest : LatticeLawSuite<ORSet<String>>() {
     override fun newHarness(): LatticeLawHarness<ORSet<String>> = LatticeLawHarness(
         initial = ORSet.empty(),
-        alphabet = listOf(
-            LatticeOp("add", OpKind.ASSERT) { state, replicaIndex, _ ->
+        alphabet = {
+            op("add", OpKind.ASSERT) { state, replicaIndex, _ ->
                 state.piece { it.add(ReplicaId("R$replicaIndex"), FOCUS) }
-            },
-            LatticeOp("add-roam", OpKind.ASSERT) { state, replicaIndex, random ->
+            }
+            op("add-roam", OpKind.ASSERT) { state, replicaIndex, random ->
                 state.piece { it.add(ReplicaId("R$replicaIndex"), ELEMENTS[random.nextInt(ELEMENTS.size)]) }
-            },
-            LatticeOp("remove", OpKind.RETIRE) { state, _, _ ->
+            }
+            op("remove", OpKind.RETIRE) { state, _, _ ->
                 state.piece { it.remove(FOCUS) }
-            },
+            }
             // Roams over the elements the state **actually holds**, not over `ELEMENTS`. Drawing
             // from the pool spent 106 of 130 draws (82%) removing an element that was not there,
             // which absorbs the lattice identity and changes nothing — on its own it was 20% of
@@ -47,17 +47,17 @@ internal class ORSetConvergenceTest : LatticeLawSuite<ORSet<String>>() {
             // `VacuityFloorSelfTest.aBottomStateRetireIsEffectiveOnTheBindingsThatWriteATombstone`,
             // which states that split exactly — for an `ORSet` the state in question is the
             // identity anyway, which is why this binding is that test's control arm.
-            LatticeOp("remove-roam", OpKind.RETIRE) { state, _, random ->
+            op("remove-roam", OpKind.RETIRE) { state, _, random ->
                 val held = state.elements.sorted()
                 val element = if (held.isEmpty()) ELEMENTS[random.nextInt(ELEMENTS.size)] else held[random.nextInt(held.size)]
                 state.piece { it.remove(element) }
-            },
-        ),
-        // Declared rather than derived. The default would re-assert with `add-roam`, which draws
-        // its element from `random` and so need not land back on what `remove` retired. Re-adding
-        // the SAME element is the shape that matters here: `add` mints a fresh dot, so a lattice
-        // that let the retired tag survive lands somewhere a correct one does not.
-        criticalShapes = listOf(listOf("add", "remove", "add")),
+            }
+            // Declared rather than derived. The default would re-assert with `add-roam`, which draws
+            // its element from `random` and so need not land back on what `remove` retired. Re-adding
+            // the SAME element is the shape that matters here: `add` mints a fresh dot, so a lattice
+            // that let the retired tag survive lands somewhere a correct one does not.
+            criticalShapes(listOf(listOf("add", "remove", "add")))
+        },
         // No-op ceiling tightened from the shared 25% default. Measured over seeds `0..15` — the
         // window `generatorIsNotVacuous` runs — this binding reads **8.6%**; the ceiling sits at
         // 14%, a 5.4-point margin. See `VacuityFloors.maxNoOpSteps` for the rule and for why the

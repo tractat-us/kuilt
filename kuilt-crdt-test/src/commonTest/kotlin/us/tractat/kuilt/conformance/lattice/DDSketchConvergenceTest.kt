@@ -49,24 +49,24 @@ internal class DDSketchConvergenceTest : LatticeLawSuite<DDSketch>() {
         initial = DDSketch.empty(),
         // Grow-only: every cell is a `GCounter` and `add` only ever increments one, so no op takes
         // an observation back and `defaultCriticalShapes` yields none.
-        alphabet = listOf(
-            LatticeOp("add-positive", OpKind.ASSERT) { state, replicaIndex, random ->
+        alphabet = {
+            op("add-positive", OpKind.ASSERT) { state, replicaIndex, random ->
                 val replica = ReplicaId("R$replicaIndex")
                 state.piece(state.add(replica, MAGNITUDES[random.nextInt(MAGNITUDES.size)]))
-            },
-            LatticeOp("add-negative", OpKind.ASSERT) { state, replicaIndex, random ->
+            }
+            op("add-negative", OpKind.ASSERT) { state, replicaIndex, random ->
                 val replica = ReplicaId("R$replicaIndex")
                 state.piece(state.add(replica, -MAGNITUDES[random.nextInt(MAGNITUDES.size)]))
-            },
-            LatticeOp("add-zero", OpKind.ASSERT) { state, replicaIndex, _ ->
+            }
+            op("add-zero", OpKind.ASSERT) { state, replicaIndex, _ ->
                 val replica = ReplicaId("R$replicaIndex")
                 state.piece(state.add(replica, BELOW_ZERO_THRESHOLD))
-            },
-            LatticeOp("add-overflow", OpKind.ASSERT) { state, replicaIndex, _ ->
+            }
+            op("add-overflow", OpKind.ASSERT) { state, replicaIndex, _ ->
                 val replica = ReplicaId("R$replicaIndex")
                 state.piece(state.add(replica, ABOVE_TOP_CLAMP))
-            },
-        ),
+            }
+        },
         // No RETIRE op, for the reason argued above — an added value is never un-added.
         floors = VacuityFloors.NOTHING_TO_RETIRE,
         serializer = DDSketch.serializer(),

@@ -40,19 +40,19 @@ internal class EphemeralMapConvergenceTest : LatticeLawSuite<EphemeralMap<String
 
     override fun newHarness(): LatticeLawHarness<EphemeralMap<String>> = LatticeLawHarness(
         initial = EphemeralMap.empty(),
-        alphabet = listOf(
-            LatticeOp("put", OpKind.ASSERT) { state, replicaIndex, random ->
+        alphabet = {
+            op("put", OpKind.ASSERT) { state, replicaIndex, random ->
                 val replica = replicaIds[replicaIndex]
                 // The value stays drawn. A clock is never reused for a replica, so no two writes
                 // share a tag and the value is free to vary — and it is the only thing that varies
                 // in the encoding once the clock is a counter.
                 state.put(replica, "v${random.nextInt(4)}", nextClock(state, replica))
-            },
-            LatticeOp("leave", OpKind.RETIRE) { state, replicaIndex, _ ->
+            }
+            op("leave", OpKind.RETIRE) { state, replicaIndex, _ ->
                 val replica = replicaIds[replicaIndex]
                 state.leave(replica, nextClock(state, replica))
-            },
-        ),
+            }
+        },
         // The default shape, `put · leave · put`, and it now lands on every seed: clocks c, c+1,
         // c+2 on replica 0. The re-assert outranks the departure, so a final null can only mean the
         // join kept a tombstone the higher-clocked presence entry should have replaced.

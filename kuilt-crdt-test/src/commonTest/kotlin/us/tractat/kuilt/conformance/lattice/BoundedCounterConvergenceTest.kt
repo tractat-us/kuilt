@@ -16,17 +16,17 @@ internal class BoundedCounterConvergenceTest : LatticeLawSuite<BoundedCounter>()
         // Neither op is a RETIRE. Spending and transferring both consume quota, but they do it by
         // *adding* to grow-only tallies — no earlier contribution is withdrawn. Both return null
         // when the quota is short, which is a genuine no-op the harness will see as one.
-        alphabet = listOf(
-            LatticeOp("spend", OpKind.ASSERT) { state, replicaIndex, random ->
+        alphabet = {
+            op("spend", OpKind.ASSERT) { state, replicaIndex, random ->
                 val patch = state.trySpend(REPLICAS[replicaIndex], random.nextLong(1L, 4L))
                 if (patch != null) state.piece(patch) else state
-            },
-            LatticeOp("transfer", OpKind.ASSERT) { state, replicaIndex, random ->
+            }
+            op("transfer", OpKind.ASSERT) { state, replicaIndex, random ->
                 val toIndex = (replicaIndex + 1 + random.nextInt(REPLICAS.size - 1)) % REPLICAS.size
                 val patch = state.transfer(REPLICAS[replicaIndex], REPLICAS[toIndex], random.nextLong(1L, 4L))
                 if (patch != null) state.piece(patch) else state
-            },
-        ),
+            }
+        },
         // No RETIRE op, for the reason argued above: spending and transferring consume quota by
         // adding to grow-only tallies, so no earlier contribution is withdrawn.
         floors = VacuityFloors.NOTHING_TO_RETIRE,

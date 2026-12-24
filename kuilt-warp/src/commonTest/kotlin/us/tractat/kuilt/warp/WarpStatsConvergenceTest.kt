@@ -28,13 +28,13 @@ internal class WarpStatsConvergenceTest : LatticeLawSuite<WarpStats>() {
     override fun newHarness(): LatticeLawHarness<WarpStats> = LatticeLawHarness(
         initial = WarpStats.empty(),
         // Mirrors `observe`, whose delta is one source's sparse fragment, at the smaller precision.
-        alphabet = listOf(
-            LatticeOp("observe", OpKind.ASSERT) { state, _, random ->
+        alphabet = {
+            op("observe", OpKind.ASSERT) { state, _, random ->
                 val source = SOURCES.random(random)
                 val sketch = state.sketches()[source] ?: HyperLogLog.empty(precision = 4)
                 state.piece(WarpStats.of(mapOf(source to sketch.piece(sketch.add("e${random.nextLong()}")))))
-            },
-        ),
+            }
+        },
         // No RETIRE op: the key set is add-only and every register only rises.
         floors = VacuityFloors.NOTHING_TO_RETIRE,
         serializer = WarpStats.serializer(),
