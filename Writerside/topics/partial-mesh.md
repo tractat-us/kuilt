@@ -33,7 +33,7 @@ build your [Quilter](crdt-quilter.md) over the `GossipSeam` instead of the raw s
 pointing its delta targets at the active-neighbour view:
 
 ```kotlin
-// Wrap the underlying full-membership seam.
+// Wrap the seam you already have.
 val gossip = GossipSeam(
     base = seam,
     random = Random(seed),         // seeded per peer — picks this peer's neighbours
@@ -66,11 +66,11 @@ A `GossipSeam` exposes two views of the room, and they answer different question
 | View | What it is | Use it for |
 |------|-----------|------------|
 | `activePeers` | The ~k neighbours this peer exchanges updates with | Delta targets, "who am I gossiping with" |
-| `peers` | Everyone in the room (delegated from the base seam) | Full membership, the anti-entropy backstop's sampling pool |
+| `peers` | Everyone the base seam links to: the whole room on a full mesh, only the direct links on a partial one | The anti-entropy backstop's sampling pool |
 | `spares` | A short standby list | Inspecting failover state; promoted automatically on neighbour loss |
 
 `broadcast` floods only to `activePeers`; a normal `sendTo` still reaches any peer
-directly. Collect `incoming` exactly once, as with any seam.
+the base seam links to directly. Collect `incoming` exactly once, as with any seam.
 
 ## How it works underneath
 

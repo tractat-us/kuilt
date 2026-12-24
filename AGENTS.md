@@ -79,7 +79,7 @@ full rows — what each module holds and depends on — are in [`docs/modules.md
 | `:kuilt-identity-test` | all | `FakeKeyScheme`, synchronous test signatures behind `@TestOnlyKeyScheme`. |
 | `:kuilt-crdt-test` | all | The lattice-law TCK (`LatticeLawSuite`) for any `Quilted` type. |
 | `:kuilt-deal-test` | all | `CommutativeSchemeConformanceSuite` for any `CommutativeScheme`. |
-| `:kuilt-gossip-test` | all | `inMemoryStarOf(n)`: an in-memory star of `GossipSeam`s. |
+| `:kuilt-gossip-test` | all | `inMemoryStarOf(n)`, an in-memory star of `GossipSeam`s; `inMemoryGossipMeshOf(shape)`, a partial mesh. |
 | `:kuilt-warp-test` | all | Warp's sandbox TCK and the `MultiNodeWarpSim` virtual-time harness. |
 | `:kuilt-otel-tap-test` | all | `awaitLog` helpers for live-tailing a tapped device. |
 | `:kuilt-scale` | JVM | Scaling/bench harness (`MeteredSeam`, `buildInMemoryMesh`); not published. |

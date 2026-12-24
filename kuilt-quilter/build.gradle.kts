@@ -19,6 +19,7 @@ kotlin {
         }
         commonTest.dependencies {
             implementation(project(":kuilt-test"))
+            implementation(project(":kuilt-gossip-test"))   // partial-mesh GossipSeam harness (#4389)
             implementation(project(":kuilt-conformance"))
             implementation(libs.kotlinx.coroutines.test)
             implementation(libs.kotlinx.serialization.json)
