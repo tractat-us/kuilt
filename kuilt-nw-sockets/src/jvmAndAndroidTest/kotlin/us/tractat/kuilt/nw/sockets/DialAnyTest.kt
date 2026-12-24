@@ -1,5 +1,6 @@
 package us.tractat.kuilt.nw.sockets
 
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers // ALLOW-realDispatcher: two handshakes have to be able to finish at the same moment, on different threads
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.Channel
@@ -8,8 +9,10 @@ import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import us.tractat.kuilt.test.assertAll
 import java.net.InetSocketAddress
+import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -20,6 +23,9 @@ import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeSource
+
+/** How long the hosts may take, after the last round, to read every round's link. They need only finish what the dialler already has. */
+private val EVERY_LINK_READ = 5.seconds
 
 /** Trying several addresses for one peer: which one wins, and that nothing is left of the others. */
 class DialAnyTest {
@@ -108,28 +114,39 @@ class DialAnyTest {
     /**
      * Both addresses work and are dialled together, so both handshakes often finish. The host reads
      * every link it accepts to its end, so this finishes only if each loser was closed.
+     *
+     * The dialler finishes its handshake before the host does, since the host sends the last flight. So
+     * the hosts are stopped only once every round's link has been read: stopping one sooner cancels a
+     * handshake it has not yet finished, and the last round's link is then never accepted (#4394).
      */
     @Test
     fun whenTwoAddressesBothConnectOnlyOneIsKept() = onLoopback {
         val near = host(sockets(key))
         val far = host(sockets(key))
         val rounds = 150
-        val accepted = AtomicInteger()
+        val kept = mutableListOf<Ends>()
+        val accepted = ConcurrentLinkedQueue<Accepted>()
         val used = AtomicInteger()
+        val allUsed = CompletableDeferred<Unit>()
         withContext(Dispatchers.Default) {
             val readers = listOf(near, far).map { host ->
                 launch {
                     for (link in host.accepted) launch {
-                        accepted.incrementAndGet()
-                        if (link.readsAnything()) used.incrementAndGet()
+                        val ends = Ends(host = link.ownEnd?.port, client = link.peerEnd?.port)
+                        val carried = link.readsAnything()
+                        accepted += Accepted(ends, carried)
+                        if (carried && used.incrementAndGet() == rounds) allUsed.complete(Unit)
                     }
                 }
             }
             repeat(rounds) {
                 val link = sockets(key).dialOne(listOf(near.address, far.address), headStart = Duration.ZERO)
+                kept += Ends(host = link.peerEnd?.port, client = link.ownEnd?.port)
                 link.send(byteArrayOf(7))
                 link.close()
             }
+            // Bounded, so that a link that is never accepted fails with the list below rather than at the backstop.
+            withTimeoutOrNull(EVERY_LINK_READ) { allUsed.await() }
             listOf(near, far).forEach { host ->
                 host.serving.cancelAndJoin()
                 host.accepted.close()
@@ -137,9 +154,27 @@ class DialAnyTest {
             readers.joinAll()
         }
         assertAll(
-            { assertEquals(rounds, used.get(), "each round must have exactly one link that carries bytes") },
-            { assertTrue(accepted.get() > rounds, "both never connected, so the race under test never happened") },
+            { assertEquals(rounds, used.get(), "each round must have exactly one link that carries bytes. ${unmatched(kept, accepted.toList())}") },
+            { assertTrue(accepted.size > rounds, "both never connected, so the race under test never happened") },
         )
+    }
+
+    /** Both ports of a link, which together name it: Linux soon gives a client port out again. */
+    private data class Ends(val host: Int?, val client: Int?) {
+        override fun toString() = "(host $host, client $client)"
+    }
+
+    private data class Accepted(val ends: Ends, val carried: Boolean)
+
+    /** Which rounds' links no host read bytes from, and which links carried bytes though no round kept them. */
+    private fun unmatched(kept: List<Ends>, accepted: List<Accepted>): String {
+        val carrying = accepted.filter { it.carried }.map { it.ends }.toMutableList()
+        val missing = kept.withIndex().filterNot { (_, ends) -> carrying.remove(ends) }
+        val rounds = missing.joinToString("; ") { (round, ends) ->
+            val atHost = if (accepted.any { it.ends == ends }) "accepted, but carried nothing" else "never accepted"
+            "round $round kept $ends: $atHost"
+        }
+        return "Rounds without one: [$rounds]. Carried bytes but kept by no round: $carrying. ${accepted.size} links accepted in all."
     }
 
     /** Reads to the end, and says whether there was anything before it. */
