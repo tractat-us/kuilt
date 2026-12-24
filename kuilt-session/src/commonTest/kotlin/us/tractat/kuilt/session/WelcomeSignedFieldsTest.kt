@@ -69,11 +69,14 @@ class WelcomeSignedFieldsTest {
         "persona" to "member persona",
     )
 
-    /** The fields a roster entry leaves unsigned, each with why a rewrite of it gains an attacker nothing. */
+    /** The fields a roster entry leaves unsigned, each with why it is left so and what a rewrite of it gains. */
     private val rosterUnsigned = mapOf(
         "answers" to
-            "it says only which admission burst a member Welcome belongs to (#3615); a rewrite changes no " +
-            "field of the entry, only whether a burst counts it, and the entry is the host's either way",
+            "it says which admission burst a member Welcome belongs to (#3615), and a rewrite does gain " +
+            "something: stripped, a bootstrap Welcome reads as a fan-out copy, so a new joiner hears a " +
+            "long-seated member join now, marked returning if it was admitted so, and a stale burst's " +
+            "Welcome escapes the #3615 filter. It changes no identity, only when a member is said to " +
+            "arrive, the same class as a replayed entry; binding it waits on the entry freshness #4425 asks for",
         "membership" to "read only on the direct Welcome naming this member",
         "grant" to "read only on the direct Welcome naming this member",
         "hostWelcome" to "read only on the direct Welcome naming this member",
