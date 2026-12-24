@@ -10124,7 +10124,7 @@ val verifyTestResultParity by tasks.registering {
 // type argument is therefore anchored — `<SeamState>` exactly, optionally qualified — rather than
 // "mentions SeamState somewhere".
 //
-// ── The population was TEN, and is EIGHT ─────────────────────────────────────────────────────────
+// ── The population was TEN, and is SEVEN ─────────────────────────────────────────────────────────
 // Derived by running this guard with no markers in the tree — which is the only way to derive it,
 // since a scanner that matches nothing produces a baseline identical to one that works. #2627
 // predicted six and all six are real; the four it missed were `DelayedWovenSeam`, `FakeRoom`,
@@ -10139,8 +10139,13 @@ val verifyTestResultParity by tasks.registering {
 // the confined single-threaded test dispatcher it happens to be driven from rather than on any local
 // property of the field. #2633 swept it to a `SeamStateGate` and deleted the marker, so the
 // population was NINE. `FakeRoom` went next (#3129): its "one writer" stopped being true when
-// `leave` began tearing the seam too, so it became a gate and the population is EIGHT. Every
-// remaining member's argument is one of the five below. **Do not read that as a floor to defend.**
+// `leave` began tearing the seam too, so it became a gate and the population was EIGHT. `NwSeam` left
+// differently (#4395), and the difference is the guard's own blind spot, so it is stated: its lifecycle
+// now lives inside one `MutableStateFlow<NwMembership>` beside the roster, so no `<SeamState>` token
+// remains for this scan to see. It is not a gate either, and its argument did not change: every writer
+// takes the seam's own lock. That argument now sits on `NwSeam._membership`'s KDoc, unchecked by this
+// guard. The population this scan sees is SEVEN. Every remaining member's argument is one of the five
+// below. **Do not read that as a floor to defend.**
 // The exemptions are individually reviewable claims, not a quota; if another one stops being true,
 // sweep it and drop this number by one.
 //
@@ -10241,7 +10246,7 @@ val forbidBareSeamStateFlow by tasks.registering {
                 }
                 if (reasonless.isNotEmpty()) {
                     append("\n\n  An `// ALLOW-bareSeamState:` marker with an EMPTY reason is itself a ")
-                    append("violation — the reason IS the exemption. Nine flows in this repo are ")
+                    append("violation — the reason IS the exemption. Seven flows in this repo are ")
                     append("legitimately not gates and each says which of the five arguments it is ")
                     append("relying on; a blank one says only that somebody wanted the build green:\n  ")
                     append(reasonless.joinToString("\n  "))
