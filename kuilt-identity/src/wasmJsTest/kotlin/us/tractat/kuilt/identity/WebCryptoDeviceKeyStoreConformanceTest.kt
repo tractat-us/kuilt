@@ -103,10 +103,16 @@ class WebCryptoDeviceKeyStoreConformanceTest : DeviceKeyStoreConformanceSuite() 
 /** A database no fixture has used, so no test sees another's key. */
 internal fun freshDatabase(): String = "kuilt-identity-test-${Random.nextLong().toULong().toString(16)}"
 
-/** The `device-key` record of [database], or `null` where there is none. */
-internal suspend fun readRecord(database: String): JsAny? = idbCall<JsAny?>("reading the record") { onSuccess, onError ->
-    idbGetValue(database, WebCryptoDeviceKeyStore.DEVICE_KEY, onSuccess, onError)
-}
+/** The `device-key` record of [database], or `null` where there is none. A record that does not deserialize throws. */
+internal suspend fun readRecord(database: String): JsAny? = readValue(database, WebCryptoDeviceKeyStore.DEVICE_KEY)
+
+/** The record under [key] of [database], or `null` where there is none. A record that does not deserialize throws. */
+internal suspend fun readValue(database: String, key: String): JsAny? =
+    when (val stored = readStored(database, key, "reading the record")) {
+        StoredRecord.Absent -> null
+        is StoredRecord.Present -> stored.value
+        is StoredRecord.Undeserializable -> throw IllegalStateException("the record under $key does not deserialize (${stored.reason})")
+    }
 
 /** Stores [value] as [database]'s `device-key` record, or deletes the record for `null`. */
 internal suspend fun putRecord(database: String, value: JsAny?) {
