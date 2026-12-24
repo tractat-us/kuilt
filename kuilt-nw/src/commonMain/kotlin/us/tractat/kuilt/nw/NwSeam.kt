@@ -494,7 +494,9 @@ internal class NwSeam(
     /**
      * The roster and the lifecycle, as ONE value (#4395): see [NwMembership] for why two flows could be
      * read in a combination this seam never held, in all three directions a transition runs. [peers] and
-     * [state] are projections of it, so neither can be read ahead of the other.
+     * [state] are projections of it, so each write moves both at once. One read of [membership] is always
+     * a pair this seam held; a read of [peers] and then of [state] is two reads, and a write can land
+     * between them.
      *
      * Written ONLY under [lock]: the live transitions through [publishLiveLocked], and the terminal one
      * by [latchTorn]. The live writer refuses every publish once [closed] is set, so the collapse
@@ -1609,16 +1611,37 @@ internal class NwSeam(
      * Takes the new roster and publishes it as a [NwMembership.Live], whose state follows from it, so the
      * roster and `Woven`/`Weaving` change in one write (#4395).
      *
-     * Refuses every publish once [closed] is set: see [_membership] for why the collapse must be final
-     * and why the guard keys on [closed]. Deliberately guards the SUBTRACTIVE writer ([evictPeerLocked])
-     * too. That one cannot resurrect a peer and so is safe by arithmetic rather than by rule, which is
-     * exactly the kind of accident this is meant to stop resting on: "nothing is published after the
-     * collapse" is a property of the flow, not of which operations happen to be subtractive.
+     * Two guards, each enough alone once the seam is torn, and each with a window the other does not cover:
+     *  - **[closed]** refuses from the moment teardown begins, before [latchTorn] has published `Torn`, so a
+     *    publish landing in that gap is refused rather than replaced. See [_membership] for why the collapse
+     *    must be final and why this keys on [closed].
+     *  - **The [NwMembership.Torn] arm** refuses because the value is terminal, whatever the flag says. A
+     *    `Torn` membership reads `peers == { selfId }`, so without it a lost [closed] check would let a late
+     *    [addRemotePeer] write `Live({ selfId, remote })` over `Torn` and un-tear the seam.
+     * `NwSeamLiveAfterTornTest` drives the add path into a torn seam and reds only with both removed.
+     *
+     * Deliberately guards the SUBTRACTIVE writer ([evictPeerLocked]) too. That one cannot resurrect a peer
+     * and so is safe by arithmetic rather than by rule, which is exactly the kind of accident this is meant
+     * to stop resting on: "nothing is published after the collapse" is a property of the flow, not of which
+     * operations happen to be subtractive.
      */
     private fun publishLiveLocked(transform: (Set<PeerId>) -> Set<PeerId>) {
         if (closed.value) return
-        _membership.value = NwMembership.Live(transform(_membership.value.peers))
+        when (val current = _membership.value) {
+            is NwMembership.Torn -> return
+            is NwMembership.Live -> _membership.value = NwMembership.Live(transform(current.peers))
+        }
     }
+
+    /**
+     * TEST-ONLY rig for [publishLiveLocked]'s guards (#4395): run [addRemotePeer] for [remoteId] under [lock],
+     * as a receive loop resolving a `Hello` does. On a live seam that is an ordinary add; on a torn one it is
+     * the late add both guards exist to refuse, which no test dispatcher can otherwise schedule after the
+     * latch (`NwSeamConcurrencyTest` reaches it on real threads, behind `-Pconcurrency.stress.tests=true`).
+     *
+     * `internal`, and named so that its only plausible caller is a test. Nothing in production calls it.
+     */
+    internal fun addRemotePeerForGuardRig(remoteId: PeerId): Unit = lock.withLock { addRemotePeer(remoteId) }
 
     /** Add [remoteId] to the peer set, which flips Weaving→Woven in the same write. Called under [lock]. */
     private fun addRemotePeer(remoteId: PeerId) {

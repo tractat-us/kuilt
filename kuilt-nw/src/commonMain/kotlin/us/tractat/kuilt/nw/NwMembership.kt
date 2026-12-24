@@ -25,10 +25,11 @@ import us.tractat.kuilt.core.SeamState
  * order of two writes.
  *
  * `NwSeam.peers` and `NwSeam.state` are [projections][Projection] of the one flow that holds this, so
- * every `value` read and every collector sees one snapshot. What this does NOT give is a pairing
- * across two separate collections: `combine(seam.peers, seam.state)` runs a collector per flow, and the
- * one woken first emits beside the other's previous value. A reader inside this module that needs the
- * pair reads [NwSeam.membership] instead; `NwLoom`'s weave waits on it.
+ * each write moves both at once. What is consistent is ONE read: of [NwSeam.membership], or of a single
+ * field. Two reads in a row can straddle a write and see #4395's pair again: `peers.value` then
+ * `state.value` reads the flow twice, and `combine(seam.peers, seam.state)` runs a collector per flow,
+ * so the one woken first emits beside the other's previous value. A reader inside this module that
+ * needs the pair reads [NwSeam.membership] once; `NwLoom`'s weave waits on it.
  */
 internal sealed interface NwMembership {
     val peers: Set<PeerId>
