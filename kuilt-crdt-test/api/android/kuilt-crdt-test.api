@@ -44,9 +44,15 @@ public abstract interface class us/tractat/kuilt/conformance/lattice/CrdtCompact
 	public abstract fun compactOnce (Ljava/lang/Object;Lus/tractat/kuilt/crdt/VersionVector;Lus/tractat/kuilt/crdt/VersionVector;Lus/tractat/kuilt/crdt/VersionVector;)Lus/tractat/kuilt/conformance/lattice/CompactionStep;
 }
 
+public final class us/tractat/kuilt/conformance/lattice/LatticeAlphabet {
+	public final fun criticalShapes (Ljava/util/List;)V
+	public final fun op (Ljava/lang/String;Lus/tractat/kuilt/conformance/lattice/OpKind;Lkotlin/jvm/functions/Function3;)V
+	public final fun ops (Ljava/util/List;)V
+}
+
 public final class us/tractat/kuilt/conformance/lattice/LatticeLawHarness {
-	public fun <init> (Lus/tractat/kuilt/crdt/Quilted;Ljava/util/List;Lkotlinx/serialization/KSerializer;Ljava/util/List;Lus/tractat/kuilt/conformance/lattice/VacuityFloors;IILus/tractat/kuilt/conformance/lattice/CrdtCompactor;)V
-	public synthetic fun <init> (Lus/tractat/kuilt/crdt/Quilted;Ljava/util/List;Lkotlinx/serialization/KSerializer;Ljava/util/List;Lus/tractat/kuilt/conformance/lattice/VacuityFloors;IILus/tractat/kuilt/conformance/lattice/CrdtCompactor;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun <init> (Lus/tractat/kuilt/crdt/Quilted;Lkotlinx/serialization/KSerializer;Lus/tractat/kuilt/conformance/lattice/VacuityFloors;IILus/tractat/kuilt/conformance/lattice/CrdtCompactor;Lkotlin/jvm/functions/Function1;)V
+	public synthetic fun <init> (Lus/tractat/kuilt/crdt/Quilted;Lkotlinx/serialization/KSerializer;Lus/tractat/kuilt/conformance/lattice/VacuityFloors;IILus/tractat/kuilt/conformance/lattice/CrdtCompactor;Lkotlin/jvm/functions/Function1;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public fun <init> (Lus/tractat/kuilt/crdt/Quilted;Lus/tractat/kuilt/conformance/lattice/OperationGenerator;Lkotlinx/serialization/KSerializer;II)V
 	public synthetic fun <init> (Lus/tractat/kuilt/crdt/Quilted;Lus/tractat/kuilt/conformance/lattice/OperationGenerator;Lkotlinx/serialization/KSerializer;IIILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun checkVacuityFloors (Lkotlin/ranges/LongRange;)Lus/tractat/kuilt/conformance/lattice/VacuityReport;
