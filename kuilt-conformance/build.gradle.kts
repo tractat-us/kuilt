@@ -52,8 +52,10 @@ kotlin {
             // suite stays on virtual time on wasmJs, where a real key waits on WebCrypto.
             implementation(project(":kuilt-identity-test"))
             api(project(":kuilt-test"))
-            // The lattice-law TCK moved to :kuilt-crdt-test (#4132). `api`, so a consumer that
-            // reached `us.tractat.kuilt.conformance.lattice` through this module still compiles.
+            // The lattice-law TCK moved to :kuilt-crdt-test (#4132), and `QuiltedConformanceSuite`
+            // with its bindings followed it (#4158). `api`, so a consumer that reached either
+            // through this module still compiles: the suite kept its package,
+            // `us.tractat.kuilt.conformance`, which this module and :kuilt-crdt-test now share.
             // It costs nothing in build time: :kuilt-crdt-test depends only on :kuilt-crdt, which
             // this module already exports. In-repo bindings depend on :kuilt-crdt-test directly,
             // so they do not inherit identity, session, raft and store on their test classpath.

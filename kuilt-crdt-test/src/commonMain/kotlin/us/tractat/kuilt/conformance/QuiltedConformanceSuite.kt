@@ -166,7 +166,7 @@ public fun <S : Quilted<S>> checkSampleEvidenceFloor(samples: List<S>): SampleEv
  *
  * Subclass and implement [samples] to bind any type under test; every [Test]
  * encodes a law a conforming join-semilattice must satisfy. Lives in
- * `commonMain` of `:kuilt-conformance` (not a module's `commonTest`) so every
+ * `commonMain` of `:kuilt-crdt-test` (not a module's `commonTest`) so every
  * CRDT type can subclass it from its own test source set.
  *
  * ```kotlin

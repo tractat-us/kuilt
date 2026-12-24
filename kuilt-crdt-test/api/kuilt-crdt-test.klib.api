@@ -48,6 +48,22 @@ abstract class <#A: us.tractat.kuilt.crdt/Quilted<#A>> us.tractat.kuilt.conforma
     final fun joinCommutesAbsorbsAndIsIdempotent() // us.tractat.kuilt.conformance.lattice/LatticeLawSuite.joinCommutesAbsorbsAndIsIdempotent|joinCommutesAbsorbsAndIsIdempotent(){}[0]
 }
 
+abstract class <#A: us.tractat.kuilt.crdt/Quilted<#A>> us.tractat.kuilt.conformance/QuiltedConformanceSuite { // us.tractat.kuilt.conformance/QuiltedConformanceSuite|null[0]
+    constructor <init>() // us.tractat.kuilt.conformance/QuiltedConformanceSuite.<init>|<init>(){}[0]
+
+    open val retirementIsMeaningful // us.tractat.kuilt.conformance/QuiltedConformanceSuite.retirementIsMeaningful|{}retirementIsMeaningful[0]
+        open fun <get-retirementIsMeaningful>(): kotlin/Boolean // us.tractat.kuilt.conformance/QuiltedConformanceSuite.retirementIsMeaningful.<get-retirementIsMeaningful>|<get-retirementIsMeaningful>(){}[0]
+
+    abstract fun samples(): kotlin.collections/List<#A> // us.tractat.kuilt.conformance/QuiltedConformanceSuite.samples|samples(){}[0]
+    final fun pieceIsAssociative() // us.tractat.kuilt.conformance/QuiltedConformanceSuite.pieceIsAssociative|pieceIsAssociative(){}[0]
+    final fun pieceIsCommutative() // us.tractat.kuilt.conformance/QuiltedConformanceSuite.pieceIsCommutative|pieceIsCommutative(){}[0]
+    final fun pieceIsIdempotent() // us.tractat.kuilt.conformance/QuiltedConformanceSuite.pieceIsIdempotent|pieceIsIdempotent(){}[0]
+    final fun pieceIsLeastUpperBound() // us.tractat.kuilt.conformance/QuiltedConformanceSuite.pieceIsLeastUpperBound|pieceIsLeastUpperBound(){}[0]
+    final fun samplesReAssertAfterRetirement() // us.tractat.kuilt.conformance/QuiltedConformanceSuite.samplesReAssertAfterRetirement|samplesReAssertAfterRetirement(){}[0]
+    open fun retirementReAssertion(): us.tractat.kuilt.conformance/RetirementReAssertion<#A>? // us.tractat.kuilt.conformance/QuiltedConformanceSuite.retirementReAssertion|retirementReAssertion(){}[0]
+    open fun samplesMeetTheEvidenceFloor() // us.tractat.kuilt.conformance/QuiltedConformanceSuite.samplesMeetTheEvidenceFloor|samplesMeetTheEvidenceFloor(){}[0]
+}
+
 final class <#A: kotlin/Any?> us.tractat.kuilt.conformance.lattice/CompactionStep { // us.tractat.kuilt.conformance.lattice/CompactionStep|null[0]
     constructor <init>(#A, kotlin/Int) // us.tractat.kuilt.conformance.lattice/CompactionStep.<init>|<init>(1:0;kotlin.Int){}[0]
 
@@ -112,6 +128,21 @@ final class <#A: us.tractat.kuilt.crdt/Quilted<#A>> us.tractat.kuilt.conformance
     final fun runOtherJoinLaws(kotlin/Long) // us.tractat.kuilt.conformance.lattice/LatticeLawHarness.runOtherJoinLaws|runOtherJoinLaws(kotlin.Long){}[0]
     final fun runOtherJoinLawsSeeds(kotlin.ranges/LongRange) // us.tractat.kuilt.conformance.lattice/LatticeLawHarness.runOtherJoinLawsSeeds|runOtherJoinLawsSeeds(kotlin.ranges.LongRange){}[0]
     final fun runSeeds(kotlin.ranges/LongRange): kotlin.collections/List<#A> // us.tractat.kuilt.conformance.lattice/LatticeLawHarness.runSeeds|runSeeds(kotlin.ranges.LongRange){}[0]
+}
+
+final class <#A: us.tractat.kuilt.crdt/Quilted<#A>> us.tractat.kuilt.conformance/RetirementReAssertion { // us.tractat.kuilt.conformance/RetirementReAssertion|null[0]
+    constructor <init>(kotlin/String, #A, #A, #A, kotlin/Function1<#A, kotlin/Boolean>) // us.tractat.kuilt.conformance/RetirementReAssertion.<init>|<init>(kotlin.String;1:0;1:0;1:0;kotlin.Function1<1:0,kotlin.Boolean>){}[0]
+
+    final val asserted // us.tractat.kuilt.conformance/RetirementReAssertion.asserted|{}asserted[0]
+        final fun <get-asserted>(): #A // us.tractat.kuilt.conformance/RetirementReAssertion.asserted.<get-asserted>|<get-asserted>(){}[0]
+    final val reAsserted // us.tractat.kuilt.conformance/RetirementReAssertion.reAsserted|{}reAsserted[0]
+        final fun <get-reAsserted>(): #A // us.tractat.kuilt.conformance/RetirementReAssertion.reAsserted.<get-reAsserted>|<get-reAsserted>(){}[0]
+    final val retired // us.tractat.kuilt.conformance/RetirementReAssertion.retired|{}retired[0]
+        final fun <get-retired>(): #A // us.tractat.kuilt.conformance/RetirementReAssertion.retired.<get-retired>|<get-retired>(){}[0]
+    final val shows // us.tractat.kuilt.conformance/RetirementReAssertion.shows|{}shows[0]
+        final fun <get-shows>(): kotlin/Function1<#A, kotlin/Boolean> // us.tractat.kuilt.conformance/RetirementReAssertion.shows.<get-shows>|<get-shows>(){}[0]
+    final val subject // us.tractat.kuilt.conformance/RetirementReAssertion.subject|{}subject[0]
+        final fun <get-subject>(): kotlin/String // us.tractat.kuilt.conformance/RetirementReAssertion.subject.<get-subject>|<get-subject>(){}[0]
 }
 
 final class us.tractat.kuilt.conformance.lattice/CodecReport { // us.tractat.kuilt.conformance.lattice/CodecReport|null[0]
@@ -211,4 +242,19 @@ final class us.tractat.kuilt.conformance.lattice/VacuityReport { // us.tractat.k
     final fun toString(): kotlin/String // us.tractat.kuilt.conformance.lattice/VacuityReport.toString|toString(){}[0]
 }
 
+final class us.tractat.kuilt.conformance/SampleEvidenceReport { // us.tractat.kuilt.conformance/SampleEvidenceReport|null[0]
+    constructor <init>(kotlin/Int, kotlin/Int) // us.tractat.kuilt.conformance/SampleEvidenceReport.<init>|<init>(kotlin.Int;kotlin.Int){}[0]
+
+    final val distinctSamples // us.tractat.kuilt.conformance/SampleEvidenceReport.distinctSamples|{}distinctSamples[0]
+        final fun <get-distinctSamples>(): kotlin/Int // us.tractat.kuilt.conformance/SampleEvidenceReport.distinctSamples.<get-distinctSamples>|<get-distinctSamples>(){}[0]
+    final val samples // us.tractat.kuilt.conformance/SampleEvidenceReport.samples|{}samples[0]
+        final fun <get-samples>(): kotlin/Int // us.tractat.kuilt.conformance/SampleEvidenceReport.samples.<get-samples>|<get-samples>(){}[0]
+
+    final fun toString(): kotlin/String // us.tractat.kuilt.conformance/SampleEvidenceReport.toString|toString(){}[0]
+}
+
+final const val us.tractat.kuilt.conformance/DISTINCT_SAMPLE_FLOOR // us.tractat.kuilt.conformance/DISTINCT_SAMPLE_FLOOR|{}DISTINCT_SAMPLE_FLOOR[0]
+    final fun <get-DISTINCT_SAMPLE_FLOOR>(): kotlin/Int // us.tractat.kuilt.conformance/DISTINCT_SAMPLE_FLOOR.<get-DISTINCT_SAMPLE_FLOOR>|<get-DISTINCT_SAMPLE_FLOOR>(){}[0]
+
 final fun <#A: kotlin/Any?> us.tractat.kuilt.conformance.lattice/defaultCriticalShapes(kotlin.collections/List<us.tractat.kuilt.conformance.lattice/LatticeOp<#A>>): kotlin.collections/List<kotlin.collections/List<kotlin/String>> // us.tractat.kuilt.conformance.lattice/defaultCriticalShapes|defaultCriticalShapes(kotlin.collections.List<us.tractat.kuilt.conformance.lattice.LatticeOp<0:0>>){0§<kotlin.Any?>}[0]
+final fun <#A: us.tractat.kuilt.crdt/Quilted<#A>> us.tractat.kuilt.conformance/checkSampleEvidenceFloor(kotlin.collections/List<#A>): us.tractat.kuilt.conformance/SampleEvidenceReport // us.tractat.kuilt.conformance/checkSampleEvidenceFloor|checkSampleEvidenceFloor(kotlin.collections.List<0:0>){0§<us.tractat.kuilt.crdt.Quilted<0:0>>}[0]

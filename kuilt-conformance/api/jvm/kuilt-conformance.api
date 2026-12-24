@@ -617,24 +617,6 @@ public abstract interface class us/tractat/kuilt/conformance/PrincipalAttestatio
 	public abstract fun getSeam ()Lus/tractat/kuilt/core/Seam;
 }
 
-public abstract class us/tractat/kuilt/conformance/QuiltedConformanceSuite {
-	public fun <init> ()V
-	public fun getRetirementIsMeaningful ()Z
-	public final fun pieceIsAssociative ()V
-	public final fun pieceIsCommutative ()V
-	public final fun pieceIsIdempotent ()V
-	public final fun pieceIsLeastUpperBound ()V
-	public fun retirementReAssertion ()Lus/tractat/kuilt/conformance/RetirementReAssertion;
-	public abstract fun samples ()Ljava/util/List;
-	public fun samplesMeetTheEvidenceFloor ()V
-	public final fun samplesReAssertAfterRetirement ()V
-}
-
-public final class us/tractat/kuilt/conformance/QuiltedConformanceSuiteKt {
-	public static final field DISTINCT_SAMPLE_FLOOR I
-	public static final fun checkSampleEvidenceFloor (Ljava/util/List;)Lus/tractat/kuilt/conformance/SampleEvidenceReport;
-}
-
 public abstract class us/tractat/kuilt/conformance/RaftStorageConformanceSuite {
 	public fun <init> ()V
 	public final fun anUnwrittenMediumReopensEmpty ()V
@@ -740,15 +722,6 @@ public final class us/tractat/kuilt/conformance/RestartFixture$Durable : us/trac
 public final class us/tractat/kuilt/conformance/RestartFixture$KeepsNothing : us/tractat/kuilt/conformance/RestartFixture {
 	public fun <init> (Lus/tractat/kuilt/store/DurableStore;)V
 	public fun getStore ()Lus/tractat/kuilt/store/DurableStore;
-}
-
-public final class us/tractat/kuilt/conformance/RetirementReAssertion {
-	public fun <init> (Ljava/lang/String;Lus/tractat/kuilt/crdt/Quilted;Lus/tractat/kuilt/crdt/Quilted;Lus/tractat/kuilt/crdt/Quilted;Lkotlin/jvm/functions/Function1;)V
-	public final fun getAsserted ()Lus/tractat/kuilt/crdt/Quilted;
-	public final fun getReAsserted ()Lus/tractat/kuilt/crdt/Quilted;
-	public final fun getRetired ()Lus/tractat/kuilt/crdt/Quilted;
-	public final fun getShows ()Lkotlin/jvm/functions/Function1;
-	public final fun getSubject ()Ljava/lang/String;
 }
 
 public abstract interface class us/tractat/kuilt/conformance/ReturnDevice {
@@ -986,13 +959,6 @@ public final class us/tractat/kuilt/conformance/RoomTranscripts {
 	public fun <init> (Ljava/util/List;Ljava/util/List;)V
 	public final fun getRoomOne ()Ljava/util/List;
 	public final fun getRoomTwo ()Ljava/util/List;
-	public fun toString ()Ljava/lang/String;
-}
-
-public final class us/tractat/kuilt/conformance/SampleEvidenceReport {
-	public fun <init> (II)V
-	public final fun getDistinctSamples ()I
-	public final fun getSamples ()I
 	public fun toString ()Ljava/lang/String;
 }
 

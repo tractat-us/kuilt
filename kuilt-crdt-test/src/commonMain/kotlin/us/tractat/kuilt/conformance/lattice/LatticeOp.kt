@@ -19,7 +19,7 @@ import kotlin.random.Random
  *
  * **This is the definition, and it is meant to be stated only here.** A surface that classifies an
  * op cites this section rather than re-deriving it — [VacuityFloors.NOTHING_TO_RETIRE], a
- * binding's alphabet comment, and in `:kuilt-conformance`
+ * binding's alphabet comment, and
  * `QuiltedConformanceSuite.retirementIsMeaningful` all do. Adding a
  * fourth statement of it is the defect, not the documentation.
  *

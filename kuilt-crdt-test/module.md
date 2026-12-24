@@ -53,5 +53,10 @@ The package is `us.tractat.kuilt.conformance.lattice`, the name it had when it l
 identity, session, Raft and storage on its test classpath (#4132). `:kuilt-conformance` still
 depends on this module through `api`, so code that reached the kit there compiles unchanged.
 
+`QuiltedConformanceSuite` followed it (#4158). It is the smaller check: a binding hands it a few
+sample values, and it asserts that joining them is associative, commutative and idempotent, and
+yields their least upper bound. It kept its package, `us.tractat.kuilt.conformance`, so an import
+written against `:kuilt-conformance` still resolves.
+
 Its main dependencies are `:kuilt-crdt` and kotlin-test, and nothing else may join them: every
 binding's test classpath inherits whatever this module depends on.
