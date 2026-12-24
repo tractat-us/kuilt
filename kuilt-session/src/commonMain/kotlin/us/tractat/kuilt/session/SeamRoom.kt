@@ -4866,9 +4866,12 @@ internal class SeamRoom(
      * must pass [KeyAdmission.checkRosterEntry] (#4123). That means the host's signature, by the key
      * proved in the exchange whose direct `Welcome` this room last took from [sender]
      * ([welcomedChallenges]) and for the room that exchange named, over every field this room writes
-     * into the member's roster entry. So a `Welcome` forged under the host's peer id adds no one, in
-     * either shape: the burst's nonce travels in the clear in the joiner's Hello. Nor does a challenge
-     * forged under it, which this room answers, move the key the entries are checked against.
+     * into the member's roster entry. So a `Welcome` forged under the host's peer id adds no one under
+     * that key, in either shape: the burst's nonce travels in the clear in the joiner's Hello. Nor does
+     * a challenge forged under it, which this room answers, move the key the entries are checked
+     * against. An exchange forged **whole** under the host's peer id at a re-Hello, a challenge and a
+     * direct `Welcome` both signed by another key, does move it: this room pins no host key across a
+     * re-Hello, and that key then signs entries it takes (#4427).
      *
      * Until this room has taken a direct `Welcome` from [sender], the challenge it answered from it
      * stands in: a member seated meanwhile is named down this joiner's fan-out lane, which can run

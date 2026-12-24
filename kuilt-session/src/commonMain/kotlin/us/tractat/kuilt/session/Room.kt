@@ -66,9 +66,12 @@ public interface Room {
      * from a `Welcome` the host signed for this room, over that member's peer id, key, persona and
      * identity (protocol 18, #4123); one that is unsigned, signed by another key or for another room,
      * or rewritten on the way, is dropped and the roster stays as it was. So nobody on the link can add
-     * an entry the host never made. What the signature does not say is *when*: an entry the host made
-     * for a member that has since left can be shown again. A [Member.liveness] change, a departure,
-     * and the host's other word about its members are not signed.
+     * an entry under the host key this member was admitted by. That key is not pinned, though: at a
+     * re-Hello, an exchange forged whole under the host's peer id with another key is taken, and that
+     * key then signs entries this member takes (#4427). What the signature does not say is *when*
+     * either: an entry the host made for a member that has since left can be shown again (#4425). A
+     * [Member.liveness] change, a departure, and the host's other word about its members are not
+     * signed (#4426).
      */
     public val roster: StateFlow<Set<Member>>
 

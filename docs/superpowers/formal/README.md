@@ -339,7 +339,11 @@ Known gaps:
   keeps none: at a re-Hello, a whole exchange forged under the host's peer id with another key is
   taken, and that key then signs the roster. Whether a joiner should pin its host's key and room
   across re-Hellos is an open design question, because a host restarted under the same peer id looks
-  the same on the wire.
+  the same on the wire (#4427).
+- An entry taken before the first `Welcome`. The room takes one on the challenge it answered, since a
+  fan-out copy can run ahead of the joiner's own burst, and drops it when the `Welcome` proves another
+  key or room. The model's joiner takes none before it is welcomed, so it checks the state after
+  that drop, not the `Joined` and `Left` a consumer sees on the way.
 - The joiner's own check of the host key against revocations it holds is not modelled.
 - `DeviceProof` v2's revocation is not modelled; it has BR's shape.
 - Passes (`Grant`) enter only as an opaque value riding beside the Welcome (B6). Their own
