@@ -168,7 +168,7 @@ class WebCryptoPersonaKeyStoreTest {
          */
         override suspend fun damageKey(handle: PersonaKeyHandle) {
             val key = WebCryptoDeviceKeyStore.PERSONA_KEY_PREFIX + handle.value
-            val stored = idbCall<JsAny?>("reading the record") { onSuccess, onError -> idbGetValue(database, key, onSuccess, onError) }
+            val stored = readValue(database, key)
             val record = checkNotNull(stored) { "rig: there is no record under $handle to damage" }
             val mismatched = pairOf(publicKeyOf(generateKeyPair()), privateKeyOf(generateKeyPair()))
             idbCall<Unit>("damaging the record") { onSuccess, onError ->

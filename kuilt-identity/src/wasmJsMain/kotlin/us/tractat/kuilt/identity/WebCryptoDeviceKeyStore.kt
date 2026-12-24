@@ -46,8 +46,12 @@ private val logger = KotlinLogging.logger("us.tractat.kuilt.identity.WebCryptoDe
  *
  * Anything IndexedDB itself refuses throws [IllegalStateException] and writes nothing: a database a
  * newer page upgraded past this one (`VersionError`), a connection the browser is closing
- * (`InvalidStateError`), a full disk (`QuotaExceededError`), a browser with no IndexedDB here. Only a
- * read that **succeeds** and finds nothing under `device-key` means "no key yet". WebCrypto works the
+ * (`InvalidStateError`), a full disk (`QuotaExceededError`), a browser with no IndexedDB here. So
+ * does a record that is there and that the browser cannot deserialize: a `CryptoKey` wrapped by a key
+ * the browser keeps elsewhere, on Apple platforms the keychain, while that one is out of reach. A
+ * browser says so with a `result` of `null`, which kuilt never stores, or, in WebKit, by throwing
+ * `DataCloneError` from `result`; both throw here and keep the record (#4349). Only a read that
+ * **succeeds** and finds nothing under `device-key` means "no key yet". WebCrypto works the
  * same way: a fault exporting, decoding or importing the public half, or signing or verifying the
  * self-test, is WebCrypto failing, not the key, and throws too, keeping the key. Only a verify that
  * runs and answers `false` refuses the record. The grants
@@ -94,8 +98,10 @@ private val logger = KotlinLogging.logger("us.tractat.kuilt.identity.WebCryptoDe
  * statements fork, and the persona raises an alert rather than losing the key.
  *
  * A persona record is never overwritten for damage, as the device key is: a record that is not a usable
- * pair of key pairs, or whose signing key fails the self-test, makes [personaKey] throw
- * [IllegalStateException] and stays as it is, since a persona key cannot be made again. [forget] erases
+ * pair of key pairs, whose signing key fails the self-test, or that the browser cannot deserialize,
+ * makes [personaKey] throw [IllegalStateException] and stays as it is, since a persona key cannot be
+ * made again. [PersonaDeviceKey.lastSigned] and [PersonaDeviceKey.signNext] throw the same for a
+ * record that does not deserialize. [forget] erases
  * every persona record with the device key and the grants; [forgetPersonaKey] erases one.
  *
  * ## Changing the record means changing the version
@@ -120,8 +126,6 @@ private val logger = KotlinLogging.logger("us.tractat.kuilt.identity.WebCryptoDe
  *   Lock. Production shares [InPageLocks.SHARED]; a test hands two stores two, as [inPage] does.
  * @param headWriteRig the tests' hold on each head write: aborting one, or holding back its outcome.
  *   Production's is [HeadWriteRig.None].
- * @param refusesRead the tests' unreadable record: a read of a persona record that is there, for a
- *   handle this answers `true` for, fails as an IndexedDB error does. Production's refuses none.
  * @param clock what a kept grant's [Grant.notAfter] is judged by ([DeviceKeyStore.keepGrant]): the
  *   system clock, or a test's.
  */
@@ -132,7 +136,6 @@ internal class WebCryptoDeviceKeyStore(
     private val beforeKeyIsMade: suspend () -> Unit,
     private val personaLocks: InPageLocks = InPageLocks.SHARED,
     private val headWriteRig: HeadWriteRig = HeadWriteRig.None,
-    private val refusesRead: (PersonaKeyHandle) -> Boolean = { false },
     private val clock: Clock = Clock.System,
 ) : DeviceKeyStore {
     /** A store holding the mutex every store over [database] in this page shares, reading [clock]. */
@@ -265,9 +268,12 @@ internal class WebCryptoDeviceKeyStore(
         }
     }
 
+    /** [handle]'s record, or `null` when there is none. A record the browser cannot deserialize throws. */
     private suspend fun readPersonaRecord(handle: PersonaKeyHandle): JsAny? =
-        idbCall<JsAny?>("reading persona key ${handle.value}") { onSuccess, onError ->
-            idbGetValue(database, recordKey(handle), { found -> if (found != null && refusesRead(handle)) onError("rig: UnknownError") else onSuccess(found) }, onError)
+        when (val stored = readStored(database, recordKey(handle), "reading persona key ${handle.value}")) {
+            StoredRecord.Absent -> null
+            is StoredRecord.Present -> stored.value
+            is StoredRecord.Undeserializable -> throw damaged(handle, "the browser cannot deserialize it (${stored.reason})")
         }
 
     /** The head [stored] keeps, or `null` before the first statement. */
@@ -370,21 +376,27 @@ internal class WebCryptoDeviceKeyStore(
     private suspend fun <T> exclusively(block: suspend () -> T): T = inPage.withLock { withWebLock(database, block) }
 
     /** The key pair the database holds, as a forget keeping personas judges its passes by. Under both locks. */
-    private suspend fun erasedKey(): ErasedDeviceKey {
-        val stored = idbCall<JsAny?>("reading the device key to forget it") { onSuccess, onError ->
-            idbGetValue(database, DEVICE_KEY, onSuccess, onError)
-        } ?: return ErasedDeviceKey.None
-        return when (val read = readBack(stored)) {
+    /**
+     * The key pair the database holds, as a forget keeping personas judges its passes by. Under both
+     * locks. A record the browser cannot deserialize does not read back, so it keeps no pass.
+     */
+    private suspend fun erasedKey(): ErasedDeviceKey = when (val stored = readStored(database, DEVICE_KEY, "reading the device key to forget it")) {
+        StoredRecord.Absent -> ErasedDeviceKey.None
+        is StoredRecord.Undeserializable -> ErasedDeviceKey.Unreadable
+        is StoredRecord.Present -> when (val read = readBack(stored.value)) {
             is WebCryptoRead.Usable -> ErasedDeviceKey.Known(read.key.id)
             is WebCryptoRead.Refused -> ErasedDeviceKey.Unreadable
         }
     }
 
-    private suspend fun readOrMake(): DeviceKey {
-        val stored = idbCall<JsAny?>("reading the device key") { onSuccess, onError ->
-            idbGetValue(database, DEVICE_KEY, onSuccess, onError)
-        } ?: return make()
-        return when (val read = readBack(stored)) {
+    private suspend fun readOrMake(): DeviceKey = when (val stored = readStored(database, DEVICE_KEY, "reading the device key")) {
+        StoredRecord.Absent -> make()
+        is StoredRecord.Undeserializable -> throw IllegalStateException(
+            "kuilt-identity: the device key in IndexedDB database \"$database\" is there and the browser cannot " +
+                "deserialize it (${stored.reason}). It is kept as it is, never overwritten: a key the browser " +
+                "wraps with one it keeps elsewhere reads again once that one is back.",
+        )
+        is StoredRecord.Present -> when (val read = readBack(stored.value)) {
             is WebCryptoRead.Usable -> read.key
             is WebCryptoRead.Refused -> make().also {
                 logger.warn {
@@ -619,8 +631,9 @@ internal class WebCryptoDeviceKey(override val id: DidKey, internal val privateK
  *
  * A damaged record is overwritten with a new key, with a warning, and the app carries on as a new
  * device. An IndexedDB that cannot answer right now — a database a newer page upgraded, a closing
- * connection, a full disk — or a WebCrypto call that rejects makes [DeviceKeyStore.deviceKey] throw
- * [IllegalStateException] and keeps the key.
+ * connection, a full disk — a key that is there and that the browser cannot deserialize, or a
+ * WebCrypto call that rejects makes [DeviceKeyStore.deviceKey] throw [IllegalStateException] and
+ * keeps the key.
  *
  * Needs a secure context (`https:` or `localhost`), where WebCrypto and Web Locks exist; elsewhere the
  * first [DeviceKeyStore.deviceKey] throws [IllegalStateException]. Works in a page and in a worker.
@@ -662,6 +675,31 @@ internal suspend fun <T> idbCall(doing: String, start: (onSuccess: (T) -> Unit, 
     start({ result.complete(it) }, { result.completeExceptionally(IllegalStateException("kuilt-identity: IndexedDB failed $doing ($it)")) })
     return result.await()
 }
+
+/**
+ * What one read of a record found: no record, a value, or a record that is there and that the browser
+ * cannot deserialize, which is neither of the others and never "no record".
+ */
+internal sealed interface StoredRecord {
+    data object Absent : StoredRecord
+
+    class Present(val value: JsAny) : StoredRecord
+
+    /** [reason] is the browser's error, or says the record read back as `null`: text, never key material. */
+    class Undeserializable(val reason: String) : StoredRecord
+}
+
+/** Reads [key] of [database] through [idbGetValue]. A failed IndexedDB call throws, as [idbCall] says. */
+internal suspend fun readStored(database: String, key: String, doing: String): StoredRecord =
+    idbCall(doing) { onSuccess, onError ->
+        idbGetValue(
+            database,
+            key,
+            onSuccess = { found -> onSuccess(found?.let(StoredRecord::Present) ?: StoredRecord.Absent) },
+            onUndeserializable = { reason -> onSuccess(StoredRecord.Undeserializable(reason)) },
+            onError = onError,
+        )
+    }
 
 /**
  * Runs a WebCrypto bridge and awaits its callback. A failure throws [IllegalStateException] carrying
@@ -706,11 +744,22 @@ private suspend fun <T> withWebLock(name: String, block: suspend () -> T): T {
 //
 // Every call that can throw synchronously sits inside a try/catch that hands the error to `onError`: a
 // JS throw left to cross the bridge would arrive as a JsException, which is not an Exception (#3143).
+// So does every read of a request's `result` inside an event handler, where a throw would end the
+// handler with no callback run (#4349); `idbGetValue` hands that one to `onUndeserializable`.
 // Every IndexedDB connection is closed before its callback runs, and on another tab's upgrade.
 
+/**
+ * Reads [key]: [onSuccess] with the value, or with `null` where there is no record (`undefined`);
+ * [onUndeserializable] where the record is there and the browser cannot deserialize it, which it says
+ * with a `result` of `null`, never stored here, or by throwing from `result`, as WebKit does with
+ * `DataCloneError`; [onError] where IndexedDB fails. A throw from `result` left uncaught would end the
+ * event handler with no callback run and the connection open, and the caller would wait for ever
+ * (#4349). It is caught instead, so no timeout bounds the read: IndexedDB always fires `success` or
+ * `error` on a get, and a timeout could only turn a slow read into a failure.
+ */
 @JsFun(
     """
-    (dbName, key, onSuccess, onError) => {
+    (dbName, key, onSuccess, onUndeserializable, onError) => {
         const describe = (e) => (e && e.name ? e.name + ': ' + e.message : String(e));
         let req;
         try {
@@ -729,13 +778,28 @@ private suspend fun <T> withWebLock(name: String, block: suspend () -> T): T {
             try {
                 get = db.transaction('kv', 'readonly').objectStore('kv').get(key);
             } catch (err) { db.close(); onError(describe(err)); return; }
-            get.onsuccess = (ev) => { const v = ev.target.result; db.close(); onSuccess(v === undefined ? null : v); };
+            get.onsuccess = (ev) => {
+                let v;
+                try {
+                    v = ev.target.result;
+                } catch (err) { db.close(); onUndeserializable(describe(err)); return; }
+                db.close();
+                if (v === undefined) onSuccess(null);
+                else if (v === null) onUndeserializable('the record reads back as null');
+                else onSuccess(v);
+            };
             get.onerror = (ev) => { db.close(); onError(ev.target.error ? describe(ev.target.error) : 'get error'); };
         };
     }
     """,
 )
-internal external fun idbGetValue(dbName: String, key: String, onSuccess: (JsAny?) -> Unit, onError: (String) -> Unit)
+internal external fun idbGetValue(
+    dbName: String,
+    key: String,
+    onSuccess: (JsAny?) -> Unit,
+    onUndeserializable: (String) -> Unit,
+    onError: (String) -> Unit,
+)
 
 /**
  * Stores [value] under [key], or deletes it where [value] is `null`, calling [onComplete] once the
@@ -1029,7 +1093,14 @@ private external fun idbDeleteStrictly(dbName: String, key: String, onComplete: 
                 tx.onabort = () => { db.close(); onError(why || (tx.error ? describe(tx.error) : 'head write aborted')); };
                 const get = kv.get(key);
                 get.onsuccess = () => {
-                    const old = get.result;
+                    let old;
+                    try {
+                        old = get.result;
+                    } catch (err) {
+                        why = describe(err);
+                        tx.abort();
+                        return;
+                    }
                     if (old === undefined || old === null) {
                         why = 'NotFoundError: the persona key was forgotten while it signed';
                         tx.abort();
