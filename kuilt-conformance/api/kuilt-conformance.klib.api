@@ -1218,6 +1218,12 @@ abstract class us.tractat.kuilt.conformance/PrincipalAttestationConformanceSuite
     }
 
     // Targets: [apple]
+    final fun aReconnectUnderTheSamePrincipalKeepsTheEntry() // us.tractat.kuilt.conformance/PrincipalAttestationConformanceSuite.aReconnectUnderTheSamePrincipalKeepsTheEntry|aReconnectUnderTheSamePrincipalKeepsTheEntry(){}[0]
+
+    // Targets: [apple]
+    final fun anotherPrincipalMayHoldTheIdOnceTheHoldersLinkEnded() // us.tractat.kuilt.conformance/PrincipalAttestationConformanceSuite.anotherPrincipalMayHoldTheIdOnceTheHoldersLinkEnded|anotherPrincipalMayHoldTheIdOnceTheHoldersLinkEnded(){}[0]
+
+    // Targets: [apple]
     final fun attestedPrincipalIsReportedForAdmittedPeer() // us.tractat.kuilt.conformance/PrincipalAttestationConformanceSuite.attestedPrincipalIsReportedForAdmittedPeer|attestedPrincipalIsReportedForAdmittedPeer(){}[0]
 
     // Targets: [apple]
@@ -1236,10 +1242,13 @@ abstract class us.tractat.kuilt.conformance/PrincipalAttestationConformanceSuite
     final fun peerAssertedPrincipalNeverReachesTheRoster() // us.tractat.kuilt.conformance/PrincipalAttestationConformanceSuite.peerAssertedPrincipalNeverReachesTheRoster|peerAssertedPrincipalNeverReachesTheRoster(){}[0]
 
     // Targets: [apple]
-    final fun rosterUpdatesPrincipalOnReconnect() // us.tractat.kuilt.conformance/PrincipalAttestationConformanceSuite.rosterUpdatesPrincipalOnReconnect|rosterUpdatesPrincipalOnReconnect(){}[0]
-
-    // Targets: [apple]
     final fun unattestedPeerIsAbsentFromRoster() // us.tractat.kuilt.conformance/PrincipalAttestationConformanceSuite.unattestedPeerIsAbsentFromRoster|unattestedPeerIsAbsentFromRoster(){}[0]
+
+    // Targets: [wasmJs]
+    final fun aReconnectUnderTheSamePrincipalKeepsTheEntry(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/PrincipalAttestationConformanceSuite.aReconnectUnderTheSamePrincipalKeepsTheEntry|aReconnectUnderTheSamePrincipalKeepsTheEntry(){}[0]
+
+    // Targets: [wasmJs]
+    final fun anotherPrincipalMayHoldTheIdOnceTheHoldersLinkEnded(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/PrincipalAttestationConformanceSuite.anotherPrincipalMayHoldTheIdOnceTheHoldersLinkEnded|anotherPrincipalMayHoldTheIdOnceTheHoldersLinkEnded(){}[0]
 
     // Targets: [wasmJs]
     final fun attestedPrincipalIsReportedForAdmittedPeer(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/PrincipalAttestationConformanceSuite.attestedPrincipalIsReportedForAdmittedPeer|attestedPrincipalIsReportedForAdmittedPeer(){}[0]
@@ -1258,9 +1267,6 @@ abstract class us.tractat.kuilt.conformance/PrincipalAttestationConformanceSuite
 
     // Targets: [wasmJs]
     final fun peerAssertedPrincipalNeverReachesTheRoster(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/PrincipalAttestationConformanceSuite.peerAssertedPrincipalNeverReachesTheRoster|peerAssertedPrincipalNeverReachesTheRoster(){}[0]
-
-    // Targets: [wasmJs]
-    final fun rosterUpdatesPrincipalOnReconnect(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/PrincipalAttestationConformanceSuite.rosterUpdatesPrincipalOnReconnect|rosterUpdatesPrincipalOnReconnect(){}[0]
 
     // Targets: [wasmJs]
     final fun unattestedPeerIsAbsentFromRoster(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/PrincipalAttestationConformanceSuite.unattestedPeerIsAbsentFromRoster|unattestedPeerIsAbsentFromRoster(){}[0]

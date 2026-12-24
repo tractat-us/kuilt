@@ -494,11 +494,11 @@ changes the room's protocol version.
 
 **A hub's attested principal is the link's, not the peer id's.** An
 `AdmissionPolicy` sees `request.principal`, the principal the transport
-attested for the link that delivered the joiner's hello. On a hub, that is
-whoever held the joiner's peer id at that moment, which a link authenticated
-as someone else can be. If the key and the principal must agree, check both
-in your policy. On a keyed hub, `LinkAdmission.keyed()` closes this for hub
-links.
+attested for the link that held the joiner's peer id when the room read its
+hello. A mux hub never gives a connected peer's id to a link authenticated as
+someone else, but it can once that peer's link has ended, and a mesh hub can
+sooner. If the key and the principal must agree, check both in your policy. On a
+keyed mesh hub, `LinkAdmission.keyed()` closes this for hub links.
 
 **One server process.** A server's nonces are its own process's. A shared
 nonce store is not built. Behind a load balancer, route the nonce fetch and

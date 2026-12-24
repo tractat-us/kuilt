@@ -66,8 +66,8 @@ public open class GameSession internal constructor(
     /**
      * Host-verified principals of currently-linked peers, keyed by the [PeerId] each one's link
      * announced — the hosted-path analogue of the relay path's `Member.principal`. A principal
-     * vouches for the link, not for the id: a hub maps an id to whichever attested link last
-     * announced it (#3790; see [PrincipalRoster.attestedPrincipals]).
+     * vouches for the link, not for the id: on a mesh a second attested link can take an id over
+     * (#2387; see [PrincipalRoster.attestedPrincipals]).
      *
      * Populated when this session rides a [PrincipalRoster] seam (a `gameHosted` hub whose
      * connection source attaches principals — e.g. a `KtorConnectionSource` with a

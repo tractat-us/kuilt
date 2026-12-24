@@ -57,8 +57,9 @@ import kotlin.time.Duration.Companion.seconds
  * winner holds the id, and [attestedPrincipals] then names the winner's principal, or none
  * (#2387). So a link attested as a different principal can take an id over. To refuse that, give
  * the mesh a [LinkAdmission] that binds an id to the principal it may be announced under; #3781's
- * key-bound ids make the id itself prove its key. That binding is a mesh's alone: a
- * [us.tractat.kuilt.core.RoomHubSeam] has no admission hook that sees a principal.
+ * key-bound ids make the id itself prove its key. A
+ * [us.tractat.kuilt.core.RoomHubSeam] has no such hook and needs none for this: it refuses the second
+ * principal itself, which a mesh cannot, since both ends must derive the same winner.
  */
 public interface Mesh : Seam, PrincipalRoster {
     /**

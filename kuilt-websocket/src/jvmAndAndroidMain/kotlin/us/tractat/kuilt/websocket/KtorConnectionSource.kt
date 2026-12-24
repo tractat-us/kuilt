@@ -79,12 +79,13 @@ public class KtorConnectionSource private constructor(
      *   attestations but admits every connection anyway — pair it with an admission policy
      *   (`hostedOverlay(admission = ...)` / `gameHosted(admission = ...)`) to actually gate entry.
      *
-     *   **The principal vouches for the connection, not for the peer id it announces** (#3790). The
-     *   hub maps an id to whichever attested connection last announced it, so a connection
-     *   authenticated as someone else can take a live peer's id over. A `LinkAdmission` that binds an
-     *   id to its principal refuses that on a `hostedOverlay`; a [us.tractat.kuilt.core.MuxServerLoom]
-     *   takes no such policy. See [us.tractat.kuilt.core.RoomHubSeam] for what the hub does and does
-     *   not promise.
+     *   **The principal vouches for the connection, not for the peer id it announces** (#3790). That
+     *   id is the client's say-so. A [us.tractat.kuilt.core.MuxServerLoom] refuses a live peer's id to
+     *   a connection authenticated as someone else, so derive a principal that stays the same when a
+     *   client reconnects: an account or a device, not a session or a token. A changed one is refused
+     *   until the old connection is noticed dead (see [pingPeriod]). On a `hostedOverlay` a second
+     *   connection can take the id over, and a `LinkAdmission` that binds an id to its principal
+     *   refuses that. See [us.tractat.kuilt.core.RoomHubSeam].
      */
     public constructor(
         application: Application,

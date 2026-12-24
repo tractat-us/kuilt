@@ -597,6 +597,8 @@ public abstract interface class us/tractat/kuilt/conformance/PlantedPassRig {
 
 public abstract class us/tractat/kuilt/conformance/PrincipalAttestationConformanceSuite {
 	public fun <init> ()V
+	public final fun aReconnectUnderTheSamePrincipalKeepsTheEntry ()V
+	public final fun anotherPrincipalMayHoldTheIdOnceTheHoldersLinkEnded ()V
 	public final fun attestedPrincipalIsReportedForAdmittedPeer ()V
 	public final fun closingTheSeamEmptiesTheRoster ()V
 	public final fun distinctPrincipalsAreKeyedByPeer ()V
@@ -604,7 +606,6 @@ public abstract class us/tractat/kuilt/conformance/PrincipalAttestationConforman
 	public final fun hostVerifiedPrincipalOutranksThePeersClaim ()V
 	public abstract fun newHarness (Lkotlinx/coroutines/CoroutineScope;Lkotlin/coroutines/CoroutineContext;Lkotlin/random/Random;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public final fun peerAssertedPrincipalNeverReachesTheRoster ()V
-	public final fun rosterUpdatesPrincipalOnReconnect ()V
 	public final fun unattestedPeerIsAbsentFromRoster ()V
 }
 

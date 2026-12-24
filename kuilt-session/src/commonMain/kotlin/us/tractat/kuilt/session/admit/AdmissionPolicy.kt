@@ -102,11 +102,12 @@ private class OpenPolicy(terms: GrantTerms) : AdmissionPolicy {
  *   It vouches for the link, not the key: a policy that needs the two to agree, such as the key a
  *   gate checked before the upgrade and the key the joiner then proved, compares them itself.
  *   **On a hub it is the principal of whichever link held the joiner's peer id when the room took
- *   the Hello**, and that is not always the link that sent it. A hub maps an id to whichever
- *   attested link last announced it, and the room takes a Hello off a spool after the hub has
- *   delivered it. A link authenticated as someone else that announced the id in between is the one
- *   read, and the check above then passes whenever that link holds the id (#3790). Until a hub
- *   stamps each frame with its link's principal (#3808), a policy that needs the key and the
+ *   the Hello**, and that is not always the link that sent it. The room takes a Hello off a spool
+ *   after the hub has delivered it. A mux hub refuses the id to anyone else while the sender's link
+ *   lives (#3790), but if that link ends in between, a link authenticated as someone else that then
+ *   takes the id is the one read. On a mesh it need not end first (#2387). The check above then
+ *   passes whenever that link holds the id. Until a hub stamps each frame with its link's principal
+ *   (#3808), a policy that needs the key and the
  *   principal to belong together binds them itself, as above.
  * - [deviceId] is **bound** to the key, since the joiner signed over it too, but it is still whatever
  *   the device chose to say. It tells you which id this key goes with, not that the id is unique.

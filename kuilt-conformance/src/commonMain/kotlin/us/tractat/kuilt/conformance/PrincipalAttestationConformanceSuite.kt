@@ -56,8 +56,9 @@ import kotlin.test.assertTrue
  *  - **Per-peer keying** — distinct peers' principals are keyed independently, and an unattested
  *    peer is simply absent, not `null`-valued ([distinctPrincipalsAreKeyedByPeer],
  *    [unattestedPeerIsAbsentFromRoster]).
- *  - **Reconnect refresh** — a peer that reconnects with a new principal supersedes the old
- *    ([rosterUpdatesPrincipalOnReconnect]).
+ *  - **Reconnect** — a peer that comes back under the same principal is reported under it
+ *    ([aReconnectUnderTheSamePrincipalKeepsTheEntry]), and once its link has ended the id is free
+ *    for another ([anotherPrincipalMayHoldTheIdOnceTheHoldersLinkEnded]).
  *  - **Drop / close cleanup** — a dropped peer leaves the roster; a closed seam empties it
  *    ([droppedPeerLeavesTheRoster], [closingTheSeamEmptiesTheRoster]).
  *
@@ -95,18 +96,18 @@ import kotlin.test.assertTrue
  *
  * ## What is deliberately NOT here: dispossession (#2357)
  *
- * "A live, host-verified link cannot be dispossessed of its peer identity by a second link the host
- * verified as nothing" is a real obligation, and it is **not** in this suite, because the two
- * reference seams honestly differ on it and enshrining an arm for the one that fails would make the
- * defect conformant.
+ * "An id held under one principal is never taken over under another while its link lives" is a real
+ * obligation (#2357, #3790), and it is **not** in this suite, because the two reference seams honestly
+ * differ on it and enshrining an arm for the one that fails would make the defect conformant. The two
+ * reconnect properties here state only what both meet: neither opens a second link beside a live one.
  *
  * The difference is *how many live links one peer id can have*. A mux hub holds two at once — the
  * claimant registers alongside the peer, both connections stay open — so it can, and now must,
- * refuse the claimant (`RoomHubSeamUnattestedClaimTest`). A mesh cannot: duplicate links to one id
+ * refuse the claimant (`HubHeldIdTest`, `RoomHubSeamUnattestedClaimTest`). A mesh cannot: duplicate links to one id
  * are collapsed by a canonical-nonce tiebreak and the loser is **closed**, so exactly one link
  * survives and the roster, being derived from the live link set, describes it accurately either way.
- * When a claimant wins there, the peer really is gone; reporting it unattested is correct, not an
- * erasure. What the mesh cannot do is *refuse* the claimant on attestation grounds — the tiebreak is
+ * When a claimant wins there, the peer really is gone; reporting the claimant's principal, or none,
+ * is correct, not an erasure. What the mesh cannot do is *refuse* the claimant on attestation grounds — the tiebreak is
  * a pure function of the two nonces precisely so both ends derive the same survivor with no
  * coordination, and a local veto would have each end keep a different link and close the one its
  * peer kept. Its defence is deployment policy instead, and unlike [us.tractat.kuilt.core.RoomAuthorizer]
@@ -114,7 +115,7 @@ import kotlin.test.assertTrue
  * (`MeshAdmissionTest.bindingMismatchIsRejectedBeforeDedupLottery`).
  *
  * So the obligation lives with the seam that can meet it. A future hub seam that also holds
- * concurrent links for one id should be held to `RoomHubSeamUnattestedClaimTest`'s shape; the day
+ * concurrent links for one id should be held to those two tests' shape; the day
  * there are two such seams, that is the moment to lift it in here.
  *
  * ## Mutation receipt (#2316)
@@ -170,8 +171,10 @@ public abstract class PrincipalAttestationConformanceSuite {
 
         /**
          * Admit [peer] over a fresh link stamped with [principal] (`null` = an unattested
-         * connection). A repeat call for an already-present [peer] models a **reconnect**: the
-         * prior link is torn and replaced, and the new [principal] supersedes the old.
+         * connection). A repeat call for an already-present [peer] models a **reconnect**: end the
+         * prior link first, then open the new one. A hub may refuse the id to a different [principal]
+         * while the prior link lives, so a harness that opens the new link beside it would wait for
+         * an admission that never comes.
          *
          * Must not return until the admission is established **and the roster has decided about
          * this peer** — an entry published, or deliberately withheld for an unattested link — so a
@@ -364,48 +367,60 @@ public abstract class PrincipalAttestationConformanceSuite {
             )
         }
 
-    // ── reconnect refresh ─────────────────────────────────────────────────────
+    // ── reconnect ─────────────────────────────────────────────────────────────
 
     /**
-     * A peer that reconnects with a **new principal** supersedes its prior roster entry.
-     *
-     * **What this still mandates, after #2357: attested → attested supersession only.** Both
-     * principals here are non-null, so this property obliges the seam to let a link the host
-     * verified as `verified-alice-2` replace one it verified as `verified-alice-1`. Since the peer id
-     * is self-asserted, the harness cannot distinguish "alice reconnecting" from "someone else the
-     * host also verified, claiming alice's id", so that displacement stays reachable by an impostor
-     * holding *some* valid credential. Whether a seam should bind an id to an attestation was ruled
-     * on in #3790 (2026-11-27): it does not. A hub trusts its authenticator's mapping of id to link,
-     * as `RoomHubSeam` documents, so this property stays. `RoomAuthorizer` cannot express a binding
-     * at all, and `LinkAdmission` can express only a static one. Ids bound to a device key (#3781)
-     * close it for a `Mesh` hub, whose `LinkAdmission.keyed()` refuses an id under another key; a
-     * `RoomHubSeam` has no such hook, so there it stays open, narrowed by a principal stamped on each
-     * delivered frame (#3808).
-     *
-     * **What it never mandated: unattested displacement.** It used to carry a note reading it as
-     * *also* obliging a seam to let a link the host verified as **nothing** erase an attestation,
-     * because a second link always won. That was over-read: both principals here are non-null, so
-     * this property has never exercised the unattested case in either direction. What happens there
-     * is now settled per seam rather than by this property — the mux hub refuses the claimant
-     * outright (`RoomHubSeamUnattestedClaimTest`), the mesh lets its nonce tiebreak decide and
-     * reports the survivor honestly (`MeshAdmissionTest`). See "What is deliberately NOT here" above
-     * for why that asymmetry is not smoothed over with an arm in this suite.
+     * A peer that comes back over a fresh link under the **same principal** is reported under it. A
+     * bystander admitted before the reconnect is the rig: its entry shows the roster read is this run's.
      */
     @Test
-    public fun rosterUpdatesPrincipalOnReconnect(): TestResult =
+    public fun aReconnectUnderTheSamePrincipalKeepsTheEntry(): TestResult =
         runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
             val harness = newHarness(backgroundScope, dispatcher(), Random(4L))
             val alice = PeerId("alice")
-            val firstKey = Principal("verified-alice-1")
-            val secondKey = Principal("verified-alice-2")
+            val bob = PeerId("bob")
+            val aliceKey = Principal("verified-alice")
+            val bobKey = Principal("verified-bob")
+
+            harness.admit(alice, aliceKey)
+            harness.admit(bob, bobKey)
+            harness.roster.attestedPrincipals.first { alice in it && bob in it }
+
+            harness.admit(alice, aliceKey) // reconnect over a fresh link
+            testScheduler.runCurrent()
+
+            assertEquals(
+                mapOf(alice to aliceKey, bob to bobKey),
+                harness.roster.attestedPrincipals.value,
+                "a peer reconnecting under its own principal keeps its entry",
+            )
+        }
+
+    /**
+     * Once the holder's link has ended, its id is free: a link attested as **another principal** that
+     * announces it is admitted and reported under its own. A seam that kept an ended link's hold would
+     * lock the id away for good.
+     *
+     * This says nothing about a claim made *while* the holder's link lives; see "What is deliberately
+     * NOT here" above.
+     */
+    @Test
+    public fun anotherPrincipalMayHoldTheIdOnceTheHoldersLinkEnded(): TestResult =
+        runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+            val harness = newHarness(backgroundScope, dispatcher(), Random(9L))
+            val alice = PeerId("alice")
+            val firstKey = Principal("verified-first")
+            val secondKey = Principal("verified-second")
 
             harness.admit(alice, firstKey)
             harness.roster.attestedPrincipals.first { it[alice] == firstKey }
+            harness.drop(alice)
+            harness.roster.attestedPrincipals.first { alice !in it }
 
-            harness.admit(alice, secondKey) // reconnect over a fresh link
+            harness.admit(alice, secondKey)
             val roster = harness.roster.attestedPrincipals.first { it[alice] == secondKey }
 
-            assertEquals(secondKey, roster[alice], "a reconnect's principal must supersede the old one")
+            assertEquals(mapOf(alice to secondKey), roster, "the id is reported under its new holder's principal")
         }
 
     // ── drop / close cleanup ──────────────────────────────────────────────────

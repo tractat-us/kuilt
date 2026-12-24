@@ -201,33 +201,44 @@ care which hub topology is underneath.
 ### What a principal promises, and what it does not
 
 A principal tells you who a connection was signed in as. It does not tell you
-that the peer id the connection announced belongs to them. A peer id is not a
-secret, and a hub sends an id's traffic to whichever signed-in connection
-announced it last. So Mallory's connection, signed in as Mallory, can announce
-Ada's id and take it over: the hub's roster then names Mallory for that id, and
-messages for Ada, a room's `Welcome` among them, go to Mallory's connection.
+that the peer id the connection announced belongs to them: a peer id is not a
+secret, and anyone can announce one. So Mallory's connection, signed in as
+Mallory, can announce Ada's id while Ada is connected. A `MuxServerLoom` hub
+refuses it (#2357, #3790):
 
-That is a stated limit, not an accident (#3790). A hub trusts its
-authenticator's mapping of a peer id to a link.
+> **An id held under one principal is never taken over under another while its
+> link lives. The same principal may always reconnect.**
 
-- **What the room closes.** `SeamRoom` notes an id's principal when it takes a
-  joiner's Hello. If that principal changes before the room acts, it ends the
-  attempt and sends nothing (#3773).
-- **What it cannot close.** The hub updates its roster when it *delivers* a
-  frame, and the room reads frames later, off a spool. If Mallory takes the id
-  between Ada's Hello arriving and the room reading it, the room notes
-  Mallory's principal beside Ada's Hello. If Mallory then sends again after Ada
-  does, every later check agrees, and the policy sees Ada's proven key beside
-  Mallory's principal.
-- **What closes it on a `Mesh` hub.** Peer ids bound to a device key
-  (`KeyedPeerId`, #3781), checked by `LinkAdmission.keyed()`, so a connection
-  can announce only an id its key proves. A `Mesh` runs that check on every
-  link before the duplicate-link tiebreak.
-- **What stays open on a `MuxServerLoom`.** Its `RoomHubSeam` has no such
-  hook: its `RoomAuthorizer` sees a peer id and a room name, never a
-  principal, so keyed ids cannot be enforced there (#3790). A hub that stamps
-  each delivered frame with the principal of its link (#3808) narrows it, so a
-  reader gets a frame's own principal rather than a roster read.
+- **What is refused.** The roster entry and the message route go together, or
+  not at all. Mallory's connection joins no room as Ada, not even one Ada has
+  not joined, and nothing it sends is delivered. A connection signed in as
+  nobody is refused the same way. The refusal is silent and the connection stays
+  open; each message it sends is judged afresh.
+- **How long a hold lasts.** Until the hub sees the last of the holder's
+  connections end. The hub can't tell a dead connection nobody has noticed from
+  a quiet one, so someone else waits until the transport notices: about twice the
+  ping period on a WebSocket hub.
+- **Coming back.** The same principal replaces its own connection at once,
+  noticed dead or not. So a principal must stay the same when a client
+  reconnects. One that names a session or a token locks its own user out for
+  that wait.
+- **What it does not say.** The first principal to announce a free id holds it,
+  and the hub doesn't know whose it should be. An id held by a connection signed
+  in as nobody is held against no one, so a hub that signs nobody in works as
+  before.
+- **What stays open: a message read late.** The hub updates its roster when it
+  *delivers* a message, and the room reads it later, off a spool. If Ada's
+  connection ends between those two and Mallory's takes the id, the room notes
+  Mallory's principal beside Ada's Hello. `SeamRoom` ends an attempt whose
+  principal changes after that (#3773). A hub that stamps each message with its
+  connection's principal (#3808) would close the rest.
+- **A `Mesh` cannot refuse.** It keeps one connection per id, picked by a rule
+  both ends must reach alike, and a principal is known at one end only (#2387).
+  Its defence is a `LinkAdmission`, which sees the principal before that rule
+  runs. `LinkAdmission.keyed()` admits only an id that a connection's own key
+  proves (`KeyedPeerId`, #3781).
+
+`HubHeldIdTest` and `RoomHubSeamUnattestedClaimTest` enforce the rule.
 
 ## The contract
 

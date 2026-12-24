@@ -60,8 +60,8 @@ private val log = KotlinLogging.logger("us.tractat.kuilt.websocket.KtorRoomHost"
  * **A principal names the connection, not the peer id.** The principal a `principalExtractor`
  * derives describes the one connection its room rides, and since no two connections share a room,
  * no other connection can take that room's peer id over. That is a property of one room per
- * connection, not of attestation: a hub that serves many connections in one room maps an id to
- * whichever attested connection last announced it (#3790; see [us.tractat.kuilt.core.RoomHubSeam]).
+ * connection, not of attestation: a hub that serves many connections in one room has to refuse a
+ * second principal the id of a live one (#3790; see [us.tractat.kuilt.core.RoomHubSeam]).
  *
  * **Tell clients [advertisedPeerId], not always `serverPeerId`.** A room acting as a persona, or an
  * ephemeral persona, presents the peer id derived from its key and [pattern], not `serverPeerId`. A

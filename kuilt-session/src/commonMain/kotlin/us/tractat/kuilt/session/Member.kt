@@ -36,9 +36,8 @@ import kotlin.time.Instant
  * **The key binds the handshake, not later frames.** On a `Mesh`, a link that later takes a member's
  * peer id sends frames under that member's key, so do not treat the key as proof of who sent a
  * frame. A `HostedOverlay` deployment should use a binding `LinkAdmission` until #2387 lands.
- * [principal] has the same limit: on a hub it is the principal of whichever attested link held
- * the member's id when the host took its `Hello`, and a link authenticated as someone else can take
- * the id over afterwards (#3790; see `RoomHubSeam`).
+ * [principal] has the same limit there. On a mux hub (`RoomHubSeam`) no link authenticated as someone
+ * else can take the id while the member's link lives, but it can once that link has ended (#3790).
  *
  * **Not unique.** One device may hold several seats under one key (two tabs of one browser), so a
  * roster can name a key more than once; never look a member up by its key alone.
