@@ -211,7 +211,7 @@ internal class PskSockets(
     ) {
         // Taken now: a failed handshake closes the socket, and a closed socket names neither end.
         val peer = socket.peerEnd
-        val port = socket.ownEnd?.port
+        val serverPort = socket.ownEnd?.port
         var tls: PskTls? = null
         val link = try {
             establish(socket) {
@@ -219,12 +219,12 @@ internal class PskSockets(
                 PskTls.server(crypto, material).also { tls = it }
             }
         } catch (cancelled: CancellationException) {
-            // The peer holds a link that this end has just thrown away: say so, or it reads as a lost byte.
-            if (tls?.isHandshakeDone == true) log.debug { "nw.sockets.admit-cancelled-after-handshake peer=$peer port=$port" }
+            // The peer finishes first, so it may hold a link this end has just thrown away. Say so, or it reads as a lost byte.
+            if (tls?.isHandshakeDone == true) log.debug { "nw.sockets.admit-cancelled-after-handshake peer=$peer serverPort=$serverPort" }
             throw cancelled
         } catch (failure: PskSocketException) {
             if (tls?.isHandshakeDone == true) {
-                log.debug { "nw.sockets.admit-refused-after-handshake peer=$peer port=$port reason=${failure.message}" }
+                log.debug(failure) { "nw.sockets.admit-refused-after-handshake peer=$peer serverPort=$serverPort" }
             }
             return onRefused(failure)
         }
