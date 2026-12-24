@@ -9,13 +9,11 @@ import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.test.UncaughtExceptionsBeforeTest
 import kotlinx.coroutines.test.runTest
 import java.util.concurrent.Executors
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
-import kotlin.test.assertIs
 import kotlin.test.assertNull
 import kotlin.test.assertSame
 
@@ -42,7 +40,8 @@ class RealThreadTestScopeTest {
         }
         val next = nextRunTest()
         assertAll(
-            { assertIs<UncaughtExceptionsBeforeTest>(next, "the next runTest failed instead: $next") },
+            // By name: the type is internal to kotlinx-coroutines-test.
+            { assertEquals("UncaughtExceptionsBeforeTest", next?.let { it::class.simpleName }, "the next runTest failed instead: $next") },
             { assertEquals(listOf<Throwable>(boom), next?.suppressedExceptions, "and carried the throw") },
         )
     }
