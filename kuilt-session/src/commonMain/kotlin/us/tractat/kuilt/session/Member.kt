@@ -28,7 +28,8 @@ import kotlin.time.Instant
  *
  * **What is proved, and by whom (#3211).** The host admits a joiner only once it has signed a proof
  * under the key its `Hello` named, so on the host every member's key is **verified**. On a joiner the
- * host's own entry is verified too: the host signed the challenge under that key. Every *other*
+ * host's own entry is verified too: the host signed, under that key, the exchange whose `Welcome`
+ * admitted the joiner (#4429). Every *other*
  * member's key on a joiner's roster is **host-asserted** — the host says so in its `Welcome`, and the
  * joiner has only the host's word for it.
  *

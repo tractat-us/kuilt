@@ -62,8 +62,9 @@ public interface Room {
      * reachability, the self-attributed counterpart is [localFabric].
      *
      * **On a member, every entry is the host's word, and checked as such.** The host's own entry
-     * carries the key that signed the challenge this member answered. Every other entry was added
-     * from a `Welcome` the host signed for this room, over that member's peer id, key, persona and
+     * carries the key that signed the exchange whose `Welcome` admitted this member, and is taken
+     * only after that `Welcome` (#4429); its name and other fields are not signed. Every other entry
+     * was added from a `Welcome` the host signed for this room, over that member's peer id, key, persona and
      * identity (protocol 18, #4123); one that is unsigned, signed by another key or for another room,
      * or rewritten on the way, is dropped and the roster stays as it was. So nobody on the link can add
      * an entry under the host key this member was admitted by. That key is not pinned, though: at a
