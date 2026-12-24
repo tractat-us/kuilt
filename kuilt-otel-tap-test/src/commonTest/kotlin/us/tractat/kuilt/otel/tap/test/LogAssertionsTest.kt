@@ -2,8 +2,11 @@
 
 package us.tractat.kuilt.otel.tap.test
 
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withTimeout
 import kotlinx.io.bytestring.ByteString
 import us.tractat.kuilt.core.InMemoryLoom
 import us.tractat.kuilt.core.InMemoryTag
@@ -115,6 +118,29 @@ class LogAssertionsTest {
             { assertTrue(joined.contains("NDJSON"), "NDJSON section present") },
             { assertTrue(dumped.any { it.contains("\"body\":\"first line\"") }, "an NDJSON line was emitted") },
         )
+    }
+
+    /**
+     * A `withTimeout` inside the block that runs out is the block's failure, and it is dumped (#4406).
+     * Its `TimeoutCancellationException` is a cancellation by type while this job is still active, and
+     * a by-type rethrow arm let it through undumped, as if the caller had cancelled.
+     */
+    @Test
+    fun dumpingOnFailureDumpsATimeoutFromInsideTheBlock() = runTest(UnconfinedTestDispatcher()) {
+        val exporter = WarpLogRecordExporter(ReplicaId("device"), InMemoryDurableStore())
+        exporter.export(record(1, "first line"))
+
+        val loom = InMemoryLoom()
+        host = installLogTap(loom, exporter, backgroundScope, config, clock = virtualClock, random = Random(1))
+        val tap = LogTapClient(loom.join(InMemoryTag("p")), backgroundScope, config, clock = virtualClock, random = Random(2)).also { client = it }
+
+        val dumped = mutableListOf<String>()
+        assertFailsWith<TimeoutCancellationException> {
+            tap.dumpingOnFailure(emit = { dumped += it }) {
+                withTimeout(1.seconds) { awaitCancellation() }
+            }
+        }
+        assertTrue(dumped.joinToString("\n").contains("first line"), "the block's own timeout was dumped: $dumped")
     }
 
     @Test
