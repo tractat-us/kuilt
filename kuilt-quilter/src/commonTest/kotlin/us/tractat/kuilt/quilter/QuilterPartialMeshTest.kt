@@ -130,18 +130,29 @@ class QuilterPartialMeshTest {
     /**
      * A write on a settled mesh reaches the far end through the relay alone. The relay runs on no
      * timer, so the bound the configuration implies is zero virtual time: it lands before the first
-     * anti-entropy round could fire, at any interval.
+     * anti-entropy round could fire, at any interval. The far end acks the delta to its writer,
+     * which is not a direct link, so the ack fails; the writer needs no ack from it, because its
+     * delta targets are its direct links.
      */
     private suspend fun TestScope.assertRelayCarries(shape: MeshShape, from: Int, to: Int, config: QuilterConfig) {
-        val lobby = lobbyOf(runCurrentAfter { backgroundScope.inMemoryGossipMeshOf(shape) }, config)
+        val mesh = runCurrentAfter { backgroundScope.inMemoryGossipMeshOf(shape) }
+        val far = SendFailureRecorder(mesh.seams[to])
+        val lobby = lobbyOf(mesh, config, seamAt = { i -> if (i == to) far else mesh.seams[i] })
         lobby.settle()
         assertFalse(to in lobby.seams[from].peers.value.map { it.index }, "the far end must not be a direct link")
 
         lobby.write(from, "w")
         val elapsed = lobby.timeUntil(config.antiEntropyInterval) { "w" in lobby.state(to) }
 
-        println("#4389 relay ${shape.size}-device from=$from to=$to interval=${config.antiEntropyInterval}: ${elapsed}ms")
-        assertEquals(0L, elapsed, "the relay carries the write with no timer on its path")
+        assertAll(
+            { assertEquals(0L, elapsed, "the relay carries the write with no timer on its path") },
+            {
+                assertTrue(
+                    PeerId("device-$from") to "Ack" in far.failures,
+                    "the far end's ack to the writer, not a direct link, fails: ${far.failures}",
+                )
+            },
+        )
     }
 
     /**
