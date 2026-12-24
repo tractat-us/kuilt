@@ -79,18 +79,15 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
-import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestResult
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.yield
 import us.tractat.kuilt.raft.ClusterConfig
 import us.tractat.kuilt.raft.Committed
@@ -115,7 +112,7 @@ import kotlin.time.Duration.Companion.seconds
  * determinism contract and setup ceremony.
  *
  * @param nodeIds The ordered list of voter [NodeId]s forming the initial cluster config.
- * @param scope The test's [TestScope] — used for [withTimeout] bounds in the await helpers.
+ * @param scope The test's [TestScope] — used for [withTimeoutOrNull] bounds in the await helpers.
  * @param nodeScope Scope for node coroutines — pass [TestScope.backgroundScope] so the infinite
  *   heartbeat/election loops are cancelled at test teardown without
  *   [kotlinx.coroutines.test.UncompletedCoroutinesError].
@@ -497,14 +494,19 @@ public class MultiNodeRaftSim(
         }
     }
 
-    private suspend fun <T> awaitOrDump(what: String, within: Duration, block: suspend () -> T): T {
+    /**
+     * Runs [block] under [within], and on THIS bound's expiry throws an [AssertionError] carrying
+     * [dumpState]. `withTimeoutOrNull` answers `null` only when its own timer ran out, so a caller's
+     * shorter `withTimeout` and a `withTimeout` inside [block] (a custom node's `propose`, say)
+     * propagate as themselves rather than being reported as this await's (#4406). `T : Any` keeps
+     * that `null` unambiguous: no block can return one.
+     */
+    private suspend fun <T : Any> awaitOrDump(what: String, within: Duration, block: suspend () -> T): T {
         val priorDeadline = churnDeadline
         churnDeadline = churnEvents + MAX_ELECTION_THRASH
         return try {
-            withTimeout(within) { block() }
-        } catch (_: TimeoutCancellationException) {
-            currentCoroutineContext().ensureActive() // a caller's own shorter timeout is not this await's
-            throw AssertionError(withContext(NonCancellable) { dumpState("$what timed out after $within") })
+            withTimeoutOrNull(within) { block() }
+                ?: throw AssertionError(withContext(NonCancellable) { dumpState("$what timed out after $within") })
         } finally {
             churnDeadline = priorDeadline
         }
