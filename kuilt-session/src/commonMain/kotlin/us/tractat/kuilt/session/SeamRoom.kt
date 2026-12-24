@@ -1118,6 +1118,26 @@ private class Membership(val id: String, val admittedAtMs: Long, val terms: Gran
 }
 
 /**
+ * **Joiner only.** What [SeamRoom]'s roster check made of a `Welcome` (#4123): refused, or passed,
+ * and if passed, whether only on a challenge the joiner answered, which anyone can sign, so the entry
+ * it adds is checked again at the host's first direct `Welcome`.
+ */
+private sealed interface RosterCheck {
+    /** Dropped: unsigned, signed by another key or for another room, rewritten, or unchecked. */
+    data object Refused : RosterCheck
+
+    /**
+     * May go on to be taken. [provisionalUnder] is the challenge it was checked against when no direct
+     * `Welcome` had been taken from its sender yet, and `null` when one had, or when the `Welcome`
+     * names the joiner or the host itself.
+     */
+    class Passed(val provisionalUnder: Challenge?) : RosterCheck
+}
+
+/** Whether [this] and [other] name one host key and one room: what a roster entry is signed under. */
+private fun Challenge.signsAsTheSameHost(other: Challenge): Boolean = hostKey == other.hostKey && roomId == other.roomId
+
+/**
  * What became of one membership's roster `Welcome` (#4123), the outcome every party that sends it
  * shares, so no member is told of a seat another member is not.
  */
@@ -1845,9 +1865,12 @@ internal class SeamRoom(
      * When that `Welcome` comes, every entry checked under another host key or room than its exchange
      * named is dropped ([refuteProvisionalEntries]): it was checked against a challenge anyone could
      * have signed, and the host's own exchange says it was not the host's. Emptied for a sender then.
-     * A member's record is the check of the entry this room holds for it: the first one stands, since a
-     * later copy for a member already held changes nothing, and [detachMember] removes it with the
-     * entry. So it is bounded by the roster. Guarded by [lock].
+     *
+     * A record is written where its entry is added ([acceptWelcome]), never where a copy passes its
+     * check: a copy that passes can still be dropped after, as a stale burst say, since `answers` is
+     * unsigned, and a record it left would vouch for whatever entry came next under that id. So each
+     * record is the check of an entry this room holds, and [detachMember] removes it with the entry:
+     * the map is bounded by the roster. Guarded by [lock].
      */
     private val provisionalEntries = mutableMapOf<PeerId, MutableMap<PeerId, Challenge>>()
 
@@ -2435,8 +2458,9 @@ internal class SeamRoom(
                 // Checked here, in frame order, and inline: the signed Welcome suspends to verify, and
                 // the rest of its burst — the member Welcomes, the host's intro — and anything after it
                 // must not overtake it (personas Task 5.3).
-                if (_role.value == SessionRole.Joiner && checkDirectWelcome(sender, msg) && checkRosterWelcome(sender, msg)) {
-                    handleWelcome(sender, msg)
+                if (_role.value == SessionRole.Joiner && checkDirectWelcome(sender, msg)) {
+                    val check = checkRosterWelcome(sender, msg)
+                    if (check is RosterCheck.Passed) handleWelcome(sender, msg, check.provisionalUnder)
                 }
             }
             is AdmitMessage.Goodbye -> {
@@ -4855,7 +4879,7 @@ internal class SeamRoom(
     private fun refuteProvisionalEntries(sender: PeerId, welcomed: Challenge): List<DetachedMember> {
         val entries = provisionalEntries.remove(sender) ?: return emptyList()
         return entries.mapNotNull { (member, checked) ->
-            if (checked.hostKey == welcomed.hostKey && checked.roomId == welcomed.roomId) return@mapNotNull null
+            if (checked.signsAsTheSameHost(welcomed)) return@mapNotNull null
             logger.warn { "room.roster.refuted from=${sender.value} names=${member.value}: its entry was signed by a key the host's Welcome did not prove" }
             detachMember(member, LeaveReason.Error(REFUTED_ENTRY))
         }
@@ -4878,7 +4902,7 @@ internal class SeamRoom(
      * stands in: a member seated meanwhile is named down this joiner's fan-out lane, which can run
      * ahead of the joiner's own burst, and is taken then, in frame order, so a `Farewell` behind it
      * still finds it. That challenge is anyone's to sign for the nonce the Hello sent in the clear, so
-     * each entry taken on it is kept in [provisionalEntries] and checked again when the `Welcome`
+     * each entry taken on it is recorded in [provisionalEntries] and checked again when the `Welcome`
      * comes: one signed under another key or room than the host's exchange named is dropped then
      * ([refuteProvisionalEntries]). It shows on [events] as a `Joined` and then a `Left` with
      * [LeaveReason.Error], before this room is admitted. With no challenge answered, the `Welcome` is
@@ -4890,38 +4914,27 @@ internal class SeamRoom(
      * inline on the frame loop, as [checkDirectWelcome] does, so a `Farewell` behind the copy cannot
      * overtake it.
      */
-    private suspend fun checkRosterWelcome(sender: PeerId, welcome: AdmitMessage.Welcome): Boolean {
-        if (welcome.assignedPeerId == selfId.value || welcome.assignedPeerId == sender.value) return true
+    private suspend fun checkRosterWelcome(sender: PeerId, welcome: AdmitMessage.Welcome): RosterCheck {
+        if (welcome.assignedPeerId == selfId.value || welcome.assignedPeerId == sender.value) return RosterCheck.Passed(null)
         val welcomed = lock.withLock { welcomedChallenges[sender] }
         val challenge = welcomed ?: lock.withLock { answeredChallenges[sender]?.challenge }
         if (challenge == null) {
             logger.info { "room.roster.refused from=${sender.value} names=${welcome.assignedPeerId}: no challenge from it was answered" }
-            return false
+            return RosterCheck.Refused
         }
         val verdict = try {
             KeyAdmission.checkRosterEntry(welcome, challenge, device.scheme)
         } catch (failure: Throwable) {
             currentCoroutineContext().ensureActive()
             logger.warn(failure) { "room.roster.check-failed from=${sender.value} names=${welcome.assignedPeerId}" }
-            return false
+            return RosterCheck.Refused
         }
         return when (verdict) {
-            KeyAdmission.RosterVerdict.Accepted -> {
-                if (welcomed == null) {
-                    lock.withLock {
-                        // Taken on the answered challenge alone: checked again once a Welcome proves the key.
-                        // The first record stands: a later copy for a member already held changes nothing
-                        // ([acceptWelcome]), so the entry held is still the one checked first.
-                        if (welcomedChallenges[sender] == null) {
-                            provisionalEntries.getOrPut(sender) { mutableMapOf() }.getOrPut(PeerId(welcome.assignedPeerId)) { challenge }
-                        }
-                    }
-                }
-                true
-            }
+            // Passed on the answered challenge alone, it is checked again once a Welcome proves the key.
+            KeyAdmission.RosterVerdict.Accepted -> RosterCheck.Passed(provisionalUnder = challenge.takeIf { welcomed == null })
             is KeyAdmission.RosterVerdict.Refused -> {
                 logger.info { "room.roster.refused from=${sender.value} names=${welcome.assignedPeerId}: ${verdict.reason}" }
-                false
+                RosterCheck.Refused
             }
         }
     }
@@ -4946,7 +4959,7 @@ internal class SeamRoom(
      * reconnect as a restore is read from its membership id, against the one this room already
      * holds ([membership]), never from its `returnKind`.
      */
-    private fun handleWelcome(sender: PeerId, welcome: AdmitMessage.Welcome) {
+    private fun handleWelcome(sender: PeerId, welcome: AdmitMessage.Welcome, provisionalUnder: Challenge?) {
         // Members a closing burst dropped (#3615): their inboxes are closed once the lock is released.
         val dropped = mutableListOf<DetachedMember>()
         var pass: IssuedPass? = null
@@ -4954,7 +4967,7 @@ internal class SeamRoom(
         // Hello's attempt owns, are read together, as a Reject's are, so a new Hello cannot be minted
         // between the two (review round 2 on #3614).
         val closed = lock.withLock {
-            acceptWelcome(sender, welcome, dropped)?.let { restored ->
+            acceptWelcome(sender, welcome, dropped, provisionalUnder)?.let { restored ->
                 // The Welcome answering the latest Hello carries this member's pass (#3221), issued
                 // by the sender whose challenge this joiner verified: acceptWelcome checked both. It
                 // names that Hello, so the pass on it is fresh, never a replay.
@@ -5061,9 +5074,16 @@ internal class SeamRoom(
      * [namedSinceHello]. The host's own, which closes an admission burst and names the Hello that
      * burst answers, rebuilds the roster when a reconnect closed on the burst answering the latest
      * Hello ([rebuildRoster], #3615); a member it drops goes into [dropped], whose inboxes the caller
-     * closes once it has released [lock].
+     * closes once it has released [lock]. A member it adds on a check made only against an answered
+     * challenge, [provisionalUnder] ([RosterCheck.Passed]), is recorded in [provisionalEntries] as it is
+     * added.
      */
-    private fun acceptWelcome(sender: PeerId, welcome: AdmitMessage.Welcome, dropped: MutableList<DetachedMember>): Boolean? {
+    private fun acceptWelcome(
+        sender: PeerId,
+        welcome: AdmitMessage.Welcome,
+        dropped: MutableList<DetachedMember>,
+        provisionalUnder: Challenge?,
+    ): Boolean? {
         run {
             val assignedId = PeerId(welcome.assignedPeerId)
 
@@ -5151,6 +5171,11 @@ internal class SeamRoom(
             if (assignedId == sender && rosterRebuildPending && answersLatestHello(welcome.answers)) dropped += rebuildRoster()
 
             if (admittedById.containsKey(assignedId)) return null // already known
+            // Checked only against an answered challenge, and a direct Welcome taken since proved another
+            // key. Unreachable while the check runs inline on the frame loop just before this; kept so
+            // that an entry is never added on a check its host's Welcome has refuted.
+            val welcomed = welcomedChallenges[sender]
+            if (provisionalUnder != null && welcomed != null && !provisionalUnder.signsAsTheSameHost(welcomed)) return null
             val identity = MemberIdentity(
                 displayName = welcome.displayName,
                 sessionId = welcome.sessionId,
@@ -5176,6 +5201,9 @@ internal class SeamRoom(
                 null
             }
             addToRoster(member, returning)
+            if (provisionalUnder != null && welcomed == null) {
+                provisionalEntries.getOrPut(sender) { mutableMapOf() }[assignedId] = provisionalUnder
+            }
         }
         return null
     }
