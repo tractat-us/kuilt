@@ -10,6 +10,7 @@ import us.tractat.kuilt.core.runCatchingCancellable
 import us.tractat.kuilt.identity.DidKey
 import us.tractat.kuilt.identity.IdentityInternalApi
 import us.tractat.kuilt.session.RoomFramePrefix
+import us.tractat.kuilt.session.partition.RoomId
 import us.tractat.kuilt.identity.Challenge as ChallengeStatement
 
 /**
@@ -170,7 +171,9 @@ public sealed interface AdmitMessage {
      * [assignedPeerId] — the [us.tractat.kuilt.core.PeerId] value of the member this Welcome names.
      * [displayName], [sessionId], [deviceId] — the identity that member was admitted with.
      * [roomId] — the host's stable room identifier, on the direct Welcome and its roster copy; null
-     *   on bootstrap Welcomes and the host intro. A joiner learns `Room.roomId` from it.
+     *   on bootstrap Welcomes and the host intro. A joiner learns `Room.roomId` from it. Checked in
+     *   the constructor to be a value [RoomId] takes, so a frame naming a blank room fails to decode
+     *   and is dropped, rather than throwing in a joiner's frame loop when it adopts the id (#4432).
      * [key] — the device key of the member [assignedPeerId] names (v3, #3210), on all four shapes:
      *   the direct Welcome and its roster copy carry the joiner's key from its [Hello]; a bootstrap
      *   Welcome carries an existing member's key as the host recorded it; the host intro carries the
@@ -275,6 +278,8 @@ public sealed interface AdmitMessage {
             require(previousPeerId == null || returnKind == ReturnKind.Returning) {
                 "only a Welcome marking a device returning names a previous id, not one marked $returnKind"
             }
+            // RoomId's own rule, by constructing one: a room id a joiner cannot adopt is refused here.
+            if (roomId != null) RoomId(roomId)
         }
 
         /** Compares the byte fields by content: a decoded Welcome equals the one that was encoded. */
