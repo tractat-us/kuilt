@@ -61,7 +61,10 @@ class SignedRosterCopyTest {
     private class Admitted(val s: Scripted, val challenge: Challenge, val hostWelcome: ByteArray)
 
     /** A joiner the scripted host admitted: challenged, welcomed under a signed `Welcome`, then the intro. */
-    private suspend fun TestScope.admitted(): Admitted {
+    private suspend fun TestScope.admitted(): Admitted = unadmitted().let { s -> admit(s, s.hello()) }
+
+    /** A joiner that has said its first Hello, and heard nothing yet. */
+    private suspend fun TestScope.unadmitted(): Scripted {
         val fake = FakeSeam(selfId = bob, initialPeers = setOf(bob, hostId))
         val room = SeamRoomFactory(
             loom = InMemoryLoom(),
@@ -74,12 +77,24 @@ class SignedRosterCopyTest {
         ).adopt(fake, AdoptRole.Joiner, memberName = "Bob")
         val s = Scripted(this, fake, room)
         testScheduler.runCurrent()
-        val hello = s.hello()
-        val challenge = Challenge.signV2(
-            hostDevice, null, roomId.value, null, hostId.value, bob.value,
+        return s
+    }
+
+    /** The host's challenge for [hello]. */
+    private suspend fun challengeFor(hello: AdmitMessage.Hello, key: us.tractat.kuilt.identity.DeviceKey = hostDevice): Challenge =
+        Challenge.signV2(
+            key, null, roomId.value, null, hostId.value, bob.value,
             assertNotNull(hello.joinerNonce), ByteArray(Challenge.NONCE_SIZE) { 3 },
         )
+
+    /**
+     * The scripted host admits [s]'s joiner, answering [hello]: its challenge, then whatever [between]
+     * sends, then the signed `Welcome` and the intro.
+     */
+    private suspend fun admit(s: Scripted, hello: AdmitMessage.Hello, between: suspend () -> Unit = {}): Admitted {
+        val challenge = challengeFor(hello)
         s.from(hostId, AdmitMessage.Challenge(challenge.wire))
+        between()
         val signed = HostWelcome.sign(
             hostDevice, challenge.roomId, joinerStore.deviceKey().id, null, null, challenge.joinerNonce, challenge.hostNonce,
             membership = MEMBERSHIP, returnKind = null, previousPeerId = null, grant = null,
@@ -132,6 +147,34 @@ class SignedRosterCopyTest {
         val s = admitted.s
         s.from(hostId, forgedCopy(mallory).copy(roomId = null, answers = admitted.challenge.joinerNonce))
         assertTrue(!s.names(mallory), "the forged entry is not on the roster: ${s.room.roster.value.map { it.id.value }}")
+        s.room.leave()
+    }
+
+    /**
+     * Before the joiner's first `Welcome` there is no host key it has taken, only the challenges it
+     * answered, and anyone can sign one for the nonce its Hello sent in the clear. A forger under the
+     * host's peer id sends a challenge of its own and then a roster copy its key signed; the real host
+     * then challenges and admits the joiner as usual. The forger's entry must not be taken. The control
+     * is a copy the real host signed that runs ahead of the joiner's own `Welcome`, as a fan-out copy
+     * down the joiner's lane can: it is taken. On the first cut of #4123 the forger's entry was taken
+     * too, checked against the forged challenge before the real one replaced it.
+     */
+    @Test
+    fun anEntryPlantedBeforeTheFirstWelcomeUnderAForgedChallengeIsNotTaken() = runTest(timeout = TEST_WEDGE_BACKSTOP) {
+        val s = unadmitted()
+        val hello = s.hello()
+        val forger = fakeDeviceKey(9)
+        s.from(hostId, AdmitMessage.Challenge(challengeFor(hello, forger).wire))
+        s.from(hostId, forgedCopy(mallory).rosteredBy(forger, roomId.value))
+        val carol = PeerId("carol")
+        admit(s, hello) {
+            s.from(hostId, forgedCopy(carol).copy(displayName = "Carol").rosteredBy(hostDevice, roomId.value))
+        }
+        assertAll(
+            { assertTrue(s.names(hostId), "rig: the real host admitted the joiner") },
+            { assertTrue(!s.names(mallory), "the planted entry is not taken: ${s.room.roster.value.map { it.id.value }}") },
+            { assertTrue(s.names(carol), "control: the real host's copy that ran ahead of the Welcome is taken") },
+        )
         s.room.leave()
     }
 
