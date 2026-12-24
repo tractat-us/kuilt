@@ -1826,6 +1826,16 @@ internal class SeamRoom(
      */
     private val provenHostPersonas = mutableMapOf<PeerId, PersonaId>()
 
+    /**
+     * **Joiner only.** For each sender, the challenge of the exchange whose direct `Welcome` this
+     * joiner last took from it ([checkDirectWelcome]): the host key and room every roster entry from
+     * that sender is checked against ([checkRosterWelcome], #4123). Not [answeredChallenges]' record,
+     * which any challenge that is signed by the key it names replaces for the latest Hello: a forged
+     * one alone would then make this member refuse its real host's entries. Only a `Welcome` that
+     * checked moves it. Guarded by [lock].
+     */
+    private val welcomedChallenges = mutableMapOf<PeerId, Challenge>()
+
     // ── Reconnect / resume state ───────────────────────────────────────────────
 
     /**
@@ -4808,6 +4818,7 @@ internal class SeamRoom(
                 // replaced the record meanwhile.
                 if (answered.welcomed || answeredChallenges[sender] !== answered) return@withLock false
                 answered.welcomed = true
+                welcomedChallenges[sender] = answered.challenge
                 val persona = verdict.hostPersona
                 if (persona != null) provenHostPersonas[sender] = persona else provenHostPersonas.remove(sender)
                 true
@@ -4819,14 +4830,18 @@ internal class SeamRoom(
      * **Joiner only.** Whether [welcome] from [sender] may go on to [handleWelcome]: always, except a
      * `Welcome` naming another member — a roster copy, or a bootstrap `Welcome` of a burst — which
      * must pass [KeyAdmission.checkRosterEntry] (#4123). That means the host's signature, by the key
-     * [sender]'s challenge proved and for the room that challenge named, over every field this room
-     * writes into the member's roster entry. So a `Welcome` forged under the host's peer id adds no
-     * one, in either shape: the burst's nonce travels in the clear in the joiner's Hello.
+     * proved in the exchange whose direct `Welcome` this room last took from [sender]
+     * ([welcomedChallenges]) and for the room that exchange named, over every field this room writes
+     * into the member's roster entry. So a `Welcome` forged under the host's peer id adds no one, in
+     * either shape: the burst's nonce travels in the clear in the joiner's Hello. Nor does a challenge
+     * forged under it, which this room answers, move the key the entries are checked against.
      *
-     * Before this room answered a challenge from [sender] it knows no host key to check against, and
-     * the `Welcome` is dropped, as [acceptWelcome] drops any `Welcome` from such a sender. That is no
-     * loss: a host sends a member no `Welcome` naming another member until it has seated it, and it
-     * seats it only on a proof that answered its challenge.
+     * Until this room has taken a direct `Welcome` from [sender], the challenge it answered from it
+     * stands in: a member seated meanwhile is named down this joiner's fan-out lane, which can run
+     * ahead of the joiner's own burst. A forged challenge then costs this joiner the exchange anyway,
+     * since the direct `Welcome` is checked against the same record. With neither, the `Welcome` is
+     * dropped. That is no loss: a host sends a member no `Welcome` naming another member until it has
+     * seated it, and it seats it only on a proof that answered its challenge.
      *
      * A refused `Welcome` is logged and dropped, never answered, and ends nothing; a check that cannot
      * run here is logged and treated the same way. Runs outside [lock], since the check suspends, and
@@ -4835,7 +4850,7 @@ internal class SeamRoom(
      */
     private suspend fun checkRosterWelcome(sender: PeerId, welcome: AdmitMessage.Welcome): Boolean {
         if (welcome.assignedPeerId == selfId.value || welcome.assignedPeerId == sender.value) return true
-        val challenge = lock.withLock { answeredChallenges[sender]?.challenge }
+        val challenge = lock.withLock { welcomedChallenges[sender] ?: answeredChallenges[sender]?.challenge }
         if (challenge == null) {
             logger.info { "room.roster.refused from=${sender.value} names=${welcome.assignedPeerId}: no challenge from it was answered" }
             return false
