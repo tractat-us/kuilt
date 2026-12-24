@@ -1,8 +1,5 @@
 package us.tractat.kuilt.heddle
 
-import kotlinx.coroutines.CoroutineExceptionHandler
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
@@ -11,9 +8,9 @@ import us.tractat.kuilt.core.Pattern
 import us.tractat.kuilt.crdt.ReplicaId
 import us.tractat.kuilt.crdt.piece
 import us.tractat.kuilt.quilter.MonotonicMillis
+import us.tractat.kuilt.test.RealThreadTestScope
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import us.tractat.kuilt.test.assertAll
-import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -42,10 +39,7 @@ class HeddleNodeReservesOnTheUnpublishedLedgerTest {
     @Test
     fun aReserveBetweenAChargeAndItsPublicationSeesTheCharge() {
         val pool = Executors.newSingleThreadExecutor { r -> Thread(r, "unpublished-ledger-node").apply { isDaemon = true } }
-        // What the node's own coroutines throw on the pool is kept here: with no handler it would fail
-        // the next `runTest` in the JVM instead, as a hook's throw did to the quilter's suite (#4169).
-        val escaped = ConcurrentLinkedQueue<Throwable>()
-        val scope = CoroutineScope(SupervisorJob() + pool.asCoroutineDispatcher() + CoroutineExceptionHandler { _, failure -> escaped += failure })
+        val scope = RealThreadTestScope(pool.asCoroutineDispatcher())
         try {
             val seam = runBlocking { InMemoryLoom().host(Pattern("reserves-on-the-unpublished-ledger")) }
             val self = ReplicaId(seam.selfId.value)
@@ -85,7 +79,7 @@ class HeddleNodeReservesOnTheUnpublishedLedgerTest {
                 { assertEquals(ReserveOutcome.NoHoldings, second, "the reserve saw the charge, and did not spend g1's 10 again") },
                 { assertEquals(0L, node.ledger.value.holdings(g1, self), "at rest the charge is published") },
                 { assertEquals(0L, node.earmarked(g1), "and nothing is earmarked") },
-                { assertEquals(emptyList(), escaped.toList(), "a coroutine on the node's pool threw and nothing saw it") },
+                { scope.assertNoneEscaped() },
             )
         } finally {
             scope.cancel()
