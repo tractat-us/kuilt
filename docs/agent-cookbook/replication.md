@@ -619,7 +619,7 @@ seeds in `QuilterPartialMeshTest`:
 | live write, far end of a line of four or of two bridged groups | 0 ms | 0 ms |
 | write made while two groups were apart, then the bridge arrives | 119.9 s | 3.9 s |
 | write made while a line was split, then the split heals | 179.9 s | 5.9 s |
-| next write from the same writer, at a device whose cursor the heal left behind | 60 s | 2 s |
+| next write from the same writer, at the far end of that healed line | 60 s | 2 s |
 
 So the heal is two or three rounds, and a lobby that waits minutes for a phone that just walked in
 is running the default interval.
