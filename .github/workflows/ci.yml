@@ -242,10 +242,7 @@ jobs:
       - uses: actions/checkout@v7
 
       - name: Set up JDK 25
-        uses: actions/setup-java@v6
-        with:
-          java-version: '25.0.5+100000002.0.LTS'
-          distribution: 'temurin'
+        uses: ./.github/actions/setup-jdk
 
       # Only `main` writes the Actions cache; a PR reads `main`'s (#3115). The repo's 10 GB of Actions
       # cache was full, and PR jobs wrote over half of it, so an entry lived about 10-20 minutes
@@ -484,10 +481,7 @@ jobs:
       - uses: actions/checkout@v7
 
       - name: Set up JDK 25
-        uses: actions/setup-java@v6
-        with:
-          java-version: '25.0.5+100000002.0.LTS'
-          distribution: 'temurin'
+        uses: ./.github/actions/setup-jdk
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v6
@@ -629,10 +623,7 @@ jobs:
       - uses: actions/checkout@v7
 
       - name: Set up JDK 25
-        uses: actions/setup-java@v6
-        with:
-          java-version: '25.0.5+100000002.0.LTS'
-          distribution: 'temurin'
+        uses: ./.github/actions/setup-jdk
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v6
@@ -698,10 +689,7 @@ jobs:
       - uses: actions/checkout@v7
 
       - name: Set up JDK 25
-        uses: actions/setup-java@v6
-        with:
-          java-version: '25.0.5+100000002.0.LTS'
-          distribution: 'temurin'
+        uses: ./.github/actions/setup-jdk
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v6
@@ -819,10 +807,7 @@ jobs:
           vale --no-global README.md Writerside/topics */module.md
 
       - name: Set up JDK 25
-        uses: actions/setup-java@v6
-        with:
-          java-version: '25.0.5+100000002.0.LTS'
-          distribution: 'temurin'
+        uses: ./.github/actions/setup-jdk
 
       # Read-only cache: this job compiles nothing, so it has no build output worth
       # publishing and should not contend with the heavy jobs' cache writes.
@@ -959,10 +944,7 @@ jobs:
       - uses: actions/checkout@v7
 
       - name: Set up JDK 25
-        uses: actions/setup-java@v6
-        with:
-          java-version: '25.0.5+100000002.0.LTS'
-          distribution: 'temurin'
+        uses: ./.github/actions/setup-jdk
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v6
@@ -1062,10 +1044,7 @@ jobs:
       - uses: actions/checkout@v7
 
       - name: Set up JDK 25
-        uses: actions/setup-java@v6
-        with:
-          java-version: '25.0.5+100000002.0.LTS'
-          distribution: 'temurin'
+        uses: ./.github/actions/setup-jdk
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v6
@@ -1226,10 +1205,7 @@ jobs:
       - uses: actions/checkout@v7
 
       - name: Set up JDK 25
-        uses: actions/setup-java@v6
-        with:
-          java-version: '25.0.5+100000002.0.LTS'
-          distribution: 'temurin'
+        uses: ./.github/actions/setup-jdk
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v6
@@ -1316,10 +1292,7 @@ jobs:
       # JDK 25, like every job. On this aarch64 runner it is also a floor: JDK 21-23 miscompile hot
       # integer code under C2 once it warms up (#1597), so this job must not go below 25.
       - name: Set up JDK 25
-        uses: actions/setup-java@v6
-        with:
-          java-version: '25.0.5+100000002.0.LTS'
-          distribution: 'temurin'
+        uses: ./.github/actions/setup-jdk
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v6
