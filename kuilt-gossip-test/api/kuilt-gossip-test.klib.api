@@ -6,6 +6,27 @@
 // - Show declarations: true
 
 // Library unique name: <us.tractat.kuilt:kuilt-gossip-test>
+final class us.tractat.kuilt.test.fabric/GossipMesh { // us.tractat.kuilt.test.fabric/GossipMesh|null[0]
+    final val seams // us.tractat.kuilt.test.fabric/GossipMesh.seams|{}seams[0]
+        final fun <get-seams>(): kotlin.collections/List<us.tractat.kuilt.gossip/GossipSeam> // us.tractat.kuilt.test.fabric/GossipMesh.seams.<get-seams>|<get-seams>(){}[0]
+
+    final suspend fun link(kotlin/Int, kotlin/Int) // us.tractat.kuilt.test.fabric/GossipMesh.link|link(kotlin.Int;kotlin.Int){}[0]
+}
+
+final class us.tractat.kuilt.test.fabric/MeshShape { // us.tractat.kuilt.test.fabric/MeshShape|null[0]
+    constructor <init>(kotlin/Int, kotlin.collections/Set<kotlin/Pair<kotlin/Int, kotlin/Int>>) // us.tractat.kuilt.test.fabric/MeshShape.<init>|<init>(kotlin.Int;kotlin.collections.Set<kotlin.Pair<kotlin.Int,kotlin.Int>>){}[0]
+
+    final val edges // us.tractat.kuilt.test.fabric/MeshShape.edges|{}edges[0]
+        final fun <get-edges>(): kotlin.collections/Set<kotlin/Pair<kotlin/Int, kotlin/Int>> // us.tractat.kuilt.test.fabric/MeshShape.edges.<get-edges>|<get-edges>(){}[0]
+    final val size // us.tractat.kuilt.test.fabric/MeshShape.size|{}size[0]
+        final fun <get-size>(): kotlin/Int // us.tractat.kuilt.test.fabric/MeshShape.size.<get-size>|<get-size>(){}[0]
+
+    final object Companion { // us.tractat.kuilt.test.fabric/MeshShape.Companion|null[0]
+        final fun bridgedClusters(kotlin/Int): us.tractat.kuilt.test.fabric/MeshShape // us.tractat.kuilt.test.fabric/MeshShape.Companion.bridgedClusters|bridgedClusters(kotlin.Int){}[0]
+        final fun line(kotlin/Int): us.tractat.kuilt.test.fabric/MeshShape // us.tractat.kuilt.test.fabric/MeshShape.Companion.line|line(kotlin.Int){}[0]
+    }
+}
+
 final class us.tractat.kuilt.test.fabric/Star { // us.tractat.kuilt.test.fabric/Star|null[0]
     constructor <init>(us.tractat.kuilt.core/Seam, kotlin.collections/List<us.tractat.kuilt.gossip/GossipSeam>, us.tractat.kuilt.test.fabric/InMemoryConnectionSource) // us.tractat.kuilt.test.fabric/Star.<init>|<init>(us.tractat.kuilt.core.Seam;kotlin.collections.List<us.tractat.kuilt.gossip.GossipSeam>;us.tractat.kuilt.test.fabric.InMemoryConnectionSource){}[0]
 
@@ -17,4 +38,5 @@ final class us.tractat.kuilt.test.fabric/Star { // us.tractat.kuilt.test.fabric/
         final fun <get-source>(): us.tractat.kuilt.test.fabric/InMemoryConnectionSource // us.tractat.kuilt.test.fabric/Star.source.<get-source>|<get-source>(){}[0]
 }
 
+final suspend fun (kotlinx.coroutines/CoroutineScope).us.tractat.kuilt.test.fabric/inMemoryGossipMeshOf(us.tractat.kuilt.test.fabric/MeshShape, kotlin.random/Random = ..., us.tractat.kuilt.liveness/HeartbeatConfig = ..., kotlin.ranges/ClosedRange<kotlin.time/Duration> = ...): us.tractat.kuilt.test.fabric/GossipMesh // us.tractat.kuilt.test.fabric/inMemoryGossipMeshOf|inMemoryGossipMeshOf@kotlinx.coroutines.CoroutineScope(us.tractat.kuilt.test.fabric.MeshShape;kotlin.random.Random;us.tractat.kuilt.liveness.HeartbeatConfig;kotlin.ranges.ClosedRange<kotlin.time.Duration>){}[0]
 final suspend fun (kotlinx.coroutines/CoroutineScope).us.tractat.kuilt.test.fabric/inMemoryStarOf(kotlin/Int, us.tractat.kuilt.core/PeerId = ..., kotlin.random/Random = ...): us.tractat.kuilt.test.fabric/Star // us.tractat.kuilt.test.fabric/inMemoryStarOf|inMemoryStarOf@kotlinx.coroutines.CoroutineScope(kotlin.Int;us.tractat.kuilt.core.PeerId;kotlin.random.Random){}[0]
