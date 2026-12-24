@@ -1,6 +1,7 @@
 package us.tractat.kuilt.test
 
 import kotlinx.coroutines.CoroutineExceptionHandler
+import kotlinx.coroutines.CoroutineName
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExecutorCoroutineDispatcher
 import kotlinx.coroutines.Job
@@ -11,6 +12,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
 import java.util.concurrent.Executors
+import kotlin.coroutines.ContinuationInterceptor
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -124,6 +126,20 @@ class RealThreadTestScopeTest {
         assertAll(
             { assertFailsWith<IllegalArgumentException> { RealThreadTestScope(pool + Job()) } },
             { assertFailsWith<IllegalArgumentException> { RealThreadTestScope(pool + CoroutineExceptionHandler { _, _ -> }) } },
+        )
+    }
+
+    @Test
+    fun withoutJobOrHandlerKeepsTheDispatcherAndDropsTheJobAndHandler() = onAPool { pool ->
+        val name = CoroutineName("kept")
+        val context = pool + name + Job() + CoroutineExceptionHandler { _, _ -> }
+        val stripped = context.withoutJobOrHandler()
+        assertAll(
+            { assertNull(stripped[Job], "the job is gone") },
+            { assertNull(stripped[CoroutineExceptionHandler], "the handler is gone") },
+            { assertSame(pool, stripped[ContinuationInterceptor], "the dispatcher stays") },
+            { assertSame(name, stripped[CoroutineName], "and so does the rest") },
+            { RealThreadTestScope(stripped).close() },
         )
     }
 

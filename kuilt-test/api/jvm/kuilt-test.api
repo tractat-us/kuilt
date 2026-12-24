@@ -309,6 +309,10 @@ public final class us/tractat/kuilt/test/RealThreadTestScope : java/lang/AutoClo
 	public final fun getJob ()Lkotlinx/coroutines/Job;
 }
 
+public final class us/tractat/kuilt/test/RealThreadTestScopeKt {
+	public static final fun withoutJobOrHandler (Lkotlin/coroutines/CoroutineContext;)Lkotlin/coroutines/CoroutineContext;
+}
+
 public final class us/tractat/kuilt/test/RealTimeCheckAssertionsKt {
 	public static final fun assertRealTimeCheckMessage (Ljava/lang/IllegalStateException;Ljava/lang/String;Ljava/util/List;Ljava/util/List;)V
 	public static final fun assertRealTimeCheckNames (Ljava/lang/String;[Ljava/lang/String;Ljava/util/List;Lkotlin/jvm/functions/Function0;)V

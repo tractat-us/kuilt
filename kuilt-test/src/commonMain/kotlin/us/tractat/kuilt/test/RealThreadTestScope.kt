@@ -85,3 +85,15 @@ public class RealThreadTestScope(context: CoroutineContext) : CoroutineScope, Au
         assertNoneEscaped()
     }
 }
+
+/**
+ * This context without its [Job] or [CoroutineExceptionHandler], so a [RealThreadTestScope] can be
+ * built from the context a test already runs in and keep its dispatcher:
+ * `RealThreadTestScope(currentCoroutineContext().withoutJobOrHandler())`.
+ *
+ * Under `runTest`, including Ktor's `testApplication`, the context's handler is the `TestScope`'s.
+ * A root scope that kept it would report a throw to the test only while the test runs. A throw that
+ * lands after the test returns, from a coroutine still unwinding a `cancel`, fails the next
+ * `runTest` in the JVM instead (#4423). The [RealThreadTestScope] keeps it.
+ */
+public fun CoroutineContext.withoutJobOrHandler(): CoroutineContext = minusKey(Job).minusKey(CoroutineExceptionHandler)
