@@ -10,6 +10,7 @@ import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import us.tractat.kuilt.test.assertAll
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class PartialMeshHarnessTest {
@@ -24,8 +25,27 @@ class PartialMeshHarnessTest {
     }
 
     @Test
+    fun aLinkHasNoDirection() {
+        val shape = MeshShape(3, setOf(0 to 1, 1 to 0, 2 to 1))
+        assertAll(
+            { assertEquals(setOf(0 to 1, 1 to 2), shape.edges, "both orders name one link, held smaller first") },
+            { assertEquals(setOf(0 to 1), shape.without(2, 1).edges, "either order removes it") },
+            { assertFailsWith<IllegalArgumentException> { shape.without(0, 2) } },
+        )
+    }
+
+    @Test
+    fun linkRefusesAnExistingOrImpossibleLink() = runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+        val mesh = backgroundScope.inMemoryGossipMeshOf(MeshShape.line(3))
+        runCurrent()
+        assertFailsWith<IllegalArgumentException>("already linked") { mesh.link(1, 0) }
+        assertFailsWith<IllegalArgumentException>("to itself") { mesh.link(1, 1) }
+        assertFailsWith<IllegalArgumentException>("off the mesh") { mesh.link(0, 3) }
+    }
+
+    @Test
     fun eachDeviceSeesOnlyItsOwnLinksUntilANewOneForms() = runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
-        val mesh = backgroundScope.inMemoryGossipMeshOf(MeshShape(4, MeshShape.line(4).edges - (1 to 2)))
+        val mesh = backgroundScope.inMemoryGossipMeshOf(MeshShape.line(4).without(2, 1))
         runCurrent()
         assertEquals(ids(0, 1), mesh.seams[1].peers.value, "the split keeps device 2 off device 1's roster")
 
