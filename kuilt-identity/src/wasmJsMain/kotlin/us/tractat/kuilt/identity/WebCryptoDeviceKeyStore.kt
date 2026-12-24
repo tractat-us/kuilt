@@ -79,10 +79,12 @@ private val logger = KotlinLogging.logger("us.tractat.kuilt.identity.WebCryptoDe
  * readwrite transaction, so a profile restored from backup rewinds key and head together.
  *
  * Every persona write, the new record, each head and each forget, opens its transaction with
- * `durability: 'strict'`. A readwrite transaction is `relaxed` by default in every current browser,
- * and then `complete` fires before the bytes reach the disk: a power cut after `signNext` returned
- * could roll the head back, and the next statement would fork the chain. Strict makes `complete` wait
- * for the flush. No test here can tell the two apart; the conformance suite says as much.
+ * `durability: 'strict'`, and so does every other write to the database: the device key's put and
+ * delete, and the grants record through [IndexedDbDurableStore]. A readwrite transaction is `relaxed`
+ * by default in every current browser, and then `complete` fires before the bytes reach the disk: a
+ * power cut after `signNext` returned could roll the head back, and the next statement would fork the
+ * chain. Strict makes `complete` wait for the flush. No test here can tell the two apart; the
+ * conformance suite says as much. `WebCryptoStrictDurabilityTest` pins only that each write asks.
  *
  * `signNext` holds an in-page mutex and then the Web Lock [personaLockName] names, one per handle, so
  * every tab and worker of the origin takes one seq at a time per key, and two keys sign side by side.
@@ -735,7 +737,10 @@ private suspend fun <T> withWebLock(name: String, block: suspend () -> T): T {
 )
 internal external fun idbGetValue(dbName: String, key: String, onSuccess: (JsAny?) -> Unit, onError: (String) -> Unit)
 
-/** Stores [value] under [key], calling [onComplete] once the transaction commits. */
+/**
+ * Stores [value] under [key], or deletes it where [value] is `null`, calling [onComplete] once the
+ * transaction commits. The transaction is opened with `durability: 'strict'`, so the commit is the flush.
+ */
 @JsFun(
     """
     (dbName, key, value, onComplete, onError) => {
@@ -753,7 +758,7 @@ internal external fun idbGetValue(dbName: String, key: String, onSuccess: (JsAny
             const db = e.target.result;
             db.onversionchange = () => db.close();
             try {
-                const tx = db.transaction('kv', 'readwrite');
+                const tx = db.transaction('kv', 'readwrite', { durability: 'strict' });
                 tx.oncomplete = () => { db.close(); onComplete(); };
                 tx.onerror = (ev) => { db.close(); onError(ev.target.error ? describe(ev.target.error) : 'put error'); };
                 tx.onabort = (ev) => { db.close(); onError(ev.target.error ? describe(ev.target.error) : 'put aborted'); };

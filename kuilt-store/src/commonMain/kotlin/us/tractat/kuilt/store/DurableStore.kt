@@ -18,9 +18,9 @@ package us.tractat.kuilt.store
  * point of the interface: a caller can treat "the write returned" as "the data is safe", and so
  * report success at that moment rather than waiting on anything further downstream.
  *
- * What "durably committed" costs differs by platform — an `fsync` before an atomic rename, an
- * IndexedDB transaction reaching `complete` — and each implementation documents the exact point
- * it treats as the commit, including where its guarantee stops short.
+ * What "durably committed" costs differs by platform — an `fsync` before an atomic rename, a
+ * strictly durable IndexedDB transaction reaching `complete` — and each implementation documents
+ * the exact point it treats as the commit, including where its guarantee stops short.
  *
  * ## Implementations
  *
@@ -29,7 +29,7 @@ package us.tractat.kuilt.store
  * | any | [InMemoryDurableStore] | none — **not** crash-safe; for tests and ephemeral use |
  * | JVM / Android | `FileChannelDurableStore` | `FileChannel.force(true)` + atomic rename + directory force (not on Windows) |
  * | iOS / macOS | `NSFileManagerDurableStore` | `fcntl(F_FULLFSYNC)` + POSIX `rename(2)` |
- * | wasmJs | `IndexedDbDurableStore` | IndexedDB transaction `complete` |
+ * | wasmJs | `IndexedDbDurableStore` | IndexedDB transaction `complete`, opened with `durability: 'strict'` |
  *
  * The in-memory store satisfies the read/write/delete behaviour but keeps nothing across a
  * process exit — it is the right choice in a test and the wrong one anywhere a restart matters.

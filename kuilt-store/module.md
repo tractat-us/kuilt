@@ -54,7 +54,7 @@ check(store.read(key) == null)
 | `InMemoryDurableStore` | all | Keeps everything in a map. **Not** crash-safe — for tests and anywhere a restart doesn't matter. |
 | `FileChannelDurableStore` | JVM, Android | Temp file → `FileChannel.force(true)` → atomic rename → force the directory (skipped on Windows). |
 | `NSFileManagerDurableStore` | iOS, macOS | Temp file → `fcntl(F_FULLFSYNC)` → POSIX `rename(2)`. |
-| `IndexedDbDurableStore` | wasmJs | An IndexedDB transaction, awaited to its `complete` event. |
+| `IndexedDbDurableStore` | wasmJs | An IndexedDB transaction opened with `durability: 'strict'`, awaited to its `complete` event. |
 
 Each implementation's KDoc names the exact instant it treats as the commit, and where
 its guarantee stops. Both file stores force the new bytes to the device before they
