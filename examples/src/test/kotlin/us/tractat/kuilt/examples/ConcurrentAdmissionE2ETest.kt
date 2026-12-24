@@ -5,7 +5,9 @@ import io.ktor.server.testing.testApplication
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
@@ -29,6 +31,7 @@ import us.tractat.kuilt.session.ActAs
 import us.tractat.kuilt.session.admit.AdmissionPolicy
 import us.tractat.kuilt.session.admit.HostAdmission
 import us.tractat.kuilt.test.RealThreadTestScope
+import us.tractat.kuilt.test.closingAll
 import us.tractat.kuilt.test.withoutJobOrHandler
 import us.tractat.kuilt.websocket.KtorClientLoom
 import us.tractat.kuilt.websocket.KtorRoomHost
@@ -89,8 +92,10 @@ class ConcurrentAdmissionE2ETest {
 
         val host = KtorRoomHost(application, path, serverPeerId, roomPattern, InMemoryDeviceKeyStore(), actAs = { ActAs.Device }, admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), PersonaCache.inMemory(64)))
 
-        coroutineScope {
-            val serverScope = RealThreadTestScope(coroutineContext.withoutJobOrHandler())
+        val serverScope = RealThreadTestScope(currentCoroutineContext().withoutJobOrHandler())
+        val alphaScope = RealThreadTestScope(currentCoroutineContext().withoutJobOrHandler())
+        val betaScope = RealThreadTestScope(currentCoroutineContext().withoutJobOrHandler())
+        closingAll(serverScope, alphaScope, betaScope) { coroutineScope {
             val cluster = serverScope.serverCluster(
                 host = host,
                 voterIds = listOf(voterA, voterB, voterC),
@@ -102,8 +107,6 @@ class ConcurrentAdmissionE2ETest {
 
             // Both clients connect concurrently — neither waits for the other to be
             // fully admitted before connecting, so their admissions race.
-            val alphaScope = RealThreadTestScope(coroutineContext.withoutJobOrHandler())
-            val betaScope = RealThreadTestScope(coroutineContext.withoutJobOrHandler())
 
             val bothVoters = setOf(voterA, voterB, voterC)
             val clientAlpha = alphaScope.clusterClient(
@@ -161,11 +164,11 @@ class ConcurrentAdmissionE2ETest {
 
             clientAlpha.close()
             clientBeta.close()
-            alphaScope.close()
-            betaScope.close()
+            alphaScope.cancel()
+            betaScope.cancel()
             cluster.close()
-            serverScope.close()
-        }
+            serverScope.cancel()
+        } }
     }
 
     /** The application commands [client] has applied, config entries skipped; its only collector. */

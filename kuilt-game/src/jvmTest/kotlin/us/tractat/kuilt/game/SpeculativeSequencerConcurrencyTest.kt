@@ -2,8 +2,6 @@
 
 package us.tractat.kuilt.game
 
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -16,6 +14,7 @@ import us.tractat.kuilt.raft.LogEntry
 import us.tractat.kuilt.raft.RaftRole
 import us.tractat.kuilt.raft.Snapshot
 import us.tractat.kuilt.raft.test.FakeRaftNode
+import us.tractat.kuilt.test.RealThreadTestScope
 import java.lang.management.ManagementFactory
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -50,7 +49,7 @@ class SpeculativeSequencerConcurrencyTest {
 
     private fun overlap(reset: Boolean, explicitRequestId: Boolean) {
         val scheduler = TestCoroutineScheduler()
-        val scope = CoroutineScope(Job() + StandardTestDispatcher(scheduler))
+        val scope = RealThreadTestScope(StandardTestDispatcher(scheduler))
         val enteredApply = CountDownLatch(1)
         val releaseApply = CountDownLatch(1)
         val pauseOnce = AtomicBoolean(true)
@@ -120,6 +119,7 @@ class SpeculativeSequencerConcurrencyTest {
             scope.cancel()
             scheduler.runCurrent()
         }
+        scope.closeAfter(failure.get())
         failure.get()?.let { throw it }
         assertEquals(
             Triple(1, if (reset) 0 else 1, if (reset) 50 else 13),

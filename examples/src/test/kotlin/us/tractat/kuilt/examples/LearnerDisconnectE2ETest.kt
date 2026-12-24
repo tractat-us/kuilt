@@ -6,6 +6,7 @@ import io.ktor.server.testing.testApplication
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeout
@@ -27,7 +28,7 @@ import us.tractat.kuilt.session.ActAs
 import us.tractat.kuilt.session.admit.AdmissionPolicy
 import us.tractat.kuilt.session.admit.HostAdmission
 import us.tractat.kuilt.test.RealThreadTestScope
-import us.tractat.kuilt.test.assertAll
+import us.tractat.kuilt.test.closingAll
 import us.tractat.kuilt.test.withoutJobOrHandler
 import us.tractat.kuilt.websocket.KtorClientLoom
 import us.tractat.kuilt.websocket.KtorRoomHost
@@ -84,15 +85,15 @@ class LearnerDisconnectE2ETest {
      */
     private fun disconnectTest(goAway: suspend (CoroutineScope, ClusterClient) -> Unit) = testApplication {
         val host = KtorRoomHost(application, path, serverPeerId, roomPattern, InMemoryDeviceKeyStore(), actAs = { ActAs.Device }, admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), PersonaCache.inMemory(64)))
-        coroutineScope {
-            val serverScope = RealThreadTestScope(coroutineContext.withoutJobOrHandler())
+        val serverScope = RealThreadTestScope(currentCoroutineContext().withoutJobOrHandler())
+        val clientScope = RealThreadTestScope(currentCoroutineContext().withoutJobOrHandler())
+        closingAll(serverScope, clientScope) { coroutineScope {
             val cluster = serverScope.serverCluster(
                 host = host,
                 voterIds = voters,
                 raftConfig = raftCfg,
                 learnerGrace = grace,
             )
-            val clientScope = RealThreadTestScope(coroutineContext.withoutJobOrHandler())
             try {
                 serverScope.launch { cluster.start() }
                 withTimeout(20.seconds) { cluster.awaitLeader() }
@@ -104,14 +105,13 @@ class LearnerDisconnectE2ETest {
                 goAway(clientScope, client)
 
                 awaitLeaderLearners(cluster, "the departed learner is removed after its grace") { leavingId !in it }
-                assertAll({ clientScope.assertNoneEscaped() }, { serverScope.assertNoneEscaped() })
             } finally {
                 // On failure too, so a red run does not leave a live cluster beating for the rest of the JVM.
                 clientScope.cancel()
                 cluster.close()
                 serverScope.cancel()
             }
-        }
+        } }
     }
 
     private fun ApplicationTestBuilder.connect(scope: CoroutineScope): ClusterClient = scope.clusterClient(

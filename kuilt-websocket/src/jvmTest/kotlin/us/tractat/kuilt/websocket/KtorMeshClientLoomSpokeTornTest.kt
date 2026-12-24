@@ -3,7 +3,6 @@ package us.tractat.kuilt.websocket
 import io.ktor.client.plugins.websocket.WebSockets as ClientWebSockets
 import io.ktor.server.testing.testApplication
 import kotlinx.coroutines.CoroutineDispatcher
-import kotlinx.coroutines.cancel
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.toList
@@ -14,6 +13,7 @@ import us.tractat.kuilt.core.Rendezvous
 import us.tractat.kuilt.core.SeamState
 import us.tractat.kuilt.core.fabric.hubMesh
 import us.tractat.kuilt.test.RealThreadTestScope
+import us.tractat.kuilt.test.closingAll
 import us.tractat.kuilt.test.withoutJobOrHandler
 import kotlin.coroutines.ContinuationInterceptor
 import kotlin.random.Random
@@ -55,7 +55,7 @@ class KtorMeshClientLoomSpokeTornTest {
                 random = Random(42L),
             )
 
-            try {
+            closingAll(pumpScope) {
                 val spoke = loom.weave(
                     Rendezvous.Existing(
                         WebSocketAdvertisement(url = "/hub", serverPeerId = hubId, sessionName = "client"),
@@ -79,9 +79,6 @@ class KtorMeshClientLoomSpokeTornTest {
                 )
                 // … and complete incoming (a late collector on the drained spool terminates).
                 withTimeout(5_000) { spoke.incoming.toList() }
-                pumpScope.assertNoneEscaped()
-            } finally {
-                pumpScope.cancel()
             }
         }
 }

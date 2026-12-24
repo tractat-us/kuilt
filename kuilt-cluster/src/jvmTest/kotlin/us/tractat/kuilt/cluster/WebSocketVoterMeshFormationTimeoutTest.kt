@@ -180,14 +180,18 @@ class WebSocketVoterMeshFormationTimeoutTest {
      * without it a leaked dial session would park `runBlocking` forever after the assertions pass.
      */
     private fun runMeshTest(body: suspend CoroutineScope.() -> Unit): Unit = kotlinx.coroutines.runBlocking {
+        var failure: Throwable? = null
         try {
             body()
-            hostScope?.assertNoneEscaped()
+        } catch (thrown: Throwable) {
+            failure = thrown
+            throw thrown
         } finally {
             hostScope?.cancel()
             httpClient?.close()
             server?.stop(gracePeriodMillis = 0, timeoutMillis = 500)
             this.coroutineContext.cancelChildren()
+            hostScope?.closeAfter(failure)
         }
     }
 }

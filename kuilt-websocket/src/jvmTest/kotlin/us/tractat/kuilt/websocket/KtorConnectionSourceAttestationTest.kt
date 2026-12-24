@@ -7,7 +7,6 @@ import io.ktor.server.testing.testApplication
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.async
-import kotlinx.coroutines.cancel
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -18,6 +17,7 @@ import us.tractat.kuilt.core.PrincipalAttested
 import us.tractat.kuilt.core.Rendezvous
 import us.tractat.kuilt.core.fabric.hubMesh
 import us.tractat.kuilt.test.RealThreadTestScope
+import us.tractat.kuilt.test.closingAll
 import us.tractat.kuilt.test.withoutJobOrHandler
 import kotlin.coroutines.ContinuationInterceptor
 import kotlin.random.Random
@@ -60,7 +60,7 @@ class KtorConnectionSourceAttestationTest {
                 random = Random(42L),
             )
 
-            try {
+            closingAll(pumpScope) {
                 loom.weave(
                     Rendezvous.Existing(
                         WebSocketAdvertisement(url = "/hub", serverPeerId = hubId, sessionName = "client"),
@@ -68,9 +68,6 @@ class KtorConnectionSourceAttestationTest {
                 )
                 val roster = withTimeout(5_000) { hub.attestedPrincipals.first { clientId in it } }
                 assertEquals(Principal("user-alice"), roster[clientId])
-                pumpScope.assertNoneEscaped()
-            } finally {
-                pumpScope.cancel()
             }
         }
 
@@ -109,7 +106,7 @@ class KtorConnectionSourceAttestationTest {
                 random = Random(42L),
             )
 
-            try {
+            closingAll(pumpScope) {
                 pumpScope.launch {
                     loom.weave(
                         Rendezvous.Existing(
@@ -129,9 +126,6 @@ class KtorConnectionSourceAttestationTest {
                 )
                 val roster = withTimeout(5_000) { hub.attestedPrincipals.first { clientId in it } }
                 assertEquals(Principal("user-alice"), roster[clientId])
-                pumpScope.assertNoneEscaped()
-            } finally {
-                pumpScope.cancel()
             }
         }
 }

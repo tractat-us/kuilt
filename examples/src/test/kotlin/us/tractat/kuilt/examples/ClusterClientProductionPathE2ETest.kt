@@ -4,7 +4,9 @@ import io.ktor.client.plugins.websocket.WebSockets
 import io.ktor.server.testing.testApplication
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeout
@@ -25,6 +27,7 @@ import us.tractat.kuilt.session.ActAs
 import us.tractat.kuilt.session.admit.AdmissionPolicy
 import us.tractat.kuilt.session.admit.HostAdmission
 import us.tractat.kuilt.test.RealThreadTestScope
+import us.tractat.kuilt.test.closingAll
 import us.tractat.kuilt.test.withoutJobOrHandler
 import us.tractat.kuilt.websocket.KtorClientLoom
 import us.tractat.kuilt.websocket.KtorRoomHost
@@ -120,8 +123,9 @@ class ClusterClientProductionPathE2ETest {
 
             val clientCommitted = CompletableDeferred<ByteArray>()
 
-            coroutineScope {
-                val serverScope = RealThreadTestScope(coroutineContext.withoutJobOrHandler())
+            val serverScope = RealThreadTestScope(currentCoroutineContext().withoutJobOrHandler())
+            val clientScope = RealThreadTestScope(currentCoroutineContext().withoutJobOrHandler())
+            closingAll(serverScope, clientScope) { coroutineScope {
                 val cluster = serverScope.serverCluster(
                     host = host,
                     voterIds = listOf(voterId),
@@ -130,7 +134,6 @@ class ClusterClientProductionPathE2ETest {
 
                 serverScope.launch { cluster.start() }
 
-                val clientScope = RealThreadTestScope(coroutineContext.withoutJobOrHandler())
                 val clusterConfig = ClusterConfig(
                     voters = setOf(voterId),
                     learners = setOf(clientNodeId),
@@ -160,9 +163,9 @@ class ClusterClientProductionPathE2ETest {
                 assertContentEquals(command, payload, "client committed payload must match proposed command")
 
                 client.close()
-                clientScope.close()
+                clientScope.cancel()
                 cluster.close()
-                serverScope.close()
-            }
+                serverScope.cancel()
+            } }
         }
 }

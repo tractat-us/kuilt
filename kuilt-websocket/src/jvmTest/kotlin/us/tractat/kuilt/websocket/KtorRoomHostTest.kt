@@ -9,6 +9,7 @@ import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.filterIsInstance
 import kotlinx.coroutines.flow.first
@@ -44,6 +45,7 @@ import us.tractat.kuilt.test.FakeSeam
 import us.tractat.kuilt.test.RealThreadTestScope
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import us.tractat.kuilt.test.assertAll
+import us.tractat.kuilt.test.closingAll
 import us.tractat.kuilt.test.withoutJobOrHandler
 import kotlin.random.Random
 import kotlin.test.Test
@@ -191,9 +193,9 @@ class KtorRoomHostTest {
             val clientLoom = KtorClientLoom(createClient { install(ClientWebSockets) })
             val advertisement = WebSocketAdvertisement(url = "ws://localhost$serverPath", serverPeerId = advertised, sessionName = "client")
 
-            coroutineScope {
+            val clientScope = RealThreadTestScope(currentCoroutineContext().withoutJobOrHandler())
+            closingAll(clientScope) { coroutineScope {
                 val hostJob = launch { host.start { awaitCancellation() } }
-                val clientScope = RealThreadTestScope(coroutineContext.withoutJobOrHandler())
                 val joined = withTimeout(10_000) {
                     SeamRoomFactory.systemClock(clientLoom, clientScope, InMemoryDeviceKeyStore(), actAs = { ActAs.Device }, deviceId = { "client-device" })
                         .join(advertisement)
@@ -208,9 +210,9 @@ class KtorRoomHostTest {
                     { assertEquals(persona.persona.key.id, hostSeen, "the client sees the host's persona key") },
                 )
                 joined.leave()
-                clientScope.close()
+                clientScope.cancel()
                 hostJob.cancel()
-            }
+            } }
         }
 
     /**
@@ -237,9 +239,9 @@ class KtorRoomHostTest {
             val clientLoom = KtorClientLoom(createClient { install(ClientWebSockets) })
             val advertisement = WebSocketAdvertisement(url = "ws://localhost$serverPath", serverPeerId = serverPeerId, sessionName = "client")
 
-            coroutineScope {
+            val clientScope = RealThreadTestScope(currentCoroutineContext().withoutJobOrHandler())
+            closingAll(clientScope) { coroutineScope {
                 val hostJob = launch { host.start { awaitCancellation() } }
-                val clientScope = RealThreadTestScope(coroutineContext.withoutJobOrHandler())
                 val joined = withTimeout(10_000) {
                     SeamRoomFactory.systemClock(clientLoom, clientScope, InMemoryDeviceKeyStore(), actAs = { ActAs.Device }, deviceId = { "client-device" })
                         .join(advertisement)
@@ -253,9 +255,9 @@ class KtorRoomHostTest {
                     },
                 )
                 joined.leave()
-                clientScope.close()
+                clientScope.cancel()
                 hostJob.cancel()
-            }
+            } }
         }
 
     /** A host acting as the device presents, and so advertises, the `serverPeerId` it was built with. */

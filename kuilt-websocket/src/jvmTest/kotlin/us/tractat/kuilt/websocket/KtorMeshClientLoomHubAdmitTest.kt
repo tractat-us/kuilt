@@ -3,7 +3,6 @@ package us.tractat.kuilt.websocket
 import io.ktor.client.plugins.websocket.WebSockets as ClientWebSockets
 import io.ktor.server.testing.testApplication
 import kotlinx.coroutines.CoroutineDispatcher
-import kotlinx.coroutines.cancel
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeout
@@ -15,6 +14,7 @@ import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Rendezvous
 import us.tractat.kuilt.core.RoomAuthorizer
 import us.tractat.kuilt.test.RealThreadTestScope
+import us.tractat.kuilt.test.closingAll
 import us.tractat.kuilt.test.withoutJobOrHandler
 import kotlin.random.Random
 
@@ -55,7 +55,7 @@ class KtorMeshClientLoomHubAdmitTest {
                 random = Random(42L),
             )
 
-            try {
+            closingAll(hubScope) {
                 val seam = loom.weave(
                     Rendezvous.Existing(
                         WebSocketAdvertisement(url = "/hub", serverPeerId = hubId, sessionName = "client"),
@@ -73,9 +73,6 @@ class KtorMeshClientLoomHubAdmitTest {
                     clientId in seam.peers.value,
                     "mesh spoke should always include its own id ($clientId)",
                 )
-                hubScope.assertNoneEscaped()
-            } finally {
-                hubScope.cancel()
             }
         }
 }

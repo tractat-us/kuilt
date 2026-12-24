@@ -76,6 +76,7 @@ class HeddleNodeAwaitReserveMergeWakeTest {
 
     @Test
     fun aMergeOnUnconfinedTestDispatcherAnswersItsWaiterInsideTheMergeWithNoLockHeld() = runTest {
+        // Safe (#4423): it runs only on this test's scheduler or inline in it, so a throw lands while this test runs and fails it.
         val scope = CoroutineScope(SupervisorJob() + UnconfinedTestDispatcher(testScheduler))
         try {
             val rig = MergeRig(scope, realTimeConfig(seed = 1), realTimeConfig(seed = 2))

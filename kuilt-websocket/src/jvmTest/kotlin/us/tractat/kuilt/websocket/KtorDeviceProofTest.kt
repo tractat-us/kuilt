@@ -15,7 +15,6 @@ import io.ktor.server.testing.ApplicationTestBuilder
 import io.ktor.server.testing.testApplication
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.cancel
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -39,6 +38,7 @@ import us.tractat.kuilt.identity.ProofNonces
 import us.tractat.kuilt.identity.RevocationList
 import us.tractat.kuilt.test.RealThreadTestScope
 import us.tractat.kuilt.test.assertAll
+import us.tractat.kuilt.test.closingAll
 import us.tractat.kuilt.test.withoutJobOrHandler
 import us.tractat.kuilt.websocket.DeviceProofDialer.Companion.PASS_QUERY_PARAM
 import us.tractat.kuilt.websocket.DeviceProofDialer.Companion.PROOF_QUERY_PARAM
@@ -80,16 +80,13 @@ class KtorDeviceProofTest {
             val dialer = dialerFor(device, server, client)
             val loom = spoke(dispatcher) { dialer.dialContext(HUB_URL) }
 
-            try {
+            closingAll(scope) {
                 loom.weave(Rendezvous.Existing(advertisement(HUB_URL)))
                 val roster = withTimeout(5_000) { hub.attestedPrincipals.first { CLIENT_ID in it } }
                 assertAll(
                     { assertEquals(Principal(key.value), roster[CLIENT_ID], "the proven key is the link's principal") },
                     { assertEquals(emptyList<DidKey>(), newcomers, "a device with a valid pass is not asked about as a newcomer") },
                 )
-                scope.assertNoneEscaped()
-            } finally {
-                scope.cancel()
             }
         }
 
@@ -116,7 +113,7 @@ class KtorDeviceProofTest {
             val once = dialerFor(device, server, client).dialContext(HUB_URL)
             val loom = spoke(dispatcher) { once }
 
-            try {
+            closingAll(scope) {
                 val first = acceptOne(scope, source, loom, HUB_URL)
                 val second = acceptOne(scope, source, loom, HUB_URL)
                 assertAll(
@@ -125,9 +122,6 @@ class KtorDeviceProofTest {
                     { assertEquals(Principal(key.value), first, "the first dial is proven") },
                     { assertNull(second, "the replayed dial gets no principal") },
                 )
-                scope.assertNoneEscaped()
-            } finally {
-                scope.cancel()
             }
         }
 
@@ -295,7 +289,7 @@ class KtorDeviceProofTest {
                 return acceptOne(scope, source, loom, url)
             }
 
-            try {
+            closingAll(scope) {
                 val beforeRevocation = dial(refusing, REFUSE_URL)
                 val askedBefore = asked.toList()
                 server.revocations.revoke(key, notBefore = NOW + 1)
@@ -319,9 +313,6 @@ class KtorDeviceProofTest {
                         )
                     },
                 )
-                scope.assertNoneEscaped()
-            } finally {
-                scope.cancel()
             }
         }
 

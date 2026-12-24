@@ -3,7 +3,9 @@ package us.tractat.kuilt.examples
 import io.ktor.client.plugins.websocket.WebSockets
 import io.ktor.server.testing.testApplication
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -32,6 +34,7 @@ import us.tractat.kuilt.session.SeamRoomFactory
 import us.tractat.kuilt.session.admit.AdmissionPolicy
 import us.tractat.kuilt.session.admit.HostAdmission
 import us.tractat.kuilt.test.RealThreadTestScope
+import us.tractat.kuilt.test.closingAll
 import us.tractat.kuilt.test.withoutJobOrHandler
 import us.tractat.kuilt.websocket.KtorClientLoom
 import us.tractat.kuilt.websocket.KtorRoomHost
@@ -128,7 +131,9 @@ class ServerClusterM3E2ETest {
                 voterId3 to CompletableDeferred<ByteArray>(),
             )
 
-            coroutineScope {
+            val serverScope = RealThreadTestScope(currentCoroutineContext().withoutJobOrHandler())
+            val clientScope = RealThreadTestScope(currentCoroutineContext().withoutJobOrHandler())
+            closingAll(serverScope, clientScope) { coroutineScope {
                 // ── Server: M=3 ServerCluster ─────────────────────────────────────────
                 val host = KtorRoomHost(
                     application = application,
@@ -140,7 +145,6 @@ class ServerClusterM3E2ETest {
                     admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), PersonaCache.inMemory(64)),
                 )
 
-                val serverScope = RealThreadTestScope(coroutineContext.withoutJobOrHandler())
                 val cluster = serverScope.serverCluster(
                     host = host,
                     voterIds = listOf(alignedVoterId, voterId2, voterId3),
@@ -181,7 +185,6 @@ class ServerClusterM3E2ETest {
 
                 // ── Client: join → derive NodeId → RaftNode → ClusterClient ──────────
                 val clientLoom = KtorClientLoom(createClient { install(WebSockets) })
-                val clientScope = RealThreadTestScope(coroutineContext.withoutJobOrHandler())
 
                 val clientRoom = SeamRoomFactory.systemClock(
                     loom = clientLoom,
@@ -253,10 +256,10 @@ class ServerClusterM3E2ETest {
 
                 // ── Teardown ──────────────────────────────────────────────────────────
                 client.close()
-                clientScope.close()
+                clientScope.cancel()
                 cluster.close()
-                serverScope.close()
-            }
+                serverScope.cancel()
+            } }
         }
 }
 

@@ -10,6 +10,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
@@ -38,6 +39,7 @@ import us.tractat.kuilt.session.admit.AdmissionPolicy
 import us.tractat.kuilt.session.admit.HostAdmission
 import us.tractat.kuilt.test.RealThreadTestScope
 import us.tractat.kuilt.test.assertAll
+import us.tractat.kuilt.test.closingAll
 import us.tractat.kuilt.test.withoutJobOrHandler
 import us.tractat.kuilt.websocket.KtorClientLoom
 import us.tractat.kuilt.websocket.KtorRoomHost
@@ -118,18 +120,18 @@ class ClusterClientDurableRestartE2ETest {
             actAs = { ActAs.Device },
             admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), PersonaCache.inMemory(64)),
         )
-        coroutineScope {
-            val serverScope = RealThreadTestScope(coroutineContext.withoutJobOrHandler())
+        val serverScope = RealThreadTestScope(currentCoroutineContext().withoutJobOrHandler())
+        val firstScope = RealThreadTestScope(currentCoroutineContext().withoutJobOrHandler())
+        closingAll(serverScope, firstScope) { coroutineScope {
             val cluster = serverScope.serverCluster(host = host, voterIds = listOf(voterId), raftConfig = raftCfg)
             serverScope.launch { cluster.start() }
 
-            val firstScope = RealThreadTestScope(coroutineContext.withoutJobOrHandler())
             val first = firstScope.boot(this@testApplication, floor = 0L)
             (1L..2L).forEach { serial ->
                 withTimeout(backstop) { first.propose("cmd-$serial".encodeToByteArray(), requestId = serial) }
             }
             first.close()
-            firstScope.close()
+            firstScope.cancel()
 
             val failure = CompletableDeferred<Throwable>()
             val handler = CoroutineExceptionHandler { _, thrown -> failure.complete(thrown) }
@@ -150,8 +152,8 @@ class ClusterClientDurableRestartE2ETest {
             second.close()
             secondScope.cancel()
             cluster.close()
-            serverScope.close()
-        }
+            serverScope.cancel()
+        } }
     }
 
     private fun CoroutineScope.boot(test: ApplicationTestBuilder, floor: Long): ClusterClient = clusterClient(

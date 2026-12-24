@@ -3,7 +3,9 @@ package us.tractat.kuilt.examples
 import io.ktor.client.plugins.websocket.WebSockets
 import io.ktor.server.testing.testApplication
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeout
@@ -27,6 +29,7 @@ import us.tractat.kuilt.session.SeamRoomFactory
 import us.tractat.kuilt.session.admit.AdmissionPolicy
 import us.tractat.kuilt.session.admit.HostAdmission
 import us.tractat.kuilt.test.RealThreadTestScope
+import us.tractat.kuilt.test.closingAll
 import us.tractat.kuilt.test.withoutJobOrHandler
 import us.tractat.kuilt.websocket.KtorClientLoom
 import us.tractat.kuilt.websocket.KtorRoomHost
@@ -118,12 +121,13 @@ class ServerClusterE2ETest {
             val serverCommittedPayload = CompletableDeferred<ByteArray>()
             val clientCommittedPayload = CompletableDeferred<ByteArray>()
 
-            coroutineScope {
+            val serverScope = RealThreadTestScope(currentCoroutineContext().withoutJobOrHandler())
+            val clientScope = RealThreadTestScope(currentCoroutineContext().withoutJobOrHandler())
+            closingAll(serverScope, clientScope) { coroutineScope {
                 // ── Server: ServerCluster facade ──────────────────────────────────────
                 //
                 // serverCluster() wires one voter (M=1) in-process and mounts the
                 // KtorRoomHost relay accept loop.
-                val serverScope = RealThreadTestScope(coroutineContext.withoutJobOrHandler())
                 val cluster = serverScope.serverCluster(
                     host = host,
                     voterIds = listOf(voterId),
@@ -155,7 +159,6 @@ class ServerClusterE2ETest {
                 //   4. Start the learner RaftNode — propose() blocks until leader starts sending
                 //      AppendEntries (which happens after ServerCluster applies changeMembership)
 
-                val clientScope = RealThreadTestScope(coroutineContext.withoutJobOrHandler())
                 val clientRoom = SeamRoomFactory.systemClock(
                     loom = clientLoom,
                     scope = clientScope,
@@ -233,9 +236,9 @@ class ServerClusterE2ETest {
 
                 // ── Teardown ──────────────────────────────────────────────────────
                 client.close()
-                clientScope.close()
+                clientScope.cancel()
                 cluster.close()
-                serverScope.close()
-            }
+                serverScope.cancel()
+            } }
         }
 }

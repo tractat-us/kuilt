@@ -230,9 +230,12 @@ class WebSocketVoterMeshReconnectionTest {
      * attached to this coroutine — the only place that reclaims them.
      */
     private fun runMeshTest(body: suspend CoroutineScope.() -> Unit): Unit = runBlocking {
+        var failure: Throwable? = null
         try {
             body()
-            hostScope?.assertNoneEscaped()
+        } catch (thrown: Throwable) {
+            failure = thrown
+            throw thrown
         } finally {
             voterMesh?.let { mesh ->
                 // close() now cancels the mesh scope AND gracefully closes the owned seams (their live
@@ -248,6 +251,7 @@ class WebSocketVoterMeshReconnectionTest {
             proxy?.close()
             server?.stop(gracePeriodMillis = 0, timeoutMillis = 500)
             this.coroutineContext.cancelChildren()
+            hostScope?.closeAfter(failure)
         }
     }
 

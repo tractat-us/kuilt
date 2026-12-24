@@ -5,7 +5,6 @@ import io.ktor.server.testing.ApplicationTestBuilder
 import io.ktor.server.testing.testApplication
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.async
-import kotlinx.coroutines.cancel
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeout
@@ -16,6 +15,7 @@ import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.gossip.hostedMesh
 import us.tractat.kuilt.test.RealThreadTestScope
 import us.tractat.kuilt.test.assertAll
+import us.tractat.kuilt.test.closingAll
 import us.tractat.kuilt.test.withoutJobOrHandler
 import kotlin.coroutines.ContinuationInterceptor
 import kotlin.random.Random
@@ -50,7 +50,7 @@ class ChosenSelfIdHubSpokeTest {
 
     private suspend fun ApplicationTestBuilder.assertSpokeIsOnTheHubAsChosen(loom: Loom) {
         val hubScope = RealThreadTestScope(currentCoroutineContext().withoutJobOrHandler())
-        try {
+        closingAll(hubScope) {
             val hub = hubScope.hostedMesh(HUB_ID, KtorConnectionSource(application, HUB_PATH), dispatcher())
             val spoke = loom.weave(
                 Rendezvous.Existing(
@@ -68,9 +68,6 @@ class ChosenSelfIdHubSpokeTest {
                 { assertEquals(setOf(HUB_ID, CHOSEN_ID), hub.peers.value, "the hub must not list the loom's own id") },
             )
             spoke.close()
-            hubScope.assertNoneEscaped()
-        } finally {
-            hubScope.cancel()
         }
     }
 

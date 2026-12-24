@@ -102,6 +102,7 @@ class MDNSServiceDiscovererIosTest {
         }
 
         spinMainRunLoop(DISCOVERY_TIMEOUT_MS) { discovered != null }
+        testScope.assertNoneEscaped()
 
         val ad =
             checkNotNull(discovered) {
@@ -113,7 +114,6 @@ class MDNSServiceDiscovererIosTest {
             ad.port == TEST_PORT,
             "Emitted advertisement port ${ad.port} must match advertised port $TEST_PORT",
         )
-        testScope.assertNoneEscaped()
     }
 
     // ── Helpers ───────────────────────────────────────────────────────────────

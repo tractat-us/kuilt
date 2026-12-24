@@ -4,7 +4,6 @@ import io.ktor.client.HttpClient
 import io.ktor.client.engine.cio.CIO
 import io.ktor.client.plugins.websocket.WebSockets
 import kotlinx.coroutines.Dispatchers // ALLOW-realDispatcher: end-to-end test over a REAL WebSocket relay — real sockets need a real dispatcher
-import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import us.tractat.kuilt.core.PeerId
@@ -50,6 +49,7 @@ class RelayConvergenceIntegrationTest {
         val scope = RealThreadTestScope(Dispatchers.Default)
         val httpClient = HttpClient(CIO) { install(WebSockets) }
         val relay = PatchworkRelay.start(scope, port = 0)
+        var failure: Throwable? = null
         try {
             val tag = WebSocketAdvertisement(
                 url = "ws://127.0.0.1:${relay.port}${PatchworkRelay.DEFAULT_PATH}",
@@ -101,11 +101,13 @@ class RelayConvergenceIntegrationTest {
                 alice.quilt.value == merged && bob.quilt.value == merged
             }
             assertTrue(bob.connected.value, "bob is back online")
-            scope.assertNoneEscaped()
+        } catch (thrown: Throwable) {
+            failure = thrown
+            throw thrown
         } finally {
             relay.close()
             httpClient.close()
-            scope.cancel()
+            scope.closeAfter(failure)
         }
     }
 
