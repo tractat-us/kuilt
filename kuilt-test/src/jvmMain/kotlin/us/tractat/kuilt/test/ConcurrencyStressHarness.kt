@@ -5,9 +5,11 @@ package us.tractat.kuilt.test
 import kotlinx.coroutines.CoroutineName
 import kotlinx.coroutines.Dispatchers // ALLOW-realDispatcher: real-OS-thread harness — see the concurrency probes that use it.
 import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.debug.CoroutineInfo
 import kotlinx.coroutines.debug.DebugProbes
 import kotlinx.coroutines.debug.State
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import java.io.ByteArrayOutputStream
@@ -81,6 +83,7 @@ public fun runConcurrencyStress(
             try {
                 withTimeout(cap) { body(stage) }
             } catch (e: TimeoutCancellationException) {
+                currentCoroutineContext().ensureActive()
                 throw AssertionError(hangReport(stage, cap), e)
             }
         }

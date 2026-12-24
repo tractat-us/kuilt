@@ -36,11 +36,11 @@ public interface Loom {
      *
      * The trap is `withTimeout(dialTimeout) { dial() }`. `withTimeout` throws
      * `TimeoutCancellationException` — which *is* a `CancellationException` — **to its caller**, without
-     * cancelling that caller's job. Convert it before it escapes: `withTimeoutOrNull` plus an explicit
-     * throw, or catch it and rethrow as a plain `Exception`. `NwLoom` in `:kuilt-nw` is the in-tree
-     * pattern — it converts its own dial timeout into a plain `NwUnreachableException` for exactly this
-     * reason. A ply whose `Loom.weave` breaks this rule used to kill a `CompositeLoom`'s reconciliation
-     * for the life of the seam, silently (#1784).
+     * cancelling that caller's job. Use `withTimeoutOrNull` and throw a plain `Exception` when it answers
+     * `null`. Do not catch the type instead: a caller's own shorter `withTimeout` arrives as the same type,
+     * and would be reported as yours (#4393). `NwLoom` in `:kuilt-nw` is the in-tree pattern, with its
+     * `NwUnreachableException`. A ply whose `Loom.weave` breaks this rule used to kill a `CompositeLoom`'s
+     * reconciliation for the life of the seam, silently (#1784).
      *
      * ## A cancelled weave leaves nothing open
      *
