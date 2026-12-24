@@ -3,9 +3,7 @@
 package us.tractat.kuilt.heddle
 
 import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers // ALLOW-realDispatcher: the race is between two lock blocks with no suspension between them, so a single-threaded dispatcher runs them back to back and cannot enter the window.
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.cancel
@@ -19,6 +17,7 @@ import us.tractat.kuilt.raft.LogEntry
 import us.tractat.kuilt.raft.RaftNode
 import us.tractat.kuilt.raft.RaftRole
 import us.tractat.kuilt.raft.test.FakeRaftNode
+import us.tractat.kuilt.test.RealThreadTestScope
 import us.tractat.kuilt.test.assertAll
 import us.tractat.kuilt.test.runConcurrencyStress
 import java.util.concurrent.atomic.AtomicInteger
@@ -57,7 +56,7 @@ class HeddleSubmitHaltRaceConcurrencyTest {
         var iterations = 0
         repeat(ITERATIONS) { iter ->
             val log = HaltingLog()
-            val scope = CoroutineScope(Dispatchers.Default + SupervisorJob())
+            val scope = RealThreadTestScope(Dispatchers.Default)
             val plane = HeddleControlPlane(
                 raft = log,
                 self = ReplicaId("self"),
@@ -100,6 +99,7 @@ class HeddleSubmitHaltRaceConcurrencyTest {
                     )
                 },
                 { assertEquals(log.proposed.get(), released, "iter=$iter: a refusal means nothing was written") },
+                { scope.assertNoneEscaped() },
             )
             refused += outcomes.size - released
             indeterminate += released
