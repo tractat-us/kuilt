@@ -193,6 +193,47 @@ public abstract class PersonaKeyStoreConformanceSuite internal constructor() {
         )
     }
 
+    /**
+     * A record that is there and that the store cannot read is refused with [IllegalStateException], from
+     * [PersonaKeyStore.personaKey] and from a key already handed out's [PersonaDeviceKey.lastSigned]:
+     * the exception a persona store catches to hide that one persona and open the rest. It is still
+     * listed, [PersonaKeyStore.forgetPersonaKey] removes it, and the other keys are untouched.
+     *
+     * Any other exception type is the failure this checks for: a file store's `IOException`, say, which
+     * passes the persona store's catch and stops every persona on the device opening.
+     */
+    @Test
+    public fun unreadableKeyRecordIsRefusedWithIllegalStateListedAndForgettable(): TestResult = runTest(timeout = TEST_WEDGE_BACKSTOP) {
+        val fixture = newPersonaFixture()
+        val store = fixture.newStore()
+        val unreadable = store.newPersonaKey()
+        unreadable.signNext(composer(), ::wireOf)
+        val other = store.newPersonaKey()
+        val held = assertNotNull(fixture.reopen().personaKey(unreadable.handle), "precondition: before the rig the record read back")
+        val headBefore = held.lastSigned()
+
+        fixture.makeUnreadable(unreadable.handle)
+        val refused = thrownBy { fixture.reopen().personaKey(unreadable.handle) }
+        val headRefused = thrownBy { held.lastSigned() }
+        val listedWhileUnreadable = fixture.reopen().personaKeyHandles().toSet()
+        val otherBack = fixture.reopen().personaKey(other.handle)?.id
+        fixture.reopen().forgetPersonaKey(unreadable.handle)
+        val afterForget = fixture.reopen()
+        val forgottenRead = thrownBy { assertNull(afterForget.personaKey(unreadable.handle)) }
+        val listedAfterForget = afterForget.personaKeyHandles().toSet()
+
+        assertAll(
+            { assertEquals(unreadable.id, held.id, "precondition: the key read back as itself") },
+            { assertNotNull(headBefore, "precondition: it had a head to read") },
+            { assertIs<IllegalStateException>(refused, "a record the store cannot read is refused with IllegalStateException: $refused") },
+            { assertIs<IllegalStateException>(headRefused, "and so is a held key's head: $headRefused") },
+            { assertEquals(setOf(unreadable.handle, other.handle), listedWhileUnreadable, "it is still listed") },
+            { assertEquals(other.id, otherBack, "the other key is untouched") },
+            { assertNull(forgottenRead, "forgetting removes it: the handle then names nothing") },
+            { assertEquals(setOf(other.handle), listedAfterForget, "and it is no longer listed") },
+        )
+    }
+
     // ── The chain ────────────────────────────────────────────────────────────
 
     /** Each statement takes the next seq and names the hash of the layout before it, across a restart. */
@@ -519,6 +560,23 @@ public interface PersonaKeyStoreFixture {
      * property by never being in the state it checks, and so would every store written after it.
      */
     public suspend fun damageKey(handle: PersonaKeyHandle)
+
+    /**
+     * Makes the record kept under [handle] one the store cannot read, though it is still there: a file
+     * with the wrong owner or mode, a Keychain that will not answer for the item. Every read of it
+     * from then on fails, on every store over the medium, until it is forgotten; a forget still
+     * removes it. The store must then throw [IllegalStateException] from [PersonaKeyStore.personaKey]
+     * and from [PersonaDeviceKey.lastSigned].
+     *
+     * The hook checks that its rig took: a `chmod 000` that a superuser reads straight through throws
+     * from here rather than leaving a readable record, which would pass the property by never being
+     * in the state it checks.
+     *
+     * Non-nullable on purpose, as [damageKey] is. A medium whose real reads cannot be made to fail one
+     * record says so on its override and fails the read in a wrapper in front of the medium, as
+     * [failNextWrite] does for a write.
+     */
+    public suspend fun makeUnreadable(handle: PersonaKeyHandle)
 }
 
 /** A backup taken by [PersonaKeyStoreFixture.snapshot]. */
