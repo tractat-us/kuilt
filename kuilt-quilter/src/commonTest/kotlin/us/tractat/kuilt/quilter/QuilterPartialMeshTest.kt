@@ -61,7 +61,7 @@ private const val ROUNDS_PER_HOP = 10
  * - A write crosses hops by [us.tractat.kuilt.gossip.GossipSeam]'s relay with no timer at all; a
  *   write made while there was no path crosses later only by anti-entropy, one hop per round.
  * - An ack or resend to a device that is not a direct link fails, and nothing but a debug log says
- *   so ([aRelayedDeltaBehindAGapWaitsForAntiEntropyAtTwoSeconds]).
+ *   so ([aRelayedDeltaBehindAGapWaitsForAntiEntropyAtTheDefault]).
  */
 class QuilterPartialMeshTest {
 
@@ -111,9 +111,21 @@ class QuilterPartialMeshTest {
     fun aRelayedDeltaBehindAGapWaitsForAntiEntropyAtTheDefault() =
         runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) { assertGapWaitsForAntiEntropy(DEFAULT_ROUNDS) }
 
+    /**
+     * At two-second rounds the first-sight hold is as long as a round, so a round can raise device
+     * 3's cursor before `w2` is released, and whether the gap opens depends on the draw. Only the
+     * bound is asserted here: `w2` lands within the hold plus [ROUNDS_PER_HOP] rounds.
+     */
     @Test
-    fun aRelayedDeltaBehindAGapWaitsForAntiEntropyAtTwoSeconds() =
-        runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) { assertGapWaitsForAntiEntropy(FAST_ROUNDS) }
+    fun aRelayedDeltaAfterAHealedSplitLandsWithinTheBoundAtTwoSeconds() =
+        runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+            val split = healedSplitLine(FAST_ROUNDS)
+            split.lobby.write(0, "w2")
+            val bound = GossipSeam.DEFAULT_REORDER_GRACE + FAST_ROUNDS.antiEntropyInterval * ROUNDS_PER_HOP
+            val elapsed = split.lobby.timeUntil(bound) { "w2" in split.lobby.state(3) }
+            println("#4389 gap interval=${FAST_ROUNDS.antiEntropyInterval}: first heal ${split.firstHeal}ms, w2 ${elapsed}ms; failures=${split.far.failures}")
+            assertNotNull(elapsed, "w2 reaches device 3 within $bound")
+        }
 
     /**
      * A write on a settled mesh reaches the far end through the relay alone. The relay runs on no
@@ -168,25 +180,17 @@ class QuilterPartialMeshTest {
     /**
      * A line split between devices 1 and 2. Device 0 writes `w1`, the split heals, and device 3
      * learns `w1` from an anti-entropy whole state, which leaves its receive cursor for device 0
-     * where it was. Device 0 then writes `w2`. The relay delivers `w2` to device 3 at once, as a delta
-     * one past a gap; device 3 holds it and asks device 0 to resend, which is not a direct link, so the
-     * request fails with [PeerNotConnected] and nothing but a debug log says so. `w2` lands at device 3
-     * only through a later anti-entropy round.
+     * where it was. Device 0 then writes `w2`. Device 2 and device 3 first sight device 0's relay
+     * frames mid-stream, so each [GossipSeam] holds `w2` for up to its reorder grace before
+     * delivering it. Device 2 applies it; device 3 finds it one past a gap, holds it, and asks device
+     * 0 to resend, which is not a direct link, so the request fails with [PeerNotConnected] and
+     * nothing but a debug log says so. `w2` lands at device 3 only at the next anti-entropy round.
+     *
+     * The gap opens by construction at the default interval: nothing raises device 3's cursor
+     * between rounds, and the two-second grace ends long before the next one-minute round.
      */
     private suspend fun TestScope.assertGapWaitsForAntiEntropy(config: QuilterConfig) {
-        val split = MeshShape(4, MeshShape.line(4).edges - (1 to 2))
-        val mesh = runCurrentAfter { backgroundScope.inMemoryGossipMeshOf(split) }
-        val far = SendFailureRecorder(mesh.seams[3])
-        val lobby = lobbyOf(mesh, config, seamAt = { i -> if (i == 3) far else mesh.seams[i] })
-        lobby.settle()
-
-        lobby.write(0, "w1")
-        runCurrent()
-        assertTrue("w1" in lobby.state(1), "w1 reached device 1 before the split healed")
-        mesh.link(1, 2)
-        val firstHeal = lobby.timeUntil(config.antiEntropyInterval * 2 * ROUNDS_PER_HOP) { "w1" in lobby.state(3) }
-        assertNotNull(firstHeal, "w1 reaches device 3 by anti-entropy")
-
+        val (lobby, far, firstHeal) = healedSplitLine(config)
         lobby.write(0, "w2")
         val wroteAt = testScheduler.currentTime
         val relayed = lobby.timeUntil(GossipSeam.DEFAULT_REORDER_GRACE) { "w2" in lobby.state(2) }
@@ -205,7 +209,29 @@ class QuilterPartialMeshTest {
             "the held delta must land through an anti-entropy round, not before one ($elapsed ms)",
         )
     }
+
+    /** The split line of [assertGapWaitsForAntiEntropy], up to the moment device 3 holds `w1`. */
+    private suspend fun TestScope.healedSplitLine(config: QuilterConfig): HealedSplit {
+        val split = MeshShape(4, MeshShape.line(4).edges - (1 to 2))
+        val mesh = runCurrentAfter { backgroundScope.inMemoryGossipMeshOf(split) }
+        val far = SendFailureRecorder(mesh.seams[3])
+        val lobby = lobbyOf(mesh, config, seamAt = { i -> if (i == 3) far else mesh.seams[i] })
+        lobby.settle()
+
+        lobby.write(0, "w1")
+        runCurrent()
+        assertAll(
+            { assertTrue("w1" in lobby.state(1), "w1 reached device 1") },
+            { assertFalse("w1" in lobby.state(2), "with the split, no path reaches device 2") },
+        )
+        mesh.link(1, 2)
+        val firstHeal = lobby.timeUntil(config.antiEntropyInterval * 2 * ROUNDS_PER_HOP) { "w1" in lobby.state(3) }
+        assertNotNull(firstHeal, "w1 reaches device 3 by anti-entropy")
+        return HealedSplit(lobby, far, firstHeal)
+    }
 }
+
+private data class HealedSplit(val lobby: Lobby, val far: SendFailureRecorder, val firstHeal: Long)
 
 private fun ids(vararg indices: Int): Set<PeerId> = indices.map { PeerId("device-$it") }.toSet()
 
