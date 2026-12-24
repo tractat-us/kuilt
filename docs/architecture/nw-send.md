@@ -25,7 +25,7 @@ The invariants #4368 would add are in § Future, with the tests that would enfor
 registry and calls `NwApi.send` for each peer in turn, and `sendTo` makes the one call. Neither has a
 queue of its own, and neither has a timer for a send.
 
-**The two bindings disagree about what `send` waits for.**
+**The bindings disagree about what `send` waits for.**
 
 - `SocketNwApi.send` returns once the operating system has taken the bytes, so it waits while the peer is
   not reading. A cancelled caller does not stop the write. The rest of the frame goes out "behind the
@@ -37,9 +37,10 @@ queue of its own, and neither has a timer for a send.
   export runs `runBlocking { runtime.send(...) }`. It blocks a thread only for as long as `RealNwApi.send`
   takes, which today is no time.
 
-**A sender is paced by its slowest reader.** Because every `send` it makes waits on the socket binding, a
-sender can go no faster than the slowest peer it broadcasts to. That is what holds it up when a peer
-stops. It is also what keeps a fast sender from burying a slow but healthy one.
+**Over the socket binding, a sender is paced by its slowest reader.** Every `send` waits, so a sender goes
+no faster than the slowest peer it broadcasts to. That is what holds it up when a peer stops. It is also
+what keeps a fast sender from burying a slow but healthy one. Over the two Apple bindings a sender is not
+paced at all, and Network.framework's buffer takes up the difference.
 
 **Nothing gives up on a peer that has stopped reading.** The seam's two timers cover other cases. The
 `PathLost` grace (`wovenPathGrace`, 10 s) covers a path this device lost, and `drainBound` (2 s) covers a
@@ -117,8 +118,8 @@ queue does is the pacing choice below, and it is not (b)'s plain `SUSPEND`.
   ceiling. No wire change is needed. A C that has resumed reading waits out the rest of its back-off. § Open
   asks whether a stronger answer is wanted.
 
-**The choice: how a sender is paced.** Today a sender is paced by its slowest reader, and the queues change
-that. A sender that never waits fills a slow but healthy link's queue, and a full queue must then either
+**The choice: how a sender is paced.** Over the socket binding a sender is paced by its slowest reader today,
+and the queues change that. A sender that never waits fills a slow but healthy link's queue, and a full queue must then either
 wait or end the link. Two `sendTo`s of 16 MiB in a row to a healthy phone would do it. So would 16 KiB
 broadcasts at 1 000 a second to a reader taking 5 MB/s: a 4 MiB queue fills in about 0.4 s, and then the
 link closes, the peer redials, and it happens again. Three options:
