@@ -55,9 +55,8 @@ depends on this module through `api`, so code that reached the kit there compile
 
 `QuiltedConformanceSuite` followed it (#4158). It is the smaller check: a binding hands it a few
 sample values, and it asserts that joining them is associative, commutative and idempotent, and
-yields their least upper bound. It kept
-its package, `us.tractat.kuilt.conformance`, so an import written against `:kuilt-conformance` still
-resolves.
+yields their least upper bound. It kept its package, `us.tractat.kuilt.conformance`, so an import
+written against `:kuilt-conformance` still resolves.
 
 Its main dependencies are `:kuilt-crdt` and kotlin-test, and nothing else may join them: every
 binding's test classpath inherits whatever this module depends on.
