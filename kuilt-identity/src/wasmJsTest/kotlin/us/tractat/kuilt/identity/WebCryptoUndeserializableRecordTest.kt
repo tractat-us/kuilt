@@ -64,16 +64,13 @@ class WebCryptoUndeserializableRecordTest {
         val database = freshDatabase()
         store(database).deviceKey()
         val keep = setOf(KeptPersona(PersonaId.of(StatementHash.of(byteArrayOf(1))), emptySet(), emptySet()))
-        val rig = throwingResult(database, WebCryptoDeviceKeyStore.DEVICE_KEY)
-        val failure = try {
-            thrownBy { store(database).forget(keep) }
-        } finally {
-            rig.restore()
-        }
+        val rigged = throwingResult(database, WebCryptoDeviceKeyStore.DEVICE_KEY).around { thrownBy { store(database).forget(keep) } }
+        val failure = rigged.result
+        val fired = rigged.fired
         val after = rawState(database, WebCryptoDeviceKeyStore.DEVICE_KEY)
 
         assertAll(
-            { assertTrue(rig.fired() > 0, "rig: the read of the device key threw") },
+            { assertTrue(fired > 0, "rig: the read of the device key threw") },
             { assertEquals(null, failure, "the forget completes") },
             { assertEquals(ABSENT, after, "and the device key is erased") },
         )
@@ -83,19 +80,16 @@ class WebCryptoUndeserializableRecordTest {
         val database = freshDatabase()
         val original = store(database).deviceKey().id
         var made = 0
-        val rig = rigged(database, WebCryptoDeviceKeyStore.DEVICE_KEY)
-        val failure = try {
+        val (failure, fired, untouched) = rigged(database, WebCryptoDeviceKeyStore.DEVICE_KEY).around {
             thrownBy { WebCryptoDeviceKeyStore(database, IndexedDbGrantMedium(database)) { made++ }.deviceKey() }
-        } finally {
-            rig.restore()
         }
         val afterwards = store(database).deviceKey().id
 
         assertAll(
-            { assertTrue(rig.fired() > 0, "rig: the read of the device key did not deserialize") },
+            { assertTrue(fired > 0, "rig: the read of the device key did not deserialize") },
             { assertIs<IllegalStateException>(failure, "a key that is there and does not deserialize throws: $failure") },
             { assertEquals(0, made, "no key is made") },
-            { assertTrue(rig.untouched(), "the record is left as it was") },
+            { assertTrue(untouched, "the record is left as it was") },
             { assertEquals(original, afterwards, "and once it reads again it is the same device") },
         )
     }
@@ -107,8 +101,7 @@ class WebCryptoUndeserializableRecordTest {
         val held = assertNotNull(store(database).personaKey(key.handle), "precondition: the key reads back")
         val headBefore = assertNotNull(held.lastSigned(), "precondition: it has a head")
         var composed = 0
-        val rig = rigged(database, WebCryptoDeviceKeyStore.PERSONA_KEY_PREFIX + key.handle.value)
-        val (refused, headRefused, signRefused) = try {
+        val (failures, fired, untouched) = rigged(database, WebCryptoDeviceKeyStore.PERSONA_KEY_PREFIX + key.handle.value).around {
             Triple(
                 thrownBy { store(database).personaKey(key.handle) },
                 thrownBy { held.lastSigned() },
@@ -119,19 +112,18 @@ class WebCryptoUndeserializableRecordTest {
                     }, { layout, _ -> layout })
                 },
             )
-        } finally {
-            rig.restore()
         }
+        val (refused, headRefused, signRefused) = failures
         val back = store(database).personaKey(key.handle)
         val headAfter = back?.lastSigned()
 
         assertAll(
-            { assertTrue(rig.fired() > 0, "rig: the read of the persona record did not deserialize") },
+            { assertTrue(fired > 0, "rig: the read of the persona record did not deserialize") },
             { assertIs<IllegalStateException>(refused, "personaKey refuses it with IllegalStateException: $refused") },
             { assertIs<IllegalStateException>(headRefused, "and so does a held key's lastSigned: $headRefused") },
             { assertIs<IllegalStateException>(signRefused, "and its signNext: $signRefused") },
             { assertEquals(0, composed, "signNext composes nothing for a head it cannot read") },
-            { assertTrue(rig.untouched(), "the record is left as it was") },
+            { assertTrue(untouched, "the record is left as it was") },
             { assertEquals(key.id, back?.id, "once it reads again it is the same key") },
             { assertContentEquals(headBefore, headAfter, "with the same head") },
         )
@@ -143,42 +135,69 @@ class WebCryptoUndeserializableRecordTest {
 /** A record made to not deserialize, and the way back. */
 internal class UndeserializableRead(
     /** How many reads of the record the rig answered. */
-    val fired: suspend () -> Int,
+    private val fired: suspend () -> Int,
     /** Whether the record is still in the state the rig left it, so nothing wrote over it. */
-    val untouched: suspend () -> Boolean,
+    private val untouched: suspend () -> Boolean,
     /** Puts the record back as it was before the rig. */
-    val restore: suspend () -> Unit,
-)
+    private val restore: suspend () -> Unit,
+) {
+    /** Runs [block] with the rig in place, measures the rig, then puts the record back. */
+    suspend fun <T> around(block: suspend () -> T): Rigged<T> {
+        try {
+            val result = block()
+            return Rigged(result, fired(), untouched())
+        } finally {
+            restore()
+        }
+    }
+
+    /** What [around]'s block returned, and the rig as it stood after it. */
+    data class Rigged<T>(val result: T, val fired: Int, val untouched: Boolean)
+}
 
 /**
  * Stores a literal `null` under [key] of [database], which every read then gets back as `null`, as a
- * browser answers for a record it cannot deserialize. [UndeserializableRead.fired] is 1 once the rig
- * has taken, since a `null` is answered to every read; restoring puts the original record back.
+ * browser answers for a record it cannot deserialize. [UndeserializableRead.around] puts the original
+ * record back. Reads and writes of [key] are counted as [throwingResult]'s are, nothing thrown, and
+ * the record is untouched when no write was issued and it still holds `null`.
  */
 internal suspend fun nullRecord(database: String, key: String): UndeserializableRead {
     val original = checkNotNull(rawGet(database, key)) { "rig: there is no record under $key to make unreadable" }
-    rawPut(database, key, null)
-    check(rawState(database, key) == NULL) { "rig: the browser did not keep a null record under $key" }
+    putNullRecord(database, key)
+    val rig = rigReads(database, key, throws = false)
     return UndeserializableRead(
-        fired = { if (rawState(database, key) == NULL) 1 else 0 },
-        untouched = { rawState(database, key) == NULL },
-        restore = { rawPut(database, key, original) },
+        fired = { rigReadsAnswered(rig) },
+        untouched = { rigWrites(rig) == 0 && rawState(database, key) == NULL },
+        restore = {
+            restoreReads(rig)
+            rawPut(database, key, original)
+        },
     )
 }
 
 /**
+ * Stores a literal `null` as the record under [key] of [database], which must hold one, and checks
+ * the browser kept it: the record stays listed and reads back as `null`. Installs nothing.
+ */
+internal suspend fun putNullRecord(database: String, key: String) {
+    check(rawState(database, key) == PRESENT) { "rig: there is no record under $key to make unreadable" }
+    rawPut(database, key, null)
+    check(rawState(database, key) == NULL) { "rig: the browser did not keep a null record under $key" }
+}
+
+/**
  * Makes every read of [key] of [database] throw `DataCloneError` from the request's `result`, as
- * WebKit does for a record it cannot deserialize, until restored. The record itself is not changed:
- * [UndeserializableRead.untouched] is whether no `put`, `add` or `delete` of [key] was issued while
- * the rig was in place.
+ * WebKit does for a record it cannot deserialize, until [UndeserializableRead.around] returns. The
+ * record itself is not changed: it is untouched when no `put`, `add` or `delete` of [key] was issued
+ * while the rig was in place.
  */
 internal suspend fun throwingResult(database: String, key: String): UndeserializableRead {
     check(rawState(database, key) == PRESENT) { "rig: there is no record under $key to make unreadable" }
-    val rig = rigThrowingResult(database, key)
+    val rig = rigReads(database, key, throws = true)
     return UndeserializableRead(
-        fired = { throwingResultFirings(rig) },
-        untouched = { throwingResultWrites(rig) == 0 },
-        restore = { restoreThrowingResult(rig) },
+        fired = { rigReadsAnswered(rig) },
+        untouched = { rigWrites(rig) == 0 },
+        restore = { restoreReads(rig) },
     )
 }
 
@@ -211,7 +230,7 @@ internal suspend fun rawPut(database: String, key: String, value: JsAny?) {
 }
 
 private fun layoutOf(seq: Long): ByteArray =
-    Layout.encode("kuilt/undeserializable-test", 1, listOf(ByteArray(Long.SIZE_BYTES) { (seq ushr (8 * (7 - it))).toByte() }))
+    Layout.encode("kuilt/persona-undeserializable-test", 1, listOf(ByteArray(Long.SIZE_BYTES) { (seq ushr (8 * (7 - it))).toByte() }))
 
 @JsFun(
     """
@@ -282,13 +301,13 @@ private external fun rawPutRecord(dbName: String, key: String, value: JsAny?, on
 
 /**
  * Wraps `IDBObjectStore.prototype.get` and `IDBRequest.prototype.result`: a `get` of [key] on
- * [dbName] is marked, and reading a marked request's `result` once it is done throws `DataCloneError`
- * and is counted. A `put`, `add` or `delete` of [key] on [dbName] is counted too. Undo with
- * [restoreThrowingResult].
+ * [dbName] is marked, and reading a marked request's `result` once it is done is counted and, with
+ * [throws], throws `DataCloneError`. A `put`, `add` or `delete` of [key] on [dbName] is counted too.
+ * Undo with [restoreReads].
  */
 @JsFun(
     """
-    (dbName, key) => {
+    (dbName, key, throws) => {
         const requestProto = IDBRequest.prototype;
         const storeProto = IDBObjectStore.prototype;
         const realResult = Object.getOwnPropertyDescriptor(requestProto, 'result');
@@ -319,7 +338,7 @@ private external fun rawPutRecord(dbName: String, key: String, value: JsAny?, on
             get() {
                 if (marked.has(this) && this.readyState === 'done') {
                     rig.firings += 1;
-                    throw new DOMException('rigged: the record could not be deserialized', 'DataCloneError');
+                    if (throws) throw new DOMException('rigged: the record could not be deserialized', 'DataCloneError');
                 }
                 return realResult.get.call(this);
             },
@@ -332,13 +351,13 @@ private external fun rawPutRecord(dbName: String, key: String, value: JsAny?, on
     }
     """,
 )
-private external fun rigThrowingResult(dbName: String, key: String): JsAny
+private external fun rigReads(dbName: String, key: String, throws: Boolean): JsAny
 
 @JsFun("(rig) => rig.firings")
-private external fun throwingResultFirings(rig: JsAny): Int
-
-@JsFun("(rig) => rig.restore()")
-private external fun restoreThrowingResult(rig: JsAny)
+private external fun rigReadsAnswered(rig: JsAny): Int
 
 @JsFun("(rig) => rig.writes")
-private external fun throwingResultWrites(rig: JsAny): Int
+private external fun rigWrites(rig: JsAny): Int
+
+@JsFun("(rig) => rig.restore()")
+private external fun restoreReads(rig: JsAny)

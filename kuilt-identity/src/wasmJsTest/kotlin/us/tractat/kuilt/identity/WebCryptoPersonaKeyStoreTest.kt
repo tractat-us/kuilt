@@ -184,7 +184,7 @@ class WebCryptoPersonaKeyStoreTest {
          * [WebCryptoUndeserializableRecordTest]'s.
          */
         override suspend fun makeUnreadable(handle: PersonaKeyHandle) {
-            nullRecord(database, WebCryptoDeviceKeyStore.PERSONA_KEY_PREFIX + handle.value)
+            putNullRecord(database, WebCryptoDeviceKeyStore.PERSONA_KEY_PREFIX + handle.value)
         }
 
         private fun store(): WebCryptoDeviceKeyStore = WebCryptoDeviceKeyStore(
