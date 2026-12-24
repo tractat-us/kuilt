@@ -210,6 +210,42 @@ class SignedRosterCopyTest {
     }
 
     /**
+     * A copy that passes its check and is then dropped leaves no record behind. A forger sends the
+     * real host's entry for Carol with its unsigned `answers` rewritten to an older Hello, so it checks
+     * against the real challenge and is then dropped as a stale burst. It then answers the Hello's
+     * nonce with a challenge of its own and sends its own entry for Carol, which is taken. When the
+     * real host admits the joiner, the forger's Carol must not stay: a record written at the check
+     * said Carol was checked under the real key, so the forger's key held a member's seat. Red on the
+     * first cut of the recheck.
+     */
+    @Test
+    fun aCheckedCopyThatIsDroppedLeavesNoRecord() = runTest(timeout = TEST_WEDGE_BACKSTOP) {
+        val s = unadmitted()
+        val hello = s.hello()
+        val forger = fakeDeviceKey(9)
+        val carol = PeerId("carol")
+        val realCarol = forgedCopy(carol).copy(displayName = "Carol").rosteredBy(hostDevice, roomId.value)
+        s.from(hostId, AdmitMessage.Challenge(challengeFor(hello).wire))
+        val olderHello = ByteArray(assertNotNull(hello.joinerNonce).size) { 7 }
+        s.from(hostId, realCarol.copy(answers = olderHello))
+        assertTrue(!s.names(carol), "rig: the stale copy was dropped")
+        s.from(hostId, AdmitMessage.Challenge(challengeFor(hello, forger).wire))
+        s.from(hostId, forgedCopy(carol).rosteredBy(forger, roomId.value))
+        assertTrue(s.room.roster.value.any { it.id == carol && it.identity.displayName == "Mallory" }, "rig: the forger's entry was taken")
+        admit(s, hello) { s.from(hostId, realCarol) }
+        assertAll(
+            { assertTrue(s.names(hostId), "rig: the real host admitted the joiner") },
+            {
+                assertTrue(
+                    s.room.roster.value.none { it.id == carol && it.identity.displayName == "Mallory" },
+                    "the forger's entry does not stay: ${s.room.roster.value.map { it.id.value to it.identity.displayName }}",
+                )
+            },
+        )
+        s.room.leave()
+    }
+
+    /**
      * The record goes with the entry. A planted entry that leaves before the `Welcome` takes its
      * record with it, so when the real host seats a member under that id again, the real entry is
      * judged on its own check and stays.
