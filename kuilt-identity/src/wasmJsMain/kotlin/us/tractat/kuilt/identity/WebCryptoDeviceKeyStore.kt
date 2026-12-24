@@ -118,6 +118,8 @@ private val logger = KotlinLogging.logger("us.tractat.kuilt.identity.WebCryptoDe
  *   Lock. Production shares [InPageLocks.SHARED]; a test hands two stores two, as [inPage] does.
  * @param headWriteRig the tests' hold on each head write: aborting one, or holding back its outcome.
  *   Production's is [HeadWriteRig.None].
+ * @param refusesRead the tests' unreadable record: a read of a persona record that is there, for a
+ *   handle this answers `true` for, fails as an IndexedDB error does. Production's refuses none.
  * @param clock what a kept grant's [Grant.notAfter] is judged by ([DeviceKeyStore.keepGrant]): the
  *   system clock, or a test's.
  */
@@ -128,6 +130,7 @@ internal class WebCryptoDeviceKeyStore(
     private val beforeKeyIsMade: suspend () -> Unit,
     private val personaLocks: InPageLocks = InPageLocks.SHARED,
     private val headWriteRig: HeadWriteRig = HeadWriteRig.None,
+    private val refusesRead: (PersonaKeyHandle) -> Boolean = { false },
     private val clock: Clock = Clock.System,
 ) : DeviceKeyStore {
     /** A store holding the mutex every store over [database] in this page shares, reading [clock]. */
@@ -261,7 +264,9 @@ internal class WebCryptoDeviceKeyStore(
     }
 
     private suspend fun readPersonaRecord(handle: PersonaKeyHandle): JsAny? =
-        idbCall<JsAny?>("reading persona key ${handle.value}") { onSuccess, onError -> idbGetValue(database, recordKey(handle), onSuccess, onError) }
+        idbCall<JsAny?>("reading persona key ${handle.value}") { onSuccess, onError ->
+            idbGetValue(database, recordKey(handle), { found -> if (found != null && refusesRead(handle)) onError("rig: UnknownError") else onSuccess(found) }, onError)
+        }
 
     /** The head [stored] keeps, or `null` before the first statement. */
     private fun headOf(handle: PersonaKeyHandle, stored: JsAny): PersonaHead? {

@@ -28,6 +28,7 @@ import java.util.concurrent.atomic.AtomicBoolean
  *   `deleteEntry` removes both keys on forget; only the `FakeKeystore` unit test covers that;
  * - **failed write:** the store's own hook throws once, before the new head file is renamed into place;
  * - **damaged key:** the handle's signing key deleted from the real Keystore while its head file stays.
+ * - **unreadable key:** the head file's read permission taken away.
  *
  * Runs only on a device or an emulator (`:kuilt-identity:connectedDebugAndroidTest`); no PR build does.
  */
@@ -75,6 +76,20 @@ internal fun androidKeystorePersonaKeyFixture(
             check(AndroidKeystorePersonaKeys.headFile(directory, handle).exists()) { "rig: no head file under $handle" }
             AndroidKeystoreBackend.delete(signing)
             check(AndroidKeystoreBackend.getKey(signing) == null) { "rig: the signing key under $handle is still there" }
+        }
+
+        /** The head file's read permission taken from the app, as a file with the wrong owner or mode would be, and checked. */
+        override suspend fun makeUnreadable(handle: PersonaKeyHandle) {
+            val head = AndroidKeystorePersonaKeys.headFile(directory, handle)
+            check(head.exists()) { "rig: no head file under $handle to make unreadable" }
+            check(head.setReadable(false, false)) { "rig: could not take read permission from $head" }
+            val refused = try {
+                head.readBytes()
+                false
+            } catch (_: IOException) {
+                true
+            }
+            check(refused) { "rig: $head is still readable without read permission" }
         }
     }
 }

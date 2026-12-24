@@ -92,6 +92,9 @@ public interface PersonaDeviceKey : DeviceKey {
     /**
      * The wire form of the last statement this key proposed through [signNext], as its `wire` built
      * it, or `null` before the first. The store keeps the bytes and never reads them.
+     *
+     * @throws IllegalStateException when the key's record is there and the store cannot read it, as
+     *   [PersonaKeyStore.personaKey] does.
      */
     public suspend fun lastSigned(): ByteArray?
 
@@ -171,8 +174,10 @@ public interface PersonaKeyStore {
      * A store may take the handle's lock to read, so this can wait behind a [PersonaDeviceKey.signNext]
      * on the same handle, and must not be called from that handle's own `compose`.
      *
-     * @throws IllegalStateException when the record kept under [handle] fails its read-back, or the
-     *   store cannot read it.
+     * @throws IllegalStateException when the record kept under [handle] fails its read-back, or is
+     *   there but cannot be read. It carries the platform's own exception as the cause where there is
+     *   one: a file store's `IOException` for a file it may not open, say. A persona store hides the
+     *   one persona whose key throws it and opens the rest; any other type stops them all.
      */
     public suspend fun personaKey(handle: PersonaKeyHandle): PersonaDeviceKey?
 

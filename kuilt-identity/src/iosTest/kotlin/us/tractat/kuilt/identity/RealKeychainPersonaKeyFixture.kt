@@ -3,6 +3,8 @@
 package us.tractat.kuilt.identity
 
 import platform.Security.errSecIO
+import platform.Security.errSecInteractionNotAllowed
+import platform.Security.errSecSuccess
 import platform.Security.errSecItemNotFound
 import us.tractat.kuilt.conformance.PersonaKeyStoreBackup
 import us.tractat.kuilt.conformance.PersonaKeyStoreFixture
@@ -21,16 +23,18 @@ import us.tractat.kuilt.conformance.PersonaKeyStoreFixture
  *   the backup's added back;
  * - **damaged key:** the item's data updated to half its length.
  *
- * What it cannot do is make the real Keychain refuse a write. **Failed write** is therefore a
- * [WriteFailingKeychain] in front of the real one, answering `errSecIO` to the next add or update
- * without passing it on: what the property gains from the real Keychain is that the item it holds is
- * the one from before the refused write.
+ * What it cannot do is make the real Keychain refuse a write, or refuse to read one item. **Failed
+ * write** is therefore a [FaultingKeychain] in front of the real one, answering `errSecIO` to the next
+ * add or update without passing it on: what the property gains from the real Keychain is that the item
+ * it holds is the one from before the refused write. **Unreadable key** is the same wrapper answering
+ * `errSecInteractionNotAllowed`, as a locked Keychain does, to every copy of an item the real Keychain
+ * holds, until it is deleted: what the property gains is that the real delete still removes it.
  *
  * Each fixture has a fresh app id, so its own service. Nothing is deleted after a row: the nightly
  * creates the simulator for the run and deletes it after.
  */
 internal fun realKeychainPersonaKeyFixture(): PersonaKeyStoreFixture {
-    val keychain = WriteFailingKeychain(SecItemKeychain)
+    val keychain = FaultingKeychain(SecItemKeychain)
     val appId = freshAppId()
     val applicationSupport = freshDirectory("kuilt-real-keychain-persona")
     val service = KEYCHAIN_SERVICE_PREFIX + appId
@@ -61,6 +65,11 @@ internal fun realKeychainPersonaKeyFixture(): PersonaKeyStoreFixture {
             val held = checkNotNull(found.data) { "precondition: a persona key item to damage" }
             checkStatus(SecItemKeychain.update(service, handle.value, held.copyOf(held.size / 2)), "damaging the persona key")
         }
+
+        override suspend fun makeUnreadable(handle: PersonaKeyHandle) {
+            checkStatus(SecItemKeychain.copy(service, handle.value).status, "reading the persona key to make unreadable")
+            keychain.unreadable += service to handle.value
+        }
     }
 }
 
@@ -74,13 +83,20 @@ internal fun accountsIn(service: String): List<String> {
 
 /**
  * [delegate], except that once [failNext] is set the next add or update answers `errSecIO` and is not
- * passed on: a refused write the real Keychain cannot be made to give. Set from the one `runTest`
- * thread that then calls it.
+ * passed on: a refused write the real Keychain cannot be made to give. And a copy of an item in
+ * [unreadable] that the real Keychain holds answers `errSecInteractionNotAllowed`, until the item is
+ * deleted: a refused read it cannot be made to give for one item. Set from the one `runTest` thread
+ * that then calls it.
  */
-private class WriteFailingKeychain(private val delegate: KeychainBackend) : KeychainBackend {
+private class FaultingKeychain(private val delegate: KeychainBackend) : KeychainBackend {
     var failNext: Boolean = false
 
-    override fun copy(service: String, account: String): KeychainCopy = delegate.copy(service, account)
+    val unreadable: MutableSet<Pair<String, String>> = HashSet()
+
+    override fun copy(service: String, account: String): KeychainCopy {
+        val found = delegate.copy(service, account)
+        return if (found.status == errSecSuccess && service to account in unreadable) KeychainCopy(errSecInteractionNotAllowed, null) else found
+    }
 
     override fun accounts(service: String): KeychainAccounts = delegate.accounts(service)
 
@@ -90,7 +106,8 @@ private class WriteFailingKeychain(private val delegate: KeychainBackend) : Keyc
     override fun update(service: String, account: String, data: ByteArray): Int =
         if (consume()) errSecIO else delegate.update(service, account, data)
 
-    override fun delete(service: String, account: String): Int = delegate.delete(service, account)
+    override fun delete(service: String, account: String): Int =
+        delegate.delete(service, account).also { if (it == errSecSuccess) unreadable -= service to account }
 
     private fun consume(): Boolean = failNext.also { failNext = false }
 }

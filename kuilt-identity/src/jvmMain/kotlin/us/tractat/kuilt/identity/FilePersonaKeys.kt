@@ -101,17 +101,13 @@ internal class FilePersonaKeys(
      * give, and its sealing half agrees a secret with its own public half.
      *
      * @throws IllegalStateException when the file is there and fails either test or is not a persona key
-     *   record. The file is left as it is: a persona key cannot be replaced the way a device key can,
+     *   record, or when it cannot be read for any reason but its absence, with the [IOException] as its
+     *   cause. The file is left as it is: a persona key cannot be replaced the way a device key can,
      *   since a new key is not the persona's.
-     * @throws java.io.IOException when the file cannot be read for any reason but its absence.
      */
     override suspend fun personaKey(handle: PersonaKeyHandle): PersonaDeviceKey? {
         val file = keyFile(handle)
-        val bytes = try {
-            Files.readAllBytes(file)
-        } catch (_: NoSuchFileException) {
-            return null
-        }
+        val bytes = readIfThere(file) ?: return null
         try {
             val record = decodeOrRefuse(file, bytes)
             val signingJwk = record.signing.toString().encodeToByteArray()
@@ -215,14 +211,14 @@ internal class FilePersonaKeys(
         override fun toString(): String = "FileDeviceKeyStore.PersonaKey(${handle.value}, ${key.id.value})"
     }
 
-    /** The record under [handle] without its self-test, or `null` when there is none. */
+    /**
+     * The record under [handle] without its self-test, or `null` when there is none.
+     *
+     * @throws IllegalStateException as [personaKey] does for a file that is not a record or cannot be read.
+     */
     private fun readRecord(handle: PersonaKeyHandle): PersonaKeyRecord? {
         val file = keyFile(handle)
-        val bytes = try {
-            Files.readAllBytes(file)
-        } catch (_: NoSuchFileException) {
-            return null
-        }
+        val bytes = readIfThere(file) ?: return null
         return try {
             decodeOrRefuse(file, bytes)
         } finally {
@@ -454,6 +450,21 @@ private suspend fun readSealingKey(jwk: JsonObject): PersonaSealingKey? {
     val throughD = providerCall(::sealingFailed) { privateKey.sharedSecretGenerator().generateSharedSecretToByteArray(probe.publicKey) }
     val throughPoint = providerCall(::sealingFailed) { probe.privateKey.sharedSecretGenerator().generateSharedSecretToByteArray(publicKey) }
     return if (throughD.contentEquals(throughPoint)) PersonaSealingKey(point) else null
+}
+
+/**
+ * Every byte of [file], or `null` when there is no file. A file that is there and cannot be read, for
+ * its owner or mode, a bad block, or a directory in its place, is the interface's
+ * [IllegalStateException] carrying the [IOException]: `IOException` is not what [PersonaKeyStore.personaKey]
+ * promises, and a persona store that catches the promised type to hide one persona would let it stop
+ * every persona opening instead.
+ */
+private fun readIfThere(file: Path): ByteArray? = try {
+    Files.readAllBytes(file)
+} catch (_: NoSuchFileException) {
+    null
+} catch (e: IOException) {
+    throw IllegalStateException("kuilt-identity: the persona key in $file cannot be read (${e::class.simpleName}); it is left as it is", e)
 }
 
 /** [record] read from [file], or a throw that names the file and leaves it alone. */

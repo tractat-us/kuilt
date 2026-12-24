@@ -133,6 +133,8 @@ class InMemoryDeviceKeyStoreConformanceTest : DeviceKeyStoreConformanceSuite() {
         override fun failNextWrite() = medium.failNextWrite()
 
         override suspend fun damageKey(handle: PersonaKeyHandle) = medium.damage(handle)
+
+        override suspend fun makeUnreadable(handle: PersonaKeyHandle) = medium.damage(handle)
     }
 }
 ```

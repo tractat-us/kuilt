@@ -25,12 +25,15 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import platform.Foundation.NSFileManager
+import platform.posix.EACCES
 import platform.posix.EIO
 import platform.posix.LOCK_EX
 import platform.posix.LOCK_NB
 import platform.posix.O_CLOEXEC
 import platform.posix.O_CREAT
+import platform.posix.O_RDONLY
 import platform.posix.O_RDWR
+import platform.posix.chmod
 import platform.posix.close
 import platform.posix.errno
 import platform.posix.flock
@@ -61,7 +64,8 @@ import kotlin.time.Duration.Companion.seconds
  *   deleting the rest and writing the copies;
  * - **failed write:** the store's own hook throws once, after the new file is written and flushed and
  *   before it is renamed into place, which is where a full disk or a refused rename fails;
- * - **damaged key:** the key file cut to half its length, so it no longer parses.
+ * - **damaged key:** the key file cut to half its length, so it no longer parses;
+ * - **unreadable key:** the key file's mode set to `000`, so opening it is refused (`EACCES`).
  */
 internal fun macosFilePersonaKeyFixture(): PersonaKeyStoreFixture {
     val directory = FileKeyMedium(freshDirectory("kuilt-persona-key")).directory
@@ -94,6 +98,19 @@ internal fun macosFilePersonaKeyFixture(): PersonaKeyStoreFixture {
             val file = keyFile(directory, handle)
             val held = checkNotNull(readFile(file)) { "rig: no key file under $handle to damage" }
             writeFile(file, held.copyOf(held.size / 2))
+        }
+
+        /**
+         * The key file's mode set to `000`, so opening it is refused with `EACCES`, and checked: a
+         * superuser opens it anyway, and a readable file would pass the property.
+         */
+        override suspend fun makeUnreadable(handle: PersonaKeyHandle) {
+            val file = keyFile(directory, handle)
+            check(chmod(file, 0u) == 0) { "rig: could not chmod $file (errno=$errno)" }
+            val fd = open(file, O_RDONLY or O_CLOEXEC)
+            val code = errno
+            if (fd >= 0) close(fd)
+            check(fd < 0 && code == EACCES) { "rig: $file still opens at mode 000, as it does to a superuser; this test cannot run as root" }
         }
     }
 }
