@@ -2,7 +2,6 @@ package us.tractat.kuilt.heddle
 
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -10,6 +9,7 @@ import us.tractat.kuilt.core.InMemoryLoom
 import us.tractat.kuilt.core.Pattern
 import us.tractat.kuilt.crdt.ReplicaId
 import us.tractat.kuilt.quilter.MonotonicMillis
+import us.tractat.kuilt.test.RealThreadTestScope
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import us.tractat.kuilt.test.assertAll
 import java.util.concurrent.Callable
@@ -164,7 +164,7 @@ class HeddleNodeAwaitReserveImmediateDispatcherTest {
 
     private fun immediateRig(alwaysDispatch: Boolean = false, body: (Rig) -> Unit) {
         val main = ImmediateDispatcher(alwaysDispatch)
-        val scope = CoroutineScope(SupervisorJob() + main)
+        val scope = RealThreadTestScope(main)
         try {
             val seam = runBlocking { InMemoryLoom().host(Pattern("await-reserve-immediate")) }
             val self = ReplicaId(seam.selfId.value)
@@ -182,6 +182,7 @@ class HeddleNodeAwaitReserveImmediateDispatcherTest {
             val oracle = LedgerOracle(node)
             body(Rig(main, scope, node))
             main.onMain { oracle.assertRanAndHeld() }
+            scope.assertNoneEscaped()
         } finally {
             scope.cancel()
             main.executor.shutdownNow()

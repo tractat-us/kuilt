@@ -3,9 +3,7 @@
 package us.tractat.kuilt.session
 
 import java.util.concurrent.Executors
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
@@ -27,6 +25,7 @@ import us.tractat.kuilt.session.admit.AdmissionPolicy
 import us.tractat.kuilt.session.admit.AdmitMessage
 import us.tractat.kuilt.session.admit.HostAdmission
 import us.tractat.kuilt.session.admit.ProtocolVersion
+import us.tractat.kuilt.test.RealThreadTestScope
 import us.tractat.kuilt.test.assertAll
 import us.tractat.kuilt.test.runConcurrencyStress
 import us.tractat.kuilt.session.partition.RoomId
@@ -51,7 +50,7 @@ class AdmissionRosterConcurrencyTest {
         // The harness cap is a wedge backstop, not the assertion that detects roster divergence.
         runConcurrencyStress { stage ->
             Executors.newFixedThreadPool(2).asCoroutineDispatcher().use { dispatcher ->
-                val scope = CoroutineScope(SupervisorJob() + dispatcher)
+                val scope = RealThreadTestScope(dispatcher)
                 val host = PeerId("host")
                 val peer = PeerId("peer")
                 // At most one Proof/Goodbye pair is queued before awaiting the departure.
@@ -128,6 +127,7 @@ class AdmissionRosterConcurrencyTest {
                         { assertEquals(20_000, completed, "every race round ran") },
                         { assertEquals(0, rosterDisagreements, "admission and roster disagree after both handlers completed") },
                         { assertEquals(0, channelDisagreements, "admission and channel peers disagree after both handlers completed") },
+                        { scope.assertNoneEscaped() },
                     )
                 } finally {
                     events.cancel()

@@ -393,6 +393,20 @@ final class us.tractat.kuilt.test/FlapSchedule { // us.tractat.kuilt.test/FlapSc
     final fun toString(): kotlin/String // us.tractat.kuilt.test/FlapSchedule.toString|toString(){}[0]
 }
 
+final class us.tractat.kuilt.test/RealThreadTestScope : kotlin/AutoCloseable, kotlinx.coroutines/CoroutineScope { // us.tractat.kuilt.test/RealThreadTestScope|null[0]
+    constructor <init>(kotlin.coroutines/CoroutineContext) // us.tractat.kuilt.test/RealThreadTestScope.<init>|<init>(kotlin.coroutines.CoroutineContext){}[0]
+
+    final val coroutineContext // us.tractat.kuilt.test/RealThreadTestScope.coroutineContext|{}coroutineContext[0]
+        final fun <get-coroutineContext>(): kotlin.coroutines/CoroutineContext // us.tractat.kuilt.test/RealThreadTestScope.coroutineContext.<get-coroutineContext>|<get-coroutineContext>(){}[0]
+    final val escaped // us.tractat.kuilt.test/RealThreadTestScope.escaped|{}escaped[0]
+        final fun <get-escaped>(): kotlin.collections/List<kotlin/Throwable> // us.tractat.kuilt.test/RealThreadTestScope.escaped.<get-escaped>|<get-escaped>(){}[0]
+    final val job // us.tractat.kuilt.test/RealThreadTestScope.job|{}job[0]
+        final fun <get-job>(): kotlinx.coroutines/Job // us.tractat.kuilt.test/RealThreadTestScope.job.<get-job>|<get-job>(){}[0]
+
+    final fun assertNoneEscaped() // us.tractat.kuilt.test/RealThreadTestScope.assertNoneEscaped|assertNoneEscaped(){}[0]
+    final fun close() // us.tractat.kuilt.test/RealThreadTestScope.close|close(){}[0]
+}
+
 final val us.tractat.kuilt.test/TEST_WEDGE_BACKSTOP // us.tractat.kuilt.test/TEST_WEDGE_BACKSTOP|{}TEST_WEDGE_BACKSTOP[0]
     final fun <get-TEST_WEDGE_BACKSTOP>(): kotlin.time/Duration // us.tractat.kuilt.test/TEST_WEDGE_BACKSTOP.<get-TEST_WEDGE_BACKSTOP>|<get-TEST_WEDGE_BACKSTOP>(){}[0]
 

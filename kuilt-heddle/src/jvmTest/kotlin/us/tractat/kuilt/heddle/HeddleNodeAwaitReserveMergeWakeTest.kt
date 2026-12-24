@@ -15,6 +15,7 @@ import us.tractat.kuilt.crdt.ReplicaId
 import us.tractat.kuilt.crdt.piece
 import us.tractat.kuilt.quilter.MonotonicMillis
 import us.tractat.kuilt.quilter.QuilterConfig
+import us.tractat.kuilt.test.RealThreadTestScope
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import us.tractat.kuilt.test.assertAll
 import java.util.concurrent.Callable
@@ -58,7 +59,7 @@ class HeddleNodeAwaitReserveMergeWakeTest {
     @Test
     fun aMergeOnAnImmediateDispatcherWakesTheWaiterOnlyOffTheReplicatorsStack() {
         val main = ImmediateDispatcher()
-        val scope = CoroutineScope(SupervisorJob() + main)
+        val scope = RealThreadTestScope(main)
         try {
             val rig = main.onMain { MergeRig(scope, realTimeConfig(seed = 1), realTimeConfig(seed = 2)) }
             main.onMain { rig.queueWaiter() }
@@ -66,6 +67,7 @@ class HeddleNodeAwaitReserveMergeWakeTest {
             main.onMain { rig.gateA.connected.value = true }
             main.awaitTrue("the merge reached the waiter") { rig.outcome.isNotEmpty() }
             rig.assertServedOffTheReplicatorsStack()
+            scope.assertNoneEscaped()
         } finally {
             scope.cancel()
             main.executor.shutdownNow()

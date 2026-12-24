@@ -3,9 +3,7 @@
 package us.tractat.kuilt.heddle
 
 import kotlinx.coroutines.CoroutineDispatcher
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.NonCancellable
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.joinAll
@@ -16,6 +14,7 @@ import us.tractat.kuilt.core.InMemoryLoom
 import us.tractat.kuilt.core.Pattern
 import us.tractat.kuilt.crdt.ReplicaId
 import us.tractat.kuilt.quilter.MonotonicMillis
+import us.tractat.kuilt.test.RealThreadTestScope
 import us.tractat.kuilt.test.assertAll
 import kotlin.concurrent.atomics.AtomicInt
 import kotlin.concurrent.atomics.AtomicLong
@@ -96,8 +95,9 @@ internal class StressTally(
  * rig reaches too rarely to count on (#3830); `HeddleNodeAwaitReserveTest` opens it on one thread.
  */
 internal suspend fun awaitReserveStress(pool: CoroutineDispatcher, shape: WaitShape, callers: Int, seed: Int): StressTally {
-    val nodeJob = SupervisorJob()
-    val scope = CoroutineScope(nodeJob + pool)
+    // Its own handler: with none, a node coroutine's throw on [pool] would fail the next `runTest`
+    // in the process instead of this run (#4172).
+    val scope = RealThreadTestScope(pool)
     try {
         val root = GroupId("root")
         val leaf = GroupId("g1")
@@ -181,6 +181,7 @@ internal suspend fun awaitReserveStress(pool: CoroutineDispatcher, shape: WaitSh
         jobs.joinAll()
         val earmarked = node.earmarked(leaf)
         val waiting = node.waitersForTest
+        scope.assertNoneEscaped()
         return StressTally(
             shape = shape,
             callers = callers,
@@ -200,7 +201,7 @@ internal suspend fun awaitReserveStress(pool: CoroutineDispatcher, shape: WaitSh
     } finally {
         // Joined, not just cancelled: the caller closes [pool] next, and on Kotlin/Native a dispatch
         // onto a closed pool from a node coroutine still unwinding is fatal.
-        withContext(NonCancellable) { nodeJob.cancelAndJoin() }
+        withContext(NonCancellable) { scope.job.cancelAndJoin() }
     }
 }
 

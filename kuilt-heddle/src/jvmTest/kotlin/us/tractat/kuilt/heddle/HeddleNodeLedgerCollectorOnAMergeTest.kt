@@ -2,7 +2,6 @@ package us.tractat.kuilt.heddle
 
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -13,6 +12,7 @@ import us.tractat.kuilt.crdt.ReplicaId
 import us.tractat.kuilt.crdt.piece
 import us.tractat.kuilt.quilter.MonotonicMillis
 import us.tractat.kuilt.quilter.QuilterConfig
+import us.tractat.kuilt.test.RealThreadTestScope
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import us.tractat.kuilt.test.assertAll
 import java.util.concurrent.Callable
@@ -90,7 +90,7 @@ class HeddleNodeLedgerCollectorOnAMergeTest {
 
     private fun arm(call: (HeddleNode) -> String) {
         val main = Immediate("ledger-collector-merge")
-        val scope = CoroutineScope(SupervisorJob() + main)
+        val scope = RealThreadTestScope(main)
         try {
             val rig = main.onMain { Merge(scope) }
             val a = rig.a
@@ -130,6 +130,7 @@ class HeddleNodeLedgerCollectorOnAMergeTest {
                 { assertTrue(returned, "the call returned (other thread: ${witness.otherThread})") },
                 { assertEquals("node=false replicator=false", witness.heldAtTheCall, "locks held by the collector at the call") },
                 { oracle.assertRanAndHeld() },
+                { scope.assertNoneEscaped() },
             )
         } finally {
             scope.cancel()

@@ -3,9 +3,7 @@
 package us.tractat.kuilt.heddle
 
 import kotlinx.coroutines.CoroutineDispatcher
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.NonCancellable
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.joinAll
@@ -17,6 +15,7 @@ import us.tractat.kuilt.core.InMemoryLoom
 import us.tractat.kuilt.core.Pattern
 import us.tractat.kuilt.crdt.ReplicaId
 import us.tractat.kuilt.quilter.MonotonicMillis
+import us.tractat.kuilt.test.RealThreadTestScope
 import us.tractat.kuilt.test.assertAll
 import kotlin.concurrent.atomics.AtomicInt
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
@@ -61,8 +60,9 @@ internal class LivenessTally(
  * only thing that wakes some waiter here.
  */
 internal suspend fun awaitReserveLivenessStress(pool: CoroutineDispatcher, callers: Int, seed: Int, cap: Duration): LivenessTally {
-    val nodeJob = SupervisorJob()
-    val scope = CoroutineScope(nodeJob + pool)
+    // Its own handler: with none, a node coroutine's throw on [pool] would fail the next `runTest`
+    // in the process instead of this run (#4172).
+    val scope = RealThreadTestScope(pool)
     try {
         val root = GroupId("root")
         val leaf = GroupId("g1")
@@ -125,6 +125,7 @@ internal suspend fun awaitReserveLivenessStress(pool: CoroutineDispatcher, calle
             jobs.joinAll()
             true
         } ?: false
+        scope.assertNoneEscaped()
         return LivenessTally(
             seed = seed,
             callers = callers,
@@ -140,7 +141,7 @@ internal suspend fun awaitReserveLivenessStress(pool: CoroutineDispatcher, calle
     } finally {
         // Joined, not just cancelled: the caller closes [pool] next, and on Kotlin/Native a dispatch
         // onto a closed pool from a node coroutine still unwinding is fatal.
-        withContext(NonCancellable) { nodeJob.cancelAndJoin() }
+        withContext(NonCancellable) { scope.job.cancelAndJoin() }
     }
 }
 

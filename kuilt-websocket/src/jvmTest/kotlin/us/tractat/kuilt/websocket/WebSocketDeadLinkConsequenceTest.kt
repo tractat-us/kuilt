@@ -17,7 +17,6 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers // ALLOW-realDispatcher: real Ktor sessions, with the hub's dispatcher held on purpose while the client's keeps running
 import kotlinx.coroutines.ExecutorCoroutineDispatcher
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
@@ -52,6 +51,7 @@ import us.tractat.kuilt.liveness.HeartbeatConfig
 import us.tractat.kuilt.session.ActAs
 import us.tractat.kuilt.session.Room
 import us.tractat.kuilt.session.SeamRoomFactory
+import us.tractat.kuilt.test.RealThreadTestScope
 import us.tractat.kuilt.test.assertAll
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
@@ -89,8 +89,12 @@ import us.tractat.kuilt.session.admit.HostAdmission
  */
 class WebSocketDeadLinkConsequenceTest {
 
-    private val rigScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    // Each with its own handler: a coroutine that throws on one of these threads fails this test
+    // when it ends, rather than the next `runTest` in the JVM (#4172).
+    private val rigScope = RealThreadTestScope(Dispatchers.Default)
     private val hubThread = HeldThread()
+    private val hubScope = RealThreadTestScope(hubThread.dispatcher)
+    private val memberScope = RealThreadTestScope(Dispatchers.Default)
     private val rawSessions = Channel<DefaultWebSocketServerSession>(Channel.UNLIMITED)
     private lateinit var server: EmbeddedServer<NettyApplicationEngine, NettyApplicationEngine.Configuration>
     private lateinit var source: RecordingSource
@@ -129,8 +133,14 @@ class WebSocketDeadLinkConsequenceTest {
     fun stopServer() {
         hubThread.close()
         rigScope.cancel()
+        memberScope.cancel()
         httpClient.close()
         server.stop(gracePeriodMillis = 100, timeoutMillis = 1_000)
+        assertAll(
+            { rigScope.assertNoneEscaped() },
+            { hubScope.assertNoneEscaped() },
+            { memberScope.assertNoneEscaped() },
+        )
     }
 
     private fun advertisement(sessionName: String) =
@@ -227,14 +237,12 @@ class WebSocketDeadLinkConsequenceTest {
 
     /** A member joined to a room hosted over `MuxServerLoom` + `KtorConnectionSource`, as a real hub is. */
     private suspend fun roomWithOneMember(): HostedRoom {
-        val hubScope = CoroutineScope(SupervisorJob() + hubThread.dispatcher)
         val loom = MuxServerLoom(source, hubScope, HUB, RoomAuthorizer.AllowAll, random = Random(1))
         val hubSeam = loom.host(Pattern(ROOM))
         // A slow pinger so a heartbeat cannot land in the window and do the eviction under test.
         val quietPinger = HeartbeatConfig(interval = 60.seconds, timeout = 1.seconds, reconnectWindow = 1.seconds)
         val room = SeamRoomFactory.systemClock(loom, rigScope, InMemoryDeviceKeyStore(), actAs = { ActAs.Device }, deviceId = { "test-device" }, heartbeatConfig = quietPinger).host(Pattern(ROOM), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), PersonaCache.inMemory(64)))
 
-        val memberScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         val base = CapturingLoom(spokeLoom())
         val mux = MuxClientLoom(
             base = base,

@@ -1,8 +1,6 @@
 package us.tractat.kuilt.heddle
 
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
@@ -14,6 +12,7 @@ import us.tractat.kuilt.crdt.ReplicaId
 import us.tractat.kuilt.crdt.piece
 import us.tractat.kuilt.quilter.MonotonicMillis
 import us.tractat.kuilt.quilter.QuilterConfig
+import us.tractat.kuilt.test.RealThreadTestScope
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import us.tractat.kuilt.test.assertAll
 import java.util.concurrent.Callable
@@ -74,15 +73,15 @@ class HeddleNodeAwaitReserveTakeLockOrderTest {
         val waiterExecutor = Executors.newSingleThreadExecutor { r -> Thread(r, "take-lock-waiter").apply { isDaemon = true } }
         val readerExecutor = Executors.newSingleThreadExecutor { r -> Thread(r, "take-lock-reader").apply { isDaemon = true } }
         val waiterThread = waiterExecutor.submit(Callable { Thread.currentThread() }).get()
-        val nodeJob = SupervisorJob()
-        val waiterJob = SupervisorJob()
+        val nodeScope = RealThreadTestScope(nodeExecutor.asCoroutineDispatcher())
+        val waiterScope = RealThreadTestScope(waiterExecutor.asCoroutineDispatcher())
         try {
             val seam = runBlocking { InMemoryLoom().host(Pattern("await-reserve-take-lock-order")) }
             val self = ReplicaId(seam.selfId.value)
             val minted = buildInitialLedger(root, mapOf(self to 100L), listOf(AttachmentRecord(e1, root, g1, Weight.ONE)))
             val funded = minted.piece(checkNotNull(minted.delegate(self, e1, 1L)) { "rig: the delegation refused" })
             val node = HeddleNode(
-                CoroutineScope(nodeJob + nodeExecutor.asCoroutineDispatcher()),
+                nodeScope,
                 seam,
                 self,
                 funded,
@@ -93,7 +92,6 @@ class HeddleNodeAwaitReserveTakeLockOrderTest {
             )
             val quilterLock = node.field("ledgerReplicator").field("quilter").field("lock").field("lock") as ReentrantLock
 
-            val waiterScope = CoroutineScope(waiterJob + waiterExecutor.asCoroutineDispatcher())
             // Run once the rig holds the replicator's lock: send the call there, and hand back its answer.
             val sendTheCall: () -> Deferred<AwaitReserveOutcome> = if (fresh) {
                 { waiterScope.async { node.awaitReserve(g1, 1L) } }
@@ -134,11 +132,13 @@ class HeddleNodeAwaitReserveTakeLockOrderTest {
                 { assertTrue(answeredWhileTheRigHeldIt, "the call was answered while the rig held the replicator's lock") },
                 { assertEquals(1L, readMeanwhile, "earmarked finished on a third thread meanwhile, and saw the reservation (null: it blocked)") },
                 { assertTrue(outcome is ReserveOutcome.Reserved, "the call reserved: $outcome") },
+                { nodeScope.assertNoneEscaped() },
+                { waiterScope.assertNoneEscaped() },
             )
         } finally {
             runBlocking {
-                waiterJob.cancelAndJoin()
-                nodeJob.cancelAndJoin()
+                waiterScope.job.cancelAndJoin()
+                nodeScope.job.cancelAndJoin()
             }
             listOf(nodeExecutor, waiterExecutor, readerExecutor).forEach {
                 it.shutdownNow()
