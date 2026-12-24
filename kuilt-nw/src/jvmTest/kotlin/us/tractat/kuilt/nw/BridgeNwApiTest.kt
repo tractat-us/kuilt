@@ -89,6 +89,7 @@ class BridgeNwApiTest {
             override fun nw_stop_browsing(handle: Pointer?): Int = 0.also { stops += "browsing" }
         }
         val api = BridgeNwApi(watched, FakeNwNativeLib.HOST, StandardTestDispatcher(testScheduler))
+        // Safe (#4423): built from runTest's context, on its test dispatcher, so it keeps the TestScope's handler and runs only inside this test.
         val seam = NwSeam(PeerId("us"), api, CoroutineScope(coroutineContext + SupervisorJob()), Random(0))
         var cancelledBeforeClosing = false
 

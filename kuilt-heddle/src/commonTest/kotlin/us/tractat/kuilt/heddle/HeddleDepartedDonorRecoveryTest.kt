@@ -614,6 +614,7 @@ class HeddleDepartedDonorRecoveryTest {
          * `HeddleControlPlane` re-runs it locally on each applied `Quiesce`, and self-submits the ack.
          */
         fun aliceReturns(view: DataPlane, incarnation: String): HeddleControlPlane {
+            // Safe (#4423): built from backgroundScope, so it keeps the TestScope's handler and a throw fails this test.
             aliceScope = CoroutineScope(scope.backgroundScope.coroutineContext + Job())
             val plane = plane(alice, view, aliceScope, incarnation, genesis, raft)
             scope.runCurrent()
@@ -692,6 +693,7 @@ class HeddleDepartedDonorRecoveryTest {
         val bobView = DataPlane()
         val aliceView = DataPlane()
         val bobPlane = plane(bob, bobView, backgroundScope, "bob-1", genesis, raft)
+        // Safe (#4423): built from backgroundScope, so it keeps the TestScope's handler and a throw fails this test.
         val aliceScope = CoroutineScope(backgroundScope.coroutineContext + Job())
         plane(alice, aliceView, aliceScope, "alice-1", genesis, raft)
         runCurrent()

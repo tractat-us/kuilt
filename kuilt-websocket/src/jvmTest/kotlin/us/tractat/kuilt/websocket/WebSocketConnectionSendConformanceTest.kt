@@ -19,7 +19,6 @@ import io.ktor.websocket.DefaultWebSocketSession
 import io.ktor.websocket.close
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers // ALLOW-realDispatcher: a real Ktor session needs real time and a thread that outlives the test's own job
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
@@ -32,6 +31,7 @@ import us.tractat.kuilt.conformance.CancelledCallerFixture
 import us.tractat.kuilt.conformance.ConnectionSendConformanceSuite
 import us.tractat.kuilt.core.FlushOutcome
 import us.tractat.kuilt.core.fabric.Connection
+import us.tractat.kuilt.test.RealThreadTestScope
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import us.tractat.kuilt.test.assertAll
 import kotlin.test.AfterTest
@@ -62,7 +62,7 @@ abstract class WebSocketConnectionSendConformanceRig(
     private val liveClientAnswer: FlushOutcome = FlushOutcome.Drained,
 ) : ConnectionSendConformanceSuite() {
 
-    private val rigScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val rigScope = RealThreadTestScope(Dispatchers.Default)
     private val serverSessions = Channel<DefaultWebSocketServerSession>(Channel.UNLIMITED)
     private lateinit var server: EmbeddedServer<NettyApplicationEngine, NettyApplicationEngine.Configuration>
     private lateinit var httpClient: HttpClient
@@ -95,7 +95,7 @@ abstract class WebSocketConnectionSendConformanceRig(
     fun stopServer() {
         httpClient.close()
         server.stop(gracePeriodMillis = 100, timeoutMillis = 1_000)
-        rigScope.cancel()
+        rigScope.close()
     }
 
     /** Kill the session in whichever way this binding is about, and return the end under test. */

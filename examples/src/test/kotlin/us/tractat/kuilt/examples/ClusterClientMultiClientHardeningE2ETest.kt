@@ -5,10 +5,10 @@ import io.ktor.server.testing.testApplication
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
@@ -33,6 +33,9 @@ import us.tractat.kuilt.raft.RaftConfig
 import us.tractat.kuilt.session.ActAs
 import us.tractat.kuilt.session.admit.AdmissionPolicy
 import us.tractat.kuilt.session.admit.HostAdmission
+import us.tractat.kuilt.test.RealThreadTestScope
+import us.tractat.kuilt.test.closingAll
+import us.tractat.kuilt.test.withoutJobOrHandler
 import us.tractat.kuilt.websocket.KtorClientLoom
 import us.tractat.kuilt.websocket.KtorRoomHost
 import us.tractat.kuilt.websocket.WebSocketAdvertisement
@@ -120,9 +123,13 @@ class ClusterClientMultiClientHardeningE2ETest {
             val voterCEntries = mutableListOf<us.tractat.kuilt.raft.LogEntry>()
             val voterCDone = CompletableDeferred<Unit>()
 
-            coroutineScope {
+            val serverScope = RealThreadTestScope(currentCoroutineContext().withoutJobOrHandler())
+            val relayScopeA = RealThreadTestScope(currentCoroutineContext().withoutJobOrHandler())
+            val relayScopeB = RealThreadTestScope(currentCoroutineContext().withoutJobOrHandler())
+            val alphaScope = RealThreadTestScope(currentCoroutineContext().withoutJobOrHandler())
+            val betaScope = RealThreadTestScope(currentCoroutineContext().withoutJobOrHandler())
+            closingAll(serverScope, relayScopeA, relayScopeB, alphaScope, betaScope) { coroutineScope {
                 // ── Server: shared M=3 mesh + two relay hosts ─────────────────────────
-                val serverScope = CoroutineScope(coroutineContext + Job())
                 val cluster = serverScope.serverCluster(
                     host = hostA,
                     voterIds = listOf(voterA, voterB, voterC),
@@ -142,8 +149,6 @@ class ClusterClientMultiClientHardeningE2ETest {
                     }
                 }
 
-                val relayScopeA = CoroutineScope(coroutineContext + Job())
-                val relayScopeB = CoroutineScope(coroutineContext + Job())
                 relayScopeA.launch { cluster.start() }
                 relayScopeB.launch { cluster.runRelay(hostB) }
 
@@ -156,8 +161,6 @@ class ClusterClientMultiClientHardeningE2ETest {
                     voters = setOf(voterA, voterB, voterC),
                     learners = setOf(clientAlphaId, clientBetaId),
                 )
-                val alphaScope = CoroutineScope(coroutineContext + Job())
-                val betaScope = CoroutineScope(coroutineContext + Job())
                 val clientAlpha: ClusterClient = alphaScope.clusterClient(
                     loom = alphaLoom,
                     clusterEndpoints = ClusterEndpoints(listOf(advA, advB)),
@@ -296,7 +299,7 @@ class ClusterClientMultiClientHardeningE2ETest {
                 cluster.close()
                 serverScope.cancel()
                 relayScopeB.cancel()
-            }
+            } }
         }
 
     /**

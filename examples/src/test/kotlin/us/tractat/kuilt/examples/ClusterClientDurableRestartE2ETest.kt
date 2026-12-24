@@ -10,6 +10,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
@@ -36,7 +37,10 @@ import us.tractat.kuilt.raft.RaftConfig
 import us.tractat.kuilt.session.ActAs
 import us.tractat.kuilt.session.admit.AdmissionPolicy
 import us.tractat.kuilt.session.admit.HostAdmission
+import us.tractat.kuilt.test.RealThreadTestScope
 import us.tractat.kuilt.test.assertAll
+import us.tractat.kuilt.test.closingAll
+import us.tractat.kuilt.test.withoutJobOrHandler
 import us.tractat.kuilt.websocket.KtorClientLoom
 import us.tractat.kuilt.websocket.KtorRoomHost
 import us.tractat.kuilt.websocket.WebSocketAdvertisement
@@ -116,12 +120,12 @@ class ClusterClientDurableRestartE2ETest {
             actAs = { ActAs.Device },
             admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), PersonaCache.inMemory(64)),
         )
-        coroutineScope {
-            val serverScope = CoroutineScope(coroutineContext + Job())
+        val serverScope = RealThreadTestScope(currentCoroutineContext().withoutJobOrHandler())
+        val firstScope = RealThreadTestScope(currentCoroutineContext().withoutJobOrHandler())
+        closingAll(serverScope, firstScope) { coroutineScope {
             val cluster = serverScope.serverCluster(host = host, voterIds = listOf(voterId), raftConfig = raftCfg)
             serverScope.launch { cluster.start() }
 
-            val firstScope = CoroutineScope(coroutineContext + Job())
             val first = firstScope.boot(this@testApplication, floor = 0L)
             (1L..2L).forEach { serial ->
                 withTimeout(backstop) { first.propose("cmd-$serial".encodeToByteArray(), requestId = serial) }
@@ -131,6 +135,7 @@ class ClusterClientDurableRestartE2ETest {
 
             val failure = CompletableDeferred<Throwable>()
             val handler = CoroutineExceptionHandler { _, thrown -> failure.complete(thrown) }
+            // Safe (#4423): its own handler takes the node's failure, which the stale-floor test waits for.
             val secondScope = CoroutineScope(coroutineContext + Job() + handler)
             val second = secondScope.boot(this@testApplication, floor)
             val walked = MutableStateFlow<List<Long>>(emptyList())
@@ -148,7 +153,7 @@ class ClusterClientDurableRestartE2ETest {
             secondScope.cancel()
             cluster.close()
             serverScope.cancel()
-        }
+        } }
     }
 
     private fun CoroutineScope.boot(test: ApplicationTestBuilder, floor: Long): ClusterClient = clusterClient(

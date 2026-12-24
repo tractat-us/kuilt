@@ -3,10 +3,10 @@ package us.tractat.kuilt.examples
 import io.ktor.client.plugins.websocket.WebSockets
 import io.ktor.server.testing.testApplication
 import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeout
@@ -26,6 +26,9 @@ import us.tractat.kuilt.session.ActAs
 import us.tractat.kuilt.session.SeamRoomFactory
 import us.tractat.kuilt.session.admit.AdmissionPolicy
 import us.tractat.kuilt.session.admit.HostAdmission
+import us.tractat.kuilt.test.RealThreadTestScope
+import us.tractat.kuilt.test.closingAll
+import us.tractat.kuilt.test.withoutJobOrHandler
 import us.tractat.kuilt.websocket.KtorClientLoom
 import us.tractat.kuilt.websocket.KtorRoomHost
 import us.tractat.kuilt.websocket.WebSocketAdvertisement
@@ -120,7 +123,8 @@ class RelayRoomTest {
             val bothCommitted = CompletableDeferred<Unit>()
 
             val clientLoom = KtorClientLoom(createClient { install(WebSockets) })
-            coroutineScope {
+            val clientScope = RealThreadTestScope(currentCoroutineContext().withoutJobOrHandler())
+            closingAll(clientScope) { coroutineScope {
                 // Server accept loop: runs until the coroutine scope is cancelled.
                 //
                 // LIFECYCLE CONSTRAINT: the onRoom callback must NOT return until both the
@@ -172,7 +176,6 @@ class RelayRoomTest {
                 // cancellation does not propagate to the outer coroutineScope. Cancelling this
                 // scope terminates room background coroutines (runMainLoop, runPeersWatcher, etc.)
                 // and the node's actor loop, so the outer coroutineScope can complete cleanly.
-                val clientScope = CoroutineScope(coroutineContext + Job())
                 val clientRoom = SeamRoomFactory.systemClock(
                     loom = clientLoom,
                     scope = clientScope,
@@ -236,6 +239,6 @@ class RelayRoomTest {
                 clientNode.close()
                 clientScope.cancel()
                 serverJob.cancel()
-            }
+            } }
         }
 }

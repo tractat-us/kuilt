@@ -4,8 +4,6 @@ import io.ktor.client.plugins.websocket.WebSockets
 import io.ktor.server.testing.testApplication
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
@@ -17,6 +15,9 @@ import us.tractat.kuilt.cluster.voterMeshOverWebSockets
 import us.tractat.kuilt.raft.Committed
 import us.tractat.kuilt.raft.NodeId
 import us.tractat.kuilt.raft.RaftConfig
+import us.tractat.kuilt.test.RealThreadTestScope
+import us.tractat.kuilt.test.closingAll
+import us.tractat.kuilt.test.withoutJobOrHandler
 import us.tractat.kuilt.websocket.KtorConnectionSource
 import kotlin.coroutines.ContinuationInterceptor
 import kotlin.random.Random
@@ -89,14 +90,14 @@ class VoterMeshOverSeamsE2ETest {
                 voterC to CompletableDeferred<ByteArray>(),
             )
 
-            coroutineScope {
+            val serverScope = RealThreadTestScope(currentCoroutineContext().withoutJobOrHandler())
+            closingAll(serverScope) { coroutineScope {
                 // ── Each voter's inbound accept route on the single test application ────
                 val sourceA = KtorConnectionSource(application, pathA)
                 val sourceB = KtorConnectionSource(application, pathB)
                 val sourceC = KtorConnectionSource(application, pathC)
 
                 val httpClient = createClient { install(WebSockets) }
-                val serverScope = CoroutineScope(coroutineContext + Job())
 
                 // ── Form the K_3 inter-server mesh over real loopback WebSockets ────────
                 val mesh = serverScope.voterMeshOverWebSockets(
@@ -143,6 +144,6 @@ class VoterMeshOverSeamsE2ETest {
                 // ── Teardown ────────────────────────────────────────────────────────────
                 mesh.close()
                 serverScope.cancel()
-            }
+            } }
         }
 }

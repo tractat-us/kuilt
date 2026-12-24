@@ -1,6 +1,5 @@
 package us.tractat.kuilt.deal.test
 
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers // ALLOW-realDispatcher: timing benchmark under runBlocking (not runTest) — Dispatchers.Unconfined needed for a zero-overhead scope around real crypto operations
 import kotlinx.coroutines.runBlocking
 import org.junit.Assume
@@ -8,6 +7,7 @@ import org.junit.Before
 import org.junit.Test
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.deal.SraScheme
+import us.tractat.kuilt.test.RealThreadTestScope
 import kotlin.test.assertTrue
 import kotlin.time.measureTime
 
@@ -39,51 +39,53 @@ class DealBenchmark {
     @Test
     fun fullCyclePoker52CardsTwoPlayers() = runBlocking {
         val ids = listOf(PeerId("alice"), PeerId("bob"))
-        val scope = CoroutineScope(Dispatchers.Unconfined)
-        val (alice, bob) = fakeDealSessionPair(ids[0], ids[1], { SraScheme() }, scope)
+        RealThreadTestScope(Dispatchers.Unconfined).use { scope ->
+            val (alice, bob) = fakeDealSessionPair(ids[0], ids[1], { SraScheme() }, scope)
 
-        val deck = (1..52).map { "card:$it".encodeToByteArray() }
+            val deck = (1..52).map { "card:$it".encodeToByteArray() }
 
-        val elapsed = measureTime {
-            alice.shuffle(deck)
-            bob.shuffle(deck)
-            val quorums = (0..51).associate { it to setOf(ids[0]) }  // poker: alice sees all
-            alice.assignQuorums(quorums)
-            bob.assignQuorums(quorums)
-            bob.strip()
-            check(alice.decrypt(0).isNotEmpty())  // sanity: card 0 recovers
+            val elapsed = measureTime {
+                alice.shuffle(deck)
+                bob.shuffle(deck)
+                val quorums = (0..51).associate { it to setOf(ids[0]) }  // poker: alice sees all
+                alice.assignQuorums(quorums)
+                bob.assignQuorums(quorums)
+                bob.strip()
+                check(alice.decrypt(0).isNotEmpty())  // sanity: card 0 recovers
+            }
+
+            println("Tier 2 poker (2-player, 52 cards, SRA-2048 ionspin): ${elapsed.inWholeMilliseconds}ms")
+            assertTrue(
+                elapsed.inWholeSeconds < 30,
+                "Full poker cycle took ${elapsed.inWholeMilliseconds}ms — exceeds the 30s catastrophic-regression bound",
+            )
         }
-
-        println("Tier 2 poker (2-player, 52 cards, SRA-2048 ionspin): ${elapsed.inWholeMilliseconds}ms")
-        assertTrue(
-            elapsed.inWholeSeconds < 30,
-            "Full poker cycle took ${elapsed.inWholeMilliseconds}ms — exceeds the 30s catastrophic-regression bound",
-        )
     }
 
     @Test
     fun fullCycleTwoPlayers50Cards() = runBlocking {
         val ids = listOf(PeerId("alice"), PeerId("bob"))
-        val scope = CoroutineScope(Dispatchers.Unconfined)
-        val (alice, bob) = fakeDealSessionPair(ids[0], ids[1], { SraScheme() }, scope)
+        RealThreadTestScope(Dispatchers.Unconfined).use { scope ->
+            val (alice, bob) = fakeDealSessionPair(ids[0], ids[1], { SraScheme() }, scope)
 
-        val deck = (1..50).map { "card:$it".encodeToByteArray() }
+            val deck = (1..50).map { "card:$it".encodeToByteArray() }
 
-        val elapsed = measureTime {
-            alice.shuffle(deck)
-            bob.shuffle(deck)
-            // holder cannot see their own cards — quorum = everyone except the holder
-            val quorums = (0..49).associate { it to setOf(ids[1]) }
-            alice.assignQuorums(quorums)
-            bob.assignQuorums(quorums)
-            alice.strip()
-            check(bob.decrypt(0).isNotEmpty())  // sanity: card 0 recovers
+            val elapsed = measureTime {
+                alice.shuffle(deck)
+                bob.shuffle(deck)
+                // holder cannot see their own cards — quorum = everyone except the holder
+                val quorums = (0..49).associate { it to setOf(ids[1]) }
+                alice.assignQuorums(quorums)
+                bob.assignQuorums(quorums)
+                alice.strip()
+                check(bob.decrypt(0).isNotEmpty())  // sanity: card 0 recovers
+            }
+
+            println("Tier 2 holder-blind deal (2-player, 50 cards, SRA-2048 ionspin): ${elapsed.inWholeMilliseconds}ms")
+            assertTrue(
+                elapsed.inWholeSeconds < 30,
+                "Full holder-blind deal cycle took ${elapsed.inWholeMilliseconds}ms — exceeds the 30s catastrophic-regression bound",
+            )
         }
-
-        println("Tier 2 holder-blind deal (2-player, 50 cards, SRA-2048 ionspin): ${elapsed.inWholeMilliseconds}ms")
-        assertTrue(
-            elapsed.inWholeSeconds < 30,
-            "Full holder-blind deal cycle took ${elapsed.inWholeMilliseconds}ms — exceeds the 30s catastrophic-regression bound",
-        )
     }
 }

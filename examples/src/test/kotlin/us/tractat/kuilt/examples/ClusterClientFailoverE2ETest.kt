@@ -3,10 +3,9 @@ package us.tractat.kuilt.examples
 import io.ktor.client.plugins.websocket.WebSockets
 import io.ktor.server.testing.testApplication
 import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeout
@@ -30,6 +29,9 @@ import us.tractat.kuilt.raft.RaftConfig
 import us.tractat.kuilt.session.ActAs
 import us.tractat.kuilt.session.admit.AdmissionPolicy
 import us.tractat.kuilt.session.admit.HostAdmission
+import us.tractat.kuilt.test.RealThreadTestScope
+import us.tractat.kuilt.test.closingAll
+import us.tractat.kuilt.test.withoutJobOrHandler
 import us.tractat.kuilt.websocket.KtorClientLoom
 import us.tractat.kuilt.websocket.KtorRoomHost
 import us.tractat.kuilt.websocket.WebSocketAdvertisement
@@ -230,9 +232,12 @@ class ClusterClientFailoverE2ETest {
             val voterCmd1 = CompletableDeferred<ByteArray>()
             val voterCmd2 = CompletableDeferred<ByteArray>()
 
-            coroutineScope {
+            val serverScope = RealThreadTestScope(currentCoroutineContext().withoutJobOrHandler())
+            val relayScopeA = RealThreadTestScope(currentCoroutineContext().withoutJobOrHandler())
+            val relayScopeB = RealThreadTestScope(currentCoroutineContext().withoutJobOrHandler())
+            val clientScope = RealThreadTestScope(currentCoroutineContext().withoutJobOrHandler())
+            closingAll(serverScope, relayScopeA, relayScopeB, clientScope) { coroutineScope {
                 // ── One shared voter mesh + cluster, two relay hosts ──────────────────
-                val serverScope = CoroutineScope(coroutineContext + Job())
                 val cluster = serverScope.serverCluster(
                     host = hostA,
                     voterIds = listOf(voterA, voterB, voterC),
@@ -254,8 +259,6 @@ class ClusterClientFailoverE2ETest {
                 }
 
                 // Relay A in its own scope (killable independently); relay B in another.
-                val relayScopeA = CoroutineScope(coroutineContext + Job())
-                val relayScopeB = CoroutineScope(coroutineContext + Job())
                 relayScopeA.launch { cluster.start() }          // mounts hostA
                 relayScopeB.launch { cluster.runRelay(hostB) }  // mounts hostB
 
@@ -263,7 +266,6 @@ class ClusterClientFailoverE2ETest {
                 withTimeout(leaderBackstop) { cluster.awaitLeader() }
 
                 // ── Client: production extension over [advA, advB], round-robin from A ──
-                val clientScope = CoroutineScope(coroutineContext + Job())
                 val clusterConfig = ClusterConfig(
                     voters = setOf(voterA, voterB, voterC),
                     learners = setOf(clientNodeId),
@@ -330,6 +332,6 @@ class ClusterClientFailoverE2ETest {
                 cluster.close()
                 serverScope.cancel()
                 relayScopeB.cancel()
-            }
+            } }
         }
 }

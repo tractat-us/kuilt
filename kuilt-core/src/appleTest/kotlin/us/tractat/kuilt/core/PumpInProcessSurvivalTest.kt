@@ -52,6 +52,7 @@ class PumpInProcessSurvivalTest {
     fun aFailingUpstreamFlowDoesNotTerminateTheProcess() {
         // A pump on REAL threads under a SupervisorJob — the production shape, and the shape measured to
         // abort. Nothing here is a test dispatcher: under one, the throw is collected instead.
+        // Deliberately bare (#4423): the throw must reach the runtime's default to be measured, and a handler would make this vacuous.
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         val reported = CompletableDeferred<Pair<PumpFailure, Throwable>>()
 

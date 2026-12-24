@@ -71,6 +71,7 @@ class NoDoubleApplyFailoverTest {
         val learnerConfig = ClusterConfig(voters = voterIds, learners = setOf(clientId))
 
         // ── Add the learner client as a 4th node via sim.network ─────────────
+        // Safe (#4423): built from backgroundScope, so it keeps the TestScope's handler and a throw fails this test.
         val clientNode = CoroutineScope(backgroundScope.coroutineContext + Job()).raftNode(
             clusterConfig = learnerConfig,
             transport = sim.network.transport(clientId),

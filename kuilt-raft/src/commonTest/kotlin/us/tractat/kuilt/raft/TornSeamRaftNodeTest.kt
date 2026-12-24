@@ -122,6 +122,7 @@ class TornSeamRaftNodeTest {
         val loom = InMemoryLoom()
         val base = loom.host(Pattern("test"))
         val remote = loom.join(InMemoryTag("joiner"))
+        // Safe (#4423): it runs only when the test advances its scheduler, so a throw lands while this test runs and fails it.
         val muxScope = CoroutineScope(StandardTestDispatcher(testScheduler) + Job())
         val view = MuxSeam(base, muxScope).channel(RAFT_TAG)
         val rig = startNode(view, NodeId(remote.selfId.value))
@@ -149,6 +150,7 @@ class TornSeamRaftNodeTest {
         val loom = InMemoryLoom()
         val base = loom.host(Pattern("test"))
         val remote = loom.join(InMemoryTag("joiner"))
+        // Safe (#4423): it runs only when the test advances its scheduler, so a throw lands while this test runs and fails it.
         val muxScope = CoroutineScope(StandardTestDispatcher(testScheduler) + Job())
         val view = MuxSeam(base, muxScope).channel(RAFT_TAG)
         val remoteView = MuxSeam(remote, muxScope).channel(RAFT_TAG)

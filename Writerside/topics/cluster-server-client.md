@@ -36,11 +36,12 @@ facade) is JVM/Android-only; `ClusterClient` and `VoterMesh` are multiplatform.
 
 `serverCluster()` wires `m` voter nodes in-process (complete-graph channel
 transport) and mounts a `KtorRoomHost` relay accept loop. Voter nodes start
-immediately; call `start()` in a `launch` to run the accept loop:
+immediately; call `start()` in a `launch` to run the accept loop. Everything
+runs on a scope of your own, `serverScope` here, and cancelling it stops the
+server:
 
 <!-- verbatim from examples/src/test/kotlin/us/tractat/kuilt/examples/ServerClusterE2ETest.kt#`ClusterClient propose commits end-to-end through ServerCluster facade` -->
 ```kotlin
-val serverScope = CoroutineScope(coroutineContext + Job())
 val cluster = serverScope.serverCluster(
     host = host,
     voterIds = listOf(voterId),

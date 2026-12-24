@@ -40,6 +40,7 @@ import us.tractat.kuilt.crdt.PNCounter
 import us.tractat.kuilt.crdt.ReplicaId
 import us.tractat.kuilt.test.RealThreadTestScope
 import us.tractat.kuilt.test.assertAll
+import us.tractat.kuilt.test.closingAll
 import us.tractat.kuilt.test.fakeSeamPair
 import java.lang.management.ManagementFactory
 import java.util.concurrent.Executors
@@ -219,6 +220,7 @@ class QuilterConcurrencyTest {
                 raced = true
             }
             val handler = CoroutineExceptionHandler { _, t -> record(t) }
+            // Safe (#4423): its own handler takes every throw.
             val scope = CoroutineScope(Dispatchers.Default + SupervisorJob() + handler)
             try {
                 val loom = InMemoryLoom()
@@ -301,6 +303,7 @@ class QuilterConcurrencyTest {
             val lock = reentrantLock()
             val errors = mutableListOf<Throwable>()
             val handler = CoroutineExceptionHandler { _, t -> lock.withLock { errors.add(t) } }
+            // Safe (#4423): its own handler takes every throw.
             val scope = CoroutineScope(Dispatchers.Default + SupervisorJob() + handler)
             try {
                 val loom = InMemoryLoom()
@@ -380,8 +383,8 @@ class QuilterConcurrencyTest {
     @Test
     fun concurrentMutateIncrementsAreNotLost() = runTest(timeout = CONCURRENCY_PROBE_WEDGE_BACKSTOP) {
         withContext(Dispatchers.Default) {
-            val scope = CoroutineScope(Dispatchers.Default + SupervisorJob())
-            try {
+            val scope = RealThreadTestScope(Dispatchers.Default)
+            closingAll(scope) {
                 val loom = InMemoryLoom()
                 val seam = loom.host(Pattern("mutate-atomicity"))
                 val rep = Quilter(
@@ -410,8 +413,6 @@ class QuilterConcurrencyTest {
                     "same-replica increments were max-joined away — mutate must run its " +
                         "transform inside the lock to be the atomic RMW its KDoc promises",
                 )
-            } finally {
-                scope.cancel()
             }
         }
     }
@@ -436,8 +437,8 @@ class QuilterConcurrencyTest {
     @Test
     fun concurrentMutateOrSkipIncrementsAreNotLost() = runTest(timeout = CONCURRENCY_PROBE_WEDGE_BACKSTOP) {
         withContext(Dispatchers.Default) {
-            val scope = CoroutineScope(Dispatchers.Default + SupervisorJob())
-            try {
+            val scope = RealThreadTestScope(Dispatchers.Default)
+            closingAll(scope) {
                 val loom = InMemoryLoom()
                 val seam = loom.host(Pattern("mutate-or-skip-atomicity"))
                 val rep = Quilter(
@@ -466,8 +467,6 @@ class QuilterConcurrencyTest {
                     "same-replica increments were max-joined away — mutateOrSkip must read the " +
                         "state and run its transform INSIDE the lock, not merely publish there",
                 )
-            } finally {
-                scope.cancel()
             }
         }
     }
@@ -502,8 +501,8 @@ class QuilterConcurrencyTest {
 
         withContext(Dispatchers.Default) {
             repeat(rounds) { round ->
-                val scope = CoroutineScope(Dispatchers.Default + SupervisorJob())
-                try {
+                val scope = RealThreadTestScope(Dispatchers.Default)
+                closingAll(scope) {
                     val accepted = AtomicInteger()
                     val refused = AtomicInteger()
                     val handed = AtomicInteger()
@@ -554,8 +553,6 @@ class QuilterConcurrencyTest {
                     )
                     if (accepted.get() > 0 && refused.get() > 0) racedRounds++
                     roundsRun++
-                } finally {
-                    scope.cancel()
                 }
             }
         }
@@ -683,7 +680,7 @@ class QuilterConcurrencyTest {
 
         Executors.newSingleThreadExecutor().asCoroutineDispatcher().use { senderThread ->
             val scope = RealThreadTestScope(senderThread)
-            try {
+            closingAll(scope) {
                 val rep = Quilter(
                     replica = ReplicaId(seam.selfId.value),
                     seam = seam,
@@ -713,9 +710,6 @@ class QuilterConcurrencyTest {
                         else -> freshSender++
                     }
                 }
-                scope.assertNoneEscaped()
-            } finally {
-                scope.cancel()
             }
         }
 

@@ -151,6 +151,7 @@ kotlin {
         // pumped, and a runTest body on Kotlin/Native occupies the thread that would pump it.
         iosTest.dependencies {
             implementation(project(":kuilt-conformance"))
+            implementation(project(":kuilt-test")) // RealThreadTestScope for MDNSServiceDiscovererIosTest (#4423)
         }
         jvmMain.dependencies {
             implementation(project(":kuilt-websocket"))

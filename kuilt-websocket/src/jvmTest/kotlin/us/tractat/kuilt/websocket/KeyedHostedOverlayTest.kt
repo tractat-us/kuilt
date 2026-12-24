@@ -9,11 +9,7 @@ import io.ktor.server.testing.ApplicationTestBuilder
 import io.ktor.server.testing.testApplication
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
-import kotlinx.coroutines.cancel
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeout
@@ -34,7 +30,10 @@ import us.tractat.kuilt.identity.InMemoryDeviceKeyStore
 import us.tractat.kuilt.identity.PersonaCache
 import us.tractat.kuilt.identity.ProofNonces
 import us.tractat.kuilt.identity.RevocationList
+import us.tractat.kuilt.test.RealThreadTestScope
 import us.tractat.kuilt.test.assertAll
+import us.tractat.kuilt.test.closingAll
+import us.tractat.kuilt.test.withoutJobOrHandler
 import us.tractat.kuilt.websocket.DeviceProofDialer.Companion.WIRE_BASE64
 import kotlin.coroutines.ContinuationInterceptor
 import kotlin.random.Random
@@ -64,7 +63,7 @@ class KeyedHostedOverlayTest {
     fun aProvenKeysDialJoinsAndAnotherKeysDialUnderItsIdIsRefused() =
         testApplication {
             val rig = Rig.create(this, LinkAdmission.keyed())
-            try {
+            closingAll(rig.scope, rig.dials) {
                 val ada = rig.dialAsAda()
                 val adaRoster = rig.awaitAdaOnTheRoster()
                 rig.dialAsMallory()
@@ -85,8 +84,6 @@ class KeyedHostedOverlayTest {
                     { assertContentEquals(PAYLOAD, adaGot, "Ada's link survives and keeps her traffic") },
                     { assertEquals(emptyList<DidKey>(), rig.newcomers, "rig: both devices held a valid pass") },
                 )
-            } finally {
-                rig.close()
             }
         }
 
@@ -100,7 +97,7 @@ class KeyedHostedOverlayTest {
     fun controlUnderAcceptAllTheSameDialTakesAdasIdAndHerTraffic() =
         testApplication {
             val rig = Rig.create(this, LinkAdmission.AcceptAll)
-            try {
+            closingAll(rig.scope, rig.dials) {
                 rig.dialAsAda()
                 rig.awaitAdaOnTheRoster()
                 val mallory = withTimeout(TIMEOUT_MS) { rig.dialAsMallory().await() }
@@ -115,8 +112,6 @@ class KeyedHostedOverlayTest {
                     { assertEquals(Principal(rig.malloryKey.value), rosterAfter[rig.adaId], "Mallory's link holds Ada's id") },
                     { assertContentEquals(PAYLOAD, malloryGot, "Mallory's link takes the traffic sent to Ada's id") },
                 )
-            } finally {
-                rig.close()
             }
         }
 
@@ -130,8 +125,8 @@ class KeyedHostedOverlayTest {
      */
     private class Rig(
         private val builder: ApplicationTestBuilder,
-        private val scope: CoroutineScope,
-        private val dials: CoroutineScope,
+        val scope: RealThreadTestScope,
+        val dials: RealThreadTestScope,
         private val dispatcher: CoroutineDispatcher,
         private val serverKey: DidKey,
         private val ada: InMemoryDeviceKeyStore,
@@ -166,11 +161,6 @@ class KeyedHostedOverlayTest {
             }
             hub.sendTo(adaId, PAYLOAD)
             return received.await()?.let(Swatch::toByteArray)
-        }
-
-        fun close() {
-            dials.cancel()
-            scope.cancel()
         }
 
         private suspend fun weave(loom: KtorMeshClientLoom): Seam =
@@ -219,10 +209,10 @@ class KeyedHostedOverlayTest {
                     principalExtractor = KtorDeviceProof.principal(gate, { newcomers += it; false }),
                 )
                 builder.application.routing { deviceProofNonce(gate) }
-                val scope = CoroutineScope(currentCoroutineContext() + Job())
+                val scope = RealThreadTestScope(currentCoroutineContext().withoutJobOrHandler())
                 val hub = scope.hostedOverlay(HUB_ID, source, dispatcher, Random(1L), { Clock.System.now() }, admission = recording)
                 return Rig(
-                    builder, scope, CoroutineScope(currentCoroutineContext() + SupervisorJob()), dispatcher, serverKey,
+                    builder, scope, RealThreadTestScope(currentCoroutineContext().withoutJobOrHandler()), dispatcher, serverKey,
                     ada, mallory, ada.deviceKey().id, malloryKey, hub, malloryDecided, newcomers,
                 )
             }

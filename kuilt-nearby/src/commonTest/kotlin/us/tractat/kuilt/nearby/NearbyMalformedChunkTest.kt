@@ -78,6 +78,7 @@ class NearbyMalformedChunkTest {
     @Test
     fun aChunkCountMismatchDoesNotSilenceTheSeam() = runTest {
         val api = PayloadDrivenNearbyApi()
+        // Safe (#4423): it runs only on this test's scheduler or inline in it, so a throw lands while this test runs and fails it.
         val scope = CoroutineScope(UnconfinedTestDispatcher(testScheduler) + SupervisorJob())
         val seam = NearbySeam(
             selfId = self,

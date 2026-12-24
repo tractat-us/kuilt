@@ -14,7 +14,6 @@ import io.ktor.server.testing.testApplication
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
@@ -59,7 +58,10 @@ import us.tractat.kuilt.identity.RevocationList
 import us.tractat.kuilt.session.ActAs
 import us.tractat.kuilt.session.SeamRoomFactory
 import us.tractat.kuilt.store.InMemoryDurableStore
+import us.tractat.kuilt.test.RealThreadTestScope
 import us.tractat.kuilt.test.assertAll
+import us.tractat.kuilt.test.closingAll
+import us.tractat.kuilt.test.withoutJobOrHandler
 import us.tractat.kuilt.websocket.DeviceProofDialer.Companion.WIRE_BASE64
 import us.tractat.kuilt.websocket.KtorServerLoom.Companion.DEFAULT_PING_PERIOD
 import kotlin.coroutines.ContinuationInterceptor
@@ -96,6 +98,7 @@ class KtorHubLinkLoomTest {
         testApplication {
             val rig = Rig.create(this)
             val raw = KtorConnectionSource(application, RAW_PATH)
+            // Safe (#4423): only async runs on it, and an async keeps its throw in its Deferred.
             val dials = CoroutineScope(currentCoroutineContext() + SupervisorJob())
             val sent = mutableListOf<HubDialContext>()
             val phone = rig.phone()
@@ -132,7 +135,7 @@ class KtorHubLinkLoomTest {
             val persona = phone.persona()
             rig.knowsAndAdmits(phone, persona)
             val hub = rig.personaHub(this)
-            try {
+            closingAll(hub.scope) {
                 val loom = phone.loom(rig, HUB_URL) { dialer -> dialer.hubDialContext(HUB_URL, persona, LABEL) }
                 val spoke = withTimeout(TIMEOUT) { loom.weave(rig.rendezvous(HUB_URL)) }
                 val id = KeyedPeerId(persona.persona.key.id, LABEL).peerId
@@ -143,8 +146,6 @@ class KtorHubLinkLoomTest {
                     { assertEquals(emptyList<GrantPresenter>(), rig.newcomers, "the persona's pass let it in") },
                     { assertContentEquals(PAYLOAD, got, "the hub's traffic reaches the persona's link") },
                 )
-            } finally {
-                hub.close()
             }
         }
 
@@ -162,7 +163,7 @@ class KtorHubLinkLoomTest {
             val persona = phone.persona()
             rig.knowsAndAdmits(phone, persona)
             val hub = rig.personaHub(this)
-            try {
+            closingAll(hub.scope) {
                 val loom = phone.loom(rig, HUB_URL) { dialer -> dialer.hubDialContext(HUB_URL, persona, LABEL) }
                 val chosen = KeyedPeerId(persona.persona.key.id, "chosen").peerId
                 val advertisement = WebSocketAdvertisement(url = HUB_URL, serverPeerId = HUB_ID, sessionName = "spoke")
@@ -174,8 +175,6 @@ class KtorHubLinkLoomTest {
                     { assertFalse(KeyedPeerId(persona.persona.key.id, LABEL).peerId in roster, "the dial's own id is not on the roster") },
                     { assertEquals(emptyList<GrantPresenter>(), rig.newcomers, "the persona's pass let it in") },
                 )
-            } finally {
-                hub.close()
             }
         }
 
@@ -195,8 +194,8 @@ class KtorHubLinkLoomTest {
             val persona = phone.persona()
             rig.knowsAndAdmits(phone, persona)
             val hub = rig.personaHub(this)
-            val rooms = CoroutineScope(currentCoroutineContext() + Job())
-            try {
+            val rooms = RealThreadTestScope(currentCoroutineContext().withoutJobOrHandler())
+            closingAll(rooms, hub.scope) {
                 val link = phone.loom(rig, HUB_URL, keyedHub = true) { dialer -> dialer.hubDialContext(HUB_URL, persona, LABEL) }
                 val (loom, factory) = phone.rooms(rig, link, rooms, persona)
                 val tableA = WebSocketAdvertisement(url = HUB_URL, serverPeerId = HUB_ID, sessionName = "table-a")
@@ -221,9 +220,6 @@ class KtorHubLinkLoomTest {
                 )
                 inB.leave()
                 inA.leave()
-            } finally {
-                rooms.cancel()
-                hub.close()
             }
         }
 
@@ -240,8 +236,8 @@ class KtorHubLinkLoomTest {
             val persona = phone.persona()
             rig.knowsAndAdmits(phone, persona)
             val hub = rig.personaHub(this)
-            val rooms = CoroutineScope(currentCoroutineContext() + Job())
-            try {
+            val rooms = RealThreadTestScope(currentCoroutineContext().withoutJobOrHandler())
+            closingAll(rooms, hub.scope) {
                 val link = phone.loom(rig, HUB_URL) { dialer -> dialer.hubDialContext(HUB_URL, persona, LABEL) }
                 val (loom, factory) = phone.rooms(rig, link, rooms, persona)
                 val table = WebSocketAdvertisement(url = HUB_URL, serverPeerId = HUB_ID, sessionName = "table")
@@ -257,9 +253,6 @@ class KtorHubLinkLoomTest {
                     { assertEquals(HubPrincipal.of(GrantPresenter.PersonaKey(persona.persona.key.id, persona.persona.id)), roster?.get(explicit), "and the hub admits it") },
                 )
                 joined.leave()
-            } finally {
-                rooms.cancel()
-                hub.close()
             }
         }
 
@@ -275,8 +268,8 @@ class KtorHubLinkLoomTest {
             val persona = phone.persona()
             rig.knowsAndAdmits(phone, persona)
             val hub = rig.personaHub(this)
-            val rooms = CoroutineScope(currentCoroutineContext() + Job())
-            try {
+            val rooms = RealThreadTestScope(currentCoroutineContext().withoutJobOrHandler())
+            closingAll(rooms, hub.scope) {
                 val link = phone.loom(rig, HUB_URL) { dialer -> dialer.hubDialContext(HUB_URL, persona, LABEL) }
                 val (loom, factory) = phone.rooms(rig, link, rooms, persona)
                 val table = WebSocketAdvertisement(url = HUB_URL, serverPeerId = HUB_ID, sessionName = "table")
@@ -292,9 +285,6 @@ class KtorHubLinkLoomTest {
                     { assertNull(roster, "the keyed hub never admits it") },
                 )
                 joined.leave()
-            } finally {
-                rooms.cancel()
-                hub.close()
             }
         }
 
@@ -311,8 +301,8 @@ class KtorHubLinkLoomTest {
             val phone = rig.phone()
             val persona = phone.persona()
             val hub = rig.requestOnlyHub(this)
-            val rooms = CoroutineScope(currentCoroutineContext() + Job())
-            try {
+            val rooms = RealThreadTestScope(currentCoroutineContext().withoutJobOrHandler())
+            closingAll(rooms, hub.scope) {
                 val link = phone.loom(rig, HUB_URL, keyedHub = true) { dialer -> dialer.hubDialContext(HUB_URL, ActAs.Device, LABEL) }
                 val (loom, factory) = phone.rooms(rig, link, rooms, persona)
                 val table = WebSocketAdvertisement(url = HUB_URL, serverPeerId = HUB_ID, sessionName = "table")
@@ -328,9 +318,6 @@ class KtorHubLinkLoomTest {
                     { assertTrue("keyed under" in refused.message.orEmpty(), "refused for its key: ${refused.message}") },
                     { assertEquals(emptyList<Pair<String?, Principal?>>(), rig.extracted, "no upgrade reached the hub") },
                 )
-            } finally {
-                rooms.cancel()
-                hub.close()
             }
         }
 
@@ -347,8 +334,8 @@ class KtorHubLinkLoomTest {
             val persona = phone.persona()
             rig.knowsAndAdmits(phone, persona)
             val hub = rig.personaHub(this)
-            val rooms = CoroutineScope(currentCoroutineContext() + Job())
-            try {
+            val rooms = RealThreadTestScope(currentCoroutineContext().withoutJobOrHandler())
+            closingAll(rooms, hub.scope) {
                 // Two tabs: one key store, one persona, each its own socket and its own factory.
                 val link1 = phone.loom(rig, HUB_URL, keyedHub = true) { dialer -> dialer.hubDialContext(HUB_URL, persona, LABEL) }
                 val link2 = phone.loom(rig, HUB_URL, keyedHub = true) { dialer -> dialer.hubDialContext(HUB_URL, persona, "tab-2") }
@@ -371,9 +358,6 @@ class KtorHubLinkLoomTest {
                 )
                 in2.leave()
                 in1.leave()
-            } finally {
-                rooms.cancel()
-                hub.close()
             }
         }
 
@@ -393,7 +377,7 @@ class KtorHubLinkLoomTest {
             rig.knowsAndAdmits(phone, home)
             val hub = rig.personaHub(this)
             var acting: ActAs = work
-            try {
+            closingAll(hub.scope) {
                 val loom = phone.loom(rig, HUB_URL) { dialer -> dialer.hubDialContext(HUB_URL, acting, LABEL) }
                 withTimeout(TIMEOUT) { loom.weave(rig.rendezvous(HUB_URL)) }
                 acting = home
@@ -408,8 +392,6 @@ class KtorHubLinkLoomTest {
                     { assertEquals(HubPrincipal.of(GrantPresenter.PersonaKey(home.persona.key.id, home.persona.id)), roster[homeId]) },
                     { assertTrue(roster.values.none { deviceKey.value in it.value }, "no link names the device's own key") },
                 )
-            } finally {
-                hub.close()
             }
         }
 
@@ -428,7 +410,7 @@ class KtorHubLinkLoomTest {
             rig.knowsAndAdmits(old)
             rig.knowsAndAdmits(new)
             val hub = rig.personaHub(this)
-            try {
+            closingAll(hub.scope) {
                 val dialer = DeviceProofDialer(old.store, rig.serverKey, ROOM) { rig.fetchNonce(old.http) }
                 val oldId = KeyedPeerId(old.store.deviceKey().id, LABEL).peerId
                 val partOne = KtorMeshClientLoom(old.http, rig.dispatcher, oldId, Random(3L), weft = { dialer.dialContext(HUB_URL) })
@@ -443,8 +425,6 @@ class KtorHubLinkLoomTest {
                     { assertEquals(Principal(oldKey.value), roster[oldId], "part one's dial is the device, byte for byte") },
                     { assertEquals(Principal(newKey.value), roster[newId], "and so is a device dial on the new loom") },
                 )
-            } finally {
-                hub.close()
             }
         }
 
@@ -461,7 +441,7 @@ class KtorHubLinkLoomTest {
             val phone = rig.phone()
             val persona = phone.persona()
             val hub = rig.personaHub(this)
-            try {
+            closingAll(hub.scope) {
                 val dialer = DeviceProofDialer(phone.store, rig.serverKey, ROOM) { elsewhere.issueNonce() }
                 val loom = KtorHubLinkLoom(phone.http, rig.dispatcher, { dialer.hubDialContext(HUB_URL, persona, LABEL) }, Random(5L))
                 val refused = withTimeout(TIMEOUT) { refusal { loom.weave(rig.rendezvous(HUB_URL)) } }
@@ -469,8 +449,6 @@ class KtorHubLinkLoomTest {
                     { assertEquals(HubCloseCode.PersonaUnproven, assertIs<HubLinkRefusedException>(refused).code) },
                     { assertEquals(setOf(HUB_ID), hub.seam.peers.value, "nobody joined") },
                 )
-            } finally {
-                hub.close()
             }
         }
 
@@ -488,15 +466,13 @@ class KtorHubLinkLoomTest {
             val persona = phone.persona()
             val permits = Semaphore(1).also { it.acquire() }
             val hub = rig.personaHub(this, graphFrameTimeout = 3.seconds, judgements = permits)
-            try {
+            closingAll(hub.scope) {
                 val loom = phone.loom(rig, HUB_URL) { dialer -> dialer.hubDialContext(HUB_URL, persona, LABEL) }
                 val refused = withTimeout(TIMEOUT) { refusal { loom.weave(rig.rendezvous(HUB_URL)) } }
                 assertAll(
                     { assertEquals(0, permits.availablePermits, "rig: the hub's only permit is held") },
                     { assertEquals(HubCloseCode.Busy, assertIs<HubLinkRefusedException>(refused).code) },
                 )
-            } finally {
-                hub.close()
             }
         }
 
@@ -515,6 +491,7 @@ class KtorHubLinkLoomTest {
             val persona = phone.persona()
             rig.knowsAndAdmits(phone, persona)
             val hostile = Hostile(application)
+            // Safe (#4423): only async runs on it, and an async keeps its throw in its Deferred.
             val dials = CoroutineScope(currentCoroutineContext() + SupervisorJob())
             try {
                 val personaLoom = phone.loom(rig, HOSTILE_URL) { dialer -> dialer.hubDialContext(HUB_URL, persona, LABEL) }
@@ -555,7 +532,7 @@ class KtorHubLinkLoomTest {
             rig.passTo(phone, persona.persona.key.id)
             rig.knowsAndAdmits(phone)
             val hub = rig.requestOnlyHub(this)
-            try {
+            closingAll(hub.scope) {
                 val personaId = KeyedPeerId(persona.persona.key.id, LABEL).peerId
                 val outcome = phone.dialToTheEnd(rig, hub, personaId) { dialer -> dialer.hubDialContext(HUB_URL, persona, LABEL) }
                 val deviceKey = phone.store.deviceKey().id
@@ -570,8 +547,6 @@ class KtorHubLinkLoomTest {
                     { assertFalse(personaId in hub.seam.peers.value, "nor the hub's peers") },
                     { assertEquals(emptyList<GrantPresenter>(), rig.newcomers, "nobody was put to newcomer") },
                 )
-            } finally {
-                hub.close()
             }
         }
 
@@ -590,7 +565,7 @@ class KtorHubLinkLoomTest {
             val phone = rig.phone()
             val persona = phone.persona()
             val hub = rig.hubFromBeforePersonas(this)
-            try {
+            closingAll(hub.scope) {
                 val personaKey = persona.persona.key.id
                 val personaId = KeyedPeerId(personaKey, LABEL).peerId
                 val outcome = phone.dialToTheEnd(rig, hub, personaId) { dialer -> dialer.hubDialContext(HUB_URL, persona, LABEL) }
@@ -605,8 +580,6 @@ class KtorHubLinkLoomTest {
                     { assertFalse(personaId in hub.seam.peers.value, "nor the hub's peers") },
                     { assertEquals(Principal(deviceKey.value), roster[deviceId], "control: the device dial is on the roster") },
                 )
-            } finally {
-                hub.close()
             }
         }
 
@@ -672,7 +645,7 @@ class KtorHubLinkLoomTest {
     }
 
     /** A hub's seam and roster, and the scope it runs in. */
-    private class Hub(val seam: Seam, private val scope: CoroutineScope) {
+    private class Hub(val seam: Seam, val scope: RealThreadTestScope) {
         val roster: PrincipalRoster = assertIs<PrincipalRoster>(seam)
 
         suspend fun awaitOnRoster(ids: Set<PeerId>): Map<PeerId, Principal> =
@@ -683,8 +656,6 @@ class KtorHubLinkLoomTest {
             seam.sendTo(id, PAYLOAD)
             return received.await()?.let(Swatch::toByteArray)
         }
-
-        fun close() = scope.cancel()
     }
 
     /**
@@ -806,7 +777,7 @@ class KtorHubLinkLoomTest {
         )
 
         private suspend fun hub(source: KtorConnectionSource): Hub {
-            val scope = CoroutineScope(currentCoroutineContext() + Job())
+            val scope = RealThreadTestScope(currentCoroutineContext().withoutJobOrHandler())
             return Hub(scope.hostedOverlay(HUB_ID, source, dispatcher, Random(1L), admission = LinkAdmission.keyed()), scope)
         }
 

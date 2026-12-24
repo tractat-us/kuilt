@@ -2,10 +2,9 @@ package us.tractat.kuilt.examples
 
 import io.ktor.client.plugins.websocket.WebSockets
 import io.ktor.server.testing.testApplication
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -25,6 +24,9 @@ import us.tractat.kuilt.session.ActAs
 import us.tractat.kuilt.session.SeamRoomFactory
 import us.tractat.kuilt.session.admit.AdmissionPolicy
 import us.tractat.kuilt.session.admit.HostAdmission
+import us.tractat.kuilt.test.RealThreadTestScope
+import us.tractat.kuilt.test.closingAll
+import us.tractat.kuilt.test.withoutJobOrHandler
 import us.tractat.kuilt.websocket.KtorClientLoom
 import us.tractat.kuilt.websocket.KtorRoomHost
 import us.tractat.kuilt.websocket.WebSocketAdvertisement
@@ -77,8 +79,9 @@ class ServerClusterOverlayE2ETest {
             )
             val clientLoom = KtorClientLoom(createClient { install(WebSockets) })
 
-            coroutineScope {
-                val serverScope = CoroutineScope(coroutineContext + Job())
+            val serverScope = RealThreadTestScope(currentCoroutineContext().withoutJobOrHandler())
+            val clientScope = RealThreadTestScope(currentCoroutineContext().withoutJobOrHandler())
+            closingAll(serverScope, clientScope) { coroutineScope {
                 val cluster = serverScope.serverCluster(
                     host = host,
                     voterIds = listOf(voterId),
@@ -90,7 +93,6 @@ class ServerClusterOverlayE2ETest {
                 val relayJob = serverScope.launch { cluster.start() }
 
                 // ── Client joins ────────────────────────────────────────────────
-                val clientScope = CoroutineScope(coroutineContext + Job())
                 val clientRoom = SeamRoomFactory.systemClock(
                     loom = clientLoom,
                     scope = clientScope,
@@ -150,7 +152,7 @@ class ServerClusterOverlayE2ETest {
 
                 cluster.close()
                 serverScope.cancel()
-            }
+            } }
         }
 
     @Test
@@ -166,8 +168,8 @@ class ServerClusterOverlayE2ETest {
                 admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), PersonaCache.inMemory(64)),
             )
 
-            coroutineScope {
-                val serverScope = CoroutineScope(coroutineContext + Job())
+            val serverScope = RealThreadTestScope(currentCoroutineContext().withoutJobOrHandler())
+            closingAll(serverScope) { coroutineScope {
 
                 // A caller-owned federated overlay over its own inter-server seams.
                 val coreLoom = InMemoryLoom()
@@ -196,6 +198,6 @@ class ServerClusterOverlayE2ETest {
                 cluster.close()
                 myOverlay.close()
                 serverScope.cancel()
-            }
+            } }
         }
 }
