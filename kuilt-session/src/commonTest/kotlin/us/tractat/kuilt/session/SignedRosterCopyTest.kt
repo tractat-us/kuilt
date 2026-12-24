@@ -154,10 +154,11 @@ class SignedRosterCopyTest {
      * Before the joiner's first `Welcome` there is no host key it has taken, only the challenges it
      * answered, and anyone can sign one for the nonce its Hello sent in the clear. A forger under the
      * host's peer id sends a challenge of its own and then a roster copy its key signed; the real host
-     * then challenges and admits the joiner as usual. The forger's entry must not be taken. The control
-     * is a copy the real host signed that runs ahead of the joiner's own `Welcome`, as a fan-out copy
-     * down the joiner's lane can: it is taken. On the first cut of #4123 the forger's entry was taken
-     * too, checked against the forged challenge before the real one replaced it.
+     * then challenges and admits the joiner as usual. The forger's entry must not stay on the roster:
+     * it is taken on the challenge the joiner answered, and dropped when the real `Welcome` proves
+     * another key. The control is a copy the real host signed that runs ahead of the joiner's own
+     * `Welcome`, as a fan-out copy down the joiner's lane can: it stays. On the first cut of #4123 the
+     * forger's entry stayed too, checked against the forged challenge before the real one replaced it.
      */
     @Test
     fun anEntryPlantedBeforeTheFirstWelcomeUnderAForgedChallengeIsNotTaken() = runTest(timeout = TEST_WEDGE_BACKSTOP) {
@@ -172,8 +173,8 @@ class SignedRosterCopyTest {
         }
         assertAll(
             { assertTrue(s.names(hostId), "rig: the real host admitted the joiner") },
-            { assertTrue(!s.names(mallory), "the planted entry is not taken: ${s.room.roster.value.map { it.id.value }}") },
-            { assertTrue(s.names(carol), "control: the real host's copy that ran ahead of the Welcome is taken") },
+            { assertTrue(!s.names(mallory), "the planted entry does not stay: ${s.room.roster.value.map { it.id.value }}") },
+            { assertTrue(s.names(carol), "control: the real host's copy that ran ahead of the Welcome stays") },
         )
         s.room.leave()
     }
