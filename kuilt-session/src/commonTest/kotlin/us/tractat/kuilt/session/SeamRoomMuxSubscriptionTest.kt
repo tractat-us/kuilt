@@ -15,6 +15,8 @@ import us.tractat.kuilt.core.MuxClientLoom
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Rendezvous
 import us.tractat.kuilt.core.Seam
+import us.tractat.kuilt.identity.Challenge
+import us.tractat.kuilt.identity.test.fakeDidKey
 import us.tractat.kuilt.identity.test.fakeKeyStore
 import us.tractat.kuilt.liveness.HeartbeatConfig
 import us.tractat.kuilt.session.admit.AdmitMessage
@@ -32,11 +34,13 @@ class SeamRoomMuxSubscriptionTest {
         val joiner = PeerId("joiner")
         // The buffered FakeSeam used by SeamRoomDetectorTeardownTest, with the host-intro
         // Welcome shape from JoinerWelcomeGateTest. A Hello is answered at once with the host's
-        // challenge — since v4 the immediate reply (#3211) — and the joiner's proof with the intro.
+        // challenge — since v4 the immediate reply (#3211) — and the joiner's proof with the signed
+        // direct Welcome and the intro, which a joiner takes only after that Welcome (#4429).
         val buffered = FakeSeam(selfId = joiner, initialPeers = setOf(joiner, host))
         var hellos = 0
         var proofs = 0
         var drained = 0
+        var joinerNonce: ByteArray? = null
         val base = object : Seam by buffered {
             override val incoming = buffered.incoming.onEach { drained++ }
             override suspend fun broadcast(payload: ByteArray) {
@@ -44,7 +48,8 @@ class SeamRoomMuxSubscriptionTest {
                 val message = AdmitMessage.decode(payload.copyOfRange(headerSize, payload.size))
                 if (message is AdmitMessage.Hello) {
                     hellos++
-                    val challenge = AdmitMessage.encode(handChallenge(message, joiner, host, TEST_DEVICE_B))
+                    joinerNonce = message.joinerNonce
+                    val challenge = AdmitMessage.encode(handChallenge(message, joiner, host, TEST_DEVICE_B, ROOM))
                     buffered.deliver(host, payload.copyOfRange(0, headerSize) + challenge)
                 }
             }
@@ -52,6 +57,11 @@ class SeamRoomMuxSubscriptionTest {
                 val headerSize = 1 + (payload[0].toInt() and 0xff)
                 if (AdmitMessage.decode(payload.copyOfRange(headerSize, payload.size)) is AdmitMessage.Proof) {
                     proofs++
+                    val direct = AdmitMessage.Welcome(
+                        assignedPeerId = joiner.value, displayName = "Joiner", sessionId = joiner.value,
+                        key = fakeDidKey(0), roomId = ROOM, answers = joinerNonce, membership = "membership-1",
+                    ).signedBy(TEST_DEVICE_B, ROOM, ByteArray(Challenge.NONCE_SIZE) { 7 })
+                    buffered.deliver(host, payload.copyOfRange(0, headerSize) + AdmitMessage.encode(direct))
                     val welcome = AdmitMessage.encode(
                         AdmitMessage.Welcome(
                             assignedPeerId = host.value,
@@ -86,18 +96,23 @@ class SeamRoomMuxSubscriptionTest {
             room.start()
             runCurrent() // Hello and its buffered reply precede the mux's first scheduler turn.
             muxScheduler.runCurrent()
-            runCurrent() // the joiner answers the challenge, and the intro is buffered for the mux
+            runCurrent() // the joiner answers the challenge, and the Welcome and intro are buffered for the mux
             muxScheduler.runCurrent()
             runCurrent()
             assertAll(
                 { assertEquals(1, hellos, "the host received Hello") },
                 { assertEquals(1, proofs, "the joiner answered the immediate challenge") },
-                { assertEquals(2, drained, "the mux drained the challenge and the intro") },
+                { assertEquals(3, drained, "the mux drained the challenge, the Welcome and the intro") },
                 { assertEquals(host, room.hostPeer(), "the joiner must identify its host") },
                 { assertEquals(setOf(host), room.roster.value.map { it.id }.toSet(), "the host must be admitted") },
             )
         } finally {
             room.leave()
         }
+    }
+
+    private companion object {
+        /** The room the host's challenge names, and its Welcome with it. */
+        const val ROOM = "room-1"
     }
 }
