@@ -141,8 +141,6 @@ class WebCryptoPersonaKeyStoreTest {
     internal class Fixture(private val database: String) : PersonaKeyStoreFixture {
         private var armed = false
 
-        private val unreadable = HashSet<PersonaKeyHandle>()
-
         override suspend fun newStore(): DeviceKeyStore = store()
 
         override suspend fun reopen(): DeviceKeyStore {
@@ -179,14 +177,14 @@ class WebCryptoPersonaKeyStoreTest {
         }
 
         /**
-         * Every read of the record that is there fails as an IndexedDB error does, through the store's
-         * own rig: nothing a test can do to a real IndexedDB makes one record fail to read.
+         * Stores a literal `null` as the record, on the real database: it stays listed, and every read
+         * of it gets back `null`, as a browser answers for a record it cannot deserialize, a `CryptoKey`
+         * whose wrapping key is out of reach (#4349). A record with no value gives `undefined`, so the
+         * two stay apart. The other way a browser says it, a throwing `result`, is
+         * [WebCryptoUndeserializableRecordTest]'s.
          */
         override suspend fun makeUnreadable(handle: PersonaKeyHandle) {
-            val key = WebCryptoDeviceKeyStore.PERSONA_KEY_PREFIX + handle.value
-            val stored = idbCall<JsAny?>("reading the record") { onSuccess, onError -> idbGetValue(database, key, onSuccess, onError) }
-            checkNotNull(stored) { "rig: there is no record under $handle to make unreadable" }
-            unreadable += handle
+            nullRecord(database, WebCryptoDeviceKeyStore.PERSONA_KEY_PREFIX + handle.value)
         }
 
         private fun store(): WebCryptoDeviceKeyStore = WebCryptoDeviceKeyStore(
@@ -203,7 +201,6 @@ class WebCryptoPersonaKeyStoreTest {
 
                 override fun settle(deliver: () -> Unit) = deliver()
             },
-            refusesRead = { it in unreadable },
         )
 
         /** A rig armed and never reached by a head write would leave its property green by absence. */
