@@ -5,7 +5,6 @@ package us.tractat.kuilt.cluster
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers // ALLOW-realDispatcher: real OS-thread concurrency probe — the tracker write and the tear-time collapse must run on genuinely different threads or the race under test cannot occur at all.
 import kotlinx.coroutines.Deferred
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.coroutineScope
@@ -15,13 +14,13 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.job
 import kotlinx.coroutines.withTimeoutOrNull
 import us.tractat.kuilt.core.CloseReason
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.SeamState
 import us.tractat.kuilt.core.Swatch
+import us.tractat.kuilt.test.RealThreadTestScope
 import us.tractat.kuilt.test.assertAll
 import us.tractat.kuilt.test.runConcurrencyStress
 import java.util.concurrent.CopyOnWriteArrayList
@@ -82,7 +81,7 @@ class ManagedSeamRosterCollapseConcurrencyTest {
         val relayHot = AtomicInteger()
         val churnRounds = AtomicLong()
         repeat(CLOSE_ITERATIONS) { iter ->
-            val relayScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+            val relayScope = RealThreadTestScope(Dispatchers.Default)
             val managed = ManagedSeam(scope = relayScope, selfId = stableId)
             val backing = ChurningBackingSeam(BACKING_SELF, initialRemotes())
             managed.swap(backing)
@@ -106,7 +105,8 @@ class ManagedSeamRosterCollapseConcurrencyTest {
             // join a read here would be sampling a value that is still moving — and this arm's claim
             // is that the surviving value is PERMANENT, not that it was briefly wrong.
             stage.at("iter=$iter quiesce") { "iter=$iter managed=${managed.peers.value.size}" }
-            relayScope.coroutineContext.job.cancelAndJoin()
+            relayScope.job.cancelAndJoin()
+            relayScope.assertNoneEscaped()
 
             val settled = managed.peers.value
             if (settled != setOf(stableId)) {
@@ -119,12 +119,13 @@ class ManagedSeamRosterCollapseConcurrencyTest {
         // "close still collapses" and "the roster it collapsed from was genuinely populated" are two
         // claims about one teardown, and asserting them on two seams would leave open the case where
         // each holds only on its own.
-        val unracedScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val unracedScope = RealThreadTestScope(Dispatchers.Default)
         val unraced = ManagedSeam(scope = unracedScope, selfId = stableId)
         unraced.swap(ChurningBackingSeam(BACKING_SELF, initialRemotes()))
         val unracedRosterBeforeClose = unraced.peers.value
         unraced.close(CloseReason.Normal)
-        unracedScope.coroutineContext.job.cancelAndJoin()
+        unracedScope.job.cancelAndJoin()
+        unracedScope.assertNoneEscaped()
 
         assertAll(
             {
@@ -219,7 +220,7 @@ class ManagedSeamRosterCollapseConcurrencyTest {
         val relayHot = AtomicInteger()
         val churnRounds = AtomicLong()
         repeat(SWAP_ITERATIONS) { iter ->
-            val relayScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+            val relayScope = RealThreadTestScope(Dispatchers.Default)
             val managed = ManagedSeam(scope = relayScope, selfId = stableId)
             val outgoing = ChurningBackingSeam(BACKING_SELF, initialRemotes())
             val incoming = ChurningBackingSeam(INCOMING_SELF, setOf(INCOMING_REMOTE))
@@ -256,7 +257,8 @@ class ManagedSeamRosterCollapseConcurrencyTest {
                 churnRounds.addAndGet(churner.await().toLong())
 
                 stage.at("iter=$iter quiesce") { "iter=$iter managed=${managed.peers.value.size}" }
-                relayScope.coroutineContext.job.cancelAndJoin()
+                relayScope.job.cancelAndJoin()
+            relayScope.assertNoneEscaped()
 
                 offending?.let {
                     regressions += "iter=$iter live view named the old endpoint after the swap " +
