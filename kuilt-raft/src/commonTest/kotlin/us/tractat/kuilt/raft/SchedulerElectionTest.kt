@@ -45,6 +45,7 @@ private fun schedulerSim(scheduler: TestCoroutineScheduler, n: Int = 3): RaftSim
         scope = testScope,
         nodeScope = testScope.backgroundScope,
         nodeFactory = { id, transport, storage, nodeScope ->
+            // Safe (#4423): nodeScope is the TestScope's backgroundScope, so its handler comes too and a throw fails this test.
             CoroutineScope(nodeScope.coroutineContext + Job())
                 .raftNode(clusterConfig, transport, storage, raftCfg)
         },

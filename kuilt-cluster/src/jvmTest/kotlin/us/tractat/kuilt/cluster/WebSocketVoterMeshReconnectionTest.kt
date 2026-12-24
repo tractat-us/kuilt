@@ -22,6 +22,7 @@ import us.tractat.kuilt.core.SeamState
 import us.tractat.kuilt.raft.Committed
 import us.tractat.kuilt.raft.NodeId
 import us.tractat.kuilt.raft.RaftConfig
+import us.tractat.kuilt.test.RealThreadTestScope
 import us.tractat.kuilt.websocket.KtorConnectionSource
 import java.net.InetAddress
 import java.net.ServerSocket
@@ -120,7 +121,7 @@ class WebSocketVoterMeshReconnectionTest {
     private var httpClient: HttpClient? = null
     private var proxy: SeverableTcpProxy? = null
     private var voterMesh: VoterMesh? = null
-    private var hostScope: CoroutineScope? = null
+    private var hostScope: RealThreadTestScope? = null
 
     @Test
     fun aDroppedEdgeHealsAndRaftCommitsAcrossIt() = runMeshTest {
@@ -231,6 +232,7 @@ class WebSocketVoterMeshReconnectionTest {
     private fun runMeshTest(body: suspend CoroutineScope.() -> Unit): Unit = runBlocking {
         try {
             body()
+            hostScope?.assertNoneEscaped()
         } finally {
             voterMesh?.let { mesh ->
                 // close() now cancels the mesh scope AND gracefully closes the owned seams (their live
@@ -292,7 +294,7 @@ class WebSocketVoterMeshReconnectionTest {
         // its lifecycle scope from the receiver's context, so cancelling this (or VoterMesh.close())
         // stops the pumps/supervisors/nodes. Detached from runBlocking (own root Job) so runBlocking
         // does not wait on the long-lived mesh; teardown cancels it explicitly.
-        val scope = CoroutineScope(dispatcher + Job()).also { hostScope = it }
+        val scope = RealThreadTestScope(dispatcher).also { hostScope = it }
         return scope.voterMeshOverWebSockets(
             voters = voters,
             httpClient = client,

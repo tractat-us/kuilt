@@ -209,6 +209,7 @@ class DiscoveryRosterSourceIsolationTest {
     fun cancellingTheScopeStillEndsTheFold() = runTest(timeout = TEST_WEDGE_BACKSTOP) {
         val mdns = MutableSharedFlow<Signal<Tag>>(extraBufferCapacity = 16)
         val failures = mutableListOf<Pair<PeerDiscoverySource, Throwable>>()
+        // Safe (#4423): built from backgroundScope, so it keeps the TestScope's handler and a throw fails this test.
         val foldScope = CoroutineScope(backgroundScope.coroutineContext + Job())
         val roster = discoveryRoster(
             listOf(DrivableSource(DiscoveryKind.Mdns, discoveries = mdns.drivenFeed())),

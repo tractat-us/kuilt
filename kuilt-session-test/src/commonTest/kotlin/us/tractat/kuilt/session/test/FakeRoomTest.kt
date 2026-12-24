@@ -959,6 +959,7 @@ class FakeRoomTest {
         val frames = room.incomingFrom(alice)
         val steps = StepDispatcher()
         val delivered = mutableListOf<String>()
+        // Safe (#4423): it runs only when the test steps its dispatcher, so a throw lands while this test runs and fails it.
         val first = CoroutineScope(steps + Job()).launch { frames.collect { delivered += it.payload.decodeToString() } }
         steps.drain() // started, parked waiting for a frame
 

@@ -9,7 +9,6 @@ import io.ktor.server.netty.Netty
 import io.ktor.server.netty.NettyApplicationEngine
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelChildren
@@ -17,6 +16,7 @@ import kotlinx.coroutines.withTimeout
 import org.junit.Assume.assumeTrue
 import us.tractat.kuilt.raft.NodeId
 import us.tractat.kuilt.raft.RaftConfig
+import us.tractat.kuilt.test.RealThreadTestScope
 import us.tractat.kuilt.websocket.KtorConnectionSource
 import kotlin.coroutines.ContinuationInterceptor
 import kotlin.coroutines.coroutineContext
@@ -80,7 +80,7 @@ class WebSocketVoterMeshFormationTimeoutTest {
 
     private var server: EmbeddedServer<NettyApplicationEngine, NettyApplicationEngine.Configuration>? = null
     private var httpClient: HttpClient? = null
-    private var hostScope: CoroutineScope? = null
+    private var hostScope: RealThreadTestScope? = null
 
     /**
      * Self-skip unless `-Pcluster.realsocket.tests=true` was forwarded to the test JVM (see the build
@@ -127,7 +127,7 @@ class WebSocketVoterMeshFormationTimeoutTest {
             WebSocketVoter(higher, higherSource, "ws://127.0.0.1:$port/higher"),
         )
 
-        val scope = CoroutineScope(dispatcher + Job()).also { hostScope = it }
+        val scope = RealThreadTestScope(dispatcher).also { hostScope = it }
 
         // Formation must throw the FORMATION TIMEOUT — the caller gets no VoterMesh handle back. Any
         // other throwable means the dial lost its race with the box and formation never got far enough
@@ -182,6 +182,7 @@ class WebSocketVoterMeshFormationTimeoutTest {
     private fun runMeshTest(body: suspend CoroutineScope.() -> Unit): Unit = kotlinx.coroutines.runBlocking {
         try {
             body()
+            hostScope?.assertNoneEscaped()
         } finally {
             hostScope?.cancel()
             httpClient?.close()

@@ -171,6 +171,7 @@ class GmsNearbyApiScopeTest {
             registry = registryOver(PeerId("self"), emptyMap()),
             api = seamApi,
             weavePeers = MutableStateFlow(emptySet()),
+            // Safe (#4423): built from backgroundScope, so it keeps the TestScope's handler and a throw fails this test.
             scope = CoroutineScope(backgroundScope.coroutineContext + Job()),
             msgIdCounter = MsgIdCounter(),
         )

@@ -48,6 +48,7 @@ class RaftEngineFieldInitOrderTest {
                 if (npe != null) firstNpe.compareAndSet(null, npe)
             }
             val network = InMemoryRaftNetwork()
+            // Safe (#4423): its own handler takes every throw.
             val scope = CoroutineScope(Dispatchers.Default + Job() + handler)
             RaftEngine(
                 cluster,
