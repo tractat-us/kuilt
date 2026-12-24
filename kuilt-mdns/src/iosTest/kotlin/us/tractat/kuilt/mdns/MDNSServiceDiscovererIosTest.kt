@@ -4,9 +4,7 @@
 package us.tractat.kuilt.mdns
 
 import kotlinx.cinterop.ExperimentalForeignApi
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers // ALLOW-realDispatcher: real-time mDNS flow integration test on iOS — Dispatchers.Default needed because NSNetServiceBrowser requires the main run-loop (not virtual time)
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import platform.CoreFoundation.CFRunLoopRunInMode
@@ -21,6 +19,7 @@ import platform.Foundation.NSUTF8StringEncoding
 import platform.Foundation.dataUsingEncoding
 import platform.darwin.NSObject
 import us.tractat.kuilt.core.PeerId
+import us.tractat.kuilt.test.RealThreadTestScope
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertTrue
@@ -66,7 +65,7 @@ import kotlin.time.TimeSource
  * would have timed out and failed.
  */
 class MDNSServiceDiscovererIosTest {
-    private val testScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val testScope = RealThreadTestScope(Dispatchers.Default)
     private var advertisedService: NSNetService? = null
 
     @AfterTest
@@ -114,6 +113,7 @@ class MDNSServiceDiscovererIosTest {
             ad.port == TEST_PORT,
             "Emitted advertisement port ${ad.port} must match advertised port $TEST_PORT",
         )
+        testScope.assertNoneEscaped()
     }
 
     // ── Helpers ───────────────────────────────────────────────────────────────
