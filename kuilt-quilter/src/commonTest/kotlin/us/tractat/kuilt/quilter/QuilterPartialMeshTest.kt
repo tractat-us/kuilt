@@ -17,6 +17,7 @@ import us.tractat.kuilt.core.PeerNotConnected
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.runCatchingCancellable
 import us.tractat.kuilt.crdt.GSet
+import us.tractat.kuilt.gossip.GossipSeam
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import us.tractat.kuilt.test.assertAll
 import us.tractat.kuilt.test.fabric.GossipMesh
@@ -187,16 +188,17 @@ class QuilterPartialMeshTest {
         assertNotNull(firstHeal, "w1 reaches device 3 by anti-entropy")
 
         lobby.write(0, "w2")
-        runCurrent()
         val wroteAt = testScheduler.currentTime
+        val relayed = lobby.timeUntil(GossipSeam.DEFAULT_REORDER_GRACE) { "w2" in lobby.state(2) }
+        assertNotNull(relayed, "the relay carries w2 to device 2 within the first-sight reorder grace")
         assertAll(
-            { assertTrue("w2" in lobby.state(2), "the relay carried w2 to device 2") },
             { assertFalse("w2" in lobby.state(3), "device 3 holds w2 behind the gap instead of applying it") },
             { assertTrue(PeerId("device-0") in far.failedResendsTo, "device 3's resend to device 0 failed: ${far.failures}") },
         )
-        val elapsed = lobby.timeUntil(config.antiEntropyInterval * ROUNDS_PER_HOP) { "w2" in lobby.state(3) }
+        val held = lobby.timeUntil(config.antiEntropyInterval * ROUNDS_PER_HOP) { "w2" in lobby.state(3) }
+        val elapsed = held?.let { it + relayed }
 
-        println("#4389 gap interval=${config.antiEntropyInterval}: first heal ${firstHeal}ms, held delta ${elapsed}ms; failures=${far.failures}")
+        println("#4389 gap interval=${config.antiEntropyInterval}: first heal ${firstHeal}ms, relayed ${relayed}ms, held delta ${elapsed}ms; failures=${far.failures}")
         assertNotNull(elapsed, "the held delta lands within $ROUNDS_PER_HOP rounds")
         assertTrue(
             elapsed >= lobby.nextRoundAfter(wroteAt) - wroteAt,
