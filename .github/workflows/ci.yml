@@ -448,6 +448,10 @@ jobs:
             kill "$JSTACK_PID" 2>/dev/null || true
           fi
 
+      - name: Drop test temp folders before upload (#4347)
+        if: always()
+        run: find . -type d -name java.io.tmpdir -path '*/build/tmp/*' -prune -exec rm -rf {} +
+
       - name: Upload test reports
         if: always()
         uses: actions/upload-artifact@v7
@@ -584,6 +588,10 @@ jobs:
             >> build/jstack-dumps/oom-evidence.txt
           echo "=== memory at failure ===" >> build/jstack-dumps/oom-evidence.txt
           free -h >> build/jstack-dumps/oom-evidence.txt
+
+      - name: Drop test temp folders before upload (#4347)
+        if: always()
+        run: find . -type d -name java.io.tmpdir -path '*/build/tmp/*' -prune -exec rm -rf {} +
 
       - name: Upload test reports
         if: always()

@@ -125,7 +125,8 @@ androidComponents {
 // The folder is an absolute path, so it travels through an argument provider whose only property is
 // `@Internal`: as a `systemProperty` or `jvmArgs` entry it would be an `@Input`, and two checkouts
 // would stop sharing the test task's build cache entry. It is a subfolder of `temporaryDir` so the
-// emptying cannot touch anything Gradle itself puts there.
+// emptying cannot touch anything Gradle itself puts there. CI deletes these folders before it uploads
+// test reports, because a test leaves a symlink loop in its temp folder that a `**` glob cannot walk.
 class TestTmpDirArgument(@get:Internal val dir: File) : CommandLineArgumentProvider {
     override fun asArguments(): Iterable<String> = listOf("-Djava.io.tmpdir=${dir.absolutePath}")
 }
