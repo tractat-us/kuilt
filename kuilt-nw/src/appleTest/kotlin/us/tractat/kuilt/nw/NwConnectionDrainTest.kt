@@ -109,7 +109,7 @@ class NwConnectionDrainTest {
         // Await the drain with a HARD real-time ceiling. Poll both registries until each hits 0; if
         // the ceiling trips, fail LOUD with the last counts — a leak is a drain that never completes,
         // and must fail fast rather than spin. (Catch the withTimeout boundary's own
-        // TimeoutCancellationException to convert it to a legible assertion — mirrors NwLoom.weave.)
+        // TimeoutCancellationException to convert it to a legible assertion.)
         try {
             withTimeout(DRAIN_CEILING) {
                 while (hostApi.liveConnectionCount() != 0 || joinerApi.liveConnectionCount() != 0) {
