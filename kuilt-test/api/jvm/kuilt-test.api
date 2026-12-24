@@ -304,12 +304,15 @@ public final class us/tractat/kuilt/test/RealThreadTestScope : java/lang/AutoClo
 	public fun <init> (Lkotlin/coroutines/CoroutineContext;)V
 	public final fun assertNoneEscaped ()V
 	public fun close ()V
+	public final fun closeAfter (Ljava/lang/Throwable;)V
 	public fun getCoroutineContext ()Lkotlin/coroutines/CoroutineContext;
 	public final fun getEscaped ()Ljava/util/List;
 	public final fun getJob ()Lkotlinx/coroutines/Job;
 }
 
 public final class us/tractat/kuilt/test/RealThreadTestScopeKt {
+	public static final fun closingAll ([Lus/tractat/kuilt/test/RealThreadTestScope;Lkotlin/jvm/functions/Function0;)Ljava/lang/Object;
+	public static final fun escapeError (Ljava/util/List;)Ljava/lang/AssertionError;
 	public static final fun withoutJobOrHandler (Lkotlin/coroutines/CoroutineContext;)Lkotlin/coroutines/CoroutineContext;
 }
 

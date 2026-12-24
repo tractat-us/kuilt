@@ -37,7 +37,8 @@ import kotlin.coroutines.CoroutineContext
  * reads it with [assertNoneEscaped], or [close] asserts it when the test ends. `use` is the right
  * shape for that: a body that fails keeps its own failure, and the escapes ride on it as suppressed.
  * A hand-written `finally { scope.close() }` would replace the body's failure with this one, so a
- * test with a `finally` cancels the scope there and calls [assertNoneEscaped] in its own assertions.
+ * test with a `finally` calls [closeAfter] there, or runs its body in [closingAll], which does the
+ * same for several scopes at once.
  *
  * A throw that lands after the last check is still kept, so it still cannot fail another test. Only
  * this test's report misses it.
@@ -71,12 +72,7 @@ public class RealThreadTestScope(context: CoroutineContext) : CoroutineScope, Au
      * rest are suppressed on it.
      */
     public fun assertNoneEscaped() {
-        val failures = escaped
-        if (failures.isEmpty()) return
-        throw AssertionError(
-            "${failures.size} coroutine(s) on the test's own threads threw, and nothing else saw it: $failures",
-            failures.first(),
-        ).also { error -> failures.drop(1).forEach(error::addSuppressed) }
+        escapeError(escaped)?.let { throw it }
     }
 
     /** Cancels the scope, without waiting for it, and then [assertNoneEscaped]. */
@@ -84,6 +80,46 @@ public class RealThreadTestScope(context: CoroutineContext) : CoroutineScope, Au
         job.cancel()
         assertNoneEscaped()
     }
+
+    /**
+     * Cancels the scope, without waiting for it, after a body that ended with [failure], or that
+     * returned when it is null. After a body that returned this is [close]. After one that failed it
+     * throws nothing, and the escapes ride on [failure] as suppressed, so a `finally` can call it
+     * without hiding the body's own failure.
+     */
+    public fun closeAfter(failure: Throwable?) {
+        job.cancel()
+        if (failure == null) assertNoneEscaped() else escapeError(escaped)?.let(failure::addSuppressed)
+    }
+}
+
+/**
+ * Runs [block], then cancels every one of [scopes] and reports what their coroutines threw. All are
+ * cancelled before any is checked, so one scope's throw cannot leave another running. When [block]
+ * returns, the escapes are this call's failure. When it fails, its own failure is what the test
+ * reports, and the escapes ride on it as suppressed, as with `use`. A timeout is a failure too, so a
+ * test that times out because a coroutine on a scope threw reports that throw with it.
+ */
+public inline fun <R> closingAll(vararg scopes: RealThreadTestScope, block: () -> R): R {
+    val result = try {
+        block()
+    } catch (failure: Throwable) {
+        scopes.forEach { it.job.cancel() }
+        scopes.forEach { it.closeAfter(failure) }
+        throw failure
+    }
+    scopes.forEach { it.job.cancel() }
+    escapeError(scopes.flatMap { it.escaped })?.let { throw it }
+    return result
+}
+
+/** The error that reports [failures], or null when there are none: the first is its cause, the rest suppressed. */
+@PublishedApi
+internal fun escapeError(failures: List<Throwable>): AssertionError? = failures.firstOrNull()?.let { first ->
+    AssertionError(
+        "${failures.size} coroutine(s) on the test's own threads threw, and nothing else saw it: $failures",
+        first,
+    ).also { error -> failures.drop(1).forEach(error::addSuppressed) }
 }
 
 /**

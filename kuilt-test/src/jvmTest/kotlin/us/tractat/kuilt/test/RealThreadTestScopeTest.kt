@@ -19,6 +19,7 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
 import kotlin.test.assertNull
 import kotlin.test.assertSame
+import kotlin.test.assertTrue
 
 /**
  * A throw on a test's own pool fails that test and leaves the next `runTest` in the JVM alone.
@@ -126,6 +127,65 @@ class RealThreadTestScopeTest {
         assertAll(
             { assertFailsWith<IllegalArgumentException> { RealThreadTestScope(pool + Job()) } },
             { assertFailsWith<IllegalArgumentException> { RealThreadTestScope(pool + CoroutineExceptionHandler { _, _ -> }) } },
+        )
+    }
+
+    @Test
+    fun closingAllCancelsEveryScopeAndFailsWithEveryEscapeWhenTheBodyReturns() = onAPool { pool ->
+        runTest { }
+        val first = IllegalStateException("first scope")
+        val second = IllegalArgumentException("second scope")
+        val a = RealThreadTestScope(pool)
+        val b = RealThreadTestScope(pool)
+        val thrown = thrownBy {
+            closingAll(a, b) {
+                runBlocking {
+                    a.launch { throw first }.join()
+                    b.launch { throw second }.join()
+                }
+            }
+        }
+        val next = nextRunTest()
+        assertAll(
+            { assertIs<AssertionError>(thrown, "the body returned, so the escapes are the failure") },
+            { assertSame(first, thrown?.cause, "the first is the cause") },
+            { assertEquals(listOf<Throwable>(second), thrown?.suppressedExceptions, "the other scope's rides on it") },
+            { assertTrue(a.job.isCancelled && b.job.isCancelled, "both scopes were cancelled") },
+            { assertNull(next, "and the next runTest saw nothing") },
+        )
+    }
+
+    @Test
+    fun closingAllKeepsTheBodysFailureWithEachScopesEscapesSuppressedOnIt() = onAPool { pool ->
+        val boom = IllegalStateException("thrown on the test's own thread")
+        val body = AssertionError("the body's own failure")
+        val a = RealThreadTestScope(pool)
+        val quiet = RealThreadTestScope(pool)
+        val thrown = thrownBy {
+            closingAll(a, quiet) {
+                runBlocking { a.launch { throw boom }.join() }
+                throw body
+            }
+        }
+        assertAll(
+            { assertSame(body, thrown, "the body's failure is what the test reports") },
+            { assertSame(boom, thrown?.suppressedExceptions?.singleOrNull()?.cause, "with the escape on it, once") },
+            { assertTrue(a.job.isCancelled && quiet.job.isCancelled, "both scopes were cancelled") },
+        )
+    }
+
+    @Test
+    fun closeAfterAFailureThrowsNothingAndPutsTheEscapesOnIt() = onAPool { pool ->
+        val boom = IllegalStateException("thrown on the test's own thread")
+        val body = AssertionError("the body's own failure")
+        val scope = RealThreadTestScope(pool)
+        runBlocking { scope.launch { throw boom }.join() }
+        val thrown = thrownBy { scope.closeAfter(body) }
+        assertAll(
+            { assertNull(thrown, "closeAfter a failure throws nothing") },
+            { assertSame(boom, body.suppressedExceptions.singleOrNull()?.cause, "the escape rides on the body's failure") },
+            { assertTrue(scope.job.isCancelled, "the scope was cancelled") },
+            { assertIs<AssertionError>(thrownBy { scope.closeAfter(null) }, "closeAfter a body that returned is close") },
         )
     }
 
