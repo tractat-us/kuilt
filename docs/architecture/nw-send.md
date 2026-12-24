@@ -6,8 +6,9 @@ carry on without it, and the room should notice it is gone. Today, a desktop or 
 for that phone instead, and so does everyone it was sending to. An iPhone sender keeps filling its own
 memory. This page says how a seam over `:kuilt-nw` sends, and proposes what it should do instead (#4368).
 
-`:kuilt-nw` is the seam (`NwSeam`). It sits on one of two bindings: `SocketNwApi` in `:kuilt-nw-sockets`
-(the JVM and Android) and `RealNwApi` (Apple's Network.framework).
+`:kuilt-nw` is the seam (`NwSeam`). It sits on one of three bindings: `SocketNwApi` in `:kuilt-nw-sockets`
+(the JVM and Android), `RealNwApi` (Apple's Network.framework), and `BridgeNwApi`, which is the JVM's
+`appleNwLoom` on a Mac, calling `RealNwApi` inside `libkuilt.dylib` over JNA.
 
 ## Invariants
 
@@ -32,6 +33,13 @@ queue of its own, and neither has a timer for a send.
 - `RealNwApi.send` hands the bytes to `nw_connection_send` and returns at once. It uses the completion
   only to close the link on an error. `NwApi.send`'s contract allows this: "this method does not wait for
   the transport's completion".
+- `BridgeNwApi.send` calls the dylib's `nw_send` over JNA inside `withContext(Dispatchers.Default)`, and the
+  export runs `runBlocking { runtime.send(...) }`. It blocks a thread only for as long as `RealNwApi.send`
+  takes, which today is no time.
+
+**A sender is paced by its slowest reader.** Because every `send` it makes waits on the socket binding, a
+sender can go no faster than the slowest peer it broadcasts to. That is what holds it up when a peer
+stops. It is also what keeps a fast sender from burying a slow but healthy one.
 
 **Nothing gives up on a peer that has stopped reading.** The seam's two timers cover other cases. The
 `PathLost` grace (`wovenPathGrace`, 10 s) covers a path this device lost, and `drainBound` (2 s) covers a
@@ -56,97 +64,166 @@ stops reading its socket. The evidence and the probes are in the comments on #43
 
 ## Future
 
-### #4368: one stalled peer holds up only itself, and only for so long (proposed, not decided)
+### #4368: a stalled peer holds up the others only for a while, and then it is let go (proposed, not decided)
 
-The design below is the recommendation. The questions Iain has to answer are in § Open. The rejected
-options are listed in § Settled, so that merging this decides them.
+What is decided by merging this, and what Iain still has to choose, are kept apart. The parts every option
+below shares come first. The choice that matters most, how a sender is paced, comes after them. § Open
+lists the questions.
 
-**Each peer's link gets its own outbound queue and its own writer.** The writer is a coroutine, and it is
-the only caller of `NwApi.send` on its link. `broadcast` and `sendTo` add the frame to the queue of each
-peer they send to, and return. So "accepted by the local transport", in `Seam`'s contract, means "in this
-seam's queue for that peer". This is option (b) of
+**Shared by every option: each link gets its own outbound queue and its own writer.** The writer is a
+coroutine, and it is the only caller of `NwApi.send` on its link. `broadcast` and `sendTo` put the frame on
+the queue of each peer they send to. "Accepted by the local transport", in `Seam`'s contract, then means
+"in this seam's queue for that peer". This is the per-link pump of option (b) in
 [`fabric-delivery-backpressure-design.md`](../fabric-delivery-backpressure-design.md#deadlock-the-trap-and-the-escape),
-the per-link outbound pump, which that design proposed for in-memory fabrics. `LinkSeam` already runs one
-for its single link. A stalled peer now holds only its own queue.
+which that design proposed for in-memory fabrics, and which `LinkSeam` runs for its one link. What a full
+queue does is the pacing choice below, and it is not (b)'s plain `SUSPEND`.
 
-**The queue is limited in bytes, and a full queue closes the link.** If adding a frame would take a peer's
-queue past `maxQueuedBytes`, the seam closes that link by the path it uses for a failed send
-(`removeByConn`). The peer leaves `peers`, and a last remote re-forms the seam to `Weaving`. `broadcast`
-still does not throw. `sendTo` throws an ordinary exception for the frame it could not queue, never a
-cancellation. An empty queue always takes one frame, so a payload as large as `maxPayloadBytes` never
-closes a healthy link. No frame is dropped while its link stays open. Frames are lost only when the link
-closes, and `peers` shows that.
+- **The writer hands the binding at most 64 KiB at a time.** `NwApi.send` carries raw bytes, and framing is
+  the seam's, so a 16 MiB frame goes out as 256 writes. Each one that returns is progress the seam can see,
+  even inside one large frame.
+- **A link is given up by disconnecting it first, then forgetting it.** `removeByConn` alone only takes a
+  link out of the seam's maps, since the failed send it serves means the binding has already let the link
+  go. A stalled link is still alive in its binding. Forgotten without a disconnect, its socket would leak,
+  its writer would stay parked in `send` for ever, the far end would never hear a close, and `NwLoom` would
+  redial beside it. So it follows `onGraceExpired`: `api.disconnect`, then `removeByConn`. That applies to a
+  stall and, under option B below, to a full queue. A disconnect also ends a `send` in flight: the socket
+  binding closes the socket under it, and Network.framework fails its pending sends with `ECANCELED`.
+- **Every binding's `send` waits until the transport has taken the bytes.** `RealNwApi.send` would wait for
+  `nw_connection_send`'s completion, which the table above shows is a real backpressure signal. Without it
+  an Apple writer never waits, its queue never fills and Network.framework's buffer grows instead.
+  `NwApi.send`'s KDoc changes: "does not wait for the transport's completion" becomes "waits until the
+  transport has taken the bytes, which is not the same as delivered".
+- **The bridge must not hold a thread while it waits.** Once `RealNwApi.send` waits, each stalled link would
+  block one of `BridgeNwApi`'s `Default` threads for up to the stall bound. A room with as many stalled links
+  as the machine has cores would stop every coroutine on `Default`, and `NwNativeRuntime.release` would
+  wait for each blocked call before destroying the runtime. So the dylib gets a send that reports its
+  completion through a callback, as it already reports bytes and closes, and `BridgeNwApi.send` suspends on
+  that. Moving the bridge's sends to `Dispatchers.IO` would be a stopgap, and it would still block threads.
+- **A dedup loser's queue moves to the winner.** When dedup retires a link, the frames still waiting in its
+  queue move to the front of the winner's queue. Only the 64 KiB write in flight finishes on the loser,
+  followed by its goodbye. The far end then reads the loser's frames up to some frame, and the winner's from
+  the next one on, which is the order its ordering hold expects. Without the move, a loser's tail could be a
+  whole queue: 4 MiB of 1 KiB frames is about 4 096 frames. The receiver's hold buffers 256 frames and then
+  lets them out of order, and that breaks order between healthy peers at exactly the join burst #2425 was
+  about. `drainBound` (2 s) assumes a tail a few frames long, so on a link slower than about 2 MB/s it would
+  cut the loser off with frames still queued, and they would be lost.
+- **A stalled peer is kept out for a while before it may come back.** After A lets C go, `NwLoom` redials
+  after 250 ms (`INITIAL_REDIAL_BACKOFF`). C's seam writes its hello from the loop that hears a link open,
+  whether or not its own reader is moving, so A would publish C again. Its queue fills, the link stalls and
+  is closed, and the cycle repeats. `peers` would flap once per stall bound, at a TLS handshake and up to a
+  queue of memory each time, and the room would never see C as gone. This was read in the code, not run.
+  The proposal is a **quarantine**: after A closes a link to C for a stall, A disconnects any link that
+  resolves to C for a back-off. The back-off starts at the stall bound and doubles on each repeat, to a
+  ceiling. No wire change is needed. A C that has resumed reading waits out the rest of its back-off. § Open
+  asks whether a stronger answer is wanted.
 
-**A stall timer in the seam closes a link whose writer has been stuck for `stallBound`.** It closes the
-link the same way. It covers a stalled peer that the app sends to too slowly to fill its queue. It lives in
-the seam for the reason the `PathLost` grace does. The seam owns the injected scope, so the timer runs on
-virtual time over `FakeNwApi`, and one timer serves both bindings.
+**The choice: how a sender is paced.** Today a sender is paced by its slowest reader, and the queues change
+that. A sender that never waits fills a slow but healthy link's queue, and a full queue must then either
+wait or end the link. Two `sendTo`s of 16 MiB in a row to a healthy phone would do it. So would 16 KiB
+broadcasts at 1 000 a second to a reader taking 5 MB/s: a 4 MiB queue fills in about 0.4 s, and then the
+link closes, the peer redials, and it happens again. Three options:
 
-**`NwApi.send` returns once the transport has taken the bytes, on both bindings.** `RealNwApi.send` would
-wait for `nw_connection_send`'s completion, which the evidence above shows is a real backpressure signal.
-Without that, an Apple writer never stalls, its queue never fills, and Network.framework's buffer keeps
-growing. This changes `NwApi.send`'s KDoc: "does not wait for the transport's completion" becomes "waits
-until the transport has taken the bytes, which is not the same as delivered".
+- **A. Pace on progress (recommended).** The queue is limited in bytes (`maxQueuedBytes`). A sender whose
+  frame does not fit waits for room, which is pacing as today, but only while that link is moving. A link
+  whose writer has had no write return for `stallBound` is disconnected. Progress is counted in writes,
+  not queue depth, so a slow link that moves is never closed. A link would have to move less than 64 KiB in
+  `stallBound` to be called stalled: about 6.5 KB/s at 10 s.
+  - For: a slow but healthy peer is never cut off, memory is limited, and a stalled peer holds others up
+    for at most `stallBound`, once. With the quarantine it does not come back to do it again.
+  - Against: a stalled peer still holds a broadcast for up to `stallBound`, and B gets nothing new from A in
+    that time. With concurrent writers, a broadcast waits for its slowest moving peer, not for the sum of
+    them all.
+- **B. Never wait, and close a full link.** `broadcast` and `sendTo` return once the frame is queued. A
+  frame that does not fit disconnects the link, and `sendTo` then throws an ordinary exception, never a
+  cancellation. The stall timer stays, for a peer the app sends to too slowly to fill its queue.
+  - For: a stalled peer never holds anyone, not even for a moment.
+  - Against: the sender is never paced. A fast sender closes healthy links, as above, and `peers` flaps for
+    a reason that is the sender's own. Every app would have to pace itself against a limit it cannot see.
+- **C. Keep today's sends one after another, and add only the stall timer.** `sendOn` would disconnect a
+  link whose `send` has not returned for `stallBound`.
+  - For: the smallest change, and pacing is as it is today.
+  - Against: every stall still holds every peer after it in the registry for up to `stallBound`, and which
+    peers those are changes from run to run. A broadcast takes the sum of its peers' times, not the longest.
+    A caller's time limit still leaves frames queued in the binding until the timer fires. That shortens
+    (b) of #4368 to `stallBound`, but does not remove it.
 
-What follows from these four:
+**What else follows, under A**
 
-- **No send of a caller's is ever left queued in a binding after its caller was cancelled.** A
-  `broadcast` or `sendTo` waits on no peer, so a time limit has nothing to cut short, and a link never has
-  two sends in flight. That leaves (b) of #4368, the pile-up, with no way in.
-- **Hello first and goodbye last carry over.** The writer takes frames in queue order, so the hello goes
-  first. The goodbye is queued last when a link retires. A link closed for a stall is disconnected without
-  one, since its peer is not reading.
+- **Memory.** For each peer, the queue holds at most `maxQueuedBytes`, or else one frame of up to
+  `maxPayloadBytes` (16 MiB) when that frame is all it holds. On top of that come the write in flight
+  and the kernel's buffers, which were under 1 MiB in every measurement above. A broadcast's frame is one
+  array shared by every queue, so broadcasts cost what the fullest queue holds, not the sum of the queues.
+  `sendTo` frames are each the caller's own, so those add up over the peers. Under B the same limits hold.
+  Under C the binding holds what it holds today.
+- **A frame larger than `maxQueuedBytes`** goes onto a queue only when the queue is empty, and otherwise
+  waits for it to empty. So a `maxPayloadBytes` payload is carried to a healthy peer, at the pace of that
+  peer.
+- **No caller's send is left in a binding after the caller was cancelled.** A caller waits only for room in
+  a queue, so cancelling it leaves its frame either queued or not sent, and a link never has two sends in
+  flight. (b) of #4368 has no way in. A broadcast cancelled partway through still reaches only some of the
+  peers, as it does today.
+- **Hello first and goodbye last carry over.** The writer takes frames in queue order. The goodbye is
+  queued last when a link retires. A link closed for a stall is disconnected without one, since its peer is
+  not reading.
 - **`flush` stays honest.** `NwSeam` does not override `flush` today, so it reports `Unsupported`. With a
   queue it must not report `Drained` until the queue has drained. `LinkSeam`'s barrier is the pattern.
-- **The other fabrics.** `MeshSeam` (WebSocket, TCP) also sends to one link after another, so a
-  `Connection` whose send waits would hold up its broadcasts the same way. A `MeshConformanceSuite`
-  property, "a peer that stops reading does not hold up a broadcast to the others", would cover every
-  mesh. That is a follow-up issue, not this change.
+- **The other fabrics.** `MeshSeam`, which the full-mesh looms build (`webSocketMeshLoomJoin` among them),
+  also sends to one link after another. A `Connection` whose send waits would hold its broadcasts up the
+  same way. A `MeshConformanceSuite` property, "a peer that stops reading does not hold up a broadcast to the
+  others", would cover every mesh, and is a follow-up issue rather than this change. The 2-peer looms,
+  such as `TcpLoom`'s, build a `LinkSeam`, whose one link has nobody else to hold up.
 
 **Positive controls**, which the fix's PR must show red before and green after:
 
-1. `StalledReaderBroadcastTest` in `:kuilt-nw-sockets` jvmTest, committed `@Ignore`d. Run without the
-   `@Ignore` on `main`, it fails two of its three assertions after 32 s: A's broadcasts are held, and B
-   misses frames. The third checks that C really stalled, and passes.
-2. Over `FakeNwApi`, on virtual time: one connection's `send` never returns. The link is still in `peers`
-   at `stallBound − 1 ms` and gone at `stallBound`, and the other peer gets every frame in between. To
-   mutate it, remove the timer. The test must go red, because no other path closes that link.
-3. Over `FakeNwApi`: stall one connection, then queue `maxQueuedBytes` plus one frame for it. Its link
-   closes, `sendTo` throws something that is not a `CancellationException`, and the other peer's frames
-   are untouched. To mutate it, skip the limit check. The test must go red.
-4. In `appleTest`: `RealNwApi.send` toward a peer that has stopped reading does not return once about
-   1 MiB is queued. The #4368 probe (e) is that test, minus its prints.
+1. `StalledReaderBroadcastTest` in `:kuilt-nw-sockets` jvmTest, committed `@Ignore`d. C reads 64 frames and
+   then stops. Without the `@Ignore`, on `main`, it fails four of its five assertions after 30 s: A's
+   broadcasts are held up, B misses frames, A never drops C, and C never hears the close. The fifth, that C
+   read its 64 frames, holds. "Send to every peer at once, no limit" would pass the first two and fail the
+   next two. Its 30 s has to exceed `stallBound` plus the time to send 32 MiB.
+2. Over `FakeNwApi`, on virtual time: one connection's `send` never returns. At `stallBound − 1 ms` the link
+   is still in `peers`, and at `stallBound` it is gone and `disconnect` was called on it. The other peer
+   gets every frame in between. To mutate it, remove the timer: the test must go red.
+3. Over `FakeNwApi`: a connection whose `send` returns slowly but steadily is never closed, however long
+   the sender waits. This is the case that tells A from B. To mutate it, count queue depth in place of
+   writes: the test must go red.
+4. Over `FakeNwApi`: after a stall close, C's redial within the back-off is disconnected, and `peers` stays
+   without C. To mutate it, remove the quarantine: the test must go red.
+5. In `appleTest`: `RealNwApi.send` toward a peer that has stopped reading does not return once about 1 MiB
+   is queued, and returns when the peer reads. Probe (e) on #4368 is that test, minus its prints.
 
 ## Settled — don't reopen
 
-These are proposed here. Merging this PR decides them.
+These are proposed here. Merging this PR decides them. Of options A, B and C above, the two Iain does not
+choose join this list when he rules.
 
 - **Send to every peer at once and wait for all of them.** B gets its frame, but `broadcast` still never
   returns, so a caller's time limit piles frames up as before.
-- **Send to every peer at once and do not wait.** Nothing would bound the memory any more, which is
+- **Send to every peer at once and do not wait, with no limit.** Nothing would limit memory, which is
   `RealNwApi`'s failure moved into the seam.
-- **Fix it in each binding.** Each binding would need its own queue, limit and timer. `RealNwApi` runs on a
-  GCD queue with no injectable clock, so its timer could not run on virtual time. Every future binding
-  would have to build all three again.
-- **Make a full queue wait (`SUSPEND`), as `LinkSeam`'s outbox does.** That limits memory, but once the
-  queue is full the broadcast is held up again. With the stall timer it is held for up to `stallBound` on
-  every call.
-- **Throw from `sendTo` on a full queue and keep the link open.** For `broadcast` this leaves only a
-  silent gap in that peer's stream, which #4368 rules out, or a throw from a call whose contract is best
-  effort for timer-driven loops. Two rules for one condition is worse than one.
-- **Leave stalls to the session's heartbeats.** They detect a peer that has stopped *sending*, not one
-  that has stopped reading. They also exist only for apps that run a `Room`. The seam would still hold
-  the broadcast up, and still buffer, until the room acted.
+- **Fix it in each binding.** There are three, each would need its own queue, limit and timer, and
+  `RealNwApi` runs on a GCD queue with no injectable clock, so its timer could not run on virtual time.
+  The seam already owns the `PathLost` timer for that reason.
+- **A queue that waits when full, with no stall timer.** That is `LinkSeam`'s outbox. It limits memory, but
+  once a stalled peer's queue is full the broadcast is held for ever, as today.
+- **Throw from `sendTo` on a full queue and keep the link open.** For `broadcast` this leaves either a silent
+  gap in that peer's stream, which #4368 rules out, or a throw from a call whose contract is best effort for
+  timer-driven loops.
+- **Leave stalls to the session's heartbeats.** They detect a peer that has stopped *sending*, not one that
+  has stopped reading. They also exist only for apps that run a `Room`. The seam would still hold the
+  broadcast up, and still buffer, until the room acted.
 
 ## Open
 
 Each needs Iain's ruling (#4368):
 
-1. **Where:** the per-peer queue and writer in `NwSeam`, as above, and not in the bindings?
-2. **A full queue:** close the link, as above? Or should `sendTo` throw and leave it open?
-3. **How much:** what default for `maxQueuedBytes` per peer? The kernels hold 0.5 to 0.8 MiB, and one
-   frame may be 16 MiB. With the one-frame rule above, 4 MiB is proposed. A phone in a room of eight
-   could then hold 28 MiB for stalled peers.
-4. **How long:** what default for `stallBound`? 10 s, the `PathLost` grace, is proposed. Is it one knob
-   with the grace or a second one?
-5. **`NwApi.send`'s contract:** should `RealNwApi.send` wait for its completion, as above?
+1. **Pacing:** A (wait while the link moves, close after `stallBound` without progress), B (never wait,
+   close a full link) or C (today's sends plus a stall timer)? A is recommended.
+2. **Limits:** what defaults for `maxQueuedBytes` and `stallBound`? 4 MiB per peer and 10 s are proposed.
+   Is `stallBound` its own setting, or the `PathLost` grace?
+3. **Coming back:** the quarantine above, or something stronger? The stronger one publishes a peer only
+   once it has answered our hello, so a peer that does not read is never published at all. That is a wire
+   change, with a `ProtocolVersion` bump, and it adds a round trip to every formation. Or accept the flap?
+4. **`NwApi.send`'s contract:** should `RealNwApi.send` wait for its completion, with a completion callback
+   in the dylib so that `BridgeNwApi` does not block a thread?
+5. **A dedup loser's queue:** move it to the winner, as above, or keep every queue within the receiver's
+   256-frame hold and leave `drainBound` as it is?
