@@ -11,6 +11,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.shareIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -64,6 +65,13 @@ internal interface MuxFraming<K> {
      * hub reads as a late [HubControl.Hello] and ignores.
      */
     fun preamble(): List<ByteArray> = emptyList()
+
+    /**
+     * The channel [swatch] names its far side's id for, and that id, or `null` for every other frame:
+     * [ChannelFraming.presentedAs] for whichever channel it is, read by the mux itself so the word is
+     * kept while no view of that channel is open.
+     */
+    fun presentedAs(swatch: Swatch): Pair<K, PeerId>? = null
 }
 
 /** A hub link's far side, [farSide] by its base id, presenting as [id] on one channel. */
@@ -82,14 +90,30 @@ internal class MuxBase<K>(
     private val scope: CoroutineScope,
     private val framing: MuxFraming<K>,
 ) {
+    private val lock = reentrantLock()
+    private val channels = mutableMapOf<K, ChannelView>()
+
+    /**
+     * The id the far side last said it presents as on each channel, for the next view of that channel to
+     * open with. The far side says it once per link, as it admits the link to the channel's room, and
+     * cannot see a view close. So a view opened after another closed would otherwise never learn it
+     * (#3046). Guarded by [lock], and holds only names in [channels].
+     */
+    private val heard = mutableMapOf<K, Presented>()
+
     /**
      * A single shared subscription on [delegate.incoming]. All channel views subscribe to this
      * rather than [delegate] directly, ensuring exactly one collection of the underlying seam.
      * For an upstream without fused buffer operators, shareIn uses the coroutines default
      * buffer capacity and SUSPEND overflow. A view blocked in spool.deliver can fill that
      * shared buffer and suspend this single upstream collector, stalling every channel.
+     *
+     * [hear] runs ahead of the share, so a word is in [heard] before any view can be handed it: a view
+     * opened before the word was heard is subscribed in time to read it, and one opened after starts
+     * with it. Declared after the state [hear] reads, because the collection can start at once.
      */
     private val sharedIncoming = delegate.incoming
+        .onEach { hear(it) }
         .shareIn(scope = scope, started = SharingStarted.Eagerly, replay = 0)
 
     /** Lifecycle of the underlying [delegate] [Seam]. */
@@ -100,9 +124,6 @@ internal class MuxBase<K>(
 
     /** The [delegate]'s live verdict, which every channel forwards. */
     val baseCapability: StateFlow<TransportCapability> get() = delegate.capability
-
-    private val lock = reentrantLock()
-    private val channels = mutableMapOf<K, ChannelView>()
 
     /**
      * Whether [MuxFraming.preamble] is on the base. Set only once every preamble frame is sent, under
@@ -140,7 +161,38 @@ internal class MuxBase<K>(
         if (held != null && (held.state.value !is SeamState.Torn || delegate.state.value is SeamState.Torn)) {
             held
         } else {
-            ChannelView(key, framing.forKey(key), opening = null).also { channels[key] = it }
+            freshView(key)
+        }
+    }
+
+    /**
+     * A fresh view of [key], whatever view held it before. For a caller that knows the old view's holder
+     * has closed it, which that view need not show yet: [openChannel] reads its state, and a close that
+     * is still under way has not latched it (#3046).
+     *
+     * The caller answers for the old view being closed. One left open would go on filling a spool nobody
+     * reads, and stall every channel.
+     */
+    fun renewedChannel(key: K): Seam = lock.withLock { freshView(key) }
+
+    /** Open a view of [key] in place of any other, starting with the word [heard] for it. Caller holds [lock]. */
+    private fun freshView(key: K): ChannelView =
+        ChannelView(key, framing.forKey(key), opening = heard[key]).also { channels[key] = it }
+
+    /**
+     * Keep [swatch]'s word on who the far side presents as on a channel, if it is one. The rules are the
+     * view's own ([ChannelView.present]): only the base's sole far side is heard, and naming its own id,
+     * or this end's, is how it goes back to being listed as itself.
+     */
+    private fun hear(swatch: Swatch) {
+        val (key, id) = framing.presentedAs(swatch) ?: return
+        val farSide = delegate.peers.value.singleOrNull { it != delegate.selfId } ?: return
+        if (swatch.sender != farSide) return
+        lock.withLock {
+            when {
+                id == farSide || id == delegate.selfId -> heard.remove(key)
+                key in channels -> heard[key] = Presented(farSide, id)
+            }
         }
     }
 
@@ -240,7 +292,8 @@ internal class MuxBase<K>(
          * Applied to [peers], to the sender of every frame [incoming] delivers, and to [sendTo]'s
          * target. Guarded by [viewLock], and read only through [livePresented]. `null` for good on
          * every channel but a hub link's, whose framing alone reads the word. A resumed view opens
-         * with the word its predecessor carried ([resumedChannel]).
+         * with the word its predecessor carried ([resumedChannel]), and one opened after another
+         * closed with the word [heard] for it.
          */
         private var presented: Presented? = opening?.takeUnless { it.id == delegate.selfId }
 

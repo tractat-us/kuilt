@@ -136,6 +136,15 @@ public class NamedMux internal constructor(
     }
 
     /**
+     * [channel], always as a fresh view, in place of whichever view held [name]. For [MuxClientLoom],
+     * which calls it only once the handle on the old view has been closed ([MuxBase.renewedChannel]).
+     */
+    internal fun renewedChannel(name: String): Seam {
+        requireChannelName(name)
+        return base.renewedChannel(name)
+    }
+
+    /**
      * [channel], for a session resumed from [previous], a mux over an earlier base of the same link
      * (#4179). A view created here opens with the id [previous]'s view of [name] last took from its
      * far side, provisionally, so a resumed channel can reach a hub room hosted as a chosen id before
@@ -205,8 +214,11 @@ private open class NamedChannelFraming(key: String) : ChannelFraming {
 internal object HubLinkFraming : MuxFraming<String> {
     override fun preamble(): List<ByteArray> = listOf(HubControl.encode(HubControl.Hello.THIS_BUILD))
 
+    override fun presentedAs(swatch: Swatch): Pair<String, PeerId>? =
+        (HubControl.decode(swatch) as? HubControl.RoomId)?.let { it.room to it.id }
+
     override fun forKey(key: String): ChannelFraming = object : NamedChannelFraming(key) {
         override fun presentedAs(swatch: Swatch): PeerId? =
-            (HubControl.decode(swatch) as? HubControl.RoomId)?.takeIf { it.room == key }?.id
+            this@HubLinkFraming.presentedAs(swatch)?.takeIf { (room, _) -> room == key }?.second
     }
 }
