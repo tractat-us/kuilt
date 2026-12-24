@@ -1,0 +1,148 @@
+@file:OptIn(
+    us.tractat.kuilt.identity.test.TestOnlyKeyScheme::class,
+    us.tractat.kuilt.identity.IdentityInternalApi::class,
+)
+
+package us.tractat.kuilt.session
+
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.runTest
+import us.tractat.kuilt.core.InMemoryLoom
+import us.tractat.kuilt.core.PeerId
+import us.tractat.kuilt.identity.Challenge
+import us.tractat.kuilt.identity.HostWelcome
+import us.tractat.kuilt.identity.test.fakeDeviceKey
+import us.tractat.kuilt.identity.test.fakeKeyStore
+import us.tractat.kuilt.session.admit.AdmitMessage
+import us.tractat.kuilt.session.partition.RoomId
+import us.tractat.kuilt.test.FakeSeam
+import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
+import us.tractat.kuilt.test.assertAll
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.seconds
+
+/**
+ * A roster copy is the host's word that a member is in the room (#4123). Anyone who can put a frame
+ * on a member's link under the host's peer id — a peer on a fabric that does not authenticate who
+ * sent a frame, or someone on the path — must not be able to add a roster entry the host never
+ * made. The host signs each one, and a member checks it before it adds the entry.
+ *
+ * The host is scripted by hand over a [FakeSeam], so the test chooses every frame the member hears,
+ * and the sender each one is credited to.
+ */
+class SignedRosterCopyTest {
+    private val hostId = PeerId("host")
+    private val bob = PeerId("bob")
+    private val mallory = PeerId("mallory")
+    private val roomId = RoomId("room-1")
+    private val hostDevice = fakeDeviceKey(0)
+    private val joinerStore = fakeKeyStore(1)
+
+    private inner class Scripted(private val test: TestScope, val fake: FakeSeam, val room: Room) {
+        fun hello(): AdmitMessage.Hello =
+            (fake.broadcasts + fake.directed.filter { it.first == hostId }.map { it.second })
+                .mapNotNull { AdmitMessage.decode(it) }
+                .filterIsInstance<AdmitMessage.Hello>()
+                .last()
+
+        suspend fun from(sender: PeerId, message: AdmitMessage) {
+            fake.deliver(sender, AdmitMessage.encode(message))
+            test.testScheduler.runCurrent()
+        }
+
+        fun names(peer: PeerId): Boolean = room.roster.value.any { it.id == peer }
+    }
+
+    /** A joiner the scripted host admitted: challenged, welcomed under a signed `Welcome`, then the intro. */
+    private suspend fun TestScope.admitted(): Pair<Scripted, Challenge> {
+        val fake = FakeSeam(selfId = bob, initialPeers = setOf(bob, hostId))
+        val room = SeamRoomFactory(
+            loom = InMemoryLoom(),
+            scope = backgroundScope,
+            clock = virtualClock(),
+            deviceKeyStore = joinerStore,
+            actAs = { ActAs.Device },
+            deviceId = { "device-1" },
+            admitTimeout = 1.seconds,
+        ).adopt(fake, AdoptRole.Joiner, memberName = "Bob")
+        val s = Scripted(this, fake, room)
+        testScheduler.runCurrent()
+        val hello = s.hello()
+        val challenge = Challenge.signV2(
+            hostDevice, null, roomId.value, null, hostId.value, bob.value,
+            assertNotNull(hello.joinerNonce), ByteArray(Challenge.NONCE_SIZE) { 3 },
+        )
+        s.from(hostId, AdmitMessage.Challenge(challenge.wire))
+        val signed = HostWelcome.sign(
+            hostDevice, challenge.roomId, joinerStore.deviceKey().id, null, null, challenge.joinerNonce, challenge.hostNonce,
+            membership = MEMBERSHIP, returnKind = null, previousPeerId = null, grant = null,
+        ).wire
+        val answers = challenge.joinerNonce
+        s.from(
+            hostId,
+            AdmitMessage.Welcome(
+                assignedPeerId = bob.value, displayName = "Bob", sessionId = "session-bob", key = joinerStore.deviceKey().id,
+                roomId = roomId.value, answers = answers, membership = MEMBERSHIP, hostWelcome = signed,
+            ),
+        )
+        s.from(hostId, AdmitMessage.Welcome(hostId.value, "Host", hostId.value, hostDevice.id, answers = answers))
+        assertTrue(s.names(hostId), "rig: the joiner was admitted and holds its host")
+        return s to challenge
+    }
+
+    /** The roster copy a forger writes for [peer]: the shape a host fans out, with nothing signed. */
+    private fun forgedCopy(peer: PeerId): AdmitMessage.Welcome = AdmitMessage.Welcome(
+        assignedPeerId = peer.value,
+        displayName = "Mallory",
+        sessionId = "session-${peer.value}",
+        key = TEST_KEY_A,
+        roomId = roomId.value,
+    )
+
+    /**
+     * The ruling's proof: a roster copy forged under the host's peer id is ignored, and the member's
+     * roster is unchanged. Red before #4123, when a member took any roster copy from its host's id.
+     */
+    @Test
+    fun aForgedRosterCopyUnderTheHostsIdIsIgnored() = runTest(timeout = TEST_WEDGE_BACKSTOP) {
+        val (s, _) = admitted()
+        val before = s.room.roster.value
+        s.from(hostId, forgedCopy(mallory))
+        assertAll(
+            { assertTrue(!s.names(mallory), "the forged entry is not on the roster: ${s.room.roster.value.map { it.id.value }}") },
+            { assertEquals(before, s.room.roster.value, "and the roster is unchanged") },
+        )
+        s.room.leave()
+    }
+
+    /**
+     * The same forgery in a burst's shape: a member `Welcome` naming the joiner's latest Hello, whose
+     * nonce travels in the clear in the Hello. Signing only the fan-out copy would leave this open.
+     */
+    @Test
+    fun aForgedBurstWelcomeUnderTheHostsIdIsIgnored() = runTest(timeout = TEST_WEDGE_BACKSTOP) {
+        val (s, challenge) = admitted()
+        s.from(hostId, forgedCopy(mallory).copy(roomId = null, answers = challenge.joinerNonce))
+        assertTrue(!s.names(mallory), "the forged entry is not on the roster: ${s.room.roster.value.map { it.id.value }}")
+        s.room.leave()
+    }
+
+    /**
+     * A copy a non-host peer sends under its own id was ignored before #4123 too, by the gate that
+     * takes a `Welcome` only from the identified host (#1180). It stays ignored.
+     */
+    @Test
+    fun aRosterCopyFromANonHostPeerIsIgnored() = runTest(timeout = TEST_WEDGE_BACKSTOP) {
+        val (s, _) = admitted()
+        s.from(mallory, forgedCopy(mallory))
+        assertTrue(!s.names(mallory), "the entry is not on the roster: ${s.room.roster.value.map { it.id.value }}")
+        s.room.leave()
+    }
+
+    private companion object {
+        const val MEMBERSHIP = "membership-1"
+    }
+}
