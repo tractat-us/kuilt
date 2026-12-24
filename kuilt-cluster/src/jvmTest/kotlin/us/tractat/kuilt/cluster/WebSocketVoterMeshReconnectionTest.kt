@@ -237,21 +237,29 @@ class WebSocketVoterMeshReconnectionTest {
             failure = thrown
             throw thrown
         } finally {
-            voterMesh?.let { mesh ->
-                // close() now cancels the mesh scope AND gracefully closes the owned seams (their live
-                // WebSocket sessions), so this is the primary teardown. The explicit per-seam close below
-                // is a defensive, idempotent backstop (Seam.close is idempotent) — belt-and-braces against
-                // runBlocking parking on a leaked CIO session if any seam slipped close().
-                withTimeout(window) { mesh.close() }
-                // ALLOW-runCatching: the catch IS the mechanism — this backstop must tolerate its own withTimeout's TimeoutCancellationException so the teardown below still runs. runCatchingCancellable would rethrow it, skip httpClient.close(), and leave a CIO session parking runBlocking forever.
-                runCatching { withTimeout(window) { mesh.voterSeams?.values?.forEach { it.close() } } }
+            var closeFailure: Throwable? = null
+            try {
+                voterMesh?.let { mesh ->
+                    // close() now cancels the mesh scope AND gracefully closes the owned seams (their live
+                    // WebSocket sessions), so this is the primary teardown. The explicit per-seam close below
+                    // is a defensive, idempotent backstop (Seam.close is idempotent) — belt-and-braces against
+                    // runBlocking parking on a leaked CIO session if any seam slipped close().
+                    withTimeout(window) { mesh.close() }
+                    // ALLOW-runCatching: the catch IS the mechanism — this backstop must tolerate its own withTimeout's TimeoutCancellationException so the teardown below still runs. runCatchingCancellable would rethrow it, skip httpClient.close(), and leave a CIO session parking runBlocking forever.
+                    runCatching { withTimeout(window) { mesh.voterSeams?.values?.forEach { it.close() } } }
+                }
+            } catch (thrown: Throwable) {
+                closeFailure = thrown
+                throw thrown
+            } finally {
+                // Still after the graceful close, but reached when that close times out too.
+                hostScope?.cancel()
+                httpClient?.close()
+                proxy?.close()
+                server?.stop(gracePeriodMillis = 0, timeoutMillis = 500)
+                this.coroutineContext.cancelChildren()
+                hostScope?.closeAfter(failure ?: closeFailure)
             }
-            hostScope?.cancel()
-            httpClient?.close()
-            proxy?.close()
-            server?.stop(gracePeriodMillis = 0, timeoutMillis = 500)
-            this.coroutineContext.cancelChildren()
-            hostScope?.closeAfter(failure)
         }
     }
 

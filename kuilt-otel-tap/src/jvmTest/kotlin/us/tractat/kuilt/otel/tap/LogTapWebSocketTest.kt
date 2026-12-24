@@ -2,10 +2,9 @@ package us.tractat.kuilt.otel.tap
 
 import io.ktor.client.plugins.websocket.WebSockets
 import io.ktor.server.testing.testApplication
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.take
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.withTimeout
@@ -14,10 +13,12 @@ import us.tractat.kuilt.crdt.ReplicaId
 import us.tractat.kuilt.otel.LogRecord
 import us.tractat.kuilt.otel.WarpLogRecordExporter
 import us.tractat.kuilt.store.InMemoryDurableStore
+import us.tractat.kuilt.test.RealThreadTestScope
+import us.tractat.kuilt.test.closingAll
+import us.tractat.kuilt.test.withoutJobOrHandler
 import us.tractat.kuilt.websocket.KtorClientLoom
 import us.tractat.kuilt.websocket.KtorServerLoom
 import us.tractat.kuilt.websocket.WebSocketAdvertisement
-import kotlin.coroutines.coroutineContext
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
@@ -78,27 +79,29 @@ class LogTapWebSocketTest {
             sessionName = "puller",
         )
 
-        // Under runTest (Ktor's testApplication), and the context brings its TestScope's handler, so a throw here fails this test (#4416).
-        val replicatorScope = CoroutineScope(coroutineContext + SupervisorJob())
+        // testApplication runs its body on a real dispatcher, and cancel() does not wait, so the tap's
+        // coroutines can still be unwinding after the test returns. A throw then would reach the next
+        // runTest through the TestScope's handler (#4424); this scope keeps it.
+        val replicatorScope = RealThreadTestScope(currentCoroutineContext().withoutJobOrHandler())
 
-        val extracted = withTimeout(15_000) {
-            coroutineScope {
-                // The server loom's host() suspends until a client connects, so install and
-                // join must run concurrently.
-                val hostDeferred = async { installLogTap(serverLoom, exporter, replicatorScope) }
-                val clientSeam = clientLoom.join(advertisement)
-                val host = hostDeferred.await()
-                val client = LogTapClient(clientSeam, replicatorScope)
-                try {
-                    extract(client, sent.size)
-                } finally {
-                    client.close()
-                    host.close()
+        val extracted = closingAll(replicatorScope) {
+            withTimeout(15_000) {
+                coroutineScope {
+                    // The server loom's host() suspends until a client connects, so install and
+                    // join must run concurrently.
+                    val hostDeferred = async { installLogTap(serverLoom, exporter, replicatorScope) }
+                    val clientSeam = clientLoom.join(advertisement)
+                    val host = hostDeferred.await()
+                    val client = LogTapClient(clientSeam, replicatorScope)
+                    try {
+                        extract(client, sent.size)
+                    } finally {
+                        client.close()
+                        host.close()
+                    }
                 }
             }
         }
-
-        replicatorScope.coroutineContext[kotlinx.coroutines.Job]?.cancel()
 
         assertEquals(sent.map { it.recordId }, extracted.map { it.recordId }, "order preserved")
         assertEquals(sent.size, extracted.size, "no duplicates")
