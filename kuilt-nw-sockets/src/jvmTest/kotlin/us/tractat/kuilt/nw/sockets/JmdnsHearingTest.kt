@@ -24,6 +24,7 @@ import javax.jmdns.impl.malformedAddress
 import javax.jmdns.impl.multicastOnLoopback
 import javax.jmdns.impl.stopListeningAtTheNextRecord
 import javax.jmdns.impl.takeIn
+import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -165,7 +166,7 @@ class JmdnsHearingTest {
     fun aMalformedAddressDoesNotHideTheOthers() {
         assertEquals(
             listOf(InetSocketAddress("192.168.1.30", 7000)),
-            hearing(phone().everything + malformedAddress("phone-host.local.")).single().addresses,
+            hearing(phone().everything + malformedAddress(phone().host)).single().addresses,
         )
     }
 
@@ -204,5 +205,8 @@ class JmdnsHearingTest {
     }
 }
 
-/** A service type for one test, so that nothing another run sends on loopback is of it. */
-internal fun aTypeOfItsOwn(): String = SERVICE_TYPE
+/**
+ * A service type for one test, so that nothing another run sends on loopback is of it: `_kuilt-` and eight hex
+ * digits, fourteen characters where a service name may have fifteen.
+ */
+internal fun aTypeOfItsOwn(): String = "_kuilt-%08x._tcp".format(Random.nextInt())
