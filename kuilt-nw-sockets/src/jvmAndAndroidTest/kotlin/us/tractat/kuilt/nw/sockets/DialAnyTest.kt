@@ -24,7 +24,7 @@ import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeSource
 
-/** How long the hosts may take, after the last round, to read every round's link. They need only finish what the dialler already has. */
+/** How long the hosts may take, after the last round, to read every round's link. Measured under a millisecond on a quiet Mac. */
 private val EVERY_LINK_READ = 5.seconds
 
 /** Trying several addresses for one peer: which one wins, and that nothing is left of the others. */
