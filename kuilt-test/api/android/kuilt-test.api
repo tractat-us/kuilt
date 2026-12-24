@@ -295,6 +295,15 @@ public final class us/tractat/kuilt/test/FlapSchedule {
 	public fun toString ()Ljava/lang/String;
 }
 
+public final class us/tractat/kuilt/test/RealThreadTestScope : java/lang/AutoCloseable, kotlinx/coroutines/CoroutineScope {
+	public fun <init> (Lkotlin/coroutines/CoroutineContext;)V
+	public final fun assertNoneEscaped ()V
+	public fun close ()V
+	public fun getCoroutineContext ()Lkotlin/coroutines/CoroutineContext;
+	public final fun getEscaped ()Ljava/util/List;
+	public final fun getJob ()Lkotlinx/coroutines/Job;
+}
+
 public final class us/tractat/kuilt/test/RealTimeCheckAssertionsKt {
 	public static final fun assertRealTimeCheckMessage (Ljava/lang/IllegalStateException;Ljava/lang/String;Ljava/util/List;Ljava/util/List;)V
 	public static final fun assertRealTimeCheckNames (Ljava/lang/String;[Ljava/lang/String;Ljava/util/List;Lkotlin/jvm/functions/Function0;)V
