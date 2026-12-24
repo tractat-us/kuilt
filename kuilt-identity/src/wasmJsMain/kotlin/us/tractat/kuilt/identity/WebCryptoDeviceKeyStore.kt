@@ -375,7 +375,6 @@ internal class WebCryptoDeviceKeyStore(
 
     private suspend fun <T> exclusively(block: suspend () -> T): T = inPage.withLock { withWebLock(database, block) }
 
-    /** The key pair the database holds, as a forget keeping personas judges its passes by. Under both locks. */
     /**
      * The key pair the database holds, as a forget keeping personas judges its passes by. Under both
      * locks. A record the browser cannot deserialize does not read back, so it keeps no pass.

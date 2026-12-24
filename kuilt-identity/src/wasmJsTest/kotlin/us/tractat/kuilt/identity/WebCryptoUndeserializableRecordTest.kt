@@ -54,25 +54,55 @@ class WebCryptoUndeserializableRecordTest {
         assertThePersonaKeyIsKept(::throwingResult)
     }
 
+    @Test
+    fun aForgetKeepingAPersonaKeepsNoPassOverADeviceKeyThatReadsBackAsNull() = runTest {
+        assertAForgetKeepsNoPass(::nullRecord)
+    }
+
+    @Test
+    fun aForgetKeepingAPersonaKeepsNoPassOverADeviceKeyWhoseReadThrows() = runTest {
+        assertAForgetKeepsNoPass(::throwingResult)
+    }
+
     /**
      * A forget keeping a persona reads the device key to judge which passes name it. A key that does
-     * not deserialize is one that does not read back, so the forget goes on and erases it rather than
-     * throwing or waiting: forget is how a device in that state starts again.
+     * not deserialize is one that does not read back, so which passes name it cannot be told: the
+     * forget keeps none, and erases the key rather than throwing or waiting, since forget is how a
+     * device in that state starts again.
+     *
+     * The pass is a host's for the kept persona, so it names neither the device key nor anything
+     * erased: read as no key ([ErasedDeviceKey.None]) or as some other known key, it would survive.
      */
-    @Test
-    fun aForgetKeepingAPersonaErasesADeviceKeyWhoseReadThrows() = runTest {
+    private suspend fun assertAForgetKeepsNoPass(rigged: suspend (String, String) -> UndeserializableRead) {
         val database = freshDatabase()
-        store(database).deviceKey()
-        val keep = setOf(KeptPersona(PersonaId.of(StatementHash.of(byteArrayOf(1))), emptySet(), emptySet()))
-        val rigged = throwingResult(database, WebCryptoDeviceKeyStore.DEVICE_KEY).around { thrownBy { store(database).forget(keep) } }
-        val failure = rigged.result
-        val fired = rigged.fired
-        val after = rawState(database, WebCryptoDeviceKeyStore.DEVICE_KEY)
+        val first = store(database)
+        first.deviceKey()
+        val persona = PersonaId.of(StatementHash.of(byteArrayOf(1)))
+        val host = DeviceKey.generate()
+        val pass = Grant.issue(
+            host,
+            GrantAuthority.Key(host.id),
+            GrantSubject.Persona(persona),
+            GrantScope.AnyRoomOfIssuer,
+            ISSUED_AT,
+            Grant.NO_EXPIRY,
+        )
+        first.keepGrant(pass)
+        val heldBefore = store(database).grants()
+        val keep = setOf(KeptPersona(persona, emptySet(), emptySet()))
+        val (outcome, fired, _) = rigged(database, WebCryptoDeviceKeyStore.DEVICE_KEY).around {
+            val failure = thrownBy { store(database).forget(keep) }
+            failure to rawState(database, WebCryptoDeviceKeyStore.DEVICE_KEY)
+        }
+        val (failure, after) = outcome
+        val heldAfter = store(database).grants()
 
         assertAll(
-            { assertTrue(fired > 0, "rig: the read of the device key threw") },
+            { assertEquals(listOf(pass), heldBefore, "precondition: the kept persona's pass is held") },
+            { assertTrue(fired > 0, "rig: the read of the device key did not deserialize") },
             { assertEquals(null, failure, "the forget completes") },
             { assertEquals(ABSENT, after, "and the device key is erased") },
+            { assertEquals(emptyList(), heldAfter, "no pass is kept: which ones named the key cannot be told") },
         )
     }
 
@@ -228,6 +258,9 @@ internal suspend fun rawGet(database: String, key: String): JsAny? = idbCall("re
 internal suspend fun rawPut(database: String, key: String, value: JsAny?) {
     idbCall<Unit>("writing the raw record") { onSuccess, onError -> rawPutRecord(database, key, value, { onSuccess(Unit) }, onError) }
 }
+
+/** When the tests' passes were issued, in epoch milliseconds. */
+private const val ISSUED_AT = 1_700_000_000_000L
 
 private fun layoutOf(seq: Long): ByteArray =
     Layout.encode("kuilt/persona-undeserializable-test", 1, listOf(ByteArray(Long.SIZE_BYTES) { (seq ushr (8 * (7 - it))).toByte() }))
