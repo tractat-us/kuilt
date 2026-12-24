@@ -90,8 +90,10 @@ API and a `@Test` that reads a gate and returns early reports **passed**, not `s
   hand-rolled that latch and three wrote exactly it (#1803). `forbidBareSeamStateFlow` in the root
   build enforces the **type**, since the general shape rule is not viable (#1803: "assign a local
   from a locked block" matches 145 production sites and is the mandated idiom). Seven flows are
-  exempt — and that is every bare flow left in production, so a green from this guard says only
-  that no *new* site appeared (#2752) — each carrying an `// ALLOW-bareSeamState: <reason>` marker
+  exempt — and that is every bare flow the guard can see, so a green from it says only that no
+  *new* site appeared (#2752). It cannot see `NwSeam`'s, whose lifecycle is written by hand under the
+  seam's lock inside a `MutableStateFlow<NwMembership>` beside the roster (#4395), with that argument
+  on its KDoc and no marker. Each of the seven carries an `// ALLOW-bareSeamState: <reason>` marker
   naming its argument — one shared lock, an atomic `update {}` CAS, a single-threaded target, a
   single writer behind a close-once latch, or a constant with no retained handle. A blank reason is
   itself a violation, and so is a marker with no bare flow left under it — sweeping a site to the

@@ -773,7 +773,7 @@ gate.update(SeamState.Woven)
 assertIs<SeamState.Torn>(gate.state.value)
 ```
 
-**Two shapes genuinely do not need it**, and churning them onto the gate buys nothing: one shared mutual-exclusion primitive covering *every* write to the flow (`NwSeam` takes all three under its own lock), and a single-threaded target, where nothing can run between the read and the write (`WebRTCPeerLink` on wasmJs, which documents exactly that).
+**Two shapes genuinely do not need it**, and churning them onto the gate buys nothing: one shared mutual-exclusion primitive covering *every* write to the flow (`NwSeam`'s two writers, the live one and the terminal latch, both take its own lock), and a single-threaded target, where nothing can run between the read and the write (`WebRTCPeerLink` on wasmJs, which documents exactly that).
 
 ## Durable storage
 
