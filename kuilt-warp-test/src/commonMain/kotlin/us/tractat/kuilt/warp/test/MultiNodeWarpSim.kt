@@ -76,7 +76,6 @@ import kotlinx.atomicfu.locks.reentrantLock
 import kotlinx.atomicfu.locks.withLock
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -84,7 +83,7 @@ import kotlinx.coroutines.test.TestCoroutineScheduler
 import kotlinx.coroutines.test.TestResult
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
-import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.yield
 import us.tractat.kuilt.core.InMemoryLoom
 import us.tractat.kuilt.core.InMemoryTag
@@ -326,13 +325,9 @@ public class MultiNodeWarpSim internal constructor(
      * [awaitResults].
      */
     public suspend fun awaitTrue(what: String, within: Duration = DEFAULT_AWAIT, cond: () -> Boolean) {
-        try {
-            withTimeout(within) {
-                while (!cond()) delay(TICK)
-            }
-        } catch (_: TimeoutCancellationException) {
-            throw AssertionError(dumpState("$what timed out after $within (virtual)"))
-        }
+        withTimeoutOrNull(within) {
+            while (!cond()) delay(TICK)
+        } ?: throw AssertionError(dumpState("$what timed out after $within (virtual)"))
     }
 
     /**

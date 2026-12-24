@@ -1,7 +1,8 @@
 package us.tractat.kuilt.otel.tap.test
 
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import us.tractat.kuilt.otel.LogRecord
 import us.tractat.kuilt.otel.tap.LogTapClient
 
@@ -48,16 +49,10 @@ public fun LogRecord.describe(): String {
 public suspend fun LogTapClient.dumpLogs(emit: (String) -> Unit = ::printLine) {
     val records = try {
         pull()
-    } catch (timeout: TimeoutCancellationException) {
-        // pull()'s own scoped timeout (e.g. the device never connected). This is a
-        // reported dump failure, NOT structured cancellation — catch it before the
-        // CancellationException clause (it is a subtype) so a dump never masks the
-        // original test failure.
-        emit("dumpLogs: could not pull device logs: ${timeout.message ?: timeout}")
-        return
-    } catch (cancellation: CancellationException) {
-        throw cancellation
     } catch (failure: Throwable) {
+        // pull()'s own timeout (e.g. the device never connected) is a cancellation by type, but a failed
+        // dump to report. The caller's cancellation, its own shorter timeout included, goes by here.
+        currentCoroutineContext().ensureActive()
         emit("dumpLogs: could not pull device logs: ${failure.message ?: failure}")
         return
     }

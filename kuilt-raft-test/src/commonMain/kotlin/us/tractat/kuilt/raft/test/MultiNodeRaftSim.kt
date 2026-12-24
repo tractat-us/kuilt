@@ -81,7 +81,9 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestResult
@@ -501,6 +503,7 @@ public class MultiNodeRaftSim(
         return try {
             withTimeout(within) { block() }
         } catch (_: TimeoutCancellationException) {
+            currentCoroutineContext().ensureActive() // a caller's own shorter timeout is not this await's
             throw AssertionError(withContext(NonCancellable) { dumpState("$what timed out after $within") })
         } finally {
             churnDeadline = priorDeadline

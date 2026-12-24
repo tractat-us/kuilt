@@ -3,6 +3,8 @@ package us.tractat.kuilt.test
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
@@ -82,6 +84,7 @@ public suspend inline fun <reified E : Throwable> TestScope.assertAbortsOnMidHan
             null // establish() resolved normally
         } catch (e: TimeoutCancellationException) {
             driver.cancel()
+            currentCoroutineContext().ensureActive() // a caller's own shorter timeout is not a hang
             throw AssertionError(
                 "establishment SUSPENDED past $timeout on a mid-handshake membership drain — it must " +
                     "abort by throwing ${E::class.simpleName} within the bound, never hang (see #1466)",

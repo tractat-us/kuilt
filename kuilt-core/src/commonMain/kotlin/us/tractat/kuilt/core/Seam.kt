@@ -280,8 +280,8 @@ public interface Seam {
      *
      * The trap is `withTimeout(sendTimeout) { … }`. `withTimeout` throws `TimeoutCancellationException`
      * — which *is* a `CancellationException` — **to its caller**, without cancelling that caller's job.
-     * Convert it before it escapes: `withTimeoutOrNull` plus an explicit throw, or catch it and rethrow
-     * as a plain `Exception`.
+     * Use `withTimeoutOrNull` and throw a plain `Exception` when it answers `null`. Do not catch the type
+     * instead: a caller's own shorter `withTimeout` arrives as the same type (#4393).
      *
      * This is the same obligation [Loom.weave] carries, for the same reason, and it is stated on both
      * because a contract only one method carries is what let a real bug through: a long-lived consumer
@@ -326,7 +326,7 @@ public interface Seam {
      * signalling the *caller's* own cancellation. The trap is identical — `withTimeout(closeTimeout) { … }`
      * throws `TimeoutCancellationException`, which *is* a `CancellationException`, **to its caller**
      * without cancelling that caller's job. Bound teardown with `withTimeoutOrNull` plus an explicit
-     * throw instead, or catch and rethrow as a plain `Exception`.
+     * throw of a plain `Exception` instead.
      *
      * `close` carries it because best-effort cleanup is where the masquerade does the most damage. A
      * library tearing down N things loops over them under a guard; one callee-minted cancellation

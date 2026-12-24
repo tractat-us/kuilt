@@ -204,8 +204,10 @@ is in `docs-sync.md`.
   `forbidCancellationRethrowAroundBound` (#2292) takes the one **unshielded** case where the
   ambiguity is decidable — a rethrow written *directly around a `withTimeout`*, where the
   cancellation reaching it can only be the bound's own — in both its `try`/`catch` and its
-  `runCatchingCancellable` spellings, and clears the site if an earlier
-  `catch (…: TimeoutCancellationException)` already handles the expiry by type. The third,
+  `runCatchingCancellable` spellings. It also takes the opposite mistake (#4393), a
+  `catch (…: TimeoutCancellationException)` with no `ensureActive()` in it: a caller's own shorter
+  `withTimeout` arrives as the same type and is reported as yours. Prefer `withTimeoutOrNull`, which
+  answers `null` only for its own expiry. The third,
   `forbidCancellationSwallowingCatch` (#2598), covers the narrow-catch shape above across the WHOLE
   tree, production and test: it clears an arm carrying `ensureActive()`, an arm sitting behind an
   earlier `catch (…: CancellationException) { throw … }` on the same `try`, or an `// ALLOW-ise:`

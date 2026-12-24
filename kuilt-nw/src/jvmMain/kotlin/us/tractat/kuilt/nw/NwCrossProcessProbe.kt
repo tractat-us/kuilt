@@ -1,10 +1,9 @@
 package us.tractat.kuilt.nw
 
-import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import us.tractat.kuilt.core.FabricAvailability
 import us.tractat.kuilt.core.Pattern
 import us.tractat.kuilt.core.runCatchingCancellable
@@ -80,11 +79,8 @@ public object NwCrossProcessProbe {
                     log("[host] frame from=${frame.sender?.value} bytes=${frame.payloadSize} (elapsed ${nowMs() - t0}ms)")
                 }
             }
-            try {
-                withTimeout(timeoutMs) { awaitCancellation() }
-            } catch (_: TimeoutCancellationException) {
-                log("[host] timeout after ${timeoutMs}ms — exiting cleanly")
-            }
+            withTimeoutOrNull(timeoutMs) { awaitCancellation() }
+            log("[host] timeout after ${timeoutMs}ms — exiting cleanly")
             peersJob.cancel()
             incomingJob.cancel()
             runCatchingCancellable { seam.close() }
@@ -134,11 +130,8 @@ public object NwCrossProcessProbe {
                     log("[joiner] frame from=${frame.sender?.value} bytes=${frame.payloadSize} (elapsed ${nowMs() - t0}ms)")
                 }
             }
-            try {
-                withTimeout(runForMs) { awaitCancellation() }
-            } catch (_: TimeoutCancellationException) {
-                log("[joiner] runForMs=${runForMs}ms elapsed — exiting cleanly")
-            }
+            withTimeoutOrNull(runForMs) { awaitCancellation() }
+            log("[joiner] runForMs=${runForMs}ms elapsed — exiting cleanly")
             peersJob.cancel()
             incomingJob.cancel()
             runCatchingCancellable { seam.close() }
