@@ -1,14 +1,12 @@
 package us.tractat.kuilt.test
 
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
-import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import us.tractat.kuilt.core.PeerId
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
@@ -34,9 +32,10 @@ import kotlin.time.Duration.Companion.seconds
  *    and suspend at the mid-handshake point (awaiting a `Freeze`, a `FreezeAck`, etc.).
  * 3. Drain membership: [FakeSeam.removePeer] drops [drainedPeer] from `peers` — the seam stays
  *    **Woven** (no tear). This is the collapse.
- * 4. Assert [establish] resolves by **throwing** [E] within [timeout]. A [TimeoutCancellationException]
- *    here means [establish] suspended past the bound — the very hang this invariant forbids — and is
- *    reported as a loud [AssertionError], never a silent timeout.
+ * 4. Assert [establish] resolves by **throwing** [E] within [timeout]. Running out of [timeout]
+ *    means [establish] suspended past the bound — the very hang this invariant forbids — and is
+ *    reported as a loud [AssertionError], never a silent timeout. A `TimeoutCancellationException`
+ *    that [establish] throws from a bound of its own is a throw, reported as the wrong exception.
  *
  * Runs under [TestScope]; pair with `runTest(timeout = TEST_WEDGE_BACKSTOP)` and a
  * `StandardTestDispatcher`.
@@ -60,16 +59,19 @@ public suspend inline fun <reified E : Throwable> TestScope.assertAbortsOnMidHan
     timeout: Duration = 5.seconds,
     crossinline establish: suspend () -> Unit,
 ) {
-    val outcome = CompletableDeferred<Unit>()
+    // A Result, so a thrown cancellation is recorded as a value rather than cancelling the deferred.
+    val outcome = CompletableDeferred<Result<Unit>>()
     val driver = launch {
-        try {
+        val result = try {
             establish()
-            outcome.complete(Unit)
-        } catch (e: CancellationException) {
-            throw e
+            Result.success(Unit)
         } catch (e: Throwable) {
-            outcome.completeExceptionally(e)
+            // Rethrows only when the DRIVER was cancelled. A `TimeoutCancellationException` that
+            // [establish] leaks from a `withTimeout` of its own is a throw, and is recorded as one (#4406).
+            currentCoroutineContext().ensureActive()
+            Result.failure(e)
         }
+        outcome.complete(result)
     }
 
     // Let establish() subscribe / broadcast its first handshake frame and suspend mid-2PC.
@@ -78,25 +80,18 @@ public suspend inline fun <reified E : Throwable> TestScope.assertAbortsOnMidHan
     // The collapse: peer leaves the roster while the seam stays Woven (NO tear). #1466.
     seam.removePeer(drainedPeer)
 
-    val thrown: Throwable? =
-        try {
-            withTimeout(timeout) { outcome.await() }
-            null // establish() resolved normally
-        } catch (e: TimeoutCancellationException) {
-            driver.cancel()
-            currentCoroutineContext().ensureActive() // a caller's own shorter timeout is not a hang
-            throw AssertionError(
-                "establishment SUSPENDED past $timeout on a mid-handshake membership drain — it must " +
-                    "abort by throwing ${E::class.simpleName} within the bound, never hang (see #1466)",
-                e,
-            )
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Throwable) {
-            e
-        }
-
-    driver.cancel()
+    // `withTimeoutOrNull` answers null only when THIS bound ran out (#4406): a caller's own shorter
+    // timeout propagates as the caller's, never reported as a hang. The driver is cancelled on every
+    // path, that one included, so no establishment outlives the helper.
+    val result = try {
+        withTimeoutOrNull(timeout) { outcome.await() }
+    } finally {
+        driver.cancel()
+    } ?: throw AssertionError(
+        "establishment SUSPENDED past $timeout on a mid-handshake membership drain — it must " +
+            "abort by throwing ${E::class.simpleName} within the bound, never hang (see #1466)",
+    )
+    val thrown: Throwable? = result.exceptionOrNull() // null: establish() resolved normally
 
     if (thrown == null) {
         throw AssertionError(
