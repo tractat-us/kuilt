@@ -136,21 +136,26 @@ class ClusterClientDurableRestartE2ETest {
             val failure = CompletableDeferred<Throwable>()
             val handler = CoroutineExceptionHandler { _, thrown -> failure.complete(thrown) }
             // Safe (#4423): its own handler takes the node's failure, which the stale-floor test waits for.
+            // It is a root, not a child of the test, because under Job(parent) that failure would cancel
+            // the test instead. So the finally cancels it on every path.
             val secondScope = CoroutineScope(coroutineContext + Job() + handler)
-            val second = secondScope.boot(this@testApplication, floor)
-            val walked = MutableStateFlow<List<Long>>(emptyList())
-            secondScope.launch {
-                second.committed.collect { committed ->
-                    if (committed is Committed.Entry) {
-                        committed.entry.dedupKey?.let { key -> walked.update { it + key.requestId } }
+            try {
+                val second = secondScope.boot(this@testApplication, floor)
+                val walked = MutableStateFlow<List<Long>>(emptyList())
+                secondScope.launch {
+                    second.committed.collect { committed ->
+                        if (committed is Committed.Entry) {
+                            committed.entry.dedupKey?.let { key -> walked.update { it + key.requestId } }
+                        }
                     }
                 }
+
+                body(RestartedClient(second, walked, failure))
+
+                second.close()
+            } finally {
+                secondScope.cancel()
             }
-
-            body(RestartedClient(second, walked, failure))
-
-            second.close()
-            secondScope.cancel()
             cluster.close()
             serverScope.cancel()
         } }
