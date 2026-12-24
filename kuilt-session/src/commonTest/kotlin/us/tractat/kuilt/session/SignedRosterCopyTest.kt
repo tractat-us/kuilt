@@ -276,6 +276,56 @@ class SignedRosterCopyTest {
         s.room.leave()
     }
 
+    /** The host's own entry on [s]'s roster, as its name and key. */
+    private fun hostEntry(s: Scripted): Pair<String, us.tractat.kuilt.identity.DidKey>? =
+        s.room.roster.value.firstOrNull { it.id == hostId }?.let { it.identity.displayName to it.key }
+
+    /** The intro a forger writes under the host's peer id: the shape a host sends, naming [key]. */
+    private fun forgedIntro(key: us.tractat.kuilt.identity.DidKey, hello: AdmitMessage.Hello): AdmitMessage.Welcome =
+        AdmitMessage.Welcome(hostId.value, "Evil", hostId.value, key, answers = hello.joinerNonce)
+
+    /**
+     * The host's own entry is the intro, which carries no roster signature: only the key it names is
+     * checked. A forger under the host's peer id answers the clear nonce of the joiner's first Hello
+     * with a challenge of its own, then sends an intro naming its own key, which that challenge
+     * proves. The real host then challenges and admits the joiner as usual. The joiner's roster must
+     * show the host under the real host's key and name (#4429). Red before the fix, when the planted
+     * intro stayed and the real one was dropped as already known.
+     */
+    @Test
+    fun aHostIntroPlantedBeforeTheFirstWelcomeUnderAForgedChallengeIsNotKept() = runTest(timeout = TEST_WEDGE_BACKSTOP) {
+        val s = unadmitted()
+        val hello = s.hello()
+        val forger = fakeDeviceKey(9)
+        s.from(hostId, AdmitMessage.Challenge(challengeFor(hello, forger).wire))
+        s.from(hostId, forgedIntro(forger.id, hello))
+        admit(s, hello)
+        assertEquals("Host" to hostDevice.id, hostEntry(s), "the host's entry is the real host's")
+        s.room.leave()
+    }
+
+    /**
+     * The same plant under the real host's key, between its challenge and its `Welcome`. The key is
+     * the proven one, so a check on the key alone takes it, and the forger names the host. The real
+     * host's intro must be the one kept. Red before the fix.
+     */
+    @Test
+    fun aHostIntroPlantedBeforeTheFirstWelcomeUnderTheRealKeyIsNotKept() = runTest(timeout = TEST_WEDGE_BACKSTOP) {
+        val s = unadmitted()
+        val hello = s.hello()
+        admit(s, hello) { s.from(hostId, forgedIntro(hostDevice.id, hello)) }
+        assertEquals("Host" to hostDevice.id, hostEntry(s), "the host's entry is the real host's")
+        s.room.leave()
+    }
+
+    /** Control for the two above: with nothing planted, the real host's intro is what names it. */
+    @Test
+    fun theRealHostIntroNamesTheHost() = runTest(timeout = TEST_WEDGE_BACKSTOP) {
+        val s = admitted().s
+        assertEquals("Host" to hostDevice.id, hostEntry(s), "the host's entry is the real host's")
+        s.room.leave()
+    }
+
     /**
      * A copy a non-host peer sends under its own id was ignored before #4123 too, by the gate that
      * takes a `Welcome` only from the identified host (#1180). It stays ignored.
