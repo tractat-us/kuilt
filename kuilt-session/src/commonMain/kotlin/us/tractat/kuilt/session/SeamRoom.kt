@@ -2498,7 +2498,9 @@ internal class SeamRoom(
             is AdmitMessage.GrantRenewal -> {
                 if (_role.value == SessionRole.Joiner) handleGrantRenewal(sender, msg)
             }
-            null -> { /* malformed frame — ignore */ }
+            // Malformed, or naming a value its type refuses, such as a blank room id (#4432): dropped,
+            // and the frame loop goes on.
+            null -> logger.info { "room.admit.undecodable from=${sender.value}: dropped" }
         }
     }
 
@@ -5247,6 +5249,10 @@ internal class SeamRoom(
      * non-null from construction.
      *
      * Callers hold [lock]; the write itself is to a [MutableStateFlow] and needs no further guard.
+     *
+     * [value] is a decoded `Welcome`'s room id, which its constructor has already held to [RoomId]'s
+     * rule, so this cannot throw on the frame loop: a frame naming a blank room never decodes
+     * ([AdmitMessage.Welcome], #4432).
      */
     private fun adoptRoomIdIfAbsent(value: String?) {
         if (value != null && _roomId.value == null) _roomId.value = RoomId(value)
