@@ -38,6 +38,7 @@ import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.crdt.GSet
 import us.tractat.kuilt.crdt.PNCounter
 import us.tractat.kuilt.crdt.ReplicaId
+import us.tractat.kuilt.test.RealThreadTestScope
 import us.tractat.kuilt.test.assertAll
 import us.tractat.kuilt.test.fakeSeamPair
 import java.lang.management.ManagementFactory
@@ -681,7 +682,7 @@ class QuilterConcurrencyTest {
         }
 
         Executors.newSingleThreadExecutor().asCoroutineDispatcher().use { senderThread ->
-            val scope = CoroutineScope(senderThread + SupervisorJob())
+            val scope = RealThreadTestScope(senderThread)
             try {
                 val rep = Quilter(
                     replica = ReplicaId(seam.selfId.value),
@@ -712,6 +713,7 @@ class QuilterConcurrencyTest {
                         else -> freshSender++
                     }
                 }
+                scope.assertNoneEscaped()
             } finally {
                 scope.cancel()
             }
