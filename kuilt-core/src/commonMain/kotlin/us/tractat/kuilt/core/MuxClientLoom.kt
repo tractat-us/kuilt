@@ -158,7 +158,7 @@ public class MuxClientLoom(
     /**
      * Stable handles, per identity and channel name. Survive base re-weaves — each re-points to its
      * identity's current generation. A closed one is finished: no weave returns or heals it, and the next
-     * weave of any name drops it (a chosen identity's own [release] drops it sooner).
+     * weave to open a handle drops it (a chosen identity's own [release] drops it sooner).
      */
     private val handles = mutableMapOf<Handle, ResumableChannel>()
 
@@ -214,7 +214,7 @@ public class MuxClientLoom(
      * identity, that identity's base closes and its generation is forgotten, so the next weave as it
      * weaves a fresh base. The default identity's base is the caller's to close ([closeBase]), so its
      * close has nothing to decide here and does not wait on [lock], which a dial can hold for long: the
-     * next [weave] drops the handle.
+     * next [weave] to open a handle drops this one.
      *
      * **By identity**, since this can run after a [weave] has put a new handle under the same name.
      */
