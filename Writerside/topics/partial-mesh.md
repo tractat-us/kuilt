@@ -66,7 +66,7 @@ A `GossipSeam` exposes two views of the room, and they answer different question
 | View | What it is | Use it for |
 |------|-----------|------------|
 | `activePeers` | The ~k neighbours this peer exchanges updates with | Delta targets, "who am I gossiping with" |
-| `peers` | Everyone in the room (delegated from the base seam) | Full membership, the anti-entropy backstop's sampling pool |
+| `peers` | Everyone the base seam links to: the whole room on a full mesh, only the direct links on a partial one | The anti-entropy backstop's sampling pool |
 | `spares` | A short standby list | Inspecting failover state; promoted automatically on neighbour loss |
 
 `broadcast` floods only to `activePeers`; a normal `sendTo` still reaches any peer

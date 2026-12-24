@@ -42,12 +42,16 @@ private val logger = KotlinLogging.logger("us.tractat.kuilt.gossip.GossipSeam")
  * - **active-neighbour view** ([activePeers]) — the ~k peers this node pushes
  *   deltas to and GCs against. Shaped by the injected [TopologyPolicy] and
  *   maintained by an internal [GossipView].
- * - **full-membership view** ([peers]) — everyone in the room, the pool
- *   anti-entropy samples. Delegated straight from [base].
+ * - **membership view** ([peers]) — everyone the base seam links to, the pool
+ *   anti-entropy samples. Delegated straight from [base]: on a full-mesh base that is
+ *   the whole room, on a partial mesh only this device's direct links.
  *
  * For a full-mesh base seam the active view is a strict subset, so [broadcast]
  * floods only to the ~k active neighbours rather than the whole room — the
- * O(N)-fan-out win.
+ * O(N)-fan-out win. On a partial mesh with no more links than k the active view is
+ * every link; with more, the default [RandomKRegular] leaves some links out, and a
+ * device whose only links all leave it out gets no relayed frame (pass [FullFanout]
+ * to relay to every link).
  *
  * **Relayed dissemination (Phase 3).** [broadcast] wraps the payload in a
  * [GossipFrame] (origin id + per-origin sequence + a hop-budget TTL) and
@@ -83,7 +87,7 @@ private val logger = KotlinLogging.logger("us.tractat.kuilt.gossip.GossipSeam")
  * and neighbour detectors, without cancelling the caller's scope. Scheduling
  * inherits that scope; randomness uses [random], time uses [clock].
  *
- * @param base the underlying full-membership seam.
+ * @param base the underlying seam; its roster is [peers], the whole room on a full mesh.
  * @param random seeded RNG, seeded per-peer by the caller (drives view-recompute jitter;
  *   with the default [topology] it also seeds neighbour selection).
  * @param clock injected time source for the per-neighbour detectors; never the wall clock.
@@ -178,7 +182,10 @@ public class GossipSeam(
             topology = topology,
         )
 
-    /** The active-neighbour view — deltas/GC target set. Strict subset of [peers]. */
+    /**
+     * The active-neighbour view — deltas/GC target set. A subset of [peers]: a strict one on a full
+     * mesh larger than k, all of it when the base links to k peers or fewer.
+     */
     public val activePeers: StateFlow<Set<PeerId>> get() = view.active
 
     /** Ordered standby neighbours promoted on active-neighbour loss. */
