@@ -2,11 +2,10 @@ package us.tractat.kuilt.otel.tap
 
 import io.ktor.client.plugins.websocket.WebSockets
 import io.ktor.server.testing.testApplication
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.io.bytestring.ByteString
 import us.tractat.kuilt.crdt.ReplicaId
@@ -14,10 +13,12 @@ import us.tractat.kuilt.otel.LogRecord
 import us.tractat.kuilt.otel.WarpLogRecordExporter
 import us.tractat.kuilt.otel.tap.admit.LogTapJoinToken
 import us.tractat.kuilt.store.InMemoryDurableStore
+import us.tractat.kuilt.test.RealThreadTestScope
+import us.tractat.kuilt.test.closingAll
+import us.tractat.kuilt.test.withoutJobOrHandler
 import us.tractat.kuilt.websocket.KtorClientLoom
 import us.tractat.kuilt.websocket.KtorServerLoom
 import us.tractat.kuilt.websocket.WebSocketAdvertisement
-import kotlin.coroutines.coroutineContext
 import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -60,26 +61,29 @@ class GatedLoopbackWebSocketTest {
             serverPeerId = serverLoom.selfPeerId,
             sessionName = "puller",
         )
-        // Under runTest (Ktor's testApplication), and the context brings its TestScope's handler, so a throw here fails this test (#4416).
-        val replicatorScope = CoroutineScope(coroutineContext + SupervisorJob())
+        // testApplication runs its body on a real dispatcher, and cancel() does not wait, so the tap's
+        // coroutines can still be unwinding after the test returns. A throw then would reach the next
+        // runTest through the TestScope's handler (#4424); this scope keeps it.
+        val replicatorScope = RealThreadTestScope(currentCoroutineContext().withoutJobOrHandler())
 
-        val extracted = withTimeout(15_000) {
-            coroutineScope {
-                val hostDeferred = async {
-                    installLogTap(serverLoom, exporter, replicatorScope, admission = LogTapAdmission.Verify(token, fixedClock, Random(2)))
-                }
-                val clientSeam = clientLoom.join(advertisement)
-                val host = hostDeferred.await()
-                val client = LogTapClient(clientSeam, replicatorScope, admission = LogTapAdmission.Present(token.code))
-                try {
-                    client.pull()
-                } finally {
-                    client.close()
-                    host.close()
+        val extracted = closingAll(replicatorScope) {
+            withTimeout(15_000) {
+                coroutineScope {
+                    val hostDeferred = async {
+                        installLogTap(serverLoom, exporter, replicatorScope, admission = LogTapAdmission.Verify(token, fixedClock, Random(2)))
+                    }
+                    val clientSeam = clientLoom.join(advertisement)
+                    val host = hostDeferred.await()
+                    val client = LogTapClient(clientSeam, replicatorScope, admission = LogTapAdmission.Present(token.code))
+                    try {
+                        client.pull()
+                    } finally {
+                        client.close()
+                        host.close()
+                    }
                 }
             }
         }
-        replicatorScope.coroutineContext[kotlinx.coroutines.Job]?.cancel()
 
         assertEquals(sent.map { it.recordId }, extracted.map { it.recordId }, "order preserved")
         assertEquals(sent.size, extracted.size, "no duplicates")
@@ -99,27 +103,30 @@ class GatedLoopbackWebSocketTest {
             serverPeerId = serverLoom.selfPeerId,
             sessionName = "attacker",
         )
-        // Under runTest (Ktor's testApplication), and the context brings its TestScope's handler, so a throw here fails this test (#4416).
-        val replicatorScope = CoroutineScope(coroutineContext + SupervisorJob())
+        // testApplication runs its body on a real dispatcher, and cancel() does not wait, so the tap's
+        // coroutines can still be unwinding after the test returns. A throw then would reach the next
+        // runTest through the TestScope's handler (#4424); this scope keeps it.
+        val replicatorScope = RealThreadTestScope(currentCoroutineContext().withoutJobOrHandler())
         // Short pull timeout so the refusal is observed quickly under real time.
         val config = LogTapConfig(pullTimeout = 3.seconds)
 
-        withTimeout(15_000) {
-            coroutineScope {
-                val hostDeferred = async {
-                    installLogTap(serverLoom, exporter, replicatorScope, config, LogTapAdmission.Verify(token, fixedClock, Random(2)))
-                }
-                val clientSeam = clientLoom.join(advertisement)
-                val host = hostDeferred.await()
-                val client = LogTapClient(clientSeam, replicatorScope, config, LogTapAdmission.Present("WRONGGGG"))
-                try {
-                    assertFailsWith<TimeoutCancellationException> { client.pull() }
-                } finally {
-                    client.close()
-                    host.close()
+        closingAll(replicatorScope) {
+            withTimeout(15_000) {
+                coroutineScope {
+                    val hostDeferred = async {
+                        installLogTap(serverLoom, exporter, replicatorScope, config, LogTapAdmission.Verify(token, fixedClock, Random(2)))
+                    }
+                    val clientSeam = clientLoom.join(advertisement)
+                    val host = hostDeferred.await()
+                    val client = LogTapClient(clientSeam, replicatorScope, config, LogTapAdmission.Present("WRONGGGG"))
+                    try {
+                        assertFailsWith<TimeoutCancellationException> { client.pull() }
+                    } finally {
+                        client.close()
+                        host.close()
+                    }
                 }
             }
         }
-        replicatorScope.coroutineContext[kotlinx.coroutines.Job]?.cancel()
     }
 }
