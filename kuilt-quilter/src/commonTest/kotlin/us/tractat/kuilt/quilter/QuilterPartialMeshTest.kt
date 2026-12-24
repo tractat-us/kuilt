@@ -37,7 +37,7 @@ private val MESSAGE_SER = QuiltMessage.serializer(VALUE_SER)
 
 /** Anti-entropy at its default, and at the few seconds a lobby would set. */
 private val DEFAULT_ROUNDS = QuilterConfig(expectVirtualTime = true)
-private val FAST_ROUNDS = QuilterConfig(expectVirtualTime = true, antiEntropyInterval = 2.seconds)
+private val FAST_ROUNDS = QuilterConfig(antiEntropyInterval = 2.seconds, expectVirtualTime = true)
 
 /** The resolution of every measured time below: virtual time advances in steps this long. */
 private const val STEP_MS = 100L

@@ -570,7 +570,8 @@ and virtual-time `clock` are what make that test deterministic — production ta
 **Two views, answering different questions.** `activePeers` is the ~k neighbours this peer exchanges
 updates with, and is what `deltaTargets` should point at so the GC watermark tracks *those* acks
 rather than the whole room's — that is the scaling win, and it is the line people leave out. `peers`
-is full membership, delegated from the base seam, and is the pool anti-entropy samples from.
+is the base seam's membership, and is the pool anti-entropy samples from: the whole room on a full
+mesh, only the direct links on a partial one (next section).
 `recommendedActiveViewSize(n)` is the k the default policy draws (`max(4, ⌈ln N⌉ + 2)`, so ~4–7 for
 tens to low hundreds), which is what keeps the union of everyone's independent choices a single
 connected graph even though nobody is connected to everybody. **Seed `random` per peer** — a shared
@@ -588,6 +589,56 @@ hop, and adding it later is a one-line change where the seam is built. The other
 `TopologyPolicy` is `FullFanout`, where one hub re-floods every broadcast to all its spokes;
 `CoroutineScope.hostedOverlay(selfId, source, dispatcher, …)` is that hub already assembled over a
 `ConnectionSource`.
+
+### A lobby on a partial mesh
+
+**Intent:** a hostless nearby lobby, where each phone links only to the phones in range of it, so a
+device two hops away has no link to you at all. "A line of phones", "two groups joined through one
+phone", "a phone walks into range and should catch up".
+**Primitive:** the same `Quilter` over one `GossipSeam`, with `antiEntropyInterval` set to a few
+seconds:
+
+<!-- verbatim from kuilt-quilter/src/commonTest/kotlin/us/tractat/kuilt/quilter/QuilterPartialMeshTest.kt#FAST_ROUNDS -->
+```kotlin
+private val FAST_ROUNDS = QuilterConfig(antiEntropyInterval = 2.seconds, expectVirtualTime = true)
+```
+
+(`expectVirtualTime` is there for the test's virtual clock; production leaves it off.)
+
+**A write on a connected lobby needs no setting.** `GossipSeam`'s relay carries it hop by hop with
+no timer on the path: in a line of four and across a bridge between two groups, the far end held
+the write in zero virtual time at any interval. `Quilter` does not relay; it does not need to.
+
+**A write made while there was no path is what the interval is for.** When a bridge arrives or a
+split heals, the two ends of the new link swap whole states, and nobody re-sends a state it
+merged, so every device further on catches up one hop per anti-entropy round. Measured with fixed
+seeds in `QuilterPartialMeshTest`:
+
+| Case | 1 min (default) | 2 s |
+|---|---|---|
+| live write, far end of a line of four or of two bridged groups | 0 ms | 0 ms |
+| write made while two groups were apart, then the bridge arrives | 119.9 s | 3.9 s |
+| write made while a line was split, then the split heals | 179.9 s | 5.9 s |
+| next write from the same writer, at a device whose cursor the heal left behind | 60 s | 2 s |
+
+So the heal is two or three rounds, and a lobby that waits minutes for a phone that just walked in
+is running the default interval.
+
+**What a partial mesh changes, and is not a bug:**
+
+- `peers` lists **direct links only**. `deltaTargets`' default is therefore right as it is: a
+  replica waits for acks from its links, never from a device it cannot reach.
+- `Quilter`'s ack, resend and whole-state replies to a device two hops away fail with
+  `PeerNotConnected` and leave only a debug log. A delta that arrives behind a gap from a far writer
+  is held, its resend fails, and it lands at the next round — the last row of the table.
+- The first relayed frame from a writer a device has never heard waits up to `GossipSeam`'s
+  `reorderGrace`, two seconds by default, in case earlier frames are still on the way.
+
+Fanout is not a setting a lobby needs. The active view holds at least four neighbours, so a phone
+with four links or fewer relays to all of them; a phone with more relays to a random few, which
+these tests do not measure. Test a topology of your own with `inMemoryGossipMeshOf(MeshShape)` from
+`:kuilt-gossip-test`, which builds one `GossipSeam` per device over only the links you name and can
+add one later with `GossipMesh.link(i, j)`.
 
 ## Dealing cards nobody can peek at
 
