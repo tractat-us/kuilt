@@ -1,5 +1,6 @@
 package us.tractat.kuilt.test
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -99,7 +100,10 @@ public suspend inline fun <reified E : Throwable> TestScope.assertAbortsOnMidHan
                 "expected it to throw ${E::class.simpleName} (a drained co-elector cannot form a session)",
         )
     }
-    if (thrown !is E) {
+    // A cancellation is never the abort, whatever [E] is: `CancellationException` extends
+    // `IllegalStateException`, so an `E` of that type or a supertype would otherwise accept a leaked
+    // `TimeoutCancellationException` as a pass (#4406).
+    if (thrown is CancellationException || thrown !is E) {
         throw AssertionError(
             "establishment threw ${thrown::class.simpleName} on a mid-handshake membership drain — " +
                 "expected ${E::class.simpleName}",
