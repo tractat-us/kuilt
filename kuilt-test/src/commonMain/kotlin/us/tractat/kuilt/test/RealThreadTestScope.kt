@@ -2,6 +2,7 @@ package us.tractat.kuilt.test
 
 import kotlinx.atomicfu.atomic
 import kotlinx.atomicfu.update
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -83,51 +84,77 @@ public class RealThreadTestScope(context: CoroutineContext) : CoroutineScope, Au
 
     /**
      * Cancels the scope, without waiting for it, after a body that ended with [failure], or that
-     * returned when it is null. After a body that returned this is [close]. After one that failed it
-     * throws nothing, and the escapes ride on [failure] as suppressed, so a `finally` can call it
-     * without hiding the body's own failure.
+     * returned when it is null. After a body that returned this is [close]. After one that failed,
+     * the escapes are reported with [failure], so a `finally` can call it without hiding the body's
+     * own failure:
      *
-     * They go on the last throwable in [failure]'s cause chain, which is [failure] itself when it has
-     * no cause. A failure that crosses a coroutine boundary on its way out of the test, such as the
-     * `TimeoutCancellationException` a `withTimeout` throws, is replaced there by a copy whose cause
-     * is the throwable it was copied from. Something suppressed on the copy we caught would be lost,
-     * and on that original it is still printed (#4423).
+     * - When [failure] is a [CancellationException], this throws the escapes' error, with [failure]
+     *   suppressed on it. A test that times out, at `runTest`'s own timeout or at a `withTimeout`
+     *   inside it, ends with a cancellation, and `runTest` leaves its own cancellation out of the
+     *   report. A failure that is not a cancellation is what it reports instead (#4423).
+     * - Otherwise this throws nothing, and the escapes go on the last throwable in [failure]'s cause
+     *   chain, which is [failure] itself when it has no cause. A failure that crosses a coroutine
+     *   boundary on its way out of the test is replaced there by a copy whose cause is the
+     *   throwable it was copied from, so something suppressed on the copy we caught would be lost.
+     *
+     * An escape already in [failure]'s cause chain is left out: the report already shows it.
      */
     public fun closeAfter(failure: Throwable?) {
         job.cancel()
-        if (failure == null) assertNoneEscaped() else escapeError(escaped)?.let(rootCause(failure)::addSuppressed)
+        if (failure == null) {
+            assertNoneEscaped()
+            return
+        }
+        val reported = reportedWith(failure, escaped)
+        if (reported !== failure) throw reported
     }
 }
 
 /**
  * Runs [block], then cancels every one of [scopes] and reports what their coroutines threw. All are
  * cancelled before any is checked, so one scope's throw cannot leave another running. When [block]
- * returns, the escapes are this call's failure. When it fails, its own failure is what the test
- * reports, and the escapes ride on it as suppressed, where [RealThreadTestScope.closeAfter] puts
- * them. A timeout is a failure too, so a test that times out because a coroutine on a scope threw
- * reports that throw with it.
+ * returns, the escapes are this call's failure. When it fails, the escapes are reported with its
+ * failure as [RealThreadTestScope.closeAfter] reports them: on a cancellation, such as a timeout, the
+ * escapes' error is thrown with the cancellation suppressed on it; on anything else, the body's
+ * failure is thrown with the escapes suppressed in its cause chain. So a test that times out because
+ * a coroutine on a scope threw reports that throw.
  */
 public inline fun <R> closingAll(vararg scopes: RealThreadTestScope, block: () -> R): R {
     val result = try {
         block()
     } catch (failure: Throwable) {
         scopes.forEach { it.job.cancel() }
-        scopes.forEach { it.closeAfter(failure) }
-        throw failure
+        throw reportedWith(failure, scopes.flatMap { it.escaped })
     }
     scopes.forEach { it.job.cancel() }
     escapeError(scopes.flatMap { it.escaped })?.let { throw it }
     return result
 }
 
-/** The last throwable in [failure]'s cause chain, stopping at a throwable seen before. */
-private fun rootCause(failure: Throwable): Throwable {
-    val seen = mutableSetOf(failure)
-    var root = failure
+/**
+ * What to throw for a body that ended with [failure] while [escapes] were kept: see
+ * [RealThreadTestScope.closeAfter]. It is [failure] itself unless that is a cancellation with an
+ * escape to report.
+ */
+@PublishedApi
+internal fun reportedWith(failure: Throwable, escapes: List<Throwable>): Throwable {
+    val chain = causeChain(failure)
+    val error = escapeError(escapes.filterNot { escape -> chain.any { it === escape } }) ?: return failure
+    if (failure is CancellationException) {
+        error.addSuppressed(failure)
+        return error
+    }
+    chain.last().addSuppressed(error)
+    return failure
+}
+
+/** [failure] and its causes in order, stopping at a throwable seen before. */
+private fun causeChain(failure: Throwable): List<Throwable> {
+    val chain = mutableListOf(failure)
     while (true) {
-        val next = root.cause ?: return root
-        if (!seen.add(next)) return root
-        root = next
+        val next = chain.last().cause ?: return chain
+        if (chain.any { it === next }) return chain
+        chain += next
     }
 }
 
