@@ -116,7 +116,7 @@ class NwLoopbackConformanceTest : SeamConformanceSuite() {
     /** #2591: the joiner starts at `{ selfId }` and grows only through the join path. */
     override fun joinerRosterOrigin(): JoinerRosterOrigin =
         JoinerRosterOrigin.TheJoinPath(
-            "NwSeam._peers opens at { selfId } and grows only from a resolved connection - here a real " +
+            "NwSeam.peers opens at { selfId } and grows only from a resolved connection - here a real " +
             "Network.framework TLS-PSK socket over 127.0.0.1. The two looms share only a port number.",
         )
 
