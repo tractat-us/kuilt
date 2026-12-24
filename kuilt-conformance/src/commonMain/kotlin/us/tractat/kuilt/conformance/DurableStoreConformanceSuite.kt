@@ -62,8 +62,8 @@ import kotlin.test.fail
  *
  * - **Iteration, enumeration or transactions across keys.** The contract has three methods and no
  *   listing surface, so nothing here may depend on one.
- * - **Any particular durability *mechanism*.** `fsync`-then-rename, an IndexedDB transaction reaching
- *   `complete`, an `msync` — the suite asks only that a value written before a restart is readable
+ * - **Any particular durability *mechanism*.** `fsync`-then-rename, a strictly durable IndexedDB
+ *   transaction reaching `complete`, an `msync` — the suite asks only that a value written before a restart is readable
  *   after it, through [restart], and a backend that promises no such thing declares
  *   [RestartFixture.KeepsNothing] rather than opting out.
  * - **Concurrency.** Every property here is sequential. A backend's thread-safety obligations are
@@ -132,7 +132,10 @@ import kotlin.test.fail
  * of which a `commonMain` suite can have. Said plainly so nobody reads a green here as a durability
  * proof: until #2141 `NSFileManagerDurableStore` did not force before its rename at all, documented
  * that, and passed every property below — and removing its `F_FULLFSYNC` today would still red
- * nothing here.
+ * nothing here. The browser has the same residual: `IndexedDbDurableStore` opens its transactions
+ * with `durability: 'strict'`, so that `complete` waits for the flush rather than the OS buffer, and
+ * dropping the option reds nothing in this suite either (#3997). `IndexedDbStrictDurabilityTest`
+ * pins only that the store asks for it.
  *
  * **What the fixture rows are and are not.** The six fixture rows mutate a subclass in
  * `:kuilt-store`'s own tests, which nothing else references, so their "and nothing else" is

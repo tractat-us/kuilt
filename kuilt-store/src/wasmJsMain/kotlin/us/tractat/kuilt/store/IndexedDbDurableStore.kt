@@ -13,10 +13,17 @@ import kotlin.js.JsAny
  * Each store instance owns a named IDB database with one object store
  * (`"kv"`) that maps string keys to binary values (`Uint8Array`).
  *
- * **Durability contract:** [write] suspends until the IDB transaction
- * fires its `complete` event — that is the IndexedDB durability point,
- * not the `put` request's `onsuccess`.  A crash before `complete` does
- * **not** guarantee the write survived; a crash after `complete` does.
+ * **Durability contract:** [write] and [delete] suspend until their IDB
+ * transaction fires its `complete` event, not the request's `onsuccess`. Every
+ * readwrite transaction here is opened with `durability: 'strict'`, and that is
+ * what makes `complete` the durability point. A readwrite transaction is
+ * `relaxed` by default in every current browser, and a relaxed `complete` fires
+ * once the change reaches the operating system's buffer, before the disk: a power
+ * cut or OS crash just after [write] returned could still roll it back. Strict
+ * makes `complete` wait for the flush. A browser that does not know the option
+ * ignores it, and is then as durable as its own `complete`. No test can observe
+ * the flush; `IndexedDbStrictDurabilityTest` pins only that the option is passed.
+ * A crash before `complete` does **not** guarantee the write survived.
  *
  * Cancelling [write] abandons the await; it does not abort the IndexedDB transaction.
  * The transaction may complete after the caller observes cancellation.
@@ -105,7 +112,7 @@ public class IndexedDbDurableStore private constructor(private val db: JsAny) : 
     override suspend fun write(key: StoreKey, bytes: ByteArray) {
         val jsBytes = byteArrayToUint8Array(bytes)
         val deferred = CompletableDeferred<Unit>()
-        // Suspend until `oncomplete` — that is the IDB durability point.
+        // Suspend until `oncomplete` of a strictly durable transaction: the IDB durability point.
         idbPut(
             db,
             key.name,
@@ -217,15 +224,16 @@ private external fun idbGet(
 /**
  * Durably store [value] (a `Uint8Array`) under [key] in the `"kv"` store.
  *
- * Calls [onComplete] after the transaction's `oncomplete` event — that is
- * the IDB durability point. Calls [onError] if the transaction aborts.
+ * Calls [onComplete] after the transaction's `oncomplete` event. The
+ * transaction is opened with `durability: 'strict'`, which is what makes
+ * that event the IDB durability point. Calls [onError] if the transaction aborts.
  */
 @JsFun(
     """
     (db, key, value, onComplete, onError) => {
         const describe = (e) => (e && e.name ? e.name + ': ' + e.message : String(e));
         try {
-            const tx = db.transaction('kv', 'readwrite');
+            const tx = db.transaction('kv', 'readwrite', { durability: 'strict' });
             tx.oncomplete = () => onComplete();
             tx.onerror = (e) => onError(e.target.error ? describe(e.target.error) : 'put error');
             tx.onabort = (e) => onError(e.target.error ? describe(e.target.error) : 'put aborted');
@@ -247,7 +255,8 @@ private external fun idbPut(
 /**
  * Delete the entry under [key] from the `"kv"` store.
  *
- * Calls [onComplete] after the transaction's `oncomplete` event.
+ * Calls [onComplete] after the `oncomplete` event of a transaction opened with
+ * `durability: 'strict'`, so the delete has reached the disk.
  * No-op if the key is absent. Calls [onError] if the transaction aborts.
  */
 @JsFun(
@@ -255,7 +264,7 @@ private external fun idbPut(
     (db, key, onComplete, onError) => {
         const describe = (e) => (e && e.name ? e.name + ': ' + e.message : String(e));
         try {
-            const tx = db.transaction('kv', 'readwrite');
+            const tx = db.transaction('kv', 'readwrite', { durability: 'strict' });
             tx.oncomplete = () => onComplete();
             tx.onerror = (e) => onError(e.target.error ? describe(e.target.error) : 'delete error');
             tx.onabort = (e) => onError(e.target.error ? describe(e.target.error) : 'delete aborted');
