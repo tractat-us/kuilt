@@ -964,8 +964,8 @@ object RunTestTimeoutScanner {
 //   A. A `try` whose block contains a bare `withTimeout(`, followed by a `catch` naming
 //      `CancellationException` whose body throws. Cleared by exactly one thing: an EARLIER `catch`
 //      naming `TimeoutCancellationException`, which takes the bound's own expiry before the rethrow
-//      can (`:kuilt-test`'s `MidHandshakeCollapse` is the in-tree example, and disabling this clause
-//      makes it a false positive). Rule C then holds that earlier clause to its own condition.
+//      can. That clearance only keeps a site from being reported twice: rule C refuses the earlier
+//      clause itself, so no production site clears rule A this way any more (#4406).
 //      An `ensureActive()` in the catch body is deliberately NOT a clearance, though the tempting
 //      symmetry with the sibling guard says it should be: `catch (e: CancellationException) {
 //      ensureActive(); throw e }` is still the whole defect — when the exception is the minted
@@ -977,12 +977,16 @@ object RunTestTimeoutScanner {
 //   B. `runCatchingCancellable {` whose block contains a bare `withTimeout(`. Nothing clears it —
 //      the helper rethrows unconditionally. Convert to `withTimeoutOrNull` plus an explicit throw.
 //   C. Any `catch` naming `TimeoutCancellationException` (#4393), whether or not a `withTimeout` is
-//      in sight. The type does not say WHOSE bound expired: a caller's own shorter `withTimeout`
-//      arrives as the same type, so the clause reports the caller's timeout as its own. `NwLoom.weave`
-//      told a caller who gave up at 10 s that no peer was reached "within 30s", and four published
-//      test helpers did the like. Cleared by an `ensureActive()` in the clause body, which throws when
-//      it was this job that was cancelled. The better remedy is `withTimeoutOrNull`, which answers
-//      `null` only for its own expiry and leaves nothing to catch.
+//      in sight. The type does not say WHOSE bound expired. A caller's own shorter `withTimeout`
+//      arrives as the same type, and so does a `withTimeout` inside the block, so the clause reports
+//      either as its own. `NwLoom.weave` told a caller who gave up at 10 s that no peer was reached
+//      "within 30s", and four published test helpers did the like. NOTHING clears it (#4406). An
+//      `ensureActive()` in the clause was accepted until then, and it answers only the first case: it
+//      throws when the CALLER cancelled this job, and falls through on a timeout from inside the block,
+//      because that one leaves this job active. `runConcurrencyStress { withTimeout(50.ms) { … } }`
+//      reported the body's 50 ms timeout as "HUNG past cap". The remedy is `withTimeoutOrNull`, which
+//      answers `null` only for its own expiry and leaves nothing to catch. Mind a block that can
+//      itself return `null`: bound its type `T : Any`, or wrap the result, so the two stay apart.
 // `withTimeoutOrNull` is not matched by either rule and needs no exemption: `\bwithTimeout\s*[({]`
 // requires a `(` or `{` immediately after the name, which `withTimeoutOrNull(` does not supply.
 // That is load-bearing — a sweep that treated the two alike would false-positive on ~all of them.
@@ -992,7 +996,6 @@ object CancellationRethrowAroundBoundScanner {
     private val clause = Regex("""^\s*(catch\s*\([^)]*\)\s*\{|finally\s*\{)""")
     private val bound = Regex("""(?<![A-Za-z0-9_])withTimeout\s*[({]""")
     private val timeoutClause = Regex("""(?<![A-Za-z0-9_])catch\s*\([^)]*\bTimeoutCancellationException\s*\)\s*\{""")
-    private val discriminator = Regex("""(?<![A-Za-z0-9_])ensureActive\s*\(\s*\)""")
 
     /** One offending site: where the guard is written, and which rule it broke. */
     data class Violation(val line: Int, val rule: String, val detail: String)
@@ -1034,14 +1037,7 @@ object CancellationRethrowAroundBoundScanner {
             }
         }
         for (m in timeoutClause.findAll(code)) {
-            val end = closingBrace(code, m.range.last) ?: continue
-            if (!discriminator.containsMatchIn(code.substring(m.range.last, end))) {
-                out += Violation(
-                    lineOf(code, m.range.first),
-                    "C",
-                    "catch (…: TimeoutCancellationException) without `ensureActive()`",
-                )
-            }
+            out += Violation(lineOf(code, m.range.first), "C", "catch (…: TimeoutCancellationException)")
         }
         return out.sortedBy { it.line }
     }
@@ -1076,10 +1072,10 @@ object CancellationRethrowAroundBoundScanner {
             listOf("C"),
         ),
         Triple(
-            "the expiry clause asks whose timeout it was",
+            "an `ensureActive()` in the clause does not clear it: a timeout from inside the block passes it (#4406)",
             "try { withTimeout(t) { f() } } catch (e: TimeoutCancellationException) { " +
                 "currentCoroutineContext().ensureActive(); g() } catch (e: CancellationException) { throw e }",
-            emptyList(),
+            listOf("C"),
         ),
         Triple(
             "a broad catch that asks",
@@ -4331,8 +4327,10 @@ val forbidRunCatchingCancellableUnderNonCancellable by tasks.registering {
 //     `if (e is CancellationException) throw e` is the same defect and is NOT matched — rule A keys
 //     on the catch HEADER. The token is greppable; this paragraph is the guard on it.
 //   * Likewise rule C and a hand-written `if (e is TimeoutCancellationException)`, or an import alias.
-//   * Rule C accepts an `ensureActive()` anywhere in the clause, so one that comes too late, or that
-//     asks some other scope, passes.
+//   * Rule C refuses the by-type clause and nothing else. A broad `catch (e: Throwable)` with
+//     `ensureActive()` around a `withTimeout` still takes a timeout from inside the block as the
+//     bound's; it is unflagged because such a handler usually treats every failure alike. One whose
+//     message claims the bound's expiry ("timed out after …") is the #4406 defect again.
 //   * `:spike` is a subproject only under `-PincludeSpike`, so its sources are not in `subprojects`
 //     on the required gate — same limit the sibling guards carry. The `:spike` fix in #2292 is
 //     therefore held by review, not by this task.
@@ -4379,9 +4377,12 @@ val forbidCancellationRethrowAroundBound by tasks.registering {
                     "  Rule B (runCatchingCancellable): the helper rethrows unconditionally, so nothing " +
                     "clears it — use `withTimeoutOrNull` plus an explicit non-cancellation throw " +
                     "(`RunCatchingCancellableTest.withTimeoutOrNullPlusAnExplicitThrowIsCapturedAsAFailure` shows the shape).\n" +
-                    "  Rule C (catch by type, #4393): a caller's own shorter `withTimeout` is caught too, " +
-                    "and reported as this one. Use `withTimeoutOrNull`, or open the clause with " +
-                    "`currentCoroutineContext().ensureActive()`, which lets the caller's go by.\n" +
+                    "  Rule C (catch by type, #4393, #4406): a caller's own shorter `withTimeout`, and a " +
+                    "`withTimeout` inside the block, are caught too and reported as this one. Use " +
+                    "`withTimeoutOrNull(…) ?: throw …`, which answers null only for its own expiry " +
+                    "(`MultiNodeRaftSim.awaitOrDump` is the pattern; bound `T : Any` if the block could " +
+                    "return null). `ensureActive()` in the clause does not clear it: it lets only the " +
+                    "caller's go by.\n" +
                     "  A lexical scan cannot see these constructs through a HELPER, so this is a backstop, " +
                     "not a proof:\n  " +
                     offenders.joinToString("\n  "),

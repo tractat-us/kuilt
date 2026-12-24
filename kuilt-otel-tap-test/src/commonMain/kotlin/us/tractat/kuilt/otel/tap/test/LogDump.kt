@@ -1,6 +1,5 @@
 package us.tractat.kuilt.otel.tap.test
 
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import us.tractat.kuilt.otel.LogRecord
@@ -67,8 +66,10 @@ public suspend fun LogTapClient.dumpLogs(emit: (String) -> Unit = ::printLine) {
  * re-throwing the original failure — so a failed assertion carries the device's own
  * logs into the test output. The block's result is returned unchanged on success.
  *
- * Structured-concurrency cancellation propagates untouched and is **not** dumped:
- * a cancelled scope cannot reliably pull, and swallowing the cancel would be a bug.
+ * The caller's cancellation propagates untouched and is **not** dumped: a cancelled scope cannot
+ * reliably pull, and swallowing the cancel would be a bug. A `TimeoutCancellationException` from a
+ * `withTimeout` inside [block] is a cancellation by type but not the caller's, so it is the block's
+ * failure, and it is dumped and rethrown like any other (#4406).
  */
 public suspend fun <T> LogTapClient.dumpingOnFailure(
     emit: (String) -> Unit = ::printLine,
@@ -76,9 +77,9 @@ public suspend fun <T> LogTapClient.dumpingOnFailure(
 ): T =
     try {
         block()
-    } catch (cancellation: CancellationException) {
-        throw cancellation
     } catch (failure: Throwable) {
+        // Rethrows only when THIS job was cancelled; a timeout minted inside the block falls through.
+        currentCoroutineContext().ensureActive()
         dumpLogs(emit)
         throw failure
     }
