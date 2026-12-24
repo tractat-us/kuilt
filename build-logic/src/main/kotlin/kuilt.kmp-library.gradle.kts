@@ -115,6 +115,30 @@ androidComponents {
     }
 }
 
+// Every JVM test task's `java.io.tmpdir` is its own folder, emptied before each run (#4347). Tests
+// make `kuilt-*` folders with `createTempDirectory` and never delete them: one Mac collected about
+// 41,000 in three weeks. Pointing the property here, in one place, means no test needs cleanup code,
+// and a crashed run's leftovers last only until the next run. `Test` covers `jvmTest` and AGP's
+// `testDebugUnitTest`; the Kotlin/Native and wasm test tasks are not `Test` tasks and are left alone
+// (see #4347 for why `TMPDIR` cannot move `NSTemporaryDirectory()`).
+//
+// The folder is an absolute path, so it travels through an argument provider whose only property is
+// `@Internal`: as a `systemProperty` or `jvmArgs` entry it would be an `@Input`, and two checkouts
+// would stop sharing the test task's build cache entry. It is a subfolder of `temporaryDir` so the
+// emptying cannot touch anything Gradle itself puts there.
+class TestTmpDirArgument(@get:Internal val dir: File) : CommandLineArgumentProvider {
+    override fun asArguments(): Iterable<String> = listOf("-Djava.io.tmpdir=${dir.absolutePath}")
+}
+
+tasks.withType<Test>().configureEach {
+    val testTmpDir = File(temporaryDir, "java.io.tmpdir")
+    jvmArgumentProviders.add(TestTmpDirArgument(testTmpDir))
+    doFirst("empty java.io.tmpdir (#4347)") {
+        testTmpDir.deleteRecursively()
+        testTmpDir.mkdirs()
+    }
+}
+
 // Kover (applied above) measures the JVM variant of each module — KMP common
 // code plus JVM-specific code. Android's generated BuildConfig carries no
 // meaningful logic, so it's filtered out of the report.
