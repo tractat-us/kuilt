@@ -465,6 +465,40 @@ class ReHelloReconnectTest {
     }
 
     /**
+     * A challenge forged under the host's peer id at a re-Hello, signed by a key of the forger's own,
+     * is answered: nothing in it is the host's to check yet. It must not move the key this member
+     * checks its roster entries against (#4123): Carol's entry, which the real host signed and names
+     * down Bob's lane, is still taken, and the real host's exchange then admits Bob as before. On the
+     * first cut of #4123 the forged challenge alone made Bob refuse every entry his host signed.
+     */
+    @Test
+    fun aForgedChallengeAtAReHelloDoesNotMoveTheKeyRosterEntriesAreCheckedAgainst() = runTest(timeout = TEST_WEDGE_BACKSTOP) {
+        val s = scripted(others = listOf(eve))
+        val mark = s.log.mark()
+        val reHello = assertNotNull(s.dropAndHeal(), "the reconnect says Hello again")
+        val proofs = s.sentToHost().count { it is AdmitMessage.Proof }
+        val forged = Challenge.signV2(
+            fakeDeviceKey(9), null, roomId.value, null, hostId.value, bob.value,
+            assertNotNull(reHello.joinerNonce), HOST_NONCE,
+        )
+        s.fromHost(AdmitMessage.Challenge(forged.wire))
+        val answeredForgery = s.sentToHost().count { it is AdmitMessage.Proof } == proofs + 1
+        s.rosterWelcome(carol)
+        val heldCarol = s.room.roster.value.any { it.id == carol }
+        s.challenge(reHello)
+        s.welcome(reHello, SECOND_MEMBERSHIP, others = listOf(eve, carol))
+        s.advance(TICK)
+
+        val since = s.log.since(mark)
+        assertAll(
+            { assertTrue(answeredForgery, "rig: Bob answered the forged challenge") },
+            { assertTrue(heldCarol, "the entry the real host signed is taken after the forged challenge") },
+            { assertEquals(setOf(hostId, eve, carol), s.room.roster.value.map { it.id }.toSet(), since.render()) },
+        )
+        s.room.leave()
+    }
+
+    /**
      * A restore's burst names every member too, and a `Farewell` sent while the seat was held
      * partitioned went down a torn link just the same, so the restore rebuilds the roster as well.
      */
