@@ -13,7 +13,7 @@ package us.tractat.kuilt.session.admit
  *
  * Each section below describes its version as it was when that version was [CURRENT]. A line there
  * saying an older joiner "is still admitted", or that something holds "until version 1 is dropped",
- * was true of its own time; since version 17 this build admits 17 alone.
+ * was true of its own time; since version 18 this build admits 18 alone.
  *
  * ## Version 2 — the star relay (#1994), and why `null` is no longer tolerated
  *
@@ -277,6 +277,32 @@ package us.tractat.kuilt.session.admit
  * [RejectCode.ProtocolMismatch]. A server from version 10 on reads the version-2 device proof a v17
  * device signs as itself; an older one reads only version 1, and refuses it as malformed.
  *
+ * ## Version 18 — the host signs every roster entry (#4123)
+ *
+ * A host tells each member who else is in the room in a `Welcome` naming that other member: a roster
+ * copy, fanned out to the members present when it seats someone, and a bootstrap `Welcome` per member
+ * in a joiner's admission burst. Until 18 neither was signed. The member took one only from its
+ * identified host's peer id, but a peer id authenticates nothing on a fabric that lets a peer say who
+ * sent a frame, nor against someone on the path, so a forged one added a roster entry the host never
+ * made. Rewriting a direct `Welcome`'s `assignedPeerId` turned it into one, too.
+ *
+ * Now the host signs each member's entry once, when it seats the member, with the key that signs its
+ * challenges ([AdmitMessage.Welcome.rosterEntry], a `us.tractat.kuilt.identity.HostRosterEntry`), over
+ * the room, its own key, and everything a member writes into the entry: the peer id, the key, the
+ * persona, the display name, session id and device id, and the returning mark with its previous peer
+ * id. Every `Welcome` naming that member after it carries the same entry. A member refuses a
+ * `Welcome` naming another member that is unsigned, signed by another key or for another room, or
+ * whose fields are not the ones signed, and its roster is unchanged. The entry's tag is its own, so a
+ * direct `Welcome`'s signature cannot stand in for one. A v17 joiner is refused
+ * [RejectCode.ProtocolMismatch], as at every bump: it would take a forged entry, and a v17 host,
+ * which refuses a Hello declaring 18, sends none a v18 member would take.
+ *
+ * The entry names no time. An entry signed while a member was seated can be shown again after it has
+ * left, and what that replay adds is a member the host really seated in this room, as it really was
+ * (#4425). Nor does a member pin its host's key: it checks entries against the key of the exchange
+ * whose direct `Welcome` it last took, so at a re-Hello an exchange forged whole under the host's
+ * peer id with another key is taken, and that key then signs entries the member takes (#4427).
+ *
  * Every later change to what a joiner must send to be admitted, or must read to be admitted on the
  * terms its host meant, bumps this line again.
  *
@@ -288,13 +314,13 @@ package us.tractat.kuilt.session.admit
  */
 public object ProtocolVersion {
     /** The protocol version this build stamps into every [AdmitMessage.Hello] it sends. */
-    public const val CURRENT: Int = 17
+    public const val CURRENT: Int = 18
 
     /** Oldest declared version this build will admit. */
-    public const val MIN_SUPPORTED: Int = 17
+    public const val MIN_SUPPORTED: Int = 18
 
     /** Newest declared version this build will admit. */
-    public const val MAX_SUPPORTED: Int = 17
+    public const val MAX_SUPPORTED: Int = 18
 
     /**
      * Whether a joiner's declared [version] is one this host can admit.
