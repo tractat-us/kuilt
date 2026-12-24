@@ -1844,9 +1844,10 @@ internal class SeamRoom(
      * `Welcome` from it, each with the challenge it was checked against then ([checkRosterWelcome]).
      * When that `Welcome` comes, every entry checked under another host key or room than its exchange
      * named is dropped ([refuteProvisionalEntries]): it was checked against a challenge anyone could
-     * have signed, and the host's own exchange says it was not the host's. Emptied for a sender then,
-     * and bounded by the roster, since a newer entry for a member replaces its record. Guarded by
-     * [lock].
+     * have signed, and the host's own exchange says it was not the host's. Emptied for a sender then.
+     * A member's record is the check of the entry this room holds for it: the first one stands, since a
+     * later copy for a member already held changes nothing, and [detachMember] removes it with the
+     * entry. So it is bounded by the roster. Guarded by [lock].
      */
     private val provisionalEntries = mutableMapOf<PeerId, MutableMap<PeerId, Challenge>>()
 
@@ -4909,7 +4910,11 @@ internal class SeamRoom(
                 if (welcomed == null) {
                     lock.withLock {
                         // Taken on the answered challenge alone: checked again once a Welcome proves the key.
-                        if (welcomedChallenges[sender] == null) provisionalEntries.getOrPut(sender) { mutableMapOf() }[PeerId(welcome.assignedPeerId)] = challenge
+                        // The first record stands: a later copy for a member already held changes nothing
+                        // ([acceptWelcome]), so the entry held is still the one checked first.
+                        if (welcomedChallenges[sender] == null) {
+                            provisionalEntries.getOrPut(sender) { mutableMapOf() }.getOrPut(PeerId(welcome.assignedPeerId)) { challenge }
+                        }
                     }
                 }
                 true
@@ -7316,6 +7321,7 @@ internal class SeamRoom(
         // two together give the invariant `lanes.keys ⊆ admittedById.keys` at every point the lock is
         // not held. If no admission is removed, no lane is discarded. See [discardLanes].
         val leaving = admittedById.remove(peerId) ?: return null
+        provisionalEntries.values.forEach { it.remove(peerId) }
         // A member's detector goes with it, so none outlives the membership it watches.
         stopDetector(peerId)
         // So do its pass renewals (#3221): the next membership under the id starts its own.

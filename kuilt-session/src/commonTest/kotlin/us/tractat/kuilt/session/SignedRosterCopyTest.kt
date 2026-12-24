@@ -210,6 +210,36 @@ class SignedRosterCopyTest {
     }
 
     /**
+     * The record goes with the entry. A planted entry that leaves before the `Welcome` takes its
+     * record with it, so when the real host seats a member under that id again, the real entry is
+     * judged on its own check and stays.
+     */
+    @Test
+    fun aRealEntryUnderAnIdWhosePlantLeftStays() = runTest(timeout = TEST_WEDGE_BACKSTOP) {
+        val s = unadmitted()
+        val hello = s.hello()
+        val forger = fakeDeviceKey(9)
+        val carol = PeerId("carol")
+        s.from(hostId, AdmitMessage.Challenge(challengeFor(hello, forger).wire))
+        s.from(hostId, forgedCopy(carol).rosteredBy(forger, roomId.value))
+        s.from(hostId, AdmitMessage.Farewell(carol.value))
+        assertTrue(!s.names(carol), "rig: the planted entry left")
+        admit(s, hello) {
+            s.from(hostId, forgedCopy(carol).copy(displayName = "Carol").rosteredBy(hostDevice, roomId.value))
+        }
+        assertAll(
+            { assertTrue(s.names(hostId), "rig: the real host admitted the joiner") },
+            {
+                assertTrue(
+                    s.room.roster.value.any { it.id == carol && it.identity.displayName == "Carol" },
+                    "the real entry stays: ${s.room.roster.value.map { it.id.value to it.identity.displayName }}",
+                )
+            },
+        )
+        s.room.leave()
+    }
+
+    /**
      * A copy a non-host peer sends under its own id was ignored before #4123 too, by the gate that
      * takes a `Welcome` only from the identified host (#1180). It stays ignored.
      */
