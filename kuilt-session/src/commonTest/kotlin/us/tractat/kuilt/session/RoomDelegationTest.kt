@@ -25,6 +25,7 @@ import us.tractat.kuilt.identity.DelegationOutcome
 import us.tractat.kuilt.identity.DelegationRequest
 import us.tractat.kuilt.identity.DeviceKeyStore
 import us.tractat.kuilt.identity.Grant
+import us.tractat.kuilt.identity.GrantBasis
 import us.tractat.kuilt.identity.HearOutcome
 import us.tractat.kuilt.identity.PersonaCache
 import us.tractat.kuilt.identity.PersonaId
@@ -378,6 +379,70 @@ class RoomDelegationTest {
         listOf(admitted, refused).forEach { it.host.room.leave() }
     }
 
+    /**
+     * The agent comes back under a new id without its delegation. Its old seat goes too, whatever the policy
+     * answers: kept, it would heal on the old id's heartbeat, still naming Ada.
+     */
+    @Test
+    fun aPartitionedSeatUnderAnotherIdGoesWithItsDelegation() = runTest {
+        suspend fun TestScope.comeBack(refused: Boolean): World {
+            val w = world(refusing = { refused && it.delegation == null && it.displayName == agentAgain.value })
+            w.host.admit(ada, fakeKeyStore(71).deviceKey(), nonce = 1)
+            w.knock(agentPeer, w.agent, nonce = 2, delegation = w.delegate())
+            assertEquals(w.person.id, w.host.member(agentPeer)?.actingFor, "rig: seated as Ada's agent")
+            w.host.partition(agentPeer, alive = setOf(ada))
+            w.knock(agentAgain, w.agent, nonce = 3, delegation = null)
+            w.host.ping(agentPeer)
+            testScheduler.runCurrent()
+            return w
+        }
+        val refused = comeBack(refused = true)
+        val admitted = comeBack(refused = false)
+        assertAll(
+            { assertEquals(1, refused.host.rejectsTo(agentAgain).size, "rig: the policy refused it") },
+            { assertNull(refused.host.member(agentPeer), "refused, and the old seat is gone") },
+            { assertNull(admitted.host.member(agentPeer), "admitted as itself, and the old seat is gone") },
+            { assertEquals(admitted.agent.id, admitted.host.member(agentAgain)?.persona) },
+            { assertNull(admitted.host.member(agentAgain)?.actingFor) },
+        )
+        listOf(refused, admitted).forEach { it.host.room.leave() }
+    }
+
+    /** A connected seat of the same key is a member who is here, and a revocation evicts nobody. */
+    @Test
+    fun aConnectedSeatUnderAnotherIdIsLeftAlone() = runTest {
+        val w = world()
+        w.knock(agentPeer, w.agent, nonce = 1, delegation = w.delegate())
+        w.knock(agentAgain, w.agent, nonce = 2, delegation = null)
+        assertAll(
+            { assertEquals(Liveness.Connected, w.host.member(agentPeer)?.liveness) },
+            { assertEquals(w.person.id, w.host.member(agentPeer)?.actingFor) },
+            { assertEquals(w.agent.id, w.host.member(agentAgain)?.persona, "beside the one it joined as itself") },
+            { assertNull(w.host.member(agentAgain)?.actingFor) },
+        )
+        w.host.room.leave()
+    }
+
+    /** A seat taken over under a new id keeps naming the person, and so does the pass it is issued. */
+    @Test
+    fun aTakeoverKeepsTheDelegationOnTheSeatAndThePass() = runTest {
+        val w = world()
+        val delegation = w.delegate()
+        w.host.admit(ada, fakeKeyStore(71).deviceKey(), nonce = 1)
+        w.knock(agentPeer, w.agent, nonce = 2, delegation = delegation)
+        w.host.partition(agentPeer, alive = setOf(ada))
+        w.asked.clear()
+        w.knock(agentAgain, w.agent, nonce = 3, delegation = delegation)
+        val pass = w.host.passesTo(agentAgain).last()
+        assertAll(
+            { assertNull(w.host.member(agentPeer), "rig: the old seat was taken over") },
+            { assertEquals(emptyList(), w.asked, "rig: unasked, as a restore is") },
+            { assertEquals(w.person.id, w.host.member(agentAgain)?.actingFor) },
+            { assertEquals(GrantBasis(w.person.id, setOf(write)), pass.basis) },
+        )
+        w.host.room.leave()
+    }
+
     // ── A return on a pass ────────────────────────────────────────────────────
 
     /**
@@ -504,7 +569,56 @@ class RoomDelegationTest {
         )
     }
 
+    /** Revoked after its pass was checked and before it is seated, the agent is not let in on the pass. */
+    @Test
+    fun aRevocationBetweenThePassCheckAndTheSeatStopsTheReturn() = runTest {
+        suspend fun TestScope.comeBack(revoked: Boolean): Pair<World, Int> {
+            val w = world(refusing = { it.delegation == null })
+            val delegation = w.delegate()
+            w.knock(agentPeer, w.agent, nonce = 1, delegation = delegation)
+            val pass = w.host.passesTo(agentPeer).last()
+            w.host.say(agentPeer, AdmitMessage.Goodbye)
+            w.asked.clear()
+            var pins = 0
+            assertIs<SeamRoom>(w.host.room).seatSettledForTest = { outcome ->
+                if (outcome == "Pin") {
+                    pins++
+                    if (revoked) {
+                        w.person.store.revokeAgent(w.person.id, w.agent.id, w.clock)
+                        assertEquals(HearOutcome.Merged, w.personas.hear(w.list(), null, emptyList()), "rig: the host heard")
+                    }
+                }
+            }
+            w.knock(agentPeer, w.agent, nonce = 2, delegation, grants = listOf(pass))
+            return w to pins
+        }
+        val (kept, keptPins) = comeBack(revoked = false)
+        val (stopped, stoppedPins) = comeBack(revoked = true)
+        assertAll(
+            { assertEquals(1 to 1, keptPins to stoppedPins, "rig: each return reached the pin") },
+            { assertEquals(emptyList(), kept.asked, "control: undisturbed, the pass lets it in unasked") },
+            { assertEquals(kept.person.id, kept.host.member(agentPeer)?.actingFor, "control") },
+            { assertEquals(listOf<PersonaId?>(null), stopped.asked.map { it.delegation?.person }, "the policy is asked about the agent alone") },
+            { assertNull(stopped.host.member(agentPeer), "and its refusal stands") },
+        )
+        listOf(kept, stopped).forEach { it.host.room.leave() }
+    }
+
     // ── The pin, and a host that fails ────────────────────────────────────────
+
+    /** Anyone can make up a person and sign for it, so one the policy refuses never enters the host's cache. */
+    @Test
+    fun aRefusedAgentsPersonIsNotPinned() = runTest {
+        val refused = world(refusing = { true })
+        val admitted = world()
+        listOf(refused, admitted).forEach { it.knock(agentPeer, it.agent, nonce = 1, delegation = it.delegate()) }
+        assertAll(
+            { assertEquals(listOf<PersonaId?>(refused.person.id), refused.asked.map { it.delegation?.person }, "rig: refused as her agent") },
+            { assertNull(refused.personas.graph(refused.person.id)) },
+            { assertNotNull(admitted.personas.graph(admitted.person.id), "control: pinned once admitted"); Unit },
+        )
+        listOf(refused, admitted).forEach { it.host.room.leave() }
+    }
 
     /** The person is pinned before the seat, so a revocation heard while the Welcomes go out is kept. */
     @Test
