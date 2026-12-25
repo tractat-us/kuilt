@@ -324,6 +324,11 @@ failure detector; Erdős–Rényi connectivity):
   `:kuilt-liveness`, composed per-neighbour. SWIM-style indirect probing / phi-
   accrual are deliberately *not* adopted now — revisit only for lossy/high-jitter
   WAN topologies.
+- **A neighbour that went quiet is probed (#3685).** Its detector keeps running for as
+  long as the peer stays in the roster: one ping per interval, no broadcasts. Any
+  frame from it makes it eligible again. Listening alone would not do, because after a
+  sleep both sides may have given up, and then neither sends. It returns as a spare, or
+  to a free place, and never pushes out its replacement.
 - **Reverse-edge liveness (#1265).** The k-out views are independent per-peer
   samples, so edges are *directed*: a peer may watch a neighbour that does not
   watch it back. Detectors answer pings only for their own active neighbours, so
