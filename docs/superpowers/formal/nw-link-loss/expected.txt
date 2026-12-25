@@ -1,0 +1,69 @@
+# Expected TLC 2.19 verdicts (tla2tools v1.7.4): <variant> <check> <holds|VIOLATED>. Checked by
+# run-tlc.sh --matrix. VIOLATED prints a counterexample; for a lost:... check it means that loss is
+# reached, which is the wanted result. A ...Two variant has two links and takes seconds.
+
+# The controls: each review finding is seen as built. If one of these holds, the model has gone blind.
+# H1: a retired link that hears heartbeats is never closed.
+asBuiltTwo Agree VIOLATED
+asBuiltTwo DrainsEnd VIOLATED
+asBuiltCapTwo Agree VIOLATED
+asBuiltCapTwo DrainsEnd VIOLATED
+asBuiltCapTwo Accounted VIOLATED
+# H2: the nonce order is false after an eviction. Three links, about half a minute.
+asBuilt NoReorder VIOLATED
+# H3: the mutant loses a frame. Three links, seconds.
+dropChain NothingLost VIOLATED
+
+# F1 alone ends every drain. With two links it also turns a frame held for ever into a reorder.
+asBuiltCapTwo NoReorder holds
+f1Two Agree holds
+f1Two DrainsEnd holds
+f1Two NoReorder VIOLATED
+# F2 alone ends no drain.
+f2Two Agree VIOLATED
+f2Two DrainsEnd VIOLATED
+f2Two NoReorder holds
+
+# The proposed design: F1, F2 by each end's own count, and the 30 s limit. It reorders.
+f1f2Two Agree holds
+f1f2Two DrainsEnd holds
+f1f2Two Accounted holds
+f1f2Two NoDup holds
+f1f2Two NothingLost holds
+f1f2Two NoReorder VIOLATED
+f1f2 NoReorder VIOLATED
+# Cutting the draining links at an eviction does not help.
+f1f2EvictCutsTwo NoReorder VIOLATED
+
+# F1, and the order by both ends' counts from the hellos, with the refusal of a stale link.
+f1wireTwo Agree holds
+f1wireTwo DrainsEnd holds
+f1wireTwo Accounted holds
+f1wireTwo NoReorder holds
+f1wireTwo NoDup holds
+f1wireTwo NothingLost holds
+# Three links: 5.5 million states and several minutes each.
+f1wire NoReorder holds
+f1wire NothingLost holds
+# Without the refusal it reorders.
+f1wireNoRefuseTwo NoReorder VIOLATED
+f1wireNoRefuse NoReorder VIOLATED
+
+# The admitted losses are reached.
+f1wireTwo lost:lastLink VIOLATED
+f1wireTwo lost:lastPiece VIOLATED
+f1wireTwo lost:linkDied VIOLATED
+f1wireTwo lost:byeClose VIOLATED
+f1wireTwo lost:drainBound VIOLATED
+f1wireTwo lost:cap VIOLATED
+# Not reached with two links.
+f1wireTwo lost:orphanDrain holds
+
+# A hello read late reorders with no failure at all, as built, and under every fix tried.
+lateHelloTwo NoReorder VIOLATED
+lateHelloNoFailTwo NoReorder VIOLATED
+waitByeNoFailTwo NoReorder VIOLATED
+waitByeNoFailTwo Accounted holds
+f1wireWaitByeTwo NoReorder VIOLATED
+f1wireWaitByeTwo Agree holds
+f1wireWaitByeTwo Accounted holds

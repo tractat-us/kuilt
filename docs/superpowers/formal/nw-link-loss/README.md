@@ -1,0 +1,162 @@
+# A model of links that fail, and the order of frames (TLA+)
+
+Two phones are talking over two links, because both dialled. They agree to keep one. A message is
+half-way out on the other, so that link is left to finish it. Then the link they kept dies. One phone
+notices and dials again. The other has not noticed yet.
+
+Which link is the live one now, and in what order do the frames on three links belong? The code answers
+with a queue for each link, a hand-over of the queue, a hold at the receiver and four timers (#4368). A
+review found three orders of events that the answers get wrong. This model tries every order.
+
+`NwLinkLoss.tla` is a TLA+ model checked by TLC. Gradle never builds it and CI never runs it. It
+searches everything within the limits below and proves nothing beyond them. The gates stay
+`NwStalledPeerTest`, `NwOutboxConcurrencyTest` and `NwLinkWriteOrderTest`, which run the shipped code.
+
+It is a sibling of `nw-link-order`, not an extension. That model follows each coroutine through the
+hello and the goodbye, and two links with no failure already cost it three million states. This one
+takes the hello and the writer's turn as given, and spends its states on failure, redial and three
+links.
+
+## What it found (2026-12-24, TLC 2.19 from tla2tools v1.7.4)
+
+- **Each of the review's three findings turns a check red as built.** H1, a retired link that hears
+  heartbeats is never closed: `Agree` and `DrainsEnd`, 12 steps. H2, the nonce order is false after an
+  eviction: `NoReorder`, 24 steps with three links. H3, a mutant that does not re-point the hand-over
+  chain: `NothingLost`, 12 steps.
+- **F1 is sound here.** With the drain bound extended only by our own writer or by a frame the far end is
+  part-way through, every drain ends and the two ends agree on one live link, at two links.
+- **F2 is not, when it counts each end's own evictions.** Only the sender may have evicted. Then the
+  receiver still holds the dead link as its live one, and ranks the new link by nonce alone:
+  1. `a` sends `m1` on link 1, all of it. Link 1 dies. `a` notices, and evicts `b`.
+  2. `b` has not noticed. It is still reading `m1` out of its buffers.
+  3. Link 2 opens, with the larger nonce. `a` has no other link, publishes `b` on it, and sends `m2`.
+  4. `b` compares link 2 with link 1, keeps link 1, and drains link 2. To `b` both are of one generation,
+     so link 2 is the older, and `m2` is delivered at once. `m1` waits for link 2's tail.
+  5. `b` delivers `[m2, m1]`.
+
+  No rule that `b` applies by itself can tell this from the ordinary case, a sender that used link 2
+  first and then moved to link 1: `b` sees the same hellos and the same frames on the same links in both.
+- **The smallest rule that holds: carry the count in the hello.** Each end writes its eviction count in
+  its hello. A link's rank is the sum of the two counts, then the nonce, for the dedup and for the hold.
+  Both ends see both numbers, so they agree. An end refuses a link whose own hello it wrote before it last
+  evicted the peer. `f1wire` holds at two links, and at three for `NoReorder` and `NothingLost`. Without the refusal it does not
+  (`f1wireNoRefuse`). It changes the hello, so it costs a `ProtocolVersion`.
+- **A reorder with no failure at all, as built.** The receiver arms its hold when *it* deduplicates. The
+  sender may have moved on before that (`lateHello`, 20 steps):
+  1. `a` reads `b`'s hello on link 2 first, publishes `b` there, and starts `m1` on it.
+  2. `a` reads the hello on link 1, moves to it, finishes `m1` on link 2 and sends `m2` on link 1.
+  3. `b` has read `a`'s hello on link 1 only. It reads `m2` and delivers it: it knows of no other link.
+  4. `b` reads the hello on link 2, then `m1`. It delivers `[m2, m1]`.
+
+  It needs link 2's first bytes to reach `b` after link 1's later ones, so a retransmission on one link.
+  The same happens across an eviction, with the dead link's frames still in `b`'s buffers. One fix was
+  tried and fails: a link's writer waits for the far end's goodbye on the link it replaced, or for that
+  link to go (`WaitBye`). The drain bound can cut the old link first, and `b` still reads what it had
+  buffered. Nothing tried here closes it. It is in the model only where `LateHello` is on, so that the
+  other rows are not all red for this one reason.
+- **F1 turns a frame held for ever into a reorder.** As built with two links, the F2 sequence above ends
+  with `m1` held behind a drain that never ends (`asBuiltCapTwo Accounted`). F1 ends the drain, and the
+  hold lets `m1` go, behind `m2` (`f1Two NoReorder`).
+
+## The checks
+
+| Check | Kind | Says |
+|---|---|---|
+| `NoReorder` | invariant | `b` never delivers a later frame before an earlier one |
+| `NoDup` | invariant | `b` never delivers a frame twice |
+| `NothingLost` | invariant | a frame that is gone and not delivered has one of the excuses below |
+| `lost:<excuse>` | invariant | no frame is lost with that excuse. **VIOLATED is the wanted result**: the loss is reached |
+| `DrainsEnd` | liveness | in the end no link is being drained |
+| `Agree` | liveness | in the end, if any link is up, both ends have it as their live link |
+| `Accounted` | liveness | in the end every frame `a` queued is delivered or excused: no sender waits for ever |
+
+The excuses are the losses `docs/architecture/nw-send.md` admits, one tag each:
+
+| Excuse | The admitted loss |
+|---|---|
+| `lastLink` | queued, or part-written, when the peer's last link went |
+| `lastPiece` | its last piece had been handed to a replaced link that then died |
+| `linkDied` | handed to a link that had failed, or unread when the far end learnt of the failure |
+| `byeClose` | unread when the far end closed after the goodbyes: goodbyes that cross |
+| `drainBound` | unread on a retired link that was cut after a silent pause |
+| `cap` | a finished frame unread on a link cut off at the 30 s limit |
+| `orphanDrain` | part-written on a draining link that outlived its peer's eviction, and then went. **Not in `nw-send.md`** |
+
+**Fairness.** The liveness checks assume that every step but a link's failure happens if it stays
+possible. So each end does learn that a dead link is dead, timers that may run out do, and the loom
+redials while a peer is missing.
+
+## Running it
+
+Nothing is installed. Download the pinned TLA+ tools into scratch and run the script:
+
+```bash
+gh release download v1.7.4 -R tlaplus/tlaplus -p tla2tools.jar -D "$SCRATCH"
+shasum -a 256 "$SCRATCH/tla2tools.jar"
+# 936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88
+
+export TLA2TOOLS=$SCRATCH/tla2tools.jar OUT=$SCRATCH/tlc JAVA_HOME=<a JDK 11 or later>
+docs/superpowers/formal/nw-link-loss/run-tlc.sh asBuiltTwo Agree   # one check of one variant
+docs/superpowers/formal/nw-link-loss/run-tlc.sh --matrix           # every row of expected.txt
+```
+
+The matrix compares each verdict with `expected.txt`, and exits 1 if one differs. A failure that stops
+failing is a difference too. `VARIANTS="asBuiltTwo f1wireTwo"` limits it to those variants. Each run has
+two workers, and its log, with any counterexample, is in `$OUT/<variant>-<check>/log`. The 40 two-link
+rows and H3 took about 3 minutes, two at a time, on a loaded 16-core laptop. A three-link row that
+holds takes several minutes: see `expected.txt`.
+
+## The scene
+
+- **Two peers and up to three links.** A link's number is its nonce. Links open in any order, while
+  either end is missing the other. `…Two` variants have two links.
+- **`a` sends two frames of two pieces each. `b` only reads.** So the hand-over and the stall are `a`'s,
+  and the hold is `b`'s. Both ends deduplicate, drain and say goodbye.
+- **Heartbeats are not frames.** An end hears them on a link for as long as the link is up and is the
+  far end's live one.
+- **One link may fail by itself.** Each end learns of it in its own step, or never reads what was in
+  flight. Cutting a link is a failure the other end learns of in the same way.
+- **Time is abstract.** A timer is a step that may happen whenever its condition holds.
+
+| Action | Code |
+|---|---|
+| `Open`, `LinkDie` | `NwLoom`'s dial and redial; the network |
+| `Notice` | `connectionClosedLoop`, a `Closed` state, the path grace, or `letGoStalled`, which also refuses the peer |
+| `ResolveOk`, `ResolveRefuse`, `MoveTo` | `resolveIdentity`, and `NwOutbox.moveTo` on its replace arm |
+| `Remove` | `forgetConnLocked` and `NwOutbox.end`, `evictPeerLocked`, `settleDrain` and `releaseOrderingHold` |
+| `Offer`, `Take`, `Piece`, `Finish` | `sendTo`; `NwOutbox.next`, `startPiece` with `handOver`, and `finished` |
+| `CapCut` | `limitHoldBack` and `letGoOverdue` |
+| `ByeA`, `ByeB`, `ReadByeA`, `ReadBye` | `writeGoodbye`, and `processFrame`'s goodbye arm with `endDrain` |
+| `ReadData` | `demuxChunk` and `stageInboundData`, with `OrderingHold.mustWait` |
+| `DrainExpire` | `awaitDrainBound` running out |
+| `BackOffOver` | `refuseLocked`'s timer |
+
+### The variants
+
+| Constant | Values |
+|---|---|
+| `Drain` | `asBuilt`: anything heard restarts the drain bound. `f1`: only our writer, or a frame in progress |
+| `Hold` | `nonce`: as built. `genLocal`: F2, each end's own eviction count, then the nonce. `genWire`: both ends' counts from the hellos |
+| `Cap` | the 30 s limit on a replaced link. `asBuilt` is a38d9adab9, without it; `asBuiltCapTwo` is 8d49f2c36e |
+| `Mutant` | `dropChain`: H3 |
+| `RefuseStale` | refuse a link whose own hello predates the eviction |
+| `EvictCuts` | an end that evicts the peer cuts its draining links before it takes a new one |
+| `LateHello` | `b` may read data on one link before the hello on another that `a` has used |
+| `WaitBye` | a link's writer waits for the far end's goodbye on each link it replaced |
+| `Stalls` | a dead live link may be found by the stall timer, with its back-off |
+
+## What it leaves out
+
+- **The hello and the writer's turn.** `nw-link-order` has those. Here a link is published in one step.
+- **Data from `b` to `a`.** So no case where both ends hand a queue over at once, and "cutting off an old
+  link also ends the other direction" is not checked.
+- **A peer that stops reading on a live link.** The stall timer fires only on a dead link, and only in
+  the two-link variants. The doubling of the back-off is not modelled.
+- **The 256-frame limit of the hold**, a seam that closes, and a sender that gives up waiting for room.
+- **How long anything takes.** "The last piece is not begun in the final `stallBound`" and "a cut-off can
+  come from 20 s on" are one step here: a replaced link that holds back its winner may be cut at any
+  moment before its last piece is handed over.
+- **A fourth link, a second failure, a third frame.** The three-link rows run without the stall timer.
+- **Liveness at three links.** `Agree`, `DrainsEnd` and `Accounted` were run at two.
+- **Whether a redial ever succeeds.** With every link spent the model stops, so a pair that cuts and
+  redials for ever would read as agreement.
