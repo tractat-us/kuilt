@@ -7,17 +7,17 @@ message. This page says how messages are numbered, and when the far end stops wa
 
 The seam that joins the paths is `CompositeSeam`, in `:kuilt-core`. Each path is a *ply*.
 
-> **Status.** The design under [§ Future](#future) is ruled (2026-12-25, #4518), and not built. What is left to
-> settle is in [§ Open](#open). `CompositeSequenceTest` is red on `main`'s code, one test for each fault below.
+> **Status.** The design under [§ Future](#future) is settled (2026-12-25, #4518), and not built. #4521 has a red test
+> for each fault below, at commit `6b83bef8b2`. Each comes back with the change that mends it.
 
 ## Invariants
 
 1. **A peer never hears a frame twice.** Enforcer: tests, `PlyInboundGateTest`.
 2. **A peer hears one sender's frames in the order they were sent, `sendTo` and `broadcast` together.**
-   Enforcer: tests, for broadcasts. For the two together, not built: [§ Future](#future), `CompositeSequenceTest`.
-3. **A frame that some ply delivered is heard.** Broken today. Enforcer, once built: `CompositeSequenceTest`,
-   and the TLA+ model for the rules. The exceptions are under *What it still loses*.
-4. **No peer waits for a frame that was not meant for it.** Broken today. Enforcer, once built: the same.
+   Enforcer: tests, for broadcasts. For the two together, not built: [§ Future](#future).
+3. **A frame that some ply delivered is heard.** Broken today. Not built: [§ Future](#future). The TLA+ model checks the
+   rules. The exceptions are under *What it still loses*.
+4. **No peer waits for a frame that was not meant for it.** Broken today. Not built: [§ Future](#future).
 5. **What a hostile peer can make a composite remember is bounded per link.** Enforcer: tests,
    `PlyInboundGatePerSourceBudgetTest`.
 
@@ -39,7 +39,7 @@ suite tests broadcasts only. No fabric in the tree breaks the order between the 
 
 | Module | What it relies on | Without it |
 |---|---|---|
-| `:kuilt-session` | A joiner sends app frames by `sendTo` its host, and says `Goodbye` by `broadcast` | the `Goodbye` overtakes, and the host drops the joiner's last messages |
+| `:kuilt-session` | On a mesh, a joiner sends app frames by `broadcast`, and says `Goodbye` by `sendTo` | the `Goodbye` overtakes, and the host drops the joiner's last messages |
 | `:kuilt-session` | The host sends `Welcome` by `sendTo`, and app frames by `broadcast` | the joiner drops the first app frames, as from a stranger |
 | `:kuilt-session` | A reconnect's `Hello` goes by `sendTo`, and `PendingChallenges` counts on `Goodbye` coming after it | an old `Hello` is answered after its sender has left |
 | `:kuilt-gossip` | `GossipSeam.sendTo` promises never to overtake a broadcast | the promise is false over a composite |
@@ -63,12 +63,13 @@ its old id is a new run.
 | Frame | Sent | Fields |
 |---|---|---|
 | `Hello` | when a link appears, and in answer to a `Hello` | the seam's id; its run; its own name for this link; the other end's name for it, if it has heard one |
-| `Start` | when a link comes into use, and after any number that will not come on it | the receiver's run; the next number this link will carry |
-| `Data` | | the receiver's run; the number; the payload. 17 bytes of header, where today it is 13 and the id |
+| `Start` | when a link comes into use, and after any number that will not come on it | the next number this link will carry |
+| `Data` | | the number; the payload. 9 bytes of header, where today it is 13 and the id |
 
 Runs and names are 8 random bytes. Each end makes up its own name for a link, and a new one for each new link. An
 end uses the link, and lists the peer, once it hears its own name come back. So the peer is known to be
-listening, and no answer from an earlier life can pass for a new one. It costs one round trip for each link.
+listening, and no answer from an earlier life can pass for a new one. This is also why no data frame says which run it
+is for. It costs one round trip for each link.
 
 **The rules of the handshake.** Each was needed to keep the model clean:
 
@@ -86,6 +87,9 @@ highest number the seam has used for anyone, so nothing is remembered about a pe
 belong to the composite. A call takes its numbers and its place in every queue under one lock. The writers call the
 plies outside it. So overlapping calls cannot swap, and a slow ply holds up only its own writer. Control frames use
 the same queues. `flush` passes a barrier through each queue and then flushes the plies.
+
+**A call returns once one ply has taken the frame for each recipient.** The other copies stay queued. A queue holds up to
+4 MiB for a link, as in `:kuilt-nw`, and a call waits for room when one is full. `flush` waits for all of them.
 
 **A withdrawn frame leaves a mark.** When a caller is cancelled, the copies that no ply has taken are withdrawn. A `Start`
 for the next number takes the place of each, and so it does for a copy that a ply refuses. Without the mark, a receiver
@@ -133,7 +137,7 @@ member's count. Tying a link to an admitted member needs `:kuilt-session`.
 
 **So a ply that relays is refused.** `GossipSeam` passes a broadcast from device to device, but its `sendTo` reaches only
 direct links, and under `RelayPolicy.NewestPerAuthor` it always throws. Today a composite's broadcast does get past the
-first device, though neither end lists the other (`CompositeOverRelayTest`). `Seam` gains a property,
+first device, though neither end lists the other (measured, for #4521). `Seam` gains a property,
 `relaysBroadcasts`, `false` by default. `GossipSeam` answers `true`, and a decorator passes on what it wraps. A
 composite reads it when a ply is attached. `weave` throws `IllegalArgumentException`, and a ply added later is reported
 through `onPlyFailure`. Relay belongs above: a `GossipSeam` over a composite works.
@@ -142,14 +146,14 @@ through `onPlyFailure`. Relay belongs above: a `GossipSeam` over a composite wor
 
 Suppose a peer is on two plies, and one has stalled. A mesh lets it go after about 10 s.
 
-| | Today, stalled ply first | Today, stalled ply second | If a call waits for every ply | If a call waits for one ply (the pick) |
+| | Today, stalled ply first | Today, stalled ply second | If a call waits for every ply | As ruled: a call waits for one ply |
 |---|---|---|---|---|
 | `sendTo` returns after | 10 s | at once | **10 s** | at once |
 | `broadcast` returns after | 10 s | 10 s | 10 s | at once |
 | the healthy ply has the frame after | 10 s | at once | at once | at once |
 
-So waiting for every ply would make some `sendTo` calls 10 s slower than today. That is for @keddie to settle:
-[§ Open](#open), question 1.
+A fast sender can still be held up for the rest of the 10 s, once the stalled link's queue is full. A returned call
+cannot be withdrawn, and a failure on the slow ply after that is not reported.
 
 In bytes, a `sendTo` is sent once for each link, as a broadcast is. A broadcast is encoded once for each peer. On a star,
 a spoke's one uplink frame becomes one for each peer.
@@ -188,15 +192,13 @@ where a relaying ply stops working.
 
 [A TLA+ model](../superpowers/formal/composite-order/README.md) tries every order of two or three sends over two plies, with
 links lost and redialled, frames withdrawn, either device restarted, and either end late to see any of it. The design
-holds in every scope, up to 4,061,445 states. Each rule above has a variant without it that fails, with one
-exception. **The receiver's run in `Start` and `Data` is not needed,** because the handshake already does its job. It stays
-as a cheap second check, at 8 bytes a frame, unless @keddie would rather have the bytes.
+holds in every scope, up to 4,061,445 states. Each rule above has a variant without it that fails.
 
 The model leaves out the limits and a hostile sender. No production code exists.
 
 ## Settled — don't reopen
 
-Settled 2026-12-25, on #4518. @keddie ruled the first three. The rest were decided in review of the design.
+Settled 2026-12-25, on #4518. @keddie ruled the first four. The rest were decided in review of the design.
 
 - **`sendTo` and `broadcast` to one peer stay in order.** Rejected: two unrelated counts. `:kuilt-session` would lose a
   leaving member's last messages.
@@ -207,6 +209,12 @@ Settled 2026-12-25, on #4518. @keddie ruled the first three. The rest were decid
   - one count, telling the others to skip: an extra frame to every other peer for each `sendTo`;
   - a count for each recipient in today's frames: built and run in a throwaway branch. A ply attached late and a
     returning device still lost frames.
+- **A call returns once one ply has taken the frame for each recipient.** Rejected:
+  - waiting for every ply: a stalled second ply would make a `sendTo` wait 10 s, where today it returns at once;
+  - never waiting, by dropping a full queue's oldest copy that another ply has taken: if that ply then dies, the frame is lost.
+- **Losing a leaving peer's last frames is accepted,** in the case under *What it still loses*. Rejected: a rule in `Seam` that a
+  peer leaves `peers` only after its frames have been read. Every fabric would have to keep it.
+- **No data frame names the receiver's run.** Rejected: 8 bytes a frame for it. The model holds without it.
 - **A handshake on each link.** Rejected: a list of the plies in use, with a change counter. It lost frames when a link was
   redialled, and when a ply refused one list.
 - **No table of past numbers.** Rejected: the next number of the last 256 runs. A count that begins at the seam's highest
@@ -217,13 +225,4 @@ Settled 2026-12-25, on #4518. @keddie ruled the first three. The rest were decid
 
 ## Open
 
-1. **When does a call return?** (#4518)
-   - **When every ply has taken or refused its copy.** Simple, and nothing is left queued. A stalled ply makes each call
-     wait up to 10 s, `sendTo` included.
-   - **When one ply has taken a copy for each recipient. The pick.** The other copies stay queued, up to 4 MiB a link, as in
-     `:kuilt-nw`. A call waits when a queue is full, so a fast sender can still be held up for the rest of the 10 s. A
-     returned call cannot be withdrawn, and a later failure on the slow ply is not reported. `flush` still waits for all.
-   - **The same, but a full queue drops its oldest copy that another ply has taken.** Nothing ever waits for the slow ply.
-     If the healthy one then dies, those frames are lost.
-2. **Is losing the last frames of a leaving peer acceptable?** (#4518) The pick is yes. The alternative is a rule in
-   `Seam` that a peer leaves `peers` only after its frames have been read, which every fabric would have to keep.
+Nothing. The limits and the build order are above.

@@ -24,8 +24,6 @@ newRunEndsOld senderRestarts NothingDropped VIOLATED
 latestRunOnly receiverRestarts LiveRunAddressed VIOLATED
 forgetGone redial NothingDropped VIOLATED
 ownListOnly redial NothingDropped VIOLATED
-# The run in Start and Data is not needed for any of this.
-noRunInData receiverRestarts Safe holds
 # A ply that does worse than it should. One frame may be lost, or wait for the next. Nothing else goes wrong.
 lateReads redial NothingDropped VIOLATED
 lateReads redial Once holds

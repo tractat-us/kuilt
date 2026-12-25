@@ -29,7 +29,7 @@ fi
 
 [ $# -eq 3 ] || { echo "usage: run-tlc.sh <variant> <scope> <property> | --matrix" >&2; exit 2; }
 echo=TRUE fresh=TRUE retry=TRUE countHello=TRUE start=TRUE high=TRUE lock=TRUE every=TRUE
-overlap=TRUE keep=TRUE live=TRUE again=TRUE mark=TRUE allRuns=TRUE nameRun=TRUE nameLink=FALSE readsFirst=TRUE seen=TRUE order=TRUE
+overlap=TRUE keep=TRUE live=TRUE again=TRUE mark=TRUE allRuns=TRUE nameLink=FALSE readsFirst=TRUE seen=TRUE order=TRUE
 case $1 in
     design) ;;
     noEcho) echo=FALSE ;;
@@ -46,7 +46,6 @@ case $1 in
     startOnce) again=FALSE ;;
     noMark) mark=FALSE ;;
     latestRunOnly) allRuns=FALSE ;;
-    noRunInData) nameRun=FALSE ;;
     lateReads) readsFirst=FALSE ;;
     unseenSwap) seen=FALSE ;;
     swapOutOfOrder) order=FALSE ;;
@@ -97,7 +96,6 @@ CONSTANTS
     RunsOverlap = $overlap
     KeepGone = $keep
     AllRuns = $allRuns
-    NameRun = $nameRun
     NameLink = $nameLink
     ReadsFirst = $readsFirst
     SeenSwap = $seen

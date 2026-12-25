@@ -29,7 +29,6 @@ CONSTANTS Plies, MaxCalls, MaxDowns, MaxUps, MaxCancels, MaxRefusals,
           RunsOverlap, \* a run lasts until its last link ends, whoever else appears
           KeepGone,    \* B remembers whose a link was after it has gone, until another Hello comes on it
           AllRuns,     \* a send goes to every run of the id that has a link
-          NameRun,     \* Start and Data name the run they are for
           NameLink,    \* Data names the link it was sent on, and B checks it
           (* What a ply promises. FALSE lets it do worse. *)
           ReadsFirst,  \* B learns that a link has gone only after reading what it brought
@@ -45,12 +44,13 @@ Max(x, y) == IF x > y THEN x ELSE y
 Prefixes(s) == {SubSeq(s, 1, k) : k \in 0..Len(s)}
 
 Hello(run, name, echo) == [t |-> "Hello", run |-> run, name |-> name, echo |-> echo]
-Start(to, name, from) == [t |-> "Start", to |-> to, name |-> name, from |-> from]
+Start(name, from) == [t |-> "Start", name |-> name, from |-> from]
+(* `c` is the call and `to` the run of B it was meant for. Neither is on the wire: B only checks itself by them. *)
 Data(to, name, n, c) == [t |-> "Data", to |-> to, name |-> name, n |-> n, c |-> c]
 Carries(s, c) == \E i \in 1..Len(s) : s[i].t = "Data" /\ s[i].c = c
 Without(s, c) ==
     IF LeaveMark THEN [i \in 1..Len(s) |-> IF s[i].t = "Data" /\ s[i].c = c
-                                          THEN Start(s[i].to, s[i].name, s[i].n + 1) ELSE s[i]]
+                                          THEN Start(s[i].name, s[i].n + 1) ELSE s[i]]
     ELSE SelectSeq(s, LAMBDA i : i.t # "Data" \/ i.c # c)
 
 FreshA(run) == [run |-> run,
@@ -165,7 +165,7 @@ ARead(p) ==
                                    !.latest = IF begins THEN h.run ELSE @]
                  /\ net' = PutA(read, p,
                         (IF answer THEN <<Hello(a.run, a.name[p], h.name)>> ELSE <<>>)
-                        \o (IF begins /\ SendStart THEN <<Start(h.run, a.name[p], last + 1)>> ELSE <<>>))
+                        \o (IF begins /\ SendStart THEN <<Start(a.name[p], last + 1)>> ELSE <<>>))
     /\ UNCHANGED <<b, used, ghost>>
 
 (* A `sendTo` B, or a broadcast as B sees it. The two are the same but for EveryPly. Each call also
@@ -269,11 +269,11 @@ BHello(p, h, read) ==
                         THEN PutB(read, p, <<Hello(b.run, b.name[p], h.name)>>) ELSE read
             /\ ghost' = ghost
 
-Meant(p, i) == (i.to = b.run \/ ~NameRun) /\ b.peer[p] # None
+Known(p) == b.peer[p] # None
 
 BStart(p, s, read) ==
     /\ net' = read /\ ghost' = ghost
-    /\ b' = IF Meant(p, s) /\ (s.name = b.peerName[p] \/ ~NameLink)
+    /\ b' = IF Known(p) /\ (s.name = b.peerName[p] \/ ~NameLink)
             THEN Settle([b EXCEPT !.passed[p] = Max(@, s.from - 1), !.started[p] = TRUE]) ELSE b
 
 BData(p, f, read) ==
@@ -282,8 +282,8 @@ BData(p, f, read) ==
            had == \/ \E i \in 1..Len(b.heard) : b.heard[i].c = f.c
                   \/ \E g \in UNION {b.held[q] : q \in Runs} : g.c = f.c
            passed == IF f.name = b.peerName[p] \/ ~NameLink THEN [b.passed EXCEPT ![p] = Max(@, f.n)] ELSE b.passed
-       IN IF ~Meant(p, f)
-            THEN /\ b' = b   \* a frame for a run that has ended was never meant for this one
+       IN IF ~Known(p)
+            THEN /\ b' = b
                  /\ ghost' = [ghost EXCEPT !.bad = IF f.to = b.run THEN @ \cup {"dropped"} ELSE @]
             ELSE LET s == [b EXCEPT !.passed = passed, !.started[p] = TRUE] IN
                  IF f.n <= b.last[r]

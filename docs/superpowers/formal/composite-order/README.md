@@ -15,6 +15,7 @@ The design is [`composite-order.md`](../../../architecture/composite-order.md).
 - **Anything may stay unread for ever.** That is a stalled ply, a slow handshake, or an answer that never comes.
 - **A call may be withdrawn from some of its links,** by a cancelled caller or a ply that refused it.
 - **Either device may restart** under the same id, on the same ply, while frames from before are still about.
+- **No data frame says which run it is for.** The model keeps that beside the frame, only to judge what was lost.
 - **Overlapping calls** are calls in turn, because each takes its number and its place on every link under one
   lock. `noLock` takes that away.
 
@@ -40,11 +41,11 @@ The design is [`composite-order.md`](../../../architecture/composite-order.md).
 | `threeCalls` | 3 | 0, 2 | 1 | none | 16,911 |
 | `twoCancels` | 2 | 0, 2 | 2 | none | 7,847 |
 | `senderRestarts` | 2 | 0, 3 | 0 | sender | 163,274 |
-| `receiverRestarts` | 2 | 0, 3 | 0 | receiver | 131,000 |
-| `bothRestart` | 2 | 0, 3 | 0 | both | 850,162 |
+| `receiverRestarts` | 2 | 0, 3 | 0 | receiver | 136,018 |
+| `bothRestart` | 2 | 0, 3 | 0 | both | 874,251 |
 | `wide`, not in the matrix | 3 | 1, 3 | 2 | none | 4,061,445 |
 
-Each variant takes out one rule, or lets a ply do worse. All but `noRunInData` break something:
+Each variant takes out one rule, or lets a ply do worse. Each breaks something:
 
 | Variant | Breaks | What went wrong |
 |---|---|---|
@@ -62,7 +63,6 @@ Each variant takes out one rule, or lets a ply do worse. All but `noRunInData` b
 | `latestRunOnly` | `LiveRunAddressed` | a dead run's late answer makes it the one that is sent to |
 | `forgetGone` | `NothingDropped` | the receiver forgets whose the link was, and the sender never saw it go |
 | `ownListOnly` | `NothingDropped` | the receiver goes by its own copy of `peers`, which is late |
-| `noRunInData` | nothing | the handshake already does this job |
 | `lateReads` | `NothingDropped` | the link's end is seen before its last frame is read |
 | `unseenSwap` | `NothingStuckEver` | neither end saw the link replaced. The next message puts it right, so `Safe` holds |
 | `swapOutOfOrder` | `NothingDropped` | the old link's last frames come after the new link's first |
@@ -91,5 +91,5 @@ The matrix takes about two minutes with three runs at once (`JOBS=3`). Neither G
 - **A hostile peer.**
 - **Other peers.** Their traffic only raises the number that a new count begins at.
 - **A ply that never ends a dead link.** The model lets a frame wait there for ever, and calls that no fault.
-- **When a call returns.** Every rule here holds whichever way that is settled.
-- **Today's counting.** `CompositeSequenceTest` measures that on the code itself.
+- **When a call returns.** The rules here do not depend on it.
+- **Today's counting.** That is measured on the code itself.
