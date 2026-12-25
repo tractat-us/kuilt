@@ -32,6 +32,26 @@ class BridgeNwApiCallbackOrderTest {
     fun aPeerThatHasGoneDoesNotComeBackOnALinkWhoseStateIsLateButHasSpoken() =
         aPeerThatHasGoneStaysGone { fireBytes(us, SECOND, hello(nonce = 2)) }
 
+    @Test
+    fun whatIsKnownOfALinkOutlivesItsLateOpeningAndBytes() = runTest {
+        val fake = FakeNwNativeLib()
+        val api = BridgeNwApi(fake, us, StandardTestDispatcher(testScheduler))
+
+        fake.fireViability(us, FIRST, viable = false)
+        fake.fireClosedState(us, SECOND)
+        for (link in listOf(FIRST, SECOND)) {
+            fake.fireOpened(us, link)
+            fake.fireBytes(us, link, hello(nonce = 1))
+        }
+
+        assertEquals(
+            mapOf(NwConnectionId(FIRST) to NwConnState.PathLost, NwConnectionId(SECOND) to NwConnState.Closed(null)),
+            api.connectionStates.value,
+        )
+        api.close()
+        reachabilityFence(api)
+    }
+
     /** [mentioned] is all the bridge hears of the second link before it hears that the first is lost. */
     private fun aPeerThatHasGoneStaysGone(mentioned: FakeNwNativeLib.() -> Unit) = runTest {
         val fake = FakeNwNativeLib()
