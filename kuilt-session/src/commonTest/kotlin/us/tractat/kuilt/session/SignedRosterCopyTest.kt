@@ -5,6 +5,7 @@
 
 package us.tractat.kuilt.session
 
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
 import us.tractat.kuilt.core.InMemoryLoom
@@ -24,6 +25,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.seconds
+import kotlin.time.Instant
 
 /**
  * A roster copy is the host's word that a member is in the room (#4123). Anyone who can put a frame
@@ -64,12 +66,12 @@ class SignedRosterCopyTest {
     private suspend fun TestScope.admitted(): Admitted = unadmitted().let { s -> admit(s, s.hello()) }
 
     /** A joiner that has said its first Hello, and heard nothing yet. */
-    private suspend fun TestScope.unadmitted(): Scripted {
+    private suspend fun TestScope.unadmitted(clock: () -> Instant = virtualClock()): Scripted {
         val fake = FakeSeam(selfId = bob, initialPeers = setOf(bob, hostId))
         val room = SeamRoomFactory(
             loom = InMemoryLoom(),
             scope = backgroundScope,
-            clock = virtualClock(),
+            clock = clock,
             deviceKeyStore = joinerStore,
             actAs = { ActAs.Device },
             deviceId = { "device-1" },
@@ -479,6 +481,35 @@ class SignedRosterCopyTest {
         admit(s, hello)
         assertEquals(roomId, s.room.roomId.value, "the room id is the one the real host's Welcome names")
         s.room.leave()
+    }
+
+    /**
+     * The other half of the rule above (#4436): only a value that will not convert costs its frame
+     * alone. A handler that throws on a frame that decoded is a bug, and it ends the room, since the
+     * room's state may be half-updated. Here the handler of a `Paused` reads a clock that throws, on a
+     * joiner that has just refused a `Welcome` naming a blank room and carried on.
+     */
+    @Test
+    fun aHandlerThatThrowsEndsTheRoomWhereARefusedFrameDidNot() = runTest(timeout = TEST_WEDGE_BACKSTOP) {
+        val now = virtualClock()
+        var broken = false
+        // Throws once, to the first reader: the frame loop. The host's heartbeat detector reads the clock after it.
+        val s = unadmitted(clock = { if (broken) { broken = false; error("boom") } else now() })
+        val events = mutableListOf<MembershipEvent>()
+        backgroundScope.launch { s.room.events.collect { events += it } }
+        admit(s, s.hello())
+        s.fake.deliver(hostId, withBlankRoomId(forgedCopy(mallory).copy(roomId = SENTINEL_ROOM)))
+        testScheduler.runCurrent()
+        val endedByRefusal = events.any { it is MembershipEvent.Left }
+        broken = true
+        s.from(hostId, AdmitMessage.Paused(mallory.value, expiresAt = 0L))
+        val left = events.filterIsInstance<MembershipEvent.Left>()
+        val reason = left.singleOrNull()?.reason
+        assertAll(
+            { assertTrue(!endedByRefusal, "a frame naming a blank room is refused and the room goes on") },
+            { assertEquals(listOf(bob), left.map { it.peerId }, "the throwing handler ends the joiner's own room, once: $events") },
+            { assertTrue(reason is LeaveReason.Error && "seam reader failed" in reason.message && "boom" in reason.message, "through the frame loop, naming the throw: $reason") },
+        )
     }
 
     private companion object {
