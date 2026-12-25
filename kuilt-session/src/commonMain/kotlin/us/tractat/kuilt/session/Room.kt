@@ -421,6 +421,16 @@ public interface Room {
      * **Leaving does not wait for anything to drain.** A frame an earlier [sendTo] or [broadcast]
      * accepted can still be queued on this device, and the transport can close under it. To send a last
      * frame and then leave, call [flush] first.
+     *
+     * **To join the same room again over the same loom, wait for this call to return** (#3046). It says
+     * goodbye to the host before it closes the channel, and a join made in between can be handed the
+     * channel this room is about to close. **On a link that stays up**, such as one another room of the
+     * same identity still rides, nothing else has to be waited for: the host reads the goodbye before the
+     * new room's `Hello`, and seats a new member. A persona's link closes with its last room, so its next
+     * join dials a new one, and nothing orders the old link's goodbye before the new link's `Hello`. Read
+     * late, that goodbye removes the new member, so there wait until the host no longer lists it. It has to be the call that
+     * ends the room, run to its end. A second [leave] returns at once while the first is still at work,
+     * and one cancelled during the goodbye leaves the channel open.
      */
     public suspend fun leave(reason: LeaveReason = LeaveReason.Normal)
 

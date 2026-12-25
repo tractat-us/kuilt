@@ -87,6 +87,16 @@ session, as a new membership: it hears `Readmitted` rather than `Resumed`, and r
 from the host's answer, so a peer who left while it was away leaves its roster too, with
 `LeaveReason.Unobserved`. A restore rebuilds the same way.
 
+**Leaving on purpose and joining again is a new room, not a resume** (#3046). Over one `MuxClientLoom`, such as
+a lobby and its tables on one link, `leave()` closes the room's channel and the next `join` of that name
+opens a fresh one. The host lists the device as a new member. Wait for `leave()` to return before you
+join: it says goodbye before it closes the channel, and a join made in between can be handed the channel
+that is about to close. Do not cancel that `leave()`, and do not wait on a second one, which returns at once.
+On a link that stays up, as the lobby's does here, there is no need to wait for the host: it reads the
+goodbye first. A persona's link closes with its last room, so with no other room open its next join dials
+a new link, and nothing orders the old goodbye before the new `Hello`. A goodbye read late removes the new
+member, so there wait until the host has seen the device leave, or keep another room open across the rejoin.
+
 A loom that returns a new seam on each join leaves the old room's seam torn: reconnect ends in
 `HostLost`. Rebuilding the room needs no token. Its `Hello` proves the device key the held seat was admitted
 under, and a host still holding that seat under the same peer id restores it. A rebuilt room under a

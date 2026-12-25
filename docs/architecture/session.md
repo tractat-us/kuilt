@@ -71,6 +71,18 @@ before it tells the lobby the table exists, and a seat joins only on that word. 
 the room open. A seat that joins before then is the device that joins directly, above, and its join
 times out.
 
+### Leaving a room and joining it again
+
+**A channel its caller closed is finished, and the next weave of its name is a new seam** (#3046). A channel
+torn only because its link dropped is not finished, and heals in place. A `MuxClientLoom` tells them apart
+by whether `close` was called, never by the seam reading `Torn`, which both do.
+
+A hub does not see a channel close. It goes on listing the device in the room's seam while the link lives, so
+the room's `Goodbye` and the next room's `Hello` are what end one membership and start the next, in that
+order on one link. Two links order nothing: a persona's link closes with its last room, so its rejoin dials
+another, and a `Goodbye` read late off the first can remove the new member. The channel closes after the `Goodbye`, so a join waits for `leave()` to return.
+Enforcer: tests, `MuxClientLoomRejoinTest` and `RejoinedRoomOverClientMuxTest`.
+
 ### A resume
 
 **The reader goes on with the stream it has, and then looks for another.** A link that healed in place

@@ -1,20 +1,22 @@
 package us.tractat.kuilt.core
 
-import kotlinx.atomicfu.atomic
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.ExperimentalForInheritanceCoroutinesApi
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.FlowCollector
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.distinctUntilChangedBy
 import kotlinx.coroutines.flow.emitAll
-import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.getAndUpdate
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -30,7 +32,7 @@ import kotlinx.coroutines.withContext
  * ## How it works
  *
  * The first [weave] lazily weaves [base] once (using [baseRendezvous]) and wraps the resulting
- * [Seam] in a [NamedMux]. Every [weave] thereafter returns `namedMux.channel(nameOf(rendezvous))`
+ * [Seam] in a [NamedMux]. Every [weave] thereafter returns a channel named `nameOf(rendezvous)`
  * — so [host] and [join] for the same logical tag (mapped through [nameOf]) land on the **same**
  * channel name. Concurrent first-weaves are serialised by an internal [Mutex]; the base weaves
  * exactly once per identity (below).
@@ -65,9 +67,41 @@ import kotlinx.coroutines.withContext
  * holds one hosted session at a time, as `InMemoryLoom` does, then refuses the second identity's
  * weave. The client of a hub joins its base ([Rendezvous.Existing]) rather than hosting it.
  *
- * Each returned channel is a **stable, resumable handle**: weaving the same name twice returns
- * the same [Seam], and closing it ([Seam.close]) tears down only that channel — the base stays
+ * Each returned channel is a **stable, resumable handle**: while it is open, weaving its name again
+ * returns the same [Seam]. Closing it ([Seam.close]) tears down only that channel — the base stays
  * live for the others (per-channel close).
+ *
+ * ## Leaving a channel and joining it again
+ *
+ * A handle its caller closed is **finished** (#3046). The next [weave] of its name and identity returns
+ * a new [Seam], live, over the same base if that is still up. The old handle stays torn for good, and
+ * closing it again touches nothing of the new one's. A handle nobody closed, torn only because its base
+ * tore, is not finished: the next [weave] heals it in place (below).
+ *
+ * **What decides is whether [Seam.close] had been called when the [weave] picked its handle.** So:
+ *
+ * - a [weave] that starts once `close` has been called gets a new seam, which that close never tears,
+ *   whether or not the close has returned;
+ * - a [weave] that starts before then may get the handle about to be closed, as any weave of an open
+ *   name does, and the close then tears it. The loom cannot see a close that is still to come.
+ *
+ * So a caller that leaves and joins again waits until `close` has been called on the old handle. A
+ * session layer may do other work first: `Room.leave` says goodbye to the host before it closes, so
+ * wait for `leave` to **return**. While the base stays up nothing further is needed, and in particular
+ * no word from the far side.
+ *
+ * **The far side does not see a channel close.** Nothing on the wire says it, and a [MuxServerLoom]
+ * room goes on listing this peer while the link lives. The new channel is a new membership to whatever
+ * session runs over it, which must say its own goodbye before the close and its own hello after. On one
+ * link the frames arrive in the order they were sent, so the goodbye is read first. **On two links
+ * nothing orders them.** A chosen identity's base closes with its last channel, so its rejoin dials a
+ * second link, and a goodbye the far side reads late, off the first, can end the new membership. A
+ * caller in that position waits until the far side has seen it leave, or keeps another channel of that
+ * identity open across the rejoin. Frames the room sent
+ * the old channel and this end had not yet received reach the new one, as they would a room joined afresh.
+ *
+ * A [weave] whose coroutine was cancelled opens nothing in place of a closed handle: a session that is
+ * leaving cancels its own resume and then closes, and that resume must not open the channel again.
  *
  * ## A hub room's chosen id (protocol 16)
  *
@@ -80,7 +114,7 @@ import kotlinx.coroutines.withContext
  * ## Resume — heal every channel over one re-established base
  *
  * If the base fabric tears (the socket drops), the next [weave] re-weaves the base **once** and
- * re-keys every previously-woven channel name onto the new base. Each prior handle heals
+ * re-keys the name of every open handle onto the new base. Each of those handles heals
  * transparently — callers keep the same [Seam] instances and the same stable [Seam.selfId], so a
  * server can re-associate each per-channel membership by [PeerId]. One re-established base heals
  * all channels; no fan-out of N reconnections.
@@ -128,9 +162,13 @@ public class MuxClientLoom(
 
     /**
      * Stable handles, per identity and channel name. Survive base re-weaves — each re-points to its
-     * identity's current generation.
+     * identity's current generation. A closed one is finished: no weave returns or heals it, and the next
+     * weave to open a handle drops it (a chosen identity's own [release] drops it sooner).
      */
     private val handles = mutableMapOf<Handle, ResumableChannel>()
+
+    /** Where a [ResumableChannel] points, and whether its caller has closed it. */
+    private data class Pointer(val channel: Seam, val closed: Boolean)
 
     /** Which base a channel rides: the identity it presents, and its name on that base's mux. */
     private data class Handle(val identity: PeerId?, val name: String)
@@ -138,8 +176,16 @@ public class MuxClientLoom(
     override suspend fun weave(rendezvous: Rendezvous): Seam {
         val key = Handle(identity = rendezvous.selfId ?: baseRendezvous.selfId, name = nameOf(rendezvous))
         return lock.withLock {
+            // A cancelled caller opens nothing. A leaving session cancels its resume and then closes its
+            // handle, so a resume that sees the handle closed, or already dropped, sees this too.
+            currentCoroutineContext().ensureActive()
             val mux = ensureGeneration(key.identity)
-            handles.getOrPut(key) { ResumableChannel(key) }.also { it.repointTo(mux.channel(key.name)) }
+            val held = handles[key]
+            if (held != null && !held.isClosed) return@withLock held
+            // Closed while the base was being woven, which a dial can sit out a cancellation through.
+            if (held != null) currentCoroutineContext().ensureActive()
+            handles.values.removeAll { it.isClosed }
+            ResumableChannel(key, mux.renewedChannel(key.name)).also { handles[key] = it }
         }
     }
 
@@ -171,7 +217,11 @@ public class MuxClientLoom(
     /**
      * Let go of [handle] once its channel has closed. When it was the last channel woven as a chosen
      * identity, that identity's base closes and its generation is forgotten, so the next weave as it
-     * weaves a fresh base. The default identity's base is the caller's to close ([closeBase]).
+     * weaves a fresh base. The default identity's base is the caller's to close ([closeBase]), so its
+     * close has nothing to decide here and does not wait on [lock], which a dial can hold for long: the
+     * next [weave] to open a handle drops this one.
+     *
+     * **By identity**, since this can run after a [weave] has put a new handle under the same name.
      */
     private suspend fun release(key: Handle, handle: ResumableChannel) {
         if (key.identity == baseRendezvous.selfId) return
@@ -195,7 +245,11 @@ public class MuxClientLoom(
         // previous generation there is nothing to repoint.
         if (previous != null) {
             handles.forEach { (key, handle) ->
-                if (key.identity == identity) handle.repointTo(fresh.resumedChannel(key.name, previous))
+                if (key.identity == identity && !handle.isClosed) {
+                    val channel = fresh.resumedChannel(key.name, previous)
+                    // Closed since it was checked: the view is nobody's, and left open it would stall the mux.
+                    if (!handle.repointTo(channel)) channel.close()
+                }
             }
         }
         generations[identity] = fresh
@@ -242,25 +296,26 @@ public class MuxClientLoom(
      * intentionally *not* made following: its "completes on `Torn`" termination is load-bearing for
      * downstream `onCompletion` cleanup (a following `incoming` would break it).
      */
-    private inner class ResumableChannel(private val key: Handle) : Seam {
-        private val name: String get() = key.name
+    private inner class ResumableChannel(private val key: Handle, first: Seam) : Seam {
+        /**
+         * The current generation's channel, published so [state]/[peers] follow every re-point, and
+         * whether [close] was called. One value, so a close and a re-point are ordered: either the close
+         * finds the re-pointed channel and tears it, or the re-point finds the handle closed and is refused.
+         */
+        private val pointer = MutableStateFlow(Pointer(first, closed = false))
 
-        /** Flipped by the first [close], so the handle is let go of once. */
-        private val released = atomic(false)
+        /** Whether [close] was called, from its first instant: before the channel reads `Torn`, and for good. */
+        val isClosed: Boolean get() = pointer.value.closed
 
-        /** The current generation's channel, published so [state]/[peers] follow every re-point. */
-        private val delegate = MutableStateFlow<Seam?>(null)
-        private val frozenSelfId = atomic<PeerId?>(null)
-
-        fun repointTo(channel: Seam) {
-            frozenSelfId.compareAndSet(null, channel.selfId)
-            delegate.value = channel
+        /** Point at [channel], a fresh generation's. `false`, changing nothing, once this handle is closed. */
+        fun repointTo(channel: Seam): Boolean {
+            val before = pointer.getAndUpdate { if (it.closed) it else Pointer(channel, closed = false) }
+            return !before.closed
         }
 
-        private fun current(): Seam =
-            delegate.value ?: error("MuxClientLoom channel \"$name\" used before it was woven")
+        private fun current(): Seam = pointer.value.channel
 
-        override val selfId: PeerId get() = frozenSelfId.value ?: current().selfId
+        override val selfId: PeerId = first.selfId
 
         override val peers: StateFlow<Set<PeerId>> = FollowingStateFlow { it.peers }
         override val state: StateFlow<SeamState> = FollowingStateFlow { it.state }
@@ -286,13 +341,8 @@ public class MuxClientLoom(
          *
          * Follows a heal for free: the generation is re-read per call, so a resume onto a fresh base
          * publishes the fresh base's number rather than the pre-heal one.
-         *
-         * `null` before the first [weave], where [current] has nothing to read. That is the honest
-         * answer — an unwoven handle knows no ceiling — and it is deliberately a `null` rather than
-         * the `error(…)` [selfId] raises: a budget is read on the send path, and a property that
-         * throws would turn "I cannot tell you yet" into a crash.
          */
-        override val maxPayloadBytes: Int? get() = delegate.value?.maxPayloadBytes
+        override val maxPayloadBytes: Int? get() = current().maxPayloadBytes
 
         /**
          * Binds to the current generation **at collection start** and completes when *that*
@@ -307,7 +357,7 @@ public class MuxClientLoom(
         /**
          * A scope-free [StateFlow] view over the current generation's `select`ed flow that follows
          * generation swaps. `.value` reads the live current generation; `collect` re-collects the
-         * newest generation via [flatMapLatest] over [delegate], so a captured flow keeps up with a
+         * newest generation via [flatMapLatest] over [pointer], so a captured flow keeps up with a
          * heal instead of pinning to the torn pre-heal generation.
          *
          * [distinctUntilChanged] upholds the [StateFlow] contract that a collector never receives
@@ -329,7 +379,11 @@ public class MuxClientLoom(
             override val value: T get() = select(current()).value
             override val replayCache: List<T> get() = listOf(value)
             override suspend fun collect(collector: FlowCollector<T>): Nothing {
-                delegate.filterNotNull().flatMapLatest { select(it) }.distinctUntilChanged().collect { collector.emit(it) }
+                // By channel: a close changes [pointer] and not where it points, so it re-collects nothing.
+                pointer.distinctUntilChangedBy { it.channel }
+                    .flatMapLatest { select(it.channel) }
+                    .distinctUntilChanged()
+                    .collect { collector.emit(it) }
                 awaitCancellation()
             }
         }
@@ -339,7 +393,7 @@ public class MuxClientLoom(
         /**
          * Refused against **this view's** [selfId], not the current generation's.
          *
-         * [selfId] is frozen at the first generation (see [frozenSelfId]) precisely so a heal cannot
+         * [selfId] is frozen at the first generation precisely so a heal cannot
          * change the identity a holder reads — so that frozen id is the one a caller can self-send
          * to, and delegating the check would hold the send against whatever id the *post-heal* seam
          * happens to publish. Those differ exactly when the freeze is doing its job (#2428).
@@ -350,12 +404,14 @@ public class MuxClientLoom(
         }
 
         override suspend fun close(reason: CloseReason) {
+            // Before anything else, so a weave from here on is given another seam (#3046).
+            val before = pointer.getAndUpdate { it.copy(closed = true) }
             try {
-                current().close(reason)
+                before.channel.close(reason)
             } finally {
                 // Shielded, and in a finally: a close that throws or is cancelled must still let the
-                // base go, or the socket outlives its rooms.
-                if (released.compareAndSet(expect = false, update = true)) {
+                // base go, or the socket outlives its rooms. Once, by the first close.
+                if (!before.closed) {
                     withContext(NonCancellable) { release(key, this@ResumableChannel) }
                 }
             }
