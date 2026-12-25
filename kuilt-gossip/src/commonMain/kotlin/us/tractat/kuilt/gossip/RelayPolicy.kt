@@ -61,12 +61,9 @@ public sealed interface RelayPolicy {
      *   dropped, whatever overflow the seam's `DeliveryPolicy` names.
      * - Closing the seam drops the frames still queued for a check.
      *
-     * **A neighbour that stops reading can stop this device's relay**, on a fabric whose `sendTo`
-     * waits for it. The worker sends to one neighbour at a time, so every later entry waits, and
-     * the one being sent is delivered to this device's own app only after that send returns. That
-     * neighbour is then not noticed as silent either, and once 256 more frames have arrived no
-     * heartbeat is answered, so the other neighbours give this device up (#4477). kuilt sets no time
-     * limit on a `sendTo` over TCP, WebSocket or its own TLS sockets, or in memory.
+     * **A neighbour that stops reading holds up only itself.** While it does, a newer entry takes the
+     * place of the same author's older one in its queue. [GossipSeam.broadcast] says how much a queue
+     * holds.
      *
      * **Memory.** One counter is kept for each author, for at least [forgetAfter] after it last
      * rose. At [maxAuthors] a new author is refused, so a stranger's invented keys can keep

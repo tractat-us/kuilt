@@ -78,13 +78,13 @@ internal class NewestPerAuthorRelay(
     }
 
     /**
-     * Raises the counter for a payload this device is about to broadcast. False when it is not new.
+     * Raises the counter for a payload this device is about to broadcast. `null` when it is not new.
      *
      * @throws IllegalArgumentException if `read` refuses [payload]: so would every neighbour.
      */
-    fun admitOwn(payload: ByteArray): Boolean {
+    fun admitOwn(payload: ByteArray): RelayEntry? {
         val entry = requireNotNull(policy.read(payload)) { "the relay policy's read refuses this payload" }
-        return counters.raise(entry, own = true)
+        return entry.takeIf { counters.raise(it, own = true) }
     }
 
     /**

@@ -418,11 +418,26 @@ and its reasons are in [presence.md](architecture/presence.md#how-a-heartbeat-tr
 
 - **Same wire.** The frame layout is unchanged. The new mode writes its header and never reads it.
 - **One worker checks, relays and delivers.** That is what keeps an author's entries in rising order.
-  The inbound loop only reads and queues, so no check or slow app can delay a ping. A neighbour that
-  stops reading still can, by holding up the answer to its own ping (#4477).
+  The inbound loop only reads and queues, so no check or slow app can delay a ping. Nor can a
+  neighbour that stops reading: each ping and pong is sent in a coroutine of its own.
 - **A slow check delays every link by that one check**, because there is one worker. A link then waits
   for at most one frame from each other link that has some waiting.
-- **A send that suspends delays the worker too.** Under `InOrder` it delays the inbound loop itself.
+
+## A queue for each outgoing link
+
+In both modes a relay frame, passed on or this device's own, goes into a queue for each neighbour, with a
+sender for each (`OutgoingLinks`, #4482). A neighbour that stops reading holds up only itself.
+
+- **`broadcast` waits for nobody, so it puts no brake on a sender.** At 1024 frames or 8 MiB a queue drops its
+  oldest. Under `NewestPerAuthor` a newer entry first takes the place of the same author's older one.
+- **Under `InOrder` a dropped frame is a gap like any other.** The receiver's reorder grace passes it. A
+  `Quilter` above asks the author to resend or, with no link to the author, waits for its next anti-entropy
+  round. A broadcast that is said once, with no replica behind it, is not repaired.
+- **`sendTo` waits for the broadcasts queued ahead of it,** so one link still sees the order of sending.
+- **`flush` waits for the queues, and `close` does not.** An idle link has the frame before `broadcast`
+  returns, so only a link that is behind can lose one to a close.
+- **A queue ends with its link:** when the neighbour leaves the roster, or the seam closes, the send in
+  progress is cancelled too.
 
 ## Phase 4 as shipped: GossipSeam through the TCK + the O(k) broadcast measurement
 
