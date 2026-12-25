@@ -81,6 +81,12 @@ internal fun realKeychainPersonaKeyFixture(): PersonaKeyStoreFixture {
             keychain.refusesToList = true
             return PersonaKeyStoreRepair { keychain.refusesToList = false }
         }
+
+        /** The wrapper answers `errSecInteractionNotAllowed` to every copy, as a Keychain not yet unlocked does. */
+        override suspend fun refuseEveryKey(): PersonaKeyStoreRepair {
+            keychain.refusesToCopy = true
+            return PersonaKeyStoreRepair { keychain.refusesToCopy = false }
+        }
     }
 }
 
@@ -105,9 +111,13 @@ private class FaultingKeychain(private val delegate: KeychainBackend) : Keychain
     /** While set, a listing answers `errSecInteractionNotAllowed` and is not passed on. */
     var refusesToList: Boolean = false
 
+    /** While set, a copy of any item answers `errSecInteractionNotAllowed` and is not passed on. */
+    var refusesToCopy: Boolean = false
+
     val unreadable: MutableSet<Pair<String, String>> = HashSet()
 
     override fun copy(service: String, account: String): KeychainCopy {
+        if (refusesToCopy) return KeychainCopy(errSecInteractionNotAllowed, null)
         val found = delegate.copy(service, account)
         return if (found.status == errSecSuccess && service to account in unreadable) KeychainCopy(errSecDecode, null) else found
     }

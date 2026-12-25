@@ -323,6 +323,37 @@ public abstract class PersonaKeyStoreConformanceSuite internal constructor() {
         )
     }
 
+    /**
+     * When what holds the keys refuses every one of them, no key is to blame: each read answers its key or
+     * throws [PersonaKeyStoreUnavailableException]. It does not throw [IllegalStateException], which would
+     * hide every persona, or answer `null`. Once the keys are answered for again, each is as it was.
+     *
+     * Checks nothing on a store whose [PersonaKeyStoreFixture.refuseEveryKey] answers `null`.
+     */
+    @Test
+    public fun aStoreThatRefusesEveryKeyBlamesNone(): TestResult = runTest(timeout = TEST_WEDGE_BACKSTOP) {
+        val fixture = newPersonaFixture()
+        val first = fixture.newStore()
+        val made = List(2) { first.newPersonaKey() }
+        val readBefore = fixture.reopen().let { store -> made.map { store.personaKey(it.handle)?.id } }
+
+        val repair = fixture.refuseEveryKey() ?: return@runTest
+        val refused = fixture.reopen()
+        val during = made.map { key ->
+            var read: DeviceKey? = null
+            val failure = thrownBy { read = refused.personaKey(key.handle) }
+            Triple(key, failure, read)
+        }
+        repair.repair()
+        val readAfter = fixture.reopen().let { store -> made.map { store.personaKey(it.handle)?.id } }
+
+        assertAll(
+            { assertEquals(made.map { it.id }, readBefore, "precondition: before the rig both keys read back") },
+            *during.map { (key, failure, read) -> { assertStoreFailureOr(failure, "personaKey") { read?.id == key.id } } }.toTypedArray(),
+            { assertEquals(made.map { it.id }, readAfter, "once the store answers again both keys are as they were") },
+        )
+    }
+
     /** [call] threw the store's failure, or threw nothing and [answered] what it should have. */
     private fun assertStoreFailureOr(failure: Throwable?, call: String, answered: () -> Boolean) {
         if (failure == null) {
@@ -695,9 +726,20 @@ public interface PersonaKeyStoreFixture {
      * The property then checks nothing.
      */
     public suspend fun breakListing(): PersonaKeyStoreRepair?
+
+    /**
+     * Makes whatever holds the keys refuse to read every one of them, on every store over the medium, until
+     * the answer is repaired: a Keychain not yet unlocked, an Android Keystore that has stopped, a database
+     * that will not open. No key is damaged. This is the store's failure, where [makeUnreadable] is one
+     * key's.
+     *
+     * Answers `null` only where one thing does not answer for every key, such as a map in memory or a file
+     * for each, and the override says why. The property then checks nothing.
+     */
+    public suspend fun refuseEveryKey(): PersonaKeyStoreRepair?
 }
 
-/** Undoes a rig of [PersonaKeyStoreFixture.breakLock] or [PersonaKeyStoreFixture.breakListing]. */
+/** Undoes a rig of [PersonaKeyStoreFixture.breakLock], [PersonaKeyStoreFixture.breakListing] or [PersonaKeyStoreFixture.refuseEveryKey]. */
 public fun interface PersonaKeyStoreRepair {
     /** Puts back what the rig took away. */
     public suspend fun repair()

@@ -29,6 +29,7 @@ import javax.crypto.KeyAgreement
  * - **[generateFault]** is thrown once by the next [generate] or [generateSealing], before anything is
  *   stored: a key that was never made, as a crash or a failure mid-generation leaves.
  *
+ * - **[deleteFault]** is thrown by [delete], which AOSP's `deleteEntry` throws for any code but a missing key.
  * - **[down]** is thrown by every call, as a stopped keystore2 throws from each: measured on Android 14, a
  *   bare `NullPointerException`.
  *
@@ -65,6 +66,9 @@ internal class FakeKeystore : KeystoreBackend {
 
     @Volatile
     var generateFault: (() -> Exception)? = null
+
+    @Volatile
+    var deleteFault: (() -> Exception)? = null
 
     @Volatile
     var down: (() -> Exception)? = null
@@ -144,6 +148,7 @@ internal class FakeKeystore : KeystoreBackend {
 
     override fun delete(alias: String) {
         down?.let { throw it() }
+        deleteFault?.let { throw it() }
         held.remove(alias)
         onChange()
     }
