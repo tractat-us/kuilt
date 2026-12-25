@@ -30,6 +30,8 @@ import javax.crypto.KeyAgreement
  *   stored: a key that was never made, as a crash or a failure mid-generation leaves.
  *
  * - **[deleteFault]** is thrown by [delete], which AOSP's `deleteEntry` throws for any code but a missing key.
+ * - **[shortList]** is what [aliases] answers of the aliases held: a list keystore2 failed to give ends where
+ *   it failed, with nothing thrown.
  * - **[down]** is thrown by every call, as a stopped keystore2 throws from each: measured on Android 14, a
  *   bare `NullPointerException`.
  *
@@ -69,6 +71,9 @@ internal class FakeKeystore : KeystoreBackend {
 
     @Volatile
     var deleteFault: (() -> Exception)? = null
+
+    @Volatile
+    var shortList: (List<String>) -> List<String> = { it }
 
     @Volatile
     var down: (() -> Exception)? = null
@@ -156,7 +161,7 @@ internal class FakeKeystore : KeystoreBackend {
     override fun aliases(): List<String> {
         down?.let { throw it() }
         loadFault?.let { throw it() }
-        return held.keys.toList()
+        return shortList(held.keys.sorted())
     }
 
     /** Called on the caller's thread each time a key has been made or deleted, before the call returns. */
