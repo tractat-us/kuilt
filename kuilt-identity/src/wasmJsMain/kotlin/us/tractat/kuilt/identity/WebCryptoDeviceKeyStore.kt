@@ -101,9 +101,9 @@ private val logger = KotlinLogging.logger("us.tractat.kuilt.identity.WebCryptoDe
  * pair of key pairs, whose signing key fails the self-test, or that the browser cannot deserialize,
  * makes [personaKey] throw [IllegalStateException] and stays as it is, since a persona key cannot be
  * made again. [PersonaDeviceKey.lastSigned] and [PersonaDeviceKey.signNext] throw the same for a
- * record that does not deserialize. A database that does not open, a listing that fails and a handle's
- * Web Lock the browser refuses say nothing about one key, and throw
- * [PersonaKeyStoreUnavailableException] (#4411). [forget] erases
+ * record that does not deserialize. A database that does not open, a connection that drops during a call,
+ * a listing that fails and a handle's Web Lock the browser refuses say nothing about one key, and throw
+ * [PersonaKeyStoreUnavailableException] (#4411, #4463), with nothing written. [forget] erases
  * every persona record with the device key and the grants; [forgetPersonaKey] erases one.
  *
  * ## Changing the record means changing the version
@@ -357,7 +357,7 @@ internal class WebCryptoDeviceKeyStore(
 
         /** Writes the head after [head] in one transaction, and waits for IndexedDB to decide it. */
         private suspend fun keepHead(seq: Long, head: PersonaHead?, layout: ByteArray, bytes: ByteArray) {
-            idbCall<Unit>("keeping persona key ${handle.value}'s head") { onSuccess, onError ->
+            personaCall<Unit>("keeping persona key ${handle.value}'s head") { onSuccess, onNoDatabase, onError ->
                 idbReplaceHead(
                     database,
                     recordKey(handle),
@@ -368,6 +368,7 @@ internal class WebCryptoDeviceKeyStore(
                     wire = bytes.toUint8Array(),
                     abort = headWriteRig.abort(),
                     onComplete = { headWriteRig.settle { onSuccess(Unit) } },
+                    onNoDatabase = { error -> headWriteRig.settle { onNoDatabase(error) } },
                     onError = { error -> headWriteRig.settle { onError(error) } },
                 )
             }
@@ -683,8 +684,8 @@ internal suspend fun <T> idbCall(doing: String, start: (onSuccess: (T) -> Unit, 
 /**
  * [idbCall] for a persona key call that must tell the database's failure from a record's: a failure the
  * bridge hands to `onNoDatabase` throws [PersonaKeyStoreUnavailableException] with the same text. The
- * database is where every persona key is, so a database that does not open, or opens no transaction, says
- * nothing about one key.
+ * database is where every persona key is, so a database that does not open, opens no transaction, or drops
+ * its connection part way, says nothing about one key.
  */
 private suspend fun <T> personaCall(
     doing: String,
@@ -786,13 +787,22 @@ private suspend fun <T> withWebLock(
 // So does every read of a request's `result` inside an event handler, where a throw would end the
 // handler with no callback run (#4349); `idbGetValue` hands that one to `onUndeserializable`.
 // Every IndexedDB connection is closed before its callback runs, and on another tab's upgrade.
+// In each persona key write, `lost` says whether the connection dropped: it opens no other transaction. It is asked before the bridge closes the connection itself.
 
 /**
  * Reads [key]: [onSuccess] with the value, or with `null` where there is no record (`undefined`);
  * [onUndeserializable] where the record is there and the browser cannot deserialize it, which it says
  * with a `result` of `null`, never stored here, or by throwing from `result`, as WebKit does with
  * `DataCloneError`; [onNoDatabase] where the database does not open, or opens no
- * transaction; [onError] where the read itself fails. A throw from `result` left uncaught would end the
+ * transaction; [onError] where the read of this record fails.
+ *
+ * A browser can close a connection while a read is under way, and that is the database's failure, not the
+ * record's (#4463). The read then fails with `AbortError`, which is about its transaction and never about the
+ * record, or in WebKit with the `UnknownError` that a value it cannot read from disk also gives. So any other error is put to the same connection: it is asked for
+ * the key alone, without the value. An answer makes it the record's failure ([onError]); none makes it the
+ * database's ([onNoDatabase]).
+ *
+ * A throw from `result` left uncaught would end the
  * event handler with no callback run and the connection open, and the caller would wait for ever
  * (#4349). It is caught instead, so no timeout bounds the read: IndexedDB always fires `success` or
  * `error` on a get, and a timeout could only turn a slow read into a failure.
@@ -828,7 +838,16 @@ private suspend fun <T> withWebLock(
                 else if (v === null) onUndeserializable('the record reads back as null');
                 else onSuccess(v);
             };
-            get.onerror = (ev) => { db.close(); onError(ev.target.error ? describe(ev.target.error) : 'get error'); };
+            get.onerror = (ev) => {
+                const error = ev.target.error, why = error ? describe(error) : 'get error';
+                const settle = (answer) => { db.close(); answer(why); };
+                if (error && error.name === 'AbortError') { settle(onNoDatabase); return; }
+                try {
+                    const alive = db.transaction('kv', 'readonly').objectStore('kv').getKey(key);
+                    alive.onsuccess = () => settle(onError);
+                    alive.onerror = () => settle(onNoDatabase);
+                } catch (closed) { settle(onNoDatabase); }
+            };
         };
     }
     """,
@@ -1042,7 +1061,8 @@ private external fun recordWire(record: JsAny): JsAny?
 
 /**
  * Stores [value] under [key], which must hold nothing yet, calling [onComplete] once the transaction
- * commits, [onNoDatabase] where the database does not open, or [onError] where the write fails.
+ * commits, [onNoDatabase] where the database does not open or its connection drops, or [onError] where the
+ * write fails.
  */
 @JsFun(
     """
@@ -1060,12 +1080,15 @@ private external fun recordWire(record: JsAny): JsAny?
         req.onsuccess = (e) => {
             const db = e.target.result;
             db.onversionchange = () => db.close();
+            const lost = () => {
+                try { db.transaction('kv', 'readonly'); return false; } catch (closed) { return true; }
+            };
             try {
                 const tx = db.transaction('kv', 'readwrite', { durability: 'strict' });
                 tx.oncomplete = () => { db.close(); onComplete(); };
-                tx.onabort = () => { db.close(); onError(tx.error ? describe(tx.error) : 'add aborted'); };
+                tx.onabort = () => { const gone = lost(); db.close(); (gone ? onNoDatabase : onError)(tx.error ? describe(tx.error) : 'add aborted'); };
                 tx.objectStore('kv').add(value, key);
-            } catch (err) { db.close(); onError(describe(err)); }
+            } catch (err) { const gone = lost(); db.close(); (gone ? onNoDatabase : onError)(describe(err)); }
         };
     }
     """,
@@ -1081,8 +1104,8 @@ private external fun idbAddValue(
 
 /**
  * Deletes [key], calling [onComplete] once the transaction has committed with strict durability,
- * [onNoDatabase] where the database does not open, or opens no transaction, or [onError] where the
- * delete fails.
+ * [onNoDatabase] where the database does not open, opens no transaction, or drops its connection, or
+ * [onError] where the delete fails.
  */
 @JsFun(
     """
@@ -1100,10 +1123,13 @@ private external fun idbAddValue(
         req.onsuccess = (e) => {
             const db = e.target.result;
             db.onversionchange = () => db.close();
+            const lost = () => {
+                try { db.transaction('kv', 'readonly'); return false; } catch (closed) { return true; }
+            };
             try {
                 const tx = db.transaction('kv', 'readwrite', { durability: 'strict' });
                 tx.oncomplete = () => { db.close(); onComplete(); };
-                tx.onabort = () => { db.close(); onError(tx.error ? describe(tx.error) : 'delete aborted'); };
+                tx.onabort = () => { const gone = lost(); db.close(); (gone ? onNoDatabase : onError)(tx.error ? describe(tx.error) : 'delete aborted'); };
                 tx.objectStore('kv').delete(key);
             } catch (err) { db.close(); onNoDatabase(describe(err)); }
         };
@@ -1122,11 +1148,13 @@ private external fun idbDeleteStrictly(
  * Writes a new head into the persona key record under [key], in one readwrite transaction that first
  * reads the record and aborts unless it is still there with the head [expectedSeq] and [expectedHash].
  * The key pairs are carried over from the record read in that transaction. With [abort], the
- * transaction is aborted after the put is issued, so IndexedDB itself discards it: the test rig.
+ * transaction is aborted after the put is issued, so IndexedDB itself discards it: the test rig. A
+ * database that does not open, or a connection that drops, goes to [onNoDatabase], any other failure to
+ * [onError], and either way nothing was written.
  */
 @JsFun(
     """
-    (dbName, key, expectedSeq, expectedHash, seq, hash, wire, abort, onComplete, onError) => {
+    (dbName, key, expectedSeq, expectedHash, seq, hash, wire, abort, onComplete, onNoDatabase, onError) => {
         const describe = (e) => (e && e.name ? e.name + ': ' + e.message : String(e));
         const same = (a, b) => {
             if (a === null || b === null) return a === b;
@@ -1137,21 +1165,28 @@ private external fun idbDeleteStrictly(
         let req;
         try {
             req = indexedDB.open(dbName, 1);
-        } catch (e) { onError(describe(e)); return; }
+        } catch (e) { onNoDatabase(describe(e)); return; }
         req.onupgradeneeded = (e) => {
             const db = e.target.result;
             if (!db.objectStoreNames.contains('kv')) db.createObjectStore('kv');
         };
-        req.onerror = (e) => onError(e.target.error ? describe(e.target.error) : 'open error');
+        req.onerror = (e) => onNoDatabase(e.target.error ? describe(e.target.error) : 'open error');
         req.onsuccess = (e) => {
             const db = e.target.result;
             db.onversionchange = () => db.close();
+            const lost = () => {
+                try { db.transaction('kv', 'readonly'); return false; } catch (closed) { return true; }
+            };
             let why = null;
             try {
                 const tx = db.transaction('kv', 'readwrite', { durability: 'strict' });
                 const kv = tx.objectStore('kv');
                 tx.oncomplete = () => { db.close(); onComplete(); };
-                tx.onabort = () => { db.close(); onError(why || (tx.error ? describe(tx.error) : 'head write aborted')); };
+                tx.onabort = () => {
+                    const gone = why === null && lost();
+                    db.close();
+                    (gone ? onNoDatabase : onError)(why || (tx.error ? describe(tx.error) : 'head write aborted'));
+                };
                 const get = kv.get(key);
                 get.onsuccess = () => {
                     let old;
@@ -1178,7 +1213,7 @@ private external fun idbDeleteStrictly(
                         tx.abort();
                     }
                 };
-            } catch (err) { db.close(); onError(describe(err)); }
+            } catch (err) { const gone = lost(); db.close(); (gone ? onNoDatabase : onError)(describe(err)); }
         };
     }
     """,
@@ -1193,6 +1228,7 @@ private external fun idbReplaceHead(
     wire: JsAny,
     abort: Boolean,
     onComplete: () -> Unit,
+    onNoDatabase: (String) -> Unit,
     onError: (String) -> Unit,
 )
 

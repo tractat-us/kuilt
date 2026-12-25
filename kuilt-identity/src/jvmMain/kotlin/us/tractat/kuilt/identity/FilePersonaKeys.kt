@@ -74,6 +74,12 @@ internal class FilePersonaKeys(
     /** Keys [HANDLE_MUTEXES], so two stores over one directory by two spellings share a mutex. */
     private val realDirectory: Path = this.directory.toRealPath()
 
+    /**
+     * @throws IllegalStateException when the key file cannot be written, with the [IOException] as its cause
+     *   and no key kept.
+     * @throws PersonaKeyStoreUnavailableException when the lock file cannot be locked or the directory cannot
+     *   be listed.
+     */
     override suspend fun newPersonaKey(): PersonaDeviceKey {
         val signing = SoftwareDeviceKey.generate()
         val sealing = newSealingKey()
@@ -89,7 +95,7 @@ internal class FilePersonaKeys(
                 if (Files.exists(keyFile(handle), NOFOLLOW_LINKS)) {
                     false
                 } else {
-                    commit(handle, record)
+                    commitOrThrow(handle, record, "could not be written; no key was kept")
                     settle()
                     true
                 }
@@ -140,10 +146,14 @@ internal class FilePersonaKeys(
      * Deletes, under the handle's lock, any temporary file a crash left for it and then its key file,
      * and forces the directory. The lock file stays: it holds nothing, and deleting a file another
      * process may be waiting to lock would let two processes hold two locks on one handle.
+     *
+     * @throws IllegalStateException when a file cannot be deleted, with the [IOException] as its cause.
+     * @throws PersonaKeyStoreUnavailableException when the lock file cannot be locked or the directory
+     *   cannot be listed or searched.
      */
     override suspend fun forgetPersonaKey(handle: PersonaKeyHandle): Unit = exclusively(handle) {
         deleteLeftovers(handle)
-        Files.deleteIfExists(keyFile(handle))
+        keyDirectory.deleteIfThere(keyFile(handle), "the record of persona key $handle")
         settle()
     }
 
@@ -159,7 +169,7 @@ internal class FilePersonaKeys(
         handles.forEach { handle ->
             exclusively(handle) {
                 deleteLeftovers(handle)
-                Files.deleteIfExists(keyFile(handle))
+                keyDirectory.deleteIfThere(keyFile(handle), "the record of persona key $handle")
             }
         }
         settle()
@@ -200,13 +210,7 @@ internal class FilePersonaKeys(
             val layout = compose(seq, head?.hash).copyOf()
             val signature = key.asStatementSigner().sign(layout)
             val next = PersonaKeyRecord.Head(seq, StatementHash.of(layout), wire(layout.copyOf(), signature))
-            try {
-                commit(handle, stored.withHead(next))
-            } catch (e: IOException) {
-                // `commit` throws only up to and including the rename, so the file still holds the old
-                // head and the statement never leaves: the interface's word for a store that cannot write.
-                throw IllegalStateException("kuilt-identity: persona key $handle could not keep its head; nothing was signed", e)
-            }
+            commitOrThrow(handle, stored.withHead(next), "could not keep its head; nothing was signed")
             // The head is kept from here on, so a failure after the rename must not throw.
             settle()
             SignedNext(layout, signature)
@@ -260,11 +264,24 @@ internal class FilePersonaKeys(
     }
 
     /**
+     * [commit], with a failure before the rename reported as the interface's word for a store that cannot
+     * write. The file then still holds what it did, or is still not there.
+     */
+    private fun commitOrThrow(handle: PersonaKeyHandle, record: PersonaKeyRecord, failure: String) {
+        try {
+            commit(handle, record)
+        } catch (e: IOException) {
+            throw IllegalStateException("kuilt-identity: persona key $handle $failure", e)
+        }
+    }
+
+    /**
      * Clears [handle]'s crash leftovers, writes [record] to a fresh owner-only temporary file, forces it,
      * and renames it over the key file: the commit. Under [handle]'s lock, so no other writer's
      * temporary file for it is live.
      *
      * @throws IOException only when the rename has not happened, so the old file is what is kept.
+     * @throws IllegalStateException when a crash leftover cannot be deleted, before anything is written.
      * @throws PersonaKeyStoreUnavailableException when the directory cannot be listed, before anything is written.
      */
     private fun commit(handle: PersonaKeyHandle, record: PersonaKeyRecord) {
@@ -300,7 +317,8 @@ internal class FilePersonaKeys(
     }
 
     private fun deleteLeftovers(handle: PersonaKeyHandle) {
-        keyDirectory.names("${keyFile(handle).fileName}.*$TEMP_SUFFIX").forEach { Files.deleteIfExists(directory.resolve(it)) }
+        keyDirectory.names("${keyFile(handle).fileName}.*$TEMP_SUFFIX")
+            .forEach { keyDirectory.deleteIfThere(directory.resolve(it), "a temporary file of persona key $handle") }
     }
 
     private fun forceDirectory() {

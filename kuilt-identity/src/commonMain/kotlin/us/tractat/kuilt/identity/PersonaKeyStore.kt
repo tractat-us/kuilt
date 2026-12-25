@@ -174,6 +174,8 @@ public interface PersonaKeyStore {
     /**
      * A new key under a new random handle, with a new sealing key and no head. Kept before it returns.
      *
+     * @throws IllegalStateException when the key cannot be made or its record cannot be written, as on a full
+     *   disk. It carries the platform's own exception as the cause where there is one. No key is kept.
      * @throws PersonaKeyStoreUnavailableException when the new handle's lock cannot be taken, or the place
      *   the store keeps its keys cannot be reached or listed. No key is kept.
      */
@@ -213,6 +215,12 @@ public interface PersonaKeyStore {
      * damaged record [personaKey] refuses is erased the same way. Idempotent: forgetting a handle the
      * store does not keep does nothing.
      *
+     * @throws IllegalStateException when this key's record cannot be erased, though the store can be
+     *   reached: a key file the file system will not delete, a key directory that takes no change, a Keychain
+     *   or a Keystore that refuses the delete. It carries the platform's own exception as the cause where there is one. Part of the key
+     *   may be gone already; forget the handle again to finish. It is not the store's failure below,
+     *   because [PersonaStore.open] finishes the forgets a crash cut short, and one key that cannot be
+     *   erased must not stop every persona opening.
      * @throws PersonaKeyStoreUnavailableException when the handle's lock cannot be taken, on a store that
      *   takes it to forget, or the place the store keeps its keys cannot be reached or listed. The key is
      *   still there.

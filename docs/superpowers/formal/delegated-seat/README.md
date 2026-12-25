@@ -34,8 +34,9 @@ stays the gate, because only it runs the shipped code.
   Neither is worse than what the design already accepts: a connected seat is never given up
   (Decided 12), and may drop a moment after the exchange ends, which leaves the same seat in the same
   state. So "given up at once" is true of the claimed id, and a tidy-up for every other.
-- **A revocation the host is told of before it holds the person is lost** (#4458, accepted). That
-  window stays open until the pin is written, a little after the policy says yes.
+- **A revocation the host is told of before it holds the person is lost** (#4458). In the model that
+  window stays open until the pin is written, a little after the policy says yes. The code has since
+  closed part of it, which the model does not follow: see *What it does not cover*.
 
 ## The invariants
 
@@ -52,7 +53,7 @@ an agent let in as itself.
 | I4c | ...nor a connected one | mine, to mark the edge. **Not wanted**: Decided 12 | `StaleNameConnected` |
 | I5 | A pass's basis is one the policy said yes to, and a pass lets the agent in unasked only beside that basis | the ruling | `PassesVetted`, `PassCarriedToAnotherBasis`, `PassOutlivedItsDelegation` |
 | I6 | A seat is never given on a delegation whose revocation the host was told of while a seat named the person | review round 1 | `SeatedThoughToldSeated` |
-| I6b | ...or told of at any earlier time | mine. **Does not hold**: #4458 | `SeatedThoughToldAfterYes`, `SeatedThoughToldCold` |
+| I6b | ...or told of at any earlier time | mine. **Does not hold**: #4458, closed in part since | `SeatedThoughToldAfterYes`, `SeatedThoughToldCold` |
 | I7 | The host holds a person only once its policy has said yes to an agent of theirs | #4449's call | `PinOnlyAfterYes` |
 
 I1, I5 and I7 survive a restart and every renewal, since the basis is in the pass. A seat that stays
@@ -191,6 +192,13 @@ two orders above are where the first kind meets the second.
 
 ## What it does not cover
 
+- **A list kept while the policy decides** (#4458, built after this model). `Hear` here drops any news of a
+  person the host has not pinned. The code now keeps a list the person's own device shows the room while
+  the host decides about their agent, and `pinPerson` replays it before the seat. So the model loses more
+  than the code does, and its `SeatedThoughToldAfterYes` and `SeatedThoughToldCold` rows overstate the
+  hole. Both stay violated, and `expected.txt` stands: a list told before the agent knocks, or carried by
+  someone else, is still lost. No seat decision moved. `RoomDelegationTest` and `EarlyRevocationsTest` hold
+  the new rule.
 - **Another key.** One key and one agent persona, so nothing here is about a stranger claiming the
   agent's id (`KeyConflict`, Decided 18) or a seat asked for as another persona (`SeatStep.WrongPersona`). So it
   could not see #4474: a key seated as its device, back as a persona, had its person pinned before it was

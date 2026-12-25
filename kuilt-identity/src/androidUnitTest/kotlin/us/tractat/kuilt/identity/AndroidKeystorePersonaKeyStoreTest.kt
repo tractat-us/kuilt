@@ -617,6 +617,10 @@ class AndroidKeystorePersonaKeyStoreTest {
 
             override suspend fun breakListing(): PersonaKeyStoreRepair = moveAway(directory)
 
+            override suspend fun breakErase(handle: PersonaKeyHandle): PersonaKeyStoreRepair = blockErase(headFile(handle))
+
+            override suspend fun refuseChanges(): PersonaKeyStoreRepair = refuseChangesTo(directory)
+
             /** Every call to the Keystore throws, as from a stopped keystore2. */
             override suspend fun refuseEveryKey(): PersonaKeyStoreRepair {
                 keystore.down = { NullPointerException() }
@@ -748,3 +752,25 @@ private fun wireOf(layout: ByteArray, signature: StatementSignature): ByteArray 
     layout + signature.signer.compressedPoint() + signature.value
 
 private fun wireOf(signed: SignedNext): ByteArray = wireOf(signed.layout, signed.signature)
+
+/** Takes the write permission from [directory], which still lists and reads, and checks that it took. */
+internal fun refuseChangesTo(directory: File): PersonaKeyStoreRepair {
+    check(directory.setWritable(false)) { "rig: could not take write permission from $directory" }
+    val refused = try {
+        !File(directory, "rig").createNewFile()
+    } catch (_: IOException) {
+        true
+    }
+    check(refused) { "rig: $directory still takes a new file, as it does from a superuser; this test cannot run as root" }
+    return PersonaKeyStoreRepair { check(directory.setWritable(true)) { "rig: could not give $directory its write permission back" } }
+}
+
+/** A directory with a file in it where the head file [head] was, which cannot be deleted as a file. */
+internal fun blockErase(head: File): PersonaKeyStoreRepair {
+    val away = File(head.parentFile.parentFile, "${head.parentFile.name}-${head.name}")
+    val inTheWay = File(head, "in-the-way")
+    check(head.renameTo(away) && head.mkdir() && inTheWay.createNewFile()) { "rig: could not block $head" }
+    return PersonaKeyStoreRepair {
+        check(inTheWay.delete() && head.delete() && away.renameTo(head)) { "rig: could not put $head back" }
+    }
+}

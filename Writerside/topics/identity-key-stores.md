@@ -82,6 +82,12 @@ count that launch as one with a hidden persona, and do not make a new persona
 because of it. Try again later, or tell the person their storage is not
 working.
 
+**A key that cannot be erased holds up only its own persona.** Say the system
+will not delete a key's file. Then `forget` throws, most often an
+`IllegalStateException`, and the persona stays marked as being forgotten. The
+other personas still open, and each later `PersonaStore.open` tries the forget
+again.
+
 **On Android, kuilt tests the Keystore before it blames a key.** Sometimes the
 Keystore says whose fault a failed read is. A key it calls missing, corrupt or
 invalid hides its persona. A fault it calls temporary fails the open. Often it
@@ -171,12 +177,16 @@ class InMemoryDeviceKeyStoreConformanceTest : DeviceKeyStoreConformanceSuite() {
 
         override suspend fun makeUnreadable(handle: PersonaKeyHandle) = medium.damage(handle)
 
-        // A map and a mutex in this process: none of the three can fail.
+        // A map and a mutex in this process: none of these can fail.
         override suspend fun breakLock(handle: PersonaKeyHandle): PersonaKeyStoreRepair? = null
 
         override suspend fun breakListing(): PersonaKeyStoreRepair? = null
 
         override suspend fun refuseEveryKey(): PersonaKeyStoreRepair? = null
+
+        override suspend fun breakErase(handle: PersonaKeyHandle): PersonaKeyStoreRepair? = null
+
+        override suspend fun refuseChanges(): PersonaKeyStoreRepair? = null
     }
 }
 ```
@@ -195,10 +205,10 @@ suite moves that clock to check it.
 A store also keeps the device's persona keys, so it has a second fixture.
 That one always reopens over the same storage, even for a store that keeps
 nothing across a restart, because a persona key's last statement must survive
-one. Its hooks back the storage up, fail one write, and damage one key. Three
-more break the store itself: its lock, the listing of its keys, and the reading
-of every key at once. Answer `null` from one only when your store has nothing
-there that can fail.
+one. Its hooks back the storage up, fail one write, damage one key, and make one
+key impossible to erase. Three more break the store itself: its lock, the
+listing of its keys, and the reading of every key at once. Answer `null` from
+one only when your store has nothing there that can fail.
 
 A key held outside kuilt still implements `DeviceKey.sign`. Mark that override
 `@IdentityInternalApi`, as the built-in keys do. An `@OptIn` there would
