@@ -27,6 +27,12 @@ import kotlin.time.Duration.Companion.seconds
  *
  * Teardown closes the sockets, not only the seams: a send into a socket nobody reads blocks its thread,
  * and only closing the socket frees it.
+ *
+ * A member stops reading only once the buffers on the way to it are full, and Linux lets a receive buffer grow:
+ * to 32 MiB or more on some kernels, which is more than the suite sends. So the higher index dials, with a
+ * [RECEIVE_BUFFER_BYTES] of its own, which the kernel then leaves alone. The suite's stalled member is the
+ * second seam and its sender the first. Ktor has no such setting for an accepted socket, so the sender's own
+ * buffer still grows to the kernel's limit, by default 4 MiB.
  */
 class TcpMeshConformanceTest : MeshConformanceSuite() {
     private val selector = SelectorManager(Dispatchers.IO)
@@ -48,17 +54,18 @@ class TcpMeshConformanceTest : MeshConformanceSuite() {
     override suspend fun newMeshOfSize(n: Int): List<Seam> = withContext(Dispatchers.IO) {
         val links = List(n) { mutableListOf<Connection>() }
         for (i in 0 until n) for (j in i + 1 until n) {
-            val (atI, atJ) = socketPair()
+            val (atJ, atI) = socketPair()
             links[i] += tcpConnection(atI, Dispatchers.IO)
             links[j] += tcpConnection(atJ, Dispatchers.IO)
         }
         links.mapIndexed { i, ends -> async { peerMesh(PeerId("peer-$i"), ends, Dispatchers.IO, Random(i), stallBound = STALL_BOUND) } }.awaitAll()
     }
 
+    /** The end that dialed, whose receive buffer is fixed, and the end that accepted. */
     private suspend fun socketPair(): Pair<Socket, Socket> = withContext(Dispatchers.IO) {
         val port = (serverSocket.localAddress as InetSocketAddress).port
         val accepting = async { serverSocket.accept() }
-        val dialed = aSocket(selector).tcp().connect("127.0.0.1", port)
+        val dialed = aSocket(selector).tcp().connect("127.0.0.1", port) { receiveBufferSize = RECEIVE_BUFFER_BYTES }
         val accepted = accepting.await()
         sockets += listOf(dialed, accepted)
         dialed to accepted
@@ -71,5 +78,7 @@ class TcpMeshConformanceTest : MeshConformanceSuite() {
     private companion object {
         /** Shorter than the mesh's own 10 s, to keep the test quick. */
         val STALL_BOUND = 2.seconds
+
+        const val RECEIVE_BUFFER_BYTES = 64 * 1024
     }
 }
