@@ -6,6 +6,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.io.bytestring.ByteString
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeoutOrNull
@@ -15,6 +16,8 @@ import us.tractat.kuilt.core.Pattern
 import us.tractat.kuilt.core.Seam
 import kotlin.random.Random
 import kotlin.test.Test
+import kotlin.test.assertContentEquals
+import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -185,6 +188,32 @@ class TokenGatedSeamTest {
         ) {
             hostGate.sendTo(hostGate.selfId, byteArrayOf(1))
         }
+    }
+
+    /** The gate reads its link from construction, so it must keep what arrives before the replicator collects (#4444). */
+    @Test
+    fun aFrameThatArrivesBeforeTheFirstCollectorIsHeld() = runTest(UnconfinedTestDispatcher()) {
+        val loom = InMemoryLoom()
+        val gate = loom.host(Pattern("late")).tokenGated(GateRole.Prover("CODE1234"), backgroundScope)
+        val device = loom.join(InMemoryTag("late"))
+        val frame = byteArrayOf(1, 2, 3)
+
+        device.broadcast(frame)
+
+        val seen = withTimeoutOrNull(1.minutes) { gate.incoming.first() }
+        assertContentEquals(frame, seen?.toByteArray(), "the frame relayed before anyone collected")
+    }
+
+    /** `Seam.incoming` completes once the seam tears; the replicator above closes itself on that. */
+    @Test
+    fun incomingCompletesWhenTheLinkTears() = runTest(UnconfinedTestDispatcher()) {
+        val link = InMemoryLoom().host(Pattern("tear"))
+        val gate = link.tokenGated(GateRole.Prover("CODE1234"), backgroundScope)
+
+        link.close()
+
+        val drained = withTimeoutOrNull(1.minutes) { gate.incoming.toList() }
+        assertEquals(emptyList(), drained, "null means the gate's incoming never completed")
     }
 
     /**

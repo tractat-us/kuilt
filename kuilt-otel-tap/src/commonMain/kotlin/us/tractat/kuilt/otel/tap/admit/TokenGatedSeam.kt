@@ -5,15 +5,15 @@ import kotlinx.atomicfu.locks.reentrantLock
 import kotlinx.atomicfu.locks.withLock
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.io.bytestring.ByteString
+import us.tractat.kuilt.core.DeliveryPolicy
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Seam
+import us.tractat.kuilt.core.Spool
 import us.tractat.kuilt.core.Swatch
 import us.tractat.kuilt.core.runCatchingCancellable
 import kotlin.random.Random
@@ -76,9 +76,10 @@ internal class TokenGatedSeam(
     // so a legitimate reconnect (the token is reusable) can re-bind. See LogTapJoinToken.
     private var boundHost: PeerId? = null
 
-    // Replication frames surfaced to the replicator. Buffered so the sole relay collector
-    // never blocks; a fresh Seam has no subscriber for a brief construction window.
-    private val relayed = MutableSharedFlow<Swatch>(extraBufferCapacity = 256)
+    // Replication frames surfaced to the replicator. A spool, not a shared flow: the gate reads the
+    // link before the replicator collects, and a frame that arrives in between must wait for it.
+    // When full it suspends the relay collector, which backs up into the inner seam's own inbox.
+    private val relayed = Spool<Swatch>(DeliveryPolicy.Reliable)
 
     override val peers: StateFlow<Set<PeerId>>
         get() = when (role) {
@@ -86,7 +87,7 @@ internal class TokenGatedSeam(
             is GateRole.Prover -> inner.peers
         }
 
-    override val incoming: Flow<Swatch> get() = relayed.asSharedFlow()
+    override val incoming: Flow<Swatch> get() = relayed.incoming
 
     init {
         when (role) {
@@ -113,8 +114,10 @@ internal class TokenGatedSeam(
             }
         }
         // Sole collector of inner.incoming (single-collection contract): handle admit frames,
-        // relay only surfaced peers' replication frames onward.
+        // relay only surfaced peers' replication frames onward. Closing the spool when it ends is
+        // what completes [incoming] on a torn link; on completion, so a cancelled scope closes it too.
         scope.launch { inner.incoming.collect { handleFrame(it) } }
+            .invokeOnCompletion { relayed.close() }
     }
 
     private fun prune(departed: Set<PeerId>) {
@@ -181,7 +184,7 @@ internal class TokenGatedSeam(
                     is GateRole.Verifier -> lock.withLock { sender in verified.value }
                     is GateRole.Prover -> true
                 }
-                if (surfaced) relayed.emit(swatch)
+                if (surfaced) relayed.deliver(swatch)
             }
             is TapAdmitMessage.Challenge -> if (role is GateRole.Prover) respondToChallenge(sender, admit)
             is TapAdmitMessage.Proof -> if (role is GateRole.Verifier) verify(sender, admit)

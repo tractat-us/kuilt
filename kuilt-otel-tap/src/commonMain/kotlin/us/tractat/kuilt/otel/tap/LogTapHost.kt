@@ -10,7 +10,6 @@ import us.tractat.kuilt.core.Loom
 import us.tractat.kuilt.core.ScopedCloseable
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.Tag
-import us.tractat.kuilt.crdt.Patch
 import us.tractat.kuilt.otel.LogRecord
 import us.tractat.kuilt.otel.WarpLogRecordExporter
 import us.tractat.kuilt.quilter.MonotonicMillis
@@ -82,19 +81,20 @@ public class LogTapHost internal constructor(
      * Reads the device buffer's current snapshot and, if it carries records the
      * replicator has not yet seen, hands the snapshot to the replicator as a local
      * mutation. The merge is idempotent, so calling this repeatedly is harmless.
+     *
+     * **Does nothing once the link has ended or this host is closed**, because nobody is left to
+     * offer to. It does not throw, so an app may call it without tracking the link. A host never
+     * reconnects: install a new tap to offer again.
      */
     public fun sync() {
-        val snapshot = exporter.snapshot()
-        if (snapshot != replicator.state.value) {
-            replicator.apply(Patch(snapshot))
-        }
+        offer()
     }
 
+    private fun offer(): Boolean = replicator.offer(seam, exporter.snapshot())
+
     private suspend fun offerLoop() {
-        while (true) {
-            delay(config.syncInterval)
-            sync()
-        }
+        do delay(config.syncInterval) while (offer())
+        logger.debug { "LogTapHost(${seam.selfId}) stopped offering: its link has ended" }
     }
 
     override fun onClose() {

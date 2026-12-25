@@ -11,7 +11,6 @@ import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.ScopedCloseable
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.Tag
-import us.tractat.kuilt.crdt.Patch
 import us.tractat.kuilt.otel.MetricCatalog
 import us.tractat.kuilt.otel.WarpMetricExporter
 import us.tractat.kuilt.quilter.MonotonicMillis
@@ -86,19 +85,20 @@ public class MetricTapHost internal constructor(
      * Reads the device buffer's current [MetricCatalog] snapshot and, if it differs from
      * what the replicator holds, hands it over as a local mutation. The merge is
      * idempotent, so calling this repeatedly is harmless.
+     *
+     * **Does nothing once the link has ended or this host is closed**, because nobody is left to
+     * offer to. It does not throw, so an app may call it without tracking the link. A host never
+     * reconnects: install a new tap to offer again.
      */
     public fun sync() {
-        val snapshot = exporter.snapshotAll()
-        if (snapshot != replicator.state.value) {
-            replicator.apply(Patch(snapshot))
-        }
+        offer()
     }
 
+    private fun offer(): Boolean = replicator.offer(seam, exporter.snapshotAll())
+
     private suspend fun offerLoop() {
-        while (true) {
-            delay(config.syncInterval)
-            sync()
-        }
+        do delay(config.syncInterval) while (offer())
+        logger.debug { "MetricTapHost(${seam.selfId}) stopped offering: its link has ended" }
     }
 
     override fun onClose() {

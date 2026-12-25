@@ -19,7 +19,9 @@ import us.tractat.kuilt.crdt.GCounter
 import us.tractat.kuilt.crdt.ReplicaId
 import us.tractat.kuilt.test.fakeSeamPair
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 private val TEST_CONFIG = QuilterConfig(expectVirtualTime = true)
@@ -101,6 +103,18 @@ class QuilterCloseTest : CloseableLifecycleConformanceSuite() {
         assertFailsWith<IllegalStateException> {
             replicator.apply(GCounter.ZERO.inc(replica))
         }
+    }
+
+    @OptIn(QuilterInternalApi::class)
+    @Test
+    fun applyIfOpenWritesWhileOpenAndReportsAClosedReplicatorWithoutWriting() = runTest(UnconfinedTestDispatcher()) {
+        val replicator = makeReplicator(backgroundScope)
+
+        assertTrue(replicator.applyIfOpen(replicator.state.value.inc(replicator.replica)), "open")
+        replicator.close()
+        assertFalse(replicator.applyIfOpen(replicator.state.value.inc(replicator.replica)), "closed")
+
+        assertEquals(1L, replicator.state.value.value, "only the write made while open")
     }
 
     // ── #329 regression — child-Job ownership stops jobs on parent cancel ─────
