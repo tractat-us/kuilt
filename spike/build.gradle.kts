@@ -35,6 +35,9 @@ kotlin {
             // `api`, so Rga comes with it. Same throwaway status as everything else here — the
             // probe answers one question and is deleted once #1860 closes.
             implementation(project(":kuilt-otel"))
+            // #4390 on-device measurement: PresenceCostProbe times signing and checking one presence
+            // statement with the key an app would use.
+            implementation(project(":kuilt-identity"))
             // #1467 field diagnosis: the fabric already logs its whole dial/connection path
             // (nw.loom.*, nw.dial, nw.api.state, and the #1560 nw_error capture) at DEBUG.
             // The suite raises the level at startup so a device console run shows that trace.
