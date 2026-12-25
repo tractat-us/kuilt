@@ -528,6 +528,7 @@ class AndroidKeystorePersonaKeyStoreTest {
     internal class Rig(
         private val afterHeadRead: suspend () -> Unit = {},
         private val beforeHeadRename: () -> Unit = {},
+        private val beforeDirectoryForce: () -> Unit = {},
     ) {
         val keystore = FakeKeystore()
         val alias = "kuilt-identity-test-${UUID.randomUUID()}"
@@ -552,6 +553,7 @@ class AndroidKeystorePersonaKeyStoreTest {
                     forcesFailed.incrementAndGet()
                     throw IOException("rig: EINVAL forcing the directory")
                 }
+                beforeDirectoryForce()
             },
             afterPersonaHeadRead = afterHeadRead,
         )
