@@ -307,10 +307,7 @@ public class GossipSeam(
         }
         // Cancellation can precede the inbound launch's first dispatch, in which
         // case its finally never runs. Completion still closes the app surface.
-        job.invokeOnCompletion {
-            outgoing.close()
-            spool.close()
-        }
+        job.invokeOnCompletion { spool.close() }
         job.start()
     }
 
@@ -576,6 +573,7 @@ public class GossipSeam(
         }
         // Cancel outside the lock: completion handlers can run inline.
         job?.cancel()
+        // The cancel ends the senders, but one whose send ignores it would keep a flush waiting.
         outgoing.close()
         spool.close()
     }

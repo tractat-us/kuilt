@@ -1,6 +1,8 @@
 package us.tractat.kuilt.gossip
 
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
@@ -10,6 +12,7 @@ import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
 import us.tractat.kuilt.core.FlushOutcome
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Seam
@@ -186,6 +189,25 @@ class GossipHungRelayTest {
             runCurrent()
             assertTrue(flush.isCompleted)
             assertIs<FlushOutcome.Failed>(flush.await())
+        }
+
+    @Test
+    fun aCloseEndsAFlushEvenIfTheSendIgnoresIt() =
+        hungRelayTest {
+            val released = CompletableDeferred<Unit>()
+            val rig = rig(RelayPolicy.InOrder) { withContext(NonCancellable) { released.await() } }
+            rig.seam.broadcast(entry(7, 1))
+            val flush = backgroundScope.async { rig.seam.flush(Duration.INFINITE) }
+            runCurrent()
+            rig.seam.close()
+            runCurrent()
+            val flushed = flush.isCompleted
+            val stillSending = rig.sends.ended == 0
+            released.complete(Unit)
+            assertAll(
+                { assertTrue(stillSending, "rig: the send ignores the close") },
+                { assertTrue(flushed) },
+            )
         }
 
     /** The seam promises no wait here: [Seam.flush] is for that. What an idle link takes at once is not lost. */
