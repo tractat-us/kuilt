@@ -2985,6 +2985,7 @@ internal class SeamRoom(
         val outcome = settleSpentWindow(joinerPeerId, current, decision, asked, refusing = standing is PersonaStanding.Refused)
             ?: toldSuperseded(joinerPeerId, keyed, generation, asked)
             ?: settlePersona(joinerPeerId, keyed, generation, current, standing, asked, decidedAtMs)
+            ?: releaseUnshown(keyed.key, basis, current, asked, decidedAtMs)
             ?: pinFirst(standing, current, decision, asked, vetted)
             ?: when (decision) {
             is SeatDecision.Restore ->
@@ -3066,8 +3067,15 @@ internal class SeamRoom(
      * not ([PersonaCache.hear]), so a revocation that came while the Welcomes went out would be lost, and
      * the agent's next return would find its delegation good. And never before the policy has said yes:
      * anyone can sign a delegation from a persona they made up, and a host that pinned each would let
-     * strangers fill its cache. So a revocation of a person the host does not hold, heard while the policy
-     * is still deciding, is not kept.
+     * strangers fill its cache. An open policy says yes to them all, so there each stranger it admits does pin
+     * a person they may have made up, until the delegation runs out. The cache's `revocationCap` does not
+     * limit that: past it the cache warns, and refuses nothing. The delegation's life does, as the pass's
+     * does for the stranger's own persona.
+     *
+     * So any revocation heard before the host holds the person is lost, whether the agent has knocked or
+     * not. A person whose own device joins shows the list again, and is held by then ([rememberAdmitted]).
+     * It is lost for good when that device is refused, or never finishes joining, or when the app hands the
+     * cache a list and ignores [HearOutcome.NotCached].
      */
     private fun pinFirst(standing: PersonaStanding, current: Boolean, decision: SeatDecision, asked: AskedWindow?, vetted: AdmissionDecision?): SeatOutcome? {
         val proven = standing as? PersonaStanding.Proven ?: return null
@@ -3176,7 +3184,7 @@ internal class SeamRoom(
      *   [SeatDecision.RestoreUnderNewId]. A partitioned one then ends when its window does.
      *
      * Revoking does not evict (Decided 12): a seat is only ever given up here, when a Hello under its
-     * key and its own id asks for it back. Checked per key, so once for every seat that key holds, before any restore
+     * key and its own id asks for it back, or in [releaseUnshown]. Checked per key, so once for every seat that key holds, before any restore
      * verdict is trusted.
      *
      * [pass] is the pass [GrantTrust] found good when the joiner's Proof was checked ([returnPass]): one
@@ -3213,6 +3221,32 @@ internal class SeamRoom(
     }
 
     /**
+     * **Under [lock].** Whether the seat [id] was admitted on a delegation that is not the one the holder of
+     * its key shows good now, [basis] (#4261): it names a person nobody shows it acts for any more.
+     */
+    private fun lostItsBasis(id: PeerId, basis: GrantBasis?): Boolean =
+        membershipOf(id).passForm.basis.let { it != null && it != basis }
+
+    /**
+     * **Under [lock].** Release a partitioned seat of the proven [key] that has [lostItsBasis], or `null` when
+     * there is none (#4261). One a pass: the next decides again, and finds the next one.
+     *
+     * An agent that comes back under a new id leaves its old seat partitioned under the old one, where the
+     * next heartbeat would heal it, still naming the person, whatever the policy says of the new id. So it
+     * goes before the policy is asked, as the claimed id's own does ([settleRelease]). A connected seat is a
+     * member who is here, and stays: a revocation evicts nobody (Decided 12).
+     *
+     * Not while [asked] holds a spent window `Success`: that answer restores another seat of this key, and
+     * must be acted on first. Nothing is released for a challenge no longer [current].
+     */
+    private fun releaseUnshown(key: DidKey, basis: GrantBasis?, current: Boolean, asked: AskedWindow?, decidedAtMs: Long): SeatOutcome? {
+        if (!current || asked?.answer == WindowAnswer.Restored) return null
+        val seat = admittedById.values.firstOrNull { it.key == key && it.liveness is Liveness.Partitioned && lostItsBasis(it.id, basis) } ?: return null
+        logger.info { "room.seat.delegation-not-shown peer=${seat.id.value}: released before its key is decided" }
+        return SeatOutcome.Released(seat.id, releaseHeldSeat(seat.id), decidedAtMs)
+    }
+
+    /**
      * **Under [lock].** Whether the seat [id] was admitted on another delegation than [basis], or on one
      * where [basis] is `null`, or on none where it is not (#4261). A plain seat asked for as another
      * persona is not one of these: [refusedForPersona] refuses that.
@@ -3238,8 +3272,10 @@ internal class SeamRoom(
      * longer a release: a different key meets a connected seat, [SeatDecision.KeyConflict].
      *
      * One seat is released before the policy answers: the joiner's own, admitted on a delegation it does not
-     * show good now (#4261). It proved the key that seat was admitted under, so nobody else can bring this
-     * about, and the seat is no longer what the policy vetted. Held until an `Admit`, it would outlive a
+     * show good now (#4261). It proved the key that seat was admitted under, so another device cannot bring
+     * this about by knocking. Someone who can rewrite the agent's own frames can, by stripping the
+     * delegation, which rides unsigned; they could drop its frames and cost it the seat as well. The seat
+     * is no longer what the policy vetted. Held until an `Admit`, it would outlive a
      * refusal, and heal on the next heartbeat still naming the person. The other way round, a seat admitted
      * as the agent itself, now shown a delegation, is still what the policy vetted: it is kept, and
      * released only for the policy's `Admit` of the agent as that person's.
@@ -3262,9 +3298,8 @@ internal class SeamRoom(
     ): SeatOutcome {
         if (!current) return SeatOutcome.Stale
         val afterRelease = decideUnderRevocation(joinerPeerId, keyed.key, persona, delegation?.let(::GrantBasis), pass, decidedAtMs, without = released)
-        val lostItsBasis = admittedById[released]?.key == keyed.key &&
-            membershipOf(released).passForm.basis.let { it != null && it != delegation?.let(::GrantBasis) }
-        if (!lostItsBasis && afterRelease is SeatDecision.Newcomer && vetted !is AdmissionDecision.Admit) {
+        val ownSeatLostItsBasis = admittedById[released]?.key == keyed.key && lostItsBasis(released, delegation?.let(::GrantBasis))
+        if (!ownSeatLostItsBasis && afterRelease is SeatDecision.Newcomer && vetted !is AdmissionDecision.Admit) {
             return settleNewcomer(joinerPeerId, keyed, persona, delegation, generation, current, afterRelease, helloPrincipal, vetted, decidedAtMs)
         }
         return SeatOutcome.Released(released, releaseHeldSeat(released), decidedAtMs)

@@ -130,6 +130,9 @@ private class OpenPolicy(terms: GrantTerms) : AdmissionPolicy {
  *   for the same scopes. Its pass says so, inside the signed bytes, so this holds on a host that restarted
  *   too. Without one the policy is asked again, as at a first join, with [delegation] `null` or naming
  *   what the agent shows now: a revoked agent is turned away by a policy that turns away agents of nobody.
+ *   The host remembers a person only once it has admitted them or an agent of theirs, so a revocation it
+ *   hears before that is lost. An app that calls
+ *   [PersonaCache.hear][us.tractat.kuilt.identity.PersonaCache.hear] itself must act on `NotCached`.
  *
  * **No device id is always `null`, never `""`.** The proof signs a missing device id as the empty
  * string, so a joiner that sends `""` and one that sends nothing sign the same bytes and cannot be
