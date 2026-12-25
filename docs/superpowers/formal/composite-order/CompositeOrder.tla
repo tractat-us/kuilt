@@ -1,0 +1,365 @@
+--------------------------- MODULE CompositeOrder ---------------------------
+(* One sender, A, and one receiver, B, joined by two plies. The rules are in
+   docs/architecture/composite-order.md; README.md says what is modelled.
+
+   Each end has its own state, and nothing here is shared between them but the
+   frames. A name an end uses for a link is one it made up or one it was told.
+
+   ab[p] holds what A has queued on ply p and B has not read: A's own queue,
+   the ply's buffers, the wire, and what the ply has delivered to B. One
+   sequence is enough, since a link is first in, first out. A link that is lost
+   keeps any prefix of it: what had been delivered. The rest is gone.
+   Anything may sit unread for ever, which is what a stalled ply is. *)
+EXTENDS Naturals, Sequences, FiniteSets, TLC
+
+CONSTANTS Plies, MaxCalls, MaxDowns, MaxUps, MaxCancels, MaxRefusals,
+          MaxARuns, MaxBRuns,
+          (* The design, one switch to a rule. FALSE takes the rule out. *)
+          Echo,        \* A uses a link only once B has echoed A's name for it
+          FreshNames,  \* each new link gets a new name, and not its ply's
+          Retry,       \* a control frame the ply refuses keeps its place, and is tried again
+          CountHello,  \* B waits for a link from its Hello on, and not only from its Start
+          LiveList,    \* B asks the ply whom it lists now, and does not go by its own copy alone
+          StartAgain,  \* A says it again when B has a new name for the link, though A saw no change
+          SendStart,   \* A says with which number a link starts
+          LeaveMark,   \* a copy that is withdrawn or refused leaves a Start for the number after it
+          HighWater,   \* a count begins at the highest number A has used
+          OneLock,     \* a call takes its number and its place on every link in one step
+          EveryPly,    \* a sendTo goes on every ply
+          RunsOverlap, \* a run lasts until its last link ends, whoever else appears
+          KeepGone,    \* B remembers whose a link was after it has gone, until another Hello comes on it
+          AllRuns,     \* a send goes to every run of the id that has a link
+          NameRun,     \* Start and Data name the run they are for
+          NameLink,    \* Data names the link it was sent on, and B checks it
+          (* What a ply promises. FALSE lets it do worse. *)
+          ReadsFirst,  \* B learns that a link has gone only after reading what it brought
+          SeenSwap,    \* at least one end sees that a link was replaced
+          SwapInOrder  \* what an old link delivered is read before the new link's frames
+
+VARIABLES a, b, net, used, ghost
+vars == <<a, b, net, used, ghost>>
+
+Runs == 1..(IF MaxARuns > MaxBRuns THEN MaxARuns ELSE MaxBRuns)
+None == 0
+Max(x, y) == IF x > y THEN x ELSE y
+Prefixes(s) == {SubSeq(s, 1, k) : k \in 0..Len(s)}
+
+Hello(run, name, echo) == [t |-> "Hello", run |-> run, name |-> name, echo |-> echo]
+Start(to, name, from) == [t |-> "Start", to |-> to, name |-> name, from |-> from]
+Data(to, name, n, c) == [t |-> "Data", to |-> to, name |-> name, n |-> n, c |-> c]
+Carries(s, c) == \E i \in 1..Len(s) : s[i].t = "Data" /\ s[i].c = c
+Without(s, c) ==
+    IF LeaveMark THEN [i \in 1..Len(s) |-> IF s[i].t = "Data" /\ s[i].c = c
+                                          THEN Start(s[i].to, s[i].name, s[i].n + 1) ELSE s[i]]
+    ELSE SelectSeq(s, LAMBDA i : i.t # "Data" \/ i.c # c)
+
+FreshA(run) == [run |-> run,
+                sees |-> [p \in Plies |-> FALSE],    \* A's copy of the ply's `peers`
+                name |-> [p \in Plies |-> None],     \* A's name for the link
+                usable |-> [p \in Plies |-> FALSE],
+                peer |-> [p \in Plies |-> None],     \* the run and the name in B's last Hello
+                peerName |-> [p \in Plies |-> None],
+                last |-> [r \in Runs |-> 0],         \* the last number used for each run of B
+                high |-> 0,
+                latest |-> None,
+                todo |-> {}]                         \* only without OneLock
+FreshB(run) == [run |-> run,
+                sees |-> [p \in Plies |-> FALSE],
+                name |-> [p \in Plies |-> None],
+                peer |-> [p \in Plies |-> None],
+                peerName |-> [p \in Plies |-> None],
+                started |-> [p \in Plies |-> FALSE],
+                passed |-> [p \in Plies |-> 0],      \* how far this link has got
+                last |-> [r \in Runs |-> 0],         \* the last number delivered, or given up
+                held |-> [r \in Runs |-> {}],
+                heard |-> <<>>]
+
+Init ==
+    /\ a = FreshA(1)
+    /\ b = FreshB(1)
+    /\ net = [aUp |-> [p \in Plies |-> FALSE], bUp |-> [p \in Plies |-> FALSE],
+              ab |-> [p \in Plies |-> <<>>], ba |-> [p \in Plies |-> <<>>],
+              old |-> [p \in Plies |-> <<>>]]
+    /\ used = [calls |-> 0, downs |-> 0, ups |-> 0, cancels |-> 0, refusals |-> 0,
+               aNames |-> 0, bNames |-> 0]
+    \* late: plies that missed a call. swapped: a link was replaced unseen since the last call.
+    /\ ghost = [bad |-> {}, late |-> {}, swapped |-> FALSE, sent |-> 0]
+
+(* A frame put on a dead link goes nowhere. *)
+Joined(n, p) == n.aUp[p] /\ n.bUp[p]
+PutA(n, p, items) == IF Joined(n, p) THEN [n EXCEPT !.ab[p] = @ \o items] ELSE n
+PutB(n, p, items) == IF Joined(n, p) THEN [n EXCEPT !.ba[p] = @ \o items] ELSE n
+
+----------------------------------------------------------------------------
+(* The plies. Each end loses a link in its own time. *)
+
+ADown(p) ==
+    /\ net.aUp[p]
+    /\ net.bUp[p] => used.downs < MaxDowns
+    /\ \E toB \in Prefixes(net.ab[p]), toA \in Prefixes(net.ba[p]) :
+        net' = [net EXCEPT !.aUp[p] = FALSE, !.ab[p] = toB, !.ba[p] = toA]
+    /\ used' = IF net.bUp[p] THEN [used EXCEPT !.downs = @ + 1] ELSE used
+    /\ UNCHANGED <<a, b, ghost>>
+
+BDown(p) ==
+    /\ net.bUp[p]
+    /\ net.aUp[p] => used.downs < MaxDowns
+    /\ \E toB \in Prefixes(net.ab[p]), toA \in Prefixes(net.ba[p]) :
+        net' = [net EXCEPT !.bUp[p] = FALSE, !.ab[p] = toB, !.ba[p] = toA]
+    /\ used' = IF net.aUp[p] THEN [used EXCEPT !.downs = @ + 1] ELSE used
+    /\ UNCHANGED <<a, b, ghost>>
+
+(* A new link, or one that takes over from an old link one end still believes in. *)
+Up(p) ==
+    /\ ~Joined(net, p)
+    /\ used.ups < MaxUps
+    /\ LET seen == ~a.sees[p] \/ ~b.sees[p] IN
+        /\ SeenSwap => seen
+        /\ ghost' = [ghost EXCEPT !.swapped = @ \/ ~seen]
+    /\ \E toB \in Prefixes(net.ab[p]) :
+        net' = [net EXCEPT !.aUp[p] = TRUE, !.bUp[p] = TRUE,
+                           !.ab[p] = IF SwapInOrder THEN toB ELSE <<>>,
+                           !.old[p] = IF SwapInOrder THEN @ ELSE @ \o toB]
+    /\ used' = [used EXCEPT !.ups = @ + 1]
+    /\ UNCHANGED <<a, b>>
+
+(* The ply refuses one control frame, and the link stays up. Under Retry the frame keeps its
+   place, which is the same as its not having been taken yet. *)
+Refuse(p) ==
+    /\ ~Retry /\ used.refusals < MaxRefusals /\ Joined(net, p)
+    /\ \/ \E i \in 1..Len(net.ab[p]) :
+            /\ net.ab[p][i].t # "Data"
+            /\ net' = [net EXCEPT !.ab[p] = SubSeq(@, 1, i - 1) \o SubSeq(@, i + 1, Len(@))]
+       \/ \E i \in 1..Len(net.ba[p]) :
+            net' = [net EXCEPT !.ba[p] = SubSeq(@, 1, i - 1) \o SubSeq(@, i + 1, Len(@))]
+    /\ used' = [used EXCEPT !.refusals = @ + 1]
+    /\ UNCHANGED <<a, b, ghost>>
+
+----------------------------------------------------------------------------
+(* The sender *)
+
+ASee(p) ==
+    /\ a.sees[p] # net.aUp[p]
+    /\ IF net.aUp[p]
+        THEN LET name == IF FreshNames THEN used.aNames + 1 ELSE 1 IN
+            /\ a' = [a EXCEPT !.sees[p] = TRUE, !.name[p] = name, !.usable[p] = FALSE]
+            /\ used' = [used EXCEPT !.aNames = @ + 1]
+            /\ net' = PutA(net, p, <<Hello(a.run, name, a.peerName[p])>>)
+        ELSE /\ a' = [a EXCEPT !.sees[p] = FALSE, !.usable[p] = FALSE]
+             /\ UNCHANGED <<used, net>>
+    /\ UNCHANGED <<b, ghost>>
+
+ARead(p) ==
+    /\ net.ba[p] # <<>>
+    /\ LET h == Head(net.ba[p])
+           read == [net EXCEPT !.ba[p] = Tail(@)]
+           ok == h.echo = a.name[p] \/ ~Echo
+           answer == h.name # a.peerName[p] \/ h.echo # a.name[p]
+           begins == ok /\ (~a.usable[p] \/ a.peer[p] # h.run \/ (StartAgain /\ h.name # a.peerName[p]))
+           goesOn == \E q \in Plies : a.usable[q] /\ a.peer[q] = h.run
+           last == IF goesOn THEN a.last[h.run] ELSE IF HighWater THEN a.high ELSE 0
+       IN IF ~a.sees[p]
+            THEN a' = a /\ net' = read
+            ELSE /\ a' = [a EXCEPT !.peer[p] = h.run, !.peerName[p] = h.name, !.usable[p] = ok,
+                                   !.last[h.run] = last,
+                                   !.latest = IF begins THEN h.run ELSE @]
+                 /\ net' = PutA(read, p,
+                        (IF answer THEN <<Hello(a.run, a.name[p], h.name)>> ELSE <<>>)
+                        \o (IF begins /\ SendStart THEN <<Start(h.run, a.name[p], last + 1)>> ELSE <<>>))
+    /\ UNCHANGED <<b, used, ghost>>
+
+(* A `sendTo` B, or a broadcast as B sees it. The two are the same but for EveryPly. Each call also
+   says Hello again on a link that has had no echo, with no echo of its own, so that B answers. *)
+Call ==
+    /\ used.calls < MaxCalls
+    /\ LET c == used.calls + 1
+           ready == {p \in Plies : a.usable[p] /\ (AllRuns \/ a.peer[p] = a.latest)}
+           runs == {a.peer[p] : p \in ready}
+           last == [r \in Runs |-> IF r \in runs THEN a.last[r] + 1 ELSE a.last[r]]
+       IN /\ ready # {}
+          /\ \E on \in (IF EveryPly THEN {ready} ELSE {{p} : p \in ready}) :
+              LET item(p) == Data(a.peer[p], a.name[p], last[a.peer[p]], c)
+                  nudge(p) == a.sees[p] /\ ~a.usable[p] /\ Retry
+                                 /\ \A i \in 1..Len(net.ab[p]) : net.ab[p][i] # Hello(a.run, a.name[p], None)
+              IN /\ a' = [a EXCEPT !.last = last, !.high = Max(@, CHOOSE m \in {last[r] : r \in runs} :
+                                                            \A r \in runs : last[r] <= m),
+                                   !.todo = IF OneLock THEN @ ELSE @ \cup {[p |-> p, i |-> item(p)] : p \in on}]
+                 /\ net' = [net EXCEPT !.ab = [p \in Plies |->
+                        IF ~Joined(net, p) THEN @[p]
+                        ELSE IF p \in on /\ OneLock THEN Append(@[p], item(p))
+                        ELSE IF nudge(p) THEN Append(@[p], Hello(a.run, a.name[p], None))
+                        ELSE @[p]]]
+                 /\ ghost' = [ghost EXCEPT !.late = @ \cup (Plies \ on), !.swapped = FALSE, !.sent = @ + 1,
+                        !.bad = IF \E p \in Plies : a.usable[p] /\ a.peer[p] = b.run /\ b.run \notin runs
+                                THEN @ \cup {"passedOver"} ELSE @]
+          /\ used' = [used EXCEPT !.calls = c]
+    /\ UNCHANGED b
+
+(* Without OneLock a call reaches its links one at a time, and other calls come between. *)
+Place ==
+    /\ \E t \in a.todo :
+        /\ a' = [a EXCEPT !.todo = @ \ {t}]
+        /\ net' = IF a.usable[t.p] THEN PutA(net, t.p, <<t.i>>) ELSE net
+    /\ UNCHANGED <<b, used, ghost>>
+
+(* Some copies of a call are never sent: the caller was cancelled, or a ply refused them. *)
+Cancel ==
+    /\ used.cancels < MaxCancels
+    /\ \E c \in 1..used.calls, off \in SUBSET Plies :
+        /\ off # {} /\ \A p \in off : Carries(net.ab[p], c)
+        /\ net' = [net EXCEPT !.ab = [p \in Plies |-> IF p \in off THEN Without(@[p], c) ELSE @[p]]]
+    /\ used' = [used EXCEPT !.cancels = @ + 1]
+    /\ UNCHANGED <<a, b, ghost>>
+
+ARestart ==
+    /\ a.run < MaxARuns
+    /\ a' = FreshA(a.run + 1)
+    /\ \E toB \in [Plies -> UNION {Prefixes(net.ab[p]) : p \in Plies}] :
+        /\ \A p \in Plies : toB[p] \in Prefixes(net.ab[p])
+        /\ net' = [net EXCEPT !.aUp = [p \in Plies |-> FALSE], !.ab = toB, !.ba = [p \in Plies |-> <<>>]]
+    /\ UNCHANGED <<b, used, ghost>>
+
+----------------------------------------------------------------------------
+(* The receiver *)
+
+(* The links that could still bring something from run r: those the ply still lists, on which r
+   has said Hello. *)
+Waiting(s, r) == {p \in Plies : (s.sees[p] \/ (LiveList /\ net.bUp[p])) /\ s.peer[p] = r /\ (CountHello \/ s.started[p])}
+
+(* Deliver what is next, or what no link can now bring anything ahead of. *)
+RECURSIVE Drain(_, _)
+Drain(s, r) ==
+    IF s.held[r] = {} THEN s
+    ELSE LET f == CHOOSE m \in s.held[r] : \A o \in s.held[r] : m.n <= o.n IN
+        IF f.n = s.last[r] + 1 \/ \A p \in Waiting(s, r) : s.passed[p] + 1 >= f.n
+        THEN Drain([s EXCEPT !.held[r] = @ \ {f}, !.last[r] = f.n,
+                             !.heard = Append(@, [r |-> r, c |-> f.c])], r)
+        ELSE s
+
+(* A run whose last link has been forgotten is forgotten with it. *)
+Forget(s) == [s EXCEPT !.last = [r \in Runs |-> IF \E p \in Plies : s.peer[p] = r THEN @[r] ELSE 0]]
+
+RECURSIVE DrainAll(_, _)
+DrainAll(s, rs) == IF rs = {} THEN Forget(s)
+                   ELSE LET r == CHOOSE r \in rs : TRUE IN DrainAll(Drain(s, r), rs \ {r})
+Settle(s) == DrainAll(s, Runs)
+
+BSee(p) ==
+    /\ b.sees[p] # net.bUp[p]
+    /\ IF net.bUp[p]
+        THEN LET name == IF FreshNames THEN used.bNames + 1 ELSE 1 IN
+            /\ b' = [b EXCEPT !.sees[p] = TRUE, !.name[p] = name]
+            /\ used' = [used EXCEPT !.bNames = @ + 1]
+            /\ net' = PutB(net, p, <<Hello(b.run, name, b.peerName[p])>>)
+        ELSE /\ ReadsFirst => net.ab[p] = <<>>
+             /\ b' = Settle([b EXCEPT !.sees[p] = FALSE])
+             /\ UNCHANGED <<used, net>>
+    /\ UNCHANGED <<a, ghost>>
+
+BHello(p, h, read) ==
+    IF ~b.sees[p] THEN b' = b /\ net' = read /\ ghost' = ghost
+    ELSE LET new == h.name # b.peerName[p]
+             others == IF RunsOverlap \/ ~new THEN b.peer
+                       ELSE [q \in Plies |-> IF b.peer[q] = h.run THEN b.peer[q] ELSE None]
+         IN /\ b' = IF new THEN Settle([b EXCEPT !.peer = [others EXCEPT ![p] = h.run],
+                                                 !.peerName[p] = h.name, !.started[p] = FALSE,
+                                                 !.passed[p] = 0])
+                    ELSE b
+            /\ net' = IF new \/ h.echo # b.name[p]
+                        THEN PutB(read, p, <<Hello(b.run, b.name[p], h.name)>>) ELSE read
+            /\ ghost' = ghost
+
+Meant(p, i) == (i.to = b.run \/ ~NameRun) /\ b.peer[p] # None
+
+BStart(p, s, read) ==
+    /\ net' = read /\ ghost' = ghost
+    /\ b' = IF Meant(p, s) /\ (s.name = b.peerName[p] \/ ~NameLink)
+            THEN Settle([b EXCEPT !.passed[p] = Max(@, s.from - 1), !.started[p] = TRUE]) ELSE b
+
+BData(p, f, read) ==
+    /\ net' = read
+    /\ LET r == b.peer[p]
+           had == \/ \E i \in 1..Len(b.heard) : b.heard[i].c = f.c
+                  \/ \E g \in UNION {b.held[q] : q \in Runs} : g.c = f.c
+           passed == IF f.name = b.peerName[p] \/ ~NameLink THEN [b.passed EXCEPT ![p] = Max(@, f.n)] ELSE b.passed
+       IN IF ~Meant(p, f)
+            THEN /\ b' = b   \* a frame for a run that has ended was never meant for this one
+                 /\ ghost' = [ghost EXCEPT !.bad = IF f.to = b.run THEN @ \cup {"dropped"} ELSE @]
+            ELSE LET s == [b EXCEPT !.passed = passed, !.started[p] = TRUE] IN
+                 IF f.n <= b.last[r]
+                 THEN /\ b' = Settle(s)
+                      /\ ghost' = [ghost EXCEPT !.bad = IF had \/ f.to # b.run THEN @ ELSE @ \cup {"dropped"}]
+                 ELSE /\ b' = Settle([s EXCEPT !.held[r] = @ \cup {[n |-> f.n, c |-> f.c]}])
+                      /\ ghost' = ghost
+
+BTake(p, i, read) ==
+    CASE i.t = "Hello" -> BHello(p, i, read)
+      [] i.t = "Start" -> BStart(p, i, read)
+      [] OTHER -> BData(p, i, read)
+
+BRead(p) ==
+    /\ \/ /\ net.ab[p] # <<>>
+          /\ BTake(p, Head(net.ab[p]), [net EXCEPT !.ab[p] = Tail(@)])
+       \/ /\ net.old[p] # <<>>
+          /\ BTake(p, Head(net.old[p]), [net EXCEPT !.old[p] = Tail(@)])
+    /\ UNCHANGED <<a, used>>
+
+(* Without KeepGone, B forgets a link that has gone, once it has read what the link brought. *)
+BForget(p) ==
+    /\ ~KeepGone /\ ~b.sees[p] /\ ~net.bUp[p] /\ net.ab[p] = <<>> /\ net.old[p] = <<>> /\ b.peer[p] # None
+    /\ b' = Settle([b EXCEPT !.peer[p] = None, !.peerName[p] = None])
+    /\ UNCHANGED <<a, net, used, ghost>>
+
+BRestart ==
+    /\ b.run < MaxBRuns
+    /\ b' = FreshB(b.run + 1)
+    /\ \E toA \in [Plies -> UNION {Prefixes(net.ba[p]) : p \in Plies}] :
+        /\ \A p \in Plies : toA[p] \in Prefixes(net.ba[p])
+        /\ net' = [net EXCEPT !.bUp = [p \in Plies |-> FALSE], !.ba = toA,
+                              !.ab = [p \in Plies |-> <<>>], !.old = [p \in Plies |-> <<>>]]
+    /\ UNCHANGED <<a, used, ghost>>
+
+----------------------------------------------------------------------------
+Next ==
+    \/ \E p \in Plies : \/ ADown(p) \/ BDown(p) \/ Up(p) \/ Refuse(p)
+                        \/ ASee(p) \/ ARead(p) \/ BSee(p) \/ BRead(p) \/ BForget(p)
+    \/ Call \/ Place \/ Cancel \/ ARestart \/ BRestart
+Spec == Init /\ [][Next]_vars
+Symmetry == Permutations(Plies)
+
+----------------------------------------------------------------------------
+(* What must hold *)
+
+Quiet == \A p \in Plies : /\ net.ab[p] = <<>> /\ net.ba[p] = <<>> /\ net.old[p] = <<>>
+                          /\ net.aUp[p] = net.bUp[p]
+                          /\ a.sees[p] = net.aUp[p] /\ b.sees[p] = net.bUp[p]
+AtRest == Quiet /\ a.todo = {} /\ ~ghost.swapped
+Lossless == used.downs = 0 /\ used.cancels = 0 /\ a.run = 1 /\ b.run = 1
+
+(* B hears no call twice. *)
+Once == \A i, j \in 1..Len(b.heard) : i # j => b.heard[i].c # b.heard[j].c
+(* B hears one run's calls in the order they were made. *)
+InOrder == \A i, j \in 1..Len(b.heard) : (i < j /\ b.heard[i].r = b.heard[j].r) => b.heard[i].c < b.heard[j].c
+(* What a ply brings B is heard, or held until it can be. *)
+NothingDropped == "dropped" \notin ghost.bad
+(* With every frame accounted for, B holds nothing back. *)
+NothingStuck == AtRest => \A r \in Runs : b.held[r] = {}
+(* A ply that has carried every call holds nothing up, whatever the other does. *)
+NoWaitForTheSlow == \A p \in Plies :
+    (Lossless /\ p \notin ghost.late /\ net.ab[p] = <<>> /\ a.todo = {}) => Len(b.heard) = ghost.sent
+(* A live link ends up in use. *)
+LinksComeUp == AtRest => \A p \in Plies : net.aUp[p] => a.usable[p]
+(* A send reaches the run of B that is alive, if A has a link to it. *)
+LiveRunAddressed == "passedOver" \notin ghost.bad
+Safe == Once /\ InOrder /\ NothingDropped /\ NothingStuck /\ NoWaitForTheSlow /\ LinksComeUp /\ LiveRunAddressed
+
+(* As NothingStuck and LinksComeUp, with a link replaced unseen and nothing sent since. *)
+NothingStuckEver == Quiet => \A r \in Runs : b.held[r] = {}
+
+(* Controls: each must be VIOLATED, or the search never went there. *)
+NeverAllHeard == Len(b.heard) < MaxCalls
+NeverGivenUp == ~(b.last[1] > Len(b.heard) /\ Len(b.heard) > 0 /\ b.run = 1)
+NeverTwoRunsOfA == \A p, q \in Plies : b.peer[p] # None /\ b.peer[q] # None => b.peer[p] = b.peer[q]
+NeverTwoRunsOfB == \A p, q \in Plies : a.usable[p] /\ a.usable[q] => a.peer[p] = a.peer[q]
+NeverRedialled == \A p \in Plies : a.name[p] < 3 \/ ~a.usable[p]
+=============================================================================

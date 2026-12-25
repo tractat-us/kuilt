@@ -1,0 +1,45 @@
+# <variant> <scope> <property> <verdict>, checked by run-tlc.sh --matrix. TLC 2.19, tla2tools v1.7.4.
+# The design. `wide` (three calls, two withdrawals, a redial) holds too, in 4,061,445 states, and is left out for its time.
+design small Safe holds
+design redial Safe holds
+design threeCalls Safe holds
+design twoCancels Safe holds
+design senderRestarts Safe holds
+design receiverRestarts Safe holds
+design bothRestart Safe holds
+# The design with one rule taken out.
+noEcho redial NothingDropped VIOLATED
+nameIsPly redial NothingStuck VIOLATED
+nameIsPly redial LinksComeUp VIOLATED
+noRetry small LinksComeUp VIOLATED
+noRetry small NothingStuck VIOLATED
+waitFromStart redial NothingDropped VIOLATED
+noStart redial NothingStuck VIOLATED
+startOnce redial NothingStuck VIOLATED
+noMark twoCancels NothingStuck VIOLATED
+noHighWater redial NothingDropped VIOLATED
+noLock small NothingDropped VIOLATED
+onePly small NothingStuck VIOLATED
+newRunEndsOld senderRestarts NothingDropped VIOLATED
+latestRunOnly receiverRestarts LiveRunAddressed VIOLATED
+forgetGone redial NothingDropped VIOLATED
+ownListOnly redial NothingDropped VIOLATED
+# The run in Start and Data is not needed for any of this.
+noRunInData receiverRestarts Safe holds
+# A ply that does worse than it should. One frame may be lost, or wait for the next. Nothing else goes wrong.
+lateReads redial NothingDropped VIOLATED
+lateReads redial Once holds
+lateReads redial InOrder holds
+lateReads redial NothingStuck holds
+unseenSwap redial NothingStuckEver VIOLATED
+unseenSwap redial Safe holds
+swapOutOfOrder redial NothingDropped VIOLATED
+swapOutOfOrder redial Once holds
+swapOutOfOrder redial InOrder holds
+swapOutOfOrderNamed redial NothingDropped VIOLATED
+# Controls: the search does reach each of these.
+design redial NeverAllHeard VIOLATED
+design redial NeverGivenUp VIOLATED
+design redial NeverRedialled VIOLATED
+design senderRestarts NeverTwoRunsOfA VIOLATED
+design receiverRestarts NeverTwoRunsOfB VIOLATED

@@ -16,7 +16,7 @@ The seam that joins the paths is `CompositeSeam`, in `:kuilt-core`. Each path is
 2. **A peer hears one sender's frames in the order they were sent, `sendTo` and `broadcast` together.**
    Enforcer: tests, for broadcasts. For the two together, not built: [§ Future](#future), `CompositeSequenceTest`.
 3. **A frame that some ply delivered is heard.** Broken today. Enforcer, once built: `CompositeSequenceTest`,
-   and `CompositeOrderModelTest` for the rules. The exceptions are under *What it still loses*.
+   and the TLA+ model for the rules. The exceptions are under *What it still loses*.
 4. **No peer waits for a frame that was not meant for it.** Broken today. Enforcer, once built: the same.
 5. **What a hostile peer can make a composite remember is bounded per link.** Enforcer: tests,
    `PlyInboundGatePerSourceBudgetTest`.
@@ -55,102 +55,175 @@ it. It is the first two rows that need the two kinds ordered together. **So the 
 
 User docs, once built: `Writerside/topics/multipath.md`.
 
-**The sender.** Each frame takes the *recipient's* next number. A broadcast is the same payload sent to each
-known peer, each with its own number. So a peer never sees a number that was not meant for it.
+A *link* is one ply's connection to one peer. A *run* is one life of a composite: a device that restarts under
+its old id is a new run.
 
-**Every frame goes on every ply that reaches the peer, at once, `sendTo` included.** All the copies have one
-number, so it does not matter which arrives. The call takes its number and its place in each ply's queue for
-that peer under one lock, so overlapping calls cannot swap. It returns when every ply has taken or refused its
-copy. `sendTo` throws `PeerNotConnected` if all refused.
-
-**The receiver** delivers the next number, and holds later ones. It gives up a missing number only when **every
-ply that could still bring it has gone past it or has ended**. Those are the plies the sender says it is using,
-and any link the receiver has heard from and not yet lost. There is no timer. The limit of 16 held frames stays.
-
-**On the wire**, three frames replace today's two:
+**A link says hello both ways before it is used.**
 
 | Frame | Sent | Fields |
 |---|---|---|
-| `Hello` | first on each link | the seam's id; its *run*, 8 random bytes drawn when the seam is made |
-| `Plies` | to a peer, before any data on a link, and on every link when the set changes | the receiver's run; a change counter; the first number this link will carry; the plies in use |
+| `Hello` | when a link appears, and in answer to a `Hello` | the seam's id; its run; its own name for this link; the other end's name for it, if it has heard one |
+| `Start` | when a link comes into use, and after any number that will not come on it | the receiver's run; the next number this link will carry |
 | `Data` | | the receiver's run; the number; the payload. 17 bytes of header, where today it is 13 and the id |
 
-A new run is a new count, so a returning device is heard at once. A frame for a run that has ended is dropped,
-and is not mistaken for a new one. `Data` needs no sender id, since the link's `Hello` gave it.
+Runs and names are 8 random bytes. Each end makes up its own name for a link, and a new one for each new link. An
+end uses the link, and lists the peer, once it hears its own name come back. So the peer is known to be
+listening, and no answer from an earlier life can pass for a new one. It costs one round trip for each link.
 
-**Memory.** State belongs to a link that said `Hello`, one id each, so a hostile link can hold 16 frames where
-today it can hold 16 for each of 16 ids. When a run's last link ends, only its next number is kept. The oldest of those
-goes when there are 256, and a live run never goes. That closes #1874. A sender that has forgotten a peer starts
-its count from the highest number it has used for anyone, so it never repeats one.
+**The rules of the handshake.** Each was needed to keep the model clean:
 
-**Old and new builds do not mix.** The new frames have new tags. An old build reports "unknown ply frame tag" to
-`onPlyFailure` and never learns the peer, and a new build does the same with an old one. Neither shows the other
-in `peers`, so a join times out, and no message is lost in silence. It should ship with protocol 20,
-which already makes a room upgrade together.
+- An end answers a `Hello` whose name is new to it, or that does not carry its own.
+- When a peer says `Hello` with a new name, the sender says `Start` again, even if it saw no change itself. One end
+  often misses a redial that the other sees.
+- A control frame that the ply refuses keeps its place at the head of the queue. The next send tries it again.
+- Each send says `Hello` again on a link that has had no answer, unless one is already queued.
 
-**A cancelled broadcast** leaves the copies already taken, which are delivered, and withdraws the rest. If one ply
-had taken it, the peer hears it. If none had, its number is a hole, and is given up as soon as every ply passes it.
+**The sender.** Each frame takes the *recipient's* next number. A broadcast is the same payload to each peer in `peers`,
+each with its own number. So a peer never sees a number that was not meant for it. A count begins just above the
+highest number the seam has used for anyone, so nothing is remembered about a peer that has gone.
 
-**What it costs.** A `sendTo` is sent once per ply, as a broadcast is. A broadcast is encoded once per peer, and
-is one transmission per peer on a ply that could have sent it once for all. A frame that exists on a slow ply
-alone, sent before the other was attached, holds later ones until that ply delivers it or is cut. That is the
-price of order. For a mesh ply it is at most 10 s.
+**Every frame goes on every link to its peer, `sendTo` included.** Each link has a queue and one writer, and both
+belong to the composite. A call takes its numbers and its place in every queue under one lock. The writers call the
+plies outside it. So overlapping calls cannot swap, and a slow ply holds up only its own writer. Control frames use
+the same queues. `flush` passes a barrier through each queue and then flushes the plies.
 
-**A ply that relays.** `GossipSeam` passes a broadcast on from device to device, but lists only its direct links,
-and its `sendTo` never relays. On three devices in a line, today, a composite's broadcast reaches the far
-device, though neither end lists the other, and a `sendTo` between them throws (`CompositeOverRelayTest`). A count for
-each recipient sends only to peers it lists, so the far device would hear nothing (run, for option 4 below).
-Nothing in the tree puts a composite over a relay.
-So the composite is to refuse it plainly: a `Hello` from a device that the ply does not list goes to `onPlyFailure`, once
-the ply's own list has had time to catch up, and the docs say that a composite's plies must reach their peers
-directly. Relay belongs above: a `GossipSeam` over a composite needs only the composite's direct peers. On a full
-mesh a `GossipSeam` ply still works, except under `RelayPolicy.NewestPerAuthor`, whose `sendTo` always throws.
+**A withdrawn frame leaves a mark.** When a caller is cancelled, the copies that no ply has taken are withdrawn. A `Start`
+for the next number takes the place of each, and so it does for a copy that a ply refuses. Without the mark, a receiver
+could wait for a number that the link has silently dropped.
 
-**What it still loses.** A frame on a link the sender has cut, if the receiver first hears of that link only
-afterwards. It could not know to wait. And whatever is missing when 16 later frames are held.
+**The receiver** delivers the next number and holds later ones. It gives up a missing number once **every link that
+could still bring it has gone past it or has ended**. A link counts from the moment its `Hello` is read, since the
+sender may be using it from the answer on. It stops counting when the ply no longer lists the peer. The receiver asks
+the ply for that, because its own copy of `peers` can be late. It jumps to the lowest number it holds, and never
+steps through a gap. The limit of 16 held frames for each run stays, and so does the skip when it is reached.
 
-### The options
+**A run ends when its last link ends,** and not because another run appeared. Until then an old run's last frames are
+still heard. Each run's frames stay in order, but an old run's may arrive among the new one's.
 
-| | Order | Loses or waits | Bytes per frame | Hostile peer | Late joiner | Redial, or a late first frame |
-|---|---|---|---|---|---|---|
-| **1. Two counts**, broadcast and direct, unrelated | **lost** between the two | a direct frame waits on its one ply | +1 | 2 streams per id | fine | as today, unless the plies are listed |
-| **2. Two counts, joined**: a broadcast also names each peer's last direct number | kept | the next broadcast waits on the direct frame's one ply | about +45 a peer, on each broadcast, seen by all | 2 streams, and a table to check | needs the table | as today, unless the plies are listed |
-| **3. One count, and tell the others to skip** each direct frame | kept | a cancelled frame is still a hole | a small extra frame to every other peer, per `sendTo` | as today | fine | as today |
-| **4. A count for each recipient, in today's frames** | kept | fixed for a running room | none | as today | fine | **a ply attached late, or a device returning under its old id, still loses frames** |
-| **5. A count for each recipient, with runs and plies** | kept | only *What it still loses* | 17, for 13 and the id | 1 stream per link | fine | fixed |
+**`sendTo(id)` goes to every run of that id that has a link,** each with its own number. An id has two runs for a while
+after a restart, until the old one's links end. Picking the latest is not safe: a dead run's answer can arrive after
+the live one's. It throws `PeerNotConnected` if no ply takes the frame for any of them.
 
-**5 is ruled.** Option 4 was built and run in a throwaway branch before that. It mended five of the seven red tests, in 29
-added lines and 25 removed. The ply attached late and the returning device stayed red.
+**An ended link is remembered for a while.** The receiver may have its last frames still to read. If the sender never
+saw the link go, it carries on with no new `Hello`, and only the old one says whose frames they are. So an entry stays
+until another `Hello` comes on the same ply from the same transport id, or the ply itself ends, or the table is full.
+
+### Limits (#4518, #1874)
+
+- A composite keeps at most 256 link entries. When it is full, the ended link that is oldest makes room. If all are live,
+  the new `Hello` is refused and reported.
+- A `Hello` counts only from a transport id that is in the ply's `peers`. If it comes too early it is ignored, and the
+  handshake asks again.
+- The id and the run are fixed for as long as a link has one name. A transport id cannot change its composite id at all,
+  as today.
+- An id is at most 256 bytes. A number below 1, or one with no next number, is refused.
+
+This closes the first half of #1874: entries now go. The second half stays open. A hostile device that has heard
+a member's `Hello` can claim the same id and run. It then hears what is sent to that member, and can disturb the
+member's count. Tying a link to an admitted member needs `:kuilt-session`.
+
+### What a ply must do
+
+- **End a link it cannot write to, in bounded time.** The composite has no timer. A frame that is on a stalled link
+  alone holds later ones back until that link ends. `MeshSeam` and `:kuilt-nw` do this in about 10 s. These do not, or it
+  is not known: `LinkSeam`, `:kuilt-webrtc`, `:kuilt-nearby` (#4526), `InMemoryLoom` (#4513), `:kuilt-websocket` (#4509,
+  #4092).
+- **Say so when it refuses a frame.** `RoomHubSeam.sendTo` does not (#4523).
+- **Reach each peer it lists by `sendTo`.** A composite reaches exactly what its plies' `sendTo` reaches.
+
+**So a ply that relays is refused.** `GossipSeam` passes a broadcast from device to device, but its `sendTo` reaches only
+direct links, and under `RelayPolicy.NewestPerAuthor` it always throws. Today a composite's broadcast does get past the
+first device, though neither end lists the other (`CompositeOverRelayTest`). `Seam` gains a property,
+`relaysBroadcasts`, `false` by default. `GossipSeam` answers `true`, and a decorator passes on what it wraps. A
+composite reads it when a ply is attached. `weave` throws `IllegalArgumentException`, and a ply added later is reported
+through `onPlyFailure`. Relay belongs above: a `GossipSeam` over a composite works.
+
+### What a slow ply costs
+
+Suppose a peer is on two plies, and one has stalled. A mesh lets it go after about 10 s.
+
+| | Today, stalled ply first | Today, stalled ply second | If a call waits for every ply | If a call waits for one ply (the pick) |
+|---|---|---|---|---|
+| `sendTo` returns after | 10 s | at once | **10 s** | at once |
+| `broadcast` returns after | 10 s | 10 s | 10 s | at once |
+| the healthy ply has the frame after | 10 s | at once | at once | at once |
+
+So waiting for every ply would make some `sendTo` calls 10 s slower than today. That is for @keddie to settle:
+[§ Open](#open), question 1.
+
+In bytes, a `sendTo` is sent once for each link, as a broadcast is. A broadcast is encoded once for each peer. On a star,
+a spoke's one uplink frame becomes one for each peer.
+
+### What it still loses
+
+- **The last frames of a peer that leaves a ply others are still on,** if the composite sees that it has gone before
+  reading them, and a later frame came first on another ply. `Seam` does not say which it will see first. A frame that no
+  later one has passed is still heard. When a whole ply ends there is no loss, since the composite takes that from the
+  end of `incoming`.
+- **An old link's last frames, if the ply delivers them after the new link's first.** `MeshSeam` keeps them in order, up
+  to its own limit.
+- **Whatever is missing when 16 later frames are held.**
+
+One more case waits, and loses nothing: a link that was replaced with neither end seeing it. What it lost holds later
+frames back until the next send.
+
+### Old and new builds
+
+They do not mix. The new frames have new tags. Each side reports the other's as an unknown tag to `onPlyFailure`, and
+neither appears in the other's `peers`, so a join times out. The wire break takes protocol number 21, after #4520's.
+
+### The build
+
+| PR | What | Wire |
+|---|---|---|
+| 1 | A queue and a writer for each link, `flush` through them, and the refusal of relaying plies. Each broadcast goes by `sendTo` to every peer a ply lists. `sendTo` still picks one ply. Fixes #4516 and replaces #4517, whose tests move over | as today |
+| 2 | `Hello`, in place of the announcement | breaks |
+| 3 | A number for each recipient, `Start`, the give-up rule, and `sendTo` on every link | breaks |
+| 4 | The limits | as in 3 |
+
+PRs 2 and 3 land together as one stack, so that the number goes up once. The refusal is in PR 1 because that is
+where a relaying ply stops working.
 
 ### What was checked
 
-`CompositeOrderModelTest` tries every way that two sends can go over two plies: any copy stalled for ever, a link lost
-and dialled again, a ply attached late, a call cancelled at any point. The rules above break nothing, in 256,158
-states. With three sends they break nothing in 2.3 million; that run takes 16 s and is not kept. Today's rules
-fail in the same model. So do the proposed ones with two counts, with `sendTo` on one ply, or without the list of plies.
+[A TLA+ model](../superpowers/formal/composite-order/README.md) tries every order of two or three sends over two plies, with
+links lost and redialled, frames withdrawn, either device restarted, and either end late to see any of it. The design
+holds in every scope, up to 4,061,445 states. Each rule above has a variant without it that fails, with one
+exception. **The receiver's run in `Start` and `Data` is not needed,** because the handshake already does its job. It stays
+as a cheap second check, at 8 bytes a frame, unless @keddie would rather have the bytes.
 
-The model has one receiver. It leaves out the limit of 16, overlapping calls, a returning device, forgetting old
-runs, and a hostile sender. No production code exists.
+The model leaves out the limits and a hostile sender. No production code exists.
 
 ## Settled — don't reopen
 
-All ruled 2026-12-25, on #4518.
+Settled 2026-12-25, on #4518. @keddie ruled the first three. The rest were decided in review of the design.
 
-- **`sendTo` and `broadcast` to one peer stay in order.** Rejected: option 1, two unrelated counts. `:kuilt-session`
-  would lose a leaving member's last messages.
+- **`sendTo` and `broadcast` to one peer stay in order.** Rejected: two unrelated counts. `:kuilt-session` would lose a
+  leaving member's last messages.
 - **Each `sendTo` goes on every ply.** Rejected: one ply. A slow path would hold up everything after the frame, and a
   dying one would lose it.
-- **Option 5, a count for each recipient, with runs and plies.** Rejected:
-  - option 2, a broadcast that names each peer's last direct number: about 45 bytes a peer more on each broadcast;
-  - option 3, telling the others to skip: an extra frame to every other peer for each `sendTo`;
-  - option 4, today's frames: a ply attached late and a returning device still lose frames.
+- **A count for each recipient, with runs.** Rejected:
+  - a broadcast that names each peer's last direct number: about 45 bytes a peer more on each broadcast;
+  - one count, telling the others to skip: an extra frame to every other peer for each `sendTo`;
+  - a count for each recipient in today's frames: built and run in a throwaway branch. A ply attached late and a
+    returning device still lost frames.
+- **A handshake on each link.** Rejected: a list of the plies in use, with a change counter. It lost frames when a link was
+  redialled, and when a ply refused one list.
+- **No table of past numbers.** Rejected: the next number of the last 256 runs. A count that begins at the seam's highest
+  number does the same job.
+- **No timer in the composite.** Rejected: giving up after a time. The ply knows its link, and the composite would guess.
+- **A relaying ply is refused.** Rejected: letting it lose reach in silence.
+- **The protocol number is 21.** Rejected: shipping with protocol 20.
 
 ## Open
 
-All on #4518, each with the pick. None was ruled by name.
-
-1. **Ship the new frames in the same release as protocol 20?** Yes. That release already makes a room upgrade together.
-2. **Leave the sender id out of each data frame?** Yes, as laid out above. It is smaller, and nobody can write another's
-   id into a frame. It rules out one composite relaying another's frames, which nothing does.
-3. **Refuse a ply that relays?** Yes. A composite then reaches exactly the peers it lists.
-4. **Accept what it still loses?** Yes. Closing it needs the receiver to answer before a ply is used.
+1. **When does a call return?** (#4518)
+   - **When every ply has taken or refused its copy.** Simple, and nothing is left queued. A stalled ply makes each call
+     wait up to 10 s, `sendTo` included.
+   - **When one ply has taken a copy for each recipient. The pick.** The other copies stay queued, up to 4 MiB a link, as in
+     `:kuilt-nw`. A call waits when a queue is full, so a fast sender can still be held up for the rest of the 10 s. A
+     returned call cannot be withdrawn, and a later failure on the slow ply is not reported. `flush` still waits for all.
+   - **The same, but a full queue drops its oldest copy that another ply has taken.** Nothing ever waits for the slow ply.
+     If the healthy one then dies, those frames are lost.
+2. **Is losing the last frames of a leaving peer acceptable?** (#4518) The pick is yes. The alternative is a rule in
+   `Seam` that a peer leaves `peers` only after its frames have been read, which every fabric would have to keep.
