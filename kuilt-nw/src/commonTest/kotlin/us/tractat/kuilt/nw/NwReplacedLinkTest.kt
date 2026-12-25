@@ -1,0 +1,369 @@
+@file:OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class) // testScheduler drives every bound by hand
+
+package us.tractat.kuilt.nw
+
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.runTest
+import us.tractat.kuilt.core.PeerId
+import us.tractat.kuilt.core.runCatchingCancellable
+import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
+import us.tractat.kuilt.test.assertAll
+import kotlin.random.Random
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
+
+/**
+ * What happens to a link the dedup has replaced when the links around it are lost, or when the two ends do not
+ * agree on which link that is (#4368). Each test names the nonce of every link, which is what decides the dedup:
+ * the smaller one wins.
+ */
+class NwReplacedLinkTest {
+
+    private companion object {
+        val STALL_BOUND = 10.seconds
+        val DRAIN_BOUND = 2.seconds
+        val TICK = 1.milliseconds
+        const val PIECE = NwSeam.MAX_WRITE_BYTES
+    }
+
+    /** Gives a device's links the [nonces] listed, in the order the links open. */
+    private class Nonces(vararg nonces: Int) : Random() {
+        private val left = nonces.iterator()
+        override fun nextBits(bitCount: Int): Int = 0
+        override fun nextBytes(array: ByteArray, fromIndex: Int, toIndex: Int): ByteArray =
+            array.also { it.fill(left.next().toByte(), fromIndex, toIndex) }
+    }
+
+    private class Device(val name: String, val api: FakeNwApi, val seam: NwSeam) {
+        val id: PeerId get() = seam.selfId
+        val heard = mutableListOf<ByteArray>()
+        /** The front of each message: a test marks its messages there. */
+        fun saw(): List<String> = heard.map { it.decodeToString(0, minOf(it.size, 8)).trimEnd('.') }
+    }
+
+    private fun TestScope.device(radio: FakeNwRadio, name: String, nonces: IntArray, pathGrace: Duration = 10.seconds): Device {
+        val api = FakeNwApi(radio, deviceId = name, serviceName = "svc-$name")
+        val scope = CoroutineScope(backgroundScope.coroutineContext + Job(backgroundScope.coroutineContext[Job]))
+        val seam = NwSeam(
+            PeerId("peer-$name"), api, scope, Nonces(*nonces),
+            inboundSilenceProbe = Duration.ZERO, drainBound = DRAIN_BOUND, stallBound = STALL_BOUND, wovenPathGrace = pathGrace,
+        )
+        return Device(name, api, seam).also { device ->
+            backgroundScope.launch(start = CoroutineStart.UNDISPATCHED) { seam.incoming.collect { device.heard += it.toByteArray() } }
+        }
+    }
+
+    /** Two devices whose links to each other have the [nonces] listed. */
+    private fun TestScope.pair(radio: FakeNwRadio, vararg nonces: Int, pathGrace: Duration = 10.seconds): Pair<Device, Device> =
+        device(radio, "a", nonces, pathGrace) to device(radio, "c", nonces, pathGrace)
+
+    /** Drain the current virtual instant. Never advances time. */
+    private fun TestScope.pump() = repeat(40) { testScheduler.runCurrent() }
+
+    private fun TestScope.advance(by: Duration) {
+        testScheduler.advanceTimeBy(by)
+        pump()
+    }
+
+    private suspend fun TestScope.link(radio: FakeNwRadio, from: Device, to: Device): Link =
+        radio.connect(from.name, NwEndpoint(id = "ep-${to.name}", serviceName = "svc-${to.name}")).also { pump() }
+
+    private fun message(mark: String, size: Int = mark.length): ByteArray = mark.padEnd(size, '.').encodeToByteArray()
+
+    // ── the ends disagree about which link was replaced ───────────────────────
+
+    /**
+     * A has lost L1 and C has not noticed. A dials again and L2 loses at C, because its nonce is larger. So C drains
+     * the link that A lives on. Returns L2.
+     */
+    private suspend fun TestScope.disagree(radio: FakeNwRadio, a: Device, c: Device): Link {
+        val lost = link(radio, a, c)
+        c.api.dropCloseEvents = true
+        c.api.reportsCloseStates = false
+        radio.disconnect(a.name, lost.dialerConnectionId)
+        pump()
+        val live = link(radio, a, c)
+        c.api.dropCloseEvents = false
+        c.api.reportsCloseStates = true
+        assertEquals(setOf(a.id, c.id), a.seam.peers.value, "rig: A is on the new link")
+        assertTrue(radio.isLive(live.dialerConnectionId), "rig")
+        return live
+    }
+
+    /** Whole messages on a link we have retired say that its far end has not. They must not keep it. */
+    @Test
+    fun aRetiredLinkIsClosedThoughItsFarEndGoesOnTalking() =
+        runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+            val radio = FakeNwRadio()
+            val (a, c) = pair(radio, 50, 60)
+            val live = disagree(radio, a, c)
+            backgroundScope.launch {
+                while (true) {
+                    runCatchingCancellable { a.seam.sendTo(c.id, message("beat")) }
+                    delay(DRAIN_BOUND / 2)
+                }
+            }
+            advance(DRAIN_BOUND - TICK)
+            val justBefore = radio.isLive(live.dialerConnectionId)
+            val beats = c.heard.size
+            advance(TICK)
+
+            assertAll(
+                { assertTrue(justBefore) },
+                { assertEquals(2, beats, "rig: C heard A on that link") },
+                { assertFalse(radio.isLive(live.dialerConnectionId)) },
+                { assertEquals(setOf(a.id), a.seam.peers.value, "so A knows to dial again") },
+            )
+        }
+
+    /** The far end may be finishing the frame it was on when it retired the link. It never begins another after that. */
+    @Test
+    fun aRetiredLinkIsKeptForTheOneFrameItsFarEndIsPartWayThrough() =
+        runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+            val radio = FakeNwRadio()
+            val (a, c) = pair(radio, 50, 60)
+            val live = disagree(radio, a, c)
+            var pieces = 0
+            a.api.beforeSend = { _, _ -> if (pieces++ > 0) delay(STALL_BOUND - TICK) }
+            repeat(2) { a.seam.sendTo(c.id, message("large$it", PIECE * 3)) }
+
+            // Four pieces to a frame, and only the very first goes with no wait.
+            advance((STALL_BOUND - TICK) * 3)
+            val first = c.saw()
+            val keptForIt = radio.isLive(live.dialerConnectionId)
+            advance(DRAIN_BOUND)
+
+            assertAll(
+                { assertEquals(listOf("large0"), first) },
+                { assertTrue(keptForIt) },
+                { assertFalse(radio.isLive(live.dialerConnectionId)) },
+                { assertEquals(listOf("large0"), c.saw()) },
+            )
+        }
+
+    /** The far end stops part-way through its frame. Nothing moves, so the link is not kept for it. */
+    @Test
+    fun aRetiredLinkWhoseFarEndStopsPartWayIsClosedAtTheStallBound() =
+        runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+            val radio = FakeNwRadio()
+            val (a, c) = pair(radio, 50, 60)
+            val live = disagree(radio, a, c)
+            var pieces = 0
+            a.api.beforeSend = { on, _ -> if (on == live.dialerConnectionId && ++pieces == 3) delay(STALL_BOUND * 9) }
+            a.api.emitConnectionViability(live.dialerConnectionId, viable = false) // or A's own stall timer would close it
+            a.seam.sendTo(c.id, message("large", PIECE * 3))
+            advance(STALL_BOUND - TICK)
+            val kept = radio.isLive(live.dialerConnectionId)
+            advance(DRAIN_BOUND + TICK)
+
+            assertAll(
+                { assertEquals(3, pieces, "rig: two pieces of four came") },
+                { assertTrue(kept) },
+                { assertFalse(radio.isLive(live.dialerConnectionId)) },
+            )
+        }
+
+    // ── the link that won is lost while an older one is still draining ────────
+
+    /** The next link's nonce says nothing about the older one's: the peer was gone in between. */
+    @Test
+    fun aLinkOpenedAfterThePeerWasLostWaitsForAnOlderOneWhateverItsNonce() = theWinnerIsLost(third = 60)
+
+    @Test
+    fun aLinkOpenedAfterThePeerWasLostWaitsForAnOlderOneWithALargerNonce() = theWinnerIsLost(third = 30)
+
+    private fun theWinnerIsLost(third: Int) = runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+        val radio = FakeNwRadio()
+        val (a, c) = pair(radio, 50, 40, third)
+        val oldest = link(radio, a, c)
+        radio.holdSends(oldest.dialerConnectionId)
+        radio.holdSends(oldest.accepterConnectionId)
+        a.seam.sendTo(c.id, message("m0"))
+        pump()
+        val winner = link(radio, a, c)
+        radio.disconnect(a.name, winner.dialerConnectionId)
+        pump()
+        val lost = c.seam.peers.value
+        link(radio, a, c)
+        a.seam.sendTo(c.id, message("m1"))
+        pump()
+        val early = c.saw()
+        radio.releaseSends(oldest.dialerConnectionId)
+        pump()
+
+        assertAll(
+            { assertEquals(setOf(c.id), lost, "rig") },
+            { assertEquals(emptyList(), early, "m0 is still on its way on the oldest link") },
+            { assertEquals(listOf("m0", "m1"), c.saw()) },
+        )
+    }
+
+    /** Held frames of two links are delivered in the order they were written, and they arrived in the other. */
+    @Test
+    fun heldFramesOfSeveralLinksAreDeliveredInTheOrderTheyWereWritten() =
+        runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+            val radio = FakeNwRadio()
+            val (a, c) = pair(radio, 50, 40, 30)
+            val links = List(2) { n ->
+                link(radio, a, c).also {
+                    radio.holdSends(it.dialerConnectionId)
+                    radio.holdSends(it.accepterConnectionId) // or C's goodbye would have A close the link over its tail
+                    a.seam.sendTo(c.id, message("m$n"))
+                    pump()
+                }
+            }
+            link(radio, a, c)
+            a.seam.sendTo(c.id, message("m2"))
+            pump()
+            radio.releaseSends(links[1].dialerConnectionId)
+            pump()
+            val early = c.saw()
+            radio.releaseSends(links[0].dialerConnectionId)
+            pump()
+
+            assertAll(
+                { assertEquals(emptyList(), early, "rig: m2 came, then m1, and both wait for m0") },
+                { assertEquals(listOf("m0", "m1", "m2"), c.saw()) },
+            )
+        }
+
+    /** L1 stops part-way through a frame, L2 replaces it, and L3 replaces L2 while L2 waits for L1. */
+    @Test
+    fun aFrameCutShortIsSentAgainThoughItsReplacementWasReplacedToo() =
+        runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+            val radio = FakeNwRadio()
+            val (a, c) = pair(radio, 50, 40, 30)
+            val first = link(radio, a, c)
+            var pieces = 0
+            a.api.beforeSend = { on, _ -> if (on == first.dialerConnectionId && ++pieces == 2) awaitCancellation() }
+            a.seam.sendTo(c.id, message("large", PIECE * 3))
+            pump()
+            repeat(2) { link(radio, a, c) }
+            a.seam.sendTo(c.id, message("next"))
+            pump()
+            val early = c.saw()
+            advance(STALL_BOUND)
+
+            assertAll(
+                { assertEquals(emptyList(), early, "rig") },
+                { assertEquals(listOf("large", "next"), c.saw()) },
+                { assertEquals(listOf(PIECE * 3, 4), c.heard.map { it.size }) },
+            )
+        }
+
+    // ── who is refused ────────────────────────────────────────────────────────
+
+    /** A replaced link that stalls says nothing about the peer, which is on another. Its next link is welcome. */
+    @Test
+    fun aPeerIsNotRefusedBecauseALinkItHasLeftStalled() =
+        runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+            val radio = FakeNwRadio()
+            val (a, c) = pair(radio, 50, 40, 30)
+            val old = link(radio, a, c)
+            a.api.beforeSend = { on, _ -> if (on == old.dialerConnectionId) awaitCancellation() }
+            a.seam.sendTo(c.id, message("stuck"))
+            pump()
+            link(radio, a, c)
+            advance(STALL_BOUND)
+            val stalled = !radio.isLive(old.dialerConnectionId)
+
+            val next = link(radio, c, a)
+            a.seam.sendTo(c.id, message("hello"))
+            pump()
+
+            assertAll(
+                { assertTrue(stalled, "rig") },
+                { assertTrue(radio.isLive(next.dialerConnectionId)) },
+                { assertEquals(setOf(a.id, c.id), a.seam.peers.value) },
+                { assertEquals("hello", c.saw().last()) },
+            )
+        }
+
+    /** The path is out for longer than the stall bound, and within the grace the app has set for that. */
+    @Test
+    fun aPeerWhosePathIsOutIsLeftToThePathGrace() =
+        runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+            val radio = FakeNwRadio()
+            val (a, c) = pair(radio, 50, pathGrace = STALL_BOUND * 6)
+            val link = link(radio, a, c)
+            var out = true
+            a.api.beforeSend = { _, _ -> while (out) delay(TICK) }
+            a.seam.sendTo(c.id, message("m"))
+            // The seam hears that the path is out only when the write has been waiting for a while.
+            advance(STALL_BOUND / 2)
+            a.api.emitConnectionViability(link.dialerConnectionId, viable = false)
+            advance(STALL_BOUND * 3)
+            val duringTheOutage = a.seam.peers.value
+            a.api.emitConnectionViability(link.dialerConnectionId, viable = true)
+            advance(STALL_BOUND - TICK * 2)
+            val justAfter = a.seam.peers.value
+            out = false
+            advance(TICK)
+
+            assertAll(
+                { assertEquals(setOf(a.id, c.id), duringTheOutage) },
+                { assertEquals(setOf(a.id, c.id), justAfter, "it has a whole stall bound once the path is back") },
+                { assertEquals(listOf("m"), c.saw()) },
+                { assertTrue(radio.isLive(link.dialerConnectionId)) },
+            )
+        }
+
+    /** And if the path does not come back, the grace ends the link, and the peer may return at once. */
+    @Test
+    fun aPeerLostToAPathOutageIsNotRefused() =
+        runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+            val radio = FakeNwRadio()
+            val grace = STALL_BOUND * 2
+            val (a, c) = pair(radio, 50, 40, pathGrace = grace)
+            val link = link(radio, a, c)
+            a.api.beforeSend = { on, _ -> if (on == link.dialerConnectionId) awaitCancellation() }
+            a.api.emitConnectionViability(link.dialerConnectionId, viable = false)
+            a.seam.sendTo(c.id, message("m"))
+            advance(grace - TICK)
+            val before = a.seam.peers.value
+            advance(TICK)
+            val after = a.seam.peers.value
+            link(radio, c, a)
+
+            assertAll(
+                { assertEquals(setOf(a.id, c.id), before) },
+                { assertEquals(setOf(a.id), after) },
+                { assertEquals(setOf(a.id, c.id), a.seam.peers.value) },
+            )
+        }
+
+    /** A path that is back is no excuse: a peer that then takes nothing for the stall bound has stopped reading. */
+    @Test
+    fun aPeerThatStaysStuckOnceItsPathIsBackHasStalled() =
+        runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+            val radio = FakeNwRadio()
+            val (a, c) = pair(radio, 50, 40, pathGrace = STALL_BOUND * 6)
+            val link = link(radio, a, c)
+            a.api.beforeSend = { _, _ -> awaitCancellation() }
+            a.api.emitConnectionViability(link.dialerConnectionId, viable = false)
+            a.seam.sendTo(c.id, message("m"))
+            advance(STALL_BOUND * 2)
+            a.api.emitConnectionViability(link.dialerConnectionId, viable = true)
+            advance(STALL_BOUND)
+            val gone = a.seam.peers.value
+            a.api.beforeSend = null
+            link(radio, c, a)
+
+            assertAll(
+                { assertEquals(setOf(a.id), gone) },
+                { assertEquals(setOf(a.id), a.seam.peers.value, "and it is refused for a while") },
+            )
+        }
+}
