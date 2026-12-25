@@ -1817,8 +1817,9 @@ internal class SeamRoom(
      * answered last from it, whose [Challenge.hostKey] is the key that sender proved. A `Welcome` is
      * accepted only from a sender here. Nothing taken after a `Welcome` is checked against this
      * record: a host intro, a roster entry and a pass, on the `Welcome` or renewed, are checked against
-     * [welcomedChallenges], since a challenge alone is anyone's to sign, and at a re-Hello a forged one
-     * is the latest until the real `Welcome` comes (#4123, #4429, #4433). Guarded by [lock].
+     * [welcomedChallenges], since before the first `Welcome` a challenge is anyone's to sign (#4123,
+     * #4429, #4433). After it, only one naming the same host key and room is recorded here (#4427).
+     * Guarded by [lock].
      *
      * The challenge is also the exchange the direct `Welcome` from that sender must be signed over
      * ([KeyAdmission.checkWelcome], personas Task 5.3), and it names the Hello it answered
@@ -1854,9 +1855,12 @@ internal class SeamRoom(
      * **Joiner only.** For each sender, the challenge of the exchange whose direct `Welcome` this
      * joiner last took from it ([checkDirectWelcome]): the host key and room every roster entry from
      * that sender is checked against ([checkRosterWelcome], #4123). Not [answeredChallenges]' record,
-     * which any challenge that is signed by the key it names replaces for the latest Hello: a forged
-     * one alone would then make this member refuse its real host's entries. Only a `Welcome` that
-     * checked moves it. Guarded by [lock].
+     * whose challenge no `Welcome` has yet closed. Only a `Welcome` that checked moves it.
+     *
+     * **Its host key and room id never change once set (#4427):** [answerChallenge] records no later
+     * challenge from that sender naming another, and a `Welcome` is taken only over a recorded one. So
+     * this is the room's pin of its host. What a later exchange does replace is the nonces and the host
+     * persona, which the same key signed. Guarded by [lock].
      */
     private val welcomedChallenges = mutableMapOf<PeerId, Challenge>()
 
@@ -4636,6 +4640,16 @@ internal class SeamRoom(
      * Every challenge is answered on its own, signing [sender] — the fabric sender — as the host's peer
      * id. A failure to sign or check is logged and the challenge goes unanswered; the admit deadline
      * then ends the join, which is the honest outcome for a device that cannot use its own key.
+     *
+     * **The host is pinned (#4427).** Once a direct `Welcome` from [sender] has been taken, only a
+     * challenge naming that exchange's host key and room id is answered, for the life of the room. Any
+     * other is one of two things, which look the same on the wire: a forgery (or an exchange relayed
+     * from another room of the same host), or the host restarted under its old peer id with a new key
+     * or room id. So it is ignored and ends nothing, or one forged frame would end the join. The real
+     * host's challenge for the same Hello is still answered. A restarted host sends no such challenge,
+     * so every attempt of the reconnect goes unanswered, and its window
+     * ([HeartbeatConfig.reconnectWindow]) ends the join with [MembershipEvent.HostLost]. Only a
+     * reconnect says Hello again, so that window always runs.
      */
     private suspend fun answerChallenge(sender: PeerId, msg: AdmitMessage.Challenge) {
         val nonce = lock.withLock { latestHelloNonce?.copyOf() }
@@ -4669,10 +4683,16 @@ internal class SeamRoom(
         // so it cannot make the exchange new and have the same Welcome taken twice. A late answer to
         // an earlier Hello is dropped too, rather than replace a newer record. Both are read under the
         // lock at the write, since the latest Hello can move while the challenge is verified.
+        //
+        // The host is pinned here too (#4427), and nowhere else has to check it: what is not recorded is
+        // not answered, and a direct `Welcome` is taken only over a recorded challenge.
         val unanswerable = lock.withLock {
             val held = answeredChallenges[sender]
+            val pinned = welcomedChallenges[sender]
             when {
                 !answersLatestHello(answer.challenge.joinerNonce) -> "it answers an earlier Hello"
+                pinned != null && !answer.challenge.signsAsTheSameHost(pinned) ->
+                    "it names another host key or room than the host this room was admitted by, so it is a forgery, or that host restarted"
                 held != null && held.welcomed && held.challenge.joinerNonce.contentEquals(answer.challenge.joinerNonce) ->
                     "a Welcome from it already admitted that Hello"
                 else -> {
@@ -4898,10 +4918,8 @@ internal class SeamRoom(
      * ([welcomedChallenges]) and for the room that exchange named, over every field this room writes
      * into the member's roster entry. So a `Welcome` forged under the host's peer id adds no one under
      * that key, in either shape: the burst's nonce travels in the clear in the joiner's Hello. Nor does
-     * a challenge forged under it, which this room answers, move the key the entries are checked
-     * against. An exchange forged **whole** under the host's peer id at a re-Hello, a challenge and a
-     * direct `Welcome` both signed by another key, does move it: this room pins no host key across a
-     * re-Hello, and that key then signs entries it takes (#4427).
+     * an exchange forged whole at a re-Hello move the key or the room the entries are checked against:
+     * its challenge is not answered ([answerChallenge], #4427).
      *
      * Until this room has taken a direct `Welcome` from [sender], the challenge it answered from it
      * stands in: a member seated meanwhile is named down this joiner's fan-out lane, which can run
@@ -5003,10 +5021,8 @@ internal class SeamRoom(
      * **Joiner only.** A pass renewed by the host while this member is connected (#3221). Taken only
      * from the identified host, as a `Farewell` is, and checked against the key, and the persona,
      * named by the challenge of the exchange whose direct `Welcome` this member last took from it
-     * ([welcomedChallenges]). Not the challenge it answered last ([answeredChallenges]): at a re-Hello
-     * anyone can sign a challenge for the nonce the Hello sends in the clear, and until the real
-     * `Welcome` comes that one is the latest, so a renewal checked against it would keep a pass the
-     * forger signed and drop the host's (#4433).
+     * ([welcomedChallenges]). Not the challenge it answered last ([answeredChallenges]), which no
+     * `Welcome` has closed yet (#4433).
      */
     private fun handleGrantRenewal(sender: PeerId, renewal: AdmitMessage.GrantRenewal) {
         val pass = lock.withLock {
@@ -5144,18 +5160,12 @@ internal class SeamRoom(
             // joiner has exactly one edge, so it is unreachable there.
             if (establishedHost == null) hostPeerId = sender
 
-            // Learn the room's identity (#1594). Placed above the self-admission branch to cover
-            // every Welcome shape a joiner accepts.
-            //
-            // TWO shapes carry a roomId, not one: `rosterWelcome` builds one `welcome` with
-            // `roomId = _roomId.value?.value`. `admitMember` hands it to `fanOutToOtherMembers`,
-            // which re-encodes it to every other admitted member (the roster-sync Welcome), and
-            // `sendAdmissionBurst` sends a copy of it naming the joiner's Hello and its membership to
-            // the joiner itself (the self-admission Welcome). Both therefore name the room. The
-            // bootstrap and host-intro Welcomes send null. Which shape lands first does not matter: they agree on the value,
-            // and the write-once guard in [adoptRoomIdIfAbsent] makes every one after the first a
-            // no-op.
-            adoptRoomIdIfAbsent(welcome.roomId)
+            // Learn the room's identity (#1594) from this joiner's own Welcome alone. That one was checked
+            // against the exchange it closes, so the id it names is the one the room is pinned to
+            // ([welcomedChallenges], #4427). A roster copy names the room too, but one that arrives before
+            // that Welcome is checked only against a challenge anyone could have signed, and the id is
+            // written once, so a forged copy's would stay. The bootstrap and host-intro Welcomes send null.
+            if (assignedId == selfId) adoptRoomIdIfAbsent(welcome.roomId)
 
             // Self-admission welcome: it counts only as the answer to this joiner's latest Hello
             // (#3215). An answer to an older one — the Hello before a reconnect, or an attempt this
@@ -5250,7 +5260,7 @@ internal class SeamRoom(
     }
 
     /**
-     * **Joiner only.** Record the host's [RoomId] the first time a `Welcome` carries one.
+     * **Joiner only.** Record the host's [RoomId] from the first direct `Welcome` this joiner takes.
      *
      * Write-once: the id is the room's identity for its whole life, so a later frame must not be able to move it. A host never reaches here at
      * all — the frame dispatch routes `Welcome` to [handleWelcome] only while [role] is
