@@ -78,7 +78,10 @@ It waits until every write has been handed to the connection, then closes. Keep 
   trading whole states. Sent only to a peer that has shown it can read one.
 - `Ack(seq)` — acknowledgement, used to clear the pending-delta buffer. Also what a peer
   sends back when a `RootDigest` matches its own state.
-- `Resend(fromSeq)` — request to re-send deltas from `fromSeq` when a gap is detected.
+- `Resend(fromSeq, toSeq)` — request to re-send the deltas in that range when a gap is
+  detected. The answer is the deltas, or one `FullState` when some of them are gone or when
+  together they weigh more than the state: a peer that far behind catches up faster from a
+  snapshot than from the backlog.
 - `RootDigest(root, upThrough)` — the background reconcile tick: a 64-bit hash of the
   state rather than the state itself, so a round between peers that already agree costs
   two small frames — this one out, and an `Ack` back. Also sent on first contact, as a way

@@ -246,6 +246,7 @@ public fun interface MonotonicMillis {
  *   deltas for the requested range. It sends the requester one [QuiltMessage.FullState]
  *   instead when part of the range has been GC'd, or when the deltas together weigh more
  *   than the encoded state (#4452): a peer that far behind catches up faster from a snapshot.
+ *   A state over [Seam.maxPayloadBytes] could not be sent, so there the deltas are replayed.
  *
  * ## Peer eviction
  * Peers absent from [Seam.peers] beyond [QuilterConfig.evictionAfter] are
@@ -1791,7 +1792,7 @@ public class Quilter<S : Quilted<S>>(
      *     heal is one hop longer than a push-back: the sender's request, then our state. When
      *     it does not, the heal waits for the next digest exchange on this pair, or for the
      *     sender's [QuilterConfig.dominatedDigestBackstop]. That happens two ways. A gap in our
-     *     own deltas is asked for by [QuiltMessage.Resend], whose answer is broadcast and can be
+     *     own deltas is asked for by [QuiltMessage.Resend], whose deltas are broadcast and can be
      *     lost the same way the original was. And our vector can understate what we hold, when
      *     another replica's writes reached us inside a third peer's whole state, which raises
      *     only that peer's cursor, so the sender's vector can seem to dominate ours.
@@ -1916,12 +1917,12 @@ public class Quilter<S : Quilted<S>>(
      *   [recentRoots] ends the run: the sender holds a state we once held (#3629).
      * - **The sender has deltas of its own we have not received.** They are asked for by
      *   [QuiltMessage.Resend], which the sender answers from its delta buffer, and with a whole
-     *   state only once it has GC'd the range.
+     *   state once it has GC'd the range or the range outweighs the state (#4452).
      * - **Anything else**: equal vectors with different roots, a third party's deltas we lack, or
      *   a gap of the sender's that a [QuiltMessage.Resend] is already open for. The whole state is
      *   asked for, through the same bounds as a root-digest mismatch.
      *
-     * The last of those is the backstop for the Resend. The sender answers one by **broadcast**,
+     * The last of those is the backstop for the Resend. The sender replays deltas by **broadcast**,
      * so where the broadcast path to us is what lost the delta, the answer is lost the same way,
      * every time. A digest arriving while the gap is still open, whatever opened it, therefore
      * falls back to the whole state rather than asking by Resend again. On a link that lags more
@@ -2168,11 +2169,28 @@ public class Quilter<S : Quilted<S>>(
         if (msg.sender != replica) return
         val range = msg.fromSeq..msg.toSeq
         val weight = bufferedWeight(range)
-        if (weight == null || outweighsState(weight)) {
-            requestFullStateSend(requester)
-            return
+        when {
+            weight == null -> requestFullStateSend(requester)
+            outweighsState(weight) -> sendFullStateOrReplay(requester, range)
+            else -> replay(range)
         }
-        replay(range)
+    }
+
+    /**
+     * Answers with the whole state, or with the deltas in [range] when the state is over the
+     * seam's [Seam.maxPayloadBytes]: the seam would refuse the state every time, and the requester
+     * would go on asking, where deltas that fit do close the gap (#4452). Under [lock].
+     *
+     * The limit is read once [lock] is let go, never under it: a mesh takes its own lock to answer,
+     * and holds that lock while it publishes the roster [onPeersChanged] collects.
+     */
+    private fun sendFullStateOrReplay(requester: PeerId, range: LongRange) {
+        launchAfterRelease {
+            val limit = seam.maxPayloadBytes
+            lock.section {
+                if (limit != null && truth.encodedBytes > limit) replay(range) else requestFullStateSend(requester)
+            }
+        }
     }
 
     /**
@@ -2186,7 +2204,7 @@ public class Quilter<S : Quilted<S>>(
         return weight
     }
 
-    /** Re-broadcasts the deltas in [range], every one of which is buffered. Under [lock]. */
+    /** Re-broadcasts the deltas in [range] that are still buffered. Under [lock]. */
     private fun replay(range: LongRange) {
         for (seq in range) {
             val pending = pendingDeltas[seq] ?: continue
