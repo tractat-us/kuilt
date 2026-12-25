@@ -471,25 +471,23 @@ internal object KeyAdmission {
     }
 
     /**
-     * A member's check of [welcome], a roster copy or bootstrap `Welcome` naming another member of the
-     * room (#4123): the signed entry in it, for [HostStatementJudge] to judge, or why there is none.
+     * What [welcome], a roster copy or bootstrap `Welcome` naming another member of the room (#4123), claims its
+     * host signed: the entry in it, for [HostStatementJudge] to judge once it is verified, or why there is none.
      *
-     * The `Welcome` must carry an entry that passes [HostSaid.Entry.check], and every field the frame
-     * carries beside it must be the one signed. The member reads the entry and not the frame, so a
-     * rewritten field could mislead nobody, but it says the frame was tampered with.
+     * Every field the frame carries beside the entry must be the one in the entry. The member reads the entry
+     * and not the frame, so a rewritten field could mislead nobody, but it says the frame was tampered with.
      *
-     * That the entry is by this member's host, about this room, and still true, is the judge's to say.
+     * That the entry's host signed it, that this is the member's host, and that it is still true, are for
+     * [HostClaim.verified] and the judge to say.
      *
      * A refused `Welcome` adds nobody and ends nothing: anyone who can put a frame on the link under the
      * host's peer id could send one.
-     *
-     * @throws IllegalStateException when [scheme] cannot run on this platform at all.
      */
-    suspend fun checkRosterEntry(welcome: AdmitMessage.Welcome, scheme: KeyScheme): StatementCheck<HostSaid.Entry> {
+    fun readRosterEntry(welcome: AdmitMessage.Welcome): StatementCheck<HostClaim.Entry> {
         val wire = welcome.rosterEntry ?: return StatementCheck.Refused("it is unsigned")
-        val check = HostSaid.Entry.check(wire, scheme)
-        if (check !is StatementCheck.Passed) return check
-        val entry = check.statement.entry
+        val read = HostClaim.Entry.read(wire)
+        if (read !is StatementCheck.Passed) return read
+        val entry = read.statement.entry
         val fault = when {
             welcome.roomId != null && welcome.roomId != entry.roomId -> "its room is not the one it signs"
             welcome.assignedPeerId != entry.peerId -> "its peer id is not the one it signs"
@@ -500,7 +498,7 @@ internal object KeyAdmission {
             welcome.deviceId != entry.deviceId -> "its device id is not the one it signs"
             welcome.returnKind != ReturnKind.Returning.takeIf { entry.returning } -> "its return mark is not the one it signs"
             welcome.previousPeerId != entry.previousPeerId -> "its previous peer id is not the one it signs"
-            else -> return check
+            else -> return read
         }
         return StatementCheck.Refused(fault)
     }

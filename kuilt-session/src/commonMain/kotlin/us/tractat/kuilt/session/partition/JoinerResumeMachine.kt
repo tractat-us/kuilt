@@ -1,8 +1,6 @@
 package us.tractat.kuilt.session.partition
 
 import io.github.oshai.kotlinlogging.KotlinLogging
-import kotlinx.atomicfu.locks.ReentrantLock
-import kotlinx.atomicfu.locks.withLock
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -23,6 +21,7 @@ import us.tractat.kuilt.core.SeamState
 import us.tractat.kuilt.core.runCatchingCancellable
 import us.tractat.kuilt.liveness.HeartbeatConfig
 import us.tractat.kuilt.session.FailureReason
+import us.tractat.kuilt.session.RoomLock
 import us.tractat.kuilt.session.SendOnlySeam
 import us.tractat.kuilt.session.admit.AdmitMessage
 import us.tractat.kuilt.session.admit.RejectCode
@@ -215,7 +214,7 @@ internal class JoinerResumeMachine(
     private val clock: () -> Instant,
     private val heartbeatConfig: HeartbeatConfig,
     private val reweave: (suspend () -> SendOnlySeam)?,
-    private val lock: ReentrantLock,
+    private val lock: RoomLock,
     private val host: JoinerResumeHost,
 ) {
     /**

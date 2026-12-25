@@ -25,7 +25,8 @@ import us.tractat.kuilt.session.LeaveReason
  *        └──────────────────────────────  the link dropped: say Hello again  ◀────────────────┘
  * ```
  *
- * It takes only checked statements ([HostSaid], [CheckedWelcome]), and answers in values
+ * It acts only on checked statements ([HostSaid], [CheckedWelcome]). One that is only claimed ([HostClaim]) it
+ * can refuse ([whyNot]), which saves checking its signature. It answers in values
  * ([HostVerdict]) that the room acts on. It keeps the members it has added and those the last `Welcome`
  * listed, and nothing for one that has left, so what it holds is bounded by the room and not by its history.
  *
@@ -75,7 +76,7 @@ internal class HostStatementJudge(private val self: PeerId) {
     private val expected = HashMap<Long, Int>()
 
     /** The latest notice about each [expected] admission that has had one, waiting for its entry. */
-    private val early = HashMap<Long, HostSaid.Notice>()
+    private val early = HashMap<Long, HostClaim.Notice>()
 
     /**
      * This member said `Hello` with [nonce]: from here until the `Welcome` that answers it, what the host says
@@ -140,13 +141,27 @@ internal class HostStatementJudge(private val self: PeerId) {
             waiting.held.flatMap(::judge)
     }
 
+    /**
+     * Why [claim] would be refused now even if its host did sign it, or `null` when only its signature can tell.
+     * Ask before the signature is checked, which is what costs: a stranger can send frames as fast as the link
+     * takes them, and a host sends a member every entry again each time it reconnects.
+     *
+     * `null` accepts nothing. The checked statement is judged in full by [hear], since this may have changed
+     * while its signature was checked. While a `Welcome` is awaited only the key and the room are compared: that
+     * `Welcome` may name another run, and says anew who is here.
+     */
+    fun whyNot(claim: HostClaim): String? = when (val now = phase) {
+        Phase.Silent -> "no Hello has been said"
+        Phase.Overrun -> "too much was said before the welcome, and Hello has not been said again"
+        // Another host's word whatever the welcome says, so it takes no place among the held.
+        is Phase.Waiting -> now.stranger(claim)
+        Phase.Settled -> settledHome().whyNot(claim)
+    }
+
     /** Judges [said], or holds it while a `Welcome` is awaited. Never empty. */
-    fun hear(said: HostSaid): List<HostVerdict> = when (val now = phase) {
-        Phase.Silent -> refused("no Hello has been said")
-        Phase.Overrun -> refused("too much was said before the welcome, and Hello has not been said again")
-        // Another host's word whatever the welcome says, so it takes no place here.
-        is Phase.Waiting -> now.stranger(said)?.let(::refused) ?: listOf(hold(now, said))
-        Phase.Settled -> judge(said)
+    fun hear(said: HostSaid): List<HostVerdict> = whyNot(said.claim)?.let(::refused) ?: when (val now = phase) {
+        is Phase.Waiting -> listOf(hold(now, said))
+        else -> judge(said)
     }
 
     /**
@@ -157,110 +172,141 @@ internal class HostStatementJudge(private val self: PeerId) {
      * refusal like any other. So is a notice about any admission but its own.
      */
     fun hearRefusal(notice: HostSaid.Notice): RefusalVerdict {
+        val claim = notice.claim
         val home = home ?: return RefusalVerdict.Ordinary("this member has no seat to lose")
-        home.outsider(notice)?.let { return RefusalVerdict.Ordinary(it) }
-        if (notice.admission != home.own) return RefusalVerdict.Ordinary("the notice is about admission ${notice.admission.number}, not this member's ${home.own.number}")
-        val news = notice.notice.news as? News.Superseded ?: return RefusalVerdict.Ordinary("the notice says something else of this member's seat")
+        home.outsider(claim)?.let { return RefusalVerdict.Ordinary(it) }
+        if (claim.admission != home.own) return RefusalVerdict.Ordinary("the notice is about admission ${claim.admission.number}, not this member's ${home.own.number}")
+        val news = claim.notice.news as? News.Superseded ?: return RefusalVerdict.Ordinary("the notice says something else of this member's seat")
         return RefusalVerdict.SeatTaken(PeerId(news.by))
     }
 
-    private fun Phase.Waiting.stranger(said: HostSaid): String? = when (val home = home) {
-        null -> "no challenge answered for this Hello names its key and room".takeIf { said.roomId to said.hostKey !in candidates }
-        else -> home.strangerIn(said.roomId, said.hostKey)
+    private fun Phase.Waiting.stranger(claim: HostClaim): String? = when (val home = home) {
+        null -> "no challenge answered for this Hello names its key and room".takeIf { claim.roomId to claim.hostKey !in candidates }
+        else -> home.strangerIn(claim.roomId, claim.hostKey)
     }
 
     private fun hold(waiting: Phase.Waiting, said: HostSaid): HostVerdict {
-        if (waiting.held.size == MAX_HELD || said.size > MAX_HELD_BYTES - waiting.heldBytes) {
+        if (waiting.held.size == MAX_HELD || said.claim.size > MAX_HELD_BYTES - waiting.heldBytes) {
             phase = Phase.Overrun
             return HostVerdict.SayHelloAgain
         }
         waiting.held += said
-        waiting.heldBytes += said.size
+        waiting.heldBytes += said.claim.size
         return HostVerdict.Held
     }
 
+    private fun settledHome(): Home = checkNotNull(home) { "a statement was judged before any welcome" }
+
     private fun judge(said: HostSaid): List<HostVerdict> {
-        val home = checkNotNull(home) { "a statement was judged before any welcome" }
-        home.outsider(said)?.let { return refused(it) }
+        val home = settledHome()
+        home.whyNot(said.claim)?.let { return refused(it) }
         return when (said) {
-            is HostSaid.Entry -> takeEntry(home, said.entry)
-            is HostSaid.Notice -> if (said.admission == home.own) listOf(takeOwn(said)) else listOf(takeNotice(said))
+            is HostSaid.Entry -> takeEntry(home, said.claim.entry)
+            is HostSaid.Notice -> listOf(if (said.claim.admission == home.own) takeOwn(said.claim) else takeNotice(said.claim))
         }
     }
 
+    /** Why [claim] is refused, true or not: every refusal of a settled member is one of these. */
+    private fun Home.whyNot(claim: HostClaim): String? = outsider(claim) ?: when (claim) {
+        is HostClaim.Entry -> whyNotEntry(claim.entry)
+        is HostClaim.Notice -> if (claim.admission == own) whyNotOwn(claim) else whyNotNotice(claim)
+    }
+
     /** Rule 2. */
+    private fun whyNotEntry(entry: HostRosterEntryV2): String? {
+        val admission = entry.admission.number
+        val holder = roster[entry.peerId]
+        return when {
+            entry.peerId == self.value -> "the entry is under this member's own peer id"
+            admission !in expected && admission <= high -> "admission $admission has left, or is here already"
+            holder != null && holder.admission >= admission -> "admission ${holder.admission} has ${entry.peerId}, and is later than $admission"
+            else -> null
+        }
+    }
+
     private fun takeEntry(home: Home, entry: HostRosterEntryV2): List<HostVerdict> {
         val admission = entry.admission.number
         val holder = roster[entry.peerId]
-        when {
-            entry.peerId == self.value -> return refused("the entry is under this member's own peer id")
-            admission !in expected && admission <= high -> return refused("admission $admission has left, or is here already")
-            holder != null && holder.admission >= admission -> return refused("admission ${holder.admission} has ${entry.peerId}, and is later than $admission")
-        }
         roster[entry.peerId] = Row(admission, lastNotice = 0, listed = expected.remove(admission) ?: 0)
         high = maxOf(high, admission)
         return listOfNotNull(
             holder?.let { HostVerdict.Dropped(PeerId(entry.peerId), it.admission, LeaveReason.Unobserved) },
             HostVerdict.Added(entry, joinedAfter = admission > home.admitted),
-            early.remove(admission)?.let(::takeNotice),
+            early.remove(admission)?.let { waited -> whyNotNotice(waited)?.let(HostVerdict::Refused) ?: takeNotice(waited) },
         )
     }
 
     /** Rule 3. */
-    private fun takeNotice(said: HostSaid.Notice): HostVerdict {
-        val admission = said.admission.number
-        val row = roster[said.notice.peerId]
+    private fun whyNotNotice(claim: HostClaim.Notice): String? {
+        val admission = claim.admission.number
+        val number = claim.notice.number
+        val row = roster[claim.notice.peerId]
         return when {
-            row != null && row.admission == admission -> takeAbout(row, said)
-            admission in expected -> takeEarly(said)
-            // It left before its entry came. Counted, so a later copy of the entry is refused.
-            admission > high && said.departure() != null -> {
-                high = admission
-                HostVerdict.Noted
+            row != null && row.admission == admission -> when {
+                number <= row.lastNotice -> "notice $number about admission $admission is no later than ${row.lastNotice}"
+                number < row.listed -> "notice $number about admission $admission is older than the welcome, which lists ${row.listed}"
+                else -> null
             }
-            else -> HostVerdict.Refused("admission $admission is not here as ${said.notice.peerId}")
+            admission in expected -> {
+                val waiting = early[admission]?.notice?.number ?: 0
+                "notice $number about admission $admission is no later than one waiting".takeIf { claim.departure() == null && number <= waiting }
+            }
+            admission > high && claim.departure() != null -> null
+            else -> "admission $admission is not here as ${claim.notice.peerId}"
         }
     }
 
-    private fun takeAbout(row: Row, said: HostSaid.Notice): HostVerdict {
-        val number = said.notice.number
-        if (number <= row.lastNotice) return HostVerdict.Refused("notice $number about admission ${row.admission} is no later than ${row.lastNotice}")
-        if (number < row.listed) return HostVerdict.Refused("notice $number about admission ${row.admission} is older than the welcome, which lists ${row.listed}")
-        val peerId = PeerId(said.notice.peerId)
-        said.departure()?.let { reason ->
-            roster -= said.notice.peerId
+    private fun takeNotice(claim: HostClaim.Notice): HostVerdict {
+        val admission = claim.admission.number
+        val row = roster[claim.notice.peerId]
+        return when {
+            row != null && row.admission == admission -> takeAbout(row, claim)
+            admission in expected -> takeEarly(claim)
+            // It left before its entry came. Counted, so a later copy of the entry is refused.
+            else -> {
+                high = admission
+                HostVerdict.Noted
+            }
+        }
+    }
+
+    private fun takeAbout(row: Row, claim: HostClaim.Notice): HostVerdict {
+        val peerId = PeerId(claim.notice.peerId)
+        claim.departure()?.let { reason ->
+            roster -= claim.notice.peerId
             return HostVerdict.Dropped(peerId, row.admission, reason)
         }
-        roster[said.notice.peerId] = Row(row.admission, number, row.listed)
-        return when (val news = said.notice.news) {
+        roster[claim.notice.peerId] = Row(row.admission, claim.notice.number, row.listed)
+        return when (val news = claim.notice.news) {
             is News.Paused -> HostVerdict.Paused(peerId, news.untilEpochMillis)
             else -> HostVerdict.Unpaused(peerId)
         }
     }
 
     /** One about an admission whose entry is still to come. */
-    private fun takeEarly(said: HostSaid.Notice): HostVerdict {
-        val admission = said.admission.number
-        if (said.departure() != null) {
+    private fun takeEarly(claim: HostClaim.Notice): HostVerdict {
+        val admission = claim.admission.number
+        if (claim.departure() != null) {
             expected -= admission
             early -= admission
-            return HostVerdict.Noted
+        } else {
+            early[admission] = claim
         }
-        val number = said.notice.number
-        if (number <= (early[admission]?.notice?.number ?: 0)) return HostVerdict.Refused("notice $number about admission $admission is no later than one waiting")
-        early[admission] = said
         return HostVerdict.Noted
     }
 
     /** Rule 4. */
-    private fun takeOwn(said: HostSaid.Notice): HostVerdict = when (val news = said.notice.news) {
+    private fun whyNotOwn(claim: HostClaim.Notice): String? =
+        if (claim.notice.news is News.Superseded) null else "a notice about this member itself counts only as superseded, not ${claim.notice.news}"
+
+    private fun takeOwn(claim: HostClaim.Notice): HostVerdict = when (val news = claim.notice.news) {
         is News.Superseded -> HostVerdict.SeatTaken(PeerId(news.by))
-        else -> HostVerdict.Refused("a notice about this member itself counts only as superseded, not $news")
+        else -> error("whyNotOwn refuses $news")
     }
 
-    /** Why [said] is not this host's word in this run (rule 1), or `null` when it is. */
-    private fun Home.outsider(said: HostSaid): String? =
-        strangerIn(said.roomId, said.hostKey) ?: "it is from another run of the host".takeIf { said.admission.run != own.run }
+    /** Why [claim] is not this host's word in this run (rule 1), or `null` when it may be. */
+    private fun Home.outsider(claim: HostClaim): String? =
+        strangerIn(claim.roomId, claim.hostKey) ?: "it is from another run of the host".takeIf { claim.admission.run != own.run }
 
     /** Why [roomId] and [hostKey] are not this home's (rule 1), or `null` when they are. */
     private fun Home.strangerIn(roomId: String, hostKey: DidKey): String? = when {
@@ -269,7 +315,7 @@ internal class HostStatementJudge(private val self: PeerId) {
         else -> null
     }
 
-    private fun HostSaid.Notice.departure(): LeaveReason? = when (val news = notice.news) {
+    private fun HostClaim.Notice.departure(): LeaveReason? = when (val news = notice.news) {
         News.Left -> LeaveReason.Normal
         News.Expired -> LeaveReason.PartitionExpired
         is News.Superseded -> LeaveReason.Superseded(PeerId(news.by))

@@ -17,6 +17,7 @@ import us.tractat.kuilt.identity.HostMemberNotice.News
 import us.tractat.kuilt.identity.HostRun
 import us.tractat.kuilt.identity.IdentityInternalApi
 import us.tractat.kuilt.session.LeaveReason
+import us.tractat.kuilt.session.RoomLock
 import kotlin.time.Duration
 
 private val logger = KotlinLogging.logger("us.tractat.kuilt.session.admit.HostStatements")
@@ -27,10 +28,12 @@ private val logger = KotlinLogging.logger("us.tractat.kuilt.session.admit.HostSt
  * `docs/architecture/host-statements.md`.
  *
  * Not thread-safe: the room calls it under its own lock, where a number and the frame's place on every lane
- * are taken together. Nothing here suspends. The signing does, and is launched on [scope].
+ * are taken together. Only the signing suspends. It is launched on [scope] once the lock is let go: a signer is
+ * the app's code, and on an unconfined scope a launch would run it on the spot.
  *
  * @param run this room's own, drawn when it starts: what keeps a restarted host's admission 1 from being
  *   taken for the old one.
+ * @param lock the room's.
  * @param signBudget how long one signature may take before its notice goes unsent.
  */
 internal class HostStatements(
@@ -38,6 +41,7 @@ internal class HostStatements(
     private val roomId: String,
     private val run: HostRun,
     private val scope: CoroutineScope,
+    private val lock: RoomLock,
     private val signBudget: Duration,
 ) {
     /** How many admissions there have been. */
@@ -55,12 +59,10 @@ internal class HostStatements(
     fun supersededAgain(old: HostNotice, by: PeerId): HostNotice =
         sign(HostNotice(old.admission, old.peerId, old.number + 1, News.Superseded(by.value)))
 
-    /** Starts signing [notice], and returns it at once. */
+    /** Signs [notice] once the caller has let the room's lock go, and returns it at once. */
     fun sign(notice: HostNotice): HostNotice {
-        scope.launch {
-            val wire = withTimeoutOrNull(signBudget) { signed(notice) }
-            if (wire == null) logger.warn { "room.notice.unsigned $notice: it is not sent; the next welcome's list repairs it" }
-            notice.settle(wire)
+        lock.afterRelease {
+            scope.launch { settle(notice, withTimeoutOrNull(signBudget) { signed(notice) }) }
         }
         return notice
     }
@@ -73,8 +75,25 @@ internal class HostStatements(
         null
     }
 
-    /** The wire of [notice] once it is signed, or `null` when it could not be: a statement nobody signed is not sent. */
-    suspend fun wireOf(notice: HostNotice): ByteArray? = withTimeoutOrNull(signBudget) { notice.outcome() }
+    /**
+     * The wire of [notice] once it is signed, or `null` when it could not be: a statement nobody signed is not
+     * sent.
+     *
+     * Whoever has waited [signBudget] in vain settles it as unsigned for everybody, whatever the signer still
+     * does. So no member is told of a change that another is not, because its own wait began later.
+     */
+    suspend fun wireOf(notice: HostNotice): ByteArray? {
+        val done = withTimeoutOrNull(signBudget) {
+            notice.outcome()
+            true
+        }
+        if (done == null) settle(notice, null)
+        return notice.outcome()
+    }
+
+    private fun settle(notice: HostNotice, wire: ByteArray?) {
+        if (notice.settle(wire) && wire == null) logger.warn { "room.notice.unsigned $notice: it is not sent; the next welcome's list repairs it" }
+    }
 }
 
 /** One admission as its host counts it: which one it is, and how many notices there have been about it. */
@@ -93,9 +112,8 @@ internal class NumberedAdmission(val id: AdmissionId) {
 internal class HostNotice(val admission: AdmissionId, val peerId: PeerId, val number: Int, val news: News) {
     private val wire = CompletableDeferred<ByteArray?>()
 
-    internal fun settle(signed: ByteArray?) {
-        wire.complete(signed)
-    }
+    /** Settles this for everybody who waits for it, and says whether nobody had yet. */
+    internal fun settle(signed: ByteArray?): Boolean = wire.complete(signed)
 
     internal suspend fun outcome(): ByteArray? = wire.await()
 

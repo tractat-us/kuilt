@@ -412,7 +412,7 @@ statement shown again is [`host-statements/`](host-statements/README.md)'s, in T
 |---|---|---|
 | the defaults, protocol 19 | N1–N7 false | the positive control. No frame carries `actingFor` yet, so N5 is what adding it unsigned would give |
 | `NOTICE_SIGNED=true` | N1, N2 true | the signature stops a forged notice, and nothing else |
-| the design: every switch true but `READS_OLD_ENTRY` | all true | |
+| the design: every switch true but `READS_OLD_ENTRY` | all true | with `BOTH_BYES`, a member that said `Hello` again unanswered says a `Goodbye` for each `Hello`, and N7 still holds |
 | the design, `WELCOME_SIGNS_LIST=false` | N4 false | the ruling on #4425 as worded leaves a newcomer open |
 | the design, `WELCOME_SIGNS_NAME=false` | N3 false | an unsigned intro's name is anyone's |
 | the design, `ENTRY_SIGNS_ADMISSION=false` | N4 false | an entry of somebody gone is moved to a live admission |
@@ -425,6 +425,9 @@ statement shown again is [`host-statements/`](host-statements/README.md)'s, in T
 | the design, `GOODBYE_SIGNS_EXCHANGE=false` | N7 false | a `Goodbye` kept back drops a member that has come back to its seat |
 | the design, `GOODBYE_SIGNS_ADMISSION=false` | all true | the nonce already implies it. Both are signed |
 | the design, `NOTICE_SIGNS_ROOM=false`, or `NOTICE_SIGNS_PEER=false` | all true | the run and admission already imply both, while run ids do not repeat. Both are signed as ruled |
+
+`BOTH_BYES` has its own control: without the `MemberLeaves` event of either `Goodbye` of the pair, N7 is false.
+So the host does take each of them.
 
 Known gaps: the pin and the exchange are assumed here, and proved in `admission-v2.pv`. Every
 other `Reject` stays unsigned by ruling, and relayed app frames and heartbeats are unsigned too. None is

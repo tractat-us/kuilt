@@ -54,7 +54,7 @@ class WelcomeSignedFieldsTest {
     /**
      * The `Welcome` fields a [us.tractat.kuilt.identity.HostRosterEntryV2] signs on a roster copy or a
      * burst's member `Welcome` (#4123), by the name of the signed field each is checked against
-     * ([us.tractat.kuilt.session.admit.KeyAdmission.checkRosterEntry]).
+     * ([us.tractat.kuilt.session.admit.KeyAdmission.readRosterEntry]).
      */
     private val rosterSigned = mapOf(
         "assignedPeerId" to "peer id",

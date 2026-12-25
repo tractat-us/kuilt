@@ -2,7 +2,6 @@
 
 package us.tractat.kuilt.session.partition
 
-import kotlinx.atomicfu.locks.ReentrantLock
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.Flow
@@ -22,6 +21,7 @@ import us.tractat.kuilt.core.SeamState
 import us.tractat.kuilt.core.Swatch
 import us.tractat.kuilt.liveness.HeartbeatConfig
 import us.tractat.kuilt.session.FailureReason
+import us.tractat.kuilt.session.RoomLock
 import us.tractat.kuilt.session.SendOnlySeam
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import us.tractat.kuilt.test.assertAll
@@ -140,7 +140,7 @@ class ResumeFlightOwnershipTest {
                 clock = { Instant.fromEpochMilliseconds(testScheduler.currentTime) },
                 heartbeatConfig = config,
                 reweave = null,
-                lock = ReentrantLock(),
+                lock = RoomLock(),
                 host = FlightResumeHost(hostId),
             )
             val bound = config.resumeTimeout.inWholeMilliseconds
@@ -219,7 +219,7 @@ class ResumeFlightOwnershipTest {
                 seam.heal()
                 sendOnly
             },
-            lock = ReentrantLock(),
+            lock = RoomLock(),
             host = host,
         )
         return Rig(seam, host, machine, { reweaves }, this)

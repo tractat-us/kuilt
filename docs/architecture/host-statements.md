@@ -14,11 +14,11 @@ How a member proves who its host is, is in the [personas spec](../superpowers/sp
 ## Invariants
 
 1. **A member adds, to its roster, only a member its host signed for, in this room.** Enforcer: tests,
-   `WelcomeSignedFieldsTest` and `KeyAdmission.checkRosterEntry`'s own; the model's
+   `WelcomeSignedFieldsTest` and `KeyAdmission.readRosterEntry`'s own; the model's
    [B7 and B8](../superpowers/formal/README.md#lemmas).
 2. **A member acts on a host's statement about somebody only when the host signed it, about that very
-   admission.** Enforcer: a type. `HostStatementJudge` takes a `HostSaid`, which only its own signature
-   check makes, and never the frame.
+   admission.** Enforcer: a type. `HostStatementJudge` acts on a `HostSaid`, which only its own signature
+   check makes, and never on the frame. What was only read is a `HostClaim`, which it can refuse and no more.
 3. **A host ends a seat as left only when its member signed so, after the exchange that last gave it that
    seat.** Enforcer: the same type rule on the host's side, where `SeatedExchange` takes a `CheckedGoodbye`,
    and `ForgedGoodbyeTest`.
@@ -126,6 +126,19 @@ Any other it drops, and the seat ends with the link, as when a `Goodbye` is lost
 no seat yet, a `Goodbye` ends the open exchange only when it names that exchange's `Hello` and is signed by
 the key that `Hello` named.
 
+**A member that leaves says one `Goodbye` for each `Hello` its seat may belong to.** That is one, unless it
+has said `Hello` again since its last `Welcome`. Then the host may have seated it again, or never have heard
+the later `Hello`, and the member cannot tell which. The host takes the one that is true. The other gains
+nothing for whoever holds it back: the member had said both, so it is gone from either exchange (`BOTH_BYES`
+in the model).
+
+**A frame is refused before its signature is checked, when it would be refused anyway.** Rules 1 to 4 compare
+what the frame claims, which costs a read. Only a claim that passes them is worth a signature check, and it is
+judged again after that, since the roster may have changed meanwhile. So a stranger's key, another room or run,
+and the entries a host repeats on each reconnect cost no check once the `Welcome` is in. What still costs one is a
+forgery that names the host's key, this run and a number that is still to come. Before the `Welcome` only the key
+and the room are compared.
+
 **What it must remember is bounded by the room, not by its history.** Nothing is kept for a member that
 left: *high* already covers it, because the host's lane to each member delivers admissions in order. The
 held statements last at most as long as the join or reconnect, up to 256 of them or 1 MiB. Past that the
@@ -150,8 +163,9 @@ signed. So a newcomer is told who is paused. Without that it shows them as conne
 | An election moves the host | another key, so another room object with nothing carried over. A device elected again starts a new run |
 | A seat is taken over under a new peer id | a new admission, and a superseded notice about the old one, to the others and to the old process |
 | It was replaced, never heard, and says `Hello` again | a signed superseded refusal about its own admission: its room ends |
+| A member's latest `Hello` is lost, and it leaves | of its two `Goodbye`s the earlier names the exchange that gave the seat: the seat ends at once |
 | A member leaves, its `Goodbye` is kept back, and it returns to its held seat | the old `Goodbye` names the earlier `Hello`, and is dropped |
-| A statement can't be signed | it is not sent, and logged. The next `Welcome`'s list repairs it. A superseded refusal that can't be signed goes out as `HostFailed`, which the member may retry |
+| A statement can't be signed, or not in time | it is sent to nobody, and logged. The next `Welcome`'s list repairs it. A superseded refusal that can't be signed goes out as `HostFailed`, which the member may retry |
 
 #### Cost
 
@@ -173,7 +187,10 @@ signatures of N restores, 5N where it was 3N. **Signing time on phones is unmeas
 layout.
 
 A notice takes its number and its place on every lane under the room's lock, and is signed outside it, as
-a roster copy is (`enqueueFanOut`, `rosterSignBudget`).
+a roster copy is (`enqueueFanOut`, `rosterSignBudget`). The signing starts when the lock is let go
+(`RoomLock.afterRelease`): a signer is the app's code, and on an unconfined scope a launch under the lock would
+run it there. The first lane to wait its whole budget settles the notice as unsigned for every lane, so no
+member is told what another is not.
 
 #### Older peers
 
@@ -226,3 +243,4 @@ Left:
   - A `Goodbye` from before a newer open `Hello` ends the seat, and the new exchange goes on.
   - A `Goodbye` from somebody with no seat yet ends only the exchange it names, under that exchange's key.
   - A stranger's statements are not held, and the repeated `Hello`s stop at three.
+  - A member that said `Hello` again unanswered says a `Goodbye` for each of the two, not for one of them.

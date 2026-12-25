@@ -15,7 +15,10 @@ name=$(basename "$model" .pv)
 tag=shipped
 for sw in "$@"; do tag="$tag+$sw"; done
 mkdir -p "$out"
-copy="$out/$name.$tag.pv"
+# A file name holds 255 bytes at most, so a long list of switches is named by its checksum.
+file="$name.$tag"
+[ "${#file}" -le 200 ] || file="$name.$(printf '%s' "$tag" | cksum | tr ' ' '-')"
+copy="$out/$file.pv"
 cp "$model" "$copy"
 for sw in "$@"; do
   key=${sw%%=*}; val=${sw#*=}
@@ -23,7 +26,7 @@ for sw in "$@"; do
   sed -E -i.bak "s/^letfun $key( +)=( +)(true|false)\./letfun $key\1=\2$val./" "$copy"
 done
 rm -f "$copy.bak"
-log="$out/$name.$tag.log"
+log="$out/$file.log"
 timeout 900 $prover "$copy" > "$log" 2>&1 || { echo "proverif failed or timed out: see $log" >&2; exit 1; }
 echo "== $name $tag"
 grep '^RESULT' "$log" | grep -v '^RESULT (' | sed 's/^RESULT //'
