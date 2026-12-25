@@ -27,7 +27,7 @@ public class Star(
 
 /**
  * Build a star of [n] clients around one hub over [connectionPair] links, wrap each end in a
- * [GossipSeam] (hub = [FullFanout], clients = default), and [GossipSeam.start]
+ * [GossipSeam] (every end relays to every link, [FullFanout]), and [GossipSeam.start]
  * them on the receiver scope. The hub is composed by [hostedOverlay] over an
  * [InMemoryConnectionSource] — one composition path, not two; [Star.source] is the production-
  * faithful reconnect handle. Client i is `PeerId("client-i")`. Per-peer seeded RNG.

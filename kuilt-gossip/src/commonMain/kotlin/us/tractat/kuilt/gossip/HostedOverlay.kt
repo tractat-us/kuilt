@@ -40,7 +40,7 @@ private val logger = KotlinLogging.logger("us.tractat.kuilt.gossip.HostedOverlay
  *   the hub, or a server/client's link into a two-tier graph.
  * @param topology the dissemination shape — who this node eager-floods broadcasts to. **Required**:
  *   the overlay's whole job is to name a shape, so there is no default (unlike [GossipSeam], whose
- *   default is a random mesh).
+ *   default is [FullFanout]).
  * @param random RNG for overlay bookkeeping (and for a policy that owns selection randomness, e.g.
  *   [RandomKRegular]); tests inject a seeded instance.
  * @param clock Clock for the overlay's per-neighbour liveness detectors. **Required** — no

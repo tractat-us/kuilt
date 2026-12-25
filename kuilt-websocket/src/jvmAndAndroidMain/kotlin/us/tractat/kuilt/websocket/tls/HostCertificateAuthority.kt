@@ -214,7 +214,8 @@ public class HostTlsIdentity internal constructor(
      * Re-sign the leaf for [names], keeping its key and its CA.
      *
      * A server already running keeps presenting the old leaf until it restarts with the new identity:
-     * see [hostTlsConnector].
+     * see [hostTlsConnector]. A Netty server on the JVM started with `renewableHostTlsConnector`
+     * presents it to its next connection instead.
      *
      * @throws IllegalArgumentException as [HostCertificateAuthority.issue] does.
      */

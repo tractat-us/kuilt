@@ -202,6 +202,10 @@ names the room's id, so it survives only if the app hosts under a stable id,
 new in every process. A restarted host has no roster, so a returning device is
 let in on its pass as a new membership, never into its old seat.
 
+A room already open on a device stays with the host that let it in: that key and
+that room id. If either is new after the restart, the open room ends with
+`HostLost` when its reconnect window runs out. Join again to get a new room.
+
 ## Testing your policy {id="test"}
 
 A policy is a plain function of the request, so test it without a room.

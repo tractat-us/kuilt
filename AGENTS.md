@@ -44,7 +44,7 @@ full rows — what each module holds and depends on — are in [`docs/modules.md
 | `:kuilt-identity` | all | Device keys (`did:key`), admission statements, grants, personas, key stores. |
 | `:kuilt-bolt` | all | Write-only operation archive kept beside a live replica (`Bolt`). |
 | `:kuilt-quilter` | all | Live CRDT replication over a `Seam` (`Quilter`). |
-| `:kuilt-gossip` | all | Partial-mesh overlay: `GossipSeam` floods to a k-regular neighbour view. |
+| `:kuilt-gossip` | all | Relay overlay: `GossipSeam` floods to every link, or to a k-regular sample (`RandomKRegular`). |
 | `:kuilt-deal` | all | Fair card dealing (`DealSession`) and `FairRandom` seed agreement. |
 | `:kuilt-game` | all | Turn-based game facade over Raft: `GameSession`, `TurnSequencer`. |
 | `:kuilt-raft` | all | Raft consensus over a `Seam`, with `DurableStoreRaftStorage`. |
