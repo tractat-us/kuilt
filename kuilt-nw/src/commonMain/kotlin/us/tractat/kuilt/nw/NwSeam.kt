@@ -52,6 +52,7 @@ import us.tractat.kuilt.core.runCatchingCancellable
 import us.tractat.kuilt.stream.DEFAULT_MAX_FRAME_SIZE
 import kotlin.random.Random
 import kotlin.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 
@@ -127,7 +128,7 @@ private val seamMonotonicMillis: () -> Long = kotlin.time.TimeSource.Monotonic.m
  * Whichever of collectors 1 and 2 reaches the link first starts it, and the hello is its first write. A link is
  * published only once our hello is on it, so no data can overtake the hello. A frame is counted on the link in the
  * critical section that takes it from the queue, so a link retired meanwhile gets its goodbye behind that frame.
- * A collector waits for no write but the hello, and for that no longer than [stallBound].
+ * A collector waits for no write but the hello, and for that no longer than [stallBound], not counting outages.
  *
  * ## A queue for each link, and a peer that stops reading (#4368)
  * [broadcast] and [sendTo] put a frame on the queue of each peer's link, an [NwOutbox], and the writer hands it to
@@ -135,7 +136,8 @@ private val seamMonotonicMillis: () -> Long = kotlin.time.TimeSource.Monotonic.m
  * that does not read holds up nobody's queue but its own.
  *
  *  - **A link that takes nothing for [stallBound] is let go** ([letGoStalled]): disconnected, then evicted. What is
- *    timed is one hand-over, never the depth of the queue, so a slow link that moves is kept.
+ *    timed is one hand-over, never the depth of the queue, so a slow link that moves is kept. The clock stands still
+ *    while the path is out ([unlessStalled]).
  *  - **Its peer is then refused for a while** ([refuseLocked]), or it would be back within a redial, to stall again.
  *  - **When the dedup replaces a link, its queue goes to the front of the winner's** ([NwOutbox.moveTo]). Only the
  *    frame its writer has started on stays, and the winner writes nothing until that is out or the link is gone.
@@ -287,9 +289,9 @@ private val seamMonotonicMillis: () -> Long = kotlin.time.TimeSource.Monotonic.m
  *   Bounded, never unbounded; backpressuring instead would put the demux loop back in the deadlock the
  *   hold exists to avoid. Production default [DEFAULT_ORDERING_HOLD_CAPACITY] — the same shape as
  *   [DELIVERY_STAGING_CAPACITY], since it absorbs the same kind of transient.
- * @param nowMillis monotonic-milliseconds provider, injected because time is a dependency. Read only by
+ * @param nowMillis monotonic-milliseconds provider, injected because time is a dependency. Read by
  *   the `nw.seam.publish-swap` diagnostic, to measure how long a peer was published on a link before the
- *   seam moved it (#2420); production default [seamMonotonicMillis], tests pass a controlled counter.
+ *   seam moved it (#2420), and by the stall clock, for how long a path was up before it went out (#4368); production default [seamMonotonicMillis], tests pass a controlled counter.
  * @param maxFrameBytes the largest FRAME this seam's framing will carry, enforced by both edges of the
  *   wire — [encodeFrame] on send and each connection's [NwFramer] on receive. One number, threaded to
  *   both, so the ceiling this seam *publishes* is by construction the ceiling it *enforces* (#2069);
@@ -301,7 +303,7 @@ private val seamMonotonicMillis: () -> Long = kotlin.time.TimeSource.Monotonic.m
  * @param maxQueuedBytes how much may wait on one link before a sender waits for room (#4368). A frame larger than
  *   this goes onto an empty queue only, alone. Production default [DEFAULT_MAX_QUEUED_BYTES].
  * @param stallBound how long a link may take nothing it is offered before it is let go, and how long its peer is
- *   first refused for (#4368). Production default [DEFAULT_STALL_BOUND]. Runs on [scope]'s dispatcher, so it
+ *   first refused for (#4368). Time with the path out does not count. Production default [DEFAULT_STALL_BOUND]. Runs on [scope]'s dispatcher, so it
  *   advances under virtual time.
  * @param replacementBound how long a link the dedup has replaced may hold back the one that replaced it, in all,
  *   while it finishes the frame it is on (#4368). Production default [DEFAULT_REPLACEMENT_BOUND]. On [scope]'s
@@ -413,6 +415,12 @@ internal class NwSeam(
     )
 
     private val lock = reentrantLock()
+
+    /**
+     * Each peer's live links that were lost since the dedup last replaced one, oldest first, for its [OrderingHold]
+     * to put in their place. Only the last [MAX_LOST_LINKS], since most peers never have a hold. Guarded by [lock].
+     */
+    private val lostLinks = mutableMapOf<PeerId, List<NwConnectionId>>()
 
     /** Resolved remote identity → the live connection carrying it (+ its canonical link nonce). */
     private val registry = mutableMapOf<PeerId, Winner>()
@@ -683,20 +691,19 @@ internal class NwSeam(
         val size: Int get() = frames.size
 
         /**
-         * [link] has been replaced, and its tail is still to come if [awaitTail]. [live] was the live link until now,
-         * and is [link] itself if that is the one that lost its place.
+         * [link] has been replaced, and its tail is still to come if [awaitTail]. [wasLive] says that it was our live
+         * link, and [lost] names the live links that have gone since the last call, oldest first.
          *
          * The live link comes after every link already here, whatever their nonces: its frames were waiting for those
          * until now, and they go on waiting. For a link that was never live, only its nonce says where it belongs. A
          * peer moves only to a link with a smaller one, so it wrote on this link before any with a smaller nonce.
          *
-         * A held frame may also be from a live link that was lost. That link and all before it are older than any link
-         * here now, because one opened before the peer was dropped is refused ([ConnState.evictedMeanwhile]).
+         * A lost link, and all before it, are older than any link still to come, because one opened before the peer
+         * was dropped is refused ([ConnState.evictedMeanwhile]). So it goes in too, even if it brought nothing.
          */
-        fun replace(link: NwConnectionId, nonce: String, live: NwConnectionId, awaitTail: Boolean) {
-            val lost = frames.map { it.connId }.distinct().filter { it != live && replaced.none { other -> other.connId == it } }
+        fun replace(link: NwConnectionId, nonce: String, wasLive: Boolean, lost: List<NwConnectionId>, awaitTail: Boolean) {
             lost.forEach { replaced += ReplacedLink(it, nonce = null) }
-            val place = if (link == live) replaced.size else replaced.indexOfLast { it.nonce == null || it.nonce > nonce } + 1
+            val place = if (wasLive) replaced.size else replaced.indexOfLast { it.nonce == null || it.nonce > nonce } + 1
             replaced.add(place, ReplacedLink(link, nonce))
             if (awaitTail) awaiting += link
         }
@@ -888,8 +895,9 @@ internal class NwSeam(
      * rethrowing it would end this writer and leave the link up with nobody to write on it.
      */
     private suspend fun handOver(connId: NwConnectionId, cs: ConnState, bytes: ByteArray, evictIfRefused: Boolean = true): Boolean {
+        var unbroken = false
         val taken = try {
-            unlessStalled(connId) {
+            unlessStalled(connId, onStall = { unbroken = it }) {
                 api.send(connId, bytes)
                 true
             }
@@ -899,26 +907,41 @@ internal class NwSeam(
             if (evictIfRefused) hangUpAndEvict(connId)
             return false
         }
-        if (taken == null) letGoStalled(connId, cs)
+        if (taken == null) letGoStalled(connId, cs, refuse = unbroken)
         return taken != null
     }
 
     /**
-     * What [progress] returns, or `null` if [connId] has stalled first: [stallBound] has gone by without it, and
-     * the path was up for all of that time.
+     * What [progress] returns, or `null` if [connId] has stalled first: it has had a working path for [stallBound] in
+     * all, and nothing came of it.
      *
-     * While the path is lost this waits, and starts again from nothing when it is back. A link on a lost path has its
-     * own timer, [wovenPathGrace], which may be longer. And an outage is no sign that the peer has stopped reading,
-     * so it must not have the peer refused.
+     * While the path is lost the clock stands still, and goes on from there when it is back. A link on a lost path has
+     * its own timer, [wovenPathGrace], which may be longer. But that one starts again at each recovery, so if this one
+     * did too, a path that goes in and out would keep a dead link for ever.
+     *
+     * [onStall] hears whether the path was up for all of that time, without a break. If not, the peer may be reading
+     * well enough: an outage is often noticed late, and a transport takes a while to get going again after one.
      */
-    private suspend fun <T : Any> unlessStalled(connId: NwConnectionId, progress: suspend () -> T): T? = coroutineScope {
+    private suspend fun <T : Any> unlessStalled(
+        connId: NwConnectionId,
+        onStall: (unbroken: Boolean) -> Unit = {},
+        progress: suspend () -> T,
+    ): T? = coroutineScope {
         val stalled = CompletableDeferred<Unit>()
         val moving = async(start = CoroutineStart.UNDISPATCHED) { progress() }
         if (moving.isCompleted) return@coroutineScope moving.await()
         val watch = launch {
+            var left = stallBound
             api.connectionStates.map { it[connId] == NwConnState.PathLost }.distinctUntilChanged().collectLatest { lost ->
                 if (lost) return@collectLatest
-                delay(stallBound)
+                val unbroken = left == stallBound
+                val since = nowMillis()
+                try {
+                    delay(left)
+                } finally {
+                    left = (left - (nowMillis() - since).milliseconds).coerceAtLeast(Duration.ZERO)
+                }
+                onStall(unbroken)
                 stalled.complete(Unit)
                 moving.cancel()
             }
@@ -936,22 +959,23 @@ internal class NwSeam(
 
     /**
      * [connId]'s far end has taken nothing for [stallBound], so let the link go. If it is the peer's live link,
-     * the peer is refused for a while too, or it would be back within a redial, to stall again.
+     * and [refuse] is set, the peer is refused for a while too, or it would be back within a redial, to stall again.
      *
      * The refusal is in place before the disconnect, because the close that causes can evict the peer first. The
      * disconnect comes before the eviction because the link is still up in the binding: cancelling the write alone
      * leaves its bytes in Network.framework, and the socket open.
      */
-    private suspend fun letGoStalled(connId: NwConnectionId, cs: ConnState) {
+    private suspend fun letGoStalled(connId: NwConnectionId, cs: ConnState, refuse: Boolean) {
         val refusedFor = lockedThenWake { wakes ->
-            cs.resolvedPeerId?.takeIf { registry[it]?.connId == connId }?.let { refuseLocked(it, wakes) }
+            cs.resolvedPeerId?.takeIf { refuse && registry[it]?.connId == connId }?.let { refuseLocked(it, wakes) }
         }
         val queued = lock.withLock { cs.outbox.queuedBytes }
         log.warn {
             "nw.seam.stalled connId=${connId.value} self=${selfId.value} peer=${cs.resolvedPeerId?.value} " +
                 "dialled=${cs.endpoint?.id ?: INBOUND_LINK} queued=${queued}B " +
                 "state=${state.value} peers=${peers.value.map { it.value }} " +
-                "→ it took nothing for $stallBound: disconnect + evict, and refuse the peer for ${refusedFor ?: "no time (not its live link)"} (#4368)"
+                "→ it took nothing for $stallBound with a working path: disconnect + evict, and refuse the peer for " +
+                "${refusedFor ?: if (refuse) "no time (not its live link)" else "no time (its path was out for part of that)"} (#4368)"
         }
         hangUpAndEvict(connId)
     }
@@ -1034,11 +1058,23 @@ internal class NwSeam(
         return result
     }
 
-    /** [connId] is dead: take it out of [conns], end its queue, and drop whatever still arrives on it (#1528). */
+    /**
+     * [connId] is dead: take it out of [conns], end its queue, and drop whatever still arrives on it (#1528).
+     * A frame that a replaced link takes down with it is reported, unless this seam is closing.
+     */
     private fun forgetConnLocked(connId: NwConnectionId, wakes: Wakeups, reached: PeerId? = null): ConnState? {
         val cs = conns.remove(connId)
         tombstoneLocked(connId, reached = reached ?: cs?.resolvedPeerId)
-        cs?.outbox?.end(wakes)
+        cs?.outbox?.end(wakes)?.takeUnless { closed.value }?.let { dropped ->
+            wakes += {
+                log.warn {
+                    "nw.seam.frame-dropped connId=${connId.value} self=${selfId.value} peer=${cs.resolvedPeerId?.value} " +
+                        "frames=1 bytes=${dropped.bytes} may-have-arrived=${dropped.mayHaveArrived} " +
+                        "→ this link had been replaced, and went before the frame was known to be out. It is not sent " +
+                        "again: ${if (dropped.mayHaveArrived) "all of it may have arrived" else "the link that replaced this one has gone too"} (#4368)"
+                }
+            }
+        }
         cs?.holdBackTimer?.let { timer -> wakes += { timer.cancel() } }
         return cs
     }
@@ -1218,9 +1254,15 @@ internal class NwSeam(
 
         /**
          * [connId] lost the dedup and is now DRAINING toward [peer] (#2425): send its `GOODBYE`, arm its bound.
-         * [live] was the peer's live link when that was decided, so it is [connId] itself if that was replaced.
+         * [wasLive] and [lost] are for [OrderingHold.replace].
          */
-        data class Drain(val connId: NwConnectionId, val peer: PeerId, val link: ConnState, val live: NwConnectionId) : ResolveAction
+        data class Drain(
+            val connId: NwConnectionId,
+            val peer: PeerId,
+            val link: ConnState,
+            val wasLive: Boolean,
+            val lost: List<NwConnectionId>,
+        ) : ResolveAction
     }
 
     /** Outcome of classifying one frame under [lock]; the suspend action runs OUTSIDE the lock. */
@@ -1626,7 +1668,7 @@ internal class NwSeam(
                     "winner=${connId.value}(nonce=$canonical, dialled=${cs.endpoint?.id ?: INBOUND_LINK}) " +
                     "loser=${existing.connId.value}(nonce=${existing.canonicalNonce}) → drain loser"
             }
-            ResolveAction.Drain(existing.connId, remoteId, displaced, live = existing.connId)
+            ResolveAction.Drain(existing.connId, remoteId, displaced, wasLive = true, lostLinks.remove(remoteId).orEmpty())
         } else {
             // The KEEP arm drains too (#2425). It looks like the harmless half — the peer was never
             // published on this link locally, so there is no local window — but both ends dedup onto the
@@ -1650,7 +1692,7 @@ internal class NwSeam(
                     "dialled=${existing.cs.endpoint?.id ?: INBOUND_LINK}) " +
                     "loser=${connId.value}(nonce=$canonical) → drain loser"
             }
-            ResolveAction.Drain(connId, remoteId, cs, live = existing.connId)
+            ResolveAction.Drain(connId, remoteId, cs, wasLive = false, lostLinks.remove(remoteId).orEmpty())
         }
     }
 
@@ -1871,8 +1913,11 @@ internal class NwSeam(
                 "visible-for=${drain.visibleForMillis}ms frames-written-to-published-link=${drain.framesWritten} " +
                 "drained=${drain.drainedFrames} via=${ended.outcome.label} " +
                 "state=${state.value} peers=${peers.value.map { it.value }} " +
-                "→ the peer was moved off a link it was reachable on; that link was DRAINED rather than " +
-                "cancelled, so what was written into the window was carried across (#2425)"
+                "→ the peer was moved off a link it was reachable on; that link was DRAINED rather than cancelled, " +
+                when (ended.outcome) {
+                    DrainOutcome.Goodbye -> "so what was written into the window was carried across (#2425)"
+                    else -> "but the drain did not end with the goodbyes, so the last of what was written may be missing (#2425)"
+                }
         }
     }
 
@@ -1887,11 +1932,11 @@ internal class NwSeam(
      * (#4369). A hold that is armed still has to know the link, whose own frames may be in it.
      */
     private suspend fun armOrderingHold(action: ResolveAction.Drain) {
-        val (connId, peer, link, live) = action
+        val (connId, peer, link, wasLive, lost) = action
         val awaitTail = !link.order.theirTailIsIn
         stageMutex.withMutex {
             val hold = if (awaitTail) orderingHolds.getOrPut(peer) { OrderingHold() } else orderingHolds[peer]
-            hold?.replace(connId, link.canonicalNonce, live, awaitTail)
+            hold?.replace(connId, link.canonicalNonce, wasLive, lost, awaitTail)
         }
     }
 
@@ -2082,7 +2127,7 @@ internal class NwSeam(
      * stays open; the seam only completes it on a true [close]/weave-timeout tear.
      */
     private fun evictPeerLocked(peer: PeerId) {
-        registry.remove(peer)
+        registry.remove(peer)?.let { live -> lostLinks[peer] = (lostLinks[peer].orEmpty() + live.connId).takeLast(MAX_LOST_LINKS) }
         conns.values.forEach { if (it.resolvedPeerId == null) it.evictedMeanwhile += peer }
         // The re-form is the same write: a roster with no remote left IS a Weaving one (#4395).
         publishLiveLocked { it - peer }
@@ -2884,6 +2929,7 @@ internal class NwSeam(
             // release them to.
             val snapshot = registry.values.map { it.connId }.toSet() + draining.keys + conns.keys
             registry.clear()
+            lostLinks.clear()
             draining.clear()
             conns.keys.toList().forEach { forgetConnLocked(it, wakes) } // also lets go every sender waiting for room
             stalls.clear()
@@ -3126,5 +3172,8 @@ internal class NwSeam(
          * keeping the set from growing without bound on a long-lived, churny seam.
          */
         const val TOMBSTONE_CAP: Int = 1024
+
+        /** How many of a peer's lost links are kept for its next [OrderingHold]. Each took a redial, and a hold lasts seconds. */
+        const val MAX_LOST_LINKS: Int = 64
     }
 }

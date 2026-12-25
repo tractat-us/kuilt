@@ -19,8 +19,9 @@ without it, and after ten seconds the room sees that it is gone. This page says 
    `NwSendWaitsForTheTransportTest` on Apple, `BridgeNwApiStalledSendRealDylibTest` on the bridge.
 4. **Only a link's writer calls `NwApi.send` on it, one call at a time.** Enforcer: review. `handOver` is
    `NwSeam`'s one call site.
-5. **A peer that stops reading holds up a broadcast for at most `stallBound`, and is then let go.** Enforcer:
-   tests, `NwStalledPeerTest` on virtual time and `StalledReaderBroadcastTest` over real sockets.
+5. **A peer that stops reading holds up a broadcast for at most `stallBound` of working path, and is then let
+   go.** Outages come on top, each no longer than `wovenPathGrace`, and nothing limits how many. Enforcer: tests,
+   `NwStalledPeerTest` and `NwReplacedLinkTest` on virtual time, `StalledReaderBroadcastTest` over real sockets.
 6. **A peer that keeps taking bytes is never let go for being slow.** Enforcer: `NwStalledPeerTest`.
 7. **A frame that has been queued reaches the transport once, in the order it was queued, while its peer has a
    link.** The dedup may replace that link any number of times. Enforcer: `NwStalledPeerTest`, and
@@ -78,9 +79,14 @@ disconnected, and the winner sends the frame again from its start.
 threw its part away with the link. The exception is a frame whose last piece had been handed over. The far
 end may have all of it, so it is not sent again.
 
-**A path that is out is not a stall.** While a link is `PathLost` its stall timer does not run, and
-`wovenPathGrace` decides how long to wait. When the path comes back, the peer has a whole `stallBound` again. A peer
-lost to an outage is not refused.
+**A path that is out is not a stall.** While a link is `PathLost` its stall clock stands still, and
+`wovenPathGrace` decides how long to wait. When the path comes back, the clock goes on from where it was. The grace
+starts again with each outage, so if the clock did too, a path that goes in and out would keep a dead link for ever.
+
+A peer is refused only if its path was up for the whole `stallBound` without a break. Otherwise it is let go and may
+come back at once. An outage is often noticed late, and a transport takes a while to get going again after one, so
+the peer may be healthy. The cost is that a healthy link can be let go soon after an outage, with what it had queued,
+if it had been stuck for most of a `stallBound` before the outage was noticed.
 
 **A retired link is kept until its writer is done, and then for 2 s (`drainBound`).** That is the wait for the far
 end's goodbye. If the far end is partway through a frame when the 2 s are up, the link is kept for that one frame,
@@ -92,7 +98,8 @@ has not heard. Closing the link is what tells it.
 link that is draining, whatever its nonce. After an eviction the next link may have any nonce, so the nonce would
 not do here. Among the draining links it does: dedup keeps the smaller nonce, so a peer moves only to a link with a
 smaller one, and frames wait for the tail of every link with a larger one. A live link that is replaced goes on
-waiting for the links it was waiting for, and what a lost link brought stays ahead of every link after it. Two orders are still wrong (see *What it does not promise*).
+waiting for the links it was waiting for. A live link that is lost keeps its place too: it, and every link before
+it, comes ahead of the links after it. Two orders are still wrong (see *What it does not promise*).
 
 **A link opened before we last evicted the peer is refused.** The far end may have retired it before that, and may
 still hold older frames until its tail comes. Anything new we sent on it would be delivered ahead of them. A
@@ -121,9 +128,13 @@ suspends under it, and no coroutine is woken under it.
 
 ### What it does not promise
 
-- **A frame can be lost with its link.** That goes for whatever is queued when the peer's last link goes. It
-  also goes for a frame whose last piece had been handed to a replaced link that then died. A frame of
-  64 KiB or less is one piece, so that is any small frame in flight at that moment.
+- **A frame can be lost with its link.** That goes for whatever is queued when the peer's last link goes.
+- **One frame can go missing while its peer stays in `peers`.** Its last piece had been handed to a link that was
+  then replaced, and that link went before the transport said it had taken the piece. The frame may have arrived, so
+  it is not sent again. `sendTo` has returned and later frames arrive. A frame of 64 KiB or less is one piece, so
+  that can be any small frame in flight at that moment. The seam logs a warning, `nw.seam.frame-dropped`, with the
+  peer, the link and the size, and does nothing else: a replicated structure catches up, and closing the live link
+  would lose more. It logs the same if the link that would have sent the frame again has gone too. #4481 would end it.
 - **Goodbyes that cross can lose the last few frames** on the replaced link, as before (#4369). Both ends
   close, and a close can arrive ahead of the bytes before it. `NwSeam.endDrain` has the argument.
 - **A disconnect loses the last of what the transport had taken.** Over Apple's loopback, cancelling a link
@@ -143,8 +154,6 @@ suspends under it, and no coroutine is woken under it.
   link 2 and moves to link 1, and the receiver reads link 1 first, nothing has told it that link 2 exists.
 
   Both of these were so before the queues. #4481 would end them, with a number on every data frame.
-- **Two links that drain across an eviction are put in order by nonce**, which may be wrong. It takes four links: one
-  still draining from before the eviction, the one that was lost, and two since.
 - **A silent pause can cut a retired link.** If nothing at all moves for `drainBound`, and the last thing heard
   ended a whole frame, a small frame still on its way is lost.
 - **A peer that does not collect `incoming` looks like one that has stopped reading**, because it has. After
@@ -152,7 +161,7 @@ suspends under it, and no coroutine is woken under it.
 - **A stalled peer does not see itself refused.** Its own seam publishes us at each redial and drops us
   again. A peer that reads its socket again hears the close. One that never does hears nothing.
 - **A peer that restarts may be refused at first**, for up to the back-off, if its old link stalled here.
-- **A stalled hello holds up one of the seam's loops** for up to `stallBound`. Its first bytes fit the
+- **A stalled hello holds up one of the seam's loops** for up to `stallBound` of working path. Its first bytes fit the
   transport's buffers in every case measured.
 
 ### What it did before, measured (#4368)
