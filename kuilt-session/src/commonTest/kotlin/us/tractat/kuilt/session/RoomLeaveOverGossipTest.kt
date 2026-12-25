@@ -1,0 +1,110 @@
+@file:OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class, us.tractat.kuilt.identity.test.TestOnlyKeyScheme::class)
+
+package us.tractat.kuilt.session
+
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.filterIsInstance
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withTimeoutOrNull
+import us.tractat.kuilt.core.InMemoryTag
+import us.tractat.kuilt.core.Loom
+import us.tractat.kuilt.core.Pattern
+import us.tractat.kuilt.core.Rendezvous
+import us.tractat.kuilt.core.Seam
+import us.tractat.kuilt.core.fabric.Connection
+import us.tractat.kuilt.gossip.starOverlay
+import us.tractat.kuilt.identity.RevocationList
+import us.tractat.kuilt.identity.test.fakeKeyStore
+import us.tractat.kuilt.identity.test.fakePersonaCache
+import us.tractat.kuilt.session.admit.AdmissionPolicy
+import us.tractat.kuilt.session.admit.HostAdmission
+import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
+import us.tractat.kuilt.test.assertAll
+import us.tractat.kuilt.test.fabric.connectionPair
+import us.tractat.kuilt.test.fabric.identifiedLoomPair
+import kotlin.random.Random
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.seconds
+import kotlin.time.Instant
+
+/**
+ * A room over a [us.tractat.kuilt.gossip.GossipSeam] still says goodbye when its link is slow (#4368).
+ *
+ * The overlay queues a broadcast for each neighbour and drops the queue on `close` (#4482), so a leave that
+ * broadcast its goodbye and closed at once would lose it.
+ */
+class RoomLeaveOverGossipTest {
+
+    @Test
+    fun `a goodbye crosses a slow gossip link before the room closes it`() =
+        runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+            val budget = relayHeartbeat.interval
+            val (hostEnd, joinerEnd) = connectionPair()
+            val slow = SlowConnection(joinerEnd)
+            val (hostLoom, joinerLoom) = identifiedLoomPair(hostEnd to slow)
+            val host = rooms(0, hostLoom).host(
+                Pattern("table"),
+                admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), fakePersonaCache()),
+            )
+            val joiner = rooms(1, joinerLoom).join(InMemoryTag("table"))
+            host.roster.first { it.size == 1 }
+            joiner.roster.first { it.size == 1 }
+            val left = async { host.events.filterIsInstance<MembershipEvent.Left>().first() }
+            testScheduler.runCurrent()
+
+            slow.sendTakes = budget / 2
+            val began = testScheduler.currentTime
+            joiner.leave()
+            val took = testScheduler.currentTime - began
+
+            // Less than the host's own heartbeat needs to notice, so what it hears is the goodbye.
+            val heard = withTimeoutOrNull(relayHeartbeat.interval) { left.await() }
+            left.cancel()
+            host.leave()
+            assertAll(
+                { assertEquals(LeaveReason.Normal, heard?.reason, "the host never heard the room leave") },
+                { assertTrue(took >= slow.sendTakes.inWholeMilliseconds, "rig: the link was not slow, the leave took $took ms") },
+                { assertTrue(took < budget.inWholeMilliseconds, "the leave took $took ms, its whole budget is $budget") },
+            )
+        }
+
+    private fun TestScope.rooms(i: Int, link: Loom): SeamRoomFactory {
+        val clock: () -> Instant = { Instant.fromEpochMilliseconds(testScheduler.currentTime) }
+        return SeamRoomFactory(
+            GossipLoom(link, backgroundScope, Random(i.toLong()), clock),
+            backgroundScope,
+            clock,
+            fakeKeyStore(i),
+            actAs = { ActAs.Device },
+            deviceId = { "device-$i" },
+            relayHeartbeat,
+        )
+    }
+
+    private class GossipLoom(
+        private val link: Loom,
+        private val scope: CoroutineScope,
+        private val random: Random,
+        private val clock: () -> Instant,
+    ) : Loom by link {
+        override suspend fun weave(rendezvous: Rendezvous): Seam = scope.starOverlay(link.weave(rendezvous), random, clock)
+    }
+
+    /** A link that is moving, but takes [sendTakes] over each frame. */
+    private class SlowConnection(private val delegate: Connection) : Connection by delegate {
+        var sendTakes: Duration = 0.seconds
+
+        override suspend fun send(frame: ByteArray) {
+            delay(sendTakes)
+            delegate.send(frame)
+        }
+    }
+}
