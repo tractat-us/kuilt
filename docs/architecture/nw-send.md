@@ -188,9 +188,29 @@ stops reading its socket. The evidence and the probes are in the comments on #43
 
 ### #4402: the other fabrics
 
-`MeshSeam`, which the full-mesh looms build (`webSocketMeshLoomJoin` among them), sends to one link after
-another. A `Connection` whose send waits would hold its broadcasts up in the same way. A `MeshConformanceSuite`
-property, "a peer that stops reading does not hold up a broadcast to the others", would cover every mesh.
+`MeshConformanceSuite.aMemberThatStopsReading` asks every mesh for what this page rules for `NwSeam`: a
+member that stops reading does not keep the others from hearing, and is let go. A harness whose fabric falls
+short says in which way, and the test checks that claim. What was measured on 2026-12-25:
+
+| Mesh | Others go on hearing | The member is let go |
+|---|---|---|
+| `NwSeam`, on the fake binding and on sockets | yes | yes |
+| `MeshSeam` in memory and over TCP | **no** | **no** |
+| `MeshSeam` over WebSocket, on `KtorConnectionSource` | yes | yes, by the server's ping |
+| `MeshSeam` over WebSocket, with no ping and no write timeout | yes | **no** |
+| `GossipSeam` over an in-memory `peerMesh` | yes | **no** |
+| `InMemoryLoom`, `CompositeLoom` over it | **no** | **no** |
+
+- **`MeshSeam` sends to one link after another**, and nothing limits how long a send waits.
+- **Over WebSocket a send never waits.** Ktor's outgoing queue has no limit by default, so the frames for a
+  stalled peer pile up in memory until something ends its session. That is a Netty server's write timeout
+  after 10 s, or on any engine `KtorConnectionSource`'s ping after two periods, 30 s by default. A dialler
+  pings only if its app sets `pingInterval`. A stall timer on `Connection.send` would never fire there.
+- **Over TCP a waiting send blocks its thread.** Cancelling it does not free it; closing the socket does.
+- **`GossipSeam` has a queue for each neighbour**, but its `peers` is the roster of the seam under it.
+
+`:kuilt-nearby` and `:kuilt-webrtc` have no mesh harness, since each session joins two peers. How `MeshSeam`
+should meet the rule is not decided.
 
 ## Settled — don't reopen
 

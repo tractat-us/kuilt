@@ -4,6 +4,7 @@ import us.tractat.kuilt.core.InMemoryLoom
 import us.tractat.kuilt.core.InMemoryTag
 import us.tractat.kuilt.core.Pattern
 import us.tractat.kuilt.core.Seam
+import kotlin.time.Duration.Companion.seconds
 
 /**
  * N-peer mesh evidence for [InMemoryLoom] (#1408, Task 1.8): the reference in-memory
@@ -24,4 +25,11 @@ class InMemoryLoomMeshConformanceTest : MeshConformanceSuite() {
         val joiners = (1 until n).map { i -> loom.join(InMemoryTag(sessionName = "mesh", peerKey = "peer-$i")) }
         return listOf(host) + joiners
     }
+
+    override fun stalledMember(): StalledMember = StalledMember.FallsShort(
+        StallRig(patience = 60.seconds),
+        holdsUpTheOthers = true,
+        staysInPeers = true,
+        reason = "a send puts the frame in each member's own buffer in turn, and waits for as long as one is full (#4402)",
+    )
 }

@@ -5,6 +5,8 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.first
 import us.tractat.kuilt.conformance.MeshConformanceSuite
+import us.tractat.kuilt.conformance.StallRig
+import us.tractat.kuilt.conformance.StalledMember
 import us.tractat.kuilt.core.InMemoryTag
 import us.tractat.kuilt.core.Pattern
 import us.tractat.kuilt.core.Seam
@@ -51,4 +53,7 @@ class NwMeshConformanceTest : MeshConformanceSuite() {
         seams.forEach { seam -> seam.peers.first { it.size == n } }
         seams
     }
+
+    /** A queue and a stall timer for each link (#4368), so [NwLoom.DEFAULT_STALL_BOUND] is all it can cost. */
+    override fun stalledMember(): StalledMember = StalledMember.IsLetGo(StallRig(patience = NwLoom.DEFAULT_STALL_BOUND * 2))
 }

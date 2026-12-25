@@ -3,21 +3,28 @@ package us.tractat.kuilt.conformance
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.take
 import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestResult
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.yield
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.SeamState
+import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
+import us.tractat.kuilt.test.assertAll
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
+import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 
 /**
@@ -60,11 +67,16 @@ public abstract class MeshConformanceSuite {
      */
     public abstract suspend fun newMeshOfSize(n: Int): List<Seam>
 
+    /**
+     * What this fabric does about a member that stops reading, for the mesh [newMeshOfSize] last built.
+     * Abstract, so that no fabric leaves it out by saying nothing. See [StalledMember].
+     */
+    public abstract fun stalledMember(): StalledMember
+
     // ── (1) every peer's `peers` converges to the other n−1 ─────────────────
 
     @Test
-    public fun eachPeerSeesMeshSize(): TestResult = runTest {
-        val seams = newMeshOfSize(3)
+    public fun eachPeerSeesMeshSize(): TestResult = onMeshOf(3) { seams ->
         seams.forEach { seam ->
             val allPeers = seam.peers.value
             assertEquals(3, allPeers.size, "each peer must see all 3 peers (including self); got $allPeers on ${seam.selfId}")
@@ -75,8 +87,7 @@ public abstract class MeshConformanceSuite {
     // ── (2) broadcast from one peer reaches all others ───────────────────────
 
     @Test
-    public fun broadcastReachesAllPeers(): TestResult = runTest {
-        val seams = newMeshOfSize(3)
+    public fun broadcastReachesAllPeers(): TestResult = onMeshOf(3) { seams ->
         coroutineScope {
             val receivers = seams.drop(1).map { seam ->
                 async { seam.incoming.first() }
@@ -98,8 +109,7 @@ public abstract class MeshConformanceSuite {
     // be the sentinel — proving the sendTo never reached it.
 
     @Test
-    public fun sendToRoutesToExactlyOnePeer(): TestResult = runTest {
-        val seams = newMeshOfSize(3)
+    public fun sendToRoutesToExactlyOnePeer(): TestResult = onMeshOf(3) { seams ->
         coroutineScope {
             val sender = seams[0]
             val target = seams[1]
@@ -133,43 +143,18 @@ public abstract class MeshConformanceSuite {
     // ── (4) a peer leaving updates every survivor's roster ──────────────────
 
     @Test
-    public fun peerLeaveUpdatesSurvivorRosters(): TestResult = runTest {
-        val seams = newMeshOfSize(3)
-        try {
-            val leavingPeer = seams[0]
-            val survivors = seams.drop(1)
+    public fun peerLeaveUpdatesSurvivorRosters(): TestResult = onMeshOf(3) { seams ->
+        val leavingPeer = seams[0]
+        val survivors = seams.drop(1)
 
-            leavingPeer.close()
+        leavingPeer.close()
 
-            // Every survivor must eventually see the peer count drop to 2.
-            survivors.forEach { survivor ->
-                survivor.peers
-                    .filter { peers -> leavingPeer.selfId !in peers }
-                    .first()
-                assertEquals(2, survivor.peers.value.size, "survivor must see 2 peers after one leaves; got ${survivor.peers.value}")
-            }
-        } finally {
-            // Tear every seam down so a fabric that treats peer loss as *recoverable* (e.g. NwSeam since
-            // #1513) does not leave survivors' redial loops re-arming against the departed peer — an
-            // unbounded re-arm would spin runTest's terminal advanceUntilIdle. close() is idempotent.
-            // BOUNDED best-effort: NonCancellable shields cleanup from outer cancellation; withTimeoutOrNull
-            // bounds a close() that can wedge on a dead transport so one fabric can't hang the suite; a
-            // timeout/error is deliberately swallowed (real close bugs surface in the close-obligation tests).
-            //
-            // The per-seam guard sits OUTSIDE the bound and is a plain `catch (Throwable)`, not a
-            // `runCatchingCancellable` inside it (#1803). `withTimeoutOrNull` absorbs its own timeout; what it
-            // rethrows is a `CancellationException` the fabric's `close` minted itself, and inside the shield
-            // ours is never cancelled, so that is the only kind reachable. Letting it out would escape the
-            // whole block, leaving every later seam in the mesh un-closed with its redial loop re-arming.
-            withContext(NonCancellable) {
-                seams.forEach { seam ->
-                    try {
-                        withTimeoutOrNull(2.seconds) { seam.close() }
-                    } catch (_: Throwable) {
-                        // Best-effort: one seam refusing to close must not strand the rest of the mesh.
-                    }
-                }
-            }
+        // Every survivor must eventually see the peer count drop to 2.
+        survivors.forEach { survivor ->
+            survivor.peers
+                .filter { peers -> leavingPeer.selfId !in peers }
+                .first()
+            assertEquals(2, survivor.peers.value.size, "survivor must see 2 peers after one leaves; got ${survivor.peers.value}")
         }
     }
 
@@ -272,8 +257,7 @@ public abstract class MeshConformanceSuite {
     // out-of-tree harness can produce that.
 
     @Test
-    public fun broadcastIsDeliveredExactlyOnceToEveryPeer(): TestResult = runTest {
-        val seams = newMeshOfSize(3)
+    public fun broadcastIsDeliveredExactlyOnceToEveryPeer(): TestResult = onMeshOf(3) { seams ->
         val sender = seams[0]
         val receivers = seams.drop(1)
 
@@ -357,9 +341,8 @@ public abstract class MeshConformanceSuite {
     // What was worth deleting was the claim in the name, not the coverage.
 
     @Test
-    public fun everyPeerSeesTheWholeRosterInAFourPeerMesh(): TestResult = runTest {
+    public fun everyPeerSeesTheWholeRosterInAFourPeerMesh(): TestResult = onMeshOf(4) { seams ->
         val n = 4
-        val seams = newMeshOfSize(n)
         seams.forEach { seam ->
             assertEquals(
                 n,
@@ -380,7 +363,153 @@ public abstract class MeshConformanceSuite {
         }
     }
 
+    // ── (7) a member that stops reading holds up nobody else, and is let go (#4402) ──
+
+    /**
+     * One member stops reading while another broadcasts. The rest must go on hearing, and the sender must
+     * let the member go. See [StalledMember] for the rule, and for what a fabric that falls short declares.
+     *
+     * It sends [STALL_FRAMES] frames, far more than the buffers on the way hold, and stops looking once
+     * nothing has arrived for [StallRig.patience]. So a fabric may hold the others up, for less than that.
+     */
+    @Test
+    public fun aMemberThatStopsReading(): TestResult =
+        runTest(timeout = TEST_WEDGE_BACKSTOP) { runAMemberThatStopsReading() }
+
+    internal suspend fun runAMemberThatStopsReading() {
+        // Three, sender first. The reader is last: a fabric that sends to one after another in the order
+        // they joined then reaches the stalled member first, which is the order that shows.
+        val seams = newMeshOfSize(3)
+        try {
+            when (val declared = stalledMember()) {
+                is StalledMember.CannotStage -> Unit
+                is StalledMember.IsLetGo -> {
+                    val seen = broadcastPast(seams, declared.rig, stall = true)
+                    assertAll(
+                        { assertEquals(STALL_FRAMES, seen.heard, "one member stopped reading, and another stopped hearing: $seen") },
+                        { assertTrue(seen.letGo, "the member that stopped reading was never let go: $seen") },
+                    )
+                }
+                is StalledMember.FallsShort -> {
+                    val seen = broadcastPast(seams, declared.rig, stall = true)
+                    assertAll(
+                        { assertTrue(seen.stalled, "rig: nothing shows that the member stopped reading: $seen") },
+                        {
+                            assertEquals(
+                                declared.holdsUpTheOthers to declared.staysInPeers,
+                                (seen.heard < STALL_FRAMES) to !seen.letGo,
+                                "(holdsUpTheOthers, staysInPeers) is not what the harness declares: $seen",
+                            )
+                        },
+                    )
+                }
+            }
+        } finally {
+            closeAll(seams)
+        }
+    }
+
+    /** The control for [aMemberThatStopsReading]: the same traffic, with every member reading, costs nobody a place. */
+    @Test
+    public fun aMeshWhoseMembersAllReadLetsNobodyGo(): TestResult =
+        runTest(timeout = TEST_WEDGE_BACKSTOP) { runAMeshWhoseMembersAllReadLetsNobodyGo() }
+
+    internal suspend fun runAMeshWhoseMembersAllReadLetsNobodyGo() {
+        val seams = newMeshOfSize(3)
+        try {
+            val rig = when (val declared = stalledMember()) {
+                is StalledMember.CannotStage -> return
+                is StalledMember.IsLetGo -> declared.rig
+                is StalledMember.FallsShort -> declared.rig
+            }
+            val seen = broadcastPast(seams, rig, stall = false)
+            assertAll(
+                { assertEquals(STALL_FRAMES, seen.heard, "with everyone reading, every frame arrives: $seen") },
+                { assertFalse(seen.letGo, "a member that reads was let go: $seen") },
+            )
+        } finally {
+            closeAll(seams)
+        }
+    }
+
+    /** What the sender and the reader saw while the second seam did or did not read. */
+    private class StallOutcome(val heard: Int, val sent: Boolean, val letGo: Boolean, val sendsHeld: Int) {
+        val stalled: Boolean get() = letGo || !sent || sendsHeld > 0
+
+        override fun toString(): String =
+            "the reader heard $heard of $STALL_FRAMES, broadcasts finished=$sent, member let go=$letGo, sends held=$sendsHeld"
+    }
+
+    private suspend fun broadcastPast(seams: List<Seam>, rig: StallRig, stall: Boolean): StallOutcome = coroutineScope {
+        val (sender, member, reader) = seams
+        assertTrue(member.selfId in sender.peers.value, "precondition: the sender lists the member before it stops")
+        // `peers` is watched, not read at the end: a member let go may dial back in.
+        val letGo = async { sender.peers.first { member.selfId !in it } }
+        var heard = 0
+        val reading = launch { reader.incoming.collect { heard++ } }
+        val memberReading = if (stall) null else launch { member.incoming.collect { } }
+        if (stall) rig.stop(sender, member)
+        val frame = ByteArray(STALL_FRAME_BYTES)
+        val broadcasts = launch(rig.context) {
+            repeat(STALL_FRAMES) {
+                sender.broadcast(frame)
+                // A fabric whose broadcast never waits may drop what a sender piles up without a pause.
+                yield()
+            }
+        }
+        try {
+            val step = rig.patience / 20
+            var quiet = Duration.ZERO
+            while (quiet < rig.patience) {
+                if (heard == STALL_FRAMES && broadcasts.isCompleted && (letGo.isCompleted || !stall)) break
+                val before = heard
+                withContext(rig.context) { delay(step) }
+                quiet = if (heard > before) Duration.ZERO else quiet + step
+            }
+            StallOutcome(heard, broadcasts.isCompleted, letGo.isCompleted, rig.sendsHeld())
+        } finally {
+            withContext(NonCancellable) { rig.release() }
+            listOfNotNull(letGo, reading, memberReading, broadcasts).forEach { it.cancel() }
+        }
+    }
+
+    /** Runs [body] on a new mesh of [n], and closes it after: a seam's timers would otherwise keep the test from ending. */
+    private fun onMeshOf(n: Int, body: suspend (List<Seam>) -> Unit): TestResult = runTest {
+        val seams = newMeshOfSize(n)
+        try {
+            body(seams)
+        } finally {
+            closeAll(seams)
+        }
+    }
+
+    private suspend fun closeAll(seams: List<Seam>) = withContext(NonCancellable) {
+        // Tear every seam down so a fabric that treats peer loss as *recoverable* (e.g. NwSeam since
+        // #1513) does not leave survivors' redial loops re-arming against the departed peer — an
+        // unbounded re-arm would spin runTest's terminal advanceUntilIdle. close() is idempotent.
+        // BOUNDED best-effort: NonCancellable shields cleanup from outer cancellation; withTimeoutOrNull
+        // bounds a close() that can wedge on a dead transport so one fabric can't hang the suite; a
+        // timeout/error is deliberately swallowed (real close bugs surface in the close-obligation tests).
+        //
+        // The per-seam guard sits OUTSIDE the bound and is a plain `catch (Throwable)`, not a
+        // `runCatchingCancellable` inside it (#1803). `withTimeoutOrNull` absorbs its own timeout; what it
+        // rethrows is a `CancellationException` the fabric's `close` minted itself, and inside the shield
+        // ours is never cancelled, so that is the only kind reachable. Letting it out would escape the
+        // whole block, leaving every later seam in the mesh un-closed with its redial loop re-arming.
+        seams.forEach { seam ->
+            try {
+                withTimeoutOrNull(2.seconds) { seam.close() }
+            } catch (_: Throwable) {
+                // Best-effort: one seam refusing to close must not strand the rest of the mesh.
+            }
+        }
+    }
+
     private companion object {
+        /** Together 24 MiB, and more frames than the 256 each buffer on the way holds by default. */
+        const val STALL_FRAMES: Int = 1_536
+        const val STALL_FRAME_BYTES: Int = 16 * 1024
+
         /**
          * The frames whose exactly-once delivery is under test. More than one on purpose — see
          * [broadcastIsDeliveredExactlyOnceToEveryPeer]'s comment: a single payload cannot hold a
