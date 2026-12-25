@@ -14,8 +14,8 @@ seconds, on every phone, even though most phones only heard about them from anot
    relay of its own.
 5. **#3685 is fixed first**, by pinging a quiet neighbour until it is heard again. That is done.
 
-Two parts are built: the signed statement, in `:kuilt-identity`, and the relay, as
-`RelayPolicy.NewestPerAuthor` in `:kuilt-gossip`. There is no presence type yet. The design is
+It is built: the signed statement in `:kuilt-identity`, the relay as `RelayPolicy.NewestPerAuthor` in
+`:kuilt-gossip`, and `LeasedPresence` in `:kuilt-presence`. The guide does not cover it yet. The design is
 [§ Future](#leased-presence).
 
 ## What this gives, and what it does not
@@ -45,7 +45,7 @@ lobby, and it is a version 2 of the statement.
 
 ## Invariants
 
-The tests in [§ Future](#leased-presence) will enforce these. Until they exist, nothing does.
+The tests in [§ Future](#leased-presence) enforce these.
 
 1. **A device starts one timer for each author's counter value**, when it first arrives. No later copy
    moves it, whatever signature it carries.
@@ -86,7 +86,20 @@ An app opens one over a channel of its own, with its `DeviceKey`, a lease and a 
 | `live` | a `StateFlow` of who is present, by author key |
 | `leave()` | signs a departure |
 
-The clocks and the dispatcher are parameters, as elsewhere in kuilt.
+The clocks are parameters, and so is the scope it runs in, which brings the dispatcher. `close()`
+stops it and closes its channel without a departure.
+
+**What building it settled:**
+
+| When | `LeasedPresence` |
+|---|---|
+| it hears its own key | raises its own counter, and does not list itself |
+| it speaks with no neighbour yet | speaks again as soon as there is one, not a third of a lease later |
+| `leave()` and it is not published | says nothing |
+| the device wakes | drops the rows that lapsed within a second, since a timer may not have counted the sleep |
+| it closes, or its scope is cancelled | empties `live` |
+| its link dies | stops speaking, and lets the rows run out |
+| the relay watches for silent neighbours | uses the monotonic clock, so setting the wall clock silences nobody |
 
 The type is small, but no module fits it. `:kuilt-identity` has no network, `:kuilt-gossip` has no keys,
 and `:kuilt-session` has no gossip. A session's roster also means *admitted*, which presence must never be
@@ -309,12 +322,16 @@ release, or accepts that old and new builds don't see each other.
 | a full table erases a live author | `aFloodOfKeysRefusesNewcomersOnly` |
 | two targets sign different bytes | golden vectors for the statement, in `commonTest` |
 
+The statement's vectors are in `PresenceStatementTest`. The forged header, slow check, flood of forgeries
+and loop rows are the relay's own, in `NewestPerAuthorRelayTest` and `NewestPerAuthorMeshTest`, some under
+other names. The rest are in `:kuilt-presence`, under the names above.
+
 #### Slices
 
 1. **The statement**: codec, limits and golden vectors in `:kuilt-identity`, timed on a real phone (#4467).
    20 devices at a 15 s lease cost each phone one signature every 5 s and about 4 checks a second.
 2. **The relay, built**: `RelayPolicy` in `:kuilt-gossip`, with no presence in it.
-3. **`LeasedPresence`**: the board, as a plain class with the clocks and rows, then heartbeats and `leave`.
+3. **`LeasedPresence`, built**: the board, as a plain class with the clocks and rows, then heartbeats and `leave`.
    Tested on `inMemoryGossipMeshOf` as a line, as two joined groups and with a relay that lies.
 4. **Docs**: the topic page, the cookbook entry and the `kuilt-primitives` row, and a pointer from
    `EphemeralMapTracker.relayed`.

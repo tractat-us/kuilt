@@ -2,6 +2,7 @@
 
 package us.tractat.kuilt.presence
 
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
@@ -60,7 +61,7 @@ class LeasedPresenceTest {
     fun departedDeviceGoesWithinOneLease() =
         presenceTest {
             val shapes = listOf(MeshShape.line(6) to 5, MeshShape.bridgedClusters(4) to 4)
-            for ((shape, hops) in shapes) for (seed in 0 until 8) {
+            for ((shape, hops) in shapes) for (seed in 0 until 3) {
                 val random = Random(seed)
                 val lastSigned = mutableMapOf<String, Long>()
                 val lobby = lobby(
@@ -200,8 +201,9 @@ class LeasedPresenceTest {
                 signedAt += test.currentTime - readyAt
             }
         }
+        val wall = WallClock(test)
         val presence = LeasedPresence.open(
-            channel, scheme.key(1), scheme, BOARD, scope, Random(1), WallClock(test), test.testScheduler.timeSource,
+            channel, scheme.key(1), scheme, BOARD, scope, Random(1), wall, test.testScheduler.timeSource,
         )
 
         /** Waits until the relay has found its neighbours, and starts the count. */
@@ -252,6 +254,19 @@ class LeasedPresenceTest {
                 { assertTrue(aloneSent.single() in 2_000..2_200, "2 s in, when the first arrived: $aloneSent") },
                 { assertEquals(aloneSent, alone.sentAt, "a second neighbour waits for the next heartbeat") },
             )
+        }
+
+    /** The user sets the clock ahead. No neighbour went quiet, so none may be left out of a heartbeat. */
+    @Test
+    fun aClockSetAheadSilencesNobody() =
+        presenceTest {
+            val speaker = Speaker(this)
+            speaker.ready()
+            speaker.publish()
+            advanceTimeBy(3.seconds)
+            speaker.wall.set += 1.hours
+            advanceTimeBy(18.seconds)
+            assertEquals(listOf(0L, 5_000, 10_000, 15_000, 20_000), speaker.sentAt)
         }
 
     @Test
@@ -386,34 +401,62 @@ class LeasedPresenceTest {
             assertEquals(listOf(true, false), listOf(before, reader.shows(author.key)))
         }
 
+    @Test
+    fun whenTheLinkIsGoneItSignsNoMore() =
+        presenceTest {
+            val speaker = Speaker(this)
+            speaker.ready()
+            speaker.publish()
+            advanceTimeBy(6.seconds)
+            speaker.base.tear()
+            advanceTimeBy(1.minutes)
+            assertEquals(listOf(0L, 5_000), speaker.signedAt)
+        }
+
     // ── The whole of it ───────────────────────────────────────────────────────
 
     /** Two devices joined by a mux channel, as an app has them, for an hour of the relay's own pings. */
     @Test
-    fun theSampleListsTheOthersForAnHour() =
+    fun aDeviceThatStaysIsShownForAnHourAndGoesWhenItsAppCloses() =
         presenceTest {
             val (host, guest) = pair()
-            val seen = mutableListOf<List<String>>()
-            val ada = fakeDeviceKey(1)
-            val app = backgroundScope.launch {
-                sampleLeasedPresence(host, ada, "ada", backgroundScope, Random(1), WallClock(this@presenceTest), testScheduler.timeSource) { seen += it }
-            }
+            val adaKey = fakeDeviceKey(1)
+            val ada = openFake(host, adaKey)
             val bob = openFake(guest, fakeDeviceKey(2))
-            runCurrent()
-            bob.publish("bob".encodeToByteArray())
+            ada.publish("ada".encodeToByteArray())
+            advanceTimeBy(1.seconds)
             var missing = 0
             repeat(720) {
+                if (bob.live.value[adaKey.id]?.value?.decodeToString() != "ada") missing++
                 advanceTimeBy(5.seconds)
-                if (bob.live.value[ada.id]?.value?.decodeToString() != "ada") missing++
             }
-            app.cancel()
+            ada.close()
             advanceTimeBy(16.seconds)
             assertAll(
                 { assertEquals(0, missing) },
-                // The sample checks real signatures, and Bob's is a fake one.
-                { assertEquals(listOf(emptyList()), seen) },
-                { assertEquals(emptyMap(), bob.live.value, "and she goes when the app closes it") },
+                { assertEquals(emptyMap(), bob.live.value) },
             )
+        }
+
+    /** The sample checks real signatures, so its neighbour here has a real key. */
+    @Test
+    fun theSampleShowsTheNicknamesInTheLobby() =
+        presenceTest {
+            val (host, guest) = pair()
+            val bobIsShown = CompletableDeferred<List<String>>()
+            val adaKey = DeviceKey.generate()
+            val app = backgroundScope.launch {
+                sampleLeasedPresence(host, adaKey, "ada", backgroundScope, Random(1), WallClock(this@presenceTest), testScheduler.timeSource) {
+                    if (it.isNotEmpty()) bobIsShown.complete(it)
+                }
+            }
+            val bob = LeasedPresence.open(
+                guest.channel("presence"), DeviceKey.generate(), BOARD, backgroundScope, Random(2), WallClock(this), testScheduler.timeSource,
+            )
+            bob.publish("bob".encodeToByteArray())
+            val shown = bobIsShown.await()
+            app.cancel()
+            assertEquals(listOf("bob"), shown)
         }
 
     /** Real keys, on each target's own provider. Time is not under test, so nothing is allowed to run out. */

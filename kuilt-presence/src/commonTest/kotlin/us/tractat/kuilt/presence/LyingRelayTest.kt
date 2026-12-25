@@ -256,6 +256,19 @@ class LyingRelayTest {
             )
         }
 
+    /** The board is waiting on a long row when a short one arrives. */
+    @Test
+    fun aShortLeaseIsNotHeldUpByALongerOne() =
+        presenceTest {
+            val lobby = fooled()
+            lie(lobby, statement(ada, 1, 60.seconds))
+            lie(lobby, statement(bob, 1, 300.milliseconds))
+            val before = lobby.honest[0].shows(bob)
+            advanceTimeBy(300.milliseconds)
+            runCurrent()
+            assertEquals(listOf(true, false), listOf(before, lobby.honest[0].shows(bob)))
+        }
+
     @Test
     fun aHugeLeaseIsCutToTheReadersLongest() =
         presenceTest {
