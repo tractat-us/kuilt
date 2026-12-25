@@ -47,6 +47,9 @@ internal class CompositeRig(private val test: TestScope, start: List<PlyId> = li
     private val hosts = fabrics.mapValues { (_, loom) -> HostPly(loom, test) }
     private val dispatcher = StandardTestDispatcher(test.testScheduler)
     val plies = MutableStateFlow(start)
+
+    /** What the host reported through `onPlyFailure`. */
+    val failures = mutableListOf<PlyReconcileException>()
     lateinit var host: Seam
         private set
 
@@ -55,13 +58,17 @@ internal class CompositeRig(private val test: TestScope, start: List<PlyId> = li
     suspend fun open() {
         val desired = MutableStateFlow(plies.value.map { it to ply(it) })
         test.backgroundScope.launch { plies.collect { ids -> desired.value = ids.map { it to ply(it) } } }
-        host = CompositeLoom(desired, dispatcher = dispatcher).host(Pattern("host"))
+        host = CompositeLoom(desired, dispatcher = dispatcher, onPlyFailure = { failures += it }).host(Pattern("host"))
         test.runCurrent()
     }
 
     suspend fun join(on: List<PlyId>): Member = joinUnseen(on).also {
         check(it.id in host.peers.value) { "rig: the host never saw the joiner" }
     }
+
+    /** Joins one ply with no composite. So the ply lists it, and it never says who it is. */
+    suspend fun joinWithoutAWord(on: PlyId): Seam =
+        fabrics.getValue(on).join(InMemoryTag("stranger")).also { test.runCurrent() }
 
     suspend fun joinUnseen(on: List<PlyId>): Member {
         val seam = CompositeLoom(on.map { it to fabrics.getValue(it) }, dispatcher = dispatcher).join(InMemoryTag("join"))
