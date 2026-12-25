@@ -1289,16 +1289,15 @@ public class Quilter<S : Quilted<S>>(
      * It reads the size the state had when it was last encoded for any reason: a digest, a whole
      * state sent, or a call here. A weight at or below that is answered without encoding anything,
      * which is every small gap on a large state, however fast the state changes. Only a weight
-     * above it, with the state changed since, encodes the state, once, and that size is then
-     * remembered. So a peer can cost us at most one encode per change of state, which is what it
-     * can already cost us with a digest ([stateRoot]).
+     * above it encodes the state, and only once per state value. So a peer can cost us at most one
+     * encode here per change of state, which is what it can already cost us with a digest
+     * ([stateRoot]).
      *
-     * **How stale it can be.** `true` is exact. `false` is wrong only when the state has *shrunk*
-     * since it was last encoded, as after a compaction; the deltas are then replayed, as they
-     * always were before #4452, and weigh at most what the state used to. The anti-entropy tick
-     * encodes the state for its digest, so while any peer is known that lasts at most one
-     * [QuilterConfig.antiEntropyInterval]. A digest's framing differs from a sent state's by the
-     * replica id and the high-water, a few bytes.
+     * **How stale it can be.** `true` is always measured on the current state. `false` is wrong
+     * only when the state has *shrunk* since it was last encoded, as after a compaction; the
+     * deltas are then replayed, as they always were before #4452, and weigh at most what the state
+     * used to. The anti-entropy tick encodes a changed state for its digest, so while any peer is
+     * known that lasts at most one [QuilterConfig.antiEntropyInterval].
      */
     private fun outweighsState(weight: Long): Boolean {
         if (weight <= truth.encodedBytes) return false
@@ -1343,7 +1342,7 @@ public class Quilter<S : Quilted<S>>(
         val state = truth.state
         rootCache?.let { (cachedFor, root) -> if (cachedFor === state) return root }
         val framed = encode(QuiltMessage.FullState(sender = ReplicaId.Bottom, state = state, upThrough = 0L))
-        truth.noteEncodedBytes(framed.size)
+        truth.estimateEncodedBytes(framed.size)
         val root = fnv1a64(framed)
         rootCache = state to root
         if (root !in recentRoots) {
@@ -2278,14 +2277,23 @@ private class Truth<S>(initial: S) {
     var encodedBytes: Int = 0
         private set
 
-    /** Whether [encodedBytes] was measured on [state] as it is now. */
+    /** Whether [encodedBytes] was measured, not estimated, on [state] as it is now. */
     var encodedBytesAreCurrent: Boolean = false
         private set
 
-    /** Records that [state], as it is now, encoded to [bytes]. */
+    /** Records that [state], as it is now, was encoded to a frame of [bytes]. */
     fun noteEncodedBytes(bytes: Int) {
         encodedBytes = bytes
         encodedBytesAreCurrent = true
+    }
+
+    /**
+     * Records [bytes] for [state] as it is now from a digest's encoding, whose framing leaves out
+     * the replica id and the high-water. That is short of a real frame by enough to matter beside
+     * a small state, so it never replaces a measured size and never counts as one.
+     */
+    fun estimateEncodedBytes(bytes: Int) {
+        if (!encodedBytesAreCurrent) encodedBytes = bytes
     }
 
     var delivered: VersionVector = VersionVector.EMPTY

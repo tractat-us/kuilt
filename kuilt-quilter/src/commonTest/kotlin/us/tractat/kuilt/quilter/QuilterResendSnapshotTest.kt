@@ -14,6 +14,7 @@ import kotlinx.serialization.cbor.Cbor
 import us.tractat.kuilt.core.InMemoryLoom
 import us.tractat.kuilt.core.InMemoryTag
 import us.tractat.kuilt.core.Pattern
+import us.tractat.kuilt.core.PayloadTooLarge
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.crdt.GSet
@@ -165,6 +166,37 @@ class QuilterResendSnapshotTest {
             )
         }
 
+    /**
+     * The seam refuses a frame the size of the state, so the snapshot could never arrive, and the
+     * requester would ask for ever. Every delta fits, so they are what it gets, as before #4452.
+     */
+    @Test
+    fun `a state too large for the seam to carry leaves the deltas to close the gap`() =
+        runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+            val fake = FakeSeam(selfId = self, initialPeers = setOf(self, peer))
+            val seam = NarrowSeam(fake, maxPayloadBytes = 150)
+            val quilter = quilterOn(seam)
+            testScheduler.runCurrent()
+            write(quilter, WRITES)
+            val buffered = quilter.pendingDeltasForTest
+            val rangeBytes = buffered.values.sumOf { it.encodedBytes }
+            val stateBytes = Cbor.encodeToByteArray(
+                msgSer,
+                QuiltMessage.FullState(selfReplica, quilter.state.value, upThrough = WRITES.toLong()),
+            ).size
+            val sendsBefore = deltaSeqs(fake).size
+
+            ask(fake, 1L, WRITES.toLong())
+
+            assertAll(
+                { assertEquals((1L..WRITES).toSet(), buffered.keys.toSet(), "rig: every delta is still buffered") },
+                { assertTrue(rangeBytes > stateBytes, "rig: $rangeBytes B of deltas outweigh a $stateBytes B state") },
+                { assertTrue(stateBytes > seam.maxPayloadBytes, "rig: which the seam cannot carry") },
+                { assertEquals((1L..WRITES).toList(), deltaSeqs(fake).drop(sendsBefore), "the range is replayed") },
+                { assertEquals(0, seam.refused, "and no whole state is tried") },
+            )
+        }
+
     /** The link holds the first answer. Every Resend after it asks for a state already on its way. */
     @Test
     fun `repeated Resends hold one whole state in flight and one owed`() =
@@ -285,7 +317,7 @@ class QuilterResendSnapshotTest {
             )
         }
 
-    private class Pair(
+    private class Replicas(
         val a: Quilter<GSet<String>>,
         val b: Quilter<GSet<String>>,
         val toA: List<QuiltMessage<GSet<String>>>,
@@ -295,7 +327,7 @@ class QuilterResendSnapshotTest {
     )
 
     /** A and B in contact; [lost] writes of A's never reach B, then one more does, and all settles. */
-    private suspend fun TestScope.pairWithLostWrites(lost: Int, initial: GSet<String> = GSet.of("x")): Pair {
+    private suspend fun TestScope.pairWithLostWrites(lost: Int, initial: GSet<String> = GSet.of("x")): Replicas {
         val loom = InMemoryLoom()
         val toA = mutableListOf<QuiltMessage<GSet<String>>>()
         val toB = mutableListOf<QuiltMessage<GSet<String>>>()
@@ -313,7 +345,7 @@ class QuilterResendSnapshotTest {
         a.apply(Patch(GSet.of("reveals the gap")))
         val bufferedAtGap = a.pendingDeltasForTest.keys.toSet()
         testScheduler.runCurrent()
-        return Pair(a, b, toA, toB, statesBefore, bufferedAtGap)
+        return Replicas(a, b, toA, toB, statesBefore, bufferedAtGap)
     }
 
     private companion object {
@@ -332,6 +364,24 @@ private class LossySeam(private val delegate: Seam, private val onSendTo: (ByteA
 
     override suspend fun sendTo(peer: PeerId, payload: ByteArray) {
         onSendTo(payload)
+        delegate.sendTo(peer, payload)
+    }
+}
+
+/** A seam that carries no frame over [maxPayloadBytes], as [Seam.maxPayloadBytes] requires. */
+private class NarrowSeam(private val delegate: Seam, override val maxPayloadBytes: Int) : Seam by delegate {
+    var refused = 0
+        private set
+
+    override suspend fun broadcast(payload: ByteArray) {
+        if (payload.size <= maxPayloadBytes) delegate.broadcast(payload)
+    }
+
+    override suspend fun sendTo(peer: PeerId, payload: ByteArray) {
+        if (payload.size > maxPayloadBytes) {
+            refused++
+            throw PayloadTooLarge(payload.size, maxPayloadBytes, reservedBytes = 0)
+        }
         delegate.sendTo(peer, payload)
     }
 }
