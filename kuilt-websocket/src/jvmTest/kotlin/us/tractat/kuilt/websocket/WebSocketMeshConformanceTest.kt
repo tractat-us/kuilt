@@ -4,6 +4,7 @@ import io.ktor.client.HttpClient
 import io.ktor.client.engine.cio.CIO
 import io.ktor.client.plugins.websocket.webSocketSession
 import io.ktor.server.engine.EmbeddedServer
+import io.ktor.server.engine.connector
 import io.ktor.server.engine.embeddedServer
 import io.ktor.server.netty.Netty
 import io.ktor.server.netty.NettyApplicationEngine
@@ -32,7 +33,9 @@ import io.ktor.client.plugins.websocket.WebSockets as ClientWebSockets
  *
  * Two things here are Ktor's and not `MeshSeam`'s. A session's outgoing queue has no limit, so a send
  * never waits, and the frames for a stalled member stay in memory. And the server pings: a member that
- * reads nothing never answers, so Ktor ends its session, which is how it is let go.
+ * reads nothing never answers, so Ktor ends its session, which is how it is let go. Netty would also end it
+ * after a write has waited 10 s. That is off here, because other engines have no such limit and the ping is
+ * what kuilt sets up.
  *
  * A member does not stop by leaving its `incoming` alone, since its session goes on reading the socket.
  * So the first member's session with the second runs through a [PausableTcpProxy], and the suite stops that.
@@ -46,7 +49,16 @@ class WebSocketMeshConformanceTest : MeshConformanceSuite() {
 
     @BeforeTest
     fun startServer() {
-        server = embeddedServer(Netty, port = 0, host = LOOPBACK_HOST) {
+        server = embeddedServer(
+            Netty,
+            configure = {
+                connector {
+                    host = LOOPBACK_HOST
+                    port = 0
+                }
+                responseWriteTimeoutSeconds = 0
+            },
+        ) {
             source = KtorConnectionSource(this, PATH, PING_PERIOD)
         }
         server.start(wait = false)
