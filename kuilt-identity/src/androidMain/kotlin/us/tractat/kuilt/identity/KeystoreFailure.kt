@@ -2,7 +2,9 @@ package us.tractat.kuilt.identity
 
 import android.annotation.SuppressLint
 import android.security.KeyStoreException
+import android.security.keystore.BackendBusyException
 import android.security.keystore.KeyPermanentlyInvalidatedException
+import android.security.keystore.UserNotAuthenticatedException
 import java.security.UnrecoverableKeyException
 import kotlin.time.Duration.Companion.hours
 
@@ -104,7 +106,7 @@ internal fun judge(failure: KeystoreFailure, sdkInt: Int): FailureVerdict {
     }
     if (sdkInt < KEYSTORE_EXCEPTION_API) return FailureVerdict.Unknown
     val error = (failure as? KeystoreFailure.Thrown)?.error ?: return FailureVerdict.Unknown
-    val keystore = generateSequence(error) { it.cause }.take(MAX_CAUSE_DEPTH).filterIsInstance<KeyStoreException>().firstOrNull()
+    val keystore = error.causes().filterIsInstance<KeyStoreException>().firstOrNull()
     return when {
         keystore == null && error is UnrecoverableKeyException ->
             FailureVerdict.Replace("the Keystore cannot recover it (UnrecoverableKeyException)")
@@ -115,6 +117,42 @@ internal fun judge(failure: KeystoreFailure, sdkInt: Int): FailureVerdict {
         else -> FailureVerdict.Unknown
     }
 }
+
+/** Whose fault a persona key's failed read is, as far as the Keystore says. */
+internal enum class Blame {
+    /** The key's: its persona is hidden and the others open. */
+    KEY,
+
+    /** The Keystore's own, and it says it will pass: nothing is known of any key. */
+    KEYSTORE,
+
+    /** It does not say. A throwaway key answers instead. */
+    UNSAID,
+}
+
+/**
+ * Whose fault [failure] is for a persona key, which is never replaced (#4462). It is [judge]'s reading of
+ * the same evidence, and two exceptions more, whose documentation calls them temporary on every version:
+ *
+ * - **[Blame.KEY]**, where [judge] would replace a device key: `KeyPermanentlyInvalidatedException` (API
+ *   23); and from API 33, `android.security.KeyStoreException` with `ERROR_KEY_DOES_NOT_EXIST` (6) or
+ *   `ERROR_KEY_CORRUPTED` (7), or an `UnrecoverableKeyException` (API 1) with no such cause.
+ * - **[Blame.KEYSTORE]**: from API 33, a `KeyStoreException` whose `isTransientFailure()` or
+ *   `requiresUserAuthentication()` is true, whatever its code; and on every version
+ *   `BackendBusyException` (API 31) and `UserNotAuthenticatedException` (API 23).
+ * - **[Blame.UNSAID]**: everything else. From API 33 that is every other code, a system error with no
+ *   transient flag (`ERROR_INTERNAL_SYSTEM_ERROR`, 4) and `ERROR_KEYMINT_FAILURE` (10) included. Below it,
+ *   where `KeyStoreException` is not public, it is every other exception. On every version it is a bare
+ *   `NullPointerException`, which a stopped keystore2 throws, and a certificate that did not come back.
+ */
+internal fun blame(failure: KeystoreFailure, sdkInt: Int): Blame = when (judge(failure, sdkInt)) {
+    is FailureVerdict.Replace -> Blame.KEY
+    FailureVerdict.Keep -> Blame.KEYSTORE
+    FailureVerdict.Unknown ->
+        if (failure.cause?.causes().orEmpty().any { it is BackendBusyException || it is UserNotAuthenticatedException }) Blame.KEYSTORE else Blame.UNSAID
+}
+
+private fun Throwable.causes(): Sequence<Throwable> = generateSequence(this) { it.cause }.take(MAX_CAUSE_DEPTH)
 
 /** How far down a cause chain [judge] looks; a chain is two or three links in practice. */
 private const val MAX_CAUSE_DEPTH = 8
