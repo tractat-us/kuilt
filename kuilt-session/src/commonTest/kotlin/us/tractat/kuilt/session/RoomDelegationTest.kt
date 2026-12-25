@@ -25,6 +25,7 @@ import us.tractat.kuilt.identity.DelegationAnswer
 import us.tractat.kuilt.identity.DelegationOutcome
 import us.tractat.kuilt.identity.DelegationRequest
 import us.tractat.kuilt.identity.DeviceKeyStore
+import us.tractat.kuilt.identity.DeviceRank
 import us.tractat.kuilt.identity.Grant
 import us.tractat.kuilt.identity.GrantBasis
 import us.tractat.kuilt.identity.HearOutcome
@@ -691,17 +692,14 @@ class RoomDelegationTest {
     @Test
     fun aListHeardWhileThePolicyDecidesCountsThoughItsPersonWasRefused() = runTest {
         suspend fun TestScope.seated(revoked: Boolean): World {
-            val yes = CompletableDeferred<Unit>()
-            val w = world(refusing = { it.delegation == null && it.displayName == ada.value }) { if (it.delegation != null) yes.await() }
-            w.knock(agentPeer, w.agent, nonce = 1, delegation = w.delegate())
-            assertEquals(listOf<PersonaId?>(w.person.id), w.asked.map { it.delegation?.person }, "rig: the policy is deciding")
+            val h = asking()
+            val w = h.w
             if (revoked) w.person.store.revokeAgent(w.person.id, w.agent.id, w.clock)
             w.host.knock(ada, w.person, nonce = 2, shown = Shown(revocations = w.list()))
             assertEquals(1, w.host.rejectsTo(ada).size, "rig: Ada's device was refused")
             assertNull(w.personas.graph(w.person.id), "rig: and the host holds nobody")
             w.asked.clear()
-            yes.complete(Unit)
-            testScheduler.runCurrent()
+            h.answer(this)
             return w
         }
         val kept = seated(revoked = false)
@@ -714,6 +712,150 @@ class RoomDelegationTest {
             { assertEquals(listOf<PersonaId?>(null), revoked.asked.map { it.delegation?.person }, "the policy is asked again, about the agent alone") },
         )
         listOf(kept, revoked).forEach { it.host.room.leave() }
+    }
+
+    /**
+     * Ada's laptop shows its own list. Neither the agent nor the pinned entry knows the laptop, so the list
+     * counts only with the statements it came with.
+     */
+    @Test
+    fun anEarlyListFromAnotherDeviceOfThePersonCounts() = runTest {
+        val h = asking()
+        val laptop = h.w.laptop()
+        laptop.store.revokeAgent(h.w.person.id, h.w.agent.id, h.w.clock)
+        h.w.host.knock(ada, laptop, nonce = 2, shown = Shown(revocations = h.w.list(laptop)))
+        val kept = h.w.kept()
+        h.answer(this)
+        assertAll(
+            { assertEquals(1, kept, "rig: kept") },
+            { assertEquals(1, h.w.host.rejectsTo(ada).size, "rig: the laptop was refused") },
+            { assertEquals(h.w.agent.id, h.w.host.member(agentPeer)?.persona) },
+            { assertNull(h.w.host.member(agentPeer)?.actingFor) },
+        )
+        h.w.host.room.leave()
+    }
+
+    /** The policy refuses the agent, so its person is never pinned: the list goes, and buys the person nothing. */
+    @Test
+    fun anEarlyListPinsNobodyAndGoesWhenThePolicyRefuses() = runTest {
+        val h = asking(refusing = { true })
+        h.w.host.knock(ada, h.w.person, nonce = 2, shown = Shown(revocations = h.w.list()))
+        val whileDeciding = h.w.kept() to h.w.personas.graph(h.w.person.id)
+        h.answer(this)
+        assertAll(
+            { assertEquals(1 to null, whileDeciding, "kept beside the exchange, and the cache holds nobody for it") },
+            { assertEquals(1, h.w.host.rejectsTo(agentPeer).size, "rig: the agent was refused") },
+            { assertNull(h.w.personas.graph(h.w.person.id)) },
+            { assertEquals(0, h.w.kept(), "gone with the exchange") },
+        )
+        h.w.host.room.leave()
+    }
+
+    /** What is not verifiably the person's own, from the person's own device, is not kept. Each would fill memory or lie. */
+    @Test
+    fun onlyThePersonsOwnListFromTheirOwnDeviceIsKept() = runTest {
+        val h = asking()
+        val bob = persona(51, seed = 5)
+        val bobs = h.w.list(bob)
+        val genuine = h.w.list()
+        val forged = genuine.copyOf().also { it[it.lastIndex] = (it.last() + 1).toByte() }
+        var nonce: Byte = 2
+        suspend fun keptAfter(who: Holder, list: ByteArray): Int {
+            h.w.host.knock(ada, who, nonce++, Shown(revocations = list))
+            return h.w.kept()
+        }
+        val kept = listOf(
+            "Bob's own list, whom nobody awaits" to keptAfter(bob, bobs),
+            "Bob's list, shown by Ada" to keptAfter(h.w.person, bobs),
+            "Ada's list, shown by Bob" to keptAfter(bob, genuine),
+            "Ada's list, its signature changed" to keptAfter(h.w.person, forged),
+            "no list at all" to keptAfter(h.w.person, byteArrayOf(1, 2, 3)),
+            "Ada's own" to keptAfter(h.w.person, genuine),
+        )
+        assertAll(
+            *kept.dropLast(1).map { (what, count) -> { assertEquals(0, count, what) } }.toTypedArray(),
+            { assertEquals(1, kept.last().second, "control: ${kept.last().first}") },
+        )
+        h.answer(this)
+        h.w.host.room.leave()
+    }
+
+    /**
+     * A replayed list counts for its cutoffs alone: its device was refused, so Ada is not heard, and a
+     * delegation until revoked still names nobody. The control is the same list from a device let in.
+     */
+    @Test
+    fun anEarlyListDoesNotMakeItsPersonHeard() = runTest {
+        suspend fun TestScope.longLivedAfter(letIn: Boolean): World {
+            val h = asking()
+            h.w.host.knock(ada, h.w.person, nonce = 2, shown = Shown(revocations = h.w.list()))
+            assertEquals(1, h.w.kept(), "rig: kept")
+            h.answer(this)
+            assertEquals(h.w.person.id, h.w.host.member(agentPeer)?.actingFor, "rig: the person is pinned")
+            if (letIn) h.w.host.knock(ada, h.w.person, nonce = 3, shown = Shown(revocations = h.w.list()))
+            h.w.knock(agentAgain, h.w.agent, nonce = 4, delegation = h.w.delegateUntilRevoked())
+            return h.w
+        }
+        val replayed = longLivedAfter(letIn = false)
+        val heard = longLivedAfter(letIn = true)
+        assertAll(
+            { assertEquals(replayed.agent.id, replayed.host.member(agentAgain)?.persona) },
+            { assertNull(replayed.host.member(agentAgain)?.actingFor) },
+            { assertEquals(heard.person.id, heard.host.member(agentAgain)?.actingFor, "control: heard from her own device since") },
+        )
+        listOf(replayed, heard).forEach { it.host.room.leave() }
+    }
+
+    /**
+     * The agent is pinned and seated while the host is still checking the list. Too late for that seat, and
+     * not lost: the person is held by then, so the list counts at the agent's next knock.
+     */
+    @Test
+    fun aListStillBeingCheckedWhenTheAgentIsSeatedIsNotLost() = runTest {
+        val checked = CompletableDeferred<Unit>()
+        var checks = 0
+        val scheme = FakeKeyScheme(Random(HOST_DEVICE)) { operation ->
+            if (operation is FakeKeyOperation.Verify && "kuilt/revocations" in operation.message.decodeToString()) {
+                checks++
+                checked.await()
+            }
+        }
+        val h = asking(store = fakeKeyStore(HOST_DEVICE, scheme))
+        h.w.person.store.revokeAgent(h.w.person.id, h.w.agent.id, h.w.clock)
+        h.w.host.knock(ada, h.w.person, nonce = 2, shown = Shown(revocations = h.w.list()))
+        h.answer(this)
+        val seated = h.w.host.member(agentPeer)?.actingFor
+        checked.complete(Unit)
+        testScheduler.runCurrent()
+        h.w.knock(agentAgain, h.w.agent, nonce = 3, delegation = h.delegation)
+        assertAll(
+            { assertEquals(1, checks, "rig: the check was held") },
+            { assertEquals(h.w.person.id, seated, "rig: the agent was seated meanwhile") },
+            { assertEquals(h.w.agent.id, h.w.host.member(agentAgain)?.persona) },
+            { assertNull(h.w.host.member(agentAgain)?.actingFor) },
+        )
+        h.w.host.room.leave()
+    }
+
+    /** A host that cannot check a list keeps none, and still decides about the device that showed it. */
+    @Test
+    fun aListTheHostCannotCheckCostsItsDeviceNothing() = runTest {
+        var failed = 0
+        val scheme = FakeKeyScheme(Random(HOST_DEVICE)) { operation ->
+            if (operation is FakeKeyOperation.Verify && "kuilt/revocations" in operation.message.decodeToString()) {
+                failed++
+                error("the provider cannot run")
+            }
+        }
+        val h = asking(store = fakeKeyStore(HOST_DEVICE, scheme), refusing = { false })
+        h.w.host.knock(ada, h.w.person, nonce = 2, shown = Shown(revocations = h.w.list()))
+        assertAll(
+            { assertEquals(1, failed, "rig: the check threw") },
+            { assertEquals(0, h.w.kept()) },
+            { assertEquals(h.w.person.id, h.w.host.member(ada)?.persona, "let in all the same") },
+        )
+        h.answer(this)
+        h.w.host.room.leave()
     }
 
     // ── The pin, and a host that fails ────────────────────────────────────────
@@ -963,7 +1105,41 @@ class RoomDelegationTest {
         suspend fun delegateUntilRevoked(): Delegation = delegation(person, agent, Grant.NO_EXPIRY, clock)
 
         /** Ada's published list, as her device signs it now. */
-        suspend fun list(): ByteArray = person.store.publishRevocations(person.id, person.key, clock).wire
+        suspend fun list(of: Holder = person): ByteArray = of.store.publishRevocations(of.id, of.key, clock).wire
+
+        /** How many early lists the host keeps. */
+        fun kept(): Int = assertIs<SeamRoom>(host.room).earlyRevocations.retained
+
+        /** Ada's second device, which her first one endorsed. */
+        suspend fun laptop(): Holder {
+            val keys = fakeKeyStore(45)
+            val store = PersonaStore.open(InMemoryDurableStore(), keys, keys.keyScheme)
+            val key = keys.newPersonaKey()
+            assertIs<PersonaWrite.Written<*>>(person.store.endorse(person.id, person.key, key.id, key.sealingKey, DeviceRank.Trusted))
+            return Holder(store, assertNotNull(store.adopt(key, assertNotNull(person.store.graph(person.id)))))
+        }
+    }
+
+    /** Ada's agent has knocked on [w] with [delegation], and the host's policy is deciding until [yes]. */
+    private class Asking(val w: World, val delegation: Delegation, private val yes: CompletableDeferred<Unit>) {
+        fun answer(scope: TestScope) {
+            yes.complete(Unit)
+            scope.testScheduler.runCurrent()
+        }
+    }
+
+    /** A host that holds nobody yet, deciding about Ada's agent. Ada's own device is refused, unless [refusing] says otherwise. */
+    private suspend fun TestScope.asking(
+        store: DeviceKeyStore = fakeKeyStore(HOST_DEVICE),
+        refusing: (AdmissionRequest) -> Boolean = { it.displayName == ada.value },
+    ): Asking {
+        val yes = CompletableDeferred<Unit>()
+        val w = world(store = store, refusing = refusing) { if (it.delegation != null) yes.await() }
+        val delegation = w.delegate()
+        w.knock(agentPeer, w.agent, nonce = 1, delegation = delegation)
+        assertEquals(listOf<PersonaId?>(w.person.id), w.asked.map { it.delegation?.person }, "rig: the policy is deciding")
+        assertNull(w.personas.graph(w.person.id), "rig: the host holds nobody")
+        return Asking(w, delegation, yes)
     }
 
     private suspend fun World.knock(
