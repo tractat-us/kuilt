@@ -64,9 +64,9 @@ public sealed interface RelayPolicy {
      * **A neighbour that stops reading can stop this device's relay**, on a fabric whose `sendTo`
      * waits for it. The worker sends to one neighbour at a time, so every later entry waits, and
      * the one being sent is delivered to this device's own app only after that send returns. That
-     * neighbour is then not noticed as silent either, and once 256 more frames have arrived no
-     * heartbeat is answered, so the other neighbours give this device up (#4477). kuilt sets no time
-     * limit on a `sendTo` over TCP, WebSocket or its own TLS sockets, or in memory.
+     * neighbour is still noticed as silent, and the other neighbours' heartbeats are still answered,
+     * but the relay does not start again until the send returns (#4482). kuilt sets no time limit on
+     * a `sendTo` over TCP, WebSocket or its own TLS sockets, or in memory.
      *
      * **Memory.** One counter is kept for each author, for at least [forgetAfter] after it last
      * rose. At [maxAuthors] a new author is refused, so a stranger's invented keys can keep
