@@ -7,6 +7,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -80,15 +81,42 @@ class LeaveAlwaysFinishesTest {
 
         leaving.cancel()
         withTimeoutOrNull(WAIT) { leaving.join() }
+        val ended = leaving.isCompleted
+        letParkedGoodbyesGo()
 
         assertAll(
             { assertEquals(1, parked, "rig: the goodbye was parked when the leave was cancelled") },
             { assertTrue(listedWhileParked, "rig: the room had not ended by then") },
-            { assertTrue(leaving.isCompleted, "the cancelled leave ends") },
+            { assertTrue(ended, "the cancelled leave ends") },
             { assertFalse(returned, "and tells its caller of the cancellation rather than returning") },
             { assertEquals(emptySet(), room.roster.value, "the room that left lists nobody") },
             { assertTrue(readerCompleted, "its member readers complete") },
             { assertIs<SeamState.Torn>(channel.state.value, "and its channel is closed") },
+        )
+    }
+
+    @Test
+    fun `a leave cancelled while its channel is closing still closes it`(): TestResult = rig {
+        val room = join()
+        val closeGate = CompletableDeferred<Unit>()
+        var closing = false
+        onChannelClose = {
+            closing = true
+            closeGate.await()
+        }
+        val leaving = launch { room.leave() }
+        runCurrent()
+        val cancelledMidClose = closing && leaving.isActive
+
+        leaving.cancel()
+        runCurrent()
+        closeGate.complete(Unit)
+        leaving.join()
+
+        assertAll(
+            { assertTrue(cancelledMidClose, "rig: the channel was closing when the leave was cancelled") },
+            { assertIs<SeamState.Torn>(channel.state.value, "the channel is closed") },
+            { assertTrue(leaving.isCancelled, "and the caller is told of the cancellation") },
         )
     }
 
@@ -100,13 +128,18 @@ class LeaveAlwaysFinishesTest {
         runCurrent()
         val full = filling.isActive
 
-        val returned = withTimeoutOrNull(WAIT) { room.leave() } != null
+        val leaving = launch { room.leave() }
+        delay(WAIT)
+        val returned = leaving.isCompleted
+        val channelState = channel.state.value
+        // A leave cannot be cancelled, so one that is still stuck is let go this way, to fail and not hang.
+        channel.close()
 
         assertAll(
             { assertTrue(full && sendsStalled > 0, "rig: the link is stalled and everything ahead of it full") },
             { assertTrue(returned, "the leave returns") },
             { assertEquals(emptySet(), room.roster.value, "the room lists nobody") },
-            { assertIs<SeamState.Torn>(channel.state.value, "and its channel is closed") },
+            { assertIs<SeamState.Torn>(channelState, "and its channel is closed") },
         )
     }
 
@@ -125,7 +158,7 @@ class LeaveAlwaysFinishesTest {
         val secondWaited = second.isActive
         val stateWhileParked = channel.state.value
 
-        goodbyeGate.complete(Unit)
+        letParkedGoodbyesGo()
         first.join()
         second.join()
 
@@ -155,6 +188,7 @@ class LeaveAlwaysFinishesTest {
         runCurrent()
         tableHost.broadcast(byteArrayOf(7))
         runCurrent()
+        letParkedGoodbyesGo()
 
         assertAll(
             { assertTrue(channel !== firstChannel, "the rejoin is on a channel of its own") },
@@ -170,16 +204,13 @@ class LeaveAlwaysFinishesTest {
     fun `a leave made from inside the room's own close does not wait for it`(): TestResult = rig {
         val room = join()
         var innerReturned = false
-        onChannelClose = {
-            room.leave()
-            innerReturned = true
-        }
+        onChannelClose = { innerReturned = withTimeoutOrNull(WAIT) { room.leave() } != null }
 
-        val returned = withTimeoutOrNull(WAIT) { room.leave() } != null
+        room.leave()
 
         assertAll(
             { assertTrue(innerReturned, "the inner leave returned") },
-            { assertTrue(returned, "and so did the one that ended the room") },
+            { assertIs<SeamState.Torn>(channel.state.value, "and the outer one closed the channel") },
         )
     }
 
@@ -213,7 +244,12 @@ class LeaveAlwaysFinishesTest {
         var parkGoodbyes = false
         var goodbyesParked = 0
             private set
-        val goodbyeGate = CompletableDeferred<Unit>()
+        private val goodbyeGate = CompletableDeferred<Unit>()
+
+        /** Also how a leave still stuck at the end of a test is let go, since it cannot be cancelled. */
+        fun letParkedGoodbyesGo() {
+            goodbyeGate.complete(Unit)
+        }
 
         /** While set, the device's link takes no frame: each send waits for good, or until the link closes. */
         var linkStalled = false
