@@ -9,6 +9,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withTimeoutOrNull
 import us.tractat.kuilt.core.InMemoryTag
 import us.tractat.kuilt.core.Pattern
 import us.tractat.kuilt.identity.RevocationList
@@ -24,6 +25,7 @@ import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
 
 /**
@@ -52,7 +54,10 @@ class NwRoomLeaveTest {
 
             joiner.leave()
 
-            assertEquals(LeaveReason.Normal, left.await().reason)
+            // On the virtual clock. A host that is not told holds the seat, and says nothing for longer than this.
+            val heard = withTimeoutOrNull(5.seconds) { left.await() }
+            left.cancel()
+            assertEquals(LeaveReason.Normal, heard?.reason, "the host never heard the room leave")
             host.leave()
         }
 
