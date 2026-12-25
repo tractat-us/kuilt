@@ -74,8 +74,9 @@ turn the device into a stranger.
 **A persona key has a third answer.** A persona key cannot be made again, so a
 damaged one is never replaced: its persona is hidden, and the others open. But
 when the store itself fails, no persona is to blame. A disk that turned
-read-only, a lock file or key folder the app may not open, and a browser
-database that will not open are all of this kind. Then `PersonaStore.open`
+read-only, a lock file or key folder the app may not open, an iPhone not yet
+unlocked since it restarted, and a browser database that will not open are all
+of this kind. Then `PersonaStore.open`
 throws `PersonaKeyStoreUnavailableException`, and no persona is hidden. Do not
 count that launch as one with a hidden persona, and do not make a new persona
 because of it. Try again later, or tell the person their storage is not

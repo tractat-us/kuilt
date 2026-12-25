@@ -92,7 +92,9 @@ private val logger = KotlinLogging.logger("us.tractat.kuilt.identity.FileDeviceK
  *
  * A failure of the store rather than of one file throws [PersonaKeyStoreUnavailableException], with the
  * `IOException` as its cause: a handle's lock file that cannot be opened or locked (storage remounted
- * read-only, a wrong owner), or a directory that cannot be listed, cannot be searched, or is gone.
+ * read-only, a wrong owner), or a directory that cannot be listed, cannot be searched, or has gone
+ * since this store was built. Building a store creates a missing directory, so a new store over one
+ * that is gone starts empty instead of failing.
  *
  * `signNext` holds the handle's lock: a mutex shared by every store over this directory in this
  * process, then a [FileChannel.lock] on `persona-<handle>.lock` across processes. Two stores, or two

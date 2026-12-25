@@ -1919,7 +1919,7 @@ public class PersonaStore private constructor(
          * as a former key otherwise. Either way it is no longer pending, and its head is merged.
          *
          * A current key whose record threw on read is never replaced here: a store that could not
-         * read it just now (a locked Keychain) would otherwise demote a good key for good. Such a
+         * read it just now (an Android Keystore fault that will pass) would otherwise demote a good key for good. Such a
          * found key is kept as a former one, and [PersonaStore.adopt] makes it current if the app asks.
          */
         private suspend fun claim(entry: Entry, key: PersonaDeviceKey, head: PersonaScopedStatement) {

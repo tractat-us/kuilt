@@ -82,7 +82,9 @@ import platform.posix.write
  *
  * A failure of the store rather than of one file throws [PersonaKeyStoreUnavailableException] naming the
  * `errno`: a persona lock file that cannot be opened or locked, or a directory that cannot be listed,
- * cannot be searched, or is gone. The device key's own calls keep [IllegalStateException] for theirs.
+ * cannot be searched, or has gone since this medium was built. Building one creates a missing directory,
+ * so a new store over one that is gone starts empty instead of failing. The device key's own calls keep
+ * [IllegalStateException] for theirs.
  */
 internal class FileKeyMedium(directory: String) : KeyMedium {
     /** The directory, created with any missing ancestors, and resolved through any symbolic links. */
