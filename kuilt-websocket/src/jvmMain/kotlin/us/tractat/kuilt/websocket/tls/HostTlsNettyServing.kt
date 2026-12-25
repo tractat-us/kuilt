@@ -22,25 +22,35 @@ import java.util.concurrent.atomic.AtomicReference
  * returns is turned into a TLS context once and reused until it returns another; a connection
  * whose call throws is closed.
  *
- * **It sets two engine-wide options, so call it once per engine.** Ktor builds the connector's TLS
- * context once, at start, and a Netty `channelPipelineConfig` hook is the only place to swap it per
- * connection, so this replaces that hook (running any hook set before it afterwards). That hook
- * runs for every connection, so every HTTPS connector on the engine presents [identity]. And it
- * turns HTTP/2 off: with HTTP/2 on, Ktor runs the hook only once the TLS handshake has finished,
- * too late to choose the leaf. A WebSocket upgrades over HTTP/1.1 either way. Set neither option
- * after calling it; a connection that finds its handshake already done is closed, saying why.
+ * **Set `enableHttp2 = false` on the engine before calling it.** Ktor turns HTTP/2 on by default,
+ * and then runs the hook this relies on only once the TLS handshake has finished, too late to
+ * choose the leaf. Turning it off is an engine-wide change, so it is left to the caller: this
+ * throws while HTTP/2 is on, even if a later line would have turned it off. A WebSocket upgrades
+ * over HTTP/1.1 either way. Ktor reads the option when the engine starts, so turning HTTP/2 back on
+ * after the call is caught later: each connection is closed after its handshake, before any request
+ * is served, and the server's log says why.
+ *
+ * **Call it once per engine.** Ktor builds the connector's TLS context once, at start, and the
+ * engine's `channelPipelineConfig` hook is the only place to swap it per connection, so this
+ * replaces that hook, running any hook set before it afterwards. The hook runs for every
+ * connection, so every HTTPS connector on the engine presents [identity]. Do not assign the hook
+ * after calling this: that drops the swap, and the server presents its first leaf until it restarts.
  *
  * @param host the address to bind, such as `127.0.0.1` for this device only.
  * @param port the port to bind; `0` picks a free one, which `resolvedConnectors()` reports.
+ * @throws IllegalStateException when the engine has HTTP/2 on; the engine is left as it was.
  */
 public fun NettyApplicationEngine.Configuration.renewableHostTlsConnector(
     identity: () -> HostTlsIdentity,
     host: String,
     port: Int,
 ) {
+    check(!enableHttp2) {
+        "renewableHostTlsConnector cannot choose a connection's leaf with HTTP/2 on: " +
+            "set enableHttp2 = false on the engine before calling it"
+    }
     val contexts = ServedContexts()
     hostTlsConnector(identity(), host, port)
-    enableHttp2 = false
     val before = channelPipelineConfig
     channelPipelineConfig = {
         presentCurrent(contexts.forIdentity(identity()))
