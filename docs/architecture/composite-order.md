@@ -51,6 +51,9 @@ A broadcast cancelled before any ply took it leaves the same hole for everyone. 
 is thrown away when it does arrive, and so is a first frame overtaken by one. A device that comes back under
 its old id counts from 0 again, and is taken for an echo of itself: nobody hears it until it passes its old count.
 
+A `sendTo` cannot use a link until the peer has said on it who it is, which takes one trip. Until then it goes on the
+other plies alone. If those are slow, 17 broadcasts can overtake it, and it is lost.
+
 ### What a ply must do
 
 - **End a link it cannot write to, in bounded time.** The composite has no timer. A frame that is on a stalled link

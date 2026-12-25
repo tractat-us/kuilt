@@ -1424,6 +1424,7 @@ internal class CompositeSeam(
     /**
      * Every link that reaches [peer], over all live, non-torn plies. Call under [lock]. A ply can hold two for a while,
      * when the peer has dialled in again and its old connection is not yet gone.
+     * A link on which the peer has not said yet who it is does not count: it could be anyone's.
      *
      * Reads the plies' **live** `state`/`peers` on purpose, where [publishPeers] must not — see that
      * method's last section for why a per-call resolution is its own backstop and a published derived

@@ -138,9 +138,9 @@ class CompositeSeamConcurrencyTest {
     }
 
     /**
-     * Calls that overlap on real threads, `broadcast` and `sendTo` mixed, take one order, and every link carries it (#4518). If a frame took its number
-     * and its places in the queues in two steps, two calls could swap on one link, and the peer would hear them swapped
-     * or skip one.
+     * Calls that overlap on real threads, `broadcast` and `sendTo` mixed, take one order, and every link carries it
+     * (#4518). If a frame took its number and its places in the queues in two steps, two calls could swap on one link,
+     * and the peer would hear them swapped or skip one.
      */
     @Test
     fun overlappingCallsGoOutInOneOrderOnEveryLink() = runConcurrencyStress { stage ->
@@ -226,6 +226,8 @@ class CompositeSeamConcurrencyTest {
             host.peers.first { it.size == 2 }
             // Both plies must list the joiner before the first frame, or one of them rightly misses it.
             plies.forEach { ply -> ply.woven.peers.first { it.size == 2 } }
+            // And the host must have heard on both who the joiner is, or a sendTo rightly goes on one alone.
+            while ((host as CompositeSeam).peersStrandOrNull()?.idMap?.size != plies.size) yield()
         }
 
         suspend fun close() {
