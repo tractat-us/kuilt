@@ -16,6 +16,7 @@ import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Principal
 import us.tractat.kuilt.core.withPrincipal
@@ -30,6 +31,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.ZERO
+import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
@@ -165,7 +167,7 @@ class MeshSeamStallTest {
     @Test
     fun aCancelledBroadcastWhoseWriteCannotBeWithdrawnEndsAtTheLimit(): TestResult = test {
         val rig = rig()
-        rig.a.onSend = { withContext(NonCancellable) { rig.a.aborted.await() } }
+        rig.a.onSend = { withContext(NonCancellable) { rig.a.untilAborted() } }
         val sending = launch { rig.mesh.broadcast(frame(1)) }
         runCurrent()
         sending.cancel()
@@ -185,8 +187,8 @@ class MeshSeamStallTest {
     @Test
     fun aStalledSendEndsAtTheLimitAfterTheSeamHasClosed(): TestResult = test {
         val rig = rig()
-        rig.a.onSend = { withContext(NonCancellable) { rig.a.aborted.await() } }
-        rig.a.onClose = { rig.a.aborted.await() }
+        rig.a.onSend = { withContext(NonCancellable) { rig.a.untilAborted() } }
+        rig.a.onClose = { rig.a.untilAborted() }
         val sending = launch { rig.mesh.broadcast(frame(1)) }
         runCurrent()
         val closing = launch { rig.mesh.close() }
@@ -248,12 +250,17 @@ class MeshSeamStallTest {
         var onSend: suspend () -> Unit = {}
         var onClose: suspend () -> Unit = {}
         val sent = mutableListOf<Int>()
-        val aborted = CompletableDeferred<Unit>()
+        private val aborted = CompletableDeferred<Unit>()
         var attempts = 0
         var aborts = 0
         var closes = 0
         var mostAtOnce = 0
         private var now = 0
+
+        /** Gives up in the end, so a mesh that never aborts fails its test and does not hang the run. */
+        suspend fun untilAborted() {
+            withTimeoutOrNull(1.hours) { aborted.await() }
+        }
 
         override suspend fun send(frame: ByteArray) {
             if (!recording) return delegate.send(frame)
