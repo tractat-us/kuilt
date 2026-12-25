@@ -16,6 +16,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.yield
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.cbor.Cbor
+import us.tractat.kuilt.core.BoundedCbor
 import us.tractat.kuilt.core.NamedMux
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.PumpVerdict
@@ -1484,7 +1485,7 @@ public class HeddleNode internal constructor(
         scope.launch {
             demandSeam.incoming.collect { swatch ->
                 val update = runCatchingCancellable {
-                    Cbor.decodeFromByteArray(demandSerializer, swatch.toByteArray())
+                    BoundedCbor(Cbor).decodeFromByteArray(demandSerializer, swatch.toByteArray())
                 }.getOrNull() ?: return@collect
                 lock.withLock { demandTracker.received(update) }
             }

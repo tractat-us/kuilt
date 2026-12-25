@@ -6,6 +6,7 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.cbor.Cbor
 import kotlinx.serialization.decodeFromByteArray
 import kotlinx.serialization.encodeToByteArray
+import us.tractat.kuilt.core.BoundedCbor
 import us.tractat.kuilt.core.runCatchingCancellable
 import us.tractat.kuilt.session.RoomFramePrefix
 
@@ -64,7 +65,7 @@ public sealed interface LobbyMessage {
         public val PREFIX_BYTE: Byte = RoomFramePrefix.Lobby.byte
 
         @OptIn(ExperimentalSerializationApi::class)
-        private val cbor = Cbor { ignoreUnknownKeys = true }
+        private val cbor = BoundedCbor(Cbor { ignoreUnknownKeys = true })
 
         /** Encode a [LobbyMessage] to bytes with the [PREFIX_BYTE] framing prefix. */
         @OptIn(ExperimentalSerializationApi::class)

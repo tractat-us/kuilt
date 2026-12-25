@@ -18,6 +18,7 @@ import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.cbor.Cbor
 import kotlinx.serialization.serializer
+import us.tractat.kuilt.core.BoundedCbor
 import us.tractat.kuilt.core.MuxSeam
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Seam
@@ -174,7 +175,7 @@ public class BobbinExchange(
         scope.launch {
             fetchSeam.incoming.collect { swatch ->
                 val msg = runCatchingCancellable {
-                    swatch.decode(Cbor, serializer<FetchMessage>())
+                    swatch.decode(BoundedCbor(Cbor), serializer<FetchMessage>())
                 }.getOrNull() ?: return@collect
                 when (msg) {
                     is FetchMessage.Request -> serveRequest(msg.hash, swatch.sender ?: return@collect)

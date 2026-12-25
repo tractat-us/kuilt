@@ -77,6 +77,9 @@ class CoreSamplesRunTest {
     fun discoveryRosterSourceFailureHolds(): TestResult = sampleDiscoveryRosterSourceFailure()
 
     @Test
+    fun boundedCborHolds() = sampleBoundedCbor()
+
+    @Test
     fun pumpInHolds(): TestResult = samplePumpIn()
 
     @Test

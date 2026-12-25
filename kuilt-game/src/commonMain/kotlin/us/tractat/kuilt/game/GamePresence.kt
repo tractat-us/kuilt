@@ -18,6 +18,7 @@ import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.cbor.Cbor
 import kotlinx.serialization.decodeFromByteArray
 import kotlinx.serialization.encodeToByteArray
+import us.tractat.kuilt.core.BoundedCbor
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.crdt.EphemeralEntry
 import us.tractat.kuilt.crdt.EphemeralMap
@@ -377,7 +378,7 @@ public class GamePresence(
             ?.value
             ?.removeSuffix(SPECTATORS_CLOSED_SUFFIX)
             ?.removePrefix(ADMISSION_CLOSED_PREFIX)
-            ?.let { hex -> Cbor.decodeFromByteArray(VOTER_LIST_SERIALIZER, hex.hexToByteArray()) }
+            ?.let { hex -> BoundedCbor(Cbor).decodeFromByteArray(VOTER_LIST_SERIALIZER, hex.hexToByteArray()) }
             ?.map { NodeId(it) }
             ?.toSet()
 

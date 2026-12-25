@@ -7,6 +7,7 @@ import kotlinx.serialization.Transient
 import kotlinx.serialization.cbor.Cbor
 import kotlinx.serialization.decodeFromByteArray
 import kotlinx.serialization.encodeToByteArray
+import us.tractat.kuilt.core.BoundedCbor
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.runCatchingCancellable
 import us.tractat.kuilt.identity.DeviceProofGate
@@ -728,10 +729,12 @@ public sealed interface AdmitMessage {
          * has an encoding vector.
          */
         @OptIn(ExperimentalSerializationApi::class)
-        private val cbor = Cbor {
-            ignoreUnknownKeys = true
-            alwaysUseByteString = true
-        }
+        private val cbor = BoundedCbor(
+            Cbor {
+                ignoreUnknownKeys = true
+                alwaysUseByteString = true
+            },
+        )
 
         /** Encode an [AdmitMessage] to bytes with the [PREFIX_BYTE] framing prefix. */
         @OptIn(ExperimentalSerializationApi::class)

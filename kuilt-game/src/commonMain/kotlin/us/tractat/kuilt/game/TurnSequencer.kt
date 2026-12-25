@@ -7,11 +7,12 @@ import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.serialization.BinaryFormat
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.cbor.Cbor
+import us.tractat.kuilt.core.BoundedCbor
 import us.tractat.kuilt.raft.Committed
 import us.tractat.kuilt.raft.LeadershipLostException
 import us.tractat.kuilt.raft.RaftNode
 
-private val DEFAULT_FORMAT: BinaryFormat = Cbor
+private val DEFAULT_FORMAT: BinaryFormat = BoundedCbor(Cbor)
 
 /**
  * A game-developer-friendly facade over [RaftNode].

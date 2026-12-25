@@ -25,6 +25,7 @@ import kotlinx.serialization.cbor.Cbor
 import kotlinx.serialization.decodeFromByteArray
 import kotlinx.serialization.encodeToByteArray
 import kotlinx.serialization.serializer
+import us.tractat.kuilt.core.BoundedCbor
 import us.tractat.kuilt.core.CloseReason
 import us.tractat.kuilt.core.FlushOutcome
 import us.tractat.kuilt.core.MuxSeam
@@ -627,7 +628,7 @@ public class WarpNode(
         ownScope.launch {
             capabilitySeam.incoming.collect { swatch ->
                 val update = runCatchingCancellable {
-                    Cbor.decodeFromByteArray(capabilitySerializer, swatch.toByteArray())
+                    BoundedCbor(Cbor).decodeFromByteArray(capabilitySerializer, swatch.toByteArray())
                 }.getOrNull() ?: return@collect
                 lock.withLock { capabilityTracker.received(update) }
                 claimOwned(queueQuilter.current.keys, CoordinationKind.Free)

@@ -36,7 +36,13 @@ class DealSessionCardIndexTest {
     @Test
     fun maximumIndexDoesNotGrowDeckOrStopDelivery() = rejectsIndex(Int.MAX_VALUE)
 
-    private fun rejectsIndex(index: Int, initialCards: Int = 0) = runTest {
+    /** An array that states 2^31 - 1 items makes a list builder ask for all of them, and an `Error` would escape the pump. */
+    @Test
+    fun aCiphertextClaimingTwoBillionBytesDoesNotStopDelivery() = rejects(frame(0).claimingTwoBillion(), "a false length")
+
+    private fun rejectsIndex(index: Int, initialCards: Int = 0) = rejects(frame(index), "index $index", initialCards)
+
+    private fun rejects(refused: ByteArray, what: String, initialCards: Int = 0) = runTest {
         val failures = mutableListOf<Throwable>()
         val scope = CoroutineScope(coroutineContext + CoroutineExceptionHandler { _, failure -> failures.add(failure) })
         val seam = FakeSeam(alice, setOf(alice, bob))
@@ -48,12 +54,12 @@ class DealSessionCardIndexTest {
             assertEquals(initialCards, session.state.value.cards.size, "fixture must populate the deck")
             val before = session.state.value
 
-            seam.deliver(bob, frame(index))
+            seam.deliver(bob, refused)
             runCurrent()
             assertAll(
-                { assertEquals(before, session.state.value, "invalid index $index must not grow or change the deck") },
-                { assertTrue(failures.isEmpty(), "invalid index $index escaped the pump: $failures") },
-                { assertTrue(session.incomingJobForTest.isActive, "invalid index $index stopped delivery") },
+                { assertEquals(before, session.state.value, "$what must not grow or change the deck") },
+                { assertTrue(failures.isEmpty(), "$what escaped the pump: $failures") },
+                { assertTrue(session.incomingJobForTest.isActive, "$what stopped delivery") },
             )
 
             seam.deliver(bob, frame(initialCards))
@@ -65,6 +71,12 @@ class DealSessionCardIndexTest {
         } finally {
             session.close()
         }
+    }
+
+    /** This frame cut at the first byte array it holds, which now states 2^31 - 1 items. */
+    private fun ByteArray.claimingTwoBillion(): ByteArray {
+        val start = (0..size - 3).first { this[it] == 0x9F.toByte() && this[it + 1] == 1.toByte() && this[it + 2] == (-1).toByte() }
+        return copyOfRange(0, start) + byteArrayOf(0x9A.toByte(), 0x7F, -1, -1, -1)
     }
 
     private fun frame(index: Int): ByteArray = Cbor.encodeToByteArray(

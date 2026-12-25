@@ -21,6 +21,7 @@ import kotlinx.coroutines.launch
 import kotlinx.serialization.BinaryFormat
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.cbor.Cbor
+import us.tractat.kuilt.core.BoundedCbor
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.ScopedCloseable
@@ -319,11 +320,12 @@ public class Quilter<S : Quilted<S>>(
     private val clock: MonotonicMillis = MonotonicMillis.System,
     /**
      * Binary format used to encode and decode [QuiltMessage] frames.
-     * Defaults to plain [Cbor]. Override in tests or for CRDTs whose serializer
+     * Defaults to [Cbor] behind [BoundedCbor], which refuses a peer's false lengths: wrap
+     * a CBOR format of your own the same way. Override in tests or for CRDTs whose serializer
      * requires a custom [kotlinx.serialization.modules.SerializersModule]
      * (e.g. [us.tractat.kuilt.crdt.Rga] with a generic value type).
      */
-    private val binaryFormat: BinaryFormat = Cbor,
+    private val binaryFormat: BinaryFormat = BoundedCbor(Cbor),
     /**
      * Narrows the peers this replica pushes deltas *to* and GCs *against*, out of the
      * full membership. The default — identity, i.e. all of `knownPeers` — preserves
@@ -2669,7 +2671,7 @@ public fun <S : Quilted<S>> Quilter(
     replica: ReplicaId = ReplicaId(seam.selfId.value),
     config: QuilterConfig = QuilterConfig(),
     clock: MonotonicMillis = MonotonicMillis.System,
-    binaryFormat: BinaryFormat = Cbor,
+    binaryFormat: BinaryFormat = BoundedCbor(Cbor),
     deltaTargets: (Set<PeerId>) -> Set<PeerId> = { it },
     random: Random = Random.Default,
 ): Quilter<S> = Quilter(
