@@ -23,6 +23,8 @@ kotlin {
         // `ListAppender` to the pool's logger and asserts on what it emitted.
         jvmTest.dependencies {
             implementation(libs.logback)
+            // FairSharePoolLincheckTest: Lincheck model-checks the pool's grant/cancel interleavings (#3995).
+            implementation(libs.lincheck)
         }
         // The SLF4J backend kotlin-logging needs on the Android unit-test variant.
         androidUnitTest.dependencies {
@@ -51,3 +53,22 @@ tasks.withType<AbstractTestTask>().configureEach {
         filter.excludeTestsMatching("*ConcurrencyTest.*")
     }
 }
+
+// ── FairSharePoolLincheckTest runs in a task of its own, with no Kover agent (#3995) ───────────
+//
+// Under the Kover agent `jvmTest` attaches, Lincheck sees no method boundaries in the instrumented
+// classes: it cannot run the engine as one step, takes the engine's loops for a livelock while the
+// pool's lock is held, and reports every run as hung. A `Test` task registered here gets no agent.
+// `check` runs it, so CI's `build` does too.
+val lincheckClass = "us.tractat.kuilt.heddle.FairSharePoolLincheckTest"
+val jvmTestTask = tasks.named<Test>("jvmTest") {
+    filter.excludeTestsMatching(lincheckClass)
+}
+val fairSharePoolLincheck = tasks.register<Test>("fairSharePoolLincheck") {
+    description = "Model-checks FairSharePool's grant/cancel interleavings with Lincheck, without the Kover agent (#3995)."
+    group = "verification"
+    testClassesDirs = jvmTestTask.get().testClassesDirs
+    classpath = jvmTestTask.get().classpath
+    filter.includeTestsMatching(lincheckClass)
+}
+tasks.named("check") { dependsOn(fairSharePoolLincheck) }
