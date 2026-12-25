@@ -4583,9 +4583,10 @@ internal class SeamRoom(
     private suspend fun rememberAdmitted(joinerPeerId: PeerId, standing: PersonaStanding) {
         if (standing !is PersonaStanding.Proven) return
         rememberPersona(joinerPeerId, standing.claim, admitted = true)
-        // The persona has an entry now, so the list a first visit brought has somewhere to go.
-        standing.unheard?.let { hear(joinerPeerId, it, standing.claim) }
         standing.delegation?.let { rememberPerson(joinerPeerId, it) }
+        // The persona, and the person it acts for, have entries now, so a list a first visit brought has
+        // somewhere to go.
+        standing.unheard?.let { hear(joinerPeerId, it, standing.claim) }
     }
 
     /**
