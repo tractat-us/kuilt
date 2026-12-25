@@ -71,10 +71,10 @@ class HostStatementJudgeTest {
         hear(host.entry(2, "ann"))
         hear(host.entry(3, "bob"))
         judge.saidHello(hello(2))
-        val verdicts = welcomed(host.welcome(hello(2), own = 1, admitted = 2, LiveAdmission(2, 0)))
+        val verdicts = welcomed(host.welcome(hello(2), own = 1, admitted = 3, LiveAdmission(3, 0)))
         assertAll(
-            { assertEquals(1, verdicts.size, "$verdicts") },
-            { assertEquals(mapOf("ann" to Shown(2), "bob" to Shown(3)), room.members, "bob is past the count, so the list says nothing of bob") },
+            { assertEquals(listOf<HostVerdict>(HostVerdict.Dropped(PeerId("ann"), 2, LeaveReason.Unobserved)), verdicts.drop(1)) },
+            { assertEquals(mapOf("bob" to Shown(3)), room.members) },
         )
     }
 
@@ -178,11 +178,13 @@ class HostStatementJudgeTest {
 
     @Test
     fun noHoldNoReturnADepartureHeardBeforeTheWelcomeIsJudgedAfterIt() = runTest {
-        // The Welcome was made while Ann was here, and Ann's departure overtook it.
-        judge.saidHello(hello(1))
-        val left = hear(host.notice(1, "ann", 1, News.Left))
-        val welcome = welcomed(host.welcome(hello(1), own = 2, admitted = 2, LiveAdmission(1, 0)))
-        hear(host.entry(1, "ann")).assertRefused()
+        // The Welcome was made while Ann was here, and Ann's departure overtook it. Judged when it came, the
+        // departure would be undone by the list.
+        join(own = 1, admitted = 1)
+        judge.saidHello(hello(2))
+        val left = hear(host.notice(2, "ann", 1, News.Left))
+        val welcome = welcomed(host.welcome(hello(2), own = 1, admitted = 2, LiveAdmission(2, 0)))
+        hear(host.entry(2, "ann")).assertRefused()
         assertAll(
             { assertEquals(listOf<HostVerdict>(HostVerdict.Held), left) },
             { assertEquals(HostVerdict.Noted, welcome.last()) },
@@ -433,12 +435,29 @@ class HostStatementJudgeTest {
     }
 
     @Test
+    fun theLastOneCountedByTheWelcomeWasHereBefore() = runTest {
+        // This member is back in an earlier seat, so the count is somebody else's admission.
+        join(own = 1, admitted = 2, LiveAdmission(2, 0))
+        assertEquals(false, assertIs<HostVerdict.Added>(hear(host.entry(2, "ann")).single()).joinedAfter)
+    }
+
+    // An honest host makes no Welcome with a lower count than what this member heard before its Hello, so
+    // the walks never come to the next two. The judge keeps to rule 5 all the same.
+
+    @Test
+    fun aWelcomeSaysNothingOfAMemberPastItsCount() = runTest {
+        join(own = 1, admitted = 1)
+        hear(host.entry(2, "ann"))
+        join(own = 1, admitted = 1, helloNumber = 2)
+        assertEquals(mapOf("ann" to Shown(2)), room.members)
+    }
+
+    @Test
     fun aWelcomeOlderThanWhatWasHeardDoesNotLowerTheCount() = runTest {
         join(own = 1, admitted = 1)
         val ann = host.entry(2, "ann")
         hear(ann)
         hear(host.notice(2, "ann", 1, News.Left))
-        // Made before Ann joined, by a host that answered late.
         join(own = 1, admitted = 1, helloNumber = 2)
         hear(ann).assertRefused()
     }
