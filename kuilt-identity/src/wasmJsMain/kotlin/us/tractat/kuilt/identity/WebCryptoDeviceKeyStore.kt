@@ -101,7 +101,9 @@ private val logger = KotlinLogging.logger("us.tractat.kuilt.identity.WebCryptoDe
  * pair of key pairs, whose signing key fails the self-test, or that the browser cannot deserialize,
  * makes [personaKey] throw [IllegalStateException] and stays as it is, since a persona key cannot be
  * made again. [PersonaDeviceKey.lastSigned] and [PersonaDeviceKey.signNext] throw the same for a
- * record that does not deserialize. [forget] erases
+ * record that does not deserialize. A database that does not open, a listing that fails and a handle's
+ * Web Lock the browser refuses say nothing about one key, and throw
+ * [PersonaKeyStoreUnavailableException] (#4411). [forget] erases
  * every persona record with the device key and the grants; [forgetPersonaKey] erases one.
  *
  * ## Changing the record means changing the version
@@ -205,8 +207,8 @@ internal class WebCryptoDeviceKeyStore(
             "kuilt-identity: WebCrypto made a P-256 sealing key whose public half is not a P-256 point",
         )
         val handle = PersonaKeyHandle.random()
-        idbCall<Unit>("keeping a new persona key") { onSuccess, onError ->
-            idbAddValue(database, recordKey(handle), newPersonaRecord(signing, sealing), { onSuccess(Unit) }, onError)
+        personaCall<Unit>("keeping a new persona key") { onSuccess, onNoDatabase, onError ->
+            idbAddValue(database, recordKey(handle), newPersonaRecord(signing, sealing), { onSuccess(Unit) }, onNoDatabase, onError)
         }
         return WebCryptoPersonaKey(handle, WebCryptoDeviceKey(id, privateKeyOf(signing)), PersonaSealingKey(sealingPoint))
     }
@@ -228,9 +230,7 @@ internal class WebCryptoDeviceKeyStore(
     }
 
     override suspend fun personaKeyHandles(): List<PersonaKeyHandle> {
-        val keys = idbCall<String>("listing the persona keys") { onSuccess, onError ->
-            idbKeysWithPrefix(database, PERSONA_KEY_PREFIX, onSuccess, onError)
-        }
+        val keys = listPersonaRecords("listing the persona keys")
         return keys.split('\n').filter { it.isNotEmpty() }.mapNotNull { key ->
             val value = key.removePrefix(PERSONA_KEY_PREFIX)
             if (HANDLE.matches(value)) {
@@ -247,8 +247,8 @@ internal class WebCryptoDeviceKeyStore(
      * gone when it comes to write its head, and throws rather than writing it back.
      */
     override suspend fun forgetPersonaKey(handle: PersonaKeyHandle) {
-        idbCall<Unit>("forgetting persona key ${handle.value}") { onSuccess, onError ->
-            idbDeleteStrictly(database, recordKey(handle), { onSuccess(Unit) }, onError)
+        personaCall<Unit>("forgetting persona key ${handle.value}") { onSuccess, onNoDatabase, onError ->
+            idbDeleteStrictly(database, recordKey(handle), { onSuccess(Unit) }, onNoDatabase, onError)
         }
     }
 
@@ -259,18 +259,23 @@ internal class WebCryptoDeviceKeyStore(
      * finds its record gone when it comes to write its head, and throws.
      */
     private suspend fun forgetEveryPersonaKey(keep: Set<PersonaKeyHandle>) {
-        val keys = idbCall<String>("listing the persona keys to forget them") { onSuccess, onError ->
-            idbKeysWithPrefix(database, PERSONA_KEY_PREFIX, onSuccess, onError)
-        }
+        val keys = listPersonaRecords("listing the persona keys to forget them")
         val kept = keep.map { recordKey(it) }.toSet()
         keys.split('\n').filter { it.isNotEmpty() && it !in kept }.forEach { key ->
-            idbCall<Unit>("forgetting $key") { onSuccess, onError -> idbDeleteStrictly(database, key, { onSuccess(Unit) }, onError) }
+            personaCall<Unit>("forgetting $key") { onSuccess, onNoDatabase, onError ->
+                idbDeleteStrictly(database, key, { onSuccess(Unit) }, onNoDatabase, onError)
+            }
         }
+    }
+
+    /** Every persona record's key, joined by newlines. Any failure to list them is the store's. */
+    private suspend fun listPersonaRecords(doing: String): String = personaCall(doing) { onSuccess, onNoDatabase, _ ->
+        idbKeysWithPrefix(database, PERSONA_KEY_PREFIX, onSuccess, onError = onNoDatabase)
     }
 
     /** [handle]'s record, or `null` when there is none. A record the browser cannot deserialize throws. */
     private suspend fun readPersonaRecord(handle: PersonaKeyHandle): JsAny? =
-        when (val stored = readStored(database, recordKey(handle), "reading persona key ${handle.value}")) {
+        when (val stored = readPersona(database, recordKey(handle), "reading persona key ${handle.value}")) {
             StoredRecord.Absent -> null
             is StoredRecord.Present -> stored.value
             is StoredRecord.Undeserializable -> throw damaged(handle, "the browser cannot deserialize it (${stored.reason})")
@@ -333,7 +338,7 @@ internal class WebCryptoDeviceKeyStore(
         ): SignedNext {
             val lock = personaLockName(database, handle)
             return personaLocks.mutex(lock).withLock {
-                withWebLock(lock) {
+                withWebLock(lock, { PersonaKeyStoreUnavailableException(it) }) {
                     val stored = readPersonaRecord(handle) ?: throw forgotten()
                     val head = headOf(handle, stored)
                     val seq = (head?.seq ?: 0L) + 1
@@ -373,7 +378,7 @@ internal class WebCryptoDeviceKeyStore(
         private fun forgotten() = IllegalStateException("kuilt-identity: persona key ${handle.value} has been forgotten")
     }
 
-    private suspend fun <T> exclusively(block: suspend () -> T): T = inPage.withLock { withWebLock(database, block) }
+    private suspend fun <T> exclusively(block: suspend () -> T): T = inPage.withLock { withWebLock(database, block = block) }
 
     /**
      * The key pair the database holds, as a forget keeping personas judges its passes by. Under both
@@ -676,6 +681,25 @@ internal suspend fun <T> idbCall(doing: String, start: (onSuccess: (T) -> Unit, 
 }
 
 /**
+ * [idbCall] for a persona key call that must tell the database's failure from a record's: a failure the
+ * bridge hands to `onNoDatabase` throws [PersonaKeyStoreUnavailableException] with the same text. The
+ * database is where every persona key is, so a database that does not open, or opens no transaction, says
+ * nothing about one key.
+ */
+private suspend fun <T> personaCall(
+    doing: String,
+    start: (onSuccess: (T) -> Unit, onNoDatabase: (String) -> Unit, onError: (String) -> Unit) -> Unit,
+): T {
+    val result = CompletableDeferred<T>()
+    start(
+        { result.complete(it) },
+        { result.completeExceptionally(PersonaKeyStoreUnavailableException("kuilt-identity: IndexedDB failed $doing ($it)")) },
+        { result.completeExceptionally(IllegalStateException("kuilt-identity: IndexedDB failed $doing ($it)")) },
+    )
+    return result.await()
+}
+
+/**
  * What one read of a record found: no record, a value, or a record that is there and that the browser
  * cannot deserialize, which is neither of the others and never "no record".
  */
@@ -690,15 +714,26 @@ internal sealed interface StoredRecord {
 
 /** Reads [key] of [database] through [idbGetValue]. A failed IndexedDB call throws, as [idbCall] says. */
 internal suspend fun readStored(database: String, key: String, doing: String): StoredRecord =
-    idbCall(doing) { onSuccess, onError ->
-        idbGetValue(
-            database,
-            key,
-            onSuccess = { found -> onSuccess(found?.let(StoredRecord::Present) ?: StoredRecord.Absent) },
-            onUndeserializable = { reason -> onSuccess(StoredRecord.Undeserializable(reason)) },
-            onError = onError,
-        )
-    }
+    idbCall(doing) { onSuccess, onError -> readInto(database, key, onSuccess, onNoDatabase = onError, onError) }
+
+/** [readStored] for a persona key's record: a database that does not open throws as [personaCall] says. */
+private suspend fun readPersona(database: String, key: String, doing: String): StoredRecord =
+    personaCall(doing) { onSuccess, onNoDatabase, onError -> readInto(database, key, onSuccess, onNoDatabase, onError) }
+
+private fun readInto(
+    database: String,
+    key: String,
+    onSuccess: (StoredRecord) -> Unit,
+    onNoDatabase: (String) -> Unit,
+    onError: (String) -> Unit,
+) = idbGetValue(
+    database,
+    key,
+    onSuccess = { found -> onSuccess(found?.let(StoredRecord::Present) ?: StoredRecord.Absent) },
+    onUndeserializable = { reason -> onSuccess(StoredRecord.Undeserializable(reason)) },
+    onNoDatabase = onNoDatabase,
+    onError = onError,
+)
 
 /**
  * Runs a WebCrypto bridge and awaits its callback. A failure throws [IllegalStateException] carrying
@@ -713,15 +748,20 @@ private suspend fun <T> cryptoCall(doing: String, start: (onSuccess: (T) -> Unit
 /**
  * Runs [block] holding the Web Lock [name], which every tab and worker of the origin shares, or holds
  * nothing where the page has no Web Locks. The lock is released when [block] returns or throws, and
- * a lock granted after this coroutine was cancelled is released at once rather than held forever.
+ * a lock granted after this coroutine was cancelled is released at once rather than held forever. A
+ * request the browser refuses throws what [failed] makes of the text, with [block] not run.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
-private suspend fun <T> withWebLock(name: String, block: suspend () -> T): T {
+private suspend fun <T> withWebLock(
+    name: String,
+    failed: (message: String) -> Throwable = { IllegalStateException(it) },
+    block: suspend () -> T,
+): T {
     val held = CompletableDeferred<JsAny?>()
     webLockRequest(
         name,
         onHeld = { release -> if (!held.complete(release)) release?.let(::callRelease) },
-        onError = { held.completeExceptionally(IllegalStateException("kuilt-identity: the Web Lock \"$name\" failed ($it)")) },
+        onError = { held.completeExceptionally(failed("kuilt-identity: the Web Lock \"$name\" failed ($it)")) },
     )
     val release = try {
         held.await()
@@ -751,24 +791,25 @@ private suspend fun <T> withWebLock(name: String, block: suspend () -> T): T {
  * Reads [key]: [onSuccess] with the value, or with `null` where there is no record (`undefined`);
  * [onUndeserializable] where the record is there and the browser cannot deserialize it, which it says
  * with a `result` of `null`, never stored here, or by throwing from `result`, as WebKit does with
- * `DataCloneError`; [onError] where IndexedDB fails. A throw from `result` left uncaught would end the
+ * `DataCloneError`; [onNoDatabase] where the database does not open, or opens no
+ * transaction; [onError] where the read itself fails. A throw from `result` left uncaught would end the
  * event handler with no callback run and the connection open, and the caller would wait for ever
  * (#4349). It is caught instead, so no timeout bounds the read: IndexedDB always fires `success` or
  * `error` on a get, and a timeout could only turn a slow read into a failure.
  */
 @JsFun(
     """
-    (dbName, key, onSuccess, onUndeserializable, onError) => {
+    (dbName, key, onSuccess, onUndeserializable, onNoDatabase, onError) => {
         const describe = (e) => (e && e.name ? e.name + ': ' + e.message : String(e));
         let req;
         try {
             req = indexedDB.open(dbName, 1);
-        } catch (e) { onError(describe(e)); return; }
+        } catch (e) { onNoDatabase(describe(e)); return; }
         req.onupgradeneeded = (e) => {
             const db = e.target.result;
             if (!db.objectStoreNames.contains('kv')) db.createObjectStore('kv');
         };
-        req.onerror = (e) => onError(e.target.error ? describe(e.target.error) : 'open error');
+        req.onerror = (e) => onNoDatabase(e.target.error ? describe(e.target.error) : 'open error');
         req.onblocked = () => {};
         req.onsuccess = (e) => {
             const db = e.target.result;
@@ -776,7 +817,7 @@ private suspend fun <T> withWebLock(name: String, block: suspend () -> T): T {
             let get;
             try {
                 get = db.transaction('kv', 'readonly').objectStore('kv').get(key);
-            } catch (err) { db.close(); onError(describe(err)); return; }
+            } catch (err) { db.close(); onNoDatabase(describe(err)); return; }
             get.onsuccess = (ev) => {
                 let v;
                 try {
@@ -797,6 +838,7 @@ internal external fun idbGetValue(
     key: String,
     onSuccess: (JsAny?) -> Unit,
     onUndeserializable: (String) -> Unit,
+    onNoDatabase: (String) -> Unit,
     onError: (String) -> Unit,
 )
 
@@ -998,20 +1040,23 @@ private external fun recordHash(record: JsAny): JsAny?
 @JsFun("(record) => record.wire")
 private external fun recordWire(record: JsAny): JsAny?
 
-/** Stores [value] under [key], which must hold nothing yet, calling [onComplete] once the transaction commits. */
+/**
+ * Stores [value] under [key], which must hold nothing yet, calling [onComplete] once the transaction
+ * commits, [onNoDatabase] where the database does not open, or [onError] where the write fails.
+ */
 @JsFun(
     """
-    (dbName, key, value, onComplete, onError) => {
+    (dbName, key, value, onComplete, onNoDatabase, onError) => {
         const describe = (e) => (e && e.name ? e.name + ': ' + e.message : String(e));
         let req;
         try {
             req = indexedDB.open(dbName, 1);
-        } catch (e) { onError(describe(e)); return; }
+        } catch (e) { onNoDatabase(describe(e)); return; }
         req.onupgradeneeded = (e) => {
             const db = e.target.result;
             if (!db.objectStoreNames.contains('kv')) db.createObjectStore('kv');
         };
-        req.onerror = (e) => onError(e.target.error ? describe(e.target.error) : 'open error');
+        req.onerror = (e) => onNoDatabase(e.target.error ? describe(e.target.error) : 'open error');
         req.onsuccess = (e) => {
             const db = e.target.result;
             db.onversionchange = () => db.close();
@@ -1025,22 +1070,33 @@ private external fun recordWire(record: JsAny): JsAny?
     }
     """,
 )
-private external fun idbAddValue(dbName: String, key: String, value: JsAny, onComplete: () -> Unit, onError: (String) -> Unit)
+private external fun idbAddValue(
+    dbName: String,
+    key: String,
+    value: JsAny,
+    onComplete: () -> Unit,
+    onNoDatabase: (String) -> Unit,
+    onError: (String) -> Unit,
+)
 
-/** Deletes [key], calling [onComplete] once the transaction has committed with strict durability. */
+/**
+ * Deletes [key], calling [onComplete] once the transaction has committed with strict durability,
+ * [onNoDatabase] where the database does not open, or opens no transaction, or [onError] where the
+ * delete fails.
+ */
 @JsFun(
     """
-    (dbName, key, onComplete, onError) => {
+    (dbName, key, onComplete, onNoDatabase, onError) => {
         const describe = (e) => (e && e.name ? e.name + ': ' + e.message : String(e));
         let req;
         try {
             req = indexedDB.open(dbName, 1);
-        } catch (e) { onError(describe(e)); return; }
+        } catch (e) { onNoDatabase(describe(e)); return; }
         req.onupgradeneeded = (e) => {
             const db = e.target.result;
             if (!db.objectStoreNames.contains('kv')) db.createObjectStore('kv');
         };
-        req.onerror = (e) => onError(e.target.error ? describe(e.target.error) : 'open error');
+        req.onerror = (e) => onNoDatabase(e.target.error ? describe(e.target.error) : 'open error');
         req.onsuccess = (e) => {
             const db = e.target.result;
             db.onversionchange = () => db.close();
@@ -1049,12 +1105,18 @@ private external fun idbAddValue(dbName: String, key: String, value: JsAny, onCo
                 tx.oncomplete = () => { db.close(); onComplete(); };
                 tx.onabort = () => { db.close(); onError(tx.error ? describe(tx.error) : 'delete aborted'); };
                 tx.objectStore('kv').delete(key);
-            } catch (err) { db.close(); onError(describe(err)); }
+            } catch (err) { db.close(); onNoDatabase(describe(err)); }
         };
     }
     """,
 )
-private external fun idbDeleteStrictly(dbName: String, key: String, onComplete: () -> Unit, onError: (String) -> Unit)
+private external fun idbDeleteStrictly(
+    dbName: String,
+    key: String,
+    onComplete: () -> Unit,
+    onNoDatabase: (String) -> Unit,
+    onError: (String) -> Unit,
+)
 
 /**
  * Writes a new head into the persona key record under [key], in one readwrite transaction that first

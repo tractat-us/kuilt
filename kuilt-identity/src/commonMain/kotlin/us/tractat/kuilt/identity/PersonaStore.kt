@@ -226,6 +226,9 @@ public class UnreadableMintKeyException internal constructor(
  * [lastSigned][PersonaDeviceKey.lastSigned] into its persona's graph, and binds a key whose last
  * statement is an inception as that persona.
  *
+ * **A key store that fails as a whole is never a hidden persona.** Every call here that reaches the
+ * key store passes its [PersonaKeyStoreUnavailableException] on unchanged, [open] included.
+ *
  * Safe under a multi-threaded dispatcher. Changes are serialised by a `Mutex` held across the
  * durable write, and published through an atomic reference, so reads take no lock. No lock is held
  * while this store calls into the key store, so none of its methods may be called from a
@@ -1665,12 +1668,17 @@ public class PersonaStore private constructor(
          *
          * Opening also finishes what a crash cut short of [forget], [forgetPersonas] and [forgetAll].
          * One the key store refuses keeps its mark, and its personas stay hidden, while the store opens
-         * with every other persona; the next open, or calling the forget again, retries it. Bytes the
+         * with every other persona; the next open, or calling the forget again, retries it. A key store
+         * that has failed as a whole fails the open instead, with the mark kept. Bytes the
          * first build of this store wrote are read, and written back in the current layout.
          *
          * @throws IllegalStateException naming [key] when the bytes there are not a persona store, or
          *   their statements do not check out in [keys]' scheme. They are left as they are: opening a
          *   damaged store as empty would lose every persona on the device.
+         * @throws PersonaKeyStoreUnavailableException when [keys] has failed as a whole: a lock file or a
+         *   key directory it cannot open, say. Unlike one unreadable record it hides no persona, and an app
+         *   must not count it as a hidden one or mint anew because of it. Nothing kept here is lost, and
+         *   the next open tries again.
          * @throws Exception whatever [DurableStore.read], [DeviceKeyStore.personaKeyHandles] or
          *   [DeviceKeyStore.forgetGrants] throws, unchanged.
          * @sample us.tractat.kuilt.identity.samplePersonaStore
@@ -1761,10 +1769,15 @@ public class PersonaStore private constructor(
          * it (a locked iPhone's Keychain, a Keystore that keeps failing), the mark stays and its persona
          * stays hidden; the next [open], or calling the forget again, retries it. The store still opens,
          * so one forget that cannot finish does not make every other persona unreachable.
+         *
+         * @throws PersonaKeyStoreUnavailableException when the key store has failed as a whole, with the
+         *   mark kept: that is [open]'s failure, not this forget's.
          */
         private suspend fun finishOrKeepMark(what: String, finish: suspend () -> Unit): Boolean = try {
             finish()
             true
+        } catch (failure: PersonaKeyStoreUnavailableException) {
+            throw failure
         } catch (failure: Exception) {
             currentCoroutineContext().ensureActive()
             logger.warn(failure) { "could not finish forgetting $what; the mark is kept, and the next open or forget retries it" }
@@ -1906,8 +1919,9 @@ public class PersonaStore private constructor(
          * as a former key otherwise. Either way it is no longer pending, and its head is merged.
          *
          * A current key whose record threw on read is never replaced here: a store that could not
-         * read it just now (a locked Keychain) would otherwise demote a good key for good. Such a
-         * found key is kept as a former one, and [PersonaStore.adopt] makes it current if the app asks.
+         * read it just now (an Android Keystore fault that will pass) would otherwise demote a good key
+         * for good. Such a found key is kept as a former one, and [PersonaStore.adopt] makes it current
+         * if the app asks.
          */
         private suspend fun claim(entry: Entry, key: PersonaDeviceKey, head: PersonaScopedStatement) {
             mergeInto(entry.persona, head)

@@ -17,6 +17,11 @@ import kotlin.io.encoding.Base64
  *
  * The store is PKCS#12, which the JVM and Android both provide. [password] protects the entry and the
  * store; both live only in memory.
+ *
+ * **Hand an engine a fresh copy of [password] each time it asks.** Ktor's connector takes the
+ * passwords as suppliers, and Netty zeroes the array a supplier returns once it has read the key,
+ * so a supplier returning the same array, or [password] itself, gives the next reader zeros:
+ * `keyStorePassword = { password.copyOf() }`.
  */
 public fun HostTlsIdentity.keyStore(alias: String, password: CharArray): KeyStore =
     KeyStore.getInstance("PKCS12").apply {
@@ -35,7 +40,8 @@ public fun HostTlsIdentity.keyStore(alias: String, password: CharArray): KeyStor
  * the server starts: Netty builds its TLS context from the store then and keeps it, and Ktor's
  * connector has no hook for a key manager that could answer from a newer identity. So when
  * [HostTlsIdentity.needsReissue] says to renew, [reissue][HostTlsIdentity.reissue], keep the new
- * identity, stop the server and start one with it. Peers keep their pin: the CA is the same.
+ * identity, stop the server and start one with it. Peers keep their pin: the CA is the same. On
+ * the JVM, a Netty server can renew in place instead with `renewableHostTlsConnector`.
  *
  * It needs an engine that serves HTTPS, such as Netty. Ktor's CIO server engine refuses an HTTPS
  * connector when it starts.

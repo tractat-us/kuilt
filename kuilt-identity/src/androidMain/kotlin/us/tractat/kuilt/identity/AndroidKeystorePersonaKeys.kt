@@ -96,6 +96,9 @@ internal class AndroidKeystorePersonaKeys(
 ) : PersonaKeyRecords {
     private val directory: File = directory.absoluteFile
 
+    /** Tells a failure of the directory from a failure of one file in it. */
+    private val keyDirectory = KeyDirectory(this.directory.toPath())
+
     /** Keys [HANDLE_MUTEXES], so two stores over one directory by two spellings share a mutex. */
     private val realDirectory: String = this.directory.canonicalPath
 
@@ -119,6 +122,8 @@ internal class AndroidKeystorePersonaKeys(
      *   a head file that is not one, a key missing from the Keystore, or a key that fails its self-test.
      *   Nothing is replaced or deleted, since a new key would not be the persona's. Also when the
      *   Keystore or the file cannot be read.
+     * @throws PersonaKeyStoreUnavailableException when the handle's lock file cannot be opened or locked, as
+     *   on storage remounted read-only, or the directory cannot be searched.
      *
      * Under the handle's lock, so a forget in this process or another lands wholly before the read,
      * which then answers `null`, or wholly after it, never between the head file and the Keystore,
@@ -133,7 +138,12 @@ internal class AndroidKeystorePersonaKeys(
         }
     }
 
-    /** Every handle with a head file; the first call on each store also sweeps keys no head file names. */
+    /**
+     * Every handle with a head file; the first call on each store also sweeps keys no head file names. A
+     * sweep that fails, on a lock file included, is logged: it concerns only keys that name no persona.
+     *
+     * @throws PersonaKeyStoreUnavailableException when the directory cannot be listed.
+     */
     override suspend fun personaKeyHandles(): List<PersonaKeyHandle> {
         if (!swept.get()) {
             try {
@@ -144,9 +154,9 @@ internal class AndroidKeystorePersonaKeys(
                 logger.warn { "kuilt-identity: could not sweep persona keys no head file names (${e::class.simpleName}); the next listing tries again" }
             }
         }
-        return Files.newDirectoryStream(directory.toPath(), "$PREFIX*$SUFFIX").use { files ->
-            files.mapNotNull { HANDLE_FILE.matchEntire(it.fileName.toString())?.groupValues?.get(1) }
-        }.sorted().map(::PersonaKeyHandle)
+        return keyDirectory.names("$PREFIX*$SUFFIX")
+            .mapNotNull { HANDLE_FILE.matchEntire(it)?.groupValues?.get(1) }
+            .sorted().map(::PersonaKeyHandle)
     }
 
     /**
@@ -178,9 +188,7 @@ internal class AndroidKeystorePersonaKeys(
      * names. A directory or a Keystore that cannot be listed throws.
      */
     override suspend fun forgetEveryPersonaKey(keep: Set<PersonaKeyHandle>) {
-        val heads = Files.newDirectoryStream(directory.toPath(), "$PREFIX*").use { files ->
-            files.mapNotNull { ANY_HEAD_FILE.matchEntire(it.fileName.toString())?.groupValues?.get(1) }
-        }
+        val heads = keyDirectory.names("$PREFIX*").mapNotNull { ANY_HEAD_FILE.matchEntire(it)?.groupValues?.get(1) }
         (heads.toSet() + orphanCandidates()).sorted().map(::PersonaKeyHandle).filter { it !in keep }.forEach { handle ->
             exclusively(handle) {
                 deleteLeftovers(handle)
@@ -323,16 +331,11 @@ internal class AndroidKeystorePersonaKeys(
      *   (its owner or mode, a bad block), with the [IOException] as its cause: `IOException` is not
      *   what [personaKey] promises, and a persona store that catches the promised type to hide one
      *   persona would let it stop every persona opening instead.
+     * @throws PersonaKeyStoreUnavailableException when the directory is what cannot be read
+     *   ([KeyDirectory.readIfThere]).
      */
     private fun readHead(handle: PersonaKeyHandle): HeadRecord? {
-        val file = headFile(directory, handle)
-        val bytes = try {
-            Files.readAllBytes(file.toPath())
-        } catch (_: java.nio.file.NoSuchFileException) {
-            return null
-        } catch (e: IOException) {
-            throw IllegalStateException("kuilt-identity: persona key $handle's head file cannot be read (${e::class.simpleName}); it is left as it is", e)
-        }
+        val bytes = keyDirectory.readIfThere(headFile(directory, handle).toPath(), "persona key $handle") ?: return null
         return HeadRecord.decode(bytes) ?: refuse(handle, "its head file is not a persona key head record")
     }
 
@@ -344,13 +347,16 @@ internal class AndroidKeystorePersonaKeys(
      *
      * Releasing the lock and closing its channel never throw: by then [block] has done its work or
      * thrown its own failure, and either is what the caller must see. A failure there is logged.
+     *
+     * @throws PersonaKeyStoreUnavailableException when the lock file cannot be opened or locked, with
+     *   [block] not run.
      */
     private suspend fun <T> exclusively(handle: PersonaKeyHandle, block: suspend () -> T): T {
         val path = lockFile(directory, handle).toPath()
         return HANDLE_MUTEXES.computeIfAbsent("$realDirectory/${handle.value}") { Mutex() }.withLock {
-            val channel = FileChannel.open(path, setOf(CREATE, WRITE), OWNER_ONLY)
+            val channel = takingLock(handle) { FileChannel.open(path, setOf(CREATE, WRITE), OWNER_ONLY) }
             try {
-                val lock = channel.lock()
+                val lock = takingLock(handle) { channel.lock() }
                 try {
                     block()
                 } finally {
@@ -422,9 +428,7 @@ internal class AndroidKeystorePersonaKeys(
     }
 
     private fun deleteLeftovers(handle: PersonaKeyHandle) {
-        Files.newDirectoryStream(directory.toPath(), "${headFile(directory, handle).name}.*$TEMP_SUFFIX").use { leftovers ->
-            leftovers.forEach(Files::deleteIfExists)
-        }
+        keyDirectory.names("${headFile(directory, handle).name}.*$TEMP_SUFFIX").forEach { Files.deleteIfExists(File(directory, it).toPath()) }
     }
 
     /** Deletes both of [handle]'s keys after a make that failed; a failure here is logged, not thrown. */

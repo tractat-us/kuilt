@@ -392,12 +392,25 @@ jobs:
         # with the test reports below, so a slow run says which tasks it spent its time in (#4132).
         # The build scan holds the same data but opens only after an email activation; this file
         # opens in any browser.
+        #
+        # -Pkotlin.build.report.output=file writes build/reports/kotlin-build/*.txt: per compile task,
+        # the lines analysed and the rate. The next step reads it, and it is uploaded too (#4152).
         run: >-
           ./gradlew build koverXmlReport --max-workers=2 --profile
+          -Pkotlin.build.report.output=file
           -x wasmJsTest -x wasmJsBrowserTest -x macosArm64Test -x iosSimulatorArm64Test
           -x compileTestKotlinIosArm64
           -Dorg.gradle.jvmargs="-Xmx3g -Dfile.encoding=UTF-8"
           -Dkotlin.daemon.jvmargs="-Xmx3g"
+
+      - name: Report Kotlin compile tasks that analysed source slowly (#4152)
+        # Warn-only, so it can never cost the job its build: the script always exits 0, and
+        # continue-on-error covers one that cannot start. `always()`, because a build that failed or
+        # timed out is when a slow compile is worth naming. Straight after the build step, before
+        # the ABI control's dry run adds a report of its own to the same folder.
+        if: always()
+        continue-on-error: true
+        run: python3 .github/scripts/compile-rate.py --summary "$GITHUB_STEP_SUMMARY"
 
       # Only `main` writes ~/.konan (#3115). A plain actions/cache step also saves from a PR or
       # a merge group, on a miss or a restore-keys prefix hit, and each such entry evicts
@@ -462,6 +475,7 @@ jobs:
             build/jstack-dumps/
             build/abi-gate-control/
             build/reports/profile/
+            build/reports/kotlin-build/
 
   # ── build-native ─────────────────────────────────────────────────────────
   # The wasm half of the build: the wasm test *executions*. Each task pulls in its
@@ -787,6 +801,11 @@ jobs:
       # rather than after a JDK + Android SDK setup.
       - name: Verify the generated llms.txt index is up to date
         run: python3 .github/scripts/llms-txt.py --check
+
+      # Here rather than beside the report in build-jvm, because a broken report must not cost that
+      # job its build, while a broken parser should still red somewhere.
+      - name: Prove the compile-rate report warns on a slow compile (#4152)
+        run: python3 .github/scripts/test_compile_rate.py
 
       - name: Install Vale 3.22.0
         run: |
