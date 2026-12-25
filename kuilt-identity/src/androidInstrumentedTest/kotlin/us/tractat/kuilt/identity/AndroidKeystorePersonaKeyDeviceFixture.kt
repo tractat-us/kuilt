@@ -32,6 +32,7 @@ import java.util.concurrent.atomic.AtomicBoolean
  * - **unreadable key:** the head file's read permission taken away;
  * - **broken lock:** a directory where the handle's lock file was;
  * - **broken listing:** the store's directory moved away, and moved back by the repair;
+ * - **changes refused:** the store's directory without its write permission;
  * - **every key refused:** [RestorableKeystore] throws from every call.
  *
  * Runs only on a device or an emulator (`:kuilt-identity:connectedDebugAndroidTest`); no PR build does.
@@ -111,12 +112,26 @@ internal fun androidKeystorePersonaKeyFixture(
 
         override suspend fun breakErase(handle: PersonaKeyHandle): PersonaKeyStoreRepair = blockErase(AndroidKeystorePersonaKeys.headFile(directory, handle))
 
+        override suspend fun refuseChanges(): PersonaKeyStoreRepair = refuseChangesTo(directory)
+
         /** The wrapper throws from every call, as a stopped keystore2 does, which needs root to stop for real. */
         override suspend fun refuseEveryKey(): PersonaKeyStoreRepair {
             keystore.stopped = true
             return PersonaKeyStoreRepair { keystore.stopped = false }
         }
     }
+}
+
+/** Takes the write permission from [directory], which still lists and reads, and checks that it took. */
+internal fun refuseChangesTo(directory: File): PersonaKeyStoreRepair {
+    check(directory.setWritable(false)) { "rig: could not take write permission from $directory" }
+    val refused = try {
+        !File(directory, "rig").createNewFile()
+    } catch (_: IOException) {
+        true
+    }
+    check(refused) { "rig: $directory still takes a new file, as it does from a superuser; this test cannot run as root" }
+    return PersonaKeyStoreRepair { check(directory.setWritable(true)) { "rig: could not give $directory its write permission back" } }
 }
 
 /** A directory with a file in it where the head file [head] was, which cannot be deleted as a file. */

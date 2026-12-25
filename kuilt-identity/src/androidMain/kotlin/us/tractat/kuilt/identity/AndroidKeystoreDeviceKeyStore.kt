@@ -119,10 +119,12 @@ private val logger = KotlinLogging.logger("us.tractat.kuilt.identity.AndroidKeys
  * sweep or forget, and one a crash left is deleted by the next launch's first [personaKeyHandles].
  *
  * A failure of the store rather than of one key throws [PersonaKeyStoreUnavailableException], with the
- * `IOException` as its cause: a handle's lock file that cannot be opened or locked, or its unfinished file
- * that cannot be written (storage remounted read-only, a wrong owner), or a directory that cannot be listed or searched. [personaKey] takes the
- * lock, so it throws it too, and throws it for an unwell Keystore. [PersonaDeviceKey.signNext] and
- * [newPersonaKey] still throw [IllegalStateException] for that.
+ * `IOException` as its cause: a handle's lock file that cannot be opened or locked (storage remounted
+ * read-only, a wrong owner), a new key's unfinished file that cannot be written, or a directory that cannot
+ * be listed or searched. [personaKey] takes the lock, so it throws it too, and throws it for an unwell
+ * Keystore. [PersonaDeviceKey.signNext] and [newPersonaKey] still throw [IllegalStateException] for that. So
+ * does a forget whose unfinished file cannot be written (#4486): one key that cannot be forgotten must not
+ * stop every persona opening.
  *
  * Every persona key call holds its handle's lock, as the device key's calls hold theirs: a mutex per
  * handle shared by every store in this process, then a file lock on `persona-<handle>.lock` across

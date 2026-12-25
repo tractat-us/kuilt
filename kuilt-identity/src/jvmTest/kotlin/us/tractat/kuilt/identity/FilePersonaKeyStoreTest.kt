@@ -63,7 +63,8 @@ import kotlin.time.Duration.Companion.seconds
  * - **unreadable key:** the key file's mode set to `000`, so opening it is refused (`EACCES`);
  * - **broken lock:** a directory where the handle's lock file was, so opening it is refused, to a
  *   superuser too;
- * - **broken listing:** the store's directory moved away, and moved back by the repair.
+ * - **broken listing:** the store's directory moved away, and moved back by the repair;
+ * - **changes refused:** the store's directory without its write permission.
  */
 internal fun filePersonaKeyFixture(): PersonaKeyStoreFixture {
     val directory = createTempDirectory("kuilt-persona-key")
@@ -121,6 +122,19 @@ internal fun filePersonaKeyFixture(): PersonaKeyStoreFixture {
             }
         }
 
+        override suspend fun refuseChanges(): PersonaKeyStoreRepair {
+            val mode = Files.getPosixFilePermissions(directory)
+            Files.setPosixFilePermissions(directory, mode.filterNot { it.name.endsWith("_WRITE") }.toSet())
+            val refused = try {
+                Files.delete(Files.createFile(directory.resolve("rig")))
+                false
+            } catch (_: AccessDeniedException) {
+                true
+            }
+            check(refused) { "rig: $directory still takes a new file, as it does from a superuser; this test cannot run as root" }
+            return PersonaKeyStoreRepair { Files.setPosixFilePermissions(directory, mode) }
+        }
+
         /** Each key is a file of its own, and nothing between them and this store can refuse them all. */
         override suspend fun refuseEveryKey(): PersonaKeyStoreRepair? = null
     }
@@ -150,6 +164,23 @@ internal fun denyReads(file: Path) {
  * force that fails after the commit, and a forget that sweeps what a crash left.
  */
 class FilePersonaKeyStoreTest {
+    /** A write that fails is reported with the file system's own exception as its cause, which says why (#4486). */
+    @Test
+    fun aFailedWriteCarriesItsIOException(): TestResult = runTest(timeout = TEST_WEDGE_BACKSTOP) {
+        val fixture = filePersonaKeyFixture()
+        val store = fixture.newStore()
+        val key = store.newPersonaKey()
+        fixture.failNextWrite()
+        val made = thrownBy { store.newPersonaKey() }
+        fixture.failNextWrite()
+        val signed = thrownBy { key.signNext({ seq, prev -> layoutAt(seq, prev) }, ::wireOf) }
+
+        assertAll(
+            { assertIs<IOException>(assertIs<IllegalStateException>(made, "newPersonaKey: $made").cause, "newPersonaKey's cause") },
+            { assertIs<IOException>(assertIs<IllegalStateException>(signed, "signNext: $signed").cause, "signNext's cause") },
+        )
+    }
+
     /** A temporary file a crash left that cannot be deleted is that key's failure, and the key file stays (#4463). */
     @Test
     fun aForgetThatCannotDeleteATemporaryFileDeletesNothing(): TestResult = runTest(timeout = TEST_WEDGE_BACKSTOP) {
