@@ -1586,6 +1586,29 @@ final class us.tractat.kuilt.identity/PersonaStore { // us.tractat.kuilt.identit
     }
 }
 
+final class us.tractat.kuilt.identity/PresenceStatement { // us.tractat.kuilt.identity/PresenceStatement|null[0]
+    final val author // us.tractat.kuilt.identity/PresenceStatement.author|{}author[0]
+        final fun <get-author>(): us.tractat.kuilt.identity/DidKey // us.tractat.kuilt.identity/PresenceStatement.author.<get-author>|<get-author>(){}[0]
+    final val counter // us.tractat.kuilt.identity/PresenceStatement.counter|{}counter[0]
+        final fun <get-counter>(): kotlin/Long // us.tractat.kuilt.identity/PresenceStatement.counter.<get-counter>|<get-counter>(){}[0]
+    final val leaseMillis // us.tractat.kuilt.identity/PresenceStatement.leaseMillis|{}leaseMillis[0]
+        final fun <get-leaseMillis>(): kotlin/Int // us.tractat.kuilt.identity/PresenceStatement.leaseMillis.<get-leaseMillis>|<get-leaseMillis>(){}[0]
+    final val scope // us.tractat.kuilt.identity/PresenceStatement.scope|{}scope[0]
+        final fun <get-scope>(): kotlin/String // us.tractat.kuilt.identity/PresenceStatement.scope.<get-scope>|<get-scope>(){}[0]
+    final val value // us.tractat.kuilt.identity/PresenceStatement.value|{}value[0]
+        final fun <get-value>(): kotlin/ByteArray // us.tractat.kuilt.identity/PresenceStatement.value.<get-value>|<get-value>(){}[0]
+    final val wire // us.tractat.kuilt.identity/PresenceStatement.wire|{}wire[0]
+        final fun <get-wire>(): kotlin/ByteArray // us.tractat.kuilt.identity/PresenceStatement.wire.<get-wire>|<get-wire>(){}[0]
+
+    final fun toString(): kotlin/String // us.tractat.kuilt.identity/PresenceStatement.toString|toString(){}[0]
+    final suspend fun isSignedByAuthor(us.tractat.kuilt.identity/KeyScheme): kotlin/Boolean // us.tractat.kuilt.identity/PresenceStatement.isSignedByAuthor|isSignedByAuthor(us.tractat.kuilt.identity.KeyScheme){}[0]
+
+    final object Companion { // us.tractat.kuilt.identity/PresenceStatement.Companion|null[0]
+        final fun decode(kotlin/ByteArray): us.tractat.kuilt.identity/PresenceStatement? // us.tractat.kuilt.identity/PresenceStatement.Companion.decode|decode(kotlin.ByteArray){}[0]
+        final suspend fun sign(us.tractat.kuilt.identity/DeviceKey, kotlin/String, kotlin/Long, kotlin/Int, kotlin/ByteArray): us.tractat.kuilt.identity/PresenceStatement // us.tractat.kuilt.identity/PresenceStatement.Companion.sign|sign(us.tractat.kuilt.identity.DeviceKey;kotlin.String;kotlin.Long;kotlin.Int;kotlin.ByteArray){}[0]
+    }
+}
+
 final class us.tractat.kuilt.identity/ProofNonces { // us.tractat.kuilt.identity/ProofNonces|null[0]
     final val capacity // us.tractat.kuilt.identity/ProofNonces.capacity|{}capacity[0]
         final fun <get-capacity>(): kotlin/Int // us.tractat.kuilt.identity/ProofNonces.capacity.<get-capacity>|<get-capacity>(){}[0]

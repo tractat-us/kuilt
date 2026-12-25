@@ -1,13 +1,14 @@
 package us.tractat.kuilt.identity
 
 /**
- * Marks the statements only kuilt's own session protocol needs, and nothing else. **It carries no
- * stability promise for consumers.**
+ * Marks the signed statements only kuilt's own modules build and read, and what goes with them.
+ * **It carries no stability promise for consumers.**
  *
  * The admission exchange signs and checks statements — a host's challenge, a joiner's proof — whose
  * layouts are defined here so that the bytes signed and the bytes verified come from one place. The
  * room code in `:kuilt-session` has to build and read them, and Kotlin's `internal` cannot cross a
  * module boundary, so those declarations are `public` in the binary and gated here instead.
+ * [PresenceStatement] is here for the same reason, for the module that will carry presence.
  *
  * The raw [DeviceKey.sign] is gated here too, since it can sign those statements' bytes. An app
  * signs with [signApp]. A `DeviceKey` implemented outside kuilt marks its `sign` override with this
@@ -29,7 +30,7 @@ package us.tractat.kuilt.identity
  * callers do not see opt-in requirements at all, so on the JVM this is a convention, not a fence.
  */
 @RequiresOptIn(
-    message = "kuilt's admission-protocol statements. No stability promise; they may change in any release.",
+    message = "kuilt's own signed statements. No stability promise; they may change in any release.",
     level = RequiresOptIn.Level.ERROR,
 )
 @Retention(AnnotationRetention.BINARY)
