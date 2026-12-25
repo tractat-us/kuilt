@@ -13,6 +13,19 @@ public final class us/tractat/kuilt/identity/Abandoned : us/tractat/kuilt/identi
 	public fun toString ()Ljava/lang/String;
 }
 
+public final class us/tractat/kuilt/identity/AdmissionId {
+	public fun <init> (Lus/tractat/kuilt/identity/HostRun;J)V
+	public final fun component1 ()Lus/tractat/kuilt/identity/HostRun;
+	public final fun component2 ()J
+	public final fun copy (Lus/tractat/kuilt/identity/HostRun;J)Lus/tractat/kuilt/identity/AdmissionId;
+	public static synthetic fun copy$default (Lus/tractat/kuilt/identity/AdmissionId;Lus/tractat/kuilt/identity/HostRun;JILjava/lang/Object;)Lus/tractat/kuilt/identity/AdmissionId;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getNumber ()J
+	public final fun getRun ()Lus/tractat/kuilt/identity/HostRun;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
 public final class us/tractat/kuilt/identity/AdmissionProof {
 	public static final field Companion Lus/tractat/kuilt/identity/AdmissionProof$Companion;
 	public fun equals (Ljava/lang/Object;)Z
@@ -887,6 +900,72 @@ public final class us/tractat/kuilt/identity/HearOutcome$Unreadable : us/tractat
 	public fun toString ()Ljava/lang/String;
 }
 
+public final class us/tractat/kuilt/identity/HostMemberNotice {
+	public static final field Companion Lus/tractat/kuilt/identity/HostMemberNotice$Companion;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getAdmission ()Lus/tractat/kuilt/identity/AdmissionId;
+	public final fun getHostKey-UjzFoJQ ()Ljava/lang/String;
+	public final fun getNews ()Lus/tractat/kuilt/identity/HostMemberNotice$News;
+	public final fun getNumber ()I
+	public final fun getPeerId ()Ljava/lang/String;
+	public final fun getRoomId ()Ljava/lang/String;
+	public final fun getWire ()[B
+	public fun hashCode ()I
+	public final fun isSignedByHost (Lus/tractat/kuilt/identity/KeyScheme;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/identity/HostMemberNotice$Companion {
+	public final fun decode ([B)Lus/tractat/kuilt/identity/HostMemberNotice;
+	public final fun sign (Lus/tractat/kuilt/identity/DeviceKey;Ljava/lang/String;Lus/tractat/kuilt/identity/AdmissionId;Ljava/lang/String;ILus/tractat/kuilt/identity/HostMemberNotice$News;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+}
+
+public abstract interface class us/tractat/kuilt/identity/HostMemberNotice$News {
+}
+
+public final class us/tractat/kuilt/identity/HostMemberNotice$News$Expired : us/tractat/kuilt/identity/HostMemberNotice$News {
+	public static final field INSTANCE Lus/tractat/kuilt/identity/HostMemberNotice$News$Expired;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/identity/HostMemberNotice$News$Left : us/tractat/kuilt/identity/HostMemberNotice$News {
+	public static final field INSTANCE Lus/tractat/kuilt/identity/HostMemberNotice$News$Left;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/identity/HostMemberNotice$News$Paused : us/tractat/kuilt/identity/HostMemberNotice$News {
+	public fun <init> (J)V
+	public final fun component1 ()J
+	public final fun copy (J)Lus/tractat/kuilt/identity/HostMemberNotice$News$Paused;
+	public static synthetic fun copy$default (Lus/tractat/kuilt/identity/HostMemberNotice$News$Paused;JILjava/lang/Object;)Lus/tractat/kuilt/identity/HostMemberNotice$News$Paused;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getUntilEpochMillis ()J
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/identity/HostMemberNotice$News$Superseded : us/tractat/kuilt/identity/HostMemberNotice$News {
+	public fun <init> (Ljava/lang/String;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun copy (Ljava/lang/String;)Lus/tractat/kuilt/identity/HostMemberNotice$News$Superseded;
+	public static synthetic fun copy$default (Lus/tractat/kuilt/identity/HostMemberNotice$News$Superseded;Ljava/lang/String;ILjava/lang/Object;)Lus/tractat/kuilt/identity/HostMemberNotice$News$Superseded;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getBy ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/identity/HostMemberNotice$News$Unpaused : us/tractat/kuilt/identity/HostMemberNotice$News {
+	public static final field INSTANCE Lus/tractat/kuilt/identity/HostMemberNotice$News$Unpaused;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
 public final class us/tractat/kuilt/identity/HostRosterEntry {
 	public static final field Companion Lus/tractat/kuilt/identity/HostRosterEntry$Companion;
 	public fun equals (Ljava/lang/Object;)Z
@@ -910,6 +989,45 @@ public final class us/tractat/kuilt/identity/HostRosterEntry {
 public final class us/tractat/kuilt/identity/HostRosterEntry$Companion {
 	public final fun decode ([B)Lus/tractat/kuilt/identity/HostRosterEntry;
 	public final fun sign-VCrHT8Q (Lus/tractat/kuilt/identity/DeviceKey;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Lus/tractat/kuilt/identity/PersonaId;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ZLjava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+}
+
+public final class us/tractat/kuilt/identity/HostRosterEntryV2 {
+	public static final field Companion Lus/tractat/kuilt/identity/HostRosterEntryV2$Companion;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getActingFor ()Lus/tractat/kuilt/identity/PersonaId;
+	public final fun getAdmission ()Lus/tractat/kuilt/identity/AdmissionId;
+	public final fun getDeviceId ()Ljava/lang/String;
+	public final fun getDisplayName ()Ljava/lang/String;
+	public final fun getHostKey-UjzFoJQ ()Ljava/lang/String;
+	public final fun getMemberKey-UjzFoJQ ()Ljava/lang/String;
+	public final fun getMemberPersona ()Lus/tractat/kuilt/identity/PersonaId;
+	public final fun getPeerId ()Ljava/lang/String;
+	public final fun getPreviousPeerId ()Ljava/lang/String;
+	public final fun getReturning ()Z
+	public final fun getRoomId ()Ljava/lang/String;
+	public final fun getSessionId ()Ljava/lang/String;
+	public final fun getWire ()[B
+	public fun hashCode ()I
+	public final fun isSignedByHost (Lus/tractat/kuilt/identity/KeyScheme;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/identity/HostRosterEntryV2$Companion {
+	public final fun decode ([B)Lus/tractat/kuilt/identity/HostRosterEntryV2;
+	public final fun sign-cNZBpKw (Lus/tractat/kuilt/identity/DeviceKey;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Lus/tractat/kuilt/identity/PersonaId;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ZLjava/lang/String;Lus/tractat/kuilt/identity/AdmissionId;Lus/tractat/kuilt/identity/PersonaId;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+}
+
+public final class us/tractat/kuilt/identity/HostRun {
+	public static final field Companion Lus/tractat/kuilt/identity/HostRun$Companion;
+	public static final field SIZE I
+	public fun <init> ([B)V
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getBytes ()[B
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/identity/HostRun$Companion {
 }
 
 public final class us/tractat/kuilt/identity/HostWelcome {
@@ -937,6 +1055,36 @@ public final class us/tractat/kuilt/identity/HostWelcome {
 public final class us/tractat/kuilt/identity/HostWelcome$Companion {
 	public final fun decode ([B)Lus/tractat/kuilt/identity/HostWelcome;
 	public final fun sign-tTeG8bs (Lus/tractat/kuilt/identity/DeviceKey;Ljava/lang/String;Ljava/lang/String;Lus/tractat/kuilt/identity/PersonaId;Lus/tractat/kuilt/identity/PersonaId;[B[BLjava/lang/String;Ljava/lang/Byte;Ljava/lang/String;[BLkotlin/coroutines/Continuation;)Ljava/lang/Object;
+}
+
+public final class us/tractat/kuilt/identity/HostWelcomeV3 {
+	public static final field Companion Lus/tractat/kuilt/identity/HostWelcomeV3$Companion;
+	public static final field MAX_LIVE I
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getAdmission ()Lus/tractat/kuilt/identity/AdmissionId;
+	public final fun getAdmitted ()J
+	public final fun getHostDisplayName ()Ljava/lang/String;
+	public final fun getHostKey-UjzFoJQ ()Ljava/lang/String;
+	public final fun getHostNonce ()[B
+	public final fun getHostPersona ()Lus/tractat/kuilt/identity/PersonaId;
+	public final fun getHostSessionId ()Ljava/lang/String;
+	public final fun getJoinerKey-UjzFoJQ ()Ljava/lang/String;
+	public final fun getJoinerNonce ()[B
+	public final fun getJoinerPersona ()Lus/tractat/kuilt/identity/PersonaId;
+	public final fun getLive ()Ljava/util/List;
+	public final fun getPreviousPeerId ()Ljava/lang/String;
+	public final fun getReturnKind ()Ljava/lang/Byte;
+	public final fun getRoomId ()Ljava/lang/String;
+	public final fun getWire ()[B
+	public fun hashCode ()I
+	public final fun isSignedByHost (Lus/tractat/kuilt/identity/KeyScheme;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public final fun signsGrant ([B)Z
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/identity/HostWelcomeV3$Companion {
+	public final fun decode ([B)Lus/tractat/kuilt/identity/HostWelcomeV3;
+	public final fun sign-4DUpowk (Lus/tractat/kuilt/identity/DeviceKey;Ljava/lang/String;Ljava/lang/String;Lus/tractat/kuilt/identity/PersonaId;Lus/tractat/kuilt/identity/PersonaId;[B[BLus/tractat/kuilt/identity/AdmissionId;Ljava/lang/Byte;Ljava/lang/String;[BJLjava/util/Collection;Ljava/lang/String;Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 }
 
 public abstract interface annotation class us/tractat/kuilt/identity/IdentityInternalApi : java/lang/annotation/Annotation {
@@ -1018,6 +1166,38 @@ public final class us/tractat/kuilt/identity/KeySchemeKt {
 public final class us/tractat/kuilt/identity/KeyedPeerIdValueKt {
 	public static final field KEYED_PEER_ID_SEPARATOR C
 	public static final fun keyedPeerIdValue-LkGo-BE (Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/identity/LiveAdmission {
+	public fun <init> (JI)V
+	public final fun component1 ()J
+	public final fun component2 ()I
+	public final fun copy (JI)Lus/tractat/kuilt/identity/LiveAdmission;
+	public static synthetic fun copy$default (Lus/tractat/kuilt/identity/LiveAdmission;JIILjava/lang/Object;)Lus/tractat/kuilt/identity/LiveAdmission;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getLastNotice ()I
+	public final fun getNumber ()J
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/identity/MemberGoodbye {
+	public static final field Companion Lus/tractat/kuilt/identity/MemberGoodbye$Companion;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getAdmission ()Lus/tractat/kuilt/identity/AdmissionId;
+	public final fun getHostKey-UjzFoJQ ()Ljava/lang/String;
+	public final fun getJoinerNonce ()[B
+	public final fun getMemberKey-UjzFoJQ ()Ljava/lang/String;
+	public final fun getRoomId ()Ljava/lang/String;
+	public final fun getWire ()[B
+	public fun hashCode ()I
+	public final fun isSignedByMember (Lus/tractat/kuilt/identity/KeyScheme;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/identity/MemberGoodbye$Companion {
+	public final fun decode ([B)Lus/tractat/kuilt/identity/MemberGoodbye;
+	public final fun sign-zIkc030 (Lus/tractat/kuilt/identity/DeviceKey;Ljava/lang/String;Ljava/lang/String;[BLus/tractat/kuilt/identity/AdmissionId;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 }
 
 public abstract interface class us/tractat/kuilt/identity/NonceCheck {
