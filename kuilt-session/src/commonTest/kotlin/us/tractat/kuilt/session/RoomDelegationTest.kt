@@ -27,6 +27,7 @@ import us.tractat.kuilt.identity.DeviceKeyStore
 import us.tractat.kuilt.identity.Grant
 import us.tractat.kuilt.identity.HearOutcome
 import us.tractat.kuilt.identity.PersonaCache
+import us.tractat.kuilt.identity.PersonaId
 import us.tractat.kuilt.identity.PersonaStatement
 import us.tractat.kuilt.identity.PersonaStore
 import us.tractat.kuilt.identity.PersonaWrite
@@ -59,8 +60,10 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Clock
+import kotlin.time.Duration
 import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
 
@@ -409,24 +412,96 @@ class RoomDelegationTest {
         listOf(same, bobs, wider).forEach { it.host.room.leave() }
     }
 
-    /** A host that forgot the agent, by a restart, cannot tell whom its pass was given for, so it asks. */
+    /**
+     * Ruled 2026-12-24 (#4261): an agent let in on a delegation comes back on its pass only beside a good
+     * one from the same person. Revoked, and coming back every 40 minutes on an hour's readmit, it would
+     * otherwise be let in for ever, each return drawing a fresh pass. The control is never revoked.
+     */
     @Test
-    fun aRestartedHostAsksAboutTheAgentOnAPass() = runTest {
-        val before = world()
-        before.knock(agentPeer, before.agent, nonce = 1, delegation = before.delegate())
-        val pass = before.host.passesTo(agentPeer).last()
-        before.host.room.leave()
-        val after = world()
-        after.knock(agentPeer, after.agent, nonce = 1, delegation = after.delegate(), grants = listOf(pass))
-        after.host.say(agentPeer, AdmitMessage.Goodbye)
-        val asked = after.asked.map { it.delegation?.person }
-        after.knock(agentAgain, after.agent, nonce = 2, delegation = null, grants = listOf(pass))
+    fun aRevokedAgentDoesNotComeBackOnItsPass() = runTest {
+        suspend fun TestScope.returns(revoked: Boolean): Pair<World, List<Boolean>> {
+            val w = world(refusing = { it.delegation == null })
+            val delegation = w.delegate(notAfter = 4.hours.inWholeMilliseconds)
+            w.knock(agentPeer, w.agent, nonce = 1, delegation = delegation)
+            assertEquals(w.person.id, w.host.member(agentPeer)?.actingFor, "rig: seated as Ada's agent")
+            if (revoked) {
+                w.person.store.revokeAgent(w.person.id, w.agent.id, w.clock)
+                assertEquals(HearOutcome.Merged, w.personas.hear(w.list(), null, emptyList()), "rig: the host heard")
+            }
+            w.asked.clear()
+            val seated = (2..5).map { nonce ->
+                w.host.say(agentPeer, AdmitMessage.Goodbye)
+                testScheduler.advanceTimeBy(40.minutes)
+                testScheduler.runCurrent()
+                w.knock(agentPeer, w.agent, nonce.toByte(), delegation, grants = listOf(w.host.passesTo(agentPeer).last()))
+                w.host.member(agentPeer) != null
+            }
+            return w to seated
+        }
+        val (kept, keptSeated) = returns(revoked = false)
+        val (revoked, revokedSeated) = returns(revoked = true)
         assertAll(
-            { assertEquals(listOf(after.person.id), asked, "asked about Ada's agent") },
-            { assertEquals(1, after.asked.size, "control: the same pass is good there for the agent as itself") },
-            { assertEquals(after.agent.id, after.host.member(agentAgain)?.persona, "control") },
+            { assertEquals(List(4) { true }, keptSeated, "control: never revoked, it returns every time") },
+            { assertEquals(emptyList(), kept.asked, "control: and unasked") },
+            { assertEquals(List(4) { false }, revokedSeated, "revoked, it is never let back in") },
+            { assertEquals(4, revoked.asked.size, "the policy was asked each time") },
         )
-        after.host.room.leave()
+        listOf(kept, revoked).forEach { it.host.room.leave() }
+    }
+
+    /**
+     * The pass itself says it was given for Ada's agent, so a host that restarted, and remembers no
+     * departure, still wants her delegation beside it: the seating pass, and one renewed since. The
+     * controls are the same passes beside it, and a pass given to the agent as itself.
+     */
+    @Test
+    fun aRestartedHostKnowsThePassWasGivenOnADelegation() = runTest {
+        val before = world(readmitFor = 4.seconds)
+        before.knock(agentPeer, before.agent, nonce = 1, delegation = before.delegate())
+        before.host.advanceKeeping(setOf(agentPeer), 2.seconds)
+        val (first, renewed) = before.host.passesTo(agentPeer)
+        before.knock(agentAgain, before.agent, nonce = 2, delegation = null)
+        val plain = before.host.passesTo(agentAgain).last()
+        before.host.room.leave()
+        suspend fun TestScope.askedAfterRestart(pass: Grant, shows: suspend World.() -> Delegation?): List<PersonaId?> {
+            // Its key and its persona cache are durable; everything else is new.
+            val w = world(personas = before.personas)
+            w.knock(agentPeer, w.agent, nonce = 1, delegation = w.shows(), grants = listOf(pass))
+            assertNotNull(w.host.member(agentPeer), "rig: this policy admits everyone")
+            w.host.room.leave()
+            return w.asked.map { it.delegation?.person }
+        }
+        val alone = listOf(first, renewed).map { askedAfterRestart(it) { null } }
+        val beside = listOf(first, renewed).map { askedAfterRestart(it) { delegate() } }
+        val plainAlone = askedAfterRestart(plain) { null }
+        val plainBeside = askedAfterRestart(plain) { delegate() }
+        assertAll(
+            { assertTrue(renewed.issuedAt > first.issuedAt, "rig: a renewal, not the seating pass again") },
+            { assertEquals(List(2) { listOf<PersonaId?>(null) }, alone, "neither pass is good alone") },
+            { assertEquals(List(2) { emptyList<PersonaId?>() }, beside, "control: both are, beside her delegation") },
+            { assertEquals(emptyList(), plainAlone, "control: a pass given to the agent as itself needs none") },
+            { assertEquals(listOf<PersonaId?>(before.person.id), plainBeside, "and names nobody unasked") },
+        )
+    }
+
+    /** The host's own record of the pass it signed last is held to the same rule as a pass presented. */
+    @Test
+    fun theHostsRecordOfAPassNeedsTheDelegationToo() = runTest {
+        suspend fun TestScope.asked(shows: suspend World.() -> Delegation?): List<PersonaId?> {
+            val w = world()
+            w.knock(agentPeer, w.agent, nonce = 1, delegation = w.delegate())
+            w.host.say(agentPeer, AdmitMessage.Goodbye)
+            w.asked.clear()
+            w.knock(agentPeer, w.agent, nonce = 2, delegation = w.shows())
+            w.host.room.leave()
+            return w.asked.map { it.delegation?.person }
+        }
+        val without = asked { null }
+        val with = asked { delegate() }
+        assertAll(
+            { assertEquals(listOf<PersonaId?>(null), without) },
+            { assertEquals(emptyList(), with, "control: back on the record beside it") },
+        )
     }
 
     // ── The pin, and a host that fails ────────────────────────────────────────
@@ -678,6 +753,7 @@ class RoomDelegationTest {
         clock: () -> Instant = virtualClock(),
         personas: PersonaCache = fakePersonaCache(64),
         store: DeviceKeyStore = fakeKeyStore(HOST_DEVICE),
+        readmitFor: Duration = 1.hours,
         refusing: (AdmissionRequest) -> Boolean = { false },
         deciding: suspend (AdmissionRequest) -> Unit = {},
     ): World {
@@ -685,7 +761,7 @@ class RoomDelegationTest {
         val policy = AdmissionPolicy {
             asked += it
             deciding(it)
-            if (refusing(it)) AdmissionDecision.Reject(RejectCode.Unspecified) else AdmissionDecision.Admit(GrantTerms(1.hours))
+            if (refusing(it)) AdmissionDecision.Reject(RejectCode.Unspecified) else AdmissionDecision.Admit(GrantTerms(readmitFor))
         }
         val host = rawHost(
             joiners = setOf(agentPeer, agentAgain, ada),
