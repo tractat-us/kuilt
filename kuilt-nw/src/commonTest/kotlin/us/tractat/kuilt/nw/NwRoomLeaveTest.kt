@@ -57,8 +57,8 @@ class NwRoomLeaveTest {
             // On the virtual clock. A host that is not told holds the seat, and says nothing for longer than this.
             val heard = withTimeoutOrNull(5.seconds) { left.await() }
             left.cancel()
+            host.leave() // before the assertion: runTest runs on until every timer has stopped, the host's heartbeats too
             assertEquals(LeaveReason.Normal, heard?.reason, "the host never heard the room leave")
-            host.leave()
         }
 
     private fun TestScope.rooms(radio: FakeNwRadio, i: Int): SeamRoomFactory = SeamRoomFactory(
