@@ -19,13 +19,13 @@ import kotlin.test.assertEquals
  * one: that needs a power cut. What it can see is the request. The rig wraps
  * `IDBDatabase.prototype.transaction` for the duration of the test, records the `durability` every
  * readwrite call on this test's database passed, and puts the original back in a `finally`. So a
- * green here says the store asks for strict on every write and delete, not that the browser honours
+ * green here says the store asks for strict on every write, delete and clear, not that the browser honours
  * it. The recorded list is compared whole, so a rig that saw no transaction reads as `[]`, not green.
  */
 class IndexedDbStrictDurabilityTest {
 
     @Test
-    fun everyWriteAndDeleteOpensAStrictlyDurableTransaction() = runTest {
+    fun everyWriteDeleteAndClearOpensAStrictlyDurableTransaction() = runTest {
         val name = "kuilt-store-strict-durability"
         deleteDatabase(name)
         val store = IndexedDbDurableStore.open(name)
@@ -33,13 +33,14 @@ class IndexedDbStrictDurabilityTest {
         val recorded = try {
             store.write(StoreKey("k"), byteArrayOf(1, 2, 3))
             store.delete(StoreKey("k"))
+            store.clear()
             recordedDurabilities(recorder).split(',').filter { it.isNotEmpty() }
         } finally {
             stopRecording(recorder)
             store.close()
         }
 
-        assertEquals(listOf("strict", "strict"), recorded, "the write's and the delete's readwrite transactions")
+        assertEquals(listOf("strict", "strict", "strict"), recorded, "the write's, the delete's and the clear's readwrite transactions")
     }
 }
 

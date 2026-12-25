@@ -134,6 +134,9 @@ public class IndexedDbDurableStore private constructor(private val db: JsAny) : 
         deferred.await()
     }
 
+    /** Not written yet: it erases nothing. */
+    public suspend fun clear() {}
+
     /** Close the underlying IDB database connection. */
     public fun close() {
         idbClose(db)
