@@ -357,6 +357,11 @@ class NwReplacedLinkTest {
     @Test
     fun aPeerThatHasGoneDoesNotComeBackOnALinkHeardOfBefore() = aPeerThatHasGoneStaysGone(HeardOf.BeforeTheLoss)
 
+    /** [NwApi.connectionStates] may stay empty, and then only the seam knows of the link. */
+    @Test
+    fun aPeerThatHasGoneDoesNotComeBackThoughTheBindingReportsNoStates() =
+        aPeerThatHasGoneStaysGone(HeardOf.BeforeTheLoss, reportsStates = false)
+
     /** The opened events, the bytes and the closes arrive on flows of their own, so A may read of the loss first (#4492). */
     @Test
     fun aPeerThatHasGoneDoesNotComeBackOnALinkHeardOfAfterwards() = aPeerThatHasGoneStaysGone(HeardOf.AfterItByItsOpening)
@@ -372,10 +377,11 @@ class NwReplacedLinkTest {
      * Two links, and A lives on the first. C goes: the first link ends, A reads C's hello on the second, and that ends
      * too. An app must see C leave once, and not come back for a moment.
      */
-    private fun aPeerThatHasGoneStaysGone(heardOf: HeardOf) =
+    private fun aPeerThatHasGoneStaysGone(heardOf: HeardOf, reportsStates: Boolean = true) =
         runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
             val radio = FakeNwRadio()
             val (a, c) = pair(radio, 40, 50)
+            a.api.reportsCloseStates = reportsStates
             val first = link(radio, a, c)
             if (heardOf != HeardOf.BeforeTheLoss) a.api.holdOpened = { true }
             val second = radio.connect(a.name, NwEndpoint(id = "ep-c", serviceName = "svc-c"))
