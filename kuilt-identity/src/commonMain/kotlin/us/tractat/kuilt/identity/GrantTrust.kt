@@ -50,6 +50,12 @@ public sealed interface GrantVerdict {
 
     /** Past its [Grant.notAfter]. */
     public data object Expired : GrantVerdict
+
+    /**
+     * Good otherwise, but given to an agent on its person's delegation ([Grant.basis]), and the check was
+     * not told of a good one from that person for the same scopes. Shown again beside one, it is [Valid].
+     */
+    public data object DelegationNotShown : GrantVerdict
 }
 
 /**
@@ -87,7 +93,11 @@ public sealed interface GrantVerdict {
  * 7. [GrantVerdict.Expired] — `now` is at or past [Grant.notAfter]. A grant with
  *    [Grant.NO_EXPIRY] never expires, not even at `now = Long.MAX_VALUE`.
  *
- * The last two are the two ends of the span a grant is good for, and no grant meets both: its
+ * 8. [GrantVerdict.DelegationNotShown] — [Grant.basis] is not `null`, and is not the `basis` the caller
+ *    passed: the pass was given to an agent on its person's delegation, and no matching one is good now.
+ *    A caller that checks no delegations passes none, and so refuses every such pass.
+ *
+ * Checks 6 and 7 are the two ends of the span a grant is good for, and no grant meets both: its
  * [Grant.notAfter] is always after its [Grant.issuedAt], so a grant dated after `now` has not run out.
  *
  * A future-dated grant is refused because of what it does to a revocation. A pass issued while the
@@ -143,11 +153,15 @@ public class GrantTrust @IdentityInternalApi constructor(
     /**
      * The verdict on [grant], presented by [presenter], to the room [roomId], at [now] in epoch
      * milliseconds. [presenter]'s key must be one it has *proved* it holds, not one it merely claims.
+     * [basis] is the delegation the presenter showed beside it, once a [DelegationTrust] found it
+     * [DelegationVerdict.Valid] at the same [now], or `null` for none. It matters only to a grant with a
+     * [Grant.basis]: a grant given to its subject as itself is good with one or without, and whether to
+     * let the presenter in as that person's agent is then the caller's question.
      *
      * Never throws on a bad grant: every defect is a verdict. It throws [IllegalStateException] only
      * when this platform's cryptographic provider cannot run at all.
      */
-    public suspend fun verify(grant: Grant, presenter: GrantPresenter, roomId: String, now: Long): GrantVerdict = when {
+    public suspend fun verify(grant: Grant, presenter: GrantPresenter, roomId: String, now: Long, basis: GrantBasis? = null): GrantVerdict = when {
         !trustsIssuer(grant.issuer) -> GrantVerdict.UntrustedIssuer
         !grant.isSignedByIssuer(scheme) -> GrantVerdict.BadSignature
         !grant.subject.names(presenter) -> GrantVerdict.WrongSubject
@@ -155,6 +169,7 @@ public class GrantTrust @IdentityInternalApi constructor(
         grant.isRevokedFor(presenter) -> GrantVerdict.Revoked
         grant.isPostDatedAt(now) -> GrantVerdict.NotYetValid
         grant.isExpiredAt(now) -> GrantVerdict.Expired
+        grant.basis != null && grant.basis != basis -> GrantVerdict.DelegationNotShown
         else -> GrantVerdict.Valid
     }
 

@@ -366,6 +366,33 @@ class PersonaGrantTrustTest {
         )
     }
 
+    /** A pass given on a delegation is good only for a check told of a good one: same person, same scopes. */
+    @OptIn(IdentityInternalApi::class)
+    @Test
+    fun aPassGivenOnADelegationNeedsItShownAgain() = runTest {
+        val w = world()
+        val write = setOf(DelegatedScope("board:write"))
+        val basis = GrantBasis(w.h.persona, write)
+        suspend fun pass(basis: GrantBasis?): Grant =
+            Grant.issue(o, GrantAuthority.Key(o.id), GrantSubject.Persona(w.g.persona), GrantScope.Room(ROOM), ISSUED_AT, NOT_AFTER, ByteArray(Grant.ID_SIZE), basis)
+        val given = pass(basis)
+        suspend fun shown(grant: Grant, beside: GrantBasis?, now: Long = NOW) = w.asKey.verify(grant, w.asGuest(q), ROOM, now, beside)
+        val matching = shown(given, GrantBasis(w.h.persona, write))
+        val untold = w.asKey.verify(given, w.asGuest(q), ROOM, NOW)
+        val otherPerson = shown(given, GrantBasis(w.g.persona, write))
+        val otherScopes = shown(given, GrantBasis(w.h.persona, emptySet()))
+        val expired = shown(given, null, now = NOT_AFTER)
+        val asItself = shown(pass(null), basis)
+        assertAll(
+            { assertEquals(GrantVerdict.Valid, matching, "control: beside the same person's, for the same scopes") },
+            { assertEquals(GrantVerdict.DelegationNotShown, untold, "a check that was told of none") },
+            { assertEquals(GrantVerdict.DelegationNotShown, otherPerson) },
+            { assertEquals(GrantVerdict.DelegationNotShown, otherScopes) },
+            { assertEquals(GrantVerdict.Expired, expired, "every other defect is reported first") },
+            { assertEquals(GrantVerdict.Valid, asItself, "a pass given to the agent as itself says nothing of a person") },
+        )
+    }
+
     @Test
     fun checkOrderUnchanged() = runTest {
         // Start from a persona pass with all six defects, clear them one at a time in the documented
