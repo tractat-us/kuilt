@@ -1793,7 +1793,7 @@ public class WarpNode(
  *
  * All other [Seam] members delegate to [delegate] unchanged.
  */
-private class RawIncomingProxy(
+internal class RawIncomingProxy(
     private val delegate: Seam,
     override val incoming: Flow<Swatch>,
 ) : Seam {
@@ -1822,7 +1822,7 @@ private class RawIncomingProxy(
  *
  * [close] is a no-op — the [PerPeerSeam] does not own the link lifecycle.
  */
-private class PerPeerSeam(
+internal class PerPeerSeam(
     private val delegate: Seam,
     private val targetPeerId: PeerId,
     private val rawIncoming: MutableSharedFlow<Swatch>,

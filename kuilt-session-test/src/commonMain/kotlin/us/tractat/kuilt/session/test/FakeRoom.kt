@@ -656,6 +656,7 @@ public class FakeRoom(
      */
     public inner class FakeChannelSeam(public val id: String) : Seam {
         override val selfId: PeerId get() = this@FakeRoom.selfId
+        override val relaysBroadcasts: Boolean get() = false
         override val peers: StateFlow<Set<PeerId>> get() = _rosterPeers.asStateFlow()
         override val state: StateFlow<SeamState> get() = seamGate.state
 

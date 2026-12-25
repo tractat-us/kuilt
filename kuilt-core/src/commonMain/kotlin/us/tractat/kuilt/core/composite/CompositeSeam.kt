@@ -155,8 +155,8 @@ internal class PeersStrand(
  *
  * **Send:** each ply's connection to each peer is a [PlyLink], with a queue and one writer coroutine.
  * [broadcast] queues one [PlyFrame.Data] for every peer that a live, non-torn ply lists. [sendTo] queues
- * it on the first ply that reaches the peer, and falls through to the next if that one refuses it. The
- * writers hand the frames over by `Seam.sendTo`, so a stalled ply holds up its own writer and no other.
+ * it on every link that reaches its peer. The writers hand the frames over by `Seam.sendTo`, so a stalled ply
+ * holds up its own writer and no other.
  *
  * **A call returns once one ply has taken the frame for each recipient** (#4518). The other copies stay
  * queued: nothing can withdraw them after that, and nobody is told if one fails. A call also waits for
@@ -241,6 +241,7 @@ internal class CompositeSeam(
     // to Woven when a ply re-attaches (#1367). close() latches the unconditionally-terminal Torn via
     // tear() (single-shot) — the only producer of Torn here, so no derived/revivable Torn exists.
     private val stateGate = SeamStateGate(SeamState.Weaving)
+    override val relaysBroadcasts: Boolean get() = false
     override val state: StateFlow<SeamState> = stateGate.state
 
     private val _plies = MutableStateFlow<Map<PlyId, SeamState>>(emptyMap())
@@ -257,8 +258,7 @@ internal class CompositeSeam(
      * [PlyFrame.Data] envelope (#2058).
      *
      * Both halves are load-bearing, and they fail differently. One payload is wrapped **once** and
-     * handed to *every* such ply on a [broadcast] — and to any of them in turn on a [sendTo]
-     * fall-through — so a frame that overflows one ply is over budget for this seam; hence the
+     * handed to *every* such ply, on a [broadcast] and on a [sendTo] alike, so a frame that overflows one ply is over budget for this seam; hence the
      * minimum. And the envelope is paid on every send, so its bytes come out of the caller's
      * allowance rather than being added to the wire.
      *
@@ -340,8 +340,7 @@ internal class CompositeSeam(
     private val spool = Spool<Swatch>(policy)
     override val incoming: Flow<Swatch> = spool.incoming
 
-    // PlyId -> live ply, in send-preference (insertion) order. A LinkedHashMap so
-    // broadcast/sendTo iterate most-preferred-first. Guarded by [lock].
+    // PlyId -> live ply, in the order they were attached. Guarded by [lock].
     private val live = LinkedHashMap<PlyId, PlyHandle>()
 
     /**
@@ -1155,8 +1154,8 @@ internal class CompositeSeam(
      * Deliberate, not an oversight. The lost-trigger argument bites on a **published derived value with no
      * backstop**; [sendTo] resolves its candidates afresh on every call, so it is its own backstop and can
      * never strand. A live read is also strictly the better input there — a candidate the transport has just
-     * dropped is skipped rather than attempted, and a stale-optimistic one falls through to the next
-     * candidate by design (#542).
+     * dropped is skipped rather than attempted, and one that refuses the frame leaves it to the others, by
+     * design (#542).
      */
     private fun publishPeers() {
         // The fold itself lives in [reachablePeersLocked] so the diagnostic in [peersStrandOrNull] evaluates
@@ -1368,6 +1367,13 @@ internal class CompositeSeam(
         awaitSettled(call, copies)
     }
 
+    /**
+     * Send to [peer] on every link that reaches it, as a [broadcast] does. Returns once one ply has taken the frame, and
+     * throws [PeerNotConnected] once every one of them has refused it (#542).
+     *
+     * On one ply alone, a broadcast that went by another could overtake the frame by more than the receiver waits for,
+     * and the frame was lost (#4518).
+     */
     override suspend fun sendTo(peer: PeerId, payload: ByteArray) {
         check(state.value !is SeamState.Torn) { "seam is Torn" }
         // Checked HERE rather than left to the plies, because this seam rewrites the address: it
@@ -1376,39 +1382,26 @@ internal class CompositeSeam(
         // ply refuse some *other* identity, or — as it did before #2428 — resolve nothing and fall
         // through to `PeerNotConnected(selfId)`, false for an id this seam's own `peers` names.
         require(peer != selfId) { "Cannot send to self — use broadcast if you intend to loop back" }
-        // The frame takes its number and its place on the most preferred link in one hold of the lock, and goes to
-        // the next only if that ply refuses it (#542).
-        val (candidates, bytes, first) = locked { wakes ->
+        val call = SendCall()
+        val recipient = call.Recipient()
+        val copies = mutableListOf<Pair<PlyLink, PlyLink.Copy>>()
+        locked { wakes ->
             val links = resolveSendTargets(peer, wakes)
-            if (links.isEmpty()) return@locked null
+            if (links.isEmpty()) return@locked
             val bytes = PlyFrame.encode(PlyFrame.Data(selfId, nextSeq++, payload))
-            Triple(links, bytes, DirectSend(links.first(), bytes, wakes))
-        } ?: throw PeerNotConnected(peer)
-        if (first.taken()) return
-        for (link in candidates.drop(1)) {
-            if (locked { DirectSend(link, bytes, it) }.taken()) return
+            for (link in links) {
+                val copy = PlyLink.Copy(bytes, recipient)
+                link.offer(copy, wakes)
+                copies += link to copy
+            }
+            call.seal(wakes)
         }
+        if (copies.isEmpty()) throw PeerNotConnected(peer)
+        awaitSettled(call, copies)
+        if (recipient.taken) return
         // Closing this seam refuses every copy too, and says nothing about the peer.
         check(state.value !is SeamState.Torn) { "seam is Torn" }
         throw PeerNotConnected(peer)
-    }
-
-    /** One frame for one peer, queued on [link]. Make it under [lock]. */
-    private inner class DirectSend(private val link: PlyLink, bytes: ByteArray, wakes: Wakeups) {
-        private val call = SendCall()
-        private val recipient = call.Recipient()
-        private val copy = PlyLink.Copy(bytes, recipient)
-
-        init {
-            link.offer(copy, wakes)
-            call.seal(wakes)
-        }
-
-        /** Wait for the ply's answer. */
-        suspend fun taken(): Boolean {
-            awaitSettled(call, listOf(link to copy))
-            return recipient.taken
-        }
     }
 
     /** Waits for every link's queue to pass this point, then for the plies themselves. */
@@ -1429,16 +1422,17 @@ internal class CompositeSeam(
     }
 
     /**
-     * The link to [peer] on each live, non-torn ply that lists it, in send-preference order. Call under [lock].
+     * Every link that reaches [peer], over all live, non-torn plies. Call under [lock]. A ply can hold two for a while,
+     * when the peer has dialled in again and its old connection is not yet gone.
      *
      * Reads the plies' **live** `state`/`peers` on purpose, where [publishPeers] must not — see that
      * method's last section for why a per-call resolution is its own backstop and a published derived
      * value is not.
      */
     private fun resolveSendTargets(peer: PeerId, wakes: Wakeups): List<PlyLink> =
-        live.mapNotNull { (plyId, handle) ->
-            if (handle.seam.state.value is SeamState.Torn) return@mapNotNull null
-            linksLocked(handle, wakes).firstOrNull { idMap[plyId to it.transportId] == peer }
+        live.flatMap { (plyId, handle) ->
+            if (handle.seam.state.value is SeamState.Torn) return@flatMap emptyList()
+            linksLocked(handle, wakes).filter { idMap[plyId to it.transportId] == peer }
         }
 
     /**

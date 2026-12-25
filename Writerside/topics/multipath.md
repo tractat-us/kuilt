@@ -41,7 +41,7 @@ What the composite does underneath:
   path change is not an identity change;
 - says a `PlyFrame.Announce` to each peer on each ply so the far side **collapses a
   remote multi-homed peer to one entry** in `peers`;
-- **sends a broadcast to every peer on every live ply** and **dedupes + reorders**
+- **sends every frame on every live ply that reaches the peer** and **dedupes + reorders**
   inbound frames by `(originId, originSeq)`, dropping the redundant copy from the
   second path.
 
@@ -58,12 +58,13 @@ waits for room. To be sure that everything has left before you close, call `flus
 it waits for every path. Once a call has returned, nobody is told if a slower path
 then fails.
 
-`sendTo` uses one path at a time, the first in your list that reaches the peer, and
-goes to the next if that one refuses the frame.
+`sendTo` works the same way, for its one peer. It fails with `PeerNotConnected` only
+once every path has refused the frame. So a message to one friend on two paths is sent
+twice, and heard once.
 
 ## Exactly-once delivery across plies
 
-A broadcast goes out over every ply, so the same frame arrives over both. The
+A frame goes out over every ply, so it arrives over both. The
 inbound gate delivers it exactly once:
 
 ```kotlin

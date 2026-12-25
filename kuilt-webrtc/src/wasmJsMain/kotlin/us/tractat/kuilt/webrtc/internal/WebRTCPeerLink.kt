@@ -62,6 +62,7 @@ internal class WebRTCPeerLink(
     private val sequenceCounter = SequenceCounter()
     private val _peers = MutableStateFlow(setOf(selfId, remoteId))
 
+    override val relaysBroadcasts: Boolean get() = false
     override val peers: StateFlow<Set<PeerId>> get() = _peers
 
     // WebRTC data channel is open at construction — fabric is immediately live.

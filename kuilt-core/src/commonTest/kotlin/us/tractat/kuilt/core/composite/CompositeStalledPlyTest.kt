@@ -4,26 +4,14 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
-import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestResult
-import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runCurrent
-import kotlinx.coroutines.test.runTest
 import us.tractat.kuilt.core.FlushOutcome
-import us.tractat.kuilt.core.InMemoryLoom
-import us.tractat.kuilt.core.InMemoryTag
-import us.tractat.kuilt.core.Loom
-import us.tractat.kuilt.core.Pattern
-import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.PeerNotConnected
-import us.tractat.kuilt.core.PlyId
-import us.tractat.kuilt.core.Rendezvous
-import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.runCatchingCancellable
-import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import us.tractat.kuilt.test.assertAll
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.test.Test
@@ -290,25 +278,110 @@ class CompositeStalledPlyTest {
         }
     }
 
-    /** A `sendTo` travels on one ply, so a later broadcast can overtake it on another. */
+    /** Both kinds go on both plies, so the healthy one brings them all, in order, and the late copies are echoes. */
     @Test
-    fun aBroadcastThatOvertakesASendToWaitsForIt(): TestResult = test {
+    fun aSendToAndABroadcastAreHeardInOrderWithoutTheSlowPlyWhicheverThatIs(): TestResult = test {
+        for (slow in listOf(A, B)) {
+            val rig = rig()
+            val member = rig.join(listOf(A, B))
+            val transit = CompletableDeferred<Unit>()
+            rig.ply(slow).inTransit = transit
+            for (n in 1..40) if (n % 2 == 0) rig.host.sendTo(member.id, frame(n)) else rig.host.broadcast(frame(n))
+            runCurrent()
+            val beforeTheSlowCopies = member.heard.toList()
+            transit.complete(Unit)
+            runCurrent()
+            assertAll(
+                { assertEquals((1..40).toList(), beforeTheSlowCopies, "$slow slow: heard without the slow ply") },
+                { assertEquals((1..40).toList(), member.heard, "$slow slow: and heard once") },
+            )
+        }
+    }
+
+    /** The receiver waits for a missing frame only until it holds 16 later ones. */
+    @Test
+    fun aSendToThatAStalledPlyHoldsIsNotLostBehind28Broadcasts(): TestResult = test {
+        for (stalled in listOf(A, B)) {
+            val rig = rig()
+            val member = rig.join(listOf(A, B))
+            rig.host.broadcast(frame(1))
+            runCurrent()
+            val stall = CompletableDeferred<Unit>()
+            rig.ply(stalled).beforeSend = { stall.await() }
+            backgroundScope.launch { rig.host.sendTo(member.id, frame(2)) }
+            runCurrent()
+            backgroundScope.launch { for (n in 3..30) rig.host.broadcast(frame(n)) }
+            runCurrent()
+            stall.complete(Unit)
+            runCurrent()
+            assertEquals((1..30).toList(), member.heard, "$stalled stalled")
+        }
+    }
+
+    @Test
+    fun aSendToDoesNotWaitBehindTheBroadcastsQueuedOnASlowPly(): TestResult = test {
+        for (slow in listOf(A, B)) {
+            val rig = rig()
+            val member = rig.join(listOf(A, B))
+            rig.ply(slow).beforeSend = { delay(100) }
+            for (n in 1..50) rig.host.broadcast(frame(n))
+            val before = currentTime
+            rig.host.sendTo(member.id, frame(51))
+            val took = currentTime - before
+            runCurrent()
+            assertAll(
+                { assertEquals(0, took, "$slow slow: the call does not wait for its queue") },
+                { assertEquals((1..51).toList(), member.heard, "$slow slow") },
+            )
+        }
+    }
+
+    // ── a `sendTo` ────────────────────────────────────────────────────────────
+
+    @Test
+    fun aSendToIsRefusedOnlyOnceEveryPlyHasRefusedIt(): TestResult = test {
+        for (refusing in listOf(A, B)) {
+            val rig = rig()
+            val member = rig.join(listOf(A, B))
+            val stall = CompletableDeferred<Unit>()
+            rig.ply(refusing).beforeSend = { error("refused") }
+            rig.ply(if (refusing == A) B else A).beforeSend = { stall.await() }
+            val sending = async { rig.host.sendTo(member.id, frame(1)) }
+            runCurrent()
+            val waited = sending.isActive
+            stall.complete(Unit)
+            runCurrent()
+            assertAll(
+                { assertTrue(waited, "$refusing refused: the other may still take it") },
+                { assertNull(sending.getCompletionExceptionOrNull(), "$refusing refused") },
+                { assertEquals(listOf(1), member.heard, "$refusing refused") },
+            )
+        }
+    }
+
+    @Test
+    fun aSendToGoesToItsPeerAlone(): TestResult = test {
+        val rig = rig()
+        val x = rig.join(listOf(A, B))
+        val y = rig.join(listOf(A, B))
+        rig.host.sendTo(x.id, frame(1))
+        runCurrent()
+        assertAll({ assertEquals(listOf(1), x.heard) }, { assertEquals(emptyList(), y.heard) })
+    }
+
+    @Test
+    fun cancellingASendToWithdrawsTheCopiesNoPlyHasTaken(): TestResult = test {
         val rig = rig()
         val member = rig.join(listOf(A, B))
-        rig.host.broadcast(frame(1))
+        for (ply in listOf(A, B)) rig.ply(ply).beforeSend = { NEVER.await() }
+        val sending = launch { rig.host.sendTo(member.id, frame(1)) }
         runCurrent()
-        val transit = CompletableDeferred<Unit>()
-        rig.ply(A).inTransit = transit
-        rig.host.sendTo(member.id, frame(2))
-        rig.host.broadcast(frame(3))
+        sending.cancel()
         runCurrent()
-        val overtaken = member.heard.toList()
-        transit.complete(Unit)
+        for (ply in listOf(A, B)) rig.ply(ply).beforeSend = {}
+        rig.host.broadcast(frame(2))
         runCurrent()
-        assertAll(
-            { assertEquals(listOf(1), overtaken, "the broadcast is held for the frame before it") },
-            { assertEquals(listOf(1, 2, 3), member.heard) },
-        )
+        assertAll({ assertEquals(listOf(2), rig.ply(A).taken) }, { assertEquals(listOf(2), rig.ply(B).taken) })
     }
 
     // ── announcements ─────────────────────────────────────────────────────────
@@ -389,91 +462,5 @@ class CompositeStalledPlyTest {
             { assertIs<IllegalStateException>(refusal) },
             { assertFalse(refusal is PeerNotConnected, "the seam closed, and the peer did not leave") },
         )
-    }
-
-    private fun test(body: suspend TestScope.() -> Unit): TestResult = runTest(timeout = TEST_WEDGE_BACKSTOP) { body() }
-
-    private suspend fun TestScope.rig(): Rig = Rig(this).apply { open() }
-
-    private class Member(val seam: Seam) {
-        val id: PeerId get() = seam.selfId
-        val heard = mutableListOf<Int>()
-
-        /** Its id on ply A, when that is its only ply. */
-        val transportId: PeerId get() = PeerId(id.value.removePrefix("composite-"))
-    }
-
-    /** One host on plies [A] and [B]. The test holds, fails or records what the host sends on each. */
-    private class Rig(private val test: TestScope) {
-        private val fabrics = listOf(A, B).associateWith { InMemoryLoom() }
-        private val hosts = fabrics.mapValues { (_, loom) -> HostPly(loom, test) }
-        private val dispatcher = StandardTestDispatcher(test.testScheduler)
-        val plies = MutableStateFlow(listOf(A, B))
-        lateinit var host: Seam
-            private set
-
-        fun ply(id: PlyId): HostPly = hosts.getValue(id)
-
-        suspend fun open() {
-            val desired = MutableStateFlow(plies.value.map { it to ply(it) })
-            test.backgroundScope.launch { plies.collect { ids -> desired.value = ids.map { it to ply(it) } } }
-            host = CompositeLoom(desired, dispatcher = dispatcher).host(Pattern("host"))
-            test.runCurrent()
-        }
-
-        suspend fun join(on: List<PlyId>): Member = joinUnseen(on).also {
-            check(it.id in host.peers.value) { "rig: the host never saw the joiner" }
-        }
-
-        suspend fun joinUnseen(on: List<PlyId>): Member {
-            val seam = CompositeLoom(on.map { it to fabrics.getValue(it) }, dispatcher = dispatcher).join(InMemoryTag("join"))
-            val member = Member(seam)
-            test.backgroundScope.launch { seam.incoming.collect { member.heard += it.toByteArray().last().toInt() } }
-            test.runCurrent()
-            return member
-        }
-    }
-
-    private class HostPly(private val loom: InMemoryLoom, private val test: TestScope) : Loom by loom {
-        var beforeSend: suspend (PeerId) -> Unit = {}
-        var beforeAnnouncement: suspend () -> Unit = {}
-        var inTransit: CompletableDeferred<Unit>? = null
-
-        /** Every frame this ply took, and for whom. */
-        val sent = mutableListOf<Pair<PeerId, PlyFrame>>()
-
-        /** Whom this ply was asked to give an announcement. */
-        val announced = mutableListOf<PeerId>()
-
-        /** The data frames this ply took, by their last byte. */
-        val taken: List<Int> get() = sent.mapNotNull { (_, frame) -> (frame as? PlyFrame.Data)?.payload?.last()?.toInt() }
-
-        override suspend fun weave(rendezvous: Rendezvous): Seam {
-            val seam = loom.weave(rendezvous)
-            return object : Seam by seam {
-                override suspend fun sendTo(peer: PeerId, payload: ByteArray) {
-                    val frame = PlyFrame.decode(payload)
-                    if (frame is PlyFrame.Data) {
-                        beforeSend(peer)
-                    } else {
-                        announced += peer
-                        beforeAnnouncement()
-                    }
-                    sent += peer to frame
-                    val transit = inTransit.takeIf { frame is PlyFrame.Data } ?: return seam.sendTo(peer, payload)
-                    test.backgroundScope.launch {
-                        transit.await()
-                        seam.sendTo(peer, payload)
-                    }
-                }
-            }
-        }
-    }
-
-    private companion object {
-        val A = PlyId("a")
-        val B = PlyId("b")
-        val NEVER = CompletableDeferred<Unit>()
-        fun frame(n: Int, size: Int = 1) = ByteArray(size).also { it[size - 1] = n.toByte() }
     }
 }

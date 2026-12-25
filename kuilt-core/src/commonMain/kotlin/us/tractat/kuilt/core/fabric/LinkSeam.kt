@@ -101,6 +101,7 @@ internal class LinkSeam(
     private val scope = CoroutineScope(SupervisorJob() + dispatcher)
 
     private val _peers = MutableStateFlow(setOf(selfId, remoteId))
+    override val relaysBroadcasts: Boolean get() = false
     override val peers: StateFlow<Set<PeerId>> = _peers.asStateFlow()
 
     private val stateGate = SeamStateGate(SeamState.Woven)

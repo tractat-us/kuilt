@@ -245,6 +245,7 @@ public class RoomHubSeam internal constructor(
     // Seam.kt). Initial value is `{ selfId }`; admission adds spokes, deregister removes only the
     // departing spoke, so selfId stays present on any live (non-Torn) roster. #1506.
     private val _peers = MutableStateFlow<Set<PeerId>>(setOf(selfId))
+    override val relaysBroadcasts: Boolean get() = false
     override val peers: StateFlow<Set<PeerId>> = _peers.asStateFlow()
 
     // Set by [close], read by [deliver]'s registration block — both under [lock], never apart. NOT a

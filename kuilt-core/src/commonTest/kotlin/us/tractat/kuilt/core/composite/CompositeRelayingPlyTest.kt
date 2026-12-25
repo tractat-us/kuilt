@@ -8,6 +8,7 @@ import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import us.tractat.kuilt.core.Loom
+import us.tractat.kuilt.core.MuxClientLoom
 import us.tractat.kuilt.core.MuxSeam
 import us.tractat.kuilt.core.NamedMux
 import us.tractat.kuilt.core.Pattern
@@ -60,16 +61,21 @@ class CompositeRelayingPlyTest {
     fun aViewOfARelaySaysThatItRelaysAndAViewOfAnythingElseDoesNot(): TestResult = test {
         for (base in listOf<() -> Seam>({ Relay() }, { FakeSeam() })) {
             val relays = base().relaysBroadcasts
+            val resuming = muxClientChannelOver(base())
             assertAll(
                 { assertEquals(relays, MuxSeam(base(), backgroundScope).channel(1).relaysBroadcasts, "a mux channel") },
                 { assertEquals(relays, NamedMux(base(), backgroundScope).channel("c").relaysBroadcasts, "a named channel") },
                 { assertEquals(relays, tieredSeam(base(), FakeSeam(), backgroundScope).relaysBroadcasts, "a local tier") },
                 { assertEquals(relays, tieredSeam(FakeSeam(), base(), backgroundScope).relaysBroadcasts, "a peer tier") },
+                { assertEquals(relays, resuming.relaysBroadcasts, "a channel that resumes") },
             )
         }
     }
 
     private fun test(body: suspend TestScope.() -> Unit): TestResult = runTest(timeout = TEST_WEDGE_BACKSTOP) { body() }
+
+    private suspend fun TestScope.muxClientChannelOver(base: Seam): Seam =
+        MuxClientLoom(given(base), Rendezvous.New(Pattern("base")), backgroundScope) { "channel" }.host(Pattern("channel"))
 
     private class Relay(private val inner: Seam = FakeSeam()) : Seam by inner {
         override val relaysBroadcasts: Boolean get() = true

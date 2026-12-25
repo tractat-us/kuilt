@@ -126,6 +126,7 @@ internal class NearbySeam(
     // handler can still drop an id from the flow, and no such write may be observable as a roster
     // this seam has evicted itself from.
     private val _peers = MutableStateFlow(weavePeers.value + selfId)
+    override val relaysBroadcasts: Boolean get() = false
     override val peers: StateFlow<Set<PeerId>> = _peers.asStateFlow()
 
     // Starts Weaving; transitions to Woven when the first remote peer joins.

@@ -138,7 +138,7 @@ class CompositeSeamConcurrencyTest {
     }
 
     /**
-     * Calls that overlap on real threads take one order, and every link carries it (#4518). If a frame took its number
+     * Calls that overlap on real threads, `broadcast` and `sendTo` mixed, take one order, and every link carries it (#4518). If a frame took its number
      * and its places in the queues in two steps, two calls could swap on one link, and the peer would hear them swapped
      * or skip one.
      */
@@ -153,7 +153,12 @@ class CompositeSeamConcurrencyTest {
                 val heard = async(Dispatchers.Default) { rig.joiner.incoming.take(calls).toList().map { it.toByteArray().toList() } }
                 stage.at("iter=$iter send")
                 val sent = (0 until 8).map { sender ->
-                    async(Dispatchers.Default) { repeat(25) { rig.host.broadcast(byteArrayOf(sender.toByte(), it.toByte())) } }
+                    async(Dispatchers.Default) {
+                        repeat(25) { n ->
+                            val frame = byteArrayOf(sender.toByte(), n.toByte())
+                            if (n % 2 == 0) rig.host.broadcast(frame) else rig.host.sendTo(rig.joiner.selfId, frame)
+                        }
+                    }
                 }
                 sent.awaitAll()
                 stage.at("iter=$iter flush")
@@ -162,7 +167,11 @@ class CompositeSeamConcurrencyTest {
                 val numbers = rig.plies.map { it.numbers.toList() }
                 assertEquals((0L until calls).toList(), numbers[0], "iter=$iter ply 0")
                 assertEquals((0L until calls).toList(), numbers[1], "iter=$iter ply 1")
-                assertEquals(calls, heard.await().toSet().size, "iter=$iter every frame once")
+                val frames = heard.await()
+                assertEquals(calls, frames.toSet().size, "iter=$iter every frame once")
+                for ((sender, own) in frames.groupBy({ it[0] }, { it[1].toInt() })) {
+                    assertEquals((0 until 25).toList(), own, "iter=$iter caller $sender, broadcasts and sendTos in one order")
+                }
             }
             rig.close()
         }

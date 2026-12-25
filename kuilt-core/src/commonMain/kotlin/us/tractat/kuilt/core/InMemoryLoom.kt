@@ -230,6 +230,8 @@ private class InMemorySeam(
     private val closed = MutableStateFlow(false)
     private var sequenceCounter = 0L
 
+    override val relaysBroadcasts: Boolean get() = false
+
     /**
      * The shared mesh registry while this seam is live, and exactly `{ selfId }` once it has closed
      * (#1849, obligation from #1816). A torn fabric can reach nobody, so a decorator folding this

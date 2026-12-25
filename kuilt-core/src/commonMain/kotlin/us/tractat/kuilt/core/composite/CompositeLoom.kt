@@ -20,8 +20,8 @@ import kotlin.coroutines.CoroutineContext
 
 /**
  * A [Loom] that weaves one logical session from several constituent [Loom]s
- * ("plies"). The union of plies covers the session's peer set; the list order is a
- * send-preference hint (most-preferred first).
+ * ("plies"). The union of plies covers the session's peer set. Every frame goes on every
+ * ply that reaches its peer, so the list order gives no ply preference for sending.
  *
  * The ply set may change while the session is live: construct with a
  * [StateFlow] of the **desired** set and push a new list to attach or detach

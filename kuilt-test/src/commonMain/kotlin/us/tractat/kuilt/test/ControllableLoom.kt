@@ -218,6 +218,8 @@ public class ControllableSeam internal constructor(
     private val closed = MutableStateFlow(false)
     private var sequenceCounter = 0L
 
+    override val relaysBroadcasts: Boolean get() = false
+
     /**
      * The loom's shared registry while this seam is live, and exactly `{ selfId }` once it has closed
      * (#2443, obligation from #1816). Handing the raw registry through failed **both** halves at once:

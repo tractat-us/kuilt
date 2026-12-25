@@ -25,6 +25,7 @@ import us.tractat.kuilt.core.TransportCapability
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.SeamState
 import us.tractat.kuilt.core.Swatch
+import us.tractat.kuilt.test.FakeSeam
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -66,7 +67,7 @@ class CompositeSendToctouTest {
     }
 
     @Test
-    fun sendToFallsThroughToSecondPlyWhenPreferredTearsMidSend() = runTest {
+    fun sendToArrivesByTheSecondPlyWhenTheFirstTearsMidSend() = runTest {
         val target = PeerId("target-composite")
         val recorder = SendRecorder()
         val preferred = ReachablePlyLoom("preferred", PeerId("t-pref"), target, failOnSend = true, recorder)
@@ -82,15 +83,34 @@ class CompositeSendToctouTest {
         backup.seam.announce()
         host.peers.first { target in it } // both plies now map `target`
 
-        // The most-preferred ply tears on send; sendTo must fall through to the backup ply
-        // rather than propagating the failure to the caller (#542).
+        // The first ply tears on send. The backup ply still carries the frame, and the caller hears of no failure (#542).
         host.sendTo(target, byteArrayOf(1, 2, 3))
 
         assertEquals(
             listOf("backup"),
             recorder.successes,
-            "backup ply should have carried the frame after the preferred ply tore",
+            "backup ply should have carried the frame though the first ply tore",
         )
+        host.close(CloseReason.Normal)
+    }
+
+    /** A peer that has dialled in again is on one ply twice until its old connection goes, and that one may be dead. */
+    @Test
+    fun aSendToGoesOnEveryLinkThatAPlyHasToItsPeer() = runTest {
+        val target = PeerId("target-composite")
+        val (old, new) = PeerId("old") to PeerId("new")
+        val ply = FakeSeam()
+        val loom = object : Loom {
+            override suspend fun weave(rendezvous: Rendezvous): Seam = ply
+        }
+        val host = CompositeLoom(listOf(PlyId("only") to loom), dispatcher = UnconfinedTestDispatcher(testScheduler)).host(Pattern("host"))
+        for (link in listOf(old, new)) {
+            ply.addPeer(link)
+            ply.deliver(link, PlyFrame.encode(PlyFrame.Announce(target)))
+        }
+        host.peers.first { target in it }
+        host.sendTo(target, byteArrayOf(1))
+        assertEquals(listOf(old, new), ply.directed.filter { PlyFrame.decode(it.second) is PlyFrame.Data }.map { it.first })
         host.close(CloseReason.Normal)
     }
 
