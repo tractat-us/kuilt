@@ -1123,11 +1123,10 @@ internal class CompositeSeam(
      *
      * **What bounds "pending" is a design constraint, not an accident.** A pending delivery is only harmless
      * while the mirror pump can actually run, so that pump is kept free of suspension points: it mirrors,
-     * requests, and returns. Anything suspending in it — above all a consumer-authored `Seam.broadcast`,
+     * queues our announcement, requests, and returns. Anything suspending in it — above all a consumer-authored `Seam.sendTo`,
      * contractually "suspends until accepted by the local transport" — makes the lag last as long as that
      * call, and a transport that black-holes without tearing (#1655) makes it permanent, because the mirror is
-     * the fold's *only* input. That is why [attachPly] collects `seam.peers` twice and the re-announce lives
-     * in the second collector; the pinning test is
+     * the fold's *only* input. That is why a link's own writer sends the announcement; the pinning test is
      * `CompositePeersWriterTest.aPlyWhoseReAnnounceNeverReturnsStillLetsTheMirrorAdvance`.
      *
      * ### Liveness in [reachablePeersLocked] is `live[plyId] != null` only — it does NOT screen a torn ply
@@ -1273,8 +1272,8 @@ internal class CompositeSeam(
      * our announcement, and ends those whose peer has left. Call under [lock], for a ply in [live].
      *
      * It reads the ply's **live** `peers`, under the lock. A send must reach a peer that the mirror has not caught up
-     * with, and two readers in one lock cannot undo each other's work with an older roster. The peers pump calls this after every
-     * change, so the last word is always the current one.
+     * with, and two readers in one lock cannot undo each other's work with an older roster. The peers pump calls this
+     * after every change, so the last word is always the current one.
      */
     private fun linksLocked(handle: PlyHandle, wakes: Wakeups): Collection<PlyLink> {
         val listed = handle.seam.peers.value - handle.seam.selfId

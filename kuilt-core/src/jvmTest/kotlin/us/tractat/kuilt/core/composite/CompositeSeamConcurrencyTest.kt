@@ -47,7 +47,7 @@ import java.util.concurrent.ConcurrentLinkedQueue
  *  - the per-origin inbound gate ([PlyInboundGate], documented "not thread-safe — the
  *    composite calls it from a single inbound coroutine") — `accept`ed from every ply's
  *    inbound pump concurrently.
- *  - `outSeq` — incremented by concurrent `broadcast`/`sendTo` callers.
+ *  - `nextSeq` and each link's queue — taken together by concurrent `broadcast`/`sendTo` callers.
  *  - the `_plies` read-modify-write (`_plies.value = _plies.value + (id to s)`).
  *
  * The fabric is a genuinely multi-threaded library. The previous implementation was
@@ -103,7 +103,7 @@ class CompositeSeamConcurrencyTest {
             coroutineScope {
                 val ready = CompletableDeferred<Unit>()
 
-                // Local senders pound broadcast: iterate `live`, bump `outSeq`.
+                // Local senders pound broadcast: iterate `live`, bump `nextSeq`.
                 val senders = (0 until broadcasters).map {
                     async(Dispatchers.Default) {
                         ready.await()
