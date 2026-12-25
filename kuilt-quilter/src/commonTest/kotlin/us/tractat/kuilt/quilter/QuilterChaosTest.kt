@@ -295,7 +295,9 @@ class QuilterChaosTest {
         // Recovery rounds: idle → flush residual → kickstart ops (exact multiple of window=3).
         // After each round, the new delta triggers gap detection for any remaining missing seqs.
         // 5 rounds is generous — with drop=20%, P(all 5 resend attempts fail) ≈ 0.03%.
-        repeat(5) {
+        // The last round is sure to arrive, since nothing after it could reveal its loss.
+        repeat(5) { round ->
+            if (round == 4) listOf(chaosA, chaosB, chaosC).forEach { it.dropsBroadcasts = false }
             testScheduler.advanceUntilIdle()
             chaosA.flushReorderBuffer()
             chaosB.flushReorderBuffer()
