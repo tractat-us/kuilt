@@ -54,13 +54,9 @@ abstract class TcpConnectionSendConformanceRig : ConnectionSendConformanceSuite(
     }
 }
 
-private const val BLOCKING_SEND =
-    "framed() writes to a blocking Sink, so a live link has no suspension point and the transport's " +
-        "own failure reaches a cancelled caller as it stands"
-
 /** This end closed the link. The local `Sink` refuses the frame before any socket is involved. */
 class TcpLocalCloseSendConformanceTest : TcpConnectionSendConformanceRig() {
-    override fun cancelledCaller(): CancelledCallerFixture = CancelledCallerFixture.NeverChecks(BLOCKING_SEND)
+    override fun cancelledCaller(): CancelledCallerFixture = CancelledCallerFixture.Observes
 
     override suspend fun deadLink(): Connection {
         dialed.close()
@@ -73,7 +69,7 @@ class TcpLocalCloseSendConformanceTest : TcpConnectionSendConformanceRig() {
  * `ClosedWriteChannelException` carrying "Broken pipe".
  */
 class TcpRemoteCloseSendConformanceTest : TcpConnectionSendConformanceRig() {
-    override fun cancelledCaller(): CancelledCallerFixture = CancelledCallerFixture.NeverChecks(BLOCKING_SEND)
+    override fun cancelledCaller(): CancelledCallerFixture = CancelledCallerFixture.Observes
 
     override suspend fun deadLink(): Connection {
         accepted.close()

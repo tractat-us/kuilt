@@ -186,7 +186,7 @@ stops reading its socket. The evidence and the probes are in the comments on #43
 
 ## Future
 
-### #4402: the other fabrics
+### #4513: the in-memory fabric, and what the other meshes do
 
 `MeshConformanceSuite.aMemberThatStopsReading` asks every mesh for what this page rules for `NwSeam`: a
 member that stops reading does not keep the others from hearing, and is let go. A harness whose fabric falls
@@ -195,22 +195,27 @@ short says in which way, and the test checks that claim. What was measured on 20
 | Mesh | Others go on hearing | The member is let go |
 |---|---|---|
 | `NwSeam`, on the fake binding and on sockets | yes | yes |
-| `MeshSeam` in memory and over TCP | **no** | **no** |
+| `MeshSeam` in memory and over TCP | yes | yes |
 | `MeshSeam` over WebSocket, on `KtorConnectionSource` | yes | yes, by the server's ping |
-| `MeshSeam` over WebSocket, with no ping and no write timeout | yes | **no** |
-| `GossipSeam` over an in-memory `peerMesh` | yes | **no** |
+| `MeshSeam` over WebSocket, with no ping and no write timeout | yes | **no** (#4509) |
+| `GossipSeam` over an in-memory `peerMesh` | yes | yes |
 | `InMemoryLoom`, `CompositeLoom` over it | **no** | **no** |
 
-- **`MeshSeam` sends to one link after another**, and nothing limits how long a send waits.
+- **`MeshSeam` sends to every link at once, with a time limit for each** (#4402). `broadcast` still ends once every
+  link has taken the frame or been dropped, so it has no queue, and a stalled peer delays the next frame by one
+  limit at most. The limit is `stallBound` on `peerMesh` and `hubMesh`, 10 s, and longer for a frame over 64 KiB:
+  `DEFAULT_MESH_STALL_BOUND` has the numbers. Rejected: a queue for each link as here, since `broadcast` would
+  then mean "queued" and need a real `flush`, a back-off and a rule for replaced links.
 - **Over WebSocket a send never waits.** Ktor's outgoing queue has no limit by default, so the frames for a
   stalled peer pile up in memory until something ends its session. That is a Netty server's write timeout
   after 10 s, or on any engine `KtorConnectionSource`'s ping after two periods, 30 s by default. A dialler
   pings only if its app sets `pingInterval`. A stall timer on `Connection.send` would never fire there.
-- **Over TCP a waiting send blocks its thread.** Cancelling it does not free it; closing the socket does.
-- **`GossipSeam` has a queue for each neighbour**, but its `peers` is the roster of the seam under it.
+- **Over TCP a waiting send blocks its thread.** Cancelling it does not free it, and `close`
+  waits behind it. So a dropped link is cut with `Connection.abort`, which flushes nothing.
+- **`GossipSeam` has a queue for each neighbour**, and its `peers` is the roster of the seam under it.
 
-`:kuilt-nearby` and `:kuilt-webrtc` have no mesh harness, since each session joins two peers. How `MeshSeam`
-should meet the rule is not decided.
+`:kuilt-nearby` and `:kuilt-webrtc` have no mesh harness, since each session joins two peers. Whether
+`InMemoryLoom` should let a member go is not decided.
 
 ## Settled — don't reopen
 

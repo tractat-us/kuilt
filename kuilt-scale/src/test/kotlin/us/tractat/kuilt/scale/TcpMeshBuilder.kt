@@ -6,6 +6,7 @@ import io.ktor.network.sockets.Socket
 import io.ktor.network.sockets.aSocket
 import io.ktor.network.sockets.openReadChannel
 import io.ktor.network.sockets.openWriteChannel
+import io.ktor.utils.io.cancel
 import io.ktor.utils.io.jvm.javaio.toInputStream
 import io.ktor.utils.io.jvm.javaio.toOutputStream
 import kotlinx.coroutines.Dispatchers // ALLOW-realDispatcher: real-network TCP mesh — sockets need a real IO dispatcher
@@ -14,6 +15,7 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.io.IOException
 import kotlinx.io.asSink
 import kotlinx.io.asSource
 import kotlinx.io.buffered
@@ -81,14 +83,24 @@ private suspend fun tcpConnectionPair(selector: SelectorManager): Pair<Connectio
     }
 
 private fun toConnection(socket: Socket): Connection {
-    val source = socket.openReadChannel().toInputStream().asSource().buffered()
-    val sink = socket.openWriteChannel(autoFlush = true).toOutputStream().asSink().buffered()
+    val reading = socket.openReadChannel()
+    val writing = socket.openWriteChannel(autoFlush = true)
+    val source = reading.toInputStream().asSource().buffered()
+    val sink = writing.toOutputStream().asSink().buffered()
     val framingConn = framed(source, sink)
     return object : Connection {
         override suspend fun send(frame: ByteArray) = framingConn.send(frame)
         override val incoming: Flow<ByteArray> = framingConn.incoming.flowOn(Dispatchers.IO)
         override suspend fun close() {
             framingConn.close()
+            socket.close()
+        }
+
+        // `close` flushes, which waits for a peer that has stopped reading.
+        override suspend fun abort() {
+            val cause = IOException("the TCP link was aborted")
+            writing.cancel(cause)
+            reading.cancel(cause)
             socket.close()
         }
     }

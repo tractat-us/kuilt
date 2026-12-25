@@ -468,8 +468,9 @@ public abstract class MeshConformanceSuite {
             }
             StallOutcome(heard, broadcasts.isCompleted, letGo.isCompleted, rig.sendsHeld())
         } finally {
-            withContext(NonCancellable) { rig.release() }
+            // Cancelled first: a broadcast that `release` fails would replace what was seen.
             listOfNotNull(letGo, reading, memberReading, broadcasts).forEach { it.cancel() }
+            withContext(NonCancellable) { rig.release() }
         }
     }
 

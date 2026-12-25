@@ -40,7 +40,7 @@ knob is here and honoured.
 
 TCP is real-network IO with no virtual clock. The seam's read/write loops run on a
 real production dispatcher; the seam is thread-safe via atomics/locks, so that
-dispatcher is the **scheduler**, not a mutex. Blocking socket reads are pinned to
+dispatcher is the **scheduler**, not a mutex. Blocking socket reads and writes are pinned to
 an IO dispatcher, so the scheduling dispatcher never blocks on the wire.
 
 `weave` guards against accidental virtual-time construction: building the seam

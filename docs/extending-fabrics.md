@@ -648,6 +648,17 @@ Hold it to the contract with a `FlushFixture` arm in your `SeamConformanceSuite`
 harness. `HoldableConnection` wraps any `Connection` and stops a send where the
 transport would, which is what lets the suite prove a flush waits.
 
+### Cutting a link whose peer has stopped reading
+
+A mesh gives each link 10 seconds to take a frame, and longer for a large one. After that it
+calls your `Connection`'s `abort()`, and the peer leaves. `abort()` is `close()` unless you
+override it. Override it when your `close` flushes or waits for the peer, as a socket's does:
+close the socket under the stream instead, so that a write stuck on another thread fails.
+`tcpConnection` is the example. A wrapper written by hand has to pass `abort()` on.
+
+`send` has to suspend, not block the caller's thread, or one full socket holds up the links
+after it. Run a blocking write on an IO dispatcher.
+
 ### A real TCP cluster, end-to-end
 
 `TcpClusterExampleTest` stands up a three-peer cluster over real loopback

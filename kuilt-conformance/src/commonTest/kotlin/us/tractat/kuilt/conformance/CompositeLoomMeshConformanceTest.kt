@@ -47,6 +47,6 @@ class CompositeLoomMeshConformanceTest : MeshConformanceSuite() {
         StallRig(patience = 60.seconds),
         holdsUpTheOthers = true,
         staysInPeers = true,
-        reason = "it sends on its one ply, an InMemoryLoom, which waits for a full member (#4402)",
+        reason = "it sends on its one ply, an InMemoryLoom, which waits for a full member (#4513)",
     )
 }

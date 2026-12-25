@@ -17,16 +17,22 @@ import io.ktor.server.websocket.WebSockets
 import io.ktor.server.websocket.webSocket
 import io.ktor.websocket.DefaultWebSocketSession
 import io.ktor.websocket.close
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers // ALLOW-realDispatcher: a real Ktor session needs real time and a thread that outlives the test's own job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.TestResult
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.io.IOException
 import us.tractat.kuilt.conformance.CancelledCallerFixture
 import us.tractat.kuilt.conformance.ConnectionSendConformanceSuite
 import us.tractat.kuilt.core.FlushOutcome
@@ -176,6 +182,53 @@ abstract class WebSocketConnectionSendConformanceRig(
                 listOf(serverEnd, clientEnd).map { WebSocketConnection(it).flush(Duration.INFINITE) }
             }.await()
             assertEquals(listOf(FlushOutcome.Drained, liveClientAnswer), outcomes, "server end, then client end")
+        }
+
+    /** Each end aborts in turn. No close frame is sent, so this is also what the far end makes of that. */
+    @Test
+    fun anAbortEndsTheLinkAtBothEnds(): TestResult =
+        runTest(timeout = TEST_WEDGE_BACKSTOP) {
+            val seen = rigScope.async {
+                listOf(true, false).map { serverAborts ->
+                    val (serverEnd, clientEnd) = openSession()
+                    val ends = listOf(WebSocketConnection(serverEnd), WebSocketConnection(clientEnd))
+                    val (near, far) = if (serverAborts) ends else ends.reversed()
+                    val reads = listOf(near, far).map { rigScope.async { it.incoming.outcome() } }
+                    delay(POLL)
+                    near.abort()
+                    val sent = try {
+                        near.send(byteArrayOf(1))
+                        null
+                    } catch (failure: Throwable) {
+                        currentCoroutineContext().ensureActive()
+                        failure
+                    }
+                    Aborted(serverAborts, reads.map { withTimeoutOrNull(SESSION_BOUND) { it.await() } }, sent, near.flush(Duration.INFINITE))
+                }
+            }.await()
+            assertAll(
+                *seen.map { end ->
+                    {
+                        assertAll(
+                            { assertEquals(listOf("ended", "ended"), end.reads.map { it?.substringBefore(':') }, "near then far, $end") },
+                            { assertIs<IOException>(end.sent, "$end") },
+                            { assertIs<FlushOutcome.Failed>(end.flush, "$end") },
+                        )
+                    }
+                }.toTypedArray(),
+            )
+        }
+
+    private data class Aborted(val serverAborts: Boolean, val reads: List<String?>, val sent: Throwable?, val flush: FlushOutcome)
+
+    /** How reading ended: a cancellation nobody asked for is told apart, since it would cancel the reader's seam. */
+    private suspend fun Flow<ByteArray>.outcome(): String =
+        try {
+            collect { }
+            "ended"
+        } catch (failure: Throwable) {
+            currentCoroutineContext().ensureActive()
+            if (failure is CancellationException) "cancelled: $failure" else "ended: $failure"
         }
 
     private companion object {

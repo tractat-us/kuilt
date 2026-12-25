@@ -1,0 +1,99 @@
+package us.tractat.kuilt.tcp
+
+import io.ktor.network.selector.SelectorManager
+import io.ktor.network.sockets.InetSocketAddress
+import io.ktor.network.sockets.ServerSocket
+import io.ktor.network.sockets.Socket
+import io.ktor.network.sockets.aSocket
+import kotlinx.coroutines.Dispatchers // ALLOW-realDispatcher: a real socket's write blocks a real thread
+import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
+import us.tractat.kuilt.core.runCatchingCancellable
+import us.tractat.kuilt.test.RealThreadTestScope
+import us.tractat.kuilt.test.assertAll
+import java.util.concurrent.atomic.AtomicInteger
+import kotlin.coroutines.cancellation.CancellationException
+import kotlin.test.AfterTest
+import kotlin.test.BeforeTest
+import kotlin.test.Test
+import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
+
+/** `abort` on a socket whose peer has stopped reading, where a write is stuck and a `close` would be too (#4402). */
+class TcpAbortTest {
+    private val scope = RealThreadTestScope(Dispatchers.IO)
+    private val selector = SelectorManager(Dispatchers.IO)
+    private lateinit var listener: ServerSocket
+    private lateinit var dialed: Socket
+    private lateinit var accepted: Socket
+
+    @BeforeTest
+    fun connect() = runBlocking {
+        listener = aSocket(selector).tcp().bind("127.0.0.1", 0)
+        val accepting = scope.async { listener.accept() }
+        dialed = aSocket(selector).tcp().connect("127.0.0.1", (listener.localAddress as InetSocketAddress).port)
+        accepted = accepting.await()
+    }
+
+    @AfterTest
+    fun disconnect() {
+        accepted.close()
+        dialed.close()
+        listener.close()
+        selector.close()
+        scope.close()
+    }
+
+    @Test
+    fun anAbortEndsAStuckSendAndTheReader() = runBlocking {
+        val link = tcpConnection(dialed, Dispatchers.IO)
+        val reader = scope.async { runCatchingCancellable { link.incoming.collect { } } }
+        val sent = AtomicInteger()
+        val sending = scope.async { runCatchingCancellable { while (isActive) { link.send(ByteArray(FRAME)); sent.incrementAndGet() } } }
+        waitUntilStuck(sent)
+        val aborted = withTimeoutOrNull(BOUND) { scope.async { link.abort() }.await() }
+        val failure = withTimeoutOrNull(BOUND) { sending.await() }?.exceptionOrNull()
+        val read = withTimeoutOrNull(BOUND) { reader.await() }
+        assertAll(
+            { assertNotNull(aborted, "abort waits for nothing") },
+            { assertNotNull(failure, "the stuck send ends in a failure") },
+            { assertFalse(failure is CancellationException, "and not in a cancellation nobody asked for: $failure") },
+            { assertNotNull(read, "`incoming` ends") },
+        )
+    }
+
+    /** Why `abort` exists: the control for the test above. */
+    @Test
+    fun aCloseWaitsForAPeerThatDoesNotRead() = runBlocking {
+        val link = tcpConnection(dialed, Dispatchers.IO)
+        val sent = AtomicInteger()
+        val sending = scope.async { runCatchingCancellable { while (isActive) { link.send(ByteArray(FRAME)); sent.incrementAndGet() } } }
+        waitUntilStuck(sent)
+        val closing = scope.async { runCatchingCancellable { link.close() } }
+        val closed = withTimeoutOrNull(2.seconds) { closing.await() }
+        link.abort()
+        val freed = withTimeoutOrNull(BOUND) { closing.await() }
+        assertAll(
+            { assertNull(closed, "the close is still waiting for the peer to read") },
+            { assertNotNull(freed, "and an abort ends it") },
+        )
+    }
+
+    private suspend fun waitUntilStuck(sent: AtomicInteger) {
+        do {
+            val before = sent.get()
+            delay(500.milliseconds)
+        } while (sent.get() > before || before == 0)
+    }
+
+    private companion object {
+        const val FRAME = 64 * 1024
+        val BOUND = 5.seconds
+    }
+}
