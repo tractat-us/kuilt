@@ -13,6 +13,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.getAndUpdate
@@ -96,6 +97,10 @@ public class LeasedPresence private constructor(
     private val speaking = Mutex()
     private val counter = OwnCounter(wallClock)
 
+    // Whether the last statement went out with no neighbour to hear it. The relay finds its neighbours
+    // a moment after it opens, so an app that opens and publishes at once is in this case.
+    private val unheard = MutableStateFlow(false)
+
     // Guards [rows] and every write to [present], so an older view can't replace a newer one.
     private val rowsLock = reentrantLock()
     private val rows = PresenceBoard(config.maxLease, wallClock, timeSource)
@@ -114,7 +119,7 @@ public class LeasedPresence private constructor(
      * Says this device is here with [value], now and again every third of the lease until [leave],
      * [close] or the next [publish]. Returns once the first is handed to each neighbour.
      *
-     * With no neighbour yet it sends nothing now, and the next heartbeat goes to whoever has arrived.
+     * With no neighbour yet it sends nothing now, and speaks as soon as there is one.
      *
      * @throws IllegalArgumentException when [value] is longer than [PresenceConfig.maxValueBytes]; a
      *   [PayloadTooLarge] when the fabric cannot carry it.
@@ -130,7 +135,7 @@ public class LeasedPresence private constructor(
         speaking.withLock {
             val statement = sign(config.lease, next.value)
             said.value = next
-            gossip.broadcast(statement.wire)
+            send(statement)
         }
     }
 
@@ -148,7 +153,7 @@ public class LeasedPresence private constructor(
         speaking.withLock {
             // Again: a publish under way when this was called has only now finished.
             val since = said.getAndUpdate { null }
-            if (before != null || since != null) gossip.broadcast(sign(Duration.ZERO, ByteArray(0)).wire)
+            if (before != null || since != null) send(sign(Duration.ZERO, ByteArray(0)))
         }
     }
 
@@ -176,6 +181,12 @@ public class LeasedPresence private constructor(
     ): PresenceStatement {
         check(scope.isActive) { "this presence is closed" }
         return PresenceStatement.sign(key, board, counter.next(), lease.inWholeMilliseconds.toInt(), value)
+    }
+
+    /** Call under [speaking]. */
+    private suspend fun send(statement: PresenceStatement) {
+        unheard.value = gossip.activePeers.value.isEmpty()
+        gossip.broadcast(statement.wire)
     }
 
     private fun start() {
@@ -230,15 +241,20 @@ public class LeasedPresence private constructor(
     private suspend fun keepSaying() {
         while (true) {
             val current = said.filterNotNull().first()
-            val changed = withTimeoutOrNull(config.lease / 3) { said.first { it !== current } to true }
-            if (changed == null) sayAgain(current)
+            withTimeoutOrNull(config.lease / 3) {
+                combine(said, unheard, gossip.activePeers) { latest, nobodyHeard, neighbours ->
+                    latest !== current || (nobodyHeard && neighbours.isNotEmpty())
+                }.first { it }
+            }
+            sayAgain(current)
         }
     }
 
+    /** Sends a new heartbeat for [current], unless this device has said something else or left since. */
     private suspend fun sayAgain(current: Said) {
         try {
             speaking.withLock {
-                if (said.value === current) gossip.broadcast(sign(config.lease, current.value).wire)
+                if (said.value === current) send(sign(config.lease, current.value))
             }
         } catch (failure: Throwable) {
             currentCoroutineContext().ensureActive()
