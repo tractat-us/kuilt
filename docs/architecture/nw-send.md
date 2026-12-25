@@ -92,7 +92,7 @@ has not heard. Closing the link is what tells it.
 link that is draining, whatever its nonce. After an eviction the next link may have any nonce, so the nonce would
 not do here. Among the draining links it does: dedup keeps the smaller nonce, so a peer moves only to a link with a
 smaller one, and frames wait for the tail of every link with a larger one. A live link that is replaced goes on
-waiting for the links it was waiting for. Two orders are still wrong (see *What it does not promise*).
+waiting for the links it was waiting for, and what a lost link brought stays ahead of every link after it. Two orders are still wrong (see *What it does not promise*).
 
 **A link opened before we last evicted the peer is refused.** The far end may have retired it before that, and may
 still hold older frames until its tail comes. Anything new we sent on it would be delivered ahead of them. A

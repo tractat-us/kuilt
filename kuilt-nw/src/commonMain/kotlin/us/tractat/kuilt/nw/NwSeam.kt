@@ -674,7 +674,7 @@ internal class NwSeam(
      * late second report from the older must not release what the newer is still holding (#4369).
      */
     private class OrderingHold {
-        /** Every link replaced since this hold was armed, in the order the peer wrote on them. The live link comes after them all. */
+        /** Links the peer has done with, in the order it wrote on them. The live link comes after them all. */
         private val replaced = mutableListOf<ReplacedLink>()
         private val awaiting = mutableSetOf<NwConnectionId>()
         private val frames = mutableListOf<HeldFrame>()
@@ -683,14 +683,20 @@ internal class NwSeam(
         val size: Int get() = frames.size
 
         /**
-         * [link] has been replaced, and its tail is still to come if [awaitTail].
+         * [link] has been replaced, and its tail is still to come if [awaitTail]. [live] was the live link until now,
+         * and is [link] itself if that is the one that lost its place.
          *
-         * If it was our live link, it comes after every link already here, whatever their nonces: its frames were
-         * waiting for those until now, and they go on waiting. If it never was, only its nonce says where it belongs.
-         * A peer moves only to a link with a smaller one, so it wrote on this link before any with a smaller nonce.
+         * The live link comes after every link already here, whatever their nonces: its frames were waiting for those
+         * until now, and they go on waiting. For a link that was never live, only its nonce says where it belongs. A
+         * peer moves only to a link with a smaller one, so it wrote on this link before any with a smaller nonce.
+         *
+         * A held frame may also be from a live link that was lost. That link and all before it are older than any link
+         * here now, because one opened before the peer was dropped is refused ([ConnState.evictedMeanwhile]).
          */
-        fun replace(link: NwConnectionId, nonce: String, wasLive: Boolean, awaitTail: Boolean) {
-            val place = if (wasLive) replaced.size else replaced.indexOfLast { it.nonce > nonce } + 1
+        fun replace(link: NwConnectionId, nonce: String, live: NwConnectionId, awaitTail: Boolean) {
+            val lost = frames.map { it.connId }.distinct().filter { it != live && replaced.none { other -> other.connId == it } }
+            lost.forEach { replaced += ReplacedLink(it, nonce = null) }
+            val place = if (link == live) replaced.size else replaced.indexOfLast { it.nonce == null || it.nonce > nonce } + 1
             replaced.add(place, ReplacedLink(link, nonce))
             if (awaitTail) awaiting += link
         }
@@ -722,7 +728,8 @@ internal class NwSeam(
             replaced.indexOfFirst { it.connId == link }.let { if (it < 0) replaced.size else it }
     }
 
-    private class ReplacedLink(val connId: NwConnectionId, val nonce: String)
+    /** A link in an [OrderingHold]. [nonce] is `null` for one that was lost, which no later link goes ahead of. */
+    private class ReplacedLink(val connId: NwConnectionId, val nonce: String?)
 
     /** A frame waiting in an [OrderingHold], and the link it came on. */
     private class HeldFrame(val connId: NwConnectionId, val bytes: ByteArray)
@@ -1209,8 +1216,11 @@ internal class NwSeam(
          */
         data class Disconnect(val connId: NwConnectionId) : ResolveAction
 
-        /** [connId] lost the dedup and is now DRAINING toward [peer] (#2425): send its `GOODBYE`, arm its bound. */
-        data class Drain(val connId: NwConnectionId, val peer: PeerId, val link: ConnState, val arm: DrainArm) : ResolveAction
+        /**
+         * [connId] lost the dedup and is now DRAINING toward [peer] (#2425): send its `GOODBYE`, arm its bound.
+         * [live] was the peer's live link when that was decided, so it is [connId] itself if that was replaced.
+         */
+        data class Drain(val connId: NwConnectionId, val peer: PeerId, val link: ConnState, val live: NwConnectionId) : ResolveAction
     }
 
     /** Outcome of classifying one frame under [lock]; the suspend action runs OUTSIDE the lock. */
@@ -1616,7 +1626,7 @@ internal class NwSeam(
                     "winner=${connId.value}(nonce=$canonical, dialled=${cs.endpoint?.id ?: INBOUND_LINK}) " +
                     "loser=${existing.connId.value}(nonce=${existing.canonicalNonce}) → drain loser"
             }
-            ResolveAction.Drain(existing.connId, remoteId, displaced, DrainArm.Replace)
+            ResolveAction.Drain(existing.connId, remoteId, displaced, live = existing.connId)
         } else {
             // The KEEP arm drains too (#2425). It looks like the harmless half — the peer was never
             // published on this link locally, so there is no local window — but both ends dedup onto the
@@ -1640,7 +1650,7 @@ internal class NwSeam(
                     "dialled=${existing.cs.endpoint?.id ?: INBOUND_LINK}) " +
                     "loser=${connId.value}(nonce=$canonical) → drain loser"
             }
-            ResolveAction.Drain(connId, remoteId, cs, DrainArm.Keep)
+            ResolveAction.Drain(connId, remoteId, cs, live = existing.connId)
         }
     }
 
@@ -1877,11 +1887,11 @@ internal class NwSeam(
      * (#4369). A hold that is armed still has to know the link, whose own frames may be in it.
      */
     private suspend fun armOrderingHold(action: ResolveAction.Drain) {
-        val (connId, peer, link, arm) = action
+        val (connId, peer, link, live) = action
         val awaitTail = !link.order.theirTailIsIn
         stageMutex.withMutex {
             val hold = if (awaitTail) orderingHolds.getOrPut(peer) { OrderingHold() } else orderingHolds[peer]
-            hold?.replace(connId, link.canonicalNonce, wasLive = arm == DrainArm.Replace, awaitTail)
+            hold?.replace(connId, link.canonicalNonce, live, awaitTail)
         }
     }
 
