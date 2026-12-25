@@ -1,0 +1,306 @@
+@file:OptIn(us.tractat.kuilt.identity.test.TestOnlyKeyScheme::class, ExperimentalCoroutinesApi::class)
+
+package us.tractat.kuilt.session
+
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestResult
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withTimeoutOrNull
+import us.tractat.kuilt.core.CloseReason
+import us.tractat.kuilt.core.InMemoryTag
+import us.tractat.kuilt.core.Loom
+import us.tractat.kuilt.core.MuxClientLoom
+import us.tractat.kuilt.core.MuxServerLoom
+import us.tractat.kuilt.core.Pattern
+import us.tractat.kuilt.core.PeerId
+import us.tractat.kuilt.core.Rendezvous
+import us.tractat.kuilt.core.RoomAuthorizer
+import us.tractat.kuilt.core.Seam
+import us.tractat.kuilt.core.SeamState
+import us.tractat.kuilt.core.fabric.Connection
+import us.tractat.kuilt.core.fabric.hubMesh
+import us.tractat.kuilt.identity.RevocationList
+import us.tractat.kuilt.identity.test.fakeKeyStore
+import us.tractat.kuilt.identity.test.fakePersonaCache
+import us.tractat.kuilt.session.admit.AdmissionPolicy
+import us.tractat.kuilt.session.admit.AdmitMessage
+import us.tractat.kuilt.session.admit.HostAdmission
+import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
+import us.tractat.kuilt.test.assertAll
+import us.tractat.kuilt.test.fabric.InMemoryConnectionSource
+import us.tractat.kuilt.test.fabric.connectionPair
+import kotlin.coroutines.ContinuationInterceptor
+import kotlin.random.Random
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertIs
+import kotlin.test.assertIsNot
+import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.seconds
+import kotlin.time.Instant
+
+/**
+ * A room that starts to leave always finishes, whatever becomes of its `Goodbye`, and no `leave()`
+ * returns before it has (#3043).
+ *
+ * A device joins a real `MuxServerLoom` hub through a `MuxClientLoom`. The `Goodbye` is held up either by
+ * the channel, which is where a test can park exactly that frame, or by a link that has stopped sending
+ * with everything ahead of it full, which is what a peer that has stopped reading looks like.
+ */
+class LeaveAlwaysFinishesTest {
+
+    @Test
+    fun `a leave cancelled while its goodbye is parked still ends the room`(): TestResult = rig {
+        val room = join()
+        var readerCompleted = false
+        backgroundScope.launch {
+            room.incomingFrom(HUB).collect {}
+            readerCompleted = true
+        }
+        runCurrent()
+        var returned = false
+        parkGoodbyes = true
+        val leaving = launch {
+            room.leave()
+            returned = true
+        }
+        runCurrent()
+        val parked = goodbyesParked
+        val listedWhileParked = room.roster.value.isNotEmpty()
+
+        leaving.cancel()
+        withTimeoutOrNull(WAIT) { leaving.join() }
+
+        assertAll(
+            { assertEquals(1, parked, "rig: the goodbye was parked when the leave was cancelled") },
+            { assertTrue(listedWhileParked, "rig: the room had not ended by then") },
+            { assertTrue(leaving.isCompleted, "the cancelled leave ends") },
+            { assertFalse(returned, "and tells its caller of the cancellation rather than returning") },
+            { assertEquals(emptySet(), room.roster.value, "the room that left lists nobody") },
+            { assertTrue(readerCompleted, "its member readers complete") },
+            { assertIs<SeamState.Torn>(channel.state.value, "and its channel is closed") },
+        )
+    }
+
+    @Test
+    fun `a leave whose peer has stopped reading returns and closes the channel`(): TestResult = rig {
+        val room = join()
+        linkStalled = true
+        val filling = backgroundScope.launch { while (true) room.broadcast(byteArrayOf(1)) }
+        runCurrent()
+        val full = filling.isActive
+
+        val returned = withTimeoutOrNull(WAIT) { room.leave() } != null
+
+        assertAll(
+            { assertTrue(full && sendsStalled > 0, "rig: the link is stalled and everything ahead of it full") },
+            { assertTrue(returned, "the leave returns") },
+            { assertEquals(emptySet(), room.roster.value, "the room lists nobody") },
+            { assertIs<SeamState.Torn>(channel.state.value, "and its channel is closed") },
+        )
+    }
+
+    @Test
+    fun `a second leave returns only once the first has ended the room`(): TestResult = rig {
+        val room = join()
+        parkGoodbyes = true
+        val first = launch { room.leave() }
+        runCurrent()
+        var stateAtTheSecondsReturn: SeamState? = null
+        val second = launch {
+            room.leave()
+            stateAtTheSecondsReturn = channel.state.value
+        }
+        runCurrent()
+        val secondWaited = second.isActive
+        val stateWhileParked = channel.state.value
+
+        goodbyeGate.complete(Unit)
+        first.join()
+        second.join()
+
+        assertAll(
+            { assertIsNot<SeamState.Torn>(stateWhileParked, "rig: the first leave had not closed the channel") },
+            { assertTrue(secondWaited, "the second waits for the first") },
+            { assertIs<SeamState.Torn>(stateAtTheSecondsReturn, "so its return means the room has left") },
+        )
+    }
+
+    /** What a downstream lobby does: the player's leave is cancelled with its screen, and they come back. */
+    @Test
+    fun `a device whose leave was cancelled can join the room again`(): TestResult = rig {
+        val lobby = join("lobby")
+        val first = join()
+        val firstChannel = channel
+        parkGoodbyes = true
+        val leaving = launch { first.leave() }
+        runCurrent()
+        leaving.cancel()
+        withTimeoutOrNull(WAIT) { leaving.join() }
+        parkGoodbyes = false
+
+        val second = device.join(InMemoryTag(TABLE))
+        val admitted = withTimeoutOrNull(WAIT) { second.roster.first { it.isNotEmpty() } } != null
+        val heard = backgroundScope.launch { second.incoming.first { it.payload.toList() == listOf<Byte>(7) } }
+        runCurrent()
+        tableHost.broadcast(byteArrayOf(7))
+        runCurrent()
+
+        assertAll(
+            { assertTrue(channel !== firstChannel, "the rejoin is on a channel of its own") },
+            { assertTrue(admitted, "and is admitted") },
+            { assertEquals(listOf(second.selfId), tableHost.roster.value.map { it.id }, "the host lists the device, once") },
+            { assertTrue(heard.isCompleted, "and it hears the host") },
+            { assertTrue(lobby.roster.value.isNotEmpty(), "the lobby, on the same link, never noticed") },
+        )
+    }
+
+    /** A closing channel may call back into the room that is closing it, and must not wait for itself. */
+    @Test
+    fun `a leave made from inside the room's own close does not wait for it`(): TestResult = rig {
+        val room = join()
+        var innerReturned = false
+        onChannelClose = {
+            room.leave()
+            innerReturned = true
+        }
+
+        val returned = withTimeoutOrNull(WAIT) { room.leave() } != null
+
+        assertAll(
+            { assertTrue(innerReturned, "the inner leave returned") },
+            { assertTrue(returned, "and so did the one that ended the room") },
+        )
+    }
+
+    /** A teardown path is usually cancelled already. It gets the whole leave, and goes on with its own cleanup. */
+    @Test
+    fun `a caller already cancelled still gets the whole leave`(): TestResult = rig {
+        val room = join()
+        var returned = false
+        launch {
+            currentCoroutineContext().cancel()
+            room.leave()
+            returned = true
+        }.join()
+        runCurrent()
+
+        assertAll(
+            { assertTrue(returned, "the leave returns to its caller") },
+            { assertIs<SeamState.Torn>(channel.state.value, "with the channel closed") },
+            { assertEquals(emptySet(), tableHost.roster.value, "and the host told goodbye") },
+        )
+    }
+
+    private class Rig(private val test: TestScope) {
+        val backgroundScope get() = test.backgroundScope
+        private val dispatcher = requireNotNull(test.coroutineContext[ContinuationInterceptor])
+        private val source = InMemoryConnectionSource()
+        private val hub = MuxServerLoom(source, test.backgroundScope, HUB, RoomAuthorizer.AllowAll, dispatcher, Random(3043L))
+        private val clock: () -> Instant = { Instant.fromEpochMilliseconds(test.testScheduler.currentTime) }
+
+        /** While set, a `Goodbye` waits for [goodbyeGate] before it is sent. */
+        var parkGoodbyes = false
+        var goodbyesParked = 0
+            private set
+        val goodbyeGate = CompletableDeferred<Unit>()
+
+        /** While set, the device's link takes no frame: each send waits for good, or until the link closes. */
+        var linkStalled = false
+        var sendsStalled = 0
+            private set
+
+        /** Run as a channel closes, on the coroutine closing it. */
+        var onChannelClose: suspend () -> Unit = {}
+
+        /** The channel the device wove last. */
+        lateinit var channel: Seam
+            private set
+        lateinit var tableHost: Room
+            private set
+
+        private val link = object : Loom {
+            override suspend fun weave(rendezvous: Rendezvous): Seam {
+                val (hubEnd, clientEnd) = connectionPair()
+                source.offer(hubEnd)
+                return hubMesh(PeerId("device"), listOf(Stallable(clientEnd)), dispatcher, Random(1L))
+            }
+        }
+
+        private inner class Stallable(private val inner: Connection) : Connection by inner {
+            override suspend fun send(frame: ByteArray) {
+                if (linkStalled) {
+                    sendsStalled++
+                    awaitCancellation()
+                }
+                inner.send(frame)
+            }
+        }
+
+        private val mux = MuxClientLoom(link, Rendezvous.Existing(InMemoryTag("hub")), test.backgroundScope) { rendezvous ->
+            when (rendezvous) {
+                is Rendezvous.New -> rendezvous.pattern.sessionName
+                is Rendezvous.Existing -> rendezvous.tag.sessionName
+            }
+        }
+
+        private val channels = object : Loom {
+            override suspend fun weave(rendezvous: Rendezvous): Seam = Channel(mux.weave(rendezvous)).also { channel = it }
+        }
+
+        private inner class Channel(private val inner: Seam) : Seam by inner {
+            override suspend fun broadcast(payload: ByteArray) {
+                if (parkGoodbyes && payload.contentEquals(AdmitMessage.encode(AdmitMessage.Goodbye))) {
+                    goodbyesParked++
+                    goodbyeGate.await()
+                }
+                inner.broadcast(payload)
+            }
+
+            override suspend fun close(reason: CloseReason) {
+                onChannelClose()
+                inner.close(reason)
+            }
+        }
+
+        val device = SeamRoomFactory(channels, test.backgroundScope, clock, fakeKeyStore(1), actAs = { ActAs.Device }, deviceId = { "phone" })
+
+        suspend fun host(name: String): Room =
+            SeamHostRoomFactory(hub, test.backgroundScope, clock, fakeKeyStore(0), actAs = { ActAs.Device })
+                .host(Pattern(name), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), fakePersonaCache()))
+
+        suspend fun open() {
+            host("lobby")
+            tableHost = host(TABLE)
+        }
+
+        /** Join [name], and be admitted. */
+        suspend fun join(name: String = TABLE): Room =
+            device.join(InMemoryTag(name)).also { room -> room.roster.first { it.isNotEmpty() } }
+
+        fun runCurrent() = test.runCurrent()
+
+        fun launch(block: suspend () -> Unit) = test.launch { block() }
+    }
+
+    private fun rig(body: suspend Rig.() -> Unit): TestResult =
+        runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+            Rig(this).apply { open() }.body()
+        }
+
+    private companion object {
+        val HUB = PeerId("hub")
+        const val TABLE = "table"
+        val WAIT = 60.seconds
+    }
+}
