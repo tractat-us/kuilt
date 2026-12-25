@@ -79,6 +79,10 @@ import platform.posix.write
  * Each persona key is its own file in the same directory, `persona-<handle>.jwk`, written the same way
  * ([commitPersona]), with its own lock file, `persona-<handle>.lock` ([exclusivelyFor]). What the file
  * holds is [FilePersonaKeys]' business; this class only reads, writes, lists and erases the bytes.
+ *
+ * A failure of the store rather than of one file throws [PersonaKeyStoreUnavailableException] naming the
+ * `errno`: a persona lock file that cannot be opened or locked, or a directory that cannot be listed,
+ * cannot be searched, or is gone. The device key's own calls keep [IllegalStateException] for theirs.
  */
 internal class FileKeyMedium(directory: String) : KeyMedium {
     /** The directory, created with any missing ancestors, and resolved through any symbolic links. */
@@ -89,11 +93,12 @@ internal class FileKeyMedium(directory: String) : KeyMedium {
 
     override val description: String = "the file $keyFile"
 
-    override suspend fun <T> exclusively(block: suspend () -> T): T = holdingFlock(lockFile, block)
+    override suspend fun <T> exclusively(block: suspend () -> T): T = holdingFlock(lockFile, ::posixFailed, block)
 
     override fun read(): ByteArray? = readIfThere(keyFile, ::unreadable)
 
     override fun write(jwk: ByteArray) {
+        removeLeftovers(keyFile)
         writeThenRename(keyFile, jwk, beforeRename = {})
         flushDirectory()
     }
@@ -143,18 +148,37 @@ internal class FileKeyMedium(directory: String) : KeyMedium {
      * single-threaded dispatcher the second would wait on a holder that can never run again. With the
      * mutex held, only another process can keep this one waiting in `flock`, and that wait blocks the
      * calling thread.
+     *
+     * @throws PersonaKeyStoreUnavailableException when the lock file cannot be opened or locked, with
+     *   [block] not run.
      */
     suspend fun <T> exclusivelyFor(handle: PersonaKeyHandle, block: suspend () -> T): T {
         val lock = personaPath(handle, PERSONA_LOCK_SUFFIX)
-        return personaMutex(lock).withLock { holdingFlock(lock, block) }
+        return personaMutex(lock).withLock { holdingFlock(lock, ::personaStoreFailed, block) }
     }
 
     /**
      * The bytes of [handle]'s key file, or `null` only when there is none. Any other failure to open or
      * read it throws [IllegalStateException] naming the `errno`.
+     *
+     * @throws PersonaKeyStoreUnavailableException when the directory cannot be searched or is not there: that
+     *   makes every key file unreadable or missing alike, and says nothing about this one.
      */
-    fun readPersona(handle: PersonaKeyHandle): ByteArray? =
-        readIfThere(personaPath(handle, PERSONA_SUFFIX)) { step, code -> unreadablePersona(handle, step, code) }
+    fun readPersona(handle: PersonaKeyHandle): ByteArray? {
+        val bytes = readIfThere(personaPath(handle, PERSONA_SUFFIX)) { step, code ->
+            unsearchable() ?: unreadablePersona(handle, step, code)
+        }
+        if (bytes == null) unsearchable()?.let { throw it }
+        return bytes
+    }
+
+    /**
+     * Why the directory cannot be searched, or `null` when it can: `.` is looked up in it, which needs
+     * the search permission a file in it needs, and no file's own.
+     */
+    private fun unsearchable(): PersonaKeyStoreUnavailableException? = memScoped {
+        if (stat("$directory/.", alloc<stat>().ptr) == 0) null else personaStoreFailed("stat", directory, errno)
+    }
 
     /** Whether anything, a dangling symbolic link included, is at [handle]'s key file. */
     fun personaExists(handle: PersonaKeyHandle): Boolean = exists(personaPath(handle, PERSONA_SUFFIX))
@@ -164,7 +188,8 @@ internal class FileKeyMedium(directory: String) : KeyMedium {
      * `F_FULLFSYNC`, renamed over the key file, then the directory flushed. Under [handle]'s lock.
      *
      * **The rename is the commit point.** Up to and including it, a failure leaves the old file and
-     * throws [IllegalStateException]. After it the write has happened, so a directory flush that fails
+     * throws [IllegalStateException], or [PersonaKeyStoreUnavailableException] when the directory cannot be
+     * listed for a crash's leftovers before anything is written. After it the write has happened, so a directory flush that fails
      * (`EINVAL` on some network and FUSE mounts) is logged and does not throw: a throw would tell the
      * caller nothing was kept while the head on disk had already moved.
      *
@@ -178,6 +203,7 @@ internal class FileKeyMedium(directory: String) : KeyMedium {
         beforeRename: () -> Unit,
         directoryFlushFault: () -> Int?,
     ) {
+        removePersonaLeftovers(handle)
         writeThenRename(personaPath(handle, PERSONA_SUFFIX), record, beforeRename)
         settle("a persona key write", directoryFlushFault)
     }
@@ -190,7 +216,7 @@ internal class FileKeyMedium(directory: String) : KeyMedium {
      */
     fun erasePersona(handle: PersonaKeyHandle, directoryFlushFault: () -> Int?) {
         val file = personaPath(handle, PERSONA_SUFFIX)
-        removeLeftovers(file)
+        removePersonaLeftovers(handle)
         unlinkIfThere(file)
         settle("a persona key erase", directoryFlushFault)
     }
@@ -207,20 +233,24 @@ internal class FileKeyMedium(directory: String) : KeyMedium {
      */
     fun personaHandlesWithLeftovers(): List<PersonaKeyHandle> = listPersona(PERSONA_FILE_OR_LEFTOVER)
 
-    private fun listPersona(pattern: Regex): List<PersonaKeyHandle> {
-        val names = memScoped {
-            val error = alloc<ObjCObjectVar<NSError?>>()
-            NSFileManager.defaultManager.contentsOfDirectoryAtPath(directory, error = error.ptr)
-                ?: throw IllegalStateException(
-                    "kuilt-identity: could not list $directory for its persona keys (${error.value?.localizedDescription})",
-                )
-        }
-        return names.filterIsInstance<String>()
-            .mapNotNull { pattern.matchEntire(it)?.groupValues?.get(1) }
-            .distinct()
-            .sorted()
-            .map(::PersonaKeyHandle)
+    private fun listPersona(pattern: Regex): List<PersonaKeyHandle> = personaNames()
+        .mapNotNull { pattern.matchEntire(it)?.groupValues?.get(1) }
+        .distinct()
+        .sorted()
+        .map(::PersonaKeyHandle)
+
+    /** Every name in the directory, or [PersonaKeyStoreUnavailableException] when it cannot be listed. */
+    private fun personaNames(): List<String> = memScoped {
+        val error = alloc<ObjCObjectVar<NSError?>>()
+        val names = NSFileManager.defaultManager.contentsOfDirectoryAtPath(directory, error = error.ptr)
+            ?: throw PersonaKeyStoreUnavailableException(
+                "kuilt-identity: could not list $directory for its persona keys (${error.value?.localizedDescription})",
+            )
+        names.filterIsInstance<String>()
     }
+
+    /** Deletes the temporary files a crash left for [handle], as [removeLeftovers] does, but a listing that fails throws. */
+    private fun removePersonaLeftovers(handle: PersonaKeyHandle) = removeLeftovers(personaPath(handle, PERSONA_SUFFIX), personaNames())
 
     private fun personaPath(handle: PersonaKeyHandle, suffix: String): String = "$directory/$PERSONA_PREFIX${handle.value}$suffix"
 
@@ -242,14 +272,21 @@ internal class FileKeyMedium(directory: String) : KeyMedium {
 
     // ── Shared by the device key and the persona keys ────────────────────────
 
-    /** Runs [block] holding an exclusive `flock` on [lock], created owner-only if it is not there. */
-    private suspend fun <T> holdingFlock(lock: String, block: suspend () -> T): T {
+    /**
+     * Runs [block] holding an exclusive `flock` on [lock], created owner-only if it is not there. A lock
+     * that cannot be taken throws what [failed] makes of the step and its `errno`.
+     */
+    private suspend fun <T> holdingFlock(
+        lock: String,
+        failed: (step: String, path: String, code: Int) -> Throwable,
+        block: suspend () -> T,
+    ): T {
         val fd = open(lock, O_CREAT or O_RDWR or O_CLOEXEC, OWNER_ONLY)
-        if (fd < 0) throw posixFailed("open", lock, errno)
+        if (fd < 0) throw failed("open", lock, errno)
         try {
             while (flock(fd, LOCK_EX) != 0) {
                 val code = errno
-                if (code != EINTR) throw posixFailed("flock", lock, code)
+                if (code != EINTR) throw failed("flock", lock, code)
             }
             return block() // closing the descriptor releases the lock
         } finally {
@@ -274,11 +311,10 @@ internal class FileKeyMedium(directory: String) : KeyMedium {
 
     /**
      * Writes [bytes] to a fresh `rw-------` temporary file beside [target] (from `mkstemps`), flushes it,
-     * and renames it over [target], after deleting any temporary file a crash left for [target]. Throws
-     * [IllegalStateException] only when the rename has not happened, so [target] holds what it held.
+     * and renames it over [target]. The caller has deleted any temporary file a crash left for [target].
+     * Throws [IllegalStateException] only when the rename has not happened, so [target] holds what it held.
      */
     private fun writeThenRename(target: String, bytes: ByteArray, beforeRename: () -> Unit) {
-        removeLeftovers(target)
         val (fd, temp) = memScoped {
             val template = "$target.XXXXXX$TEMP_SUFFIX".cstr.getPointer(this)
             mkstemps(template, TEMP_SUFFIX.length) to template.toKString()
@@ -299,11 +335,12 @@ internal class FileKeyMedium(directory: String) : KeyMedium {
     }
 
     /** Deletes what a crash between a temporary file's write and its rename over [target] left. Runs under the lock. */
-    private fun removeLeftovers(target: String) {
+    private fun removeLeftovers(
+        target: String,
+        names: List<String> = NSFileManager.defaultManager.contentsOfDirectoryAtPath(directory, error = null).orEmpty().filterIsInstance<String>(),
+    ) {
         val prefix = "${target.substringAfterLast('/')}."
-        val names = NSFileManager.defaultManager.contentsOfDirectoryAtPath(directory, error = null).orEmpty()
-        names.filterIsInstance<String>()
-            .filter { it.startsWith(prefix) && it.endsWith(TEMP_SUFFIX) }
+        names.filter { it.startsWith(prefix) && it.endsWith(TEMP_SUFFIX) }
             .forEach { unlink("$directory/$it") }
     }
 
@@ -439,6 +476,9 @@ private fun createdAndResolved(path: String): String {
 
 private fun posixFailed(step: String, path: String, code: Int) =
     IllegalStateException("kuilt-identity: $step failed for $path (errno=$code, ${describeErrno(code)})")
+
+private fun personaStoreFailed(step: String, path: String, code: Int) =
+    PersonaKeyStoreUnavailableException("kuilt-identity: $step failed for $path (errno=$code, ${describeErrno(code)})")
 
 private const val STRERROR_BUFFER_BYTES = 256
 

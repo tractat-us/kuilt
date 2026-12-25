@@ -90,6 +90,10 @@ private val logger = KotlinLogging.logger("us.tractat.kuilt.identity.FileDeviceK
  * aside, because a new key would not be the persona's, and the persona store decides what a handle
  * it cannot read means.
  *
+ * A failure of the store rather than of one file throws [PersonaKeyStoreUnavailableException], with the
+ * `IOException` as its cause: a handle's lock file that cannot be opened or locked (storage remounted
+ * read-only, a wrong owner), or a directory that cannot be listed, cannot be searched, or is gone.
+ *
  * `signNext` holds the handle's lock: a mutex shared by every store over this directory in this
  * process, then a [FileChannel.lock] on `persona-<handle>.lock` across processes. Two stores, or two
  * processes, on one key therefore take turns, and each composes the seq after the other's. The lock
@@ -176,6 +180,7 @@ public class FileDeviceKeyStore internal constructor(
      *   key, it is not replaced or moved: a new key would not be the persona's. Also when its file
      *   cannot be read for any reason but its absence, with the [java.io.IOException] as its cause,
      *   where the device key throws the `IOException` itself.
+     * @throws PersonaKeyStoreUnavailableException when the directory, not the file, is what cannot be read.
      */
     override suspend fun personaKey(handle: PersonaKeyHandle): PersonaDeviceKey? = personaKeys.personaKey(handle)
 

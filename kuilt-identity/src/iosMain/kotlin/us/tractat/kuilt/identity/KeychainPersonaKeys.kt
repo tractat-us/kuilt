@@ -47,7 +47,9 @@ import kotlin.io.encoding.Base64
  *
  * A Keychain that cannot answer (before the first unlock after a restart, or without the entitlement)
  * throws from every member, listing included, and is never read as one holding no keys: a caller that
- * took an empty listing at its word would mint a second persona over keys it could not see.
+ * took an empty listing at its word would mint a second persona over keys it could not see. A listing
+ * that fails is [PersonaKeyStoreUnavailableException], since it says nothing about any one key; a call for
+ * one item that fails is that item's [IllegalStateException]. There is no lock file to fail.
  *
  * [PersonaDeviceKey.signNext] and [forgetPersonaKey] hold the handle's mutex, one per service and handle
  * for the life of the process, shared by every store over the service. So two stores in one process on
@@ -121,14 +123,14 @@ internal class KeychainPersonaKeys(
      * Every handle with an item in the service. The device key's item (account `device-key`) is not a
      * handle and is not listed.
      *
-     * @throws IllegalStateException when the Keychain cannot list the service now.
+     * @throws PersonaKeyStoreUnavailableException when the Keychain cannot list the service now.
      */
     override suspend fun personaKeyHandles(): List<PersonaKeyHandle> {
         val listed = keychain.accounts(service)
         return when (listed.status) {
             errSecSuccess -> listed.accounts.filter { HANDLE.matches(it) }.map(::PersonaKeyHandle)
             errSecItemNotFound -> emptyList()
-            else -> throw IllegalStateException(
+            else -> throw PersonaKeyStoreUnavailableException(
                 "kuilt-identity: the Keychain cannot list the persona keys for service \"$service\" now, so none " +
                     "are answered (OSStatus ${listed.status})",
             )
