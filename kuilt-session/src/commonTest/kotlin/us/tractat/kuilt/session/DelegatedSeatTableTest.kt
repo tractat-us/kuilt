@@ -126,23 +126,42 @@ class DelegatedSeatTableTest {
     }
 
     /**
-     * Recorded, not wanted: a key seated as its device comes back as a persona acting for Ada. It is
-     * refused, since a seat is restored only as whom it was admitted as, but Ada is pinned first, though
-     * the policy was never asked about an agent of hers.
+     * A key seated as its device comes back as a persona, each time as the agent of another person it made
+     * up (#4474). It is refused, since a seat is restored only as whom it was admitted as. The policy was
+     * never asked about any of those people, so the host holds none of them, and a list one of them then
+     * shows is news of nobody. By every way in to the seat: its own id, connected or not, and a new id.
      */
     @Test
-    fun aKeyRefusedForItsPersonaPinsThePersonFirst() = runTest {
-        val w = world(met = false)
-        w.host.admit(own, w.agent.stored.key, nonce = 1)
-        val before = w.asked
-        w.knock(own, 'A')
-        assertAll(
-            { assertEquals(listOf<RejectCode>(RejectCode.PersonaUnproven), w.host.rejectsTo(own).map { it.code }, "refused") },
-            { assertEquals("I-", w.seats(), "the seat it was vetted for is untouched") },
-            { assertEquals(before, w.asked, "the policy was not asked") },
-            { assertNotNull(w.personas.graph(w.people.getValue('A').stored.id), "and the host holds Ada all the same"); Unit },
-        )
-        w.host.room.leave()
+    fun aKeyRefusedForItsPersonaPinsNobody() = runTest {
+        suspend fun attempts(from: PeerId, partitioned: Boolean): List<() -> Unit> {
+            val what = "from ${from.value}, partitioned=$partitioned"
+            val w = world(met = false)
+            w.host.admit(own, w.agent.stored.key, nonce = 1)
+            if (partitioned) w.host.partition(own, alive = emptySet())
+            val asked = w.asked
+            val seats = w.seats()
+            val people = (1..5).map { persona(100 + it, seed = 100 + it) }
+            people.forEach { w.knock(from, w.agent, w.delegate(it), it) }
+            val refused = w.host.rejectsTo(from).map { it.code }
+            val seatsAfter = w.seats()
+            val askedAfter = w.asked
+            val held = people.map { w.personas.graph(it.stored.id) }
+            w.admits = false
+            val visitor = PeerId("visitor")
+            w.knock(visitor, people.first(), delegation = null, person = null, list = w.listOf(people.first()))
+            val checks = listOf(
+                { assertEquals(List(people.size) { RejectCode.PersonaUnproven as RejectCode }, refused, "$what: refused each time") },
+                { assertEquals(asked, askedAfter, "$what: the policy was not asked") },
+                { assertEquals(seats, seatsAfter, "$what: the seat it was vetted for is untouched") },
+                { assertEquals(people.map { null }, held, "$what: and the host holds none of them") },
+                { assertEquals(1, w.host.rejectsTo(visitor).size, "$what: rig: the made-up person was refused") },
+                { assertEquals(null, w.personas.graph(people.first().stored.id), "$what: its own list changes nothing") },
+            )
+            w.host.room.leave()
+            return checks
+        }
+        val checks = attempts(own, partitioned = false) + attempts(own, partitioned = true) + attempts(other, partitioned = true)
+        assertAll(*checks.toTypedArray())
     }
 
     /** Each row: with no pass, then with a pass given for whom the agent shows; the policy says yes, then no. */
@@ -246,22 +265,24 @@ class DelegatedSeatTableTest {
             knock(from, agent, person?.let { delegate(it) }, person, passes)
         }
 
-        suspend fun knock(from: PeerId, who: Holder, delegation: Delegation?, person: Holder?, passes: List<Grant> = emptyList()) {
+        suspend fun knock(from: PeerId, who: Holder, delegation: Delegation?, person: Holder?, passes: List<Grant> = emptyList(), list: ByteArray? = null) {
             host.say(from, host.hello(from.value, who.stored.key.id, ++nonce))
             val c = host.challengesTo(from).last()
             val proof = AdmissionProof.signV2(who.stored.key, who.stored.id, c.roomId, c.hostKey, c.hostPersona, KEY_SEAT_HOST.value, from.value, null, c.hostNonce)
             val beside = person?.statements().orEmpty().map { it.wire }
-            host.say(from, AdmitMessage.Proof(proof.wire, passes.map { it.wire }, who.statements().map { it.wire }, delegation?.wire, beside, null))
+            host.say(from, AdmitMessage.Proof(proof.wire, passes.map { it.wire }, who.statements().map { it.wire }, delegation?.wire, beside, list))
         }
 
         suspend fun revoke(shown: Char) {
             val person = people.getValue(shown)
             person.store.revokeAgent(person.stored.id, agent.stored.id, clock)
-            val list = person.store.publishRevocations(person.stored.id, person.stored.key, clock).wire
-            assertEquals(HearOutcome.Merged, personas.hear(list, null, emptyList()), "rig: the host heard")
+            assertEquals(HearOutcome.Merged, personas.hear(listOf(person), null, emptyList()), "rig: the host heard")
         }
 
-        private suspend fun delegate(from: Holder): Delegation {
+        /** [person]'s own revocation list, as its device signs it now. */
+        suspend fun listOf(person: Holder): ByteArray = person.store.publishRevocations(person.stored.id, person.stored.key, clock).wire
+
+        suspend fun delegate(from: Holder): Delegation {
             val origin = object : RequestOrigin {
                 override val description = "a test"
             }
