@@ -390,11 +390,11 @@ class NwReplacedLinkTest {
             val rosters = mutableListOf<Set<PeerId>>()
             backgroundScope.launch { a.seam.peers.collect { rosters += it } }
             pump()
-            radio.disconnect(a.name, first.dialerConnectionId)
+            radio.disconnect(c.name, first.accepterConnectionId)
             if (heardOf == HeardOf.AfterItAndAfterItsOwnEnd) {
                 a.api.dropCloseEvents = true // the state says that it has ended, and the hello is ahead of the event
                 radio.releaseSends(second.accepterConnectionId)
-                radio.disconnect(a.name, second.dialerConnectionId)
+                radio.disconnect(c.name, second.accepterConnectionId)
             }
             pump()
             if (heardOf == HeardOf.AfterItByItsOpening) a.api.releaseOpened()
@@ -402,7 +402,7 @@ class NwReplacedLinkTest {
             radio.releaseSends(second.accepterConnectionId)
             pump()
             val taken = radio.isLive(second.dialerConnectionId)
-            radio.disconnect(a.name, second.dialerConnectionId)
+            radio.disconnect(c.name, second.accepterConnectionId)
             pump()
 
             assertAll(
