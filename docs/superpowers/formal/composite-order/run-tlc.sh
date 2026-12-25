@@ -1,0 +1,119 @@
+#!/bin/sh
+# Runs TLC on CompositeOrder.tla. Nothing is installed; see README.md § Running it.
+#
+#   TLA2TOOLS=<path to tla2tools.jar> OUT=<scratch dir> run-tlc.sh <variant> <scope> <property>
+#       checks one property of one variant in one scope, and prints its verdict and state count.
+#   TLA2TOOLS=... OUT=... run-tlc.sh --matrix
+#       checks every row of expected.txt, prints the verdicts, and fails if any differs.
+#
+# A variant is the design, or the design with one rule taken out or one promise of a ply broken.
+# JAVA defaults to $JAVA_HOME/bin/java. JOBS, how many runs the matrix makes at once, defaults to 2, and
+# WORKERS, the threads of each, to 2. Each run gets a fresh directory under OUT, and leaves its log there.
+set -eu
+
+here=$(cd "$(dirname "$0")" && pwd)
+: "${TLA2TOOLS:?set TLA2TOOLS to a tla2tools.jar}"
+: "${OUT:?set OUT to a scratch directory outside the repo}"
+JAVA=${JAVA:-${JAVA_HOME:?set JAVA_HOME or JAVA}/bin/java}
+export TLA2TOOLS OUT JAVA
+mkdir -p "$OUT"
+
+if [ "${1:-}" = "--matrix" ]; then
+    grep -v '^#' "$here/expected.txt" | cut -d' ' -f1-3 |
+        xargs -P "${JOBS:-2}" -L 1 "$here/run-tlc.sh" > "$OUT/verdicts.txt"
+    sort "$OUT/verdicts.txt"
+    cut -d' ' -f1-4 "$OUT/verdicts.txt" | sort > "$OUT/actual.txt"
+    grep -v '^#' "$here/expected.txt" | sort | diff - "$OUT/actual.txt" && echo "as expected"
+    exit
+fi
+
+[ $# -eq 3 ] || { echo "usage: run-tlc.sh <variant> <scope> <property> | --matrix" >&2; exit 2; }
+echo=TRUE fresh=TRUE retry=TRUE countHello=TRUE start=TRUE high=TRUE lock=TRUE every=TRUE
+overlap=TRUE keep=TRUE live=TRUE again=TRUE mark=TRUE allRuns=TRUE nameLink=FALSE readsFirst=TRUE seen=TRUE order=TRUE
+case $1 in
+    design) ;;
+    noEcho) echo=FALSE ;;
+    nameIsPly) fresh=FALSE ;;
+    noRetry) retry=FALSE ;;
+    waitFromStart) countHello=FALSE ;;
+    noStart) start=FALSE ;;
+    noHighWater) high=FALSE ;;
+    noLock) lock=FALSE ;;
+    onePly) every=FALSE ;;
+    newRunEndsOld) overlap=FALSE ;;
+    forgetGone) keep=FALSE ;;
+    ownListOnly) live=FALSE ;;
+    startOnce) again=FALSE ;;
+    noMark) mark=FALSE ;;
+    latestRunOnly) allRuns=FALSE ;;
+    lateReads) readsFirst=FALSE ;;
+    unseenSwap) seen=FALSE ;;
+    swapOutOfOrder) order=FALSE ;;
+    swapOutOfOrderNamed) order=FALSE nameLink=TRUE ;;
+    *) echo "variant: $1" >&2; exit 2 ;;
+esac
+calls=2 downs=1 ups=3 cancels=1 refusals=1 aRuns=1 bRuns=1
+case $2 in
+    small) downs=0 ups=2 ;;
+    redial) ;;
+    twoCancels) downs=0 ups=2 cancels=2 ;;
+    threeCalls) calls=3 downs=0 ups=2 ;;
+    senderRestarts) downs=0 aRuns=2 cancels=0 ;;
+    receiverRestarts) downs=0 bRuns=2 cancels=0 ;;
+    bothRestart) downs=0 aRuns=2 bRuns=2 cancels=0 ;;
+    wide) calls=3 cancels=2 ;;
+    *) echo "scope: $2" >&2; exit 2 ;;
+esac
+# TLC looks for a config beside its spec, and unpacks its modules into java.io.tmpdir. Runs are
+# concurrent, so each has a directory of its own for both.
+dir=$(mktemp -d "$OUT/$1-$2-$3.XXXXXX")
+mkdir "$dir/tmp"
+cp "$here/CompositeOrder.tla" "$dir/"
+cat > "$dir/CompositeOrder.cfg" <<CFG
+SPECIFICATION Spec
+CONSTANTS
+    p1 = p1
+    p2 = p2
+    Plies = {p1, p2}
+    MaxCalls = $calls
+    MaxDowns = $downs
+    MaxUps = $ups
+    MaxCancels = $cancels
+    MaxRefusals = $refusals
+    MaxARuns = $aRuns
+    MaxBRuns = $bRuns
+    Echo = $echo
+    FreshNames = $fresh
+    Retry = $retry
+    CountHello = $countHello
+    LiveList = $live
+    StartAgain = $again
+    SendStart = $start
+    LeaveMark = $mark
+    HighWater = $high
+    OneLock = $lock
+    EveryPly = $every
+    RunsOverlap = $overlap
+    KeepGone = $keep
+    AllRuns = $allRuns
+    NameLink = $nameLink
+    ReadsFirst = $readsFirst
+    SeenSwap = $seen
+    SwapInOrder = $order
+INVARIANT $3
+SYMMETRY Symmetry
+CHECK_DEADLOCK FALSE
+CFG
+workers=${WORKERS:-2}
+(cd "$dir" && timeout "${LIMIT:-900}" "$JAVA" -Xmx3g -XX:+UseParallelGC -XX:ActiveProcessorCount="$workers" \
+    -Djava.io.tmpdir="$dir/tmp" -cp "$TLA2TOOLS" tlc2.TLC -nowarning -workers "$workers" \
+    -metadir "$dir/meta" CompositeOrder.tla > "$dir/log" 2>&1) || true
+if grep -q 'No error has been found' "$dir/log"; then
+    verdict=holds
+elif grep -q 'is violated' "$dir/log"; then
+    verdict=VIOLATED
+else
+    verdict=ERROR
+fi
+states=$(sed -n -E 's/.* ([0-9,]+) distinct states found.*/\1/p' "$dir/log" | tail -1)
+echo "$1 $2 $3 $verdict $states"
