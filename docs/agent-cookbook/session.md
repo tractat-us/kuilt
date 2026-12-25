@@ -483,6 +483,36 @@ Five things to know before you bind this to a UI:
   bonded `CompositeSeam` the **tag** is best-effort when every transport drops inside one dispatch
   window (#1778): re-read `Room.localFabric` at handling time if a decision must be certain.
 
+### Who is nearby, before any room
+
+**Intent:** a hostless lobby that lists the people around you, where a name goes soon after its owner walks off, even on a phone with no link to them. "Online now", "nearby players", "ghosts in the lobby", a TTL that a relayed heartbeat keeps restarting.
+**Primitive:** `LeasedPresence.open` (`:kuilt-presence`), then `publish`, `live` and `leave`. Each device signs a heartbeat every third of a lease, 15 s by default. Devices relay each other's over a `GossipSeam` of its own, so don't build one, and a reader drops the row one lease after its last heartbeat arrived.
+
+<!-- verbatim from kuilt-presence/src/commonSamples/kotlin/us/tractat/kuilt/presence/PresenceSamples.kt#sampleLeasedPresence -->
+```kotlin
+val presence = LeasedPresence.open(
+    channel = mux.channel("presence"),
+    key = key,
+    board = "chess/lobby",
+    scope = scope,
+    random = random,
+    wallClock = wallClock,
+    timeSource = timeSource,
+)
+presence.publish(nickname.encodeToByteArray())
+try {
+    presence.live.collect { devices -> show(devices.values.map { it.value.decodeToString() }.sorted()) }
+} finally {
+    presence.close()
+}
+```
+
+- **A row is a hint, never admission.** The signature says who wrote it, not when. Someone who recorded a device's heartbeats can play them to a newcomer, for up to one lease each. Let a `Room` admit people, since it checks a fresh proof of the key.
+- **Give it a channel of its own**, with the same channel and board names on every device. It reads the whole channel, and `close()` closes it.
+- **`close()` says no goodbye.** Call `leave()` first, and the row goes at once. `leave()` waits for its goodbye to be sent, for a third of the lease at most.
+- **A newcomer's list starts empty** and fills over about a third of a lease. This device is never in its own `live`.
+- **Not for the players in a game**, which is `Room.roster` above, nor for cursors and typing among devices that are all linked to each other, which is [`EphemeralMap`](replication.md#replicated-data).
+
 ## Per-member frames
 
 **Intent:** read one member's frames in its own coroutine — a per-peer channel, a host that attaches each member as the roster shows it, a `room.incoming.filter { it.sender == peer }` — without losing what that member sent before you started reading, such as its first hello.

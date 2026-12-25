@@ -465,7 +465,8 @@ subtree — [#2469](https://github.com/tractat-us/kuilt/issues/2469) tracks a
 path-addressed edit.
 
 For live presence and awareness (cursors, typing indicators, per-peer ephemeral
-state), use `EphemeralMap` with `EphemeralMapTracker`:
+state), use `EphemeralMap` with `EphemeralMapTracker`. For who is nearby in a lobby, where
+devices relay each other, use `LeasedPresence` from `:kuilt-presence` instead.
 
 ```kotlin
 val tracker = EphemeralMapTracker<String>(ttlMs = 5_000)

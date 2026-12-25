@@ -26,6 +26,7 @@ module.
 | `kuilt-liveness` | Peer-liveness detection: `HeartbeatPartitionDetector` emits `PartitionEvent` (Unresponsive/Recovered/Lost) |
 | `kuilt-identity` | Recognise a device when it comes back: one key per device, its public name, signed passes back into a room, and a one-time proof of the key for a server — see [Recognising Devices](identity.md) |
 | `kuilt-session` | Membership-aware `Room`: admit/identify handshake, roster, key-bound return |
+| `kuilt-presence` | Who is nearby right now (`LeasedPresence`): each device says it is here for a few seconds at a time, others pass it on, and a row goes when its time runs out — see [Who is here right now](presence.md) |
 | `kuilt-heddle` | Fair shares of one pooled resource, with nobody in charge: each group gets the slice it was promised, an idle group lends its share to a busy one, and it keeps working through a network split — see [Fair Share](heddle.md) and [Scheduling](scheduling.md) |
 | `kuilt-heddle-core` | The same fair share in one program, with no network (`LocalHeddle`): lease a slot, charge its real cost, preview and explain the next picks, and survive a restart — see [Scheduling](scheduling.md) |
 | `kuilt-heddle-coroutines` | Wait your turn for a slot (`FairSharePool.withSlot`): a caller waits until its group's fair share comes round, then runs, and is charged the time the job took, even if it failed. A caller that gives up just as its turn comes never leaves a slot lost |

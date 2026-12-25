@@ -149,7 +149,11 @@ public class LeasedPresence private constructor(
      * the departure is sent, so a [close] can follow. A slow neighbour can make that a third of the
      * lease, and no longer: after that this returns, and a [close] loses the departure for that neighbour.
      *
+     * Sent means handed to the link. Some links queue frames and can't say when those are gone, so
+     * closing the link itself straight after this can still lose the departure.
+     *
      * @throws IllegalStateException when this is closed, its link is gone, or the key cannot sign.
+     * @sample us.tractat.kuilt.presence.sampleLeavingPresence
      */
     public suspend fun leave() {
         val before = said.getAndUpdate { null }

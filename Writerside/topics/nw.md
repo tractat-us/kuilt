@@ -76,6 +76,7 @@ return nearby.map { peers -> peers.filter { it.peerKey != selfId.value } }
 ```
 
 The list is for display only. Choose a host after connecting, never from here.
+Once phones are connected, [`LeasedPresence`](presence.md) lists who is here, with a name or any small value from each.
 
 Once you are hosting or joining, the loom keeps its own list of the devices it has found:
 
