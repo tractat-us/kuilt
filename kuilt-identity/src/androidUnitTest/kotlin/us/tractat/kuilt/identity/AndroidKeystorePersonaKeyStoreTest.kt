@@ -531,6 +531,7 @@ class AndroidKeystorePersonaKeyStoreTest {
         private val beforeHeadRename: () -> Unit = {},
         private val beforeDirectoryForce: () -> Unit = {},
         private val beforeMarker: () -> Unit = {},
+        private val sdk: Int = SDK,
     ) {
         val keystore = FakeKeystore()
         val alias = "kuilt-identity-test-${UUID.randomUUID()}"
@@ -543,7 +544,7 @@ class AndroidKeystorePersonaKeyStoreTest {
             alias,
             directory,
             keystore,
-            SDK,
+            sdk,
             { NOW },
             beforeKeyIsMade = {},
             beforePersonaHeadRename = {
@@ -615,6 +616,12 @@ class AndroidKeystorePersonaKeyStoreTest {
             override suspend fun breakLock(handle: PersonaKeyHandle): PersonaKeyStoreRepair = blockLockFile(lockFile(handle))
 
             override suspend fun breakListing(): PersonaKeyStoreRepair = moveAway(directory)
+
+            /** Every call to the Keystore throws, as from a stopped keystore2. */
+            override suspend fun refuseEveryKey(): PersonaKeyStoreRepair {
+                keystore.down = { NullPointerException() }
+                return PersonaKeyStoreRepair { keystore.down = null }
+            }
         }
 
         /** A directory where the lock file was, so opening it is refused, to a superuser too. */

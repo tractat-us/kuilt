@@ -106,6 +106,8 @@ public fun DeviceKeyStore.acceptingPasskeyOrigins(origins: Set<PasskeyOrigin>): 
 
 /** [inner], answering [keyScheme] in place of its own: every other member is [inner]'s. */
 @OptIn(IdentityInternalApi::class)
-private class OriginListingStore(val inner: DeviceKeyStore, override val keyScheme: KeyScheme) : DeviceKeyStore by inner {
+private class OriginListingStore(val inner: DeviceKeyStore, override val keyScheme: KeyScheme) : DeviceKeyStore by inner, ReadsInAPass {
+    override suspend fun personaKey(handle: PersonaKeyHandle, pass: ReadPass?): PersonaDeviceKey? = inner.readIn(pass, handle)
+
     override fun toString(): String = "$inner, accepting passkey origins ${keyScheme.passkeyOrigins.sortedBy { it.value }}"
 }

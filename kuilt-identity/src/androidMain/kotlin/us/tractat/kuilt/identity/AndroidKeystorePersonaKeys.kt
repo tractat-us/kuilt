@@ -24,6 +24,7 @@ import java.security.spec.ECGenParameterSpec
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 import javax.crypto.KeyAgreement
+import kotlin.coroutines.cancellation.CancellationException
 
 private val logger = KotlinLogging.logger("us.tractat.kuilt.identity.AndroidKeystoreDeviceKeyStore")
 
@@ -74,6 +75,13 @@ private val logger = KotlinLogging.logger("us.tractat.kuilt.identity.AndroidKeys
  * markers, and one whose marker was lost with the other files. Only [forgetEveryPersonaKey] with nothing
  * kept, or a forget of its handle, deletes those.
  *
+ * **A failed read is the key's fault or the Keystore's, and a throwaway key settles it** ([judged]). It is a
+ * whole persona key, a signing half and a sealing half, made, read back as any is and deleted ([probe]), so
+ * a Keystore that fails only one use of a key fails it too. Its aliases hold a `:`, which no persona key's
+ * and no app id's does, so nothing here or in another app id's store takes them for a key of its own. It
+ * has a lock file and a marker as a persona key has: probes in two stores or processes take turns, and one
+ * a crash left is deleted by the next store's first listing.
+ *
  * **The rename is the commit point.** A failure up to and including it leaves the old head, and
  * [PersonaDeviceKey.signNext] throws with nothing kept. Once the new file is renamed into place the
  * head has moved, so a failure after it (forcing the directory) is logged and the statement is
@@ -92,6 +100,7 @@ private val logger = KotlinLogging.logger("us.tractat.kuilt.identity.AndroidKeys
  * @param storeAlias the device key's alias, which every persona key alias starts with, so two apps'
  *   ids in one process never share a key.
  * @param directory the store's no-backup directory, which must exist.
+ * @param sdkInt the Android version, which decides how much a Keystore failure can say ([blame]).
  * @param beforeRename called after a new head file is written and forced and before it is renamed
  *   into place: the conformance suite's failed write. A throw from it leaves the old head.
  * @param beforeDirectoryForce called after the rename, before the directory is forced: a test's
@@ -106,6 +115,7 @@ internal class AndroidKeystorePersonaKeys(
     private val storeAlias: String,
     directory: File,
     private val backend: KeystoreBackend,
+    private val sdkInt: Int,
     private val selfTestVerifier: SelfTestVerifier,
     private val beforeRename: () -> Unit,
     private val beforeDirectoryForce: () -> Unit,
@@ -117,7 +127,7 @@ internal class AndroidKeystorePersonaKeys(
     /** Tells a failure of the directory from a failure of one file in it. */
     private val keyDirectory = KeyDirectory(this.directory.toPath())
 
-    /** Keys [HANDLE_MUTEXES], so two stores over one directory by two spellings share a mutex. */
+    /** Keys [LOCK_MUTEXES], so two stores over one directory by two spellings share a mutex. */
     private val realDirectory: String = this.directory.canonicalPath
 
     /** Whether this store has acted on every marker a crash left; set once a sweep has. */
@@ -141,24 +151,103 @@ internal class AndroidKeystorePersonaKeys(
      * certificate's public half does.
      *
      * @throws IllegalStateException when the head file is there and the record fails its read-back:
-     *   a head file that is not one, a key missing from the Keystore, or a key that fails its self-test.
-     *   Nothing is replaced or deleted, since a new key would not be the persona's. Also when the
-     *   Keystore or the file cannot be read.
+     *   a head file that is not one or cannot be read, a key missing from the Keystore, a key that fails its
+     *   self-test, or one the Keystore will not use while it is otherwise well ([judged]). Nothing is
+     *   replaced or deleted, since a new key would not be the persona's.
      * @throws PersonaKeyStoreUnavailableException when the handle's lock file cannot be opened or locked, as
-     *   on storage remounted read-only, or the directory cannot be searched.
+     *   on storage remounted read-only, the directory cannot be searched, or the Keystore is unwell.
      *
      * Under the handle's lock, so a forget in this process or another lands wholly before the read,
      * which then answers `null`, or wholly after it, never between the head file and the Keystore,
      * where it would look like a damaged record.
      */
-    override suspend fun personaKey(handle: PersonaKeyHandle): PersonaDeviceKey? = exclusively(handle) {
-        if (readHead(handle) == null) {
-            null
-        } else {
-            afterHeadRead()
-            read(handle)
+    override suspend fun personaKey(handle: PersonaKeyHandle): PersonaDeviceKey? = personaKey(handle, pass = null)
+
+    /** [personaKey], asking at most once in [pass] whether the Keystore works. */
+    suspend fun personaKey(handle: PersonaKeyHandle, pass: ReadPass?): PersonaDeviceKey? = try {
+        exclusively(handle) {
+            if (readHead(handle) == null) {
+                null
+            } else {
+                afterHeadRead()
+                read(handle)
+            }
         }
+    } catch (fault: KeyReadFault) {
+        // With the handle's lock let go: the throwaway key takes a lock of its own.
+        currentCoroutineContext().ensureActive()
+        throw judged(handle, fault, pass)
     }
+
+    /**
+     * What [personaKey] throws for [fault]: [fault] itself, an [IllegalStateException], when the key is to
+     * blame, and [PersonaKeyStoreUnavailableException] when the Keystore is.
+     *
+     * A Keystore seen to work is not asked again in the same [pass]. One seen not to is not remembered: the
+     * throw ends the open.
+     */
+    private suspend fun judged(handle: PersonaKeyHandle, fault: KeyReadFault, pass: ReadPass?): RuntimeException {
+        val keyIsToBlame = when (blame(fault.failure, sdkInt)) {
+            Blame.KEY -> true
+            Blame.KEYSTORE -> false
+            Blame.UNSAID -> pass?.keyStoreWorks == true || probe().also { works -> if (works) pass?.keyStoreWorks = true }
+        }
+        if (keyIsToBlame) return fault
+        return PersonaKeyStoreUnavailableException(
+            "kuilt-identity: the Android Keystore is not working, so persona key $handle could not be read (${fault.failure.description})",
+            fault.failure.cause,
+        )
+    }
+
+    /**
+     * Whether the Keystore can make, use and delete a persona key, tried on a throwaway one under
+     * [PROBE_LOCK]. A delete that fails is a Keystore that does not work, like any other step: the marker
+     * then stays, and the next listing deletes the key.
+     *
+     * @throws PersonaKeyStoreUnavailableException when the lock file or the marker cannot be written.
+     */
+    private suspend fun probe(): Boolean = locked(PROBE, File(directory, PROBE_LOCK)) {
+        mark(PROBE, File(directory, PROBE_MARKER))
+        var used = false
+        var deleted = false
+        try {
+            backend.generate(probeAlias("signing"))
+            backend.generateSealing(probeAlias("sealing"))
+            readHalves(PROBE, probeAlias("signing"), probeAlias("sealing"))
+            used = true
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            logger.warn(e) { "kuilt-identity: the Android Keystore could not make and use $PROBE; no persona is blamed for it" }
+        } finally {
+            deleted = deleteProbe()
+        }
+        used && deleted
+    }
+
+    /** Deletes the throwaway key and then its marker, under [PROBE_LOCK]; says whether the Keystore did. */
+    private fun deleteProbe(): Boolean {
+        try {
+            backend.delete(probeAlias("signing"))
+            backend.delete(probeAlias("sealing"))
+        } catch (e: Exception) {
+            logger.warn { "kuilt-identity: could not delete $PROBE (${e::class.simpleName}); the next listing tries again" }
+            return false
+        }
+        unmark(PROBE, File(directory, PROBE_MARKER))
+        return true
+    }
+
+    /** Deletes a throwaway key a crash left, unless a probe is running; says whether none is left. */
+    private suspend fun sweepProbe(): Boolean {
+        val marker = File(directory, PROBE_MARKER)
+        if (!marker.exists()) return true
+        var gone = false
+        lockedIfFree(PROBE, File(directory, PROBE_LOCK)) { gone = !marker.exists() || deleteProbe() }
+        return gone
+    }
+
+    private fun probeAlias(half: String): String = "$storeAlias:probe-$half"
 
     /**
      * Every handle with a head file; the first call on each store also sweeps what a crash left
@@ -192,6 +281,7 @@ internal class AndroidKeystorePersonaKeys(
      * @return whether every marker was acted on.
      */
     private suspend fun sweepUnfinished(): Boolean {
+        val noProbeLeft = sweepProbe()
         val marked = keyDirectory.names("$PREFIX*$MARKER_SUFFIX").mapNotNull { MARKER_FILE.matchEntire(it)?.groupValues?.get(1) }
         return marked.sorted().map(::PersonaKeyHandle).map { handle ->
             if (Files.notExists(headFile(directory, handle).toPath())) {
@@ -200,7 +290,7 @@ internal class AndroidKeystorePersonaKeys(
             } else {
                 ifFree(handle) { finish(handle) }
             }
-        }.all { it }
+        }.all { it } && noProbeLeft
     }
 
     /** What [sweepUnfinished] does to one marker, under [handle]'s lock, so no make or forget is running. */
@@ -228,6 +318,7 @@ internal class AndroidKeystorePersonaKeys(
     override suspend fun forgetEveryPersonaKey(keep: Set<PersonaKeyHandle>) {
         val named = keyDirectory.names("$PREFIX*").mapNotNull { (ANY_HEAD_FILE.matchEntire(it) ?: MARKER_FILE.matchEntire(it))?.groupValues?.get(1) }
         (named.toSet() + handlesInKeystore()).sorted().map(::PersonaKeyHandle).filter { it !in keep }.forEach { forgetPersonaKey(it) }
+        sweepProbe()
     }
 
     /** Every handle the Keystore holds a persona key alias for under this store's alias. */
@@ -295,34 +386,46 @@ internal class AndroidKeystorePersonaKeys(
 
     /** Both of [handle]'s keys as a [PersonaDeviceKey], self-tested. */
     private suspend fun read(handle: PersonaKeyHandle): PersonaDeviceKey {
-        val signing = signingAlias(storeAlias, handle)
-        val signer = keystore("load persona key $handle's signing key") { backend.getKey(signing) }
-            ?: refuse(handle, "its signing key is not in the Keystore")
-        val signingPublic = keystore("read persona key $handle's signing certificate") { backend.getCertificatePublicKey(signing) }
-            ?: refuse(handle, "its signing key has no certificate in the Keystore")
-        val key = when (val read = readBack(signingPublic, signer, selfTestVerifier)) {
+        val halves = readHalves("persona key $handle", signingAlias(storeAlias, handle), sealingAlias(storeAlias, handle))
+        return KeystorePersonaKey(handle, halves.signing, halves.sealing)
+    }
+
+    private class Halves(val signing: DeviceKey, val sealing: PersonaSealingKey)
+
+    /**
+     * The keys under [signing] and [sealing], self-tested, for [who].
+     *
+     * @throws KeyReadFault when the Keystore or the provider failed, which [judged] weighs. A certificate
+     *   that did not come back is one: the Keystore answers so when it fails as well as when there is none.
+     * @throws IllegalStateException when what the Keystore holds is not a usable key: a verdict on the key.
+     */
+    private suspend fun readHalves(who: String, signing: String, sealing: String): Halves {
+        val signer = reading("load $who's signing key") { backend.getKey(signing) }
+            ?: refuse(who, "its signing key is not in the Keystore")
+        val signingPublic = reading("read $who's signing certificate") { backend.getCertificatePublicKey(signing) }
+            ?: throw KeyReadFault(KeystoreFailure.NoCertificate, "$who cannot be read: its signing key has no certificate in the Keystore")
+        val key = when (val read = reading("self-test $who's signing key") { readBack(signingPublic, signer, selfTestVerifier) }) {
             is KeystoreRead.Usable -> read.key
-            is KeystoreRead.Refused -> refuse(handle, "its signing key cannot be used: ${read.reason}")
-            is KeystoreRead.Failed -> throw IllegalStateException(
-                "kuilt-identity: the Android Keystore could not read persona key $handle's signing key: ${read.failure.description}",
-                read.failure.cause,
-            )
+            is KeystoreRead.Refused -> refuse(who, "its signing key cannot be used: ${read.reason}")
+            is KeystoreRead.Failed -> {
+                (read.failure.cause as? CancellationException)?.let { throw it }
+                throw KeyReadFault(read.failure, "the Android Keystore could not read $who's signing key: ${read.failure.description}")
+            }
         }
-        val sealing = sealingAlias(storeAlias, handle)
-        val sealingPublic = keystore("read persona key $handle's sealing certificate") { backend.getCertificatePublicKey(sealing) }
-            ?: refuse(handle, "its sealing key is not in the Keystore")
-        val sealingName = nameOf(sealingPublic) ?: refuse(handle, "its sealing key is not a P-256 key (${sealingPublic.algorithm})")
-        val probe = keystore("make a probe key for persona key $handle's sealing self-test") { newProbe() }
-        val throughCertificate = keystore("agree a secret with persona key $handle's sealing certificate") {
-            agreeInSoftware(probe.private, sealingPublic)
+        val sealingPublic = reading("read $who's sealing certificate") { backend.getCertificatePublicKey(sealing) }
+            ?: throw KeyReadFault(KeystoreFailure.NoCertificate, "$who cannot be read: its sealing key has no certificate in the Keystore")
+        val sealingName = nameOf(sealingPublic) ?: refuse(who, "its sealing key is not a P-256 key (${sealingPublic.algorithm})")
+        val peer = reading("make a software key for $who's sealing self-test") { newProbe() }
+        val throughCertificate = reading("agree a secret with $who's sealing certificate") {
+            agreeInSoftware(peer.private, sealingPublic)
         }
         val agrees = try {
-            keystore("agree a secret with persona key $handle's sealing key") { backend.agreesWith(sealing, probe.public, throughCertificate) }
+            reading("agree a secret with $who's sealing key") { backend.agreesWith(sealing, peer.public, throughCertificate) }
         } finally {
             throughCertificate.fill(0)
-        } ?: refuse(handle, "its sealing key is not in the Keystore")
-        if (!agrees) refuse(handle, "its sealing key's private half does not belong to its certificate")
-        return KeystorePersonaKey(handle, key, PersonaSealingKey(sealingName.compressedPoint()))
+        } ?: refuse(who, "its sealing key is not in the Keystore")
+        if (!agrees) refuse(who, "its sealing key's private half does not belong to its certificate")
+        return Halves(key, PersonaSealingKey(sealingName.compressedPoint()))
     }
 
     /**
@@ -379,7 +482,7 @@ internal class AndroidKeystorePersonaKeys(
      */
     private fun readHead(handle: PersonaKeyHandle): HeadRecord? {
         val bytes = keyDirectory.readIfThere(headFile(directory, handle).toPath(), "persona key $handle") ?: return null
-        return HeadRecord.decode(bytes) ?: refuse(handle, "its head file is not a persona key head record")
+        return HeadRecord.decode(bytes) ?: refuse("persona key $handle", "its head file is not a persona key head record")
     }
 
     /**
@@ -394,12 +497,16 @@ internal class AndroidKeystorePersonaKeys(
      * @throws PersonaKeyStoreUnavailableException when the lock file cannot be opened or locked, with
      *   [block] not run.
      */
-    private suspend fun <T> exclusively(handle: PersonaKeyHandle, block: suspend () -> T): T {
-        val path = lockFile(directory, handle).toPath()
-        return mutexOf(handle).withLock {
-            val channel = takingLock(handle) { FileChannel.open(path, setOf(CREATE, WRITE), OWNER_ONLY) }
+    private suspend fun <T> exclusively(handle: PersonaKeyHandle, block: suspend () -> T): T =
+        locked("persona key $handle", lockFile(directory, handle), block)
+
+    /** [exclusively], for the lock file [lock] of [what]. */
+    private suspend fun <T> locked(what: String, lock: File, block: suspend () -> T): T {
+        val path = lock.toPath()
+        return mutexOf(lock).withLock {
+            val channel = takingLock(what) { FileChannel.open(path, setOf(CREATE, WRITE), OWNER_ONLY) }
             try {
-                val lock = takingLock(handle) { channel.lock() }
+                val lock = takingLock(what) { channel.lock() }
                 try {
                     block()
                 } finally {
@@ -417,14 +524,18 @@ internal class AndroidKeystorePersonaKeys(
      *
      * @throws PersonaKeyStoreUnavailableException when the lock file cannot be opened or locked.
      */
-    private suspend fun ifFree(handle: PersonaKeyHandle, block: suspend () -> Unit): Boolean {
-        val path = lockFile(directory, handle).toPath()
-        val mutex = mutexOf(handle)
+    private suspend fun ifFree(handle: PersonaKeyHandle, block: suspend () -> Unit): Boolean =
+        lockedIfFree("persona key $handle", lockFile(directory, handle), block)
+
+    /** [ifFree], for the lock file [lock] of [what]. */
+    private suspend fun lockedIfFree(what: String, lock: File, block: suspend () -> Unit): Boolean {
+        val path = lock.toPath()
+        val mutex = mutexOf(lock)
         if (!mutex.tryLock()) return false
         try {
-            val channel = takingLock(handle) { FileChannel.open(path, setOf(CREATE, WRITE), OWNER_ONLY) }
+            val channel = takingLock(what) { FileChannel.open(path, setOf(CREATE, WRITE), OWNER_ONLY) }
             try {
-                val lock = takingLock(handle) { channel.tryLock() } ?: return false
+                val lock = takingLock(what) { channel.tryLock() } ?: return false
                 try {
                     block()
                 } finally {
@@ -439,7 +550,7 @@ internal class AndroidKeystorePersonaKeys(
         return true
     }
 
-    private fun mutexOf(handle: PersonaKeyHandle): Mutex = HANDLE_MUTEXES.computeIfAbsent("$realDirectory/${handle.value}") { Mutex() }
+    private fun mutexOf(lock: File): Mutex = LOCK_MUTEXES.computeIfAbsent("$realDirectory/${lock.name}") { Mutex() }
 
     /**
      * Writes [handle]'s marker and forces it and the directory, under its lock, before a step that could
@@ -449,14 +560,17 @@ internal class AndroidKeystorePersonaKeys(
      * @throws PersonaKeyStoreUnavailableException when it cannot be written: storage that takes no new file
      *   fails every handle alike.
      */
-    private suspend fun mark(handle: PersonaKeyHandle) {
+    private suspend fun mark(handle: PersonaKeyHandle) = mark("persona key $handle", markerFile(directory, handle))
+
+    /** [mark], for the marker [marker] of [what]. */
+    private suspend fun mark(what: String, marker: File) {
         try {
             beforeMarker()
-            FileChannel.open(markerFile(directory, handle).toPath(), setOf(CREATE, WRITE), OWNER_ONLY).use { it.force(true) }
+            FileChannel.open(marker.toPath(), setOf(CREATE, WRITE), OWNER_ONLY).use { it.force(true) }
         } catch (e: IOException) {
             currentCoroutineContext().ensureActive()
             throw PersonaKeyStoreUnavailableException(
-                "kuilt-identity: the marker of persona key $handle cannot be written (${e::class.simpleName}); nothing was made or deleted",
+                "kuilt-identity: the marker of $what cannot be written (${e::class.simpleName}); nothing was made or deleted",
                 e,
             )
         }
@@ -464,8 +578,10 @@ internal class AndroidKeystorePersonaKeys(
     }
 
     /** Deletes [handle]'s marker, under its lock. One that stays is logged, and the next sweep acts on it. */
-    private fun unmark(handle: PersonaKeyHandle) =
-        quietly("delete the marker of persona key $handle") { Files.deleteIfExists(markerFile(directory, handle).toPath()) }
+    private fun unmark(handle: PersonaKeyHandle) = unmark("persona key $handle", markerFile(directory, handle))
+
+    /** [unmark], for the marker [marker] of [what]. */
+    private fun unmark(what: String, marker: File) = quietly("delete the marker of $what") { Files.deleteIfExists(marker.toPath()) }
 
     /** Runs [action], logging a failure as a warning instead of throwing it. */
     private inline fun quietly(what: String, action: () -> Unit) {
@@ -615,6 +731,15 @@ internal class AndroidKeystorePersonaKeys(
         /** The end of a head file's name. */
         const val SUFFIX: String = ".head"
 
+        /** What a message calls the throwaway key [probe] makes. */
+        private const val PROBE = "the throwaway key"
+
+        /** The file a probe locks, in the store's directory; it stays, empty. */
+        const val PROBE_LOCK: String = "keystore-probe.lock"
+
+        /** There while the throwaway key may be in the Keystore. */
+        const val PROBE_MARKER: String = "keystore-probe.unfinished"
+
         private const val TEMP_SUFFIX = ".tmp"
 
         private val HANDLE_FILE = Regex("${Regex.escape(PREFIX)}([0-9a-f]{32})${Regex.escape(SUFFIX)}")
@@ -649,10 +774,10 @@ internal class AndroidKeystorePersonaKeys(
         private val OWNER_ONLY = PosixFilePermissions.asFileAttribute(setOf(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE))
 
         /**
-         * One mutex per handle and directory for the life of the process: one entry per persona key this
-         * process has touched, a handful.
+         * One mutex per lock file for the life of the process: one entry per persona key this process has
+         * touched, a handful, and one for the throwaway key.
          */
-        private val HANDLE_MUTEXES = ConcurrentHashMap<String, Mutex>()
+        private val LOCK_MUTEXES = ConcurrentHashMap<String, Mutex>()
     }
 }
 
@@ -664,8 +789,23 @@ private suspend inline fun <T> keystore(what: String, call: () -> T): T = try {
     throw IllegalStateException("kuilt-identity: could not $what (${e::class.simpleName})", e)
 }
 
-private fun refuse(handle: PersonaKeyHandle, reason: String): Nothing = throw IllegalStateException(
-    "kuilt-identity: persona key $handle cannot be used: $reason. It is left as it is, and nothing replaces it: " +
+/**
+ * [failure] stopped a key being read. An [IllegalStateException], as [PersonaKeyStore.personaKey] promises
+ * for one key; [AndroidKeystorePersonaKeys.personaKey] throws it only where the key is to blame.
+ */
+private class KeyReadFault(val failure: KeystoreFailure, message: String) : IllegalStateException("kuilt-identity: $message", failure.cause)
+
+/** Runs [call], one step of reading a key, reporting any failure but a cancellation as a [KeyReadFault]. */
+private suspend inline fun <T> reading(what: String, call: () -> T): T = try {
+    call()
+} catch (e: CancellationException) {
+    throw e
+} catch (e: Exception) {
+    throw KeyReadFault(KeystoreFailure.Thrown("trying to $what", e), "could not $what (${e::class.simpleName})")
+}
+
+private fun refuse(who: String, reason: String): Nothing = throw IllegalStateException(
+    "kuilt-identity: $who cannot be used: $reason. It is left as it is, and nothing replaces it: " +
         "a new key would not be this persona's.",
 )
 
