@@ -471,7 +471,10 @@ public abstract class PersonaKeyStoreConformanceSuite internal constructor() {
     public fun aForgetThatCannotStartKeepsNoOtherPersonaFromOpening(): TestResult = runTest(timeout = TEST_WEDGE_BACKSTOP) {
         val fixture = newPersonaFixture()
         val durable = InMemoryDurableStore()
-        val store = PersonaStore.open(durable, fixture.newStore())
+        val keys = fixture.newStore()
+        // Its lock is there from now on, so the device forget below reaches the persona keys.
+        keys.deviceKey()
+        val store = PersonaStore.open(durable, keys)
         val stuck = store.mint(Random(1))
         val other = store.mint(Random(2))
 

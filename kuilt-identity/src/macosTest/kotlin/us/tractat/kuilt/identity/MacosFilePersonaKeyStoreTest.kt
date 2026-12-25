@@ -37,6 +37,7 @@ import platform.posix.O_RDWR
 import platform.posix.chmod
 import platform.posix.close
 import platform.posix.S_IRUSR
+import platform.posix.S_IXUSR
 import platform.posix.S_IRWXU
 import platform.posix.errno
 import platform.posix.flock
