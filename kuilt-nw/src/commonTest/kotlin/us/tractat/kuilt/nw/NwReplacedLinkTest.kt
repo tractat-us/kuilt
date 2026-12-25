@@ -412,14 +412,15 @@ class NwReplacedLinkTest {
         }
 
     /**
-     * A used the links in the order 50, 45, 40, 20. C reads A's goodbye on 40 while it still lives there, so it has no
-     * tail to wait for when 20 replaces it. What 40 brought is held for 50, and goes behind 45, which C hears of last.
+     * A used the links in the order 50, 45, 40, 20, 10. C reads A's goodbye on 40 while it still lives there, so it has no
+     * tail to wait for when 20 replaces it. What 40 brought is held for 50, and goes behind 45, which C hears of last,
+     * and ahead of what came on 20, which is replaced in its turn.
      */
     @Test
     fun aReplacedLinkWhoseGoodbyeIsInKeepsItsPlace() =
         runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
             val radio = FakeNwRadio()
-            val (a, c) = pair(radio, 50, 45, 40, 20)
+            val (a, c) = pair(radio, 50, 45, 40, 20, 10)
             val oldest = link(radio, a, c)
             radio.holdSends(oldest.dialerConnectionId)
             radio.holdSends(oldest.accepterConnectionId)
@@ -438,13 +439,16 @@ class NwReplacedLinkTest {
                 radio.releaseSends(held.dialerConnectionId)
                 pump()
             }
+            link(radio, a, c)
+            a.seam.sendTo(c.id, message("m4"))
+            pump()
             val early = c.saw()
             radio.releaseSends(oldest.dialerConnectionId)
             pump()
 
             assertAll(
                 { assertEquals(emptyList(), early, "rig: all wait for the oldest link") },
-                { assertEquals(listOf("m0", "m1", "m2", "m3"), c.saw()) },
+                { assertEquals(listOf("m0", "m1", "m2", "m3", "m4"), c.saw()) },
             )
         }
 
