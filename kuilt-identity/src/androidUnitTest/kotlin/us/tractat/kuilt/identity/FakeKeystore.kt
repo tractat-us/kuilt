@@ -94,6 +94,7 @@ internal class FakeKeystore : KeystoreBackend {
         generated++
         val pair = newPair()
         held[alias] = Held(pair.public, pair.private)
+        onChange()
     }
 
     override fun generateSealing(alias: String) {
@@ -104,6 +105,7 @@ internal class FakeKeystore : KeystoreBackend {
         generated++
         val pair = newPair()
         held[alias] = Held(pair.public, pair.private, agreement = true)
+        onChange()
     }
 
     override fun agreesWith(alias: String, peer: PublicKey, expected: ByteArray): Boolean? {
@@ -123,16 +125,17 @@ internal class FakeKeystore : KeystoreBackend {
 
     override fun delete(alias: String) {
         held.remove(alias)
+        onChange()
     }
 
     override fun aliases(): List<String> {
         loadFault?.let { throw it() }
-        return held.keys.toList().also { onAliases() }
+        return held.keys.toList()
     }
 
-    /** Called on the caller's thread each time [aliases] has listed, before it returns. */
+    /** Called on the caller's thread each time a key has been made or deleted, before the call returns. */
     @Volatile
-    var onAliases: () -> Unit = {}
+    var onChange: () -> Unit = {}
 
     fun holds(alias: String): Boolean = held.containsKey(alias)
 
