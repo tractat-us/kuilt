@@ -40,7 +40,8 @@ Copied from #4290. "Linking" means telling that two rooms hold one player.
     `twoPersonasOnOneDeviceSendNothingInCommonAcrossReconnect`, which compare every byte two
     personas send. `TwoPersonaLinkControlTest` plants four different links and shows that each one
     fails the rows.
-3.  **Rooms under separate fresh `ActAs.Ephemeral` personas share nothing a co-player sees.**
+3.  **Rooms under separate fresh `ActAs.Ephemeral` personas share nothing a co-player sees.** That is for a
+    persona that acts for nobody: one that shows a delegation names its person ([Current design](#current-design)).
     Anonymous play is one fresh ephemeral persona per table, the host's included. Reusing one
     across tables links them by its key and id, as with any persona. Enforcer: the two-world
     conformance row `RoomConformanceSuite.anonymousRoomsAreUnlinkableByCoPlayers` (#4285), which
