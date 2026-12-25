@@ -66,8 +66,8 @@ class NwSendFailurePathTest {
 
     @Test
     fun anErroredSendCompletionEscalatesToAFailedCloseCarryingTheSendReason() = runTest {
-        // The ASYNCHRONOUS half. `nw_connection_send`'s completion fires long after `send` returned, so a
-        // throw would have nobody to catch it; the error is escalated into the close path instead, which is
+        // The ASYNCHRONOUS half. An errored `nw_connection_send` completion fails the `send` waiting on it, but
+        // that caller may have been cancelled, so the error is also escalated into the close path, which is
         // what `NwSeam` already treats as authoritative. Before the fix this was a single `log.debug` and
         // the connection stayed in the registry, so the seam kept writing to a link the transport had
         // already given up on.

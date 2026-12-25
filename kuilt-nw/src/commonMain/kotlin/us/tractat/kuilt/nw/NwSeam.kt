@@ -332,10 +332,10 @@ internal class NwSeam(
         var silenceReported: Boolean = false
 
         /**
-         * Frames this seam has HANDED TO THE TRANSPORT on this connection (#2420) — counted under [lock] in
-         * [routeLocked] at the moment the connection is chosen. Handed, not delivered, and the distinction
-         * is not pedantry: on the Apple binding a send failure is not reported back to the seam at all, so a
-         * count taken here is the only measure of "the consumer wrote this much to this link" that exists.
+         * Frames this seam has SET OUT TO SEND on this connection (#2420) — counted under [lock] in
+         * [routeLocked] at the moment the connection is chosen. Not delivered, and perhaps not yet taken by the
+         * transport either: a send waits while the peer is not reading (#4368). So this measures "the consumer
+         * wrote this much to this link", and nothing about what became of it.
          * It is what turns `nw.seam.publish-swap` from a window into a quantity.
          */
         var outboundFrames: Long = 0
@@ -1445,9 +1445,8 @@ internal class NwSeam(
      * [settleDrain] directly.
      *
      * ## The residual this cannot close, recorded rather than hidden
-     * Closing can still destroy bytes of OUR OWN that the transport has accepted but not yet put on the wire:
-     * `nw_connection_cancel` may discard them, and `RealNwApi.send` is fire-and-forget, so the seam has no
-     * send-completion to wait on. A goodbye that answers ours proves that ours was read, and everything ahead
+     * Closing can still destroy bytes of OUR OWN that the transport has taken but not yet put on the wire:
+     * `nw_connection_cancel` may discard them, and a send that returned says only that they were taken. A goodbye that answers ours proves that ours was read, and everything ahead
      * of it. But one that was written before the remote read ours looks the same from here, and then what we
      * wrote last may still be on its way. So the exposure is goodbyes that cross, and it narrows as the
      * remote's takes longer to come. The end that had already read the remote's goodbye before writing its own
