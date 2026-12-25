@@ -136,6 +136,18 @@ internal fun macosFilePersonaKeyFixture(): PersonaKeyStoreFixture {
             return PersonaKeyStoreRepair { check(rename("$directory-away", directory) == 0) { "rig: could not move $directory back (errno=$errno)" } }
         }
 
+        /** A directory where the key file was, which `unlink` refuses, to a superuser too on APFS. */
+        override suspend fun breakErase(handle: PersonaKeyHandle): PersonaKeyStoreRepair {
+            val file = keyFile(directory, handle)
+            val away = "$directory-${handle.value}"
+            check(rename(file, away) == 0) { "rig: could not move $file away (errno=$errno)" }
+            check(mkdir(file, OWNER_ALL) == 0) { "rig: could not put a directory at $file (errno=$errno)" }
+            return PersonaKeyStoreRepair {
+                check(rmdir(file) == 0) { "rig: could not remove $file (errno=$errno)" }
+                check(rename(away, file) == 0) { "rig: could not move $file back (errno=$errno)" }
+            }
+        }
+
         /** Each key is a file of its own, and nothing between them and this store can refuse them all. */
         override suspend fun refuseEveryKey(): PersonaKeyStoreRepair? = null
     }
