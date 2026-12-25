@@ -279,8 +279,8 @@ final class us.tractat.kuilt.nw/NwFramer { // us.tractat.kuilt.nw/NwFramer|null[
 }
 
 final class us.tractat.kuilt.nw/NwLoom : kotlin/AutoCloseable, us.tractat.kuilt.core/Loom { // us.tractat.kuilt.nw/NwLoom|null[0]
-    constructor <init>(us.tractat.kuilt.nw/NwApi, kotlin/String, us.tractat.kuilt.core/PeerId = ..., us.tractat.kuilt.core/DeliveryPolicy = ..., kotlin.random/Random = ..., kotlin.time/Duration = ..., kotlin.time/Duration = ..., us.tractat.kuilt.nw/NwWeaveReturn = ...) // us.tractat.kuilt.nw/NwLoom.<init>|<init>(us.tractat.kuilt.nw.NwApi;kotlin.String;us.tractat.kuilt.core.PeerId;us.tractat.kuilt.core.DeliveryPolicy;kotlin.random.Random;kotlin.time.Duration;kotlin.time.Duration;us.tractat.kuilt.nw.NwWeaveReturn){}[0]
-    constructor <init>(us.tractat.kuilt.nw/NwApi, kotlin/String, us.tractat.kuilt.core/PeerId, us.tractat.kuilt.core/DeliveryPolicy, kotlin.random/Random, kotlin.time/Duration, kotlin.time/Duration, us.tractat.kuilt.nw/NwWeaveReturn, kotlin/AutoCloseable) // us.tractat.kuilt.nw/NwLoom.<init>|<init>(us.tractat.kuilt.nw.NwApi;kotlin.String;us.tractat.kuilt.core.PeerId;us.tractat.kuilt.core.DeliveryPolicy;kotlin.random.Random;kotlin.time.Duration;kotlin.time.Duration;us.tractat.kuilt.nw.NwWeaveReturn;kotlin.AutoCloseable){}[0]
+    constructor <init>(us.tractat.kuilt.nw/NwApi, kotlin/String, us.tractat.kuilt.core/PeerId = ..., us.tractat.kuilt.core/DeliveryPolicy = ..., kotlin.random/Random = ..., kotlin.time/Duration = ..., kotlin.time/Duration = ..., us.tractat.kuilt.nw/NwWeaveReturn = ..., kotlin/Int = ..., kotlin.time/Duration = ..., kotlin.time/Duration = ...) // us.tractat.kuilt.nw/NwLoom.<init>|<init>(us.tractat.kuilt.nw.NwApi;kotlin.String;us.tractat.kuilt.core.PeerId;us.tractat.kuilt.core.DeliveryPolicy;kotlin.random.Random;kotlin.time.Duration;kotlin.time.Duration;us.tractat.kuilt.nw.NwWeaveReturn;kotlin.Int;kotlin.time.Duration;kotlin.time.Duration){}[0]
+    constructor <init>(us.tractat.kuilt.nw/NwApi, kotlin/String, us.tractat.kuilt.core/PeerId, us.tractat.kuilt.core/DeliveryPolicy, kotlin.random/Random, kotlin.time/Duration, kotlin.time/Duration, us.tractat.kuilt.nw/NwWeaveReturn, kotlin/Int, kotlin.time/Duration, kotlin.time/Duration, kotlin/AutoCloseable) // us.tractat.kuilt.nw/NwLoom.<init>|<init>(us.tractat.kuilt.nw.NwApi;kotlin.String;us.tractat.kuilt.core.PeerId;us.tractat.kuilt.core.DeliveryPolicy;kotlin.random.Random;kotlin.time.Duration;kotlin.time.Duration;us.tractat.kuilt.nw.NwWeaveReturn;kotlin.Int;kotlin.time.Duration;kotlin.time.Duration;kotlin.AutoCloseable){}[0]
 
     final val selfId // us.tractat.kuilt.nw/NwLoom.selfId|{}selfId[0]
         final fun <get-selfId>(): us.tractat.kuilt.core/PeerId // us.tractat.kuilt.nw/NwLoom.selfId.<get-selfId>|<get-selfId>(){}[0]
@@ -293,6 +293,13 @@ final class us.tractat.kuilt.nw/NwLoom : kotlin/AutoCloseable, us.tractat.kuilt.
     final suspend fun weave(us.tractat.kuilt.core/Rendezvous): us.tractat.kuilt.core/Seam // us.tractat.kuilt.nw/NwLoom.weave|weave(us.tractat.kuilt.core.Rendezvous){}[0]
 
     final object Companion { // us.tractat.kuilt.nw/NwLoom.Companion|null[0]
+        final const val DEFAULT_MAX_QUEUED_BYTES // us.tractat.kuilt.nw/NwLoom.Companion.DEFAULT_MAX_QUEUED_BYTES|{}DEFAULT_MAX_QUEUED_BYTES[0]
+            final fun <get-DEFAULT_MAX_QUEUED_BYTES>(): kotlin/Int // us.tractat.kuilt.nw/NwLoom.Companion.DEFAULT_MAX_QUEUED_BYTES.<get-DEFAULT_MAX_QUEUED_BYTES>|<get-DEFAULT_MAX_QUEUED_BYTES>(){}[0]
+
+        final val DEFAULT_REPLACEMENT_BOUND // us.tractat.kuilt.nw/NwLoom.Companion.DEFAULT_REPLACEMENT_BOUND|{}DEFAULT_REPLACEMENT_BOUND[0]
+            final fun <get-DEFAULT_REPLACEMENT_BOUND>(): kotlin.time/Duration // us.tractat.kuilt.nw/NwLoom.Companion.DEFAULT_REPLACEMENT_BOUND.<get-DEFAULT_REPLACEMENT_BOUND>|<get-DEFAULT_REPLACEMENT_BOUND>(){}[0]
+        final val DEFAULT_STALL_BOUND // us.tractat.kuilt.nw/NwLoom.Companion.DEFAULT_STALL_BOUND|{}DEFAULT_STALL_BOUND[0]
+            final fun <get-DEFAULT_STALL_BOUND>(): kotlin.time/Duration // us.tractat.kuilt.nw/NwLoom.Companion.DEFAULT_STALL_BOUND.<get-DEFAULT_STALL_BOUND>|<get-DEFAULT_STALL_BOUND>(){}[0]
         final val DEFAULT_WEAVE_TIMEOUT // us.tractat.kuilt.nw/NwLoom.Companion.DEFAULT_WEAVE_TIMEOUT|{}DEFAULT_WEAVE_TIMEOUT[0]
             final fun <get-DEFAULT_WEAVE_TIMEOUT>(): kotlin.time/Duration // us.tractat.kuilt.nw/NwLoom.Companion.DEFAULT_WEAVE_TIMEOUT.<get-DEFAULT_WEAVE_TIMEOUT>|<get-DEFAULT_WEAVE_TIMEOUT>(){}[0]
         final val DEFAULT_WOVEN_PATH_GRACE // us.tractat.kuilt.nw/NwLoom.Companion.DEFAULT_WOVEN_PATH_GRACE|{}DEFAULT_WOVEN_PATH_GRACE[0]
@@ -424,7 +431,7 @@ final fun us.tractat.kuilt.nw/encodeFrame(kotlin/ByteArray, kotlin/Int = ...): k
 final fun us.tractat.kuilt.nw/appleNwDiscoverySource(kotlin/String): us.tractat.kuilt.nw/NwPeerDiscoverySource // us.tractat.kuilt.nw/appleNwDiscoverySource|appleNwDiscoverySource(kotlin.String){}[0]
 
 // Targets: [apple]
-final fun us.tractat.kuilt.nw/appleNwLoom(kotlin/String, kotlin/String, us.tractat.kuilt.core/PeerId = ..., us.tractat.kuilt.core/DeliveryPolicy = ..., kotlin.time/Duration = ..., kotlin.time/Duration = ..., us.tractat.kuilt.nw/NwWeaveReturn = ...): us.tractat.kuilt.nw/NwLoom // us.tractat.kuilt.nw/appleNwLoom|appleNwLoom(kotlin.String;kotlin.String;us.tractat.kuilt.core.PeerId;us.tractat.kuilt.core.DeliveryPolicy;kotlin.time.Duration;kotlin.time.Duration;us.tractat.kuilt.nw.NwWeaveReturn){}[0]
+final fun us.tractat.kuilt.nw/appleNwLoom(kotlin/String, kotlin/String, us.tractat.kuilt.core/PeerId = ..., us.tractat.kuilt.core/DeliveryPolicy = ..., kotlin.time/Duration = ..., kotlin.time/Duration = ..., us.tractat.kuilt.nw/NwWeaveReturn = ..., kotlin/Int = ..., kotlin.time/Duration = ..., kotlin.time/Duration = ...): us.tractat.kuilt.nw/NwLoom // us.tractat.kuilt.nw/appleNwLoom|appleNwLoom(kotlin.String;kotlin.String;us.tractat.kuilt.core.PeerId;us.tractat.kuilt.core.DeliveryPolicy;kotlin.time.Duration;kotlin.time.Duration;us.tractat.kuilt.nw.NwWeaveReturn;kotlin.Int;kotlin.time.Duration;kotlin.time.Duration){}[0]
 
 // Targets: [apple]
 final suspend fun us.tractat.kuilt.nw/nwHost(us.tractat.kuilt.core/Pattern, kotlin/String): us.tractat.kuilt.core/Seam // us.tractat.kuilt.nw/nwHost|nwHost(us.tractat.kuilt.core.Pattern;kotlin.String){}[0]

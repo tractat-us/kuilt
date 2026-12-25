@@ -15,6 +15,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onCompletion
 import kotlinx.coroutines.flow.onEach
+import kotlin.time.Duration
 
 /**
  * Bond a **local-tier** and a **peer-tier** [Seam] — two views of the *same* node onto
@@ -48,6 +49,8 @@ import kotlinx.coroutines.flow.onEach
  *   **never fans to both**: unicast stays single-addressee across the union, preserving the
  *   ADR-005 single-addressee leak boundary. (A shared/overlapping id resolves to the local tier,
  *   since it is checked first.)
+ * - **[flush]** asks **both** tiers and gives the less certain answer. A tier that is already Torn is not
+ *   asked.
  * - **[selfId]** — both tiers are the same node, so `local.selfId` must equal `peer.selfId`;
  *   construction throws [IllegalArgumentException] otherwise.
  * - **[state]** is the composed lifecycle: **Woven** while *either* tier is Woven (the surviving tier
@@ -253,6 +256,11 @@ internal class TieredSeam(
             peer in peerTier.peers.value -> peerTier.sendTo(peer, payload)
             else -> throw PeerNotConnected(peer)
         }
+    }
+
+    // No queue of its own: a send returns once its tiers have taken the frame.
+    override suspend fun flush(timeout: Duration): FlushOutcome = flushBelow(timeout) {
+        listOf(localTier, peerTier).filter { it.state.value !is SeamState.Torn }.flushAll()
     }
 
     override suspend fun close(reason: CloseReason) {

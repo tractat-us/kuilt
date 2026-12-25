@@ -173,6 +173,7 @@ internal sealed interface SpokeWire {
  *   fresh room rather than this closed one (#3041). It must tolerate repeat calls. A hub built
  *   through the public constructor has no owner, so nothing is told.
  */
+// ALLOW-unsupportedFlush: a spoke is an OutboundSender, which cannot be asked. Closing the hub closes no spoke's link.
 public class RoomHubSeam internal constructor(
     private val roomId: HubControl.RoomId,
     private val linkId: PeerId,

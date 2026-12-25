@@ -7434,6 +7434,12 @@ val forbidDemotedFieldTrail by tasks.registering {
         "nw.seam.drain.hold-overflow",
         "nw.seam.drain.goodbye-unmatched",
         "nw.seam.drain.goodbye-refused",
+        // A peer dropped because it stopped reading, and for how long it is refused (#4368). Without it a capture
+        // shows a peer that left, and redials that come to nothing.
+        "nw.seam.stalled",
+        // A replaced link cut off for holding back the new one, whose peer stays (#4368). It explains a link that
+        // closed part-way through a frame with no stall and no error.
+        "nw.seam.drain.overdue",
         // The transport's own account, which is the only place a browse result or a path change appears.
         "nw.api.browse-result",
         "nw.path.update",
@@ -9708,6 +9714,171 @@ object KotlinTypeGraph {
     }
 }
 
+// Which `Seam` implementations inherit `Seam.flush`'s default without saying so, for
+// `verifySeamFlushDecision` below. An `object` for the reason `KotlinCodeScanner` is one.
+object SeamFlushScanner {
+    data class Violation(val line: Int, val name: String, val blankReason: Boolean)
+
+    private val OVERRIDE = Regex("""(?<![A-Za-z0-9_])override\s+suspend\s+fun\s+flush\s*\(""")
+    private val WHOLE_DELEGATION = Regex("""(?<![A-Za-z0-9_])Seam\s+by\s""")
+    private val MARKER = Regex("""//\s*ALLOW-unsupportedFlush:(.*)""")
+
+    /** Declarations in [raw] whose supertypes name one of [seams], and which leave `flush` to the default. */
+    fun violations(raw: String, seams: Set<String>): List<Violation> {
+        val code = KotlinCodeScanner.stripNonCode(raw)
+        val rawLines = raw.lines()
+        val starts = mutableListOf(0).apply { code.forEachIndexed { i, c -> if (c == '\n') add(i + 1) } }
+        return KotlinTypeGraph.declarations(code).mapNotNull { d ->
+            if (d.supertypes.none { it in seams }) return@mapNotNull null
+            // The header line starts the declaration; an interface decides nothing for its implementations.
+            val headerLine = code.substring(starts[d.line - 1]).substringBefore('\n')
+            if (INTERFACE.containsMatchIn(headerLine)) return@mapNotNull null
+            val open = bodyOpen(code, starts[d.line - 1])
+            val header = code.substring(starts[d.line - 1], open ?: endOfHeader(code, starts[d.line - 1]))
+            val decided = WHOLE_DELEGATION.containsMatchIn(header) ||
+                (open != null && OVERRIDE.containsMatchIn(ownMembers(code, open)))
+            if (decided) return@mapNotNull null
+            val marker = (d.line - 2 downTo 0).asSequence().map { rawLines[it].trim() }
+                .takeWhile { it.startsWith("//") || it.startsWith("@") }
+                .firstNotNullOfOrNull { MARKER.find(it) }
+            when {
+                marker == null -> Violation(d.line, d.name ?: "<anonymous>", blankReason = false)
+                marker.groupValues[1].isBlank() -> Violation(d.line, d.name ?: "<anonymous>", blankReason = true)
+                else -> null
+            }
+        }
+    }
+
+    private val INTERFACE = Regex("""(?<![A-Za-z0-9_])interface(?![A-Za-z0-9_])""")
+
+    /** The `{` that opens the body of the declaration at [from], or null if it has none. */
+    private fun bodyOpen(code: String, from: Int): Int? {
+        var depth = 0
+        for (i in from until code.length) {
+            when (code[i]) {
+                '(', '[' -> depth++
+                ')', ']' -> depth--
+                '{' -> if (depth == 0) return i
+                '\n' -> if (depth == 0 && i >= endOfHeader(code, from)) return null
+                else -> Unit
+            }
+        }
+        return null
+    }
+
+    /** Where a header with no body ends: the first line break outside brackets followed by a blank or new declaration. */
+    private fun endOfHeader(code: String, from: Int): Int {
+        var depth = 0
+        for (i in from until code.length) {
+            when (code[i]) {
+                '(', '[' -> depth++
+                ')', ']' -> depth--
+                '\n' -> if (depth == 0) {
+                    val next = code.substring(i + 1).trimStart()
+                    if (next.isEmpty() || (next[0] != ':' && next[0] != '{' && next[0] != ',')) {
+                        val before = code.substring(from, i).trimEnd()
+                        if (!before.endsWith(',') && !before.endsWith(':')) return i
+                    }
+                }
+                else -> Unit
+            }
+        }
+        return code.length
+    }
+
+    /** The body opened at [open] with every nested block blanked, so a nested class's override is not this one's. */
+    private fun ownMembers(code: String, open: Int): String {
+        val out = StringBuilder()
+        var depth = 1
+        for (i in open + 1 until code.length) {
+            val c = code[i]
+            if (c == '}') depth--
+            if (depth == 0) break
+            if (depth == 1) out.append(c)
+            if (c == '{') depth++
+        }
+        return out.toString()
+    }
+
+    private val cases = listOf(
+        Triple("a decorator that forgot", "class D(val inner: Seam) : Seam {\n  override val x = 1\n}", 1),
+        Triple("a header over several lines", "class D(\n  val inner: Seam,\n) : Seam {\n}", 1),
+        Triple("an indirect one", "class D : BaseSeam() {\n}", 1),
+        Triple("one with no body", "class D : BaseSeam()\n\nclass E {\n  override suspend fun flush(t: Duration) = x\n}", 1),
+        Triple("only a nested class overrides", "class D : Seam {\n  class N {\n    override suspend fun flush(t: Duration) = x\n  }\n}", 1),
+        Triple("a blank reason", "// ALLOW-unsupportedFlush:\nclass D : Seam {\n}", 1),
+        Triple("an override", "class D : Seam {\n  override suspend fun flush(t: Duration) = inner.flush(t)\n}", 0),
+        Triple("whole delegation", "class D(val inner: Seam) : Seam by inner {\n}", 0),
+        Triple("a marker with a reason", "// ALLOW-unsupportedFlush: its transport cannot tell\n@Opt\nclass D : Seam {\n}", 0),
+        Triple("an interface", "interface D : Seam {\n}", 0),
+        Triple("another class entirely", "class D(val inner: Seam) : Other {\n}", 0),
+    )
+
+    val arms: Int get() = cases.size
+
+    fun selfTestFailures(): List<String> = cases.mapNotNull { (name, source, expected) ->
+        val actual = violations(source, setOf("Seam", "BaseSeam")).size
+        if (actual == expected) null else "$name — expected $expected, got $actual"
+    }
+}
+
+// Guard: a production `Seam` says what its `flush` answers (#4368).
+//
+// `Seam.flush` has a default, `Unsupported`, returned at once. For a leaf fabric that is honest. For a
+// seam over other seams it loses frames: a room over a `CompositeLoom` flushed, was told nothing, closed,
+// and the ply below still held its goodbye. Twelve decorators had inherited it unnoticed.
+//
+// WHY NOT A TYPE. Making `Seam.flush` abstract would hold everywhere, consumers included. It would also
+// break every consumer's own `Seam`, which is a public-API ruling and not this guard's to make. Conformance
+// arms (`FlushFixture`) check the ANSWER, for the seams a harness weaves; many decorators have none.
+//
+// WHAT A GREEN MEANS. Each implementation in production source overrides `flush`, delegates to another seam
+// as a whole (`Seam by inner`), or carries the marker with a reason. It does NOT mean the override is right,
+// and it is as blind as `KotlinTypeGraph` to a typealias or an `import … as` in a supertype list. An abstract
+// class that overrides decides for itself only: its subclasses are asked again.
+val verifySeamFlushDecision by tasks.registering {
+    group = "verification"
+    description = "Fails if a production Seam inherits the default flush without saying why (#4368)."
+    val srcRoots = (subprojects.map { it.projectDir.resolve("src") } + rootDir.resolve("spike/src")).distinct()
+    val sources = kotlinSourcesIn(srcRoots, listOf("*Main/**/*.kt", "main/**/*.kt"))
+    inputs.files(sources).withPropertyName("sources").withPathSensitivity(PathSensitivity.RELATIVE)
+    val stamp = layout.buildDirectory.file("verification/verify-seam-flush-decision.ok")
+    outputs.file(stamp)
+    outputs.cacheIf { true }
+    val rootPath = rootDir
+    doLast {
+        val broken = SeamFlushScanner.selfTestFailures()
+        if (broken.isNotEmpty()) error("verifySeamFlushDecision's own controls fail:\n    " + broken.joinToString("\n    "))
+        val files = sources.files.sortedBy { it.invariantSeparatorsPath }.map { it to it.readText() }
+        val supertypes = mutableMapOf<String, MutableSet<String>>()
+        files.forEach { (_, raw) ->
+            KotlinTypeGraph.declarations(KotlinCodeScanner.stripNonCode(raw)).forEach { d ->
+                if (d.name != null) supertypes.getOrPut(d.name) { mutableSetOf() } += d.supertypes
+            }
+        }
+        val seams = KotlinTypeGraph.closureOf(setOf("Seam"), supertypes)
+        if (seams.size < 10) error("verifySeamFlushDecision found only $seams: the scan is not reaching the tree.")
+        val found = files.flatMap { (file, raw) ->
+            SeamFlushScanner.violations(raw, seams).map { v ->
+                "${file.relativeTo(rootPath).invariantSeparatorsPath}:${v.line}  ${v.name}" +
+                    if (v.blankReason) "  (its marker gives no reason)" else ""
+            }
+        }
+        if (found.isNotEmpty()) {
+            error(
+                "`Seam` implementation(s) that inherit the default `flush`, which answers `Unsupported` without " +
+                    "waiting, and do not say so (#4368):\n    " + found.joinToString("\n    ") +
+                    "\n  A seam over another seam passes the call on: `override suspend fun flush(timeout: Duration) = " +
+                    "inner.flush(timeout)`, after draining any queue of its own. A fabric that cannot tell says why, " +
+                    "in the comment block above the class:\n      // ALLOW-unsupportedFlush: <reason>",
+            )
+        }
+        val out = stamp.get().asFile
+        out.parentFile.mkdirs()
+        out.writeText("ok — ${seams.size} seam type name(s), ${SeamFlushScanner.arms} control(s)\n")
+    }
+}
+
 // Guard: every production `Seam` implementation is ENUMERATED in `docs/seam-harness-coverage.md`,
 // against either the conformance harness that drives it or an opt-out carrying a reason (#1871).
 //
@@ -10653,6 +10824,7 @@ tasks.register("rootGuards") {
     dependsOn("verifySkillBodyBudget")
     dependsOn("verifySkillReferences")
     dependsOn("verifySeamHarnessCoverage")
+    dependsOn("verifySeamFlushDecision")
     dependsOn("forbidRunCatchingCancellableUnderNonCancellable")
     dependsOn("forbidCancellationRethrowAroundBound")
     dependsOn("forbidBareRunCatching")

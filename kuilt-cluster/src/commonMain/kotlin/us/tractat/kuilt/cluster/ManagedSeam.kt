@@ -13,11 +13,13 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import us.tractat.kuilt.core.CloseReason
+import us.tractat.kuilt.core.FlushOutcome
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.SeamState
 import us.tractat.kuilt.core.Swatch
 import us.tractat.kuilt.core.runCatchingCancellable
+import kotlin.time.Duration
 
 private val log = KotlinLogging.logger("us.tractat.kuilt.cluster.ManagedSeam")
 
@@ -204,6 +206,10 @@ internal class ManagedSeam(
         }
         relayJob.value = job
     }
+
+    /** The seam in use answers. With none there is nothing to confirm: sends made without a link were dropped. */
+    override suspend fun flush(timeout: Duration): FlushOutcome =
+        lock.withLock { current }?.flush(timeout) ?: FlushOutcome.Failed(IllegalStateException("$selfId has no link"))
 
     /**
      * Stop relaying the current backing seam and close it. Idempotent. The logical

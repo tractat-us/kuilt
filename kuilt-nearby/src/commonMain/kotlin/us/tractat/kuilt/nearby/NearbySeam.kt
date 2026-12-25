@@ -84,6 +84,7 @@ private val log = KotlinLogging.logger("us.tractat.kuilt.nearby.NearbySeam")
  * @param advertiserRetired   Completes once this seam's advertising has stopped — see [close]. Only a
  *                            hosting seam has any; the default is already complete.
  */
+// ALLOW-unsupportedFlush: NearbyApi does not say when a payload has left, nor what a disconnect does to it.
 internal class NearbySeam(
     override val selfId: PeerId,
     private val endpointPeers: MutableMap<String, PeerId>,

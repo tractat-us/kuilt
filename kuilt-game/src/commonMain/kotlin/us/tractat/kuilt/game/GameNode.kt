@@ -17,6 +17,7 @@ import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import us.tractat.kuilt.core.CloseReason
+import us.tractat.kuilt.core.FlushOutcome
 import us.tractat.kuilt.core.MuxSeam
 import us.tractat.kuilt.core.NamedMux
 import us.tractat.kuilt.core.PeerId
@@ -161,6 +162,7 @@ internal class GamePerPeerSeam(
     override val incoming: Flow<Swatch> get() = rawShared.filter { it.sender == targetPeerId }
     override suspend fun broadcast(payload: ByteArray): Unit = delegate.broadcast(payload)
     override suspend fun sendTo(peer: PeerId, payload: ByteArray): Unit = delegate.sendTo(peer, payload)
+    override suspend fun flush(timeout: Duration): FlushOutcome = delegate.flush(timeout)
     override suspend fun close(reason: CloseReason): Unit = Unit
 }
 

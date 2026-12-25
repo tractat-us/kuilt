@@ -72,6 +72,12 @@ scope.launch { seam.peers.collect { current -> render(current) } }
 seam.close()
 ```
 
+> **Flush before you close.** A send that has returned may still be queued on this device, and `close`
+> throws the queue away. Call `seam.flush(timeout)` between a last `sendTo` and `close`.
+
+> **Keep collecting `incoming`.** To the other peers, an app that stops looks like one that has gone
+> away. On `:kuilt-nw` they drop it after about 10 seconds.
+
 > **Collect `incoming` once.** It is a single-collection flow — all peers' frames
 > arrive on it in order, delivered to one collector. A second concurrent collector
 > races. If several parts of your app need the frames, do

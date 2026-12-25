@@ -203,6 +203,7 @@ public class ControllableLoom(
  * A [Seam] produced by [ControllableLoom]. Delivery is controlled by the parent loom;
  * callers interact with it identically to any other [Seam].
  */
+// ALLOW-unsupportedFlush: the test decides when a frame is delivered, so none has left until it says so.
 public class ControllableSeam internal constructor(
     override val selfId: PeerId,
     private val loom: ControllableLoom,

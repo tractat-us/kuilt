@@ -6,11 +6,13 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.map
 import us.tractat.kuilt.core.CloseReason
+import us.tractat.kuilt.core.FlushOutcome
 import us.tractat.kuilt.core.PayloadTooLarge
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.SeamState
 import us.tractat.kuilt.core.Swatch
+import kotlin.time.Duration
 
 /**
  * Constants and framing helpers for [Room.channel] channel views.
@@ -227,6 +229,9 @@ internal class RoomChannelSeam(
             )
         }
     }
+
+    /** The room's answer: a channel's frames wait in the room's queues, not in one of its own. */
+    override suspend fun flush(timeout: Duration): FlushOutcome = room.flush(timeout)
 
     /** No-op — the Room owns the lifecycle. */
     override suspend fun close(reason: CloseReason) = Unit

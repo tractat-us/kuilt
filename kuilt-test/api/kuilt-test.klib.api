@@ -333,6 +333,7 @@ final class us.tractat.kuilt.test/FaultySeam : us.tractat.kuilt.core/Seam { // u
     final fun setTeardownFault(us.tractat.kuilt.test/TeardownFault) // us.tractat.kuilt.test/FaultySeam.setTeardownFault|setTeardownFault(us.tractat.kuilt.test.TeardownFault){}[0]
     final suspend fun broadcast(kotlin/ByteArray) // us.tractat.kuilt.test/FaultySeam.broadcast|broadcast(kotlin.ByteArray){}[0]
     final suspend fun close(us.tractat.kuilt.core/CloseReason) // us.tractat.kuilt.test/FaultySeam.close|close(us.tractat.kuilt.core.CloseReason){}[0]
+    final suspend fun flush(kotlin.time/Duration): us.tractat.kuilt.core/FlushOutcome // us.tractat.kuilt.test/FaultySeam.flush|flush(kotlin.time.Duration){}[0]
     final suspend fun sendTo(us.tractat.kuilt.core/PeerId, kotlin/ByteArray) // us.tractat.kuilt.test/FaultySeam.sendTo|sendTo(us.tractat.kuilt.core.PeerId;kotlin.ByteArray){}[0]
 }
 
@@ -368,6 +369,7 @@ final class us.tractat.kuilt.test/FlakyLifecycleSeam : us.tractat.kuilt.core/Sea
     final suspend fun broadcast(kotlin/ByteArray) // us.tractat.kuilt.test/FlakyLifecycleSeam.broadcast|broadcast(kotlin.ByteArray){}[0]
     final suspend fun close(us.tractat.kuilt.core/CloseReason) // us.tractat.kuilt.test/FlakyLifecycleSeam.close|close(us.tractat.kuilt.core.CloseReason){}[0]
     final suspend fun flapThenTear(kotlin/Int, kotlin.time/Duration, us.tractat.kuilt.core/CloseReason = ...) // us.tractat.kuilt.test/FlakyLifecycleSeam.flapThenTear|flapThenTear(kotlin.Int;kotlin.time.Duration;us.tractat.kuilt.core.CloseReason){}[0]
+    final suspend fun flush(kotlin.time/Duration): us.tractat.kuilt.core/FlushOutcome // us.tractat.kuilt.test/FlakyLifecycleSeam.flush|flush(kotlin.time.Duration){}[0]
     final suspend fun sendTo(us.tractat.kuilt.core/PeerId, kotlin/ByteArray) // us.tractat.kuilt.test/FlakyLifecycleSeam.sendTo|sendTo(us.tractat.kuilt.core.PeerId;kotlin.ByteArray){}[0]
 }
 
