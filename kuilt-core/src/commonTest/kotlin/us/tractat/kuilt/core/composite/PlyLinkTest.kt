@@ -1,0 +1,29 @@
+package us.tractat.kuilt.core.composite
+
+import kotlinx.coroutines.Job
+import us.tractat.kuilt.core.PeerId
+import kotlin.test.Test
+import kotlin.test.assertSame
+import kotlin.test.assertTrue
+
+/** The moment between a writer taking a frame and saying which coroutine sends it, which only real threads reach. */
+class PlyLinkTest {
+    @Test
+    fun aFrameWithdrawnBeforeItsSendIsKnownIsStillCancelled() = interrupted { link, copy, wakes -> link.withdraw(copy, wakes) }
+
+    @Test
+    fun aLinkThatEndsBeforeItsSendIsKnownStillCancelsIt() = interrupted { link, _, wakes -> link.end(wakes) }
+
+    private fun interrupted(interrupt: (PlyLink, PlyLink.Copy, Wakeups) -> Unit) {
+        val link = PlyLink(PeerId("peer"))
+        val copy = PlyLink.Copy(byteArrayOf(1), recipient = null)
+        val send = Job()
+        val wakes = Wakeups()
+        link.offer(copy, wakes)
+        assertSame(copy, link.next(wakes))
+        interrupt(link, copy, wakes)
+        link.underWay(send, wakes)
+        wakes.run()
+        assertTrue(send.isCancelled)
+    }
+}
