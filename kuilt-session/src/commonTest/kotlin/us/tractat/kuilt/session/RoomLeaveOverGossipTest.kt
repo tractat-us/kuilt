@@ -17,7 +17,7 @@ import us.tractat.kuilt.core.Pattern
 import us.tractat.kuilt.core.Rendezvous
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.fabric.Connection
-import us.tractat.kuilt.gossip.starOverlay
+import us.tractat.kuilt.gossip.GossipSeam
 import us.tractat.kuilt.identity.RevocationList
 import us.tractat.kuilt.identity.test.fakeKeyStore
 import us.tractat.kuilt.identity.test.fakePersonaCache
@@ -36,7 +36,7 @@ import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
 
 /**
- * A room over a [us.tractat.kuilt.gossip.GossipSeam] still says goodbye when its link is slow (#4368).
+ * A room over a [GossipSeam] still says goodbye when its link is slow (#4368).
  *
  * The overlay queues a broadcast for each neighbour and drops the queue on `close` (#4482), so a leave that
  * broadcast its goodbye and closed at once would lose it.
@@ -95,7 +95,13 @@ class RoomLeaveOverGossipTest {
         private val random: Random,
         private val clock: () -> Instant,
     ) : Loom by link {
-        override suspend fun weave(rendezvous: Rendezvous): Seam = scope.starOverlay(link.weave(rendezvous), random, clock)
+        override suspend fun weave(rendezvous: Rendezvous): Seam {
+            val overlay = GossipSeam(link.weave(rendezvous), random, clock, jitter = Duration.ZERO..Duration.ZERO)
+            overlay.start(scope)
+            // An overlay floods to nobody until it has seen its first neighbour, and a room says Hello at once.
+            overlay.activePeers.first { it.isNotEmpty() }
+            return overlay
+        }
     }
 
     /** A link that is moving, but takes [sendTakes] over each frame. */

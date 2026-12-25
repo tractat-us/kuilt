@@ -91,7 +91,7 @@ kotlin {
             // :kuilt-session main -> :kuilt-conformance main -> :kuilt-session test, with no cycle:
             // the same shape as `:kuilt-core`'s test dependency on it.
             implementation(project(":kuilt-conformance"))
-            // `starOverlay`: a room's goodbye over an overlay that queues its sends (#4368). No cycle:
+            // `GossipSeam`: a room's goodbye over an overlay that queues its sends (#4368). No cycle:
             // `:kuilt-gossip` depends on `:kuilt-core` and `:kuilt-liveness` alone.
             implementation(project(":kuilt-gossip"))
             implementation(project(":kuilt-crdt"))
