@@ -248,6 +248,57 @@ class NwReplacedLinkTest {
             )
         }
 
+    /** What came on a link that was then lost is older than anything on the links after it. */
+    @Test
+    fun whatALostLinkBroughtStaysAheadOfTheLinksAfterIt() = theLinksAfterALostOne(60, 30) { a, c, radio ->
+        for (n in 2..3) {
+            link(radio, a, c)
+            a.seam.sendTo(c.id, message("m$n"))
+            pump()
+        }
+    }
+
+    /** The same, where C hears of the first link after it only when it already lives on the second. */
+    @Test
+    fun whatALostLinkBroughtStaysAheadOfOneThatNeverWon() = theLinksAfterALostOne(45, 30) { a, c, radio ->
+        val late = radio.connect(a.name, NwEndpoint(id = "ep-c", serviceName = "svc-c"))
+        radio.holdSends(late.dialerConnectionId)
+        pump()
+        a.seam.sendTo(c.id, message("m2"))
+        pump()
+        link(radio, a, c)
+        a.seam.sendTo(c.id, message("m3"))
+        pump()
+        radio.releaseSends(late.dialerConnectionId)
+        pump()
+    }
+
+    /** C holds m1 for the oldest link's tail when the link it came on is lost. Then [later] sends m2 and m3. */
+    private fun theLinksAfterALostOne(vararg nonces: Int, later: suspend TestScope.(a: Device, c: Device, radio: FakeNwRadio) -> Unit) =
+        runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+            val radio = FakeNwRadio()
+            val (a, c) = pair(radio, 50, 40, *nonces)
+            val oldest = link(radio, a, c)
+            radio.holdSends(oldest.dialerConnectionId)
+            radio.holdSends(oldest.accepterConnectionId)
+            a.seam.sendTo(c.id, message("m0"))
+            pump()
+            val lost = link(radio, a, c)
+            a.seam.sendTo(c.id, message("m1"))
+            pump()
+            radio.disconnect(a.name, lost.dialerConnectionId)
+            pump()
+            later(a, c, radio)
+            val early = c.saw()
+            radio.releaseSends(oldest.dialerConnectionId)
+            pump()
+
+            assertAll(
+                { assertEquals(emptyList(), early, "m0 is still on its way on the oldest link") },
+                { assertEquals(listOf("m0", "m1", "m2", "m3"), c.saw()) },
+            )
+        }
+
     /**
      * C has retired a link that A has not heard from yet. The link they kept is lost, both drop the peer, and only
      * then does A read C's hello on the retired one. C still holds m1 for that link's tail, so if A took the link up
