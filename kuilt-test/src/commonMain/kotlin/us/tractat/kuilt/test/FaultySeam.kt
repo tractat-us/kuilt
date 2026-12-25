@@ -13,6 +13,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import us.tractat.kuilt.core.CloseReason
 import us.tractat.kuilt.core.DeliveryPolicy
+import us.tractat.kuilt.core.FlushOutcome
 import us.tractat.kuilt.core.InMemoryLoom
 import us.tractat.kuilt.core.Loom
 import us.tractat.kuilt.core.Pattern
@@ -25,6 +26,7 @@ import us.tractat.kuilt.core.Spool
 import us.tractat.kuilt.core.Swatch
 import us.tractat.kuilt.core.Tag
 import us.tractat.kuilt.core.TransportCapability
+import kotlin.time.Duration
 
 /**
  * A [Seam] wrapper that injects configurable faults for use in tests.
@@ -175,6 +177,13 @@ public class FaultySeam(
      * teardown has no frame and no [Direction]. With the default [TeardownFault.None] this is the
      * unconditional passthrough it has always been.
      */
+    /**
+     * Waits for the wrapped seam, and never says [FlushOutcome.Drained]: a [FaultProfile] may have dropped a frame,
+     * or be holding one in a reorder window.
+     */
+    override suspend fun flush(timeout: Duration): FlushOutcome =
+        delegate.flush(timeout).takeUnless { it == FlushOutcome.Drained } ?: FlushOutcome.Unsupported
+
     override suspend fun close(reason: CloseReason) {
         // Frames still in a reorder window are lost with the link (#2882). Counted before the
         // teardown arm runs, so a Slow or Fails close cannot leave them uncounted.

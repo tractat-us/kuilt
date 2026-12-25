@@ -194,7 +194,8 @@ private val seamMonotonicMillis: () -> Long = kotlin.time.TimeSource.Monotonic.m
  * per-peer hold ([orderingHolds]) is armed at the dedup and released once every draining link to that peer
  * has had its tail: the remote's `GOODBYE`, or the end of the drain if none comes. While it is armed, a frame
  * is buffered if a link the peer wrote on earlier is still to have its tail. So the WINNER's frames wait for every
- * DRAINING link, and with two of those the newer one's wait for the older (#4368). Our own unfinished send keeps
+ * DRAINING link, and with two of those the newer one's wait for the older (#4368). "Earlier" goes by the nonce,
+ * which stops being right once either end has evicted the other ([OrderingHold.mustWait]). Our own unfinished send keeps
  * the link open, never the hold (#4369).
  *
  * **The hold buffers and continues; it can never suspend the demux loop.** Both links' bytes arrive

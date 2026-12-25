@@ -35,6 +35,7 @@ public object CapabilityGaps {
     /**
      * A fabric that answers `Seam.flush` with `FlushOutcome.Unsupported`: it cannot yet confirm that
      * frames it accepted have left this device (the default of [SeamConformanceSuite.flushFixture]).
+     * Never a decorator's: one over a seam that confirms a drain has to pass that on.
      * A *fabric* gap, closed one fabric at a time by making it answer and picking a harness arm.
      */
     public const val FLUSH: String =

@@ -515,6 +515,12 @@ nothing, so a caller knows to fall back on an acknowledgement of its own. A
 fabric confirms a drain by implementing `flush` and picking a `FlushFixture` arm
 in its harness, and the suite checks the arm against what the seam says.
 
+A seam built over other seams has to ask them. If it keeps the default, it
+answers at once, its caller closes, and the seam below loses what it still held.
+So `verifySeamFlushDecision` fails the build when a production `Seam` neither
+overrides `flush`, nor delegates to another seam as a whole, nor says why its
+callers get `Unsupported`.
+
 ### midSessionDeath — harnesses that cannot kill the transport
 
 A connection can end in two quite different ways: politely, because somebody

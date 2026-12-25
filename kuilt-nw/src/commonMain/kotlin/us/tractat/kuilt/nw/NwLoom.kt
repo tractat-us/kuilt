@@ -186,7 +186,7 @@ public class NwUnreachableException(message: String) : Exception(message)
  * that takes nothing at all for [stallBound] has stopped reading, as a suspended app does, and so has one whose
  * app does not collect `incoming`. It is dropped from [Seam.peers], and refused if it comes back, for [stallBound]
  * the first time and twice as long each time it does it again, up to two minutes. So a broadcast is held up by it
- * for [stallBound] at most (#4368).
+ * for [stallBound] at most (#4368). A link whose network path is out is not judged this way: [wovenPathGrace] decides.
  *
  * A send that has returned may still be queued here, and closing the seam loses what is. Call [Seam.flush] first.
  *

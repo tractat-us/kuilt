@@ -376,7 +376,8 @@ public interface Seam {
      * them. `NwSeam` first waits until its transport has taken what it had queued. On all of them, deleting a working `delay` just loses the frame sooner, so keep it or
      * an acknowledgement until your fabric answers. What confirms a drain, a list that only grows:
      * `LinkSeam` over a WebSocket except an OkHttp client, `LinkSeam` over `framed()` (so TCP), and
-     * `InMemoryLoom`.
+     * `InMemoryLoom`. A seam over other seams, such as `CompositeSeam` or a mux channel, waits for all of them
+     * and gives the least certain answer.
      *
      * @sample us.tractat.kuilt.core.flushThenCloseSample
      *
@@ -407,6 +408,9 @@ public interface Seam {
      * reports [FlushOutcome.Drained] straight away, or [FlushOutcome.Failed] once torn. One with a queue
      * orders a barrier through it, then asks whatever it wrote to: `LinkSeam` is the pattern, and
      * [flushWithin] is the timeout-and-cancellation half of it.
+     *
+     * **A decorator that inherits the default loses frames.** It answers at once, so the caller closes while the
+     * seam below still holds the last ones (#4368).
      *
      * A decorator adding **no queue of its own** delegates; class delegation (`Seam by inner`) already
      * does. A decorator that **does** queue must not rely on that, because the delegate's answer says

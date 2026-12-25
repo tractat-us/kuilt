@@ -78,13 +78,20 @@ disconnected, and the winner sends the frame again from its start.
 threw its part away with the link. The exception is a frame whose last piece had been handed over. The far
 end may have all of it, so it is not sent again.
 
-**A frame in progress is judged by `stallBound` everywhere, and `drainBound` times only a goodbye.** A
-retired link waits 2 s (`drainBound`) for the far end's goodbye. While our writer has something to finish, or the
-far end is partway through a frame, the longer bound applies.
+**A path that is out is not a stall.** While a link is `PathLost` its stall timer does not run, and
+`wovenPathGrace` decides how long to wait. When the path comes back, the peer has a whole `stallBound` again. A peer
+lost to an outage is not refused.
 
-**The receiver puts links in the order the sender used them.** Dedup keeps the smaller nonce, so a peer only
-ever moves to a link with a smaller one. Frames on a link wait for the tail of every link with a larger
-nonce. That covers a link that is replaced while an older one is still draining.
+**A retired link is kept until its writer is done, and then for 2 s (`drainBound`).** That is the wait for the far
+end's goodbye. If the far end is partway through a frame when the 2 s are up, the link is kept for that one frame,
+for as long as it moves within `stallBound`, and then for 2 s more. Whole frames that go on arriving do not extend
+it: an end that has retired a link begins no frame on it, so they say that the far end still lives on this link and
+has not heard. Closing the link is what tells it.
+
+**The receiver puts links in the order the sender used them, while neither end has evicted the other.** Dedup keeps
+the smaller nonce, so until then a peer moves only to a link with a smaller one. Frames on a link wait for the tail
+of every link with a larger nonce. That covers a link that is replaced while an older one is still draining. After
+an eviction the nonces no longer give the order (see *What it does not promise*).
 
 **Everything is under one lock.** Each queue is guarded by the lock that says which link a peer is on. So
 choosing a link and queueing on it are one step, and so are replacing a link and moving its queue. Nothing
@@ -123,6 +130,11 @@ suspends under it, and no coroutine is woken under it.
 - **Order across two links has a limit.** The receiver holds 256 frames for the older link's tail. Past that
   it delivers them out of order, with a warning. The winner waits for the older link's last hand-over, so
   this takes an older link whose transport is 256 frames behind.
+- **A link opened after an eviction can deliver ahead of an older one.** Its nonce may be the larger, and then its
+  frames do not wait for the tail of a link that was in use before the eviction. The receiver cannot always tell:
+  the sender may be the only end that evicted. `NwReplacedLinkTest` pins one case as a known defect.
+- **A hello that arrives after another link's frames reorders, with no failure at all.** If the sender starts on
+  link 2 and moves to link 1, and the receiver reads link 1 first, nothing has told it that link 2 exists.
 - **A silent pause can cut a retired link.** If nothing at all moves for `drainBound`, and the last thing heard
   ended a whole frame, a small frame still on its way is lost.
 - **A peer that does not collect `incoming` looks like one that has stopped reading**, because it has. After
