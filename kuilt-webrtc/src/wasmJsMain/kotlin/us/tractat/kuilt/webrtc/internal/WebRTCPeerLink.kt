@@ -1,7 +1,6 @@
 package us.tractat.kuilt.webrtc.internal
 
 import io.github.oshai.kotlinlogging.KotlinLogging
-import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -15,8 +14,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import us.tractat.kuilt.core.CloseReason
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.PeerNotConnected
@@ -27,48 +26,51 @@ import us.tractat.kuilt.core.TransportCapability
 import us.tractat.kuilt.webrtc.UNOBSERVED_ICE_AVAILABILITY
 import us.tractat.kuilt.webrtc.WEBRTC_ROLES
 import us.tractat.kuilt.webrtc.toAvailability
+import kotlin.time.Duration
 
 private val log = KotlinLogging.logger("us.tractat.kuilt.webrtc.internal.WebRTCPeerLink")
 
 /**
  * [Seam] implementation backed by an open [RtcPeerConnectionFacade] data channel.
  *
- * Stamp each incoming frame with the resolved [senderIdDeferred] as the sender and
+ * Stamp each incoming frame with [remoteId] as the sender and
  * a monotonically increasing sequence number. The data channel is point-to-point,
  * so [broadcast] and [sendTo] are equivalent.
  *
  * [userFrames] is the post-ID-exchange byte flow — frames after the peer-identity
  * handshake frame. The factory performs the ID exchange and passes the remaining
  * frames here. Defaults to [facade.incomingBytes] for tests that construct
- * [WebRTCPeerLink] directly with pre-coordinated [remoteId] values.
+ * [WebRTCPeerLink] directly.
  *
- * [senderIdDeferred] is the remote peer's actual [PeerId], resolved asynchronously
- * once the ID-exchange frame arrives. Defaults to an immediately-completed deferred
- * holding [remoteId], preserving existing test-construction semantics.
+ * [remoteId] is the remote peer's [PeerId], which its first frame brings. Until then the seam is
+ * [SeamState.Weaving] and lists nobody, because [Seam.peers] may name only a peer that [sendTo] can reach.
+ * The channel itself is open from the start, so a [broadcast] made before that is still carried.
  *
+ * @param idTimeout how long the far end has to say who it is, from construction. After that the seam closes as
+ *   [CloseReason.Unreachable]. No bound unless the factory gives one.
  * @param dispatcher Dispatcher for the internal [CoroutineScope]. Production default is
  *   [Dispatchers.Default]; tests inject [kotlinx.coroutines.test.UnconfinedTestDispatcher].
  */
 // ALLOW-unsupportedFlush: the data channel is given the frame and is not asked when it has gone.
 internal class WebRTCPeerLink(
     override val selfId: PeerId,
-    private val remoteId: PeerId,
+    private val remoteId: Deferred<PeerId>,
     private val facade: RtcPeerConnectionFacade,
     private val userFrames: Flow<ByteArray> = facade.incomingBytes,
-    private val senderIdDeferred: Deferred<PeerId> = CompletableDeferred(remoteId),
+    private val idTimeout: Duration = Duration.INFINITE,
     dispatcher: CoroutineDispatcher = Dispatchers.Default,
 ) : Seam {
     internal val scope = CoroutineScope(SupervisorJob() + dispatcher)
     private val sequenceCounter = SequenceCounter()
-    private val _peers = MutableStateFlow(setOf(selfId, remoteId))
+    private val _peers = MutableStateFlow(setOf(selfId))
 
     override val peers: StateFlow<Set<PeerId>> get() = _peers
 
-    // WebRTC data channel is open at construction — fabric is immediately live.
+    // Woven once the remote is known.
     // ALLOW-bareSeamState: a single-threaded target (wasmJs). [tear]'s read of `_state` and its write
     // are synchronous with no suspension point between them, so nothing can interleave — see that
     // function's KDoc, which argues the case and says not to copy the shape to a multithreaded fabric.
-    private val _state = MutableStateFlow<SeamState>(SeamState.Woven)
+    private val _state = MutableStateFlow<SeamState>(SeamState.Weaving)
     override val state: StateFlow<SeamState> get() = _state
 
     // Live capability (#1544): the ROLES are constant (a WebRTC data channel does not stop being
@@ -88,7 +90,7 @@ internal class WebRTCPeerLink(
     override val incoming: Flow<Swatch> = channelFlow {
         val frames = launch {
             userFrames.collect { bytes ->
-                send(Swatch(payload = bytes, sender = senderIdDeferred.await(), sequence = sequenceCounter.next()))
+                send(Swatch(payload = bytes, sender = remoteId.await(), sequence = sequenceCounter.next()))
             }
         }
         _state.first { it is SeamState.Torn }
@@ -98,23 +100,25 @@ internal class WebRTCPeerLink(
     private var closed = false
 
     init {
-        log.debug { "Seam created self=$selfId remote=$remoteId" }
-        // Reconcile the resolved remote PeerId into the roster once the ID-exchange
-        // completes: swap the construction-time placeholder for the peer's real
-        // selfId, so `peers` reports the true id and `sendTo(realId)` succeeds.
-        // Guarded on state: a tear that already collapsed the roster to {selfId}
-        // wins — the reconcile must not resurrect a departed peer on a Torn seam.
-        scope.launch {
-            val resolved = senderIdDeferred.await()
-            _peers.update { current ->
-                if (_state.value is SeamState.Torn) current else current - remoteId + resolved
+        log.debug { "Seam created self=$selfId" }
+        // UNDISPATCHED, so an id that is known already is listed before construction returns. The roster goes first:
+        // whoever sees Woven sees the peer. Guarded on state, so that a tear which came first stays.
+        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            val resolved = withTimeoutOrNull(idTimeout) { remoteId.await() }
+            if (resolved == null) {
+                log.warn { "Seam closing self=$selfId: the far end did not say who it is within $idTimeout" }
+                close(CloseReason.Unreachable)
+                return@launch
             }
-            log.debug { "Seam roster reconciled self=$selfId placeholder=$remoteId resolved=$resolved" }
+            if (_state.value is SeamState.Torn) return@launch
+            _peers.value = setOf(selfId, resolved)
+            _state.value = SeamState.Woven
+            log.debug { "Seam woven self=$selfId remote=$resolved" }
         }
         // Shrink the peer set when the remote closes the channel.
         scope.launch {
             facade.awaitDataChannelClose()
-            log.debug { "Seam data channel closed by remote self=$selfId remote=$remoteId" }
+            log.debug { "Seam data channel closed by remote self=$selfId peers=${_peers.value}" }
             tear(CloseReason.RemoteRequested)
         }
         // UNDISPATCHED, and specifically for a StateFlow reason: subscribing synchronously means
@@ -158,17 +162,13 @@ internal class WebRTCPeerLink(
     private val closedMessage get() = "WebRTC seam for $selfId is Torn"
 
     /**
-     * Best-effort: silently drops the frame (with a warning) when no remote peer is connected.
+     * Best-effort. The channel has one far end, so the frame goes to it even before its id is known.
      * Use [sendTo] for addressed delivery that throws [PeerNotConnected] on a missing peer.
      *
      * Throws [IllegalStateException] on a [SeamState.Torn] seam, matching every other fabric.
      */
     override suspend fun broadcast(payload: ByteArray) {
         check(_state.value !is SeamState.Torn) { closedMessage }
-        if (_peers.value.none { it != selfId }) {
-            log.warn { "webrtc.send dropped — no connected peers selfId=${selfId.value} bytes=${payload.size}" }
-            return
-        }
         facade.sendBytes(payload)
     }
 
@@ -177,22 +177,16 @@ internal class WebRTCPeerLink(
         payload: ByteArray,
     ) {
         check(_state.value !is SeamState.Torn) { closedMessage }
-        // `resolvedRoster()` is { selfId, remote } and `facade.sendBytes` has exactly one addressee,
+        // The channel has one far end, and `facade.sendBytes` has exactly one addressee,
         // so without this a self-send went down the data channel to the REMOTE and was reported as
         // success — a misdelivery, not merely a permissive no-op (#2428).
         require(peer != selfId) { "Cannot send to self — use broadcast if you intend to loop back" }
-        if (peer !in resolvedRoster()) throw PeerNotConnected(peer)
+        // An id read out of band can be here before the far end's own frame. The wait ends with the seam, too.
+        _state.first { it !is SeamState.Weaving }
+        check(_state.value !is SeamState.Torn) { closedMessage }
+        if (peer !in _peers.value) throw PeerNotConnected(peer)
         facade.sendBytes(payload)
     }
-
-    /**
-     * The roster with the remote's real [PeerId] resolved. Awaits the ID-exchange
-     * if it is still pending, so a `sendTo` addressed to the peer's real id — read
-     * out-of-band before the background reconciliation lands in [_peers] — succeeds
-     * rather than racing the placeholder swap. The remote's id is intrinsic to a
-     * 2-peer point-to-point link's handshake, so the await is bounded in practice.
-     */
-    private suspend fun resolvedRoster(): Set<PeerId> = setOf(selfId, senderIdDeferred.await())
 
     /**
      * Latch [SeamState.Torn], collapsing the roster to `{ selfId }` **first**.
@@ -234,7 +228,7 @@ internal class WebRTCPeerLink(
     override suspend fun close(reason: CloseReason) {
         if (closed) return
         closed = true
-        log.debug { "Seam closing self=$selfId remote=$remoteId reason=$reason" }
+        log.debug { "Seam closing self=$selfId peers=${_peers.value} reason=$reason" }
         tear(reason)
         try {
             facade.close()

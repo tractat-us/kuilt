@@ -31,10 +31,9 @@ package us.tractat.kuilt.conformance
  *  - `NearbyConformanceTest` returns `loom to loom` and is nonetheless real. Since #1878 the roster
  *    belongs to the **weave**, not the loom: each `weave` mints its own flow seeded with its own id,
  *    and only a handshake the seam itself completed adds anyone. One loom, two independent rosters.
- *  - `IdentifiedConformanceTest` and `WebRTCConformanceTest` return **distinct** `Loom`s and are
- *    maximally vacuous: `LinkSeam`/`WebRTCPeerLink` open with
- *    `MutableStateFlow(setOf(selfId, remoteId))`, a constructor literal. No identity test can see an
- *    id passed as an argument.
+ *  - `IdentifiedConformanceTest` returns **distinct** `Loom`s and is maximally vacuous: `LinkSeam`
+ *    opens with `MutableStateFlow(setOf(selfId, remoteId))`, a constructor literal. No identity test
+ *    can see an id passed as an argument.
  *
  * So what decides reachability is **who owns the roster**, which is not observable from outside a
  * `Seam`, and there is deliberately no machine refutation here pretending otherwise — a check that
