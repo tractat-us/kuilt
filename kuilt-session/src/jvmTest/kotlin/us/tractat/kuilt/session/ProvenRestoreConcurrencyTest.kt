@@ -2,6 +2,7 @@
 
 package us.tractat.kuilt.session
 
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
@@ -31,6 +32,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.withTimeoutOrNull
 import us.tractat.kuilt.core.CloseReason
+import us.tractat.kuilt.core.FlushOutcome
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.SeamState
@@ -69,6 +71,7 @@ import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 import kotlin.random.Random
 import kotlin.time.Instant
+import us.tractat.kuilt.identity.HostMemberNotice.News
 
 /**
  * The races a proven resume (#3212) runs on real threads, where a single-threaded test cannot put
@@ -78,8 +81,8 @@ import kotlin.time.Instant
  * Bob holds a seat and carol is a bystander. Each round partitions bob by dropping him from the
  * fabric's peers, waits for the controller's window to be seen, then has bob prove his key again
  * while a second thread does the thing the arm races against. A round quiesces before it is read:
- * the joiner's whole burst sent, the reconnect loop past a sentinel, and carol's lane drained past a
- * sentinel `Farewell`. So every count is of a settled state, not of a read across a transition.
+ * the joiner's own `Welcome` sent, the reconnect loop past a sentinel, and then every lane flushed, carol's
+ * among them. So every count is of a settled state, not of a read across a transition.
  *
  * The clock is a counter, so every partition episode has its own identity; the heartbeat timeout is
  * far beyond anything the counter reaches, so only a fabric drop partitions and only a frame heals.
@@ -109,7 +112,7 @@ class ProvenRestoreConcurrencyTest {
                 var completed = 0
                 var expiryFirst = 0
                 var proofFirst = 0
-                var expiryBetweenProofSections = 0
+                var notToldOnce = 0
                 var notSeated = 0
                 var noDetector = 0
                 var lastEventNotJoined = 0
@@ -138,21 +141,19 @@ class ProvenRestoreConcurrencyTest {
                             }
                             ResumeResult.WindowClosed
                         }
-                        val introsBefore = rig.hostIntrosTo(bob)
+                        val welcomesBefore = rig.welcomesTo(bob)
                         rig.prove(bob, TEST_DEVICE_A, TEST_KEY_A)
                         stage.at("round $round: awaiting the readmission") { rig.snapshot() }
                         rig.awaitEdge()
-                        rig.awaitIntros(bob, introsBefore + 1)
+                        rig.awaitWelcomes(bob, welcomesBefore + 1)
                         rig.quiesce(stage, round)
 
                         val released = rig.controller.recovered.get() > recoveredBefore
                         val toCarol = rig.framesToCarolNaming(bob)
-                        val farewells = toCarol.count { it is AdmitMessage.Farewell }
-                        when {
-                            !released -> expiryFirst++
-                            farewells >= 2 -> expiryBetweenProofSections++
-                            else -> proofFirst++
-                        }
+                        if (released) proofFirst++ else expiryFirst++
+                        // One seat ends, whichever ends it, so carol is told of one departure. An expiry that
+                        // finds the seat gone says nothing: whatever ended it did.
+                        val toldOnce = toCarol.count { it.saysGone() } == 1
                         val edges = rig.edgesOf(bob)
                         val seated = rig.room.isAdmitted(bob)
                         val watched = rig.room.hasDetector(bob)
@@ -162,8 +163,9 @@ class ProvenRestoreConcurrencyTest {
                         if (!watched) noDetector++
                         if (!lastIsJoined) lastEventNotJoined++
                         if (!carolLastIsWelcome) carolLastNotWelcome++
-                        if (!(seated && watched && lastIsJoined && carolLastIsWelcome) && failures.size < 5) {
-                            failures += "round $round released=$released edges=$edges toCarol=${toCarol.map { it::class.simpleName }} " +
+                        if (!toldOnce) notToldOnce++
+                        if (!(seated && watched && lastIsJoined && carolLastIsWelcome && toldOnce) && failures.size < 5) {
+                            failures += "round $round released=$released edges=$edges toCarol=${toCarol.map { it.kind }} " +
                                 "seated=$seated watched=$watched"
                         }
                         completed++
@@ -172,7 +174,7 @@ class ProvenRestoreConcurrencyTest {
                     }
                     println(
                         "proven-restore expiry: completed=$completed expiryFirst=$expiryFirst proofFirst=$proofFirst " +
-                            "expiryBetweenProofSections=$expiryBetweenProofSections notSeated=$notSeated " +
+                            "notToldOnce=$notToldOnce notSeated=$notSeated " +
                             "noDetector=$noDetector lastEventNotJoined=$lastEventNotJoined " +
                             "carolLastNotWelcome=$carolLastNotWelcome retries=${rig.retries.get()} failures=$failures",
                     )
@@ -183,7 +185,8 @@ class ProvenRestoreConcurrencyTest {
                         { assertEquals(0, lastEventNotJoined, "bob's last membership edge is Joined: $failures") },
                         { assertEquals(0, carolLastNotWelcome, "carol's last frame naming bob is his Welcome: $failures") },
                         { assertTrue(expiryFirst > 0, "the expiry's section ran first in some round") },
-                        { assertTrue(proofFirst + expiryBetweenProofSections > 0, "the Proof's release ran first in some round") },
+                        { assertEquals(0, notToldOnce, "carol is told of bob's departure once: $failures") },
+                        { assertTrue(proofFirst > 0, "the Proof's release ran first in some round") },
                         { rig.scope.assertNoneEscaped() },
                     )
                 } finally {
@@ -221,7 +224,7 @@ class ProvenRestoreConcurrencyTest {
                     for (round in 0 until HEAL_ROUNDS) {
                         rig.partitionBob(stage, round)
                         val recoveredBefore = rig.controller.recovered.get()
-                        val introsBefore = rig.hostIntrosTo(bob)
+                        val welcomesBefore = rig.welcomesTo(bob)
                         rig.prove(bob, TEST_DEVICE_A, TEST_KEY_A) {
                             rig.scope.launch { rig.inbound.send(Swatch(PONG, sender = bob)) }
                             // The old detector polls every interval; a Proof sent at a random phase
@@ -229,7 +232,7 @@ class ProvenRestoreConcurrencyTest {
                             delay(jitter.nextLong(0, HEAL_PROOF_DELAY_MS))
                         }
                         stage.at("round $round: awaiting the restore or readmission") { rig.snapshot() }
-                        rig.awaitSeating(bob, introsBefore)
+                        rig.awaitSeating(bob, welcomesBefore)
                         // A restore needs the heal, and a release tells the controller; either way
                         // one onPeerRecovered closes the round's window, and it is the last thing
                         // the heal (or the release) does before the room is settled.
@@ -237,13 +240,13 @@ class ProvenRestoreConcurrencyTest {
                         rig.controller.recoveredCount.first { it > recoveredBefore }
                         rig.quiesce(stage, round)
                         // Carol's frames are settled now, and they name the edges the room emitted: her
-                        // Welcome for bob is sent with his Joined, her Unpaused with his Recovered (or a
+                        // Welcome for bob is sent with his Joined, her unpaused notice with his Recovered (or a
                         // Resumed, which this arm never allows, so its wait runs out and reds). None
                         // of the waits above watches the events collector, so read once every edge her
                         // frames name is in (#4052). Waiting on one alone would miss a late second edge.
-                        val toCarol = rig.framesToCarolNaming(bob).map { it::class.simpleName }
-                        val readmitted = "Welcome" in toCarol
-                        val restored = "Unpaused" in toCarol
+                        val toCarol = rig.framesToCarolNaming(bob)
+                        val readmitted = toCarol.any { it is AdmitMessage.Welcome }
+                        val restored = toCarol.any { it.saysBack() }
                         stage.at("round $round: awaiting the edges carol was told of") { rig.snapshot() }
                         if (readmitted) rig.awaitCollected { it is MembershipEvent.Joined && it.member.id == bob }
                         if (restored) rig.awaitCollected { it is MembershipEvent.Recovered && it.peerId == bob }
@@ -258,13 +261,12 @@ class ProvenRestoreConcurrencyTest {
                             edges == listOf("Left", "Joined") -> releaseFirst++
                             else -> disallowedEdges++
                         }
-                        val unpaused = toCarol.indexOf("Unpaused")
-                        if (unpaused >= 0 && toCarol.drop(unpaused + 1).contains("Farewell")) unpausedThenFarewell++
+                        if (toCarol.dropWhile { !it.saysBack() }.any { it.saysGone() }) unpausedThenFarewell++
                         val seated = rig.room.isAdmitted(bob)
                         if (!seated) notSeated++
                         val good = !bothToCarol && (edges == listOf("Recovered") || edges == listOf("Left", "Joined"))
                         if (!(good && seated) && failures.size < 5) {
-                            failures += "round $round edges=$edges toCarol=$toCarol seated=$seated"
+                            failures += "round $round edges=$edges toCarol=${toCarol.map { it.kind }} seated=$seated"
                         }
                         completed++
                         if (!seated) break
@@ -319,7 +321,7 @@ class ProvenRestoreConcurrencyTest {
                     for (round in 0 until LOSS_ROUNDS) {
                         rig.partitionBob(stage, round)
                         val recoveredBefore = rig.controller.recovered.get()
-                        val introsBefore = rig.hostIntrosTo(bob)
+                        val welcomesBefore = rig.welcomesTo(bob)
                         rig.slowPingNanos = jitter.nextLong(0, LOSS_SLOW_PING_NANOS)
                         val wait = jitter.nextLong(0, LOSS_PROOF_DELAY_NANOS)
                         delay(wait / 1_000_000)
@@ -328,7 +330,7 @@ class ProvenRestoreConcurrencyTest {
                         val challenge = rig.hello(bob)
                         rig.inbound.send(Swatch(AdmitMessage.encode(handProof(challenge, host, TEST_DEVICE_A)), sender = bob))
                         stage.at("round $round: awaiting the restore or readmission") { rig.snapshot() }
-                        rig.awaitSeating(bob, introsBefore)
+                        rig.awaitSeating(bob, welcomesBefore)
                         // The burst is recorded as it is sent, and the events by a collector that can
                         // lag it: read the outcome once its edge is in — `Joined` for a readmission,
                         // `Recovered` for the heal a restore needs.
@@ -364,7 +366,7 @@ class ProvenRestoreConcurrencyTest {
                         val good = edges == listOf("Recovered") || edges == listOf("Left", "Joined")
                         if (!(good && seated && watched && carolLastIsWelcome) && failures.size < 5) {
                             failures += "round $round released=$released edges=$edges " +
-                                "toCarol=${toCarol.map { it::class.simpleName }} seated=$seated watched=$watched"
+                                "toCarol=${toCarol.map { it.kind }} seated=$seated watched=$watched"
                         }
                         completed++
                         if (!seated) break
@@ -434,11 +436,11 @@ class ProvenRestoreConcurrencyTest {
                             }
                             ResumeResult.WindowClosed
                         }
-                        val introsBefore = rig.hostIntrosTo(new)
+                        val welcomesBefore = rig.welcomesTo(new)
                         rig.prove(new, TEST_DEVICE_A, TEST_KEY_A)
                         stage.at("round $round: awaiting the new member") { rig.snapshot() }
                         rig.awaitEdge(new)
-                        rig.awaitIntros(new, introsBefore + 1)
+                        rig.awaitWelcomes(new, welcomesBefore + 1)
                         rig.quiesce(stage, round)
 
                         val released = rig.controller.recovered.get() > recoveredBefore
@@ -448,7 +450,7 @@ class ProvenRestoreConcurrencyTest {
                             rig.edgesOf(old) == listOf("Left") && rig.edgesOf(new) == listOf("Joined")
                         val rosterGood = rig.room.isAdmitted(new) && !rig.room.isAdmitted(old)
                         val watched = rig.room.hasDetector(new)
-                        val carolGood = rig.framesToCarolNaming(old).lastOrNull() is AdmitMessage.Farewell &&
+                        val carolGood = rig.framesToCarolNaming(old).lastOrNull()?.saysGone() == true &&
                             rig.framesToCarolNaming(new).lastOrNull() is AdmitMessage.Welcome
                         if (!edgesGood) wrongEdges++
                         if (!rosterGood) wrongRoster++
@@ -456,8 +458,8 @@ class ProvenRestoreConcurrencyTest {
                         if (!carolGood) carolWrongLast++
                         if (!(edgesGood && rosterGood && watched && carolGood) && failures.size < 5) {
                             failures += "round $round released=$released old=${old.value} edges=${rig.edgesOf(old)}/${rig.edgesOf(new)} " +
-                                "left=$oldLeft toCarol=${rig.framesToCarolNaming(old).map { it::class.simpleName }}/" +
-                                "${rig.framesToCarolNaming(new).map { it::class.simpleName }} roster=$rosterGood watched=$watched"
+                                "left=$oldLeft toCarol=${rig.framesToCarolNaming(old).map { it.kind }}/" +
+                                "${rig.framesToCarolNaming(new).map { it.kind }} roster=$rosterGood watched=$watched"
                         }
                         completed++
                         if (!rig.room.isAdmitted(new)) break
@@ -521,23 +523,23 @@ class ProvenRestoreConcurrencyTest {
                             rig.scope.launch { rig.controller.flow.emit(JoinerReconnectEvent.Resumed(resume.peerId, at)) }
                             ResumeResult.Success
                         }
-                        val introsBefore = rig.hostIntrosTo(new)
+                        val welcomesBefore = rig.welcomesTo(new)
                         rig.prove(new, TEST_DEVICE_A, TEST_KEY_A) {
                             rig.scope.launch { rig.inbound.send(Swatch(PONG, sender = old)) }
                             delay(jitter.nextLong(0, HEAL_PROOF_DELAY_MS))
                         }
                         stage.at("round $round: awaiting the new member") { rig.snapshot() }
                         rig.awaitEdge(new)
-                        rig.awaitIntros(new, introsBefore + 1)
+                        rig.awaitWelcomes(new, welcomesBefore + 1)
                         rig.quiesce(stage, round)
 
                         val oldEdges = rig.edgesOf(old)
                         val oldLeft = rig.events.value.filterIsInstance<MembershipEvent.Left>().filter { it.peerId == old }
                         val newEdges = rig.edgesOf(new)
                         val toCarol = rig.sent.value.filter { (to, m) -> to == carol && (m.names(old) || m.names(new)) }.map { it.second }
-                        val farewellAt = toCarol.indexOfFirst { it is AdmitMessage.Farewell && it.peerId == old.value }
+                        val farewellAt = toCarol.indexOfFirst { it.saysGone(old) }
                         val welcomeAt = toCarol.indexOfFirst { it is AdmitMessage.Welcome && it.assignedPeerId == new.value }
-                        val unpausedAt = toCarol.indexOfFirst { it is AdmitMessage.Unpaused && it.peerId == old.value }
+                        val unpausedAt = toCarol.indexOfFirst { it.saysBack(old) }
                         val kept = oldEdges == listOf("Recovered") && newEdges == listOf("Joined")
                         val moved = oldEdges == listOf("Left") && newEdges == listOf("Joined") &&
                             oldLeft.single().reason == LeaveReason.Superseded(by = new)
@@ -550,7 +552,7 @@ class ProvenRestoreConcurrencyTest {
                         val carolGood = when {
                             kept -> farewellAt < 0 && unpausedAt >= 0 && welcomeAt >= 0
                             moved -> farewellAt >= 0 && welcomeAt > farewellAt &&
-                                (toCarol[farewellAt] as AdmitMessage.Farewell).supersededBy == new.value &&
+                                toCarol[farewellAt].saysGone(by = new) &&
                                 unpausedAt < 0
                             else -> false
                         }
@@ -564,13 +566,13 @@ class ProvenRestoreConcurrencyTest {
                         if (!carolGood) carolMisordered++
                         if (!(rosterGood && watched && carolGood) && failures.size < 5) {
                             failures += "round $round old=${old.value} edges=$oldEdges/$newEdges left=$oldLeft " +
-                                "toCarol=${toCarol.map { it::class.simpleName }} roster=$rosterGood watched=$watched"
+                                "toCarol=${toCarol.map { it.kind }} roster=$rosterGood watched=$watched"
                         }
                         completed++
                         if (!rig.room.isAdmitted(new)) break
                         if (kept) {
                             // Back to one seat for the key: the new id says Goodbye, and the old one stays.
-                            rig.inbound.send(Swatch(AdmitMessage.encode(AdmitMessage.Goodbye), sender = new))
+                            rig.inbound.send(Swatch(AdmitMessage.encode(rig.goodbyeOf(new)), sender = new))
                             stage.at("round $round: the extra seat leaves") { rig.snapshot() }
                             rig.events.first { events -> events.any { it is MembershipEvent.Left && it.peerId == new } }
                         } else {
@@ -648,8 +650,8 @@ class ProvenRestoreConcurrencyTest {
                                 ResumeResult.WindowClosed
                             }
                         }
-                        val introsLow = rig.hostIntrosTo(low)
-                        val introsHigh = rig.hostIntrosTo(high)
+                        val welcomesLow = rig.welcomesTo(low)
+                        val welcomesHigh = rig.welcomesTo(high)
                         val proofs = listOf(low, high).shuffled(jitter).map { peer ->
                             rig.scope.launch { rig.prove(peer, TEST_DEVICE_A, TEST_KEY_A) }
                         }
@@ -657,8 +659,8 @@ class ProvenRestoreConcurrencyTest {
                         stage.at("round $round: awaiting both new members") { rig.snapshot() }
                         rig.awaitEdge(low)
                         rig.awaitEdge(high)
-                        rig.awaitIntros(low, introsLow + 1)
-                        rig.awaitIntros(high, introsHigh + 1)
+                        rig.awaitWelcomes(low, welcomesLow + 1)
+                        rig.awaitWelcomes(high, welcomesHigh + 1)
                         rig.quiesce(stage, round)
 
                         val oldLeft = rig.events.value.filterIsInstance<MembershipEvent.Left>().filter { it.peerId == old }
@@ -669,9 +671,9 @@ class ProvenRestoreConcurrencyTest {
                         val rosterGood = !rig.room.isAdmitted(old) && rig.room.isAdmitted(low) && rig.room.isAdmitted(high) &&
                             rig.room.hasDetector(low) && rig.room.hasDetector(high)
                         val stray = rig.events.value.any { it is MembershipEvent.Resumed || it is MembershipEvent.Recovered } ||
-                            rig.sent.value.any { (_, m) -> m is AdmitMessage.Unpaused }
+                            rig.sent.value.any { (_, m) -> m.saysBack() }
                         val lastAboutOld = rig.framesToCarolNaming(old).lastOrNull()
-                        val carolGood = lastAboutOld is AdmitMessage.Farewell && lastAboutOld.supersededBy == winner?.value &&
+                        val carolGood = winner != null && lastAboutOld?.saysGone(by = winner) == true &&
                             rig.framesToCarolNaming(low).lastOrNull() is AdmitMessage.Welcome &&
                             rig.framesToCarolNaming(high).lastOrNull() is AdmitMessage.Welcome
                         when (winner) {
@@ -686,12 +688,12 @@ class ProvenRestoreConcurrencyTest {
                         if (!(edgesGood && rosterGood && !stray && carolGood) && failures.size < 5) {
                             failures += "round $round old=${old.value} winner=${winner?.value} asks=${asks.get()} " +
                                 "edges=${rig.edgesOf(old)}/${rig.edgesOf(low)}/${rig.edgesOf(high)} left=$oldLeft " +
-                                "toCarol=${rig.framesToCarolNaming(old).map { it::class.simpleName }} roster=$rosterGood stray=$stray"
+                                "toCarol=${rig.framesToCarolNaming(old).map { it.kind }} roster=$rosterGood stray=$stray"
                         }
                         completed++
                         if (winner == null || !rig.room.isAdmitted(winner) || !rig.room.isAdmitted(loser)) break
                         // Back to one seat for the key: the extra seat says Goodbye.
-                        rig.inbound.send(Swatch(AdmitMessage.encode(AdmitMessage.Goodbye), sender = loser))
+                        rig.inbound.send(Swatch(AdmitMessage.encode(rig.goodbyeOf(loser)), sender = loser))
                         stage.at("round $round: the extra seat leaves") { rig.snapshot() }
                         rig.events.first { events -> events.any { it is MembershipEvent.Left && it.peerId == loser } }
                         holder = winner
@@ -778,7 +780,7 @@ class ProvenRestoreConcurrencyTest {
                                 ResumeResult.WindowClosed
                             }
                         }
-                        val introsFresh = rig.hostIntrosTo(fresh)
+                        val welcomesFresh = rig.welcomesTo(fresh)
                         val oldChallenged = AtomicBoolean(false)
                         // Never a slow-challenge round, whose old exchange is a second late by design.
                         val oldFirst = round % OLD_FIRST_EVERY == OLD_FIRST_EVERY / 2
@@ -802,7 +804,7 @@ class ProvenRestoreConcurrencyTest {
                         exchanges.forEach { it.join() }
                         stage.at("round $round: awaiting the new id's seat") { rig.snapshot() }
                         rig.awaitEdge(fresh)
-                        rig.awaitIntros(fresh, introsFresh + 1)
+                        rig.awaitWelcomes(fresh, welcomesFresh + 1)
                         // The old exchange's own answer: its restored seat, or the superseded Reject telling it.
                         withTimeoutOrNull(STALL_GRACE) {
                             rig.sent.first {
@@ -844,7 +846,7 @@ class ProvenRestoreConcurrencyTest {
                             holder = fresh
                         } else {
                             // Back to one seat for the key: the fresh id's additional seat says Goodbye.
-                            rig.inbound.send(Swatch(AdmitMessage.encode(AdmitMessage.Goodbye), sender = fresh))
+                            rig.inbound.send(Swatch(AdmitMessage.encode(rig.goodbyeOf(fresh)), sender = fresh))
                             stage.at("round $round: the extra seat leaves") { rig.snapshot() }
                             rig.events.first { events -> events.any { it is MembershipEvent.Left && it.peerId == fresh } }
                         }
@@ -1196,7 +1198,6 @@ class ProvenRestoreConcurrencyTest {
             roomId = "room-1",
             returnKind = returnKind,
             answers = hello.joinerNonce,
-            membership = "membership-1",
         ).signedBy(TEST_DEVICE_B, "room-1", ByteArray(Challenge.NONCE_SIZE) { 7 })
 
         /** The host challenges the joiner's broadcast Hello and admits it. */
@@ -1303,12 +1304,8 @@ class ProvenRestoreConcurrencyTest {
          * `Farewell` (Decided 19) and every superseded `Reject` of its Hellos (Decided 32).
          */
         fun toldSupersededTo(peer: PeerId, by: PeerId? = null): Int = sent.value.count { (to, m) ->
-            val successor = when (m) {
-                is AdmitMessage.Farewell -> m.supersededBy.takeIf { m.peerId == peer.value }
-                is AdmitMessage.Reject -> m.supersededBy
-                else -> null
-            }
-            to == peer && successor != null && (by == null || successor == by.value)
+            val successor = m.takenBy() ?: m.said()?.takeIf { it.peerId == peer.value }?.let { it.news as? News.Superseded }?.let { PeerId(it.by) }
+            to == peer && successor != null && (by == null || successor == by)
         }
 
         fun supersededRejectsTo(peer: PeerId): Int =
@@ -1380,11 +1377,11 @@ class ProvenRestoreConcurrencyTest {
             stage.at("setup: the reconnect loop subscribes") { snapshot() }
             controller.flow.subscriptionCount.first { it > 0 }
             for ((peer, device, key) in listOf(Triple(bob, TEST_DEVICE_A, TEST_KEY_A), Triple(carol, TEST_DEVICE_B, TEST_KEY_B))) {
-                val intros = hostIntrosTo(peer)
+                val welcomes = welcomesTo(peer)
                 prove(peer, device, key)
                 stage.at("setup: ${peer.value} is admitted") { snapshot() }
                 events.first { events -> events.any { it is MembershipEvent.Joined && it.member.id == peer } }
-                awaitIntros(peer, intros + 1)
+                awaitWelcomes(peer, welcomes + 1)
             }
         }
 
@@ -1424,24 +1421,31 @@ class ProvenRestoreConcurrencyTest {
         }
 
         /**
-         * Bob seated this round, by a restore or a readmission: the Proof's burst has ended with a
-         * host intro beyond [introsBefore]. A restore of a seat a heal already reconnected announces
+         * Bob seated this round, by a restore or a readmission: the Proof's burst has brought him a direct
+         * Welcome beyond [welcomesBefore]. A restore of a seat a heal already reconnected announces
          * nothing (#3215), so the burst is the one witness both outcomes share. An exchange that draws
          * nothing is sent again, as [awaitEdge] does. A rig retry, counted.
          */
-        suspend fun awaitSeating(peer: PeerId, introsBefore: Int) {
+        suspend fun awaitSeating(peer: PeerId, welcomesBefore: Int) {
             while (true) {
-                val seated = withTimeoutOrNull(STALL_GRACE) { awaitIntros(peer, introsBefore + 1) }
+                val seated = withTimeoutOrNull(STALL_GRACE) { awaitWelcomes(peer, welcomesBefore + 1) }
                 if (seated != null) return
                 retries.incrementAndGet()
                 prove(peer, TEST_DEVICE_A, TEST_KEY_A)
             }
         }
 
+        /** The challenge each peer answered last, and the device that answered it. */
+        private val answered = ConcurrentHashMap<PeerId, Pair<AdmitMessage.Challenge, DeviceKey>>()
+
+        /** The `Goodbye` [peer] signs to the last challenge it answered. */
+        suspend fun goodbyeOf(peer: PeerId): AdmitMessage.Goodbye = answered.getValue(peer).let { (challenge, device) -> handGoodbye(challenge, device) }
+
         /** Hello, then the Proof answering its challenge; [beforeProof] runs once the challenge is in. */
         suspend fun prove(peer: PeerId, device: DeviceKey, key: DidKey, beforeProof: suspend () -> Unit = {}) {
             inbound.send(Swatch(AdmitMessage.encode(currentHello(peer.value, sessionId = peer.value, key = key)), sender = peer))
             val challenge = challengesFor(peer).receive()
+            answered[peer] = challenge to device
             beforeProof()
             inbound.send(Swatch(AdmitMessage.encode(handProof(challenge, host, device)), sender = peer))
         }
@@ -1483,18 +1487,20 @@ class ProvenRestoreConcurrencyTest {
             return episode
         }
 
-        fun hostIntrosTo(peer: PeerId): Int =
-            sent.value.count { (to, message) -> to == peer && message is AdmitMessage.Welcome && message.assignedPeerId == host.value }
+        fun welcomesTo(peer: PeerId): Int =
+            sent.value.count { (to, message) -> to == peer && message is AdmitMessage.Welcome && message.assignedPeerId == peer.value }
 
-        /** The host intro is the last frame of a burst, so this is the Proof's coroutine finishing. */
-        suspend fun awaitIntros(peer: PeerId, count: Int) {
-            sent.first { frames -> frames.count { (to, m) -> to == peer && m is AdmitMessage.Welcome && m.assignedPeerId == host.value } >= count }
+        /** [peer]'s own Welcome, the first frame of the burst its Proof draws: the seat is settled before it. */
+        suspend fun awaitWelcomes(peer: PeerId, count: Int) {
+            sent.first { frames -> frames.count { (to, m) -> to == peer && m is AdmitMessage.Welcome && m.assignedPeerId == peer.value } >= count }
         }
 
         /**
          * The reconnect loop is past everything emitted before (an emit returns only once the loop has
-         * taken it, after finishing the one before), and carol's lane is drained past the sentinel
-         * `Farewell` the second sentinel fans out.
+         * taken it, after finishing the one before), and every frame that put on a lane has been sent.
+         *
+         * The sentinels are events about somebody who was never here, so the room answers them with nothing:
+         * a host's word about a member names its admission. The lanes are waited for by [Room.flush].
          */
         suspend fun quiesce(stage: StageTracker, round: Int) {
             stage.at("round $round: quiescing") { snapshot() }
@@ -1502,7 +1508,9 @@ class ProvenRestoreConcurrencyTest {
             pendingExpiry = null
             controller.flow.emit(JoinerReconnectEvent.Resumed(sentinel, 0))
             controller.flow.emit(JoinerReconnectEvent.WindowExpired(sentinel, 0, 0))
-            sent.first { frames -> frames.any { (to, m) -> to == carol && m is AdmitMessage.Farewell && m.peerId == sentinel.value } }
+            val flushed = room.flush(Duration.INFINITE)
+            // This rig's seam has no barrier of its own, and the room asks it only once the lanes have passed theirs.
+            check(flushed == FlushOutcome.Unsupported) { "the lanes were not flushed: $flushed" }
         }
 
         fun framesToCarolNaming(peer: PeerId): List<AdmitMessage> =
@@ -1519,7 +1527,7 @@ class ProvenRestoreConcurrencyTest {
         }
 
         fun snapshot(): String =
-            "events=${events.value.map { it::class.simpleName }} sent=${sent.value.map { (to, m) -> "${to.value}:${m::class.simpleName}" }} " +
+            "events=${events.value.map { it::class.simpleName }} sent=${sent.value.map { (to, m) -> "${to.value}:${m.kind}" }} " +
                 "admitted=${room.isAdmitted(bob)} episode=${controller.episode.value} recovered=${controller.recovered.get()}"
 
         suspend fun close() {

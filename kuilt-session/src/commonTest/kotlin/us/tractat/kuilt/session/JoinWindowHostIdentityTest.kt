@@ -30,11 +30,11 @@ import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
 
 /**
- * A joiner must identify its host from the **first** Welcome it accepts, not from the host's
- * self-introduction — which `admitPeer` sends *last*, after the roster-sync Welcome and one
- * bootstrap Welcome per pre-existing member (`SeamRoom.kt:1250-1270`).
+ * A joiner identifies its host before it holds any co-member. The direct `Welcome` names the host, and
+ * the entries about everybody else wait for it (protocol 20).
  *
- * Across that K+1-send window the joiner holds co-members in its roster with `hostPeerId == null`.
+ * Before #1994 the host named itself last, after one bootstrap Welcome per member, so a joiner held
+ * co-members with `hostPeerId == null` for that long.
  * A `Quilter` collecting `rosterPeers` fires `onPeersChanged` -> `sendFullStateTo(coJoiner)` into
  * `PeerNotConnected` — #1994's own symptom, transiently reintroduced while convergence is being
  * established — and it is the capture window for a forged host identity.
@@ -53,24 +53,13 @@ class JoinWindowHostIdentityTest {
         runTest(StandardTestDispatcher(), timeout = backstop) {
             val star = star(coJoiners = 3)
 
-            // Wait for the admit burst to finish, then read the samples the harness took DURING it.
-            // The host enters a joiner's roster only via the host-intro Welcome — the last of the
-            // burst's K+1 sends — so holding the host means the burst is done.
-            star.lastJoiner.roster.first { members -> members.any { it.id == star.hostId } }
+            // The host is named first, so the wait is for a co-member, and the harness sampled what the
+            // room knew at the instant it took that one on.
+            star.lastJoiner.roster.first { members -> members.any { it.id != star.hostId } }
 
-            // Vacuity guard, and the whole reason the subject is the LAST joiner.
-            //
-            // `Room.roster` excludes self, and the FIRST joiner is admitted while `existingMembers`
-            // is empty — so it receives only the self-admission Welcome (early return, no roster
-            // add) and then the host-intro, which sets `hostPeerId` and adds the host in the same
-            // call. Its roster therefore never holds a co-member before `hostPeerId` is set: the
-            // window is structurally unreachable for that subject.
-            //
-            // The last joiner is admitted with two pre-existing members, so `admitPeer` sends
-            // self-admission, then a bootstrap Welcome per existing member, and only THEN the
-            // host-intro. Its roster holds a non-host member across that gap — the window. If this
-            // assertion ever fires, the test stopped observing the window and everything below it
-            // is worthless.
+            // Vacuity guard, and why the subject is the LAST joiner: the first is admitted to an empty
+            // room, so its roster never takes on a co-member here. If this ever fires, the test observed
+            // nothing and everything below it is worthless.
             val firstCoMemberJoin = assertNotNull(
                 star.joinSamples.firstOrNull { it.member != star.hostId },
                 "the last joiner never admitted a co-member, so this test observed nothing — " +
@@ -114,9 +103,7 @@ class JoinWindowHostIdentityTest {
         runTest(StandardTestDispatcher(), timeout = backstop) {
             val mesh = flatMesh(coJoiners = 3)
             // Deliberately NOT the window predicate of the test above: this test is the control,
-            // and must pass both before and after the fix. The host enters a joiner's roster only
-            // via the host-intro Welcome, which is also what sets `hostPeerId` under the old rule,
-            // so holding the host is the one wait that means "identified" under either rule.
+            // and holding the host is the wait that means "identified".
             mesh.lastJoiner.roster.first { members -> members.any { it.id == mesh.hostId } }
             val identified = assertNotNull(mesh.lastJoinerHostPeerId())
 

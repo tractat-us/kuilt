@@ -87,7 +87,7 @@ class HostAdmissionPolicyTest {
     private fun List<MembershipEvent>.render() = map { it.describe() }
 
     private fun RawHost.directWelcomesTo(peer: PeerId): List<AdmitMessage.Welcome> =
-        sentTo(peer).welcomesFor(peer).filter { it.membership != null }
+        sentTo(peer).welcomesFor(peer).filter { it.seat != null }
 
     // ── What the policy decides ──────────────────────────────────────────────
 
@@ -594,7 +594,7 @@ class HostAdmissionPolicyTest {
         val recorded = Recorded { admitAll }
         val host = rawHost(joiners = setOf(bob), admission = recorded.admission)
         host.admit(bob, bobKey, nonce = 1)
-        val firstMembership = host.directWelcomesTo(bob).single().membership
+        val firstMembership = host.directWelcomesTo(bob).single().seat
         host.advanceKeeping(alive = setOf(bob), duration = 100.milliseconds)
         recorded.revocations.revoke(bobKey.id, notBefore = testScheduler.currentTime)
 
@@ -612,7 +612,7 @@ class HostAdmissionPolicyTest {
                 )
             },
             { assertEquals(2, welcomes.size, "rig: two direct Welcomes") },
-            { assertTrue(welcomes.last().membership != firstMembership, "a new membership, not the old one restored") },
+            { assertTrue(welcomes.last().seat != firstMembership, "a new membership, not the old one restored") },
             { assertIs<Liveness.Connected>(host.member(bob)?.liveness) },
         )
     }

@@ -8,8 +8,6 @@ import us.tractat.kuilt.identity.Challenge
 import us.tractat.kuilt.identity.DeviceKey
 import us.tractat.kuilt.identity.DidKey
 import us.tractat.kuilt.identity.EchoedTarget
-import us.tractat.kuilt.identity.HostRosterEntry
-import us.tractat.kuilt.identity.HostWelcome
 import us.tractat.kuilt.identity.IdentityInternalApi
 import us.tractat.kuilt.identity.Inception
 import us.tractat.kuilt.identity.KeyScheme
@@ -410,35 +408,20 @@ internal object KeyAdmission {
         return if (judged.persona == claim.persona && judged.isValid(claim.key)) PersonaJudgement.Proven(claim, known) else PersonaJudgement.Unproven(claim)
     }
 
-    /** What [checkWelcome] made of the direct `Welcome` answering this joiner's latest Hello. */
-    internal sealed interface WelcomeVerdict {
-        /** Admitted, by a host acting as [hostPersona] (`null` for its device). */
-        class Accepted(val hostPersona: PersonaId?) : WelcomeVerdict
-
-        /** Not a `Welcome` to take, for [reason]: the joiner drops it and keeps waiting. */
-        class Refused(val reason: String) : WelcomeVerdict
-    }
-
     /**
      * The joiner's check of the direct [welcome] answering its latest Hello, against [challenge], the
      * challenge from that `Welcome`'s sender it answered ([ChallengeAnswer.Answer.challenge]).
      *
-     * The `Welcome` must carry a [HostWelcome] (ProVerif finding F3) that decodes, names the exchange
-     * the challenge did — its room, its host key and persona, both nonces — and this joiner as [joiner]
-     * and [joinerPersona], is signed by the challenge's key, and signs the very Hello nonce the
-     * `Welcome` answers ([AdmitMessage.Welcome.answers]), which travels unsigned beside it. The signed welcome must be its version 2 (spec § A9), which also signs what
-     * the `Welcome` carries beside it: its membership, its return kind ([signedByte]), the previous
-     * peer id it names, and its pass, by digest. Any of them rewritten, stripped or swapped on the path
-     * is refused, so a pass the joiner keeps is the one its host signed for this exchange. So is a
-     * room, key or persona on the `Welcome` other than the signed one, since the joiner reads each off
-     * the `Welcome`. That is checked first, and only then are the host's statements read: when the
-     * challenge named a host persona, [judgeStatements] must find the challenge key valid in it now. A
-     * host acting as its device shows none, and anything beside its `Welcome` is not read.
+     * The `Welcome` must carry a signed one (ProVerif finding F3) that passes [CheckedWelcome.check]: it
+     * names the exchange the challenge did and this joiner, and the challenge's key signed it. It also
+     * signs what the `Welcome` carries beside it: the Hello nonce it answers, the room, the joiner's key
+     * and persona, its return kind ([signedByte]), the previous peer id it names, and its pass, by
+     * digest. Any of them rewritten, stripped or swapped on the path is refused, so a pass the joiner
+     * keeps is the one its host signed for this exchange. Only then are the host's statements read: when
+     * the challenge named a host persona, [judgeStatements] must find the challenge key valid in it now.
+     * A host acting as its device shows none, and anything beside its `Welcome` is not read.
      *
-     * An unsigned `Welcome` admits nobody. Until protocol 17 a device joiner took one after a
-     * version-1 challenge, which an attacker could draw by rewriting its Hello downward (ProVerif
-     * finding F3); a version-1 challenge is no longer answered (personas Task 10.1), so every
-     * exchange this joiner completes is a version-2 one.
+     * An unsigned `Welcome` admits nobody, and neither does one an earlier protocol signed.
      *
      * This check alone does not make a `Welcome` single-use. The caller ties [challenge] to the
      * joiner's latest Hello, takes one `Welcome` per Hello from each sender, and answers no second
@@ -457,72 +440,57 @@ internal object KeyAdmission {
         joiner: DidKey,
         joinerPersona: PersonaId?,
         scheme: KeyScheme,
-    ): WelcomeVerdict {
-        val wire = welcome.hostWelcome ?: return WelcomeVerdict.Refused("it is unsigned, after a version-2 challenge")
-        val signed = HostWelcome.decode(wire) ?: return WelcomeVerdict.Refused("its signed welcome does not decode")
-        // Every host this joiner can meet signs version 2 (spec § A9), and version 2 is all that
-        // decodes: a version-1 welcome, from a host before protocol 13 or a broken one, stopped above.
+    ): StatementCheck<CheckedWelcome> {
+        val wire = welcome.hostWelcome ?: return StatementCheck.Refused("it is unsigned")
+        val checked = when (val check = CheckedWelcome.check(wire, challenge, joiner, joinerPersona, scheme)) {
+            is StatementCheck.Passed -> check.statement
+            is StatementCheck.Refused -> return StatementCheck.Refused(check.reason)
+        }
+        val signed = checked.welcome
         val fault = when {
-            signed.membership != welcome.membership -> "its membership is not the one it signs"
+            !signed.joinerNonce.contentEquals(welcome.answers) -> "it answers another Hello than it signs"
             signed.returnKind != signedByte(welcome.returnKind) -> "its return kind is not the one it signs"
             signed.previousPeerId != welcome.previousPeerId -> "its previous peer id is not the one it signs"
             !signed.signsGrant(welcome.grant) -> "its pass is not the one it signs"
-            // The exchange's own fields, under other names: the joiner reads each off the Welcome, so
-            // each must be the one signed, as well as the one its exchange expects.
             welcome.roomId != signed.roomId -> "its room is not the one it signs"
             welcome.key != signed.joinerKey -> "its key is not the one it signs"
             welcome.persona != signed.joinerPersona?.value -> "its persona is not the one it signs"
-            signed.hostKey != challenge.hostKey -> "it names another host key than the challenge"
-            signed.roomId != challenge.roomId -> "it names another room than the challenge"
-            signed.hostPersona != challenge.hostPersona -> "it names another host persona than the challenge"
-            signed.joinerKey != joiner -> "it admits another key"
-            signed.joinerPersona != joinerPersona -> "it admits another persona"
-            !signed.joinerNonce.contentEquals(challenge.joinerNonce) -> "it answers another Hello"
-            !signed.joinerNonce.contentEquals(welcome.answers) -> "it answers another Hello than it signs"
-            !signed.hostNonce.contentEquals(challenge.hostNonce) -> "it names another challenge"
             else -> null
         }
-        if (fault != null) return WelcomeVerdict.Refused(fault)
-        if (!signed.isSignedByHost(scheme)) return WelcomeVerdict.Refused("the challenge key did not sign it")
-        val hostPersona = signed.hostPersona ?: return WelcomeVerdict.Accepted(hostPersona = null)
+        if (fault != null) return StatementCheck.Refused(fault)
+        val hostPersona = signed.hostPersona ?: return StatementCheck.Passed(checked)
         // A joiner keeps no persona cache: it judges the host on what the host showed alone.
         return when (judgeStatements(hostPersona, challenge.hostKey, welcome.hostPersonaStatements, scheme, known = { null })) {
-            is PersonaJudgement.Proven -> WelcomeVerdict.Accepted(hostPersona)
-            PersonaJudgement.TooLarge -> WelcomeVerdict.Refused("its host statements come to more than $MAX_PERSONA_PROOF_BYTES bytes")
+            is PersonaJudgement.Proven -> StatementCheck.Passed(checked)
+            PersonaJudgement.TooLarge -> StatementCheck.Refused("its host statements come to more than $MAX_PERSONA_PROOF_BYTES bytes")
             is PersonaJudgement.UnsupportedAlgorithm ->
-                WelcomeVerdict.Refused("its host statements use an algorithm this build cannot read, and do not hold the challenge key valid without it")
+                StatementCheck.Refused("its host statements use an algorithm this build cannot read, and do not hold the challenge key valid without it")
             is PersonaJudgement.Unproven, PersonaJudgement.AsDevice ->
-                WelcomeVerdict.Refused("its host statements do not hold the challenge key valid for ${hostPersona.value}")
+                StatementCheck.Refused("its host statements do not hold the challenge key valid for ${hostPersona.value}")
         }
     }
 
     /**
      * A member's check of [welcome], a roster copy or bootstrap `Welcome` naming another member of the
-     * room (#4123), against [challenge]: that of the exchange whose direct `Welcome` this member took
-     * from its host, or before it took one, the challenge it answered. The key the host proved there,
-     * and the room it named.
+     * room (#4123): the signed entry in it, for [HostStatementJudge] to judge, or why there is none.
      *
-     * The `Welcome` must carry a [HostRosterEntry] that decodes, names that host key and that room, is
-     * signed by that key, and signs every field the member writes into its roster entry: the peer id
-     * the `Welcome` names, its key, persona, display name, session id and device id, and the
-     * [ReturnKind.Returning] mark with its previous peer id. The room the `Welcome` names beside it
-     * must be the signed one, or none, as a bootstrap `Welcome` names none. A direct `Welcome`'s
-     * signature carried as the entry does not decode as one, so it is refused like any other.
+     * The `Welcome` must carry an entry that passes [HostSaid.Entry.check], and every field the frame
+     * carries beside it must be the one signed. The member reads the entry and not the frame, so a
+     * rewritten field could mislead nobody, but it says the frame was tampered with.
+     *
+     * That the entry is by this member's host, about this room, and still true, is the judge's to say.
      *
      * A refused `Welcome` adds nobody and ends nothing: anyone who can put a frame on the link under the
      * host's peer id could send one.
      *
-     * It names no time, so an entry the host signed while a member was seated can be shown again after
-     * that member has left; this check does not tell the two apart.
-     *
      * @throws IllegalStateException when [scheme] cannot run on this platform at all.
      */
-    suspend fun checkRosterEntry(welcome: AdmitMessage.Welcome, challenge: Challenge, scheme: KeyScheme): RosterVerdict {
-        val wire = welcome.rosterEntry ?: return RosterVerdict.Refused("it is unsigned")
-        val entry = HostRosterEntry.decode(wire) ?: return RosterVerdict.Refused("its signed entry does not decode")
+    suspend fun checkRosterEntry(welcome: AdmitMessage.Welcome, scheme: KeyScheme): StatementCheck<HostSaid.Entry> {
+        val wire = welcome.rosterEntry ?: return StatementCheck.Refused("it is unsigned")
+        val check = HostSaid.Entry.check(wire, scheme)
+        if (check !is StatementCheck.Passed) return check
+        val entry = check.statement.entry
         val fault = when {
-            entry.hostKey != challenge.hostKey -> "it names another host key than the challenge"
-            entry.roomId != challenge.roomId -> "it names another room than the challenge"
             welcome.roomId != null && welcome.roomId != entry.roomId -> "its room is not the one it signs"
             welcome.assignedPeerId != entry.peerId -> "its peer id is not the one it signs"
             welcome.key != entry.memberKey -> "its key is not the one it signs"
@@ -532,24 +500,13 @@ internal object KeyAdmission {
             welcome.deviceId != entry.deviceId -> "its device id is not the one it signs"
             welcome.returnKind != ReturnKind.Returning.takeIf { entry.returning } -> "its return mark is not the one it signs"
             welcome.previousPeerId != entry.previousPeerId -> "its previous peer id is not the one it signs"
-            else -> null
+            else -> return check
         }
-        if (fault != null) return RosterVerdict.Refused(fault)
-        if (!entry.isSignedByHost(scheme)) return RosterVerdict.Refused("the host key did not sign it")
-        return RosterVerdict.Accepted
-    }
-
-    /** What [checkRosterEntry] made of a `Welcome` naming another member. */
-    internal sealed interface RosterVerdict {
-        /** Signed by the host, over the fields the `Welcome` carries. */
-        data object Accepted : RosterVerdict
-
-        /** Not an entry to add, for [reason]: the member drops it. */
-        class Refused(val reason: String) : RosterVerdict
+        return StatementCheck.Refused(fault)
     }
 
     /**
-     * The byte a version-2 [HostWelcome] signs for this return kind (spec § A9): none for an ordinary
+     * The byte a signed welcome carries for this return kind (spec § A9): none for an ordinary
      * admission, `1` for [ReturnKind.Restored] and `2` for [ReturnKind.Returning]. Fixed once
      * shipped: a joiner compares it with the one its host signed.
      */

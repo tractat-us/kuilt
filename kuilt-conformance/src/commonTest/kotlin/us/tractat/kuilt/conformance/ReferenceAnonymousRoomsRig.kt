@@ -77,11 +77,12 @@ internal enum class AnonymousFabric {
  * [AnonymousWorld.TwoDevices] fake device 403 plays room two. Every key, id and seed is fixed, so the
  * two worlds differ only in room two's player.
  *
- * Each device draws its nonces, membership ids and pass ids from a [RoomEntropy] seeded from
+ * Each device draws its nonces, host run and pass ids from a [RoomEntropy] seeded from
  * [entropySeed] and its index, fresh in each world, so the host and the observer draw the same bytes
- * at the same steps in both (#4324). Another [entropySeed] walks other draws, which is how a sweep checks that a chance
- * match in world A is always subtracted. [worldBEntropySeed] breaks that on purpose, for the control
- * that shows a chance match is a red unless world B repeats it.
+ * at the same steps in both (#4324). That is what subtracts a chance match in world A.
+ * [worldBEntropySeed] breaks it on purpose, for the control that shows the draws come from the seed.
+ *
+ * [transcriptsOf] is what a world's co-players received, once the row has played it.
  *
  * [planted] names the values [link] makes the player's rooms share, each with its encodings, for a
  * control to look for among the row's linking values. Empty for [AnonymousLink.None].
@@ -94,6 +95,10 @@ internal class ReferenceAnonymousRoomsRig(
     private val worldBEntropySeed: Int = entropySeed,
 ) : AnonymousRoomsRig {
     private val planting = mutableMapOf<String, ByteArray>()
+    private val built = mutableMapOf<AnonymousWorld, AnonymousRooms>()
+
+    fun transcriptsOf(world: AnonymousWorld): RoomTranscripts =
+        checkNotNull(built[world]) { "rig: the row never built $world" }.let { RoomTranscripts(it.receivedInOne(), it.receivedInTwo()) }
 
     val planted: Map<String, ByteArray> get() = planting.toMap()
 
@@ -186,7 +191,7 @@ internal class ReferenceAnonymousRoomsRig(
             override fun receivedInOne(): List<ByteArray> = hostOne.received() + observerOne.received()
 
             override fun receivedInTwo(): List<ByteArray> = hostTwo.received() + observerTwo.received()
-        }
+        }.also { built[world] = it }
     }
 
     private fun plant(name: String, bytes: ByteArray) {

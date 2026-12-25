@@ -212,7 +212,7 @@ public sealed interface AdmissionDecision {
      *
      * **Not [RejectCode.Superseded].** That code tells a joiner another process of its own device took
      * its seat, and the room sends it only with the successor that took it
-     * ([AdmitMessage.Reject.supersededBy]), so a policy cannot. Refusing it here, at construction,
+     * ([AdmitMessage.Reject.notice]), so a policy cannot. Refusing it here, at construction,
      * keeps the room from building a refusal it could not send: a policy that tries throws inside
      * `decide`, and the joiner hears [RejectCode.AdmissionPolicyFailed]. It is refused by id, so an
      * app's own `RejectCode.Unknown("superseded")` is refused too.

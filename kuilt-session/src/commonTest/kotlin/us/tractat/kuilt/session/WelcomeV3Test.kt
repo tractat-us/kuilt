@@ -1,4 +1,7 @@
-@file:OptIn(us.tractat.kuilt.identity.test.TestOnlyKeyScheme::class)
+@file:OptIn(
+    us.tractat.kuilt.identity.test.TestOnlyKeyScheme::class,
+    us.tractat.kuilt.identity.IdentityInternalApi::class,
+)
 
 package us.tractat.kuilt.session
 
@@ -6,7 +9,7 @@ import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.identity.Challenge
-import us.tractat.kuilt.identity.HostWelcome
+import us.tractat.kuilt.identity.HostWelcomeV3
 import us.tractat.kuilt.identity.test.fakeDeviceKey
 import us.tractat.kuilt.identity.test.fakeKeyStore
 import us.tractat.kuilt.session.admit.AdmitMessage
@@ -20,30 +23,32 @@ import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import us.tractat.kuilt.session.admit.CheckedWelcome
+import us.tractat.kuilt.session.admit.StatementCheck
 
 /**
  * Spec § Crypto agility A9 (personas Task 5.5): a host signs a joiner's direct `Welcome` as
- * [HostWelcome] version 2, whose signature covers what travels beside it — the membership, the return
+ * [HostWelcomeV3], whose signature covers what travels beside it — the Hello it answers, the return
  * kind, the previous peer id and the pass, by digest — so none can be rewritten, stripped or swapped
- * on the path without the joiner refusing it ([KeyAdmission.checkWelcome]). Since protocol 17 it signs
- * no version 1 (personas Task 10.1).
+ * on the path without the joiner refusing it ([KeyAdmission.checkWelcome]). Which admission it is, and
+ * who else is here, travel nowhere but in the signed one (#4425). A host signs no earlier version.
  */
-class WelcomeV2Test {
+class WelcomeV3Test {
     private val bob = PeerId("bob")
     private val dave = PeerId("dave")
     private val scheme = fakeKeyStore(HOST_DEVICE).keyScheme
 
     /**
-     * An admission and a return, each as a current joiner hears it. Each signed welcome is version 2 and
-     * carries the very membership, return kind, previous peer id and pass its `Welcome` does, and the
+     * An admission and a return, each as a current joiner hears it. Each signed welcome gives an admission
+     * of its own, and carries the very return kind, previous peer id and pass its `Welcome` does, and the
      * joiner accepts each.
      */
     @Test
-    fun welcomeV2SignsMembershipReturnKindPreviousPeerIdAndGrantDigest() = runTest {
+    fun theWelcomeSignsItsAdmissionReturnKindPreviousPeerIdAndGrantDigest() = runTest {
         val host = rawHost(joiners = setOf(bob, dave))
         val first = admitted(host, bob, nonce = 1)
         val pass = host.passesTo(bob).last()
-        host.say(bob, AdmitMessage.Goodbye)
+        host.sayGoodbye(bob)
         val back = admitted(host, dave, nonce = 2, grants = listOf(pass))
         host.room.leave()
         val signedFirst = signedOf(first.welcome)
@@ -51,7 +56,7 @@ class WelcomeV2Test {
         val firstTaken = verdict(first)
         val backTaken = verdict(back)
         assertAll(
-            { assertEquals(first.welcome.membership, signedFirst.membership, "over its membership") },
+            { assertEquals(1, signedFirst.admission.number, "the first admission of the room's run") },
             { assertNull(signedFirst.returnKind, "and no return kind, as it carries none") },
             { assertNull(signedFirst.previousPeerId, "nor a previous peer id") },
             { assertNotNull(first.welcome.grant, "rig: it carries a pass") },
@@ -60,23 +65,24 @@ class WelcomeV2Test {
             { assertEquals(bob.value, back.welcome.previousPeerId, "rig: naming the id that left") },
             { assertEquals(2.toByte(), signedBack.returnKind, "a return signs its kind") },
             { assertEquals(bob.value, signedBack.previousPeerId, "and the id that left") },
-            { assertEquals(back.welcome.membership, signedBack.membership, "and its own membership") },
-            { assertIs<KeyAdmission.WelcomeVerdict.Accepted>(firstTaken, "the joiner takes the admission") },
-            { assertIs<KeyAdmission.WelcomeVerdict.Accepted>(backTaken, "and the return") },
+            { assertEquals(2, signedBack.admission.number, "and is an admission of its own") },
+            { assertEquals(signedFirst.admission.run, signedBack.admission.run, "in the same run") },
+            { assertIs<StatementCheck.Passed<*>>(firstTaken, "the joiner takes the admission") },
+            { assertIs<StatementCheck.Passed<*>>(backTaken, "and the return") },
         )
     }
 
     /** Each field the signature covers, rewritten on the path, is refused; the controls are the `Welcome`s as sent. */
     @Test
-    fun rewrittenMembershipIsRefused() = runTest {
+    fun aRewrittenFieldIsRefused() = runTest {
         val host = rawHost(joiners = setOf(bob, dave))
         val sent = admitted(host, bob, nonce = 1)
         val pass = host.passesTo(bob).last()
-        host.say(bob, AdmitMessage.Goodbye)
+        host.sayGoodbye(bob)
         val back = admitted(host, dave, nonce = 2, grants = listOf(pass))
         host.room.leave()
-        val membership = refusal(sent, sent.welcome.copy(membership = "m-rewritten"))
-        val stripped = refusal(sent, sent.welcome.copy(membership = null))
+        val answers = refusal(sent, sent.welcome.copy(answers = ByteArray(AdmitMessage.Hello.JOINER_NONCE_SIZE) { 99 }))
+        val stripped = refusal(sent, sent.welcome.copy(answers = null))
         val returnKind = refusal(sent, sent.welcome.copy(returnKind = ReturnKind.Restored))
         val previous = refusal(back, back.welcome.copy(previousPeerId = "someone-else"))
         val unreturned = refusal(back, back.welcome.copy(returnKind = null, previousPeerId = null))
@@ -86,8 +92,8 @@ class WelcomeV2Test {
         val asSent = refusal(sent, sent.welcome)
         val backAsSent = refusal(back, back.welcome)
         assertAll(
-            { assertEquals("its membership is not the one it signs", membership) },
-            { assertEquals("its membership is not the one it signs", stripped, "nor stripped") },
+            { assertEquals("it answers another Hello than it signs", answers) },
+            { assertEquals("it answers another Hello than it signs", stripped, "nor stripped") },
             { assertEquals("its return kind is not the one it signs", returnKind, "an admission marked a restore") },
             { assertEquals("its previous peer id is not the one it signs", previous, "a return naming another id") },
             { assertEquals("its return kind is not the one it signs", unreturned, "a return stripped of its mark") },
@@ -120,7 +126,7 @@ class WelcomeV2Test {
     /**
      * A v12 joiner, which reads only a version-1 signed `Welcome`, is refused before it is challenged
      * (personas Task 10.1): this host signs no version-1 `Welcome`. The control is a current joiner,
-     * challenged and sent version 2.
+     * challenged and sent a signed one.
      */
     @Test
     fun aV12JoinerIsRefused() = runTest {
@@ -139,7 +145,7 @@ class WelcomeV2Test {
      * A downgrade on the path: the protocol version is not signed, so a rewritten Hello could once
      * draw a version-1 signed welcome. No host signs one now, and a current joiner cannot read one:
      * this one is signed by the challenge key over the exchange it answered, so only its version is
-     * wrong. The control is the joiner's own version-2 welcome.
+     * wrong. The control is the joiner's own welcome, as sent.
      */
     @Test
     fun aVersionOneWelcomeIsRefusedByACurrentJoiner() = runTest {
@@ -152,8 +158,8 @@ class WelcomeV2Test {
         val taken = refusal(current, current.welcome)
         assertAll(
             { assertTrue(signedByTheChallengeKey, "rig: the challenge key signed the version-1 layout") },
-            { assertEquals("its signed welcome does not decode", refused) },
-            { assertNull(taken, "control: version 2 is taken") },
+            { assertEquals("the welcome does not decode", refused) },
+            { assertNull(taken, "control: version 3 is taken") },
         )
     }
 
@@ -183,29 +189,29 @@ class WelcomeV2Test {
     private class VersionOne(val layout: ByteArray, val signature: ByteArray, val wire: ByteArray)
 
     /**
-     * The version-1 welcome a host before protocol 13 signed for the exchange [versionTwo] signs: the
-     * same header with version byte 1, the first seven of its eleven fields, and the same signer list
+     * The version-1 welcome a host before protocol 13 signed for the exchange [current] signs: the
+     * same header with version byte 1, the first seven of its fields, and the same signer list
      * carrying the host key's signature over that layout. Written from the layout's bytes
      * (`u16` tag length ‖ tag ‖ version ‖ `u16`-prefixed fields), since nothing signs one any more.
      */
-    private suspend fun versionOneOf(versionTwo: ByteArray): VersionOne {
-        fun u16(at: Int) = ((versionTwo[at].toInt() and 0xFF) shl 8) or (versionTwo[at + 1].toInt() and 0xFF)
+    private suspend fun versionOneOf(current: ByteArray): VersionOne {
+        fun u16(at: Int) = ((current[at].toInt() and 0xFF) shl 8) or (current[at + 1].toInt() and 0xFF)
         val versionAt = 2 + u16(0)
         fun endOfFields(count: Int) = (0 until count).fold(versionAt + 1) { at, _ -> at + 2 + u16(at) }
-        assertEquals(2, versionTwo[versionAt].toInt(), "rig: the version byte is where the layout puts it")
-        val layout = versionTwo.copyOfRange(0, versionAt) + byteArrayOf(1) + versionTwo.copyOfRange(versionAt + 1, endOfFields(7))
+        assertEquals(3, current[versionAt].toInt(), "rig: the version byte is where the layout puts it")
+        val layout = current.copyOfRange(0, versionAt) + byteArrayOf(1) + current.copyOfRange(versionAt + 1, endOfFields(7))
         val signature = fakeDeviceKey(HOST_DEVICE).sign(layout)
-        val signerList = versionTwo.copyOfRange(endOfFields(11), versionTwo.size)
+        val signerList = current.copyOfRange(endOfFields(16), current.size)
         return VersionOne(layout, signature, layout + signerList.copyOfRange(0, signerList.size - signature.size) + signature)
     }
 
-    private fun signedOf(welcome: AdmitMessage.Welcome): HostWelcome =
-        assertNotNull(welcome.hostWelcome?.let { HostWelcome.decode(it) }, "rig: the Welcome carries a signed welcome that decodes")
+    private fun signedOf(welcome: AdmitMessage.Welcome): HostWelcomeV3 =
+        assertNotNull(welcome.hostWelcome?.let { HostWelcomeV3.decode(it) }, "rig: the Welcome carries a signed welcome that decodes")
 
     /** Why the joiner of [heard] refuses [rewritten], or `null` when it takes it. */
     private suspend fun refusal(heard: Heard, rewritten: AdmitMessage.Welcome): String? =
-        (verdict(heard, rewritten) as? KeyAdmission.WelcomeVerdict.Refused)?.reason
+        (verdict(heard, rewritten) as? StatementCheck.Refused)?.reason
 
-    private suspend fun verdict(heard: Heard, welcome: AdmitMessage.Welcome = heard.welcome): KeyAdmission.WelcomeVerdict =
+    private suspend fun verdict(heard: Heard, welcome: AdmitMessage.Welcome = heard.welcome): StatementCheck<CheckedWelcome> =
         KeyAdmission.checkWelcome(welcome, heard.challenge, heard.joiner, joinerPersona = null, scheme)
 }

@@ -49,6 +49,7 @@ import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
+import us.tractat.kuilt.identity.MemberGoodbye
 
 /**
  * Admission requires a verified proof of the device key (#3211): `Hello → Challenge → Proof →
@@ -106,6 +107,10 @@ class KeyAdmissionTest {
         sentTo(peer).filterIsInstance<AdmitMessage.Challenge>().map { assertNotNull(Challenge.decode(it.statement)) }
 
     private fun FakeSeam.rejectsTo(peer: PeerId): List<AdmitMessage.Reject> = sentTo(peer).filterIsInstance<AdmitMessage.Reject>()
+
+    /** The `Goodbye` Bob signs after answering [answered], before any `Welcome` names his admission. */
+    private suspend fun goodbye(answered: Challenge): AdmitMessage.Goodbye =
+        AdmitMessage.Goodbye(MemberGoodbye.sign(bobKey, answered.roomId, answered.hostKey, answered.joinerNonce, null).wire)
 
     /** The proof [joiner] signs to answer [challenge], in its version, with any field overridden. */
     private suspend fun proof(
@@ -175,7 +180,7 @@ class KeyAdmissionTest {
         val captured = proof(first, joiner = bobKey)
         say(seam, bob, captured)
         assertEquals(setOf(bob), room.roster.value.map { it.id }.toSet(), "rig: attempt 1 admitted Bob")
-        say(seam, bob, AdmitMessage.Goodbye)
+        say(seam, bob, goodbye(first))
         assertTrue(room.roster.value.isEmpty(), "rig: Bob left")
 
         // Attempt 2: a new challenge, answered first with attempt 1's proof, then honestly.
@@ -360,7 +365,7 @@ class KeyAdmissionTest {
         val (seam, room) = hostRoom()
         say(seam, bob, hello("Bob", bobKey.id, nonce = 1))
         val challenge = seam.challengesTo(bob).single()
-        say(seam, bob, AdmitMessage.Goodbye)
+        say(seam, bob, goodbye(challenge))
         say(seam, bob, proof(challenge, joiner = bobKey))
 
         assertAll(
@@ -377,8 +382,8 @@ class KeyAdmissionTest {
         val verifying = CompletableDeferred<Unit>()
         val release = CompletableDeferred<Unit>()
         val scheme = FakeKeyScheme(Random(0)) { op ->
-            if (op is FakeKeyOperation.Verify) {
-                verifying.complete(Unit)
+            // The proof's alone: the Goodbye is signed too, and is checked while the proof waits.
+            if (op is FakeKeyOperation.Verify && verifying.complete(Unit)) {
                 release.await()
             }
         }
@@ -387,7 +392,7 @@ class KeyAdmissionTest {
         say(seam, bob, proof(seam.challengesTo(bob).single(), joiner = bobKey))
         assertTrue(verifying.isCompleted, "rig: the host is checking the proof")
 
-        say(seam, bob, AdmitMessage.Goodbye)
+        say(seam, bob, goodbye(seam.challengesTo(bob).single()))
         release.complete(Unit)
         runCurrent()
 
@@ -698,37 +703,41 @@ class KeyAdmissionTest {
         room.leave()
     }
 
+    /**
+     * A joiner's entry for its host is what the host's signed `Welcome` says of itself. An unsigned one
+     * under the host's peer id, as hosts sent before protocol 20, is ignored before the challenge, after it,
+     * and after the `Welcome`, whichever key it names (#4429).
+     */
     @Test
-    fun joinerAcceptsOnlyAHostIntroCarryingTheProvenKey() = runTest {
+    fun aHostEntryComesFromItsSignedWelcomeAlone() = runTest {
         val (seam, room, hello) = joinerRoom()
         val hostKey = fakeDeviceKey(204)
 
-        // Before any challenge: a Welcome from the host's peer id is not from a proven host.
-        say(seam, hostId, hostIntro(fakeDidKey(204)))
-        assertTrue(room.roster.value.isEmpty(), "an unproven sender's Welcome is ignored")
+        say(seam, hostId, unsignedHostEntry(fakeDidKey(204)))
+        assertTrue(room.roster.value.isEmpty(), "ignored before any challenge")
 
         say(seam, hostId, challengeFor(hello, hostKey))
         assertEquals(1, seam.proofsTo(hostId).size, "rig: the joiner answered the challenge")
+        say(seam, hostId, unsignedHostEntry(hostKey.id))
+        assertTrue(room.roster.value.isEmpty(), "ignored ahead of the host's Welcome: a challenge alone is anyone's to sign")
 
-        // A challenge alone is anyone's to sign, so an intro before the Welcome is ignored (#4429).
-        say(seam, hostId, hostIntro(hostKey.id))
-        assertTrue(room.roster.value.isEmpty(), "an intro ahead of the host's Welcome is ignored")
         val direct = AdmitMessage.Welcome(
             assignedPeerId = bob.value, displayName = "Bob", sessionId = bob.value, key = fakeDidKey(1),
-            roomId = ROOM.value, answers = hello.joinerNonce, membership = "membership-1",
-        ).signedBy(hostKey, ROOM.value, ByteArray(Challenge.NONCE_SIZE) { 7 })
+            roomId = ROOM.value, answers = hello.joinerNonce,
+        ).signedBy(hostKey, ROOM.value, ByteArray(Challenge.NONCE_SIZE) { 7 }, hostDisplayName = "The host")
         say(seam, hostId, direct)
+        val named = room.roster.value.map { it.key to it.identity.displayName }
+        say(seam, hostId, unsignedHostEntry(fakeDidKey(205)))
+        say(seam, hostId, unsignedHostEntry(hostKey.id))
 
-        // An intro naming another key than the exchange proved is ignored; the proven one is accepted.
-        say(seam, hostId, hostIntro(fakeDidKey(205)))
-        assertTrue(room.roster.value.isEmpty(), "an intro naming another key is ignored")
-        say(seam, hostId, hostIntro(hostKey.id))
-
-        assertEquals(listOf(hostKey.id), room.roster.value.map { it.key })
+        assertAll(
+            { assertEquals(listOf(hostKey.id to "The host"), named, "the host is the one its Welcome names") },
+            { assertEquals(named, room.roster.value.map { it.key to it.identity.displayName }, "and stays so") },
+        )
         room.leave()
     }
 
-    private fun hostIntro(key: DidKey) = AdmitMessage.Welcome(
+    private fun unsignedHostEntry(key: DidKey) = AdmitMessage.Welcome(
         assignedPeerId = hostId.value,
         displayName = "Host",
         sessionId = hostId.value,

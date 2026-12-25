@@ -42,7 +42,7 @@ The design is [`host-statements.md`](../../../architecture/host-statements.md).
 | `noNoticeNumbers` | `NoStaleNotice` VIOLATED | an old `Paused` counts after the `Unpaused` |
 | `noRun` | `NoGhost`, `NoFalseLeave`, `NoStaleNotice` VIOLATED | after a restart the numbers begin again, and the old run's statements fit the new one's |
 | `noHold` | `NoReturn` VIOLATED under attack, `AtRest` holds | a `Farewell` that overtakes the `Welcome` is forgotten, and the entry is then taken off its list. An honest host never causes this |
-| `noResend` | `AtRest` VIOLATED | today's gap, with no attacker: a newcomer shows a paused member as connected |
+| `noResend` | `AtRest` VIOLATED | protocol 19's gap, with no attacker: a newcomer shows a paused member as connected |
 | `design`, the `Never…` rows | VIOLATED, as wanted | controls: a member back under its old peer id, an entry off the list, an ended pause and a new run are all reached |
 
 Scopes are two or three admissions, up to two pauses or unpauses of each, two Hellos and at most two
@@ -71,7 +71,7 @@ runs it. A `VIOLATED` run leaves its trace in the log under `OUT`.
   goes on listing the departed until its next `Welcome`. No signature changes that.
 - **A pause's deadline.** A refined deadline is one more numbered notice, so it is ordered as any other.
 - **Clocks, budgets and a signer that fails.** A statement the host could not sign is one never sent.
-- **The overflow of the held statements,** which costs a new Hello ([the design](../../../architecture/host-statements.md#future)).
+- **The overflow of the held statements,** which costs a new Hello ([the design](../../../architecture/host-statements.md#how-a-member-judges)).
 - **What the member itself says to the host.** The model's host says only true things. A forged or late
   `Goodbye` would make it say a false one, and `host-statements.pv` covers both (N7).
 - **That a member was replaced,** in a notice or a refusal. A replaced admission never comes back, so that

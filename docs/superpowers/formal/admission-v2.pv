@@ -45,6 +45,7 @@
     WELCOME_SIGNED, default false; true is a proposed fix.
   - What a signed Welcome covers beside the exchange (spec § A9, 5.5): the membership id and the
     pass ride beside it, and HostWelcome version 2 signs the membership and the pass's digest.
+    Version 3 (protocol 20) signs the admission's run and number in the membership's place.
     WELCOME_SIGNS_MEMBERSHIP and WELCOME_SIGNS_GRANT, default true; they act only under
     WELCOME_SIGNED. The return kind and previous peer id are signed the same way and add nothing a
     third field would show, so they are left out.

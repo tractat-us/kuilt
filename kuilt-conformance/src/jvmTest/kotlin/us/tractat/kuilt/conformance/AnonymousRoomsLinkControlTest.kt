@@ -1,9 +1,12 @@
 package us.tractat.kuilt.conformance
 
 import kotlinx.coroutines.test.TestScope
+import us.tractat.kuilt.session.admit.AdmitMessage
+import us.tractat.kuilt.test.assertAll
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
 
 /**
@@ -20,8 +23,8 @@ import kotlin.test.assertTrue
  * B's subtraction leaves a real link visible.
  *
  * [honestHubIsUnlinked] runs the row on the hub with nothing planted, so the hub control's red is the
- * link id and not something of the hub's own. [chanceMatchIsSubtractedWhenWorldBDrawsAlike] is the
- * other direction: a match that only chance made must not red the row.
+ * link id and not something of the hub's own. [bothWorldsDrawAlikeOnOneSeed] is
+ * why a match that only chance made does not red the row.
  *
  * `jvmTest` for [TwoPersonaLinkControlTest]'s reason: [assertFailsWith] over a `TestResult` that is a
  * `Promise` on wasm would pass on a body that had not run.
@@ -46,33 +49,43 @@ class AnonymousRoomsLinkControlTest {
     }
 
     /**
-     * A chance match between two random draws in world A, such as the last byte of the observer's two
-     * membership ids beside a constant run, is subtracted when world B draws the same bytes (#4324).
+     * A chance match between two random draws in world A is subtracted because world B draws the same bytes
+     * (#4324). Room one holds the same three devices in both worlds, so on one seed its transcripts are the
+     * same bytes, frame for frame. In room two only the player differs, so the host's challenge to the
+     * observer, which comes first, is the same bytes too: it carries a nonce each of them drew.
      *
-     * The first seed under [CHANCE_SEED_LIMIT] whose world B draws from another seed reds the row:
-     * that is a seed with a chance match. The same run again must red naming the same values, which
-     * only a seeded draw does: a rig whose rooms ignore the seed and draw from the CSPRNG also reds by
-     * chance about once in 250 seeds, but never twice alike. On that seed, with both worlds drawing
-     * alike, the row must pass. Found rather than fixed, so a change to how many bytes a room draws
-     * moves the seed rather than silently leaving this with no match to subtract.
+     * The control draws world B from another seed, and both differ: the rooms draw from the seed and not
+     * from the CSPRNG, which would make the first half fail as well.
+     *
+     * Until protocol 20 this searched for a seed whose worlds reddened by chance, about 1 in 220: the last
+     * byte of a random membership id beside a run of constant bytes. That id is gone, and no layout now puts
+     * a run that short between two draws, so there is no such seed to find.
      */
     @Test
-    fun chanceMatchIsSubtractedWhenWorldBDrawsAlike() {
-        fun linkingValuesWhenUnlike(seed: Int): String? =
-            try {
-                suiteOver(AnonymousLink.None, AnonymousFabric.InMemory, seed, worldBSeed = seed + UNLIKE_OFFSET) {}
-                    .anonymousRoomsAreUnlinkableByCoPlayers()
-                null
-            } catch (failure: AssertionError) {
-                val message = failure.message.orEmpty()
-                // The values alone: the counts before them may move with what the rooms drew elsewhere.
-                message.substringAfter('\n', "").takeIf { message.startsWith("anonymous rooms are linkable by co-players") }
-            }
-        val (seed, values) = (0 until CHANCE_SEED_LIMIT).firstNotNullOfOrNull { seed -> linkingValuesWhenUnlike(seed)?.let { seed to it } }
-            ?: error("rig: no seed under $CHANCE_SEED_LIMIT gave world A a chance match when world B drew otherwise")
-        assertEquals(values, linkingValuesWhenUnlike(seed), "rig: seed $seed's chance match recurs, so the rooms draw from the seed")
-        suiteOver(AnonymousLink.None, AnonymousFabric.InMemory, seed, worldBSeed = seed) {}.anonymousRoomsAreUnlinkableByCoPlayers()
+    fun bothWorldsDrawAlikeOnOneSeed() {
+        val alike = played(worldBSeed = 0)
+        val unlike = played(worldBSeed = 1)
+        assertAll(
+            { assertTrue(alike.first.roomOne.isNotEmpty(), "rig: room one was recorded: ${alike.first}") },
+            { assertEquals(alike.first.roomOne.hex(), alike.second.roomOne.hex(), "room one is the same bytes in both worlds") },
+            { assertEquals(alike.first.firstChallenge(), alike.second.firstChallenge(), "room two's draws before its player are the same") },
+            { assertNotEquals(unlike.first.roomOne.hex(), unlike.second.roomOne.hex(), "control: another seed, other bytes in room one") },
+            { assertNotEquals(unlike.first.firstChallenge(), unlike.second.firstChallenge(), "control: and in room two") },
+        )
     }
+
+    /** What the co-players of world A and of world B received, with world B drawing from [worldBSeed]. */
+    private fun played(worldBSeed: Int): Pair<RoomTranscripts, RoomTranscripts> {
+        var built: ReferenceAnonymousRoomsRig? = null
+        suiteOver(AnonymousLink.None, AnonymousFabric.InMemory, seed = 0, worldBSeed = worldBSeed) { built = it }.anonymousRoomsAreUnlinkableByCoPlayers()
+        val rig = checkNotNull(built) { "rig: the row built no rig" }
+        return rig.transcriptsOf(AnonymousWorld.OneDevice) to rig.transcriptsOf(AnonymousWorld.TwoDevices)
+    }
+
+    private fun List<ByteArray>.hex(): List<String> = map { it.toHexString() }
+
+    private fun RoomTranscripts.firstChallenge(): String =
+        roomTwo.first { AdmitMessage.decode(it) is AdmitMessage.Challenge }.toHexString()
 
     private fun suiteOver(
         link: AnonymousLink,
@@ -114,9 +127,5 @@ class AnonymousRoomsLinkControlTest {
     private companion object {
         const val PLAYER_DEVICE = 402
         const val WINDOW = 8
-
-        /** About 1 seed in 220 gives a chance match (#4324), so the search ends long before this. */
-        const val CHANCE_SEED_LIMIT = 2000
-        const val UNLIKE_OFFSET = 1_000_000
     }
 }

@@ -2,6 +2,7 @@
 
 package us.tractat.kuilt.session
 
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -127,7 +128,7 @@ class PausedFanOutOrderConcurrencyTest {
      * this `Unpaused` would then release, on every bystander, a member the host holds `Partitioned`.
      *
      * **What this arm pins, and what it cannot.** That gap runs from the end of `settleSeat`'s section
-     * to `fanOutToOtherMembers`, on the same thread, with no consumer code in it, so nothing outside
+     * to `enqueueFanOut`, on the same thread, with no consumer code in it, so nothing outside
      * the room can park a thread there and no test can force the inverted wire order without a
      * production hook. What a test can see is the section itself: the restore announces `Resumed`
      * under the lock, so parking that announcement holds the restoring thread INSIDE its section. The
@@ -260,18 +261,22 @@ class PausedFanOutOrderConcurrencyTest {
             }
         }
 
+        /** The challenge each peer answered last, which its `Goodbye` answers to. */
+        private val answered = ConcurrentHashMap<PeerId, AdmitMessage.Challenge>()
+
         /** One admission exchange for [peer]: its Hello, the host's challenge, and the Proof answering it. */
         suspend fun exchange(peer: PeerId) {
             val (device, key) = credentialsOf(peer)
             val hello = currentHello(peer.value, sessionId = peer.value, key = key)
             inbound.send(Swatch(AdmitMessage.encode(hello), sender = peer))
             val challenge = challenges.getValue(peer).receive()
+            answered[peer] = challenge
             inbound.send(Swatch(AdmitMessage.encode(handProof(challenge, HOST, device)), sender = peer))
         }
 
         suspend fun awaitPausedOnTheBystandersWire(stage: StageTracker) {
             stage.at("member's Paused reaches the bystander", ::snapshot)
-            bystanderFrames.first { frames -> frames.any { it is AdmitMessage.Paused && it.peerId == MEMBER.value } }
+            bystanderFrames.first { frames -> frames.any { it.saysAway(MEMBER) } }
         }
 
         /** The restore arm's verdict: see [aRestoredSeatsUnpausedIsEnqueuedInTheSectionThatRestoredIt]. */
@@ -280,7 +285,7 @@ class PausedFanOutOrderConcurrencyTest {
             parked.await()
             stage.at("member's Unpaused reaches the bystander while parked", ::snapshot)
             val whileParked = withTimeoutOrNull(PARKED_GRACE) {
-                bystanderFrames.first { frames -> frames.any { it is AdmitMessage.Unpaused && it.peerId == MEMBER.value } }
+                bystanderFrames.first { frames -> frames.any { it.saysBack(MEMBER) } }
             } != null
             release.countDown()
             stage.at("latecomer's Welcome reaches the bystander (lane drained)", ::snapshot)
@@ -313,7 +318,7 @@ class PausedFanOutOrderConcurrencyTest {
                 {
                     assertEquals(
                         1,
-                        naming.count { it is AdmitMessage.Unpaused },
+                        naming.count { it.saysBack() },
                         "rig: the restore must send the bystander exactly one Unpaused — frames naming the member: $naming",
                     )
                 },
@@ -340,9 +345,9 @@ class PausedFanOutOrderConcurrencyTest {
             // pause it again. Dropped before the Goodbye, so the room's watcher of the route set has
             // long seen the drop when the readmission's Hello opens a challenge it would forget.
             peers.value = setOf(HOST)
-            inbound.send(Swatch(AdmitMessage.encode(AdmitMessage.Goodbye), sender = MEMBER))
+            inbound.send(Swatch(AdmitMessage.encode(handGoodbye(answered.getValue(MEMBER), credentialsOf(MEMBER).first)), sender = MEMBER))
             stage.at("member's Farewell reaches the bystander", ::snapshot)
-            bystanderFrames.first { frames -> frames.any { it is AdmitMessage.Farewell && it.peerId == MEMBER.value } }
+            bystanderFrames.first { frames -> frames.any { it.saysGone(MEMBER) } }
             val welcomesBefore = bystanderFrames.value.count { it.isWelcomeOf(MEMBER) }
             stage.at("member's second Welcome reaches the bystander", ::snapshot)
             admit(MEMBER) { bystanderFrames.value.count { it.isWelcomeOf(MEMBER) } > welcomesBefore }
@@ -374,7 +379,7 @@ class PausedFanOutOrderConcurrencyTest {
                 },
                 {
                     assertTrue(
-                        naming.count { it is AdmitMessage.Paused } >= 1,
+                        naming.count { it.saysAway() } >= 1,
                         "rig: the bystander must have been sent a Paused for the member at all — " +
                             "frames naming it: $naming",
                     )
@@ -488,9 +493,7 @@ class PausedFanOutOrderConcurrencyTest {
 
         fun AdmitMessage.names(peer: PeerId) = when (this) {
             is AdmitMessage.Welcome -> assignedPeerId == peer.value
-            is AdmitMessage.Paused -> peerId == peer.value
-            is AdmitMessage.Unpaused -> peerId == peer.value
-            is AdmitMessage.Farewell -> peerId == peer.value
+            is AdmitMessage.Notice -> said()?.peerId == peer.value
             else -> false
         }
     }

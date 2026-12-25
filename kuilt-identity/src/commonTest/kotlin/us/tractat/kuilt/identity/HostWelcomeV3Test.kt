@@ -132,6 +132,21 @@ class HostWelcomeV3Test {
         )
     }
 
+    /**
+     * The signer list is a persona statement's, whose readers throw on a signature kind or key tag this build
+     * cannot read. A statement arrives from the network, so decode must answer `null` for both, never throw.
+     */
+    @Test
+    fun aSignerThisBuildCannotReadDoesNotDecode() {
+        fun decodes(signers: String) = HostWelcomeV3.decode((FULL + signers).hexToByteArray()) != null
+        val lead = GENERATOR_COMPRESSED_HEX.take(2)
+        assertAll(
+            { assertTrue(decodes(SOLE_SIGNER_HEX), "control: the signer as it was") },
+            { assertTrue(!decodes(SOLE_SIGNER_HEX.swap(GENERATOR_COMPRESSED_HEX + "01", GENERATOR_COMPRESSED_HEX + "09")), "signature kind 0x09") },
+            { assertTrue(!decodes(SOLE_SIGNER_HEX.swap("0001" + lead, "0001" + "05")), "a signer led by 0x05") },
+        )
+    }
+
     /** What [HostWelcomeV3.sign] refuses, each beside the nearest thing it signs. */
     @Test
     fun aListThatContradictsItselfIsNotSigned() = runTest {

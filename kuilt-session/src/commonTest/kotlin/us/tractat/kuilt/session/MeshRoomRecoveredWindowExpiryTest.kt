@@ -38,13 +38,13 @@ import kotlin.time.Instant
  * stayed armed for a member that had already come back, because nothing on the recovery path closed
  * it: [SeamRoom]'s `markRecovered` told the controller nothing, and no production code called
  * [us.tractat.kuilt.session.partition.JoinerReconnectController.expire]. When that stale timer
- * fired, `runReconnectEventLoop`'s `WindowExpired` arm ran `propagateFarewell(peerId, expired =
+ * fired, `runReconnectEventLoop`'s `WindowExpired` arm ran `tellOthers(peerId, expired =
  * true)` **before** any liveness check. The host's own eviction backstop then correctly declined —
  * the member is [Liveness.Connected] again — but the `Farewell` had already been enqueued on every
- * *other* member's admit lane, and `handleFarewell` removes a peer with no liveness check and no
+ * *other* member's admit lane, and `SeamRoom.act` removes a peer with no liveness check and no
  * re-admit path.
  *
- * The subject of the fan-out is excluded from it ([SeamRoom]'s `fanOutToOtherMembers` filters
+ * The subject of the fan-out is excluded from it ([SeamRoom]'s `enqueueFanOut` filters
  * `it != subject`), so the recovered member was never told. In a room of three that is a permanent
  * three-way split: the host holds the member `Connected`, the survivor has evicted it, and the
  * member believes it is still seated.
@@ -159,7 +159,7 @@ class MeshRoomRecoveredWindowExpiryTest {
      *   - host and survivor must agree … expected:<[peer-1, peer-2, peer-3]> but was:<[peer-1, peer-3]>
      * ```
      *
-     * Note the third line of the final roster: after the survivor evicts it, `handleFarewell`'s
+     * Note the third line of the final roster: after the survivor evicts it, `detachMember`'s
      * `stopDetector` means the survivor stops answering the recovered member's pings, so the member
      * declares the *survivor* partitioned at t=2600. The split does not heal — it spreads. That
      * half is asserted here as its own arm — see the `Liveness.Connected` assertion below, which the
@@ -246,7 +246,7 @@ class MeshRoomRecoveredWindowExpiryTest {
                 },
                 {
                     // The SPREADING half, and the one arm `holds` above structurally cannot see.
-                    // `handleFarewell` calls `stopDetector(departed)`, so a survivor that evicted
+                    // `detachMember` calls `stopDetector(departed)`, so a survivor that evicted
                     // the recovered member stops answering its pings and the member declares the
                     // *survivor* partitioned one timeout later — while still holding it in the
                     // roster. Membership stays intact on this edge and only the liveness moves, so
@@ -256,7 +256,7 @@ class MeshRoomRecoveredWindowExpiryTest {
                         Liveness.Connected,
                         mesh.dropped.roster.value.firstOrNull { it.id == survivorId }?.liveness,
                         "the recovered member must not go on to declare the survivor partitioned; " +
-                            "handleFarewell's stopDetector is what spreads the split — " +
+                            "detachMember's stopDetector is what spreads the split — " +
                             "${mesh.dropped.rosterLine("dropped")}",
                     )
                 },
@@ -296,14 +296,12 @@ class MeshRoomRecoveredWindowExpiryTest {
      * (1 s) injected reconnect-controller window. Inside the advance the survivor's own
      * [us.tractat.kuilt.liveness.PartitionEvent.PeerLost] is structurally unreachable — and it is a
      * joiner, so it has no controller and no host-side eviction backstop either.
-     * A joiner has exactly one remaining way to reach `Left(PartitionExpired)`: `handleFarewell` on
-     * a host-sent `Farewell(expired = true)`.
+     * A joiner has exactly one remaining way to reach `Left(PartitionExpired)`: `SeamRoom.act` on
+     * a host-signed expired notice.
      *
-     * The host's own eviction is not that producer either — `handlePeerLost` does not fan a
-     * `Farewell` out at all, and `handleWindowExpired`'s eviction declines here because the
-     * member is [Liveness.Connected]. On the host the **only** producer of
-     * `Farewell(expired = true)` is `handleWindowExpired`, off `runReconnectEventLoop`'s
-     * `WindowExpired` arm.
+     * On the host an expired notice has two producers: its detector's `PeerLost`, which cannot fire here
+     * because the member is [Liveness.Connected] and beating, and `handleWindowExpired`, off
+     * `runReconnectEventLoop`'s `WindowExpired` arm.
      *
      * This test is therefore the positive control for the mechanism *and* the refutation of rival
      * explanations 1 and 3 in #2556: it asserts the survivor still holds the member one tick

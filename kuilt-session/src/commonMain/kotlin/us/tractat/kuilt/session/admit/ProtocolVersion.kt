@@ -13,7 +13,7 @@ package us.tractat.kuilt.session.admit
  *
  * Each section below describes its version as it was when that version was [CURRENT]. A line there
  * saying an older joiner "is still admitted", or that something holds "until version 1 is dropped",
- * was true of its own time; since version 18 no older joiner is.
+ * was true of its own time; since version 20 no older joiner is.
  *
  * ## Version 2 — the star relay (#1994), and why `null` is no longer tolerated
  *
@@ -52,7 +52,7 @@ package us.tractat.kuilt.session.admit
  *
  * Version 6 lets a proven key under a new peer id take over that key's **partitioned** seat: the old
  * member leaves with [us.tractat.kuilt.session.LeaveReason.Superseded], and every other member is
- * sent a [AdmitMessage.Farewell] whose `supersededBy` names the new id, ahead of its roster Welcome.
+ * sent a `Farewell` whose `supersededBy` names the new id, ahead of its roster Welcome.
  * The superseded member is sent the same Farewell and ends its room rather than saying Hello again.
  * A v5 member would read that Farewell as a clean leave and, if superseded, reconnect, so the gate
  * refuses it.
@@ -287,7 +287,7 @@ package us.tractat.kuilt.session.admit
  * made. Rewriting a direct `Welcome`'s `assignedPeerId` turned it into one, too.
  *
  * Now the host signs each member's entry once, when it seats the member, with the key that signs its
- * challenges ([AdmitMessage.Welcome.rosterEntry], a `us.tractat.kuilt.identity.HostRosterEntry`), over
+ * challenges ([AdmitMessage.Welcome.rosterEntry], version 1 of a signed roster entry), over
  * the room, its own key, and everything a member writes into the entry: the peer id, the key, the
  * persona, the display name, session id and device id, and the returning mark with its previous peer
  * id. Every `Welcome` naming that member after it carries the same entry. A member refuses a
@@ -299,7 +299,7 @@ package us.tractat.kuilt.session.admit
  *
  * The entry names no time. An entry signed while a member was seated can be shown again after it has
  * left, and what that replay adds is a member the host really seated in this room, as it really was
- * (#4425). The key and room id entries are checked against are the ones the member's first direct
+ * (#4425), until version 20. The key and room id entries are checked against are the ones the member's first direct
  * `Welcome` proved, for the life of its room: at a re-Hello it answers no challenge naming another
  * (#4427). That is the member's own check, not a change to the wire, so it took no version.
  *
@@ -321,6 +321,25 @@ package us.tractat.kuilt.session.admit
  * the persona or device it is. As at every bump, a v18 host refuses a Hello declaring 19 with
  * [RejectCode.ProtocolMismatch], so a host upgrades first.
  *
+ * ## Version 20 — what a host says is signed, and numbered (#4425, #4426)
+ *
+ * A host tells its members who left, whose phone went quiet and who came back. Until 20 nothing signed
+ * that: anyone who could write the host's peer id on a frame could drop a member from every roster, or show
+ * it as away. A roster entry was signed, but an old one could be shown again after its member had left. And
+ * anyone could say `Goodbye` in another's name.
+ *
+ * Now the host numbers each admission in its run, and each thing it says about one, and signs both. One
+ * frame, [AdmitMessage.Notice], replaces `Farewell`, `Paused` and `Unpaused`. The direct `Welcome` signs who
+ * is in the room, so a member that was away drops whoever left meanwhile; the host's intro and
+ * `Welcome.membership`, which did that work, are gone. A [RejectCode.Superseded] refusal carries the signed
+ * notice of who has the seat, and a member signs its [AdmitMessage.Goodbye]. The rules are
+ * `docs/architecture/host-statements.md`.
+ *
+ * Every one of those is a frame an older build does not read, or reads as unsigned, so [MIN_SUPPORTED] moves
+ * up to [CURRENT]: a v19 joiner is refused [RejectCode.ProtocolMismatch] before it is challenged, and a v19
+ * host refuses a v20 joiner the same way. No v20 member reads the entry or the `Welcome` a v19 host signed,
+ * though its key and room be the same, so an upgraded host's old statements bring nobody back.
+ *
  * Every later change to what a joiner must send to be admitted, or must read to be admitted on the
  * terms its host meant, bumps this line again.
  *
@@ -332,13 +351,13 @@ package us.tractat.kuilt.session.admit
  */
 public object ProtocolVersion {
     /** The protocol version this build stamps into every [AdmitMessage.Hello] it sends. */
-    public const val CURRENT: Int = 19
+    public const val CURRENT: Int = 20
 
     /** Oldest declared version this build will admit. */
-    public const val MIN_SUPPORTED: Int = 18
+    public const val MIN_SUPPORTED: Int = 20
 
     /** Newest declared version this build will admit. */
-    public const val MAX_SUPPORTED: Int = 19
+    public const val MAX_SUPPORTED: Int = 20
 
     /**
      * Whether a joiner's declared [version] is one this host can admit.

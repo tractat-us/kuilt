@@ -142,7 +142,7 @@ pre-adopt — parallel to `AdmitMessage`, distinct prefix so the two never colli
 **Member (`awaitRoom`)**
 1. Await `Freeze(hostId, roster, epoch)` where `hostId == host.value` **and** `self ∈ roster`
    (host-authoritative gate — drop a `Freeze` from anyone who isn't this peer's elected host, the
-   same gate `Farewell` already applies in `SeamRoom`).
+   same gate `SeamRoom` applies to a notice).
    The gate is re-run whenever the host's round, the roster or a peer's priority changes, so a
    `Freeze` that overtook its host's `Priority` frame is taken as soon as that priority lands.
    The member reads each host's newest round frame from a per-sender latch rather than from the

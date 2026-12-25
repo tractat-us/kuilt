@@ -24,6 +24,9 @@ import us.tractat.kuilt.identity.DeviceKey
 import us.tractat.kuilt.identity.DeviceKeyStore
 import us.tractat.kuilt.identity.DidKey
 import us.tractat.kuilt.identity.Grant
+import us.tractat.kuilt.identity.HostMemberNotice
+import us.tractat.kuilt.identity.HostMemberNotice.News
+import us.tractat.kuilt.identity.MemberGoodbye
 import us.tractat.kuilt.identity.RevocationList
 import us.tractat.kuilt.identity.test.fakeDidKey
 import us.tractat.kuilt.identity.test.fakeKeyStore
@@ -222,15 +225,14 @@ internal fun MembershipEvent.describe(): String = when (this) {
 internal fun List<AdmitMessage>.welcomesFor(peer: PeerId): List<AdmitMessage.Welcome> =
     filterIsInstance<AdmitMessage.Welcome>().filter { it.assignedPeerId == peer.value }
 
-internal fun List<AdmitMessage>.farewellsFor(peer: PeerId): List<AdmitMessage.Farewell> =
-    filterIsInstance<AdmitMessage.Farewell>().filter { it.peerId == peer.value }
+/** What these frames say of [peer]'s seat ending, in order. */
+internal fun List<AdmitMessage>.departuresOf(peer: PeerId): List<News> =
+    mapNotNull { it.said() }.filter { it.peerId == peer.value && it.isDeparture }.map { it.news }
 
 /** Whether this frame tells its recipient anything about [peer]'s membership. */
 internal fun AdmitMessage.names(peer: PeerId): Boolean = when (this) {
     is AdmitMessage.Welcome -> assignedPeerId == peer.value
-    is AdmitMessage.Farewell -> peerId == peer.value
-    is AdmitMessage.Paused -> peerId == peer.value
-    is AdmitMessage.Unpaused -> peerId == peer.value
+    is AdmitMessage.Notice -> said()?.peerId == peer.value
     else -> false
 }
 
@@ -250,10 +252,27 @@ internal class RawHost(
     val events: EventLog,
     val hostKey: DidKey,
 ) {
+    /** The challenge each joiner last signed an answer to, and the device it signed with. */
+    private val answered = mutableMapOf<PeerId, Pair<Challenge, DeviceKey>>()
+
     suspend fun say(from: PeerId, message: AdmitMessage) {
         seam.deliver(from, AdmitMessage.encode(message))
         test.testScheduler.runCurrent()
     }
+
+    /** The joiner at [from] answers [challenge] with a proof [device] signs, for a test that builds its own. */
+    fun answering(from: PeerId, challenge: Challenge, device: DeviceKey) {
+        answered[from] = challenge to device
+    }
+
+    /** The `Goodbye` the joiner at [from] signs once it has answered a challenge, as a real one does on its way out. */
+    suspend fun goodbyeOf(from: PeerId): AdmitMessage.Goodbye {
+        val (challenge, device) = checkNotNull(answered[from]) { "${from.value} has answered no challenge, so it has no host to say Goodbye to" }
+        val seat = sentTo(from).welcomesFor(from).lastOrNull { it.answers.contentEquals(challenge.joinerNonce) }?.seat
+        return AdmitMessage.Goodbye(MemberGoodbye.sign(device, challenge.roomId, challenge.hostKey, challenge.joinerNonce, seat).wire)
+    }
+
+    suspend fun sayGoodbye(from: PeerId) = say(from, goodbyeOf(from))
 
     /** Every admit frame the room sent to [peer], decoded, in order. */
     fun sentTo(peer: PeerId): List<AdmitMessage> =
@@ -265,14 +284,14 @@ internal class RawHost(
     fun rejectsTo(peer: PeerId): List<AdmitMessage.Reject> = sentTo(peer).filterIsInstance<AdmitMessage.Reject>()
 
     /**
-     * The roster a joiner at [peer] would hold from what the host sent it: every `Welcome` adds the
-     * member it names, every `Farewell` removes one. A star bystander has no other source, so a
+     * The roster a joiner at [peer] would hold from what the host sent it: its own `Welcome` seats it
+     * beside the host, every other adds the member it names, and every notice that one's seat ended removes it. A star bystander has no other source, so a
      * member still here after its seat is gone is a ghost on that bystander (#1557).
      */
     fun rosterHeardBy(peer: PeerId): Set<PeerId> = sentTo(peer).fold(emptySet()) { roster, message ->
         when (message) {
-            is AdmitMessage.Welcome -> roster + PeerId(message.assignedPeerId)
-            is AdmitMessage.Farewell -> roster - PeerId(message.peerId)
+            is AdmitMessage.Welcome -> (roster + PeerId(message.assignedPeerId)).let { if (message.assignedPeerId == peer.value) it + KEY_SEAT_HOST else it }
+            is AdmitMessage.Notice -> message.said()?.takeIf { it.isDeparture }?.let { roster - PeerId(it.peerId) } ?: roster
             else -> roster
         }
     }
@@ -295,10 +314,10 @@ internal class RawHost(
      * The proof [device] signs, as fabric sender [from], to answer [challenge], presenting [grants]: in
      * the challenge's own version, as a joiner admitted as its device (personas Task 5.2).
      */
-    suspend fun proof(challenge: Challenge, device: DeviceKey, from: PeerId, grants: List<Grant> = emptyList()): AdmitMessage.Proof = AdmitMessage.Proof(
-        signAnswer(challenge, device, KEY_SEAT_HOST, deviceId = null).wire,
-        grants.map { it.wire },
-    )
+    suspend fun proof(challenge: Challenge, device: DeviceKey, from: PeerId, grants: List<Grant> = emptyList()): AdmitMessage.Proof {
+        answering(from, challenge, device)
+        return AdmitMessage.Proof(signAnswer(challenge, device, KEY_SEAT_HOST, deviceId = null).wire, grants.map { it.wire })
+    }
 
     /**
      * One whole exchange from fabric sender [from] proving [device]: Hello, then the proof answering
@@ -425,6 +444,12 @@ internal class Switchboard(private val cast: Set<PeerId>) {
         var fired = 0
     }
 
+    /** What each frame says when it arrives, for somebody on the path who can change it. [sent] keeps what was sent. */
+    var rewrite: (Frame) -> AdmitMessage = { it.message }
+
+    /** The frames that are lost on the way: [sent] and never [delivered]. */
+    var swallow: (Frame) -> Boolean = { false }
+
     /** A fresh end for [id], replacing any end it had: a rebuilt process on the same fabric id. */
     fun plug(id: PeerId): Seam {
         require(id in cast) { "${id.value} is not in the cast" }
@@ -480,8 +505,12 @@ internal class Switchboard(private val cast: Set<PeerId>) {
         }
         if ((from to to) in muted) return
         val end = ends[to] ?: return
-        end.deliver(from, payload)
-        if (decoded != null) deliveredLog += Frame(from, to, decoded)
+        if (decoded == null) return end.deliver(from, payload)
+        val frame = Frame(from, to, decoded)
+        if (swallow(frame)) return
+        val arrives = rewrite(frame)
+        end.deliver(from, if (arrives === decoded) payload else AdmitMessage.encode(arrives))
+        deliveredLog += Frame(from, to, arrives)
     }
 
     private inner class Wire(private val fake: FakeSeam) : Seam by fake {
@@ -512,6 +541,7 @@ internal suspend fun TestScope.boardRoom(
     name: String = id.value,
     admission: HostAdmission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), fakePersonaCache()),
     actAs: ActAs = ActAs.Device,
+    heartbeat: HeartbeatConfig = KEY_SEAT_HEARTBEAT,
 ): Room = SeamRoomFactory(
     loom = InMemoryLoom(),
     scope = scope,
@@ -519,7 +549,7 @@ internal suspend fun TestScope.boardRoom(
     deviceKeyStore = store,
     actAs = { actAs },
     deviceId = { "test-device" },
-    heartbeatConfig = KEY_SEAT_HEARTBEAT,
+    heartbeatConfig = heartbeat,
     admitTimeout = KEY_SEAT_ADMIT_TIMEOUT,
     reconnectControllerFactory = hold?.factory,
 ).adopt(

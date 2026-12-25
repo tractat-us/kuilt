@@ -113,6 +113,6 @@ class FanOutSendBudgetTest {
 
     private fun RelayStar.farewellsToB(): List<String> = wireFramesTo(joinerBId)
         .mapNotNull { AdmitMessage.decode(it) }
-        .filterIsInstance<AdmitMessage.Farewell>()
-        .map { it.peerId }
+        .filter { it.saysGone() }
+        .mapNotNull { it.said()?.peerId }
 }

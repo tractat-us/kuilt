@@ -96,7 +96,7 @@ class ResumeRefusalReportingTest {
         suspend fun admit(hello: AdmitMessage.Hello) {
             challenge(hello)
             fromHost(
-                AdmitMessage.Welcome(joinerId.value, "Joiner", "s", fakeDidKey(1), roomId = roomId.value, answers = hello.joinerNonce, membership = "membership-1")
+                AdmitMessage.Welcome(joinerId.value, "Joiner", "s", fakeDidKey(1), roomId = roomId.value, answers = hello.joinerNonce)
                     .signedBy(fakeDeviceKey(0), roomId.value, ByteArray(Challenge.NONCE_SIZE) { 3 }),
             )
             fromHost(AdmitMessage.Welcome(hostId.value, "Host", hostId.value, fakeDeviceKey(0).id))

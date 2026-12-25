@@ -48,6 +48,8 @@ internal class HostStatementJudge(private val self: PeerId) {
 
         /** Between a `Hello` and the `Welcome` that answers it. */
         class Waiting(val nonce: ByteArray) : Phase {
+            /** The rooms and keys of the challenges answered for this `Hello`: who may turn out to be the host. */
+            val candidates = HashSet<Pair<String, DidKey>>()
             val held = ArrayList<HostSaid>()
             var heldBytes = 0
         }
@@ -62,6 +64,9 @@ internal class HostStatementJudge(private val self: PeerId) {
     private var phase: Phase = Phase.Silent
     private var home: Home? = null
     private val roster = LinkedHashMap<String, Row>()
+
+    /** This member's own admission, once a `Welcome` has named it. */
+    val seat: AdmissionId? get() = home?.own
 
     /** The highest admission counted (*high*). Everyone at or below it has been told of, or is [expected]. */
     private var high = 0L
@@ -78,6 +83,27 @@ internal class HostStatementJudge(private val self: PeerId) {
      */
     fun saidHello(nonce: ByteArray) {
         phase = Phase.Waiting(nonce.copyOf())
+    }
+
+    /**
+     * This member answered a challenge for its latest `Hello`, signed by [hostKey] for [roomId]. Before the
+     * first `Welcome`, only what such a key signed about such a room is held.
+     *
+     * So a stranger's statements take no place from the host's. Nothing true is lost: a host says nothing to
+     * a member it has not seated, and seats it only once its challenge is answered. A stranger can sign a
+     * challenge too, and then its statements do count towards [MAX_HELD]; one that can do that can end the
+     * join anyway, with a refusal, which nobody signs.
+     */
+    fun answered(roomId: String, hostKey: DidKey) {
+        (phase as? Phase.Waiting)?.candidates?.add(roomId to hostKey)
+    }
+
+    /**
+     * [peerId] left this member's roster by its own doing, as when it gave up on a link the host still
+     * holds. Its entry is taken again only once a later `Welcome` lists it.
+     */
+    fun lost(peerId: PeerId) {
+        roster -= peerId.value
     }
 
     /**
@@ -118,8 +144,8 @@ internal class HostStatementJudge(private val self: PeerId) {
     fun hear(said: HostSaid): List<HostVerdict> = when (val now = phase) {
         Phase.Silent -> refused("no Hello has been said")
         Phase.Overrun -> refused("too much was said before the welcome, and Hello has not been said again")
-        // Another room or key is another host's word whatever the welcome says, so it takes no place here.
-        is Phase.Waiting -> home?.strangerIn(said.roomId, said.hostKey)?.let(::refused) ?: listOf(hold(now, said))
+        // Another host's word whatever the welcome says, so it takes no place here.
+        is Phase.Waiting -> now.stranger(said)?.let(::refused) ?: listOf(hold(now, said))
         Phase.Settled -> judge(said)
     }
 
@@ -136,6 +162,11 @@ internal class HostStatementJudge(private val self: PeerId) {
         if (notice.admission != home.own) return RefusalVerdict.Ordinary("the notice is about admission ${notice.admission.number}, not this member's ${home.own.number}")
         val news = notice.notice.news as? News.Superseded ?: return RefusalVerdict.Ordinary("the notice says something else of this member's seat")
         return RefusalVerdict.SeatTaken(PeerId(news.by))
+    }
+
+    private fun Phase.Waiting.stranger(said: HostSaid): String? = when (val home = home) {
+        null -> "no challenge answered for this Hello names its key and room".takeIf { said.roomId to said.hostKey !in candidates }
+        else -> home.strangerIn(said.roomId, said.hostKey)
     }
 
     private fun hold(waiting: Phase.Waiting, said: HostSaid): HostVerdict {

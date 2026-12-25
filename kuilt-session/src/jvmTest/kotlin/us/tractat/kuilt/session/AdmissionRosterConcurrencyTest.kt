@@ -88,8 +88,13 @@ class AdmissionRosterConcurrencyTest {
                 val hello = Swatch(
                     AdmitMessage.encode(currentHello(displayName = "peer", sessionId = "peer")), sender = peer,
                 )
-                val goodbye = Swatch(AdmitMessage.encode(AdmitMessage.Goodbye), sender = peer)
-                suspend fun proof() = Swatch(AdmitMessage.encode(handProof(challenges.receive(), host)), sender = peer)
+                // Every round's Hello has the same nonce, so one Goodbye answers to all of them.
+                var goodbye: Swatch? = null
+                suspend fun proof(): Swatch {
+                    val challenge = challenges.receive()
+                    if (goodbye == null) goodbye = Swatch(AdmitMessage.encode(handGoodbye(challenge)), sender = peer)
+                    return Swatch(AdmitMessage.encode(handProof(challenge, host)), sender = peer)
+                }
                 var rosterDisagreements = 0
                 var channelDisagreements = 0
                 var completed = 0
@@ -114,7 +119,7 @@ class AdmissionRosterConcurrencyTest {
                         // cannot straddle an unfinished mutation.
                         inbound.send(hello)
                         inbound.send(proof())
-                        inbound.send(goodbye)
+                        inbound.send(checkNotNull(goodbye) { "signed with the first proof" })
                         stage.at("round $round: racing departure", snapshot)
                         departures.receive()
                         val admitted = room.isAdmitted(peer)

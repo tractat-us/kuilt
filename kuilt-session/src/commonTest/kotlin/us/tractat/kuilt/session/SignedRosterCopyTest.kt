@@ -11,7 +11,6 @@ import kotlinx.coroutines.test.runTest
 import us.tractat.kuilt.core.InMemoryLoom
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.identity.Challenge
-import us.tractat.kuilt.identity.HostWelcome
 import us.tractat.kuilt.identity.test.fakeDeviceKey
 import us.tractat.kuilt.identity.test.fakeKeyStore
 import us.tractat.kuilt.session.admit.AdmitMessage
@@ -26,6 +25,7 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
+import us.tractat.kuilt.identity.HostMemberNotice.News
 
 /**
  * A roster copy is the host's word that a member is in the room (#4123). Anyone who can put a frame
@@ -62,7 +62,7 @@ class SignedRosterCopyTest {
     /** What [admitted] leaves: the rig, the challenge the joiner answered, and the signed welcome that admitted it. */
     private class Admitted(val s: Scripted, val challenge: Challenge, val hostWelcome: ByteArray)
 
-    /** A joiner the scripted host admitted: challenged, welcomed under a signed `Welcome`, then the intro. */
+    /** A joiner the scripted host admitted: challenged, welcomed under a signed `Welcome`. */
     private suspend fun TestScope.admitted(): Admitted = unadmitted().let { s -> admit(s, s.hello()) }
 
     /** A joiner that has said its first Hello, and heard nothing yet. */
@@ -91,27 +91,19 @@ class SignedRosterCopyTest {
 
     /**
      * The scripted host admits [s]'s joiner, answering [hello]: its challenge, then whatever [between]
-     * sends, then the signed `Welcome` and the intro.
+     * sends, then the signed `Welcome`.
      */
     private suspend fun admit(s: Scripted, hello: AdmitMessage.Hello, between: suspend () -> Unit = {}): Admitted {
         val challenge = challengeFor(hello)
         s.from(hostId, AdmitMessage.Challenge(challenge.wire))
         between()
-        val signed = HostWelcome.sign(
-            hostDevice, challenge.roomId, joinerStore.deviceKey().id, null, null, challenge.joinerNonce, challenge.hostNonce,
-            membership = MEMBERSHIP, returnKind = null, previousPeerId = null, grant = null,
-        ).wire
-        val answers = challenge.joinerNonce
-        s.from(
-            hostId,
-            AdmitMessage.Welcome(
-                assignedPeerId = bob.value, displayName = "Bob", sessionId = "session-bob", key = joinerStore.deviceKey().id,
-                roomId = roomId.value, answers = answers, membership = MEMBERSHIP, hostWelcome = signed,
-            ),
-        )
-        s.from(hostId, AdmitMessage.Welcome(hostId.value, "Host", hostId.value, hostDevice.id, answers = answers))
+        val direct = AdmitMessage.Welcome(
+            assignedPeerId = bob.value, displayName = "Bob", sessionId = "session-bob", key = joinerStore.deviceKey().id,
+            roomId = roomId.value, answers = challenge.joinerNonce,
+        ).signedBy(hostDevice, challenge.roomId, challenge.hostNonce, hostDisplayName = "Host")
+        s.from(hostId, direct)
         assertTrue(s.names(hostId), "rig: the joiner was admitted and holds its host")
-        return Admitted(s, challenge, signed)
+        return Admitted(s, challenge, checkNotNull(direct.hostWelcome))
     }
 
     /** The roster copy a forger writes for [peer]: the shape a host fans out, with nothing signed. */
@@ -140,8 +132,8 @@ class SignedRosterCopyTest {
     }
 
     /**
-     * The same forgery in a burst's shape: a member `Welcome` naming the joiner's latest Hello, whose
-     * nonce travels in the clear in the Hello. Signing only the fan-out copy would leave this open.
+     * The same forgery naming the joiner's latest Hello, whose nonce travels in the clear in the Hello: a
+     * nonce is no signature.
      */
     @Test
     fun aForgedBurstWelcomeUnderTheHostsIdIsIgnored() = runTest(timeout = TEST_WEDGE_BACKSTOP) {
@@ -156,11 +148,10 @@ class SignedRosterCopyTest {
      * Before the joiner's first `Welcome` there is no host key it has taken, only the challenges it
      * answered, and anyone can sign one for the nonce its Hello sent in the clear. A forger under the
      * host's peer id sends a challenge of its own and then a roster copy its key signed; the real host
-     * then challenges and admits the joiner as usual. The forger's entry must not stay on the roster:
-     * it is taken on the challenge the joiner answered, and dropped when the real `Welcome` proves
-     * another key. The control is a copy the real host signed that runs ahead of the joiner's own
-     * `Welcome`, as a fan-out copy down the joiner's lane can: it stays. On the first cut of #4123 the
-     * forger's entry stayed too, checked against the forged challenge before the real one replaced it.
+     * then challenges and admits the joiner as usual. The forger's entry must never reach the roster:
+     * it waits, as everything does before the `Welcome`, and is refused when that proves another key.
+     * The control is a copy the real host signed that runs ahead of the joiner's own
+     * `Welcome`, as a fan-out copy down the joiner's lane can: it waits too, and is taken.
      */
     @Test
     fun anEntryPlantedBeforeTheFirstWelcomeUnderAForgedChallengeIsNotTaken() = runTest(timeout = TEST_WEDGE_BACKSTOP) {
@@ -169,23 +160,23 @@ class SignedRosterCopyTest {
         val forger = fakeDeviceKey(9)
         s.from(hostId, AdmitMessage.Challenge(challengeFor(hello, forger).wire))
         s.from(hostId, forgedCopy(mallory).rosteredBy(forger, roomId.value))
+        val beforeTheWelcome = s.room.roster.value
         val carol = PeerId("carol")
         admit(s, hello) {
             s.from(hostId, forgedCopy(carol).copy(displayName = "Carol").rosteredBy(hostDevice, roomId.value))
         }
         assertAll(
             { assertTrue(s.names(hostId), "rig: the real host admitted the joiner") },
-            { assertTrue(!s.names(mallory), "the planted entry does not stay: ${s.room.roster.value.map { it.id.value }}") },
+            { assertEquals(emptySet(), beforeTheWelcome, "nobody is on the roster before the Welcome") },
+            { assertTrue(!s.names(mallory), "the planted entry is not taken: ${s.room.roster.value.map { it.id.value }}") },
             { assertTrue(s.names(carol), "control: the real host's copy that ran ahead of the Welcome stays") },
         )
         s.room.leave()
     }
 
     /**
-     * The same plant, under the id of a member the real host then names ahead of the `Welcome`. The
-     * joiner already holds the forger's entry for that id when the real copy comes, so the real copy
-     * changes nothing; the forger's entry must still not stay. On the first cut of the fix it stayed,
-     * because the real copy's check was recorded over the forger's.
+     * The same plant, under the id of a member the real host then names ahead of the `Welcome`. Both
+     * wait for the `Welcome`, the forger's first, and only the real one is taken.
      */
     @Test
     fun anEntryPlantedUnderARealMembersIdIsNotKeptByTheRealCopy() = runTest(timeout = TEST_WEDGE_BACKSTOP) {
@@ -195,7 +186,6 @@ class SignedRosterCopyTest {
         val carol = PeerId("carol")
         s.from(hostId, AdmitMessage.Challenge(challengeFor(hello, forger).wire))
         s.from(hostId, forgedCopy(carol).rosteredBy(forger, roomId.value))
-        assertTrue(s.room.roster.value.any { it.id == carol && it.identity.displayName == "Mallory" }, "rig: the forger's entry was taken")
         admit(s, hello) {
             s.from(hostId, forgedCopy(carol).copy(displayName = "Carol").rosteredBy(hostDevice, roomId.value))
         }
@@ -203,8 +193,8 @@ class SignedRosterCopyTest {
             { assertTrue(s.names(hostId), "rig: the real host admitted the joiner") },
             {
                 assertTrue(
-                    s.room.roster.value.none { it.id == carol && it.identity.displayName == "Mallory" },
-                    "the forger's entry does not stay: ${s.room.roster.value.map { it.id.value to it.identity.displayName }}",
+                    s.room.roster.value.any { it.id == carol && it.identity.displayName == "Carol" },
+                    "the real entry is the one taken: ${s.room.roster.value.map { it.id.value to it.identity.displayName }}",
                 )
             },
         )
@@ -212,57 +202,19 @@ class SignedRosterCopyTest {
     }
 
     /**
-     * A copy that passes its check and is then dropped leaves no record behind. A forger sends the
-     * real host's entry for Carol with its unsigned `answers` rewritten to an older Hello, so it checks
-     * against the real challenge and is then dropped as a stale burst. It then answers the Hello's
-     * nonce with a challenge of its own and sends its own entry for Carol, which is taken. When the
-     * real host admits the joiner, the forger's Carol must not stay: a record written at the check
-     * said Carol was checked under the real key, so the forger's key held a member's seat. Red on the
-     * first cut of the recheck.
+     * Nor does a planted departure stand in a real entry's way: the forger says who is under that id and
+     * that they have gone, ahead of the `Welcome`, under the very admission number the real host then
+     * gives them. Neither counts for anything once the `Welcome` names another key.
      */
     @Test
-    fun aCheckedCopyThatIsDroppedLeavesNoRecord() = runTest(timeout = TEST_WEDGE_BACKSTOP) {
-        val s = unadmitted()
-        val hello = s.hello()
-        val forger = fakeDeviceKey(9)
-        val carol = PeerId("carol")
-        val realCarol = forgedCopy(carol).copy(displayName = "Carol").rosteredBy(hostDevice, roomId.value)
-        s.from(hostId, AdmitMessage.Challenge(challengeFor(hello).wire))
-        val olderHello = ByteArray(assertNotNull(hello.joinerNonce).size) { 7 }
-        s.from(hostId, realCarol.copy(answers = olderHello))
-        assertTrue(!s.names(carol), "rig: the stale copy was dropped")
-        s.from(hostId, AdmitMessage.Challenge(challengeFor(hello, forger).wire))
-        s.from(hostId, forgedCopy(carol).rosteredBy(forger, roomId.value))
-        assertTrue(s.room.roster.value.any { it.id == carol && it.identity.displayName == "Mallory" }, "rig: the forger's entry was taken")
-        admit(s, hello) { s.from(hostId, realCarol) }
-        assertAll(
-            { assertTrue(s.names(hostId), "rig: the real host admitted the joiner") },
-            {
-                assertTrue(
-                    s.room.roster.value.none { it.id == carol && it.identity.displayName == "Mallory" },
-                    "the forger's entry does not stay: ${s.room.roster.value.map { it.id.value to it.identity.displayName }}",
-                )
-            },
-        )
-        s.room.leave()
-    }
-
-    /**
-     * A real entry is judged on its own check. A planted entry that leaves before the `Welcome` leaves
-     * its record behind only if nothing clears it, and the real host then seats a member under that id
-     * again: the real entry must stay. Either the record leaving with its entry, or the new entry's
-     * record replacing it, is enough; this reds only when both are gone.
-     */
-    @Test
-    fun aRealEntryUnderAnIdWhosePlantLeftStays() = runTest(timeout = TEST_WEDGE_BACKSTOP) {
+    fun aPlantedDepartureDoesNotKeepTheRealEntryOut() = runTest(timeout = TEST_WEDGE_BACKSTOP) {
         val s = unadmitted()
         val hello = s.hello()
         val forger = fakeDeviceKey(9)
         val carol = PeerId("carol")
         s.from(hostId, AdmitMessage.Challenge(challengeFor(hello, forger).wire))
         s.from(hostId, forgedCopy(carol).rosteredBy(forger, roomId.value))
-        s.from(hostId, AdmitMessage.Farewell(carol.value))
-        assertTrue(!s.names(carol), "rig: the planted entry left")
+        s.from(hostId, handNotice(forger, roomId.value, carol, News.Left))
         admit(s, hello) {
             s.from(hostId, forgedCopy(carol).copy(displayName = "Carol").rosteredBy(hostDevice, roomId.value))
         }
@@ -281,8 +233,8 @@ class SignedRosterCopyTest {
     /**
      * The room id a member reads is the one its host's `Welcome` proved, never one a copy named first
      * (#4427). Before the first `Welcome` a forger under the host's peer id signs a challenge and a
-     * roster copy for a room of its own; the copy is taken provisionally. The room id must not be, since
-     * it is written once: it kept the forger's for the life of the room.
+     * roster copy for a room of its own. The room id is written once, so taking it from there would keep
+     * the forger's for the life of the room.
      */
     @Test
     fun aRoomIdPlantedBeforeTheFirstWelcomeIsNotTaken() = runTest(timeout = TEST_WEDGE_BACKSTOP) {
@@ -295,7 +247,6 @@ class SignedRosterCopyTest {
         )
         s.from(hostId, AdmitMessage.Challenge(forged.wire))
         s.from(hostId, forgedCopy(mallory).copy(roomId = "room-evil").rosteredBy(forger, "room-evil"))
-        assertTrue(s.names(mallory), "rig: the forger's copy was taken")
         val planted = s.room.roomId.value
         admit(s, hello)
         assertAll(
@@ -309,49 +260,28 @@ class SignedRosterCopyTest {
     private fun hostEntry(s: Scripted): Pair<String, us.tractat.kuilt.identity.DidKey>? =
         s.room.roster.value.firstOrNull { it.id == hostId }?.let { it.identity.displayName to it.key }
 
-    /** The intro a forger writes under the host's peer id: the shape a host sends, naming [key]. */
-    private fun forgedIntro(key: us.tractat.kuilt.identity.DidKey, hello: AdmitMessage.Hello): AdmitMessage.Welcome =
-        AdmitMessage.Welcome(hostId.value, "Evil", hostId.value, key, answers = hello.joinerNonce)
-
     /**
-     * The host's own entry is the intro, which carries no roster signature: only the key it names is
-     * checked. A forger under the host's peer id answers the clear nonce of the joiner's first Hello
-     * with a challenge of its own, then sends an intro naming its own key, which that challenge
-     * proves. The real host then challenges and admits the joiner as usual. The joiner's roster must
-     * show the host under the real host's key and name (#4429). Red before the fix, when the planted
-     * intro stayed and the real one was dropped as already known.
+     * The host's own entry comes from its signed `Welcome` and nowhere else. A forger under the host's peer
+     * id names the host itself three ways, before the `Welcome` and after it: unsigned, as a host did before
+     * protocol 20, under its own key and under the real host's; and as an entry its own key signed. The
+     * joiner's roster must show the host under the real host's key and name (#4429).
      */
     @Test
-    fun aHostIntroPlantedBeforeTheFirstWelcomeUnderAForgedChallengeIsNotKept() = runTest(timeout = TEST_WEDGE_BACKSTOP) {
+    fun aPlantedHostEntryIsNotTaken() = runTest(timeout = TEST_WEDGE_BACKSTOP) {
         val s = unadmitted()
         val hello = s.hello()
         val forger = fakeDeviceKey(9)
+        val unsigned = AdmitMessage.Welcome(hostId.value, "Evil", hostId.value, forger.id, answers = hello.joinerNonce)
+        val planted = listOf(unsigned, unsigned.copy(key = hostDevice.id), unsigned.rosteredBy(forger, roomId.value))
         s.from(hostId, AdmitMessage.Challenge(challengeFor(hello, forger).wire))
-        s.from(hostId, forgedIntro(forger.id, hello))
+        planted.forEach { s.from(hostId, it) }
         admit(s, hello)
-        assertEquals("Host" to hostDevice.id, hostEntry(s), "the host's entry is the real host's")
-        s.room.leave()
-    }
-
-    /**
-     * The same plant under the real host's key, between its challenge and its `Welcome`. The key is
-     * the proven one, so a check on the key alone takes it, and the forger names the host. The real
-     * host's intro must be the one kept. Red before the fix.
-     */
-    @Test
-    fun aHostIntroPlantedBeforeTheFirstWelcomeUnderTheRealKeyIsNotKept() = runTest(timeout = TEST_WEDGE_BACKSTOP) {
-        val s = unadmitted()
-        val hello = s.hello()
-        admit(s, hello) { s.from(hostId, forgedIntro(hostDevice.id, hello)) }
-        assertEquals("Host" to hostDevice.id, hostEntry(s), "the host's entry is the real host's")
-        s.room.leave()
-    }
-
-    /** Control for the two above: with nothing planted, the real host's intro is what names it. */
-    @Test
-    fun theRealHostIntroNamesTheHost() = runTest(timeout = TEST_WEDGE_BACKSTOP) {
-        val s = admitted().s
-        assertEquals("Host" to hostDevice.id, hostEntry(s), "the host's entry is the real host's")
+        val atTheWelcome = hostEntry(s)
+        planted.forEach { s.from(hostId, it) }
+        assertAll(
+            { assertEquals("Host" to hostDevice.id, atTheWelcome, "the host's entry is the real host's") },
+            { assertEquals("Host" to hostDevice.id, hostEntry(s), "and stays so") },
+        )
         s.room.leave()
     }
 
@@ -371,7 +301,7 @@ class SignedRosterCopyTest {
      * Each forgery the entry's signature is there to stop, sent under the host's peer id to its own
      * admitted joiner, adds nobody. Every row carries a real entry the host signed, or one signed as it
      * would be by another key, so only the one field named differs from a copy the member takes. The
-     * controls are the host's own copy and its own burst `Welcome`, each taken.
+     * controls are the host's own copy, bare and with a Hello's nonce beside it, each taken.
      */
     @Test
     fun aRosterCopyIsTakenOnlyAsTheHostSignedIt() = runTest(timeout = TEST_WEDGE_BACKSTOP) {
@@ -381,20 +311,21 @@ class SignedRosterCopyTest {
             s.from(hostId, welcome)
             return s.names(peer)
         }
-        // A fresh peer per row, so one row taken cannot make a later row read as taken.
+        // A fresh peer and admission per row, so one row taken cannot make a later row read as taken, or as stale.
+        var admission = 1L
         suspend fun genuine(peer: String) =
-            forgedCopy(PeerId(peer)).copy(displayName = peer, deviceId = "device-$peer").rosteredBy(hostDevice, roomId.value)
+            forgedCopy(PeerId(peer)).copy(displayName = peer, deviceId = "device-$peer").rosteredBy(hostDevice, roomId.value, ++admission)
         // A device the host let back in on its pass, named with the id it held before, or with none
         // when the host has forgotten it.
         suspend fun genuineReturn(peer: String, previous: String? = "old-$peer") =
             forgedCopy(PeerId(peer)).copy(displayName = peer, returnKind = ReturnKind.Returning, previousPeerId = previous)
-                .rosteredBy(hostDevice, roomId.value)
+                .rosteredBy(hostDevice, roomId.value, ++admission)
         val signedEntry = assertNotNull(genuine("carol").rosterEntry)
 
         val directSignature = taken(mallory, forgedCopy(mallory).copy(rosterEntry = admitted.hostWelcome))
-        val otherRoom = taken(PeerId("m2"), forgedCopy(PeerId("m2")).rosteredBy(hostDevice, "room-2"))
+        val otherRoom = taken(PeerId("m2"), forgedCopy(PeerId("m2")).rosteredBy(hostDevice, "room-2", ++admission))
         val otherRoomBeside = taken(PeerId("m3"), genuine("m3").copy(roomId = "room-2"))
-        val otherKey = taken(PeerId("m4"), forgedCopy(PeerId("m4")).rosteredBy(fakeDeviceKey(9), roomId.value))
+        val otherKey = taken(PeerId("m4"), forgedCopy(PeerId("m4")).rosteredBy(fakeDeviceKey(9), roomId.value, ++admission))
         val movedPeerId = taken(PeerId("m5"), genuine("carol").copy(assignedPeerId = "m5"))
         val swappedKey = taken(PeerId("m6"), genuine("m6").copy(key = TEST_KEY_B))
         val renamed = taken(PeerId("m7"), genuine("m7").copy(displayName = "Mallory"))
@@ -425,7 +356,7 @@ class SignedRosterCopyTest {
             { assertTrue(!strippedReturn, "a real return with its mark stripped is refused") },
             { assertTrue(asSignedReturn, "control: the host's own copy of a return is taken") },
             { assertTrue(asSigned, "control: the host's own copy is taken") },
-            { assertTrue(burst, "control: the host's own burst Welcome is taken too") },
+            { assertTrue(burst, "control: an entry says the same whatever travels beside it unread") },
         )
         s.room.leave()
     }
@@ -453,8 +384,7 @@ class SignedRosterCopyTest {
      * A `Welcome` naming a blank room names no [RoomId], and is refused where it is decoded; the
      * joiner goes on handling frames (#4432). A forger under the host's peer id answers the clear
      * nonce of the joiner's first Hello with a challenge naming room `""`, then sends a roster copy
-     * for that room signed by its own key, which the check before the first `Welcome` passes on that
-     * challenge (#4123). Red before the fix: the joiner adopted the room id from the copy,
+     * for that room signed by its own key. Red before the fix: the joiner adopted the room id from the copy,
      * `RoomId("")` threw inside the frame loop, and the real host's challenge after it went
      * unanswered.
      */
@@ -486,7 +416,7 @@ class SignedRosterCopyTest {
     /**
      * The other half of the rule above (#4436): only a value that will not convert costs its frame
      * alone. A handler that throws on a frame that decoded is a bug, and it ends the room, since the
-     * room's state may be half-updated. Here the handler of a `Paused` reads a clock that throws, on a
+     * room's state may be half-updated. Here the handler of a notice reads a clock that throws, on a
      * joiner that has just refused a `Welcome` naming a blank room and carried on.
      */
     @Test
@@ -501,8 +431,10 @@ class SignedRosterCopyTest {
         s.fake.deliver(hostId, withBlankRoomId(forgedCopy(mallory).copy(roomId = SENTINEL_ROOM)))
         testScheduler.runCurrent()
         val endedByRefusal = events.any { it is MembershipEvent.Left }
+        s.from(hostId, forgedCopy(mallory).rosteredBy(hostDevice, roomId.value))
+        assertTrue(s.names(mallory), "rig: a member for the notice to be about")
         broken = true
-        s.from(hostId, AdmitMessage.Paused(mallory.value, expiresAt = 0L))
+        s.from(hostId, handNotice(hostDevice, roomId.value, mallory, News.Paused(0L)))
         val left = events.filterIsInstance<MembershipEvent.Left>()
         val reason = left.singleOrNull()?.reason
         assertAll(
@@ -513,8 +445,6 @@ class SignedRosterCopyTest {
     }
 
     private companion object {
-        const val MEMBERSHIP = "membership-1"
-
         /** The one-character room id [withBlankRoomId] replaces with the empty string. */
         const val SENTINEL_ROOM = "~"
 

@@ -1,4 +1,4 @@
-@file:OptIn(us.tractat.kuilt.identity.test.TestOnlyKeyScheme::class)
+@file:OptIn(us.tractat.kuilt.identity.test.TestOnlyKeyScheme::class, us.tractat.kuilt.identity.IdentityInternalApi::class)
 
 package us.tractat.kuilt.session
 
@@ -13,25 +13,36 @@ import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import us.tractat.kuilt.test.assertAll
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlinx.coroutines.test.TestScope
+import us.tractat.kuilt.identity.HostMemberNotice.News
 
 /**
- * A never-admitted joiner ends once (review of #3697), in the order a single thread can reach: a
- * refusal and then a superseded `Reject`, both naming the joiner's Hello, arrive together. The
- * refusal queues `failAdmission`, and the superseded `Reject` then claims the superseded ending and
- * queues its announcement behind it. So `failAdmission` runs after the claim and before the `Left`,
- * and must add nothing: the room ends `Left(self, Superseded(by))` and never `AdmissionFailed`.
+ * A never-admitted joiner is never told its seat is another's: it has none. A superseded refusal of its
+ * first Hello, whoever signed the notice, is a refusal like any other, and ends the join once, with the
+ * code (#4425): [MembershipEvent.AdmissionFailed], never `Left(self, Superseded)`, which would tell the app
+ * that a seat it never had was taken. That holds with another refusal queued ahead of it, and alone.
  *
- * The other order, the superseded `Reject` landing after `failAdmission` has claimed its ending and
- * before its `leave`, has no suspension point in it and is pinned on real threads by the JVM's
- * `SupersededAfterAdmissionFailureTest`.
+ * The real host sends one to a new process that reuses a superseded peer id.
  */
 class SupersededEndsOnceTest {
     private val self = PeerId("tab-a")
     private val host = PeerId("host")
-    private val successor = PeerId("tab-b")
 
     @Test
-    fun aRefusalQueuedAheadOfTheSupersededEndingAddsNothing() = runTest(timeout = TEST_WEDGE_BACKSTOP) {
+    fun aSupersededRefusalOfAFirstHelloFailsTheJoinOnce() = runTest(timeout = TEST_WEDGE_BACKSTOP) {
+        val alone = terminalAfter { nonce -> listOf(superseded(nonce)) }
+        val queued = terminalAfter { nonce -> listOf(AdmitMessage.Reject("key-conflict: held", RejectCode.KeyConflict, nonce), superseded(nonce)) }
+        assertAll(
+            { assertEquals(listOf(RejectCode.Superseded), alone, "alone: the join failed, once, as superseded") },
+            { assertEquals(listOf(RejectCode.KeyConflict), queued, "queued behind another refusal: once, as the first said") },
+        )
+    }
+
+    private suspend fun superseded(nonce: ByteArray): AdmitMessage.Reject =
+        AdmitMessage.Reject.superseded(handNotice(TEST_DEVICE_B, "room-1", self, News.Superseded("tab-b"), admission = 1).statement, nonce)
+
+    /** The code each [MembershipEvent.AdmissionFailed] gives when a joiner's first Hello is answered with [rejects]; `null` for any other ending. */
+    private suspend fun TestScope.terminalAfter(rejects: suspend (nonce: ByteArray) -> List<AdmitMessage.Reject>): List<RejectCode?> {
         val seam = FakeSeam(selfId = self, initialPeers = setOf(self, host))
         val room = SeamRoomFactory(
             InMemoryLoom(),
@@ -50,22 +61,14 @@ class SupersededEndsOnceTest {
         val checks = mutableListOf<Boolean>()
         room.rejectCheckedForTest = { answersLatest -> checks += answersLatest }
 
-        seam.deliver(host, AdmitMessage.encode(AdmitMessage.Reject("key-conflict: held", RejectCode.KeyConflict, nonce)))
-        seam.deliver(host, AdmitMessage.encode(AdmitMessage.Reject.superseded(successor.value, nonce)))
+        val answers = rejects(nonce)
+        answers.forEach { seam.deliver(host, AdmitMessage.encode(it)) }
         testScheduler.runCurrent()
         testScheduler.advanceTimeBy(KEY_SEAT_ADMIT_TIMEOUT * 2)
         testScheduler.runCurrent()
-        val terminal = log.since(0).filter { it is MembershipEvent.AdmissionFailed || (it is MembershipEvent.Left && it.peerId == self) }
-
-        assertAll(
-            { assertEquals(listOf(true, true), checks, "rig: both Rejects named the latest Hello, the refusal first") },
-            {
-                assertEquals(
-                    listOf<MembershipEvent>(MembershipEvent.Left(self, LeaveReason.Superseded(successor))),
-                    terminal,
-                    terminal.joinToString { it.describe() },
-                )
-            },
-        )
+        assertEquals(answers.map { true }, checks, "rig: every Reject named the latest Hello")
+        return log.since(0)
+            .filter { it is MembershipEvent.AdmissionFailed || (it is MembershipEvent.Left && it.peerId == self) }
+            .map { ((it as? MembershipEvent.AdmissionFailed)?.reason as? AdmissionFailure.Rejected)?.code }
     }
 }

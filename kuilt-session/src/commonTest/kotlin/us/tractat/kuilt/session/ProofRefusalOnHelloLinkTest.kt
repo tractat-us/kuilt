@@ -106,7 +106,7 @@ class ProofRefusalOnHelloLinkTest {
         val grants = if (arm == Arm.PassCheckFailed) {
             host.admit(joiner, adaKey, nonce = 1)
             val pass = host.passesTo(joiner).single()
-            host.say(joiner, AdmitMessage.Goodbye)
+            host.sayGoodbye(joiner)
             listOf(pass)
         } else {
             emptyList()

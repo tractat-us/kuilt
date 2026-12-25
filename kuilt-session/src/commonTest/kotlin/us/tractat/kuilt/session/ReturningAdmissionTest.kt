@@ -149,7 +149,7 @@ class ReturningAdmissionTest {
         assertNotNull(Grant.decode(wire.also { it[it.size - 1] = (it[it.size - 1] + 1).toByte() }), "a forged signature still decodes")
 
     private fun RawHost.directWelcomesTo(peer: PeerId): List<AdmitMessage.Welcome> =
-        sentTo(peer).welcomesFor(peer).filter { it.membership != null }
+        sentTo(peer).welcomesFor(peer).filter { it.seat != null }
 
     private fun List<MembershipEvent>.joins(): List<MembershipEvent.Joined> = filterIsInstance<MembershipEvent.Joined>()
 
@@ -168,7 +168,7 @@ class ReturningAdmissionTest {
         host.admit(bob, bobKey, nonce = 1)
         host.admit(carol, carolKey, nonce = 2)
         val pass = host.passesTo(bob).last()
-        host.say(bob, AdmitMessage.Goodbye)
+        host.sayGoodbye(bob)
         val vettedBefore = counted.keys()
 
         val mark = host.events.mark()
@@ -403,7 +403,7 @@ class ReturningAdmissionTest {
         val host = rawHost(joiners = setOf(bob), store = hostStore, admission = counted.admission)
         host.admit(bob, bobKey, nonce = 1)
         val good = host.passesTo(bob).single()
-        host.say(bob, AdmitMessage.Goodbye)
+        host.sayGoodbye(bob)
         val hostSigner = fakeDeviceKey(HOST_DEVICE)
         val now = testScheduler.currentTime
         val otherRooms = (1..6).map { n ->
@@ -447,7 +447,7 @@ class ReturningAdmissionTest {
         val host = rawHost(joiners = setOf(bob), admission = counted.admission)
         host.admit(bob, bobKey, nonce = 1)
         val pass = host.passesTo(bob).single()
-        host.say(bob, AdmitMessage.Goodbye)
+        host.sayGoodbye(bob)
         val clock = virtualClock()
 
         revokeALostDeviceSample(counted.admission, bobKey.id, clock)
@@ -516,7 +516,7 @@ class ReturningAdmissionTest {
         val host = rawHost(joiners = setOf(bob), store = hostStore, admission = counted.admission)
         host.admit(bob, bobKey, nonce = 1)
         val pass = host.passesTo(bob).single()
-        host.say(bob, AdmitMessage.Goodbye)
+        host.sayGoodbye(bob)
 
         hostStore.failing = true
         host.admit(bob, bobKey, nonce = 2, grants = listOf(pass))
@@ -569,7 +569,7 @@ class ReturningAdmissionTest {
         val host = rawHost(joiners = setOf(bob, bobAgain), admission = counted.admission)
         host.admit(bob, bobKey, nonce = 1)
         val pass = host.passesTo(bob).single()
-        host.say(bob, AdmitMessage.Goodbye)
+        host.sayGoodbye(bob)
 
         host.admit(bobAgain, bobKey, nonce = 2, grants = listOf(pass))
 
@@ -601,7 +601,7 @@ class ReturningAdmissionTest {
         host.admit(ids.first(), bobKey, nonce = 1)
         ids.zipWithNext().forEachIndexed { n, (from, to) ->
             val pass = host.passesTo(from).last()
-            host.say(from, AdmitMessage.Goodbye)
+            host.sayGoodbye(from)
             host.admit(to, bobKey, nonce = (n + 2).toByte(), grants = listOf(pass))
         }
         val lives = ids.map { id -> host.passesTo(id).single().let { it.notAfter - it.issuedAt } }
@@ -743,7 +743,7 @@ class ReturningAdmissionTest {
         host.advanceKeeping(setOf(bob), 3.minutes)
         val pass = host.passesTo(bob).last()
         val beforeLeaving = room.departedRecordCountForTest()
-        host.say(bob, AdmitMessage.Goodbye)
+        host.sayGoodbye(bob)
         val afterLeaving = room.departedRecordCountForTest()
         testScheduler.advanceTimeBy(pass.notAfter - testScheduler.currentTime - 1)
         testScheduler.runCurrent()
@@ -796,8 +796,8 @@ class ReturningAdmissionTest {
         host.advanceKeeping(setOf(bob), 1.seconds)
         host.admit(bobTab, bobKey, nonce = 2)
         val hour = host.passesTo(bobTab).last()
-        host.say(bobTab, AdmitMessage.Goodbye)
-        host.say(bob, AdmitMessage.Goodbye)
+        host.sayGoodbye(bobTab)
+        host.sayGoodbye(bob)
         val cutoff = early ?: hour.issuedAt.also { counted.revocations.revoke(bobKey.id, notBefore = it) }
         val recorded = room.departedRecordCountForTest()
         val vettedBefore = counted.keys()
@@ -839,7 +839,7 @@ class ReturningAdmissionTest {
         val host = rawHost(joiners = setOf(bob, bobAgain), admission = counted.admission)
         host.admit(bob, bobKey, nonce = 1)
         val revoked = host.passesTo(bob).last()
-        host.say(bob, AdmitMessage.Goodbye)
+        host.sayGoodbye(bob)
         val cutoff = testScheduler.currentTime + 1
         counted.revocations.revoke(bobKey.id, notBefore = cutoff)
         testScheduler.advanceTimeBy(1.seconds)
@@ -926,7 +926,7 @@ class ReturningAdmissionTest {
         val host = rawHost(joiners = setOf(bob, carol, eve), admission = counted.admission)
         host.admit(eve, eveKey, nonce = 1)
         val evesPass = host.passesTo(eve).single()
-        host.say(eve, AdmitMessage.Goodbye)
+        host.sayGoodbye(eve)
         host.admit(bob, bobKey, nonce = 2)
         host.admit(carol, carolKey, nonce = 3)
         host.partition(bob, alive = setOf(carol))
@@ -972,7 +972,7 @@ class ReturningAdmissionTest {
         counted.revocations.revoke(bobKey.id, notBefore = cutoff)
         host.admit(bobAgain, bobKey, nonce = 3)
         val laterPass = host.passesTo(bobAgain).single()
-        host.say(bobAgain, AdmitMessage.Goodbye)
+        host.sayGoodbye(bobAgain)
         val heldWhenBobReturns = host.member(bob)?.liveness
         val vettedBefore = counted.keys()
 
@@ -1071,7 +1071,7 @@ class ReturningAdmissionTest {
         val host = rawHost(joiners = setOf(bob), admission = counted.admission)
         host.admit(bob, bobKey, nonce = 1)
         val oldPass = host.passesTo(bob).single()
-        host.say(bob, AdmitMessage.Goodbye)
+        host.sayGoodbye(bob)
         testScheduler.advanceTimeBy(1.minutes)
         counted.revocations.revoke(bobKey.id, notBefore = testScheduler.currentTime)
         testScheduler.advanceTimeBy(1.minutes)
@@ -1079,7 +1079,7 @@ class ReturningAdmissionTest {
         host.admit(bob, bobKey, nonce = 2, grants = listOf(oldPass))
         val vettedOnRevokedPass = counted.asked.size
         val newPass = host.passesTo(bob).last()
-        host.say(bob, AdmitMessage.Goodbye)
+        host.sayGoodbye(bob)
         host.admit(bob, bobKey, nonce = 3, grants = listOf(newPass))
 
         assertAll(
@@ -1115,7 +1115,7 @@ class ReturningAdmissionTest {
         host.advanceKeeping(alive = setOf(bob), FLOOR_PERIOD + DROP_MARGIN)
         // The link lost it: Bob holds only [held].
         val lost = host.passesTo(bob).last()
-        host.say(bob, AdmitMessage.Goodbye)
+        host.sayGoodbye(bob)
         val recordedAtDeparture = (host.room as SeamRoom).departedRecordCountForTest()
 
         aheadMs = 0L
@@ -1184,7 +1184,7 @@ class ReturningAdmissionTest {
         val host = rawHost(joiners = setOf(bob), admission = counted.admission)
         host.admit(bob, bobKey, nonce = 1)
         val pass = host.passesTo(bob).single()
-        host.say(bob, AdmitMessage.Goodbye)
+        host.sayGoodbye(bob)
         testScheduler.advanceTimeBy(pass.notAfter - testScheduler.currentTime)
         testScheduler.runCurrent()
 
@@ -1214,7 +1214,7 @@ class ReturningAdmissionTest {
         host.admit(bobAgain, bobKey, nonce = 3, grants = listOf(pass))
         val asAdditional = host.directWelcomesTo(bobAgain).single().returnKind
         val vettedForTheTab = counted.asked.size
-        host.say(bobAgain, AdmitMessage.Goodbye)
+        host.sayGoodbye(bobAgain)
         host.partition(bob, alive = setOf(carol))
         host.admit(bob, bobKey, nonce = 4, grants = listOf(pass))
 
@@ -1240,7 +1240,7 @@ class ReturningAdmissionTest {
         host.admit(hostTab, hostDevice, nonce = 1)
         val vettedAtFirst = counted.keys()
         val pass = host.passesTo(hostTab).single()
-        host.say(hostTab, AdmitMessage.Goodbye)
+        host.sayGoodbye(hostTab)
 
         host.admit(hostTab, hostDevice, nonce = 2, grants = listOf(pass))
 

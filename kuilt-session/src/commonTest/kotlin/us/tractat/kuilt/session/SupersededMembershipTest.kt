@@ -2,24 +2,26 @@
 
 package us.tractat.kuilt.session
 
-import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.cancel
-import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.test.runTest
-import us.tractat.kuilt.core.PeerId
-import us.tractat.kuilt.identity.test.fakeDeviceKey
-import us.tractat.kuilt.identity.test.fakeKeyStore
-import us.tractat.kuilt.session.admit.AdmitMessage
-import us.tractat.kuilt.session.admit.ReturnKind
-import us.tractat.kuilt.session.partition.ResumeResult
-import us.tractat.kuilt.test.FlakyLifecycleSeam
-import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
-import us.tractat.kuilt.test.assertAll
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.milliseconds
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.test.runTest
+import us.tractat.kuilt.core.PeerId
+import us.tractat.kuilt.identity.HostMemberNotice.News
+import us.tractat.kuilt.identity.test.fakeDeviceKey
+import us.tractat.kuilt.identity.test.fakeKeyStore
+import us.tractat.kuilt.session.admit.AdmitMessage
+import us.tractat.kuilt.session.admit.RejectCode
+import us.tractat.kuilt.session.admit.ReturnKind
+import us.tractat.kuilt.session.partition.ResumeResult
+import us.tractat.kuilt.test.FlakyLifecycleSeam
+import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
+import us.tractat.kuilt.test.assertAll
 
 /**
  * A known key under a new peer id (#3159, Task 1.6, as amended by Decided 30):
@@ -90,20 +92,20 @@ class SupersededMembershipTest {
             { assertEquals(second, (carolEdges.getOrNull(1) as? MembershipEvent.Joined)?.member?.id, "bystander: ${carolEdges.render()}") },
             {
                 assertEquals(
-                    listOf<AdmitMessage>(AdmitMessage.Farewell(first.value, supersededBy = second.value)),
-                    carolHeard.filterIsInstance<AdmitMessage.Farewell>(),
+                    listOf<News>(News.Superseded(second.value)),
+                    carolHeard.departuresOf(first),
                     "the bystander's Farewell names its successor",
                 )
             },
             {
-                val farewell = carolHeard.indexOfFirst { it is AdmitMessage.Farewell }
+                val farewell = carolHeard.indexOfFirst { it.saysGone() }
                 val welcome = carolHeard.indexOfFirst { it is AdmitMessage.Welcome && it.assignedPeerId == second.value }
                 assertTrue(farewell >= 0 && welcome > farewell, "Farewell(old) before Welcome(new) on the wire: $carolHeard")
             },
             {
                 assertEquals(
                     1,
-                    board.sent(from = KEY_SEAT_HOST, to = first).count { it is AdmitMessage.Farewell && it.supersededBy == second.value },
+                    board.sent(from = KEY_SEAT_HOST, to = first).count { it.saysGone(by = second) },
                     "the superseded peer is told directly (Decided 19), here into a dead link",
                 )
             },
@@ -146,7 +148,7 @@ class SupersededMembershipTest {
         assertIs<Liveness.Partitioned>(host.roster.value.single { it.id == first }.liveness, "rig: the old seat is held, partitioned")
 
         val stalled = board.stallFirst(from = KEY_SEAT_HOST, to = carol, duration = 500.milliseconds) {
-            it is AdmitMessage.Farewell && it.peerId == first.value
+            it.saysGone(first)
         }
         val carolMark = carolLog.mark()
         val toCarol = board.delivered(from = KEY_SEAT_HOST, to = carol).size
@@ -161,7 +163,7 @@ class SupersededMembershipTest {
         assertAll(
             { assertEquals(1, stalled(), "rig: the Farewell stalled on the bystander's lane") },
             {
-                val farewell = heard.indexOfFirst { it is AdmitMessage.Farewell }
+                val farewell = heard.indexOfFirst { it.saysGone() }
                 val welcome = heard.indexOfFirst { it is AdmitMessage.Welcome }
                 assertTrue(farewell >= 0 && welcome > farewell, "the stalled Farewell is not overtaken: $heard")
             },
@@ -177,8 +179,8 @@ class SupersededMembershipTest {
      * `Superseded` is promised to the members present for it (Amendment G). Carol is away — her link
      * to the host dead both ways — while Bob's process dies and comes back under a new id, so the
      * host's `Farewell(bob-1, supersededBy = bob-2)` goes into her dead link. When she comes back the
-     * host restores her seat and re-sends the burst: she hears `Joined(bob-2)` from it, and her roster
-     * rebuild then drops `bob-1` as [LeaveReason.Unobserved]. She never says `Superseded`, which
+     * host restores her seat with a `Welcome` that does not list `bob-1`, so she drops it as
+     * [LeaveReason.Unobserved], and then hears `Joined(bob-2)` from the burst. She never says `Superseded`, which
      * would claim a takeover she did not see, and keeps no ghost of `bob-1`.
      */
     @Test
@@ -210,7 +212,7 @@ class SupersededMembershipTest {
         val toCarol = board.delivered(from = KEY_SEAT_HOST, to = carol).size
         val rebuilt = boardRoom(board, second, bobStore, SessionRole.Joiner, name = "Bob")
         testScheduler.runCurrent()
-        val farewellsSent = board.sent(from = KEY_SEAT_HOST, to = carol).count { it is AdmitMessage.Farewell && it.supersededBy == second.value }
+        val farewellsSent = board.sent(from = KEY_SEAT_HOST, to = carol).count { it.saysGone(by = second) }
         val deliveredWhileAway = board.delivered(from = KEY_SEAT_HOST, to = carol).size - toCarol
         val hostRosterAfterTakeover = host.roster.value.map { it.id }.toSet()
 
@@ -240,10 +242,10 @@ class SupersededMembershipTest {
             { assertEquals(1, farewellsSent, "rig: the host told Carol of the takeover") },
             { assertEquals(0, deliveredWhileAway, "rig: nothing reached Carol while she was away") },
             { assertEquals(1, since.count { it is MembershipEvent.Resumed && it.peerId == carol }, "rig: Carol's seat came back: ${since.render()}") },
-            { assertTrue(burstWelcome.isNotEmpty() && burstWelcome.all { it.answers != null }, "Carol heard bob-2 in her admission burst: $burstWelcome") },
+            { assertTrue(burstWelcome.isNotEmpty(), "Carol heard bob-2 in her admission burst: $burstWelcome") },
             {
                 assertEquals(
-                    listOf("Joined(bob-2)", "Left(bob-1, ${LeaveReason.Unobserved})"),
+                    listOf("Left(bob-1, ${LeaveReason.Unobserved})", "Joined(bob-2)"),
                     aboutBob.map { it.describe() },
                     "Carol: ${since.render()}",
                 )
@@ -306,8 +308,8 @@ class SupersededMembershipTest {
         val hostMark = hostLog.mark()
         val roomB = boardRoom(board, b, shared, SessionRole.Joiner)
         testScheduler.runCurrent()
-        val farewellsSentToA = board.sent(from = KEY_SEAT_HOST, to = a).count { it is AdmitMessage.Farewell && it.supersededBy == b.value }
-        val farewellsDeliveredToA = board.delivered(from = KEY_SEAT_HOST, to = a).count { it is AdmitMessage.Farewell }
+        val farewellsSentToA = board.sent(from = KEY_SEAT_HOST, to = a).count { it.saysGone(by = b) }
+        val farewellsDeliveredToA = board.delivered(from = KEY_SEAT_HOST, to = a).count { it.saysGone() }
         val aLeftBeforeHeal = aLog.since(0).filterIsInstance<MembershipEvent.Left>()
 
         // A's link comes back; its reconnect has every route to the host.
@@ -338,14 +340,13 @@ class SupersededMembershipTest {
 
     /**
      * Gate finding I1 (Decided 32, #3695): A's process dies and B, on the same key store, takes its
-     * partitioned seat over. Then a **new** process of the device comes up reusing A's id and key. It
-     * has never been admitted, so it has no host to honour a `Farewell` from. The host answers its
-     * Hello with a `Reject` that names that Hello, and the new process ends
-     * `Left(self, Superseded(by = B))` at once, well inside its admit timeout, and never says Hello
-     * again.
+     * partitioned seat over. Then a **new** process of the device comes up reusing A's id and key. The host
+     * answers its Hello with a superseded `Reject`. The new process has never been admitted, so it has no
+     * seat to lose and no host whose word could end its room (#4425): its join fails, with that code, at
+     * once, well inside its admit timeout, and it never says Hello again.
      */
     @Test
-    fun aRelaunchedProcessUnderItsSupersededIdEndsSupersededWithoutTimingOut() = runTest(timeout = us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP) {
+    fun aRelaunchedProcessUnderItsSupersededIdIsRefusedWithoutTimingOut() = runTest(timeout = us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP) {
         val a = PeerId("tab-a")
         val b = PeerId("tab-b")
         val board = Switchboard(setOf(KEY_SEAT_HOST, a, b))
@@ -379,9 +380,9 @@ class SupersededMembershipTest {
         val everything = relaunchedLog.since(0)
 
         assertAll(
-            { assertEquals(listOf(superseded(a, by = b)), promptly.filterIsInstance<MembershipEvent.Left>(), promptly.render()) },
-            { assertTrue(everything.none { it is MembershipEvent.AdmissionFailed }, "it ended superseded, not timed out: ${everything.render()}") },
-            { assertEquals(listOf(superseded(a, by = b)), everything.filterIsInstance<MembershipEvent.Left>(), everything.render()) },
+            { assertEquals(listOf<RejectCode?>(RejectCode.Superseded), promptly.failures(), "refused, not timed out: ${promptly.render()}") },
+            { assertEquals(1, everything.failures().size, "once: ${everything.render()}") },
+            { assertTrue(everything.none { it is MembershipEvent.Left && it.reason is LeaveReason.Superseded }, "it never held the seat: ${everything.render()}") },
             { assertEquals(1, fromRelaunched.count { it is AdmitMessage.Hello }, "one Hello, never another: ${fromRelaunched.map { it::class.simpleName }}") },
             { assertEquals(0, fromRelaunched.count { it is AdmitMessage.Proof }, "the host challenged nothing") },
             { assertTrue(closedPromptly, "the relaunched room closed its seam at once") },
@@ -390,6 +391,10 @@ class SupersededMembershipTest {
         roomB.leave()
         host.leave()
     }
+
+    /** The code of each refusal that failed an admission. */
+    private fun List<MembershipEvent>.failures(): List<RejectCode?> =
+        filterIsInstance<MembershipEvent.AdmissionFailed>().map { (it.reason as? AdmissionFailure.Rejected)?.code }
 
     private suspend fun kotlinx.coroutines.test.TestScope.supersededJoinerDoesNotReHelloBody() {
         val a = PeerId("tab-a")
@@ -413,7 +418,7 @@ class SupersededMembershipTest {
         val hostMark = hostLog.mark()
         val roomB = boardRoom(board, b, shared, SessionRole.Joiner)
         testScheduler.runCurrent()
-        val farewellsToA = board.delivered(from = KEY_SEAT_HOST, to = a).count { it is AdmitMessage.Farewell && it.supersededBy == b.value }
+        val farewellsToA = board.delivered(from = KEY_SEAT_HOST, to = a).count { it.saysGone(by = b) }
         val aEvents = aLog.since(0)
 
         // Give a still-live A every reason and every route to come back.
@@ -587,8 +592,8 @@ class SupersededMembershipTest {
             { assertEquals(second, (edges.getOrNull(1) as? MembershipEvent.Joined)?.member?.id, edges.render()) },
             { assertEquals(2, edges.size, edges.render()) },
             { assertEquals("bob-2", raw.member(second)?.identity?.displayName, "a fresh member carries its own Hello's identity") },
-            { assertEquals(listOf(AdmitMessage.Farewell(first.value, expired = true)), heard.farewellsFor(first)) },
-            { assertTrue(raw.sentTo(first).none { it is AdmitMessage.Farewell }, "nobody was superseded, so nobody is told so") },
+            { assertEquals(listOf<News>(News.Expired), heard.departuresOf(first)) },
+            { assertTrue(raw.sentTo(first).none { it.saysGone() }, "nobody was superseded, so nobody is told so") },
             { assertEquals(null, raw.sentTo(second).welcomesFor(second).single().returnKind, "an ordinary admission") },
         )
     }
@@ -652,7 +657,7 @@ class SupersededMembershipTest {
         val toCarol = raw.sentTo(carol).size
         raw.admit(second, bob, nonce = 3)
         val verdictsWhileHeld = hold.verdicts.toList()
-        raw.say(second, AdmitMessage.Goodbye)
+        raw.sayGoodbye(second)
         hold.holdAnswer = null
         answered.complete(Unit)
         testScheduler.runCurrent()
@@ -666,7 +671,7 @@ class SupersededMembershipTest {
         assertAll(
             { assertEquals(listOf<ResumeResult.HostVerdict>(ResumeResult.Success), verdictsWhileHeld, "rig: the window was spent first") },
             { assertEquals(listOf(MembershipEvent.Left(first, LeaveReason.PartitionExpired)), edges, edges.render()) },
-            { assertEquals(listOf(AdmitMessage.Farewell(first.value, expired = true)), heard.farewellsFor(first)) },
+            { assertEquals(listOf<News>(News.Expired), heard.departuresOf(first)) },
             { assertTrue(first !in raw.rosterHeardBy(carol), "no ghost on the bystander: ${raw.rosterHeardBy(carol)}") },
             { assertEquals(null, raw.member(first), "the host holds no seat for the old id") },
             { assertEquals(0, welcomedSecond, "the stale exchange seated nobody") },
@@ -701,7 +706,7 @@ class SupersededMembershipTest {
         assertEquals(Liveness.Connected, raw.member(first)?.liveness, "rig: the old seat healed while the answer was held")
         raw.partition(first, alive = setOf(carol))
         val episodeNow = assertIs<Liveness.Partitioned>(raw.member(first)?.liveness).since
-        raw.say(second, AdmitMessage.Goodbye)
+        raw.sayGoodbye(second)
         hold.holdAnswer = null
         answered.complete(Unit)
         testScheduler.runCurrent()
@@ -712,7 +717,7 @@ class SupersededMembershipTest {
             { assertTrue(episodeNow > episodeAsked, "rig: a new partition episode ($episodeNow > $episodeAsked)") },
             { assertIs<Liveness.Partitioned>(raw.member(first)?.liveness, "the seat is still held, for its new window") },
             { assertTrue(edges.none { it is MembershipEvent.Left }, edges.render()) },
-            { assertEquals(emptyList(), raw.sentTo(carol).drop(toCarol).farewellsFor(first), "nobody is told it left") },
+            { assertEquals(emptyList(), raw.sentTo(carol).drop(toCarol).departuresOf(first), "nobody is told it left") },
             { assertTrue(first in raw.rosterHeardBy(carol), "the bystander still holds it") },
             { assertEquals(0, raw.sentTo(second).welcomesFor(second).size, "the stale exchange seated nobody") },
         )
@@ -759,7 +764,7 @@ class SupersededMembershipTest {
         raw.partition(first, alive = setOf(carol))
         val episodeTaken = assertIs<Liveness.Partitioned>(raw.member(first)?.liveness).since
         raw.admit(taker, bob, nonce = 6)
-        val heardBeforeWake = raw.sentTo(carol).drop(toCarol).farewellsFor(first)
+        val heardBeforeWake = raw.sentTo(carol).drop(toCarol).departuresOf(first)
         askerAnswer.complete(Unit)
         testScheduler.runCurrent()
         val heard = raw.sentTo(carol).drop(toCarol)
@@ -773,13 +778,13 @@ class SupersededMembershipTest {
             { assertEquals(List<ResumeResult.HostVerdict>(3) { ResumeResult.Success }, hold.verdicts, "rig: every window was spent") },
             {
                 assertEquals(
-                    listOf(AdmitMessage.Farewell(first.value, supersededBy = taker.value)),
+                    listOf<News>(News.Superseded(taker.value)),
                     heardBeforeWake,
                     "rig: the takeover was announced before the waiter woke",
                 )
             },
-            { assertEquals(listOf(AdmitMessage.Farewell(first.value, supersededBy = taker.value)), heard.farewellsFor(first)) },
-            { assertEquals(listOf(AdmitMessage.Farewell(second.value, supersededBy = asker.value)), heard.farewellsFor(second)) },
+            { assertEquals(listOf<News>(News.Superseded(taker.value)), heard.departuresOf(first)) },
+            { assertEquals(listOf<News>(News.Superseded(asker.value)), heard.departuresOf(second)) },
             { assertEquals(null, raw.sentTo(waiter).welcomesFor(waiter).singleOrNull()?.returnKind, "the waiter gets an additional seat") },
             { assertEquals(setOf(KEY_SEAT_HOST, carol, waiter, asker, taker), raw.rosterHeardBy(carol)) },
         )
@@ -787,10 +792,8 @@ class SupersededMembershipTest {
 
     /**
      * The window answers `Success` for the old seat, and before the room acts on it the old seat's
-     * own detector gives up on it: its `PeerLost` evicts the seat on the host and tells nobody, since
-     * an expiry normally does that and this window, spent, will never expire. The pass that finds
-     * the seat gone, with the window spent on it and no takeover, sends Carol the expired `Farewell`,
-     * ahead of the new member's `Welcome`.
+     * own detector gives up on it. That window, spent, will never expire, so the loss itself must tell
+     * Carol the seat is gone, once, and ahead of the new member's `Welcome`.
      */
     @Test
     fun aLossBetweenASuccessAndItsSeatingStillTellsTheBystanders() = runTest {
@@ -812,7 +815,7 @@ class SupersededMembershipTest {
         // Past the old seat's loss, and short of the new id's admit timeout, so its challenge is current.
         raw.advanceKeeping(setOf(carol), KEY_SEAT_ADMIT_TIMEOUT * 3 / 5)
         val lostWhileHeld = raw.events.edgesSince(mark)
-        val heardWhileHeld = raw.sentTo(carol).drop(toCarol).farewellsFor(first)
+        val heardWhileHeld = raw.sentTo(carol).drop(toCarol).departuresOf(first)
         hold.holdAnswer = null
         answered.complete(Unit)
         testScheduler.runCurrent()
@@ -822,12 +825,12 @@ class SupersededMembershipTest {
         assertAll(
             { assertEquals(listOf<ResumeResult.HostVerdict>(ResumeResult.Success), hold.verdicts, "rig: the window was spent") },
             { assertEquals(listOf(MembershipEvent.Left(first, LeaveReason.PartitionExpired)), lostWhileHeld, "rig: the loss evicted the old seat") },
-            { assertEquals(emptyList(), heardWhileHeld, "rig: the loss itself told the bystander nothing") },
-            { assertEquals(listOf(AdmitMessage.Farewell(first.value, expired = true)), heard.farewellsFor(first)) },
+            { assertEquals(listOf<News>(News.Expired), heardWhileHeld, "the loss itself tells the bystander") },
+            { assertEquals(listOf<News>(News.Expired), heard.departuresOf(first)) },
             {
-                val farewell = heard.indexOfFirst { it is AdmitMessage.Farewell && it.peerId == first.value }
+                val farewell = heard.indexOfFirst { it.saysGone(first) }
                 val welcome = heard.indexOfFirst { it is AdmitMessage.Welcome && it.assignedPeerId == second.value }
-                assertTrue(farewell >= 0 && welcome > farewell, "Farewell(old) before Welcome(new): $heard")
+                assertTrue(farewell >= 0 && welcome > farewell, "the departure before Welcome(new): $heard")
             },
             { assertEquals(setOf(KEY_SEAT_HOST, carol, second), raw.rosterHeardBy(carol), "the bystander's roster has no ghost") },
             { assertEquals(second, (edges.lastOrNull() as? MembershipEvent.Joined)?.member?.id, edges.render()) },
@@ -878,9 +881,9 @@ class SupersededMembershipTest {
             { assertEquals(listOf(superseded(first, by = second)), edges.filterIsInstance<MembershipEvent.Left>(), edges.render()) },
             { assertEquals(listOf(second, third), edges.filterIsInstance<MembershipEvent.Joined>().map { it.member.id }, edges.render()) },
             { assertTrue(events.none { it is MembershipEvent.Resumed || it is MembershipEvent.Recovered }, events.render()) },
-            { assertTrue(raw.sentToAnyone().none { it is AdmitMessage.Unpaused }, "no stray Unpaused") },
+            { assertTrue(raw.sentToAnyone().none { it.saysBack() }, "no stray Unpaused") },
             { assertEquals(setOf(second, third, carol), raw.room.roster.value.map { it.id }.toSet()) },
-            { assertEquals(listOf(AdmitMessage.Farewell(first.value, supersededBy = second.value)), heard.farewellsFor(first)) },
+            { assertEquals(listOf<News>(News.Superseded(second.value)), heard.departuresOf(first)) },
             { assertEquals(setOf(KEY_SEAT_HOST, carol, second, third), raw.rosterHeardBy(carol), "the bystander's roster has no ghost") },
             { assertEquals(ReturnKind.Restored, raw.sentTo(second).welcomesFor(second).singleOrNull()?.returnKind, "the takeover") },
             { assertEquals(null, raw.sentTo(third).welcomesFor(third).singleOrNull()?.returnKind, "an additional seat") },
@@ -925,8 +928,8 @@ class SupersededMembershipTest {
             { assertEquals(second, events.filterIsInstance<MembershipEvent.Joined>().singleOrNull()?.member?.id, events.render()) },
             { assertEquals(Liveness.Connected, raw.member(first)?.liveness, "the old seat is kept") },
             { assertEquals(setOf(first, second, carol), raw.room.roster.value.map { it.id }.toSet()) },
-            { assertEquals(emptyList(), heard.farewellsFor(first), "nobody is told the old seat left") },
-            { assertTrue(raw.sentToAnyone().none { it is AdmitMessage.Farewell && it.supersededBy != null }, "nobody was superseded") },
+            { assertEquals(emptyList(), heard.departuresOf(first), "nobody is told the old seat left") },
+            { assertTrue(raw.sentToAnyone().none { it.said()?.news is News.Superseded }, "nobody was superseded") },
             { assertEquals(null, raw.sentTo(second).welcomesFor(second).singleOrNull()?.returnKind, "an additional seat") },
             { assertEquals("bob-2", raw.member(second)?.identity?.displayName, "with its own Hello's identity") },
         )

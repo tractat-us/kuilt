@@ -173,7 +173,7 @@ class GrantRenewalRetryTest {
         val host = rawHost(joiners = setOf(bob), store = store, admission = admitting())
         val admittedAt = testScheduler.currentTime
         host.admit(bob, bobKey, nonce = 1)
-        val direct = host.sentTo(bob).filterIsInstance<AdmitMessage.Welcome>().single { it.membership != null }
+        val direct = host.sentTo(bob).filterIsInstance<AdmitMessage.Welcome>().single { it.seat != null }
 
         host.advanceKeeping(setOf(bob), (GrantIssuer.RETRY_FIRST_DELAY_MS * 3).milliseconds)
 
@@ -314,7 +314,7 @@ class GrantRenewalRetryTest {
             val seat = when (how) {
                 "restore" -> { host.partition(bob, alive = emptySet()); host.admit(bob, bobKey, nonce = 2); bob }
                 "takeover" -> { host.partition(bob, alive = emptySet()); host.admit(bobTab, bobKey, nonce = 2); bobTab }
-                else -> { host.say(bob, AdmitMessage.Goodbye); host.admit(bobAgain, bobKey, nonce = 2, grants = listOf(held)); bobAgain }
+                else -> { host.sayGoodbye(bob); host.admit(bobAgain, bobKey, nonce = 2, grants = listOf(held)); bobAgain }
             }
             val reseatedAt = testScheduler.currentTime
             assertTrue(host.member(seat)?.liveness == Liveness.Connected, "rig: the $how seated the device as ${seat.value}")
@@ -339,7 +339,7 @@ class GrantRenewalRetryTest {
 
         override suspend fun sendTo(peer: PeerId, payload: ByteArray) {
             val message = AdmitMessage.decode(payload)
-            if (refused == 0 && message is AdmitMessage.Welcome && message.membership != null) {
+            if (refused == 0 && message is AdmitMessage.Welcome && message.seat != null) {
                 refused++
                 throw IllegalStateException("the link refused the frame")
             }
@@ -383,15 +383,15 @@ class GrantRenewalRetryTest {
         val host = rawHost(joiners = setOf(bob, bobAgain, bobTab), store = store, admission = admission)
         host.admit(bob, bobKey, nonce = 1)
         val signed = host.passesTo(bob).single()
-        host.say(bob, AdmitMessage.Goodbye)
+        host.sayGoodbye(bob)
 
         host.admit(bobAgain, bobKey, nonce = 2)
-        val again = host.sentTo(bobAgain).filterIsInstance<AdmitMessage.Welcome>().single { it.assignedPeerId == bobAgain.value && it.membership != null }
-        host.say(bobAgain, AdmitMessage.Goodbye)
+        val again = host.sentTo(bobAgain).filterIsInstance<AdmitMessage.Welcome>().single { it.assignedPeerId == bobAgain.value && it.seat != null }
+        host.sayGoodbye(bobAgain)
         val refusedBeforeLast = store.refused
 
         host.admit(bobTab, bobKey, nonce = 3)
-        val last = host.sentTo(bobTab).filterIsInstance<AdmitMessage.Welcome>().single { it.assignedPeerId == bobTab.value && it.membership != null }
+        val last = host.sentTo(bobTab).filterIsInstance<AdmitMessage.Welcome>().single { it.assignedPeerId == bobTab.value && it.seat != null }
 
         assertAll(
             { assertTrue(testScheduler.currentTime < signed.notAfter, "rig: the pass the host signed Bob is still good") },
@@ -416,7 +416,7 @@ class GrantRenewalRetryTest {
         host.advanceKeeping(setOf(bob), (periodMs + 1_500).milliseconds)
         val beforeLeaving = store.attempts.size
 
-        host.say(bob, AdmitMessage.Goodbye)
+        host.sayGoodbye(bob)
         testScheduler.advanceTimeBy(term)
         testScheduler.runCurrent()
 

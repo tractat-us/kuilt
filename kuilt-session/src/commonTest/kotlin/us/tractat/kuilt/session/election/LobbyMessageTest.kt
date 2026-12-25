@@ -25,7 +25,7 @@ class LobbyMessageTest {
     fun `decode rejects a non-lobby frame`() {
         assertNull(LobbyMessage.decode(byteArrayOf(0x00, 0x01)))
         // An admit frame must not decode as a lobby frame (distinct prefixes).
-        assertNull(LobbyMessage.decode(AdmitMessage.encode(AdmitMessage.Goodbye)))
+        assertNull(LobbyMessage.decode(AdmitMessage.encode(AdmitMessage.Goodbye(byteArrayOf(1)))))
     }
 
     @Test

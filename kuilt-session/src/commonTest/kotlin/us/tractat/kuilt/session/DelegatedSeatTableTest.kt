@@ -117,7 +117,7 @@ class DelegatedSeatTableTest {
             w.knock(own, shown, passes)
             assertEquals("$shown-", w.seats(), "rig: seated")
             val pass = w.host.passesTo(own).last()
-            w.host.say(own, AdmitMessage.Goodbye)
+            w.host.sayGoodbye(own)
             // Passes dated apart, so the host's record is of the later one.
             w.host.advanceKeeping(emptySet(), KEY_SEAT_HEARTBEAT.interval)
             return pass
@@ -249,7 +249,7 @@ class DelegatedSeatTableTest {
         val w = world()
         val passes = pass?.let {
             w.knock(own, it)
-            w.host.passesTo(own).takeLast(1).also { w.host.say(own, AdmitMessage.Goodbye) }
+            w.host.passesTo(own).takeLast(1).also { w.host.sayGoodbye(own) }
         }
         listOf(own to mine, other to theirs).forEach { (id, seat) -> if (seat != '-') w.knock(id, seat.uppercaseChar()) }
         val away = listOf(own to mine, other to theirs).filter { it.second.isLowerCase() }.map { it.first }
@@ -314,6 +314,7 @@ class DelegatedSeatTableTest {
             val c = host.challengesTo(from).last()
             val proof = AdmissionProof.signV2(who.stored.key, who.stored.id, c.roomId, c.hostKey, c.hostPersona, KEY_SEAT_HOST.value, from.value, null, c.hostNonce)
             val beside = person?.statements().orEmpty().map { it.wire }
+            host.answering(from, c, who.stored.key)
             host.say(from, AdmitMessage.Proof(proof.wire, passes.map { it.wire }, who.statements().map { it.wire }, delegation?.wire, beside, list))
         }
 
@@ -352,7 +353,7 @@ class DelegatedSeatTableTest {
         if (met) world.people.values.forEach { person ->
             world.knock(visitor, person, delegation = null, person = null)
             assertNotNull(host.member(visitor), "rig: the person was here")
-            host.say(visitor, AdmitMessage.Goodbye)
+            host.sayGoodbye(visitor)
         }
         return world
     }

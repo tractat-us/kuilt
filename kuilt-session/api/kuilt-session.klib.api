@@ -304,35 +304,27 @@ sealed interface us.tractat.kuilt.session.admit/AdmitMessage { // us.tractat.kui
         }
     }
 
-    final class Farewell : us.tractat.kuilt.session.admit/AdmitMessage { // us.tractat.kuilt.session.admit/AdmitMessage.Farewell|null[0]
-        constructor <init>(kotlin/String, kotlin/Boolean = ..., kotlin/String? = ...) // us.tractat.kuilt.session.admit/AdmitMessage.Farewell.<init>|<init>(kotlin.String;kotlin.Boolean;kotlin.String?){}[0]
+    final class Goodbye : us.tractat.kuilt.session.admit/AdmitMessage { // us.tractat.kuilt.session.admit/AdmitMessage.Goodbye|null[0]
+        constructor <init>(kotlin/ByteArray) // us.tractat.kuilt.session.admit/AdmitMessage.Goodbye.<init>|<init>(kotlin.ByteArray){}[0]
 
-        final val expired // us.tractat.kuilt.session.admit/AdmitMessage.Farewell.expired|{}expired[0]
-            final fun <get-expired>(): kotlin/Boolean // us.tractat.kuilt.session.admit/AdmitMessage.Farewell.expired.<get-expired>|<get-expired>(){}[0]
-        final val peerId // us.tractat.kuilt.session.admit/AdmitMessage.Farewell.peerId|{}peerId[0]
-            final fun <get-peerId>(): kotlin/String // us.tractat.kuilt.session.admit/AdmitMessage.Farewell.peerId.<get-peerId>|<get-peerId>(){}[0]
-        final val supersededBy // us.tractat.kuilt.session.admit/AdmitMessage.Farewell.supersededBy|{}supersededBy[0]
-            final fun <get-supersededBy>(): kotlin/String? // us.tractat.kuilt.session.admit/AdmitMessage.Farewell.supersededBy.<get-supersededBy>|<get-supersededBy>(){}[0]
+        final val statement // us.tractat.kuilt.session.admit/AdmitMessage.Goodbye.statement|{}statement[0]
+            final fun <get-statement>(): kotlin/ByteArray // us.tractat.kuilt.session.admit/AdmitMessage.Goodbye.statement.<get-statement>|<get-statement>(){}[0]
 
-        final fun component1(): kotlin/String // us.tractat.kuilt.session.admit/AdmitMessage.Farewell.component1|component1(){}[0]
-        final fun component2(): kotlin/Boolean // us.tractat.kuilt.session.admit/AdmitMessage.Farewell.component2|component2(){}[0]
-        final fun component3(): kotlin/String? // us.tractat.kuilt.session.admit/AdmitMessage.Farewell.component3|component3(){}[0]
-        final fun copy(kotlin/String = ..., kotlin/Boolean = ..., kotlin/String? = ...): us.tractat.kuilt.session.admit/AdmitMessage.Farewell // us.tractat.kuilt.session.admit/AdmitMessage.Farewell.copy|copy(kotlin.String;kotlin.Boolean;kotlin.String?){}[0]
-        final fun equals(kotlin/Any?): kotlin/Boolean // us.tractat.kuilt.session.admit/AdmitMessage.Farewell.equals|equals(kotlin.Any?){}[0]
-        final fun hashCode(): kotlin/Int // us.tractat.kuilt.session.admit/AdmitMessage.Farewell.hashCode|hashCode(){}[0]
-        final fun toString(): kotlin/String // us.tractat.kuilt.session.admit/AdmitMessage.Farewell.toString|toString(){}[0]
+        final fun equals(kotlin/Any?): kotlin/Boolean // us.tractat.kuilt.session.admit/AdmitMessage.Goodbye.equals|equals(kotlin.Any?){}[0]
+        final fun hashCode(): kotlin/Int // us.tractat.kuilt.session.admit/AdmitMessage.Goodbye.hashCode|hashCode(){}[0]
+        final fun toString(): kotlin/String // us.tractat.kuilt.session.admit/AdmitMessage.Goodbye.toString|toString(){}[0]
 
-        final object $serializer : kotlinx.serialization.internal/GeneratedSerializer<us.tractat.kuilt.session.admit/AdmitMessage.Farewell> { // us.tractat.kuilt.session.admit/AdmitMessage.Farewell.$serializer|null[0]
-            final val descriptor // us.tractat.kuilt.session.admit/AdmitMessage.Farewell.$serializer.descriptor|{}descriptor[0]
-                final fun <get-descriptor>(): kotlinx.serialization.descriptors/SerialDescriptor // us.tractat.kuilt.session.admit/AdmitMessage.Farewell.$serializer.descriptor.<get-descriptor>|<get-descriptor>(){}[0]
+        final object $serializer : kotlinx.serialization.internal/GeneratedSerializer<us.tractat.kuilt.session.admit/AdmitMessage.Goodbye> { // us.tractat.kuilt.session.admit/AdmitMessage.Goodbye.$serializer|null[0]
+            final val descriptor // us.tractat.kuilt.session.admit/AdmitMessage.Goodbye.$serializer.descriptor|{}descriptor[0]
+                final fun <get-descriptor>(): kotlinx.serialization.descriptors/SerialDescriptor // us.tractat.kuilt.session.admit/AdmitMessage.Goodbye.$serializer.descriptor.<get-descriptor>|<get-descriptor>(){}[0]
 
-            final fun childSerializers(): kotlin/Array<kotlinx.serialization/KSerializer<*>> // us.tractat.kuilt.session.admit/AdmitMessage.Farewell.$serializer.childSerializers|childSerializers(){}[0]
-            final fun deserialize(kotlinx.serialization.encoding/Decoder): us.tractat.kuilt.session.admit/AdmitMessage.Farewell // us.tractat.kuilt.session.admit/AdmitMessage.Farewell.$serializer.deserialize|deserialize(kotlinx.serialization.encoding.Decoder){}[0]
-            final fun serialize(kotlinx.serialization.encoding/Encoder, us.tractat.kuilt.session.admit/AdmitMessage.Farewell) // us.tractat.kuilt.session.admit/AdmitMessage.Farewell.$serializer.serialize|serialize(kotlinx.serialization.encoding.Encoder;us.tractat.kuilt.session.admit.AdmitMessage.Farewell){}[0]
+            final fun childSerializers(): kotlin/Array<kotlinx.serialization/KSerializer<*>> // us.tractat.kuilt.session.admit/AdmitMessage.Goodbye.$serializer.childSerializers|childSerializers(){}[0]
+            final fun deserialize(kotlinx.serialization.encoding/Decoder): us.tractat.kuilt.session.admit/AdmitMessage.Goodbye // us.tractat.kuilt.session.admit/AdmitMessage.Goodbye.$serializer.deserialize|deserialize(kotlinx.serialization.encoding.Decoder){}[0]
+            final fun serialize(kotlinx.serialization.encoding/Encoder, us.tractat.kuilt.session.admit/AdmitMessage.Goodbye) // us.tractat.kuilt.session.admit/AdmitMessage.Goodbye.$serializer.serialize|serialize(kotlinx.serialization.encoding.Encoder;us.tractat.kuilt.session.admit.AdmitMessage.Goodbye){}[0]
         }
 
-        final object Companion { // us.tractat.kuilt.session.admit/AdmitMessage.Farewell.Companion|null[0]
-            final fun serializer(): kotlinx.serialization/KSerializer<us.tractat.kuilt.session.admit/AdmitMessage.Farewell> // us.tractat.kuilt.session.admit/AdmitMessage.Farewell.Companion.serializer|serializer(){}[0]
+        final object Companion { // us.tractat.kuilt.session.admit/AdmitMessage.Goodbye.Companion|null[0]
+            final fun serializer(): kotlinx.serialization/KSerializer<us.tractat.kuilt.session.admit/AdmitMessage.Goodbye> // us.tractat.kuilt.session.admit/AdmitMessage.Goodbye.Companion.serializer|serializer(){}[0]
         }
     }
 
@@ -407,32 +399,27 @@ sealed interface us.tractat.kuilt.session.admit/AdmitMessage { // us.tractat.kui
         }
     }
 
-    final class Paused : us.tractat.kuilt.session.admit/AdmitMessage { // us.tractat.kuilt.session.admit/AdmitMessage.Paused|null[0]
-        constructor <init>(kotlin/String, kotlin/Long) // us.tractat.kuilt.session.admit/AdmitMessage.Paused.<init>|<init>(kotlin.String;kotlin.Long){}[0]
+    final class Notice : us.tractat.kuilt.session.admit/AdmitMessage { // us.tractat.kuilt.session.admit/AdmitMessage.Notice|null[0]
+        constructor <init>(kotlin/ByteArray) // us.tractat.kuilt.session.admit/AdmitMessage.Notice.<init>|<init>(kotlin.ByteArray){}[0]
 
-        final val expiresAt // us.tractat.kuilt.session.admit/AdmitMessage.Paused.expiresAt|{}expiresAt[0]
-            final fun <get-expiresAt>(): kotlin/Long // us.tractat.kuilt.session.admit/AdmitMessage.Paused.expiresAt.<get-expiresAt>|<get-expiresAt>(){}[0]
-        final val peerId // us.tractat.kuilt.session.admit/AdmitMessage.Paused.peerId|{}peerId[0]
-            final fun <get-peerId>(): kotlin/String // us.tractat.kuilt.session.admit/AdmitMessage.Paused.peerId.<get-peerId>|<get-peerId>(){}[0]
+        final val statement // us.tractat.kuilt.session.admit/AdmitMessage.Notice.statement|{}statement[0]
+            final fun <get-statement>(): kotlin/ByteArray // us.tractat.kuilt.session.admit/AdmitMessage.Notice.statement.<get-statement>|<get-statement>(){}[0]
 
-        final fun component1(): kotlin/String // us.tractat.kuilt.session.admit/AdmitMessage.Paused.component1|component1(){}[0]
-        final fun component2(): kotlin/Long // us.tractat.kuilt.session.admit/AdmitMessage.Paused.component2|component2(){}[0]
-        final fun copy(kotlin/String = ..., kotlin/Long = ...): us.tractat.kuilt.session.admit/AdmitMessage.Paused // us.tractat.kuilt.session.admit/AdmitMessage.Paused.copy|copy(kotlin.String;kotlin.Long){}[0]
-        final fun equals(kotlin/Any?): kotlin/Boolean // us.tractat.kuilt.session.admit/AdmitMessage.Paused.equals|equals(kotlin.Any?){}[0]
-        final fun hashCode(): kotlin/Int // us.tractat.kuilt.session.admit/AdmitMessage.Paused.hashCode|hashCode(){}[0]
-        final fun toString(): kotlin/String // us.tractat.kuilt.session.admit/AdmitMessage.Paused.toString|toString(){}[0]
+        final fun equals(kotlin/Any?): kotlin/Boolean // us.tractat.kuilt.session.admit/AdmitMessage.Notice.equals|equals(kotlin.Any?){}[0]
+        final fun hashCode(): kotlin/Int // us.tractat.kuilt.session.admit/AdmitMessage.Notice.hashCode|hashCode(){}[0]
+        final fun toString(): kotlin/String // us.tractat.kuilt.session.admit/AdmitMessage.Notice.toString|toString(){}[0]
 
-        final object $serializer : kotlinx.serialization.internal/GeneratedSerializer<us.tractat.kuilt.session.admit/AdmitMessage.Paused> { // us.tractat.kuilt.session.admit/AdmitMessage.Paused.$serializer|null[0]
-            final val descriptor // us.tractat.kuilt.session.admit/AdmitMessage.Paused.$serializer.descriptor|{}descriptor[0]
-                final fun <get-descriptor>(): kotlinx.serialization.descriptors/SerialDescriptor // us.tractat.kuilt.session.admit/AdmitMessage.Paused.$serializer.descriptor.<get-descriptor>|<get-descriptor>(){}[0]
+        final object $serializer : kotlinx.serialization.internal/GeneratedSerializer<us.tractat.kuilt.session.admit/AdmitMessage.Notice> { // us.tractat.kuilt.session.admit/AdmitMessage.Notice.$serializer|null[0]
+            final val descriptor // us.tractat.kuilt.session.admit/AdmitMessage.Notice.$serializer.descriptor|{}descriptor[0]
+                final fun <get-descriptor>(): kotlinx.serialization.descriptors/SerialDescriptor // us.tractat.kuilt.session.admit/AdmitMessage.Notice.$serializer.descriptor.<get-descriptor>|<get-descriptor>(){}[0]
 
-            final fun childSerializers(): kotlin/Array<kotlinx.serialization/KSerializer<*>> // us.tractat.kuilt.session.admit/AdmitMessage.Paused.$serializer.childSerializers|childSerializers(){}[0]
-            final fun deserialize(kotlinx.serialization.encoding/Decoder): us.tractat.kuilt.session.admit/AdmitMessage.Paused // us.tractat.kuilt.session.admit/AdmitMessage.Paused.$serializer.deserialize|deserialize(kotlinx.serialization.encoding.Decoder){}[0]
-            final fun serialize(kotlinx.serialization.encoding/Encoder, us.tractat.kuilt.session.admit/AdmitMessage.Paused) // us.tractat.kuilt.session.admit/AdmitMessage.Paused.$serializer.serialize|serialize(kotlinx.serialization.encoding.Encoder;us.tractat.kuilt.session.admit.AdmitMessage.Paused){}[0]
+            final fun childSerializers(): kotlin/Array<kotlinx.serialization/KSerializer<*>> // us.tractat.kuilt.session.admit/AdmitMessage.Notice.$serializer.childSerializers|childSerializers(){}[0]
+            final fun deserialize(kotlinx.serialization.encoding/Decoder): us.tractat.kuilt.session.admit/AdmitMessage.Notice // us.tractat.kuilt.session.admit/AdmitMessage.Notice.$serializer.deserialize|deserialize(kotlinx.serialization.encoding.Decoder){}[0]
+            final fun serialize(kotlinx.serialization.encoding/Encoder, us.tractat.kuilt.session.admit/AdmitMessage.Notice) // us.tractat.kuilt.session.admit/AdmitMessage.Notice.$serializer.serialize|serialize(kotlinx.serialization.encoding.Encoder;us.tractat.kuilt.session.admit.AdmitMessage.Notice){}[0]
         }
 
-        final object Companion { // us.tractat.kuilt.session.admit/AdmitMessage.Paused.Companion|null[0]
-            final fun serializer(): kotlinx.serialization/KSerializer<us.tractat.kuilt.session.admit/AdmitMessage.Paused> // us.tractat.kuilt.session.admit/AdmitMessage.Paused.Companion.serializer|serializer(){}[0]
+        final object Companion { // us.tractat.kuilt.session.admit/AdmitMessage.Notice.Companion|null[0]
+            final fun serializer(): kotlinx.serialization/KSerializer<us.tractat.kuilt.session.admit/AdmitMessage.Notice> // us.tractat.kuilt.session.admit/AdmitMessage.Notice.Companion.serializer|serializer(){}[0]
         }
     }
 
@@ -478,7 +465,7 @@ sealed interface us.tractat.kuilt.session.admit/AdmitMessage { // us.tractat.kui
     }
 
     final class Reject : us.tractat.kuilt.session.admit/AdmitMessage { // us.tractat.kuilt.session.admit/AdmitMessage.Reject|null[0]
-        constructor <init>(kotlin/String, kotlin/String? = ..., kotlin/ByteArray? = ..., kotlin/String? = ..., kotlin/Boolean? = ...) // us.tractat.kuilt.session.admit/AdmitMessage.Reject.<init>|<init>(kotlin.String;kotlin.String?;kotlin.ByteArray?;kotlin.String?;kotlin.Boolean?){}[0]
+        constructor <init>(kotlin/String, kotlin/String? = ..., kotlin/ByteArray? = ..., kotlin/ByteArray? = ..., kotlin/Boolean? = ...) // us.tractat.kuilt.session.admit/AdmitMessage.Reject.<init>|<init>(kotlin.String;kotlin.String?;kotlin.ByteArray?;kotlin.ByteArray?;kotlin.Boolean?){}[0]
         constructor <init>(kotlin/String, us.tractat.kuilt.session.admit/RejectCode, kotlin/ByteArray?) // us.tractat.kuilt.session.admit/AdmitMessage.Reject.<init>|<init>(kotlin.String;us.tractat.kuilt.session.admit.RejectCode;kotlin.ByteArray?){}[0]
 
         final val answers // us.tractat.kuilt.session.admit/AdmitMessage.Reject.answers|{}answers[0]
@@ -487,19 +474,19 @@ sealed interface us.tractat.kuilt.session.admit/AdmitMessage { // us.tractat.kui
             final fun <get-code>(): us.tractat.kuilt.session.admit/RejectCode // us.tractat.kuilt.session.admit/AdmitMessage.Reject.code.<get-code>|<get-code>(){}[0]
         final val codeId // us.tractat.kuilt.session.admit/AdmitMessage.Reject.codeId|{}codeId[0]
             final fun <get-codeId>(): kotlin/String? // us.tractat.kuilt.session.admit/AdmitMessage.Reject.codeId.<get-codeId>|<get-codeId>(){}[0]
+        final val notice // us.tractat.kuilt.session.admit/AdmitMessage.Reject.notice|{}notice[0]
+            final fun <get-notice>(): kotlin/ByteArray? // us.tractat.kuilt.session.admit/AdmitMessage.Reject.notice.<get-notice>|<get-notice>(){}[0]
         final val reason // us.tractat.kuilt.session.admit/AdmitMessage.Reject.reason|{}reason[0]
             final fun <get-reason>(): kotlin/String // us.tractat.kuilt.session.admit/AdmitMessage.Reject.reason.<get-reason>|<get-reason>(){}[0]
         final val retryable // us.tractat.kuilt.session.admit/AdmitMessage.Reject.retryable|{}retryable[0]
             final fun <get-retryable>(): kotlin/Boolean? // us.tractat.kuilt.session.admit/AdmitMessage.Reject.retryable.<get-retryable>|<get-retryable>(){}[0]
-        final val supersededBy // us.tractat.kuilt.session.admit/AdmitMessage.Reject.supersededBy|{}supersededBy[0]
-            final fun <get-supersededBy>(): kotlin/String? // us.tractat.kuilt.session.admit/AdmitMessage.Reject.supersededBy.<get-supersededBy>|<get-supersededBy>(){}[0]
 
         final fun component1(): kotlin/String // us.tractat.kuilt.session.admit/AdmitMessage.Reject.component1|component1(){}[0]
         final fun component2(): kotlin/String? // us.tractat.kuilt.session.admit/AdmitMessage.Reject.component2|component2(){}[0]
         final fun component3(): kotlin/ByteArray? // us.tractat.kuilt.session.admit/AdmitMessage.Reject.component3|component3(){}[0]
-        final fun component4(): kotlin/String? // us.tractat.kuilt.session.admit/AdmitMessage.Reject.component4|component4(){}[0]
+        final fun component4(): kotlin/ByteArray? // us.tractat.kuilt.session.admit/AdmitMessage.Reject.component4|component4(){}[0]
         final fun component5(): kotlin/Boolean? // us.tractat.kuilt.session.admit/AdmitMessage.Reject.component5|component5(){}[0]
-        final fun copy(kotlin/String = ..., kotlin/String? = ..., kotlin/ByteArray? = ..., kotlin/String? = ..., kotlin/Boolean? = ...): us.tractat.kuilt.session.admit/AdmitMessage.Reject // us.tractat.kuilt.session.admit/AdmitMessage.Reject.copy|copy(kotlin.String;kotlin.String?;kotlin.ByteArray?;kotlin.String?;kotlin.Boolean?){}[0]
+        final fun copy(kotlin/String = ..., kotlin/String? = ..., kotlin/ByteArray? = ..., kotlin/ByteArray? = ..., kotlin/Boolean? = ...): us.tractat.kuilt.session.admit/AdmitMessage.Reject // us.tractat.kuilt.session.admit/AdmitMessage.Reject.copy|copy(kotlin.String;kotlin.String?;kotlin.ByteArray?;kotlin.ByteArray?;kotlin.Boolean?){}[0]
         final fun equals(kotlin/Any?): kotlin/Boolean // us.tractat.kuilt.session.admit/AdmitMessage.Reject.equals|equals(kotlin.Any?){}[0]
         final fun hashCode(): kotlin/Int // us.tractat.kuilt.session.admit/AdmitMessage.Reject.hashCode|hashCode(){}[0]
         final fun toString(): kotlin/String // us.tractat.kuilt.session.admit/AdmitMessage.Reject.toString|toString(){}[0]
@@ -515,38 +502,12 @@ sealed interface us.tractat.kuilt.session.admit/AdmitMessage { // us.tractat.kui
 
         final object Companion { // us.tractat.kuilt.session.admit/AdmitMessage.Reject.Companion|null[0]
             final fun serializer(): kotlinx.serialization/KSerializer<us.tractat.kuilt.session.admit/AdmitMessage.Reject> // us.tractat.kuilt.session.admit/AdmitMessage.Reject.Companion.serializer|serializer(){}[0]
-            final fun superseded(kotlin/String, kotlin/ByteArray): us.tractat.kuilt.session.admit/AdmitMessage.Reject // us.tractat.kuilt.session.admit/AdmitMessage.Reject.Companion.superseded|superseded(kotlin.String;kotlin.ByteArray){}[0]
-        }
-    }
-
-    final class Unpaused : us.tractat.kuilt.session.admit/AdmitMessage { // us.tractat.kuilt.session.admit/AdmitMessage.Unpaused|null[0]
-        constructor <init>(kotlin/String) // us.tractat.kuilt.session.admit/AdmitMessage.Unpaused.<init>|<init>(kotlin.String){}[0]
-
-        final val peerId // us.tractat.kuilt.session.admit/AdmitMessage.Unpaused.peerId|{}peerId[0]
-            final fun <get-peerId>(): kotlin/String // us.tractat.kuilt.session.admit/AdmitMessage.Unpaused.peerId.<get-peerId>|<get-peerId>(){}[0]
-
-        final fun component1(): kotlin/String // us.tractat.kuilt.session.admit/AdmitMessage.Unpaused.component1|component1(){}[0]
-        final fun copy(kotlin/String = ...): us.tractat.kuilt.session.admit/AdmitMessage.Unpaused // us.tractat.kuilt.session.admit/AdmitMessage.Unpaused.copy|copy(kotlin.String){}[0]
-        final fun equals(kotlin/Any?): kotlin/Boolean // us.tractat.kuilt.session.admit/AdmitMessage.Unpaused.equals|equals(kotlin.Any?){}[0]
-        final fun hashCode(): kotlin/Int // us.tractat.kuilt.session.admit/AdmitMessage.Unpaused.hashCode|hashCode(){}[0]
-        final fun toString(): kotlin/String // us.tractat.kuilt.session.admit/AdmitMessage.Unpaused.toString|toString(){}[0]
-
-        final object $serializer : kotlinx.serialization.internal/GeneratedSerializer<us.tractat.kuilt.session.admit/AdmitMessage.Unpaused> { // us.tractat.kuilt.session.admit/AdmitMessage.Unpaused.$serializer|null[0]
-            final val descriptor // us.tractat.kuilt.session.admit/AdmitMessage.Unpaused.$serializer.descriptor|{}descriptor[0]
-                final fun <get-descriptor>(): kotlinx.serialization.descriptors/SerialDescriptor // us.tractat.kuilt.session.admit/AdmitMessage.Unpaused.$serializer.descriptor.<get-descriptor>|<get-descriptor>(){}[0]
-
-            final fun childSerializers(): kotlin/Array<kotlinx.serialization/KSerializer<*>> // us.tractat.kuilt.session.admit/AdmitMessage.Unpaused.$serializer.childSerializers|childSerializers(){}[0]
-            final fun deserialize(kotlinx.serialization.encoding/Decoder): us.tractat.kuilt.session.admit/AdmitMessage.Unpaused // us.tractat.kuilt.session.admit/AdmitMessage.Unpaused.$serializer.deserialize|deserialize(kotlinx.serialization.encoding.Decoder){}[0]
-            final fun serialize(kotlinx.serialization.encoding/Encoder, us.tractat.kuilt.session.admit/AdmitMessage.Unpaused) // us.tractat.kuilt.session.admit/AdmitMessage.Unpaused.$serializer.serialize|serialize(kotlinx.serialization.encoding.Encoder;us.tractat.kuilt.session.admit.AdmitMessage.Unpaused){}[0]
-        }
-
-        final object Companion { // us.tractat.kuilt.session.admit/AdmitMessage.Unpaused.Companion|null[0]
-            final fun serializer(): kotlinx.serialization/KSerializer<us.tractat.kuilt.session.admit/AdmitMessage.Unpaused> // us.tractat.kuilt.session.admit/AdmitMessage.Unpaused.Companion.serializer|serializer(){}[0]
+            final fun superseded(kotlin/ByteArray, kotlin/ByteArray): us.tractat.kuilt.session.admit/AdmitMessage.Reject // us.tractat.kuilt.session.admit/AdmitMessage.Reject.Companion.superseded|superseded(kotlin.ByteArray;kotlin.ByteArray){}[0]
         }
     }
 
     final class Welcome : us.tractat.kuilt.session.admit/AdmitMessage { // us.tractat.kuilt.session.admit/AdmitMessage.Welcome|null[0]
-        constructor <init>(kotlin/String, kotlin/String, kotlin/String, us.tractat.kuilt.identity/DidKey, kotlin/String? = ..., kotlin/String? = ..., us.tractat.kuilt.session.admit/ReturnKind? = ..., kotlin/ByteArray? = ..., kotlin/String? = ..., kotlin/ByteArray? = ..., kotlin/String? = ..., kotlin/String? = ..., kotlin/ByteArray? = ..., kotlin.collections/List<kotlin/ByteArray> = ..., kotlin/ByteArray? = ...) // us.tractat.kuilt.session.admit/AdmitMessage.Welcome.<init>|<init>(kotlin.String;kotlin.String;kotlin.String;us.tractat.kuilt.identity.DidKey;kotlin.String?;kotlin.String?;us.tractat.kuilt.session.admit.ReturnKind?;kotlin.ByteArray?;kotlin.String?;kotlin.ByteArray?;kotlin.String?;kotlin.String?;kotlin.ByteArray?;kotlin.collections.List<kotlin.ByteArray>;kotlin.ByteArray?){}[0]
+        constructor <init>(kotlin/String, kotlin/String, kotlin/String, us.tractat.kuilt.identity/DidKey, kotlin/String? = ..., kotlin/String? = ..., us.tractat.kuilt.session.admit/ReturnKind? = ..., kotlin/ByteArray? = ..., kotlin/ByteArray? = ..., kotlin/String? = ..., kotlin/String? = ..., kotlin/ByteArray? = ..., kotlin.collections/List<kotlin/ByteArray> = ..., kotlin/ByteArray? = ...) // us.tractat.kuilt.session.admit/AdmitMessage.Welcome.<init>|<init>(kotlin.String;kotlin.String;kotlin.String;us.tractat.kuilt.identity.DidKey;kotlin.String?;kotlin.String?;us.tractat.kuilt.session.admit.ReturnKind?;kotlin.ByteArray?;kotlin.ByteArray?;kotlin.String?;kotlin.String?;kotlin.ByteArray?;kotlin.collections.List<kotlin.ByteArray>;kotlin.ByteArray?){}[0]
 
         final val answers // us.tractat.kuilt.session.admit/AdmitMessage.Welcome.answers|{}answers[0]
             final fun <get-answers>(): kotlin/ByteArray? // us.tractat.kuilt.session.admit/AdmitMessage.Welcome.answers.<get-answers>|<get-answers>(){}[0]
@@ -564,8 +525,6 @@ sealed interface us.tractat.kuilt.session.admit/AdmitMessage { // us.tractat.kui
             final fun <get-hostWelcome>(): kotlin/ByteArray? // us.tractat.kuilt.session.admit/AdmitMessage.Welcome.hostWelcome.<get-hostWelcome>|<get-hostWelcome>(){}[0]
         final val key // us.tractat.kuilt.session.admit/AdmitMessage.Welcome.key|{}key[0]
             final fun <get-key>(): us.tractat.kuilt.identity/DidKey // us.tractat.kuilt.session.admit/AdmitMessage.Welcome.key.<get-key>|<get-key>(){}[0]
-        final val membership // us.tractat.kuilt.session.admit/AdmitMessage.Welcome.membership|{}membership[0]
-            final fun <get-membership>(): kotlin/String? // us.tractat.kuilt.session.admit/AdmitMessage.Welcome.membership.<get-membership>|<get-membership>(){}[0]
         final val persona // us.tractat.kuilt.session.admit/AdmitMessage.Welcome.persona|{}persona[0]
             final fun <get-persona>(): kotlin/String? // us.tractat.kuilt.session.admit/AdmitMessage.Welcome.persona.<get-persona>|<get-persona>(){}[0]
         final val previousPeerId // us.tractat.kuilt.session.admit/AdmitMessage.Welcome.previousPeerId|{}previousPeerId[0]
@@ -580,12 +539,11 @@ sealed interface us.tractat.kuilt.session.admit/AdmitMessage { // us.tractat.kui
             final fun <get-sessionId>(): kotlin/String // us.tractat.kuilt.session.admit/AdmitMessage.Welcome.sessionId.<get-sessionId>|<get-sessionId>(){}[0]
 
         final fun component1(): kotlin/String // us.tractat.kuilt.session.admit/AdmitMessage.Welcome.component1|component1(){}[0]
-        final fun component10(): kotlin/ByteArray? // us.tractat.kuilt.session.admit/AdmitMessage.Welcome.component10|component10(){}[0]
+        final fun component10(): kotlin/String? // us.tractat.kuilt.session.admit/AdmitMessage.Welcome.component10|component10(){}[0]
         final fun component11(): kotlin/String? // us.tractat.kuilt.session.admit/AdmitMessage.Welcome.component11|component11(){}[0]
-        final fun component12(): kotlin/String? // us.tractat.kuilt.session.admit/AdmitMessage.Welcome.component12|component12(){}[0]
-        final fun component13(): kotlin/ByteArray? // us.tractat.kuilt.session.admit/AdmitMessage.Welcome.component13|component13(){}[0]
-        final fun component14(): kotlin.collections/List<kotlin/ByteArray> // us.tractat.kuilt.session.admit/AdmitMessage.Welcome.component14|component14(){}[0]
-        final fun component15(): kotlin/ByteArray? // us.tractat.kuilt.session.admit/AdmitMessage.Welcome.component15|component15(){}[0]
+        final fun component12(): kotlin/ByteArray? // us.tractat.kuilt.session.admit/AdmitMessage.Welcome.component12|component12(){}[0]
+        final fun component13(): kotlin.collections/List<kotlin/ByteArray> // us.tractat.kuilt.session.admit/AdmitMessage.Welcome.component13|component13(){}[0]
+        final fun component14(): kotlin/ByteArray? // us.tractat.kuilt.session.admit/AdmitMessage.Welcome.component14|component14(){}[0]
         final fun component2(): kotlin/String // us.tractat.kuilt.session.admit/AdmitMessage.Welcome.component2|component2(){}[0]
         final fun component3(): kotlin/String // us.tractat.kuilt.session.admit/AdmitMessage.Welcome.component3|component3(){}[0]
         final fun component4(): us.tractat.kuilt.identity/DidKey // us.tractat.kuilt.session.admit/AdmitMessage.Welcome.component4|component4(){}[0]
@@ -593,8 +551,8 @@ sealed interface us.tractat.kuilt.session.admit/AdmitMessage { // us.tractat.kui
         final fun component6(): kotlin/String? // us.tractat.kuilt.session.admit/AdmitMessage.Welcome.component6|component6(){}[0]
         final fun component7(): us.tractat.kuilt.session.admit/ReturnKind? // us.tractat.kuilt.session.admit/AdmitMessage.Welcome.component7|component7(){}[0]
         final fun component8(): kotlin/ByteArray? // us.tractat.kuilt.session.admit/AdmitMessage.Welcome.component8|component8(){}[0]
-        final fun component9(): kotlin/String? // us.tractat.kuilt.session.admit/AdmitMessage.Welcome.component9|component9(){}[0]
-        final fun copy(kotlin/String = ..., kotlin/String = ..., kotlin/String = ..., us.tractat.kuilt.identity/DidKey = ..., kotlin/String? = ..., kotlin/String? = ..., us.tractat.kuilt.session.admit/ReturnKind? = ..., kotlin/ByteArray? = ..., kotlin/String? = ..., kotlin/ByteArray? = ..., kotlin/String? = ..., kotlin/String? = ..., kotlin/ByteArray? = ..., kotlin.collections/List<kotlin/ByteArray> = ..., kotlin/ByteArray? = ...): us.tractat.kuilt.session.admit/AdmitMessage.Welcome // us.tractat.kuilt.session.admit/AdmitMessage.Welcome.copy|copy(kotlin.String;kotlin.String;kotlin.String;us.tractat.kuilt.identity.DidKey;kotlin.String?;kotlin.String?;us.tractat.kuilt.session.admit.ReturnKind?;kotlin.ByteArray?;kotlin.String?;kotlin.ByteArray?;kotlin.String?;kotlin.String?;kotlin.ByteArray?;kotlin.collections.List<kotlin.ByteArray>;kotlin.ByteArray?){}[0]
+        final fun component9(): kotlin/ByteArray? // us.tractat.kuilt.session.admit/AdmitMessage.Welcome.component9|component9(){}[0]
+        final fun copy(kotlin/String = ..., kotlin/String = ..., kotlin/String = ..., us.tractat.kuilt.identity/DidKey = ..., kotlin/String? = ..., kotlin/String? = ..., us.tractat.kuilt.session.admit/ReturnKind? = ..., kotlin/ByteArray? = ..., kotlin/ByteArray? = ..., kotlin/String? = ..., kotlin/String? = ..., kotlin/ByteArray? = ..., kotlin.collections/List<kotlin/ByteArray> = ..., kotlin/ByteArray? = ...): us.tractat.kuilt.session.admit/AdmitMessage.Welcome // us.tractat.kuilt.session.admit/AdmitMessage.Welcome.copy|copy(kotlin.String;kotlin.String;kotlin.String;us.tractat.kuilt.identity.DidKey;kotlin.String?;kotlin.String?;us.tractat.kuilt.session.admit.ReturnKind?;kotlin.ByteArray?;kotlin.ByteArray?;kotlin.String?;kotlin.String?;kotlin.ByteArray?;kotlin.collections.List<kotlin.ByteArray>;kotlin.ByteArray?){}[0]
         final fun equals(kotlin/Any?): kotlin/Boolean // us.tractat.kuilt.session.admit/AdmitMessage.Welcome.equals|equals(kotlin.Any?){}[0]
         final fun hashCode(): kotlin/Int // us.tractat.kuilt.session.admit/AdmitMessage.Welcome.hashCode|hashCode(){}[0]
         final fun toString(): kotlin/String // us.tractat.kuilt.session.admit/AdmitMessage.Welcome.toString|toString(){}[0]
@@ -624,14 +582,6 @@ sealed interface us.tractat.kuilt.session.admit/AdmitMessage { // us.tractat.kui
         final fun isAdmitFrame(kotlin/ByteArray): kotlin/Boolean // us.tractat.kuilt.session.admit/AdmitMessage.Companion.isAdmitFrame|isAdmitFrame(kotlin.ByteArray){}[0]
         final fun serializer(): kotlinx.serialization/KSerializer<us.tractat.kuilt.session.admit/AdmitMessage> // us.tractat.kuilt.session.admit/AdmitMessage.Companion.serializer|serializer(){}[0]
         final fun serializer(kotlin/Array<out kotlinx.serialization/KSerializer<*>>...): kotlinx.serialization/KSerializer<*> // us.tractat.kuilt.session.admit/AdmitMessage.Companion.serializer|serializer(kotlin.Array<out|kotlinx.serialization.KSerializer<*>>...){}[0]
-    }
-
-    final object Goodbye : kotlinx.serialization.internal/SerializerFactory, us.tractat.kuilt.session.admit/AdmitMessage { // us.tractat.kuilt.session.admit/AdmitMessage.Goodbye|null[0]
-        final fun equals(kotlin/Any?): kotlin/Boolean // us.tractat.kuilt.session.admit/AdmitMessage.Goodbye.equals|equals(kotlin.Any?){}[0]
-        final fun hashCode(): kotlin/Int // us.tractat.kuilt.session.admit/AdmitMessage.Goodbye.hashCode|hashCode(){}[0]
-        final fun serializer(): kotlinx.serialization/KSerializer<us.tractat.kuilt.session.admit/AdmitMessage.Goodbye> // us.tractat.kuilt.session.admit/AdmitMessage.Goodbye.serializer|serializer(){}[0]
-        final fun serializer(kotlin/Array<out kotlinx.serialization/KSerializer<*>>...): kotlinx.serialization/KSerializer<*> // us.tractat.kuilt.session.admit/AdmitMessage.Goodbye.serializer|serializer(kotlin.Array<out|kotlinx.serialization.KSerializer<*>>...){}[0]
-        final fun toString(): kotlin/String // us.tractat.kuilt.session.admit/AdmitMessage.Goodbye.toString|toString(){}[0]
     }
 }
 
