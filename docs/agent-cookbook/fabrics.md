@@ -147,7 +147,7 @@ private suspend fun weaveSeam(socket: Socket, selfId: PeerId): Seam =
     handshaking(rpcConnection(socket), selfId, Dispatchers.IO)
 ```
 
-If you write your own `Connection`, subclass `ConnectionSendConformanceSuite` (`:kuilt-conformance`) once per way your link can die: it holds `send` to throwing an ordinary exception into a live caller rather than a `CancellationException`, and to leaving a cancelled caller cancelled.
+If you write your own `Connection`, subclass `ConnectionSendConformanceSuite` (`:kuilt-conformance`) once per way your link can die: it holds `send` to throwing an ordinary exception into a live caller rather than a `CancellationException`, and to leaving a cancelled caller cancelled. If its `close` flushes or waits for the peer, override `abort()` too: a mesh calls it on a link that has not taken a frame within `stallBound` (10 s by default, a parameter of `peerMesh` and `hubMesh`).
 
 **The size ceiling is symmetric, and publishing it matters as much as enforcing it.**
 `maxFrameSize` (default `DEFAULT_MAX_FRAME_SIZE`, 16 MiB) is checked in both directions: an oversize
@@ -783,7 +783,7 @@ assertIs<SeamState.Torn>(gate.state.value)
 
 The contract is about *timing*, not just storage: **`write` returns only once the bytes are committed**, so the caller can report its own success at that moment rather than holding everything open until something downstream confirms. That is what makes an offline-first exporter possible — and each implementation's KDoc names the exact instant it treats as the commit, plus where its guarantee stops (the Apple store, and the JVM store on Windows, do not force the directory after the rename, so there a power cut can bring back the previous record where a process crash cannot — #2875).
 
-It is deliberately small: no iteration, no query, no transaction across two keys, no opinion about what the bytes mean. So to wipe a browser store, such as on a device wipe, don't delete the keys your own index lists: a key it lost survives. Close the store and call `IndexedDbDurableStore.drop(dbName)`, which deletes the whole database and throws if another connection still holds it. If you want history you can replay and forget, that is `Bolt` (`:kuilt-bolt`); if you want state that merges across peers, that is the CRDT zoo (`:kuilt-crdt`).
+It is deliberately small: no iteration, no query, no transaction across two keys, no opinion about what the bytes mean. So to wipe a browser store, such as on a device wipe, don't delete the keys your own index lists: a key it lost survives. Call `IndexedDbDurableStore.clear()`, which erases every record in one transaction while other tabs keep the database open. A write that starts after the clear stays, so stop the writers first. `IndexedDbDurableStore.drop(dbName)` deletes the database itself, name included, but can't finish until every tab has closed its connection. If you want history you can replay and forget, that is `Bolt` (`:kuilt-bolt`); if you want state that merges across peers, that is the CRDT zoo (`:kuilt-crdt`).
 
 <!-- verbatim from kuilt-store/src/commonSamples/kotlin/us/tractat/kuilt/store/Samples.kt#sampleDurableStore -->
 ```kotlin

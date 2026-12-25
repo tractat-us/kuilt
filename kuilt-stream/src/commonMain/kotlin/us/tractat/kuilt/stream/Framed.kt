@@ -44,6 +44,10 @@ public class FrameTooLargeException(size: Int, max: Int) :
  *   [CancellationException] at a caller nobody cancelled reaches that caller as an [IOException] (see
  *   [Connection.send]). A Ktor socket's write channel does this once the socket's job is cancelled.
  *
+ * **`send` blocks, and `abort` is `close`.** Both are for the owner of the stream to do better, because a
+ * [Sink] can only be closed, and closing one flushes it. A connection over a real socket should run [Connection.send]
+ * on an IO dispatcher and override [Connection.abort] to close the socket, as `:kuilt-tcp` does.
+ *
  * **Assumption:** the provided [Source] is backed by a hot (buffered) stream
  * (e.g. a Ktor read channel or an in-memory [kotlinx.io.Buffer]). Cold/non-buffered
  * sources that do not allow multiple independent reads would need a single-reader adapter.

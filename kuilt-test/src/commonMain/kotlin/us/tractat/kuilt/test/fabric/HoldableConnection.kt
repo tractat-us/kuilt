@@ -35,7 +35,7 @@ public interface SendHold {
  * A [Connection] whose sends can be held open, over any [delegate].
  *
  * A held send stops before it reaches [delegate], so the frame has not been handed over: it is the
- * state a real transport is in while a peer has stopped reading. [close] unsticks it the way a real
+ * state a real transport is in while a peer has stopped reading. [close] or [abort] unsticks it the way a real
  * transport does: the send throws, and the frame is gone.
  *
  * Everything else, [flush] included, is [delegate]'s. A flush answered there says nothing about a
@@ -82,5 +82,10 @@ public class HoldableConnection(private val delegate: Connection) : Connection b
     override suspend fun close() {
         gate.update { it.copy(closed = true) }
         delegate.close()
+    }
+
+    override suspend fun abort() {
+        gate.update { it.copy(closed = true) }
+        delegate.abort()
     }
 }

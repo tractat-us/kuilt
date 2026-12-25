@@ -379,6 +379,7 @@ public final class us/tractat/kuilt/test/fabric/ConnectionPairKt {
 
 public final class us/tractat/kuilt/test/fabric/HoldableConnection : us/tractat/kuilt/core/fabric/Connection, us/tractat/kuilt/test/fabric/SendHold {
 	public fun <init> (Lus/tractat/kuilt/core/fabric/Connection;)V
+	public fun abort (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public fun close (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public fun flush-VtjQ1oo (JLkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public fun getIncoming ()Lkotlinx/coroutines/flow/Flow;

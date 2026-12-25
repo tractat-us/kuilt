@@ -323,7 +323,7 @@ public class SeamRoomFactory(
      */
     @IntroducedAt("0.7.9") private val instance: String? = null,
     /**
-     * Where every room this factory makes draws its nonces, membership ids and pass ids.
+     * Where every room this factory makes draws its nonces, host run ids and pass ids.
      * [RoomEntropy.Secure], the default, is the only source an app can pass; a seeded one is for
      * kuilt's own rigs.
      */
@@ -1031,14 +1031,14 @@ private const val UNSUPPORTED_ALGORITHM = "unsupported-algorithm: a persona stat
  * - **Host**: [PartitionEvent.PeerLost] of any joiner → [MembershipEvent.Left(PartitionExpired)].
  * - Both roles: [PartitionEvent.PeerUnresponsive] → [MembershipEvent.Partitioned];
  *   [PartitionEvent.PeerRecovered] → [MembershipEvent.Recovered]. On the host these also fan
- *   out an authoritative [AdmitMessage.Paused] / [AdmitMessage.Unpaused] to the other members,
+ *   out an authoritative [News.Paused] / [News.Unpaused] to the other members,
  *   so a member with no heartbeat edge to the paused peer (a star topology's other joiners)
  *   sees the same events a mesh peer detects for itself (#1557). Receipt is idempotent, so a
  *   mesh peer that detects locally *and* receives the fan-out emits once. A pause ended by a
- *   resume fans out the same [AdmitMessage.Unpaused], so those members see `Recovered` (#2908).
+ *   resume fans out the same [News.Unpaused], so those members see `Recovered` (#2908).
  * - **Clean leave** (a peer's [AdmitMessage.Goodbye]): the host evicts with
- *   [MembershipEvent.Left(Normal)] and propagates an authoritative [AdmitMessage.Farewell]
- *   to every remaining member ([propagateFarewell]), so joiners also evict promptly with
+ *   [MembershipEvent.Left(Normal)] and signs one [AdmitMessage.Notice] of it
+ *   to every remaining member ([tellOthers]), so joiners also evict promptly with
  *   `Normal` instead of waiting out the heartbeat window (#1292). The detector paths above
  *   remain the fallback for peers that vanish without a Goodbye.
  *
@@ -1078,12 +1078,11 @@ private sealed interface WindowEpisode {
     data class Detected(val atMs: Long) : WindowEpisode
 
     /**
-     * The announcement carries no episode identity: an inbound [AdmitMessage.Paused], whose wire
-     * format has no such field. That lane is protected instead by the per-recipient admit lane
-     * (#1800/#2048), which makes the host's own enqueue order the wire order, so a refinement cannot
-     * be overtaken by the estimate that preceded it. What remains uncovered there is a *lost*
-     * refinement — the fan-out is best-effort and there is no anti-entropy behind it — which the
-     * drop log exists for and which episode identity on the wire would be the fix for.
+     * The announcement names no episode: an inbound [News.Paused]. Its number protects it instead.
+     * The host numbers what it says about each admission, and the member's judge refuses a notice
+     * older than the last one it took, so an estimate never undoes the refinement that followed it.
+     * A *lost* refinement stays lost until this member's next `Welcome`, whose burst repeats the last
+     * notice about every member.
      */
     data object Unidentified : WindowEpisode
 }
@@ -1228,11 +1227,11 @@ private class DetectorHandle(val job: Job, val detector: HeartbeatPartitionDetec
  * What `SeamRoom.handleWindowExpired` decided about one [JoinerReconnectEvent.WindowExpired].
  *
  * The sibling of [RefineVerdict], and it exists for a stronger reason than that one does: the two
- * things an expiry drives — an authoritative `Farewell` to every other member, and the local
+ * things an expiry drives — a signed notice to every other member, and the local
  * eviction — used to be two statements with one guard between them, so a recovery landing in the
  * gap evicted a healthy member everywhere but the host (#2556). Reaching a single verdict under a
  * single acquisition of the lock is what makes them one decision. The section that decides also
- * evicts and enqueues the `Farewell` on every other member's lane, neither of which suspends; only
+ * evicts and enqueues the departure notice on every other member's lane, neither of which suspends; only
  * the inbox close and the log line follow it.
  */
 private sealed interface ExpiryVerdict {
@@ -1244,8 +1243,8 @@ private sealed interface ExpiryVerdict {
 
     /**
      * The member is gone already — normally because the detector's [PartitionEvent.PeerLost] won
-     * the race to the same instant. Nothing to evict, but the `Farewell` still goes out: see
-     * `SeamRoom.handleWindowExpired` for why gating it on membership would make #1557 a coin toss.
+     * the race to the same instant. Nothing to evict, and nothing to send: whatever removed the
+     * member told the others in the section that did (`SeamRoom.detachMember`).
      */
     data object AlreadyGone : ExpiryVerdict
 
@@ -1303,7 +1302,7 @@ internal class SeamRoom(
      * This device: its key store, and the key already read from it (see [RoomDevice] for why the room
      * never reads the store for its key). Required, so a test that builds a room directly chooses its
      * device just as a factory's caller does. A joiner names [RoomDevice.key] in every
-     * [AdmitMessage.Hello], and a host names it in the host-intro [AdmitMessage.Welcome] (#3210).
+     * [AdmitMessage.Hello], and a host signs its [AdmitMessage.Challenge] and `Welcome` with it (#3210).
      */
     private val device: RoomDevice,
     private val heartbeatConfig: HeartbeatConfig,
@@ -1392,7 +1391,7 @@ internal class SeamRoom(
      */
     private val reconnectControllerFactory: JoinerReconnectControllerFactory? = null,
     /**
-     * Where this room draws its nonces, membership ids and pass ids. Defaulted so tests that construct
+     * Where this room draws its nonces, host run id and pass ids. Defaulted so tests that construct
      * [SeamRoom] directly still compile; [SeamRoomFactory] always passes its own.
      */
     private val entropy: RoomEntropy = RoomEntropy.Secure,
@@ -1410,7 +1409,7 @@ internal class SeamRoom(
     /**
      * This room's identity, seeded from the constructor parameter of the same name.
      *
-     * A host is born knowing it. A joiner starts null and moves **once**, in [handleWelcome], when
+     * A host is born knowing it. A joiner starts null and moves **once**, in [takeDirectWelcome], when
      * the host's `Welcome` carries the id.
      */
     private val _roomId = MutableStateFlow(roomId)
@@ -1456,7 +1455,7 @@ internal class SeamRoom(
      * [detachMember].
      *
      * **Not "the episode of every partitioned member":** it is written only by [markPartitioned], so
-     * on a joiner a member paused by an inbound [AdmitMessage.Paused] ([handlePaused]) is
+     * on a joiner a member paused by an inbound [News.Paused] ([showPaused]) is
      * [Liveness.Partitioned] with no entry here at all. Harmless, because only
      * [WindowEpisode.Unidentified] reaches [refineWindow] on that path and it never consults this
      * map — but the map and the level do genuinely disagree there, and a reader should not be told
@@ -2211,7 +2210,7 @@ internal class SeamRoom(
      *   with its Welcome burst (#3215).
      * - [JoinerReconnectEvent.WindowExpired] → [handleWindowExpired], which decides *once* whether
      *   this expiry is one to act on and, in the same section, back-stops the local eviction
-     *   (#1618 Track C) and enqueues the authoritative [AdmitMessage.Farewell] (#1557). No extra
+     *   (#1618 Track C) and enqueues the signed notice of it (#1557). No extra
      *   *local* event is emitted here: the [MembershipEvent.Left] comes out of [detachMember],
      *   whether this arm or the [HeartbeatPartitionDetector]'s [PartitionEvent.PeerLost] gets there
      *   first.
@@ -2444,11 +2443,11 @@ internal class SeamRoom(
                         val takeover = lock.withLock { takeoverOf(sender, keyed.key) }
                         if (takeover != null) {
                             // A superseded process saying Hello again, usually its reconnect after a
-                            // link that was dead when Decided 19's direct Farewell went (#3159, Task
+                            // link that was dead when Decided 19's direct notice went (#3159, Task
                             // 1.7), or a new process of the device reusing the old id. Tell it rather
                             // than challenge it: admitted, it would take an additional seat of its key
                             // and the superseded membership would be back. A Reject naming its Hello,
-                            // not a Farewell, so a process that has no host yet hears it too (Decided 32).
+                            // not a bare notice, so a process that has no host yet hears it too (Decided 32).
                             logger.info { "room.hello.superseded $takeover" }
                             scope.launch { refuseSuperseded(sender, takeover, keyed.joinerNonce) }
                         } else {
@@ -2532,8 +2531,8 @@ internal class SeamRoom(
      * - [SeatStep.TakeOver]: the key's partitioned seat, under another id, is taken over
      *   once the controller is asked about it ([settleRestoreUnderNewId], #3213). The old member
      *   leaves with [LeaveReason.Superseded], the joiner joins with its identity and key, the other
-     *   members are sent `Farewell(old, supersededBy = new)` and then the new member's roster
-     *   Welcome, and the old member is sent the same `Farewell` directly (Decided 19), so a room
+     *   members are sent a `Superseded(new)` notice about it and then the new member's roster
+     *   Welcome, and the old member is sent the same notice directly (Decided 19), so a room
      *   still running there ends instead of saying Hello again. A refusal releases the seat as above.
      * - [SeatStep.KeyConflict]: a terminal `Reject`, and [SeatStep.WrongPersona] is refused too.
      * - [SeatStep.Release]: a seat is given up, and the next pass decides again without it (Decided 14,
@@ -2550,11 +2549,11 @@ internal class SeamRoom(
      *   34, #3745).
      *
      * A restore sends the joiner the Welcome burst with its direct Welcome marked
-     * [ReturnKind.Restored] and naming the membership id the seat already had. It emits
+     * [ReturnKind.Restored] and naming the admission the seat already had. It emits
      * [MembershipEvent.Resumed] only when it ends a partition: once per partition, and never for a
      * connected seat (#3215). It tells the other members nothing new, except the `Unpaused` that ends
      * a partitioned seat's hold. A release is a [LeaveReason.PartitionExpired]
-     * `Left` and an expired `Farewell` to the others, ahead of the new member's `Joined` and roster
+     * `Left` and an [News.Expired] notice to the others, ahead of the new member's `Joined` and roster
      * Welcome on the same lanes.
      *
      * **Every decision is acted on in the critical section that took it** ([settleSeat]); only what
@@ -2567,10 +2566,10 @@ internal class SeamRoom(
      *
      * **A window `Success` is acted on in the next pass, or its seat is ended there**
      * ([settleSpentWindow]). The answer spends the window and stops its timer, so nothing else will
-     * ever end that seat: no expiry fans its `Farewell` out, and a later ask is refused. If the pass
-     * neither takes the seat over nor restores it — the challenge went stale, or the seat was lost or
-     * healed meanwhile — a seat still held in that episode is released, and one already gone has its
-     * expired `Farewell` sent to the other members, so no star bystander is left holding it (#1557).
+     * ever end that seat: no expiry evicts it, and a later ask is refused. If the pass neither takes
+     * the seat over nor restores it, because the challenge went stale, a seat still held in that
+     * episode is released, which tells the other members (#1557). One already gone needs nothing:
+     * whatever removed it told them.
      *
      * **One exchange asks about a seat at a time** ([windowClaims]); another waits until that one has
      * acted on its answer, then decides again.
@@ -2844,7 +2843,7 @@ internal class SeamRoom(
         class AskWindow(val peerId: PeerId, val episode: Long) : SeatOutcome
 
         /**
-         * [peerId]'s held seat was released, and the other members' `Farewell` enqueued, in the deciding
+         * [peerId]'s held seat was released, and the other members' notice of it enqueued, in the deciding
          * critical section: close its inbox, then decide again. [decidedAtMs] is the instant that
          * section decided, which the recovery the controller is told of names.
          */
@@ -3345,20 +3344,15 @@ internal class SeamRoom(
      * there is no spent answer to settle. When [refusing], the joiner's persona is no longer proven
      * ([PersonaStanding.Refused]) and no step acts on the answer. Otherwise:
      * - the seat is still held, partitioned, in the episode the answer was about: it is released
-     *   ([releaseHeldSeat]), with its expired `Farewell` enqueued to the other members in this
+     *   ([releaseHeldSeat]), which enqueues its [News.Expired] notice to the other members in this
      *   section. Nobody can restore it now: the next ask, same id or new, is refused.
-     * - the seat is gone: its expired `Farewell` is enqueued here, as [ExpiryVerdict.AlreadyGone]
-     *   does, so a star bystander does not keep it. The departure this is written for is its
-     *   detector's `PeerLost`, which tells no one because an expiry normally does, and this window will
-     *   never expire. Others have announced themselves already — a [SeatStep.Release] by a
-     *   claimant under another key, or a newer episode's expiry — and then the `Farewell` is a repeat,
-     *   which a bystander drops. A takeover by another exchange can only follow a newer episode's ask,
-     *   and an exchange that moves on to ask about or wait for another seat forgets its answer first
-     *   ([seatProvenJoiner]), so a `Superseded` departure is never followed by an expired one.
+     * - the seat is gone: nothing is left to do but log it. Every departure tells the other members in
+     *   the section that removes the member ([detachMember]), the detector's `PeerLost` included, so
+     *   telling them here would say it twice.
      * - the seat healed, or was partitioned again in a newer episode: null. A healed seat is a member
      *   who is here, and a newer episode has a window of its own whose expiry fans out.
      *
-     * Enqueued in the deciding section, the `Farewell` precedes on every lane whatever a later pass
+     * Enqueued in the deciding section, the notice precedes on every lane whatever a later pass
      * enqueues, the new member's roster `Welcome` included (#1781).
      */
     private fun settleSpentWindow(joinerPeerId: PeerId, current: Boolean, step: SeatStep, asked: AskedWindow?, refusing: Boolean): SeatOutcome? {
@@ -3483,7 +3477,7 @@ internal class SeamRoom(
      * have ended in a `Goodbye`: taking the seat over then would admit a peer that has left. The
      * window is spent all the same, so nobody else can restore the seat either, and
      * [settleSpentWindow] releases it in that pass, before this is reached: the other members hear
-     * its expired `Farewell` then, and a later Hello from the sender is an ordinary admission.
+     * its [News.Expired] notice then, and a later Hello from the sender is an ordinary admission.
      */
     private fun settleRestoreUnderNewId(
         joinerPeerId: PeerId,
@@ -3514,16 +3508,16 @@ internal class SeamRoom(
 
     /**
      * **Under [lock].** Take [held]'s partitioned seat over for [joinerPeerId], all in this critical
-     * section: [held] leaves with [LeaveReason.Superseded], the other members' `Farewell` naming the
+     * section: [held] leaves with [LeaveReason.Superseded], the other members' notice naming the
      * successor is enqueued, and the joiner is added with [held]'s identity and key. The joiner
      * inherits the membership, so the identity is the one the seat was admitted with, not this
      * Hello's, as [restoreSeat] keeps it for a same-id restore. Its [Member.principal] is
      * [helloPrincipal], the principal captured when the room took the Hello, which [currentOnHelloLink]
      * found the id still attested as in this section.
      *
-     * The order is the one #1781 needs on every lane: the `Farewell` is enqueued here, before the
+     * The order is the one #1781 needs on every lane: the notice is enqueued here, before the
      * roster `Welcome` [admitMember] enqueues for the new member later in this section, so no
-     * member hears `Welcome(new)` and then `Farewell(old)` for a membership that has moved, and every
+     * member hears of `new` and then that `old` left, for a membership that has moved, and every
      * member present for it reads `Left(old, Superseded(new))`, then `Joined(new)`. A member whose
      * link was down hears neither: its admission burst names `new`, which it hears as `Joined(new)`,
      * and its roster rebuild drops `old` later with [LeaveReason.Unobserved] (#3615).
@@ -3722,10 +3716,10 @@ internal class SeamRoom(
      *
      * The enqueue is in this section, the one that admits, and so before the suspending direct
      * `Welcome` to the joiner ([sendAdmissionBurst]). Whatever a later section decides about the new
-     * member is then enqueued behind it on every lane: a `Paused` from its detector, or the `Farewell`
+     * member is then enqueued behind it on every lane: a `Paused` from its detector, or the notice
      * of its `Goodbye`. After the send, either could reach a bystander first. A `Paused` for a member
      * the bystander did not hold yet was dropped, and the `Welcome` then added the member as
-     * connected. A `Farewell` was dropped the same way, and the `Welcome` then added a member that
+     * connected. A departure was dropped the same way, and the `Welcome` then added a member that
      * had left: on a star the bystander has no heartbeat to it, so that ghost stays.
      *
      * The bystanders may now hear of the new member before the joiner hears its own `Welcome`. A
@@ -5257,7 +5251,7 @@ internal class SeamRoom(
 
     /**
      * **Joiner only.** A pass renewed by the host while this member is connected (#3221). Taken only
-     * from the identified host, as a `Farewell` is, and checked against the key, and the persona,
+     * from the identified host, and checked against the key, and the persona,
      * named by the challenge of the exchange whose direct `Welcome` this member last took from it
      * ([welcomedChallenges]). Not the challenge it answered last ([answeredChallenges]), which no
      * `Welcome` has closed yet (#4433).
@@ -5547,7 +5541,7 @@ internal class SeamRoom(
      * being in `link.peers` (only its `TransportClosed` branch is). Silence from an unroutable
      * peer therefore matured into [PartitionEvent.PeerLost] and evicted a healthy member. That
      * peer's presence is instead derived from the host's authoritative fan-out
-     * ([AdmitMessage.Paused] / [AdmitMessage.Unpaused] / [AdmitMessage.Farewell], #1557).
+     * ([AdmitMessage.Notice], #1557).
      *
      * **#1994's relay does not widen this gate**, and the narrowness is the point: the relay moves
      * *data* between spokes at the room layer ([broadcast] / [sendTo]), while a detector sends
@@ -5790,10 +5784,10 @@ internal class SeamRoom(
      *
      * **Idempotent** — a member already partitioned emits no second [MembershipEvent.Partitioned]
      * and re-announces nothing. That matters on a mesh, where a peer both detects the drop locally
-     * *and* receives the host's [AdmitMessage.Paused] for it (#1557): whichever arrives first wins,
+     * *and* receives the host's [News.Paused] for it (#1557): whichever arrives first wins,
      * the other is a no-op. The **host** re-arms its reconnect window on re-detection (it owns the
      * window); a non-host preserves the deadline it already holds rather than clobbering an
-     * authoritative [AdmitMessage.Paused] with a fresh local estimate.
+     * authoritative [News.Paused] with a fresh local estimate.
      *
      * [MembershipEvent.WindowOpened] is the exception to that idempotence: it is emitted on **every**
      * call, from the same `expiresAt` that sets the level. This is the *locally-detected* window's
@@ -5801,8 +5795,8 @@ internal class SeamRoom(
      * deadline that arrives from whoever actually enforces the hold goes through [refineWindow]
      * instead, which announces too.
      *
-     * On the **host** the announcement is also a [AdmitMessage.Paused] fan-out to the remaining
-     * members — see [propagatePaused] for why local detection alone is not enough.
+     * On the **host** the announcement is also a [News.Paused] fan-out to the remaining
+     * members — see [tellOthers] for why local detection alone is not enough.
      *
      * A no-op unless [detector], the job of the detector that reported the drop, is still the one
      * registered for [peerId], checked in the section that writes the level (#3609). From a detector
@@ -5811,7 +5805,7 @@ internal class SeamRoom(
      * since it never saw the peer go quiet.
      */
     private fun markPartitioned(peerId: PeerId, at: Instant, reason: ReconnectReason, detector: Job) {
-        // Hoisted above the role gate: previously computed only in the host-only propagatePaused
+        // Hoisted above the role gate: previously computed only in the host-only tellOthers
         // branch, so a joiner had no deadline at all (#1724). The level needs it on both roles.
         // Arithmetic in epoch-millis, converted once — same operands, same order, same truncation
         // as DefaultJoinerReconnectController.openWindow's `at + reconnectWindowMs`, so the
@@ -5852,7 +5846,7 @@ internal class SeamRoom(
             // Null only for a peer that is not admitted, already excluded above.
             updateMemberLiveness(peerId, level) ?: return
             // Enqueued INSIDE the critical section that decided it (#3625), for the reason at the
-            // propagatePaused call below.
+            // tellOthers call below.
             if (existing == null && isHost) {
                 tellOthers(peerId, membershipOf(peerId), News.Paused(level.windowExpiresAt.toEpochMilliseconds()))
             }
@@ -5897,31 +5891,31 @@ internal class SeamRoom(
         // first. `onPeerUnresponsive` is the head of the refinement's path — the default controller
         // does `scope.launch { openWindow() }`, `openWindow` emits `WindowOpened`, and
         // runReconnectEventLoop collects it on a DIFFERENT coroutine and calls refineWindow ->
-        // propagatePaused -> trySend. Called first, that path could win the race and the remote would
+        // tellOthers -> trySend. Called first, that path could win the race and the remote would
         // latch the estimate: exactly the inversion this queue exists to prevent, reintroduced one
         // line above the fix. Nor is the window nanoseconds wide — both paths contend on this same
-        // BLOCKING `lock` (refineWindow's, then fanOutToOtherMembers' own), so a collector that
+        // BLOCKING `lock` (refineWindow's, then enqueueFanOut's own), so a collector that
         // reaches it first blocks this coroutine's thread while the refinement encodes and enqueues
         // ahead of it. With the enqueue hoisted, `trySend(estimate)` has returned before the
         // refinement can be *conceived*, so the ordering is structural rather than probable.
         //
-        // Nothing below depends on the old order: `propagatePaused` reads only `level` and the
+        // Nothing below depends on the old order: `tellOthers` reads only `level` and the
         // roster, `emitEvent` is a non-suspending `tryEmit`, and refineWindow's own gate reads the
         // level this function already wrote.
         //
         // The enqueue sits INSIDE the critical section above, not here (#3625). Here it ran after
         // the lock was released and after the two `emitEvent`s, and anything on that gap could
         // finish a later change to the same member first: a `Goodbye` and a fresh `Hello` put
-        // `Farewell` and `Welcome` on each bystander's lane, the late `Paused` followed them, and
+        // the departure and the new `Welcome` on each bystander's lane, the late `Paused` followed them, and
         // the bystander held a seated member `Partitioned` with no `Unpaused` to come. A
         // `Resume` in the gap put `Unpaused` ahead of `Paused` the same way (#3026's second
         // concern). With the enqueue there, whatever a LATER section decides about this member is
         // enqueued after this `Paused` on every lane, wherever that section enqueues. An EARLIER
         // section's frame precedes it only if that section also enqueued under its own lock:
         // every `Paused`/`Unpaused` sender now does, and so do an admission's roster `Welcome`
-        // ([admitMember], #3630) and the `Goodbye` handler's `Farewell` (#3628).
+        // ([admitMember], #3630) and the `Goodbye` handler's departure notice (#3628).
         // `PausedFanOutOrderConcurrencyTest` parks this thread on the gap.
-        // `fanOutToOtherMembers` re-enters the reentrant lock, and its `trySend` into an
+        // `enqueueFanOut` re-enters the reentrant lock, and its `trySend` into an
         // UNLIMITED lane cannot suspend, so nothing suspend-capable runs under the lock.
         reconnectController?.onPeerUnresponsive(peerId, at.toEpochMilliseconds())
     }
@@ -5932,7 +5926,7 @@ internal class SeamRoom(
      *
      * - on the **host**, from its [JoinerReconnectController]'s [JoinerReconnectEvent.WindowOpened]
      *   — the policy that actually enforces the hold ([runReconnectEventLoop]);
-     * - on a **non-host**, from the host's [AdmitMessage.Paused] ([handlePaused]) — the host is the
+     * - on a **non-host**, from the host's [News.Paused] ([showPaused]) — the host is the
      *   only holder of the enforced window, so its number supersedes a local estimate.
      *
      * One authority relationship, stated once: whoever enforces the window decides it, and a
@@ -5960,7 +5954,7 @@ internal class SeamRoom(
      * [Room.roster].
      *
      * On the **host** the refined deadline is also fanned out as an authoritative
-     * [AdmitMessage.Paused], for the same reason [markPartitioned]'s is: without it a remote
+     * [News.Paused], for the same reason [markPartitioned]'s is: without it a remote
      * member's roster keeps `at + reconnectWindow` forever while the host holds the seat to the
      * injected policy's deadline, so the two rosters disagree with no way to converge.
      *
@@ -5973,11 +5967,11 @@ internal class SeamRoom(
      * `onPeerUnresponsive` — the head of this function's own call path. The queue alone would leave
      * which one is enqueued first a race, because that path runs on a different coroutine; see the
      * comment at that call site. What remains best-effort is whether either frame arrives:
-     * a recipient that tears between the roster snapshot and the send loses it, and because `Paused`
-     * carries no episode identity there is no anti-entropy to re-assert a *lost* refinement, so the
-     * remote keeps the estimate. The drop is logged for that reason.
+     * a recipient that tears between the roster snapshot and the send loses it, and keeps the
+     * estimate until its next `Welcome`, whose burst repeats the last notice about every member. The
+     * drop is logged for that reason.
      * **No fan-out loop is possible:** only a host propagates, and the inbound-`Paused` caller
-     * ([handlePaused]) is reached only when `role` is [SessionRole.Joiner] (see the dispatch gate in
+     * ([showPaused]) is reached only when `role` is [SessionRole.Joiner] (see the dispatch gate in
      * `handleAdmitFrame`), so a member reacting to a `Paused` can never re-send one.
      *
      * A no-op unless [peerId] is currently [Liveness.Partitioned] — a window announcement arriving
@@ -6006,7 +6000,7 @@ internal class SeamRoom(
         // The decision is made under the lock and, apart from the fan-out it orders (#3625), ACTED
         // ON outside it, so the one outcome that discards a consumer-supplied value can be logged. Returning straight out of the critical
         // section — as this did — made the gate the only place in this file that drops such a value
-        // silently, the absence [fanOutToOtherMembers] and [recordOversizeDrop] already decided has
+        // silently, the absence [enqueueFanOut] and [recordOversizeDrop] already decided has
         // to be diagnosable off-device (#1781).
         val verdict = lock.withLock {
             val current = admittedById[peerId]?.liveness as? Liveness.Partitioned
@@ -6027,8 +6021,8 @@ internal class SeamRoom(
             updateMemberLiveness(peerId, current.copy(windowExpiresAt = expiresAt))
                 ?: return@withLock RefineVerdict.NotPartitioned
             // Enqueued INSIDE the decision's critical section (#3625). Enqueued after the lock was
-            // released, a window expiry or a `Goodbye` plus a readmission could put `Farewell` and
-            // `Welcome` on a bystander's lane first, and this `Paused` then pinned a seated member
+            // released, a window expiry or a `Goodbye` plus a readmission could put the departure and
+            // the new `Welcome` on a bystander's lane first, and this `Paused` then pinned a seated member
             // `Partitioned` there. See the matching comment in [markPartitioned].
             if (_role.value == SessionRole.Host) {
                 tellOthers(peerId, membershipOf(peerId), News.Paused(expiresAt.toEpochMilliseconds()))
@@ -6071,7 +6065,7 @@ internal class SeamRoom(
      * proves its seat and [JoinerReconnectController.tryResume] — the only other thing that
      * closes a window — is never reached. The window stayed armed behind a member that was already
      * back, and its [JoinerReconnectEvent.WindowExpired] was fanned out as an authoritative
-     * `Farewell`, evicting a healthy member from every roster but this one's.
+     * departure, evicting a healthy member from every roster but this one's.
      *
      * Called **outside** the lock, like `onPeerUnresponsive`: an injected hold policy (#1614) is
      * consumer code and must never run under this room's lock.
@@ -6172,9 +6166,9 @@ internal class SeamRoom(
      * than requiring someone to remember it.
      *
      * **Why not "re-dispatch with a synthesized sender".** That re-enters [dispatchIncoming], which
-     * routes any `0x61` payload to [handleAdmitFrame]. [handleWelcome] is host-authoritative only
-     * *after* a host exists, so any admitted joiner could relay a crafted `Welcome` naming itself
-     * and capture a co-joiner's `hostPeerId` — then drive every host-authoritative gate on the
+     * routes any `0x61` payload to [handleAdmitFrame]. [takeDirectWelcome] believes the
+     * sender only as far as its signature goes, and other handlers read the sender id alone, so an
+     * admitted joiner could relay a crafted admit frame — then drive every host-authoritative gate on the
      * victim. #1180 hardened that on a flat loom; the four star fabrics were protected by
      * *topology*, and a relay removes that protection on all of them.
      *
@@ -6309,7 +6303,7 @@ internal class SeamRoom(
      *
      * 1. **The sender is our identified host.** A relay frame from anyone else is a co-joiner
      *    injecting directly, which on a flat loom is reachable. Depends on `hostPeerId` being set
-     *    from the *first* Welcome — see [handleWelcome].
+     *    from the *first* Welcome — see [takeDirectWelcome].
      * 2. **`dest` names us.** The host already resolved this, but the leak boundary is re-checked
      *    at the far end rather than trusting the host's routing — cheap, and it means a misrouting
      *    host cannot silently widen a unicast.
@@ -6445,7 +6439,7 @@ internal class SeamRoom(
      * enqueues*: membership **transitions**, "on the heartbeat timescale rather than per-frame".
      * Relay traffic is exactly per-frame, so putting it there would invalidate the bound — with
      * [Channel.UNLIMITED] and a `reconnectWindow + timeout` budget, one black-holed spoke would
-     * delay every `Paused`/`Unpaused`/`Farewell` *to that same peer* behind it, which is the
+     * delay every notice *to that same peer* behind it, which is the
      * permanent roster divergence #1781 built that queue to prevent.
      *
      * The policies differ because the contents do. A dropped `Unpaused` pins a recovered member
@@ -6641,7 +6635,7 @@ internal class SeamRoom(
     private fun enqueueRelayForward(recipients: List<PeerId>, bytes: ByteArray) {
         if (recipients.isEmpty()) return
         // Lane resolution under the lock, the trySends after it: nothing suspend-capable sits inside
-        // the critical section, matching [fanOutToOtherMembers].
+        // the critical section, matching [enqueueFanOut].
         val lanes = lock.withLock { recipients.mapNotNull { peer -> relayLaneFor(peer)?.let { peer to it } } }
         lanes.forEach { (recipient, lane) ->
             val queued = lane.queue.trySend(RelayForward(bytes, lane.nextSeq.incrementAndGet())).isSuccess
@@ -6692,25 +6686,25 @@ internal class SeamRoom(
      * Queued admit fan-outs, **one lane per recipient** (#2048), each drained **in enqueue order**
      * by its own [runAdmitFanOutWriter] coroutine (#1781).
      *
-     * Every host-authoritative membership announcement *to bystanders* — [AdmitMessage.Paused],
-     * [AdmitMessage.Unpaused], [AdmitMessage.Farewell], and the roster-sync [AdmitMessage.Welcome] —
-     * is enqueued here instead of being sent from a fresh `scope.launch` per call or an inline loop,
-     * so **enqueue order is wire order**. (Joiner-*directed* frames — the welcome, the roster
-     * bootstrap, the host's self-introduction — stay inline: they address the joiner,
+     * Everything the host says to bystanders about a member — its [AdmitMessage.Notice]s, and the
+     * roster-sync [AdmitMessage.Welcome] — is enqueued here instead of being sent from a fresh `scope.launch` per call or an inline loop,
+     * so **enqueue order is wire order**. (Joiner-*directed* frames — the direct `Welcome` and the
+     * roster bootstrap — stay inline: they address the joiner,
      * share no recipient with any fan-out, and so have no order to keep against one.) Two fan-outs
      * raised close together previously had *no ordering relationship at all*: on a multi-threaded
-     * dispatcher the second could reach [Seam.sendTo] first, and three of the resulting inversions are
-     * silent:
+     * dispatcher the second could reach [Seam.sendTo] first, and three of the resulting inversions were
+     * silent. Notices are numbered now, so a bystander refuses one that arrives behind its successor
+     * and the first two cost it nothing. The third is why the order still carries weight: a member
+     * counts admissions upward, so an entry that arrives behind a later one is refused as old.
      *
      * - `Paused(estimate)` from [markPartitioned] overtaken by `Paused(refined)` from [refineWindow]
      *   moves a remote member's deadline **backwards**, so it counts an indefinitely-held seat down
      *   to a few seconds and drops it while this host still holds it;
      * - `Unpaused` overtaken by its own `Paused` leaves a **recovered** member pinned
-     *   [Liveness.Partitioned] in every remote roster **forever** — [handleUnpaused] no-ops for a
-     *   member that is not currently partitioned, and neither frame carries episode identity, so
-     *   nothing ever re-asserts the truth. Unbounded, and strictly worse than the wrong deadline.
-     * - `Welcome(X)` overtaken by `Farewell(X)` leaves a **departed** member in a bystander's roster
-     *   forever: the `Farewell` removes a peer that bystander does not hold yet (a no-op) and the late
+     *   [Liveness.Partitioned] in every remote roster — [showUnpaused] no-ops for a member that is
+     *   not currently partitioned. Strictly worse than the wrong deadline.
+     * - `Welcome(X)` overtaken by the notice that X left leaves a **departed** member in a bystander's
+     *   roster: the notice is about a peer that bystander does not hold yet, and the late
      *   `Welcome` then adds it. On a star that bystander has no heartbeat edge to X, so nothing
      *   evicts the ghost. This one is why the welcome fan-out is enqueued here too, and why it is
      *   enqueued in the section that admits rather than after the joiner's own `Welcome` (#3630) —
@@ -6740,7 +6734,7 @@ internal class SeamRoom(
      * - A **bounded** buffer must drop (or block) on overflow, and a dropped `Unpaused` *is* that
      *   same forever-pinned failure. Bounding would trade the guarantee this queue exists to provide
      *   for a memory ceiling.
-     * - **Backpressure** is not available: [fanOutToOtherMembers] is called from non-suspending
+     * - **Backpressure** is not available: [enqueueFanOut] is called from non-suspending
      *   detector callbacks and frame handlers, so a suspending `send` would have to be wrapped in a
      *   launch — reintroducing precisely the unordered hop being removed. Blocking a detector
      *   callback on a slow link would also stall liveness detection itself.
@@ -6766,7 +6760,7 @@ internal class SeamRoom(
      * writer starts: the lane exists before the frame that created it is enqueued, and the channel is
      * unbounded, so anything queued before the writer is first dispatched is drained, not lost.
      *
-     * The membership check is **unreachable from the one caller** — [fanOutToOtherMembers] reads
+     * The membership check is **unreachable from the one caller** — [enqueueFanOut] reads
      * `admittedById.keys` and resolves every lane inside a *single* [lock] critical section, so a
      * recipient it names is a member by construction. It is here anyway so
      * `lanes.keys ⊆ admittedById.keys` is a local property of the factory rather than a fact about
@@ -6784,34 +6778,31 @@ internal class SeamRoom(
     }
 
     /**
-     * Encode [message] once and **enqueue** it on the lane of every admitted member except [subject].
+     * **Enqueue** [frame] on the lane of every admitted member except [subject]. The frame may not
+     * exist yet: a roster `Welcome` or a notice waits on its signature (#4123). Its place on every lane
+     * is the caller's all the same, and [runAdmitFanOutWriter] waits for the frame in that place.
+     *
      * The fan-out is *ordered* here and *sent* by each recipient's [runAdmitFanOutWriter] — see
      * [admitLanes] for why that separation is the fix and not an indirection.
      *
      * The roster snapshot and the lane resolution are taken under [lock] and the enqueues happen
      * after this function's own acquisition is released. A caller already holding [lock] keeps them
      * inside its section — [handleWindowExpired], [releaseHeldSeat], [supersedeSeat] and the
-     * `Goodbye` handler (#3628) do, so their `Farewell` is ordered against every later section's
+     * `Goodbye` handler (#3628) do, so their departure notice is ordered against every later section's
      * enqueues, [admitMember] does for its roster `Welcome` (#3630), and [markPartitioned],
      * [refineWindow], [markRecovered] and [restoreSeat] do for their `Paused`/`Unpaused`
      * (#3625). The
      * lock is reentrant, and a [Channel.trySend] into an unbounded channel cannot suspend, so
      * nothing suspend-capable sits inside a critical section either way.
      *
-     * The frame is encoded **once** and the same [ByteArray] is shared by every lane, so keying by
-     * recipient costs one small queue item per recipient rather than a copy of the frame. A roster
-     * `Welcome` is signed once too ([enqueueFanOut]).
+     * The frame is signed and encoded **once** and the same [ByteArray] is shared by every lane, so
+     * keying by recipient costs one small queue item per recipient rather than a copy of the frame.
      *
      * A **terminal** room enqueues nothing: [leave] flips `closed` under this same [lock], so a
      * fan-out raised by an in-flight handler after [leave] cannot resurrect a send — matching
      * [broadcast]/[sendTo]'s terminal no-op. [leave] also closes every lane, and `trySend` on a
      * closed channel returns a failed result rather than throwing, so a caller that loses the race
      * with that gate still never sees an exception.
-     */
-    /**
-     * [fanOutToOtherMembers] for a [frame] that may not exist yet: a roster `Welcome` waiting on its
-     * signature (#4123). Enqueued now, in the caller's section, so its place on every lane is the
-     * caller's; [runAdmitFanOutWriter] waits for the frame in that place.
      */
     private fun enqueueFanOut(subject: PeerId, frame: suspend () -> PendingFrame, label: String): Boolean {
         val lanes = lock.withLock {
@@ -6856,7 +6847,7 @@ internal class SeamRoom(
      * A rethrow here would be maximally silent: because the throwable *is* a `CancellationException`,
      * the `scope.launch` in [admitLaneFor] is **cancelled rather than failed** — no handler runs,
      * nothing reaches `state`, and there is not even a stack trace. The lane is never closed, so every
-     * later `trySend` still reports success while every `Paused`/`Unpaused`/`Farewell` for the room's
+     * later `trySend` still reports success while every notice for the room's
      * life is enqueued and never sent: that recipient's roster diverges permanently, with no
      * announcement at all. [ensureActive] is the discriminator (`CompositeSeam.reconcile` in
      * `:kuilt-core` is the sibling): our *own* cancellation still ends the loop, and anything else —
@@ -6882,7 +6873,7 @@ internal class SeamRoom(
      * must be able to *carry*, not by what a healthy link needs:
      *
      * - `reconnectWindow`, because an announcement stays meaningful for the whole span of the hold it
-     *   describes. A `Paused` may legitimately still be in flight when the `Farewell` that expires the
+     *   describes. A `Paused` may legitimately still be in flight when the notice that expires the
      *   very same seat is raised — that pair is one of the orderings this queue exists to keep — so a
      *   budget at or below the window would drop the frame it is supposed to be ordering.
      * - plus `timeout`, one detection interval of slack, because the announcement is raised *after*
@@ -7259,7 +7250,7 @@ internal class SeamRoom(
      */
     private fun addToRoster(member: Member, returning: ReturningMark? = null) {
         // Terminal-latch check, folded into the SAME lock critical section that mutates the roster.
-        // Both callers ([admitNewMember], [handleWelcome]) hold [lock] across this, and [leave] flips
+        // Both callers ([admitNewMember], [takeDirectWelcome]) hold [lock] across this, and [leave] flips
         // `closed` under the same lock — so a `closed == true` here is authoritative. Without this,
         // an in-flight admit (host: `scope.launch { handleProof }`, which [leave] does NOT cancel —
         // it is not the inbound-collect job) can re-register a peer AFTER the room went terminal,
@@ -7377,7 +7368,7 @@ internal class SeamRoom(
     /** Test-visibility: how many departed members this host still remembers (#3222). */
     internal fun departedRecordCountForTest(): Int = lock.withLock { checkNotNull(departedMembers) { "only a host records departures" }.size(clock().toEpochMilliseconds()) }
 
-    /** Test-visibility: how many membership ids this host holds — one per current member (#3215). */
+    /** Test-visibility: how many admissions this host holds — one per current member (#3215). */
     internal fun heldMembershipCount(): Int = lock.withLock { memberships.size }
 
     // ── Application frame routing ─────────────────────────────────────────────
@@ -7627,7 +7618,7 @@ internal class SeamRoom(
      * then overtake the delta it acknowledges.
      *
      * **A null [hostPeerId] here throws.** It is an invariant violation on a joiner, not a
-     * degrade-quietly case: [handleWelcome] sets [hostPeerId] from the first accepted `Welcome`,
+     * degrade-quietly case: [takeDirectWelcome] sets [hostPeerId] from the first accepted `Welcome`,
      * which necessarily precedes any co-member entering the roster, so a diverged roster with no
      * identified host means that invariant has already been broken upstream. Falling back to a
      * direct send would re-create #1994's own symptom — silent non-delivery — and hide the cause.
@@ -7639,7 +7630,7 @@ internal class SeamRoom(
         return requireNotNull(host) {
             "relay required but no host identified — roster=${roster.map { it.value }} " +
                 "seamPeers=${seam.peers.value.map { it.value }}; hostPeerId must be set by the " +
-                "first accepted Welcome (see handleWelcome)"
+                "first accepted Welcome (see takeDirectWelcome)"
         }
     }
 

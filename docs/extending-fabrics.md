@@ -32,6 +32,11 @@ public interface Connection {
      * propagates, and throw an ordinary exception.
      * `ConnectionSendConformanceSuite` holds a transport to this only where that transport subclasses
      * it; a binding nobody wrote is not checked.
+     *
+     * **Suspend rather than block the thread.** `MeshSeam` starts every link's send from the caller's
+     * thread, so one that blocks there holds up the links after it.
+     *
+     * Not for concurrent use: `MeshSeam` and `LinkSeam` send one frame at a time on a link.
      */
     public suspend fun send(frame: ByteArray)
 
@@ -39,6 +44,10 @@ public interface Connection {
     public val incoming: Flow<ByteArray>
     // …
     public suspend fun close()
+    // …
+    public suspend fun abort() {
+        close()
+    }
 }
 ```
 
@@ -235,18 +244,26 @@ wrap also keeps blocking reads off the seam's scheduling dispatcher when the
 transport pins `incoming` to an IO dispatcher (see `tcpConnection`'s `flowOn` below),
 so the seam's state loop is never stalled by a slow read.
 
-### Step 3 — `TcpConnection`: the full adapter in ~14 lines
+### Step 3 — `TcpConnection`: the full adapter
 
 `:kuilt-tcp`'s `tcpConnection` shows the complete pipeline for a Ktor TCP socket:
 
 <!-- verbatim from kuilt-tcp/src/jvmAndAndroidMain/kotlin/us/tractat/kuilt/tcp/TcpConnection.kt#tcpConnection -->
 ```kotlin
 internal fun tcpConnection(socket: Socket, ioDispatcher: CoroutineDispatcher): Connection {
-    val source = socket.openReadChannel().toInputStream().asSource().buffered()
-    val sink = socket.openWriteChannel(autoFlush = true).toOutputStream().asSink().buffered()
+    val reading = socket.openReadChannel()
+    val writing = socket.openWriteChannel(autoFlush = true)
+    val source = reading.toInputStream().asSource().buffered()
+    val sink = writing.toOutputStream().asSink().buffered()
     val framed = framed(source, sink)
     return object : Connection {
-        override suspend fun send(frame: ByteArray) = framed.send(frame)
+        // The write blocks its thread while the socket is full, so it must not be the caller's. Cancelling
+        // does not interrupt it: a frame that has started is written whole, or the socket is cut by [abort].
+        // `launch` and not `withContext`, which stays on the thread of a caller already on this dispatcher.
+        override suspend fun send(frame: ByteArray) {
+            coroutineScope { launch(ioDispatcher) { framed.send(frame) } }
+        }
+
         // Only the read side is re-dispatched; the frame ceiling is [framed]'s, unchanged (#2047).
         override val maxFrameBytes: Int? get() = framed.maxFrameBytes
         override val incoming: Flow<ByteArray> = framed.incoming.flowOn(ioDispatcher)
@@ -260,14 +277,24 @@ internal fun tcpConnection(socket: Socket, ioDispatcher: CoroutineDispatcher): C
             framed.close()
             socket.close()
         }
+
+        // Not [close]: that flushes, which waits for the peer to read. Failing the channels ends a stuck write
+        // and the reader, with an ordinary exception, where cancelling the socket's job would give them a
+        // cancellation nobody asked for.
+        override suspend fun abort() {
+            val cause = IOException("the TCP link was aborted")
+            writing.cancel(cause)
+            reading.cancel(cause)
+            socket.close()
+        }
     }
 }
 ```
 
-Bridge Ktor channels to `Source`/`Sink`, add length-prefix framing, and pin the
-blocking pull-reads to `ioDispatcher` with `flowOn`. The cold, single-collection
-`Connection` goes straight to `handshaking()` — no pump. The `close()` adds socket
-teardown.
+Bridge Ktor channels to `Source`/`Sink`, add length-prefix framing, and keep blocking
+work off the caller's thread: reads with `flowOn`, writes with a `launch`. The cold,
+single-collection `Connection` goes straight to `handshaking()` — no pump. `close()` adds
+socket teardown. `abort()` cuts the link without waiting for the peer to read.
 
 For the proprietary-socket case — a plain `java.net.Socket` with no Ktor —
 the bridge is even simpler, using the `kotlinx-io` JVM adapters directly:
@@ -647,6 +674,17 @@ close must end a pending flush.
 Hold it to the contract with a `FlushFixture` arm in your `SeamConformanceSuite`
 harness. `HoldableConnection` wraps any `Connection` and stops a send where the
 transport would, which is what lets the suite prove a flush waits.
+
+### Cutting a link whose peer has stopped reading
+
+A mesh gives each link 10 seconds to take a frame, and longer for a large one. After that it
+calls your `Connection`'s `abort()`, and the peer leaves. `abort()` is `close()` unless you
+override it. Override it when your `close` flushes or waits for the peer, as a socket's does:
+close the socket under the stream instead, so that a write stuck on another thread fails.
+`tcpConnection` is the example. A wrapper written by hand has to pass `abort()` on.
+
+`send` has to suspend, not block the caller's thread, or one full socket holds up the links
+after it. Run a blocking write on an IO dispatcher.
 
 ### A real TCP cluster, end-to-end
 

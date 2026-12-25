@@ -15,6 +15,7 @@ import us.tractat.kuilt.conformance.StalledMember
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.fabric.Connection
+import us.tractat.kuilt.core.fabric.DEFAULT_MESH_STALL_BOUND
 import us.tractat.kuilt.core.fabric.peerMesh
 import us.tractat.kuilt.test.fabric.HoldableConnection
 import us.tractat.kuilt.test.fabric.connectionPair
@@ -22,7 +23,6 @@ import kotlin.coroutines.ContinuationInterceptor
 import kotlin.random.Random
 import kotlin.test.AfterTest
 import kotlin.time.Duration
-import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
 
 /** A full mesh of [GossipSeam]s, each over a `peerMesh` of its own in-memory links. */
@@ -57,16 +57,8 @@ class GossipMeshConformanceTest : MeshConformanceSuite() {
 
     override fun stalledMember(): StalledMember {
         val link = requireNotNull(toTheMember) { "read after the mesh is built" }
-        return StalledMember.FallsShort(
-            StallRig(
-                patience = 60.seconds,
-                sendsHeld = { link.parkedSends },
-                stop = { _, _ -> link.hold() },
-                release = { link.releaseAll() },
-            ),
-            holdsUpTheOthers = false,
-            staysInPeers = true,
-            reason = "each neighbour has its own queue (#4482), but `peers` is the base's, and MeshSeam lets nobody go for a stall (#4402)",
+        return StalledMember.IsLetGo(
+            StallRig(patience = DEFAULT_MESH_STALL_BOUND * 2, stop = { _, _ -> link.hold() }, release = { link.releaseAll() }),
         )
     }
 }

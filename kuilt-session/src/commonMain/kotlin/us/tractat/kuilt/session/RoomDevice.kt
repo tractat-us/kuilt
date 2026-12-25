@@ -19,7 +19,7 @@ private val logger = KotlinLogging.logger("us.tractat.kuilt.session.RoomDevice")
  * This device as a [SeamRoom] holds it: where its passes are kept, and the key already read for it.
  *
  * The key is read once, by [of], before the room exists, and the room never reads the store for it
- * again (#3210). A room's admit path — the joiner's `Hello`, the host's intro `Welcome` — runs inside
+ * again (#3210). A room's admit path — the joiner's `Hello`, the host's `Challenge` — runs inside
  * launched loops where a throw has nowhere to go: on the host it would escape a `scope.launch`, which
  * cancels sibling work or aborts a Kotlin/Native process and leaves the joiner with no answer; on the
  * joiner it would end the main loop before the admit deadline is armed. A platform store can fail on

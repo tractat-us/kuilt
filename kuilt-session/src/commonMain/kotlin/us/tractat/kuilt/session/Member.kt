@@ -142,7 +142,7 @@ public sealed interface Liveness {
      *
      * On a member watching *another* member, this deadline **starts as a local estimate whenever
      * that member's own detector fires first, and is then replaced by the host's authoritative**
-     * [AdmitMessage.Paused][us.tractat.kuilt.session.admit.AdmitMessage.Paused] — in either arrival
+     * [notice][us.tractat.kuilt.session.admit.AdmitMessage.Notice] of the pause — in either arrival
      * order, and without re-announcing the partition. The host is the only holder of the enforced
      * window, so its number always wins. On a joiner watching its *host*, the joiner's own reconnect
      * budget is the authority and no refinement occurs.

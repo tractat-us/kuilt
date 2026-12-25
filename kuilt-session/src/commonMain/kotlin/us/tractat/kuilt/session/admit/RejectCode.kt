@@ -71,10 +71,11 @@ public interface RejectCode {
 
     /**
      * The joiner said Hello under a peer id whose seat another id of the same device took over, and
-     * under the key that was superseded (Decided 32, #3695). The `Reject` names the successor
-     * ([AdmitMessage.Reject.supersededBy]), and the joiner ends
-     * `Left(self, LeaveReason.Superseded(by))` rather than an admission failure. Terminal: another
-     * process of this device holds the membership, and a Hello from this one would take it back.
+     * under the key that was superseded (Decided 32, #3695). The `Reject` carries
+     * the host's signed notice of it ([AdmitMessage.Reject.notice]), which names the successor. A joiner
+     * that held that very seat ends `Left(self, LeaveReason.Superseded(by))`; to any other it is an ordinary
+     * refusal of this join. Terminal: another process of this device holds the membership, and a Hello
+     * from this one would take it back.
      */
     public object Superseded : RejectCode {
         override val id: String = "superseded"

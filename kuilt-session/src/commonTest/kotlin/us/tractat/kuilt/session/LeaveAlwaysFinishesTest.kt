@@ -28,6 +28,7 @@ import us.tractat.kuilt.core.RoomAuthorizer
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.SeamState
 import us.tractat.kuilt.core.fabric.Connection
+import us.tractat.kuilt.core.fabric.DEFAULT_MESH_STALL_BOUND
 import us.tractat.kuilt.core.fabric.hubMesh
 import us.tractat.kuilt.identity.RevocationList
 import us.tractat.kuilt.identity.test.fakeKeyStore
@@ -126,12 +127,14 @@ class LeaveAlwaysFinishesTest {
     fun `a leave whose peer has stopped reading returns and closes the channel`(): TestResult = rig {
         val room = join()
         linkStalled = true
-        val filling = backgroundScope.launch { while (true) room.broadcast(byteArrayOf(1)) }
+        // Ends with the room: a send into a room that has closed returns at once, and would spin.
+        val filling = backgroundScope.launch { while (room.roster.value.isNotEmpty()) room.broadcast(byteArrayOf(1)) }
         runCurrent()
         val full = filling.isActive
 
         val leaving = launch { room.leave() }
-        delay(WAIT)
+        // Before the mesh cuts the stalled link, so it is the leave that gave up and not the link that was freed.
+        delay(DEFAULT_MESH_STALL_BOUND - 1.seconds)
         val returned = leaving.isCompleted
         val channelState = channel.state.value
         // A leave cannot be cancelled, so one that is still stuck is let go this way, to fail and not hang.

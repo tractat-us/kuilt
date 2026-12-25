@@ -203,7 +203,7 @@ public sealed interface JoinerReconnectEvent {
      * **Why the identity matters more here than on [WindowOpened], not less (#2556).** A receiver
      * without it can only ask whether the peer is partitioned *now* — the guard #1781 already
      * proved insufficient for the announcement's *reversible* effect, moving a deadline. What a
-     * `WindowExpired` drives is not reversible: the room fans out an authoritative `Farewell` and
+     * `WindowExpired` drives is not reversible: the room sends every member a signed notice and
      * evicts the seat, and there is no re-admit path behind it. So a late expiry for an episode the
      * peer already recovered from — arriving while it is partitioned again in a *later* episode —
      * would pass a liveness-only guard and take a seat whose window has not run out. Identity is

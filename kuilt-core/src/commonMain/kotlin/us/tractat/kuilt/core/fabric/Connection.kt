@@ -33,6 +33,11 @@ public interface Connection {
      * propagates, and throw an ordinary exception.
      * `ConnectionSendConformanceSuite` holds a transport to this only where that transport subclasses
      * it; a binding nobody wrote is not checked.
+     *
+     * **Suspend rather than block the thread.** `MeshSeam` starts every link's send from the caller's
+     * thread, so one that blocks there holds up the links after it.
+     *
+     * Not for concurrent use: `MeshSeam` and `LinkSeam` send one frame at a time on a link.
      */
     public suspend fun send(frame: ByteArray)
 
@@ -97,6 +102,22 @@ public interface Connection {
      * Owes the caller no wait: to drain first, call [flush].
      */
     public suspend fun close()
+
+    /**
+     * Cut the link now, without waiting for anything still being sent. Idempotent. Ends [incoming], and ends
+     * a [send] that is waiting, on whatever coroutine it is: that send throws an ordinary failure.
+     *
+     * For a peer that has stopped reading, where [close] could wait for ever. `MeshSeam` calls it when a send
+     * passes its time limit, while that send is still running. What the peer had not read is lost.
+     *
+     * **The default is [close].** Override it when [close] flushes, blocks, or waits for the peer. A decorator
+     * has to forward it: with a hand-written one that does not, this falls back to [close] without a word.
+     *
+     * A failure must **not** be reported as a cancellation, as for [close].
+     */
+    public suspend fun abort() {
+        close()
+    }
 }
 
 /** Await the first inbound frame (the identity preamble). */

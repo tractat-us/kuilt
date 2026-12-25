@@ -3,11 +3,15 @@ package us.tractat.kuilt.tcp
 import io.ktor.network.sockets.Socket
 import io.ktor.network.sockets.openReadChannel
 import io.ktor.network.sockets.openWriteChannel
+import io.ktor.utils.io.cancel
 import io.ktor.utils.io.jvm.javaio.toInputStream
 import io.ktor.utils.io.jvm.javaio.toOutputStream
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.launch
+import kotlinx.io.IOException
 import kotlinx.io.asSink
 import kotlinx.io.asSource
 import kotlinx.io.buffered
@@ -28,11 +32,19 @@ import kotlin.time.Duration
  * serialises state and never blocks on the wire.
  */
 internal fun tcpConnection(socket: Socket, ioDispatcher: CoroutineDispatcher): Connection {
-    val source = socket.openReadChannel().toInputStream().asSource().buffered()
-    val sink = socket.openWriteChannel(autoFlush = true).toOutputStream().asSink().buffered()
+    val reading = socket.openReadChannel()
+    val writing = socket.openWriteChannel(autoFlush = true)
+    val source = reading.toInputStream().asSource().buffered()
+    val sink = writing.toOutputStream().asSink().buffered()
     val framed = framed(source, sink)
     return object : Connection {
-        override suspend fun send(frame: ByteArray) = framed.send(frame)
+        // The write blocks its thread while the socket is full, so it must not be the caller's. Cancelling
+        // does not interrupt it: a frame that has started is written whole, or the socket is cut by [abort].
+        // `launch` and not `withContext`, which stays on the thread of a caller already on this dispatcher.
+        override suspend fun send(frame: ByteArray) {
+            coroutineScope { launch(ioDispatcher) { framed.send(frame) } }
+        }
+
         // Only the read side is re-dispatched; the frame ceiling is [framed]'s, unchanged (#2047).
         override val maxFrameBytes: Int? get() = framed.maxFrameBytes
         override val incoming: Flow<ByteArray> = framed.incoming.flowOn(ioDispatcher)
@@ -44,6 +56,16 @@ internal fun tcpConnection(socket: Socket, ioDispatcher: CoroutineDispatcher): C
 
         override suspend fun close() {
             framed.close()
+            socket.close()
+        }
+
+        // Not [close]: that flushes, which waits for the peer to read. Failing the channels ends a stuck write
+        // and the reader, with an ordinary exception, where cancelling the socket's job would give them a
+        // cancellation nobody asked for.
+        override suspend fun abort() {
+            val cause = IOException("the TCP link was aborted")
+            writing.cancel(cause)
+            reading.cancel(cause)
             socket.close()
         }
     }

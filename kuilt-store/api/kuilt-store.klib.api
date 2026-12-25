@@ -44,6 +44,7 @@ final class us.tractat.kuilt.store/NSFileManagerDurableStore : us.tractat.kuilt.
 // Targets: [wasmJs]
 final class us.tractat.kuilt.store/IndexedDbDurableStore : us.tractat.kuilt.store/DurableStore { // us.tractat.kuilt.store/IndexedDbDurableStore|null[0]
     final fun close() // us.tractat.kuilt.store/IndexedDbDurableStore.close|close(){}[0]
+    final suspend fun clear() // us.tractat.kuilt.store/IndexedDbDurableStore.clear|clear(){}[0]
     final suspend fun delete(us.tractat.kuilt.store/StoreKey) // us.tractat.kuilt.store/IndexedDbDurableStore.delete|delete(us.tractat.kuilt.store.StoreKey){}[0]
     final suspend fun read(us.tractat.kuilt.store/StoreKey): kotlin/ByteArray? // us.tractat.kuilt.store/IndexedDbDurableStore.read|read(us.tractat.kuilt.store.StoreKey){}[0]
     final suspend fun write(us.tractat.kuilt.store/StoreKey, kotlin/ByteArray) // us.tractat.kuilt.store/IndexedDbDurableStore.write|write(us.tractat.kuilt.store.StoreKey;kotlin.ByteArray){}[0]

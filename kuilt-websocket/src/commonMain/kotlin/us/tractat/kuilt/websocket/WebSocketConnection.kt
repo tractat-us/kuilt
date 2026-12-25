@@ -6,6 +6,7 @@ import io.ktor.websocket.DefaultWebSocketSession
 import io.ktor.websocket.close
 import io.ktor.websocket.readBytes
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
@@ -60,6 +61,8 @@ import io.ktor.websocket.Frame as KtorFrame
  * **close:** closes the underlying session. Idempotent — Ktor's
  * [io.ktor.websocket.close] is a no-op once the session is already closing.
  *
+ * **abort:** cancels the session. A close frame would wait its turn behind everything queued for the peer.
+ *
  * **flush:** the answer depends on the Ktor engine under the session.
  *
  * - A server session, and a client session on the CIO, Darwin or browser engine, answers
@@ -86,6 +89,8 @@ public class WebSocketConnection(
     private val closed: Boolean get() = closedHere || session.outgoing.isClosedForSend
 
     override suspend fun send(frame: ByteArray) {
+        // An OkHttp session goes on taking frames after it is cancelled.
+        if (closedHere) throw IOException("the WebSocket session is closed")
         try {
             session.send(KtorFrame.Binary(fin = true, data = frame))
         } catch (closed: CancellationException) {
@@ -113,8 +118,15 @@ public class WebSocketConnection(
     }
 
     override val incoming: Flow<ByteArray> = flow {
-        for (frame in session.incoming) {
-            when (frame) {
+        while (true) {
+            val received = session.incoming.receiveCatching()
+            if (received.isClosed) {
+                // Our own [abort] cancels the session, which is the end of the link and not a cancellation of the reader.
+                val cause = received.exceptionOrNull().takeUnless { it is CancellationException && closedHere }
+                cause?.let { throw it }
+                break
+            }
+            when (val frame = received.getOrThrow()) {
                 is KtorFrame.Binary -> emit(frame.readBytes())
                 else -> throw IllegalArgumentException("unexpected non-binary frame: ${frame::class.simpleName}")
             }
@@ -124,6 +136,11 @@ public class WebSocketConnection(
     override suspend fun close() {
         closedHere = true
         session.close()
+    }
+
+    override suspend fun abort() {
+        closedHere = true
+        session.cancel()
     }
 }
 

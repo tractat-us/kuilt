@@ -5,7 +5,7 @@ import kotlin.random.Random
 
 /**
  * Where a room draws its random bytes: the nonce a joiner puts in each `Hello`, the nonce a host
- * challenges it with, and the membership id and pass id a host gives each member it admits.
+ * challenges it with, the id of a host's run, and the pass id it gives each member it admits.
  *
  * Every room an app builds draws from [Secure], the platform's CSPRNG, and an app has nothing else
  * to pass: the only other source is opt-in, behind [SessionInternalApi]. A challenge is single-use

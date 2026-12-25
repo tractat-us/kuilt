@@ -52,7 +52,7 @@ package us.tractat.kuilt.session.admit
  *
  * Version 6 lets a proven key under a new peer id take over that key's **partitioned** seat: the old
  * member leaves with [us.tractat.kuilt.session.LeaveReason.Superseded], and every other member is
- * sent a [AdmitMessage.Farewell] whose `supersededBy` names the new id, ahead of its roster Welcome.
+ * sent a `Farewell` whose `supersededBy` names the new id, ahead of its roster Welcome.
  * The superseded member is sent the same Farewell and ends its room rather than saying Hello again.
  * A v5 member would read that Farewell as a clean leave and, if superseded, reconnect, so the gate
  * refuses it.
