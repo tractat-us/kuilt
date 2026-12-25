@@ -112,6 +112,12 @@ internal class PendingChallenges(private val clock: () -> Instant) {
         }
     }
 
+    /** The exchange open with [sender], its proof taken or not, or `null` when there is none. */
+    fun openWith(sender: PeerId): Pending? {
+        val now = clock()
+        return lock.withLock { liveEntry(sender, now)?.pending }
+    }
+
     /**
      * Whether [generation] is still [sender]'s live entry: `false` once a later [open] by [sender]
      * replaced it, [drop] removed it, or its deadline passed.

@@ -46,6 +46,19 @@ internal class SeatedExchange(
     }
 }
 
+/**
+ * **Host only.** Whether [said] ends [open], an exchange with somebody who has no seat yet: only when it is
+ * said to this host ([hostKey], [roomId]) after that very `Hello`, and signed by the key that `Hello` named.
+ * The signature is itself the proof of that key, so it counts even while the exchange's own is being checked.
+ */
+internal fun endsUnseatedExchange(said: CheckedGoodbye, open: PendingChallenges.Pending, roomId: String, hostKey: DidKey): Boolean {
+    val goodbye = said.goodbye
+    return goodbye.hostKey == hostKey &&
+        goodbye.roomId == roomId &&
+        goodbye.memberKey == open.keyed.key &&
+        goodbye.joinerNonce.contentEquals(open.keyed.joinerNonce)
+}
+
 /** What a host makes of a `Goodbye`: see [SeatedExchange.judge]. */
 internal sealed interface GoodbyeVerdict {
     /**

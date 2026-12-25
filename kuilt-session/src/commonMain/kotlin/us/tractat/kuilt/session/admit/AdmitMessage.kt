@@ -50,16 +50,18 @@ import us.tractat.kuilt.identity.Challenge as ChallengeStatement
  *
  * Since v7 (#3215) a joiner's return after a dropped link is the same exchange: it says Hello again,
  * and there is no separate resume frame. The direct Welcome and every Reject name the Hello they
- * answer ([Welcome.answers], [Reject.answers]), and the direct Welcome names the membership it
- * admits ([Welcome.membership]). The rest of the admission burst — a Welcome per existing member,
- * then the host's intro — names the same Hello, only to say which burst it belongs to (#3615):
+ * answer ([Welcome.answers], [Reject.answers]).
+ *
+ * Since v20 (#4425, #4426) the host signs everything it says about a member, and numbers it, so a
+ * member can tell the host's word from a forgery and news from an old copy of it:
  * ```
- * Host   → Joiner : Welcome(…, answers = joinerNonce, membership)   or   Reject(code, answers = joinerNonce)
- * Host   → Joiner : Welcome(member…, answers = joinerNonce) …, Welcome(host, answers = joinerNonce)
+ * Host   → Joiner : Welcome(…, answers = joinerNonce, hostWelcome)   signed: this seat, the host's name, who else is here
+ * Host   → Joiner : Welcome(member, rosterEntry) …, Notice(member) … each member's entry, then its last notice
+ * Host   → others : Welcome(joiner, rosterEntry)                     the roster copy
+ * Host   → others : Notice(member)                                   it left, is away, is back, was superseded
+ * Member → Host   : Goodbye(signed by the member)
  * ```
- * A roster copy to the other members names no Hello. Since v18 (#4123) it, and every bootstrap
- * Welcome naming another member, carries the host's signature over the entry it names
- * ([Welcome.rosterEntry]), which every member checks before it adds the entry.
+ * The rules by which a member judges them are `docs/architecture/host-statements.md`.
  *
  * **A message converts its own values (#4436).** A field that names a peer or a room travels as a
  * string, and each message builds the [PeerId] or [RoomId] from it as it is constructed, in an
@@ -171,78 +173,66 @@ public sealed interface AdmitMessage {
     /**
      * Sent by the host to confirm admission.
      *
-     * Also broadcast to all other already-admitted members so they can update their rosters. Four
+     * Also broadcast to all other already-admitted members so they can update their rosters. Three
      * shapes, all minted by the host:
      * - the **direct** Welcome, to the member it names, the one that answers that member's [Hello];
      * - its **roster copy**, to every other member;
-     * - a **bootstrap** Welcome per existing member, to the new member;
-     * - the host's own **intro**, to the new member.
+     * - a **bootstrap** Welcome per existing member, to the new member: that member's roster copy again.
+     *
+     * The host names itself in the direct Welcome's [hostWelcome], and has no Welcome of its own.
      *
      * [assignedPeerId] — the [us.tractat.kuilt.core.PeerId] value of the member this Welcome names.
      * [displayName], [sessionId], [deviceId] — the identity that member was admitted with.
-     * [roomId] — the host's stable room identifier, on the direct Welcome and its roster copy; null
-     *   on bootstrap Welcomes and the host intro. A joiner learns `Room.roomId` from it. Checked in
+     * [roomId] — the host's stable room identifier. A joiner learns `Room.roomId` from the direct
+     *   Welcome. Checked in
      *   the constructor to be a value [RoomId] takes, so a frame naming a blank room fails to decode
      *   and is dropped, rather than throwing in a joiner's frame loop when it adopts the id (#4432).
-     * [key] — the device key of the member [assignedPeerId] names (v3, #3210), on all four shapes:
-     *   the direct Welcome and its roster copy carry the joiner's key from its [Hello]; a bootstrap
-     *   Welcome carries an existing member's key as the host recorded it; the host intro carries the
-     *   host's own key. Every one is the host's assertion, and since v18 (#4123) the host signs it on
-     *   the roster copy and the bootstrap Welcome ([rosterEntry]). **Required on the wire**, unlike
+     * [key] — the device key of the member [assignedPeerId] names (v3, #3210), as the host recorded it.
+     *   The host signs it: in [hostWelcome] on the direct Welcome, and since v18 (#4123) in
+     *   [rosterEntry] on the others. **Required on the wire**, unlike
      *   [Hello.key]: a v2 host, the only sender of a keyless Welcome, refuses a v3 Hello before it
      *   admits anyone, so a v3 joiner never receives one.
      * [returnKind] — set on the direct Welcome when the host restored a seat it was holding rather
      *   than admitting a new member (v5, #3212): under the same peer id, or, taking over a
      *   partitioned seat of the same key, under a new one (v6, #3213). [ReturnKind.Returning] (v9,
-     *   #3222) marks a device let back in on its pass, and rides the roster copy as well, so every
-     *   member hears it. Since v18 it rides every later bootstrap Welcome naming that member too, as
-     *   its [rosterEntry] signs it, and a joiner reads it only on a roster copy. `null` is an ordinary admission. It describes the host's decision; a joiner reads a restore from [membership]
-     *   instead, since only that names *which* membership came back.
+     *   #3222) marks a device let back in on its pass, and rides every Welcome naming that member, as
+     *   its [rosterEntry] signs it. A member announces it only for one seated after itself, which it
+     *   reads from the signed admission numbers. `null` is an ordinary admission. It describes the
+     *   host's decision; a joiner reads a restore from the admission [hostWelcome] signs instead, since
+     *   only that names *which* seat came back.
      * [answers] — the [Hello.joinerNonce] of the Hello this Welcome answers (v7, #3215), on the direct
-     *   Welcome, the bootstrap Welcomes and the host intro; never on a roster copy. A joiner takes a
-     *   direct Welcome as the answer to its Hello only when this equals the nonce of the latest Hello
-     *   it sent, so a Welcome that answers an older Hello — the one before a reconnect, say — never
-     *   closes the reconnect that followed it. On a bootstrap Welcome and the intro it says only which
-     *   admission burst the frame belongs to (#3615): a joiner drops either when it names an older
-     *   Hello, since that burst's view of the roster may be stale, and rebuilds its roster on the
-     *   intro of the burst answering its latest Hello. Neither names the joiner, so neither is ever
-     *   taken as the answer.
-     *   Width [Hello.JOINER_NONCE_SIZE], checked in the constructor.
-     * [membership] — an opaque id the host minted when it admitted this membership (v7, #3215), on
-     *   the direct Welcome only. A restored seat keeps the id it had, and every new admission gets a
-     *   new one. So a joiner that compares the id on the Welcome answering its reconnect with the one
-     *   it already holds knows whether it came back to its own seat (the same id) or was admitted
-     *   afresh because the seat was gone (any other id).
+     *   Welcome alone, where [hostWelcome] signs it. A joiner takes a direct Welcome as the answer to
+     *   its Hello only when this equals the nonce of the latest Hello it sent, so a Welcome that answers
+     *   an older Hello — the one before a reconnect, say — never closes the reconnect that followed it.
+     *   Not read on any other Welcome (v20). Width [Hello.JOINER_NONCE_SIZE], checked in the constructor.
      * [grant] — the wire form of a signed [us.tractat.kuilt.identity.Grant] the host issued the
      *   member this Welcome admits (v8, #3221), on the direct Welcome only: its pass back in, which the
      *   joiner keeps in its [us.tractat.kuilt.identity.DeviceKeyStore]. The host renews it while the
      *   member stays connected ([GrantRenewal]). `null` when the host issued none: it withheld the
      *   pass from a device revoked since this membership was admitted, or it could not sign. Opaque here, like [Challenge.statement]: a grant is
      *   checked over exactly the bytes its issuer signed. Compared by content.
-     * [previousPeerId] — on a Welcome marked [ReturnKind.Returning] (v9, #3222), the direct one and its
-     *   roster copy: the peer id this device last held a seat under in this room, while the host
-     *   still remembers it. `null` when it does not: the host restarted since, or the last pass it
-     *   gave that membership has run out. Since v18 also on a bootstrap Welcome naming such a member,
-     *   as its [rosterEntry] signs it. `null` on every other Welcome.
+     * [previousPeerId] — on a Welcome marked [ReturnKind.Returning] (v9, #3222): the peer id this
+     *   device last held a seat under in this room, while the host still remembers it. `null` when it
+     *   does not: the host restarted since, or the last pass it gave that membership has run out.
+     *   `null` on every other Welcome.
      * [persona] — the [us.tractat.kuilt.identity.PersonaId] value of the persona the member this
      *   Welcome names was admitted as (v11, personas Task 5.2), on the direct Welcome, its roster copy
      *   and the bootstrap Welcome naming that member: the host checked the member's [Proof] showed its
-     *   key valid for that persona when it admitted it. `null` for a member admitted as its device, and
-     *   on the host intro, which says nothing of the host's persona yet. On every member's roster it
-     *   becomes `Member.persona`, the host's assertion like [key]. Since v12 (personas Task 5.3) the
-     *   host intro names the host's own persona too, and a joiner shows on the host's roster entry the
-     *   persona the signed [hostWelcome] proved, not this field.
-     * [hostWelcome] — the wire form of a signed `us.tractat.kuilt.identity.HostWelcome` (v12, personas
-     *   Task 5.3, ProVerif finding F3), on the direct Welcome only: the host's signature, with the key
-     *   that signed its challenge, over the room, both keys, both personas and both nonces of the
-     *   exchange. A joiner refuses a direct Welcome without a good one, so a frame forged on its link
-     *   cannot admit it. `null` everywhere else. Since v13 (personas Task 5.5, spec § A9) it is
-     *   version 2, which also signs
-     *   [membership], [returnKind], [previousPeerId] and [grant] by its SHA-256 digest, and the joiner
-     *   refuses a direct Welcome whose [roomId], [key], [persona], [answers] or any of those four is
-     *   not the one signed. Of the rest, [assignedPeerId] only says which Welcome this is and
-     *   [displayName], [sessionId] and [deviceId] echo the joiner's own Hello; `WelcomeSignedFieldsTest`
-     *   holds every field to one list or the other. Opaque here, like [grant]. Compared by content.
+     *   key valid for that persona when it admitted it. `null` for a member admitted as its device. On
+     *   every member's roster it becomes `Member.persona`, the host's assertion like [key]. The host's
+     *   own persona is the one [hostWelcome] signs.
+     * [hostWelcome] — the wire form of a signed `us.tractat.kuilt.identity.HostWelcomeV3`, on the
+     *   direct Welcome only (v12, personas Task 5.3, ProVerif finding F3; version 3 of the statement
+     *   since v20): the host's signature, with the key that signed its challenge, over the room, both
+     *   keys, both personas and both nonces of the exchange, the joiner's own admission, how many
+     *   admissions there have been and which are live, and the host's own name and session id. A joiner
+     *   refuses a direct Welcome without a good one, so a frame forged on its link cannot admit it.
+     *   `null` everywhere else. It also signs [returnKind], [previousPeerId] and [grant] by its SHA-256
+     *   digest, and the joiner refuses a direct Welcome whose [roomId], [key], [persona], [answers] or
+     *   any of those three is not the one signed. Of the rest, [assignedPeerId] only says which Welcome
+     *   this is and [displayName], [sessionId] and [deviceId] echo the joiner's own Hello;
+     *   `WelcomeSignedFieldsTest` holds every field to one list or the other. Opaque here, like
+     *   [grant]. Compared by content.
      * [hostPersonaStatements] — the wire forms of the persona statements the host shows beside
      *   [hostWelcome] when it acts as a persona (v12, spec Decided 32): the minimal proof that the key
      *   which signed it is valid for the persona it names, then news within 16 KiB in all. The joiner
@@ -250,17 +240,15 @@ public sealed interface AdmitMessage {
      *   over 256 KiB unread, and reads none of it unless [hostWelcome] verified first. The host sends
      *   it only once the joiner's own proof has verified, so a `Hello` never gets a graph back. Empty
      *   everywhere else. Compared by content, element by element.
-     * [rosterEntry] — the wire form of a signed `us.tractat.kuilt.identity.HostRosterEntry` (v18,
-     *   #4123), on the roster copy and on every bootstrap Welcome: the host's signature, with the key
-     *   that signed its challenge, over the room and everything a member writes into its roster entry
-     *   for [assignedPeerId] — [key], [persona], [displayName], [sessionId], [deviceId], and the
-     *   [ReturnKind.Returning] mark with its [previousPeerId]. A member refuses a Welcome naming
-     *   another member without a good one, or whose fields are not the ones signed, so a frame forged
-     *   under the host's peer id cannot add a roster entry. The host signs each member's entry once,
-     *   when it seats the member, and sends that entry on every Welcome naming the member after it, so
-     *   a later joiner's bootstrap Welcome carries the mark the member was seated with. `null` on the
-     *   direct Welcome and the host intro, whose member the joiner checks another way. Opaque here.
-     *   Compared by content.
+     * [rosterEntry] — the wire form of a signed `us.tractat.kuilt.identity.HostRosterEntryV2` (v18,
+     *   #4123; version 2 of the statement since v20), on the roster copy and on every bootstrap
+     *   Welcome: the host's signature, with the key that signed its challenge, over the room, which
+     *   admission this is, and everything a member writes into its roster entry for [assignedPeerId].
+     *   A member reads the member from this and not from the fields beside it, and refuses a Welcome
+     *   whose fields are not the ones signed, so a frame forged under the host's peer id cannot add a
+     *   roster entry, nor an old one bring back somebody who left. The host signs each member's entry
+     *   once, when it seats the member, and sends that entry on every Welcome naming the member after
+     *   it. `null` on the direct Welcome. Opaque here. Compared by content.
      */
     @Serializable
     @SerialName("welcome")
@@ -273,7 +261,6 @@ public sealed interface AdmitMessage {
         val roomId: String? = null,
         val returnKind: ReturnKind? = null,
         val answers: ByteArray? = null,
-        val membership: String? = null,
         val grant: ByteArray? = null,
         val previousPeerId: String? = null,
         val persona: String? = null,
@@ -313,7 +300,6 @@ public sealed interface AdmitMessage {
                 roomId == other.roomId &&
                 returnKind == other.returnKind &&
                 answers.contentEquals(other.answers) &&
-                membership == other.membership &&
                 grant.contentEquals(other.grant) &&
                 previousPeerId == other.previousPeerId &&
                 persona == other.persona &&
@@ -331,7 +317,6 @@ public sealed interface AdmitMessage {
             result = 31 * result + (roomId?.hashCode() ?: 0)
             result = 31 * result + (returnKind?.hashCode() ?: 0)
             result = 31 * result + answers.contentHashCode()
-            result = 31 * result + (membership?.hashCode() ?: 0)
             result = 31 * result + grant.contentHashCode()
             result = 31 * result + (previousPeerId?.hashCode() ?: 0)
             result = 31 * result + (persona?.hashCode() ?: 0)
@@ -357,13 +342,15 @@ public sealed interface AdmitMessage {
      * predates v3, refused by the version gate. Width [Hello.JOINER_NONCE_SIZE], checked in the
      * constructor.
      *
-     * [supersededBy] — the [us.tractat.kuilt.core.PeerId] value of the member that took the joiner's
-     * seat over, on a [RejectCode.Superseded] refusal and on no other (v7, Decided 32, #3695). The
-     * host refuses that way a Hello under a superseded id and the key that was superseded, while the
-     * successor holds the seat. A new process of the device reusing the old id has no host to take a
-     * [Farewell] from, so the refusal names its Hello instead, and the joiner ends
-     * `Left(self, LeaveReason.Superseded(by))`. Both halves are checked in the constructor, and a
-     * superseded refusal always names the Hello it answers.
+     * [notice] — on a [RejectCode.Superseded] refusal and on no other: the wire form of the signed
+     * `us.tractat.kuilt.identity.HostMemberNotice` that says who took the seat over (v20, #4426;
+     * Decided 32, #3695). The host refuses that way a Hello under a superseded id and the key that was
+     * superseded, while the successor holds the seat. A member whose own admission the notice names
+     * ends `Left(self, LeaveReason.Superseded(by))`. Anybody else takes it as an ordinary terminal
+     * refusal, a new process of the device reusing the old id included: it has no proven host yet whose
+     * word could end it. A notice that does not verify is dropped with its frame. Both halves are
+     * checked in the constructor, and a superseded refusal always names the Hello it answers. Compared
+     * by content.
      *
      * [retryable] — whether the sender's [code] said retrying could succeed (v8, Decided 25, #3276).
      * A joiner reads it only for a code it does not know, which decodes as
@@ -382,22 +369,18 @@ public sealed interface AdmitMessage {
         val reason: String,
         @SerialName("code") val codeId: String? = null,
         val answers: ByteArray? = null,
-        val supersededBy: String? = null,
+        val notice: ByteArray? = null,
         val retryable: Boolean? = null,
     ) : AdmitMessage {
         init {
             require(answers == null || answers.size == Hello.JOINER_NONCE_SIZE) {
                 "a Reject answers a ${Hello.JOINER_NONCE_SIZE}-byte joiner nonce, not ${answers?.size} bytes"
             }
-            require((codeId == RejectCode.Superseded.id) == (supersededBy != null)) {
-                "a ${RejectCode.Superseded.id} Reject names its successor, and no other Reject names one: code $codeId, successor $supersededBy"
+            require((codeId == RejectCode.Superseded.id) == (notice != null)) {
+                "a ${RejectCode.Superseded.id} Reject carries a signed notice, and no other Reject does: code $codeId, notice ${notice?.size} bytes"
             }
-            require(supersededBy == null || answers != null) { "a ${RejectCode.Superseded.id} Reject names the Hello it answers" }
+            require(notice == null || answers != null) { "a ${RejectCode.Superseded.id} Reject names the Hello it answers" }
         }
-
-        /** [supersededBy], converted as the message is built. */
-        @Transient
-        internal val successor: PeerId? = supersededBy?.let(::PeerId)
 
         /** A refusal for [code] of the Hello whose nonce is [answers], stating whether [code] is retryable. */
         public constructor(reason: String, code: RejectCode, answers: ByteArray?) :
@@ -409,32 +392,31 @@ public sealed interface AdmitMessage {
          */
         public val code: RejectCode get() = RejectCode.fromWire(codeId, retryable)
 
-        /** Compares [answers] by content: a decoded Reject equals the one that was encoded. */
+        /** Compares the byte fields by content: a decoded Reject equals the one that was encoded. */
         override fun equals(other: Any?): Boolean =
             other is Reject &&
                 reason == other.reason &&
                 codeId == other.codeId &&
                 answers.contentEquals(other.answers) &&
-                supersededBy == other.supersededBy &&
+                notice.contentEquals(other.notice) &&
                 retryable == other.retryable
 
         override fun hashCode(): Int {
             var result = reason.hashCode()
             result = 31 * result + (codeId?.hashCode() ?: 0)
             result = 31 * result + answers.contentHashCode()
-            result = 31 * result + (supersededBy?.hashCode() ?: 0)
+            result = 31 * result + notice.contentHashCode()
             result = 31 * result + (retryable?.hashCode() ?: 0)
             return result
         }
 
         public companion object {
             /**
-             * The [RejectCode.Superseded] refusal of the Hello whose nonce is [answers]: that Hello's
-             * id lost its seat to [successor], the [us.tractat.kuilt.core.PeerId] value of the same
-             * device's newer process, which holds it now.
+             * The [RejectCode.Superseded] refusal of the Hello whose nonce is [answers], carrying
+             * [notice], the signed statement of who holds that seat now.
              */
-            public fun superseded(successor: String, answers: ByteArray): Reject =
-                Reject("superseded: the seat is held by $successor", RejectCode.Superseded.id, answers, successor, RejectCode.Superseded.retryable)
+            public fun superseded(notice: ByteArray, answers: ByteArray): Reject =
+                Reject("superseded: another process of this device holds the seat", RejectCode.Superseded.id, answers, notice, RejectCode.Superseded.retryable)
         }
     }
 
@@ -443,118 +425,49 @@ public sealed interface AdmitMessage {
      *
      * Distinguishes a graceful leave from a bare transport close: on receipt the host
      * evicts the member immediately with [us.tractat.kuilt.session.LeaveReason.Normal],
-     * rather than opening a reconnect window, and propagates a [Farewell] to all remaining
-     * members so they evict promptly too. Best-effort — a lost Goodbye degrades to the
-     * transport-close → reconnect-window path.
+     * rather than opening a reconnect window, and tells the others with a [Notice]. Best-effort — a
+     * lost Goodbye degrades to the transport-close → reconnect-window path.
+     *
+     * [statement] is the wire form of a signed `us.tractat.kuilt.identity.MemberGoodbye` (v20, #4426),
+     * opaque like [Challenge.statement]: the member's own signature over the room, the host's key, the
+     * nonce of its latest Hello, and its admission once a Welcome has told it which. So nobody else can
+     * end the seat, and a Goodbye kept back on the way does not end one its member has come back to.
+     * Compared by content.
      */
     @Serializable
     @SerialName("goodbye")
-    public data object Goodbye : AdmitMessage
+    public class Goodbye(public val statement: ByteArray) : AdmitMessage {
+        override fun equals(other: Any?): Boolean = other is Goodbye && statement.contentEquals(other.statement)
 
-    /**
-     * Sent by the host to every remaining member when a member departs cleanly
-     * (the host received that member's [Goodbye]).
-     *
-     * The host is the membership authority — it admits via [Welcome]; this is the
-     * eviction counterpart. On receipt each member removes the departed peer promptly
-     * with [us.tractat.kuilt.session.LeaveReason.Normal], instead of waiting out its
-     * own heartbeat window and mislabelling the clean leave as
-     * [us.tractat.kuilt.session.LeaveReason.PartitionExpired].
-     *
-     * **Host-authoritative, not peer-trust:** receivers act on a Farewell only when it
-     * comes from their identified host — never on another joiner's raw [Goodbye] (a
-     * spoof surface, and hub/relay topologies may lack direct joiner↔joiner edges).
-     *
-     * [peerId] — the departed member's [us.tractat.kuilt.core.PeerId] value.
-     *
-     * [expired] — `false` (the default) for a clean [Goodbye]-driven departure, evicted with
-     * [us.tractat.kuilt.session.LeaveReason.Normal]; `true` when the host is propagating a
-     * **reconnect-window expiry**, evicted with
-     * [us.tractat.kuilt.session.LeaveReason.PartitionExpired]. Expiry needs the same
-     * authoritative fan-out as a clean leave — on a star topology a joiner has no heartbeat
-     * against another joiner, so without it an expired seat is never evicted from a peer
-     * joiner's roster (#1557). Defaulted so it is wire-safe: a frame from an older build that
-     * never sends the field decodes as a clean leave, which is what that build meant.
-     *
-     * [supersededBy] — set when the departed member's held seat was taken over by the same device
-     * under a new peer id (v6, #3159): the [us.tractat.kuilt.core.PeerId] value of the member that
-     * took it. A member evicts with [us.tractat.kuilt.session.LeaveReason.Superseded] naming it, and
-     * the roster [Welcome] for that member follows on the same lane. The host also sends this
-     * Farewell **directly** to the superseded member, which then ends its room and never says Hello
-     * again. `null` on every other Farewell.
-     *
-     * A Hello from a superseded id under the key that was superseded is **not** answered with this
-     * Farewell but with a [Reject] naming that Hello, under [RejectCode.Superseded] (v7, Decided 32):
-     * a joiner honours a Farewell only from its identified host, and a new process of the device
-     * reusing the old id has none yet.
-     *
-     * Wire-compatible: an older build that doesn't know this message drops it as
-     * malformed and degrades to its own heartbeat-window eviction (the prior behavior).
-     */
-    @Serializable
-    @SerialName("farewell")
-    public data class Farewell(
-        val peerId: String,
-        val expired: Boolean = false,
-        val supersededBy: String? = null,
-    ) : AdmitMessage {
-        /** [peerId], converted as the message is built. */
-        @Transient
-        internal val departed: PeerId = PeerId(peerId)
+        override fun hashCode(): Int = statement.contentHashCode()
 
-        /** [supersededBy], converted as the message is built. */
-        @Transient
-        internal val successor: PeerId? = supersededBy?.let(::PeerId)
+        override fun toString(): String = "Goodbye(statement=${statement.size} bytes)"
     }
 
     /**
-     * Sent by the host to every other member when a member's link drops and its seat is
-     * being held open — the *presence* counterpart of [Farewell]'s eviction (#1557).
+     * Sent by the host to every other member when something happens to one: it left, its reconnect
+     * window ran out, another process of its device took its seat, its link dropped and its seat is
+     * held, or it is back (v20, #4425, #4426). It replaces the unsigned `Farewell`, `Paused` and
+     * `Unpaused` of earlier versions.
      *
-     * Liveness is detected **locally**, by each peer's own heartbeat detector. On a symmetric
-     * mesh that is enough: every peer watches every other and learns independently. On a
-     * **star/host-relayed topology a member has no heartbeat edge to another member**, so
-     * without this message it never learns that peer is paused, and
-     * [us.tractat.kuilt.session.MembershipEvent] means something different depending on the
-     * topology underneath — which is exactly what a consumer assumes it does not.
+     * On a star or a relayed topology a member has no heartbeat edge to another member, so without
+     * this it would never learn that one is away or gone (#1292, #1557).
      *
-     * On receipt a member applies [us.tractat.kuilt.session.Liveness.Partitioned] to [peerId]
-     * and emits the same [us.tractat.kuilt.session.MembershipEvent.Partitioned] +
-     * [us.tractat.kuilt.session.MembershipEvent.WindowOpened] pair a locally-detecting peer
-     * emits. **Idempotent** — a mesh peer that both detects locally and receives this emits
-     * once, not twice.
-     *
-     * **Host-authoritative, not peer-trust:** honored only from the identified host, exactly
-     * as [Farewell] is.
-     *
-     * [peerId] — the paused member's [us.tractat.kuilt.core.PeerId] value.
-     * [expiresAt] — epoch-millis at which the reconnect window closes; the seat is held until
-     *   then, after which a [Farewell] with `expired = true` follows.
+     * [statement] is the wire form of a signed `us.tractat.kuilt.identity.HostMemberNotice`, and
+     * nothing travels beside it, so there is no unsigned copy of a field to believe by mistake. It
+     * names the admission it is about and its own number among the notices about it, so an old copy, or
+     * one about an earlier stay of the same member, changes nothing. A new joiner is sent each member's
+     * latest one after that member's entry, and a superseded member is sent the one about itself.
+     * Compared by content.
      */
     @Serializable
-    @SerialName("paused")
-    public data class Paused(val peerId: String, val expiresAt: Long) : AdmitMessage {
-        /** [peerId], converted as the message is built. */
-        @Transient
-        internal val subject: PeerId = PeerId(peerId)
-    }
+    @SerialName("notice")
+    public class Notice(public val statement: ByteArray) : AdmitMessage {
+        override fun equals(other: Any?): Boolean = other is Notice && statement.contentEquals(other.statement)
 
-    /**
-     * Sent by the host to every other member when a paused member's link recovered inside its
-     * reconnect window, or it resumed there — the release counterpart of [Paused] (#1557, #2908).
-     *
-     * On receipt a member restores [us.tractat.kuilt.session.Liveness.Connected] for [peerId]
-     * and emits [us.tractat.kuilt.session.MembershipEvent.Recovered]. **Idempotent** — a no-op
-     * when the member is not currently paused. Host-authoritative, like [Paused].
-     *
-     * [peerId] — the recovered member's [us.tractat.kuilt.core.PeerId] value.
-     */
-    @Serializable
-    @SerialName("unpaused")
-    public data class Unpaused(val peerId: String) : AdmitMessage {
-        /** [peerId], converted as the message is built. */
-        @Transient
-        internal val subject: PeerId = PeerId(peerId)
+        override fun hashCode(): Int = statement.contentHashCode()
+
+        override fun toString(): String = "Notice(statement=${statement.size} bytes)"
     }
 
     /**
@@ -771,21 +684,22 @@ public enum class ReturnKind {
     /**
      * The host was still holding a seat under the key this joiner proved, and gave it back rather
      * than admitting a new member. Under the same peer id nobody else is told anything new, and the
-     * direct Welcome carries the membership id the seat already had. Under a new one (v6, #3213) the
+     * direct Welcome signs the admission the seat already had. Under a new one (v6, #3213) the
      * joiner took over a partitioned seat of its device, keeping that seat's identity, and every
      * other member was told the old id left, superseded, before it heard the new id join.
      *
      * It describes what the host decided, and **closes nothing on the joiner** (v7, #3215). A
-     * returning joiner tells its own seat from a fresh admission by [AdmitMessage.Welcome.membership]:
-     * the id it already holds means the seat came back, and any other means it is a new member.
+     * returning joiner tells its own seat from a fresh admission by the admission its
+     * [AdmitMessage.Welcome.hostWelcome] signs: the one it already holds means the seat came back, and
+     * any other means it is a new member.
      */
     @SerialName("restored")
     Restored,
 
     /**
      * The seat was gone, and the joiner was let back in without vetting on a grant the host issued
-     * it (v9, #3222): a new membership the host's admission policy was not asked about. Set on the
-     * direct Welcome and on its roster copy to every other member, so each of them can tell the same
+     * it (v9, #3222): a new membership the host's admission policy was not asked about. Set on every
+     * Welcome naming the member, so each of the others can tell the same
      * device returning from a stranger; [AdmitMessage.Welcome.previousPeerId] names the id it last
      * held, when the host remembers it.
      */

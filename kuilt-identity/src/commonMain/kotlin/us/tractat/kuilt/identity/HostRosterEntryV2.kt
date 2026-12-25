@@ -1,27 +1,36 @@
 package us.tractat.kuilt.identity
 
 /**
- * A host's signed word that a member is in its room, as [HostRosterEntry] is, and which [admission] seated
- * it (#4425). A [HostRosterEntry] names no admission, so one signed while a member was seated can be shown
- * again after it has left, and brings it back. This one names the admission, so a member can tell it from
- * the one now.
+ * A host's signed word that a member is in its room: "I, this host key, seated the member with this key, as
+ * this persona, under this peer id, in this room, and named it so." Every other member checks it before it
+ * adds the entry to its roster, so an entry forged by anyone who can put a frame on a member's link proves
+ * nothing (#4123).
+ *
+ * It names which [admission] seated the member (#4425). Signed while a member was seated, it can be shown
+ * again after it has left, and the admission is how a member tells it from the one now. It names no exchange:
+ * the members never saw one. Its own tag keeps it apart from a joiner's [HostWelcomeV3].
+ *
+ * It signs every field a member writes into its roster entry, so nobody on the path can move a real entry to
+ * another peer id, swap its key, persona or name, or mark a stranger as a returning device.
  *
  * It also signs [actingFor], the person the member acts for, so nobody on the path can strip that by
- * itself. A version-1 entry says nothing of it, so a member that reads this one reads no version 1.
+ * itself. Version 1, which protocol 18 and 19 sent, named neither that nor the admission. [decode] reads none.
  *
  * Its [wire] form is the layout below, then a signer list of one, as a [HostWelcomeV3]'s is. The signer
  * must be [hostKey].
  *
  * ```
  * Layout tag "kuilt/roster-entry", version 2, thirteen fields in this order:
- *   the ten of version 1, as [HostRosterEntry] gives them ‖
+ *   room id (UTF-8) ‖ host key (33-byte compressed point) ‖ peer id (UTF-8) ‖
+ *   member key (33-byte compressed point) ‖
+ *   member persona (the 32-byte hash its PersonaId names; empty when admitted as its device) ‖
+ *   display name (UTF-8) ‖ session id (UTF-8) ‖ device id (empty, or 0x01 then UTF-8) ‖
+ *   returning (empty, or the one byte 0x01 for a device let back in on its pass) ‖
+ *   previous peer id (empty, or 0x01 then UTF-8; only when returning) ‖
  *   run (16 bytes) ‖ admission (8 bytes, from 1) ‖
  *   acting for (the 32-byte hash its PersonaId names; empty when the member acts for nobody)
  * then the signer list.
  * ```
- *
- * Nothing sends one yet: it is part of the wire change for #4425 and #4426, which takes its place beside
- * the version-1 entry that protocol 19 sends.
  *
  * [decode] reads the form only; [isSignedByHost] checks the signature. Neither says whether [hostKey] is
  * the host of the room a member is in: that is the member's to check, against the key its host proved.
