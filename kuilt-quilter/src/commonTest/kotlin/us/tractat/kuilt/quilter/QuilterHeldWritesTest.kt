@@ -259,19 +259,54 @@ class QuilterHeldWritesTest {
 
     /**
      * The peer has all we have numbered and lacks what we hold. Its digest then has our newest seq
-     * and another root, which once meant that somebody else's writes were missing here.
+     * and another root, which would otherwise mean that somebody else's writes are missing here.
+     * More digests come than the few that a recent write of ours excuses.
      */
     @Test
     fun `a peer that lacks only held writes is not asked for its state`() =
+        assertNothingAskedAfter(digests = 2 * QUIET.staleDigestSkipLimit) { sent ->
+            QuiltMessage.VectorDigest(PEER_REPLICA, root = 1L, seen = VersionVector.of(mapOf(self to sent)))
+        }
+
+    /** An older build's digest does not say what it has seen. A held write is as recent as any other. */
+    @Test
+    fun `a held write excuses the digest of an older build as a sent one does`() =
+        assertNothingAskedAfter(digests = 1) { QuiltMessage.RootDigest(PEER_REPLICA, root = 1L, upThrough = 0L) }
+
+    private fun assertNothingAskedAfter(digests: Int, digest: (sent: Long) -> QuiltMessage<GSet<String>>) =
         test { rig ->
             writeUntilHeld(rig)
             val sent = rig.quilter.pendingDeltasForTest.keys.max()
             rig.receive(QuiltMessage.Ack(PEER_REPLICA, self, seq = sent))
-            repeat(3) {
-                rig.receive(QuiltMessage.VectorDigest(PEER_REPLICA, root = 1L, seen = VersionVector.of(mapOf(self to sent))))
-            }
             runCurrent()
-            assertFalse(rig.directed().any { it is QuiltMessage.FullStateRequest })
+            val unacked = rig.quilter.pendingDeltasForTest.keys.toSet()
+            repeat(digests) { rig.receive(digest(sent)) }
+            runCurrent()
+            assertAll(
+                { assertEquals(emptySet(), unacked, "rig: the peer has acked every numbered delta") },
+                { assertFalse(rig.directed().any { it is QuiltMessage.FullStateRequest }) },
+            )
+        }
+
+    /** The state outgrows what waits, so a new write alone would be light enough to go. */
+    @Test
+    fun `a write does not overtake the ones held before it`() =
+        runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+            val seam = WaitingBroadcasts(fake())
+            val quilter = quilterOn(seam, LWWMap.empty(), MAP_MESSAGES)
+            fun write(at: Long, key: String, value: String) = quilter.mutate { it.set(self, at, key, value) }
+            write(1L, "k", "b".repeat(5_000))
+            write(2L, "k", "small")
+            write(3L, "k", "held")
+            runCurrent()
+            val heldFirst = quilter.heldForTest.size
+            write(4L, "large", "b".repeat(20_000))
+            runCurrent()
+            assertAll(
+                { assertEquals(1, heldFirst, "rig: the write before is held") },
+                { assertEquals("held", quilter.heldForTest.single()["k"], "and still is") },
+                { assertEquals(20_000, quilter.heldForTest.single()["large"]?.length, "with the new one") },
+            )
         }
 
     private fun test(

@@ -8,7 +8,7 @@ A dated log of how large this repo's instruction files have grown and how many w
 - [`presence.md`](presence.md): who is nearby right now, and how soon someone who left stops being listed.
 - [`session.md`](session.md): who reads a connection while a lobby hands it to a room, so no message is lost.
 - [`nw-send.md`](nw-send.md): how a seam over `:kuilt-nw` sends, and what happens when one peer stops reading.
-- [`quilter-send.md`](quilter-send.md): how much a replica leaves waiting behind such a peer, and what it should send instead (proposal).
+- [`quilter-send.md`](quilter-send.md): how much a replica leaves waiting behind such a peer, and how it joins the writes beyond that.
 
 ## Census
 
