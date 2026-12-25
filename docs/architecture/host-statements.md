@@ -8,8 +8,8 @@ can't answer the second: "Ann is here" was true when the host signed it, and Ann
 This doc is the truth for what a host says to its members about the room, and for how a member judges it.
 How a member proves who its host is, is in the [personas spec](../superpowers/specs/2026-12-01-personas-design.md).
 
-> **Status.** The design under [§ Future](#future) is ruled, and not built. It is protocol 20, for #4425
-> and #4426.
+> **Status.** The design under [§ Future](#future) is ruled, and not in force. It is protocol 20, for #4425
+> and #4426. Its layouts and its judge are built ([slices](#slices) 1 and 2); nothing sends or calls them yet.
 
 ## Invariants
 
