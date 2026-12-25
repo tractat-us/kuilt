@@ -5123,8 +5123,8 @@ internal class SeamRoom(
             // Again, since the lock was let go for the check.
             val stale = answeredChallenges[sender].takeIf { it === answered }.unusableNow(sender)
             val verdicts = if (stale == null) judge.welcomed(checked) else listOf(HostVerdict.Refused(stale))
-            val seated = verdicts.first() as? HostVerdict.Seated ?: run {
-                logger.info { "room.welcome.refused from=${sender.value}: ${verdicts.first()}" }
+            val seated = verdicts[0] as? HostVerdict.Seated ?: run {
+                logger.info { "room.welcome.refused from=${sender.value}: ${verdicts[0]}" }
                 return
             }
             answered.welcomed = true
