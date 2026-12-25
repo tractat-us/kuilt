@@ -67,3 +67,62 @@ waitByeNoFailTwo Accounted holds
 f1wireWaitByeTwo NoReorder VIOLATED
 f1wireWaitByeTwo Agree holds
 f1wireWaitByeTwo Accounted holds
+
+# liveWaits: the live link waits for every draining link. F1 and the limit are on.
+# ...Both...: no state where one end has evicted more often than the other. Safety only.
+nonceBothTwo NoReorder VIOLATED
+mainBothTwo NoReorder VIOLATED
+liveWaitsBothTwo NoReorder VIOLATED
+liveWaitsBothLocalTwo NoReorder holds
+nonceBothLocalTwo NoReorder holds
+# What it leaves: an eviction only the sender made.
+liveWaitsLocalTwo NoReorder VIOLATED
+liveWaitsLocalTwo NoDup holds
+liveWaitsLocalTwo NothingLost holds
+liveWaitsLocalTwo DrainsEnd holds
+liveWaitsLocalTwo Agree holds
+liveWaitsLocalTwo Accounted holds
+# Three links, minutes each. Which rule and which hold are needed.
+nonceBoth NoReorder VIOLATED
+mainBoth NoReorder VIOLATED
+liveWaitsBoth NoReorder VIOLATED
+liveWaitsBothRefuse NoReorder holds
+nonceBothRefuse NoReorder VIOLATED
+liveWaitsBothCuts NoReorder VIOLATED
+nonceBothCuts NoReorder VIOLATED
+liveWaitsBothLocal NoReorder holds
+nonceBothLocal NoReorder holds
+
+# numbered: a number on every frame.
+numTwo NoReorder holds
+numTwo NoDup holds
+numTwo NothingLost holds
+numTwo DrainsEnd holds
+numTwo Agree holds
+numTwo Accounted holds
+numMarkTwo NoReorder holds
+numMarkTwo NoDup holds
+numMarkTwo NothingLost holds
+numMarkTwo DrainsEnd holds
+numMarkTwo Agree holds
+numMarkTwo Accounted holds
+numMarkLateTwo NoReorder holds
+numMarkLateTwo NoDup holds
+numMarkLateTwo NothingLost holds
+numMarkLateTwo DrainsEnd holds
+numMarkLateTwo Agree holds
+numMarkLateTwo Accounted holds
+numMarkLateTwo lost:lastPiece VIOLATED
+numMarkResendTwo NoReorder holds
+numMarkResendTwo NoDup holds
+numMarkResendTwo NothingLost holds
+numMarkResendTwo DrainsEnd holds
+numMarkResendTwo Agree holds
+numMarkResendTwo Accounted holds
+numMarkResendTwo lost:lastPiece holds
+numMarkResendTwo lost:cap VIOLATED
+numBoundTwo NoReorder holds
+numBoundTwo NoDup holds
+numBoundTwo NothingLost holds
+numBoundTwo Accounted holds
+numBoundTwo lost:gapLost VIOLATED

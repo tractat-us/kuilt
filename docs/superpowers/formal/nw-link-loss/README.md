@@ -58,6 +58,77 @@ links.
   with `m1` held behind a drain that never ends (`asBuiltCapTwo Accounted`). F1 ends the drain, and the
   hold lets `m1` go, behind `m2` (`f1Two NoReorder`).
 
+## Two more candidates (2026-12-25)
+
+Both were run with F1 and the 30 s limit on.
+
+### `liveWaits`: no wire change
+
+The live link's frames wait for every draining link, as before #4368, and the nonce orders only the
+draining links among themselves.
+
+- **It removes H2 only together with one local rule: an end refuses a link it created before it last
+  evicted the peer** (`RefuseStale`). With both, and no eviction that only one end has made, `NoReorder`
+  holds at three links (`liveWaitsBothRefuse`). The nonce order with the same rule does not
+  (`nonceBothRefuse`, 25 steps), so the change of hold is needed too.
+- **Without the refusal a third order stays** (`liveWaitsBothTwo`, 24 steps), and the order on main has
+  it too (`mainBothTwo`):
+  1. Links 1 and 2 are open. `b` reads `a`'s hello on both, keeps link 1, drains link 2 and says goodbye
+     on it. `a` has read `b`'s hello on link 1 only, and sent `m1` there.
+  2. Link 1 dies. Both ends notice and evict. `b` still holds `m1` behind link 2's tail.
+  3. `a` now reads `b`'s hello on link 2. It has no other link, publishes `b` there and sends `m2`.
+  4. To `b`, link 2 is a draining link, so `m2` is delivered at once. `b` delivers `[m2, m1]`.
+- **Cutting the draining links at an eviction is not a substitute** (`liveWaitsBothCuts`, `nonceBothCuts`).
+- **It adds nothing new.** `DrainsEnd`, `Agree`, `Accounted`, `NoDup` and `NothingLost` hold at two links
+  (`liveWaitsLocalTwo`). The case the nonce rule was made for, a winner replaced while an older link
+  drains, stays right: `main` alone gets it wrong (`mainBoth`, 22 steps, no failure).
+- **It leaves the two orders that main also gets wrong**: an eviction only the sender has made
+  (`liveWaitsLocalTwo NoReorder`, 23 steps), and a hello read late.
+
+The `…Both…` rows leave out every state where one end has evicted more often than the other. That
+filter can block a redial for ever, so those rows are safety checks only.
+
+### `numbered`: a number on every frame
+
+`a` numbers each frame for this peer, and keeps counting across links and evictions. A frame sent again
+keeps its number. `b` delivers in number order and drops a number at or below the last one delivered.
+A frame above a gap is held while some link might still bring the gap.
+
+- **It holds at two links, late hellos included**: `NoReorder`, `NoDup`, `NothingLost`, `DrainsEnd`,
+  `Agree` and `Accounted` (`numMarkLateTwo`). Both open reorders go.
+- **At three links it did not finish.** `numMark NoReorder` and `numMarkLate NoReorder` had found nothing
+  in 14 million states, to depth 26, when they were stopped. That is no verdict, and they are not in
+  `expected.txt`.
+- **When a gap counts as lost.** A link's numbers only rise. So a link can no longer bring the gap once
+  `b` has forgotten it, has read its goodbye, or has read a number on it at or above the gap. The gap is
+  lost when that is true of every link `b` knows. A dead link that `b` has not noticed keeps the frame
+  held until `b` does notice.
+- **An idle link needs a word from the sender, or a timer.** A live link that has carried nothing could
+  still bring anything. `StartMark`: as a link becomes `a`'s live one, `a` first writes the lowest number
+  that may still come on it. `GapBound`: `b` lets the held frame go after a time. The timer costs a new
+  loss, `gapLost`: a frame that was only late is dropped when it arrives (`numBoundTwo`, 21 steps). It
+  can never reorder or duplicate.
+- **Evictions do not strand a gap.** The numbers `a` dropped at its eviction never come, and `b` gives
+  them up by the rule above. `b` keeps its count for the sender's run of the seam, not for the
+  membership, so its own eviction of `a` changes nothing.
+- **A frame whose last piece was handed over can be sent again** (`ResendLast`): the copy is dropped.
+  `lost:lastPiece` is no longer reached (`numMarkResendTwo`). The other losses stay, because they are of
+  frames the sender has finished with: `lastLink`, `linkDied`, `byeClose`, `drainBound`, `cap`.
+- **What it replaces.** `OrderingHold` and the nonce as an order of frames. Not the nonce as the dedup's
+  choice of link, and not the hand-over's wait for the old link: the gap rule leans on each link's
+  numbers rising, and a frame sent again behind newer ones would break that.
+
+### The two beside each other
+
+| | `liveWaits` + `RefuseStale` | `f1wire` (counts in the hello) | `numbered` + `StartMark` |
+|---|---|---|---|
+| H2, both ends evicted | closed | closed | closed |
+| A link one end retired, taken up by the other after an eviction | closed | closed | closed |
+| An eviction only the sender made | open, as on main | closed | closed |
+| A hello read late | open, as on main | open | closed |
+| `lastPiece` | stays | stays | goes, with `ResendLast` |
+| On the wire | nothing | a count in each hello | an id in each hello, a number on each data frame, one small frame as a link goes live |
+
 ## The checks
 
 | Check | Kind | Says |
@@ -80,6 +151,7 @@ The excuses are the losses `docs/architecture/nw-send.md` admits, one tag each:
 | `byeClose` | unread when the far end closed after the goodbyes: goodbyes that cross |
 | `drainBound` | unread on a retired link that was cut after a silent pause |
 | `cap` | a finished frame unread on a link cut off at the 30 s limit |
+| `gapLost` | `numbered` with `GapBound` only: it arrived after `b` had given its number up. **Not in `nw-send.md`** |
 | `orphanDrain` | part-written on a draining link that outlived its peer's eviction, and then went. **Not in `nw-send.md`** |
 
 **Fairness.** The liveness checks assume that every step but a link's failure happens if it stays
@@ -102,8 +174,8 @@ docs/superpowers/formal/nw-link-loss/run-tlc.sh --matrix           # every row o
 
 The matrix compares each verdict with `expected.txt`, and exits 1 if one differs. A failure that stops
 failing is a difference too. `VARIANTS="asBuiltTwo f1wireTwo"` limits it to those variants. Each run has
-two workers, and its log, with any counterexample, is in `$OUT/<variant>-<check>/log`. The 40 two-link
-rows and H3 took about 3 minutes, two at a time, on a loaded 16-core laptop. A three-link row that
+two workers, and its log, with any counterexample, is in `$OUT/<variant>-<check>/log`. The 83 two-link
+rows and H3 took about 8 minutes, two at a time, on a loaded 16-core laptop. A three-link row that
 holds takes several minutes: see `expected.txt`.
 
 ## The scene
@@ -137,6 +209,9 @@ holds takes several minutes: see `expected.txt`.
 |---|---|
 | `Drain` | `asBuilt`: anything heard restarts the drain bound. `f1`: only our writer, or a frame in progress |
 | `Hold` | `nonce`: as built. `genLocal`: F2, each end's own eviction count, then the nonce. `genWire`: both ends' counts from the hellos |
+| | `liveWaits`, `main`, `numbered`: see *Two more candidates* |
+| `StartMark`, `GapBound`, `ResendLast` | options of `numbered` |
+| `OneSided` | `FALSE` leaves out states where one end has evicted more often than the other |
 | `Cap` | the 30 s limit on a replaced link. `asBuilt` is a38d9adab9, without it; `asBuiltCapTwo` is 8d49f2c36e |
 | `Mutant` | `dropChain`: H3 |
 | `RefuseStale` | refuse a link whose own hello predates the eviction |
@@ -158,5 +233,7 @@ holds takes several minutes: see `expected.txt`.
   moment before its last piece is handed over.
 - **A fourth link, a second failure, a third frame.** The three-link rows run without the stall timer.
 - **Liveness at three links.** `Agree`, `DrainsEnd` and `Accounted` were run at two.
+- **`b` learning of a link late.** A link is known to both ends from the step it opens. With `numbered`,
+  a frame on a link `b` has not heard of yet could be given up as a gap, and dropped when it comes.
 - **Whether a redial ever succeeds.** With every link spent the model stops, so a pair that cuts and
   redials for ever would read as agreement.
