@@ -1,15 +1,24 @@
+@file:OptIn(ExperimentalCoroutinesApi::class, kotlin.js.ExperimentalWasmJsInterop::class)
+
 package us.tractat.kuilt.store
 
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import us.tractat.kuilt.test.assertAll
+import kotlin.JsFun
+import kotlin.js.JsAny
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
+import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -54,8 +63,10 @@ class IndexedDbClearTest {
     }
 
     /**
-     * The three calls start in one JavaScript turn, so all three transactions are queued before any has
-     * run, and only the order they started in separates the two writes.
+     * The calls start in one JavaScript turn, so all their transactions are queued before any has
+     * run, and only the order they started in separates the writes. The later one rewrites a key the
+     * earlier ones wrote: a clear that listed the keys and deleted them in a second transaction would
+     * take it.
      */
     @Test
     fun clearErasesAWriteQueuedBeforeItAndKeepsOneQueuedAfterIt() = runTest(timeout = TEST_WEDGE_BACKSTOP) {
@@ -65,10 +76,11 @@ class IndexedDbClearTest {
         val otherTab = IndexedDbDurableStore.open(name)
         try {
             val earlier = launch(start = CoroutineStart.UNDISPATCHED) { otherTab.write(first, byteArrayOf(1)) }
+            val earlierToo = launch(start = CoroutineStart.UNDISPATCHED) { otherTab.write(second, byteArrayOf(1)) }
             val clearing = launch(start = CoroutineStart.UNDISPATCHED) { store.clear() }
             val later = launch(start = CoroutineStart.UNDISPATCHED) { otherTab.write(second, byteArrayOf(2)) }
-            val allQueued = earlier.isActive && later.isActive
-            joinAll(earlier, clearing, later)
+            val allQueued = earlier.isActive && earlierToo.isActive && later.isActive
+            joinAll(earlier, earlierToo, clearing, later)
 
             val earlierRecord = store.read(first)
             val laterRecord = store.read(second)
@@ -80,6 +92,77 @@ class IndexedDbClearTest {
         } finally {
             store.close()
             otherTab.close()
+            deleteDatabase(name)
+        }
+    }
+
+    /**
+     * [IndexedDbDurableStore.clear] returns on the transaction's `complete` and not on the request's
+     * `success`, which comes first and promises nothing yet. The caller runs unconfined, so it resumes
+     * inside the callback that answered it and sees the transaction as it was at that moment.
+     */
+    @Test
+    fun clearReturnsOnlyOnceItsTransactionHasCompleted() = runTest(timeout = TEST_WEDGE_BACKSTOP) {
+        val name = "kuilt-store-clear-complete"
+        deleteDatabase(name)
+        val store = IndexedDbDurableStore.open(name)
+        val ended = CompletableDeferred<Unit>()
+        val rig = watchReadwrite(name, abort = false) { ended.complete(Unit) }
+        try {
+            var endWhenItReturned: String? = null
+            val clearing = launch(UnconfinedTestDispatcher(testScheduler)) {
+                store.clear()
+                endWhenItReturned = transactionEnd(rig)
+            }
+            ended.await()
+            clearing.join()
+
+            assertEquals("complete", endWhenItReturned, "how the transaction stood when clear returned")
+        } finally {
+            stopWatching(rig)
+            store.close()
+            deleteDatabase(name)
+        }
+    }
+
+    /**
+     * The rig aborts the transaction once the clear request has succeeded, as a commit the disk refuses
+     * does, so no request error fires and only the `abort` event tells. The outcome is read a turn after
+     * that event: a clear that never answers then reads as no outcome, not as a test that hangs.
+     */
+    @Test
+    fun clearThrowsWhenItsTransactionAbortsAndErasesNothing() = runTest(timeout = TEST_WEDGE_BACKSTOP) {
+        val name = "kuilt-store-clear-abort"
+        deleteDatabase(name)
+        val store = IndexedDbDurableStore.open(name)
+        store.write(first, byteArrayOf(1))
+        val ended = CompletableDeferred<Unit>()
+        val rig = watchReadwrite(name, abort = true) { ended.complete(Unit) }
+        try {
+            var outcome: Result<Unit>? = null
+            val clearing = launch(UnconfinedTestDispatcher(testScheduler)) {
+                outcome = try {
+                    store.clear()
+                    Result.success(Unit)
+                } catch (thrown: Throwable) {
+                    currentCoroutineContext().ensureActive()
+                    Result.failure(thrown)
+                }
+            }
+            ended.await()
+            clearing.cancelAndJoin()
+
+            val end = transactionEnd(rig)
+            val kept = store.read(first)
+            assertAll(
+                { assertEquals("abort", end, "rig: the transaction was aborted") },
+                { assertNotNull(outcome, "clear had not answered after its transaction aborted") },
+                { assertTrue(outcome?.exceptionOrNull() is Exception, "clear must throw an Exception: $outcome") },
+                { assertContentEquals(byteArrayOf(1), kept, "an aborted clear must keep the record") },
+            )
+        } finally {
+            stopWatching(rig)
+            store.close()
             deleteDatabase(name)
         }
     }
@@ -113,3 +196,39 @@ class IndexedDbClearTest {
         )
     }
 }
+
+/**
+ * Wrap `IDBDatabase.prototype.transaction` so each `readwrite` transaction on [dbName] records how it
+ * ended, before the store's own handlers hear of it, and calls [onEnd] a turn later. When [abort], a
+ * request of the rig's own, queued behind the store's, aborts the transaction. Undo with [stopWatching].
+ */
+@JsFun(
+    """
+    (dbName, abort, onEnd) => {
+        const proto = IDBDatabase.prototype;
+        const original = proto.transaction;
+        const rig = { end: 'open', restore: () => { proto.transaction = original; } };
+        proto.transaction = function (names, mode, options) {
+            const tx = original.apply(this, arguments);
+            if (this.name === dbName && mode === 'readwrite') {
+                const ended = (how) => () => { rig.end = how; setTimeout(() => onEnd(), 0); };
+                tx.addEventListener('complete', ended('complete'));
+                tx.addEventListener('abort', ended('abort'));
+                if (abort) queueMicrotask(() => {
+                    tx.objectStore('kv').count().onsuccess = () => tx.abort();
+                });
+            }
+            return tx;
+        };
+        return rig;
+    }
+    """,
+)
+private external fun watchReadwrite(dbName: String, abort: Boolean, onEnd: () -> Unit): JsAny
+
+/** How the last watched transaction ended: `complete`, `abort`, or `open` while it has not. */
+@JsFun("(rig) => rig.end")
+private external fun transactionEnd(rig: JsAny): String
+
+@JsFun("(rig) => rig.restore()")
+private external fun stopWatching(rig: JsAny)

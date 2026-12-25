@@ -83,9 +83,10 @@ public class IndexedDbDurableStore private constructor(private val db: JsAny) : 
          * [IndexedDbDurableStore.open] of the same name from this page waits behind it, then opens
          * an empty database. Dropping again once the blocker has closed completes normally either way.
          *
-         * **It may not throw at all.** When the browser has frozen the tab that holds the connection,
-         * Chrome sends no `blocked` event, and this call suspends until that tab closes. So does a
-         * second drop queued behind a blocked one. Bound the call if you can't wait.
+         * **It may wait before it answers.** When the browser has frozen the tab that holds the
+         * connection, Chrome sends nothing, so this call suspends until that tab wakes, and then throws
+         * `Blocked`, or closes, and then completes. A second drop queued behind a blocked one suspends
+         * until the connection closes. Bound the call if you can't wait.
          *
          * Every other failure throws an [Exception] too, under the same rule as the rest of this
          * class: a JavaScript error, including the synchronous throw where the page has no
@@ -144,8 +145,9 @@ public class IndexedDbDurableStore private constructor(private val db: JsAny) : 
      * the erase is durable. The store stays open and usable, and so does every other connection.
      *
      * It is one IndexedDB transaction, so it erases every record or, if it throws, none. Unlike
-     * [IndexedDbDurableStore.drop] it needs no other tab to close its connection, and it leaves nothing
-     * queued behind it. The empty database stays, so `indexedDB.databases()` still lists its name.
+     * [IndexedDbDurableStore.drop] it needs no other tab to close its connection, and once it returns
+     * or throws nothing of it is left queued. The empty database stays, so `indexedDB.databases()`
+     * still lists its name.
      *
      * **A write from another tab lands on one side or the other.** IndexedDB runs the readwrite
      * transactions of a database one at a time, in the order they started, whichever tab started them:
@@ -156,11 +158,14 @@ public class IndexedDbDurableStore private constructor(private val db: JsAny) : 
      * So a clear does not stop writers. To leave the store empty, have every tab stop writing first.
      *
      * **It waits for a transaction already running**, another tab's included, with no time limit. An
-     * idle tab holds up nothing, even one the browser has frozen. A tab frozen in the middle of a write
-     * does, until it wakes or closes.
+     * idle tab holds up nothing, even one the browser has frozen. A tab frozen in the middle of a read
+     * or a write does, until it wakes or closes.
      *
-     * Cancelling a [clear] abandons the await and does not stop the erase, as with [write]. An erase
-     * that runs late still keeps its place, so it takes no write that started after it.
+     * **A clear you stop waiting for is still queued, for as long as this page lives.** Cancelling
+     * abandons the await and does not stop the erase, as with [write]. An erase that runs late still
+     * keeps its place, so it takes no write that started after it. But if the page closes or reloads
+     * first, the erase may never run and the records stay. A wipe that has to finish needs a durable
+     * note of its own, so that the next launch can clear again.
      */
     public suspend fun clear() {
         val deferred = CompletableDeferred<Unit>()
