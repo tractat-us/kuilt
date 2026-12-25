@@ -32,6 +32,7 @@ import us.tractat.kuilt.core.fabric.hubMesh
 import us.tractat.kuilt.identity.RevocationList
 import us.tractat.kuilt.identity.test.fakeKeyStore
 import us.tractat.kuilt.identity.test.fakePersonaCache
+import us.tractat.kuilt.liveness.HeartbeatConfig
 import us.tractat.kuilt.session.admit.AdmissionPolicy
 import us.tractat.kuilt.session.admit.AdmitMessage
 import us.tractat.kuilt.session.admit.HostAdmission
@@ -47,6 +48,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertIsNot
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
 
@@ -143,6 +145,26 @@ class LeaveAlwaysFinishesTest {
         )
     }
 
+    /** An app that rarely pings must not wait that long to leave, since the wait cannot be cancelled. */
+    @Test
+    fun `a long heartbeat interval does not lengthen the wait for a stuck goodbye`(): TestResult =
+        rig(HeartbeatConfig(interval = 1.hours, timeout = 3.hours)) {
+            val room = join()
+            parkGoodbyes = true
+            val leaving = launch { room.leave() }
+            runCurrent()
+            val parked = goodbyesParked
+
+            delay(6.seconds)
+            val returned = leaving.isCompleted
+            letParkedGoodbyesGo()
+
+            assertAll(
+                { assertEquals(1, parked, "rig: the goodbye was stuck") },
+                { assertTrue(returned, "the leave gave up on it within seconds") },
+            )
+        }
+
     @Test
     fun `a second leave returns only once the first has ended the room`(): TestResult = rig {
         val room = join()
@@ -166,6 +188,97 @@ class LeaveAlwaysFinishesTest {
             { assertIsNot<SeamState.Torn>(stateWhileParked, "rig: the first leave had not closed the channel") },
             { assertTrue(secondWaited, "the second waits for the first") },
             { assertIs<SeamState.Torn>(stateAtTheSecondsReturn, "so its return means the room has left") },
+        )
+    }
+
+    /** The one `finally { room.leave(); other.close() }` depends on: a throw here would skip the other close. */
+    @Test
+    fun `a caller already cancelled whose leave is the second waits and returns normally`(): TestResult = rig {
+        val room = join()
+        parkGoodbyes = true
+        val first = launch { room.leave() }
+        runCurrent()
+        var stateAtTheSecondsReturn: SeamState? = null
+        val second = launch {
+            currentCoroutineContext().cancel()
+            room.leave()
+            stateAtTheSecondsReturn = channel.state.value
+        }
+        runCurrent()
+        val secondWaited = !second.isCompleted
+        val firstStillLeaving = first.isActive
+
+        letParkedGoodbyesGo()
+        first.join()
+        second.join()
+
+        assertAll(
+            { assertTrue(firstStillLeaving, "rig: the first leave was still running") },
+            { assertTrue(secondWaited, "the second waits for the first, cancelled as its caller is") },
+            { assertIs<SeamState.Torn>(stateAtTheSecondsReturn, "and returns normally once the room has left") },
+        )
+    }
+
+    @Test
+    fun `a second leave cancelled while it waits throws at once and the room still ends`(): TestResult = rig {
+        val room = join()
+        parkGoodbyes = true
+        val first = launch { room.leave() }
+        runCurrent()
+        var returned = false
+        val second = launch {
+            room.leave()
+            returned = true
+        }
+        runCurrent()
+
+        second.cancel()
+        runCurrent()
+        val secondEnded = second.isCompleted
+        val firstStillLeaving = first.isActive
+        letParkedGoodbyesGo()
+        first.join()
+
+        assertAll(
+            { assertTrue(secondEnded && firstStillLeaving, "the second ends before the first has") },
+            { assertFalse(returned, "by throwing") },
+            { assertIs<SeamState.Torn>(channel.state.value, "and the room ends all the same") },
+        )
+    }
+
+    @Test
+    fun `when the channel fails to close the first leave throws and a waiting second returns`(): TestResult = rig {
+        val room = join()
+        val closeGate = CompletableDeferred<Unit>()
+        onChannelClose = {
+            closeGate.await()
+            error("the channel would not close")
+        }
+        var thrown: Throwable? = null
+        val first = launch {
+            try {
+                room.leave()
+            } catch (failure: IllegalStateException) {
+                thrown = failure
+            }
+        }
+        runCurrent()
+        var secondReturned = false
+        val second = launch {
+            room.leave()
+            secondReturned = true
+        }
+        runCurrent()
+        val secondWaited = second.isActive
+
+        closeGate.complete(Unit)
+        first.join()
+        second.join()
+
+        assertAll(
+            { assertTrue(secondWaited, "rig: the second was waiting when the close failed") },
+            { assertEquals("the channel would not close", thrown?.message, "the first is told") },
+            { assertTrue(secondReturned, "and the second returns normally") },
         )
     }
 
@@ -233,7 +346,7 @@ class LeaveAlwaysFinishesTest {
         )
     }
 
-    private class Rig(private val test: TestScope) {
+    private class Rig(private val test: TestScope, heartbeat: HeartbeatConfig) {
         val backgroundScope get() = test.backgroundScope
         private val dispatcher = requireNotNull(test.coroutineContext[ContinuationInterceptor])
         private val source = InMemoryConnectionSource()
@@ -309,7 +422,15 @@ class LeaveAlwaysFinishesTest {
             }
         }
 
-        val device = SeamRoomFactory(channels, test.backgroundScope, clock, fakeKeyStore(1), actAs = { ActAs.Device }, deviceId = { "phone" })
+        val device = SeamRoomFactory(
+            channels,
+            test.backgroundScope,
+            clock,
+            fakeKeyStore(1),
+            actAs = { ActAs.Device },
+            deviceId = { "phone" },
+            heartbeatConfig = heartbeat,
+        )
 
         suspend fun host(name: String): Room =
             SeamHostRoomFactory(hub, test.backgroundScope, clock, fakeKeyStore(0), actAs = { ActAs.Device })
@@ -329,9 +450,9 @@ class LeaveAlwaysFinishesTest {
         fun launch(block: suspend () -> Unit) = test.launch { block() }
     }
 
-    private fun rig(body: suspend Rig.() -> Unit): TestResult =
+    private fun rig(heartbeat: HeartbeatConfig = HeartbeatConfig(), body: suspend Rig.() -> Unit): TestResult =
         runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
-            Rig(this).apply { open() }.body()
+            Rig(this, heartbeat).apply { open() }.body()
         }
 
     private companion object {
