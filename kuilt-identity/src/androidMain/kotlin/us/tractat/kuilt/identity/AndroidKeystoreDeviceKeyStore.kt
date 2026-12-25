@@ -103,6 +103,11 @@ private val logger = KotlinLogging.logger("us.tractat.kuilt.identity.AndroidKeys
  * stays in the Keystore until its handle or the whole device is forgotten: [forget] deletes every persona
  * key alias not kept, whatever the files say. Such a key names no persona and is never used.
  *
+ * **A forget of the whole device does not trust a short list (#4479).** The Keystore answers a listing it
+ * fails with an empty list and no error. So [forget] makes a throwaway key first, and throws
+ * [IllegalStateException] when the list does not name it, with the device key still there: forget again to
+ * finish.
+ *
  * [personaKey] reads a key back with a self-test of both halves: the signing key signs for the name
  * its certificate gives, as the device key does, and the sealing key agrees the same secret with a
  * fresh key in the Keystore as its certificate's public half does in software. A key that fails

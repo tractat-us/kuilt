@@ -77,7 +77,8 @@ private val logger = KotlinLogging.logger("us.tractat.kuilt.identity.AndroidKeys
  *
  * **A failed read is the key's fault or the Keystore's, and a throwaway key settles it** ([judged]). It is a
  * whole persona key, a signing half and a sealing half, made, read back as any is and deleted ([probe]), so
- * a Keystore that fails only one use of a key fails it too. Its aliases hold a `:`, which no persona key's
+ * a Keystore that fails only one use of a key fails it too. [forgetEveryPersonaKey] makes its signing half as
+ * well, to check the Keystore's list by ([handlesInKeystore]). Its aliases hold a `:`, which no persona key's
  * and no app id's does, so nothing here or in another app id's store takes them for a key of its own. It
  * has a lock file and a marker as a persona key has: probes in two stores or processes take turns, and one
  * a crash left is deleted by the next store's first listing.
@@ -314,20 +315,51 @@ internal class AndroidKeystorePersonaKeys(
     /**
      * Forgets, as [forgetPersonaKey] does, every handle not under [keep] that has a head file, a temporary
      * file a crash left for one, a marker, or a Keystore key under this store's alias: what a forget of the
-     * whole device erases. It reads no record, and it reaches the keys nothing in the directory names. A
-     * directory or a Keystore that cannot be listed throws.
+     * whole device erases. It reads no record, and it reaches the keys nothing in the directory names.
+     *
+     * The handles the directory names go first, so a Keystore that cannot be listed keeps no more than the
+     * keys only it names.
+     *
+     * @throws IllegalStateException when a key cannot be forgotten, or the Keystore cannot be listed whole.
+     *   Some keys may be gone already; forget again to finish.
+     * @throws PersonaKeyStoreUnavailableException when a lock file cannot be opened or locked, the throwaway
+     *   key's marker cannot be written, or the directory cannot be listed or searched.
      */
     override suspend fun forgetEveryPersonaKey(keep: Set<PersonaKeyHandle>) {
         val named = keyDirectory.names("$PREFIX*").mapNotNull { (ANY_HEAD_FILE.matchEntire(it) ?: MARKER_FILE.matchEntire(it))?.groupValues?.get(1) }
-        (named.toSet() + handlesInKeystore()).sorted().map(::PersonaKeyHandle).filter { it !in keep }.forEach { forgetPersonaKey(it) }
+        forgetEach(named, keep)
+        forgetEach(handlesInKeystore(), keep)
         sweepProbe()
     }
 
-    /** Every handle the Keystore holds a persona key alias for under this store's alias. */
-    private suspend fun handlesInKeystore(): List<String> {
+    private suspend fun forgetEach(handles: List<String>, keep: Set<PersonaKeyHandle>) =
+        handles.toSortedSet().map(::PersonaKeyHandle).filter { it !in keep }.forEach { forgetPersonaKey(it) }
+
+    /**
+     * Every handle the Keystore holds a persona key alias for under this store's alias.
+     *
+     * A listing the Keystore fails answers the aliases it had, or none, and throws nothing ([KeystoreBackend]).
+     * So a throwaway key is made first, and a list that does not name it is not the whole list. Asking after
+     * the listing whether the Keystore works would miss a failure that has passed. The throwaway key's alias
+     * sorts after every persona key's, so a list cut short in alias order leaves it out too.
+     *
+     * @throws IllegalStateException when the Keystore cannot make that key or list its aliases, or the list
+     *   leaves the key out.
+     */
+    private suspend fun handlesInKeystore(): List<String> = locked(PROBE, File(directory, PROBE_LOCK)) {
+        mark(PROBE, File(directory, PROBE_MARKER))
+        val aliases = try {
+            keystore("make $PROBE, to check the Keystore's list of aliases by") { backend.generate(probeAlias("signing")) }
+            keystore("list the Keystore's aliases") { backend.aliases() }
+        } finally {
+            deleteProbe()
+        }
+        check(probeAlias("signing") in aliases) {
+            "kuilt-identity: the Android Keystore's list of aliases leaves out $PROBE, made just before it, so it may leave out a " +
+                "persona key; forget again to finish"
+        }
         val pattern = Regex("${Regex.escape(storeAlias)}-persona-([0-9a-f]{32})-(?:signing|sealing)")
-        val aliases = keystore("list the Keystore's aliases") { backend.aliases() }
-        return aliases.mapNotNull { pattern.matchEntire(it)?.groupValues?.get(1) }.distinct()
+        aliases.mapNotNull { pattern.matchEntire(it)?.groupValues?.get(1) }
     }
 
     private fun deleteKeys(handle: PersonaKeyHandle) {
