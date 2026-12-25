@@ -3,10 +3,17 @@ package us.tractat.kuilt.session
 import kotlinx.coroutines.CoroutineScope
 import us.tractat.kuilt.core.Loom
 import us.tractat.kuilt.core.Tag
+import us.tractat.kuilt.identity.DelegatedScope
 import us.tractat.kuilt.identity.DeviceKeyStore
 import us.tractat.kuilt.identity.EphemeralPersona
+import us.tractat.kuilt.identity.PersonaId
 import us.tractat.kuilt.identity.PersonaStore
 import us.tractat.kuilt.identity.StoredPersona
+import us.tractat.kuilt.session.admit.AdmissionDecision
+import us.tractat.kuilt.session.admit.AdmissionPolicy
+import us.tractat.kuilt.session.admit.GrantTerms
+import us.tractat.kuilt.session.admit.RejectCode
+import kotlin.time.Duration.Companion.hours
 import kotlin.time.Instant
 
 /**
@@ -127,4 +134,42 @@ public suspend fun sampleTabInstance(
         error("${tag.sessionName} presents ${room.selfId}, not $peerId")
     }
     return room
+}
+
+/**
+ * Join a room as [agent], an assistant acting for Ana. [delegationFromAna] answers what her device
+ * signed and sent: her delegation, with her own statements beside it. The room shows both to the host,
+ * whose policy and roster then know the assistant is hers.
+ */
+public suspend fun sampleJoinActingForAPerson(
+    loom: Loom,
+    scope: CoroutineScope,
+    clock: () -> Instant,
+    keyStore: DeviceKeyStore,
+    agent: StoredPersona,
+    personas: PersonaStore,
+    delegationFromAna: suspend () -> PresentedDelegation?,
+    tag: Tag,
+): Room {
+    val factory = SeamRoomFactory(
+        loom = loom,
+        scope = scope,
+        clock = clock,
+        deviceKeyStore = keyStore,
+        // Asked at the join and at every reconnect, so a renewed delegation is shown at the next one.
+        actAs = { ActAs.Persona(agent, personas, actingFor = DelegationSource { delegationFromAna() }) },
+        deviceId = { "assistant" },
+    )
+    return factory.join(tag, memberName = "Ana's assistant")
+}
+
+/** A host that lets in only the agents of [people], and only those trusted to write. Others get the app's own [notAnAgent] code. */
+public fun sampleAdmitAgentsOf(people: Set<PersonaId>, notAnAgent: RejectCode): AdmissionPolicy = AdmissionPolicy { request ->
+    // The host has checked the delegation: null means none held, whatever the joiner showed.
+    val delegation = request.delegation
+    if (delegation != null && delegation.person in people && DelegatedScope("board:write") in delegation.scopes) {
+        AdmissionDecision.Admit(GrantTerms(readmitFor = 1.hours))
+    } else {
+        AdmissionDecision.Reject(notAnAgent)
+    }
 }

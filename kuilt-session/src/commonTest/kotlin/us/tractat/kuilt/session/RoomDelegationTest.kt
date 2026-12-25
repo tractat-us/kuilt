@@ -1,6 +1,7 @@
 @file:OptIn(
     us.tractat.kuilt.identity.test.TestOnlyKeyScheme::class,
     us.tractat.kuilt.identity.IdentityInternalApi::class,
+    SessionInternalApi::class,
 )
 
 package us.tractat.kuilt.session
@@ -37,6 +38,7 @@ import us.tractat.kuilt.session.admit.AdmissionRequest
 import us.tractat.kuilt.session.admit.AdmitMessage
 import us.tractat.kuilt.session.admit.GrantTerms
 import us.tractat.kuilt.session.admit.HostAdmission
+import us.tractat.kuilt.session.admit.RejectCode
 import us.tractat.kuilt.store.InMemoryDurableStore
 import us.tractat.kuilt.test.assertAll
 import kotlin.random.Random
@@ -327,6 +329,28 @@ class RoomDelegationTest {
                 )
             },
         )
+        host.leave()
+    }
+
+    /** [sampleJoinActingForAPerson] joins a host running [sampleAdmitAgentsOf], which turns away an agent of nobody. */
+    @Test
+    fun theSamplesRun() = runTest {
+        val clock = virtualTimeClock()
+        val ana = persona(41, seed = 1)
+        val agent = persona(42, seed = 2)
+        val shown = PresentedDelegation(delegation(ana, agent, 3_600_000, clock), ana.proof())
+        val policy = sampleAdmitAgentsOf(setOf(ana.id), RejectCode.Unspecified)
+        val loom = InMemoryLoom()
+        val host = SeamHostRoomFactory(loom, backgroundScope, clock::now, fakeKeyStore(30), actAs = { ActAs.Device })
+            .host(Pattern("p"), admission = HostAdmission(policy, RevocationList.inMemory(), fakePersonaCache()))
+        val joined = sampleJoinActingForAPerson(loom, backgroundScope, clock::now, fakeKeyStore(42), agent.stored, agent.store, { shown }, InMemoryTag("p"))
+        val member = host.roster.first { it.size == 1 }.single()
+        val ofNobody = policy.decide(AdmissionRequest(agent.key.id, "Agent", deviceId = null, persona = agent.id))
+        assertAll(
+            { assertEquals(agent.id to ana.id, member.persona to member.actingFor) },
+            { assertIs<AdmissionDecision.Reject>(ofNobody) },
+        )
+        joined.leave()
         host.leave()
     }
 

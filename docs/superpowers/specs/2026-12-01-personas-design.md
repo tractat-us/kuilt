@@ -1447,6 +1447,12 @@ and a bootstrap `Welcome` carry a signed `HostRosterEntry`, and `WelcomeSignedFi
 `Welcome` field to that entry's lists too: the new field is either signed by a version 2 of the
 entry, which every member can check, or listed unsigned there with its reason.*
 
+*Built so far (#4261): the `Proof` fields, the host's check, `AdmissionRequest.delegation` and
+`Member.actingFor` on the host's own roster. No `Welcome` carries `actingFor` yet: whether the roster
+entry signs it is open. A delegation that does not hold refuses nobody (my call): the joiner is
+admitted or vetted as a plain persona, which is what stripping it gives anyway. A seat held for an
+agent is given up when the agent comes back without a good delegation from the same person.*
+
 bee reaches its verifier through its own channel (the Claude token), with `DelegationTrust`, so
 this carriage is not on bee's path.
 

@@ -1085,6 +1085,50 @@ internal suspend fun sampleDelegateUntilRevoked(personas: PersonaStore, me: Stor
 }
 ```
 
+**An agent in a room, seen as its person's:** `ActAs.Persona(stored, personas, actingFor)`. You want a room to show "Ana's assistant", and you are reaching for a delegation in an app message after the join, or a second check in your own code. Give the agent's room a `DelegationSource`, which answers a `PresentedDelegation`: the delegation and the person's statements that came with it. `ActAs.Ephemeral(persona, actingFor)` takes one too. The room asks the source at the join and at every reconnect, and shows the host both beside its proof.
+
+<!-- verbatim from kuilt-session/src/commonSamples/kotlin/us/tractat/kuilt/session/ActAsSamples.kt#sampleJoinActingForAPerson -->
+```kotlin
+public suspend fun sampleJoinActingForAPerson(
+    loom: Loom,
+    scope: CoroutineScope,
+    clock: () -> Instant,
+    keyStore: DeviceKeyStore,
+    agent: StoredPersona,
+    personas: PersonaStore,
+    delegationFromAna: suspend () -> PresentedDelegation?,
+    tag: Tag,
+): Room {
+    val factory = SeamRoomFactory(
+        loom = loom,
+        scope = scope,
+        clock = clock,
+        deviceKeyStore = keyStore,
+        // Asked at the join and at every reconnect, so a renewed delegation is shown at the next one.
+        actAs = { ActAs.Persona(agent, personas, actingFor = DelegationSource { delegationFromAna() }) },
+        deviceId = { "assistant" },
+    )
+    return factory.join(tag, memberName = "Ana's assistant")
+}
+```
+
+The host checks it with `DelegationTrust` before its policy answers. `AdmissionRequest.delegation` is the `Valid` verdict, with the person and the scopes, and `Member.actingFor` names the person on the host's roster. Only the host's roster: other members read `null`. A delegation that does not hold refuses nobody. The agent joins as a plain persona, `delegation` is `null`, and the host logs the verdict (`room.delegation.not-good`), so a policy that requires one checks for it.
+
+<!-- verbatim from kuilt-session/src/commonSamples/kotlin/us/tractat/kuilt/session/ActAsSamples.kt#sampleAdmitAgentsOf -->
+```kotlin
+public fun sampleAdmitAgentsOf(people: Set<PersonaId>, notAnAgent: RejectCode): AdmissionPolicy = AdmissionPolicy { request ->
+    // The host has checked the delegation: null means none held, whatever the joiner showed.
+    val delegation = request.delegation
+    if (delegation != null && delegation.person in people && DelegatedScope("board:write") in delegation.scopes) {
+        AdmissionDecision.Admit(GrantTerms(readmitFor = 1.hours))
+    } else {
+        AdmissionDecision.Reject(notAnAgent)
+    }
+}
+```
+
+A person revokes with `PersonaStore.revokeAgent`, and nothing else is needed to tell a room host: a room acting as a persona that has delegated shows the host its published list at each join, and the host hears it. A revocation removes nobody from the room. It counts when the agent next knocks: a seat held for it is given up unless it shows a good delegation from the same person, and its policy is asked again. An agent with a pass is let back in on it, as a plain persona, without asking the policy: to keep it out, revoke the pass too.
+
 **Is this pass good here, now:** `GrantTrust`. Do not hand-roll the checks on a presented grant, or a second list of voided passes beside them. `GrantTrust(hostKey, revocations).verify(grant, subject, roomId, now)` answers `GrantVerdict.Valid` or the first thing wrong, always in this order: `UntrustedIssuer` (not this host's key — the only issuer a host trusts, so a pass from before a host change lands here), `BadSignature`, `WrongSubject` (the grant names another key than the one the presenter *proved* it holds — pass the proven key, never a claimed one), `WrongScope` (a `Room` pass for another room; `AnyRoomOfIssuer` is good in every room the host runs), `Revoked`, `NotYetValid` (`issuedAt` more than `GrantTrust.CLOCK_SKEW_ALLOWANCE_MILLIS`, five minutes, past `now`: issued while the host's clock ran ahead), `Expired` (`now >= notAfter`; a `Grant.NO_EXPIRY` pass never expires). It reads no clock, and never throws on a bad grant. To void the passes a device holds, `RevocationList.revoke(subject, notBefore)`: every grant issued to that key before the cutoff is `Revoked`, and one issued at or after it works. **Pick a cutoff later than every grant you mean to stop, not the clock now:** a grant issued in the same millisecond has `issuedAt == notBefore` and stays good, which under virtual time is the usual case. Use `now + 1`, or the later of that and the latest `issuedAt` you gave the device plus one, which also catches a grant issued while the clock ran ahead and was then set back. With only the clock, such a pass is `NotYetValid` until its date comes within the allowance, and from then on it works again. A `NotYetValid` pass sends the device through ordinary admission, which the policy may refuse. The fresh pass on that admission's `Welcome` then replaces the bad one: the room keeps it with `DeviceKeyStore.keepFreshGrant`, which gives up a held grant dated beyond the allowance past it. A renewal never does, so a replayed or late copy cannot displace the pass held. Revoking stops a return on an old pass, and is not a ban: a revoked device that knocks again is a newcomer, which the admission policy decides (below). It does not remove a device that is in the room now. One cutoff per subject, and `revoke` keeps the later one, so a replayed or reordered call cannot move it earlier. `revoke(GrantSubject.Persona(id), notBefore)` records a persona's cutoff; a key and a persona have separate cutoffs, and `notBefore(GrantSubject)` reads either. `GrantTrust` reads the cutoff of the pass's subject, a key or a persona, and for a pass to a persona the presenting key's cutoff too. `RevocationList.inMemory()` forgets everything with the process — after a restart a revoked device returns on its old pass, the dangerous direction — while losing the host key is the safe one: every grant becomes `UntrustedIssuer`. A real host keeps them with `RevocationList.open(store)`, below.
 
 <!-- verbatim from kuilt-identity/src/commonSamples/kotlin/us/tractat/kuilt/identity/IdentitySamples.kt#sampleGrantTrust -->
