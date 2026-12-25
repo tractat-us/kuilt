@@ -25,6 +25,7 @@ import kotlinx.serialization.builtins.ByteArraySerializer
 import kotlinx.serialization.decodeFromByteArray
 import kotlinx.serialization.encodeToByteArray
 import kotlinx.serialization.cbor.Cbor
+import us.tractat.kuilt.core.BoundedCbor
 import us.tractat.kuilt.core.PayloadTooLarge
 import us.tractat.kuilt.core.runCatchingCancellable
 import us.tractat.kuilt.raft.AutoSerialRefusedException
@@ -126,10 +127,12 @@ private val logger = KotlinLogging.logger("us.tractat.kuilt.raft.RaftEngine")
  * and a golden vector encoded through the copy leaves the config itself unpinned — every vector stays
  * green while every real frame moves.
  */
-internal val raftCbor = Cbor {
-    ignoreUnknownKeys = true
-    alwaysUseByteString = true
-}
+internal val raftCbor = BoundedCbor(
+    Cbor {
+        ignoreUnknownKeys = true
+        alwaysUseByteString = true
+    },
+)
 
 /**
  * What an **empty** opaque payload costs on the wire under [raftCbor]: the byte-string header of a

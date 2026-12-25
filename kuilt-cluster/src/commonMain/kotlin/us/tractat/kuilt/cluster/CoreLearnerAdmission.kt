@@ -11,6 +11,7 @@ import kotlinx.coroutines.launch
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.builtins.SetSerializer
 import kotlinx.serialization.cbor.Cbor
+import us.tractat.kuilt.core.BoundedCbor
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.runCatchingCancellable
@@ -204,7 +205,7 @@ public fun CoroutineScope.launchFederatedCoreAdmission(
 
 /** CBOR codec for a core server's published local roster — a set of player [NodeId]s. */
 @OptIn(ExperimentalSerializationApi::class)
-private val rosterCbor = Cbor { ignoreUnknownKeys = true }
+private val rosterCbor = BoundedCbor(Cbor { ignoreUnknownKeys = true })
 
 @OptIn(ExperimentalSerializationApi::class)
 private val rosterSerializer = SetSerializer(NodeId.serializer())

@@ -56,6 +56,8 @@ kotlin {
             // :kuilt-store's DurableStore TCK.
             implementation(project(":kuilt-conformance"))
             implementation(libs.kotlinx.coroutines.test)
+            // `BoundedCbor` wraps whatever CBOR format it is given, so only its tests and sample need a real one.
+            implementation(libs.kotlinx.serialization.cbor)
         }
         // JVM-only, test-only. `DebugProbes` is what lets the concurrency-probe harness dump
         // *coroutine* stacks on a hang; a thread dump shows only threads, and a suspended coroutine

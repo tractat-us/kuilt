@@ -5,6 +5,7 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.cbor.Cbor
 import kotlinx.serialization.decodeFromByteArray
 import kotlinx.serialization.encodeToByteArray
+import us.tractat.kuilt.core.BoundedCbor
 import us.tractat.kuilt.raft.NodeId
 
 /**
@@ -59,7 +60,7 @@ internal class RaftRelay(
     override fun toString(): String = "RaftRelay(origin=$origin, dest=$dest, bytes=${bytes.size}B)"
 
     internal companion object {
-        private val cbor = Cbor { ignoreUnknownKeys = true }
+        private val cbor = BoundedCbor(Cbor { ignoreUnknownKeys = true })
 
         fun encode(relay: RaftRelay): ByteArray = cbor.encodeToByteArray(relay)
 

@@ -848,6 +848,29 @@ came in: `seal` and `open` throw `SealedBoxException`, and the key decoders (`Se
 bytes. A platform whose cryptography cannot run at all (no `crypto.subtle` on an insecure origin),
 or a process that replaced the platform random source, fails with `IllegalStateException`.
 
+## A peer's CBOR
+
+**Intent:** decode a frame another device sent, when a list in it states how many items follow. The
+plain format makes room for that many before it reads one, so a few false bytes can use up all the memory.
+**Primitive:** `BoundedCbor` (`us.tractat.kuilt.core`).
+
+<!-- verbatim from kuilt-core/src/commonSamples/kotlin/us/tractat/kuilt/core/BoundedCborSamples.kt#sampleBoundedCbor -->
+```kotlin
+val format = BoundedCbor(Cbor { ignoreUnknownKeys = true })
+val names = ListSerializer(String.serializer())
+
+// The bytes are the wrapped format's own, so either end may use it alone.
+val frame = format.encodeToByteArray(names, listOf("ada", "grace"))
+assertEquals(listOf("ada", "grace"), format.decodeFromByteArray(names, frame))
+
+// Five bytes that claim a list of 2,147,483,647 names are refused before anything is allocated for them.
+val falseLength = byteArrayOf(0x9A.toByte(), 0x7F, -1, -1, -1)
+assertFailsWith<SerializationException> { format.decodeFromByteArray(names, falseLength) }
+```
+
+kuilt decodes its own frames this way, and `Quilter` and `TurnSequencer` do the same to a `Cbor` you give
+them. Wrap the format yourself when you decode a frame with `Swatch.decode` or on your own.
+
 ## Counting past what a Long holds
 
 **Intent:** a total that must never quietly go wrong — a quota, a running clock, a counter every

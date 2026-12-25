@@ -11,6 +11,7 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.cbor.Cbor
 import kotlinx.serialization.decodeFromByteArray
 import kotlinx.serialization.encodeToByteArray
+import us.tractat.kuilt.core.BoundedCbor
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.runCatchingCancellable
@@ -239,7 +240,7 @@ internal class RoutingEnvelope(
     val payload: ByteArray,
 ) {
     internal companion object {
-        private val cbor = Cbor { ignoreUnknownKeys = true }
+        private val cbor = BoundedCbor(Cbor { ignoreUnknownKeys = true })
 
         fun encode(envelope: RoutingEnvelope): ByteArray = cbor.encodeToByteArray(envelope)
 

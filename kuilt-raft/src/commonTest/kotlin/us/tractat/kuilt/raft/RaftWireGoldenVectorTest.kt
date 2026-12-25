@@ -1,6 +1,7 @@
 @file:OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
 package us.tractat.kuilt.raft
 
+import kotlinx.serialization.BinaryFormat
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -169,7 +170,7 @@ class RaftWireGoldenVectorTest {
      */
     @Test
     fun aPre2160FrameIsRefusedInBothDirections() {
-        fun refused(name: String, codec: Cbor, vector: String, serializer: KSerializer<*>, direction: String): () -> Unit = {
+        fun refused(name: String, codec: BinaryFormat, vector: String, serializer: KSerializer<*>, direction: String): () -> Unit = {
             val outcome = runCatchingCancellable { codec.decodeFromByteArray(serializer, unhex(vector)) }
             assertTrue(
                 outcome.isFailure,
@@ -415,7 +416,7 @@ class RaftWireGoldenVectorTest {
     private fun <S> hex(serializer: KSerializer<S>, value: S): String =
         hexWith(raftCbor, serializer, value)
 
-    private fun <S> hexWith(codec: Cbor, serializer: KSerializer<S>, value: S): String =
+    private fun <S> hexWith(codec: BinaryFormat, serializer: KSerializer<S>, value: S): String =
         hexOf(codec.encodeToByteArray(serializer, value))
 
     private fun hexOf(bytes: ByteArray): String =

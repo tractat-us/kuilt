@@ -18,9 +18,11 @@ import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.cbor.Cbor
 import kotlinx.serialization.serializer
+import us.tractat.kuilt.core.BoundedCbor
 import us.tractat.kuilt.core.MuxSeam
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Seam
+import us.tractat.kuilt.core.Swatch
 import us.tractat.kuilt.core.runCatchingCancellable
 import us.tractat.kuilt.crdt.GSet
 import us.tractat.kuilt.crdt.ReplicaId
@@ -60,6 +62,10 @@ internal sealed class FetchMessage {
         override fun hashCode(): Int = 31 * hash.hashCode() + bytes.contentHashCode()
     }
 }
+
+/** Reads a peer's [FetchMessage]; throws on a malformed frame. */
+internal fun decodeFetchMessage(swatch: Swatch): FetchMessage =
+    swatch.decode(BoundedCbor(Cbor), serializer<FetchMessage>())
 
 /**
  * Lazy-bobbin exchange over a [Seam].
@@ -174,7 +180,7 @@ public class BobbinExchange(
         scope.launch {
             fetchSeam.incoming.collect { swatch ->
                 val msg = runCatchingCancellable {
-                    swatch.decode(Cbor, serializer<FetchMessage>())
+                    decodeFetchMessage(swatch)
                 }.getOrNull() ?: return@collect
                 when (msg) {
                     is FetchMessage.Request -> serveRequest(msg.hash, swatch.sender ?: return@collect)

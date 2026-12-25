@@ -21,6 +21,7 @@ import kotlinx.coroutines.launch
 import kotlinx.serialization.BinaryFormat
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.cbor.Cbor
+import us.tractat.kuilt.core.BoundedCbor
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.ScopedCloseable
@@ -319,11 +320,12 @@ public class Quilter<S : Quilted<S>>(
     private val clock: MonotonicMillis = MonotonicMillis.System,
     /**
      * Binary format used to encode and decode [QuiltMessage] frames.
-     * Defaults to plain [Cbor]. Override in tests or for CRDTs whose serializer
+     * Defaults to [Cbor]. Any [Cbor] given here reads behind [BoundedCbor], which refuses a peer's
+     * false lengths; another format is used as it is. Override in tests or for CRDTs whose serializer
      * requires a custom [kotlinx.serialization.modules.SerializersModule]
      * (e.g. [us.tractat.kuilt.crdt.Rga] with a generic value type).
      */
-    private val binaryFormat: BinaryFormat = Cbor,
+    binaryFormat: BinaryFormat = Cbor,
     /**
      * Narrows the peers this replica pushes deltas *to* and GCs *against*, out of the
      * full membership. The default — identity, i.e. all of `knownPeers` — preserves
@@ -353,6 +355,8 @@ public class Quilter<S : Quilted<S>>(
      */
     private val random: kotlin.random.Random = kotlin.random.Random.Default,
 ) : ScopedCloseable(scope) {
+    private val binaryFormat: BinaryFormat = if (binaryFormat is Cbor) BoundedCbor(binaryFormat) else binaryFormat
+
     /**
      * The replicator's truth (#4128): its state and the three views derived from it. Read and
      * written only under [lock]. A section reads these, never the public flows: those show what

@@ -7,6 +7,13 @@ public final class us/tractat/kuilt/core/ActiveSeamSlot {
 	public final fun release (Lus/tractat/kuilt/core/Seam;)V
 }
 
+public final class us/tractat/kuilt/core/BoundedCbor : kotlinx/serialization/BinaryFormat {
+	public fun <init> (Lkotlinx/serialization/BinaryFormat;)V
+	public fun decodeFromByteArray (Lkotlinx/serialization/DeserializationStrategy;[B)Ljava/lang/Object;
+	public fun encodeToByteArray (Lkotlinx/serialization/SerializationStrategy;Ljava/lang/Object;)[B
+	public fun getSerializersModule ()Lkotlinx/serialization/modules/SerializersModule;
+}
+
 public final class us/tractat/kuilt/core/ChosenHostId {
 	public synthetic fun <init> (Ljava/lang/String;Lus/tractat/kuilt/core/ChosenHostId$OldClients;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun component1-PaHlmAU ()Ljava/lang/String;

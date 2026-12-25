@@ -5,6 +5,7 @@ package us.tractat.kuilt.warp
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.cbor.Cbor
 import kotlinx.serialization.serializer
+import us.tractat.kuilt.core.BoundedCbor
 import us.tractat.kuilt.core.PeerId
 
 /**
@@ -41,7 +42,7 @@ public data class CompileRequest(
          *   CBOR-encoded [CompileRequest].
          */
         public fun decode(args: ByteArray): CompileRequest =
-            Cbor.decodeFromByteArray(serializer<CompileRequest>(), args)
+            BoundedCbor(Cbor).decodeFromByteArray(serializer<CompileRequest>(), args)
     }
 }
 

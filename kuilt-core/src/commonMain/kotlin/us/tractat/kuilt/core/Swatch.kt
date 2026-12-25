@@ -70,6 +70,8 @@ public class Swatch internal constructor(
      * [BinaryFormat.decodeFromByteArray] — zero allocation. For a sub-view
      * created by [dropFirst] the logical slice is copied first, which is
      * unavoidable.
+     *
+     * The payload is a peer's, so pass a CBOR format as [BoundedCbor].
      */
     public fun <T> decode(format: BinaryFormat, deserializer: DeserializationStrategy<T>): T =
         format.decodeFromByteArray(deserializer, sliceOrData())
