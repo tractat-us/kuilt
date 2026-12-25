@@ -40,4 +40,5 @@ that memory is full, a newcomer is turned away and nobody already listed is lost
 A neighbour that has stopped reading holds up only itself. `publish` never waits for one. `leave()`
 waits until its goodbye is sent, for a third of the lease at most.
 
+The guide page is [Who is here right now](https://tractat-us.github.io/kuilt/guide/presence.html).
 The design, with each promise and the test behind it, is in `docs/architecture/presence.md`.
