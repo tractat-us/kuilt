@@ -41,6 +41,7 @@ internal fun loomOver(
     weaveReturns: NwWeaveReturn,
     maxQueuedBytes: Int,
     stallBound: Duration,
+    replacementBound: Duration,
     listenAddress: InetAddress = InetSocketAddress(0).address,
 ): NwLoom {
     val started = AtomicInteger()
@@ -63,6 +64,7 @@ internal fun loomOver(
         weaveReturns = weaveReturns,
         maxQueuedBytes = maxQueuedBytes,
         stallBound = stallBound,
+        replacementBound = replacementBound,
     )
     // It now waits for nothing but the binding, whose own work ends once the loom is closed and the goodbyes are said.
     work.complete()

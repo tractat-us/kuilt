@@ -7437,6 +7437,9 @@ val forbidDemotedFieldTrail by tasks.registering {
         // A peer dropped because it stopped reading, and for how long it is refused (#4368). Without it a capture
         // shows a peer that left, and redials that come to nothing.
         "nw.seam.stalled",
+        // A replaced link cut off for holding back the new one, whose peer stays (#4368). It explains a link that
+        // closed part-way through a frame with no stall and no error.
+        "nw.seam.drain.overdue",
         // The transport's own account, which is the only place a browse result or a path change appears.
         "nw.api.browse-result",
         "nw.path.update",

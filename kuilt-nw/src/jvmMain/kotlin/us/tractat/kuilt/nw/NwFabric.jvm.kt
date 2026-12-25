@@ -59,6 +59,8 @@ import kotlin.time.Duration
  *   waiting waits for room (default [NwLoom.DEFAULT_MAX_QUEUED_BYTES], 4 MiB).
  * @param stallBound how long a peer may take none of what it is sent before the seam drops it, and then refuses
  *   it for a while (default [NwLoom.DEFAULT_STALL_BOUND], 10s): see *A peer that stops reading* in [NwLoom].
+ * @param replacementBound how long, in all, a duplicate link to a peer may take to finish the message it is on once
+ *   another link has replaced it (default [NwLoom.DEFAULT_REPLACEMENT_BOUND], 30s). See [NwLoom].
  * @throws IllegalStateException on a Mac whose `libkuilt.dylib` speaks another bridge protocol version,
  *   or refuses to open a runtime: a stale or wrong-architecture dylib on the classpath.
  * @sample us.tractat.kuilt.nw.samples.electOneLobbyOnDesktopAndPhone
@@ -73,6 +75,7 @@ public fun appleNwLoom(
     weaveReturns: NwWeaveReturn = NwWeaveReturn.OnFirstPeer,
     maxQueuedBytes: Int = NwLoom.DEFAULT_MAX_QUEUED_BYTES,
     stallBound: Duration = NwLoom.DEFAULT_STALL_BOUND,
+    replacementBound: Duration = NwLoom.DEFAULT_REPLACEMENT_BOUND,
 ): NwLoom = appleNwLoom(
     lib = NwNativeLib.load(),
     opener = NwRuntimeOpener.Bonjour,
@@ -85,6 +88,7 @@ public fun appleNwLoom(
     weaveReturns = weaveReturns,
     maxQueuedBytes = maxQueuedBytes,
     stallBound = stallBound,
+    replacementBound = replacementBound,
 )
 
 /**
@@ -104,6 +108,7 @@ internal fun appleNwLoom(
     weaveReturns: NwWeaveReturn,
     maxQueuedBytes: Int,
     stallBound: Duration,
+    replacementBound: Duration,
 ): NwLoom {
     val bridge = lib?.let { openBridge(it, serviceType, roomKey, opener) }
     return NwLoom(
@@ -117,6 +122,7 @@ internal fun appleNwLoom(
         weaveReturns = weaveReturns,
         maxQueuedBytes = maxQueuedBytes,
         stallBound = stallBound,
+        replacementBound = replacementBound,
         // This loom is the only holder of the bridge it opened, so closing the loom destroys its runtime.
         ownedBinding = bridge ?: NwLoom.NOT_OWNED,
     )

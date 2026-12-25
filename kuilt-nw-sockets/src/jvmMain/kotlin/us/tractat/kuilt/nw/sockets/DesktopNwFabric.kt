@@ -50,6 +50,8 @@ import kotlin.time.Duration
  *   waiting waits for room (default [NwLoom.DEFAULT_MAX_QUEUED_BYTES], 4 MiB).
  * @param stallBound how long a peer may take none of what it is sent before the seam drops it, and then refuses
  *   it for a while (default [NwLoom.DEFAULT_STALL_BOUND], 10s): see *A peer that stops reading* in [NwLoom].
+ * @param replacementBound how long, in all, a duplicate link to a peer may take to finish the message it is on once
+ *   another link has replaced it (default [NwLoom.DEFAULT_REPLACEMENT_BOUND], 30s). See [NwLoom].
  * @sample us.tractat.kuilt.nw.sockets.samples.meetIPhonesFromADesktop
  */
 public fun desktopNwLoom(
@@ -62,6 +64,7 @@ public fun desktopNwLoom(
     weaveReturns: NwWeaveReturn = NwWeaveReturn.OnFirstPeer,
     maxQueuedBytes: Int = NwLoom.DEFAULT_MAX_QUEUED_BYTES,
     stallBound: Duration = NwLoom.DEFAULT_STALL_BOUND,
+    replacementBound: Duration = NwLoom.DEFAULT_REPLACEMENT_BOUND,
 ): NwLoom = loomOver(
     discovery = mdnsDiscovery(),
     serviceType = serviceType,
@@ -73,6 +76,7 @@ public fun desktopNwLoom(
     weaveReturns = weaveReturns,
     maxQueuedBytes = maxQueuedBytes,
     stallBound = stallBound,
+    replacementBound = replacementBound,
 )
 
 /**

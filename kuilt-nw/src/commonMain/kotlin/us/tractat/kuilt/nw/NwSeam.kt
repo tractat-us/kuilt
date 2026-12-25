@@ -137,6 +137,7 @@ private val seamMonotonicMillis: () -> Long = kotlin.time.TimeSource.Monotonic.m
  *  - **Its peer is then refused for a while** ([refuseLocked]), or it would be back within a redial, to stall again.
  *  - **When the dedup replaces a link, its queue goes to the front of the winner's** ([NwOutbox.moveTo]). Only the
  *    frame its writer has started on stays, and the winner writes nothing until that is out or the link is gone.
+ *    That is at most [replacementBound] ([limitHoldBack]), after which the winner sends the frame itself.
  *
  * The design, its limits and what was rejected are in `docs/architecture/nw-send.md`.
  *
@@ -297,6 +298,9 @@ private val seamMonotonicMillis: () -> Long = kotlin.time.TimeSource.Monotonic.m
  * @param stallBound how long a link may take nothing it is offered before it is let go, and how long its peer is
  *   first refused for (#4368). Production default [DEFAULT_STALL_BOUND]. Runs on [scope]'s dispatcher, so it
  *   advances under virtual time.
+ * @param replacementBound how long a link the dedup has replaced may hold back the one that replaced it, in all,
+ *   while it finishes the frame it is on (#4368). Production default [DEFAULT_REPLACEMENT_BOUND]. On [scope]'s
+ *   dispatcher too.
  */
 internal class NwSeam(
     override val selfId: PeerId,
@@ -317,6 +321,7 @@ internal class NwSeam(
     private val maxFrameBytes: Int = DEFAULT_MAX_FRAME_SIZE,
     private val maxQueuedBytes: Int = DEFAULT_MAX_QUEUED_BYTES,
     private val stallBound: Duration = DEFAULT_STALL_BOUND,
+    private val replacementBound: Duration = DEFAULT_REPLACEMENT_BOUND,
 ) : Seam {
 
     /**
@@ -340,6 +345,9 @@ internal class NwSeam(
         val hearingFrame: AtomicBoolean = atomic(false)
 
         var resolvedPeerId: PeerId? = null
+
+        /** Running while a link that replaced this one waits for it ([limitHoldBack]). Guarded by [lock]. */
+        var holdBackTimer: Job? = null
 
         /** The nonce both ends know this link by, once it has resolved. Written once, before any data is read. */
         var canonicalNonce: String = ""
@@ -794,7 +802,11 @@ internal class NwSeam(
     private suspend fun writeFrame(connId: NwConnectionId, cs: ConnState, frame: ByteArray) {
         for (from in frame.indices step MAX_WRITE_BYTES) {
             val to = minOf(from + MAX_WRITE_BYTES, frame.size)
-            if (!lock.withLock { cs.outbox.startPiece(last = to == frame.size) }) return
+            when (lockedThenWake { cs.outbox.startPiece(last = to == frame.size, it) }) {
+                NwOutbox.Piece.Go -> Unit
+                NwOutbox.Piece.LinkGone -> return
+                NwOutbox.Piece.CutOff -> return letGoOverdue(connId, cs)
+            }
             val piece = if (from == 0 && to == frame.size) frame else frame.copyOfRange(from, to)
             if (!handOver(connId, cs, piece)) return
         }
@@ -860,6 +872,40 @@ internal class NwSeam(
     }
 
     /**
+     * End the wait of the link that replaced [connId] once it has lasted [replacementBound] (#4368). [cs] is cut off
+     * part-way through its frame, and the link that waited sends that frame again, whole.
+     *
+     * The last piece of the frame is the one that cannot be sent again, so none is begun in the last [stallBound] of
+     * the wait: it could still be going when the time is up. The link is cut off there and then instead.
+     */
+    private suspend fun limitHoldBack(connId: NwConnectionId, cs: ConnState) {
+        val lastPieceBy = (replacementBound - stallBound).coerceAtLeast(Duration.ZERO)
+        delay(lastPieceBy)
+        lock.withLock { cs.outbox.barLastPiece() }
+        delay(replacementBound - lastPieceBy)
+        val cutOff = lockedThenWake { wakes ->
+            // Forgetting the link cancels this timer, which is this coroutine, and the eviction is still to come.
+            cs.holdBackTimer = null
+            cs.outbox.cutOff(wakes)
+        }
+        if (cutOff) letGoOverdue(connId, cs)
+    }
+
+    /**
+     * Disconnect a replaced link whose queue has just been cut off. Its peer has not stalled, and is on another link,
+     * so it is not refused.
+     */
+    private suspend fun letGoOverdue(connId: NwConnectionId, cs: ConnState) {
+        log.warn {
+            "nw.seam.drain.overdue connId=${connId.value} self=${selfId.value} peer=${cs.resolvedPeerId?.value} " +
+                "state=${state.value} peers=${peers.value.map { it.value }} " +
+                "→ it was replaced, and its unfinished frame would have held back the new link for more than " +
+                "$replacementBound: disconnect, and send that frame again on the new link (#4368)"
+        }
+        hangUpAndEvict(connId)
+    }
+
+    /**
      * [disconnectAndEvictConn] for a writer. A cancellation the binding mints must not end the writer here, since
      * the eviction still has to follow and nothing else would do it.
      */
@@ -908,6 +954,7 @@ internal class NwSeam(
         val cs = conns.remove(connId)
         tombstoneLocked(connId, reached = reached ?: cs?.resolvedPeerId)
         cs?.outbox?.end(wakes)
+        cs?.holdBackTimer?.let { timer -> wakes += { timer.cancel() } }
         return cs
     }
 
@@ -1454,7 +1501,11 @@ internal class NwSeam(
             val swappedAtMillis = nowMillis()
             val visibleForMillis = swappedAtMillis - existing.publishedAtMillis
             registry[remoteId] = Winner(connId, cs, canonical, swappedAtMillis) // new winner; peer stays present
-            displaced.outbox.moveTo(cs.outbox, wakes)
+            if (displaced.outbox.moveTo(cs.outbox, wakes)) {
+                val timer = scope.launch(start = CoroutineStart.LAZY) { limitHoldBack(existing.connId, displaced) }
+                displaced.holdBackTimer = timer
+                wakes += { timer.start() }
+            }
             // The FOURTH wake site, and the one it is easiest to miss: this rebinds an EXISTING peer onto
             // a fresh ConnState whose `silenceReported` is false, so `watchdogPendingLocked` flips false →
             // true without going through [addRemotePeer] (the peer was already present) or the
@@ -2883,6 +2934,12 @@ internal class NwSeam(
          * link that is kept.
          */
         val DEFAULT_STALL_BOUND: Duration = 10.seconds
+
+        /**
+         * Default time a replaced link may hold back the link that replaced it, in all (#4368). A starting value to
+         * tune, not a derived one.
+         */
+        val DEFAULT_REPLACEMENT_BOUND: Duration = 30.seconds
 
         /**
          * The longest a peer that keeps stalling is refused for, and how long it must then go without a stall to

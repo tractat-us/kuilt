@@ -69,6 +69,9 @@ internal class NwOutbox(private val maxQueuedBytes: Int) {
     private var goodbyeDue = false
     private var ended = false
 
+    /** Set by [barLastPiece]. */
+    private var lastPieceBarred = false
+
     /** The link this one replaced, whose started frame goes out ahead of everything here. */
     private var follows: NwOutbox? = null
     private var follower: NwOutbox? = null
@@ -139,11 +142,22 @@ internal class NwOutbox(private val maxQueuedBytes: Int) {
         return work
     }
 
-    /** The writer is about to hand over a piece of its frame. `false` if the link has gone, so it must not. */
-    fun startPiece(last: Boolean): Boolean {
-        if (ended) return false
+    /** Whether the writer may hand over the next piece of its frame, the last one if [last]. */
+    fun startPiece(last: Boolean, wakes: Wakeups): Piece {
+        if (ended) return Piece.LinkGone
+        if (last && lastPieceBarred && cutOff(wakes)) return Piece.CutOff
         lastPieceOut = last
-        return true
+        return Piece.Go
+    }
+
+    enum class Piece {
+        Go,
+
+        /** The link has gone, and whoever saw it go deals with it. */
+        LinkGone,
+
+        /** This queue has just been [cut off][cutOff], and the caller must disconnect the link. */
+        CutOff,
     }
 
     /** All of what [next] gave out has been taken by the transport. */
@@ -183,8 +197,11 @@ internal class NwOutbox(private val maxQueuedBytes: Int) {
      * The frame it has started on cannot move, since part of it may be out, and a goodbye in the middle of a frame
      * would be read as part of it. It stays to be finished here, and [winner] writes nothing until it is, or
      * until this link [ends][end].
+     *
+     * Returns `true` if [winner] now waits for this link. If it waits for an older one that this link was itself
+     * waiting for, that wait began earlier and goes on.
      */
-    fun moveTo(winner: NwOutbox, wakes: Wakeups) {
+    fun moveTo(winner: NwOutbox, wakes: Wakeups): Boolean {
         val moved = queuedBytes - (started?.size ?: 0)
         winner.queue.addAll(0, queue)
         winner.queuedBytes += moved
@@ -199,6 +216,7 @@ internal class NwOutbox(private val maxQueuedBytes: Int) {
         ahead?.follower = winner
         winner.admitWaiters(wakes)
         winner.signal(wakes)
+        return ahead === this
     }
 
     /**
@@ -223,6 +241,27 @@ internal class NwOutbox(private val maxQueuedBytes: Int) {
         }
         signal(wakes)
         letFollowerGo(wakes, resend = unfinished)
+    }
+
+    // ── a replaced link that takes too long ───────────────────────────────────
+
+    /**
+     * From here on, cut this link off sooner than hand over the last piece of its frame, if another link waits for
+     * it. A last piece may not be sent again once it is handed over, so the time to choose is before.
+     */
+    fun barLastPiece() {
+        lastPieceBarred = true
+    }
+
+    /**
+     * [End][end] this queue if another link is still waiting for the frame it is on, which then goes out there from
+     * its start. `true` if so, and the caller must disconnect the link. `false` if nothing waits any more, or if the
+     * last piece is out: the frame is then as good as sent, and the stall bound limits what is left.
+     */
+    fun cutOff(wakes: Wakeups): Boolean {
+        if (ended || lastPieceOut || follower?.ended != false) return false
+        end(wakes)
+        return true
     }
 
     private fun admitWaiters(wakes: Wakeups) {

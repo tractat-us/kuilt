@@ -110,6 +110,7 @@ class NwOutboxConcurrencyTest {
         // No timer may end a link here: a busy machine is not a stalled peer.
         drainBound = 5.minutes,
         stallBound = 5.minutes,
+        replacementBound = 15.minutes,
         maxQueuedBytes = MESSAGE_BYTES * 3,
     )
 

@@ -216,6 +216,9 @@ public class NwUnreachableException(message: String) : Exception(message)
  *   waiting waits for room (default [DEFAULT_MAX_QUEUED_BYTES], 4 MiB).
  * @param stallBound how long a peer may take none of what it is sent before the seam drops it, and then refuses
  *   it for a while (default [DEFAULT_STALL_BOUND], 10s): see *A peer that stops reading* above.
+ * @param replacementBound how long, in all, a duplicate link to a peer may take to finish the message it is on once
+ *   another link has replaced it (default [DEFAULT_REPLACEMENT_BOUND], 30s). Then it is closed, and the message is
+ *   sent again on the other.
  * @param ownedBinding what [close] releases: the binding when a kuilt factory opened it for this loom
  *   alone, else [NOT_OWNED]. Shared with `:kuilt-nw-sockets`, whose factory owns its binding too.
  */
@@ -230,6 +233,7 @@ public class NwLoom @NwInternalApi public constructor(
     private val weaveReturns: NwWeaveReturn,
     private val maxQueuedBytes: Int,
     private val stallBound: Duration,
+    private val replacementBound: Duration,
     private val ownedBinding: AutoCloseable,
 ) : Loom, AutoCloseable {
 
@@ -248,9 +252,10 @@ public class NwLoom @NwInternalApi public constructor(
         weaveReturns: NwWeaveReturn = NwWeaveReturn.OnFirstPeer,
         maxQueuedBytes: Int = DEFAULT_MAX_QUEUED_BYTES,
         stallBound: Duration = DEFAULT_STALL_BOUND,
+        replacementBound: Duration = DEFAULT_REPLACEMENT_BOUND,
     ) : this(
         api, serviceType, selfId, policy, random, weaveTimeout, wovenPathGrace, weaveReturns,
-        maxQueuedBytes, stallBound, ownedBinding = NOT_OWNED,
+        maxQueuedBytes, stallBound, replacementBound, ownedBinding = NOT_OWNED,
     )
 
     private val _visiblePeers = MutableStateFlow<Set<NwEndpoint>>(emptySet())
@@ -554,6 +559,7 @@ public class NwLoom @NwInternalApi public constructor(
         val seam = NwSeam(
             selfId, api, seamScope, random, policy, wovenPathGrace,
             staticRoles = NW_ROLES, maxQueuedBytes = maxQueuedBytes, stallBound = stallBound,
+            replacementBound = replacementBound,
         )
 
         // Per-peer, NOT the session name (ADR-005 / #2416). Every peer sharing one instance name made
@@ -762,6 +768,12 @@ public class NwLoom @NwInternalApi public constructor(
          * a derived one (#4368).
          */
         public val DEFAULT_STALL_BOUND: Duration = NwSeam.DEFAULT_STALL_BOUND
+
+        /**
+         * How long, in all, a duplicate link may take to finish its message once another has replaced it: 30s. A
+         * starting value to tune, not a derived one. Keep it well above the stall bound (#4368).
+         */
+        public val DEFAULT_REPLACEMENT_BOUND: Duration = NwSeam.DEFAULT_REPLACEMENT_BOUND
 
         /** First redial backoff after a dial that has not (yet) connected (#1513). */
         internal val INITIAL_REDIAL_BACKOFF: Duration = 250.milliseconds

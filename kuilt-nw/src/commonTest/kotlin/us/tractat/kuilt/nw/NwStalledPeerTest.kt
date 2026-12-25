@@ -68,13 +68,14 @@ class NwStalledPeerTest {
         radio: FakeNwRadio,
         name: String,
         maxQueuedBytes: Int = NwSeam.DEFAULT_MAX_QUEUED_BYTES,
+        stallBound: Duration = STALL_BOUND,
     ): Device {
         val api = FakeNwApi(radio, deviceId = name, serviceName = "svc-$name")
         val scope = CoroutineScope(backgroundScope.coroutineContext + Job(backgroundScope.coroutineContext[Job]))
         val seam = NwSeam(
             PeerId("peer-$name"), api, scope, NewestLinkWins(),
             inboundSilenceProbe = Duration.ZERO, drainBound = DRAIN_BOUND,
-            maxQueuedBytes = maxQueuedBytes, stallBound = STALL_BOUND,
+            maxQueuedBytes = maxQueuedBytes, stallBound = stallBound, replacementBound = REPLACEMENT_BOUND,
         )
         return Device(name, api, seam).also { device ->
             backgroundScope.launch(start = CoroutineStart.UNDISPATCHED) { seam.incoming.collect { device.heard(it.toByteArray()) } }
@@ -471,19 +472,19 @@ class NwStalledPeerTest {
             val old = link(radio, a, c)
             var pieces = 0
             a.api.beforeSend = { on, _ -> if (on == old.dialerConnectionId && pieces++ > 0) delay(STALL_BOUND - TICK) }
-            a.seam.sendTo(c.id, message("large", PIECE * 4))
+            a.seam.sendTo(c.id, message("large", PIECE * 3))
             a.seam.sendTo(c.id, message("queued"))
             pump()
             val new = link(radio, a, c)
 
-            advance(STALL_BOUND * 3)
+            advance(STALL_BOUND * 2)
             val bothUp = radio.isLive(old.dialerConnectionId) && radio.isLive(new.dialerConnectionId)
             advance(STALL_BOUND * 3)
 
             assertAll(
                 { assertTrue(bothUp) },
                 { assertEquals(listOf("large", "queued"), c.saw()) },
-                { assertEquals(listOf(PIECE * 4, 6), c.sizes()) },
+                { assertEquals(listOf(PIECE * 3, 6), c.sizes()) },
                 { assertFalse(radio.isLive(old.dialerConnectionId), "and the drain does end") },
                 { assertTrue(radio.isLive(new.dialerConnectionId)) },
                 { assertEquals(setOf(a.id, c.id), a.seam.peers.value) },
@@ -587,6 +588,209 @@ class NwStalledPeerTest {
                 { assertFalse(radio.isLive(old.dialerConnectionId), "the binding was told to disconnect") },
                 { assertTrue(radio.isLive(new.dialerConnectionId)) },
                 { assertEquals(setOf(a.id, c.id), a.seam.peers.value) },
+            )
+        }
+
+    /**
+     * A last piece may not be sent twice, so it is not begun unless it is sure to be over in time. Here the old link
+     * reaches it either just in time, and finishes, or too late, and is cut off instead.
+     */
+    @Test
+    fun aLastPieceIsBegunOnlyIfItIsSureToBeOverWithinTheBound() =
+        runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+            for ((size, finishesOnTheOldLink) in listOf(PIECE * 3 to true, PIECE * 4 to false)) {
+                val radio = FakeNwRadio()
+                val a = device(radio, "a")
+                val c = device(radio, "c")
+                val old = link(radio, a, c)
+                var pieces = 0
+                a.api.beforeSend = { on, _ -> if (on == old.dialerConnectionId && pieces++ in 1..size / PIECE) delay(STALL_BOUND - TICK) }
+                a.seam.sendTo(c.id, message("large", size))
+                a.seam.sendTo(c.id, message("queued"))
+                pump()
+                val new = link(radio, a, c)
+
+                advance(REPLACEMENT_BOUND)
+                val within = c.saw()
+                val lastWrites = radio.sentFrames.count { it.connectionId == old.dialerConnectionId }
+                advance(REPLACEMENT_BOUND)
+
+                assertAll(
+                    { assertEquals(listOf("large", "queued"), within, "$size") },
+                    { assertEquals(within, c.saw(), "$size: and nothing twice") },
+                    // Hello, then every piece and a goodbye, or every piece but the last.
+                    { assertEquals(if (finishesOnTheOldLink) 6 else 5, lastWrites, "$size: writes on the old link") },
+                    { assertTrue(radio.isLive(new.dialerConnectionId), "$size") },
+                )
+                a.seam.close()
+                c.seam.close()
+            }
+        }
+
+    /** The bound falls just before, exactly when, or just after a piece in the middle of the frame is taken. */
+    @Test
+    fun aPieceTakenAsTheBoundFallsMakesNoDifference() =
+        runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+            for (taken in listOf(REPLACEMENT_BOUND - TICK, REPLACEMENT_BOUND, REPLACEMENT_BOUND + TICK)) {
+                val radio = FakeNwRadio()
+                val a = device(radio, "a")
+                val c = device(radio, "c")
+                val old = link(radio, a, c)
+                val from = testScheduler.currentTime.milliseconds
+                val times = ArrayDeque(listOf(Duration.ZERO, 7.seconds, 14.seconds, 21.seconds, taken, 35.seconds))
+                a.api.beforeSend = { on, _ ->
+                    if (on == old.dialerConnectionId) delay(times.removeFirst() + from - testScheduler.currentTime.milliseconds)
+                }
+                a.seam.sendTo(c.id, message("large", PIECE * 8))
+                a.seam.sendTo(c.id, message("queued"))
+                pump()
+                link(radio, a, c)
+                advance(REPLACEMENT_BOUND)
+                val atTheBound = c.saw()
+                advance(STALL_BOUND)
+
+                assertAll(
+                    { assertEquals(listOf("large", "queued"), atTheBound, "$taken") },
+                    { assertEquals(atTheBound, c.saw(), "$taken: and nothing twice") },
+                    { assertFalse(radio.isLive(old.dialerConnectionId), "$taken") },
+                    { assertTrue(times.size <= 1, "rig: the piece at $taken was under way") },
+                )
+                a.seam.close()
+                c.seam.close()
+            }
+        }
+
+    /**
+     * The last piece is out already when the bound falls, which takes a stall bound longer than it. The old link is
+     * then left to finish, whether it does so just before the bound, at it or just after: the frame may have arrived.
+     */
+    @Test
+    fun aLastPieceThatIsOutWhenTheBoundFallsIsLeftToFinish() =
+        runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+            for (taken in listOf(REPLACEMENT_BOUND - TICK, REPLACEMENT_BOUND, REPLACEMENT_BOUND + TICK)) {
+                val radio = FakeNwRadio()
+                val a = device(radio, "a", stallBound = REPLACEMENT_BOUND * 2)
+                val c = device(radio, "c")
+                val old = link(radio, a, c)
+                // Delivered at once, and reported as taken only later.
+                a.api.afterSend = { on, bytes -> if (on == old.dialerConnectionId && bytes.size > 6) delay(taken) }
+                a.seam.sendTo(c.id, message("doubtful"))
+                a.seam.sendTo(c.id, message("queued"))
+                pump()
+                val new = link(radio, a, c)
+                advance(REPLACEMENT_BOUND + TICK)
+
+                assertAll(
+                    { assertEquals(listOf("doubtful", "queued"), c.saw(), "$taken") },
+                    { assertTrue(radio.isLive(new.dialerConnectionId), "$taken") },
+                )
+                a.seam.close()
+                c.seam.close()
+            }
+        }
+
+    /** The wait is for the old link's frame, so it does not start again when the link that waits is replaced too. */
+    @Test
+    fun aReplacementThatIsReplacedWhileItWaitsDoesNotStartTheBoundAgain() =
+        runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+            val radio = FakeNwRadio()
+            val a = device(radio, "a")
+            val c = device(radio, "c")
+            val old = link(radio, a, c)
+            var pieces = 0
+            a.api.beforeSend = { on, _ -> if (on == old.dialerConnectionId && pieces++ > 0) delay(STALL_BOUND - TICK) }
+            a.seam.sendTo(c.id, message("large", PIECE * 8))
+            a.seam.sendTo(c.id, message("queued"))
+            pump()
+            link(radio, a, c)
+            advance(REPLACEMENT_BOUND / 2)
+            val newest = link(radio, a, c)
+
+            advance(REPLACEMENT_BOUND / 2 - TICK)
+            val justBefore = c.saw()
+            advance(TICK)
+
+            assertAll(
+                { assertEquals(emptyList(), justBefore) },
+                { assertEquals(listOf("large", "queued"), c.saw()) },
+                { assertFalse(radio.isLive(old.dialerConnectionId)) },
+                { assertTrue(radio.isLive(newest.dialerConnectionId)) },
+            )
+        }
+
+    /** A link that has had its turn, and is replaced part-way through a frame of its own, has the whole bound. */
+    @Test
+    fun aReplacementThatIsReplacedPartWayThroughAFrameHasABoundOfItsOwn() =
+        runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+            val radio = FakeNwRadio()
+            val a = device(radio, "a")
+            val c = device(radio, "c")
+            val slow = mutableSetOf(link(radio, a, c).dialerConnectionId)
+            val begun = mutableSetOf<NwConnectionId>()
+            a.api.beforeSend = { on, bytes -> if (on in slow && bytes.size == PIECE && !begun.add(on)) delay(STALL_BOUND - TICK) }
+            a.seam.sendTo(c.id, message("large", PIECE * 8))
+            a.seam.sendTo(c.id, message("queued"))
+            pump()
+            slow += link(radio, a, c).dialerConnectionId
+            advance(REPLACEMENT_BOUND + 5.seconds) // the second link has begun the frame again
+            val last = link(radio, a, c)
+
+            advance(REPLACEMENT_BOUND - TICK)
+            val justBefore = c.saw()
+            advance(TICK)
+
+            assertAll(
+                { assertEquals(emptyList(), justBefore) },
+                { assertEquals(listOf("large", "queued"), c.saw()) },
+                { assertEquals(2, begun.size, "rig: both began it") },
+                { assertEquals(listOf(false, false), slow.map { radio.isLive(it) }) },
+                { assertTrue(radio.isLive(last.dialerConnectionId)) },
+            )
+        }
+
+    /**
+     * Neither the wait nor the old link's end counts as a stall. The new link has a whole stall bound for its first
+     * write, and when the peer does stall for the first time, it is refused for the shortest back-off.
+     */
+    @Test
+    fun beingHeldBackIsNoStallOfThePeersOrTheNewLinks() =
+        runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+            val radio = FakeNwRadio()
+            val a = device(radio, "a")
+            val c = device(radio, "c")
+            val old = link(radio, a, c)
+            var onTheOldLink = 0
+            var onTheNewLink = 0
+            a.api.beforeSend = { on, bytes ->
+                when {
+                    on == old.dialerConnectionId -> if (onTheOldLink++ > 0) delay(STALL_BOUND - TICK)
+                    bytes.size == PIECE && onTheNewLink++ == 0 -> delay(STALL_BOUND - TICK)
+                    bytes.size == PIECE -> awaitCancellation()
+                }
+            }
+            a.seam.sendTo(c.id, message("large", PIECE * 8))
+            pump()
+            link(radio, a, c)
+            advance(REPLACEMENT_BOUND + STALL_BOUND - TICK)
+            val firstWriteOver = a.seam.peers.value
+            advance(STALL_BOUND - TICK)
+            val beforeTheStall = a.seam.peers.value
+            advance(TICK)
+            val afterTheStall = a.seam.peers.value
+            advance(STALL_BOUND - TICK)
+            link(radio, a, c)
+            val stillRefused = a.seam.peers.value
+            advance(TICK)
+            link(radio, a, c)
+
+            val both = setOf(a.id, c.id)
+            assertAll(
+                { assertEquals(2, onTheNewLink, "rig: one slow write, and one that never returned") },
+                { assertEquals(both, firstWriteOver) },
+                { assertEquals(both, beforeTheStall) },
+                { assertEquals(setOf(a.id), afterTheStall) },
+                { assertEquals(setOf(a.id), stillRefused) },
+                { assertEquals(both, a.seam.peers.value, "refused for one stall bound, as for a first stall") },
             )
         }
 
