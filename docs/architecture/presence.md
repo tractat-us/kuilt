@@ -163,16 +163,15 @@ stops the relay. A device's own broadcasts raise its own counter too, so their e
 device checks signatures without pause, but the liar fills only its own link's queue, and every other link
 still gets its turn. Someone with a valid key can still flood the mesh with real entries of their own.
 
-**A neighbour that stops reading can stall a device's relay, but not its pings.** kuilt puts no time limit
-on a send over TCP, WebSocket or its own TLS sockets, or in memory.
+**A neighbour that stops reading holds up only itself.** kuilt puts no time limit on a send over TCP,
+WebSocket or its own TLS sockets, or in memory, so each neighbour has a queue and a sender of its own
+(#4482).
 
-- The worker sends to one neighbour at a time, so a send that waits holds up every entry behind it. The app
-  hears an entry only after it has been passed on, so it waits too.
-- No ping or pong waits for another send. So the neighbour is still dropped as silent, and the other
-  neighbours' pings are still answered. The relay stays stopped until the send that hangs returns.
-
-Under the default relay the inbound loop sends, so a send that hangs leaves the device deaf, pings included.
-A queue for each outgoing link would fix both, and is not built (#4482).
+- The worker, the app and the other neighbours go on as if nothing had happened, and so do pings.
+- A newer entry takes the place of the same author's older one in the queue, so a neighbour that starts
+  reading again hears the newest from each author. At 1024 entries or 8 MiB the oldest goes.
+- The queue and the send go when the neighbour leaves or the seam closes. `broadcast` does not wait, so
+  something said just before a close needs `Seam.flush` first if the link is slow.
 
 **The header is ignored, hop limit included, and each hop writes a new one.** Otherwise a liar could pass
 on a genuine heartbeat with a limit of 1: it would arrive first, count as seen, and go no further. The

@@ -54,10 +54,28 @@ internal class KeyDirectory(private val path: Path) {
     }
 
     /**
+     * Deletes [file], which holds [what], if it is there.
+     *
+     * @throws IllegalStateException when it is there and cannot be deleted: a file another program holds
+     *   open, or a directory in its place. It carries the [IOException].
+     * @throws PersonaKeyStoreUnavailableException when the directory cannot be searched or is not there.
+     */
+    fun deleteIfThere(file: Path, what: String) {
+        try {
+            Files.deleteIfExists(file)
+        } catch (e: IOException) {
+            requireSearchable(e)
+            throw IllegalStateException("kuilt-identity: $what in $path cannot be deleted (${e::class.simpleName}); forget it again to finish", e)
+        }
+    }
+
+    /**
      * Looks up `.` in the directory, which needs the search permission a file in it needs, and no
      * file's own. [met] is the failure that asked, and the cause when the directory is to blame.
+     *
+     * @throws PersonaKeyStoreUnavailableException when the directory cannot be searched or is not there.
      */
-    private fun requireSearchable(met: IOException) {
+    fun requireSearchable(met: IOException) {
         try {
             Files.readAttributes(path.resolve("."), BasicFileAttributes::class.java)
         } catch (probe: IOException) {

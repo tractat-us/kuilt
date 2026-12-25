@@ -7,15 +7,19 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.test.TestResult
 import kotlinx.coroutines.test.runTest
 import us.tractat.kuilt.conformance.PersonaKeyStoreBackup
 import us.tractat.kuilt.conformance.PersonaKeyStoreFixture
 import us.tractat.kuilt.conformance.PersonaKeyStoreRepair
+import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import us.tractat.kuilt.test.assertAll
+import kotlin.coroutines.cancellation.CancellationException
 import kotlin.js.JsAny
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
+import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -30,13 +34,13 @@ import kotlin.test.assertTrue
  * - **snapshot** copies every record of the database, `CryptoKey`s included, and **restore** clears it
  *   and writes them back in one transaction: a `CryptoKey` survives structured clone, so the very same
  *   keys come back, as from a browser profile restored from backup;
- * - **failNextWrite** aborts the next transaction that carries a head, after its put has been issued,
+ * - **failNextWrite** aborts the next transaction that carries a head or a new key, after its write is issued,
  *   so IndexedDB itself throws the write away and the store sees it fail. Every later fixture call
  *   checks the rig fired;
  * - **damageKey** swaps the record's signing pair for two halves of different WebCrypto pairs, so the
  *   record keeps its shape and fails the self-test;
  * - **breakLock** has `navigator.locks.request` reject for the handle's lock, as it does for a page
- *   that is no longer active; **breakListing** and **refuseEveryKey** have `indexedDB.open` throw for the fixture's database.
+ *   that is no longer active; **breakListing** has `indexedDB.open` throw for the fixture's database.
  *   Both wrap the browser's own prototype method for that one name, and the repair puts it back;
  * - every store the fixture makes is a new store over the one database, holding the in-page locks
  *   every store over it in this page shares, as production's do: the device key and the persona keys
@@ -142,8 +146,77 @@ class WebCryptoPersonaKeyStoreTest {
         )
     }
 
+    /**
+     * A read that fails with an error that names nothing is the record's fault when the same connection still
+     * answers, and the database's when it does not (#4463). A browser gives both the same `UnknownError`.
+     */
+    @Test
+    fun aFailedReadIsTheDatabasesFaultOnlyWhenTheConnectionIsGone(): TestResult = runTest(timeout = TEST_WEDGE_BACKSTOP) {
+        val database = freshDatabase()
+        val fixture = Fixture(database)
+        val store = fixture.newStore()
+        val key = store.newPersonaKey()
+        val outcomes = listOf("dropped", "aborted", "well").map { connection ->
+            val undo = failReads(database, WebCryptoDeviceKeyStore.PERSONA_KEY_PREFIX + key.handle.value, connection)
+            val read = thrownBy { store.personaKey(key.handle) }
+            val head = thrownBy { key.lastSigned() }
+            undoRig(undo)
+            read to head
+        }
+        val back = fixture.reopen().personaKey(key.handle)?.id
+        val (dropped, aborted, well) = outcomes
+
+        assertAll(
+            { assertIs<PersonaKeyStoreUnavailableException>(dropped.first, "personaKey on a lost connection: ${dropped.first}") },
+            { assertIs<PersonaKeyStoreUnavailableException>(dropped.second, "lastSigned on a lost connection: ${dropped.second}") },
+            { assertIs<PersonaKeyStoreUnavailableException>(aborted.first, "personaKey in an aborted transaction: ${aborted.first}") },
+            { assertIs<PersonaKeyStoreUnavailableException>(aborted.second, "lastSigned in an aborted transaction: ${aborted.second}") },
+            { assertIs<IllegalStateException>(well.first, "personaKey on a working one: ${well.first}") },
+            { assertIs<IllegalStateException>(well.second, "lastSigned on a working one: ${well.second}") },
+            { assertEquals(key.id, back, "and the key is as it was") },
+        )
+    }
+
+    /** A connection that drops during any write is the database's failure, with nothing written (#4463). */
+    @Test
+    fun aConnectionDroppedDuringAWriteIsTheDatabasesFailure(): TestResult = runTest(timeout = TEST_WEDGE_BACKSTOP) {
+        val database = freshDatabase()
+        val store = Fixture(database).newStore()
+        val key = store.newPersonaKey()
+        val calls = listOf<Triple<String, String, suspend () -> Unit>>(
+            Triple("signNext", "put") { key.signNext({ seq, prev -> personaLayout(seq, prev) }, ::wireOf) },
+            Triple("newPersonaKey", "add") { store.newPersonaKey() },
+            Triple("newPersonaKey", "transaction") { store.newPersonaKey() },
+            Triple("forgetPersonaKey", "delete") { store.forgetPersonaKey(key.handle) },
+        )
+        val failures = calls.map { (call, method, run) ->
+            val undo = dropConnectionDuring(database, method)
+            "$call, dropped in $method" to thrownBy(run).also { undoRig(undo) }
+        }
+        val listed = store.personaKeyHandles()
+        val head = store.personaKey(key.handle)?.lastSigned()
+
+        assertAll(
+            *failures.map { (what, failure) -> { assertTrue(failure is PersonaKeyStoreUnavailableException, "$what: $failure") } }.toTypedArray(),
+            { assertEquals(listOf(key.handle), listed, "no key was made or erased") },
+            { assertNull(head, "and no head kept") },
+        )
+    }
+
+    private suspend fun thrownBy(block: suspend () -> Unit): Throwable? = try {
+        block()
+        null
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Throwable) {
+        e
+    }
+
     internal class Fixture(private val database: String) : PersonaKeyStoreFixture {
         private var armed = false
+
+        /** The half of [failNextWrite] that meets a new key's record, while it is armed. */
+        private var adds: JsAny? = null
 
         override suspend fun newStore(): DeviceKeyStore = store()
 
@@ -163,6 +236,7 @@ class WebCryptoPersonaKeyStoreTest {
         override fun failNextWrite() {
             check(!armed) { "rig: failNextWrite armed twice" }
             armed = true
+            adds = abortNextAdd(database) { disarm() }
         }
 
         /**
@@ -201,8 +275,23 @@ class WebCryptoPersonaKeyStoreTest {
             return PersonaKeyStoreRepair { undoRig(undo) }
         }
 
-        /** One database holds every key, so the rig is [breakListing]'s: it will not open. */
-        override suspend fun refuseEveryKey(): PersonaKeyStoreRepair = breakListing()
+        /** IndexedDB discards the transaction that deletes the record, so the record stays. */
+        override suspend fun breakErase(handle: PersonaKeyHandle): PersonaKeyStoreRepair {
+            val undo = abortDeletes(database, WebCryptoDeviceKeyStore.PERSONA_KEY_PREFIX + handle.value)
+            return PersonaKeyStoreRepair { undoRig(undo) }
+        }
+
+        /** IndexedDB has no state that answers reads and refuses every write; [breakErase] refuses one. */
+        override suspend fun refuseChanges(): PersonaKeyStoreRepair? = null
+
+        /**
+         * One database holds every key. It opens, and each connection to it drops while a read is under way
+         * (#4463); [breakListing] is the database that does not open.
+         */
+        override suspend fun refuseEveryKey(): PersonaKeyStoreRepair {
+            val undo = dropConnectionDuring(database, "get")
+            return PersonaKeyStoreRepair { undoRig(undo) }
+        }
 
         private fun store(): WebCryptoDeviceKeyStore = WebCryptoDeviceKeyStore(
             database,
@@ -212,7 +301,7 @@ class WebCryptoPersonaKeyStoreTest {
             headWriteRig = object : HeadWriteRig {
                 override fun abort(): Boolean {
                     val abort = armed
-                    armed = false
+                    disarm()
                     return abort
                 }
 
@@ -220,8 +309,14 @@ class WebCryptoPersonaKeyStoreTest {
             },
         )
 
-        /** A rig armed and never reached by a head write would leave its property green by absence. */
-        private fun checkRig() = check(!armed) { "rig: failNextWrite was armed but no head write came" }
+        private fun disarm() {
+            armed = false
+            adds?.let(::undoRig)
+            adds = null
+        }
+
+        /** A rig armed and never reached by a write would leave its property green by absence. */
+        private fun checkRig() = check(!armed) { "rig: failNextWrite was armed but no write came" }
     }
 }
 
@@ -321,6 +416,99 @@ private external fun refuseWebLock(name: String): JsAny
     """,
 )
 private external fun refuseDatabase(dbName: String): JsAny
+
+/**
+ * Drops the connection to [dbName] as each call of [method] is made on it, until the answer is run by
+ * [undoRig]: the transaction aborts and the connection closes, which is what a browser does to a connection
+ * it closes by force. For `transaction` itself the connection closes first, so the call throws.
+ */
+@JsFun(
+    """
+    (dbName, method) => {
+        const onDatabase = method === 'transaction';
+        const proto = onDatabase ? IDBDatabase.prototype : IDBObjectStore.prototype;
+        const real = proto[method];
+        proto[method] = function () {
+            const db = onDatabase ? this : this.transaction.db;
+            if (db.name !== dbName) return real.apply(this, arguments);
+            if (onDatabase) { db.close(); return real.apply(this, arguments); }
+            const request = real.apply(this, arguments);
+            this.transaction.abort();
+            db.close();
+            return request;
+        };
+        return () => { proto[method] = real; };
+    }
+    """,
+)
+private external fun dropConnectionDuring(dbName: String, method: String): JsAny
+
+/**
+ * Makes a read of [key] in [dbName] fail until the answer is run by [undoRig]. [connection] says how:
+ * `dropped`, with an `UnknownError` on a connection that has closed, as WebKit answers when it loses its
+ * database process; `aborted`, with its transaction aborted and the connection still open; `well`, with the
+ * same `UnknownError` on an open connection, as a browser answers for one value it cannot read from disk.
+ */
+@JsFun(
+    """
+    (dbName, key, connection) => {
+        const proto = IDBObjectStore.prototype;
+        const real = proto.get;
+        proto.get = function (asked) {
+            const db = this.transaction.db;
+            if (db.name !== dbName || asked !== key) return real.apply(this, arguments);
+            if (connection === 'aborted') {
+                const aborted = real.apply(this, arguments);
+                this.transaction.abort();
+                return aborted;
+            }
+            const request = {};
+            if (connection === 'dropped') db.close();
+            setTimeout(() => request.onerror({ target: { error: new DOMException('rigged: the read failed', 'UnknownError') } }), 0);
+            return request;
+        };
+        return () => { proto.get = real; };
+    }
+    """,
+)
+private external fun failReads(dbName: String, key: String, connection: String): JsAny
+
+/** Aborts each transaction of [dbName] that deletes [key], until the answer is run by [undoRig]. */
+@JsFun(
+    """
+    (dbName, key) => {
+        const proto = IDBObjectStore.prototype;
+        const real = proto.delete;
+        proto.delete = function (asked) {
+            const request = real.apply(this, arguments);
+            if (this.transaction.db.name === dbName && asked === key) this.transaction.abort();
+            return request;
+        };
+        return () => { proto.delete = real; };
+    }
+    """,
+)
+private external fun abortDeletes(dbName: String, key: String): JsAny
+
+/**
+ * Aborts the next transaction that adds a record to [dbName], after the add is issued, and calls [onAborted].
+ * [undoRig] ends the rig before one comes.
+ */
+@JsFun(
+    """
+    (dbName, onAborted) => {
+        const real = IDBObjectStore.prototype.add;
+        const undo = () => { IDBObjectStore.prototype.add = real; };
+        IDBObjectStore.prototype.add = function (value, key) {
+            const request = real.apply(this, arguments);
+            if (this.transaction.db.name === dbName) { this.transaction.abort(); onAborted(); }
+            return request;
+        };
+        return undo;
+    }
+    """,
+)
+private external fun abortNextAdd(dbName: String, onAborted: () -> Unit): JsAny
 
 @JsFun("(undo) => undo()")
 private external fun undoRig(undo: JsAny)
