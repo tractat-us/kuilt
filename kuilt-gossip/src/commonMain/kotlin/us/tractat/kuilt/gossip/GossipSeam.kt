@@ -19,6 +19,7 @@ import kotlinx.coroutines.launch
 import us.tractat.kuilt.core.CloseReason
 import us.tractat.kuilt.core.DeliveryPolicy
 import us.tractat.kuilt.core.FlushOutcome
+import us.tractat.kuilt.core.Overflow
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Principal
 import us.tractat.kuilt.core.PrincipalRoster
@@ -26,6 +27,7 @@ import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.SeamState
 import us.tractat.kuilt.core.Spool
 import us.tractat.kuilt.core.Swatch
+import us.tractat.kuilt.core.flushWithin
 import us.tractat.kuilt.core.runCatchingCancellable
 import us.tractat.kuilt.liveness.HeartbeatConfig
 import us.tractat.kuilt.liveness.HeartbeatPartitionDetector
@@ -119,6 +121,9 @@ private val logger = KotlinLogging.logger("us.tractat.kuilt.gossip.GossipSeam")
  *   the seam's own sweep ticker (dispatcher time — virtual under a test
  *   dispatcher), never on [clock], which is the liveness time source and may be
  *   frozen (#1309).
+ * @param relay how a new broadcast is told from a repeat. Everything above about [GossipFrame]
+ *   headers, order and [reorderGrace] describes the default, [RelayPolicy.InOrder]. Under
+ *   [RelayPolicy.NewestPerAuthor] the app checks each payload instead, and [sendTo] throws.
  */
 public class GossipSeam(
     private val base: Seam,
@@ -131,6 +136,7 @@ public class GossipSeam(
     topology: TopologyPolicy = FullFanout,
     policy: DeliveryPolicy = DeliveryPolicy.Reliable,
     private val reorderGrace: Duration = DEFAULT_REORDER_GRACE,
+    relay: RelayPolicy = RelayPolicy.InOrder,
 ) : Seam, PrincipalRoster {
     init {
         require(reorderGrace > Duration.ZERO) { "reorderGrace must be positive (was $reorderGrace)" }
@@ -146,7 +152,25 @@ public class GossipSeam(
     // **completes**, honouring the Seam termination contract that consumers like Quilter
     // rely on to self-clean. Delivery is bounded/backpressured (no UNLIMITED inbound queue);
     // `deliver` runs on the single base.incoming collector, so it holds no lock.
-    private val spool = Spool<Swatch>(policy)
+    private val spool =
+        Spool<Swatch>(
+            when (relay) {
+                RelayPolicy.InOrder -> policy
+                // One worker checks, relays and delivers, so waiting for a slow app here would stop
+                // this device relaying for everyone else.
+                is RelayPolicy.NewestPerAuthor -> policy.copy(overflow = Overflow.DROP_OLDEST)
+            },
+        )
+
+    // Null under RelayPolicy.InOrder, where [dedup] decides what is new.
+    private val newest: NewestPerAuthorRelay? =
+        when (relay) {
+            RelayPolicy.InOrder -> null
+            is RelayPolicy.NewestPerAuthor -> NewestPerAuthorRelay(relay, tick = reorderGrace / 2)
+        }
+
+    // Relay frames on their way out. A direct send goes round it, but waits its turn: see [sendTo].
+    private val outgoing = OutgoingLinks(send = base::sendTo)
 
     // Publish the child job atomically with respect to close: a concurrent start
     // must either be refused or launch into the job that close cancels.
@@ -166,6 +190,10 @@ public class GossipSeam(
     // high-water mark plus a small reorder window (#675). Mutated only inside the single
     // inbound event loop (ADR-034 single-collection), so it needs no lock.
     private val dedup = GossipDedup()
+
+    // The pongs [answerUnwatchedPing] has sent and the fabric has not yet taken, by who they are for.
+    // Touched only by the inbound event loop, so it needs no lock.
+    private val pongsOnTheirWay = mutableMapOf<PeerId, Job>()
 
     // The dedup/reorder time source: a monotonic ms counter advanced by the sweep ticker
     // on the single inbound event loop — i.e. **dispatcher time** (virtual under a test
@@ -236,6 +264,9 @@ public class GossipSeam(
      * `null` stays `null` — a base that names no ceiling has told this overlay nothing — and the
      * result is floored at zero, so a base tighter than the relay header publishes `0` rather than a
      * negative budget. Read through per call: the base's number moves.
+     *
+     * Under [RelayPolicy.NewestPerAuthor] each hop writes a header naming itself, so a relay whose
+     * peer id is longer than this device's needs that many bytes more than is held back here.
      */
     override val maxPayloadBytes: Int?
         get() = base.maxPayloadBytes?.let { (it - GossipFrame.headerBytesFor(selfId)).coerceAtLeast(0) }
@@ -281,7 +312,18 @@ public class GossipSeam(
     }
 
     private suspend fun CoroutineScope.runWorkers() {
+        outgoing.open(this)
         view.start(this)
+        launch { base.peers.collect { outgoing.keepOnly(it) } }
+        newest?.let { relay ->
+            launch { relay.keepTime() }
+            launch {
+                relay.run { accepted ->
+                    flood(ownFrame(accepted.payload), except = accepted.link, accepted.entry)
+                    spool.deliver(Swatch(accepted.payload, accepted.link, accepted.arrived.sequence))
+                }
+            }
+        }
         val frames =
             flow {
                 base.incoming.collect { swatch -> emit(InboundEvent.Frame(swatch)) }
@@ -299,7 +341,7 @@ public class GossipSeam(
                 .takeWhile { it !is InboundEvent.BaseCompleted }
                 .collect { event ->
                     when (event) {
-                        is InboundEvent.Frame -> dispatchInbound(event.swatch)
+                        is InboundEvent.Frame -> dispatchInbound(event.swatch, workers = this)
                         is InboundEvent.Sweep -> {
                             dedupNowMs += (reorderGrace / 2).inWholeMilliseconds
                             deliver(dedup.releaseExpired(dedupNowMs, reorderGrace.inWholeMilliseconds))
@@ -315,13 +357,21 @@ public class GossipSeam(
     /**
      * Routes one inbound frame: fan it to the per-neighbour detectors, answer + drop
      * heartbeats, pass non-gossip frames straight through, and dedup/reorder + relay
-     * gossip frames. Runs only on the single inbound event loop, so [dedup] is
+     * gossip frames. Under [RelayPolicy.NewestPerAuthor] every frame but a heartbeat goes
+     * to [newest] instead, which only queues it. Runs only on the single inbound event loop, so [dedup] is
      * accessed without a lock.
      */
-    private suspend fun dispatchInbound(swatch: Swatch) {
+    private suspend fun dispatchInbound(
+        swatch: Swatch,
+        workers: CoroutineScope,
+    ) {
         rawIncoming.emit(swatch)
         if (swatch.isHeartbeat()) {
-            answerUnwatchedPing(swatch)
+            answerUnwatchedPing(swatch, workers)
+            return
+        }
+        if (newest != null) {
+            newest.offer(swatch, linked = peers.value)
             return
         }
 
@@ -362,8 +412,8 @@ public class GossipSeam(
      * **directed**: a peer may watch us without us watching it back. Its detector's
      * pings would otherwise go unanswered (no local detector matches that sender),
      * so the watcher would tear the edge down after its timeout and blacklist us —
-     * collapsing the overlay to mutual-only edges. Answering here is stateless, so
-     * it needs no reconciliation on roster or view churn, and it leaves the k-out
+     * collapsing the overlay to mutual-only edges. Answering here needs no
+     * reconciliation on roster or view churn, and it leaves the k-out
      * view and detector set untouched — k-regularity is preserved; the pong merely
      * makes an existing directed edge observable from the watcher's side.
      *
@@ -373,19 +423,44 @@ public class GossipSeam(
      * churn: a double pong is harmless, and a missed pong is retried by the
      * watcher's next ping one interval later. A neighbour that went quiet also gets a
      * double pong, from here and from the detector still probing it, until it is active again.
+     *
+     * The inbound loop does not wait for the pong, because a watcher that has stopped reading can
+     * hold one up for ever (#4477). It gets no second one until the first is out, and the first is
+     * given up at the next ping from anyone once the watcher has left.
      */
-    private suspend fun answerUnwatchedPing(swatch: Swatch) {
+    private fun answerUnwatchedPing(
+        swatch: Swatch,
+        workers: CoroutineScope,
+    ) {
         if (!swatch.startsWithBytes(PING_PREFIX_BYTES)) return
+        dropFinishedPongs()
         val watcher = swatch.sender ?: return
-        if (watcher in view.active.value) return
-        runCatchingCancellable { base.sendTo(watcher, PONG_PAYLOAD) }
-            .onFailure { logger.debug { "gossip pong: dropping reply to $watcher — ${it.message}" } }
+        if (watcher in view.active.value || watcher in pongsOnTheirWay) return
+        // Undispatched, so a fabric that takes the frame at once has it before this returns.
+        pongsOnTheirWay[watcher] = workers.launch(start = CoroutineStart.UNDISPATCHED) {
+            runCatchingCancellable { base.sendTo(watcher, PONG_PAYLOAD) }
+                .onFailure { logger.debug { "gossip pong: dropping reply to $watcher — ${it.message}" } }
+        }
+    }
+
+    private fun dropFinishedPongs() {
+        val linked = peers.value
+        pongsOnTheirWay.filterKeys { it !in linked }.values.forEach { it.cancel() }
+        pongsOnTheirWay.values.removeAll { !it.isActive }
     }
 
     /**
      * Eager-flood to the active neighbours only. A defined no-op when the active
      * view is empty (alone in the session, or the view has not reconciled yet),
      * matching the [Seam] broadcast contract.
+     *
+     * **This never waits for a neighbour, so it puts no brake on a sender.** Each neighbour has a queue
+     * and a sender of its own, and a slow one holds up only itself. A neighbour that is keeping up has
+     * been sent the frame by the time this returns. For one that is not, the frame is queued, and
+     * **at 1024 frames or 8 MiB the oldest queued frame is dropped**. Anti-entropy repairs that for a
+     * replicated structure. An app whose broadcasts are said once, with nothing to repair them, can
+     * pace itself with [flush]. Queued frames go when the neighbour leaves or this seam closes, so call
+     * [flush] before a [close] that must not lose the last of them.
      *
      * The no-op **must not consume a per-origin seq**: the flood reaches nobody, so
      * a burned seq would be a permanent phantom gap — every future receiver would
@@ -403,32 +478,44 @@ public class GossipSeam(
      * swallowing the send would hide the failure. This is distinct from the empty-view
      * no-op below: an empty active view is a *live* seam with nobody to flood to yet
      * (recoverable), whereas `Torn` is terminal death (#1390).
+     *
+     * Under [RelayPolicy.NewestPerAuthor] the payload must be one the policy's `read` accepts. One
+     * whose counter is not above its author's highest is not sent, because every neighbour that has
+     * heard the author would drop it.
+     *
+     * @throws IllegalArgumentException under [RelayPolicy.NewestPerAuthor], if `read` refuses
+     *   [payload]. What `read` throws is thrown on.
      */
     override suspend fun broadcast(payload: ByteArray) {
         check(state.value !is SeamState.Torn) { "broadcast on a Torn seam" }
         if (view.active.value.isEmpty()) return
-        flood(GossipFrame.origin(selfId, nextSeq(), initialTtl, payload), except = null)
+        val entry = newest?.let { relay ->
+            relay.admitOwn(payload) ?: run {
+                logger.debug { "gossip broadcast: not sent, its author already has a higher counter" }
+                return
+            }
+        }
+        flood(ownFrame(payload), except = null, entry)
     }
 
+    /** [payload] under a header of this device's own, with the whole hop budget. */
+    private fun ownFrame(payload: ByteArray): GossipFrame = GossipFrame.origin(selfId, nextSeq(), initialTtl, payload)
+
     /**
-     * Send [frame] to every active neighbour except [except] (the peer it arrived
-     * from, or `null` for a locally-originated broadcast).
+     * Queue [frame] for every active neighbour except [except] (the peer it arrived from, or `null`
+     * for a locally-originated broadcast). Waits for none of them.
      *
-     * Best-effort per neighbour: a send that fails (e.g. a neighbour that just left
-     * the base roster) is swallowed so one stale edge can't drop the broadcast to
-     * the rest — anti-entropy (Phase 1) re-delivers anything missed. Cancellation
-     * still propagates ([runCatchingCancellable]).
+     * Best-effort per neighbour: a frame dropped from a full queue, or whose send fails (e.g. a
+     * neighbour that just left the base roster), is not resent here. [entry] is what the payload is,
+     * under [RelayPolicy.NewestPerAuthor].
      */
-    private suspend fun flood(
+    private fun flood(
         frame: GossipFrame,
         except: PeerId?,
+        entry: RelayEntry? = null,
     ) {
         val encoded = frame.encode()
-        for (peer in view.active.value) {
-            if (peer == except) continue
-            runCatchingCancellable { base.sendTo(peer, encoded) }
-                .onFailure { logger.debug { "gossip flood: dropping frame to $peer — ${it.message}" } }
-        }
+        for (peer in view.active.value) if (peer != except) outgoing.offer(peer, encoded, entry)
     }
 
     private fun nextSeq(): Long = seqLock.withLock { ++seqCounter }
@@ -436,14 +523,41 @@ public class GossipSeam(
     /** Tracked relay-dedup entries — O(origins). Test-only window onto the bound (#675). */
     internal val trackedDedupEntries: Int get() = dedup.trackedEntryCount
 
+    /** Authors remembered under [RelayPolicy.NewestPerAuthor]. Test-only window onto the bound. */
+    internal val trackedAuthors: Int get() = newest?.trackedAuthors ?: 0
+
+    /**
+     * Sends [payload] straight to [peer] over the [base] seam, unwrapped and never relayed. It waits
+     * for the broadcasts already queued for [peer], so it never overtakes one.
+     *
+     * @throws UnsupportedOperationException always, under [RelayPolicy.NewestPerAuthor]: a direct
+     *   frame carries nothing the policy could check, so the receiver would drop it.
+     */
     override suspend fun sendTo(
         peer: PeerId,
         payload: ByteArray,
-    ): Unit = base.sendTo(peer, payload)
+    ) {
+        if (newest != null) throw UnsupportedOperationException("sendTo is not available under RelayPolicy.NewestPerAuthor")
+        outgoing.awaitSent(peer)
+        base.sendTo(peer, payload)
+    }
 
-    // No queue of its own: a flood returns once the base has taken the frame for every neighbour.
-    override suspend fun flush(timeout: Duration): FlushOutcome = base.flush(timeout)
+    /**
+     * Waits for the frames queued for each neighbour, and then for [base]'s own flush, whose answer this
+     * gives. So over a base that can't tell, it is [FlushOutcome.Unsupported], but only after this
+     * seam's queues have gone. One neighbour that has stopped reading is enough for
+     * [FlushOutcome.TimedOut]. [FlushOutcome.Failed] if a neighbour left with frames still queued.
+     */
+    override suspend fun flush(timeout: Duration): FlushOutcome =
+        flushWithin(timeout) {
+            if (outgoing.awaitAllSent()) {
+                base.flush(Duration.INFINITE)
+            } else {
+                FlushOutcome.Failed(IllegalStateException("a link ended with frames still queued"))
+            }
+        }
 
+    /** Closes [base] and drops the frames still queued for a neighbour. Call [flush] first to wait for them. */
     override suspend fun close(reason: CloseReason) {
         try {
             base.close(reason)
@@ -459,6 +573,8 @@ public class GossipSeam(
         }
         // Cancel outside the lock: completion handlers can run inline.
         job?.cancel()
+        // The cancel ends the senders, but one whose send ignores it would keep a flush waiting.
+        outgoing.close()
         spool.close()
     }
 

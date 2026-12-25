@@ -11,8 +11,33 @@ abstract interface us.tractat.kuilt.gossip/TopologyPolicy { // us.tractat.kuilt.
     abstract fun antiEntropyPool(us.tractat.kuilt.core/PeerId, kotlin.collections/Set<us.tractat.kuilt.core/PeerId>): kotlin.collections/Set<us.tractat.kuilt.core/PeerId> // us.tractat.kuilt.gossip/TopologyPolicy.antiEntropyPool|antiEntropyPool(us.tractat.kuilt.core.PeerId;kotlin.collections.Set<us.tractat.kuilt.core.PeerId>){}[0]
 }
 
+sealed interface us.tractat.kuilt.gossip/RelayPolicy { // us.tractat.kuilt.gossip/RelayPolicy|null[0]
+    final class NewestPerAuthor : us.tractat.kuilt.gossip/RelayPolicy { // us.tractat.kuilt.gossip/RelayPolicy.NewestPerAuthor|null[0]
+        constructor <init>(kotlin/Function1<kotlin/ByteArray, us.tractat.kuilt.gossip/RelayEntry?>, kotlin.coroutines/SuspendFunction1<kotlin/ByteArray, kotlin/Boolean>, kotlin/Int = ..., kotlin.time/Duration = ...) // us.tractat.kuilt.gossip/RelayPolicy.NewestPerAuthor.<init>|<init>(kotlin.Function1<kotlin.ByteArray,us.tractat.kuilt.gossip.RelayEntry?>;kotlin.coroutines.SuspendFunction1<kotlin.ByteArray,kotlin.Boolean>;kotlin.Int;kotlin.time.Duration){}[0]
+
+        final val forgetAfter // us.tractat.kuilt.gossip/RelayPolicy.NewestPerAuthor.forgetAfter|{}forgetAfter[0]
+            final fun <get-forgetAfter>(): kotlin.time/Duration // us.tractat.kuilt.gossip/RelayPolicy.NewestPerAuthor.forgetAfter.<get-forgetAfter>|<get-forgetAfter>(){}[0]
+        final val maxAuthors // us.tractat.kuilt.gossip/RelayPolicy.NewestPerAuthor.maxAuthors|{}maxAuthors[0]
+            final fun <get-maxAuthors>(): kotlin/Int // us.tractat.kuilt.gossip/RelayPolicy.NewestPerAuthor.maxAuthors.<get-maxAuthors>|<get-maxAuthors>(){}[0]
+
+        final object Companion { // us.tractat.kuilt.gossip/RelayPolicy.NewestPerAuthor.Companion|null[0]
+            final const val DEFAULT_MAX_AUTHORS // us.tractat.kuilt.gossip/RelayPolicy.NewestPerAuthor.Companion.DEFAULT_MAX_AUTHORS|{}DEFAULT_MAX_AUTHORS[0]
+                final fun <get-DEFAULT_MAX_AUTHORS>(): kotlin/Int // us.tractat.kuilt.gossip/RelayPolicy.NewestPerAuthor.Companion.DEFAULT_MAX_AUTHORS.<get-DEFAULT_MAX_AUTHORS>|<get-DEFAULT_MAX_AUTHORS>(){}[0]
+
+            final val DEFAULT_FORGET_AFTER // us.tractat.kuilt.gossip/RelayPolicy.NewestPerAuthor.Companion.DEFAULT_FORGET_AFTER|{}DEFAULT_FORGET_AFTER[0]
+                final fun <get-DEFAULT_FORGET_AFTER>(): kotlin.time/Duration // us.tractat.kuilt.gossip/RelayPolicy.NewestPerAuthor.Companion.DEFAULT_FORGET_AFTER.<get-DEFAULT_FORGET_AFTER>|<get-DEFAULT_FORGET_AFTER>(){}[0]
+        }
+    }
+
+    final object InOrder : us.tractat.kuilt.gossip/RelayPolicy { // us.tractat.kuilt.gossip/RelayPolicy.InOrder|null[0]
+        final fun equals(kotlin/Any?): kotlin/Boolean // us.tractat.kuilt.gossip/RelayPolicy.InOrder.equals|equals(kotlin.Any?){}[0]
+        final fun hashCode(): kotlin/Int // us.tractat.kuilt.gossip/RelayPolicy.InOrder.hashCode|hashCode(){}[0]
+        final fun toString(): kotlin/String // us.tractat.kuilt.gossip/RelayPolicy.InOrder.toString|toString(){}[0]
+    }
+}
+
 final class us.tractat.kuilt.gossip/GossipSeam : us.tractat.kuilt.core/PrincipalRoster, us.tractat.kuilt.core/Seam { // us.tractat.kuilt.gossip/GossipSeam|null[0]
-    constructor <init>(us.tractat.kuilt.core/Seam, kotlin.random/Random, kotlin/Function0<kotlin.time/Instant>, us.tractat.kuilt.liveness/HeartbeatConfig = ..., kotlin/Int = ..., kotlin.ranges/ClosedRange<kotlin.time/Duration> = ..., kotlin/Int = ..., us.tractat.kuilt.gossip/TopologyPolicy = ..., us.tractat.kuilt.core/DeliveryPolicy = ..., kotlin.time/Duration = ...) // us.tractat.kuilt.gossip/GossipSeam.<init>|<init>(us.tractat.kuilt.core.Seam;kotlin.random.Random;kotlin.Function0<kotlin.time.Instant>;us.tractat.kuilt.liveness.HeartbeatConfig;kotlin.Int;kotlin.ranges.ClosedRange<kotlin.time.Duration>;kotlin.Int;us.tractat.kuilt.gossip.TopologyPolicy;us.tractat.kuilt.core.DeliveryPolicy;kotlin.time.Duration){}[0]
+    constructor <init>(us.tractat.kuilt.core/Seam, kotlin.random/Random, kotlin/Function0<kotlin.time/Instant>, us.tractat.kuilt.liveness/HeartbeatConfig = ..., kotlin/Int = ..., kotlin.ranges/ClosedRange<kotlin.time/Duration> = ..., kotlin/Int = ..., us.tractat.kuilt.gossip/TopologyPolicy = ..., us.tractat.kuilt.core/DeliveryPolicy = ..., kotlin.time/Duration = ..., us.tractat.kuilt.gossip/RelayPolicy = ...) // us.tractat.kuilt.gossip/GossipSeam.<init>|<init>(us.tractat.kuilt.core.Seam;kotlin.random.Random;kotlin.Function0<kotlin.time.Instant>;us.tractat.kuilt.liveness.HeartbeatConfig;kotlin.Int;kotlin.ranges.ClosedRange<kotlin.time.Duration>;kotlin.Int;us.tractat.kuilt.gossip.TopologyPolicy;us.tractat.kuilt.core.DeliveryPolicy;kotlin.time.Duration;us.tractat.kuilt.gossip.RelayPolicy){}[0]
 
     final val activePeers // us.tractat.kuilt.gossip/GossipSeam.activePeers|{}activePeers[0]
         final fun <get-activePeers>(): kotlinx.coroutines.flow/StateFlow<kotlin.collections/Set<us.tractat.kuilt.core/PeerId>> // us.tractat.kuilt.gossip/GossipSeam.activePeers.<get-activePeers>|<get-activePeers>(){}[0]
@@ -83,6 +108,28 @@ final class us.tractat.kuilt.gossip/RandomKRegular : us.tractat.kuilt.gossip/Top
 
     final fun activeView(us.tractat.kuilt.core/PeerId, kotlin.collections/Set<us.tractat.kuilt.core/PeerId>): kotlin.collections/Set<us.tractat.kuilt.core/PeerId> // us.tractat.kuilt.gossip/RandomKRegular.activeView|activeView(us.tractat.kuilt.core.PeerId;kotlin.collections.Set<us.tractat.kuilt.core.PeerId>){}[0]
     final fun antiEntropyPool(us.tractat.kuilt.core/PeerId, kotlin.collections/Set<us.tractat.kuilt.core/PeerId>): kotlin.collections/Set<us.tractat.kuilt.core/PeerId> // us.tractat.kuilt.gossip/RandomKRegular.antiEntropyPool|antiEntropyPool(us.tractat.kuilt.core.PeerId;kotlin.collections.Set<us.tractat.kuilt.core.PeerId>){}[0]
+}
+
+final class us.tractat.kuilt.gossip/RelayAuthor { // us.tractat.kuilt.gossip/RelayAuthor|null[0]
+    constructor <init>(kotlin/ByteArray) // us.tractat.kuilt.gossip/RelayAuthor.<init>|<init>(kotlin.ByteArray){}[0]
+
+    final fun equals(kotlin/Any?): kotlin/Boolean // us.tractat.kuilt.gossip/RelayAuthor.equals|equals(kotlin.Any?){}[0]
+    final fun hashCode(): kotlin/Int // us.tractat.kuilt.gossip/RelayAuthor.hashCode|hashCode(){}[0]
+    final fun toString(): kotlin/String // us.tractat.kuilt.gossip/RelayAuthor.toString|toString(){}[0]
+
+    final object Companion { // us.tractat.kuilt.gossip/RelayAuthor.Companion|null[0]
+        final const val MAX_BYTES // us.tractat.kuilt.gossip/RelayAuthor.Companion.MAX_BYTES|{}MAX_BYTES[0]
+            final fun <get-MAX_BYTES>(): kotlin/Int // us.tractat.kuilt.gossip/RelayAuthor.Companion.MAX_BYTES.<get-MAX_BYTES>|<get-MAX_BYTES>(){}[0]
+    }
+}
+
+final class us.tractat.kuilt.gossip/RelayEntry { // us.tractat.kuilt.gossip/RelayEntry|null[0]
+    constructor <init>(us.tractat.kuilt.gossip/RelayAuthor, kotlin/Long) // us.tractat.kuilt.gossip/RelayEntry.<init>|<init>(us.tractat.kuilt.gossip.RelayAuthor;kotlin.Long){}[0]
+
+    final val author // us.tractat.kuilt.gossip/RelayEntry.author|{}author[0]
+        final fun <get-author>(): us.tractat.kuilt.gossip/RelayAuthor // us.tractat.kuilt.gossip/RelayEntry.author.<get-author>|<get-author>(){}[0]
+    final val counter // us.tractat.kuilt.gossip/RelayEntry.counter|{}counter[0]
+        final fun <get-counter>(): kotlin/Long // us.tractat.kuilt.gossip/RelayEntry.counter.<get-counter>|<get-counter>(){}[0]
 }
 
 final class us.tractat.kuilt.gossip/TwoTier : us.tractat.kuilt.gossip/TopologyPolicy { // us.tractat.kuilt.gossip/TwoTier|null[0]

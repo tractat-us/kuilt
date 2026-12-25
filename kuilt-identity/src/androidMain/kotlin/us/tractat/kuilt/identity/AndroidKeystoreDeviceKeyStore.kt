@@ -108,14 +108,21 @@ private val logger = KotlinLogging.logger("us.tractat.kuilt.identity.AndroidKeys
  * fresh key in the Keystore as its certificate's public half does in software. A key that fails
  * either, a key missing from the Keystore, or a head file that is not one is refused with
  * [IllegalStateException] and left where it is. Unlike the device key it is never replaced, because a
- * new key would not be the persona's; there is no waiting out an hour either, and no rule that turns on
- * the Android version.
+ * new key would not be the persona's; there is no waiting out an hour either.
+ *
+ * **A Keystore that is unwell blames no key (#4462).** When the Keystore fails while a key is read, [blame]
+ * says whose fault it is. The key's: [IllegalStateException], and its persona is hidden. The Keystore's own,
+ * and passing: [PersonaKeyStoreUnavailableException]. Where it does not say, the store makes, uses and
+ * deletes a throwaway persona key. If that works, the key that failed is at fault. If any step fails, the
+ * Keystore is, and a new persona's key would have failed too. One [PersonaStore.open] asks at most once,
+ * and a launch on which every key reads asks nothing. The throwaway key is not a persona's to any listing,
+ * sweep or forget, and one a crash left is deleted by the next launch's first [personaKeyHandles].
  *
  * A failure of the store rather than of one key throws [PersonaKeyStoreUnavailableException], with the
  * `IOException` as its cause: a handle's lock file that cannot be opened or locked, or its unfinished file
  * that cannot be written (storage remounted read-only, a wrong owner), or a directory that cannot be listed or searched. [personaKey] takes the
- * lock, so it throws it too. A Keystore that will not answer for a key is still that key's
- * [IllegalStateException].
+ * lock, so it throws it too, and throws it for an unwell Keystore. [PersonaDeviceKey.signNext] and
+ * [newPersonaKey] still throw [IllegalStateException] for that.
  *
  * Every persona key call holds its handle's lock, as the device key's calls hold theirs: a mutex per
  * handle shared by every store in this process, then a file lock on `persona-<handle>.lock` across
@@ -154,7 +161,7 @@ internal class AndroidKeystoreDeviceKeyStore(
     beforePersonaMarker: () -> Unit = {},
     afterPersonaHeadRead: suspend () -> Unit = {},
     private val beforeKeyIsMade: suspend () -> Unit,
-) : DeviceKeyStore {
+) : DeviceKeyStore, ReadsInAPass {
     private val directory: File = directory.absoluteFile
 
     // Constructed first: it creates the directory.
@@ -165,6 +172,7 @@ internal class AndroidKeystoreDeviceKeyStore(
         alias,
         this.directory,
         backend,
+        sdkInt,
         selfTestVerifier,
         beforePersonaHeadRename,
         beforePersonaDirectoryForce,
@@ -213,6 +221,8 @@ internal class AndroidKeystoreDeviceKeyStore(
     override suspend fun newPersonaKey(): PersonaDeviceKey = personaKeys.newPersonaKey()
 
     override suspend fun personaKey(handle: PersonaKeyHandle): PersonaDeviceKey? = personaKeys.personaKey(handle)
+
+    override suspend fun personaKey(handle: PersonaKeyHandle, pass: ReadPass?): PersonaDeviceKey? = personaKeys.personaKey(handle, pass)
 
     override suspend fun personaKeyHandles(): List<PersonaKeyHandle> = personaKeys.personaKeyHandles()
 

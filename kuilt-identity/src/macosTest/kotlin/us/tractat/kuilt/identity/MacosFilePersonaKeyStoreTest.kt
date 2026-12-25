@@ -135,6 +135,9 @@ internal fun macosFilePersonaKeyFixture(): PersonaKeyStoreFixture {
             check(rename(directory, "$directory-away") == 0) { "rig: could not move $directory away (errno=$errno)" }
             return PersonaKeyStoreRepair { check(rename("$directory-away", directory) == 0) { "rig: could not move $directory back (errno=$errno)" } }
         }
+
+        /** Each key is a file of its own, and nothing between them and this store can refuse them all. */
+        override suspend fun refuseEveryKey(): PersonaKeyStoreRepair? = null
     }
 }
 

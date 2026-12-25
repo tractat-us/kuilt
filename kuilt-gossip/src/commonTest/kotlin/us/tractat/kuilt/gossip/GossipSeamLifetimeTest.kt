@@ -66,7 +66,7 @@ class GossipSeamLifetimeTest {
         }
     }
 
-    /** The overlay hands every frame to its base before a send returns, so the base's answer is the whole answer. */
+    /** With nothing queued for a neighbour, the base's answer is the whole answer. */
     @Test
     fun aFlushIsTheBasesToAnswer() = runTest {
         val seam = gossip(InMemoryLoom().host(Pattern("flush")))
