@@ -42,6 +42,7 @@ class NwStalledPeerTest {
     private companion object {
         val STALL_BOUND = 10.seconds
         val DRAIN_BOUND = 2.seconds
+        val REPLACEMENT_BOUND = 30.seconds
         val TICK = 1.milliseconds
         const val PIECE = NwSeam.MAX_WRITE_BYTES
     }
@@ -548,6 +549,44 @@ class NwStalledPeerTest {
             assertAll(
                 { assertEquals(1, unanswered, "rig: it was delivered, and the write never returned") },
                 { assertEquals(listOf("doubtful", "queued"), c.saw()) },
+            )
+        }
+
+    // ── how long a replaced link may hold back the one that replaced it ───────
+
+    /**
+     * The old link takes a piece just inside each stall bound, so it never stalls. It is cut off all the same once
+     * it has held the new link back for [REPLACEMENT_BOUND], and its frame starts again there.
+     */
+    @Test
+    fun anOldLinkThatOnlyJustMovesHoldsTheNewOneBackForNoLongerThanItsBound() =
+        runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+            val radio = FakeNwRadio()
+            val a = device(radio, "a")
+            val c = device(radio, "c")
+            val old = link(radio, a, c)
+            var pieces = 0
+            a.api.beforeSend = { on, _ -> if (on == old.dialerConnectionId && pieces++ > 0) delay(STALL_BOUND - TICK) }
+            a.seam.sendTo(c.id, message("before"))
+            a.seam.sendTo(c.id, message("large", PIECE * 8))
+            a.seam.sendTo(c.id, message("queued"))
+            pump()
+            advance(STALL_BOUND) // "large" has begun
+            val new = link(radio, a, c)
+
+            advance(REPLACEMENT_BOUND - TICK)
+            val justBefore = c.saw()
+            val oldStillUp = radio.isLive(old.dialerConnectionId)
+            advance(TICK)
+
+            assertAll(
+                { assertEquals(listOf("before"), justBefore, "not a moment before the bound") },
+                { assertTrue(oldStillUp) },
+                { assertEquals(listOf("before", "large", "queued"), c.saw(), "once, whole and in order") },
+                { assertEquals(listOf(6, PIECE * 8, 6), c.sizes()) },
+                { assertFalse(radio.isLive(old.dialerConnectionId), "the binding was told to disconnect") },
+                { assertTrue(radio.isLive(new.dialerConnectionId)) },
+                { assertEquals(setOf(a.id, c.id), a.seam.peers.value) },
             )
         }
 
