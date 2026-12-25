@@ -60,7 +60,9 @@ class RoomLeaveOverGossipTest {
             val left = async { host.events.filterIsInstance<MembershipEvent.Left>().first() }
             testScheduler.runCurrent()
 
-            slow.sendTakes = budget / 2
+            // The first frame is with the link when the room leaves, so the goodbye is in the overlay's own queue.
+            slow.sendTakes = budget / 3
+            joiner.broadcast(appPayload("last move"))
             val began = testScheduler.currentTime
             joiner.leave()
             val took = testScheduler.currentTime - began
@@ -71,7 +73,7 @@ class RoomLeaveOverGossipTest {
             host.leave()
             assertAll(
                 { assertEquals(LeaveReason.Normal, heard?.reason, "the host never heard the room leave") },
-                { assertTrue(took >= slow.sendTakes.inWholeMilliseconds, "rig: the link was not slow, the leave took $took ms") },
+                { assertTrue(took >= (slow.sendTakes * 2).inWholeMilliseconds, "the leave took $took ms, too short for both frames") },
                 { assertTrue(took < budget.inWholeMilliseconds, "the leave took $took ms, its whole budget is $budget") },
             )
         }
