@@ -57,6 +57,23 @@ frame, all of it and not only the 64 KiB in flight, and then says goodbye. Until
 its frames come later in the order. It is waiting and not stalled, so its stall timer does not run. The wait
 ends however the old link does: with the frame out, a stall, a disconnect or a closed seam.
 
+**That wait has a limit of its own, `replacementBound`, 30 s by default.** Taking one piece just inside each
+`stallBound` is enough to avoid a stall, and a 16 MiB frame has 257 pieces. So when the 30 s are up, the old link is
+disconnected, and the winner sends the frame again from its start.
+
+- **It is one total, and progress does not extend it.** It runs from the moment the old link is replaced. If the
+  winner is itself replaced while it waits, the frame it waits for is the same one, and the clock runs on.
+- **A winner that has begun a frame of its own, and is then replaced, gets 30 s too.** So a waiting sender may be
+  held once for each link that was replaced partway through a frame, and each time only after a newer link had
+  its turn. One budget for them all was rejected. Once spent, it would cut a link that had only just begun a
+  frame, and lose finished frames ahead of it (see *What it does not promise*).
+- **The last piece is not begun in the final `stallBound` of the wait.** A last piece may have arrived once it is
+  handed over, so it can be neither sent again nor cut off. Begun any later, it could outlast the 30 s. The link is
+  cut off instead, so a cut-off can come from 20 s on. With `replacementBound` no longer than `stallBound`,
+  that is at once, and a last piece already out may take up to `stallBound`.
+- **It is not a stall.** The peer is on another link, so it is not refused, and its next back-off is no longer. The
+  winner's own stall timer starts with its first write.
+
 **If the old link dies partway through that frame, the winner sends the frame again, first.** The far end
 threw its part away with the link. The exception is a frame whose last piece had been handed over. The far
 end may have all of it, so it is not sent again.
@@ -73,8 +90,8 @@ nonce. That covers a link that is replaced while an older one is still draining.
 choosing a link and queueing on it are one step, and so are replacing a link and moving its queue. Nothing
 suspends under it, and no coroutine is woken under it.
 
-**The two settings** are parameters of `NwLoom` and of every factory: `maxQueuedBytes` and `stallBound`. Their
-defaults are starting values to tune, and were not derived from a measurement.
+**The three settings** are parameters of `NwLoom` and of every factory: `maxQueuedBytes`, `stallBound` and
+`replacementBound`. Their defaults are starting values to tune, and were not derived from a measurement.
 
 ### What follows
 
@@ -96,10 +113,13 @@ defaults are starting values to tune, and were not derived from a measurement.
   64 KiB or less is one piece, so that is any small frame in flight at that moment.
 - **Goodbyes that cross can lose the last few frames** on the replaced link, as before (#4369). Both ends
   close, and a close can arrive ahead of the bytes before it. `NwSeam.endDrain` has the argument.
-- **A large frame can hold the winner back for a long time.** A replaced link that takes one 64 KiB write just
-  inside each `stallBound` is never stalled. A 16 MiB frame is 256 of those, so the winner could wait about
-  43 minutes. Senders to that peer would wait too, once its queue was full. It takes a link of 6.5 KB/s, replaced in the
-  middle of a very large frame. § Future proposes a limit.
+- **A disconnect loses the last of what the transport had taken.** Over Apple's loopback, cancelling a link
+  lost the last 48 to 64 KiB of what `send` had already returned for, in three runs of three. A stall, a cut-off
+  link and a seam that closes all lose their tail this way. A cut-off link has had at least two 64 KiB pieces of
+  its unfinished frame taken since it was replaced, so its tail is that frame, and the frame is sent again. On a
+  transport that keeps more than that, a finished frame just ahead of it could be lost.
+- **Cutting off an old link also ends the other direction on it.** The far end may have been finishing a frame of
+  its own there. It sends that again on the new link, by the same rule, but its tail is exposed as above.
 - **Order across two links has a limit.** The receiver holds 256 frames for the older link's tail. Past that
   it delivers them out of order, with a warning. The winner waits for the older link's last hand-over, so
   this takes an older link whose transport is 256 frames behind.
@@ -131,13 +151,6 @@ stops reading its socket. The evidence and the probes are in the comments on #43
 
 ## Future
 
-### A limit on how long a replaced link may hold back the winner (proposed on #4368, not decided)
-
-The wait has no limit of its own, which gives the 43 minutes above. The proposal is a total for the hold:
-after it, the old link is disconnected and the winner sends the whole frame again. The rules above already make
-that safe, because the frame's last piece has not been handed over. The cost is that a slow old link sends part
-of a large frame twice. No value is proposed.
-
 ### #4402: the other fabrics
 
 `MeshSeam`, which the full-mesh looms build (`webSocketMeshLoomJoin` among them), sends to one link after
@@ -163,6 +176,9 @@ Ruled on 2026-12-24 (#4368):
   letting `peers` flap.
 - **`send` waits until the transport has taken the bytes**, on every binding, and the bridge waits on a
   callback. Rejected: blocking one of the bridge's threads for each stalled link.
+- **A replaced link may hold back its winner for 30 s in all, and is then disconnected.** The winner sends the
+  unfinished frame again, whole. Rejected: no limit, under which a 16 MiB frame could hold the winner for about 43
+  minutes.
 - **A replaced link's queue moves to the winner.** Raft and `Room` frames share it, and no CRDT snapshot can
   recover them. Rejected: keeping every queue within the receiver's 256-frame hold.
 
