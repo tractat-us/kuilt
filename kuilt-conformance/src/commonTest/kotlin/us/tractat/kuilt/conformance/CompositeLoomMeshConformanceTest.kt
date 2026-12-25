@@ -9,6 +9,7 @@ import us.tractat.kuilt.core.PlyId
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.composite.CompositeLoom
 import kotlin.coroutines.ContinuationInterceptor
+import kotlin.time.Duration.Companion.seconds
 
 /**
  * N-peer mesh evidence for [CompositeLoom] (#1408, Task 1.8): the multipath-bonding fabric
@@ -41,4 +42,11 @@ class CompositeLoomMeshConformanceTest : MeshConformanceSuite() {
         seams.forEach { seam -> seam.peers.first { it.size == n } }
         return seams
     }
+
+    override fun stalledMember(): StalledMember = StalledMember.FallsShort(
+        StallRig(patience = 60.seconds),
+        holdsUpTheOthers = true,
+        staysInPeers = true,
+        reason = "it sends on its one ply, an InMemoryLoom, which waits for a full member (#4402)",
+    )
 }
