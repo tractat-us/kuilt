@@ -1471,11 +1471,13 @@ seats nobody when it cannot.*
 list the person's own device shows that room, even a device it refuses, and replays it once the person is
 pinned. A list that revokes the agent then takes the delegation away before the seat, and the policy is
 asked again. A replayed list does not make the person heard. It is kept beside the exchange and never in
-the persona cache, at most four per person, and goes when the exchange ends. Still lost: a list heard
-before the agent's first knock, or between two; one another persona carries, or shown in another room; one
-the app hands `PersonaCache.hear` while ignoring `NotCached`; and the person's retirement or a revoked
-device of theirs, which travel as statements. Holding lists of people the host does not know would let
-strangers fill it.*
+the persona cache, at most four per person, and goes when the exchange ends. The person's retirement, and
+the revocation of a device of theirs, travel as statements, and are kept the same way (#4489): whoever shows
+them, since a retired device can prove nothing, once checked as standing news signed by the person, and at
+most 64 KiB per person. Still lost: either, heard before the agent's first knock, or between two, or in
+another room; a list another persona carries, or one the app hands `PersonaCache.hear` while ignoring
+`NotCached`; and what was kept, when the write that replays it fails: the agent is refused, and its retry may
+be seated. Holding news of people the host does not know would let strangers fill it.*
 
 *Not protected: the person's published list rides unsigned beside the `Proof` too. Whoever rewrites the
 person's frames can strip it, or swap in an older list the person signed, and the host then misses the
