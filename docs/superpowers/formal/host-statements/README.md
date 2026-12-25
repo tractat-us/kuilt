@@ -29,7 +29,7 @@ The design is [`host-statements.md`](../../../architecture/host-statements.md).
 | `AtRest` | `fifo` only: with everything delivered, its roster is the host's, pauses included |
 | `Safe` | the first five together |
 
-## Results (2026-12-24, TLC 2.19 from tla2tools v1.7.4)
+## Results (2026-12-25, TLC 2.19 from tla2tools v1.7.4)
 
 `expected.txt` holds every verdict.
 
