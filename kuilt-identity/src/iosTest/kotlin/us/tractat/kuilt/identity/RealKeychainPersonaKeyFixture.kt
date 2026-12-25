@@ -8,6 +8,7 @@ import platform.Security.errSecSuccess
 import platform.Security.errSecItemNotFound
 import us.tractat.kuilt.conformance.PersonaKeyStoreBackup
 import us.tractat.kuilt.conformance.PersonaKeyStoreFixture
+import us.tractat.kuilt.conformance.PersonaKeyStoreRepair
 
 /**
  * The persona half of [RealKeychainDeviceKeyStoreConformanceTest]'s fixture, over the **real** Keychain,
@@ -70,6 +71,15 @@ internal fun realKeychainPersonaKeyFixture(): PersonaKeyStoreFixture {
             checkStatus(SecItemKeychain.copy(service, handle.value).status, "reading the persona key to make unreadable")
             keychain.unreadable += service to handle.value
         }
+
+        /** The handle's lock is a mutex in this process: taking it cannot fail. */
+        override suspend fun breakLock(handle: PersonaKeyHandle): PersonaKeyStoreRepair? = null
+
+        /** The wrapper answers `errSecInteractionNotAllowed` to a listing, which the real Keychain cannot be made to. */
+        override suspend fun breakListing(): PersonaKeyStoreRepair {
+            keychain.refusesToList = true
+            return PersonaKeyStoreRepair { keychain.refusesToList = false }
+        }
     }
 }
 
@@ -91,6 +101,9 @@ internal fun accountsIn(service: String): List<String> {
 private class FaultingKeychain(private val delegate: KeychainBackend) : KeychainBackend {
     var failNext: Boolean = false
 
+    /** While set, a listing answers `errSecInteractionNotAllowed` and is not passed on. */
+    var refusesToList: Boolean = false
+
     val unreadable: MutableSet<Pair<String, String>> = HashSet()
 
     override fun copy(service: String, account: String): KeychainCopy {
@@ -98,7 +111,8 @@ private class FaultingKeychain(private val delegate: KeychainBackend) : Keychain
         return if (found.status == errSecSuccess && service to account in unreadable) KeychainCopy(errSecInteractionNotAllowed, null) else found
     }
 
-    override fun accounts(service: String): KeychainAccounts = delegate.accounts(service)
+    override fun accounts(service: String): KeychainAccounts =
+        if (refusesToList) KeychainAccounts(errSecInteractionNotAllowed, emptyList()) else delegate.accounts(service)
 
     override fun add(service: String, account: String, data: ByteArray): Int =
         if (consume()) errSecIO else delegate.add(service, account, data)

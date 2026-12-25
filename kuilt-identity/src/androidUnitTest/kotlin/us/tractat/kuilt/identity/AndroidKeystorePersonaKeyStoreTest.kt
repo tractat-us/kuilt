@@ -17,8 +17,11 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import us.tractat.kuilt.conformance.PersonaKeyStoreBackup
 import us.tractat.kuilt.conformance.PersonaKeyStoreFixture
+import us.tractat.kuilt.conformance.PersonaKeyStoreRepair
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
+import us.tractat.kuilt.store.InMemoryDurableStore
 import us.tractat.kuilt.test.assertAll
+import kotlin.random.Random
 import java.io.File
 import java.io.IOException
 import java.nio.channels.FileChannel
@@ -470,6 +473,30 @@ class AndroidKeystorePersonaKeyStoreTest {
         )
     }
 
+    /**
+     * A lock file that cannot be opened is the store's failure, with its `IOException` as the cause, and
+     * [PersonaStore.open] throws it unchanged: `personaKey` takes the lock, so a read-only remount fails
+     * every handle's, and hiding a persona for each would hide them all (#4411).
+     */
+    @Test
+    fun aLockFileThatCannotBeOpenedFailsThePersonaStoresOpen(): Unit = runBlocking {
+        val rig = Rig()
+        val durable = InMemoryDurableStore()
+        val minted = PersonaStore.open(durable, rig.open()).mint(Random(4411))
+        val repair = rig.blockLockFile(rig.lockFile(minted.key.handle))
+        val read = thrownBy { rig.open().personaKey(minted.key.handle) }
+        val opened = thrownBy { PersonaStore.open(durable, rig.open()) }
+        repair.repair()
+        val after = PersonaStore.open(durable, rig.open()).personas().map { it.id }
+
+        assertAll(
+            { assertIs<PersonaKeyStoreUnavailableException>(read, "personaKey: $read") },
+            { assertIs<IOException>(read?.cause, "its cause: ${read?.cause}") },
+            { assertIs<PersonaKeyStoreUnavailableException>(opened, "open: $opened") },
+            { assertEquals(listOf(minted.id), after, "once the lock opens the persona does") },
+        )
+    }
+
     // ── Helpers ──────────────────────────────────────────────────────────────
 
     /** One store's world: a fake Keystore, an alias, a directory, and the store's test hooks. */
@@ -552,6 +579,24 @@ class AndroidKeystorePersonaKeyStoreTest {
                 }
                 check(refused) { "rig: $head is still readable without read permission, as it is to a superuser; this test cannot run as root" }
             }
+
+            override suspend fun breakLock(handle: PersonaKeyHandle): PersonaKeyStoreRepair = blockLockFile(lockFile(handle))
+
+            override suspend fun breakListing(): PersonaKeyStoreRepair = moveAway(directory)
+        }
+
+        /** A directory where the lock file was, so opening it is refused, to a superuser too. */
+        fun blockLockFile(lock: File): PersonaKeyStoreRepair {
+            lock.delete()
+            check(lock.mkdir()) { "rig: could not put a directory at $lock" }
+            return PersonaKeyStoreRepair { check(lock.delete()) { "rig: could not remove $lock" } }
+        }
+
+        /** The store's directory moved away, and moved back by the repair. */
+        private fun moveAway(directory: File): PersonaKeyStoreRepair {
+            val away = File(directory.parentFile, "${directory.name}-away")
+            check(directory.renameTo(away)) { "rig: could not move $directory away" }
+            return PersonaKeyStoreRepair { check(away.renameTo(directory)) { "rig: could not move $directory back" } }
         }
 
         /** Every regular file in the directory but the lock files: what a backup holds. */

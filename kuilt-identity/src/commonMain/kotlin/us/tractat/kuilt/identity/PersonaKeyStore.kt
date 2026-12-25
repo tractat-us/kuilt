@@ -95,6 +95,7 @@ public interface PersonaDeviceKey : DeviceKey {
      *
      * @throws IllegalStateException when the key's record is there and the store cannot read it, as
      *   [PersonaKeyStore.personaKey] does.
+     * @throws PersonaKeyStoreUnavailableException when the store cannot reach the place it keeps its keys.
      */
     public suspend fun lastSigned(): ByteArray?
 
@@ -135,6 +136,8 @@ public interface PersonaDeviceKey : DeviceKey {
      *   statement's: this key signs `kuilt/persona` layouts and nothing else.
      * @throws IllegalStateException when the key has been forgotten, its record is damaged, the store
      *   cannot write, or the platform's provider cannot sign.
+     * @throws PersonaKeyStoreUnavailableException when the handle's lock cannot be taken, or the place the
+     *   store keeps its keys cannot be reached or listed. Nothing is stored.
      */
     public suspend fun signNext(
         compose: suspend (seq: Long, prev: StatementHash?) -> ByteArray,
@@ -157,10 +160,23 @@ public interface PersonaDeviceKey : DeviceKey {
  * dispatcher. `DeviceKeyStoreConformanceSuite` from `:kuilt-conformance` checks a store's persona keys
  * through `PersonaKeyStoreConformanceSuite`, which it extends.
  *
+ * **One record, or the whole store.** Two failures get two types, because they mean different things to
+ * a person's personas. A record that is there and cannot be used is [IllegalStateException]: that one
+ * persona is hidden. A lock the store cannot take, or a key directory (or Keychain service, or
+ * database) it cannot reach or list, is [PersonaKeyStoreUnavailableException]: the store itself has
+ * failed, no persona is hidden by it, and [PersonaStore.open] throws it. A key directory that
+ * cannot be searched makes every record in it unreadable, so a store checks for that before it
+ * blames one record. A caller's own cancellation is never reported as either.
+ *
  * @sample us.tractat.kuilt.identity.samplePersonaKeyStore
  */
 public interface PersonaKeyStore {
-    /** A new key under a new random handle, with a new sealing key and no head. Kept before it returns. */
+    /**
+     * A new key under a new random handle, with a new sealing key and no head. Kept before it returns.
+     *
+     * @throws PersonaKeyStoreUnavailableException when the new handle's lock cannot be taken, or the place
+     *   the store keeps its keys cannot be reached or listed. No key is kept.
+     */
     public suspend fun newPersonaKey(): PersonaDeviceKey
 
     /**
@@ -178,16 +194,28 @@ public interface PersonaKeyStore {
      *   there but cannot be read. It carries the platform's own exception as the cause where there is
      *   one: a file store's `IOException` for a file it may not open, say. A persona store hides the
      *   one persona whose key throws it and opens the rest; any other type stops them all.
+     * @throws PersonaKeyStoreUnavailableException when the handle's lock cannot be taken, on a store that
+     *   takes it to read, or the place the store keeps its keys cannot be reached. Never `null` for
+     *   either: a store that cannot look does not know there is no key.
      */
     public suspend fun personaKey(handle: PersonaKeyHandle): PersonaDeviceKey?
 
-    /** Every handle this store keeps a key under. */
+    /**
+     * Every handle this store keeps a key under.
+     *
+     * @throws PersonaKeyStoreUnavailableException when the store cannot list its keys. It never answers
+     *   with an empty or a short list instead.
+     */
     public suspend fun personaKeyHandles(): List<PersonaKeyHandle>
 
     /**
      * Erases the key kept under [handle] and its head, and returns once the erase is committed. A
      * damaged record [personaKey] refuses is erased the same way. Idempotent: forgetting a handle the
      * store does not keep does nothing.
+     *
+     * @throws PersonaKeyStoreUnavailableException when the handle's lock cannot be taken, on a store that
+     *   takes it to forget, or the place the store keeps its keys cannot be reached or listed. The key is
+     *   still there.
      */
     public suspend fun forgetPersonaKey(handle: PersonaKeyHandle)
 }

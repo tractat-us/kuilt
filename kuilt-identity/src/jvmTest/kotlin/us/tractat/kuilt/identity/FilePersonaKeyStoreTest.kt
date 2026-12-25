@@ -6,6 +6,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.job
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.TestResult
 import kotlinx.coroutines.test.runTest
@@ -18,6 +20,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import us.tractat.kuilt.conformance.PersonaKeyStoreBackup
 import us.tractat.kuilt.conformance.PersonaKeyStoreFixture
+import us.tractat.kuilt.conformance.PersonaKeyStoreRepair
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import us.tractat.kuilt.test.assertAll
 import java.io.IOException
@@ -54,7 +57,10 @@ import kotlin.time.Duration.Companion.seconds
  * - **failed write:** the store's own hook throws once, after the new file is written and forced and
  *   before it is renamed into place, which is where a full disk or a refused rename fails;
  * - **damaged key:** the key file truncated to half its length, so it no longer parses;
- * - **unreadable key:** the key file's mode set to `000`, so opening it is refused (`EACCES`).
+ * - **unreadable key:** the key file's mode set to `000`, so opening it is refused (`EACCES`);
+ * - **broken lock:** a directory where the handle's lock file was, so opening it is refused, to a
+ *   superuser too;
+ * - **broken listing:** the store's directory moved away, and moved back by the repair.
  */
 internal fun filePersonaKeyFixture(): PersonaKeyStoreFixture {
     val directory = createTempDirectory("kuilt-persona-key")
@@ -85,6 +91,19 @@ internal fun filePersonaKeyFixture(): PersonaKeyStoreFixture {
         }
 
         override suspend fun makeUnreadable(handle: PersonaKeyHandle) = denyReads(keyFile(directory, handle))
+
+        override suspend fun breakLock(handle: PersonaKeyHandle): PersonaKeyStoreRepair {
+            val lock = lockFile(directory, handle)
+            Files.deleteIfExists(lock)
+            Files.createDirectory(lock)
+            return PersonaKeyStoreRepair { Files.delete(lock) }
+        }
+
+        override suspend fun breakListing(): PersonaKeyStoreRepair {
+            val away = directory.resolveSibling("${directory.fileName}-away")
+            Files.move(directory, away)
+            return PersonaKeyStoreRepair { Files.move(away, directory) }
+        }
     }
 }
 
@@ -112,6 +131,65 @@ internal fun denyReads(file: Path) {
  * force that fails after the commit, and a forget that sweeps what a crash left.
  */
 class FilePersonaKeyStoreTest {
+    /**
+     * A failure of the lock file or of the key directory is [PersonaKeyStoreUnavailableException] with
+     * the `IOException` that says why as its cause, from every call that meets it. The conformance suite
+     * checks the type.
+     */
+    @Test
+    fun aStoreFailureCarriesTheIOExceptionAsItsCause(): TestResult = runTest(timeout = TEST_WEDGE_BACKSTOP) {
+        val directory = createTempDirectory("kuilt-persona-key")
+        val store = FileDeviceKeyStore(directory)
+        val key = store.newPersonaKey()
+        val lock = lockFile(directory, key.handle)
+        Files.delete(lock)
+        Files.createDirectory(lock)
+        val sign = thrownBy { key.signNext({ seq, prev -> layoutAt(seq, prev) }, ::wireOf) }
+        val forget = thrownBy { store.forgetPersonaKey(key.handle) }
+        val away = Files.move(directory, directory.resolveSibling("${directory.fileName}-away"))
+        val list = thrownBy { store.personaKeyHandles() }
+        val read = thrownBy { store.personaKey(key.handle) }
+        val head = thrownBy { key.lastSigned() }
+        val make = thrownBy { store.newPersonaKey() }
+        Files.move(away, directory)
+
+        assertAll(
+            *listOf("signNext" to sign, "forgetPersonaKey" to forget, "personaKeyHandles" to list, "personaKey" to read, "lastSigned" to head, "newPersonaKey" to make)
+                .map { (call, thrown) ->
+                    {
+                        assertIs<PersonaKeyStoreUnavailableException>(thrown, "$call: $thrown")
+                        assertIs<IOException>(thrown.cause, "$call's cause: ${thrown.cause}")
+                        Unit
+                    }
+                }.toTypedArray(),
+        )
+    }
+
+    /** A caller cancelled before its lock fails is cancelled, not told the store is broken. */
+    @Test
+    fun aCancelledCallerIsNotToldTheStoreFailed(): TestResult = runTest(timeout = TEST_WEDGE_BACKSTOP) {
+        val directory = createTempDirectory("kuilt-persona-key")
+        val store = FileDeviceKeyStore(directory)
+        val key = store.newPersonaKey()
+        Files.delete(lockFile(directory, key.handle))
+        Files.createDirectory(lockFile(directory, key.handle))
+        val live = thrownBy { store.forgetPersonaKey(key.handle) }
+        var thrown: Throwable? = null
+        launch {
+            coroutineContext.job.cancel()
+            try {
+                store.forgetPersonaKey(key.handle)
+            } catch (e: Throwable) {
+                thrown = e
+            }
+        }.join()
+
+        assertAll(
+            { assertIs<PersonaKeyStoreUnavailableException>(live, "rig: a live caller meets the broken lock: $live") },
+            { assertIs<CancellationException>(thrown, "the cancelled one is cancelled: $thrown") },
+        )
+    }
+
     /**
      * A key file that is there and cannot be read is the interface's [IllegalStateException], from
      * [FileDeviceKeyStore.personaKey] and from a held key's [PersonaDeviceKey.lastSigned], carrying the
@@ -456,6 +534,9 @@ private const val PROTOCOL = "kuilt-lock-holder:"
 private fun backedUp(directory: Path): List<Path> = Files.newDirectoryStream(directory).use { files ->
     files.filter { Files.isRegularFile(it, NOFOLLOW_LINKS) && !it.fileName.toString().endsWith(".lock") }
 }
+
+private fun lockFile(directory: Path, handle: PersonaKeyHandle): Path =
+    directory.resolve("${FilePersonaKeys.PREFIX}${handle.value}${FilePersonaKeys.LOCK_SUFFIX}")
 
 private fun keyFile(directory: Path, handle: PersonaKeyHandle): Path =
     directory.resolve("${FilePersonaKeys.PREFIX}${handle.value}${FilePersonaKeys.SUFFIX}")

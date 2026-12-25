@@ -30,6 +30,9 @@ internal class FakeKeychain : KeychainBackend {
     /** While set, every call answers this status, as a Keychain that cannot be reached right now. */
     var refusing: Int? = null
 
+    /** While set, [accounts] alone answers this status, as a Keychain that will not list the service. */
+    var refusingToList: Int? = null
+
     /** Runs once, inside the next [add], before it looks: how another process gets there first. */
     var beforeNextAdd: (() -> Unit)? = null
 
@@ -54,7 +57,7 @@ internal class FakeKeychain : KeychainBackend {
     }
 
     override fun accounts(service: String): KeychainAccounts = lock.withLock {
-        refusing?.let { return KeychainAccounts(it, emptyList()) }
+        (refusing ?: refusingToList)?.let { return KeychainAccounts(it, emptyList()) }
         val accounts = items.keys.filter { it.first == service }.map { it.second }.sorted()
         if (accounts.isEmpty()) KeychainAccounts(errSecItemNotFound, emptyList()) else KeychainAccounts(errSecSuccess, accounts)
     }

@@ -1,7 +1,9 @@
 package us.tractat.kuilt.identity
 
+import platform.Security.errSecInteractionNotAllowed
 import us.tractat.kuilt.conformance.PersonaKeyStoreBackup
 import us.tractat.kuilt.conformance.PersonaKeyStoreFixture
+import us.tractat.kuilt.conformance.PersonaKeyStoreRepair
 
 /**
  * The persona half of [KeychainDeviceKeyStoreConformanceTest]'s fixture, over a [FakeKeychain] and a
@@ -43,6 +45,15 @@ internal fun keychainPersonaKeyFixture(): PersonaKeyStoreFixture {
 
         override suspend fun makeUnreadable(handle: PersonaKeyHandle) {
             check(keychain.refuseReads(service, handle.value)) { "precondition: a persona key item to make unreadable" }
+        }
+
+        /** The handle's lock is a mutex in this process: taking it cannot fail. */
+        override suspend fun breakLock(handle: PersonaKeyHandle): PersonaKeyStoreRepair? = null
+
+        /** Listing the service answers `errSecInteractionNotAllowed`; each item still reads. */
+        override suspend fun breakListing(): PersonaKeyStoreRepair {
+            keychain.refusingToList = errSecInteractionNotAllowed
+            return PersonaKeyStoreRepair { keychain.refusingToList = null }
         }
     }
 }

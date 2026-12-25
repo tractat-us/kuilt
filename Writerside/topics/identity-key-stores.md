@@ -135,6 +135,11 @@ class InMemoryDeviceKeyStoreConformanceTest : DeviceKeyStoreConformanceSuite() {
         override suspend fun damageKey(handle: PersonaKeyHandle) = medium.damage(handle)
 
         override suspend fun makeUnreadable(handle: PersonaKeyHandle) = medium.damage(handle)
+
+        // A map and a mutex in this process: neither the lock nor the listing can fail.
+        override suspend fun breakLock(handle: PersonaKeyHandle): PersonaKeyStoreRepair? = null
+
+        override suspend fun breakListing(): PersonaKeyStoreRepair? = null
     }
 }
 ```
