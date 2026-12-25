@@ -14,6 +14,7 @@ import us.tractat.kuilt.core.FlushOutcome
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.Swatch
+import us.tractat.kuilt.core.runCatchingCancellable
 import us.tractat.kuilt.liveness.HeartbeatPartitionDetector
 import us.tractat.kuilt.test.FakeSeam
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
@@ -146,7 +147,7 @@ class GossipHungRelayTest {
         hungRelayTest {
             val rig = rig(RelayPolicy.InOrder)
             rig.seam.broadcast(entry(7, 1))
-            val direct = backgroundScope.launch { runCatching { rig.seam.sendTo(b, entry(8, 1)) } }
+            val direct = backgroundScope.launch { runCatchingCancellable { rig.seam.sendTo(b, entry(8, 1)) } }
             runCurrent()
             val waited = !direct.isCompleted
             rig.sends.hangs = false
