@@ -207,7 +207,8 @@ public class Delegation private constructor(
         private const val PARENT_BY_LAYOUT_HASH: Byte = 0x01
         private val NO_PARENT = ByteArray(0)
 
-        private fun scopeField(sorted: List<DelegatedScope>): ByteArray {
+        /** The scope field listing [sorted]: a delegation's, and what a [GrantBasis] hashes. */
+        internal fun scopeField(sorted: List<DelegatedScope>): ByteArray {
             val out = ByteArray(1 + sorted.sumOf { 1 + it.utf8Unsafe().size })
             out[0] = SCOPE_DELEGATED
             var at = 1

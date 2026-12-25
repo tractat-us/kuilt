@@ -59,7 +59,11 @@ public sealed interface GrantScope {
  * | [issuedAt] | 8 bytes, big-endian epoch milliseconds |
  * | [notAfter] | 8 bytes, big-endian epoch milliseconds; [NO_EXPIRY] for none |
  * | [id] | [ID_SIZE] random bytes |
- * | parent grant | empty: a variable-length field reserved for a grant issued on the strength of another |
+ * | parent grant | empty for a pass given to its subject as itself; `0x02`, the person's 32-byte inception hash, then the 32-byte SHA-256 of the scope field of the delegation shown, for one given to a persona as that person's agent ([basis]) |
+ *
+ * A build from before [basis] refuses to decode a pass that has one, so its host asks about the agent
+ * rather than let it in on the pass alone. Such a pass is given only to an agent that showed a
+ * delegation, so no older device is ever given one.
  *
  * Version `1` has the same seven fields, with a bare 33-byte point as the issuer and as the subject.
  * It decodes as a [GrantAuthority.Key] issuing to a [GrantSubject.Key].
@@ -80,10 +84,17 @@ public class Grant private constructor(
     public val issuedAt: Long,
     /** The first epoch millisecond it is no longer good, or [NO_EXPIRY]. Always after [issuedAt]. */
     public val notAfter: Long,
+    /**
+     * The delegation the [subject] was let in on, as some person's agent, or `null` when it was let in
+     * as itself. A grant with one is good only beside a delegation that matches it: see
+     * [GrantTrust.verify]. Only a [GrantSubject.Persona] has one.
+     */
+    public val basis: GrantBasis?,
     private val idBytes: ByteArray,
     private val wireBytes: ByteArray,
 ) {
     init {
+        require(basisFits(subject, basis)) { "only a persona is let in as another persona's agent: subject=$subject, basis=$basis" }
         require(idBytes.size == ID_SIZE) { "a grant id is $ID_SIZE bytes, not ${idBytes.size}" }
         require(notAfter > issuedAt) { "notAfter ($notAfter) must be after issuedAt ($issuedAt)" }
     }
@@ -118,7 +129,7 @@ public class Grant private constructor(
 
     override fun toString(): String =
         "Grant(issuer=$issuer, subject=$subject, scope=$scope, issuedAt=$issuedAt, " +
-            "notAfter=$notAfter, id=${idBytes.toHexString()})"
+            "notAfter=$notAfter, basis=$basis, id=${idBytes.toHexString()})"
 
     public companion object {
         /** A [notAfter] meaning the grant never expires. */
@@ -167,6 +178,11 @@ public class Grant private constructor(
          * and for a room that draws its pass ids from its own source, so a conformance rig can replay
          * a scene byte for byte (#4324). The id must be as unpredictable as [issue]'s own outside a
          * test, so [IdentityInternalApi] keeps it from apps.
+         *
+         * [basis] is the delegation [subject] was let in on, `null` when it was let in as itself.
+         *
+         * @throws IllegalArgumentException as [issue] does, and when [basis] is given for a subject that
+         *   is a key, or names the subject itself.
          */
         @IdentityInternalApi
         public suspend fun issue(
@@ -177,26 +193,29 @@ public class Grant private constructor(
             issuedAt: Long,
             notAfter: Long,
             id: ByteArray,
+            basis: GrantBasis? = null,
         ): Grant {
+            require(basisFits(subject, basis)) { "only a persona is let in as another persona's agent: subject=$subject, basis=$basis" }
             require(id.size == ID_SIZE) { "a grant id is $ID_SIZE bytes, not ${id.size}" }
             require(notAfter > issuedAt) { "notAfter ($notAfter) must be after issuedAt ($issuedAt)" }
             require(issuer.id == authority.signer) {
                 "the key that signs a grant must be its authority's signer: ${issuer.id.value} is not ${authority.signer.value}"
             }
-            val terms = listOf(scope.encode(), StatementCodec.time(issuedAt), StatementCodec.time(notAfter), id, NO_PARENT)
+            val terms = listOf(scope.encode(), StatementCodec.time(issuedAt), StatementCodec.time(notAfter), id, basis?.encode() ?: NO_PARENT)
             val layout = if (authority is GrantAuthority.Key && subject is GrantSubject.Key) {
                 Layout.encode(TAG, VERSION_1, listOf(StatementCodec.key(authority.signer), StatementCodec.key(subject.key)) + terms)
             } else {
                 Layout.encode(TAG, VERSION, listOf(authority.encode(), subject.encode()) + terms)
             }
-            return Grant(authority, subject, scope, issuedAt, notAfter, id.copyOf(), StatementCodec.signed(issuer, layout))
+            return Grant(authority, subject, scope, issuedAt, notAfter, basis, id.copyOf(), StatementCodec.signed(issuer, layout))
         }
 
         /**
          * The grant [wire] holds, or `null` when it is not exactly a `kuilt/grant` v2 or v1 layout
          * followed by a 64-byte signature: another tag or version, a field of the wrong size, a point
          * that is not compressed, an unknown issuer, subject or scope tag, a room id that is not UTF-8,
-         * a non-empty parent, or `notAfter` not after `issuedAt`. A [Delegation] is one of these: its
+         * a parent that is neither empty nor a [GrantBasis], one on a pass to a key or naming the subject
+         * itself, or `notAfter` not after `issuedAt`. A [Delegation] is one of these: its
          * scope field is arm `0x03`, so it decodes with [Delegation.decode] and never here.
          *
          * Checks the layout only. Whether the signature is good is [isSignedByIssuer]'s question.
@@ -223,9 +242,14 @@ public class Grant private constructor(
             val issuedAt = StatementCodec.timeOrNull(fields[3]) ?: return null
             val notAfter = StatementCodec.timeOrNull(fields[4]) ?: return null
             val id = fields[5]
-            if (id.size != ID_SIZE || fields[6].isNotEmpty() || notAfter <= issuedAt) return null
-            return Grant(issuer, subject, scope, issuedAt, notAfter, id, wire)
+            val basis = if (fields[6].isEmpty()) null else GrantBasis.decode(fields[6]) ?: return null
+            if (id.size != ID_SIZE || notAfter <= issuedAt || !basisFits(subject, basis)) return null
+            return Grant(issuer, subject, scope, issuedAt, notAfter, basis, id, wire)
         }
+
+        /** Whether a grant to [subject] may have [basis]: none, or another persona's word for a persona. */
+        private fun basisFits(subject: GrantSubject, basis: GrantBasis?): Boolean =
+            basis == null || (subject is GrantSubject.Persona && subject.persona != basis.person)
 
         /** The layout tag of a pass and of a [Delegation]: one codec, one hash domain. */
         internal const val TAG = "kuilt/grant"

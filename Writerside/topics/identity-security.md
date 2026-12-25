@@ -285,7 +285,8 @@ never stored. Grant ids are 16 random bytes from the same source.
 `Grant.issue` and `GrantTrust.verify` take times as epoch milliseconds you
 pass in. Neither reads a clock. The check answers the first thing wrong, in a
 fixed order: `UntrustedIssuer`, `BadSignature`, `WrongSubject`, `WrongScope`,
-`Revoked`, `NotYetValid`, `Expired`.
+`Revoked`, `NotYetValid`, `Expired`, `DelegationNotShown`. The last is for a pass
+given to an agent on its person's delegation, shown without a matching one.
 
 - **A pass dated in the future** is `NotYetValid` when its `issuedAt` is more
   than `GrantTrust.CLOCK_SKEW_ALLOWANCE_MILLIS`, five minutes, past the host's

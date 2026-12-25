@@ -6,6 +6,7 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.cbor.Cbor
 import kotlinx.coroutines.test.runTest
 import us.tractat.kuilt.identity.DidKey
+import us.tractat.kuilt.identity.PublishedRevocations
 import us.tractat.kuilt.test.assertAll
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -464,6 +465,69 @@ class AdmitMessageTest {
         assertAll(
             *shapes.map { shape -> { assertEquals(shape, AdmitMessage.decode(AdmitMessage.encode(shape)), "$shape") } }
                 .toTypedArray(),
+        )
+    }
+
+    /**
+     * What v19 lets an agent show beside its proof (#4261) round-trips, each field is part of the
+     * frame's identity, and all of it travels as byte strings. A frame without them, as v18 sends,
+     * decodes to none.
+     */
+    @Test
+    fun `a delegation beside a proof round-trips`() {
+        val bare = AdmitMessage.Proof(byteArrayOf(4, 5))
+        fun shown(delegation: ByteArray = byteArrayOf(1, 2, 3), statement: Byte = 6, revocations: ByteArray? = byteArrayOf(7, 8)) =
+            AdmitMessage.Proof(byteArrayOf(4, 5), delegation = delegation, delegationStatements = listOf(byteArrayOf(statement)), revocations = revocations)
+        val full = shown()
+        val wire = AdmitMessage.encode(full)
+        val decodedBare = AdmitMessage.decode(AdmitMessage.encode(AdmitMessage.Proof(byteArrayOf(4, 5)))) as AdmitMessage.Proof
+        assertAll(
+            { assertEquals(full, AdmitMessage.decode(wire)) },
+            { assertEquals(full.hashCode(), AdmitMessage.decode(wire).hashCode()) },
+            { assertNotEquals(full, shown(delegation = byteArrayOf(1, 2, 4))) },
+            { assertNotEquals(full, shown(statement = 9)) },
+            { assertNotEquals(full, shown(revocations = null)) },
+            { assertTrue(wire.contains(byteArrayOf(0x43, 1, 2, 3)), "the delegation is a CBOR byte string") },
+            { assertTrue(wire.contains(byteArrayOf(0x42, 7, 8)), "and so is the list") },
+            { assertFalse("delegation" in AdmitMessage.encode(bare).decodeToString(), "a proof showing none names none") },
+            { assertNull(decodedBare.delegation) },
+            { assertNull(decodedBare.revocations) },
+        )
+    }
+
+    /** [proof]'s frame with [field]'s byte string swapped for one of [size] zero bytes. */
+    private fun oversized(proof: AdmitMessage.Proof, field: ByteArray, size: Int): ByteArray {
+        val wire = AdmitMessage.encode(proof)
+        val old = byteArrayOf((0x40 + field.size).toByte()) + field
+        val at = (0..wire.size - old.size).single { i -> old.indices.all { wire[i + it] == old[it] } }
+        val head = byteArrayOf(0x5a, (size ushr 24).toByte(), (size ushr 16).toByte(), (size ushr 8).toByte(), size.toByte())
+        return wire.copyOfRange(0, at) + head + ByteArray(size) + wire.copyOfRange(at + old.size, wire.size)
+    }
+
+    /** Each v19 field past its limit makes the frame decode to `null`, never throw; one at its limit decodes. */
+    @Test
+    fun `a delegation past its limits does not decode`() {
+        val mark = byteArrayOf(11, 22, 33, 44)
+        val delegation = AdmitMessage.Proof(byteArrayOf(4), delegation = mark)
+        val statements = AdmitMessage.Proof(byteArrayOf(4), delegation = byteArrayOf(1), delegationStatements = listOf(mark))
+        val revocations = AdmitMessage.Proof(byteArrayOf(4), revocations = mark)
+        val rows = listOf(
+            Triple("delegation", delegation, AdmitMessage.Proof.MAX_DELEGATION_BYTES),
+            Triple("delegationStatements", statements, AdmitMessage.Proof.MAX_DELEGATION_STATEMENT_BYTES),
+            Triple("revocations", revocations, PublishedRevocations.MAX_BYTES),
+        )
+        assertAll(
+            *rows.flatMap { (field, proof, limit) ->
+                listOf<() -> Unit>(
+                    { assertNotNull(AdmitMessage.decode(oversized(proof, mark, limit)), "control: $field at its limit") },
+                    { assertNull(AdmitMessage.decode(oversized(proof, mark, limit + 1)), "$field one byte past it") },
+                )
+            }.toTypedArray(),
+            {
+                assertFailsWith<IllegalArgumentException>("statements beside no delegation") {
+                    AdmitMessage.Proof(byteArrayOf(4), delegationStatements = listOf(mark))
+                }
+            },
         )
     }
 
