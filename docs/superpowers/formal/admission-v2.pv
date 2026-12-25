@@ -111,6 +111,7 @@ letfun DP_SIGN_SUBJECT        = true.
 letfun DP_SIGN_AUDIENCE       = true.
 letfun DP_SIGN_RESOURCE       = true.
 
+letfun RE_HELLO               = true.   (* a welcomed joiner may say Hello again (#4427) *)
 letfun PIN_HOST_KEY           = false.  (* #4427: a re-Hello answers only the first host's key *)
 letfun PIN_HOST_ROOM          = false.  (* #4427: and only for the first room *)
 
@@ -292,8 +293,8 @@ query mk: pkey, r: room, hk: pkey, p: peer, k: pkey, P: persona;
 (* ---------------- processes ---------------- *)
 
 (* One exchange. hk0 and r0 are the host key and room the room's first Welcome proved, noKey and noRoom
-   for the first exchange itself. A welcomed joiner may say Hello again: it hands itself on along the
-   device's private channel `again`, with the pin of the FIRST exchange, any number of times. *)
+   for the first exchange itself. Once that welcomed it, the joiner may say Hello again any number of
+   times: it hands itself on along the device's private channel `again`, each time with that pin. *)
 let Joiner(skJ: skey, jP: persona, jp: peer, did: bitstring, tgt: room, hk0: pkey, r0: room, again: channel) =
   new nJ: nonce;
   out(c, (jp, hello2(pk(skJ), jP, nJ, tgt, did)));
@@ -323,10 +324,8 @@ let Joiner(skJ: skey, jP: persona, jp: peer, did: bitstring, tgt: room, hk0: pke
     get valid(=hP, =hk) [precise] in
     event JoinerWelcomed(pk(skJ), jP, tgt, r, hk, hP, nH);
     event JoinerKeeps(pk(skJ), jP, hk, hP, nH, m, g);
-    let firstKey = (if hk0 = noKey then hk else hk0) in
-    let firstRoom = (if hk0 = noKey then r else r0) in
     ( ( if tgt <> anyRoom then event JoinerInRoom(tgt, r) )
-    | ( out(again, (jp, did, tgt, firstKey, firstRoom)) )
+    | ( if RE_HELLO then if hk0 = noKey then ! out(again, (jp, did, tgt, hk, r)) )
     (* a member now: it adds every roster copy from its host's peer id that checks *)
     | ( ! in(c, (=hs, rc: bitstring, rsig: bitstring));
           let rosterCopy(mp: peer, mk: pkey, mP: persona) = rc in

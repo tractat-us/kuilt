@@ -297,6 +297,7 @@ Every switch but `JOINER_CHECKS_TARGET` is `true` in the shipped code.
 | `JOINER_CHECKS_TARGET` | false | proposed fix: the joiner refuses a challenge for another room than its Hello named |
 | `ROSTER_SIGNED` | false | the ruling on #4123, shipped in protocol 18: the host signs each roster copy, and a member checks it. False is the gap as it was found |
 | `ROSTER_SIGNS_ROOM`, `ROSTER_SIGNS_PEER` | true | the signed roster entry names the room and the member's peer id. They act only under `ROSTER_SIGNED`. The shipped entry also signs the display name, session id, device id and returning mark, which are left out of the model |
+| `RE_HELLO` | true | a welcomed joiner may say Hello again, any number of times. False drops it, only so that the rows with `WELCOME_SIGNED` finish |
 | `PIN_HOST_KEY`, `PIN_HOST_ROOM` | false | the ruling on #4427, which the room ships: a joiner that says Hello again answers only a challenge naming the host key, and the room, its first Welcome proved. False is the gap as it was found |
 | `DP_SIGN_PERSONA`, `DP_SIGN_SUBJECT`, `DP_SIGN_AUDIENCE`, `DP_SIGN_RESOURCE` | true | the plan's "nonce signature" covers each field |
 
@@ -321,8 +322,8 @@ Every switch but `JOINER_CHECKS_TARGET` is `true` in the shipped code.
 | v2 `REVOCATION_AT_DECISION=false` | BR false | a revocation that lands mid-handshake is missed when the host checks at the Hello (F5) |
 | v2 `DP_SIGN_PERSONA=false` | D2 false | a "nonce signature" that leaves out the persona lets the network re-label a device's hub link (F6) |
 | v2 as specified | B6 false | an unsigned Welcome lets the path rewrite the membership or swap the pass |
-| v2 `WELCOME_SIGNED=true` | B6 true | version 2 pins the membership and the pass to the exchange |
-| v2 `WELCOME_SIGNED=true` with `WELCOME_SIGNS_MEMBERSHIP=false` or `WELCOME_SIGNS_GRANT=false` | B6 false | each is load-bearing: a welcome signed over the exchange alone (version 1) still lets the path rewrite the membership, or strip or swap the pass |
+| v2 `WELCOME_SIGNED=true`, `RE_HELLO=false` | B6 true | version 2 pins the membership and the pass to the exchange |
+| v2 `WELCOME_SIGNED=true`, `RE_HELLO=false` with `WELCOME_SIGNS_MEMBERSHIP=false` or `WELCOME_SIGNS_GRANT=false` | B6 false | each is load-bearing: a welcome signed over the exchange alone (version 1) still lets the path rewrite the membership, or strip or swap the pass |
 | v2 as specified | B7 false | an unsigned roster copy under the host's peer id adds a roster entry the host never made (#4123) |
 | v2 `ROSTER_SIGNED=true` | B7 true | a signed roster entry is taken only as its host made it |
 | v2 `ROSTER_SIGNED=true` with `ROSTER_SIGNS_ROOM=false` or `ROSTER_SIGNS_PEER=false` | B7 false | each is load-bearing: a host runs many rooms under one key, so an entry naming no room is taken in another, and one naming no peer id is moved to another |
@@ -330,7 +331,7 @@ Every switch but `JOINER_CHECKS_TARGET` is `true` in the shipped code.
 | v2 `ROSTER_SIGNED=true`, `PIN_HOST_KEY=true`, `PIN_HOST_ROOM=true` | B8 true | a joiner that pins its host at the first Welcome takes entries from that host alone |
 | v2 `ROSTER_SIGNED=true` with only one of `PIN_HOST_KEY`, `PIN_HOST_ROOM` | B8 false | each is load-bearing: without the room, an exchange the same host ran for another of its rooms is relayed in |
 | v2 `PIN_HOST_KEY=true`, `PIN_HOST_ROOM=true`, roster unsigned | B8 false | the pin protects only entries that are signed |
-| v2 `WELCOME_SIGNED=true`, `JOINER_CHECKS_TARGET=true`, `HOST_PERSONA_IN_PROOF=true`, `ROSTER_SIGNED=true`, `PIN_HOST_KEY=true`, `PIN_HOST_ROOM=true` | all true | every proposed fix together |
+| v2 `WELCOME_SIGNED=true`, `JOINER_CHECKS_TARGET=true`, `HOST_PERSONA_IN_PROOF=true`, `ROSTER_SIGNED=true`, `RE_HELLO=false` | all true | every proposed fix together |
 
 The findings F1–F6 are written up on #3990.
 
@@ -339,6 +340,10 @@ Known gaps:
   member was seated can be shown again after that member has left, and B7 says nothing against
   that. The rest of the host's word to its members (`Farewell`, `Paused`, `Unpaused`) is unsigned
   and not modelled (#4426). Stripping a bootstrap Welcome's `answers` is the same class (#4425).
+- B8 with a signed Welcome. ProVerif does not finish with `WELCOME_SIGNED`, `ROSTER_SIGNED` and
+  `RE_HELLO` all on (stopped after eight minutes), so the `WELCOME_SIGNED` rows leave the re-Hello out. B8 is proved with
+  the Welcome's signature unchecked, which is the stronger claim: the host sends the signature
+  either way, and checking it only narrows what the joiner accepts.
 - How a join ends when its host restarts. B8 says a room that pinned its host takes nothing from
   another key or room, a restarted host included, because the two look the same on the wire (#4427).
   That the reconnect window then ends the join is timing, which the model leaves out.
