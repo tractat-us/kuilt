@@ -62,6 +62,22 @@ class TapHostLinkEndTest {
     @Test
     fun aGatedMetricHostStopsOfferingWhenItsLinkTears() = runTest { metricHostSurvivesATear(verify()) }
 
+    /** With nothing new to offer the replicator is never asked, so the timer has to notice the tear itself. */
+    @Test
+    fun anIdleHostStopsItsTimerWhenItsLinkTears() = runTest {
+        for (admission in listOf(LogTapAdmission.Open, verify())) {
+            val logs = Rig(this, InMemoryLoom().host(Pattern("idle")))
+            val logHost = logs.logHost(logExporter(), admission)
+            logs.tear()
+            logs.assertQuiet(admission) { logHost.sync() }
+
+            val metrics = Rig(this, InMemoryLoom().host(Pattern("idle")))
+            val metricHost = metrics.metricHost(metricExporter(), admission)
+            metrics.tear()
+            metrics.assertQuiet(admission) { metricHost.sync() }
+        }
+    }
+
     /**
      * The window a check of the link cannot cover: the replicator has closed, and the link does not
      * say so yet. [EndedButWoven] holds that window open.

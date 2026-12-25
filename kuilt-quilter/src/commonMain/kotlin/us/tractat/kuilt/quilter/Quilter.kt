@@ -818,6 +818,7 @@ public class Quilter<S : Quilted<S>>(
      *
      * @throws IllegalStateException if this replicator has been [close]d.
      */
+    @OptIn(QuilterInternalApi::class)
     public fun apply(patch: Patch<S>): Unit =
         check(applyIfOpen(patch)) { "Quilter($replica) is closed" }
 
