@@ -16,6 +16,9 @@ import us.tractat.kuilt.test.assertAll
 import java.io.File
 import java.io.IOException
 import java.nio.file.Path
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import kotlin.concurrent.thread
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.random.Random
 import kotlin.test.Test
@@ -198,9 +201,13 @@ class AndroidKeystoreUnfinishedPersonaKeyTest {
             val lines = child.inputStream.bufferedReader()
             val locked = generateSequence(lines::readLine).firstOrNull { it.startsWith(PROTOCOL) }
             val store = rig.open()
+            // A listing that waited would block in the file lock, where no coroutine timeout reaches it.
+            val answered = CountDownLatch(1)
+            thread(isDaemon = true) { if (!answered.await(REAL_TIME_BOUND.inWholeSeconds, TimeUnit.SECONDS)) child.destroyForcibly() }
             val listed = store.personaKeyHandles()
+            answered.countDown()
             val left = rig.markerFile(key.handle).exists()
-            child.outputStream.bufferedWriter().apply { write("go\n"); flush() }
+            if (child.isAlive) child.outputStream.bufferedWriter().apply { write("go\n"); flush() }
             val released = generateSequence(lines::readLine).firstOrNull { it.startsWith(PROTOCOL) }
             store.personaKeyHandles()
             val leftAfter = rig.markerFile(key.handle).exists()
