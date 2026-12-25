@@ -107,18 +107,20 @@ class DelegatedSeatTableTest {
         suspend fun visit(shown: Char, passes: List<Grant> = emptyList()): Grant {
             w.knock(own, shown, passes)
             assertEquals("$shown-", w.seats(), "rig: seated")
-            return w.host.passesTo(own).last().also { w.host.say(own, AdmitMessage.Goodbye) }
+            val pass = w.host.passesTo(own).last()
+            w.host.say(own, AdmitMessage.Goodbye)
+            // Passes dated apart, so the host's record is of the later one.
+            w.host.advanceKeeping(emptySet(), KEY_SEAT_HEARTBEAT.interval)
+            return pass
         }
         val adas = visit('A')
         val asItself = visit('I')
         val asked = w.asked
-        visit('A', listOf(adas))
-        val besideTheRecord = w.asked - asked
         visit('A', listOf(asItself, adas))
         assertAll(
             { assertEquals(listOf(null, w.people.getValue('A').stored.id), listOf(asItself, adas).map { it.basis?.person }, "rig: one of each") },
-            { assertEquals(0, besideTheRecord, "the host's record is of the pass it gave the agent as itself") },
-            { assertEquals(0, w.asked - asked - besideTheRecord, "both presented") },
+            { assertTrue(asItself.issuedAt > adas.issuedAt, "rig: the host's record is of the one given to the agent as itself") },
+            { assertEquals(asked, w.asked, "back unasked, on Ada's") },
         )
         w.host.room.leave()
     }
