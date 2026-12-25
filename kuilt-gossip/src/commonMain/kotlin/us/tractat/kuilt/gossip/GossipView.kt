@@ -38,8 +38,9 @@ private val logger = KotlinLogging.logger("us.tractat.kuilt.gossip.GossipView")
  * the pure [partialView] selection function.
  *
  * **Derivation.** On every roster change the view is reconciled against the
- * [topology] policy's target view — for the default [RandomKRegular], a seeded
- * random k-out sample (`k = recommendedActiveViewSize(N)`) — after a per-peer
+ * [topology] policy's target view — for the default [FullFanout], every link; for
+ * [RandomKRegular], a seeded random k-out sample
+ * (`k = recommendedActiveViewSize(N)`) — after a per-peer
  * **jitter** drawn from [jitter] so peers don't recompute in lockstep and storm
  * the overlay. The policy owns *selection* (which peers, and any randomness);
  * this manager owns *stability*: recompute is churn-minimising — healthy active
@@ -59,7 +60,7 @@ private val logger = KotlinLogging.logger("us.tractat.kuilt.gossip.GossipView")
  *
  * **Determinism (required).** All scheduling runs on the [start] scope's
  * dispatcher; all randomness draws from the injected [random] and the
- * [topology]'s own seeded RNG (the same instance, with the default policy); the
+ * [topology]'s own seeded RNG, if it has one; the
  * clock is the injected [clock]. State is confined to a single command-processing
  * coroutine (an actor over [commands]) so there are no locks and event ordering
  * is deterministic. Tests drive virtual time with `StandardTestDispatcher` +
@@ -75,11 +76,10 @@ private val logger = KotlinLogging.logger("us.tractat.kuilt.gossip.GossipView")
  *   [Swatch] here, so the per-peer detectors can subscribe without contending for
  *   the single-consumer `seam.incoming` channel (ADR-034).
  * @param random a **seeded** RNG, seeded per-peer by the caller so peers choose
- *   independently. Drives the recompute jitter; with the default [topology] the
- *   same instance also seeds neighbour selection.
+ *   independently. Drives the recompute jitter only.
  * @param clock injected time source for the per-peer detectors; never the wall clock.
  * @param topology the overlay shape — which peers fill the active view. Owns all
- *   selection randomness; defaults to a [RandomKRegular] seeded from [random].
+ *   selection randomness; defaults to [FullFanout], every link.
  */
 public class GossipView(
     private val selfId: PeerId,
@@ -91,11 +91,11 @@ public class GossipView(
     private val config: HeartbeatConfig = HeartbeatConfig(),
     private val spareCount: Int = DEFAULT_SPARE_COUNT,
     private val jitter: ClosedRange<Duration> = DEFAULT_JITTER,
-    private val topology: TopologyPolicy = RandomKRegular(random),
+    private val topology: TopologyPolicy = FullFanout,
 ) {
     private val _active = MutableStateFlow<Set<PeerId>>(emptySet())
 
-    /** The ~k active neighbours this peer gossips deltas with and GCs against. */
+    /** The active neighbours this peer gossips deltas with and GCs against. */
     public val active: StateFlow<Set<PeerId>> = _active.asStateFlow()
 
     private val _spares = MutableStateFlow<List<PeerId>>(emptyList())

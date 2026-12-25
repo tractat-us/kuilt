@@ -104,7 +104,8 @@ public class GossipMesh internal constructor(
  * through [GossipSeam]'s relay.
  *
  * [topology] makes each device's [TopologyPolicy] from that device's own seeded random; the default
- * is [GossipSeam]'s own, [RandomKRegular]. Pass `{ FullFanout }` to relay to every link ([FullFanout]).
+ * is [GossipSeam]'s own, [FullFanout], which relays to every link. Pass `{ RandomKRegular(it) }` to
+ * sample instead ([RandomKRegular]), which on a partial mesh can leave a device with no relay.
  *
  * Every handshake runs concurrently, because each end of a link waits on the other's preamble. A
  * device with no links starts as an empty, woven peer mesh, ready for [GossipMesh.link].
@@ -116,7 +117,7 @@ public class GossipMesh internal constructor(
 public suspend fun CoroutineScope.inMemoryGossipMeshOf(
     shape: MeshShape,
     random: Random = Random(0L),
-    topology: (Random) -> TopologyPolicy = { RandomKRegular(it) },
+    topology: (Random) -> TopologyPolicy = { FullFanout },
 ): GossipMesh {
     val dispatcher = requireNotNull(currentCoroutineContext()[ContinuationInterceptor]) {
         "weave/handshake: no dispatcher (ContinuationInterceptor) in coroutine context"
