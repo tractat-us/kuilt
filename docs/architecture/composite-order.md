@@ -7,8 +7,8 @@ message. This page says how messages are numbered, and when the far end stops wa
 
 The seam that joins the paths is `CompositeSeam`, in `:kuilt-core`. Each path is a *ply*.
 
-> **Status.** [§ Future](#future) is a proposal and is not ruled. The questions are in [§ Open](#open).
-> `CompositeSequenceTest` is red on `main`'s code, one test for each fault below.
+> **Status.** The design under [§ Future](#future) is ruled (2026-12-25, #4518), and not built. What is left to
+> settle is in [§ Open](#open). `CompositeSequenceTest` is red on `main`'s code, one test for each fault below.
 
 ## Invariants
 
@@ -51,7 +51,7 @@ it. It is the first two rows that need the two kinds ordered together. **So the 
 
 ## Future
 
-### A count for each recipient (proposed; #4518)
+### A count for each recipient (#4518)
 
 User docs, once built: `Writerside/topics/multipath.md`.
 
@@ -96,6 +96,16 @@ is one transmission per peer on a ply that could have sent it once for all. A fr
 alone, sent before the other was attached, holds later ones until that ply delivers it or is cut. That is the
 price of order. For a mesh ply it is at most 10 s.
 
+**A ply that relays.** `GossipSeam` passes a broadcast on from device to device, but lists only its direct links,
+and its `sendTo` never relays. On three devices in a line, today, a composite's broadcast reaches the far
+device, though neither end lists the other, and a `sendTo` between them throws (`CompositeOverRelayTest`). A count for
+each recipient sends only to peers it lists, so the far device would hear nothing (run, for option 4 below).
+Nothing in the tree puts a composite over a relay.
+So the composite is to refuse it plainly: a `Hello` from a device that the ply does not list goes to `onPlyFailure`, once
+the ply's own list has had time to catch up, and the docs say that a composite's plies must reach their peers
+directly. Relay belongs above: a `GossipSeam` over a composite needs only the composite's direct peers. On a full
+mesh a `GossipSeam` ply still works, except under `RelayPolicy.NewestPerAuthor`, whose `sendTo` always throws.
+
 **What it still loses.** A frame on a link the sender has cut, if the receiver first hears of that link only
 afterwards. It could not know to wait. And whatever is missing when 16 later frames are held.
 
@@ -109,8 +119,8 @@ afterwards. It could not know to wait. And whatever is missing when 16 later fra
 | **4. A count for each recipient, in today's frames** | kept | fixed for a running room | none | as today | fine | **a ply attached late, or a device returning under its old id, still loses frames** |
 | **5. A count for each recipient, with runs and plies** | kept | only *What it still loses* | 17, for 13 and the id | 1 stream per link | fine | fixed |
 
-**5 is the pick. 4 is the fallback**, if the wire must not change: old and new builds can mix, and it should mend
-five of the seven red tests (reasoned, not run).
+**5 is ruled.** Option 4 was built and run in a throwaway branch before that. It mended five of the seven red tests, in 29
+added lines and 25 removed. The ply attached late and the returning device stayed red.
 
 ### What was checked
 
@@ -124,16 +134,23 @@ runs, and a hostile sender. No production code exists.
 
 ## Settled — don't reopen
 
-Nothing yet. The options not chosen go here once this is ruled.
+All ruled 2026-12-25, on #4518.
+
+- **`sendTo` and `broadcast` to one peer stay in order.** Rejected: option 1, two unrelated counts. `:kuilt-session`
+  would lose a leaving member's last messages.
+- **Each `sendTo` goes on every ply.** Rejected: one ply. A slow path would hold up everything after the frame, and a
+  dying one would lose it.
+- **Option 5, a count for each recipient, with runs and plies.** Rejected:
+  - option 2, a broadcast that names each peer's last direct number: about 45 bytes a peer more on each broadcast;
+  - option 3, telling the others to skip: an extra frame to every other peer for each `sendTo`;
+  - option 4, today's frames: a ply attached late and a returning device still lose frames.
 
 ## Open
 
-All on #4518, each with the pick.
+All on #4518, each with the pick. None was ruled by name.
 
-1. **Keep `sendTo` and `broadcast` in order together?** Yes. Two callers lose messages without it.
-2. **Send each `sendTo` on every ply?** Yes. It doubles those bytes on two plies. On one ply, a slow path holds
-   up everything after it, and a dying one loses the frame.
-3. **Change the wire, in the same release as protocol 20?** Yes. Otherwise option 4.
-4. **Drop the sender id from each data frame?** Yes. It is smaller, and nobody can write another's id into a frame.
-   It rules out one composite relaying another's frames, which nothing does.
-5. **Accept what it still loses?** Yes. Closing it needs the receiver to answer before a ply is used.
+1. **Ship the new frames in the same release as protocol 20?** Yes. That release already makes a room upgrade together.
+2. **Leave the sender id out of each data frame?** Yes, as laid out above. It is smaller, and nobody can write another's
+   id into a frame. It rules out one composite relaying another's frames, which nothing does.
+3. **Refuse a ply that relays?** Yes. A composite then reaches exactly the peers it lists.
+4. **Accept what it still loses?** Yes. Closing it needs the receiver to answer before a ply is used.
