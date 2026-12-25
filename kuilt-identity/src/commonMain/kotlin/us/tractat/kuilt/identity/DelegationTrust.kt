@@ -196,20 +196,56 @@ public class DelegationTrust internal constructor(
         agentStatements: Collection<PersonaStatement>,
         scopes: Set<DelegatedScope>,
         now: Long,
+    ): DelegationVerdict = verdictAgainst(
+        personas.personOf(delegation.issuer.persona),
+        personas.graph(delegation.subject.persona),
+        delegation, presenter, personStatements, agentStatements, scopes, now,
+    )
+
+    /**
+     * [verify], with what the verdict was read from kept beside it, so a caller that decides later,
+     * under a lock of its own where no signature can be checked, can ask whether the verdict still
+     * stands ([DelegationJudgement.stands]) and judge again when it does not. A room decides a joiner
+     * this way.
+     */
+    @IdentityInternalApi
+    public suspend fun judge(
+        delegation: Delegation,
+        presenter: GrantPresenter,
+        personStatements: Collection<PersonaStatement>,
+        agentStatements: Collection<PersonaStatement>,
+        scopes: Set<DelegatedScope>,
+        now: Long,
+    ): DelegationJudgement {
+        val person = personas.personOf(delegation.issuer.persona)
+        val agent = personas.graph(delegation.subject.persona)
+        val verdict = verdictAgainst(person, agent, delegation, presenter, personStatements, agentStatements, scopes, now)
+        return DelegationJudgement(verdict, delegation, personas, person, agent)
+    }
+
+    /** [verify], against [cached] and [cachedAgent], what [personas] held of the person and the agent when it was read. */
+    private suspend fun verdictAgainst(
+        cached: CachedPerson,
+        cachedAgent: PersonaGraph?,
+        delegation: Delegation,
+        presenter: GrantPresenter,
+        personStatements: Collection<PersonaStatement>,
+        agentStatements: Collection<PersonaStatement>,
+        scopes: Set<DelegatedScope>,
+        now: Long,
     ): DelegationVerdict {
         // Before any signature is checked: past the budget, the merges below would cost what the presenter chose.
         if (isTooLarge(personStatements, budgetBytes) || isTooLarge(agentStatements, budgetBytes)) return DelegationVerdict.TooLarge
         if (delegation.parentHash() != null) return DelegationVerdict.Redelegated
         val person = delegation.issuer.persona
-        // One read of the person: verdicts 6 and 7 must come from the same state, or a hear landing
-        // between two reads could pair an old cutoff with a new heard flag.
-        val cached = personas.personOf(person)
+        // [cached] is one read of the person: verdicts 6 and 7 must come from the same state, or a hear
+        // landing between two reads could pair an old cutoff with a new heard flag.
         val personGraph = judged(cached.graph, person, personStatements)
         return when {
             personGraph?.isRetired == true -> DelegationVerdict.Retired
             personGraph?.isValid(delegation.issuer.signer) != true -> DelegationVerdict.SignerNotValid
             !delegation.isSignedByIssuer(scheme) -> DelegationVerdict.BadSignature
-            !presentsAsAgent(delegation.subject.persona, presenter, agentStatements) -> DelegationVerdict.WrongSubject
+            !presentsAsAgent(delegation.subject.persona, cachedAgent, presenter, agentStatements) -> DelegationVerdict.WrongSubject
             delegation.isRevokedBy(cached.heard?.cutoffs?.get(delegation.subject.persona)) -> DelegationVerdict.Revoked
             delegation.isLongLived && cached.heard?.isHeard != true -> DelegationVerdict.Unrevocable
             isPostDated(delegation.issuedAt, now) -> DelegationVerdict.NotYetValid
@@ -236,17 +272,50 @@ public class DelegationTrust internal constructor(
 
     /**
      * Whether [presenter] presents as [agent] with a key [valid][PersonaGraph.isValid] now in [agent]'s
-     * judged graph.
+     * judged graph, which starts from [cached].
      */
-    private suspend fun presentsAsAgent(agent: PersonaId, presenter: GrantPresenter, presented: Collection<PersonaStatement>): Boolean =
+    private suspend fun presentsAsAgent(agent: PersonaId, cached: PersonaGraph?, presenter: GrantPresenter, presented: Collection<PersonaStatement>): Boolean =
         presenter is GrantPresenter.PersonaKey &&
             presenter.persona == agent &&
-            judged(personas.graph(agent), agent, presented)?.isValid(presenter.key) == true
+            judged(cached, agent, presented)?.isValid(presenter.key) == true
 
     /** Whether [cutoff], the one heard for this delegation's person and agent, voids it: issued before it. */
     private fun Delegation.isRevokedBy(cutoff: Long?): Boolean = cutoff != null && issuedAt < cutoff
+}
 
-    private fun Delegation.isExpiredAt(now: Long): Boolean = notAfter != Grant.NO_EXPIRY && now >= notAfter
+/** Whether [now] is at or past this delegation's end. */
+private fun Delegation.isExpiredAt(now: Long): Boolean = notAfter != Grant.NO_EXPIRY && now >= notAfter
+
+/**
+ * A [verdict] on [delegation], and what the verifier's cache held when [DelegationTrust.judge] read it.
+ *
+ * Judging checks signatures, so a caller that decides under a lock judges first and decides after. In
+ * between, a revocation can reach the cache or the delegation can run out. [stands] is the check for
+ * under the lock: it reads memory, never suspends, and checks no signature.
+ */
+@IdentityInternalApi
+public class DelegationJudgement internal constructor(
+    /** What [DelegationTrust.verify] would have answered. */
+    public val verdict: DelegationVerdict,
+    /** The delegation judged. */
+    public val delegation: Delegation,
+    private val personas: PersonaCache,
+    private val person: CachedPerson,
+    private val agent: PersonaGraph?,
+) {
+    /**
+     * Whether nothing [verdict] was read from has changed by [now], in epoch milliseconds: the cache
+     * holds the same entry for the person and for the agent, and has heard the same of the person, and
+     * a [DelegationVerdict.Valid] delegation has not run out. `false` means judge again, not that the
+     * delegation is bad.
+     */
+    public fun stands(now: Long): Boolean {
+        val held = personas.personOf(delegation.issuer.persona)
+        return held.graph === person.graph &&
+            held.heard == person.heard &&
+            personas.graph(delegation.subject.persona) === agent &&
+            (verdict !is DelegationVerdict.Valid || !delegation.isExpiredAt(now))
+    }
 }
 
 /**
