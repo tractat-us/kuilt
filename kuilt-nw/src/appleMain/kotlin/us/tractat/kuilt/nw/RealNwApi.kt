@@ -698,7 +698,13 @@ internal class RealNwApi(
         var receiveStoppedForRecovery: Boolean = false,
         var failedEscalation: Boolean = false,
         var failReason: String? = null,
-    )
+    ) {
+        /** Handed to `nw_connection_send`, and neither taken nor refused yet. */
+        val sends = mutableSetOf<NwSendInFlight>()
+
+        /** Take every send in flight out, for the caller to fail OUTSIDE [lock]: resuming a sender can run its code. */
+        fun takeSends(): List<NwSendInFlight> = sends.toList().also { sends.clear() }
+    }
 
     /** The action a transient receive error resolves to (decided under [lock], acted on outside it). */
     private enum class TransientAction { Gone, StopUntilRecovery, Escalate, Retry }
@@ -728,7 +734,7 @@ internal class RealNwApi(
     internal fun liveConnectionCount(): Int = lock.withLock { connections.size }
 
     /** Test-only: how many sends Network.framework has been given and has not yet taken or refused. */
-    internal fun sendsInFlight(): Int = 0
+    internal fun sendsInFlight(): Int = lock.withLock { connections.values.sumOf { it.sends.size } }
 
     /**
      * Test-only: register an INERT connection entry ([endpoint], `wasReady=false`) and return its id.
@@ -909,7 +915,7 @@ internal class RealNwApi(
             current to abandonedLocked()
         }
         doomed?.let { nw_listener_cancel(it) }
-        abandoned.forEach { nw_connection_cancel(it) }
+        abandoned.forEach { it.hangUp() }
     }
 
     /**
@@ -919,12 +925,26 @@ internal class RealNwApi(
      * cannot name a dial that has not opened, or a link that opened too late for it to hear of (#4367). The
      * bridge's dylib runs this same code, so the JVM is covered by it too.
      */
-    private fun abandonedLocked(): List<nw_connection_t> {
+    private fun abandonedLocked(): List<HangUp> {
         if (listening || browsing) return emptyList()
         return connections.map { (id, entry) ->
             log.debug { "nw.api.abandoned id=${id.value} opened=${entry.wasReady} (neither listening nor browsing) → cancel" }
             entry.closing = true
-            entry.connection
+            HangUp(entry.connection, entry.takeSends())
+        }
+    }
+
+    /**
+     * A connection this side has decided to close, and the sends that were waiting on it. Taken under [lock], and
+     * run outside it.
+     *
+     * The sends are failed here and not left to Network.framework, which fails them in its own time: a cancel is
+     * graceful, and the peer they are waiting on may be one that reads nothing.
+     */
+    private class HangUp(private val connection: nw_connection_t, private val sends: List<NwSendInFlight>) {
+        fun hangUp() {
+            nw_connection_cancel(connection)
+            sends.forEach { it.failed("closed during a send") }
         }
     }
 
@@ -1158,7 +1178,7 @@ internal class RealNwApi(
             browser.also { browser = null } to abandonedLocked()
         }
         doomed?.let { nw_browser_cancel(it) }
-        abandoned.forEach { nw_connection_cancel(it) }
+        abandoned.forEach { it.hangUp() }
     }
 
     override suspend fun connect(endpoint: NwEndpoint) {
@@ -1180,39 +1200,46 @@ internal class RealNwApi(
         // Mark our intent (graceful close), take the ref OUT under the lock, then cancel OUTSIDE it.
         // The ref is dropped by the resulting `cancelled` state handler (cancel-first-then-drop):
         // the entry lives until cancel lands so its `closing` flag maps the close to reason=null.
-        val connection = lock.withLock {
+        val hangUp = lock.withLock {
             val entry = connections[connectionId] ?: return
             entry.closing = true
-            entry.connection
+            HangUp(entry.connection, entry.takeSends())
         }
         log.debug { "nw.api.disconnect id=${connectionId.value} (local graceful cancel)" }
-        nw_connection_cancel(connection)
+        hangUp.hangUp()
     }
 
     // ── data ─────────────────────────────────────────────────────────────────
 
     /**
-     * Hand [bytes] to the transport on [connectionId]. **Two failures, two different routes** (#2455).
+     * Give [bytes] to Network.framework on [connectionId], and wait until it has taken them (#4368).
      *
-     * **Synchronous — an unknown or already-closed [connectionId] THROWS** [NwSendFailedException]. Nothing
-     * was handed to the transport and this binding knows it before doing anything, so it is reported to the
-     * caller, which is `NwSeam`'s cue to [connectionClosed]-independently evict the connection. This used to
-     * log at debug and `return`, and that silence is the whole of #2455: the seam's `removeByConn`-on-throw
-     * branch was unreachable against the real fabric, so a frame written onto a connection the remote had
-     * already destroyed vanished with no warn, no error, no metric and no retry — and "no send error in the
-     * log" was therefore evidence of nothing.
+     * "Taken" is `nw_connection_send`'s completion. Toward a peer that has stopped reading it stops coming once
+     * the buffers between the two are full, which was 832 KiB on loopback, and it comes again when the peer reads.
+     * Before this method waited, Network.framework accumulated everything it was given, without limit.
      *
-     * **Asynchronous — the completion's error does NOT come back here.** `nw_connection_send` returns
-     * immediately and reports the transport's verdict later, on the queue, to a caller that is long gone; a
-     * throw at that point would have nobody to catch it. [onSendCompletionError] instead escalates it into
-     * the SAME authoritative teardown path a terminal receive error takes ([escalateClose] → `cancelled` →
-     * [closeConnection] → [connectionClosed] + [connectionStates] `Closed`), which is the route `NwSeam`
-     * already reconciles. So the async failure becomes loud and acted upon without this method ever
-     * pretending to be an acknowledgement: a `send` that returns has **handed off**, not delivered, exactly
-     * as [NwApi.send] says.
+     * It throws [NwSendFailedException] if [connectionId] is unknown, closed or closing (#2455), if the completion
+     * reports an error, or if the connection closes first, at either end. An error also closes the connection, by
+     * [onSendCompletionError].
+     *
+     * Cancelling the caller stops the wait and nothing else: Network.framework has the bytes and may deliver them.
      */
-    override suspend fun send(connectionId: NwConnectionId, bytes: ByteArray) {
-        val connection = lock.withLock { connections[connectionId]?.connection }
+    override suspend fun send(connectionId: NwConnectionId, bytes: ByteArray) = startSend(connectionId, bytes).await()
+
+    /**
+     * The first half of [send], which does not wait. The bytes take their place in the order of sends before this
+     * returns. Apart from [send] so that the bridge can hand them over on the JVM's thread and wait on none.
+     *
+     * @throws NwSendFailedException if [connectionId] is unknown, closed or closing.
+     */
+    internal fun startSend(connectionId: NwConnectionId, bytes: ByteArray): NwSendInFlight {
+        val sending = NwSendInFlight(connectionId)
+        val connection = lock.withLock {
+            connections[connectionId]?.takeUnless { it.closing || it.failedEscalation }?.let {
+                it.sends += sending
+                it.connection
+            }
+        }
         if (connection == null) {
             // INFO, not debug: this is a LOST FRAME, and on a device capture only INFO+ survives. Carries the
             // byte count so a two-sided ledger (the #2425 analysis) can see which write went nowhere.
@@ -1222,20 +1249,21 @@ internal class RealNwApi(
             )
         }
         // Read the size before arming: the completion block outlives this frame, and capturing the count
-        // rather than the array keeps a failed send from pinning the payload until the queue drains.
+        // rather than the array keeps a held send from pinning the payload until the queue drains.
         val byteCount = bytes.size
         // Explicit content context — the NW_CONNECTION_*_CONTEXT constants mis-bridge under K/N.
         val context = nw_content_context_create("kuilt")
         nw_connection_send(connection, toDispatchData(bytes), context, true) { error ->
-            if (error != null) {
-                onSendCompletionError(
-                    connectionId,
-                    nw_error_get_error_domain(error).toInt(),
-                    nw_error_get_error_code(error),
-                    byteCount,
-                )
+            lock.withLock { connections[connectionId]?.sends?.remove(sending) }
+            if (error == null) {
+                sending.taken()
+            } else {
+                val code = nw_error_get_error_code(error)
+                onSendCompletionError(connectionId, nw_error_get_error_domain(error).toInt(), code, byteCount)
+                sending.failed("send error $code")
             }
         }
+        return sending
     }
 
     /**
@@ -1428,11 +1456,12 @@ internal class RealNwApi(
      * null); a `failed`, or a `cancelled` we did not initiate, carries a non-null reason.
      */
     private fun closeConnection(id: NwConnectionId, failed: Boolean) {
-        val entry = lock.withLock { connections.remove(id) }
-        if (entry == null) {
+        val removed = lock.withLock { connections.remove(id)?.let { it to it.takeSends() } }
+        if (removed == null) {
             log.debug { "nw.api.close id=${id.value} already-dropped (idempotent)" }
             return // already dropped — idempotent
         }
+        val (entry, sends) = removed
         val reason = when {
             entry.failedEscalation -> entry.failReason ?: "receive error (terminal)" // #1479 escalation
             failed -> "connection failed"
@@ -1446,6 +1475,8 @@ internal class RealNwApi(
         markClosed(id, reason)
         log.info { "nw.api.close id=${id.value} failed=$failed closing=${entry.closing} → mark closed STATE + emit connectionClosed(reason=${reason ?: "null/graceful"})" }
         _connectionClosed.tryEmit(NwConnectionClosed(id, reason))
+        // Last, so that a sender this resumes finds the close already published.
+        sends.forEach { it.failed("closed during a send") }
     }
 
     /**
@@ -1634,16 +1665,16 @@ internal class RealNwApi(
      * and turn the contractual `reason = null` graceful close into a spurious `failed` one (#1479 review).
      */
     private fun escalateClose(id: NwConnectionId, reason: String) {
-        val connection = lock.withLock {
+        val hangUp = lock.withLock {
             val entry = connections[id] ?: return
             if (entry.closing) return // already gracefully cancelling — never escalate/clobber the reason
             if (entry.failedEscalation) return // already escalating — idempotent
             entry.failedEscalation = true
             entry.failReason = reason
-            entry.connection
+            HangUp(entry.connection, entry.takeSends())
         }
         log.info { "nw.api.escalate-close id=${id.value} reason=$reason → cancel (cancelled handler maps → closeConnection failed=true)" }
-        nw_connection_cancel(connection)
+        hangUp.hangUp()
     }
 
     private fun onBrowseResult(result: nw_browse_result_t) {
@@ -1756,9 +1787,13 @@ internal class RealNwApi(
     // ── dispatch_data <-> ByteArray (lifted verbatim from the spike) ────────────
 
     private fun toDispatchData(bytes: ByteArray): dispatch_data_t =
-        bytes.usePinned { pinned ->
-            // null destructor => NW copies the bytes, so the pinned buffer need not outlive the call.
-            dispatch_data_create(pinned.addressOf(0), bytes.size.convert(), null, null)
+        if (bytes.isEmpty()) {
+            dispatch_data_create(null, 0.convert(), null, null) // an empty array has no element to point at
+        } else {
+            bytes.usePinned { pinned ->
+                // null destructor => NW copies the bytes, so the pinned buffer need not outlive the call.
+                dispatch_data_create(pinned.addressOf(0), bytes.size.convert(), null, null)
+            }
         }
 
     /**
