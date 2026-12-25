@@ -19,6 +19,7 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.long
 import kotlinx.serialization.json.put
 import platform.Security.errSecDuplicateItem
+import platform.Security.errSecInteractionNotAllowed
 import platform.Security.errSecItemNotFound
 import platform.Security.errSecSuccess
 import kotlin.coroutines.cancellation.CancellationException
@@ -47,7 +48,13 @@ import kotlin.io.encoding.Base64
  *
  * A Keychain that cannot answer (before the first unlock after a restart, or without the entitlement)
  * throws from every member, listing included, and is never read as one holding no keys: a caller that
- * took an empty listing at its word would mint a second persona over keys it could not see.
+ * took an empty listing at its word would mint a second persona over keys it could not see. A listing
+ * that fails is [PersonaKeyStoreUnavailableException], since it says nothing about any one key. So is a call
+ * for one item that answers `errSecInteractionNotAllowed`, the locked Keychain's answer: every item here
+ * has the one accessibility class, so a Keychain that refuses one for being locked refuses them all.
+ * [PersonaStore.open] reads its keys before it lists them, and a phone unlocked in between would
+ * otherwise open with every persona hidden. Any other failure of one item is that item's
+ * [IllegalStateException]. There is no lock file to fail.
  *
  * [PersonaDeviceKey.signNext] and [forgetPersonaKey] hold the handle's mutex, one per service and handle
  * for the life of the process, shared by every store over the service. So two stores in one process on
@@ -94,7 +101,9 @@ internal class KeychainPersonaKeys(
      * give, and its sealing half agrees a secret with its own public half.
      *
      * @throws IllegalStateException when the item is there and fails either test, is not a persona key
-     *   record, or cannot be read for any reason but its absence. The item is left as it is.
+     *   record, or cannot be read for any reason but its absence or a locked Keychain. The item is left
+     *   as it is.
+     * @throws PersonaKeyStoreUnavailableException when the Keychain is locked.
      */
     override suspend fun personaKey(handle: PersonaKeyHandle): PersonaDeviceKey? {
         val bytes = readItem(handle) ?: return null
@@ -121,14 +130,14 @@ internal class KeychainPersonaKeys(
      * Every handle with an item in the service. The device key's item (account `device-key`) is not a
      * handle and is not listed.
      *
-     * @throws IllegalStateException when the Keychain cannot list the service now.
+     * @throws PersonaKeyStoreUnavailableException when the Keychain cannot list the service now.
      */
     override suspend fun personaKeyHandles(): List<PersonaKeyHandle> {
         val listed = keychain.accounts(service)
         return when (listed.status) {
             errSecSuccess -> listed.accounts.filter { HANDLE.matches(it) }.map(::PersonaKeyHandle)
             errSecItemNotFound -> emptyList()
-            else -> throw IllegalStateException(
+            else -> throw PersonaKeyStoreUnavailableException(
                 "kuilt-identity: the Keychain cannot list the persona keys for service \"$service\" now, so none " +
                     "are answered (OSStatus ${listed.status})",
             )
@@ -255,8 +264,11 @@ internal class KeychainPersonaKeys(
 
     private fun forgotten(handle: PersonaKeyHandle) = IllegalStateException("kuilt-identity: persona key $handle has been forgotten")
 
-    private fun keychainFailed(handle: PersonaKeyHandle, what: String, status: Int) =
-        IllegalStateException("kuilt-identity: the Keychain item for persona key $handle in service \"$service\" $what (OSStatus $status)")
+    /** What a call for [handle]'s item that answered [status] throws: the store's failure when the Keychain is locked, else the item's. */
+    private fun keychainFailed(handle: PersonaKeyHandle, what: String, status: Int): RuntimeException {
+        val message = "kuilt-identity: the Keychain item for persona key $handle in service \"$service\" $what (OSStatus $status)"
+        return if (status == errSecInteractionNotAllowed) PersonaKeyStoreUnavailableException(message) else IllegalStateException(message)
+    }
 
     private suspend fun <T> exclusivelyFor(handle: PersonaKeyHandle, block: suspend () -> T): T =
         mutexFor(service, handle).withLock { block() }

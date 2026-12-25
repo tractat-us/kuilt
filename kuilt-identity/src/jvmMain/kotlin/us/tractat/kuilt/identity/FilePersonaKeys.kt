@@ -22,7 +22,6 @@ import java.nio.ByteBuffer
 import java.nio.channels.FileChannel
 import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
-import java.nio.file.NoSuchFileException
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption.ATOMIC_MOVE
 import java.nio.file.StandardCopyOption.REPLACE_EXISTING
@@ -69,6 +68,9 @@ internal class FilePersonaKeys(
 ) : PersonaKeyRecords {
     private val directory: Path = directory.toAbsolutePath()
 
+    /** Tells a failure of the directory from a failure of one file in it. */
+    private val keyDirectory = KeyDirectory(this.directory)
+
     /** Keys [HANDLE_MUTEXES], so two stores over one directory by two spellings share a mutex. */
     private val realDirectory: Path = this.directory.toRealPath()
 
@@ -104,10 +106,12 @@ internal class FilePersonaKeys(
      *   record, or when it cannot be read for any reason but its absence, with the [IOException] as its
      *   cause. The file is left as it is: a persona key cannot be replaced the way a device key can,
      *   since a new key is not the persona's.
+     * @throws PersonaKeyStoreUnavailableException when the directory is what cannot be read
+     *   ([KeyDirectory.readIfThere]).
      */
     override suspend fun personaKey(handle: PersonaKeyHandle): PersonaDeviceKey? {
         val file = keyFile(handle)
-        val bytes = readIfThere(file) ?: return null
+        val bytes = readIfThere(handle) ?: return null
         try {
             val record = decodeOrRefuse(file, bytes)
             val signingJwk = record.signing.toString().encodeToByteArray()
@@ -128,9 +132,9 @@ internal class FilePersonaKeys(
     }
 
     override suspend fun personaKeyHandles(): List<PersonaKeyHandle> =
-        Files.newDirectoryStream(directory, "$PREFIX*$SUFFIX").use { files ->
-            files.mapNotNull { HANDLE_FILE.matchEntire(it.fileName.toString())?.groupValues?.get(1) }
-        }.sorted().map(::PersonaKeyHandle)
+        keyDirectory.names("$PREFIX*$SUFFIX")
+            .mapNotNull { HANDLE_FILE.matchEntire(it)?.groupValues?.get(1) }
+            .sorted().map(::PersonaKeyHandle)
 
     /**
      * Deletes, under the handle's lock, any temporary file a crash left for it and then its key file,
@@ -149,9 +153,9 @@ internal class FilePersonaKeys(
      * directory once. A listing that fails throws. The lock files stay, as [forgetPersonaKey] leaves them.
      */
     override suspend fun forgetEveryPersonaKey(keep: Set<PersonaKeyHandle>) {
-        val handles = Files.newDirectoryStream(directory, "$PREFIX*").use { files ->
-            files.mapNotNull { ANY_HANDLE_FILE.matchEntire(it.fileName.toString())?.groupValues?.get(1) }
-        }.toSortedSet().map(::PersonaKeyHandle).filter { it !in keep }
+        val handles = keyDirectory.names("$PREFIX*")
+            .mapNotNull { ANY_HANDLE_FILE.matchEntire(it)?.groupValues?.get(1) }
+            .toSortedSet().map(::PersonaKeyHandle).filter { it !in keep }
         handles.forEach { handle ->
             exclusively(handle) {
                 deleteLeftovers(handle)
@@ -218,7 +222,7 @@ internal class FilePersonaKeys(
      */
     private fun readRecord(handle: PersonaKeyHandle): PersonaKeyRecord? {
         val file = keyFile(handle)
-        val bytes = readIfThere(file) ?: return null
+        val bytes = readIfThere(handle) ?: return null
         return try {
             decodeOrRefuse(file, bytes)
         } finally {
@@ -234,13 +238,16 @@ internal class FilePersonaKeys(
      *
      * Releasing the lock and closing its channel never throw: by then [block] has done its work or
      * thrown its own failure, and either is what the caller must see. A failure there is logged.
+     *
+     * @throws PersonaKeyStoreUnavailableException when the lock file cannot be opened or locked, with
+     *   [block] not run.
      */
     private suspend fun <T> exclusively(handle: PersonaKeyHandle, block: suspend () -> T): T {
         val lockFile = realDirectory.resolve("$PREFIX${handle.value}$LOCK_SUFFIX")
         return HANDLE_MUTEXES.computeIfAbsent(lockFile) { Mutex() }.withLock {
-            val channel = FileChannel.open(lockFile, setOf(CREATE, WRITE), *ownerOnly())
+            val channel = takingLock(handle) { FileChannel.open(lockFile, setOf(CREATE, WRITE), *ownerOnly()) }
             try {
-                val lock = channel.lock()
+                val lock = takingLock(handle) { channel.lock() }
                 try {
                     block()
                 } finally {
@@ -258,6 +265,7 @@ internal class FilePersonaKeys(
      * temporary file for it is live.
      *
      * @throws IOException only when the rename has not happened, so the old file is what is kept.
+     * @throws PersonaKeyStoreUnavailableException when the directory cannot be listed, before anything is written.
      */
     private fun commit(handle: PersonaKeyHandle, record: PersonaKeyRecord) {
         deleteLeftovers(handle)
@@ -292,9 +300,7 @@ internal class FilePersonaKeys(
     }
 
     private fun deleteLeftovers(handle: PersonaKeyHandle) {
-        Files.newDirectoryStream(directory, "${keyFile(handle).fileName}.*$TEMP_SUFFIX").use { leftovers ->
-            leftovers.forEach(Files::deleteIfExists)
-        }
+        keyDirectory.names("${keyFile(handle).fileName}.*$TEMP_SUFFIX").forEach { Files.deleteIfExists(directory.resolve(it)) }
     }
 
     private fun forceDirectory() {
@@ -309,6 +315,8 @@ internal class FilePersonaKeys(
             logger.warn { "kuilt-identity: could not $what (${e::class.simpleName}); the persona key change it follows stands" }
         }
     }
+
+    private fun readIfThere(handle: PersonaKeyHandle): ByteArray? = keyDirectory.readIfThere(keyFile(handle), "persona key $handle")
 
     private fun keyFile(handle: PersonaKeyHandle): Path = directory.resolve("$PREFIX${handle.value}$SUFFIX")
 
@@ -450,21 +458,6 @@ private suspend fun readSealingKey(jwk: JsonObject): PersonaSealingKey? {
     val throughD = providerCall(::sealingFailed) { privateKey.sharedSecretGenerator().generateSharedSecretToByteArray(probe.publicKey) }
     val throughPoint = providerCall(::sealingFailed) { probe.privateKey.sharedSecretGenerator().generateSharedSecretToByteArray(publicKey) }
     return if (throughD.contentEquals(throughPoint)) PersonaSealingKey(point) else null
-}
-
-/**
- * Every byte of [file], or `null` when there is no file. A file that is there and cannot be read, for
- * its owner or mode, a bad block, or a directory in its place, is the interface's
- * [IllegalStateException] carrying the [IOException]: `IOException` is not what [PersonaKeyStore.personaKey]
- * promises, and a persona store that catches the promised type to hide one persona would let it stop
- * every persona opening instead.
- */
-private fun readIfThere(file: Path): ByteArray? = try {
-    Files.readAllBytes(file)
-} catch (_: NoSuchFileException) {
-    null
-} catch (e: IOException) {
-    throw IllegalStateException("kuilt-identity: the persona key in $file cannot be read (${e::class.simpleName}); it is left as it is", e)
 }
 
 /** [record] read from [file], or a throw that names the file and leaves it alone. */

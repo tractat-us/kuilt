@@ -104,6 +104,12 @@ private val logger = KotlinLogging.logger("us.tractat.kuilt.identity.AndroidKeys
  * new key would not be the persona's; there is no waiting out an hour either, and no rule that turns on
  * the Android version.
  *
+ * A failure of the store rather than of one key throws [PersonaKeyStoreUnavailableException], with the
+ * `IOException` as its cause: a handle's lock file that cannot be opened or locked (storage remounted
+ * read-only, a wrong owner), or a directory that cannot be listed or searched. [personaKey] takes the
+ * lock, so it throws it too. A Keystore that will not answer for a key is still that key's
+ * [IllegalStateException].
+ *
  * Every persona key call holds its handle's lock, as the device key's calls hold theirs: a mutex per
  * handle shared by every store in this process, then a file lock on `persona-<handle>.lock` across
  * processes. Two stores, or two processes of one app, signing for one key take turns, and each signs
