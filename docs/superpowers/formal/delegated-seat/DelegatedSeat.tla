@@ -146,6 +146,13 @@ AffirmTags(seatBasis, st) ==
                  [] rstate[seatBasis] = "lostSeated" -> {"SeatedThoughToldSeated"}
                  [] OTHER -> {})
 
+\* The agent is let back in unasked on a pass given on another basis than the one it shows: beside
+\* another person's delegation or other scopes, or as itself once the delegation is gone.
+PassTags(pass, st) ==
+    IF pass = st THEN {}
+    ELSE IF st = NONE THEN {"PassOutlivedItsDelegation"}
+    ELSE {"PassCarriedToAnotherBasis"}
+
 \* An exchange that proved the key has ended showing st. A seat that names a person on another
 \* basis is a stale name: under the claimed id, partitioned under another, or connected under another.
 StaleTags(i, st, seats) ==
@@ -158,6 +165,14 @@ End(i, st, seats, more) ==
     /\ seat' = seats
     /\ ex' = [ex EXCEPT ![i] = NoEx]
     /\ Note(more \cup StaleTags(i, st, seats))
+
+\* The exchange ends outside the lock, with no settle pass to follow: the policy ran out or threw,
+\* or the pin failed. A seat that dropped since the last pass is not looked at again.
+EndUnsettled(i, st, more) ==
+    /\ UNCHANGED seat
+    /\ ex' = [ex EXCEPT ![i] = NoEx]
+    /\ Note(more \cup (StaleTags(i, st, seat) \ {"StaleNamePartitioned"})
+            \cup (IF "StaleNamePartitioned" \in StaleTags(i, st, seat) THEN {"StaleNameLeftUnsettled"} ELSE {}))
 
 Stay(i, e2) == ex' = [ex EXCEPT ![i] = e2]
 
@@ -267,7 +282,7 @@ Pass(i) ==
                        ELSE /\ seat' = [seat EXCEPT ![i] = NoSeat]
                             /\ UNCHANGED <<ex, passes, bad>>
               [] d = "returning" ->
-                    /\ End(i, st, Seated(i, st), AffirmTags(st, st) \cup {"did:returning"})
+                    /\ End(i, st, Seated(i, st), AffirmTags(st, st) \cup {"did:returning"} \cup PassTags(e.pass, st))
                     /\ passes' = passes \cup {st}
               [] OTHER -> asNewcomer
 
@@ -279,7 +294,7 @@ PinDone(i) ==
     /\ \/ /\ pinned' = pinned \cup {PersonOf(e.standing)}
           /\ Stay(i, [e EXCEPT !.phase = "ready", !.pinned = TRUE])
           /\ UNCHANGED <<seat, bad>>
-       \/ /\ End(i, e.standing, seat, {})
+       \/ /\ EndUnsettled(i, e.standing, {})
           /\ UNCHANGED pinned
 
 \* The policy, outside the lock: yes, no, too slow, or a throw.
@@ -292,7 +307,7 @@ Policy(i) ==
           /\ UNCHANGED <<seat, bad>>
        \/ /\ Stay(i, [e EXCEPT !.phase = "ready", !.vetted = "reject"])
           /\ UNCHANGED <<seat, approved, bad>>
-       \/ /\ End(i, e.standing, seat, {"did:policyGone"})   \* timed out, or threw
+       \/ /\ EndUnsettled(i, e.standing, {"did:policyGone"})   \* timed out, or threw
           /\ UNCHANGED approved
 
 \* The mutant's pin: after the seat, as #4449 first had it.

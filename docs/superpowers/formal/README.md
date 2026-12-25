@@ -29,6 +29,9 @@ The admission handshake and the device proof have their own ProVerif models, in
 signing recovery statements, in
 [the last section](#a-passkey-signing-recovery-statements-proverif).
 
+[`delegated-seat/`](delegated-seat/README.md) is a TLA+ model of the seat a room holds for somebody's
+agent, and every way the agent can come back to it (#4261).
+
 Three models here are not about personas, and all are TLA+. [`publish/`](publish/README.md) is how a
 replicator publishes its state to collectors without holding a lock (#4128).
 [`nw-link-order/`](nw-link-order/README.md) is the order of what `NwSeam` writes on one link (#4369).
