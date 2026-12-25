@@ -1,7 +1,9 @@
 package us.tractat.kuilt.identity
 
+import platform.Security.errSecInteractionNotAllowed
 import us.tractat.kuilt.conformance.PersonaKeyStoreBackup
 import us.tractat.kuilt.conformance.PersonaKeyStoreFixture
+import us.tractat.kuilt.conformance.PersonaKeyStoreRepair
 
 /**
  * The persona half of [KeychainDeviceKeyStoreConformanceTest]'s fixture, over a [FakeKeychain] and a
@@ -15,8 +17,8 @@ import us.tractat.kuilt.conformance.PersonaKeyStoreFixture
  * - **failed write:** the next `SecItemAdd` or `SecItemUpdate` answers `errSecIO` and changes nothing.
  *   In `signNext` that is the one update that carries the head, since the key and the head are one item.
  * - **damaged key:** the item's data cut to half its length, so it is no longer a record.
- * - **unreadable key:** every copy of the item answers `errSecInteractionNotAllowed` until it is
- *   deleted, as a locked Keychain does.
+ * - **unreadable key:** every copy of the item answers `errSecDecode` until it is deleted. It is not
+ *   `errSecInteractionNotAllowed`, which a locked Keychain answers for every item, not for one.
  * - **backup:** a copy of every item in the fake, put back whole.
  */
 internal fun keychainPersonaKeyFixture(): PersonaKeyStoreFixture {
@@ -43,6 +45,15 @@ internal fun keychainPersonaKeyFixture(): PersonaKeyStoreFixture {
 
         override suspend fun makeUnreadable(handle: PersonaKeyHandle) {
             check(keychain.refuseReads(service, handle.value)) { "precondition: a persona key item to make unreadable" }
+        }
+
+        /** The handle's lock is a mutex in this process: taking it cannot fail. */
+        override suspend fun breakLock(handle: PersonaKeyHandle): PersonaKeyStoreRepair? = null
+
+        /** Listing the service answers `errSecInteractionNotAllowed`; each item still reads. */
+        override suspend fun breakListing(): PersonaKeyStoreRepair {
+            keychain.refusingToList = errSecInteractionNotAllowed
+            return PersonaKeyStoreRepair { keychain.refusingToList = null }
         }
     }
 }

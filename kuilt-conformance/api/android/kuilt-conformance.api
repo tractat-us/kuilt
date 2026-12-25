@@ -564,6 +564,7 @@ public abstract interface class us/tractat/kuilt/conformance/PersonaKeyStoreBack
 }
 
 public abstract class us/tractat/kuilt/conformance/PersonaKeyStoreConformanceSuite {
+	public final fun aLockThatCannotBeTakenIsTheStoresFailureNotTheRecords ()V
 	public final fun concurrentSignNextInOneProcessNeverSharesASeq ()V
 	public final fun damagedKeyRecordIsRefusedListedKeptAndForgettable ()V
 	public final fun deviceKeyIsUntouchedByPersonaKeys ()V
@@ -572,6 +573,7 @@ public abstract class us/tractat/kuilt/conformance/PersonaKeyStoreConformanceSui
 	public final fun forgettingOneHandleLeavesTheOthers ()V
 	public final fun headAndKeyRestoreTogether ()V
 	public final fun keyReadsBackAfterReopenAndSignsForTheSameName ()V
+	public final fun keysThatCannotBeListedAreTheStoresFailureNotTheRecords ()V
 	public final fun newKeyHasAFreshRandomHandle ()V
 	protected abstract fun newPersonaFixture (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public final fun sealingKeyIsDistinctFromTheSigningKey ()V
@@ -581,12 +583,18 @@ public abstract class us/tractat/kuilt/conformance/PersonaKeyStoreConformanceSui
 }
 
 public abstract interface class us/tractat/kuilt/conformance/PersonaKeyStoreFixture {
+	public abstract fun breakListing (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public abstract fun breakLock (Lus/tractat/kuilt/identity/PersonaKeyHandle;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public abstract fun damageKey (Lus/tractat/kuilt/identity/PersonaKeyHandle;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public abstract fun failNextWrite ()V
 	public abstract fun makeUnreadable (Lus/tractat/kuilt/identity/PersonaKeyHandle;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public abstract fun newStore (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public abstract fun reopen (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public abstract fun snapshot (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+}
+
+public abstract interface class us/tractat/kuilt/conformance/PersonaKeyStoreRepair {
+	public abstract fun repair (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 }
 
 public abstract interface class us/tractat/kuilt/conformance/PlantedPassRig {

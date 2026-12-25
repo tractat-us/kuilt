@@ -715,7 +715,7 @@ internal suspend fun samplePassesPerPersona(store: DeviceKeyStore, persona: Pers
 }
 ```
 
-**Writing your own store** — a Secure Enclave key, an app's own vault: subclass `DeviceKeyStoreConformanceSuite` (`:kuilt-conformance`) rather than writing its tests by hand. Your fixture states once whether the store `KeepsNothing` across a restart or is `Durable`; a `Durable` store supplies one hook per damage it must survive (a corrupt key, a key that fails its self-test, a cleared key, a crash mid-write, unreadable grants) and one that puts the key out of reach without damaging it, and the suite checks that the declared arm is the true one. The suite also checks that `forget()` reaches the medium a reopen reads, not just the store's memory. Damage must be *replaced*; a key the medium cannot read right now — a Keychain locked before first unlock — must be *refused* with a throw, or the device becomes a new one on every launch the condition lasts. The two hooks for states a medium may never reach answer with two arms — `UnreadableKey.Rigged`/`CannotOccur`, `KeyWriteInterruption.LeftResidue`/`AtomicMedium` — and the arm that claims the state carries a probe the suite checks, so a hook that does nothing reds. The store takes a `beforeKeyIsMade` hook, called each time it is about to make a key, which is how the suite counts keys and forces concurrent first calls to overlap. Every store also keeps persona keys, so the suite extends `PersonaKeyStoreConformanceSuite` and takes a second fixture from `newPersonaFixture()`: one whose reopen shares the persona keys' medium even where the device key `KeepsNothing`, with hooks to back it up, fail one write, damage one key and make one unreadable. A persona key the store cannot read must be refused with `IllegalStateException`, carrying the platform's own failure as its cause where there is one, so a persona store hides that one persona and opens the rest.
+**Writing your own store** — a Secure Enclave key, an app's own vault: subclass `DeviceKeyStoreConformanceSuite` (`:kuilt-conformance`) rather than writing its tests by hand. Your fixture states once whether the store `KeepsNothing` across a restart or is `Durable`; a `Durable` store supplies one hook per damage it must survive (a corrupt key, a key that fails its self-test, a cleared key, a crash mid-write, unreadable grants) and one that puts the key out of reach without damaging it, and the suite checks that the declared arm is the true one. The suite also checks that `forget()` reaches the medium a reopen reads, not just the store's memory. Damage must be *replaced*; a key the medium cannot read right now — a Keychain locked before first unlock — must be *refused* with a throw, or the device becomes a new one on every launch the condition lasts. The two hooks for states a medium may never reach answer with two arms — `UnreadableKey.Rigged`/`CannotOccur`, `KeyWriteInterruption.LeftResidue`/`AtomicMedium` — and the arm that claims the state carries a probe the suite checks, so a hook that does nothing reds. The store takes a `beforeKeyIsMade` hook, called each time it is about to make a key, which is how the suite counts keys and forces concurrent first calls to overlap. Every store also keeps persona keys, so the suite extends `PersonaKeyStoreConformanceSuite` and takes a second fixture from `newPersonaFixture()`: one whose reopen shares the persona keys' medium even where the device key `KeepsNothing`, with hooks to back it up, fail one write, damage one key and make one unreadable. A persona key the store cannot read must be refused with `IllegalStateException`, carrying the platform's own failure as its cause where there is one, so a persona store hides that one persona and opens the rest. A lock or a listing that fails is the whole store's failure: throw `PersonaKeyStoreUnavailableException`, which `PersonaStore.open` passes on, hiding nobody. The hooks `breakLock` and `breakListing` cause each, or answer `null` where it cannot happen.
 
 <!-- verbatim from kuilt-identity/src/commonTest/kotlin/us/tractat/kuilt/identity/InMemoryDeviceKeyStoreConformanceTest.kt#InMemoryDeviceKeyStoreConformanceTest -->
 ```kotlin
@@ -740,6 +740,11 @@ class InMemoryDeviceKeyStoreConformanceTest : DeviceKeyStoreConformanceSuite() {
         override suspend fun damageKey(handle: PersonaKeyHandle) = medium.damage(handle)
 
         override suspend fun makeUnreadable(handle: PersonaKeyHandle) = medium.damage(handle)
+
+        // A map and a mutex in this process: neither the lock nor the listing can fail.
+        override suspend fun breakLock(handle: PersonaKeyHandle): PersonaKeyStoreRepair? = null
+
+        override suspend fun breakListing(): PersonaKeyStoreRepair? = null
     }
 }
 ```
@@ -1085,7 +1090,52 @@ internal suspend fun sampleDelegateUntilRevoked(personas: PersonaStore, me: Stor
 }
 ```
 
-**Is this pass good here, now:** `GrantTrust`. Do not hand-roll the checks on a presented grant, or a second list of voided passes beside them. `GrantTrust(hostKey, revocations).verify(grant, subject, roomId, now)` answers `GrantVerdict.Valid` or the first thing wrong, always in this order: `UntrustedIssuer` (not this host's key — the only issuer a host trusts, so a pass from before a host change lands here), `BadSignature`, `WrongSubject` (the grant names another key than the one the presenter *proved* it holds — pass the proven key, never a claimed one), `WrongScope` (a `Room` pass for another room; `AnyRoomOfIssuer` is good in every room the host runs), `Revoked`, `NotYetValid` (`issuedAt` more than `GrantTrust.CLOCK_SKEW_ALLOWANCE_MILLIS`, five minutes, past `now`: issued while the host's clock ran ahead), `Expired` (`now >= notAfter`; a `Grant.NO_EXPIRY` pass never expires). It reads no clock, and never throws on a bad grant. To void the passes a device holds, `RevocationList.revoke(subject, notBefore)`: every grant issued to that key before the cutoff is `Revoked`, and one issued at or after it works. **Pick a cutoff later than every grant you mean to stop, not the clock now:** a grant issued in the same millisecond has `issuedAt == notBefore` and stays good, which under virtual time is the usual case. Use `now + 1`, or the later of that and the latest `issuedAt` you gave the device plus one, which also catches a grant issued while the clock ran ahead and was then set back. With only the clock, such a pass is `NotYetValid` until its date comes within the allowance, and from then on it works again. A `NotYetValid` pass sends the device through ordinary admission, which the policy may refuse. The fresh pass on that admission's `Welcome` then replaces the bad one: the room keeps it with `DeviceKeyStore.keepFreshGrant`, which gives up a held grant dated beyond the allowance past it. A renewal never does, so a replayed or late copy cannot displace the pass held. Revoking stops a return on an old pass, and is not a ban: a revoked device that knocks again is a newcomer, which the admission policy decides (below). It does not remove a device that is in the room now. One cutoff per subject, and `revoke` keeps the later one, so a replayed or reordered call cannot move it earlier. `revoke(GrantSubject.Persona(id), notBefore)` records a persona's cutoff; a key and a persona have separate cutoffs, and `notBefore(GrantSubject)` reads either. `GrantTrust` reads the cutoff of the pass's subject, a key or a persona, and for a pass to a persona the presenting key's cutoff too. `RevocationList.inMemory()` forgets everything with the process — after a restart a revoked device returns on its old pass, the dangerous direction — while losing the host key is the safe one: every grant becomes `UntrustedIssuer`. A real host keeps them with `RevocationList.open(store)`, below.
+**An agent in a room, seen as its person's:** `ActAs.Persona(stored, personas, actingFor)`. You want a room to show "Ana's assistant", and you are reaching for a delegation in an app message after the join, or a second check in your own code. Give the agent's room a `DelegationSource`, which answers a `PresentedDelegation`: the delegation and the person's statements that came with it. `ActAs.Ephemeral(persona, actingFor)` takes one too. The room asks the source at the join and at every reconnect, and shows the host both beside its proof.
+
+<!-- verbatim from kuilt-session/src/commonSamples/kotlin/us/tractat/kuilt/session/ActAsSamples.kt#sampleJoinActingForAPerson -->
+```kotlin
+public suspend fun sampleJoinActingForAPerson(
+    loom: Loom,
+    scope: CoroutineScope,
+    clock: () -> Instant,
+    keyStore: DeviceKeyStore,
+    agent: StoredPersona,
+    personas: PersonaStore,
+    delegationFromAna: suspend () -> PresentedDelegation?,
+    tag: Tag,
+): Room {
+    val factory = SeamRoomFactory(
+        loom = loom,
+        scope = scope,
+        clock = clock,
+        deviceKeyStore = keyStore,
+        // Asked at the join and at every reconnect, so a renewed delegation is shown at the next one.
+        actAs = { ActAs.Persona(agent, personas, actingFor = DelegationSource { delegationFromAna() }) },
+        deviceId = { "assistant" },
+    )
+    return factory.join(tag, memberName = "Ana's assistant")
+}
+```
+
+The host checks it with `DelegationTrust` before its policy answers. `AdmissionRequest.delegation` is the `Valid` verdict, with the person and the scopes, and `Member.actingFor` names the person on the host's roster. Only the host's roster: other members read `null`. A delegation that does not hold refuses nobody. The agent joins as a plain persona, `delegation` is `null`, and the host logs the verdict (`room.delegation.not-good`), so a policy that requires one checks for it.
+
+<!-- verbatim from kuilt-session/src/commonSamples/kotlin/us/tractat/kuilt/session/ActAsSamples.kt#sampleAdmitAgentsOf -->
+```kotlin
+public fun sampleAdmitAgentsOf(people: Set<PersonaId>, notAnAgent: RejectCode): AdmissionPolicy = AdmissionPolicy { request ->
+    // The host has checked the delegation: null means none held, whatever the joiner showed.
+    // Asked again when an agent comes back without the one it was let in on, so a revoked agent stops here.
+    val delegation = request.delegation
+    if (delegation != null && delegation.person in people && DelegatedScope("board:write") in delegation.scopes) {
+        AdmissionDecision.Admit(GrantTerms(readmitFor = 1.hours))
+    } else {
+        AdmissionDecision.Reject(notAnAgent)
+    }
+}
+```
+
+A person revokes with `PersonaStore.revokeAgent`, and nothing else is needed to tell a room host: a room acting as a persona that has delegated shows the host its published list at each join, and the host hears it. A revocation removes nobody from the room. It counts when the agent next knocks. An agent let in on a delegation gets its held seat back, or comes back on its pass, only beside a good delegation from the same person for the same scopes. Otherwise the seat is given up and the policy is asked again, as at a first join, so the policy above turns a revoked agent away. The pass itself says which delegation it was given on (`Grant.basis`), so a restarted host does the same.
+
+**Is this pass good here, now:** `GrantTrust`. Do not hand-roll the checks on a presented grant, or a second list of voided passes beside them. `GrantTrust(hostKey, revocations).verify(grant, subject, roomId, now)` answers `GrantVerdict.Valid` or the first thing wrong, always in this order: `UntrustedIssuer` (not this host's key — the only issuer a host trusts, so a pass from before a host change lands here), `BadSignature`, `WrongSubject` (the grant names another key than the one the presenter *proved* it holds — pass the proven key, never a claimed one), `WrongScope` (a `Room` pass for another room; `AnyRoomOfIssuer` is good in every room the host runs), `Revoked`, `NotYetValid` (`issuedAt` more than `GrantTrust.CLOCK_SKEW_ALLOWANCE_MILLIS`, five minutes, past `now`: issued while the host's clock ran ahead), `Expired` (`now >= notAfter`; a `Grant.NO_EXPIRY` pass never expires), `DelegationNotShown` (given to an agent on its person's delegation, `Grant.basis`, and you passed no matching `GrantBasis(valid)` as `basis`). It reads no clock, and never throws on a bad grant. To void the passes a device holds, `RevocationList.revoke(subject, notBefore)`: every grant issued to that key before the cutoff is `Revoked`, and one issued at or after it works. **Pick a cutoff later than every grant you mean to stop, not the clock now:** a grant issued in the same millisecond has `issuedAt == notBefore` and stays good, which under virtual time is the usual case. Use `now + 1`, or the later of that and the latest `issuedAt` you gave the device plus one, which also catches a grant issued while the clock ran ahead and was then set back. With only the clock, such a pass is `NotYetValid` until its date comes within the allowance, and from then on it works again. A `NotYetValid` pass sends the device through ordinary admission, which the policy may refuse. The fresh pass on that admission's `Welcome` then replaces the bad one: the room keeps it with `DeviceKeyStore.keepFreshGrant`, which gives up a held grant dated beyond the allowance past it. A renewal never does, so a replayed or late copy cannot displace the pass held. Revoking stops a return on an old pass, and is not a ban: a revoked device that knocks again is a newcomer, which the admission policy decides (below). It does not remove a device that is in the room now. One cutoff per subject, and `revoke` keeps the later one, so a replayed or reordered call cannot move it earlier. `revoke(GrantSubject.Persona(id), notBefore)` records a persona's cutoff; a key and a persona have separate cutoffs, and `notBefore(GrantSubject)` reads either. `GrantTrust` reads the cutoff of the pass's subject, a key or a persona, and for a pass to a persona the presenting key's cutoff too. `RevocationList.inMemory()` forgets everything with the process — after a restart a revoked device returns on its old pass, the dangerous direction — while losing the host key is the safe one: every grant becomes `UntrustedIssuer`. A real host keeps them with `RevocationList.open(store)`, below.
 
 <!-- verbatim from kuilt-identity/src/commonSamples/kotlin/us/tractat/kuilt/identity/IdentitySamples.kt#sampleGrantTrust -->
 ```kotlin

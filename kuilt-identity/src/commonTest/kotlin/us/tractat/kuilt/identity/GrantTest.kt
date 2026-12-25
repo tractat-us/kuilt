@@ -111,6 +111,52 @@ class GrantTest {
         assertLayout(grant, expected)
     }
 
+    /** A pass to an agent let in on a delegation says so in the parent field, inside the signed bytes. */
+    @Test
+    fun layoutIsTheDocumentedBytesForAPassGivenOnADelegation() = runTest {
+        val basis = GrantBasis(PERSONA_C, setOf(DelegatedScope("b"), DelegatedScope("a")))
+        val grant = Grant.issue(FixedKey(ISSUER), GrantAuthority.Key(ISSUER), GrantSubject.Persona(PERSONA_B), GrantScope.AnyRoomOfIssuer, ISSUED_AT, NOT_AFTER, FIXED_ID, basis)
+        val expected = (
+            "000b" + "6b75696c742f6772616e74" +
+                "02" +
+                "0022" + "01" + EVEN_POINT +
+                "0021" + "02" + HASH_B +
+                "0001" + "02" +
+                "0008" + "0000018bcfe56800" +
+                "0008" + "0000018bd01c5680" +
+                "0010" + "000102030405060708090a0b0c0d0e0f" +
+                "0041" + "02" + HASH_C + SCOPES_A_B_HASH // the person, then SHA-256 of 03 0161 0162
+            ).hexToByteArray()
+        assertLayout(grant, expected)
+        assertAll(
+            { assertEquals(basis, Grant.decode(grant.wire)?.basis) },
+            { assertNotEquals(basis, GrantBasis(PERSONA_C, setOf(DelegatedScope("a"))), "other scopes") },
+            { assertNotEquals(basis, GrantBasis(PERSONA_A, setOf(DelegatedScope("a"), DelegatedScope("b"))), "another person") },
+        )
+    }
+
+    @Test
+    fun aBasisIsOnlyForAnotherPersonasAgent() = runTest {
+        val basis = GrantBasis(PERSONA_C, emptySet())
+        val field = basis.encode()
+        val toPersona = byteArrayOf(0x02) + HASH_B.hexToByteArray()
+        val toThePerson = byteArrayOf(0x02) + HASH_C.hexToByteArray()
+        suspend fun issueTo(subject: GrantSubject) =
+            Grant.issue(FixedKey(ISSUER), GrantAuthority.Key(ISSUER), subject, GrantScope.AnyRoomOfIssuer, ISSUED_AT, NOT_AFTER, FIXED_ID, basis)
+        assertFailsWith<IllegalArgumentException>("to a key") { issueTo(GrantSubject.Key(SUBJECT)) }
+        assertFailsWith<IllegalArgumentException>("to the person") { issueTo(GrantSubject.Persona(PERSONA_C)) }
+        assertAll(
+            { assertEquals(basis, Grant.decode(wireOf(subject = toPersona, parent = field))?.basis, "control: to an agent persona") },
+            { assertNull(Grant.decode(wireOf(parent = field)), "to a key") },
+            { assertNull(Grant.decode(v1WireOf(parent = field)), "on a version 1 pass") },
+            { assertNull(Grant.decode(wireOf(subject = toThePerson, parent = field)), "to the person itself") },
+            { assertNull(Grant.decode(wireOf(subject = toPersona, parent = field.dropLast(1).toByteArray())), "a byte short") },
+            { assertNull(Grant.decode(wireOf(subject = toPersona, parent = field + 0)), "a byte long") },
+            { assertNull(Grant.decode(wireOf(subject = toPersona, parent = byteArrayOf(0x01) + field.drop(1).toByteArray())), "another arm") },
+            { assertNull(Grant.decode(wireOf(subject = toPersona, parent = byteArrayOf(0x01) + HASH_A.hexToByteArray())), "a delegation's parent") },
+        )
+    }
+
     @Test
     fun v1GrantStillDecodesAsKeyToKey() = runTest {
         // A v1 grant, as every build before personas wrote it: bare points for issuer and subject.
@@ -544,6 +590,8 @@ class GrantTest {
         const val HASH_A = "a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebf"
         const val HASH_B = "c0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedf"
         const val HASH_C = "e0e1e2e3e4e5e6e7e8e9eaebecedeeeff0f1f2f3f4f5f6f7f8f9fafbfcfdfeff"
+        /** SHA-256 of `03 0161 0162`, the scope field listing "a" and "b", computed outside this code. */
+        const val SCOPES_A_B_HASH = "6ca8f8c6164adc971fad3bf94403948c93dd3fd1479a25e385a3e952d68be63f"
         val PERSONA_A = PersonaId.of(StatementHash(HASH_A.hexToByteArray()))
         val PERSONA_B = PersonaId.of(StatementHash(HASH_B.hexToByteArray()))
         val PERSONA_C = PersonaId.of(StatementHash(HASH_C.hexToByteArray()))
