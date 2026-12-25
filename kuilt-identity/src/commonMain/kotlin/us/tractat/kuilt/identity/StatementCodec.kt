@@ -106,6 +106,22 @@ internal object StatementCodec {
         return bytes.fold(0L) { acc, byte -> (acc shl Byte.SIZE_BITS) or (byte.toLong() and 0xFF) }
     }
 
+    /** A whole number in a layout is its eight big-endian bytes, sign bit first. */
+    fun int64(value: Long): ByteArray = time(value)
+
+    /** The number [bytes] holds, as [int64] wrote it, or `null` when [bytes] is not eight bytes. */
+    fun int64OrNull(bytes: ByteArray): Long? = timeOrNull(bytes)
+
+    /** A smaller whole number in a layout is its four big-endian bytes, sign bit first. */
+    fun int32(value: Int): ByteArray =
+        ByteArray(Int.SIZE_BYTES) { (value ushr (Byte.SIZE_BITS * (Int.SIZE_BYTES - 1 - it))).toByte() }
+
+    /** The number [bytes] holds, as [int32] wrote it, or `null` when [bytes] is not four bytes. */
+    fun int32OrNull(bytes: ByteArray): Int? {
+        if (bytes.size != Int.SIZE_BYTES) return null
+        return bytes.fold(0) { acc, byte -> (acc shl Byte.SIZE_BITS) or (byte.toInt() and 0xFF) }
+    }
+
     /**
      * [layout] followed by [signer]'s signature over it: a statement's wire form. The bytes signed
      * are the bytes sent, so a verifier never re-encodes anything to check them.
