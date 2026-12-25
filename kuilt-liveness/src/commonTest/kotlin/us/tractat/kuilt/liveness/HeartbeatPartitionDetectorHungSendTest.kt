@@ -127,6 +127,21 @@ class HeartbeatPartitionDetectorHungSendTest {
             )
         }
 
+    @Test
+    fun aHungSendDoesNotOutliveAClosedLink() =
+        hungSendTest {
+            val rig = rig { awaitCancellation() }
+            rig.link.deliver(target, PING.encodeToByteArray())
+            run(6.seconds)
+            rig.link.tear()
+            run(2.minutes)
+            assertAll(
+                { assertEquals("Lost", rig.seen().last()) },
+                { assertEquals(2, rig.cancelled, "the ping and the pong") },
+                { assertEquals(0, rig.running(), "both loops end") },
+            )
+        }
+
     /**
      * A ping can wait behind a large frame on its way out (#3620). Here each takes 9.9 s to get out and is
      * answered 0.5 s later, so the timeout falls between the two. The peer is healthy, and an answer that

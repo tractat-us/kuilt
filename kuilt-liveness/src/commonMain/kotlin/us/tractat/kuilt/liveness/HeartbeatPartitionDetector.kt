@@ -9,9 +9,7 @@ import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.receiveAsFlow
@@ -20,6 +18,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.Swatch
+import us.tractat.kuilt.core.runCatchingCancellable
 import kotlin.time.Instant
 
 private val logger = KotlinLogging.logger("us.tractat.kuilt.liveness.HeartbeatPartitionDetector")
@@ -357,7 +356,8 @@ public class HeartbeatPartitionDetector(
      * Sends [payload] to the peer without making the caller wait, one send at a time (#4477).
      *
      * A failure is swallowed: the timeout fires regardless, and a send failure typically means the
-     * link is already closed. So is a cancellation that [link] throws when nobody cancelled us.
+     * link is already closed. A cancellation that [link] throws of its own accord ends this one send
+     * and nothing else, because the send is a coroutine of its own.
      *
      * Used by one coroutine, the one whose [scope] it is given.
      */
@@ -372,12 +372,7 @@ public class HeartbeatPartitionDetector(
             if (sending?.isActive == true) return false
             // Undispatched, so a fabric that takes the frame at once has it before this returns.
             sending = scope.launch(start = CoroutineStart.UNDISPATCHED) {
-                try {
-                    link.sendTo(peerId, payload)
-                } catch (failure: Throwable) {
-                    currentCoroutineContext().ensureActive()
-                    logger.debug(failure) { "heartbeat.send-failed peer=${peerId.value}" }
-                }
+                runCatchingCancellable { link.sendTo(peerId, payload) }
             }
             return true
         }

@@ -6,9 +6,7 @@ import kotlinx.atomicfu.locks.withLock
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -396,12 +394,8 @@ public class GossipSeam(
         if (watcher in view.active.value || watcher in pongsOnTheirWay) return
         // Undispatched, so a fabric that takes the frame at once has it before this returns.
         pongsOnTheirWay[watcher] = workers.launch(start = CoroutineStart.UNDISPATCHED) {
-            try {
-                base.sendTo(watcher, PONG_PAYLOAD)
-            } catch (failure: Throwable) {
-                currentCoroutineContext().ensureActive()
-                logger.debug(failure) { "gossip pong: dropping reply to $watcher" }
-            }
+            runCatchingCancellable { base.sendTo(watcher, PONG_PAYLOAD) }
+                .onFailure { logger.debug { "gossip pong: dropping reply to $watcher — ${it.message}" } }
         }
     }
 
