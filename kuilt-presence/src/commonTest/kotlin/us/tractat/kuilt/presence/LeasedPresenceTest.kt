@@ -329,6 +329,34 @@ class LeasedPresenceTest {
             )
         }
 
+    /** The key locks after the first word, and the first neighbour comes while it is locked. */
+    @Test
+    fun aFirstWordThatCannotBeSignedIsTriedOnceEveryThirdOfTheLease() =
+        presenceTest {
+            var broken = false
+            val triedAt = mutableListOf<Long>()
+            val speaker = Speaker(this, peers = 0, beforeSign = {
+                triedAt += currentTime
+                // Tries with no wait between them would hold the clock still, and this test with it.
+                if (triedAt.size > 20) awaitCancellation()
+                check(!broken) { "the key is locked" }
+            })
+            speaker.publish()
+            broken = true
+            advanceTimeBy(2.seconds)
+            speaker.base.addPeer(PeerId("peer-1"))
+            advanceTimeBy(8.seconds)
+            val whileBroken = triedAt.drop(1)
+            broken = false
+            advanceTimeBy(4.seconds)
+            val met = whileBroken.first()
+            assertAll(
+                { assertTrue(met in 2_000..2_200, "tried when the neighbour came: $met") },
+                { assertEquals(listOf(met, met + 5_000), whileBroken) },
+                { assertEquals(listOf(met + 10_000), speaker.sentAt, "said at the first try that could be signed") },
+            )
+        }
+
     @Test
     fun aValueNobodyWouldReceiveIsRefusedToTheCaller() =
         presenceTest {
