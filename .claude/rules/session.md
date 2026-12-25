@@ -5,6 +5,7 @@ paths:
   - "kuilt-session-test/**"
   - "kuilt-identity/**"
   - "kuilt-identity-test/**"
+  - "kuilt-presence/**"
 ---
 # Session
 
