@@ -11,6 +11,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.ExperimentalForInheritanceCoroutinesApi
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.cancelChildren
@@ -18,6 +19,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.channels.Channel
@@ -108,6 +110,8 @@ import us.tractat.kuilt.session.partition.ResumeRefusal
 import us.tractat.kuilt.session.partition.ResumeResult
 import us.tractat.kuilt.session.partition.RoomId
 import kotlin.concurrent.Volatile
+import kotlin.coroutines.AbstractCoroutineContextElement
+import kotlin.coroutines.CoroutineContext
 import kotlin.time.Clock
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
@@ -943,6 +947,9 @@ private const val UNSIGNED_WELCOME = "host-failed: the host could not sign its W
 /** How a room whose seam reader failed names its ending, ahead of the failure itself (#4340). */
 private const val READER_FAILED = "seam reader failed"
 
+/** The most a leave waits for its `Goodbye` to be sent, however long the heartbeat interval is (#3043). */
+private val MAX_GOODBYE_BUDGET = 5.seconds
+
 /** The reason a host refuses a persona proof among whose statements is one in an algorithm it cannot read (spec § A1). */
 private const val UNSUPPORTED_ALGORITHM = "unsupported-algorithm: a persona statement shown uses an algorithm this host cannot read"
 
@@ -1743,7 +1750,7 @@ internal class SeamRoom(
      * **Joiner only.** The child job running the admit-deadline watcher ([watchAdmitDeadline]),
      * or null on a host / after teardown. Tracked so [leave] cancels it. The watcher itself
      * hands the actual failure off to a *detached* coroutine so [leave]'s cancellation of this
-     * job can never cancel [failAdmission] mid-teardown (same discipline as the
+     * job can never cancel [failAdmission] (same discipline as the
      * [JoinerResumeMachine]'s reconnect job).
      */
     private var admitDeadlineJob: Job? = null
@@ -2228,10 +2235,10 @@ internal class SeamRoom(
      * completes, fails the room loudly with [AdmissionFailure.TimedOut].
      *
      * The failure is handed to a **detached** `scope.launch` rather than run inline: [failAdmission]
-     * calls [leave], and [leave] cancels [admitDeadlineJob] — the very coroutine this runs on — which
-     * would otherwise cancel the teardown mid-flight (the reconnect-job discipline of
-     * [JoinerResumeMachine]). Detaching makes the failure a sibling of this job, immune to that
-     * cancellation.
+     * calls [leave], and [leave] cancels [admitDeadlineJob], the very coroutine this runs on. The room would
+     * still end (#3043), but [leave] would then throw that cancellation and nothing after it would run (the
+     * reconnect-job discipline of [JoinerResumeMachine]). Detaching makes the failure a sibling of this job,
+     * immune to that cancellation.
      */
     private suspend fun watchAdmitDeadline() {
         val admittedInTime = withTimeoutOrNull(admitTimeout) { admitted.await() } != null
@@ -5434,7 +5441,7 @@ internal class SeamRoom(
 
     /**
      * The [SeamReader] stopped on [cause], so no frame reaches this room again (#4340). Ended on a detached
-     * coroutine, as [failAdmission] is: [leave] cancels the room's loops, and must not cancel its own ending.
+     * coroutine, as [failAdmission] is: [leave] cancels the room's loops, and its caller should not be one.
      */
     private fun readerFailed(cause: Throwable) {
         scope.launch { endBecauseReaderFailed(cause) }
@@ -7799,31 +7806,100 @@ internal class SeamRoom(
 
     override suspend fun leave(reason: LeaveReason): Unit = leave(reason, closeCause = null)
 
-    /** [leave], closing the seam on [closeCause] when [reason] is an [LeaveReason.Error] and there is one. */
+    /** Completed once the first [leave] has ended this room, for every other call to wait on. */
+    private val left = CompletableDeferred<Unit>()
+
+    /** Marks a coroutine as inside this room's ending, so a [leave] it makes does not wait for itself. */
+    private inner class Leaving : AbstractCoroutineContextElement(leavingKey)
+
+    /** One per room: ending one room can leave another, whose own marker must not hide this one's. */
+    private val leavingKey = object : CoroutineContext.Key<CoroutineContext.Element> {}
+
+    /** What the first [leave] took charge of when it set [closed]. */
+    private class Ending(val announce: Boolean, val jobs: List<Job>, val detectorJobs: List<Job>)
+
+    /**
+     * [leave], closing the seam on [closeCause] when [reason] is an [LeaveReason.Error] and there is one.
+     *
+     * **The first call ends the room, and nothing stops it part way** (#3043). [closed] makes every later call
+     * leave the work to this one, so a cancellation let in here would strand a live seam behind a closed room
+     * for good. So the ending is shielded, and its one step that waits on a peer, the `Goodbye`, is bounded.
+     * Any other call waits for it, except one made on the same coroutine from inside it: a seam's close may
+     * call back into the room. A close that hops to another coroutine and waits there for a [leave] is not
+     * recognised, and waits for itself ([Seam.close] warns implementers).
+     *
+     * A cancellation that arrives meanwhile is told to the caller: to the first call once the room has ended,
+     * to a waiting one at once. One that was there already is not, whichever call it is: such a caller is a
+     * teardown path with cleanup of its own to go on with, and it knows.
+     *
+     * When the seam's close throws, the first call throws that and a waiting one returns normally.
+     */
     private suspend fun leave(reason: LeaveReason, closeCause: Throwable?) {
-        // Flip closed + snapshot jobs under lock; announce, cancel, and close outside.
-        val plan = lock.withLock {
-            if (closed) return
-            closed = true
-            Triple(
-                _role.value == SessionRole.Joiner && reason is LeaveReason.Normal,
-                loopJobs + listOfNotNull(
-                    resumeMachine?.inFlightReconnectJob(),
-                    admitDeadlineJob,
-                ),
-                detectors.values.map { it.job }.also { detectors.clear() },
-            )
+        val ending = lock.withLock { if (closed) null else beginEnding(reason) }
+        val callerWasActive = currentCoroutineContext().isActive
+        if (ending == null) {
+            when {
+                currentCoroutineContext()[leavingKey] != null -> Unit
+                callerWasActive -> left.await()
+                else -> withContext(NonCancellable) { left.await() }
+            }
+            return
         }
-        val (announce, jobsToCancel, detectorJobsToCancel) = plan
+        try {
+            withContext(NonCancellable + Leaving()) { end(ending, reason, closeCause) }
+        } finally {
+            left.complete(Unit)
+        }
+        if (callerWasActive) currentCoroutineContext().ensureActive()
+    }
+
+    /** Flip [closed] and take what must be cancelled. Caller holds [lock]. */
+    private fun beginEnding(reason: LeaveReason): Ending {
+        closed = true
+        return Ending(
+            announce = _role.value == SessionRole.Joiner && reason is LeaveReason.Normal,
+            jobs = loopJobs + listOfNotNull(
+                resumeMachine?.inFlightReconnectJob(),
+                admitDeadlineJob,
+            ),
+            detectorJobs = detectors.values.map { it.job }.also { detectors.clear() },
+        )
+    }
+
+    /**
+     * Tell the host this joiner is leaving, for at most [goodbyeBudget]. Best-effort: a host that is not told
+     * finds out from the link or its own heartbeat.
+     *
+     * The bound is what lets the seam close at all when a peer has stopped reading. The send then waits
+     * behind a full outbox, and only closing the seam frees it. It works by cancelling the send, so a seam
+     * whose send ignores cancellation holds the leave up for as long as that send takes.
+     */
+    private suspend fun sayGoodbye() {
+        // Shielded, so whatever arrives here is the send's own failure and not a cancellation of ours.
+        try {
+            withTimeoutOrNull(goodbyeBudget) { seam.broadcast(AdmitMessage.encode(AdmitMessage.Goodbye)) }
+                ?: logger.info { "room.goodbye.dropped self=${selfId.value} budget=$goodbyeBudget: the seam did not take it" }
+        } catch (failure: Throwable) {
+            logger.debug { "room.goodbye.failed self=${selfId.value}: $failure" }
+        }
+    }
+
+    /**
+     * How long [sayGoodbye] may hold up a leave. [HeartbeatConfig.interval], as [relaySendBudget] is: far
+     * above what a link that is moving needs to take one frame, and shorter than the host takes to miss us.
+     * Never above [MAX_GOODBYE_BUDGET], since an app may ping hourly and nobody can cancel this wait.
+     */
+    private val goodbyeBudget: Duration get() = minOf(heartbeatConfig.interval, MAX_GOODBYE_BUDGET)
+
+    /** The rest of [leave], run once and shielded. */
+    private suspend fun end(ending: Ending, reason: LeaveReason, closeCause: Throwable?) {
         // Resolve any in-flight resume as WindowClosed — the room is terminal, so its reply can
         // never arrive; without this, every caller awaiting the flight (#1280) hangs forever.
         // Taken after `closed` is set, so no new flight can install.
         resumeMachine?.takePendingFlight()?.complete(ResumeResult.WindowClosed)
         // Announce a graceful leave on the still-live seam before tearing it down, so the
         // host evicts with Normal rather than treating the close as a transport drop.
-        if (announce) {
-            runCatchingCancellable { seam.broadcast(AdmitMessage.encode(AdmitMessage.Goodbye)) }
-        }
+        if (ending.announce) sayGoodbye()
         // Close EVERY fan-out lane rather than cancelling its writer (#1781, per-recipient since
         // #2048), so each [runAdmitFanOutWriter] / [runRelayForwardWriter] completes when its lane
         // drains instead of dying mid-item. Anything already enqueued MAY still be attempted,
@@ -7863,9 +7939,9 @@ internal class SeamRoom(
             _rosterPeers.value = setOf(selfId)
             memberInboxes.values.toList().also { memberInboxes.clear() }
         }.forEach { it.close() }
-        jobsToCancel.forEach { it.cancel() }
+        ending.jobs.forEach { it.cancel() }
         reader.stop()
-        detectorJobsToCancel.forEach { it.cancel() }
+        ending.detectorJobs.forEach { it.cancel() }
         seam.close(
             when (reason) {
                 is LeaveReason.Normal -> CloseReason.Normal

@@ -356,6 +356,12 @@ public interface Seam {
      * Closing does not wait for anything to drain, and it must not: a close is also how a caller gets
      * out from under a writer stuck on a peer that has stopped reading. A send that returned has only
      * been accepted, so a close straight after it can lose the frame. To wait first, call [flush].
+     *
+     * ## Do not wait here for the room above to leave
+     *
+     * `Room.leave` calls this method and returns only when it has. An implementation that calls back into
+     * `Room.leave` on the coroutine it was called on is let through. One that hops to another coroutine,
+     * calls it there and waits for the answer waits for itself, and neither call ever returns (#3043).
      */
     public suspend fun close(reason: CloseReason = CloseReason.Normal)
 

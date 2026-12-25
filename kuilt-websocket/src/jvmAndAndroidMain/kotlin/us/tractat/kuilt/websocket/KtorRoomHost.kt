@@ -188,21 +188,23 @@ public class KtorRoomHost internal constructor(
     }
 
     /**
-     * Leave [room] on the way out of its accept-loop child — shielded, because otherwise the leave
-     * never happens at all.
+     * Leave [room] on the way out of its accept-loop child — shielded, because the leave
+     * may otherwise never happen.
      *
-     * **`NonCancellable` is load-bearing here, not belt-and-braces.** Two paths reach this `finally`
+     * **`NonCancellable` is for whatever [Room] this host is handed.** Two paths reach this `finally`
      * on an **already-cancelled** coroutine, and both are ordinary: cancelling the calling scope, which
      * is this host's entire documented shutdown ([close] is a no-op and says so); and a non-cancellation
      * accept failure, which [start] rethrows, failing the enclosing `coroutineScope` and cancelling every
      * sibling room handler with it. [Room.leave] is a suspending call into the transport — the WebSocket
-     * close handshake suspends — so unshielded it throws at that suspension point and the leave never
-     * completes: no `LeaveReason.Normal`, no `Seam.close`, and every room the server was hosting silently
-     * vanishes off the fabric instead of departing, leaving peers to time it out as a transport drop
-     * (#2286). The same idiom, for the same reason, is in `NwLoom.discardUnreturnedSeam` and
+     * close handshake suspends — so a room that does not shield its own leave throws at that suspension
+     * point when unshielded here, and the leave never completes: no `LeaveReason.Normal`, no `Seam.close`,
+     * and every room the server was hosting silently vanishes off the fabric instead of departing, leaving
+     * peers to time it out as a transport drop (#2286). kuilt's own room does shield it (#3043), and gives a
+     * caller that was already cancelled the whole leave, but [Room] is an interface anyone may implement.
+     * The same idiom, for the same reason, is in `NwLoom.discardUnreturnedSeam` and
      * `CompositeSeam.discardOrphanedPly`.
      *
-     * The bug is specific to those two paths: `onRoom` returning normally, or throwing into the
+     * That bug was specific to those two paths: `onRoom` returning normally, or throwing into the
      * swallowing `catch` above, both reach this `finally` uncancelled, where the leave already worked.
      * That is what made the site look safe on inspection.
      *

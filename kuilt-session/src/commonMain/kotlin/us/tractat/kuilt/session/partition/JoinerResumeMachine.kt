@@ -511,7 +511,7 @@ internal class JoinerResumeMachine(
                 "resume.terminal reason=$reason host=$hostId roomId=$roomId"
             }
             // Clear reconnectJob FIRST (this coroutine IS it) so onReconnectFailed → leave()
-            // doesn't cancel its own coroutine mid-teardown. See the failure branch below.
+            // doesn't cancel its own coroutine. See the failure branch below.
             if (lock.withLock { reconnectJob = null; !host.isClosed() && host.claimHostLost() }) {
                 host.onReconnectFailed(at, FailureReason.Unrecoverable)
             }
@@ -676,7 +676,7 @@ internal class JoinerResumeMachine(
         // failed episode marks the room host-lost here, not later in onReconnectFailed, so a Welcome
         // handled after this decision finds the room terminal and closes nothing. reconnectJob is
         // cleared FIRST on every branch (this coroutine IS it): onReconnectFailed → leave() must not
-        // cancel its own coroutine, or leave()'s seam.close() would be cancelled mid-teardown.
+        // cancel its own coroutine: the room would still end, but nothing here after it would run.
         val (end, lateAck) = lock.withLock {
             reconnectJob = null
             // Consume the episode's Welcome here as well as at the episode's start. Every welcomed
