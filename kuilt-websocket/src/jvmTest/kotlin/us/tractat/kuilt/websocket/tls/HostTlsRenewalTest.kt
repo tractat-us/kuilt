@@ -167,6 +167,7 @@ class HostTlsRenewalTest {
                 channelPipelineConfig = {
                     try {
                         hook()
+                        // ALLOW-ise: a pipeline hook is not a suspend function, and the arm rethrows.
                     } catch (e: IllegalStateException) {
                         refusals += e
                         throw e
