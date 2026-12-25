@@ -28,15 +28,20 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import us.tractat.kuilt.test.assertAll
 import us.tractat.kuilt.websocket.LOOPBACK_HOST
+import java.io.IOException
 import java.net.InetAddress
 import java.security.cert.X509Certificate
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicReference
 import javax.net.ssl.SSLContext
 import javax.net.ssl.X509TrustManager
 import kotlin.test.AfterTest
 import kotlin.test.Test
+import kotlin.test.assertContains
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertNotEquals
+import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.toJavaDuration
 import io.ktor.client.plugins.websocket.WebSockets as ClientWebSockets
@@ -102,6 +107,7 @@ class HostTlsRenewalTest {
         val identity = lanIdentity()
         val server = start(
             embeddedServer(Netty, configure = {
+                enableHttp2 = false
                 renewableHostTlsConnector({ identity }, host = LOOPBACK_HOST, port = 0)
                 connector {
                     host = LOOPBACK_HOST
@@ -120,6 +126,64 @@ class HostTlsRenewalTest {
                 val url = "http://$LOOPBACK_HOST:${checkNotNull(ports["HTTP"])}/"
                 assertEquals(BODY, plain.newCall(Request.Builder().url(url).build()).execute().use { it.body.string() })
             },
+        )
+    }
+
+    @Test
+    fun anEngineWithHttp2OnIsRefusedAndLeftAsItWas() {
+        val engine = NettyApplicationEngine.Configuration()
+        assertTrue(engine.enableHttp2, "Ktor must default HTTP/2 on, or this refuses nothing")
+
+        val refusal = assertFailsWith<IllegalStateException> {
+            engine.renewableHostTlsConnector({ error("a refused call must not read the identity") }, host = LOOPBACK_HOST, port = 0)
+        }
+
+        assertAll(
+            { assertContains(refusal.message.orEmpty(), "set enableHttp2 = false") },
+            { assertTrue(engine.enableHttp2, "the engine's protocols are the caller's to change") },
+            { assertTrue(engine.connectors.isEmpty(), "a refused call must add no connector") },
+        )
+    }
+
+    /**
+     * Ktor reads `enableHttp2` when the engine starts, so a caller can pass the check and turn
+     * HTTP/2 back on later in the same block. The handshake then runs with the leaf the server
+     * started with, before the connection's own could be chosen; no request may be answered on it.
+     *
+     * The hook is wrapped to read the reason off the throw itself, since a client sees only a
+     * closed connection.
+     */
+    @Test
+    fun http2TurnedBackOnAfterTheCallClosesTheConnectionSayingWhy() {
+        val first = lanIdentity()
+        val current = AtomicReference(first)
+        val refusals = CopyOnWriteArrayList<Throwable>()
+        val server = start(
+            embeddedServer(Netty, configure = {
+                enableHttp2 = false
+                renewableHostTlsConnector(current::get, host = LOOPBACK_HOST, port = 0)
+                enableHttp2 = true
+                val hook = channelPipelineConfig
+                channelPipelineConfig = {
+                    try {
+                        hook()
+                    } catch (e: IllegalStateException) {
+                        refusals += e
+                        throw e
+                    }
+                }
+            }) { respond() },
+        )
+        val port = portOf(server)
+        current.set(first.reissue(renewedNames, LeafLifetime.Maximum, mintClock))
+        val trust = RecordingTrustManager(caPinningTrustManager(first.caPin, mintClock))
+
+        assertFailsWith<IOException> { okHttpGet(port, trust) }
+
+        assertAll(
+            { assertEquals(setOf(first.certificateChain), trust.presented.toSet(), "the handshake must have run") },
+            { assertTrue(refusals.isNotEmpty(), "the hook must have refused the connection") },
+            { refusals.forEach { assertContains(it.message.orEmpty(), "needs enableHttp2 = false") } },
         )
     }
 
@@ -165,7 +229,10 @@ class HostTlsRenewalTest {
     }
 
     private fun serve(identity: () -> HostTlsIdentity) = start(
-        embeddedServer(Netty, configure = { renewableHostTlsConnector(identity, host = LOOPBACK_HOST, port = 0) }) { respond() },
+        embeddedServer(Netty, configure = {
+            enableHttp2 = false
+            renewableHostTlsConnector(identity, host = LOOPBACK_HOST, port = 0)
+        }) { respond() },
     )
 
     private fun Application.respond() {
