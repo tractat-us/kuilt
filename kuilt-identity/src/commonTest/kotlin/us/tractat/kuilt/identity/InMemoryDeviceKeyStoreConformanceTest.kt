@@ -4,6 +4,7 @@ import us.tractat.kuilt.conformance.DeviceKeyStoreConformanceSuite
 import us.tractat.kuilt.conformance.DeviceKeyStoreFixture
 import us.tractat.kuilt.conformance.PersonaKeyStoreBackup
 import us.tractat.kuilt.conformance.PersonaKeyStoreFixture
+import us.tractat.kuilt.conformance.PersonaKeyStoreRepair
 
 /**
  * [InMemoryDeviceKeyStore] against the whole [DeviceKeyStoreConformanceSuite], on every target, on
@@ -46,5 +47,12 @@ class InMemoryDeviceKeyStoreConformanceTest : DeviceKeyStoreConformanceSuite() {
         override suspend fun damageKey(handle: PersonaKeyHandle) = medium.damage(handle)
 
         override suspend fun makeUnreadable(handle: PersonaKeyHandle) = medium.damage(handle)
+
+        // A map and a mutex in this process: none of the three can fail.
+        override suspend fun breakLock(handle: PersonaKeyHandle): PersonaKeyStoreRepair? = null
+
+        override suspend fun breakListing(): PersonaKeyStoreRepair? = null
+
+        override suspend fun refuseEveryKey(): PersonaKeyStoreRepair? = null
     }
 }

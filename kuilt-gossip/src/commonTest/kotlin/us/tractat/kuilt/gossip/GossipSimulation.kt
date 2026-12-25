@@ -36,8 +36,8 @@ import kotlin.time.Instant
  * Phase 3 (#658).
  *
  * Stands up [n] in-memory peers over a shared full-mesh [InMemoryGossipNetwork],
- * each wrapped in a real [GossipSeam] with a **per-peer seeded** RNG and the
- * test's injected [clock]. Every node's [GossipSeam.incoming] is collected into a
+ * each wrapped in a real [GossipSeam] shaped by [topology] (by default [RandomKRegular],
+ * fit for a full mesh) with a **per-peer seeded** RNG and the test's injected [clock]. Every node's [GossipSeam.incoming] is collected into a
  * per-node sink so a broadcast's reach is observable.
  *
  * **Determinism contract** (same as the Raft harness): all gossip/heartbeat timers
@@ -59,11 +59,14 @@ class GossipSimulation(
     private val seedBase: Int = 1,
     private val config: HeartbeatConfig =
         HeartbeatConfig(interval = 1.seconds, timeout = 2.seconds, reconnectWindow = 2.seconds),
+    private val topology: (Random) -> TopologyPolicy = ::RandomKRegular,
 ) {
     val nodeIds: List<PeerId> = (1..n).map { PeerId("node-$it") }
     val network = InMemoryGossipNetwork(nodeIds.toSet())
 
-    private val clock: () -> Instant = { Instant.fromEpochMilliseconds(scheduler.currentTime) }
+    // Time the nodes slept through: their clocks moved on while none of their coroutines ran.
+    private var slept: Duration = Duration.ZERO
+    private val clock: () -> Instant = { Instant.fromEpochMilliseconds(scheduler.currentTime) + slept }
     private val seamsById = mutableMapOf<PeerId, GossipSeam>()
     private val scopes = mutableMapOf<PeerId, CoroutineScope>()
     private val sinks = mutableMapOf<PeerId, MutableList<Swatch>>()
@@ -79,10 +82,12 @@ class GossipSimulation(
     private fun start(id: PeerId, index: Int) {
         val child = CoroutineScope(nodeScope.coroutineContext + Job(nodeScope.coroutineContext[Job]))
         scopes[id] = child
+        val random = Random(seedBase + index)
         val seam =
             GossipSeam(
                 base = network.seam(id),
-                random = Random(seedBase + index),
+                random = random,
+                topology = topology(random),
                 clock = clock,
                 config = config,
             )
@@ -97,6 +102,14 @@ class GossipSimulation(
     fun disconnect(id: PeerId) {
         scopes.remove(id)?.cancel()
         network.disconnect(id)
+    }
+
+    /**
+     * Suspend every node for [duration]: the clocks move on, and no timer or frame does. Every
+     * detector then finds its neighbour silent past the timeout, before any reply can reach it.
+     */
+    fun suspendAll(duration: Duration) {
+        slept += duration
     }
 
     /** Payloads node [id] has delivered to its application sink, in arrival order. */
@@ -161,6 +174,17 @@ class InMemoryGossipNetwork(ids: Set<PeerId>) {
     internal val online = MutableStateFlow<Set<PeerId>>(emptySet())
     private val seqByTarget = mutableMapOf<PeerId, Long>()
 
+    /**
+     * Nodes whose frames are lost on the way out, while they stay linked: every other node still
+     * holds them in its roster, and nothing tells it they went quiet.
+     */
+    var muted: Set<PeerId> = emptySet()
+
+    /** Every send handed to the transport, including one the roster or [muted] then refused. */
+    internal val attempts = mutableListOf<Attempt>()
+
+    internal class Attempt(val from: PeerId, val to: PeerId, val isRelay: Boolean)
+
     /** Total relay (gossip-broadcast) frames put on the wire; heartbeat pings are not counted. */
     var relaySends: Int = 0
         private set
@@ -182,6 +206,7 @@ class InMemoryGossipNetwork(ids: Set<PeerId>) {
     fun seam(id: PeerId): Seam = MeshSeam(id)
 
     private fun deliver(from: PeerId, to: PeerId, payload: ByteArray) {
+        if (from in muted) return
         val channel = channels[to] ?: return
         val seq = (seqByTarget[to] ?: 0L) + 1
         seqByTarget[to] = seq
@@ -189,8 +214,10 @@ class InMemoryGossipNetwork(ids: Set<PeerId>) {
     }
 
     private fun recordSend(payload: ByteArray) {
-        if (GossipFrame.tryDecode(Swatch(payload)) != null) relaySends++
+        if (isRelay(payload)) relaySends++
     }
+
+    private fun isRelay(payload: ByteArray): Boolean = GossipFrame.tryDecode(Swatch(payload)) != null
 
     private inner class MeshSeam(override val selfId: PeerId) : Seam {
         override val peers: StateFlow<Set<PeerId>> = online.asStateFlow()
@@ -205,6 +232,7 @@ class InMemoryGossipNetwork(ids: Set<PeerId>) {
         }
 
         override suspend fun sendTo(peer: PeerId, payload: ByteArray) {
+            attempts += Attempt(selfId, peer, isRelay(payload))
             if (peer !in online.value) throw PeerNotConnected(peer)
             recordSend(payload)
             deliver(selfId, peer, payload)

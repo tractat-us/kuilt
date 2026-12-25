@@ -25,6 +25,7 @@ final class us.tractat.kuilt.test.fabric/MeshShape { // us.tractat.kuilt.test.fa
 
     final object Companion { // us.tractat.kuilt.test.fabric/MeshShape.Companion|null[0]
         final fun bridgedClusters(kotlin/Int): us.tractat.kuilt.test.fabric/MeshShape // us.tractat.kuilt.test.fabric/MeshShape.Companion.bridgedClusters|bridgedClusters(kotlin.Int){}[0]
+        final fun full(kotlin/Int): us.tractat.kuilt.test.fabric/MeshShape // us.tractat.kuilt.test.fabric/MeshShape.Companion.full|full(kotlin.Int){}[0]
         final fun line(kotlin/Int): us.tractat.kuilt.test.fabric/MeshShape // us.tractat.kuilt.test.fabric/MeshShape.Companion.line|line(kotlin.Int){}[0]
     }
 }
@@ -40,5 +41,5 @@ final class us.tractat.kuilt.test.fabric/Star { // us.tractat.kuilt.test.fabric/
         final fun <get-source>(): us.tractat.kuilt.test.fabric/InMemoryConnectionSource // us.tractat.kuilt.test.fabric/Star.source.<get-source>|<get-source>(){}[0]
 }
 
-final suspend fun (kotlinx.coroutines/CoroutineScope).us.tractat.kuilt.test.fabric/inMemoryGossipMeshOf(us.tractat.kuilt.test.fabric/MeshShape, kotlin.random/Random = ..., kotlin/Function1<kotlin.random/Random, us.tractat.kuilt.gossip/TopologyPolicy> = ...): us.tractat.kuilt.test.fabric/GossipMesh // us.tractat.kuilt.test.fabric/inMemoryGossipMeshOf|inMemoryGossipMeshOf@kotlinx.coroutines.CoroutineScope(us.tractat.kuilt.test.fabric.MeshShape;kotlin.random.Random;kotlin.Function1<kotlin.random.Random,us.tractat.kuilt.gossip.TopologyPolicy>){}[0]
+final suspend fun (kotlinx.coroutines/CoroutineScope).us.tractat.kuilt.test.fabric/inMemoryGossipMeshOf(us.tractat.kuilt.test.fabric/MeshShape, kotlin.random/Random = ..., kotlin/Function1<kotlin.random/Random, us.tractat.kuilt.gossip/TopologyPolicy> = ..., kotlin/Function1<kotlin/Int, us.tractat.kuilt.gossip/RelayPolicy> = ...): us.tractat.kuilt.test.fabric/GossipMesh // us.tractat.kuilt.test.fabric/inMemoryGossipMeshOf|inMemoryGossipMeshOf@kotlinx.coroutines.CoroutineScope(us.tractat.kuilt.test.fabric.MeshShape;kotlin.random.Random;kotlin.Function1<kotlin.random.Random,us.tractat.kuilt.gossip.TopologyPolicy>;kotlin.Function1<kotlin.Int,us.tractat.kuilt.gossip.RelayPolicy>){}[0]
 final suspend fun (kotlinx.coroutines/CoroutineScope).us.tractat.kuilt.test.fabric/inMemoryStarOf(kotlin/Int, us.tractat.kuilt.core/PeerId = ..., kotlin.random/Random = ...): us.tractat.kuilt.test.fabric/Star // us.tractat.kuilt.test.fabric/inMemoryStarOf|inMemoryStarOf@kotlinx.coroutines.CoroutineScope(kotlin.Int;us.tractat.kuilt.core.PeerId;kotlin.random.Random){}[0]

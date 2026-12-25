@@ -242,8 +242,11 @@ public fun interface MonotonicMillis {
  * - Out-of-order deltas are buffered and applied in order once the gap is filled.
  * - Missing ranges trigger a [QuiltMessage.Resend] to the original sender.
  * - Duplicate or stale deltas are re-acked and silently dropped.
- * - [QuiltMessage.Resend] causes this replica to re-broadcast buffered pending
- *   deltas for the requested range (if they haven't been GC'd yet).
+ * - [QuiltMessage.Resend] causes this replica to re-broadcast the buffered pending
+ *   deltas for the requested range. It sends the requester one [QuiltMessage.FullState]
+ *   instead when part of the range has been GC'd, or when the deltas together weigh more
+ *   than the encoded state (#4452): a peer that far behind catches up faster from a snapshot.
+ *   A state over [Seam.maxPayloadBytes] could not be sent, so there the deltas are replayed.
  *
  * ## Peer eviction
  * Peers absent from [Seam.peers] beyond [QuilterConfig.evictionAfter] are
@@ -507,7 +510,7 @@ public class Quilter<S : Quilted<S>>(
     internal val retainedFrontierForTest: VersionVector get() = retainedFrontier
 
     private var nextSeq: Long = 0L
-    private val pendingDeltas: MutableMap<Long, S> = mutableMapOf()
+    private val pendingDeltas: MutableMap<Long, PendingDelta<S>> = mutableMapOf()
     private val knownPeers: MutableSet<PeerId> = mutableSetOf()
 
     /** Per-peer acked-through-seq for MY deltas: ackedThrough[peer] = highest seq B has acked. */
@@ -669,7 +672,7 @@ public class Quilter<S : Quilted<S>>(
     private var antiEntropyCount = 0L
 
     /** Exposed internally so tests can observe GC behaviour. */
-    internal val pendingDeltasForTest: Map<Long, S> get() = pendingDeltas
+    internal val pendingDeltasForTest: Map<Long, PendingDelta<S>> get() = pendingDeltas
 
     /** Exposed internally so tests can observe known-peer state. */
     internal val knownPeersForTest: Set<PeerId> get() = knownPeers
@@ -837,9 +840,10 @@ public class Quilter<S : Quilted<S>>(
         truth.state = truth.state.piece(patch)
         val seq = ++nextSeq
         lastLocalWriteAt = clock.now()
-        pendingDeltas[seq] = patch.delta
         recomputeDeliveredLocal()
-        broadcastDelta(seq, patch.delta, parent = writeSends)
+        val frame = encodeDelta(seq, patch.delta)
+        pendingDeltas[seq] = PendingDelta(patch.delta, encodedBytes = frame.size)
+        broadcastFrame(frame, parent = writeSends)
         // Last, after the broadcast: [deltaTargets] is the consumer's selector, and a throw from
         // it must not leave a write applied but never sent.
         collectIfUntargeted(deltaTargets(knownPeers))
@@ -1243,14 +1247,7 @@ public class Quilter<S : Quilted<S>>(
                     slot.dirty = false
                     val plain = slot.plainOwed
                     slot.plainOwed = false
-                    val state = truth.state
-                    encode(
-                        if (plain) {
-                            QuiltMessage.FullState(sender = replica, state = state, upThrough = nextSeq)
-                        } else {
-                            QuiltMessage.StateReply(sender = replica, state = state, upThrough = nextSeq)
-                        },
-                    )
+                    encodeWholeState(plain)
                 }
                 runCatchingCancellable { seam.sendTo(peer, bytes) }
                     .onFailure { logger.debug { "fullState to $peer failed: ${it.message}" } }
@@ -1269,6 +1266,44 @@ public class Quilter<S : Quilted<S>>(
             // For the paths that leave without deciding: a failed encode, a cancellation.
             lock.section { if (fullStateSlots[peer] === slot) fullStateSlots.remove(peer) }
         }
+    }
+
+    /**
+     * The current state as a frame: a [QuiltMessage.FullState] if [plain], a
+     * [QuiltMessage.StateReply] otherwise. Notes its size for [outweighsState]. Under [lock].
+     */
+    private fun encodeWholeState(plain: Boolean): ByteArray {
+        val state = truth.state
+        val message = if (plain) {
+            QuiltMessage.FullState(sender = replica, state = state, upThrough = nextSeq)
+        } else {
+            QuiltMessage.StateReply(sender = replica, state = state, upThrough = nextSeq)
+        }
+        return encode(message).also { truth.noteEncodedBytes(it.size) }
+    }
+
+    /**
+     * Whether [weight] bytes of deltas are more than the current state encodes to (#4452). Under
+     * [lock], where any peer can bring us as often as it sends a [QuiltMessage.Resend], so this
+     * avoids encoding the state to find out.
+     *
+     * It reads the size the state had when it was last encoded for any reason: a digest, a whole
+     * state sent, or a call here. A weight at or below that is answered without encoding anything,
+     * which is every small gap on a large state, however fast the state changes. Only a weight
+     * above it encodes the state, and only once per state value. So a peer can cost us at most one
+     * encode here per change of state, which is what it can already cost us with a digest
+     * ([stateRoot]).
+     *
+     * **How stale it can be.** `true` is always measured on the current state. `false` is wrong
+     * only when the state has *shrunk* since it was last encoded, as after a compaction; the
+     * deltas are then replayed, as they always were before #4452, and weigh at most what the state
+     * used to. The anti-entropy tick encodes a changed state for its digest, so while any peer is
+     * known that lasts at most one [QuilterConfig.antiEntropyInterval].
+     */
+    private fun outweighsState(weight: Long): Boolean {
+        if (weight <= truth.encodedBytes) return false
+        if (!truth.encodedBytesAreCurrent) encodeWholeState(plain = true)
+        return weight > truth.encodedBytes
     }
 
     /**
@@ -1307,12 +1342,9 @@ public class Quilter<S : Quilted<S>>(
     private fun stateRoot(): Long {
         val state = truth.state
         rootCache?.let { (cachedFor, root) -> if (cachedFor === state) return root }
-        val root = fnv1a64(
-            binaryFormat.encodeToByteArray(
-                messageSerializer,
-                QuiltMessage.FullState(sender = ReplicaId.Bottom, state = state, upThrough = 0L),
-            ),
-        )
+        val framed = encode(QuiltMessage.FullState(sender = ReplicaId.Bottom, state = state, upThrough = 0L))
+        truth.estimateEncodedBytes(framed.size)
+        val root = fnv1a64(framed)
         rootCache = state to root
         if (root !in recentRoots) {
             if (recentRoots.size == RECENT_ROOTS) recentRoots.removeFirst()
@@ -1431,17 +1463,18 @@ public class Quilter<S : Quilted<S>>(
         return job
     }
 
+    private fun encodeDelta(seq: Long, delta: S): ByteArray =
+        encode(QuiltMessage.Delta(sender = replica, seq = seq, delta = delta))
+
     /**
-     * Launches the send of one delta under [parent]. Required rather than defaulted because it is the
+     * Launches the send of one encoded delta under [parent]. Required rather than defaulted because it is the
      * line between a send [drainAndClose] waits for ([writeSends], a local write) and one it does not
      * ([ownJob], a retransmission a peer asked for).
      */
-    private fun broadcastDelta(seq: Long, delta: S, parent: Job) {
-        val msg = QuiltMessage.Delta(sender = replica, seq = seq, delta = delta)
-        val bytes = encode(msg)
+    private fun broadcastFrame(frame: ByteArray, parent: Job) {
         launchAfterRelease(parent) {
-            runCatchingCancellable { seam.broadcast(bytes) }
-                .onFailure { logger.debug { "broadcastDelta failed: ${it.message}" } }
+            runCatchingCancellable { seam.broadcast(frame) }
+                .onFailure { logger.debug { "delta broadcast failed: ${it.message}" } }
         }
     }
 
@@ -1759,7 +1792,7 @@ public class Quilter<S : Quilted<S>>(
      *     heal is one hop longer than a push-back: the sender's request, then our state. When
      *     it does not, the heal waits for the next digest exchange on this pair, or for the
      *     sender's [QuilterConfig.dominatedDigestBackstop]. That happens two ways. A gap in our
-     *     own deltas is asked for by [QuiltMessage.Resend], whose answer is broadcast and can be
+     *     own deltas is asked for by [QuiltMessage.Resend], whose deltas are broadcast and can be
      *     lost the same way the original was. And our vector can understate what we hold, when
      *     another replica's writes reached us inside a third peer's whole state, which raises
      *     only that peer's cursor, so the sender's vector can seem to dominate ours.
@@ -1884,12 +1917,12 @@ public class Quilter<S : Quilted<S>>(
      *   [recentRoots] ends the run: the sender holds a state we once held (#3629).
      * - **The sender has deltas of its own we have not received.** They are asked for by
      *   [QuiltMessage.Resend], which the sender answers from its delta buffer, and with a whole
-     *   state only once it has GC'd the range.
+     *   state once it has GC'd the range or the range outweighs the state (#4452).
      * - **Anything else**: equal vectors with different roots, a third party's deltas we lack, or
      *   a gap of the sender's that a [QuiltMessage.Resend] is already open for. The whole state is
      *   asked for, through the same bounds as a root-digest mismatch.
      *
-     * The last of those is the backstop for the Resend. The sender answers one by **broadcast**,
+     * The last of those is the backstop for the Resend. The sender replays deltas by **broadcast**,
      * so where the broadcast path to us is what lost the delta, the answer is lost the same way,
      * every time. A digest arriving while the gap is still open, whatever opened it, therefore
      * falls back to the whole state rather than asking by Resend again. On a link that lags more
@@ -2113,26 +2146,69 @@ public class Quilter<S : Quilted<S>>(
     }
 
     /**
-     * Re-broadcasts the requested delta range, or — when part of the range is already
-     * GC'd — heals the requester with a [QuiltMessage.FullState] instead. The fallback is
-     * addressed to [requester], the transport-level [PeerId] the Resend arrived from,
-     * never a PeerId fabricated from the wire message's [ReplicaId]: with a custom
-     * replica id the fabricated peer is unknown to the seam and the resulting
-     * PeerNotConnected is swallowed, silently disabling the gap-heal path.
+     * Answers a gap. The requested deltas are re-broadcast, unless the requester is better served
+     * by one [QuiltMessage.FullState]: when part of the range is already GC'd, so the deltas alone
+     * cannot close the gap, or when the deltas weigh more than the encoded state (#4452), so the
+     * snapshot is the shorter way to the same place. The state's `upThrough` moves the requester's
+     * cursor past the range, drops the deltas it had buffered behind the gap, and ends its retry
+     * ([resyncReceiveCursor]).
+     *
+     * A whole state is addressed to [requester], the transport-level [PeerId] the Resend arrived
+     * from, never a PeerId fabricated from the wire message's [ReplicaId]: with a custom replica
+     * id the fabricated peer is unknown to the seam and the resulting PeerNotConnected is
+     * swallowed, silently disabling the gap-heal path. It reaches [requester] wherever the Resend
+     * reached us, since a Resend is itself sent with [Seam.sendTo]: over an overlay that relays
+     * broadcasts only, a requester with no direct link never gets this far.
+     *
+     * It goes through the send slot alone (#3622), like [onFullStateRequest]: the requester just
+     * reached us, so the first-contact retry machine [sendFullStateTo] arms has nothing to retry.
+     * A repeated Resend while one is being sent therefore marks the slot, and does not queue
+     * another state.
      */
     private fun onResend(requester: PeerId, msg: QuiltMessage.Resend<S>) {
         if (msg.sender != replica) return
-        val allPresent = (msg.fromSeq..msg.toSeq).all { seq -> seq in pendingDeltas }
-        if (!allPresent) {
-            // Through the send slot alone (#3622), like [onFullStateRequest]: the requester just
-            // reached us, so the first-contact retry machine [sendFullStateTo] arms has nothing to
-            // retry, and would stack whole states on a slow link.
-            requestFullStateSend(requester)
-            return
+        val range = msg.fromSeq..msg.toSeq
+        val weight = bufferedWeight(range)
+        when {
+            weight == null -> requestFullStateSend(requester)
+            outweighsState(weight) -> sendFullStateOrReplay(requester, range)
+            else -> replay(range)
         }
-        for (seq in msg.fromSeq..msg.toSeq) {
-            val delta = pendingDeltas[seq] ?: continue
-            broadcastDelta(seq, delta, parent = ownJob)
+    }
+
+    /**
+     * Answers with the whole state, or with the deltas in [range] when the state is over the
+     * seam's [Seam.maxPayloadBytes]: the seam would refuse the state every time, and the requester
+     * would go on asking, where deltas that fit do close the gap (#4452). Under [lock].
+     *
+     * The limit is read once [lock] is let go, never under it: a mesh takes its own lock to answer,
+     * and holds that lock while it publishes the roster [onPeersChanged] collects.
+     */
+    private fun sendFullStateOrReplay(requester: PeerId, range: LongRange) {
+        launchAfterRelease {
+            val limit = seam.maxPayloadBytes
+            lock.section {
+                if (limit != null && truth.encodedBytes > limit) replay(range) else requestFullStateSend(requester)
+            }
+        }
+    }
+
+    /**
+     * What the deltas in [range] weigh as frames, or `null` if any of them is no longer buffered.
+     * Stops at the first one missing, so a peer naming an absurd range costs at most a walk of
+     * [pendingDeltas]. Under [lock].
+     */
+    private fun bufferedWeight(range: LongRange): Long? {
+        var weight = 0L
+        for (seq in range) weight += (pendingDeltas[seq] ?: return null).encodedBytes
+        return weight
+    }
+
+    /** Re-broadcasts the deltas in [range] that are still buffered. Under [lock]. */
+    private fun replay(range: LongRange) {
+        for (seq in range) {
+            val pending = pendingDeltas[seq] ?: continue
+            broadcastFrame(encodeDelta(seq, pending.delta), parent = ownJob)
         }
     }
 
@@ -2174,6 +2250,13 @@ internal fun contiguousFrontier(dots: Set<Dot>, floor: VersionVector): VersionVe
     VersionVector.contiguous(dots, floor)
 
 /**
+ * One of a [Quilter]'s own deltas, kept until every target has acked it. [encodedBytes] is the size
+ * of the frame it was first broadcast in, which a replay reproduces exactly, so a range can be
+ * weighed without encoding it again (#4452).
+ */
+internal class PendingDelta<S>(val delta: S, val encodedBytes: Int)
+
+/**
  * One peer's whole-state send slot in [Quilter]: present while its sender coroutine ([job]) is
  * shipping that peer a whole state. [dirty] records that another send was asked for during this
  * one. [plainOwed] says the next send is a [QuiltMessage.FullState]; it stays `false` only while
@@ -2204,8 +2287,32 @@ private class Truth<S>(initial: S) {
                 field = value
                 latest.value = value
                 changed = true
+                encodedBytesAreCurrent = false
             }
         }
+
+    /** What [state] encoded to when it was last encoded, `0` before that. See [Quilter.outweighsState]. */
+    var encodedBytes: Int = 0
+        private set
+
+    /** Whether [encodedBytes] was measured, not estimated, on [state] as it is now. */
+    var encodedBytesAreCurrent: Boolean = false
+        private set
+
+    /** Records that [state], as it is now, was encoded to a frame of [bytes]. */
+    fun noteEncodedBytes(bytes: Int) {
+        encodedBytes = bytes
+        encodedBytesAreCurrent = true
+    }
+
+    /**
+     * Records [bytes] for [state] as it is now from a digest's encoding, whose framing leaves out
+     * the replica id and the high-water. That is short of a real frame by enough to matter beside
+     * a small state, so it never replaces a measured size and never counts as one.
+     */
+    fun estimateEncodedBytes(bytes: Int) {
+        if (!encodedBytesAreCurrent) encodedBytes = bytes
+    }
 
     var delivered: VersionVector = VersionVector.EMPTY
         set(value) {

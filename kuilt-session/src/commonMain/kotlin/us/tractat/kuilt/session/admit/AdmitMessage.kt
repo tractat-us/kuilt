@@ -3,12 +3,16 @@ package us.tractat.kuilt.session.admit
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.Transient
 import kotlinx.serialization.cbor.Cbor
 import kotlinx.serialization.decodeFromByteArray
 import kotlinx.serialization.encodeToByteArray
+import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.runCatchingCancellable
+import us.tractat.kuilt.identity.DeviceProofGate
 import us.tractat.kuilt.identity.DidKey
 import us.tractat.kuilt.identity.IdentityInternalApi
+import us.tractat.kuilt.identity.PublishedRevocations
 import us.tractat.kuilt.session.RoomFramePrefix
 import us.tractat.kuilt.session.partition.RoomId
 import us.tractat.kuilt.identity.Challenge as ChallengeStatement
@@ -56,6 +60,12 @@ import us.tractat.kuilt.identity.Challenge as ChallengeStatement
  * A roster copy to the other members names no Hello. Since v18 (#4123) it, and every bootstrap
  * Welcome naming another member, carries the host's signature over the entry it names
  * ([Welcome.rosterEntry]), which every member checks before it adds the entry.
+ *
+ * **A message converts its own values (#4436).** A field that names a peer or a room travels as a
+ * string, and each message builds the [PeerId] or [RoomId] from it as it is constructed, in an
+ * `internal` property beside the field. So a string the type refuses fails [decode], which answers
+ * `null` and costs that one frame. A handler reads the converted property and never converts the
+ * string itself: a throw there is a handler's own, and ends the room.
  */
 @Serializable
 @OptIn(ExperimentalSerializationApi::class)
@@ -278,9 +288,19 @@ public sealed interface AdmitMessage {
             require(previousPeerId == null || returnKind == ReturnKind.Returning) {
                 "only a Welcome marking a device returning names a previous id, not one marked $returnKind"
             }
-            // RoomId's own rule, by constructing one: a room id a joiner cannot adopt is refused here.
-            if (roomId != null) RoomId(roomId)
         }
+
+        /** [assignedPeerId], converted as the message is built. */
+        @Transient
+        internal val assigned: PeerId = PeerId(assignedPeerId)
+
+        /** [roomId], converted as the message is built: one [RoomId] refuses fails the decode (#4432). */
+        @Transient
+        internal val room: RoomId? = roomId?.let(::RoomId)
+
+        /** [previousPeerId], converted as the message is built. */
+        @Transient
+        internal val previous: PeerId? = previousPeerId?.let(::PeerId)
 
         /** Compares the byte fields by content: a decoded Welcome equals the one that was encoded. */
         override fun equals(other: Any?): Boolean =
@@ -374,6 +394,10 @@ public sealed interface AdmitMessage {
             }
             require(supersededBy == null || answers != null) { "a ${RejectCode.Superseded.id} Reject names the Hello it answers" }
         }
+
+        /** [supersededBy], converted as the message is built. */
+        @Transient
+        internal val successor: PeerId? = supersededBy?.let(::PeerId)
 
         /** A refusal for [code] of the Hello whose nonce is [answers], stating whether [code] is retryable. */
         public constructor(reason: String, code: RejectCode, answers: ByteArray?) :
@@ -473,7 +497,15 @@ public sealed interface AdmitMessage {
         val peerId: String,
         val expired: Boolean = false,
         val supersededBy: String? = null,
-    ) : AdmitMessage
+    ) : AdmitMessage {
+        /** [peerId], converted as the message is built. */
+        @Transient
+        internal val departed: PeerId = PeerId(peerId)
+
+        /** [supersededBy], converted as the message is built. */
+        @Transient
+        internal val successor: PeerId? = supersededBy?.let(::PeerId)
+    }
 
     /**
      * Sent by the host to every other member when a member's link drops and its seat is
@@ -501,7 +533,11 @@ public sealed interface AdmitMessage {
      */
     @Serializable
     @SerialName("paused")
-    public data class Paused(val peerId: String, val expiresAt: Long) : AdmitMessage
+    public data class Paused(val peerId: String, val expiresAt: Long) : AdmitMessage {
+        /** [peerId], converted as the message is built. */
+        @Transient
+        internal val subject: PeerId = PeerId(peerId)
+    }
 
     /**
      * Sent by the host to every other member when a paused member's link recovered inside its
@@ -515,7 +551,11 @@ public sealed interface AdmitMessage {
      */
     @Serializable
     @SerialName("unpaused")
-    public data class Unpaused(val peerId: String) : AdmitMessage
+    public data class Unpaused(val peerId: String) : AdmitMessage {
+        /** [peerId], converted as the message is built. */
+        @Transient
+        internal val subject: PeerId = PeerId(peerId)
+    }
 
     /**
      * Sent by the host to a joiner whose [Hello] it received: a signed challenge the joiner answers
@@ -558,6 +598,29 @@ public sealed interface AdmitMessage {
      * names a persona, a host refuses a list over 256 KiB unread ([RejectCode.ProofTooLarge]); when it
      * names none, the list is ignored whatever its size, never decoded or checked. Compared by
      * content, element by element.
+     *
+     * [delegation] is the wire form of a signed `us.tractat.kuilt.identity.Delegation` (v19, #4261): a
+     * person's word that the persona [statement] names acts for them. [delegationStatements] are the wire
+     * forms of that person's persona statements, its path to the key that signed the delegation, as
+     * [personaStatements] are the joiner's own. The host checks both when it decides the joiner, and one
+     * that does not hold leaves the joiner a plain persona, refused for nothing. Neither is inside the
+     * signed [statement]: someone on the path can remove the delegation, or put in another one the same
+     * agent holds, but cannot forge one.
+     *
+     * [revocations] is the wire form of a signed `us.tractat.kuilt.identity.PublishedRevocations` (v19,
+     * #4261): the list of agents a joiner admitted as a person has stopped trusting, so the host hears
+     * each revocation the next time the person joins. `null` for a persona that never delegated. It is
+     * not inside the signed [statement] either: someone who can rewrite the person's frames can remove
+     * it, or put in an older list the person signed, and the host then does not hear the newest
+     * revocations from this join. An older list undoes nothing: the host keeps the latest cutoff it heard
+     * for each agent.
+     *
+     * The host ignores all three when [statement] names no persona. Their limits are the constructor's,
+     * so a frame past one fails to decode and is dropped: [MAX_DELEGATION_BYTES],
+     * [MAX_DELEGATION_STATEMENT_BYTES] in all and none without a [delegation], and
+     * `PublishedRevocations.MAX_BYTES`. No kuilt joiner sends one past them.
+     *
+     * @throws IllegalArgumentException when one of those limits is passed.
      */
     @Serializable
     @SerialName("proof")
@@ -565,23 +628,54 @@ public sealed interface AdmitMessage {
         public val statement: ByteArray,
         public val grants: List<ByteArray> = emptyList(),
         public val personaStatements: List<ByteArray> = emptyList(),
+        public val delegation: ByteArray? = null,
+        public val delegationStatements: List<ByteArray> = emptyList(),
+        public val revocations: ByteArray? = null,
     ) : AdmitMessage {
+        init {
+            require(delegation == null || delegation.size <= MAX_DELEGATION_BYTES) {
+                "a delegation is at most $MAX_DELEGATION_BYTES bytes, not ${delegation?.size}"
+            }
+            require(delegation != null || delegationStatements.isEmpty()) { "a person's statements ride only beside a delegation" }
+            require(delegationStatements.sumOf { it.size.toLong() } <= MAX_DELEGATION_STATEMENT_BYTES) {
+                "a person's statements come to at most $MAX_DELEGATION_STATEMENT_BYTES bytes"
+            }
+            require(revocations == null || revocations.size <= PublishedRevocations.MAX_BYTES) {
+                "a published revocation list is at most ${PublishedRevocations.MAX_BYTES} bytes, not ${revocations?.size}"
+            }
+        }
+
         override fun equals(other: Any?): Boolean =
             other is Proof &&
                 statement.contentEquals(other.statement) &&
                 grants.sameBytes(other.grants) &&
-                personaStatements.sameBytes(other.personaStatements)
+                personaStatements.sameBytes(other.personaStatements) &&
+                delegation.contentEquals(other.delegation) &&
+                delegationStatements.sameBytes(other.delegationStatements) &&
+                revocations.contentEquals(other.revocations)
 
         override fun hashCode(): Int {
             val withGrants = grants.fold(statement.contentHashCode()) { hash, grant -> 31 * hash + grant.contentHashCode() }
-            return personaStatements.fold(withGrants) { hash, wire -> 31 * hash + wire.contentHashCode() }
+            val withPersona = personaStatements.fold(withGrants) { hash, wire -> 31 * hash + wire.contentHashCode() }
+            val withDelegation = 31 * withPersona + delegation.contentHashCode()
+            val withPerson = delegationStatements.fold(withDelegation) { hash, wire -> 31 * hash + wire.contentHashCode() }
+            return 31 * withPerson + revocations.contentHashCode()
         }
 
         override fun toString(): String =
-            "Proof(statement=${statement.size} bytes, grants=${grants.size}, personaStatements=${personaStatements.size})"
+            "Proof(statement=${statement.size} bytes, grants=${grants.size}, personaStatements=${personaStatements.size}, " +
+                "delegation=${delegation?.size} bytes, delegationStatements=${delegationStatements.size}, revocations=${revocations?.size} bytes)"
 
         private fun List<ByteArray>.sameBytes(other: List<ByteArray>): Boolean =
             size == other.size && indices.all { this[it].contentEquals(other[it]) }
+
+        public companion object {
+            /** 32 KiB: the longest [delegation]. The longest version 2 allows, 64 scopes of 255 bytes, is about half that. */
+            public const val MAX_DELEGATION_BYTES: Int = 32 * 1024
+
+            /** 256 KiB: the most [delegationStatements] come to in all, the ceiling a joiner's own persona statements have. */
+            public const val MAX_DELEGATION_STATEMENT_BYTES: Int = DeviceProofGate.MAX_PRESENTED_BYTES
+        }
     }
 
     /**

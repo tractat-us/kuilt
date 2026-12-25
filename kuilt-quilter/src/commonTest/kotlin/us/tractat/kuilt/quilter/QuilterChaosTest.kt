@@ -89,10 +89,13 @@ class QuilterChaosTest {
         }
 
         // Recovery rounds: each kickstart op re-triggers gap detection for any still-missing deltas.
-        // Three rounds are sufficient to push past the probabilistic drop ceiling with this seed
-        // (p=0.2 drop rate → P(all 3 resend attempts fail) ≈ 0.8%).
-        repeat(3) {
+        // The last one is sure to arrive, since nothing after it could reveal its loss.
+        repeat(3) { round ->
             testScheduler.advanceUntilIdle()
+            if (round == 2) {
+                chaosA.dropsBroadcasts = false
+                chaosB.dropsBroadcasts = false
+            }
             repA.apply(repA.state.value.inc(repA.replica, 1L))
             repB.apply(repB.state.value.inc(repB.replica, 1L))
         }
@@ -152,13 +155,17 @@ class QuilterChaosTest {
             random = Random(3),
         )
 
-        // 10 ops per peer — multiple of window=5, so both reorder buffers flush completely
+        // 10 ops per peer, two windows' worth
         val aElements = (1..10).map { "a-$it" }
         val bElements = (1..10).map { "b-$it" }
 
         aElements.forEach { elem -> repA.apply(repA.state.value.add(elem)) }
         bElements.forEach { elem -> repB.apply(repB.state.value.add(elem)) }
 
+        testScheduler.advanceUntilIdle()
+        // Gossip and replays share the buffer with the deltas, so the last deltas can still be in it.
+        chaosA.flushReorderBuffer()
+        chaosB.flushReorderBuffer()
         testScheduler.advanceUntilIdle()
 
         val expected = (aElements + bElements).toSet()
@@ -395,9 +402,14 @@ class QuilterChaosTest {
         }
 
         // Recovery rounds: advance virtual time past the retry interval to let retry timers fire.
-        // 5 rounds: P(all 5 retries dropped by 30% control-plane chaos) ≈ 0.2%
-        repeat(5) {
+        // The last round's writes are sure to arrive, since nothing after them could reveal their
+        // loss. Resends are still dropped, so the retry timer is still what heals.
+        repeat(5) { round ->
             testScheduler.advanceUntilIdle()
+            if (round == 4) {
+                chaosA.dropsBroadcasts = false
+                chaosB.dropsBroadcasts = false
+            }
             testScheduler.advanceTimeBy(60L) // past the 50ms retry interval
             repA.apply(repA.state.value.inc(repA.replica, 1L))
             repB.apply(repB.state.value.inc(repB.replica, 1L))

@@ -2,9 +2,9 @@ package us.tractat.kuilt.identity
 
 import kotlinx.atomicfu.locks.reentrantLock
 import kotlinx.atomicfu.locks.withLock
+import platform.Security.errSecDecode
 import platform.Security.errSecDuplicateItem
 import platform.Security.errSecIO
-import platform.Security.errSecInteractionNotAllowed
 import platform.Security.errSecItemNotFound
 import platform.Security.errSecSuccess
 
@@ -30,6 +30,15 @@ internal class FakeKeychain : KeychainBackend {
     /** While set, every call answers this status, as a Keychain that cannot be reached right now. */
     var refusing: Int? = null
 
+    /** While set, [accounts] alone answers this status, as a Keychain that will not list the service. */
+    var refusingToList: Int? = null
+
+    /**
+     * While set, every [copy] answers this status, and [accounts] still lists: a phone unlocked after an
+     * item was refused and before the service was listed.
+     */
+    var refusingToCopy: Int? = null
+
     /** Runs once, inside the next [add], before it looks: how another process gets there first. */
     var beforeNextAdd: (() -> Unit)? = null
 
@@ -46,15 +55,15 @@ internal class FakeKeychain : KeychainBackend {
     var answeringWithoutData: Boolean = false
 
     override fun copy(service: String, account: String): KeychainCopy = lock.withLock {
-        refusing?.let { return KeychainCopy(it, null) }
+        (refusing ?: refusingToCopy)?.let { return KeychainCopy(it, null) }
         val held = items[service to account] ?: return KeychainCopy(errSecItemNotFound, null)
-        if (service to account in unreadable) return KeychainCopy(errSecInteractionNotAllowed, null)
+        if (service to account in unreadable) return KeychainCopy(errSecDecode, null)
         if (answeringWithoutData) return KeychainCopy(errSecSuccess, null)
         KeychainCopy(errSecSuccess, held.copyOf())
     }
 
     override fun accounts(service: String): KeychainAccounts = lock.withLock {
-        refusing?.let { return KeychainAccounts(it, emptyList()) }
+        (refusing ?: refusingToList)?.let { return KeychainAccounts(it, emptyList()) }
         val accounts = items.keys.filter { it.first == service }.map { it.second }.sorted()
         if (accounts.isEmpty()) KeychainAccounts(errSecItemNotFound, emptyList()) else KeychainAccounts(errSecSuccess, accounts)
     }
@@ -112,8 +121,8 @@ internal class FakeKeychain : KeychainBackend {
     }
 
     /**
-     * Makes every copy of the item under [service] and [account] answer `errSecInteractionNotAllowed`
-     * until it is deleted, as a Keychain that will not answer for that item would. Whether there is one.
+     * Makes every copy of the item under [service] and [account] answer `errSecDecode` until it is
+     * deleted, as a Keychain that cannot decode that one item would. Whether there is one.
      */
     fun refuseReads(service: String, account: String): Boolean = lock.withLock {
         (service to account in items).also { if (it) unreadable += service to account }

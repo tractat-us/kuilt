@@ -57,21 +57,28 @@ import us.tractat.kuilt.core.runCatchingCancellable
 import us.tractat.kuilt.core.validFirstHop
 import us.tractat.kuilt.identity.AdmissionProof
 import us.tractat.kuilt.identity.Challenge
+import us.tractat.kuilt.identity.Delegation
+import us.tractat.kuilt.identity.DelegationJudgement
+import us.tractat.kuilt.identity.DelegationTrust
+import us.tractat.kuilt.identity.DelegationVerdict
 import us.tractat.kuilt.identity.DeviceKeyStore
 import us.tractat.kuilt.identity.DidKey
 import us.tractat.kuilt.identity.Grant
 import us.tractat.kuilt.identity.GrantAuthority
+import us.tractat.kuilt.identity.GrantBasis
 import us.tractat.kuilt.identity.GrantHost
 import us.tractat.kuilt.identity.GrantPresenter
 import us.tractat.kuilt.identity.GrantScope
 import us.tractat.kuilt.identity.GrantSubject
 import us.tractat.kuilt.identity.GrantTrust
 import us.tractat.kuilt.identity.GrantVerdict
+import us.tractat.kuilt.identity.HearOutcome
 import us.tractat.kuilt.identity.HostRosterEntry
 import us.tractat.kuilt.identity.HostWelcome
 import us.tractat.kuilt.identity.PersonaCache
 import us.tractat.kuilt.identity.PersonaGraph
 import us.tractat.kuilt.identity.PersonaId
+import us.tractat.kuilt.identity.PersonaStatement
 import us.tractat.kuilt.session.admit.AdmissionDecision
 import us.tractat.kuilt.session.admit.AdmissionRequest
 import us.tractat.kuilt.session.admit.AdmitMessage
@@ -83,16 +90,22 @@ import us.tractat.kuilt.session.admit.KeyAdmission
 import us.tractat.kuilt.session.admit.KeyedHello
 import us.tractat.kuilt.session.admit.PendingChallenges
 import us.tractat.kuilt.session.admit.keyed
+import us.tractat.kuilt.session.admit.PolicyVerdict
 import us.tractat.kuilt.session.admit.ProtocolVersion
 import us.tractat.kuilt.session.admit.RejectCode
 import us.tractat.kuilt.session.admit.ReturnKind
 import us.tractat.kuilt.session.admit.Seat
-import us.tractat.kuilt.session.admit.SeatDecision
+import us.tractat.kuilt.session.admit.SeatClaim
 import us.tractat.kuilt.session.admit.SeatLiveness
+import us.tractat.kuilt.session.admit.SeatRight
+import us.tractat.kuilt.session.admit.SeatRuling
+import us.tractat.kuilt.session.admit.SeatStep
 import us.tractat.kuilt.session.admit.SupersededIds
-import us.tractat.kuilt.session.admit.decideSeat
+import us.tractat.kuilt.session.admit.Vetting
+import us.tractat.kuilt.session.admit.decideClaim
 import us.tractat.kuilt.session.admit.newcomerRequest
 import us.tractat.kuilt.session.admit.stillGood
+import us.tractat.kuilt.session.admit.vetting
 import us.tractat.kuilt.session.election.ElectionLobby
 import us.tractat.kuilt.session.election.LobbyMessage
 import us.tractat.kuilt.session.election.SeamElectionLobby
@@ -950,6 +963,15 @@ private const val READER_FAILED = "seam reader failed"
 /** The most a leave waits for its `Goodbye` to be sent, however long the heartbeat interval is (#3043). */
 private val MAX_GOODBYE_BUDGET = 5.seconds
 
+/** The reason a host refuses a joiner whose delegation its platform could not check. Retryable. */
+private const val DELEGATION_UNCHECKED = "host-failed: the host could not check the delegation"
+
+/**
+ * One read of what a joiner shows beside its proof may take this share of the admit timeout: a quarter,
+ * 7.5 of the default 30 seconds. See `SeamRoom.shownOrNone`.
+ */
+private const val SHOWN_READ_SHARE_OF_ADMIT = 4
+
 /** The reason a host refuses a persona proof among whose statements is one in an algorithm it cannot read (spec § A1). */
 private const val UNSUPPORTED_ALGORITHM = "unsupported-algorithm: a persona statement shown uses an algorithm this host cannot read"
 
@@ -1174,8 +1196,10 @@ private sealed interface RosterSigning {
  *   issued pins it in the host's persona cache until the pass runs out, whichever subject the pass
  *   names, so news the host heard for it is never evicted while a pass may come back (#4101, I3,
  *   #4159).
+ * - [vetting] is whom the host's policy let the member in as (#4261), so the seat, and every pass it is
+ *   issued, renewals and a takeover's included, is good only for a joiner that shows the same.
  */
-private class PassForm(val authority: GrantAuthority, val subject: GrantSubject, val persona: PersonaId?)
+private class PassForm(val authority: GrantAuthority, val subject: GrantSubject, val persona: PersonaId?, val vetting: Vetting)
 
 /**
  * One admitted peer's liveness [detector] and the [job] that owns its coroutines, held as one entry
@@ -1236,7 +1260,7 @@ internal class SeamRoom(
     role: SessionRole,
     /**
      * **Host only, and required for a host.** Decides every newcomer whose proven key holds no seat
-     * to restore ([SeatDecision.Vetted]), and carries the revocations a held seat is checked against
+     * to restore ([SeatStep.Ask]), and carries the revocations a held seat is checked against
      * (#3220). Null for a joiner, which decides nothing; construction refuses a host without one and a
      * joiner with one. [SeamRoomFactory] takes it from [RoomFactory.host] or [AdoptRole.Host], so a
      * caller outside this module cannot reach the mismatch.
@@ -1500,6 +1524,12 @@ internal class SeamRoom(
     private val personaTrust: GrantTrust? = admission?.let { a ->
         device.passPersona?.let { GrantTrust(GrantHost.Persona(it), a.revocations, a.personas, device.scheme) }
     }
+
+    /**
+     * **Host only.** How this host checks the delegation an agent shows beside its proof (#4261), against
+     * [HostAdmission.personas] and what that cache has heard of the person. Null on a joiner.
+     */
+    private val delegationTrust: DelegationTrust? = admission?.let { DelegationTrust(it.personas, device.scheme) }
 
     init {
         // The entry points refuse this before they open a seam; this is the backstop for a room built
@@ -1817,8 +1847,9 @@ internal class SeamRoom(
      * answered last from it, whose [Challenge.hostKey] is the key that sender proved. A `Welcome` is
      * accepted only from a sender here. Nothing taken after a `Welcome` is checked against this
      * record: a host intro, a roster entry and a pass, on the `Welcome` or renewed, are checked against
-     * [welcomedChallenges], since a challenge alone is anyone's to sign, and at a re-Hello a forged one
-     * is the latest until the real `Welcome` comes (#4123, #4429, #4433). Guarded by [lock].
+     * [welcomedChallenges], since before the first `Welcome` a challenge is anyone's to sign (#4123,
+     * #4429, #4433). After it, only one naming the same host key and room is recorded here (#4427).
+     * Guarded by [lock].
      *
      * The challenge is also the exchange the direct `Welcome` from that sender must be signed over
      * ([KeyAdmission.checkWelcome], personas Task 5.3), and it names the Hello it answered
@@ -1854,9 +1885,12 @@ internal class SeamRoom(
      * **Joiner only.** For each sender, the challenge of the exchange whose direct `Welcome` this
      * joiner last took from it ([checkDirectWelcome]): the host key and room every roster entry from
      * that sender is checked against ([checkRosterWelcome], #4123). Not [answeredChallenges]' record,
-     * which any challenge that is signed by the key it names replaces for the latest Hello: a forged
-     * one alone would then make this member refuse its real host's entries. Only a `Welcome` that
-     * checked moves it. Guarded by [lock].
+     * whose challenge no `Welcome` has yet closed. Only a `Welcome` that checked moves it.
+     *
+     * **Its host key and room id never change once set (#4427):** [answerChallenge] records no later
+     * challenge from that sender naming another, and a `Welcome` is taken only over a recorded one. So
+     * this is the room's pin of its host. What a later exchange does replace is the nonces and the host
+     * persona, which the same key signed. Guarded by [lock].
      */
     private val welcomedChallenges = mutableMapOf<PeerId, Challenge>()
 
@@ -2336,6 +2370,10 @@ internal class SeamRoom(
 
     // ── Admit protocol ────────────────────────────────────────────────────────
 
+    /**
+     * Decode one admit frame and handle it. A frame whose data does not convert decodes to `null` and
+     * is refused alone (#4436). Nothing here catches what a handler throws: that ends the room.
+     */
     private suspend fun handleAdmitFrame(sender: PeerId, bytes: ByteArray) {
         when (val msg = AdmitMessage.decode(bytes)) {
             is AdmitMessage.Hello -> {
@@ -2519,41 +2557,34 @@ internal class SeamRoom(
      * ([handleProof]); [generation] is the pending challenge that proof answered.
      *
      * The table is read under [lock] **at Proof time**, never at Challenge time, because a `Goodbye`
-     * or a window expiry can land between the two. What [decideSeat] answers:
-     * - [SeatDecision.Restore] on a **connected** seat: the same membership, restored without asking
+     * or a window expiry can land between the two. What [decideClaim] answers:
+     * - [SeatStep.Restore] on a **connected** seat: the same membership, restored without asking
      *   the window controller, which would answer `WindowNotYetOpen` for a window never opened.
-     * - [SeatDecision.Restore] on a **partitioned** seat: the controller is asked, outside the lock,
+     * - [SeatStep.Restore] on a **partitioned** seat: the controller is asked, outside the lock,
      *   through a [ProvenResume] — built here, after the key check, which is the only place the Proof
      *   path builds one. `Success` restores the seat. `WindowNotYetOpen` means the window has not
      *   opened yet, not that it closed: the seat is still held, and it is restored as a connected one
      *   would be. Any other verdict means the seat is gone: it is released, and the key is decided
      *   again without it (Decided 23).
-     * - [SeatDecision.RestoreUnderNewId]: the key's partitioned seat, under another id, is taken over
+     * - [SeatStep.TakeOver]: the key's partitioned seat, under another id, is taken over
      *   once the controller is asked about it ([settleRestoreUnderNewId], #3213). The old member
      *   leaves with [LeaveReason.Superseded], the joiner joins with its identity and key, the other
      *   members are sent `Farewell(old, supersededBy = new)` and then the new member's roster
      *   Welcome, and the old member is sent the same `Farewell` directly (Decided 19), so a room
      *   still running there ends instead of saying Hello again. A refusal releases the seat as above.
-     * - [SeatDecision.KeyConflict]: a terminal `Reject`.
-     * - [SeatDecision.ReleaseAndAdmit]: the claimed id's seat — partitioned under another key, or
-     *   revoked under this one — is given up, and the joiner is admitted as the re-decision says
-     *   (Decided 14, 18, 30). When that re-decision is a newcomer, the policy is asked **first**, with
-     *   the seat still held, and the seat is released only for its `Admit` ([settleRelease]): a
-     *   newcomer the policy does not admit evicts nobody.
-     * - a [SeatDecision.Newcomer] — [SeatDecision.Ordinary], or [SeatDecision.AdditionalSeat] for
-     *   another tab of a device whose seats are all connected (Decided 30) — is asked about: the host's
-     *   [AdmissionPolicy] decides it outside the lock ([askPolicy]), and the next pass decides again
-     *   and acts on its answer if the verdict is still a newcomer: [admitNewMember] with the terms it
-     *   gave, or a `Reject` with its code (#3220). The policy is asked at most once per exchange.
-     * - [SeatDecision.Returning] — the seat is gone and [pass] is good — admits a new member without
-     *   asking, marked as the same device returning ([admitReturning], #3222). [pass] is checked once,
-     *   when the Proof is ([returnPass]), and its revocation and end again in every pass that decides. It
-     *   is a pass the joiner presented, or the last one this host signed its key (Decided 34, #3745).
-     *
-     * **Revocation is checked once per key, before any restore verdict is trusted** (Decided 14,
-     * [decideUnderRevocation]). A seat of the proven key admitted before the key's revocation cutoff is
-     * never restored: the claimed id's own is released and the key decided again, and any other is left
-     * out of the decision, so it cannot come back as [SeatDecision.RestoreUnderNewId].
+     * - [SeatStep.KeyConflict]: a terminal `Reject`, and [SeatStep.WrongPersona] is refused too.
+     * - [SeatStep.Release]: a seat is given up, and the next pass decides again without it (Decided 14,
+     *   18, 30). Whether that comes before the policy is asked or only on its `Admit` is
+     *   [decideClaim]'s to say.
+     * - [SeatStep.Ask]: the host's [AdmissionPolicy] decides, outside the lock ([askPolicy]), and the next
+     *   pass decides again with its answer: [SeatStep.Admit] with the terms it gave, or
+     *   [SeatStep.Refuse] with its code (#3220). The policy is asked at most once per exchange about one
+     *   [Vetting]: an answer about whom the joiner no longer shows it is counts for nothing.
+     * - [SeatStep.Return] — the seat is gone and [pass] is good — admits a new member without asking,
+     *   marked as the same device returning ([admitReturning], #3222). [pass] is checked once, when the
+     *   Proof is ([returnPass]), and its revocation and end again in every pass that decides
+     *   ([claimOf]). It is a pass the joiner presented, or the last one this host signed its key (Decided
+     *   34, #3745).
      *
      * A restore sends the joiner the Welcome burst with its direct Welcome marked
      * [ReturnKind.Restored] and naming the membership id the seat already had. It emits
@@ -2581,9 +2612,9 @@ internal class SeamRoom(
      * **One exchange asks about a seat at a time** ([windowClaims]); another waits until that one has
      * acted on its answer, then decides again.
      *
-     * The loop ends: a release leaves the claimed id holding no seat, so it releases at most once, the
-     * controller is asked again only about a partition episode it was not asked about before, and a
-     * wait ends when another exchange's pass does.
+     * The loop ends: each release removes one of the seats held under the claimed id or the proven key, and
+     * this exchange adds none until it ends. The controller is asked again only about a partition episode
+     * it was not asked about before, and a wait ends when another exchange's pass does.
      */
     private suspend fun seatProvenJoiner(
         joinerPeerId: PeerId,
@@ -2627,18 +2658,21 @@ internal class SeamRoom(
     ) {
         var asked: AskedWindow? = null
         var released: PeerId? = null
-        var vetted: AdmissionDecision? = null
+        var answer: PolicyVerdict? = null
         var standing = judged
         while (true) {
-            val seating = settleSeat(joinerPeerId, keyed, standing, generation, pass, helloPrincipal, asked, released, vetted, exchange)
+            val seating = settleSeat(joinerPeerId, keyed, standing, generation, pass, helloPrincipal, asked, released, answer, exchange)
             seatSettledForTest?.invoke(seating::class.simpleName.orEmpty())
             when (seating) {
                 SeatOutcome.Stale -> return logStaleAdmission(joinerPeerId)
-                // Outside the lock: a judgement checks signatures. The answers this exchange holds are
-                // about its key and its seats, which a persona's statements do not change, so they stand.
-                is SeatOutcome.Rejudge -> standing = rejudge(joinerPeerId, seating.claim)
-                is SeatOutcome.Vet -> when (val answer = askPolicy(joinerPeerId, seating.request, deadline)) {
-                    is PolicyAnswer.Decided -> vetted = answer.decision
+                // Outside the lock: a judgement checks signatures. The window answer this exchange holds is
+                // about its key and its seats, which a persona's statements do not change, so it stands. The
+                // policy's names whom it was about, and [decideClaim] sets it aside once that has changed.
+                is SeatOutcome.Rejudge -> standing = rejudge(joinerPeerId, seating.standing)
+                // Outside the lock: it writes the cache, which may be durable.
+                is SeatOutcome.Pin -> standing = pinPerson(joinerPeerId, seating.standing, seating.delegation)
+                is SeatOutcome.Vet -> when (val said = askPolicy(joinerPeerId, seating.request, deadline)) {
+                    is PolicyAnswer.Decided -> answer = PolicyVerdict(said.decision, about = seating.about)
                     // The challenge ran out while the policy decided: nothing is owed, and the joiner's
                     // own admit deadline ends the attempt. A later Hello is asked about afresh.
                     PolicyAnswer.TimedOut -> return
@@ -2828,10 +2862,17 @@ internal class SeamRoom(
         data object Stale : SeatOutcome
 
         /**
-         * The persona cache's entry for [claim]'s persona is not the one [claim] was judged against: a
-         * merge changed it since. Judge [claim] again against it ([rejudge]), then decide again.
+         * What [standing] was judged against has changed since: a merge replaced the persona cache's
+         * entry for its persona, or its delegation no longer [stands][DelegationJudgement.stands]. Judge
+         * it again ([rejudge]), then decide again.
          */
-        class Rejudge(val claim: KeyAdmission.PersonaClaim) : SeatOutcome
+        class Rejudge(val standing: PersonaStanding.Proven) : SeatOutcome
+
+        /**
+         * The next pass would seat the joiner on [delegation], whose person the host has not pinned yet.
+         * Pin them ([pinPerson]), then decide again.
+         */
+        class Pin(val standing: PersonaStanding.Proven, val delegation: DelegationStanding) : SeatOutcome
 
         /**
          * Ask the window controller about [peerId]'s partitioned seat in its partition [episode], then
@@ -2863,8 +2904,8 @@ internal class SeamRoom(
         /** A new member was added. */
         class Admitted(val burst: AdmissionBurst) : SeatOutcome
 
-        /** Ask the host's policy about [request], then decide again: a [SeatDecision.Newcomer]. */
-        class Vet(val request: AdmissionRequest) : SeatOutcome
+        /** Ask the host's policy about [request], which it is to vet as [about], then decide again: a [SeatStep.Ask]. */
+        class Vet(val request: AdmissionRequest, val about: Vetting) : SeatOutcome
 
         /**
          * [previous]'s partitioned seat was taken over by the joiner under its new id, in the deciding
@@ -2913,9 +2954,9 @@ internal class SeamRoom(
      * change the roster to match, release a seat, or say what must happen outside the lock first.
      *
      * [asked] is the controller's answer, when it was asked, and the partition episode it was asked
-     * about. [released] is the seat an earlier pass released, if any. [vetted] is the policy's answer,
-     * once it was asked: it is acted on only while the verdict is still a [SeatDecision.Newcomer], so a
-     * seat the key gained meanwhile is restored instead. [helloPrincipal] is who the id's link was
+     * about. [released] is the seat an earlier pass released, if any. [answer] is the policy's, once it was
+     * asked: it is acted on only while the joiner is still a newcomer, so a seat the key gained meanwhile is
+     * restored instead. [helloPrincipal] is who the id's link was
      * attested as when the room took the Hello (on a hub, not always the link that sent it:
      * [currentOnHelloLink]): every pass first checks the id still reaches that link
      * ([currentOnHelloLink]), and every arm then reads a challenge it ended as no longer current.
@@ -2929,7 +2970,7 @@ internal class SeamRoom(
         helloPrincipal: Principal?,
         asked: AskedWindow?,
         released: PeerId?,
-        vetted: AdmissionDecision?,
+        answer: PolicyVerdict?,
         exchange: SeatExchange,
     ): SeatOutcome = lock.withLock {
         // Read in the section that decides, so a recovery the controller is told of after the lock
@@ -2937,31 +2978,17 @@ internal class SeamRoom(
         // next drop, and the controller would take it as the end of that newer window (#3675).
         val decidedAtMs = clock().toEpochMilliseconds()
         val current = currentOnHelloLink(joinerPeerId, generation, helloPrincipal)
-        val persona = (standing as? PersonaStanding.Proven)?.claim?.persona
-        val decision = decideUnderRevocation(joinerPeerId, keyed.key, persona, pass, decidedAtMs)
+        val spent = asked?.takeIf { it.answer == WindowAnswer.Restored }?.peerId
+        // Nothing is owed a challenge that is over, except to settle a window already spent on it.
+        if (!current && spent == null) return@withLock claimOrRelease(exchange, SeatOutcome.Stale)
+        val claim = claimOf(joinerPeerId, keyed.key, standing, pass, decidedAtMs)
+        val ruling = decideClaim(claim, heldSeats(), answer, spent)
         // A persona no longer proven acts on no window answer, so a spent one is settled here first.
-        val outcome = settleSpentWindow(joinerPeerId, current, decision, asked, refusing = standing is PersonaStanding.Refused)
+        val outcome = settleSpentWindow(joinerPeerId, current, ruling.step, asked, refusing = standing is PersonaStanding.Refused)
             ?: toldSuperseded(joinerPeerId, keyed, generation, asked)
-            ?: settlePersona(joinerPeerId, keyed, generation, current, standing, asked)
-            ?: when (decision) {
-            is SeatDecision.Restore ->
-                refusedForPersona(joinerPeerId, keyed, persona, generation, seat = joinerPeerId)
-                    ?: settleRestore(joinerPeerId, generation, current, asked, decidedAtMs)
-            is SeatDecision.ReleaseAndAdmit -> settleRelease(joinerPeerId, keyed, persona, generation, current, decision.released, pass, helloPrincipal, vetted, decidedAtMs)
-            SeatDecision.KeyConflict -> if (retire(joinerPeerId, generation)) {
-                SeatOutcome.Refused(
-                    AdmitMessage.Reject("key-conflict: ${joinerPeerId.value} is held by another device", RejectCode.KeyConflict, keyed.joinerNonce),
-                )
-            } else {
-                SeatOutcome.Stale
-            }
-            is SeatDecision.RestoreUnderNewId ->
-                refusedForPersona(joinerPeerId, keyed, persona, generation, seat = decision.previous)
-                    ?: settleRestoreUnderNewId(joinerPeerId, generation, current, decision.previous, asked, helloPrincipal, decidedAtMs)
-            is SeatDecision.Newcomer -> settleNewcomer(joinerPeerId, keyed, persona, generation, current, decision, helloPrincipal, vetted, decidedAtMs)
-            SeatDecision.Returning ->
-                if (retire(joinerPeerId, generation)) admitReturning(joinerPeerId, keyed, persona, checkNotNull(pass) { "only a pass decides Returning" }, helloPrincipal, decidedAtMs) else SeatOutcome.Stale
-        }
+            ?: settlePersona(joinerPeerId, keyed, generation, current, standing, decidedAtMs)
+            ?: pinFirst(standing, ruling)
+            ?: take(ruling.step, claim, keyed, standing, generation, current, pass, helloPrincipal, asked, decidedAtMs)
         claimOrRelease(exchange, outcome).also { settled ->
             if (released != null && (settled is SeatOutcome.Admitted || settled is SeatOutcome.Superseded)) {
                 logger.info { "room.seat.released peer=${released.value} readmitted=${joinerPeerId.value}" }
@@ -2969,22 +2996,146 @@ internal class SeamRoom(
         }
     }
 
+    /** **Under [lock].** What a joiner that proved [key] asks for, as [decideClaim] reads it. */
+    private fun claimOf(joinerPeerId: PeerId, key: DidKey, standing: PersonaStanding, pass: ReturnPass?, nowMs: Long): SeatClaim {
+        val persona = (standing as? PersonaStanding.Proven)?.claim?.persona
+        val cutoff = memberCutoff(key, persona)
+        // [pass] was found good when the Proof was checked ([returnPass]). Its revocation and its end are read
+        // again here, so a device revoked, or a pass run out, while its exchange waited is not let in
+        // unvetted. Revocation is by the pass's own date (Decided 27): one issued after the cutoff is good.
+        val stillGood = pass?.grant?.takeIf { it.stillGood(cutoff, nowMs) }
+        return SeatClaim(joinerPeerId, key, persona, standing.vetting, stillGood?.vetting, cutoff)
+    }
+
+    /**
+     * **Under [lock].** Take [step], which [decideClaim] ruled for [claim], or say what must happen
+     * outside the lock first.
+     *
+     * A challenge no longer [current] seats nobody and refuses nobody: a newer Hello from the same sender
+     * owes the answer now, and a refusal would end that joiner (census P6). The one step it still takes is a
+     * same-id restore whose window is spent ([settleRestore]).
+     *
+     * A request to the policy is built, and its answer acted on, only while the id still reaches the link
+     * that said Hello. Every field of the request describes that link, the principal included: it is
+     * [helloPrincipal], captured at the Hello and never read again, and the admitted [Member.principal] is
+     * the same value. On a hub the capture is a roster read, so it can name a link that took the id after
+     * the Hello was delivered: see [currentOnHelloLink].
+     */
+    private fun take(
+        step: SeatStep,
+        claim: SeatClaim,
+        keyed: KeyedHello,
+        standing: PersonaStanding,
+        generation: Long,
+        current: Boolean,
+        pass: ReturnPass?,
+        helloPrincipal: Principal?,
+        asked: AskedWindow?,
+        decidedAtMs: Long,
+    ): SeatOutcome {
+        if (!current && step !is SeatStep.Restore) return SeatOutcome.Stale
+        return when (step) {
+            is SeatStep.Restore -> settleRestore(step.peerId, generation, current, asked, decidedAtMs)
+            is SeatStep.TakeOver -> settleRestoreUnderNewId(claim.id, generation, step, asked, helloPrincipal, decidedAtMs)
+            is SeatStep.Release -> {
+                logger.info { "room.seat.given-up peer=${step.seat.value} joiner=${claim.id.value}: its id or its key came back, and may not keep it" }
+                SeatOutcome.Released(step.seat, releaseHeldSeat(step.seat), decidedAtMs)
+            }
+            is SeatStep.Ask -> {
+                val delegation = (standing as? PersonaStanding.Proven)?.delegation?.valid
+                SeatOutcome.Vet(newcomerRequest(step.newcomer, keyed, helloPrincipal, claim.persona, delegation), about = claim.shown)
+            }
+            is SeatStep.Return -> ifOwed(claim.id, generation) {
+                admitReturning(claim.id, keyed, claim.persona, step.right, checkNotNull(pass) { "only a pass decides a return" }, helloPrincipal, decidedAtMs)
+            }
+            is SeatStep.Admit -> ifOwed(claim.id, generation) {
+                admitNewMember(claim.id, keyed, claim.persona, step.right, step.terms, decidedAtMs, principal = helloPrincipal)
+            }
+            is SeatStep.Refuse -> ifOwed(claim.id, generation) {
+                logger.info { "room.admit.policy-refused peer=${claim.id.value} code=${step.code.id}" }
+                SeatOutcome.Refused(AdmitMessage.Reject("refused by the host's admission policy", step.code, keyed.joinerNonce))
+            }
+            is SeatStep.WrongPersona -> ifOwed(claim.id, generation) { refusedForPersona(step.seat, claim, keyed) }
+            SeatStep.KeyConflict -> ifOwed(claim.id, generation) {
+                SeatOutcome.Refused(
+                    AdmitMessage.Reject("key-conflict: ${claim.id.value} is held by another device", RejectCode.KeyConflict, keyed.joinerNonce),
+                )
+            }
+        }
+    }
+
+    /** **Under [lock].** [answer] when this exchange still owes its joiner one, which it then no longer does ([retire]). */
+    private inline fun ifOwed(joinerPeerId: PeerId, generation: Long, answer: () -> SeatOutcome): SeatOutcome =
+        if (retire(joinerPeerId, generation)) answer() else SeatOutcome.Stale
+
     /**
      * What the host holds of a joiner's persona while it decides the joiner's seat: the judgement
      * [handleProof] made, and any [rejudge] made since.
      */
     private sealed interface PersonaStanding {
+        /** Whom this joiner shows it may come in as, as far as it has been judged (#4261). */
+        val vetting: Vetting get() = (this as? Proven)?.delegation?.vetting ?: Vetting.AsItself
+
         /** The proof claims no persona: the joiner is decided as its device. */
         data object AsDevice : PersonaStanding
 
         /**
          * [claim]'s key is valid for its persona, judged against [against], the cache entry that persona
          * had then (`null` for none). It stands only while the cache still holds that same entry.
+         * [delegation] is the good one it showed beside its proof, or `null` for none (#4261).
+         * [unheard] is the revocation list it showed that the host has not merged yet, since its cache
+         * held no entry for the persona: tried again once the joiner is admitted ([rememberAdmitted]).
          */
-        class Proven(val claim: KeyAdmission.PersonaClaim, val against: PersonaGraph?) : PersonaStanding
+        class Proven(
+            val claim: KeyAdmission.PersonaClaim,
+            val against: PersonaGraph?,
+            val delegation: DelegationStanding? = null,
+            val unheard: ByteArray? = null,
+        ) : PersonaStanding
 
         /** Judged again, and no longer proven, or the check could not run: refuse with [reason] and [code]. */
         class Refused(val reason: String, val code: RejectCode) : PersonaStanding
+    }
+
+    /**
+     * A delegation the host found good for the joiner (#4261): what it was judged on, so it can be judged
+     * again, and the [judgement], which says under [lock] whether it still stands. A delegation that does
+     * not hold has no standing: the joiner is then a persona acting for nobody. [pinned] says the host has
+     * pinned the person since ([pinPerson]), and is carried through a [rejudge].
+     */
+    private class DelegationStanding(
+        val personStatements: List<PersonaStatement>,
+        val judgement: DelegationJudgement,
+        val valid: DelegationVerdict.Valid,
+        val pinned: Boolean = false,
+    ) {
+        val vetting: Vetting = Vetting.For(GrantBasis(valid))
+
+        fun pinned(): DelegationStanding = DelegationStanding(personStatements, judgement, valid, pinned = true)
+    }
+
+    /**
+     * **Under [lock].** [SeatOutcome.Pin] when this pass would seat the joiner on a delegation whose person
+     * the host has not pinned, and `null` otherwise (#4261).
+     *
+     * Before the seat, not after it: the host keeps news of a person it holds, and drops news of one it does
+     * not ([PersonaCache.hear]), so a revocation that came while the Welcomes went out would be lost, and
+     * the agent's next return would find its delegation good. And never before the policy has said yes:
+     * anyone can sign a delegation from a persona they made up, and a host that pinned each would let
+     * strangers fill its cache. An open policy says yes to them all, so there each stranger it admits does pin
+     * a person they may have made up, until the delegation runs out. The cache's `revocationCap` does not
+     * limit that: past it the cache warns, and refuses nothing. The delegation's life does, as the pass's
+     * does for the stranger's own persona.
+     *
+     * So any revocation heard before the host holds the person is lost, whether the agent has knocked or
+     * not. A person whose own device joins shows the list again, and is held by then ([rememberAdmitted]).
+     * It is lost for good when that device is refused, or never finishes joining, or when the app hands the
+     * cache a list and ignores [HearOutcome.NotCached].
+     */
+    private fun pinFirst(standing: PersonaStanding, ruling: SeatRuling): SeatOutcome? {
+        val proven = standing as? PersonaStanding.Proven ?: return null
+        val delegation = proven.delegation?.takeIf { !it.pinned } ?: return null
+        return if (ruling.pinFirst) SeatOutcome.Pin(proven, delegation) else null
     }
 
     /**
@@ -3001,8 +3152,9 @@ internal class SeamRoom(
      *   a seat, and whose key a revocation then reached before the pass that seats it, is refused, and
      *   the released seat stays released. That seat was given up on what the host knew when it
      *   decided, and refusing the revoked key matters more than keeping it.
-     * - [SeatOutcome.Stale] instead of a rejudge when the challenge is no longer current and [asked]
-     *   holds no spent window `Success`: nothing is owed such an exchange, so it is not judged again.
+     *   The same goes for the delegation the joiner showed, against what the cache holds and has heard of
+     *   the person, and [nowMs] (#4261). One that no longer holds refuses nobody: the joiner is decided
+     *   again as a persona acting for nobody.
      * - for [PersonaStanding.Refused], its refusal while the challenge is still current, and
      *   [SeatOutcome.Stale] otherwise. A refused joiner is seated nowhere, a held seat included, so
      *   even a restore that would go on for a challenge no longer current does not.
@@ -3017,14 +3169,14 @@ internal class SeamRoom(
         generation: Long,
         current: Boolean,
         standing: PersonaStanding,
-        asked: AskedWindow?,
+        nowMs: Long,
     ): SeatOutcome? =
         when (standing) {
             PersonaStanding.AsDevice -> null
             is PersonaStanding.Proven -> when {
-                hostPersonas().graph(standing.claim.persona) === standing.against -> null
-                !current && asked?.answer != WindowAnswer.Restored -> SeatOutcome.Stale
-                else -> SeatOutcome.Rejudge(standing.claim)
+                hostPersonas().graph(standing.claim.persona) === standing.against &&
+                    standing.delegation?.judgement?.stands(nowMs) != false -> null
+                else -> SeatOutcome.Rejudge(standing)
             }
             is PersonaStanding.Refused ->
                 if (current && retire(joinerPeerId, generation)) {
@@ -3034,151 +3186,17 @@ internal class SeamRoom(
                 }
         }
 
-    /**
-     * **Under [lock].** A refusal when the seat a restore would give [joinerPeerId] back, [seat], was
-     * admitted as another persona than [persona], the one this exchange's proof was judged for; `null`
-     * when they agree, and the restore goes on.
-     *
-     * A restore keeps the seat's [Member.persona], so without this a key that held a seat as a persona
-     * could come back claiming none, be judged as its device, and keep the persona on every roster
-     * after the persona revoked it. The other way, a device seat restored as a persona, would stamp a
-     * persona on a seat nobody proved it for at admission. So both are refused: a seat is restored
-     * only as what it was admitted as.
-     */
-    private fun refusedForPersona(joinerPeerId: PeerId, keyed: KeyedHello, persona: PersonaId?, generation: Long, seat: PeerId): SeatOutcome? {
-        val held = checkNotNull(admittedById[seat]) { "a restore names a held seat" }.persona
-        if (held == persona) return null
-        logger.info { "room.seat.persona-mismatch peer=${joinerPeerId.value} seat=${seat.value} held=${held?.value} proven=${persona?.value}" }
-        return if (retire(joinerPeerId, generation)) {
-            SeatOutcome.Refused(
-                AdmitMessage.Reject(
-                    "persona-unproven: ${seat.value} was admitted as ${held?.value ?: "its device"}, and this proof shows ${persona?.value ?: "no persona"}",
-                    RejectCode.PersonaUnproven,
-                    keyed.joinerNonce,
-                ),
-            )
-        } else {
-            SeatOutcome.Stale
-        }
-    }
-
-    /**
-     * **Under [lock].** The key → seat decision for [claimedId] and the proven [key], with revocation
-     * applied first (Decided 14; Amendment A § 1.5, moved here from 1.5).
-     *
-     * A seat of [key] admitted before [key]'s revocation cutoff ([HostAdmission.revocations]) is not
-     * the device's to come back to:
-     * - the claimed id's own is answered [SeatDecision.ReleaseAndAdmit], and [settleRelease] decides
-     *   the key again without it: a newcomer, which the policy must admit before the seat is
-     *   released, or a return on a pass issued at or after the cutoff, for which it is released at
-     *   once, unvetted;
-     * - any other is left out of what [decideSeat] reads, so it can never come back as
-     *   [SeatDecision.RestoreUnderNewId]. A partitioned one then ends when its window does.
-     *
-     * Revoking does not evict (Decided 12): a seat is only ever given up here, when a Hello under its
-     * key and its own id asks for it back. Checked per key, so once for every seat that key holds, before any restore
-     * verdict is trusted.
-     *
-     * [pass] is the pass [GrantTrust] found good when the joiner's Proof was checked ([returnPass]): one
-     * it presented (#3222), or the last one this host signed its key (Decided 34, #3745). It decides [SeatDecision.Returning] only where no seat does (rules 6–7),
-     * and only while it is still good at [nowMs]: its revocation and its end are read again here, under
-     * the lock that decides, so a device revoked, or a pass run out, while its exchange was asking about
-     * a seat is not let in unvetted. Revocation is by the pass's own date (Decided 27): a pass issued
-     * after the cutoff is good, so a revoked device that was admitted again comes back on its new pass.
-     *
-     * The cutoff is the later of [key]'s and, for a joiner proven as [persona], that persona's
-     * (personas Task 5.5): the host revokes a member by its persona when it had one, so a revocation of
-     * the persona stops every device of it coming back on an older pass or seat.
-     */
-    private fun decideUnderRevocation(claimedId: PeerId, key: DidKey, persona: PersonaId?, pass: ReturnPass?, nowMs: Long, without: PeerId? = null): SeatDecision {
-        val held = if (without == null) heldSeats() else heldSeats() - without
-        val cutoff = memberCutoff(key, persona)
-        val holdsValidGrant = pass != null && pass.grant.stillGood(cutoff, nowMs)
-        if (cutoff == null) return decideSeat(claimedId, key, held, holdsValidGrant)
-        val revoked = held.filter { (id, seat) -> seat.key == key && membershipOf(id).admittedAtMs < cutoff }.keys
-        if (claimedId in revoked) {
-            logger.info { "room.seat.revoked peer=${claimedId.value}: its device was revoked after it was admitted" }
-            return SeatDecision.ReleaseAndAdmit(released = claimedId)
-        }
-        return decideSeat(claimedId, key, held - revoked, holdsValidGrant)
-    }
-
-    /**
-     * **Under [lock].** [SeatDecision.ReleaseAndAdmit]: the claimed id's seat [released] is to be given
-     * up — held partitioned under another key (Decided 18), or held under this key and revoked since
-     * its admission (Decided 14) — and the key decided again without it.
-     *
-     * **Vetted before released** (#3220, the coordinator's ruling on #3699's review). When the key
-     * decided without the seat is a [SeatDecision.Newcomer], the policy is asked first, with the seat
-     * still held, and the seat is released only in the pass that holds its `Admit`; the next pass then
-     * seats the newcomer, unless its challenge ended in between (a `Goodbye`, a newer Hello, the
-     * deadline, or its link attested anew, [currentOnHelloLink]) or its key gained a seat meanwhile. A
-     * refusal is sent with the seat untouched, and a policy that throws or runs
-     * out the challenge releases nothing, so a newcomer the policy does not admit cannot evict a
-     * partitioned member by knocking under its id. If the member heals meanwhile, the decision is no
-     * longer a release: a different key meets a connected seat, [SeatDecision.KeyConflict].
-     *
-     * When the key decided without the seat is not a newcomer — it holds a partitioned seat of its
-     * own, or a good pass (#3222) — nothing is vetted, and the seat is released at once.
-     */
-    private fun settleRelease(
-        joinerPeerId: PeerId,
-        keyed: KeyedHello,
-        persona: PersonaId?,
-        generation: Long,
-        current: Boolean,
-        released: PeerId,
-        pass: ReturnPass?,
-        helloPrincipal: Principal?,
-        vetted: AdmissionDecision?,
-        decidedAtMs: Long,
-    ): SeatOutcome {
-        if (!current) return SeatOutcome.Stale
-        val afterRelease = decideUnderRevocation(joinerPeerId, keyed.key, persona, pass, decidedAtMs, without = released)
-        if (afterRelease is SeatDecision.Newcomer && vetted !is AdmissionDecision.Admit) {
-            return settleNewcomer(joinerPeerId, keyed, persona, generation, current, afterRelease, helloPrincipal, vetted, decidedAtMs)
-        }
-        return SeatOutcome.Released(released, releaseHeldSeat(released), decidedAtMs)
-    }
-
-    /**
-     * **Under [lock].** A [SeatDecision.Newcomer], which the host's policy decides (#3220).
-     *
-     * Before the policy has answered ([vetted] null), a current challenge asks it ([SeatOutcome.Vet]),
-     * with the request built from [newcomer], the Hello and [helloPrincipal] ([newcomerRequest]). Once it has, the answer is
-     * acted on if the challenge is still the one it answered: [AdmissionDecision.Admit] seats the
-     * joiner with its terms, [AdmissionDecision.Reject] refuses it with its code. A challenge no
-     * longer current seats nobody and refuses nobody: a newer Hello from the same sender owes the
-     * answer now, and a refusal would end that joiner (census P6).
-     *
-     * [current] is [currentOnHelloLink]'s verdict for this pass, so the request is built, and an answer
-     * acted on, only while the id still reaches the link that said Hello. Every field of the request
-     * describes that link, the principal included: it is [helloPrincipal], captured at the Hello and
-     * never read again, and the admitted [Member.principal] is the same value. On a hub the capture
-     * is a roster read, so it can name a link that took the id after the Hello was delivered: see
-     * [currentOnHelloLink].
-     */
-    private fun settleNewcomer(
-        joinerPeerId: PeerId,
-        keyed: KeyedHello,
-        persona: PersonaId?,
-        generation: Long,
-        current: Boolean,
-        newcomer: SeatDecision.Newcomer,
-        helloPrincipal: Principal?,
-        vetted: AdmissionDecision?,
-        decidedAtMs: Long,
-    ): SeatOutcome {
-        if (!current) return SeatOutcome.Stale
-        if (vetted == null) return SeatOutcome.Vet(newcomerRequest(newcomer, keyed, helloPrincipal, persona))
-        if (!retire(joinerPeerId, generation)) return SeatOutcome.Stale
-        return when (vetted) {
-            is AdmissionDecision.Admit -> admitNewMember(joinerPeerId, keyed, persona, vetted.grant, decidedAtMs, principal = helloPrincipal)
-            is AdmissionDecision.Reject -> {
-                logger.info { "room.admit.policy-refused peer=${joinerPeerId.value} code=${vetted.code.id}" }
-                SeatOutcome.Refused(AdmitMessage.Reject("refused by the host's admission policy", vetted.code, keyed.joinerNonce))
-            }
-        }
+    /** **Under [lock].** The refusal of [claim], whose key's own [seat] was admitted as another persona ([SeatStep.WrongPersona]). */
+    private fun refusedForPersona(seat: PeerId, claim: SeatClaim, keyed: KeyedHello): SeatOutcome {
+        val held = checkNotNull(admittedById[seat]) { "a WrongPersona names a held seat" }.persona
+        logger.info { "room.seat.persona-mismatch peer=${claim.id.value} seat=${seat.value} held=${held?.value} proven=${claim.persona?.value}" }
+        return SeatOutcome.Refused(
+            AdmitMessage.Reject(
+                "persona-unproven: ${seat.value} was admitted as ${held?.value ?: "its device"}, and this proof shows ${claim.persona?.value ?: "no persona"}",
+                RejectCode.PersonaUnproven,
+                keyed.joinerNonce,
+            ),
+        )
     }
 
     /**
@@ -3197,7 +3215,7 @@ internal class SeamRoom(
      * then is about the second link: not asking
      * the policy, which would put the second link's principal beside the first link's key in one
      * request; not an admit, which would seat the second link under the first one's key; not the seat
-     * release an admit unlocks ([settleRelease]); and not a refusal, which would carry the first
+     * release an admit unlocks ([SeatStep.Release]); and not a refusal, which would carry the first
      * joiner's nonce to the second link.
      *
      * The baseline is the Hello's link, never a later read: a read at the first pass would already
@@ -3307,17 +3325,17 @@ internal class SeamRoom(
 
     /**
      * **Under [lock].** A window `Success` ([asked]) spent the window on its seat and stopped the
-     * seat's timer, so that seat can end only here. Null when [decision] acts on the answer itself — a
+     * seat's timer, so that seat can end only here. Null when [step] acts on the answer itself — a
      * same-id restore of the seat, or, for a current challenge, its takeover under the new id — or
      * there is no spent answer to settle. When [refusing], the joiner's persona is no longer proven
-     * ([PersonaStanding.Refused]) and no decision acts on the answer. Otherwise:
+     * ([PersonaStanding.Refused]) and no step acts on the answer. Otherwise:
      * - the seat is still held, partitioned, in the episode the answer was about: it is released
      *   ([releaseHeldSeat]), with its expired `Farewell` enqueued to the other members in this
      *   section. Nobody can restore it now: the next ask, same id or new, is refused.
      * - the seat is gone: its expired `Farewell` is enqueued here, as [ExpiryVerdict.AlreadyGone]
      *   does, so a star bystander does not keep it. The departure this is written for is its
      *   detector's `PeerLost`, which tells no one because an expiry normally does, and this window will
-     *   never expire. Others have announced themselves already — a [SeatDecision.ReleaseAndAdmit] by a
+     *   never expire. Others have announced themselves already — a [SeatStep.Release] by a
      *   claimant under another key, or a newer episode's expiry — and then the `Farewell` is a repeat,
      *   which a bystander drops. A takeover by another exchange can only follow a newer episode's ask,
      *   and an exchange that moves on to ask about or wait for another seat forgets its answer first
@@ -3328,12 +3346,12 @@ internal class SeamRoom(
      * Enqueued in the deciding section, the `Farewell` precedes on every lane whatever a later pass
      * enqueues, the new member's roster `Welcome` included (#1781).
      */
-    private fun settleSpentWindow(joinerPeerId: PeerId, current: Boolean, decision: SeatDecision, asked: AskedWindow?, refusing: Boolean): SeatOutcome? {
+    private fun settleSpentWindow(joinerPeerId: PeerId, current: Boolean, step: SeatStep, asked: AskedWindow?, refusing: Boolean): SeatOutcome? {
         if (asked?.answer != WindowAnswer.Restored) return null
         val seat = asked.peerId
-        val actsOnIt = !refusing && when (decision) {
-            is SeatDecision.Restore -> decision.peerId == seat
-            is SeatDecision.RestoreUnderNewId -> current && decision.previous == seat
+        val actsOnIt = !refusing && when (step) {
+            is SeatStep.Restore -> step.peerId == seat
+            is SeatStep.TakeOver -> current && step.previous == seat
             else -> false
         }
         if (actsOnIt) return null
@@ -3355,14 +3373,14 @@ internal class SeamRoom(
     /**
      * **Under [lock].** Hold [exchange]'s claim on the seat an [SeatOutcome.AskWindow] asks about
      * ([windowClaims]), or, when another exchange holds it, turn the ask into
-     * [SeatOutcome.AwaitWindow]. Every other outcome but one acts on the last answer, so it releases
-     * the exchange's claim in the section that acted. The one is [SeatOutcome.Rejudge], which acts on
-     * nothing: the exchange still holds its answer, a spent window `Success` included, and acts on it
-     * once judged again. Released there, another exchange for the seat could ask the controller about
+     * [SeatOutcome.AwaitWindow]. Every other outcome but two acts on the last answer, so it releases
+     * the exchange's claim in the section that acted. The two are [SeatOutcome.Rejudge] and
+     * [SeatOutcome.Pin], which act on nothing: the exchange still holds its answer, a spent window `Success` included, and acts on it
+     * once judged again, or once the person is pinned. Released there, another exchange for the seat could ask the controller about
      * the spent window, be told it is closed, and release the seat this one won.
      */
     private fun claimOrRelease(exchange: SeatExchange, outcome: SeatOutcome): SeatOutcome {
-        if (outcome is SeatOutcome.Rejudge) return outcome
+        if (outcome is SeatOutcome.Rejudge || outcome is SeatOutcome.Pin) return outcome
         if (outcome !is SeatOutcome.AskWindow) {
             releaseWindowClaim(exchange)
             return outcome
@@ -3395,7 +3413,7 @@ internal class SeamRoom(
     }
 
     /**
-     * **Under [lock].** [SeatDecision.Restore] for [peerId], against its seat as it is now.
+     * **Under [lock].** [SeatStep.Restore] for [peerId], against its seat as it is now.
      *
      * - A `Success` restores the seat even when the challenge has stopped being current: the window is
      *   spent, and a newer exchange from the same joiner must find the seat connected rather than ask
@@ -3436,7 +3454,7 @@ internal class SeamRoom(
     }
 
     /**
-     * **Under [lock].** [SeatDecision.RestoreUnderNewId]: the joiner's key holds the partitioned seat
+     * **Under [lock].** [SeatStep.TakeOver]: the joiner's key holds the partitioned seat
      * [previous], and the joiner claimed an id with no seat (#3213; Decided 19, 30).
      *
      * The controller is asked about [previous]'s current partition episode, as a same-id restore asks
@@ -3456,24 +3474,23 @@ internal class SeamRoom(
     private fun settleRestoreUnderNewId(
         joinerPeerId: PeerId,
         generation: Long,
-        current: Boolean,
-        previous: PeerId,
+        step: SeatStep.TakeOver,
         askedAny: AskedWindow?,
         helloPrincipal: Principal?,
         decidedAtMs: Long,
     ): SeatOutcome {
-        if (!current) return SeatOutcome.Stale
+        val previous = step.previous
         val held = checkNotNull(admittedById[previous]) { "a RestoreUnderNewId names a held seat" }
         check(held.liveness is Liveness.Partitioned) { "a RestoreUnderNewId names a partitioned seat" }
         val episode = checkNotNull(episodeDetectedAtMs[previous]) { "a host records the episode of every seat it partitions" }
         val asked = askedAny?.takeIf { it.peerId == previous && it.episode == episode } ?: return SeatOutcome.AskWindow(previous, episode)
         return when (asked.answer) {
-            WindowAnswer.Restored, WindowAnswer.NotYetOpen -> supersedeSeat(joinerPeerId, generation, held, helloPrincipal, decidedAtMs)
+            WindowAnswer.Restored, WindowAnswer.NotYetOpen -> supersedeSeat(joinerPeerId, generation, held, step.right, helloPrincipal, decidedAtMs)
             WindowAnswer.Refused -> if (windowOpenedEpisodeMs[previous] == episode) {
                 SeatOutcome.Released(previous, releaseHeldSeat(previous), decidedAtMs)
             } else {
                 logger.debug { "room.supersede.refusal-before-window peer=${previous.value} episode=$episode: read as not open yet" }
-                supersedeSeat(joinerPeerId, generation, held, helloPrincipal, decidedAtMs)
+                supersedeSeat(joinerPeerId, generation, held, step.right, helloPrincipal, decidedAtMs)
             }
             // A throw is settled by [seatProvenJoiner] before the seat is.
             WindowAnswer.Failed -> error("window answer ${asked.answer} is settled before the seat is")
@@ -3496,7 +3513,7 @@ internal class SeamRoom(
      * link was down hears neither: its admission burst names `new`, which it hears as `Joined(new)`,
      * and its roster rebuild drops `old` later with [LeaveReason.Unobserved] (#3615).
      */
-    private fun supersedeSeat(joinerPeerId: PeerId, generation: Long, held: Member, helloPrincipal: Principal?, decidedAtMs: Long): SeatOutcome {
+    private fun supersedeSeat(joinerPeerId: PeerId, generation: Long, held: Member, right: SeatRight, helloPrincipal: Principal?, decidedAtMs: Long): SeatOutcome {
         if (!retire(joinerPeerId, generation)) return SeatOutcome.Stale
         val previous = held.id
         // The joiner inherits the membership's admission and terms with its seat, under a new id
@@ -3510,7 +3527,7 @@ internal class SeamRoom(
         // Before the joiner is added, which forgets its own id should it have been superseded once.
         supersededIds.record(previous, held.key, successor = joinerPeerId)
         logger.info { "room.seat.superseded peer=${previous.value} by=${joinerPeerId.value}" }
-        val admitted = admitMember(joinerPeerId, held.identity, held.key, held.persona, inherited.admittedAtMs, inherited.terms, inherited.passForm, helloPrincipal)
+        val admitted = admitMember(joinerPeerId, held.identity, held.key, held.persona, inherited.admittedAtMs, inherited.terms, right, helloPrincipal)
         // The device holds the pass it had under its old id (#3711), and the host the last it signed (#3745).
         admitted.burst.membership.lastSentNotAfter = inherited.lastSentNotAfter
         admitted.burst.membership.lastPass = inherited.lastPass
@@ -3521,7 +3538,7 @@ internal class SeamRoom(
     private fun retire(joinerPeerId: PeerId, generation: Long): Boolean = pendingChallenges.retire(joinerPeerId, generation)
 
     /**
-     * **Under [lock].** The seats the host holds for its joiners, as [decideSeat] reads them. The host's
+     * **Under [lock].** The seats the host holds for its joiners, as [decideClaim] reads them. The host's
      * own seat is never among them: [admittedById] holds other peers only.
      *
      * [Seat.lastContact] is the member's detector's [HeartbeatPartitionDetector.lastHeard], which
@@ -3534,10 +3551,14 @@ internal class SeamRoom(
      */
     private fun heldSeats(): Map<PeerId, Seat> = admittedById.mapValues { (id, member) ->
         val partitioned = member.liveness as? Liveness.Partitioned
+        val membership = membershipOf(id)
         Seat(
             key = member.key,
             liveness = if (partitioned != null) SeatLiveness.Partitioned else SeatLiveness.Connected,
             lastContact = detectors[id]?.detector?.lastHeard ?: partitioned?.since ?: Instant.DISTANT_PAST,
+            persona = member.persona,
+            vetting = membership.passForm.vetting,
+            admittedAtMs = membership.admittedAtMs,
         )
     }
 
@@ -3574,10 +3595,10 @@ internal class SeamRoom(
      * that decided to, so the joiner's new membership is a `Joined` rather than a silent re-admission
      * of the same id. Its `Left` carries [LeaveReason.PartitionExpired]: the hold ended and the
      * membership with it, whether its window refused it, a newcomer the policy admitted took its id
-     * (Decided 18), or its own device came back revoked (Decided 14). In the last two the seat is
-     * released only once the policy has admitted the joiner ([settleRelease]). The expired `Farewell`
-     * to every other member is enqueued in this section
-     * too, so it precedes on each lane whatever a later section enqueues about the id, the new
+     * (Decided 18), or its own device came back and may not keep it: revoked since
+     * (Decided 14), or let in as someone it does not show it is now (#4261). [decideClaim] says which of
+     * these wait for the policy's `Admit`. The expired `Farewell` to every other member is enqueued in this
+     * section too, so it precedes on each lane whatever a later section enqueues about the id, the new
      * member's roster `Welcome` included (#1781). Enqueued after the lock, a second Proof's admission
      * could slip its `Welcome` in first. The caller closes the inbox.
      */
@@ -3592,13 +3613,14 @@ internal class SeamRoom(
      * and the key it proved, which becomes [Member.key] and rides every Welcome that names the joiner.
      * [terms] are what the policy gave it, or the pass it came back on carried (#3222), recorded with
      * its membership for the pass it is to be issued (#3221). It is admitted at [admittedAtMs].
-     * [returning] marks a device let back in on its pass ([SeatDecision.Returning]). [principal] is the
+     * [returning] marks a device let back in on its pass ([SeatStep.Return]). [principal] is the
      * one [Member.principal] carries: see [admitMember].
      */
     private fun admitNewMember(
         joinerPeerId: PeerId,
         keyed: KeyedHello,
         persona: PersonaId?,
+        right: SeatRight,
         terms: GrantTerms,
         admittedAtMs: Long,
         principal: Principal?,
@@ -3606,20 +3628,19 @@ internal class SeamRoom(
     ): SeatOutcome.Admitted {
         val hello = keyed.hello
         val identity = MemberIdentity(displayName = hello.displayName, sessionId = hello.sessionId, deviceId = hello.deviceId)
-        val passForm = passFormFor(keyed.key, persona)
-        return admitMember(joinerPeerId, identity, keyed.key, persona, admittedAtMs, terms, passForm, principal, returning)
+        return admitMember(joinerPeerId, identity, keyed.key, persona, admittedAtMs, terms, right, principal, returning)
     }
 
     /**
      * Who the passes of a member with [key], admitted as [persona] (`null` for its device), are issued
      * as and to ([PassForm], personas Task 5.5): as this host's stored persona when it acts as one
      * ([RoomDevice.passPersona]; an ephemeral one issues as its key), and to the member's persona when
-     * it was admitted as one.
+     * it was admitted as one. [vetting] is whom it was let in as.
      */
-    private fun passFormFor(key: DidKey, persona: PersonaId?): PassForm {
+    private fun passFormFor(key: DidKey, persona: PersonaId?, vetting: Vetting): PassForm {
         val authority = device.passPersona?.let { GrantAuthority.Persona(it, device.key.id) } ?: GrantAuthority.Key(device.key.id)
         val subject = persona?.let { GrantSubject.Persona(it) } ?: GrantSubject.Key(key)
-        return PassForm(authority, subject, persona)
+        return PassForm(authority, subject, persona, vetting)
     }
 
     /**
@@ -3641,7 +3662,7 @@ internal class SeamRoom(
     }
 
     /**
-     * **Under [lock].** [SeatDecision.Returning] (#3222): the joiner's seat is gone, and its [pass] is
+     * **Under [lock].** [SeatStep.Return] (#3222): the joiner's seat is gone, and its [pass] is
      * good, so it is admitted as a new member without asking the policy (Decided 1's middle tier). Its
      * membership carries the terms the pass did ([GrantIssuer.termsOf]), so the pass it is issued keeps
      * the lifetime and reach it presented, and the room's default never cuts a friend's back. The
@@ -3649,10 +3670,10 @@ internal class SeamRoom(
      * the host remembers it ([departedMembers]). Its [Member.principal] is [helloPrincipal], as for
      * every admission.
      */
-    private fun admitReturning(joinerPeerId: PeerId, keyed: KeyedHello, persona: PersonaId?, pass: ReturnPass, helloPrincipal: Principal?, admittedAtMs: Long): SeatOutcome.Admitted {
+    private fun admitReturning(joinerPeerId: PeerId, keyed: KeyedHello, persona: PersonaId?, right: SeatRight, pass: ReturnPass, helloPrincipal: Principal?, admittedAtMs: Long): SeatOutcome.Admitted {
         val previousId = checkNotNull(departedMembers) { "only a host admits a return" }.take(holderOf(keyed.key, persona), admittedAtMs)
         logger.info { "room.admit.returning peer=${joinerPeerId.value} previous=${previousId?.value} recorded=${pass.grant != pass.presented}" }
-        return admitNewMember(joinerPeerId, keyed, persona, GrantIssuer.termsOf(pass.grant), admittedAtMs, helloPrincipal, ReturningMark(previousId))
+        return admitNewMember(joinerPeerId, keyed, persona, right, GrantIssuer.termsOf(pass.grant), admittedAtMs, helloPrincipal, ReturningMark(previousId))
             .also {
                 // The device holds the good pass it presented, if any (#3711): not one only the host kept.
                 it.burst.membership.lastSentNotAfter = pass.presented?.notAfter
@@ -3708,6 +3729,11 @@ internal class SeamRoom(
      * [persona] becomes [Member.persona]: the persona the joiner's proof was judged valid for
      * ([judgePersona]), or, for a seat taken over under a new id, the persona the seat was admitted
      * as. It rides the roster `Welcome` this enqueues, so every member hears it.
+     *
+     * [right] comes from [decideClaim] (#4465), and nothing outside its package can make one, so this room adds
+     * nobody whom that did not compare. Whom it was made out to gives [Member.actingFor]: the person whose delegation to [persona] the host found
+     * good in this exchange, or, for a seat taken over, the one the seat was admitted with. No `Welcome`
+     * carries it, so only this host's roster names it (#4261).
      */
     private fun admitMember(
         joinerPeerId: PeerId,
@@ -3716,7 +3742,7 @@ internal class SeamRoom(
         persona: PersonaId?,
         admittedAtMs: Long,
         terms: GrantTerms,
-        passForm: PassForm,
+        right: SeatRight,
         principal: Principal?,
         returning: ReturningMark? = null,
     ): SeatOutcome.Admitted {
@@ -3727,13 +3753,14 @@ internal class SeamRoom(
             liveness = Liveness.Connected,
             principal = principal,
             persona = persona,
+            actingFor = right.vetting.basis?.person,
         )
         val existing = admittedById.values.toList()
         addToRoster(member, returning)
         supersededIds.forget(joinerPeerId)
         // Minted in the SAME critical section that admits the member, keeping the invariant on
         // [memberships]. `closed`: addToRoster admitted nobody, so there is no member to name.
-        val membership = Membership(newMembershipId(), admittedAtMs, terms, passForm)
+        val membership = Membership(newMembershipId(), admittedAtMs, terms, passFormFor(key, persona, right.vetting))
         if (!closed) memberships[joinerPeerId] = membership
         // No-op once closed: addToRoster admitted nobody. The copy takes its place on every lane now,
         // in this section, and is sent once its burst has signed it (#4123).
@@ -4060,7 +4087,7 @@ internal class SeamRoom(
             val notAfter = terms.notAfter(issuedAt)
             form.persona?.let { hostPersonas().recordPassIssuedTo(it, notAfter) }
             if (form.authority is GrantAuthority.Persona) cacheOwnPersona(issuedAt)?.let { hostPersonas().recordPassIssuedTo(it, notAfter) }
-            GrantIssuer.issue(device.key, form.authority, form.subject, terms, signedRoomId(), issuedAt, entropy.nextBytes(Grant.ID_SIZE))
+            GrantIssuer.issue(device.key, form.authority, form.subject, terms, signedRoomId(), issuedAt, entropy.nextBytes(Grant.ID_SIZE), form.vetting.basis)
         } catch (failure: Throwable) {
             currentCoroutineContext().ensureActive()
             logger.warn(failure) { "room.grant.issue-failed peer=${peerId.value}" }
@@ -4335,15 +4362,30 @@ internal class SeamRoom(
         // rest of what it showed goes in whole only once it is admitted ([seatProvenJoiner]).
         if (standing is PersonaStanding.Proven) rememberPersona(sender, standing.claim, admitted = false)
         val persona = (standing as? PersonaStanding.Proven)?.claim?.persona
-        val pass = when (val checked = returnPass(sender, msg.grants, pending.keyed.key, persona)) {
+        // The list goes in now for the same reason: an agent it revokes is refused its person's name
+        // while this joiner waits on the policy (#4261).
+        val unheard = (standing as? PersonaStanding.Proven)?.let { proven -> msg.revocations?.takeIf { hear(sender, it, proven.claim) == HearOutcome.NotCached } }
+        // The Welcome is signed as version 2, which signs what only seating decides, so it is signed
+        // then (personas Task 5.5), over this exchange.
+        val signing = WelcomeSigning(pending.keyed, persona, pending.hostNonce)
+        val seated = if (standing is PersonaStanding.Proven) {
+            val delegation = try {
+                judgeDelegation(sender, msg, standing.claim)
+            } catch (failure: Throwable) {
+                currentCoroutineContext().ensureActive()
+                logger.warn(failure) { "room.delegation.check-failed peer=${sender.value}" }
+                return refuseOnHelloLink(sender, pending, DELEGATION_UNCHECKED, RejectCode.HostFailed)
+            }
+            PersonaStanding.Proven(standing.claim, standing.against, delegation, unheard)
+        } else {
+            standing
+        }
+        val pass = when (val checked = returnPass(sender, msg.grants, pending.keyed.key, persona, seated.vetting)) {
             is PassCheck.Good -> checked.pass
             PassCheck.None -> null
             PassCheck.CheckFailed -> return refuseOnHelloLink(sender, pending, "host-failed: the host could not check a pass", RejectCode.HostFailed)
         }
-        // The Welcome is signed as version 2, which signs what only seating decides, so it is signed
-        // then (personas Task 5.5), over this exchange.
-        val signing = WelcomeSigning(pending.keyed, persona, pending.hostNonce)
-        seatProvenJoiner(sender, pending.keyed, standing, pending.generation, pending.deadline, pass, pending.principal, signing)
+        seatProvenJoiner(sender, pending.keyed, seated, pending.generation, pending.deadline, pass, pending.principal, signing)
     }
 
     /**
@@ -4370,11 +4412,75 @@ internal class SeamRoom(
     private fun hostPersonas(): PersonaCache = checkNotNull(admission) { "only a host keeps a persona cache" }.personas
 
     /**
-     * **Host only.** [claim] judged again, against what [HostAdmission.personas] holds of its persona
-     * now: [settleSeat] found the entry it was judged against has changed. Refused retryably when the
-     * check cannot run, as the first judgement is.
+     * **Host only.** The delegation [msg] shows (#4261), judged for the joiner [claim] proved, or `null`
+     * for none that holds: none shown, one that does not decode, or any verdict but
+     * [DelegationVerdict.Valid], logged. The joiner is then a persona acting for nobody, and refused for
+     * nothing: someone on the path can remove a delegation, so its absence proves nothing either.
+     *
+     * Judged here, outside [lock], since it checks signatures; [settlePersona] asks under the lock
+     * whether it still stands (ProVerif finding F5's rule for a revocation).
+     *
+     * @throws IllegalStateException when this device's scheme cannot run on this platform at all.
      */
-    private suspend fun rejudge(joinerPeerId: PeerId, claim: KeyAdmission.PersonaClaim): PersonaStanding {
+    private suspend fun judgeDelegation(sender: PeerId, msg: AdmitMessage.Proof, claim: KeyAdmission.PersonaClaim): DelegationStanding? {
+        val wire = msg.delegation ?: return null
+        val delegation = Delegation.decode(wire)
+        if (delegation == null) {
+            logger.info { "room.delegation.undecodable peer=${sender.value}" }
+            return null
+        }
+        return judgeDelegation(sender, delegation, msg.delegationStatements.mapNotNull(PersonaStatement::decode), claim)
+    }
+
+    private suspend fun judgeDelegation(
+        sender: PeerId,
+        delegation: Delegation,
+        personStatements: List<PersonaStatement>,
+        claim: KeyAdmission.PersonaClaim,
+    ): DelegationStanding? {
+        val judgement = checkNotNull(delegationTrust) { "only a host checks a delegation" }.judge(
+            delegation = delegation,
+            presenter = GrantPresenter.PersonaKey(claim.key, claim.persona),
+            personStatements = personStatements,
+            agentStatements = claim.statements,
+            // The room itself asks for nothing: the verdict names every scope, and the app decides on them.
+            scopes = emptySet(),
+            now = clock().toEpochMilliseconds(),
+        )
+        val valid = judgement.verdict as? DelegationVerdict.Valid
+        if (valid == null) {
+            logger.info { "room.delegation.not-good peer=${sender.value} agent=${claim.persona.value} verdict=${judgement.verdict}" }
+            return null
+        }
+        return DelegationStanding(personStatements, judgement, valid)
+    }
+
+    /**
+     * **Host only.** Merge [list], the revocation list [sender] showed, into [HostAdmission.personas]
+     * (#4261), carried by the persona [claim] proved. Only a list of that same persona makes it heard;
+     * anyone else's still merges ([PersonaCache.hear]). `null` when the merge threw, logged: the
+     * person's next admission carries the list again.
+     */
+    private suspend fun hear(sender: PeerId, list: ByteArray, claim: KeyAdmission.PersonaClaim): HearOutcome? {
+        val outcome = try {
+            hostPersonas().hear(list, GrantPresenter.PersonaKey(claim.key, claim.persona), claim.statements)
+        } catch (failure: Throwable) {
+            currentCoroutineContext().ensureActive()
+            logger.warn(failure) { "room.revocations.hear-failed peer=${sender.value} persona=${claim.persona.value}" }
+            return null
+        }
+        logger.debug { "room.revocations.heard peer=${sender.value} persona=${claim.persona.value} outcome=$outcome" }
+        return outcome
+    }
+
+    /**
+     * **Host only.** [standing] judged again, against what [HostAdmission.personas] holds now:
+     * [settleSeat] found something it was judged against has changed. Its persona first, then the
+     * delegation beside it, which is dropped when it no longer holds. Refused retryably when a check
+     * cannot run, as the first judgement is.
+     */
+    private suspend fun rejudge(joinerPeerId: PeerId, standing: PersonaStanding.Proven): PersonaStanding {
+        val claim = standing.claim
         val judged = try {
             KeyAdmission.judgeClaim(claim, hostPersonas().graph(claim.persona), device.scheme)
         } catch (failure: Throwable) {
@@ -4382,13 +4488,21 @@ internal class SeamRoom(
             logger.warn(failure) { "room.proof.persona-recheck-failed peer=${joinerPeerId.value}" }
             return PersonaStanding.Refused("host-failed: the host could not check the persona", RejectCode.HostFailed)
         }
-        return when (judged) {
-            is KeyAdmission.PersonaJudgement.Proven -> PersonaStanding.Proven(judged.claim, judged.against)
-            else -> {
-                logger.info { "room.proof.persona-unproven-on-recheck peer=${joinerPeerId.value} persona=${claim.persona.value}" }
-                PersonaStanding.Refused(PERSONA_UNPROVEN, RejectCode.PersonaUnproven)
-            }
+        if (judged !is KeyAdmission.PersonaJudgement.Proven) {
+            logger.info { "room.proof.persona-unproven-on-recheck peer=${joinerPeerId.value} persona=${claim.persona.value}" }
+            return PersonaStanding.Refused(PERSONA_UNPROVEN, RejectCode.PersonaUnproven)
         }
+        val delegation = try {
+            standing.delegation?.let { held ->
+                val again = judgeDelegation(joinerPeerId, held.judgement.delegation, held.personStatements, claim)
+                if (held.pinned) again?.pinned() else again
+            }
+        } catch (failure: Throwable) {
+            currentCoroutineContext().ensureActive()
+            logger.warn(failure) { "room.delegation.recheck-failed peer=${joinerPeerId.value}" }
+            return PersonaStanding.Refused(DELEGATION_UNCHECKED, RejectCode.HostFailed)
+        }
+        return PersonaStanding.Proven(judged.claim, judged.against, delegation, standing.unheard)
     }
 
     /**
@@ -4429,7 +4543,34 @@ internal class SeamRoom(
      * joiner showed revoked is refused whether or not this merge has run yet.
      */
     private suspend fun rememberAdmitted(joinerPeerId: PeerId, standing: PersonaStanding) {
-        if (standing is PersonaStanding.Proven) rememberPersona(joinerPeerId, standing.claim, admitted = true)
+        if (standing !is PersonaStanding.Proven) return
+        rememberPersona(joinerPeerId, standing.claim, admitted = true)
+        // The persona has an entry now, so a list a first visit brought has somewhere to go.
+        standing.unheard?.let { hear(joinerPeerId, it, standing.claim) }
+    }
+
+    /**
+     * **Host only.** Pin the person [delegation] names in [HostAdmission.personas] until the delegation
+     * runs out, and merge the person's news it came with, before the room seats the agent on it ([pinFirst],
+     * #4261). So a revocation or a retirement of the person this host hears from then on is kept, though the
+     * person never joined. Outside [lock], since the cache may write to disk; the seat is then decided again,
+     * and the delegation judged again if the merge changed what it was judged on.
+     *
+     * A pin that throws refuses the joiner, retryably: a host that cannot keep the person's revocations must
+     * not seat an agent on their word.
+     */
+    private suspend fun pinPerson(joinerPeerId: PeerId, standing: PersonaStanding.Proven, delegation: DelegationStanding): PersonaStanding {
+        val person = delegation.valid.person
+        try {
+            val now = clock().toEpochMilliseconds()
+            hostPersonas().recordDelegationFrom(person, delegation.judgement.delegation.notAfter, now)
+            hostPersonas().merge(person, delegation.personStatements, presenterAdmitted = false, now = now)
+        } catch (failure: Throwable) {
+            currentCoroutineContext().ensureActive()
+            logger.warn(failure) { "room.delegation.pin-failed peer=${joinerPeerId.value} person=${person.value}" }
+            return PersonaStanding.Refused(DELEGATION_UNCHECKED, RejectCode.HostFailed)
+        }
+        return PersonaStanding.Proven(standing.claim, standing.against, delegation.pinned(), standing.unheard)
     }
 
     /**
@@ -4468,14 +4609,18 @@ internal class SeamRoom(
      * runs out later. A check that throws is the host's failure ([PassCheck.CheckFailed]), as for a
      * presented pass.
      *
+     * [shown] is whom the Proof showed the joiner may come in as (#4261). Only a pass given to it as that is
+     * considered, presented or recorded: any other joiner is one the policy has not vetted, and it is
+     * asked. [decideClaim] compares the pass this returns once more, under the lock that decides.
+     *
      * The record is read under [lock] and checked outside it: the check suspends, and the pass read is
      * an immutable value, so another exchange taking the record meanwhile changes nothing it decides.
      * The seat decision reads its revocation and end again under the lock that decides.
      */
-    private suspend fun returnPass(sender: PeerId, grants: List<ByteArray>, key: DidKey, persona: PersonaId?): PassCheck {
+    private suspend fun returnPass(sender: PeerId, grants: List<ByteArray>, key: DidKey, persona: PersonaId?, shown: Vetting): PassCheck {
         if (!ownPersonaCachedOrLogged(sender)) return PassCheck.CheckFailed
         val presenter = persona?.let { GrantPresenter.PersonaKey(key, it) } ?: GrantPresenter.Key(key)
-        val presented = when (val checked = presentedPass(sender, grants, presenter)) {
+        val presented = when (val checked = presentedPass(sender, grants, presenter, shown)) {
             is PassCheck.Good -> checked.pass.grant
             PassCheck.None -> null
             PassCheck.CheckFailed -> return PassCheck.CheckFailed
@@ -4483,8 +4628,8 @@ internal class SeamRoom(
         val now = clock().toEpochMilliseconds()
         // The same pass the joiner presented is checked already, and costs no second signature check.
         val departed = checkNotNull(departedMembers) { "only a host checks a pass" }
-        val recorded = lock.withLock { departed.pass(holderOf(key, persona), now) }?.takeIf { it != presented }?.let { kept ->
-            when (val verdict = verifyOrNull(sender, kept, presenter, now) ?: return PassCheck.CheckFailed) {
+        val recorded = lock.withLock { departed.pass(holderOf(key, persona), now) }?.takeIf { it != presented && it.vetting == shown }?.let { kept ->
+            when (val verdict = verifyOrNull(sender, kept, presenter, now, shown) ?: return PassCheck.CheckFailed) {
                 GrantVerdict.Valid -> kept
                 else -> {
                     logger.info { "room.pass.recorded-ignored peer=${sender.value} verdict=$verdict" }
@@ -4506,9 +4651,9 @@ internal class SeamRoom(
      * [GrantTrust.verify] by the trust for [grant]'s issuer ([trustFor]), or null when the check could
      * not run on this platform, logged.
      */
-    private suspend fun verifyOrNull(sender: PeerId, grant: Grant, presenter: GrantPresenter, now: Long): GrantVerdict? =
+    private suspend fun verifyOrNull(sender: PeerId, grant: Grant, presenter: GrantPresenter, now: Long, shown: Vetting): GrantVerdict? =
         try {
-            trustFor(grant.issuer)?.verify(grant, presenter, signedRoomId(), now) ?: GrantVerdict.UntrustedIssuer
+            trustFor(grant.issuer)?.verify(grant, presenter, signedRoomId(), now, shown.basis) ?: GrantVerdict.UntrustedIssuer
         } catch (failure: Throwable) {
             currentCoroutineContext().ensureActive()
             logger.warn(failure) { "room.pass.check-failed peer=${sender.value}" }
@@ -4537,11 +4682,11 @@ internal class SeamRoom(
      * retryable `HostFailed`, as it does a proof it cannot check, rather than send a device inside its
      * pass to the policy. Every other defect is a verdict, and the pass is ignored.
      */
-    private suspend fun presentedPass(sender: PeerId, grants: List<ByteArray>, presenter: GrantPresenter): PassCheck {
+    private suspend fun presentedPass(sender: PeerId, grants: List<ByteArray>, presenter: GrantPresenter, shown: Vetting): PassCheck {
         if (grants.isEmpty()) return PassCheck.None
         val now = clock().toEpochMilliseconds()
         val roomId = signedRoomId()
-        val candidates = grants.mapNotNull(Grant::decode).filter { it.mayApply(presenter, roomId, now) }
+        val candidates = grants.mapNotNull(Grant::decode).filter { it.vetting == shown && it.mayApply(presenter, roomId, now) }
         if (candidates.size < grants.size) {
             logger.info { "room.pass.set-aside peer=${sender.value} presented=${grants.size} candidates=${candidates.size}" }
         }
@@ -4550,7 +4695,7 @@ internal class SeamRoom(
         }
         var chosen: Grant? = null
         for (grant in candidates.take(MAX_PRESENTED_PASSES)) {
-            val verdict = verifyOrNull(sender, grant, presenter, now) ?: return PassCheck.CheckFailed
+            val verdict = verifyOrNull(sender, grant, presenter, now, shown) ?: return PassCheck.CheckFailed
             if (verdict == GrantVerdict.Valid) {
                 chosen = chosen?.let { GrantIssuer.mostGenerous(it, grant) } ?: grant
             } else {
@@ -4636,6 +4781,16 @@ internal class SeamRoom(
      * Every challenge is answered on its own, signing [sender] — the fabric sender — as the host's peer
      * id. A failure to sign or check is logged and the challenge goes unanswered; the admit deadline
      * then ends the join, which is the honest outcome for a device that cannot use its own key.
+     *
+     * **The host is pinned (#4427).** Once a direct `Welcome` from [sender] has been taken, only a
+     * challenge naming that exchange's host key and room id is answered, for the life of the room. Any
+     * other is one of two things, which look the same on the wire: a forgery (or an exchange relayed
+     * from another room of the same host), or the host restarted under its old peer id with a new key
+     * or room id. So it is ignored and ends nothing, or one forged frame would end the join. The real
+     * host's challenge for the same Hello is still answered. A restarted host sends no such challenge,
+     * so every attempt of the reconnect goes unanswered, and its window
+     * ([HeartbeatConfig.reconnectWindow]) ends the join with [MembershipEvent.HostLost]. Only a
+     * reconnect says Hello again, so that window always runs.
      */
     private suspend fun answerChallenge(sender: PeerId, msg: AdmitMessage.Challenge) {
         val nonce = lock.withLock { latestHelloNonce?.copyOf() }
@@ -4669,10 +4824,16 @@ internal class SeamRoom(
         // so it cannot make the exchange new and have the same Welcome taken twice. A late answer to
         // an earlier Hello is dropped too, rather than replace a newer record. Both are read under the
         // lock at the write, since the latest Hello can move while the challenge is verified.
+        //
+        // The host is pinned here too (#4427), and nowhere else has to check it: what is not recorded is
+        // not answered, and a direct `Welcome` is taken only over a recorded challenge.
         val unanswerable = lock.withLock {
             val held = answeredChallenges[sender]
+            val pinned = welcomedChallenges[sender]
             when {
                 !answersLatestHello(answer.challenge.joinerNonce) -> "it answers an earlier Hello"
+                pinned != null && !answer.challenge.signsAsTheSameHost(pinned) ->
+                    "it names another host key or room than the host this room was admitted by, so it is a forgery, or that host restarted"
                 held != null && held.welcomed && held.challenge.joinerNonce.contentEquals(answer.challenge.joinerNonce) ->
                     "a Welcome from it already admitted that Hello"
                 else -> {
@@ -4688,8 +4849,44 @@ internal class SeamRoom(
         val passes = passesFrom(answer.hostKey, answer.challenge.hostPersona, answer.proof.roomId, signer = device.key.id)
         // A proof names a persona only for a joiner admitted as one; a device shows none.
         val statements = if (answer.proof.joinerPersona != null) device.personaStatements() else emptyList()
-        runCatchingCancellable { seam.sendTo(sender, AdmitMessage.encode(AdmitMessage.Proof(answer.proof.wire, passes, statements))) }
+        val delegation = shownOrNone("delegation") { device.delegationShown() }
+        val proof = AdmitMessage.Proof(
+            statement = answer.proof.wire,
+            grants = passes,
+            personaStatements = statements,
+            delegation = delegation?.delegation?.wire,
+            delegationStatements = delegation?.personStatements.orEmpty().map { it.wire },
+            revocations = shownOrNone("revocations") { device.publishedRevocations(roomClock) },
+        )
+        runCatchingCancellable { seam.sendTo(sender, AdmitMessage.encode(proof)) }
             .onFailure { logger.debug { "room.proof.send-failed to=${sender.value}: $it" } }
+    }
+
+    /** What a read [shownOrNone] bounds answered, kept apart from the bound's own `null`. */
+    private class Read<T : Any>(val value: T?)
+
+    /**
+     * **Joiner only.** [read]'s answer, or `null` when it throws or takes longer than
+     * [SHOWN_READ_SHARE_OF_ADMIT] of [admitTimeout], logged: an app's source or a store that fails, or
+     * never answers, costs the join what it would have shown, never the join (#4261). Two reads at most
+     * are made for one proof, so together they leave half the timeout for the rest of the exchange.
+     *
+     * The bound's expiry is not a throw, so a `withTimeout` of the source's own that runs out is one of
+     * its failures, and this room's cancellation propagates.
+     */
+    private suspend fun <T : Any> shownOrNone(what: String, read: suspend () -> T?): T? = try {
+        val answered = withTimeoutOrNull(admitTimeout / SHOWN_READ_SHARE_OF_ADMIT) { Read(read()) }
+        if (answered == null) logger.warn { "room.$what.read-timed-out: the proof goes without" }
+        answered?.value
+    } catch (failure: Throwable) {
+        currentCoroutineContext().ensureActive()
+        logger.warn(failure) { "room.$what.read-failed: the proof goes without" }
+        null
+    }
+
+    /** This room's [clock], for a store that takes a [Clock]. */
+    private val roomClock = object : Clock {
+        override fun now(): Instant = clock()
     }
 
     /**
@@ -4764,7 +4961,7 @@ internal class SeamRoom(
      * in one critical section, so a new Hello cannot be minted between the two.
      */
     private fun handleReject(sender: PeerId, reject: AdmitMessage.Reject) {
-        val successor = reject.supersededBy?.let(::PeerId)
+        val successor = reject.successor
         val verdict = lock.withLock {
             val answersLatest = answersLatestHello(reject.answers)
             rejectCheckedForTest?.invoke(answersLatest)
@@ -4898,10 +5095,8 @@ internal class SeamRoom(
      * ([welcomedChallenges]) and for the room that exchange named, over every field this room writes
      * into the member's roster entry. So a `Welcome` forged under the host's peer id adds no one under
      * that key, in either shape: the burst's nonce travels in the clear in the joiner's Hello. Nor does
-     * a challenge forged under it, which this room answers, move the key the entries are checked
-     * against. An exchange forged **whole** under the host's peer id at a re-Hello, a challenge and a
-     * direct `Welcome` both signed by another key, does move it: this room pins no host key across a
-     * re-Hello, and that key then signs entries it takes (#4427).
+     * an exchange forged whole at a re-Hello move the key or the room the entries are checked against:
+     * its challenge is not answered ([answerChallenge], #4427).
      *
      * Until this room has taken a direct `Welcome` from [sender], the challenge it answered from it
      * stands in: a member seated meanwhile is named down this joiner's fan-out lane, which can run
@@ -5003,10 +5198,8 @@ internal class SeamRoom(
      * **Joiner only.** A pass renewed by the host while this member is connected (#3221). Taken only
      * from the identified host, as a `Farewell` is, and checked against the key, and the persona,
      * named by the challenge of the exchange whose direct `Welcome` this member last took from it
-     * ([welcomedChallenges]). Not the challenge it answered last ([answeredChallenges]): at a re-Hello
-     * anyone can sign a challenge for the nonce the Hello sends in the clear, and until the real
-     * `Welcome` comes that one is the latest, so a renewal checked against it would keep a pass the
-     * forger signed and drop the host's (#4433).
+     * ([welcomedChallenges]). Not the challenge it answered last ([answeredChallenges]), which no
+     * `Welcome` has closed yet (#4433).
      */
     private fun handleGrantRenewal(sender: PeerId, renewal: AdmitMessage.GrantRenewal) {
         val pass = lock.withLock {
@@ -5098,7 +5291,7 @@ internal class SeamRoom(
         provisionalUnder: Challenge?,
     ): Boolean? {
         run {
-            val assignedId = PeerId(welcome.assignedPeerId)
+            val assignedId = welcome.assigned
 
             // Joiner-side cross-admit hardening (#1180): once we've identified our host, ignore
             // Welcomes from anyone else — a foreign host on a flat loom must not pollute our roster
@@ -5144,18 +5337,12 @@ internal class SeamRoom(
             // joiner has exactly one edge, so it is unreachable there.
             if (establishedHost == null) hostPeerId = sender
 
-            // Learn the room's identity (#1594). Placed above the self-admission branch to cover
-            // every Welcome shape a joiner accepts.
-            //
-            // TWO shapes carry a roomId, not one: `rosterWelcome` builds one `welcome` with
-            // `roomId = _roomId.value?.value`. `admitMember` hands it to `fanOutToOtherMembers`,
-            // which re-encodes it to every other admitted member (the roster-sync Welcome), and
-            // `sendAdmissionBurst` sends a copy of it naming the joiner's Hello and its membership to
-            // the joiner itself (the self-admission Welcome). Both therefore name the room. The
-            // bootstrap and host-intro Welcomes send null. Which shape lands first does not matter: they agree on the value,
-            // and the write-once guard in [adoptRoomIdIfAbsent] makes every one after the first a
-            // no-op.
-            adoptRoomIdIfAbsent(welcome.roomId)
+            // Learn the room's identity (#1594) from this joiner's own Welcome alone. That one was checked
+            // against the exchange it closes, so the id it names is the one the room is pinned to
+            // ([welcomedChallenges], #4427). A roster copy names the room too, but one that arrives before
+            // that Welcome is checked only against a challenge anyone could have signed, and the id is
+            // written once, so a forged copy's would stay. The bootstrap and host-intro Welcomes send null.
+            if (assignedId == selfId) adoptRoomIdIfAbsent(welcome.room)
 
             // Self-admission welcome: it counts only as the answer to this joiner's latest Hello
             // (#3215). An answer to an older one — the Hello before a reconnect, or an attempt this
@@ -5216,7 +5403,7 @@ internal class SeamRoom(
             // The host marks a device let back in on its pass on the roster copy it fans out (#3222);
             // a burst's member Welcomes name members already seated, and carry no mark.
             val returning = if (welcome.returnKind == ReturnKind.Returning && welcome.answers == null) {
-                ReturningMark(welcome.previousPeerId?.let(::PeerId))
+                ReturningMark(welcome.previous)
             } else {
                 null
             }
@@ -5250,7 +5437,7 @@ internal class SeamRoom(
     }
 
     /**
-     * **Joiner only.** Record the host's [RoomId] the first time a `Welcome` carries one.
+     * **Joiner only.** Record the host's [RoomId] from the first direct `Welcome` this joiner takes.
      *
      * Write-once: the id is the room's identity for its whole life, so a later frame must not be able to move it. A host never reaches here at
      * all — the frame dispatch routes `Welcome` to [handleWelcome] only while [role] is
@@ -5258,13 +5445,9 @@ internal class SeamRoom(
      * non-null from construction.
      *
      * Callers hold [lock]; the write itself is to a [MutableStateFlow] and needs no further guard.
-     *
-     * [value] is a decoded `Welcome`'s room id, which its constructor has already held to [RoomId]'s
-     * rule, so this cannot throw on the frame loop: a frame naming a blank room never decodes
-     * ([AdmitMessage.Welcome], #4432).
      */
-    private fun adoptRoomIdIfAbsent(value: String?) {
-        if (value != null && _roomId.value == null) _roomId.value = RoomId(value)
+    private fun adoptRoomIdIfAbsent(value: RoomId?) {
+        if (value != null && _roomId.value == null) _roomId.value = value
     }
 
     /**
@@ -5370,8 +5553,8 @@ internal class SeamRoom(
      * ends it ([endSuperseded]).
      */
     private fun handleFarewell(sender: PeerId, farewell: AdmitMessage.Farewell) {
-        val departed = PeerId(farewell.peerId)
-        val successor = farewell.supersededBy?.let(::PeerId)
+        val departed = farewell.departed
+        val successor = farewell.successor
         lock.withLock {
             val host = hostPeerId
             if (host == null || sender != host || departed == host) return
@@ -7026,7 +7209,7 @@ internal class SeamRoom(
      * that trade.
      */
     private fun handlePaused(sender: PeerId, paused: AdmitMessage.Paused) {
-        val subject = PeerId(paused.peerId)
+        val subject = paused.subject
         val hostDeadline = Instant.fromEpochMilliseconds(paused.expiresAt)
         // One clock read for the whole partition, so the level's `since` and the emitted
         // Partitioned's `at` are the same instant. Two reads would describe one partition with two
@@ -7075,7 +7258,7 @@ internal class SeamRoom(
      * member is not currently paused).
      */
     private fun handleUnpaused(sender: PeerId, unpaused: AdmitMessage.Unpaused) {
-        val subject = PeerId(unpaused.peerId)
+        val subject = unpaused.subject
         val updated = lock.withLock {
             val host = hostPeerId
             if (host == null || sender != host || subject == host || subject == selfId) return

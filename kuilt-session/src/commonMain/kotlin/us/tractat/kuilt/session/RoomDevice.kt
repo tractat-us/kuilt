@@ -7,9 +7,11 @@ import us.tractat.kuilt.identity.Grant
 import us.tractat.kuilt.identity.KeyScheme
 import us.tractat.kuilt.identity.PersonaGraph
 import us.tractat.kuilt.identity.PersonaId
+import us.tractat.kuilt.identity.PersonaStore
 import us.tractat.kuilt.identity.proofFor
 import us.tractat.kuilt.identity.signsLike
 import us.tractat.kuilt.session.admit.KeyAdmission
+import kotlin.time.Clock
 
 private val logger = KotlinLogging.logger("us.tractat.kuilt.session.RoomDevice")
 
@@ -88,6 +90,37 @@ internal class RoomDevice private constructor(
         val graph = personaGraph() ?: return emptyList()
         return graph.proofFor(key.id, hostHasSeen = emptySet(), budgetBytes = KeyAdmission.PERSONA_PROOF_BUDGET_BYTES)
             .statements.map { it.wire }
+    }
+
+    /**
+     * The delegation this room shows a host beside its proof (#4261), or `null` for none: a device, a
+     * persona acting for nobody, one whose source has none now, and one whose source answers with a
+     * delegation to another persona, which no host would honour here and which would name two personas
+     * nobody asked it about. Asked at each call, never kept.
+     */
+    suspend fun delegationShown(): PresentedDelegation? {
+        val source = when (actAs) {
+            ActAs.Device -> DelegationSource.None
+            is ActAs.Persona -> actAs.actingFor
+            is ActAs.Ephemeral -> actAs.actingFor
+        }
+        val shown = source.current() ?: return null
+        if (shown.delegation.subject.persona == persona) return shown
+        logger.warn { "room.delegation.not-ours persona=${persona?.value}: its source answered a delegation to another persona, so none is shown" }
+        return null
+    }
+
+    /**
+     * The revocation list this room shows a host (#4261): the stored persona's, signed now, when its
+     * store holds a delegation it gave or an agent it revoked. An empty list is shown too: it tells the
+     * host this person's revocations reach it. `null` for a persona that never delegated, and for a
+     * device or an ephemeral persona, which cannot. Throws what [PersonaStore.publishRevocations] throws.
+     */
+    suspend fun publishedRevocations(clock: Clock): ByteArray? {
+        val acting = actAs as? ActAs.Persona ?: return null
+        val id = acting.persona.id
+        if (acting.personas.delegations(id).isEmpty() && acting.personas.agentCutoffs(id).isEmpty()) return null
+        return acting.personas.publishRevocations(id, acting.persona.key, clock).wire
     }
 
     internal companion object {

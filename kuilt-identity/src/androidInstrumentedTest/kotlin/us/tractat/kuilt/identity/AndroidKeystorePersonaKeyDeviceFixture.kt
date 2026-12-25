@@ -3,6 +3,7 @@ package us.tractat.kuilt.identity
 import android.os.Build
 import us.tractat.kuilt.conformance.PersonaKeyStoreBackup
 import us.tractat.kuilt.conformance.PersonaKeyStoreFixture
+import us.tractat.kuilt.conformance.PersonaKeyStoreRepair
 import java.io.File
 import java.io.IOException
 import java.security.PublicKey
@@ -28,7 +29,10 @@ import java.util.concurrent.atomic.AtomicBoolean
  *   `deleteEntry` removes both keys on forget; only the `FakeKeystore` unit test covers that;
  * - **failed write:** the store's own hook throws once, before the new head file is renamed into place;
  * - **damaged key:** the handle's signing key deleted from the real Keystore while its head file stays.
- * - **unreadable key:** the head file's read permission taken away.
+ * - **unreadable key:** the head file's read permission taken away;
+ * - **broken lock:** a directory where the handle's lock file was;
+ * - **broken listing:** the store's directory moved away, and moved back by the repair;
+ * - **every key refused:** [RestorableKeystore] throws from every call.
  *
  * Runs only on a device or an emulator (`:kuilt-identity:connectedDebugAndroidTest`); no PR build does.
  */
@@ -91,6 +95,25 @@ internal fun androidKeystorePersonaKeyFixture(
             }
             check(refused) { "rig: $head is still readable without read permission" }
         }
+
+        override suspend fun breakLock(handle: PersonaKeyHandle): PersonaKeyStoreRepair {
+            val lock = AndroidKeystorePersonaKeys.lockFile(directory, handle)
+            lock.delete()
+            check(lock.mkdir()) { "rig: could not put a directory at $lock" }
+            return PersonaKeyStoreRepair { check(lock.delete()) { "rig: could not remove $lock" } }
+        }
+
+        override suspend fun breakListing(): PersonaKeyStoreRepair {
+            val away = File(directory.parentFile, "${directory.name}-away")
+            check(directory.renameTo(away)) { "rig: could not move $directory away" }
+            return PersonaKeyStoreRepair { check(away.renameTo(directory)) { "rig: could not move $directory back" } }
+        }
+
+        /** The wrapper throws from every call, as a stopped keystore2 does, which needs root to stop for real. */
+        override suspend fun refuseEveryKey(): PersonaKeyStoreRepair {
+            keystore.stopped = true
+            return PersonaKeyStoreRepair { keystore.stopped = false }
+        }
     }
 }
 
@@ -102,13 +125,19 @@ private const val PERSONA_FIXTURE_NOW = 1_700_000_000_000L
  * can be restored. [snapshot] records which keys are visible; restoring shows those again and deletes,
  * for real, every key made after it. [deleteEverything] deletes every key made through it, for real.
  */
-internal class RestorableKeystore(private val real: KeystoreBackend) : KeystoreBackend {
+internal class RestorableKeystore(private val backend: KeystoreBackend) : KeystoreBackend {
+    /** While set, every call throws a bare `NullPointerException`, as measured of a stopped keystore2. */
+    @Volatile
+    var stopped: Boolean = false
+
+    private val real: KeystoreBackend get() = if (stopped) throw NullPointerException() else backend
+
     private val made: MutableSet<String> = ConcurrentHashMap.newKeySet()
     private val hidden: MutableSet<String> = ConcurrentHashMap.newKeySet()
 
-    override fun getKey(alias: String): KeystoreSigner? = if (alias in hidden) null else real.getKey(alias)
+    override fun getKey(alias: String): KeystoreSigner? = real.let { if (alias in hidden) null else it.getKey(alias) }
 
-    override fun getCertificatePublicKey(alias: String): PublicKey? = if (alias in hidden) null else real.getCertificatePublicKey(alias)
+    override fun getCertificatePublicKey(alias: String): PublicKey? = real.let { if (alias in hidden) null else it.getCertificatePublicKey(alias) }
 
     override fun generate(alias: String) {
         real.generate(alias)
@@ -123,10 +152,10 @@ internal class RestorableKeystore(private val real: KeystoreBackend) : KeystoreB
     }
 
     override fun agreesWith(alias: String, peer: PublicKey, expected: ByteArray): Boolean? =
-        if (alias in hidden) null else real.agreesWith(alias, peer, expected)
+        real.let { if (alias in hidden) null else it.agreesWith(alias, peer, expected) }
 
     override fun delete(alias: String) {
-        if (alias in made) hidden += alias else real.delete(alias)
+        real.let { if (alias in made) hidden += alias else it.delete(alias) }
     }
 
     override fun aliases(): List<String> = real.aliases().filterNot { it in hidden }

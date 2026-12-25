@@ -6,6 +6,13 @@
 > where the real O(N²) cost lives. Implementation is phased; Phase 1 was the
 > prerequisite. See the per-phase "as shipped" sections below.
 
+> **The k-regular sample is an opt-in since #4400.** `GossipSeam` relays to every link
+> by default (`FullFanout`), and a room whose members are all linked to each other passes
+> `topology = RandomKRegular(random)` to get the design below. The sample is not symmetric
+> and keeps the neighbours it holds, so on a mesh with missing links it can leave a device
+> with no relay at all (`QuilterHubLeafTest`). On a full mesh of N the default sends
+> (N−1)² frames a broadcast, 1,521 at N=40, against 237 sampled.
+
 ## What this is, in plain terms
 
 When a group of devices shares data, the simple approach has **every device
@@ -317,6 +324,11 @@ failure detector; Erdős–Rényi connectivity):
   `:kuilt-liveness`, composed per-neighbour. SWIM-style indirect probing / phi-
   accrual are deliberately *not* adopted now — revisit only for lossy/high-jitter
   WAN topologies.
+- **A neighbour that went quiet is probed (#3685).** Its detector keeps running for as
+  long as the peer stays in the roster: one ping per interval, no broadcasts. Any
+  frame from it makes it eligible again. Listening alone would not do, because after a
+  sleep both sides may have given up, and then neither sends. It returns as a spare, or
+  to a free place, and never pushes out its replacement.
 - **Reverse-edge liveness (#1265).** The k-out views are independent per-peer
   samples, so edges are *directed*: a peer may watch a neighbour that does not
   watch it back. Detectors answer pings only for their own active neighbours, so
@@ -394,6 +406,24 @@ hold silently drops un-replicated one-shots, which have no anti-entropy
 backstop. And a `broadcast()` whose active view is empty (not yet reconciled, or
 alone) is a no-op that must **not** consume a per-origin seq — a seq flooded to
 nobody is a permanent phantom gap every future receiver reorder-holds behind.
+
+## A second relay mode: the app says what is new
+
+`(origin, seq)` comes from an unsigned header. So one forged frame can silence an origin (#4466), a
+device that restarts under its old id is ignored (#2906), and a newcomer waits out the reorder grace
+(#2916). `RelayPolicy.InOrder`, the default, still works that way. `RelayPolicy.NewestPerAuthor`
+(#4390) takes the decision from the payload instead, through two functions the app supplies. The design
+and its reasons are in [presence.md](architecture/presence.md#how-a-heartbeat-travels). The code is
+`NewestPerAuthorRelay`, and `InOrder` does not touch it.
+
+- **Same wire.** The frame layout is unchanged. The new mode writes its header and never reads it.
+- **One worker checks, relays and delivers.** That is what keeps an author's entries in rising order.
+  The inbound loop only reads and queues, so no check or slow app can delay a ping. Nor can a
+  neighbour that stops reading: each ping and pong is sent in a coroutine of its own.
+- **A slow check delays every link by that one check**, because there is one worker. A link then waits
+  for at most one frame from each other link that has some waiting.
+- **A send that suspends delays the worker too.** Under `InOrder` it delays the inbound loop itself, pings
+  included (#4482).
 
 ## Phase 4 as shipped: GossipSeam through the TCK + the O(k) broadcast measurement
 

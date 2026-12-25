@@ -190,7 +190,16 @@ internal class ChaosSeam(
             }
         }
 
-    private fun shouldDrop(): Boolean = random.nextDouble() < config.dropProbability
+    /**
+     * Set `false` to deliver every [broadcast] from now on; [sendTo] chaos is unaffected.
+     *
+     * A gap shows only when a *later* delta arrives, so no Resend can heal a dropped **last** write,
+     * and a test that ends on a droppable one passes or fails on its seed. Such a test ends on a
+     * write that is sure to arrive instead.
+     */
+    internal var dropsBroadcasts: Boolean = true
+
+    private fun shouldDrop(): Boolean = random.nextDouble() < config.dropProbability && dropsBroadcasts
 
     private fun shouldDuplicate(): Boolean = random.nextDouble() < config.duplicateProbability
 

@@ -6,7 +6,9 @@ import kotlinx.atomicfu.locks.withLock
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -18,6 +20,7 @@ import kotlinx.coroutines.flow.takeWhile
 import kotlinx.coroutines.launch
 import us.tractat.kuilt.core.CloseReason
 import us.tractat.kuilt.core.DeliveryPolicy
+import us.tractat.kuilt.core.Overflow
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Principal
 import us.tractat.kuilt.core.PrincipalRoster
@@ -36,22 +39,25 @@ import kotlin.time.Instant
 private val logger = KotlinLogging.logger("us.tractat.kuilt.gossip.GossipSeam")
 
 /**
- * A partial-mesh [Seam] over a [base] seam, exposing **two views
+ * A relaying [Seam] over a [base] seam, exposing **two views
  * of the endpoints** (`docs/gossip-mesh-design.md`):
  *
- * - **active-neighbour view** ([activePeers]) — the ~k peers this node pushes
- *   deltas to and GCs against. Shaped by the injected [TopologyPolicy] and
+ * - **active-neighbour view** ([activePeers]) — the peers this node pushes
+ *   deltas to and GCs against: every link by default, about k of them under
+ *   [RandomKRegular]. Shaped by the injected [TopologyPolicy] and
  *   maintained by an internal [GossipView].
  * - **membership view** ([peers]) — everyone the base seam links to, the pool
  *   anti-entropy samples. Delegated straight from [base]: on a full-mesh base that is
  *   the whole room, on a partial mesh only this device's direct links.
  *
- * For a full-mesh base seam the active view is a strict subset, so [broadcast]
- * floods only to the ~k active neighbours rather than the whole room — the
- * O(N)-fan-out win. On a partial mesh with no more links than k the active view is
- * every link; with more, the default [RandomKRegular] leaves some links out, and a
- * device whose only links all leave it out gets no relayed frame (pass [FullFanout]
- * to relay to every link).
+ * **Every link by default, a sample by choice.** The default [FullFanout] relays to
+ * every link, so on a mesh where not everyone links to everyone each device still gets
+ * a relayed frame from every neighbour it has. That is safe on any mesh, and costs
+ * the most on a full one: a broadcast to N fully linked devices puts (N − 1)² frames on
+ * the wire. For a large room whose members are **all linked to each other**, pass
+ * [RandomKRegular]: [broadcast] then floods to about k active neighbours and costs at
+ * most N·k frames. Never pass it on a partial mesh: a device whose only links all leave
+ * it out of their sample gets no relayed frame at all.
  *
  * **Relayed dissemination (Phase 3).** [broadcast] wraps the payload in a
  * [GossipFrame] (origin id + per-origin sequence + a hop-budget TTL) and
@@ -61,7 +67,7 @@ private val logger = KotlinLogging.logger("us.tractat.kuilt.gossip.GossipSeam")
  * holds reordered frames for contiguous release — and, while the TTL permits,
  * decrements the budget and re-floods to *this* node's active neighbours minus
  * the peer the frame arrived from. So a broadcast reaches the whole overlay
- * device-to-device along ~k-regular edges, dedup terminates the flood (a node
+ * device-to-device along active-view edges, dedup terminates the flood (a node
  * relays each message at most once), and the TTL is only a hard cap against
  * pathological loops. Anything a flood drops is backstopped by anti-entropy
  * (Phase 1), so the overlay need only be *usually* connected. [sendTo] is
@@ -75,11 +81,16 @@ private val logger = KotlinLogging.logger("us.tractat.kuilt.gossip.GossipSeam")
  * are consumed by the detectors and never surface to the application. Collect
  * [incoming] exactly once; wrap with `shareIn` for fan-out.
  *
- * **Reverse-edge liveness.** The active view is directed (an independent per-peer
+ * **Reverse-edge liveness.** A sampled active view is directed (an independent per-peer
  * k-out sample), so a peer may watch this node without being watched back. An
  * inbound ping from such a peer is answered with a pong directly (see
  * [answerUnwatchedPing]) — otherwise the watcher's detector would starve and tear
  * every asymmetric edge down, collapsing the overlay to mutual-only edges.
+ *
+ * **A neighbour that goes quiet.** A neighbour silent for [HeartbeatConfig.timeout] is not
+ * broadcast to, though its link is up. It is still pinged once an interval while it stays linked,
+ * and is broadcast to again within two intervals of answering. What it missed in between is not
+ * resent here: anti-entropy repairs that. [HeartbeatConfig.reconnectWindow] has no effect.
  *
  * **Lifecycle.** Call [start] once with a scope you own; it launches the inbound
  * loop and the [GossipView] under a seam-owned child coroutine. Closing this seam or
@@ -88,13 +99,14 @@ private val logger = KotlinLogging.logger("us.tractat.kuilt.gossip.GossipSeam")
  * inherits that scope; randomness uses [random], time uses [clock].
  *
  * @param base the underlying seam; its roster is [peers], the whole room on a full mesh.
- * @param random seeded RNG, seeded per-peer by the caller (drives view-recompute jitter;
- *   with the default [topology] it also seeds neighbour selection).
+ * @param random seeded RNG, seeded per-peer by the caller. It drives view-recompute jitter;
+ *   neighbour selection draws only from the [topology]'s own randomness.
  * @param clock injected time source for the per-neighbour detectors; never the wall clock.
  * @param topology the overlay shape — which peers this node eager-floods to (see
- *   [TopologyPolicy]). Defaults to the [RandomKRegular] partial mesh seeded from
- *   [random]; pass [FullFanout] for a hub star. Only broadcast dissemination is
- *   shaped; [sendTo] always passes through unwrapped.
+ *   [TopologyPolicy]). Defaults to [FullFanout], every link; pass
+ *   `RandomKRegular(random)` for a large room whose members are all linked to each
+ *   other. Only broadcast dissemination is shaped; [sendTo] always passes through
+ *   unwrapped.
  * @param jitter per-peer view-recompute jitter window (see [GossipView]); a zero range
  *   makes recompute synchronous, which deterministic tests rely on.
  * @param initialTtl hop budget stamped on a locally-originated broadcast. Dedup is
@@ -109,6 +121,9 @@ private val logger = KotlinLogging.logger("us.tractat.kuilt.gossip.GossipSeam")
  *   the seam's own sweep ticker (dispatcher time — virtual under a test
  *   dispatcher), never on [clock], which is the liveness time source and may be
  *   frozen (#1309).
+ * @param relay how a new broadcast is told from a repeat. Everything above about [GossipFrame]
+ *   headers, order and [reorderGrace] describes the default, [RelayPolicy.InOrder]. Under
+ *   [RelayPolicy.NewestPerAuthor] the app checks each payload instead, and [sendTo] throws.
  */
 public class GossipSeam(
     private val base: Seam,
@@ -118,9 +133,10 @@ public class GossipSeam(
     spareCount: Int = GossipView.DEFAULT_SPARE_COUNT,
     jitter: ClosedRange<Duration> = GossipView.DEFAULT_JITTER,
     private val initialTtl: Int = DEFAULT_TTL,
-    topology: TopologyPolicy = RandomKRegular(random),
+    topology: TopologyPolicy = FullFanout,
     policy: DeliveryPolicy = DeliveryPolicy.Reliable,
     private val reorderGrace: Duration = DEFAULT_REORDER_GRACE,
+    relay: RelayPolicy = RelayPolicy.InOrder,
 ) : Seam, PrincipalRoster {
     init {
         require(reorderGrace > Duration.ZERO) { "reorderGrace must be positive (was $reorderGrace)" }
@@ -136,7 +152,22 @@ public class GossipSeam(
     // **completes**, honouring the Seam termination contract that consumers like Quilter
     // rely on to self-clean. Delivery is bounded/backpressured (no UNLIMITED inbound queue);
     // `deliver` runs on the single base.incoming collector, so it holds no lock.
-    private val spool = Spool<Swatch>(policy)
+    private val spool =
+        Spool<Swatch>(
+            when (relay) {
+                RelayPolicy.InOrder -> policy
+                // One worker checks, relays and delivers, so waiting for a slow app here would stop
+                // this device relaying for everyone else.
+                is RelayPolicy.NewestPerAuthor -> policy.copy(overflow = Overflow.DROP_OLDEST)
+            },
+        )
+
+    // Null under RelayPolicy.InOrder, where [dedup] decides what is new.
+    private val newest: NewestPerAuthorRelay? =
+        when (relay) {
+            RelayPolicy.InOrder -> null
+            is RelayPolicy.NewestPerAuthor -> NewestPerAuthorRelay(relay, tick = reorderGrace / 2)
+        }
 
     // Publish the child job atomically with respect to close: a concurrent start
     // must either be refused or launch into the job that close cancels.
@@ -156,6 +187,10 @@ public class GossipSeam(
     // high-water mark plus a small reorder window (#675). Mutated only inside the single
     // inbound event loop (ADR-034 single-collection), so it needs no lock.
     private val dedup = GossipDedup()
+
+    // The pongs [answerUnwatchedPing] has sent and the fabric has not yet taken, by who they are for.
+    // Touched only by the inbound event loop, so it needs no lock.
+    private val pongsOnTheirWay = mutableMapOf<PeerId, Job>()
 
     // The dedup/reorder time source: a monotonic ms counter advanced by the sweep ticker
     // on the single inbound event loop — i.e. **dispatcher time** (virtual under a test
@@ -183,8 +218,8 @@ public class GossipSeam(
         )
 
     /**
-     * The active-neighbour view — deltas/GC target set. A subset of [peers]: a strict one on a full
-     * mesh larger than k, all of it when the base links to k peers or fewer.
+     * The active-neighbour view — deltas/GC target set. By default every link, so [peers] less
+     * [selfId]; under [RandomKRegular] a strict subset once the base links to more than k peers.
      */
     public val activePeers: StateFlow<Set<PeerId>> get() = view.active
 
@@ -226,6 +261,9 @@ public class GossipSeam(
      * `null` stays `null` — a base that names no ceiling has told this overlay nothing — and the
      * result is floored at zero, so a base tighter than the relay header publishes `0` rather than a
      * negative budget. Read through per call: the base's number moves.
+     *
+     * Under [RelayPolicy.NewestPerAuthor] each hop writes a header naming itself, so a relay whose
+     * peer id is longer than this device's needs that many bytes more than is held back here.
      */
     override val maxPayloadBytes: Int?
         get() = base.maxPayloadBytes?.let { (it - GossipFrame.headerBytesFor(selfId)).coerceAtLeast(0) }
@@ -272,6 +310,15 @@ public class GossipSeam(
 
     private suspend fun CoroutineScope.runWorkers() {
         view.start(this)
+        newest?.let { relay ->
+            launch { relay.keepTime() }
+            launch {
+                relay.run { accepted ->
+                    flood(ownFrame(accepted.payload), except = accepted.link)
+                    spool.deliver(Swatch(accepted.payload, accepted.link, accepted.arrived.sequence))
+                }
+            }
+        }
         val frames =
             flow {
                 base.incoming.collect { swatch -> emit(InboundEvent.Frame(swatch)) }
@@ -289,7 +336,7 @@ public class GossipSeam(
                 .takeWhile { it !is InboundEvent.BaseCompleted }
                 .collect { event ->
                     when (event) {
-                        is InboundEvent.Frame -> dispatchInbound(event.swatch)
+                        is InboundEvent.Frame -> dispatchInbound(event.swatch, workers = this)
                         is InboundEvent.Sweep -> {
                             dedupNowMs += (reorderGrace / 2).inWholeMilliseconds
                             deliver(dedup.releaseExpired(dedupNowMs, reorderGrace.inWholeMilliseconds))
@@ -305,13 +352,21 @@ public class GossipSeam(
     /**
      * Routes one inbound frame: fan it to the per-neighbour detectors, answer + drop
      * heartbeats, pass non-gossip frames straight through, and dedup/reorder + relay
-     * gossip frames. Runs only on the single inbound event loop, so [dedup] is
+     * gossip frames. Under [RelayPolicy.NewestPerAuthor] every frame but a heartbeat goes
+     * to [newest] instead, which only queues it. Runs only on the single inbound event loop, so [dedup] is
      * accessed without a lock.
      */
-    private suspend fun dispatchInbound(swatch: Swatch) {
+    private suspend fun dispatchInbound(
+        swatch: Swatch,
+        workers: CoroutineScope,
+    ) {
         rawIncoming.emit(swatch)
         if (swatch.isHeartbeat()) {
-            answerUnwatchedPing(swatch)
+            answerUnwatchedPing(swatch, workers)
+            return
+        }
+        if (newest != null) {
+            newest.offer(swatch, linked = peers.value)
             return
         }
 
@@ -348,27 +403,45 @@ public class GossipSeam(
      * Answers an inbound heartbeat ping from a peer this node does not itself watch
      * — the reverse-edge-liveness half of the directed overlay.
      *
-     * The active view is an independent per-peer k-out sample, so edges are
+     * Under [RandomKRegular] the active view is an independent per-peer k-out sample, so edges are
      * **directed**: a peer may watch us without us watching it back. Its detector's
      * pings would otherwise go unanswered (no local detector matches that sender),
      * so the watcher would tear the edge down after its timeout and blacklist us —
-     * collapsing the overlay to mutual-only edges. Answering here is stateless, so
-     * it needs no reconciliation on roster or view churn, and it leaves the k-out
+     * collapsing the overlay to mutual-only edges. Answering here needs no
+     * reconciliation on roster or view churn, and it leaves the k-out
      * view and detector set untouched — k-regularity is preserved; the pong merely
      * makes an existing directed edge observable from the watcher's side.
      *
      * Pings from an **active** neighbour are answered by that neighbour's own
-     * detector (ping → pong inside [HeartbeatPartitionDetector]), so this covers
-     * only the asymmetric case. The active-view check races benignly with view
+     * detector (ping → pong inside [HeartbeatPartitionDetector]), so this is for
+     * the asymmetric case. The active-view check races benignly with view
      * churn: a double pong is harmless, and a missed pong is retried by the
-     * watcher's next ping one interval later.
+     * watcher's next ping one interval later. A neighbour that went quiet also gets a
+     * double pong, from here and from the detector still probing it, until it is active again.
+     *
+     * The inbound loop does not wait for the pong, because a watcher that has stopped reading can
+     * hold one up for ever (#4477). It gets no second one until the first is out, and the first is
+     * given up at the next ping from anyone once the watcher has left.
      */
-    private suspend fun answerUnwatchedPing(swatch: Swatch) {
+    private fun answerUnwatchedPing(
+        swatch: Swatch,
+        workers: CoroutineScope,
+    ) {
         if (!swatch.startsWithBytes(PING_PREFIX_BYTES)) return
+        dropFinishedPongs()
         val watcher = swatch.sender ?: return
-        if (watcher in view.active.value) return
-        runCatchingCancellable { base.sendTo(watcher, PONG_PAYLOAD) }
-            .onFailure { logger.debug { "gossip pong: dropping reply to $watcher — ${it.message}" } }
+        if (watcher in view.active.value || watcher in pongsOnTheirWay) return
+        // Undispatched, so a fabric that takes the frame at once has it before this returns.
+        pongsOnTheirWay[watcher] = workers.launch(start = CoroutineStart.UNDISPATCHED) {
+            runCatchingCancellable { base.sendTo(watcher, PONG_PAYLOAD) }
+                .onFailure { logger.debug { "gossip pong: dropping reply to $watcher — ${it.message}" } }
+        }
+    }
+
+    private fun dropFinishedPongs() {
+        val linked = peers.value
+        pongsOnTheirWay.filterKeys { it !in linked }.values.forEach { it.cancel() }
+        pongsOnTheirWay.values.removeAll { !it.isActive }
     }
 
     /**
@@ -392,12 +465,26 @@ public class GossipSeam(
      * swallowing the send would hide the failure. This is distinct from the empty-view
      * no-op below: an empty active view is a *live* seam with nobody to flood to yet
      * (recoverable), whereas `Torn` is terminal death (#1390).
+     *
+     * Under [RelayPolicy.NewestPerAuthor] the payload must be one the policy's `read` accepts. One
+     * whose counter is not above its author's highest is not sent, because every neighbour that has
+     * heard the author would drop it.
+     *
+     * @throws IllegalArgumentException under [RelayPolicy.NewestPerAuthor], if `read` refuses
+     *   [payload]. What `read` throws is thrown on.
      */
     override suspend fun broadcast(payload: ByteArray) {
         check(state.value !is SeamState.Torn) { "broadcast on a Torn seam" }
         if (view.active.value.isEmpty()) return
-        flood(GossipFrame.origin(selfId, nextSeq(), initialTtl, payload), except = null)
+        if (newest != null && !newest.admitOwn(payload)) {
+            logger.debug { "gossip broadcast: not sent, its author already has a higher counter" }
+            return
+        }
+        flood(ownFrame(payload), except = null)
     }
+
+    /** [payload] under a header of this device's own, with the whole hop budget. */
+    private fun ownFrame(payload: ByteArray): GossipFrame = GossipFrame.origin(selfId, nextSeq(), initialTtl, payload)
 
     /**
      * Send [frame] to every active neighbour except [except] (the peer it arrived
@@ -405,8 +492,9 @@ public class GossipSeam(
      *
      * Best-effort per neighbour: a send that fails (e.g. a neighbour that just left
      * the base roster) is swallowed so one stale edge can't drop the broadcast to
-     * the rest — anti-entropy (Phase 1) re-delivers anything missed. Cancellation
-     * still propagates ([runCatchingCancellable]).
+     * the rest — anti-entropy (Phase 1) re-delivers anything missed. Our own cancellation
+     * still propagates. One the fabric throws of its own accord is a failed send like any other:
+     * rethrown, it would end the relay without a word.
      */
     private suspend fun flood(
         frame: GossipFrame,
@@ -415,8 +503,12 @@ public class GossipSeam(
         val encoded = frame.encode()
         for (peer in view.active.value) {
             if (peer == except) continue
-            runCatchingCancellable { base.sendTo(peer, encoded) }
-                .onFailure { logger.debug { "gossip flood: dropping frame to $peer — ${it.message}" } }
+            try {
+                base.sendTo(peer, encoded)
+            } catch (failure: Throwable) {
+                currentCoroutineContext().ensureActive()
+                logger.debug(failure) { "gossip flood: dropping frame to $peer" }
+            }
         }
     }
 
@@ -425,10 +517,22 @@ public class GossipSeam(
     /** Tracked relay-dedup entries — O(origins). Test-only window onto the bound (#675). */
     internal val trackedDedupEntries: Int get() = dedup.trackedEntryCount
 
+    /** Authors remembered under [RelayPolicy.NewestPerAuthor]. Test-only window onto the bound. */
+    internal val trackedAuthors: Int get() = newest?.trackedAuthors ?: 0
+
+    /**
+     * Sends [payload] straight to [peer] over the [base] seam, unwrapped and never relayed.
+     *
+     * @throws UnsupportedOperationException always, under [RelayPolicy.NewestPerAuthor]: a direct
+     *   frame carries nothing the policy could check, so the receiver would drop it.
+     */
     override suspend fun sendTo(
         peer: PeerId,
         payload: ByteArray,
-    ): Unit = base.sendTo(peer, payload)
+    ) {
+        if (newest != null) throw UnsupportedOperationException("sendTo is not available under RelayPolicy.NewestPerAuthor")
+        base.sendTo(peer, payload)
+    }
 
     override suspend fun close(reason: CloseReason) {
         try {

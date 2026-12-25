@@ -1,3 +1,5 @@
+import java.time.Duration
+
 plugins {
     id("kuilt.kmp-library")
     alias(libs.plugins.kotlinSerialization)
@@ -62,3 +64,58 @@ kotlin {
         }
     }
 }
+
+// `verifyAlphabetInference` — compiles one eight-op `LatticeLawHarness` binding in a process of its
+// own, and fails if that takes over two minutes (#4152).
+//
+// What it guards: the harness's `S : Quilted<S>` bound once made type inference exponential in the
+// ops a binding listed: 6 ops took about a minute per target, and 7 ran past ten. The alphabet
+// builder fixed that. This binding takes seconds while the fix holds, so two minutes is far from both.
+//
+// Why not just an eight-op binding in `commonTest`: when it regresses, every target's test compile
+// hangs until the CI job's own limit, and the red names nothing. A Gradle `timeout` on the compile
+// task does not help, because the compile runs in the Kotlin daemon, which ignores the interrupt.
+// Measured with a 20 s timeout: the task printed "has not yet stopped" until the build was killed
+// 100 s later. `JavaExec` owns its process, so there the timeout kills it and this task is named.
+//
+// What it does not see: a second, slow entry point added beside the builder. A `List` constructor
+// overload leaves this binding fast, and it is the committed ABI dump that shows one. Nor a slowdown
+// that still finishes in two minutes; build-jvm's compile-rate summary reports those as a warning.
+//
+// Positive control: `-Pkuilt.alphabetInference.control=true` compiles the same ops in the old shape,
+// and the task must then fail with "Timeout has been exceeded".
+val alphabetInferenceCompiler = configurations.register("alphabetInferenceCompiler") {
+    isCanBeConsumed = false
+}
+dependencies {
+    add(alphabetInferenceCompiler.name, "org.jetbrains.kotlin:kotlin-compiler-embeddable:${libs.versions.kotlin.get()}")
+}
+val alphabetInferenceControl = providers.gradleProperty("kuilt.alphabetInference.control").orNull == "true"
+val verifyAlphabetInference = tasks.register<JavaExec>("verifyAlphabetInference") {
+    group = "verification"
+    description = "Fails if an eight-op lattice binding takes over two minutes to compile (#4152)."
+    val jvmMain = kotlin.targets.getByName("jvm").compilations.getByName("main")
+    val api = files(jvmMain.output.classesDirs, jvmMain.compileDependencyFiles)
+    val source = layout.projectDirectory.dir("src/inferenceTripwire/${if (alphabetInferenceControl) "control" else "binding"}")
+    val classes = layout.buildDirectory.dir("alphabet-inference")
+    inputs.files(api).withPropertyName("api").withNormalizer(ClasspathNormalizer::class)
+    inputs.dir(source).withPropertyName("source").withPathSensitivity(PathSensitivity.RELATIVE)
+    outputs.dir(classes).withPropertyName("classes")
+    classpath = files(alphabetInferenceCompiler)
+    mainClass = "org.jetbrains.kotlin.cli.jvm.K2JVMCompiler"
+    maxHeapSize = "1g"
+    jvmArgs("--enable-native-access=ALL-UNNAMED")
+    timeout = Duration.ofMinutes(2)
+    argumentProviders.add {
+        listOf(
+            "-no-stdlib", "-no-reflect", "-nowarn",
+            "-classpath", api.asPath,
+            "-d", classes.get().asFile.path,
+            source.asFile.path,
+        )
+    }
+    doFirst {
+        logger.lifecycle("Compiling ${source.asFile.name}/; a timeout here means slow type inference is back (#4152).")
+    }
+}
+tasks.named("check") { dependsOn(verifyAlphabetInference) }

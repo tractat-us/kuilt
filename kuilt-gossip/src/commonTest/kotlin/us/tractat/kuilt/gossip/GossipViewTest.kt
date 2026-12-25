@@ -72,13 +72,16 @@ class GossipViewTest {
         val seam = FakeSeam(selfId = self, initialPeers = roster)
         val raw = MutableSharedFlow<Swatch>(extraBufferCapacity = 256)
         val rosterFlow = MutableStateFlow(roster)
+        val random = Random(seed)
+        // Sampled: selection, spares and promotion have nothing to choose when every link is active.
         val view =
             GossipView(
                 selfId = self,
                 seam = seam,
                 roster = rosterFlow,
                 rawIncoming = raw.asSharedFlow(),
-                random = Random(seed),
+                random = random,
+                topology = RandomKRegular(random),
                 clock = { Instant.fromEpochMilliseconds(testScheduler.currentTime) },
                 config = config,
                 spareCount = spareCount,

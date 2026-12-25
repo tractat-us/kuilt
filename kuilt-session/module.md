@@ -85,6 +85,20 @@ so three of Sam's devices in one room are one person:
 room.roster.value.groupBy { member -> member.persona ?: member.key }.values
 ```
 
+Ana's AI assistant can join as a persona of its own and still be seen as hers. Ana's device signs it
+a delegation, and the assistant's room shows that to the host:
+
+<!-- verbatim from kuilt-session/src/commonSamples/kotlin/us/tractat/kuilt/session/ActAsSamples.kt#sampleJoinActingForAPerson -->
+```kotlin
+        // Asked at the join and at every reconnect, so a renewed delegation is shown at the next one.
+        actAs = { ActAs.Persona(agent, personas, actingFor = DelegationSource { delegationFromAna() }) },
+```
+
+The host checks it, tells its admission policy whom the agent acts for (`AdmissionRequest.delegation`),
+and names the person on its own roster (`Member.actingFor`). An agent whose delegation does not hold
+joins as itself, acting for nobody. An agent let in on one is let back in unasked only while it can
+show it: after Ana revokes it, the policy is asked again.
+
 A room for which nothing should be saved, such as a one-off whiteboard or a guest who wants no
 history, acts as an `EphemeralPersona`, minted in memory for that room alone:
 

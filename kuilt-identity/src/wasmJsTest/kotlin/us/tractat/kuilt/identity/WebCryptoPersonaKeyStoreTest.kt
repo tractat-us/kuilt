@@ -10,6 +10,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.test.runTest
 import us.tractat.kuilt.conformance.PersonaKeyStoreBackup
 import us.tractat.kuilt.conformance.PersonaKeyStoreFixture
+import us.tractat.kuilt.conformance.PersonaKeyStoreRepair
 import us.tractat.kuilt.test.assertAll
 import kotlin.js.JsAny
 import kotlin.test.Test
@@ -34,6 +35,9 @@ import kotlin.test.assertTrue
  *   checks the rig fired;
  * - **damageKey** swaps the record's signing pair for two halves of different WebCrypto pairs, so the
  *   record keeps its shape and fails the self-test;
+ * - **breakLock** has `navigator.locks.request` reject for the handle's lock, as it does for a page
+ *   that is no longer active; **breakListing** and **refuseEveryKey** have `indexedDB.open` throw for the fixture's database.
+ *   Both wrap the browser's own prototype method for that one name, and the repair puts it back;
  * - every store the fixture makes is a new store over the one database, holding the in-page locks
  *   every store over it in this page shares, as production's do: the device key and the persona keys
  *   share one database, as they do in production.
@@ -187,6 +191,19 @@ class WebCryptoPersonaKeyStoreTest {
             putNullRecord(database, WebCryptoDeviceKeyStore.PERSONA_KEY_PREFIX + handle.value)
         }
 
+        override suspend fun breakLock(handle: PersonaKeyHandle): PersonaKeyStoreRepair {
+            val undo = refuseWebLock(WebCryptoDeviceKeyStore.personaLockName(database, handle))
+            return PersonaKeyStoreRepair { undoRig(undo) }
+        }
+
+        override suspend fun breakListing(): PersonaKeyStoreRepair {
+            val undo = refuseDatabase(database)
+            return PersonaKeyStoreRepair { undoRig(undo) }
+        }
+
+        /** One database holds every key, so the rig is [breakListing]'s: it will not open. */
+        override suspend fun refuseEveryKey(): PersonaKeyStoreRepair = breakListing()
+
         private fun store(): WebCryptoDeviceKeyStore = WebCryptoDeviceKeyStore(
             database,
             IndexedDbGrantMedium(database),
@@ -272,3 +289,38 @@ private external fun copyRecords(dbName: String, onSuccess: (JsAny) -> Unit, onE
     """,
 )
 private external fun restoreRecords(dbName: String, records: JsAny, onDone: () -> Unit, onError: (String) -> Unit)
+
+/** Makes `navigator.locks.request` reject for the lock [name] alone, until the answer is run by [undoRig]. */
+@JsFun(
+    """
+    (name) => {
+        const proto = LockManager.prototype;
+        const real = proto.request;
+        proto.request = function (asked) {
+            if (asked === name) return Promise.reject(new DOMException('rigged: the document is not active', 'InvalidStateError'));
+            return real.apply(this, arguments);
+        };
+        return () => { proto.request = real; };
+    }
+    """,
+)
+private external fun refuseWebLock(name: String): JsAny
+
+/** Makes `indexedDB.open` throw for [dbName] alone, until the answer is run by [undoRig]. */
+@JsFun(
+    """
+    (dbName) => {
+        const proto = IDBFactory.prototype;
+        const real = proto.open;
+        proto.open = function (asked) {
+            if (asked === dbName) throw new DOMException('rigged: the database cannot be opened', 'UnknownError');
+            return real.apply(this, arguments);
+        };
+        return () => { proto.open = real; };
+    }
+    """,
+)
+private external fun refuseDatabase(dbName: String): JsAny
+
+@JsFun("(undo) => undo()")
+private external fun undoRig(undo: JsAny)

@@ -13,6 +13,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import us.tractat.kuilt.store.DurableStore
 import us.tractat.kuilt.store.StoreKey
+import kotlin.concurrent.Volatile
 import kotlin.random.Random
 import kotlin.time.Clock
 
@@ -226,6 +227,9 @@ public class UnreadableMintKeyException internal constructor(
  * [lastSigned][PersonaDeviceKey.lastSigned] into its persona's graph, and binds a key whose last
  * statement is an inception as that persona.
  *
+ * **A key store that fails as a whole is never a hidden persona.** Every call here that reaches the
+ * key store passes its [PersonaKeyStoreUnavailableException] on unchanged, [open] included.
+ *
  * Safe under a multi-threaded dispatcher. Changes are serialised by a `Mutex` held across the
  * durable write, and published through an atomic reference, so reads take no lock. No lock is held
  * while this store calls into the key store, so none of its methods may be called from a
@@ -249,6 +253,10 @@ public class PersonaStore private constructor(
 
     /** The key store's two erases, and the forget count and epoch a [mint] or an [adopt] checks. */
     private val erases = Erases(deviceKeys)
+
+    /** Set while [open] finishes a forget a crash cut short, before any caller has this store. */
+    @Volatile
+    private var openPass: ReadPass? = null
 
     /** Held across each change's computation, its durable write and its publication. */
     private val writes = Mutex()
@@ -1297,7 +1305,7 @@ public class PersonaStore private constructor(
 
     /** The key under [handle], or `null` when there is none or it cannot be read. */
     private suspend fun readKey(handle: PersonaKeyHandle): PersonaDeviceKey? = try {
-        keys.personaKey(handle)
+        keys.personaKey(handle, openPass)
     } catch (_: IllegalStateException) {
         currentCoroutineContext().ensureActive()
         null
@@ -1449,7 +1457,7 @@ public class PersonaStore private constructor(
     private class KeyReads(private val keys: DeviceKeyStore) {
         suspend fun newPersonaKey(): PersonaDeviceKey = keys.newPersonaKey()
 
-        suspend fun personaKey(handle: PersonaKeyHandle): PersonaDeviceKey? = keys.personaKey(handle)
+        suspend fun personaKey(handle: PersonaKeyHandle, pass: ReadPass? = null): PersonaDeviceKey? = keys.readIn(pass, handle)
 
         suspend fun personaKeyHandles(): List<PersonaKeyHandle> = keys.personaKeyHandles()
 
@@ -1665,12 +1673,17 @@ public class PersonaStore private constructor(
          *
          * Opening also finishes what a crash cut short of [forget], [forgetPersonas] and [forgetAll].
          * One the key store refuses keeps its mark, and its personas stay hidden, while the store opens
-         * with every other persona; the next open, or calling the forget again, retries it. Bytes the
+         * with every other persona; the next open, or calling the forget again, retries it. A key store
+         * that has failed as a whole fails the open instead, with the mark kept. Bytes the
          * first build of this store wrote are read, and written back in the current layout.
          *
          * @throws IllegalStateException naming [key] when the bytes there are not a persona store, or
          *   their statements do not check out in [keys]' scheme. They are left as they are: opening a
          *   damaged store as empty would lose every persona on the device.
+         * @throws PersonaKeyStoreUnavailableException when [keys] has failed as a whole: a lock file or a
+         *   key directory it cannot open, say, or an Android Keystore that cannot use any key. Unlike one unreadable record it hides no persona, and an app
+         *   must not count it as a hidden one or mint anew because of it. Nothing kept here is lost, and
+         *   the next open tries again.
          * @throws Exception whatever [DurableStore.read], [DeviceKeyStore.personaKeyHandles] or
          *   [DeviceKeyStore.forgetGrants] throws, unchanged.
          * @sample us.tractat.kuilt.identity.samplePersonaStore
@@ -1695,7 +1708,10 @@ public class PersonaStore private constructor(
             keys: DeviceKeyStore,
             scheme: KeyScheme,
             key: StoreKey = DEFAULT_STORE_KEY,
-        ): PersonaStore {
+        ): PersonaStore = open(store, keys, scheme, key, ReadPass())
+
+        /** [open], reading every key as part of [pass]. */
+        private suspend fun open(store: DurableStore, keys: DeviceKeyStore, scheme: KeyScheme, key: StoreKey, pass: ReadPass): PersonaStore {
             val bytes = store.read(key)
             val decoded = bytes?.let {
                 checkNotNull(PersonaStoreLayout.decode(it)) {
@@ -1706,9 +1722,9 @@ public class PersonaStore private constructor(
             if (decoded?.wiping == true) {
                 // A forgetAll a crash cut short: finish it, keeping what its mark keeps, as forgetAll
                 // does; then open what it kept as any store opens, catching up with its keys.
-                val wiped = PersonaStore(store, key, keys, scheme, marked(decoded, key, keys, scheme))
-                val finished = finishOrKeepMark("every persona and the device key") { wiped.forgetAll(wiped.state.value.entries.keys) }
-                return if (finished) open(store, keys, scheme, key) else wiped
+                val wiped = PersonaStore(store, key, keys, scheme, marked(decoded, key, keys, scheme, pass))
+                val finished = wiped.during(pass) { finishOrKeepMark("every persona and the device key") { wiped.forgetAll(wiped.state.value.entries.keys) } }
+                return if (finished) open(store, keys, scheme, key, pass) else wiped
             }
             val entries = LinkedHashMap<PersonaId, Entry>()
             for (record in decoded?.records.orEmpty()) {
@@ -1731,7 +1747,7 @@ public class PersonaStore private constructor(
                 tombstones[graph.persona] = graph
             }
             val pending = decoded?.pending.orEmpty().associate { it.handle to it.plan }
-            val opened = Opening(entries, tombstones, pending, keys, scheme)
+            val opened = Opening(entries, tombstones, pending, keys, scheme, pass)
             opened.catchUp()
             val state = opened.state(clearing = decoded?.clearing == true)
             if (bytes == null && state.isEmpty) return PersonaStore(store, key, keys, scheme, state)
@@ -1744,16 +1760,28 @@ public class PersonaStore private constructor(
             // finishes it with the methods it kept, so no source is asked again.
             opening.busyLock.withLock { opening.unfinished += state.pending.keys }
             // A forget or forgetPersonas a crash cut short: finish it, each on its own.
-            with(opening) {
-                if (state.clearing) {
-                    finishOrKeepMark("every persona") { counted { finishClearing() } }
-                } else {
-                    state.entries.values.filter { it.forgetting }.forEach { entry ->
-                        finishOrKeepMark(entry.persona.value) { counted { finishForgetting(entry.persona) } }
+            opening.during(pass) {
+                with(opening) {
+                    if (state.clearing) {
+                        finishOrKeepMark("every persona") { counted { finishClearing() } }
+                    } else {
+                        state.entries.values.filter { it.forgetting }.forEach { entry ->
+                            finishOrKeepMark(entry.persona.value) { counted { finishForgetting(entry.persona) } }
+                        }
                     }
                 }
             }
             return opening
+        }
+
+        /** Runs [block], [open]'s last work on this store, with its reads part of [pass]. */
+        private inline fun <T> PersonaStore.during(pass: ReadPass, block: () -> T): T {
+            openPass = pass
+            try {
+                return block()
+            } finally {
+                openPass = null
+            }
         }
 
         /**
@@ -1761,10 +1789,15 @@ public class PersonaStore private constructor(
          * it (a locked iPhone's Keychain, a Keystore that keeps failing), the mark stays and its persona
          * stays hidden; the next [open], or calling the forget again, retries it. The store still opens,
          * so one forget that cannot finish does not make every other persona unreachable.
+         *
+         * @throws PersonaKeyStoreUnavailableException when the key store has failed as a whole, with the
+         *   mark kept: that is [open]'s failure, not this forget's.
          */
         private suspend fun finishOrKeepMark(what: String, finish: suspend () -> Unit): Boolean = try {
             finish()
             true
+        } catch (failure: PersonaKeyStoreUnavailableException) {
+            throw failure
         } catch (failure: Exception) {
             currentCoroutineContext().ensureActive()
             logger.warn(failure) { "could not finish forgetting $what; the mark is kept, and the next open or forget retries it" }
@@ -1776,7 +1809,7 @@ public class PersonaStore private constructor(
          * [open] checks one, with the current keys that read back. No catch-up with the key store: what
          * the wipe erases is not bound here, and the store opened after it catches up.
          */
-        private suspend fun marked(decoded: PersonaStoreLayout.Decoded, key: StoreKey, keys: DeviceKeyStore, scheme: KeyScheme): State {
+        private suspend fun marked(decoded: PersonaStoreLayout.Decoded, key: StoreKey, keys: DeviceKeyStore, scheme: KeyScheme, pass: ReadPass): State {
             val entries = decoded.records.associate { record ->
                 val graph = rebuild(record.judged, record.held, scheme) ?: throw unchecked(key, record.persona, scheme)
                 graph.persona to Entry(
@@ -1789,13 +1822,13 @@ public class PersonaStore private constructor(
                     agentCutoffs = record.agentCutoffs,
                 )
             }
-            val read = entries.values.mapNotNull { entry -> readable(keys, entry.current.handle)?.let { entry.current.handle to it } }.toMap()
+            val read = entries.values.mapNotNull { entry -> readable(keys, entry.current.handle, pass)?.let { entry.current.handle to it } }.toMap()
             return State(entries, read, emptyMap(), wiping = true)
         }
 
         /** The key under [handle], or `null` when there is none or it does not read back. */
-        private suspend fun readable(keys: DeviceKeyStore, handle: PersonaKeyHandle): PersonaDeviceKey? = try {
-            keys.personaKey(handle)
+        private suspend fun readable(keys: DeviceKeyStore, handle: PersonaKeyHandle, pass: ReadPass): PersonaDeviceKey? = try {
+            keys.readIn(pass, handle)
         } catch (_: IllegalStateException) {
             currentCoroutineContext().ensureActive()
             null
@@ -1848,6 +1881,7 @@ public class PersonaStore private constructor(
         private val pending: Map<PersonaKeyHandle, MintPlan>,
         private val keys: DeviceKeyStore,
         private val scheme: KeyScheme,
+        private val pass: ReadPass,
     ) {
         private val readable = HashMap<PersonaKeyHandle, PersonaDeviceKey>()
 
@@ -1906,8 +1940,9 @@ public class PersonaStore private constructor(
          * as a former key otherwise. Either way it is no longer pending, and its head is merged.
          *
          * A current key whose record threw on read is never replaced here: a store that could not
-         * read it just now (a locked Keychain) would otherwise demote a good key for good. Such a
-         * found key is kept as a former one, and [PersonaStore.adopt] makes it current if the app asks.
+         * read it just now (an Android Keystore fault that will pass) would otherwise demote a good key
+         * for good. Such a found key is kept as a former one, and [PersonaStore.adopt] makes it current
+         * if the app asks.
          */
         private suspend fun claim(entry: Entry, key: PersonaDeviceKey, head: PersonaScopedStatement) {
             mergeInto(entry.persona, head)
@@ -1931,7 +1966,7 @@ public class PersonaStore private constructor(
 
         /** The key under [handle], or `null` when it is missing or does not read back: isolated per handle. */
         private suspend fun readKey(handle: PersonaKeyHandle): PersonaDeviceKey? = try {
-            keys.personaKey(handle)
+            keys.readIn(pass, handle)
         } catch (_: IllegalStateException) {
             // A damaged record hides its own persona and nothing else; it stays as it is.
             currentCoroutineContext().ensureActive()

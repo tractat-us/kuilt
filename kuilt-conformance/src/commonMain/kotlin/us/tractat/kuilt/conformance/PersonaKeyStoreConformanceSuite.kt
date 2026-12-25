@@ -14,6 +14,7 @@ import us.tractat.kuilt.identity.GrantScope
 import us.tractat.kuilt.identity.PersonaDeviceKey
 import us.tractat.kuilt.identity.PersonaKeyHandle
 import us.tractat.kuilt.identity.PersonaKeyStore
+import us.tractat.kuilt.identity.PersonaKeyStoreUnavailableException
 import us.tractat.kuilt.identity.SignedNext
 import us.tractat.kuilt.identity.StatementHash
 import us.tractat.kuilt.identity.StatementSignature
@@ -232,6 +233,134 @@ public abstract class PersonaKeyStoreConformanceSuite internal constructor() {
             { assertNull(forgottenRead, "forgetting removes it: the handle then names nothing") },
             { assertEquals(setOf(other.handle), listedAfterForget, "and it is no longer listed") },
         )
+    }
+
+    // ── The store as a whole ─────────────────────────────────────────────────
+
+    /**
+     * A lock the store cannot take is the whole store's failure, never one bad record: whatever needs
+     * the lock throws [PersonaKeyStoreUnavailableException] and changes nothing. A call that takes no
+     * lock on this store may succeed. No call throws [IllegalStateException], which would hide the
+     * persona, and none answers `null`, which would say there is no key.
+     *
+     * Checks nothing on a store whose [PersonaKeyStoreFixture.breakLock] answers `null`.
+     */
+    @Test
+    public fun aLockThatCannotBeTakenIsTheStoresFailureNotTheRecords(): TestResult = runTest(timeout = TEST_WEDGE_BACKSTOP) {
+        val fixture = newPersonaFixture()
+        val made = fixture.newStore().newPersonaKey()
+        val head = made.signNext(composer(), ::wireOf)
+        val store = fixture.reopen()
+        val held = assertNotNull(store.personaKey(made.handle), "precondition: before the rig the record read back")
+        val composed = mutableListOf<Composed>()
+
+        val repair = fixture.breakLock(made.handle) ?: return@runTest
+        var read: DeviceKey? = null
+        val readFailure = thrownBy { read = store.personaKey(made.handle) }
+        val signFailure = thrownBy { held.signNext(composer(composed), ::wireOf) }
+        val listFailure = thrownBy { store.personaKeyHandles() }
+        repair.repair()
+
+        val after = fixture.reopen()
+        val back = after.personaKey(made.handle)
+        val headBack = back?.lastSigned()
+        // Last, on a rig of its own: a store whose forget takes no lock erases the key here.
+        val again = assertNotNull(fixture.breakLock(made.handle), "precondition: the lock breaks twice")
+        val forgetFailure = thrownBy { after.forgetPersonaKey(made.handle) }
+        again.repair()
+        val afterForget = fixture.reopen().personaKey(made.handle)?.id
+
+        assertAll(
+            { assertStoreFailureOr(readFailure, "personaKey") { read?.id == made.id } },
+            { assertIs<PersonaKeyStoreUnavailableException>(signFailure, "signNext: $signFailure") },
+            { assertEquals(0, composed.size, "and nothing was composed without the lock") },
+            { assertStoreFailureOr(listFailure, "personaKeyHandles") { true } },
+            { assertEquals(made.id, back?.id, "once the lock can be taken the key is as it was") },
+            { assertContentEquals(wireOf(head), headBack, "with its head") },
+            { assertStoreFailureOr(forgetFailure, "forgetPersonaKey") { true } },
+            { assertEquals(if (forgetFailure == null) null else made.id, afterForget, "a forget that threw erased nothing") },
+        )
+    }
+
+    /**
+     * A store that cannot list its keys says so with [PersonaKeyStoreUnavailableException]: never an
+     * empty list, and never [IllegalStateException]. While its keys are out of reach, a read answers the
+     * key or throws the same type; it does not throw [IllegalStateException], which would hide every
+     * persona one by one, or answer `null`. Once they are in reach again, everything is as it was.
+     *
+     * Checks nothing on a store whose [PersonaKeyStoreFixture.breakListing] answers `null`.
+     */
+    @Test
+    public fun keysThatCannotBeListedAreTheStoresFailureNotTheRecords(): TestResult = runTest(timeout = TEST_WEDGE_BACKSTOP) {
+        val fixture = newPersonaFixture()
+        val made = fixture.newStore().newPersonaKey()
+        val head = made.signNext(composer(), ::wireOf)
+        val store = fixture.reopen()
+        val held = assertNotNull(store.personaKey(made.handle), "precondition: before the rig the record read back")
+        val listedBefore = store.personaKeyHandles()
+
+        val repair = fixture.breakListing() ?: return@runTest
+        val listFailure = thrownBy { store.personaKeyHandles() }
+        var read: DeviceKey? = null
+        val readFailure = thrownBy { read = store.personaKey(made.handle) }
+        var headRead: ByteArray? = null
+        val headFailure = thrownBy { headRead = held.lastSigned() }
+        repair.repair()
+
+        val after = fixture.reopen()
+        val listedAfter = after.personaKeyHandles()
+        val back = after.personaKey(made.handle)
+        val headBack = back?.lastSigned()
+
+        assertAll(
+            { assertEquals(listOf(made.handle), listedBefore, "precondition: before the rig the store listed the key") },
+            { assertIs<PersonaKeyStoreUnavailableException>(listFailure, "personaKeyHandles: $listFailure") },
+            { assertStoreFailureOr(readFailure, "personaKey") { read?.id == made.id } },
+            { assertStoreFailureOr(headFailure, "lastSigned") { headRead.contentEquals(wireOf(head)) } },
+            { assertEquals(listedBefore, listedAfter, "once the keys can be listed they are") },
+            { assertEquals(made.id, back?.id, "and the key is as it was") },
+            { assertContentEquals(wireOf(head), headBack, "with its head") },
+        )
+    }
+
+    /**
+     * When what holds the keys refuses every one of them, no key is to blame: each read answers its key or
+     * throws [PersonaKeyStoreUnavailableException]. It does not throw [IllegalStateException], which would
+     * hide every persona, or answer `null`. Once the keys are answered for again, each is as it was.
+     *
+     * Checks nothing on a store whose [PersonaKeyStoreFixture.refuseEveryKey] answers `null`.
+     */
+    @Test
+    public fun aStoreThatRefusesEveryKeyBlamesNone(): TestResult = runTest(timeout = TEST_WEDGE_BACKSTOP) {
+        val fixture = newPersonaFixture()
+        val first = fixture.newStore()
+        val made = List(2) { first.newPersonaKey() }
+        val readBefore = fixture.reopen().let { store -> made.map { store.personaKey(it.handle)?.id } }
+
+        val repair = fixture.refuseEveryKey() ?: return@runTest
+        val refused = fixture.reopen()
+        val during = made.map { key ->
+            var read: DeviceKey? = null
+            val failure = thrownBy { read = refused.personaKey(key.handle) }
+            Triple(key, failure, read)
+        }
+        repair.repair()
+        val readAfter = fixture.reopen().let { store -> made.map { store.personaKey(it.handle)?.id } }
+
+        assertAll(
+            { assertEquals(made.map { it.id }, readBefore, "precondition: before the rig both keys read back") },
+            *during.map { (key, failure, read) -> { assertStoreFailureOr(failure, "personaKey") { read?.id == key.id } } }.toTypedArray(),
+            { assertEquals(made.map { it.id }, readAfter, "once the store answers again both keys are as they were") },
+        )
+    }
+
+    /** [call] threw the store's failure, or threw nothing and [answered] what it should have. */
+    private fun assertStoreFailureOr(failure: Throwable?, call: String, answered: () -> Boolean) {
+        if (failure == null) {
+            assertTrue(answered(), "$call answered, and not with what the store holds")
+        } else {
+            assertIs<PersonaKeyStoreUnavailableException>(failure, "$call: $failure")
+        }
     }
 
     // ── The chain ────────────────────────────────────────────────────────────
@@ -577,6 +706,43 @@ public interface PersonaKeyStoreFixture {
      * [failNextWrite] does for a write.
      */
     public suspend fun makeUnreadable(handle: PersonaKeyHandle)
+
+    /**
+     * Makes the lock [PersonaDeviceKey.signNext] takes on [handle] impossible to take, on every store
+     * over the medium, until the answer is repaired: a lock file the process may not open. Every store
+     * must then throw [PersonaKeyStoreUnavailableException] from whatever needs it.
+     *
+     * Answers `null` only where taking the lock cannot fail, such as a mutex in this process, and the
+     * override says why. The property then checks nothing.
+     */
+    public suspend fun breakLock(handle: PersonaKeyHandle): PersonaKeyStoreRepair?
+
+    /**
+     * Makes the place the store keeps its keys impossible to list, on every open store over the medium,
+     * until the answer is repaired: a key directory out of reach, a Keychain that will not list. The keys
+     * themselves stay as they are.
+     *
+     * Answers `null` only where a listing cannot fail, such as a map in memory, and the override says why.
+     * The property then checks nothing.
+     */
+    public suspend fun breakListing(): PersonaKeyStoreRepair?
+
+    /**
+     * Makes whatever holds the keys refuse to read every one of them, on every store over the medium, until
+     * the answer is repaired: a Keychain not yet unlocked, an Android Keystore that has stopped, a database
+     * that will not open. No key is damaged. This is the store's failure, where [makeUnreadable] is one
+     * key's.
+     *
+     * Answers `null` only where one thing does not answer for every key, such as a map in memory or a file
+     * for each, and the override says why. The property then checks nothing.
+     */
+    public suspend fun refuseEveryKey(): PersonaKeyStoreRepair?
+}
+
+/** Undoes a rig of [PersonaKeyStoreFixture.breakLock], [PersonaKeyStoreFixture.breakListing] or [PersonaKeyStoreFixture.refuseEveryKey]. */
+public fun interface PersonaKeyStoreRepair {
+    /** Puts back what the rig took away. */
+    public suspend fun repair()
 }
 
 /** A backup taken by [PersonaKeyStoreFixture.snapshot]. */

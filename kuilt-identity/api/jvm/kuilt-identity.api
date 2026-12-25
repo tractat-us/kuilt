@@ -218,6 +218,12 @@ public abstract interface class us/tractat/kuilt/identity/DelegationApprover {
 	public abstract fun answer (Lus/tractat/kuilt/identity/DelegationRequest;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 }
 
+public final class us/tractat/kuilt/identity/DelegationJudgement {
+	public final fun getDelegation ()Lus/tractat/kuilt/identity/Delegation;
+	public final fun getVerdict ()Lus/tractat/kuilt/identity/DelegationVerdict;
+	public final fun stands (J)Z
+}
+
 public abstract interface class us/tractat/kuilt/identity/DelegationOutcome {
 }
 
@@ -252,6 +258,7 @@ public final class us/tractat/kuilt/identity/DelegationTrust {
 	public fun <init> (Lus/tractat/kuilt/identity/PersonaCache;)V
 	public fun <init> (Lus/tractat/kuilt/identity/PersonaCache;Lus/tractat/kuilt/identity/KeyScheme;)V
 	public final fun getPersonas ()Lus/tractat/kuilt/identity/PersonaCache;
+	public final fun judge (Lus/tractat/kuilt/identity/Delegation;Lus/tractat/kuilt/identity/GrantPresenter;Ljava/util/Collection;Ljava/util/Collection;Ljava/util/Set;JLkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public fun toString ()Ljava/lang/String;
 	public final fun verify (Lus/tractat/kuilt/identity/Delegation;Lus/tractat/kuilt/identity/GrantPresenter;Ljava/util/Collection;Ljava/util/Collection;Ljava/util/Set;JLkotlin/coroutines/Continuation;)Ljava/lang/Object;
 }
@@ -571,6 +578,7 @@ public final class us/tractat/kuilt/identity/Grant {
 	public static final field ID_SIZE I
 	public static final field NO_EXPIRY J
 	public fun equals (Ljava/lang/Object;)Z
+	public final fun getBasis ()Lus/tractat/kuilt/identity/GrantBasis;
 	public final fun getId ()[B
 	public final fun getIssuedAt ()J
 	public final fun getIssuer ()Lus/tractat/kuilt/identity/GrantAuthority;
@@ -587,7 +595,8 @@ public final class us/tractat/kuilt/identity/Grant {
 public final class us/tractat/kuilt/identity/Grant$Companion {
 	public final fun decode ([B)Lus/tractat/kuilt/identity/Grant;
 	public final fun issue (Lus/tractat/kuilt/identity/DeviceKey;Lus/tractat/kuilt/identity/GrantAuthority;Lus/tractat/kuilt/identity/GrantSubject;Lus/tractat/kuilt/identity/GrantScope;JJLkotlin/coroutines/Continuation;)Ljava/lang/Object;
-	public final fun issue (Lus/tractat/kuilt/identity/DeviceKey;Lus/tractat/kuilt/identity/GrantAuthority;Lus/tractat/kuilt/identity/GrantSubject;Lus/tractat/kuilt/identity/GrantScope;JJ[BLkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public final fun issue (Lus/tractat/kuilt/identity/DeviceKey;Lus/tractat/kuilt/identity/GrantAuthority;Lus/tractat/kuilt/identity/GrantSubject;Lus/tractat/kuilt/identity/GrantScope;JJ[BLus/tractat/kuilt/identity/GrantBasis;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public static synthetic fun issue$default (Lus/tractat/kuilt/identity/Grant$Companion;Lus/tractat/kuilt/identity/DeviceKey;Lus/tractat/kuilt/identity/GrantAuthority;Lus/tractat/kuilt/identity/GrantSubject;Lus/tractat/kuilt/identity/GrantScope;JJ[BLus/tractat/kuilt/identity/GrantBasis;Lkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
 	public final fun issue-Q3QKj_8 (Lus/tractat/kuilt/identity/DeviceKey;Ljava/lang/String;Lus/tractat/kuilt/identity/GrantScope;JJLkotlin/coroutines/Continuation;)Ljava/lang/Object;
 }
 
@@ -615,6 +624,15 @@ public final class us/tractat/kuilt/identity/GrantAuthority$Persona : us/tractat
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getPersona ()Lus/tractat/kuilt/identity/PersonaId;
 	public fun getSigner-UjzFoJQ ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/identity/GrantBasis {
+	public fun <init> (Lus/tractat/kuilt/identity/DelegationVerdict$Valid;)V
+	public fun <init> (Lus/tractat/kuilt/identity/PersonaId;Ljava/util/Set;)V
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getPerson ()Lus/tractat/kuilt/identity/PersonaId;
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
 }
@@ -730,6 +748,7 @@ public final class us/tractat/kuilt/identity/GrantTrust {
 	public final fun getRevocations ()Lus/tractat/kuilt/identity/RevocationList;
 	public fun toString ()Ljava/lang/String;
 	public final fun verify (Lus/tractat/kuilt/identity/Grant;Lus/tractat/kuilt/identity/GrantPresenter;Ljava/lang/String;JLkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public final fun verify (Lus/tractat/kuilt/identity/Grant;Lus/tractat/kuilt/identity/GrantPresenter;Ljava/lang/String;JLus/tractat/kuilt/identity/GrantBasis;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public final fun verify-EJOZgSw (Lus/tractat/kuilt/identity/Grant;Ljava/lang/String;Ljava/lang/String;JLkotlin/coroutines/Continuation;)Ljava/lang/Object;
 }
 
@@ -741,6 +760,13 @@ public abstract interface class us/tractat/kuilt/identity/GrantVerdict {
 
 public final class us/tractat/kuilt/identity/GrantVerdict$BadSignature : us/tractat/kuilt/identity/GrantVerdict {
 	public static final field INSTANCE Lus/tractat/kuilt/identity/GrantVerdict$BadSignature;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/identity/GrantVerdict$DelegationNotShown : us/tractat/kuilt/identity/GrantVerdict {
+	public static final field INSTANCE Lus/tractat/kuilt/identity/GrantVerdict$DelegationNotShown;
 	public fun equals (Ljava/lang/Object;)Z
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
@@ -1221,6 +1247,11 @@ public abstract interface class us/tractat/kuilt/identity/PersonaKeyStore {
 	public abstract fun personaKeyHandles (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 }
 
+public final class us/tractat/kuilt/identity/PersonaKeyStoreUnavailableException : java/lang/RuntimeException {
+	public fun <init> (Ljava/lang/String;Ljava/lang/Throwable;)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/Throwable;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+}
+
 public final class us/tractat/kuilt/identity/PersonaMerge {
 	public final fun getAdded ()Ljava/util/List;
 	public final fun getGraph ()Lus/tractat/kuilt/identity/PersonaGraph;
@@ -1371,6 +1402,23 @@ public final class us/tractat/kuilt/identity/PersonaWritesKt {
 	public static synthetic fun revoke-CjZOU3Y$default (Lus/tractat/kuilt/identity/PersonaGraph;Lus/tractat/kuilt/identity/PersonaDeviceKey;Ljava/lang/String;Ljava/util/Set;Lkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
 	public static final fun revokeAsRecovery-CjZOU3Y (Lus/tractat/kuilt/identity/PersonaGraph;Lus/tractat/kuilt/identity/StatementSigner;Ljava/lang/String;Ljava/util/Set;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public static synthetic fun revokeAsRecovery-CjZOU3Y$default (Lus/tractat/kuilt/identity/PersonaGraph;Lus/tractat/kuilt/identity/StatementSigner;Ljava/lang/String;Ljava/util/Set;Lkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
+}
+
+public final class us/tractat/kuilt/identity/PresenceStatement {
+	public static final field Companion Lus/tractat/kuilt/identity/PresenceStatement$Companion;
+	public final fun getAuthor-UjzFoJQ ()Ljava/lang/String;
+	public final fun getCounter ()J
+	public final fun getLeaseMillis ()I
+	public final fun getScope ()Ljava/lang/String;
+	public final fun getValue ()[B
+	public final fun getWire ()[B
+	public final fun isSignedByAuthor (Lus/tractat/kuilt/identity/KeyScheme;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/identity/PresenceStatement$Companion {
+	public final fun decode ([B)Lus/tractat/kuilt/identity/PresenceStatement;
+	public final fun sign (Lus/tractat/kuilt/identity/DeviceKey;Ljava/lang/String;JI[BLkotlin/coroutines/Continuation;)Ljava/lang/Object;
 }
 
 public final class us/tractat/kuilt/identity/ProofNonces {

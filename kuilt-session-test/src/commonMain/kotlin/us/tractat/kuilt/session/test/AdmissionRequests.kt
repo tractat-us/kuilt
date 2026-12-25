@@ -1,5 +1,6 @@
 package us.tractat.kuilt.session.test
 
+import us.tractat.kuilt.identity.DelegationVerdict
 import us.tractat.kuilt.identity.DidKey
 import us.tractat.kuilt.identity.PersonaId
 import us.tractat.kuilt.session.Principal
@@ -54,6 +55,8 @@ public annotation class AdmissionTestApi
  *   authenticated, which is what a room hands the policy when the fabric attests nothing.
  * @param persona The persona the newcomer proved [key] valid for, or `null` for a newcomer admitted as
  *   its device. No statement is checked here either.
+ * @param delegation The verdict on the delegation an agent showed, or `null` for a newcomer acting for
+ *   nobody. Only `DelegationTrust` makes one, so a test gets it by verifying a real delegation.
  * @sample us.tractat.kuilt.session.test.admissionPolicyTestSample
  */
 @AdmissionTestApi
@@ -63,4 +66,5 @@ public fun admissionRequest(
     deviceId: String? = null,
     principal: Principal? = null,
     persona: PersonaId? = null,
-): AdmissionRequest = AdmissionRequest(key, displayName, deviceId, principal, persona)
+    delegation: DelegationVerdict.Valid? = null,
+): AdmissionRequest = AdmissionRequest(key, displayName, deviceId, principal, persona, delegation)

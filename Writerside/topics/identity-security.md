@@ -134,6 +134,7 @@ signature stays valid.
 | Admission proof | `kuilt/admit-proof` v1 or v2 | The joiner | room id, host key, host peer id, joiner peer id, device id (empty when absent), host nonce, channel binding (reserved, empty); at v2 then joiner persona, host persona |
 | Grant, the pass | `kuilt/grant` v1 or v2 | The host, or a device key of its persona | issuer, subject, scope, issued at, not after, 16-byte grant id, parent grant id (reserved, empty) |
 | Device proof | `kuilt/device-proof` v1 | The device | subject key, audience, resource, server nonce, channel binding (reserved, empty) |
+| Presence | `kuilt/presence` v1 | The device that is present | scope, author key, counter, lease in milliseconds (0 when it has left), value (empty when it has left) |
 | App signature | `app/<context>` v1 | The device, for your app | the message, as given |
 
 A pass from one key to another is written as `kuilt/grant` v1, with a bare
@@ -165,10 +166,12 @@ exchange, and shares neither the statement nor the nonce.
 
 Signatures are never used as identifiers, and every proof is single-use
 through its nonce, so ECDSA signature malleability buys an attacker nothing.
+A presence statement has no nonce, so a recording of one still verifies later.
+It is a hint about who is around, and never admits anyone.
 
 - **Each layout is exactly its documented bytes.**
 
-  `ChallengeTest`, `AdmissionProofTest`, `DeviceProofTest`: `layoutIsTheDocumentedBytes`
+  `ChallengeTest`, `AdmissionProofTest`, `DeviceProofTest`, `PresenceStatementTest`: `layoutIsTheDocumentedBytes`
   · `GrantTest`: `layoutIsTheDocumentedBytesForAKeyIssuingToAKey`,
   `layoutIsTheDocumentedBytesForAPersonaIssuingToAPersona`
   · `LayoutTest`: `encodesTheDocumentedBytes`
@@ -177,6 +180,7 @@ through its nonce, so ECDSA signature malleability buys an attacker nothing.
 
   `ChallengeTest`, `AdmissionProofTest`: `decodeRejectsTheOtherStatementsTag`
   · `DeviceProofTest`: `noOtherStatementDecodesAsADeviceProofNorItAsThem`
+  · `PresenceStatementTest`: `aSignatureFromAnotherStatementDoesNotVerifyHere`
 
 - **The layout refuses a tag outside `kuilt/`.**
 
@@ -194,7 +198,7 @@ through its nonce, so ECDSA signature malleability buys an attacker nothing.
 
 - **Malformed input is refused without a throw.**
 
-  `ChallengeTest`, `AdmissionProofTest`, `DeviceProofTest`: `decodeRefusesMalformedFieldsWithoutThrowing`
+  `ChallengeTest`, `AdmissionProofTest`, `DeviceProofTest`, `PresenceStatementTest`: `decodeRefusesMalformedFieldsWithoutThrowing`
   · `GrantTest`: `decodeRefusesWhatIsNotAGrant`
 
 ## The cryptography {id="primitives"}
@@ -281,7 +285,8 @@ never stored. Grant ids are 16 random bytes from the same source.
 `Grant.issue` and `GrantTrust.verify` take times as epoch milliseconds you
 pass in. Neither reads a clock. The check answers the first thing wrong, in a
 fixed order: `UntrustedIssuer`, `BadSignature`, `WrongSubject`, `WrongScope`,
-`Revoked`, `NotYetValid`, `Expired`.
+`Revoked`, `NotYetValid`, `Expired`, `DelegationNotShown`. The last is for a pass
+given to an agent on its person's delegation, shown without a matching one.
 
 - **A pass dated in the future** is `NotYetValid` when its `issuedAt` is more
   than `GrantTrust.CLOCK_SKEW_ALLOWANCE_MILLIS`, five minutes, past the host's
