@@ -16,8 +16,8 @@ The seam that joins the paths is `CompositeSeam`, in `:kuilt-core`. Each path is
 1. **A peer never hears a frame twice.** Enforcer: tests, `PlyInboundGateTest`.
 2. **A peer hears one sender's frames in the order they were sent, `sendTo` and `broadcast` together.**
    **Broken today at the receiver** ([#4533](https://github.com/tractat-us/kuilt/issues/4533)): two plies' readers
-   accept frames in order, but then race to deliver them. The sender's half holds. Enforcer: tests,
-   `CompositeStalledPlyTest` and `CompositeSeamConcurrencyTest`.
+   accept frames in order, but then race to deliver them. The sender's half holds: every link carries one order.
+   Enforcer of that half: tests, `CompositeStalledPlyTest` and `CompositeSeamConcurrencyTest`.
 3. **A frame that some ply delivered is heard.** Broken today. Not built: [§ Future](#future). The TLA+ model checks the
    rules. The exceptions are under *What it still loses*.
 4. **No peer waits for a frame that was not meant for it.** Broken today. Not built: [§ Future](#future).
