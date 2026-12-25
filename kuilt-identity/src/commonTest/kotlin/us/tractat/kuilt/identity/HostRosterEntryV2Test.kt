@@ -90,19 +90,20 @@ class HostRosterEntryV2Test {
     }
 
     /**
-     * What the model's `READS_OLD_ENTRY` switch is about: an entry the same host signed at version 1, for the
-     * same member, is not read as this one, whole or with the new fields put after its ten.
+     * What the model's `READS_OLD_ENTRY` switch is about: an entry a host signed at version 1, for the same
+     * member, is not read as this one, whole or with the new fields put after its ten. Version 1 is version 2
+     * without the run, the admission and the person, so its bytes are the vector's own.
      */
     @Test
-    fun aVersionOneEntryIsRefused() = runTest {
-        val host = FixedDeviceKey(GENERATOR_KEY, PLACEHOLDER_SIGNATURE)
-        val old = HostRosterEntry.sign(host, "room", "bob", MEMBER, PERSONA, "Bob", "s-1", "d-1", returning = true, previousPeerId = "p")
-        val extended = FULL.swap(TAG_HEX + "02", TAG_HEX + "01") + SOLE_SIGNER_HEX
+    fun aVersionOneEntryIsRefused() {
+        val extended = FULL.swap(TAG_HEX + "02", TAG_HEX + "01")
+        val whole = extended.removeSuffix(SEAT + "0020" + HASH_B)
+        fun decodes(layout: String) = HostRosterEntryV2.decode((layout + SOLE_SIGNER_HEX).hexToByteArray()) != null
         assertAll(
-            { assertNotNull(HostRosterEntry.decode(old.wire), "control: it is a version-1 entry") },
-            { assertNull(HostRosterEntryV2.decode(old.wire), "and no version-2 one") },
-            { assertNull(HostRosterEntryV2.decode(extended.hexToByteArray()), "nor with the three fields added") },
-            { assertNull(HostRosterEntry.decode((FULL + SOLE_SIGNER_HEX).hexToByteArray()), "nor is a version-2 entry a version-1 one") },
+            { assertTrue(decodes(FULL), "control: version 2 decodes") },
+            { assertTrue(whole.endsWith("0002" + "01" + "70"), "rig: the ten fields version 1 had, the previous peer id last") },
+            { assertTrue(!decodes(whole), "a version-1 entry") },
+            { assertTrue(!decodes(extended), "nor with the three fields added") },
         )
     }
 
