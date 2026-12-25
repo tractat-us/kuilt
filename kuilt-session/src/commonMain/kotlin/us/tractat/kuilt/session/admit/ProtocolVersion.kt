@@ -299,9 +299,9 @@ package us.tractat.kuilt.session.admit
  *
  * The entry names no time. An entry signed while a member was seated can be shown again after it has
  * left, and what that replay adds is a member the host really seated in this room, as it really was
- * (#4425). Nor does a member pin its host's key: it checks entries against the key of the exchange
- * whose direct `Welcome` it last took, so at a re-Hello an exchange forged whole under the host's
- * peer id with another key is taken, and that key then signs entries the member takes (#4427).
+ * (#4425). The key and room id entries are checked against are the ones the member's first direct
+ * `Welcome` proved, for the life of its room: at a re-Hello it answers no challenge naming another
+ * (#4427). That is the member's own check, not a change to the wire, so it took no version.
  *
  * ## Version 19 — a delegation comes into the room (#4261)
  *

@@ -47,8 +47,10 @@ public interface TopologyPolicy {
 
 /**
  * Flood **every** other peer: the active view is the whole roster minus self. The
- * server-hub (star) policy — the hub re-floods each spoke's broadcast to all the
- * others. A node under this policy keeps no spares: the active view already covers
+ * default of [GossipSeam], because it is right on any mesh: no device is ever left
+ * without a relay. It is also the server-hub (star) policy — the hub re-floods each
+ * spoke's broadcast to all the others. On a full mesh of N it costs (N − 1)² frames
+ * a broadcast, which is what [RandomKRegular] is for. A node under this policy keeps no spares: the active view already covers
  * everyone.
  */
 public object FullFanout : TopologyPolicy {
@@ -120,6 +122,12 @@ public class TwoTier(
  * (`k = recommendedActiveViewSize(N)`, via [partialView]), re-drawn on roster
  * churn. The union of every peer's independent draw is connected with high
  * probability — see [recommendedActiveViewSize].
+ *
+ * **Only for a room whose members are all linked to each other.** The draw is not
+ * symmetric, and [GossipView] keeps the neighbours it already holds, so on a partial
+ * mesh a device can be left out by every peer it links to. It then gets no relayed
+ * frame, and hears only by anti-entropy (#4400). [FullFanout], the default, has no
+ * such gap.
  *
  * [random] **must be seeded per-peer by the caller** (e.g. from the peer's
  * identity) so peers choose independently — a shared seed would make every peer

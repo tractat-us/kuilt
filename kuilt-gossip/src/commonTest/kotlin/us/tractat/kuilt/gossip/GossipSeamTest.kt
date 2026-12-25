@@ -27,6 +27,9 @@ import kotlin.time.Instant
  * only, and honours single-collection [incoming] (ADR-034) while filtering heartbeat
  * frames.
  *
+ * Every seam here samples its neighbours ([RandomKRegular]): the base is a full mesh, and the claims
+ * are about an active view smaller than it. The default, every link, is [GossipDefaultTopologyTest]'s.
+ *
  * Virtual time + seeded RNG throughout; time driven with bounded
  * [advanceTimeBy]/[runCurrent], never `advanceUntilIdle`.
  */
@@ -50,10 +53,12 @@ class GossipSeamTest {
     ): Pair<FakeSeam, GossipSeam> {
         val self = PeerId("self")
         val base = FakeSeam(selfId = self, initialPeers = peers + self)
+        val random = Random(seed)
         val seam =
             GossipSeam(
                 base = base,
-                random = Random(seed),
+                random = random,
+                topology = RandomKRegular(random),
                 clock = { Instant.fromEpochMilliseconds(testScheduler.currentTime) },
                 config = config,
             )

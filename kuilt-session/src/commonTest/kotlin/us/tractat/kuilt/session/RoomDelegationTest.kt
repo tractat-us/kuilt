@@ -6,6 +6,7 @@
 
 package us.tractat.kuilt.session
 
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
@@ -49,6 +50,7 @@ import us.tractat.kuilt.session.admit.AdmitMessage
 import us.tractat.kuilt.session.admit.GrantTerms
 import us.tractat.kuilt.session.admit.HostAdmission
 import us.tractat.kuilt.session.admit.RejectCode
+import us.tractat.kuilt.session.partition.ResumeResult
 import us.tractat.kuilt.store.DurableStore
 import us.tractat.kuilt.store.InMemoryDurableStore
 import us.tractat.kuilt.store.StoreKey
@@ -421,6 +423,82 @@ class RoomDelegationTest {
             { assertNull(w.host.member(agentAgain)?.actingFor) },
         )
         w.host.room.leave()
+    }
+
+    /**
+     * An accepted limit: giving up a seat under another id is best effort. The agent's plain seat comes
+     * back, and its window is spent on it. The seat naming Ada drops before the host acts on that answer.
+     * The restore must come first and ends the exchange, so the other seat stays until its own window ends.
+     * The control drops it before the return.
+     */
+    @Test
+    fun anAcceptedLimitASeatThatDropsWhileAnotherIsRestoredStaysUntilItsWindowEnds() = runTest {
+        // The seat naming Ada is read here, before another world moves the shared clock past its window.
+        suspend fun TestScope.comeBack(dropsMeanwhile: Boolean): Pair<World, Member?> {
+            val w = world()
+            w.host.admit(ada, fakeKeyStore(71).deviceKey(), nonce = 1)
+            w.knock(agentPeer, w.agent, nonce = 2, delegation = w.delegate())
+            w.knock(agentAgain, w.agent, nonce = 3, delegation = null)
+            w.host.partition(agentAgain, alive = setOf(ada, agentPeer))
+            if (!dropsMeanwhile) w.host.partition(agentPeer, alive = setOf(ada))
+            val answer = CompletableDeferred<Unit>()
+            w.host.hold.holdAnswer = answer
+            w.knock(agentAgain, w.agent, nonce = 4, delegation = null)
+            assertEquals(listOf<ResumeResult.HostVerdict>(ResumeResult.Success), w.host.hold.verdicts, "rig: the plain seat's window is spent")
+            if (dropsMeanwhile) w.host.partition(agentPeer, alive = setOf(ada))
+            answer.complete(Unit)
+            testScheduler.runCurrent()
+            assertEquals(Liveness.Connected, w.host.member(agentAgain)?.liveness, "rig: the plain seat is restored")
+            return w to w.host.member(agentPeer)
+        }
+        val (before, given) = comeBack(dropsMeanwhile = false)
+        val (meanwhile, left) = comeBack(dropsMeanwhile = true)
+        meanwhile.host.advanceKeeping(setOf(ada, agentAgain), KEY_SEAT_HEARTBEAT.reconnectWindow)
+        assertAll(
+            { assertNull(given, "control: dropped before the return, it is given up") },
+            { assertIs<Liveness.Partitioned>(left?.liveness, "dropped meanwhile, it is left") },
+            { assertEquals(meanwhile.person.id, left?.actingFor, "naming the person the policy vetted it for") },
+            { assertNull(meanwhile.host.member(agentAgain)?.actingFor, "and the restored seat names nobody") },
+            { assertNull(meanwhile.host.member(agentPeer), "gone when its window ends") },
+        )
+        listOf(before, meanwhile).forEach { it.host.room.leave() }
+    }
+
+    /**
+     * An accepted limit, as above: the seat naming Ada drops while the policy decides about the agent's new
+     * id. A policy that then throws or runs out ends the exchange with no further look at the seats. The
+     * control is a policy that answers, even with a refusal.
+     */
+    @Test
+    fun anAcceptedLimitASeatThatDropsBeforeThePolicyFailsStaysUntilItsWindowEnds() = runTest {
+        suspend fun TestScope.dropWhileDeciding(ends: CompletableDeferred<Unit>.() -> Unit): Pair<World, Member?> {
+            val policy = CompletableDeferred<Unit>()
+            val w = world(refusing = { it.delegation == null }) { if (it.delegation == null && it.displayName == agentAgain.value) policy.await() }
+            w.knock(agentPeer, w.agent, nonce = 1, delegation = w.delegate())
+            w.knock(agentAgain, w.agent, nonce = 2, delegation = null)
+            assertEquals(null, w.asked.last().delegation, "rig: the policy is deciding about the agent alone")
+            w.host.partition(agentPeer, alive = emptySet())
+            policy.ends()
+            // Past the challenge's deadline, and well inside the seat's window.
+            w.host.advanceKeeping(emptySet(), KEY_SEAT_ADMIT_TIMEOUT)
+            return w to w.host.member(agentPeer)
+        }
+        val (answered, given) = dropWhileDeciding { complete(Unit) }
+        val (threw, leftByThrow) = dropWhileDeciding { completeExceptionally(IllegalStateException("the policy is broken")) }
+        val (ranOut, leftByTimeout) = dropWhileDeciding { }
+        val left = listOf(leftByThrow, leftByTimeout)
+        listOf(threw, ranOut).forEach { it.host.advanceKeeping(emptySet(), KEY_SEAT_HEARTBEAT.reconnectWindow) }
+        assertAll(
+            { assertNull(given, "control: once the policy answers, it is given up") },
+            { assertEquals(listOf<RejectCode>(RejectCode.Unspecified), answered.host.rejectsTo(agentAgain).map { it.code }, "control: refused") },
+            { assertEquals(listOf<RejectCode>(RejectCode.AdmissionPolicyFailed), threw.host.rejectsTo(agentAgain).map { it.code }, "rig: it threw") },
+            { assertEquals(emptyList(), ranOut.host.rejectsTo(agentAgain), "rig: it ran out") },
+            { left.forEach { assertIs<Liveness.Partitioned>(it?.liveness, "left partitioned") } },
+            { assertEquals(listOf<PersonaId?>(threw.person.id, ranOut.person.id), left.map { it?.actingFor }, "naming the person the policy vetted it for") },
+            { listOf(threw, ranOut).forEach { assertNull(it.host.member(agentAgain), "the new id is not seated") } },
+            { listOf(threw, ranOut).forEach { assertNull(it.host.member(agentPeer), "gone when its window ends") } },
+        )
+        listOf(answered, threw, ranOut).forEach { it.host.room.leave() }
     }
 
     /** A seat taken over under a new id keeps naming the person, and so does the pass it is issued. */

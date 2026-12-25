@@ -1513,6 +1513,10 @@ final class us.tractat.kuilt.identity/PersonaKeyHandle { // us.tractat.kuilt.ide
     final fun toString(): kotlin/String // us.tractat.kuilt.identity/PersonaKeyHandle.toString|toString(){}[0]
 }
 
+final class us.tractat.kuilt.identity/PersonaKeyStoreUnavailableException : kotlin/RuntimeException { // us.tractat.kuilt.identity/PersonaKeyStoreUnavailableException|null[0]
+    constructor <init>(kotlin/String, kotlin/Throwable? = ...) // us.tractat.kuilt.identity/PersonaKeyStoreUnavailableException.<init>|<init>(kotlin.String;kotlin.Throwable?){}[0]
+}
+
 final class us.tractat.kuilt.identity/PersonaMerge { // us.tractat.kuilt.identity/PersonaMerge|null[0]
     final val added // us.tractat.kuilt.identity/PersonaMerge.added|{}added[0]
         final fun <get-added>(): kotlin.collections/List<us.tractat.kuilt.identity/PersonaStatement> // us.tractat.kuilt.identity/PersonaMerge.added.<get-added>|<get-added>(){}[0]

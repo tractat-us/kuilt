@@ -20,10 +20,8 @@ import us.tractat.kuilt.core.PeerNotConnected
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.runCatchingCancellable
 import us.tractat.kuilt.crdt.GSet
-import us.tractat.kuilt.gossip.FullFanout
 import us.tractat.kuilt.gossip.GossipSeam
 import us.tractat.kuilt.gossip.RandomKRegular
-import us.tractat.kuilt.gossip.TopologyPolicy
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import us.tractat.kuilt.test.assertAll
 import us.tractat.kuilt.test.fabric.GossipMesh
@@ -247,11 +245,16 @@ class QuilterPartialMeshTest {
 }
 
 /**
- * A device with more links than the active view holds (#4389 review). Device 0 is a hub in a clique
- * of five, so it has five links; device 5 is a leaf linked to the hub alone. The default
- * [RandomKRegular] draws `recommendedActiveViewSize(6) = 4` of the hub's five links, and nothing makes
- * that draw symmetric, so the hub may leave the leaf out of its active view. The leaf's only link
- * then never relays to it, and every write reaches it by anti-entropy alone.
+ * A device with more links than a sampled view holds (#4389 review, #4400). Device 0 is a hub in a
+ * clique of five, so it has five links; device 5 is a leaf linked to the hub alone.
+ *
+ * By default a device relays to every link, so the leaf hears each write at once, whether its link
+ * was there from the start or formed last. Neither default test names a topology.
+ *
+ * [RandomKRegular] is for a room whose members are all linked to each other, and the two tests that
+ * pass it show why this is not one. It draws `recommendedActiveViewSize(6) = 4` of the hub's five
+ * links, and nothing makes that draw symmetric, so the hub may leave the leaf out of its active view.
+ * The leaf's only link then never relays to it, and every write reaches it by anti-entropy alone.
  *
  * Each test sweeps [SEEDS] and records, per seed, whether the leaf is in the hub's active view,
  * whether the hub's GC watermark is pinned after its own write, and how long a live write from
@@ -260,19 +263,18 @@ class QuilterPartialMeshTest {
 class QuilterHubLeafTest {
 
     @Test
-    fun underFullFanoutTheLeafHearsEveryLiveWriteAtOnce() = runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
-        val runs = SEEDS.map { leafRun(it, topology = { FullFanout }, leafLinksLast = false) }
-        assertAll(
-            { assertTrue(runs.all { it.inView }, "FullFanout relays to every link: $runs") },
-            { assertTrue(runs.all { it.latencyMs == 0L }, "the relay carries every write at once: $runs") },
-            { assertTrue(runs.none { it.hubGcPinned }, "every link acks the hub: $runs") },
-        )
+    fun byDefaultTheLeafHearsEveryLiveWriteAtOnce() = runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+        assertLeafHearsAtOnce(SEEDS.map { leafRun(it, leafLinksLast = false, build = DEFAULT_TOPOLOGY) })
     }
 
     @Test
-    fun underTheDefaultTopologyALeafLeftOutHearsOnlyByAntiEntropy() = runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
-        val runs = SEEDS.map { leafRun(it, topology = { RandomKRegular(it) }, leafLinksLast = false) }
-        assertLeftOutLeafWaitsForRounds(runs)
+    fun byDefaultALeafThatLinksLastHearsEveryLiveWriteAtOnce() = runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+        assertLeafHearsAtOnce(SEEDS.map { leafRun(it, leafLinksLast = true, build = DEFAULT_TOPOLOGY) })
+    }
+
+    @Test
+    fun underRandomKRegularALeafLeftOutHearsOnlyByAntiEntropy() = runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+        assertLeftOutLeafWaitsForRounds(SEEDS.map { leafRun(it, leafLinksLast = false, build = SAMPLED_TOPOLOGY) })
     }
 
     /**
@@ -280,13 +282,19 @@ class QuilterHubLeafTest {
      * that forms later is never drawn: the leaf is left out under every seed, not one in five.
      */
     @Test
-    fun underTheDefaultTopologyALeafThatLinksLastIsLeftOut() = runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
-        val runs = SEEDS.map { leafRun(it, topology = { RandomKRegular(it) }, leafLinksLast = true) }
+    fun underRandomKRegularALeafThatLinksLastIsLeftOut() = runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+        val runs = SEEDS.map { leafRun(it, leafLinksLast = true, build = SAMPLED_TOPOLOGY) }
         assertAll(
             { assertTrue(runs.none { it.inView }, "a link that forms after the view is full is never drawn: $runs") },
             { assertLeftOutLeafWaitsForRounds(runs) },
         )
     }
+
+    private fun assertLeafHearsAtOnce(runs: List<LeafRun>) = assertAll(
+        { assertTrue(runs.all { it.inView }, "the hub relays to every link: $runs") },
+        { assertTrue(runs.all { it.latencyMs == 0L }, "the relay carries every write at once: $runs") },
+        { assertTrue(runs.none { it.hubGcPinned }, "every link acks the hub: $runs") },
+    )
 
     private fun assertLeftOutLeafWaitsForRounds(runs: List<LeafRun>) {
         val out = runs.filterNot { it.inView }
@@ -304,17 +312,17 @@ class QuilterHubLeafTest {
         )
     }
 
-    /** One seed of the hub-and-leaf shape, under [topology], at [LOBBY_ROUNDS]. */
+    /** One seed of the hub-and-leaf shape, over the mesh [build] makes, at [LOBBY_ROUNDS]. */
     private suspend fun TestScope.leafRun(
         seed: Long,
-        topology: (Random) -> TopologyPolicy,
         leafLinksLast: Boolean,
+        build: MeshBuilder,
     ): LeafRun {
         val job = Job(backgroundScope.coroutineContext.job)
         val scope = CoroutineScope(backgroundScope.coroutineContext + job)
         try {
             val shape = if (leafLinksLast) HUB_WITH_LEAF.without(0, LEAF) else HUB_WITH_LEAF
-            val mesh = runCurrentAfter { scope.inMemoryGossipMeshOf(shape, Random(seed), topology) }
+            val mesh = runCurrentAfter { scope.build(shape, Random(seed)) }
             val lobby = lobbyOf(mesh, FAST_ROUNDS, scope = scope, seed = seed)
             lobby.settle()
             if (leafLinksLast) {
@@ -341,6 +349,13 @@ class QuilterHubLeafTest {
 private const val LEAF = 5
 private val HUB_WITH_LEAF = MeshShape(6, (0 until 5).flatMap { i -> (i + 1 until 5).map { i to it } }.toSet() + (0 to LEAF))
 private val SEEDS = (0L until 20L).toList()
+
+private typealias MeshBuilder = suspend CoroutineScope.(MeshShape, Random) -> GossipMesh
+
+/** Names no topology, so the runs over it measure the default. */
+private val DEFAULT_TOPOLOGY: MeshBuilder = { shape, random -> inMemoryGossipMeshOf(shape, random) }
+private val SAMPLED_TOPOLOGY: MeshBuilder =
+    { shape, random -> inMemoryGossipMeshOf(shape, random, topology = { RandomKRegular(it) }) }
 
 /**
  * Rounds a left-out leaf may take. Only a round of the hub's that draws the leaf, one in five, can

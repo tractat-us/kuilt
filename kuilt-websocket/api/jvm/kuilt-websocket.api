@@ -332,6 +332,10 @@ public final class us/tractat/kuilt/websocket/tls/HostTlsIdentity$Companion {
 	public final fun decode ([B)Lus/tractat/kuilt/websocket/tls/HostTlsIdentity;
 }
 
+public final class us/tractat/kuilt/websocket/tls/HostTlsNettyServingKt {
+	public static final fun renewableHostTlsConnector (Lio/ktor/server/netty/NettyApplicationEngine$Configuration;Lkotlin/jvm/functions/Function0;Ljava/lang/String;I)V
+}
+
 public final class us/tractat/kuilt/websocket/tls/HostTlsServingKt {
 	public static final fun hostTlsConnector (Lio/ktor/server/engine/ApplicationEngine$Configuration;Lus/tractat/kuilt/websocket/tls/HostTlsIdentity;Ljava/lang/String;I)V
 	public static final fun keyStore (Lus/tractat/kuilt/websocket/tls/HostTlsIdentity;Ljava/lang/String;[C)Ljava/security/KeyStore;

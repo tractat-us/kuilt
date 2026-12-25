@@ -28,6 +28,9 @@ import kotlin.time.Instant
  * neighbours minus the peer it arrived from; duplicates and own echoes are
  * dropped; the TTL caps relay depth.
  *
+ * The shared seam samples its neighbours ([RandomKRegular]), so "re-floods to the active neighbours"
+ * is a different claim from "re-floods to everyone".
+ *
  * Virtual time + seeded RNG throughout; time driven with bounded
  * [advanceTimeBy]/[runCurrent], never `advanceUntilIdle`.
  */
@@ -50,10 +53,12 @@ class GossipDisseminationTest {
     ): Pair<FakeSeam, GossipSeam> {
         val self = PeerId("self")
         val base = FakeSeam(selfId = self, initialPeers = peers + self)
+        val random = Random(seed)
         val seam =
             GossipSeam(
                 base = base,
-                random = Random(seed),
+                random = random,
+                topology = RandomKRegular(random),
                 clock = { Instant.fromEpochMilliseconds(testScheduler.currentTime) },
                 config = config,
                 initialTtl = initialTtl,
