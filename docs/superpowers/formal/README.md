@@ -32,7 +32,7 @@ signing recovery statements, in
 [`delegated-seat/`](delegated-seat/README.md) is a TLA+ model of the seat a room holds for somebody's
 agent, and every way the agent can come back to it (#4261).
 
-Five models here are not about personas, and all are TLA+. [`publish/`](publish/README.md) is how a
+Six models here are not about personas, and all are TLA+. [`publish/`](publish/README.md) is how a
 replicator publishes its state to collectors without holding a lock (#4128).
 [`nw-link-order/`](nw-link-order/README.md) is the order of what `NwSeam` writes on one link (#4369).
 [`nw-link-loss/`](nw-link-loss/README.md) is what `NwSeam` does when a link fails: redial, eviction, the
@@ -41,6 +41,8 @@ queue hand-over and the order of frames across links (#4368).
 [`host-statements/`](host-statements/README.md) is what a member may conclude from what its host says,
 late or twice (#4425, #4426). [`host-statements.pv`](#the-hosts-statements-proverif-and-tla) beside it
 is in ProVerif, and is who said it.
+[`composite-order/`](composite-order/README.md) is how a composite numbers what it sends over two paths, and
+when its receiver stops waiting (#4518).
 
 ## Running it
 
@@ -410,9 +412,9 @@ statement shown again is [`host-statements/`](host-statements/README.md)'s, in T
 
 | Switches (2026-12-25, ProVerif 2.05) | Result | Meaning |
 |---|---|---|
-| the defaults, protocol 19 | N1–N7 false | the positive control. No frame carries `actingFor` yet, so N5 is what adding it unsigned would give |
+| the defaults, protocol 19 | N1–N7 false | the positive control. No frame carried `actingFor` then, so N5 is what adding it unsigned would have given |
 | `NOTICE_SIGNED=true` | N1, N2 true | the signature stops a forged notice, and nothing else |
-| the design: every switch true but `READS_OLD_ENTRY` | all true | |
+| the design: every switch true but `READS_OLD_ENTRY` | all true | with `BOTH_BYES`, a member that said `Hello` again unanswered says a `Goodbye` for each `Hello`, and N7 still holds |
 | the design, `WELCOME_SIGNS_LIST=false` | N4 false | the ruling on #4425 as worded leaves a newcomer open |
 | the design, `WELCOME_SIGNS_NAME=false` | N3 false | an unsigned intro's name is anyone's |
 | the design, `ENTRY_SIGNS_ADMISSION=false` | N4 false | an entry of somebody gone is moved to a live admission |
@@ -425,6 +427,9 @@ statement shown again is [`host-statements/`](host-statements/README.md)'s, in T
 | the design, `GOODBYE_SIGNS_EXCHANGE=false` | N7 false | a `Goodbye` kept back drops a member that has come back to its seat |
 | the design, `GOODBYE_SIGNS_ADMISSION=false` | all true | the nonce already implies it. Both are signed |
 | the design, `NOTICE_SIGNS_ROOM=false`, or `NOTICE_SIGNS_PEER=false` | all true | the run and admission already imply both, while run ids do not repeat. Both are signed as ruled |
+
+`BOTH_BYES` has its own control: without the `MemberLeaves` event of either `Goodbye` of the pair, N7 is false.
+So the host does take each of them.
 
 Known gaps: the pin and the exchange are assumed here, and proved in `admission-v2.pv`. Every
 other `Reject` stays unsigned by ruling, and relayed app frames and heartbeats are unsigned too. None is

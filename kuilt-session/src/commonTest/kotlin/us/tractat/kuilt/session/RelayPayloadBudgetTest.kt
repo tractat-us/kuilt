@@ -403,10 +403,9 @@ class RelayPayloadBudgetTest {
      * than the one the origin checked against — a `framed()` link with a smaller `maxFrameSize`, or
      * a composite whose minimum is set by a narrower ply.
      *
-     * Unchecked, that overflow is *destructive* rather than lossy: `MeshSeam.sendTo` routes the
-     * failure into `removePeer`, so a healthy recipient is evicted as though its link had died —
-     * and swallows the throwable, so the forward writer's own `catch` never fires and nothing is
-     * logged as oversize. If the origin retries (`Quilter` anti-entropy re-sending the same delta)
+     * Unchecked, that overflow is *destructive* rather than lossy: `MeshSeam.sendTo` drops the link
+     * whose send failed, so a healthy recipient is evicted as though its link had died, and the
+     * forward writer hears only that the peer is gone (#4519), not that the frame was oversize. If the origin retries (`Quilter` anti-entropy re-sending the same delta)
      * the recipient is kicked again on every reconnect. A named drop is in contract; an eviction is
      * not.
      */

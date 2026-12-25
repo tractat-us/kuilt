@@ -4,8 +4,6 @@ package us.tractat.kuilt.session
 
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.atomicfu.atomic
-import kotlinx.atomicfu.locks.reentrantLock
-import kotlinx.atomicfu.locks.withLock
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -99,7 +97,7 @@ import us.tractat.kuilt.session.admit.GrantTerms
 import us.tractat.kuilt.session.admit.GoodbyeVerdict
 import us.tractat.kuilt.session.admit.HostAdmission
 import us.tractat.kuilt.session.admit.HostNotice
-import us.tractat.kuilt.session.admit.HostSaid
+import us.tractat.kuilt.session.admit.HostClaim
 import us.tractat.kuilt.session.admit.HostStatementJudge
 import us.tractat.kuilt.session.admit.HostStatements
 import us.tractat.kuilt.session.admit.HostVerdict
@@ -1047,8 +1045,8 @@ private const val UNSUPPORTED_ALGORITHM = "unsupported-algorithm: a persona stat
  *
  * **Thread safety**: all mutable membership state (`admittedById`, `closed`, `hostLost`,
  * `hostPeerId`, `admissionFailed`, `admitDeadlineJob`, `detectors`,
- * `channelViews`, `admitLanes`, `relayLanes`, `episodeDetectedAtMs`) is guarded by an atomicfu
- * [reentrantLock]. The joiner-side reconnect state (`pendingResume`, `reconnecting`,
+ * `channelViews`, `admitLanes`, `relayLanes`, `episodeDetectedAtMs`) is guarded by one
+ * [RoomLock]. The joiner-side reconnect state (`pendingResume`, `reconnecting`,
  * `reconnectJob`) lives in [JoinerResumeMachine], which **shares the same lock instance**
  * (see [resumeMachine]).
  * Critical sections perform only synchronous map/field operations; all suspend calls (sends,
@@ -1440,9 +1438,10 @@ internal class SeamRoom(
      *
      * Critical sections are pure synchronous map/field operations (µs); all suspend calls
      * (`seam.sendTo`, `seam.broadcast`) run outside the lock — the lock is never held
-     * across a suspension point.
+     * across a suspension point. Nor does code a consumer wrote run in one: a section that starts some, such
+     * as a signature, starts it once the lock is let go ([RoomLock.afterRelease]).
      */
-    private val lock = reentrantLock()
+    private val lock = RoomLock()
 
     // Admitted members (excluding self), keyed by PeerId for O(1) lookup.
     private val admittedById = mutableMapOf<PeerId, Member>()
@@ -1573,7 +1572,7 @@ internal class SeamRoom(
      * #4426). The run is drawn here, so a host that starts again starts another. Guarded by [lock].
      */
     private val statements: HostStatements? = constructedRoomId?.takeIf { role == SessionRole.Host }?.let { id ->
-        HostStatements(device.key, id.value, HostRun(entropy.nextBytes(HostRun.SIZE)), scope, signBudget = rosterSignBudget)
+        HostStatements(device.key, id.value, HostRun(entropy.nextBytes(HostRun.SIZE)), scope, lock, signBudget = rosterSignBudget)
     }
 
     /**
@@ -2488,12 +2487,12 @@ internal class SeamRoom(
                     if (msg.assigned == selfId) {
                         takeDirectWelcome(sender, msg)
                     } else {
-                        hearHost(sender, "entry") { KeyAdmission.checkRosterEntry(msg, device.scheme) }
+                        hearHost(sender, "entry") { KeyAdmission.readRosterEntry(msg) }
                     }
                 }
             }
             is AdmitMessage.Notice -> {
-                if (_role.value == SessionRole.Joiner) hearHost(sender, "notice") { HostSaid.Notice.check(msg.statement, device.scheme) }
+                if (_role.value == SessionRole.Joiner) hearHost(sender, "notice") { HostClaim.Notice.read(msg.statement) }
             }
             // Inline too, so a Goodbye is judged before the close of the link it came on.
             is AdmitMessage.Goodbye -> {
@@ -3743,7 +3742,7 @@ internal class SeamRoom(
      * [right] comes from [decideClaim] (#4465), and nothing outside its package can make one, so this room adds
      * nobody whom that did not compare. Whom it was made out to gives [Member.actingFor]: the person whose delegation to [persona] the host found
      * good in this exchange, or, for a seat taken over, the one the seat was admitted with. The entry signs
-     * it, but no member shows it yet, so only this host's roster names it (#4261).
+     * it, so every member's roster names it too (#4261, #4425).
      *
      * [gaveSeat] is the joiner's nonce in the exchange seating it ([Membership.gaveSeat]).
      */
@@ -5011,7 +5010,8 @@ internal class SeamRoom(
      */
     private suspend fun handleReject(sender: PeerId, reject: AdmitMessage.Reject) {
         val takeover = reject.notice?.let { wire ->
-            checkedOrNull(sender, "superseded refusal") { HostSaid.Notice.check(wire, device.scheme) } ?: return
+            val claim = checkedOrNull(sender, "superseded refusal") { HostClaim.Notice.read(wire) } ?: return
+            checkedOrNull(sender, "superseded refusal") { claim.verified(device.scheme) } ?: return
         }
         val verdict = lock.withLock {
             val answersLatest = answersLatestHello(reject.answers)
@@ -5168,23 +5168,29 @@ internal class SeamRoom(
     )
 
     /**
-     * **Joiner only.** A roster entry or a notice from [sender], the [kind] of statement [check] checks.
+     * **Joiner only.** A roster entry or a notice from [sender], the [kind] of statement [read] reads.
      *
-     * Its signature is checked first, outside [lock] and inline on the frame loop, so nothing the host said
-     * later overtakes it. Then [judge] says whether it is still true (#4425, #4426), and what follows is done
-     * in the same critical section ([act]).
+     * [judge] may refuse it on what it claims, and then its signature is not checked ([HostStatementJudge.whyNot]).
+     * Otherwise that is checked, outside [lock] and inline on the frame loop, so nothing the host said later
+     * overtakes it. Then [judge] says whether it is still true (#4425, #4426), and what follows is done in the
+     * same critical section ([act]).
      *
      * A sender that is not this room's host is not listened to: before the first `Welcome`, one whose
      * challenge this joiner has not answered. A host sends a member nothing about the others until it has
      * seated it, which it does only on a proof that answered its challenge.
      */
-    private suspend fun hearHost(sender: PeerId, kind: String, check: suspend () -> StatementCheck<out HostSaid>) {
+    private suspend fun hearHost(sender: PeerId, kind: String, read: suspend () -> StatementCheck<HostClaim>) {
         val listening = lock.withLock { hostPeerId?.let { it == sender } ?: (sender in answeredChallenges) }
         if (!listening) {
             logger.info { "room.$kind.refused from=${sender.value}: it is not this room's host" }
             return
         }
-        val said = checkedOrNull(sender, kind, check) ?: return
+        val claim = checkedOrNull(sender, kind, read) ?: return
+        lock.withLock { judge.whyNot(claim) }?.let { reason ->
+            logger.info { "room.$kind.refused from=${sender.value}: $reason" }
+            return
+        }
+        val said = checkedOrNull(sender, kind) { claim.verified(device.scheme) } ?: return
         val dropped = lock.withLock { judge.hear(said).mapNotNull { act(sender, it) } }
         dropped.forEach { it.close() }
     }
@@ -5219,6 +5225,7 @@ internal class SeamRoom(
         key = entry.memberKey,
         liveness = Liveness.Connected,
         persona = entry.memberPersona,
+        actingFor = entry.actingFor,
     )
 
     /**
@@ -6583,9 +6590,10 @@ internal class SeamRoom(
         // The origin checked this frame against ITS ceiling; this hop is a different fabric and
         // may be tighter (a `framed()` link with a smaller `maxFrameSize`, or a composite whose
         // min is set by a narrower ply). Unchecked, the overflow is *destructive* rather than
-        // lossy: `MeshSeam.sendTo` swallows the throwable into `removePeer`, so a healthy
-        // recipient is evicted as though its link died — and the `catch` below never even sees
-        // it. A drop is squarely in contract here (the relay is documented lossy), so check.
+        // lossy: a mesh drops the link whose send failed, so a healthy recipient is evicted as
+        // though its link died, and the `catch` below hears only that it is gone (#4519), not that
+        // the frame was too large. A drop is squarely in contract here (the relay is documented
+        // lossy), so check.
         val hopCeiling = seam.maxPayloadBytes
         if (hopCeiling != null && forward.bytes.size > hopCeiling) {
             recordOversizeDrop(
@@ -7422,7 +7430,9 @@ internal class SeamRoom(
      * [Seam.peers] while the roster still holds it — the frame degrades to a best-effort direct
      * [Seam.broadcast], which on a spoke that has lost its host link reaches nobody. (That degrade
      * is size-safe by construction: the raw payload is strictly smaller than the envelope that just
-     * cleared the ceiling.)
+     * cleared the ceiling.) A host that was there when the send began and was lost under it is another
+     * matter: it may have had the frame, and passed it on, so nothing is sent again and the frame may be
+     * lost. So a member hears one broadcast at most once.
      *
      * That last case is not a narrow window. [runJoinerTornWatcher] responds to [SeamState.Torn] by
      * attempting a reconnect and does **not** set `hostLost`, so it spans the whole reconnect window
@@ -7467,17 +7477,20 @@ internal class SeamRoom(
             return
         }
         if (host == null) return seam.broadcast(frame)
+        // Read before the send, and it decides only what a failed send leaves to do. A host that was there may
+        // have had the frame and passed it on, so sending it again could deliver it twice.
+        val hostWasThere = host in seam.peers.value
         try {
             seam.sendTo(host, frame)
         } catch (unreachable: PeerNotConnected) {
-            // Caught rather than pre-checked `host in seam.peers.value`: the pre-check is a TOCTOU
-            // race the send itself resolves authoritatively. Narrow by type — a wedged link throws
+            // Caught rather than decided by the read above, which is a TOCTOU race the send itself
+            // resolves authoritatively. Narrow by type — a wedged link throws
             // CancellationException instead, and that must still propagate.
             logger.debug {
                 "room.relay.drop self=${selfId.value} to=${unreachable.peer.value} " +
-                    "reason=relay-hop-unreachable dest=Everyone"
+                    "reason=${if (hostWasThere) "relay-hop-lost" else "relay-hop-unreachable"} dest=Everyone"
             }
-            seam.broadcast(bytes)
+            if (!hostWasThere) seam.broadcast(bytes)
         }
     }
 
@@ -7805,10 +7818,7 @@ internal class SeamRoom(
         // Shielded, so whatever arrives here is the send's own failure and not a cancellation of ours.
         try {
             withTimeoutOrNull(goodbyeBudget) {
-                goodbyesToSay().forEach { (host, challenge, nonce, seat) ->
-                    val said = MemberGoodbye.sign(device.key, challenge.roomId, challenge.hostKey, nonce, seat)
-                    seam.sendTo(host, AdmitMessage.encode(AdmitMessage.Goodbye(said.wire)))
-                }
+                goodbyesToSay().forEach { sayGoodbye(it) }
                 // The close that follows loses whatever the seam still has queued, this frame included.
                 seam.flush(Duration.INFINITE)
             }
@@ -7818,12 +7828,27 @@ internal class SeamRoom(
         }
     }
 
+    /** Says one. A failure is its own: the next host is still told, and the flush still runs. Only the budget's end escapes. */
+    private suspend fun sayGoodbye(to: GoodbyeTo) {
+        try {
+            val said = MemberGoodbye.sign(device.key, to.challenge.roomId, to.challenge.hostKey, to.nonce, to.seat)
+            seam.sendTo(to.host, AdmitMessage.encode(AdmitMessage.Goodbye(said.wire)))
+        } catch (failure: Throwable) {
+            currentCoroutineContext().ensureActive()
+            logger.debug { "room.goodbye.failed self=${selfId.value} to=${to.host.value}: $failure" }
+        }
+    }
+
     /**
      * Who is to be told, and of what: this room's host, of the seat it gave; or, before the first `Welcome`,
      * each sender whose challenge for the latest Hello was answered, since any of them may be about to seat
      * this joiner. Nobody, when no challenge has been answered: there is no host key to say it to yet.
      *
-     * Each names the last Hello said, so the host can tell it from one said before this device came back.
+     * Each names a Hello, so the host can tell it from one said before this device came back. A joiner that has
+     * said Hello again since its last `Welcome` cannot know which of the two its seat now belongs to: the host
+     * may have seated it again, or never have heard the later one. So it says one for each, and the host takes
+     * the one that is true ([SeatedExchange]). The latest goes first, since it also ends the exchange still
+     * open; the other alone would end the seat, and that exchange could then give another.
      */
     private fun goodbyesToSay(): List<GoodbyeTo> = lock.withLock {
         val nonce = saidHelloNonce ?: return emptyList()
@@ -7833,7 +7858,10 @@ internal class SeamRoom(
         } else {
             answeredChallenges.mapValues { it.value.challenge }.filterValues { it.joinerNonce.contentEquals(nonce) }
         }
-        to.map { (peerId, challenge) -> GoodbyeTo(peerId, challenge, nonce, judge.seat) }
+        to.flatMap { (peerId, challenge) ->
+            val hellos = if (challenge.joinerNonce.contentEquals(nonce)) listOf(nonce) else listOf(nonce, challenge.joinerNonce)
+            hellos.map { GoodbyeTo(peerId, challenge, it, judge.seat) }
+        }
     }
 
     private data class GoodbyeTo(val host: PeerId, val challenge: Challenge, val nonce: ByteArray, val seat: AdmissionId?)

@@ -43,14 +43,14 @@ class CheckedStatementsTest {
     @Test
     fun v19NoForgeryWhatTheHostDidNotSignIsNoStatement() = runTest {
         val checks = mapOf(
-            "entry" to HostSaid.Entry.check(entry(forger), statementScheme),
-            "notice" to HostSaid.Notice.check(notice(forger), statementScheme),
+            "entry" to entryOf(entry(forger)),
+            "notice" to noticeOf(notice(forger)),
             "goodbye" to CheckedGoodbye.check(goodbye(forger), statementScheme),
             "welcome" to checkWelcome(by = forger),
-            "junk entry" to HostSaid.Entry.check(junk, statementScheme),
-            "junk notice" to HostSaid.Notice.check(junk, statementScheme),
+            "junk entry" to entryOf(junk),
+            "junk notice" to noticeOf(junk),
             "junk goodbye" to CheckedGoodbye.check(junk, statementScheme),
-            "a notice as an entry" to HostSaid.Entry.check(notice(host), statementScheme),
+            "a notice as an entry" to entryOf(notice(host)),
         )
         assertAll(*checks.map { (name, check) -> { assertIs<StatementCheck.Refused>(check, name); Unit } }.toTypedArray())
     }
@@ -59,13 +59,13 @@ class CheckedStatementsTest {
     fun whatItsSignerSignedPassesWithItsSizeOnTheWire() = runTest {
         val entry = entry(host)
         val notice = notice(host)
-        val checkedEntry = HostSaid.Entry.check(entry, statementScheme).passed()
-        val checkedNotice = HostSaid.Notice.check(notice, statementScheme).passed()
+        val checkedEntry = entryOf(entry).passed()
+        val checkedNotice = noticeOf(notice).passed()
         CheckedGoodbye.check(goodbye(host), statementScheme).passed()
         checkWelcome().passed()
         assertAll(
-            { assertEquals(entry.size, checkedEntry.size) },
-            { assertEquals(notice.size, checkedNotice.size) },
+            { assertEquals(entry.size, checkedEntry.claim.size) },
+            { assertEquals(notice.size, checkedNotice.claim.size) },
         )
     }
 

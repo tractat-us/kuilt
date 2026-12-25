@@ -1152,7 +1152,7 @@ public suspend fun sampleJoinActingForAPerson(
 }
 ```
 
-The host checks it with `DelegationTrust` before its policy answers. `AdmissionRequest.delegation` is the `Valid` verdict, with the person and the scopes, and `Member.actingFor` names the person on the host's roster. Only the host's roster: other members read `null`. A delegation that does not hold refuses nobody. The agent joins as a plain persona, `delegation` is `null`, and the host logs the verdict (`room.delegation.not-good`), so a policy that requires one checks for it.
+The host checks it with `DelegationTrust` before its policy answers. `AdmissionRequest.delegation` is the `Valid` verdict, with the person and the scopes, and `Member.actingFor` names the person on every member's roster. The other members have the host's word for it, which the host signs, and never see the delegation. A delegation that does not hold refuses nobody. The agent joins as a plain persona, `delegation` is `null`, and the host logs the verdict (`room.delegation.not-good`), so a policy that requires one checks for it.
 
 <!-- verbatim from kuilt-session/src/commonSamples/kotlin/us/tractat/kuilt/session/ActAsSamples.kt#sampleAdmitAgentsOf -->
 ```kotlin

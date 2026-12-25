@@ -520,13 +520,13 @@ class HostStatementJudgeTest {
     fun oneByteOfStatementsPastTheLimitAsksForAnotherHello() = runTest {
         // Whole statements of the largest name a layout holds, then one that fits exactly.
         val large = host.entry(2, "a".repeat(30_000))
-        val fits = HostStatementJudge.MAX_HELD_BYTES / large.size
-        val rest = HostStatementJudge.MAX_HELD_BYTES - fits * large.size
+        val fits = HostStatementJudge.MAX_HELD_BYTES / large.claim.size
+        val rest = HostStatementJudge.MAX_HELD_BYTES - fits * large.claim.size
         // A peer id is on an entry twice here, as its name too, so a notice, which has it once, is what fits.
-        val base = host.notice(2, "", 1, News.Left).size
+        val base = host.notice(2, "", 1, News.Left).claim.size
         val exact = host.notice(2, "a".repeat(rest - base), 1, News.Left)
         val over = host.notice(2, "a".repeat(rest - base + 1), 1, News.Left)
-        assertEquals(rest, exact.size)
+        assertEquals(rest, exact.claim.size)
 
         fun lastOf(last: HostSaid): HostVerdict {
             saidHello(1)
@@ -579,5 +579,20 @@ class HostStatementJudgeTest {
         saidHello(2)
         welcomed(host.welcome(hello(2), own = 1, admitted = 2, LiveAdmission(2, lastNotice = 0)))
         assertIs<HostVerdict.Added>(judge.hear(entry).single())
+    }
+
+    /** A signature takes a while to check, and the member it is about may be let go meanwhile. */
+    @Test
+    fun aClaimThatPassedIsJudgedAgainOnceItsSignatureIsChecked() = runTest {
+        join(own = 1, admitted = 2, LiveAdmission(2, lastNotice = 0))
+        val entry = host.entry(2, "ann")
+        val before = judge.whyNot(entry.claim)
+        saidHello(2)
+        welcomed(host.welcome(hello(2), own = 1, admitted = 2))
+        hear(entry).assertRefused()
+        assertAll(
+            { assertEquals(null, before, "rig: it was worth checking") },
+            { assertEquals(emptyMap(), room.members) },
+        )
     }
 }

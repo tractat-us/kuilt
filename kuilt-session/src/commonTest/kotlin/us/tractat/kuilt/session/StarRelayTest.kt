@@ -975,6 +975,29 @@ class StarRelayTest {
         }
 
     /**
+     * A host that was there when a relayed broadcast began may have had the frame, and passed it on, before its
+     * link failed. So the frame is not also sent directly, where a member could hear it twice. A host that was
+     * not there had nothing to pass on, and then a direct send reaches whom it can.
+     */
+    @Test
+    fun `a broadcast whose relay fails under it is not sent a second time`() =
+        runTest(StandardTestDispatcher(), timeout = backstop) {
+            suspend fun framesAfter(losing: WireTapSeam.(PeerId) -> Unit): List<Boolean> {
+                val star = relayStar(coJoiners = 2)
+                star.joinerA.wire.losing(star.hostId)
+                star.joinerA.wire.clearSentLog()
+                star.joinerA.room.broadcast(appPayload("plain"))
+                return star.joinerA.wire.dataFramesSent().map { it.contentEquals(appPayload("plain")) }
+            }
+            val failedUnderIt = framesAfter { failSendsTo(it) }
+            val wasAbsent = framesAfter { disconnect(it) }
+            assertAll(
+                { assertEquals(listOf(false), failedUnderIt, "the relayed frame alone") },
+                { assertEquals(listOf(false, true), wasAbsent, "control: the relayed frame, and then the plain one") },
+            )
+        }
+
+    /**
      * §T21. The other half of the split: an **addressed** send does report an undeliverable hop.
      *
      * This pins the behaviour deliberately *not* changed alongside §T20, and the pair is the point

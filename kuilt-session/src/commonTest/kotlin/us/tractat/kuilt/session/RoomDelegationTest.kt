@@ -1168,6 +1168,40 @@ class RoomDelegationTest {
         host.leave()
     }
 
+    /**
+     * Bob was here when the agent came, and Carol came after, so each hears of it another way. The agent comes
+     * back with no delegation once its seat is gone, and then acts for nobody on every roster.
+     */
+    @Test
+    fun everyMembersRosterNamesWhomAnAgentActsFor() = runTest {
+        val clock = virtualTimeClock()
+        val person = persona(41, seed = 1)
+        val agent = persona(42, seed = 2)
+        val source = DelegationSource { PresentedDelegation(delegation(person, agent, 3_600_000, clock), person.proof()) }
+        val (bob, carol) = PeerId("bob") to PeerId("carol")
+        val board = Switchboard(setOf(KEY_SEAT_HOST, agentPeer, agentAgain, bob, carol))
+        val host = boardRoom(board, KEY_SEAT_HOST, fakeKeyStore(HOST_DEVICE), SessionRole.Host)
+        val bobRoom = boardRoom(board, bob, fakeKeyStore(43), SessionRole.Joiner)
+        testScheduler.runCurrent()
+        val agentRoom = boardRoom(board, agentPeer, fakeKeyStore(42), SessionRole.Joiner, actAs = ActAs.Persona(agent.stored, agent.store, source))
+        testScheduler.runCurrent()
+        val carolRoom = boardRoom(board, carol, fakeKeyStore(44), SessionRole.Joiner)
+        testScheduler.runCurrent()
+        val rooms = mapOf("the host" to host, "Bob, who was here" to bobRoom, "Carol, who came after" to carolRoom)
+        fun shownOf(peer: PeerId) = rooms.mapValues { (_, room) -> room.roster.value.singleOrNull { it.id == peer }?.let { it.persona to it.actingFor } }
+        val acting = shownOf(agentPeer)
+        val bobOnCarols = carolRoom.roster.value.single { it.id == bob }.actingFor
+        agentRoom.leave()
+        boardRoom(board, agentAgain, fakeKeyStore(42), SessionRole.Joiner, actAs = ActAs.Persona(agent.stored, agent.store))
+        testScheduler.runCurrent()
+        val forNobody = shownOf(agentAgain)
+        assertAll(
+            { assertEquals(rooms.mapValues { agent.id to person.id }, acting) },
+            { assertNull(bobOnCarols, "control: a member that acts for nobody") },
+            { assertEquals(rooms.mapValues { agent.id to null }, forNobody, "control: the same agent, showing no delegation") },
+        )
+    }
+
     /** [sampleJoinActingForAPerson] joins a host running [sampleAdmitAgentsOf], which turns away an agent of nobody. */
     @Test
     fun theSamplesRun() = runTest {
