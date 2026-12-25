@@ -42,7 +42,7 @@ public enum class AnonymousWorld {
  *
  * Random draws count too. Seed each device's randomness the same way in both worlds (for a
  * [us.tractat.kuilt.session.SeamRoomFactory], its `entropy`), so two draws in world A that match by
- * chance, such as the last byte of two membership ids, match in world B as well and are subtracted
+ * chance, such as the last byte of two nonces, match in world B as well and are subtracted
  * (#4324). The row gives each room an explicit id for the same reason.
  */
 public interface AnonymousRoomsRig {
