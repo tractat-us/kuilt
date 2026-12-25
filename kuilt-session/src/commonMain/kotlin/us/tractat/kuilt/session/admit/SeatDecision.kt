@@ -173,8 +173,13 @@ private fun decideFreshId(provenKey: DidKey, held: Map<PeerId, Seat>, holdsValid
 
 /**
  * What a joiner that proved [key] asks for: a seat under [id], as [persona] (`null` for its device),
- * let in as [shown]. All read under the room lock that decides, so a delegation that stopped holding
- * while the exchange waited is not in [shown].
+ * let in as [shown].
+ *
+ * [shown] is the room's last judgement of the delegation, which may have stopped holding since. What makes
+ * that safe is the order in `SeamRoom.settleSeat`: under the same lock, `settlePersona` finds that it no
+ * longer stands, and the ruling is thrown away, before the room pins anyone or takes the step. Only
+ * `settleSpentWindow` reads the ruling earlier, to see whether it uses a window already spent. The claim is
+ * then judged and decided again.
  *
  * [pass] is whom the joiner's pass was given to it as, or `null` when it holds none that is still good.
  * [cutoff] is when the host revoked the key or the persona, whichever is later, or `null` for neither.
@@ -211,8 +216,9 @@ internal class SeatClaim(
 internal class PolicyVerdict(val decision: AdmissionDecision, val about: Vetting)
 
 /**
- * The right to be added to the roster, as [vetting]. Only [decideClaim] makes one, so the room cannot
- * add a member without the comparison that function makes: the one implementation is private to this file.
+ * The right to be added to the roster, as [vetting]. [decideClaim] gives them out, and nothing outside this
+ * package can make one, so the room cannot add a member without the comparison that function makes. A
+ * file in this package still could: none should.
  */
 internal sealed interface SeatRight {
     val vetting: Vetting
@@ -254,9 +260,12 @@ internal sealed interface SeatStep {
 internal class SeatRuling(val step: SeatStep, val pinFirst: Boolean)
 
 /**
- * Whether [claim] gets a seat among those [held], and which seat goes first (#4465). The one place that
- * compares whom a seat, a pass or the policy's [answer] was [vetted][Vetting] for with whom the joiner
- * shows it is now.
+ * Whether [claim] gets a seat among those [held], and which seat goes first (#4465). It
+ * compares whom each seat, the pass and the policy's [answer] were [vetted][Vetting] for with whom the
+ * joiner shows it is now, and no seat is given without it.
+ *
+ * Three more places compare a pass, before this is called, to choose the one it is told of:
+ * `SeamRoom.returnPass`, `SeamRoom.presentedPass` and `GrantTrust.verify`.
  *
  * Pure, like [decideSeat], which it asks once the seats the joiner may not keep are set aside. It gives
  * up one seat at a time: the room does so and asks again, until the step ends the exchange.

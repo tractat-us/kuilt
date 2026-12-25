@@ -2612,9 +2612,9 @@ internal class SeamRoom(
      * **One exchange asks about a seat at a time** ([windowClaims]); another waits until that one has
      * acted on its answer, then decides again.
      *
-     * The loop ends: a release leaves the claimed id holding no seat, so it releases at most once, the
-     * controller is asked again only about a partition episode it was not asked about before, and a
-     * wait ends when another exchange's pass does.
+     * The loop ends: each release removes one of the seats held under the claimed id or the proven key, and
+     * this exchange adds none until it ends. The controller is asked again only about a partition episode
+     * it was not asked about before, and a wait ends when another exchange's pass does.
      */
     private suspend fun seatProvenJoiner(
         joinerPeerId: PeerId,
@@ -3613,10 +3613,10 @@ internal class SeamRoom(
      * that decided to, so the joiner's new membership is a `Joined` rather than a silent re-admission
      * of the same id. Its `Left` carries [LeaveReason.PartitionExpired]: the hold ended and the
      * membership with it, whether its window refused it, a newcomer the policy admitted took its id
-     * (Decided 18), or its own device came back revoked (Decided 14). In the last two the seat is
-     * released only once the policy has admitted the joiner ([decideClaim]). The expired `Farewell`
-     * to every other member is enqueued in this section
-     * too, so it precedes on each lane whatever a later section enqueues about the id, the new
+     * (Decided 18), or its own device came back and may not keep it: revoked since
+     * (Decided 14), or let in as someone it does not show it is now (#4261). [decideClaim] says which of
+     * these wait for the policy's `Admit`. The expired `Farewell` to every other member is enqueued in this
+     * section too, so it precedes on each lane whatever a later section enqueues about the id, the new
      * member's roster `Welcome` included (#1781). Enqueued after the lock, a second Proof's admission
      * could slip its `Welcome` in first. The caller closes the inbox.
      */
@@ -3748,8 +3748,8 @@ internal class SeamRoom(
      * ([judgePersona]), or, for a seat taken over under a new id, the persona the seat was admitted
      * as. It rides the roster `Welcome` this enqueues, so every member hears it.
      *
-     * [right] is what [decideClaim] alone gives out (#4465), so nobody is added whom it did not compare. Whom
-     * it was made out to gives [Member.actingFor]: the person whose delegation to [persona] the host found
+     * [right] comes from [decideClaim] (#4465), and nothing outside its package can make one, so this room adds
+     * nobody whom that did not compare. Whom it was made out to gives [Member.actingFor]: the person whose delegation to [persona] the host found
      * good in this exchange, or, for a seat taken over, the one the seat was admitted with. No `Welcome`
      * carries it, so only this host's roster names it (#4261).
      */
