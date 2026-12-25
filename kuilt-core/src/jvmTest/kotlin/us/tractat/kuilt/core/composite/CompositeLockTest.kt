@@ -2,13 +2,13 @@ package us.tractat.kuilt.core.composite
 
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestResult
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
 import us.tractat.kuilt.core.InMemoryLoom
 import us.tractat.kuilt.core.InMemoryTag
@@ -49,15 +49,16 @@ class CompositeLockTest {
 
     @Test
     fun callersAndPliesRunWithTheLockFree(): TestResult = runTest(timeout = TEST_WEDGE_BACKSTOP) {
+        val unconfined = UnconfinedTestDispatcher(testScheduler)
         val stall = CompletableDeferred<Unit>()
         val plies = listOf(PlyId("a") to Ply(), PlyId("b") to Ply())
         val desired = MutableStateFlow<List<Pair<PlyId, Loom>>>(plies)
-        host = CompositeLoom(desired, Dispatchers.Unconfined).host(Pattern("host")) as CompositeSeam
-        val callers = CoroutineScope(Dispatchers.Unconfined + Job())
+        host = CompositeLoom(desired, unconfined).host(Pattern("host")) as CompositeSeam
+        val callers = CoroutineScope(unconfined + Job())
         callers.launch { host.peers.collect { look("peers") } }
         callers.launch { host.state.collect { look("state") } }
         plies.forEach { (_, ply) -> ply.looking = true }
-        val joiner = CompositeLoom(plies.map { (id, ply) -> id to ply.fabric }, Dispatchers.Unconfined).join(InMemoryTag("join"))
+        val joiner = CompositeLoom(plies.map { (id, ply) -> id to ply.fabric }, unconfined).join(InMemoryTag("join"))
 
         host.broadcast(byteArrayOf(1))
         plies.forEach { (_, ply) -> ply.stall = stall }
