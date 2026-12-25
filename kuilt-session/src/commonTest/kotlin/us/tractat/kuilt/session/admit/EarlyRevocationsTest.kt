@@ -4,11 +4,19 @@ package us.tractat.kuilt.session.admit
 
 import kotlinx.coroutines.test.runTest
 import us.tractat.kuilt.core.PeerId
+import us.tractat.kuilt.identity.CommittedKey
 import us.tractat.kuilt.identity.DeviceRank
+import us.tractat.kuilt.identity.Inception
 import us.tractat.kuilt.identity.PersonaId
+import us.tractat.kuilt.identity.PersonaSealingKey
+import us.tractat.kuilt.identity.PersonaStatement
 import us.tractat.kuilt.identity.PersonaStore
 import us.tractat.kuilt.identity.PersonaWrite
+import us.tractat.kuilt.identity.SignatureKind
 import us.tractat.kuilt.identity.StoredPersona
+import us.tractat.kuilt.identity.asStatementSigner
+import us.tractat.kuilt.identity.test.fakeDeviceKey
+import us.tractat.kuilt.identity.test.fakeDidKey
 import us.tractat.kuilt.identity.test.fakeKeyStore
 import us.tractat.kuilt.store.InMemoryDurableStore
 import us.tractat.kuilt.test.assertAll
@@ -171,4 +179,43 @@ class EarlyRevocationsTest {
         early.keep(phones)
         assertEquals(listOf(phones.list, laptops.list), early.wires(phone.id))
     }
+
+    /**
+     * The statements are one set within their own room: showing them again adds nothing, what does not fit is
+     * dropped whole with every kept one staying, and neither the lists nor another person's give up any room.
+     */
+    @Test
+    fun newsIsOneBoundedSetPerPerson() = runTest {
+        val early = EarlyRevocations()
+        val (ada, bob) = listOf(person(1), person(2))
+        val some = statement(1, keys = 1)
+        val filler = statement(2, keys = EarlyRevocations.MAX_NEWS_BYTES / 32 - 100)
+        val over = statement(3, keys = 200)
+        val before = early.keep(ada.id, listOf(some))
+        early.await(agent, 1, ada.id)
+        early.await(other, 2, bob.id)
+        val answers = listOf(listOf(some), listOf(some), listOf(some, filler), listOf(over, some)).map { early.keep(ada.id, it) }
+        val kept = early.newsOf(ada.id)
+        val beside = early.keep(ada.listRevoking(person(9).id)) to early.keep(bob.id, listOf(over))
+        val all = early.retained
+        early.done(agent, 1)
+        assertAll(
+            { assertTrue(filler.wire.size < EarlyRevocations.MAX_NEWS_BYTES && filler.wire.size + over.wire.size > EarlyRevocations.MAX_NEWS_BYTES, "rig") },
+            { assertFalse(before, "nobody is awaited") },
+            { assertEquals(listOf(true, true, true, false), answers) },
+            { assertEquals(setOf(some.hash, filler.hash), kept.map { it.hash }.toSet()) },
+            { assertEquals(2, kept.size) },
+            { assertEquals(true to true, beside, "the lists, and Bob, have their own room") },
+            { assertEquals(4, all) },
+            { assertEquals(emptyList(), early.newsOf(ada.id), "gone with the exchange") },
+            { assertEquals(1, early.retained, "Bob's stays") },
+        )
+    }
+
+    /** Some statement of about 32 bytes for each of [keys]: this class never reads what it keeps. */
+    private suspend fun statement(seed: Int, keys: Int): PersonaStatement = Inception.create(
+        fakeDeviceKey(seed).asStatementSigner(),
+        PersonaSealingKey(fakeDidKey(seed + 10).compressedPoint()),
+        recoveryKeys = (1..keys).map { CommittedKey(fakeDidKey(1_000 + it), SignatureKind.P256, rpId = "") },
+    )
 }
