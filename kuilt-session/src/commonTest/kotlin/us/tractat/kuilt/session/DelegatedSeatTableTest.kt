@@ -34,6 +34,7 @@ import us.tractat.kuilt.session.admit.GrantTerms
 import us.tractat.kuilt.session.admit.HostAdmission
 import us.tractat.kuilt.session.admit.RejectCode
 import us.tractat.kuilt.store.InMemoryDurableStore
+import us.tractat.kuilt.test.assertAll
 import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -93,6 +94,26 @@ class DelegatedSeatTableTest {
             }
         }
         assertEquals(emptyList(), differing)
+    }
+
+    /**
+     * Recorded, not wanted: a key seated as its device comes back as a persona acting for Ada. It is
+     * refused, since a seat is restored only as whom it was admitted as, but Ada is pinned first, though
+     * the policy was never asked about an agent of hers.
+     */
+    @Test
+    fun aKeyRefusedForItsPersonaPinsThePersonFirst() = runTest {
+        val w = world(met = false)
+        w.host.admit(own, w.agent.stored.key, nonce = 1)
+        val before = w.asked
+        w.knock(own, 'A')
+        assertAll(
+            { assertEquals(listOf<RejectCode>(RejectCode.PersonaUnproven), w.host.rejectsTo(own).map { it.code }, "refused") },
+            { assertEquals("I-", w.seats(), "the seat it was vetted for is untouched") },
+            { assertEquals(before, w.asked, "the policy was not asked") },
+            { assertNotNull(w.personas.graph(w.people.getValue('A').stored.id), "and the host holds Ada all the same"); Unit },
+        )
+        w.host.room.leave()
     }
 
     /** Each row: with no pass, then with a pass given for whom the agent shows; the policy says yes, then no. */
@@ -181,6 +202,7 @@ class DelegatedSeatTableTest {
 
     private inner class World(val host: RawHost, val personas: PersonaCache, val agent: Holder, val people: Map<Char, Holder>, val clock: Clock) {
         var admits = true
+        var asked = 0
         var policyGate: CompletableDeferred<Unit>? = null
         private var nonce: Byte = 0
 
@@ -221,10 +243,11 @@ class DelegatedSeatTableTest {
         }
     }
 
-    /** A host that has met Ada and Bob, so it keeps what it hears of them, and holds no seat for either. */
-    private suspend fun TestScope.world(): World {
+    /** A host that has [met] Ada and Bob, so it keeps what it hears of them, and holds no seat for either. */
+    private suspend fun TestScope.world(met: Boolean = true): World {
         lateinit var world: World
         val policy = AdmissionPolicy {
+            world.asked++
             world.policyGate?.await()
             if (world.admits) AdmissionDecision.Admit(GrantTerms(1.hours)) else AdmissionDecision.Reject(RejectCode.Unspecified)
         }
@@ -232,7 +255,7 @@ class DelegatedSeatTableTest {
         val visitor = PeerId("visitor")
         val host = rawHost(setOf(own, other, visitor), admission = HostAdmission(policy, RevocationList.inMemory(), personas))
         world = World(host, personas, persona(42, seed = 2), mapOf('A' to persona(41, seed = 1), 'B' to persona(43, seed = 3)), virtualTimeClock())
-        world.people.values.forEach { person ->
+        if (met) world.people.values.forEach { person ->
             world.knock(visitor, person, delegation = null, person = null)
             assertNotNull(host.member(visitor), "rig: the person was here")
             host.say(visitor, AdmitMessage.Goodbye)
