@@ -107,6 +107,9 @@ internal fun filePersonaKeyFixture(): PersonaKeyStoreFixture {
             Files.move(directory, away)
             return PersonaKeyStoreRepair { Files.move(away, directory) }
         }
+
+        /** Each key is a file of its own, and nothing between them and this store can refuse them all. */
+        override suspend fun refuseEveryKey(): PersonaKeyStoreRepair? = null
     }
 }
 

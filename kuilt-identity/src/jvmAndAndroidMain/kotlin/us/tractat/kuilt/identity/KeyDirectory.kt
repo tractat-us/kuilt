@@ -82,16 +82,19 @@ internal class KeyDirectory(private val path: Path) {
  * `OverlappingFileLockException` is an [IllegalStateException], so left alone it would hide a persona:
  * the JVM throws it when something else in this process, another class loader's kuilt say, holds the lock.
  */
-internal suspend fun <T> takingLock(handle: PersonaKeyHandle, take: () -> T): T = try {
+internal suspend fun <T> takingLock(handle: PersonaKeyHandle, take: () -> T): T = takingLock("persona key $handle", take)
+
+/** [takingLock] for the lock file of [what], as its failure names it. */
+internal suspend fun <T> takingLock(what: String, take: () -> T): T = try {
     take()
 } catch (e: IOException) {
     currentCoroutineContext().ensureActive()
-    throw lockFailed(handle, e)
+    throw lockFailed(what, e)
 } catch (e: OverlappingFileLockException) {
-    throw lockFailed(handle, e)
+    throw lockFailed(what, e)
 }
 
-private fun lockFailed(handle: PersonaKeyHandle, cause: Exception) = PersonaKeyStoreUnavailableException(
-    "kuilt-identity: the lock file of persona key $handle cannot be locked (${cause::class.simpleName})",
+private fun lockFailed(what: String, cause: Exception) = PersonaKeyStoreUnavailableException(
+    "kuilt-identity: the lock file of $what cannot be locked (${cause::class.simpleName})",
     cause,
 )

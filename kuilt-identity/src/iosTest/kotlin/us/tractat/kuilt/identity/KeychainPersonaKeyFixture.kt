@@ -55,5 +55,11 @@ internal fun keychainPersonaKeyFixture(): PersonaKeyStoreFixture {
             keychain.refusingToList = errSecInteractionNotAllowed
             return PersonaKeyStoreRepair { keychain.refusingToList = null }
         }
+
+        /** Every call answers `errSecInteractionNotAllowed`, as before the first unlock after a restart. */
+        override suspend fun refuseEveryKey(): PersonaKeyStoreRepair {
+            keychain.refusing = errSecInteractionNotAllowed
+            return PersonaKeyStoreRepair { keychain.refusing = null }
+        }
     }
 }

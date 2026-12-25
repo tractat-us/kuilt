@@ -138,6 +138,29 @@ class KeystoreFaultDeviceTest {
     }
 
     /**
+     * The Keystore daemon stopped, and a persona key read while it is: the store's failure, not the key's,
+     * and the key reads again once the daemon is back (#4462).
+     */
+    @Test
+    fun aStoppedKeystoreBlamesNoPersonaKey() = runTest {
+        val made = store().newPersonaKey()
+        try {
+            KeystoreFaults.stopKeystore()
+            val during = outcomeOf { store().personaKey(made.handle)?.id }
+            KeystoreFaults.startKeystore()
+            val after = outcomeOf { store().personaKey(made.handle)?.id }
+            record("stopped keystore, persona key", "during=${during.describe()} after=${after.describe()}")
+            assertAll(
+                { assertIs<PersonaKeyStoreUnavailableException>((during as? Outcome.Threw)?.error, "the store's failure: ${during.describe()}") },
+                { assertEquals(Outcome.Returned(made.id), after, "and the key reads again") },
+            )
+        } finally {
+            KeystoreFaults.startKeystore()
+            store().forgetPersonaKey(made.handle)
+        }
+    }
+
+    /**
      * A key that needs the screen lock, after the screen lock is removed. The Keystore is done with it
      * for good — measured on Android 16, keystore2 deletes it, so `getKey` answers no key; older Keystores
      * invalidate it — and the store carries on under one new key at once, on every version. The rig
