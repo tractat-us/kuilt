@@ -378,7 +378,7 @@ internal class WebCryptoDeviceKeyStore(
         private fun forgotten() = IllegalStateException("kuilt-identity: persona key ${handle.value} has been forgotten")
     }
 
-    private suspend fun <T> exclusively(block: suspend () -> T): T = inPage.withLock { withWebLock(database, block) }
+    private suspend fun <T> exclusively(block: suspend () -> T): T = inPage.withLock { withWebLock(database, block = block) }
 
     /**
      * The key pair the database holds, as a forget keeping personas judges its passes by. Under both
