@@ -165,7 +165,7 @@ class ProvenRestoreConcurrencyTest {
                         if (!carolLastIsWelcome) carolLastNotWelcome++
                         if (!toldOnce) notToldOnce++
                         if (!(seated && watched && lastIsJoined && carolLastIsWelcome && toldOnce) && failures.size < 5) {
-                            failures += "round $round released=$released edges=$edges toCarol=${toCarol.map { it::class.simpleName }} " +
+                            failures += "round $round released=$released edges=$edges toCarol=${toCarol.map { it.kind }} " +
                                 "seated=$seated watched=$watched"
                         }
                         completed++
@@ -240,13 +240,13 @@ class ProvenRestoreConcurrencyTest {
                         rig.controller.recoveredCount.first { it > recoveredBefore }
                         rig.quiesce(stage, round)
                         // Carol's frames are settled now, and they name the edges the room emitted: her
-                        // Welcome for bob is sent with his Joined, her Unpaused with his Recovered (or a
+                        // Welcome for bob is sent with his Joined, her unpaused notice with his Recovered (or a
                         // Resumed, which this arm never allows, so its wait runs out and reds). None
                         // of the waits above watches the events collector, so read once every edge her
                         // frames name is in (#4052). Waiting on one alone would miss a late second edge.
-                        val toCarol = rig.framesToCarolNaming(bob).map { it::class.simpleName }
-                        val readmitted = "Welcome" in toCarol
-                        val restored = "Unpaused" in toCarol
+                        val toCarol = rig.framesToCarolNaming(bob)
+                        val readmitted = toCarol.any { it is AdmitMessage.Welcome }
+                        val restored = toCarol.any { it.saysBack() }
                         stage.at("round $round: awaiting the edges carol was told of") { rig.snapshot() }
                         if (readmitted) rig.awaitCollected { it is MembershipEvent.Joined && it.member.id == bob }
                         if (restored) rig.awaitCollected { it is MembershipEvent.Recovered && it.peerId == bob }
@@ -261,13 +261,12 @@ class ProvenRestoreConcurrencyTest {
                             edges == listOf("Left", "Joined") -> releaseFirst++
                             else -> disallowedEdges++
                         }
-                        val unpaused = toCarol.indexOf("Unpaused")
-                        if (unpaused >= 0 && toCarol.drop(unpaused + 1).contains("Farewell")) unpausedThenFarewell++
+                        if (toCarol.dropWhile { !it.saysBack() }.any { it.saysGone() }) unpausedThenFarewell++
                         val seated = rig.room.isAdmitted(bob)
                         if (!seated) notSeated++
                         val good = !bothToCarol && (edges == listOf("Recovered") || edges == listOf("Left", "Joined"))
                         if (!(good && seated) && failures.size < 5) {
-                            failures += "round $round edges=$edges toCarol=$toCarol seated=$seated"
+                            failures += "round $round edges=$edges toCarol=${toCarol.map { it.kind }} seated=$seated"
                         }
                         completed++
                         if (!seated) break
@@ -367,7 +366,7 @@ class ProvenRestoreConcurrencyTest {
                         val good = edges == listOf("Recovered") || edges == listOf("Left", "Joined")
                         if (!(good && seated && watched && carolLastIsWelcome) && failures.size < 5) {
                             failures += "round $round released=$released edges=$edges " +
-                                "toCarol=${toCarol.map { it::class.simpleName }} seated=$seated watched=$watched"
+                                "toCarol=${toCarol.map { it.kind }} seated=$seated watched=$watched"
                         }
                         completed++
                         if (!seated) break
@@ -459,8 +458,8 @@ class ProvenRestoreConcurrencyTest {
                         if (!carolGood) carolWrongLast++
                         if (!(edgesGood && rosterGood && watched && carolGood) && failures.size < 5) {
                             failures += "round $round released=$released old=${old.value} edges=${rig.edgesOf(old)}/${rig.edgesOf(new)} " +
-                                "left=$oldLeft toCarol=${rig.framesToCarolNaming(old).map { it::class.simpleName }}/" +
-                                "${rig.framesToCarolNaming(new).map { it::class.simpleName }} roster=$rosterGood watched=$watched"
+                                "left=$oldLeft toCarol=${rig.framesToCarolNaming(old).map { it.kind }}/" +
+                                "${rig.framesToCarolNaming(new).map { it.kind }} roster=$rosterGood watched=$watched"
                         }
                         completed++
                         if (!rig.room.isAdmitted(new)) break
@@ -567,7 +566,7 @@ class ProvenRestoreConcurrencyTest {
                         if (!carolGood) carolMisordered++
                         if (!(rosterGood && watched && carolGood) && failures.size < 5) {
                             failures += "round $round old=${old.value} edges=$oldEdges/$newEdges left=$oldLeft " +
-                                "toCarol=${toCarol.map { it::class.simpleName }} roster=$rosterGood watched=$watched"
+                                "toCarol=${toCarol.map { it.kind }} roster=$rosterGood watched=$watched"
                         }
                         completed++
                         if (!rig.room.isAdmitted(new)) break
@@ -689,7 +688,7 @@ class ProvenRestoreConcurrencyTest {
                         if (!(edgesGood && rosterGood && !stray && carolGood) && failures.size < 5) {
                             failures += "round $round old=${old.value} winner=${winner?.value} asks=${asks.get()} " +
                                 "edges=${rig.edgesOf(old)}/${rig.edgesOf(low)}/${rig.edgesOf(high)} left=$oldLeft " +
-                                "toCarol=${rig.framesToCarolNaming(old).map { it::class.simpleName }} roster=$rosterGood stray=$stray"
+                                "toCarol=${rig.framesToCarolNaming(old).map { it.kind }} roster=$rosterGood stray=$stray"
                         }
                         completed++
                         if (winner == null || !rig.room.isAdmitted(winner) || !rig.room.isAdmitted(loser)) break
@@ -1528,7 +1527,7 @@ class ProvenRestoreConcurrencyTest {
         }
 
         fun snapshot(): String =
-            "events=${events.value.map { it::class.simpleName }} sent=${sent.value.map { (to, m) -> "${to.value}:${m::class.simpleName}" }} " +
+            "events=${events.value.map { it::class.simpleName }} sent=${sent.value.map { (to, m) -> "${to.value}:${m.kind}" }} " +
                 "admitted=${room.isAdmitted(bob)} episode=${controller.episode.value} recovered=${controller.recovered.get()}"
 
         suspend fun close() {
