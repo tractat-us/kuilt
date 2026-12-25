@@ -78,9 +78,6 @@ internal class NwOutbox(private val maxQueuedBytes: Int) {
 
     private val work = Channel<Unit>(Channel.CONFLATED)
 
-    /** Whether the writer has something part-written, or a goodbye still to write. */
-    val isWriting: Boolean get() = started != null || (goodbyeDue && !ended)
-
     /** Bytes held here, the frame being written included and waiting senders' frames not. */
     var queuedBytes: Int = 0
         private set
