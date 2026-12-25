@@ -198,8 +198,8 @@ public final class us/tractat/kuilt/nw/NwEndpointChange$Lost : us/tractat/kuilt/
 }
 
 public final class us/tractat/kuilt/nw/NwFabric_jvmKt {
-	public static final fun appleNwLoom-trNbGOU (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Lus/tractat/kuilt/core/DeliveryPolicy;JJLus/tractat/kuilt/nw/NwWeaveReturn;)Lus/tractat/kuilt/nw/NwLoom;
-	public static synthetic fun appleNwLoom-trNbGOU$default (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Lus/tractat/kuilt/core/DeliveryPolicy;JJLus/tractat/kuilt/nw/NwWeaveReturn;ILjava/lang/Object;)Lus/tractat/kuilt/nw/NwLoom;
+	public static final fun appleNwLoom-BVD9mpY (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Lus/tractat/kuilt/core/DeliveryPolicy;JJLus/tractat/kuilt/nw/NwWeaveReturn;IJ)Lus/tractat/kuilt/nw/NwLoom;
+	public static synthetic fun appleNwLoom-BVD9mpY$default (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Lus/tractat/kuilt/core/DeliveryPolicy;JJLus/tractat/kuilt/nw/NwWeaveReturn;IJILjava/lang/Object;)Lus/tractat/kuilt/nw/NwLoom;
 	public static final fun nwHost (Lus/tractat/kuilt/core/Pattern;Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public static final fun nwJoin (Lus/tractat/kuilt/core/Tag;Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 }
@@ -283,9 +283,10 @@ public final class us/tractat/kuilt/nw/NwListenerState$Waiting : us/tractat/kuil
 
 public final class us/tractat/kuilt/nw/NwLoom : java/lang/AutoCloseable, us/tractat/kuilt/core/Loom {
 	public static final field Companion Lus/tractat/kuilt/nw/NwLoom$Companion;
-	public synthetic fun <init> (Lus/tractat/kuilt/nw/NwApi;Ljava/lang/String;Ljava/lang/String;Lus/tractat/kuilt/core/DeliveryPolicy;Lkotlin/random/Random;JJLus/tractat/kuilt/nw/NwWeaveReturn;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
-	public synthetic fun <init> (Lus/tractat/kuilt/nw/NwApi;Ljava/lang/String;Ljava/lang/String;Lus/tractat/kuilt/core/DeliveryPolicy;Lkotlin/random/Random;JJLus/tractat/kuilt/nw/NwWeaveReturn;Ljava/lang/AutoCloseable;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
-	public synthetic fun <init> (Lus/tractat/kuilt/nw/NwApi;Ljava/lang/String;Ljava/lang/String;Lus/tractat/kuilt/core/DeliveryPolicy;Lkotlin/random/Random;JJLus/tractat/kuilt/nw/NwWeaveReturn;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public static final field DEFAULT_MAX_QUEUED_BYTES I
+	public synthetic fun <init> (Lus/tractat/kuilt/nw/NwApi;Ljava/lang/String;Ljava/lang/String;Lus/tractat/kuilt/core/DeliveryPolicy;Lkotlin/random/Random;JJLus/tractat/kuilt/nw/NwWeaveReturn;IJILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public synthetic fun <init> (Lus/tractat/kuilt/nw/NwApi;Ljava/lang/String;Ljava/lang/String;Lus/tractat/kuilt/core/DeliveryPolicy;Lkotlin/random/Random;JJLus/tractat/kuilt/nw/NwWeaveReturn;IJLjava/lang/AutoCloseable;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public synthetic fun <init> (Lus/tractat/kuilt/nw/NwApi;Ljava/lang/String;Ljava/lang/String;Lus/tractat/kuilt/core/DeliveryPolicy;Lkotlin/random/Random;JJLus/tractat/kuilt/nw/NwWeaveReturn;IJLkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public fun availability ()Lus/tractat/kuilt/core/FabricAvailability;
 	public fun capability ()Lus/tractat/kuilt/core/TransportCapability;
 	public fun close ()V
@@ -298,6 +299,7 @@ public final class us/tractat/kuilt/nw/NwLoom : java/lang/AutoCloseable, us/trac
 }
 
 public final class us/tractat/kuilt/nw/NwLoom$Companion {
+	public final fun getDEFAULT_STALL_BOUND-UwyO8pc ()J
 	public final fun getDEFAULT_WEAVE_TIMEOUT-UwyO8pc ()J
 	public final fun getDEFAULT_WOVEN_PATH_GRACE-UwyO8pc ()J
 }
