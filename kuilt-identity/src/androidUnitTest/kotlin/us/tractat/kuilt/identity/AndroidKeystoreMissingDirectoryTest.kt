@@ -10,6 +10,7 @@ import us.tractat.kuilt.store.InMemoryDurableStore
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import us.tractat.kuilt.test.assertAll
 import java.io.File
+import kotlin.coroutines.cancellation.CancellationException
 import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -68,6 +69,8 @@ class AndroidKeystoreMissingDirectoryTest {
         val signed = try {
             key.signNext({ _, _ -> ByteArray(1) }, { layout, _ -> layout })
             true
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: IllegalStateException) {
             false
         }
