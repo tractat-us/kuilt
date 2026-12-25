@@ -28,10 +28,11 @@ import kotlin.test.assertEquals
  * logs how many ended under [TAG]. It needs root, to give each row a Keystore with every slot free and
  * to leave one behind.
  *
- * **On Android 12 and 12L over a Keymaster 4 HAL these rows fail**: there the platform takes a slot for
- * each agreement and never gives it back, finished or not. Measured on the Android 12 emulator: 15
- * agreements end, or one persona key made and 14 opened, and then no operation starts, in this process
- * or the next, until keystore2 restarts.
+ * On Android 12 and 12L over a Keymaster 4 HAL the platform takes a slot for each agreement and never gives
+ * it back, finished or not. So the store asks for none there ([agreementMayKeepASlot]), and the row that asks
+ * the Keystore directly runs only on other versions, where the store does. Measured on the Android 12 emulator
+ * before the store stopped asking: 15 agreements ended, or 14 opens of one persona key, and then no operation
+ * started, in that process or the next, until keystore2 restarted.
  */
 class KeystoreOperationSlotsDeviceTest {
     private val prefix = "kuilt-identity-slots-device-test-${UUID.randomUUID()}"
@@ -57,6 +58,7 @@ class KeystoreOperationSlotsDeviceTest {
     /** The signatures before the agreements are the control: they show the count can reach [ROUNDS]. */
     @Test
     fun finishedAgreementsLeaveTheKeystoreFree() {
+        assumeTrue("the platform keeps each agreement's slot here, so the store asks for none", !agreementMayKeepASlot(Build.VERSION.SDK_INT))
         AndroidKeystoreBackend.generate(signing)
         AndroidKeystoreBackend.generateSealing(sealing)
         val signer = checkNotNull(AndroidKeystoreBackend.getKey(signing)) { "rig: no signing key" }
@@ -74,12 +76,47 @@ class KeystoreOperationSlotsDeviceTest {
         )
     }
 
-    /** The same through the store: opening a persona's key agrees one secret, to self-test its sealing half. */
+    /** The same through the store, which opens a persona's key with whatever self-test this version gets. */
     @Test
     fun openingAPersonasKeyLeavesTheKeystoreFree() {
-        fun store() = AndroidKeystoreDeviceKeyStore(prefix, directory, AndroidKeystoreBackend, Build.VERSION.SDK_INT, { 1_700_000_000_000L }) {}
         val handle = runBlocking { store().newPersonaKey().handle }
         assertEquals(ROUNDS, ended("persona keys opened") { runBlocking { checkNotNull(store().personaKey(handle)) } })
+    }
+
+    /** And the throwaway key: a persona key the Keystore fails to load, saying nothing of why, makes one each time it is opened. */
+    @Test
+    fun aThrowawayKeyLeavesTheKeystoreFree() {
+        val handle = runBlocking { store().newPersonaKey().handle }
+        val unread = AndroidKeystorePersonaKeys.signingAlias(prefix, handle)
+        val made = AtomicInteger()
+        val failing = object : KeystoreBackend by AndroidKeystoreBackend {
+            override fun getKey(alias: String): KeystoreSigner? =
+                if (alias == unread) throw NullPointerException("rig") else AndroidKeystoreBackend.getKey(alias)
+
+            override fun generateSealing(alias: String) {
+                made.incrementAndGet()
+                AndroidKeystoreBackend.generateSealing(alias)
+            }
+        }
+        val blamed = ended("throwaway keys made and used") {
+            val thrown = thrownBy { store(failing).personaKey(handle) }
+            check(thrown is IllegalStateException) { "the throwaway key works, so the key is to blame: $thrown" }
+        }
+        assertAll(
+            { assertEquals(ROUNDS, blamed, "opens that ended by blaming the key") },
+            { assertEquals(ROUNDS, made.get(), "each on a throwaway key of its own") },
+        )
+    }
+
+    private fun store(backend: KeystoreBackend = AndroidKeystoreBackend) =
+        AndroidKeystoreDeviceKeyStore(prefix, directory, backend, Build.VERSION.SDK_INT, { 1_700_000_000_000L }) {}
+
+    /** What [block] threw, or `null`. Nothing here cancels it. */
+    private fun thrownBy(block: suspend () -> Unit): Exception? = try {
+        runBlocking { block() }
+        null
+    } catch (e: Exception) {
+        e
     }
 
     /**
