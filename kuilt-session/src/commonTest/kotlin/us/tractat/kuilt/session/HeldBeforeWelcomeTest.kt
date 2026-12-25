@@ -1,0 +1,123 @@
+@file:OptIn(
+    us.tractat.kuilt.identity.test.TestOnlyKeyScheme::class,
+    us.tractat.kuilt.identity.IdentityInternalApi::class,
+)
+
+package us.tractat.kuilt.session
+
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.runTest
+import us.tractat.kuilt.core.InMemoryLoom
+import us.tractat.kuilt.core.PeerId
+import us.tractat.kuilt.identity.Challenge
+import us.tractat.kuilt.identity.DeviceKey
+import us.tractat.kuilt.identity.HostMemberNotice.News
+import us.tractat.kuilt.identity.test.fakeDeviceKey
+import us.tractat.kuilt.identity.test.fakeKeyStore
+import us.tractat.kuilt.session.admit.AdmitMessage
+import us.tractat.kuilt.session.admit.HostStatementJudge
+import us.tractat.kuilt.test.FakeSeam
+import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
+import us.tractat.kuilt.test.assertAll
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertTrue
+import kotlin.time.Instant
+
+/**
+ * A joiner holds what its host says before the `Welcome`, up to a limit, and past it says `Hello` again. Who
+ * can make it do that, and how often: a stranger can't, and nobody can for ever (#4425).
+ *
+ * The host is scripted over a [FakeSeam]: it challenges the joiner, talks, and only then welcomes it.
+ */
+class HeldBeforeWelcomeTest {
+    private val hostId = PeerId("host")
+    private val bob = PeerId("bob")
+    private val hostKey = fakeDeviceKey(HOST_DEVICE)
+    private val room = KEY_SEAT_ROOM.value
+
+    private inner class Joining(private val test: TestScope, val seam: FakeSeam, val joiner: Room) {
+        fun hellos(): List<AdmitMessage.Hello> =
+            (seam.broadcasts + seam.directed.map { it.second }).mapNotNull { AdmitMessage.decode(it) as? AdmitMessage.Hello }
+
+        suspend fun hears(message: AdmitMessage) {
+            seam.deliver(hostId, AdmitMessage.encode(message))
+            test.testScheduler.runCurrent()
+        }
+
+        suspend fun challenged() = hears(handChallenge(hellos().last(), bob, hostId, hostKey, room))
+
+        /** One more than a joiner holds, each about somebody else and signed by [signer]. */
+        suspend fun flooded(signer: DeviceKey) {
+            for (n in 1..HostStatementJudge.MAX_HELD + 1) hears(handNotice(signer, room, PeerId("peer-$n"), News.Left, admission = n + 1L))
+        }
+
+        suspend fun welcomed() = hears(
+            AdmitMessage.Welcome(
+                assignedPeerId = bob.value, displayName = "Bob", sessionId = "session-bob", key = fakeKeyStore(2).deviceKey().id,
+                roomId = room, answers = hellos().last().joinerNonce,
+            ).signedBy(hostKey, room, ByteArray(Challenge.NONCE_SIZE) { 7 }),
+        )
+    }
+
+    private suspend fun TestScope.joining(): Joining {
+        val seam = FakeSeam(selfId = bob, initialPeers = setOf(bob, hostId))
+        val joiner = SeamRoomFactory(
+            loom = InMemoryLoom(),
+            scope = backgroundScope,
+            clock = { Instant.fromEpochMilliseconds(testScheduler.currentTime) },
+            deviceKeyStore = fakeKeyStore(2),
+            actAs = { ActAs.Device },
+            deviceId = { "device-2" },
+            heartbeatConfig = KEY_SEAT_HEARTBEAT,
+            admitTimeout = KEY_SEAT_ADMIT_TIMEOUT,
+        ).adopt(seam, AdoptRole.Joiner, memberName = "Bob")
+        testScheduler.runCurrent()
+        return Joining(this, seam, joiner)
+    }
+
+    /** They come under the host's own peer id, once its challenge is answered, and name the right room: only the key is wrong. */
+    @Test
+    fun aStrangersStatementsTakeNoPlaceFromTheHosts() = runTest(timeout = TEST_WEDGE_BACKSTOP) {
+        val joining = joining()
+        joining.challenged()
+        joining.flooded(signer = fakeDeviceKey(66))
+        joining.welcomed()
+        assertAll(
+            { assertEquals(1, joining.hellos().size, "it says one Hello") },
+            { assertEquals(listOf(hostId), joining.joiner.roster.value.map { it.id }, "and the host's Welcome admits it") },
+        )
+    }
+
+    /**
+     * The host itself says too much, each time it is asked. The joiner asks again three times and no more, and
+     * then its admit deadline ends the join. A `Welcome` that comes after any of those `Hello`s admits it.
+     */
+    @Test
+    fun aHostThatNeverStopsTalkingIsAskedAgainOnlySoOften() = runTest(timeout = TEST_WEDGE_BACKSTOP) {
+        val joining = joining()
+        val log = EventLog(joining.joiner, backgroundScope)
+        val asked = (1..6).map {
+            joining.challenged()
+            joining.flooded(hostKey)
+            joining.hellos().size
+        }
+        testScheduler.advanceTimeBy(KEY_SEAT_ADMIT_TIMEOUT)
+        testScheduler.runCurrent()
+
+        val patient = joining()
+        patient.challenged()
+        patient.flooded(hostKey)
+        patient.challenged()
+        patient.welcomed()
+
+        val nonces = joining.hellos().map { assertNotNull(it.joinerNonce).toHexString() }
+        assertAll(
+            { assertEquals(listOf(2, 3, 4, 4, 4, 4), asked, "three more Hellos, and then none") },
+            { assertEquals(nonces.size, nonces.toSet().size, "each a new one: $nonces") },
+            { assertTrue(log.since(0).any { (it as? MembershipEvent.AdmissionFailed)?.reason is AdmissionFailure.TimedOut }, "the deadline ends it: ${log.since(0)}") },
+            { assertEquals(listOf(hostId), patient.joiner.roster.value.map { it.id }, "control: the answer to a second Hello admits") },
+        )
+    }
+}

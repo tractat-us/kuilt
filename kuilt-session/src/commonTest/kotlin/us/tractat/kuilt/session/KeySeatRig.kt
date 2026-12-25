@@ -444,6 +444,12 @@ internal class Switchboard(private val cast: Set<PeerId>) {
         var fired = 0
     }
 
+    /** What each frame says when it arrives, for somebody on the path who can change it. [sent] keeps what was sent. */
+    var rewrite: (Frame) -> AdmitMessage = { it.message }
+
+    /** The frames that are lost on the way: [sent] and never [delivered]. */
+    var swallow: (Frame) -> Boolean = { false }
+
     /** A fresh end for [id], replacing any end it had: a rebuilt process on the same fabric id. */
     fun plug(id: PeerId): Seam {
         require(id in cast) { "${id.value} is not in the cast" }
@@ -499,8 +505,12 @@ internal class Switchboard(private val cast: Set<PeerId>) {
         }
         if ((from to to) in muted) return
         val end = ends[to] ?: return
-        end.deliver(from, payload)
-        if (decoded != null) deliveredLog += Frame(from, to, decoded)
+        if (decoded == null) return end.deliver(from, payload)
+        val frame = Frame(from, to, decoded)
+        if (swallow(frame)) return
+        val arrives = rewrite(frame)
+        end.deliver(from, if (arrives === decoded) payload else AdmitMessage.encode(arrives))
+        deliveredLog += Frame(from, to, arrives)
     }
 
     private inner class Wire(private val fake: FakeSeam) : Seam by fake {
@@ -531,6 +541,7 @@ internal suspend fun TestScope.boardRoom(
     name: String = id.value,
     admission: HostAdmission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), fakePersonaCache()),
     actAs: ActAs = ActAs.Device,
+    heartbeat: HeartbeatConfig = KEY_SEAT_HEARTBEAT,
 ): Room = SeamRoomFactory(
     loom = InMemoryLoom(),
     scope = scope,
@@ -538,7 +549,7 @@ internal suspend fun TestScope.boardRoom(
     deviceKeyStore = store,
     actAs = { actAs },
     deviceId = { "test-device" },
-    heartbeatConfig = KEY_SEAT_HEARTBEAT,
+    heartbeatConfig = heartbeat,
     admitTimeout = KEY_SEAT_ADMIT_TIMEOUT,
     reconnectControllerFactory = hold?.factory,
 ).adopt(
