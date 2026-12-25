@@ -17,6 +17,7 @@ import us.tractat.kuilt.identity.DelegationAnswer
 import us.tractat.kuilt.identity.DelegationOutcome
 import us.tractat.kuilt.identity.DelegationRequest
 import us.tractat.kuilt.identity.Grant
+import us.tractat.kuilt.identity.GrantBasis
 import us.tractat.kuilt.identity.HearOutcome
 import us.tractat.kuilt.identity.PersonaCache
 import us.tractat.kuilt.identity.PersonaId
@@ -32,7 +33,14 @@ import us.tractat.kuilt.session.admit.AdmissionPolicy
 import us.tractat.kuilt.session.admit.AdmitMessage
 import us.tractat.kuilt.session.admit.GrantTerms
 import us.tractat.kuilt.session.admit.HostAdmission
+import us.tractat.kuilt.session.admit.PolicyVerdict
 import us.tractat.kuilt.session.admit.RejectCode
+import us.tractat.kuilt.session.admit.Seat
+import us.tractat.kuilt.session.admit.SeatClaim
+import us.tractat.kuilt.session.admit.SeatLiveness
+import us.tractat.kuilt.session.admit.SeatStep
+import us.tractat.kuilt.session.admit.Vetting
+import us.tractat.kuilt.session.admit.decideClaim
 import us.tractat.kuilt.store.InMemoryDurableStore
 import us.tractat.kuilt.test.assertAll
 import kotlin.random.Random
@@ -43,6 +51,7 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import kotlin.time.Clock
 import kotlin.time.Duration.Companion.hours
+import kotlin.time.Instant
 
 /**
  * What a real host decides for one agent that comes back, over the whole space of the seat model
@@ -162,6 +171,41 @@ class DelegatedSeatTableTest {
         }
         val checks = attempts(own, partitioned = false) + attempts(own, partitioned = true) + attempts(other, partitioned = true)
         assertAll(*checks.toTypedArray())
+    }
+
+    /**
+     * Whatever the key's two seats, its pass and the policy's answer, a person is pinned only once the policy
+     * has said yes to this persona as that person's agent: now, for a seat the key holds, or for its pass. The
+     * TLA+ model has one persona. This has two, and the device alone.
+     */
+    @Test
+    fun aPersonIsPinnedOnlyForAnAgentThePolicyVetted() = runTest {
+        val (agent, sibling, ada, bob) = listOf(42, 44, 41, 43).map { persona(it, seed = it) }
+        val personas = listOf(null, agent.stored.id, sibling.stored.id)
+        val vettings = listOf(Vetting.AsItself) + listOf(ada, bob).map { Vetting.For(GrantBasis(it.stored.id, setOf(DelegatedScope("board:write")))) }
+        val seats = listOf(null) + SeatLiveness.entries.flatMap { liveness ->
+            personas.flatMap { persona -> vettings.map { Seat(agent.stored.key.id, liveness, Instant.DISTANT_PAST, persona, it, admittedAtMs = 0) } }
+        }
+        val answers = listOf(null) + vettings.flatMap { about ->
+            listOf(AdmissionDecision.Admit(GrantTerms(1.hours)), AdmissionDecision.Reject(RejectCode.Unspecified)).map { PolicyVerdict(it, about) }
+        }
+        var pinned = 0
+        var refused = 0
+        val unvetted = mutableListOf<String>()
+        for (mine in seats) for (theirs in seats) for (persona in personas) for (shown in vettings) for (pass in listOf(null) + vettings) for (answer in answers) {
+            val held = listOf(own to mine, other to theirs).mapNotNull { (id, seat) -> seat?.let { id to it } }.toMap()
+            val ruling = decideClaim(SeatClaim(own, agent.stored.key.id, persona, shown, pass, cutoff = null), held, answer, spent = null)
+            if (ruling.step is SeatStep.WrongPersona) refused++
+            if (!ruling.pinFirst) continue
+            pinned++
+            val vetted = held.values.any { it.persona == persona && it.vetting == shown } || pass == shown ||
+                (answer?.decision is AdmissionDecision.Admit && answer.about == shown)
+            if (!vetted) unvetted += "$mine, $theirs, $persona shows $shown, step ${ruling.step::class.simpleName}"
+        }
+        assertAll(
+            { assertTrue(pinned > 0 && refused > 0, "rig: some are pinned ($pinned), and some refused for their persona ($refused)") },
+            { assertEquals(emptyList(), unvetted.take(3), "${unvetted.size} pinned unvetted") },
+        )
     }
 
     /** Each row: with no pass, then with a pass given for whom the agent shows; the policy says yes, then no. */

@@ -204,8 +204,8 @@ internal class SeatClaim(
      * - it was admitted before [cutoff] (Decided 14); or
      * - it was admitted as someone else than [shown] (#4261). A restore keeps the seat's
      *   `Member.actingFor`, so a revoked agent would go on naming its person, and a plain one would never
-     *   gain its own. A plain seat asked for as another persona is not one of these: the room refuses
-     *   that outright.
+     *   gain its own. A plain seat asked for as another persona is not one of these: [decideClaim]
+     *   refuses that outright ([SeatStep.WrongPersona]).
      */
     fun mayNotKeep(seat: Seat): Boolean =
         seat.key == key &&
@@ -249,13 +249,18 @@ internal sealed interface SeatStep {
     /** The policy said no. */
     class Refuse(val code: RejectCode) : SeatStep
 
+    /** The key's own [seat] was admitted as another persona than the joiner proved, or as its device: refuse the joiner. */
+    class WrongPersona(val seat: PeerId) : SeatStep
+
     /** The claimed id is held, connected, by another device. */
     data object KeyConflict : SeatStep
 }
 
 /**
  * [step], and whether the person the joiner shows it acts for must be pinned before it is taken: true
- * for a step that seats the joiner, or that gives up a seat for a joiner the policy said yes to.
+ * for a step that seats the joiner, or that gives up a seat for a joiner the policy said yes to. So the
+ * policy has always said yes to an agent of that person first: now, or when it let the joiner into the seat
+ * or gave it the pass it comes back on.
  */
 internal class SeatRuling(val step: SeatStep, val pinFirst: Boolean)
 
@@ -288,7 +293,14 @@ internal class SeatRuling(val step: SeatStep, val pinFirst: Boolean)
  * given to the joiner as whom it shows it is: beside any other delegation, or none, the policy is asked
  * as at a first join (ruled 2026-12-24).
  *
- * **3. The claimed id's seat is vetted for before it is given up** (#3220). When the key without it is a
+ * **3. A seat comes back only as what it was admitted as.** A restore or a takeover keeps the seat's
+ * `Member.persona`. So a key that held a seat as a persona could otherwise come back claiming none, be
+ * judged as its device, and keep the persona on every roster after the persona revoked it. The other way, a
+ * device seat would be stamped with a persona nobody proved it for at admission. Both are refused
+ * ([SeatStep.WrongPersona]), and nobody is pinned: the policy never heard of the person such a joiner
+ * shows, who may be made up (#4474).
+ *
+ * **4. The claimed id's seat is vetted for before it is given up** (#3220). When the key without it is a
  * newcomer, the policy is asked with the seat still held, and only its `Admit` gives the seat up. So
  * nobody evicts a partitioned member by knocking under its id, and an agent seated as itself, then
  * refused as a person's, keeps the seat it was vetted for. Two cases need no vetting: a key with a seat
@@ -304,9 +316,8 @@ internal fun decideClaim(claim: SeatClaim, held: Map<PeerId, Seat>, answer: Poli
     // An answer about whom the joiner no longer shows it is, is no answer about it: it is asked again.
     val verdict = answer?.takeIf { it.about == claim.shown }?.decision
     return when (val decision = decideByKey(claim, held)) {
-        is SeatDecision.Restore -> SeatRuling(SeatStep.Restore(decision.peerId), pinFirst = true)
-        is SeatDecision.RestoreUnderNewId ->
-            SeatRuling(SeatStep.TakeOver(decision.previous, Compared(held.getValue(decision.previous).vetting)), pinFirst = true)
+        is SeatDecision.Restore -> comeBack(decision.peerId, claim, held) { SeatStep.Restore(decision.peerId) }
+        is SeatDecision.RestoreUnderNewId -> comeBack(decision.previous, claim, held) { SeatStep.TakeOver(decision.previous, Compared(it.vetting)) }
         SeatDecision.Returning -> SeatRuling(SeatStep.Return(Compared(claim.shown)), pinFirst = true)
         is SeatDecision.Newcomer -> decideNewcomer(decision, claim, verdict)
         SeatDecision.KeyConflict -> SeatRuling(SeatStep.KeyConflict, pinFirst = false)
@@ -329,6 +340,12 @@ private fun decideByKey(claim: SeatClaim, held: Map<PeerId, Seat>): SeatDecision
     } else {
         decideSeat(claim.id, claim.key, held.filterValues { !claim.mayNotKeep(it) }, holdsValidGrant = claim.pass == claim.shown)
     }
+
+/** [step] to the key's own [seat], if it was admitted as the persona the joiner proved. */
+private inline fun comeBack(seat: PeerId, claim: SeatClaim, held: Map<PeerId, Seat>, step: (Seat) -> SeatStep): SeatRuling {
+    val own = held.getValue(seat)
+    return if (own.persona == claim.persona) SeatRuling(step(own), pinFirst = true) else SeatRuling(SeatStep.WrongPersona(seat), pinFirst = false)
+}
 
 private fun decideNewcomer(newcomer: SeatDecision.Newcomer, claim: SeatClaim, verdict: AdmissionDecision?): SeatRuling = when (verdict) {
     null -> SeatRuling(SeatStep.Ask(newcomer), pinFirst = false)
