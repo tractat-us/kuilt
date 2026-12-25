@@ -2,6 +2,8 @@ package us.tractat.kuilt.webrtc
 
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.take
+import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -30,7 +32,7 @@ class WebRTCPeerLinkTest {
 
             val selfId = PeerId("self")
             val remoteId = PeerId("remote")
-            val link = WebRTCPeerLink(selfId = selfId, remoteId = remoteId, facade = host)
+            val link = WebRTCPeerLink(selfId = selfId, remoteId = CompletableDeferred(remoteId), facade = host)
 
             link.broadcast("hello".encodeToByteArray())
             val received = joiner.incomingBytes.first()
@@ -46,7 +48,7 @@ class WebRTCPeerLinkTest {
 
             val selfId = PeerId("self")
             val remoteId = PeerId("remote")
-            val hostLink = WebRTCPeerLink(selfId = selfId, remoteId = remoteId, facade = host)
+            val hostLink = WebRTCPeerLink(selfId = selfId, remoteId = CompletableDeferred(remoteId), facade = host)
 
             joiner.sendBytes("ping".encodeToByteArray())
             val frame = hostLink.incoming.first()
@@ -62,42 +64,40 @@ class WebRTCPeerLinkTest {
             val host = hostFac.create(IceConfig.NoServers, hostInitiated = true)
             val selfId = PeerId("self")
             val remoteId = PeerId("remote")
-            val link = WebRTCPeerLink(selfId = selfId, remoteId = remoteId, facade = host)
+            val link = WebRTCPeerLink(selfId = selfId, remoteId = CompletableDeferred(remoteId), facade = host)
             assertEquals(setOf(selfId, remoteId), link.peers.value)
         }
 
     @Test
-    fun rosterReconcilesResolvedRemoteIdAndSendToSucceeds() =
+    fun theLinkListsItsPeerAndIsWovenOnceItKnowsWhoThatIs() =
         runTest {
             val (hostFac, joinerFac) = PairedFacadeFactory.pair()
             val host = hostFac.create(IceConfig.NoServers, hostInitiated = true)
             val joiner = joinerFac.create(IceConfig.NoServers, hostInitiated = false)
 
             val selfId = PeerId("self")
-            val placeholder = PeerId("placeholder")
             val resolved = PeerId("real-remote")
             val senderId = CompletableDeferred<PeerId>()
             val link =
                 WebRTCPeerLink(
                     selfId = selfId,
-                    remoteId = placeholder,
+                    remoteId = senderId,
                     facade = host,
-                    senderIdDeferred = senderId,
                     dispatcher = UnconfinedTestDispatcher(testScheduler),
                 )
 
-            // Before the ID-exchange resolves the roster carries the placeholder.
-            assertEquals(setOf(selfId, placeholder), link.peers.value)
+            // It may not list a peer that `sendTo` would refuse, but the channel is open and carries a broadcast.
+            assertEquals(setOf(selfId), link.peers.value)
+            assertEquals(SeamState.Weaving, link.state.value)
+            link.broadcast("early".encodeToByteArray())
 
             senderId.complete(resolved)
+            assertEquals(setOf(selfId, resolved), link.peers.value)
+            assertEquals(SeamState.Woven, link.state.value)
 
-            // Reconciliation swaps the placeholder for the peer's real id.
-            val reconciled = link.peers.first { resolved in it }
-            assertEquals(setOf(selfId, resolved), reconciled)
-
-            // sendTo the real id now succeeds and delivers over the channel.
             link.sendTo(resolved, "hi".encodeToByteArray())
-            assertContentEquals("hi".encodeToByteArray(), joiner.incomingBytes.first())
+            val received = joiner.incomingBytes.take(2).toList().map { it.decodeToString() }
+            assertEquals(listOf("early", "hi"), received)
         }
 
     @Test
@@ -110,9 +110,8 @@ class WebRTCPeerLinkTest {
             val link =
                 WebRTCPeerLink(
                     selfId = PeerId("self"),
-                    remoteId = PeerId("placeholder"),
+                    remoteId = senderId,
                     facade = host,
-                    senderIdDeferred = senderId,
                     dispatcher = UnconfinedTestDispatcher(testScheduler),
                 )
 
@@ -131,7 +130,7 @@ class WebRTCPeerLinkTest {
             val link =
                 WebRTCPeerLink(
                     selfId = PeerId("self"),
-                    remoteId = PeerId("remote"),
+                    remoteId = CompletableDeferred(PeerId("remote")),
                     facade = host,
                     dispatcher = UnconfinedTestDispatcher(testScheduler),
                 )
@@ -156,7 +155,7 @@ class WebRTCPeerLinkTest {
             val link =
                 WebRTCPeerLink(
                     selfId = PeerId("self"),
-                    remoteId = PeerId("remote"),
+                    remoteId = CompletableDeferred(PeerId("remote")),
                     facade = host,
                 )
             link.close()
@@ -182,7 +181,7 @@ class WebRTCPeerLinkTest {
             val link =
                 WebRTCPeerLink(
                     selfId = PeerId("self"),
-                    remoteId = PeerId("remote"),
+                    remoteId = CompletableDeferred(PeerId("remote")),
                     facade = host,
                     dispatcher = UnconfinedTestDispatcher(testScheduler),
                 )
@@ -210,7 +209,7 @@ class WebRTCPeerLinkTest {
             val link =
                 WebRTCPeerLink(
                     selfId = PeerId("self"),
-                    remoteId = PeerId("remote"),
+                    remoteId = CompletableDeferred(PeerId("remote")),
                     facade = host,
                     dispatcher = UnconfinedTestDispatcher(testScheduler),
                 )
@@ -243,7 +242,7 @@ class WebRTCPeerLinkTest {
             val link =
                 WebRTCPeerLink(
                     selfId = PeerId("self"),
-                    remoteId = PeerId("remote"),
+                    remoteId = CompletableDeferred(PeerId("remote")),
                     facade = host,
                     dispatcher = UnconfinedTestDispatcher(testScheduler),
                 )

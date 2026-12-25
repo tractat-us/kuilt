@@ -848,8 +848,8 @@ public abstract class SeamConformanceSuite {
     // statement is deliberate.** #2591 asked for the stronger one — each end contains the *other's*
     // `selfId` — and it is wrong as stated: a fabric may label a peer provisionally and reconcile the
     // real id asynchronously, so `joiner.selfId in host.peers` is simply false at the instant the pair
-    // connects. `WebRTC`'s host is that fabric (it advertises a locally-minted `peer-…` until the ID
-    // exchange completes), measured under #2304 and recorded on `survivorStopsAdvertisingADepartedPeer`
+    // connects. `WebRTC`'s host was that fabric (until #2618 it advertised a locally-minted `peer-…` until
+    // the ID exchange completed), measured under #2304 and recorded on `survivorStopsAdvertisingADepartedPeer`
     // below. Given the `selfId ∈ peers` assertion alongside it, "advertises a non-self peer" is exactly
     // as strong as `size >= 2` and says what it means; the id-level statement belongs to an obligation
     // that can await reconciliation, not to this snapshot.
@@ -2369,9 +2369,9 @@ public abstract class SeamConformanceSuite {
     //
     // **Which peer must leave is decided from the survivor's own roster, and two naive answers are
     // both wrong.** Keying the arm to `joiner.selfId` red-lights a fabric that labels a peer
-    // provisionally and reconciles the real id asynchronously: `WebRTC`'s host advertises a
-    // locally-minted `peer-…` until the ID exchange completes, so `joiner.selfId in host.peers` is
-    // simply false at the instant the pair connects. Keying it instead to "the survivor advertises no
+    // provisionally and reconciles the real id asynchronously: `WebRTC`'s host, until
+    // #2618, advertised a locally-minted `peer-…` until the ID exchange completed, so `joiner.selfId in
+    // host.peers` was simply false at the instant the pair connected. Keying it instead to "the survivor advertises no
     // remote at all" red-lights a fabric whose roster is legitimately wider than the joiner:
     // `TieredSeam`'s union spans two disjoint tiers, so its host keeps a sibling server after the
     // joiner departs, and must.
@@ -2381,8 +2381,7 @@ public abstract class SeamConformanceSuite {
     // advertising, of which at least one must go. That conditional can only *tighten* the obligation,
     // never loosen it, which is why it is not a knob choosing the vacuous case: the weak arm is taken
     // exactly when the strong arm is unstatable. Every in-tree harness lands on an exact obligation —
-    // the multi-remote one (tiered) names the joiner, and the provisionally-labelling one (webrtc) has
-    // exactly one remote, so "some remote left" *is* "the joiner left".
+    // the multi-remote one (tiered) names the joiner, and none labels a peer provisionally since #2618.
     //
     // The residual hole is a fabric that is BOTH provisionally-labelling AND multi-remote: it could
     // satisfy the arm by dropping the wrong peer. None exists in tree, and N-peer peer-leave is
