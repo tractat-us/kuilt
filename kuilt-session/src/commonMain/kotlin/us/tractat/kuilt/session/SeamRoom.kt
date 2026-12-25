@@ -3244,8 +3244,16 @@ internal class SeamRoom(
      * goes before the policy is asked, as the claimed id's own does ([settleRelease]). A connected seat is a
      * member who is here, and stays: a revocation evicts nobody (Decided 12).
      *
-     * Not while [asked] holds a spent window `Success`: that answer restores another seat of this key, and
-     * must be acted on first. Nothing is released for a challenge no longer [current].
+     * **Best effort, unlike the claimed id's own seat.** Only a pass of [settleSeat] looks, so a seat that
+     * drops after the last look stays, naming the person, until its window ends, or heals. Two orders get
+     * there, both accepted: a connected seat may drop a moment after an exchange as well, and neither seats
+     * anyone the policy did not vet.
+     *
+     * - [asked] holds a spent window `Success`. That answer restores another seat of this key, and must be
+     *   acted on first, so nothing is released here, and the restore ends the exchange.
+     * - The policy runs out or throws, or the pin fails. The exchange ends with no further pass.
+     *
+     * Nothing is released for a challenge no longer [current].
      */
     private fun releaseUnshown(key: DidKey, basis: GrantBasis?, current: Boolean, asked: AskedWindow?, decidedAtMs: Long): SeatOutcome? {
         if (!current || asked?.answer == WindowAnswer.Restored) return null
