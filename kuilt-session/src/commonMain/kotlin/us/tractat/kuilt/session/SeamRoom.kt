@@ -7871,13 +7871,17 @@ internal class SeamRoom(
      * finds out from the link or its own heartbeat.
      *
      * The bound is what lets the seam close at all when a peer has stopped reading. The send then waits
-     * behind a full outbox, and only closing the seam frees it. It works by cancelling the send, so a seam
-     * whose send ignores cancellation holds the leave up for as long as that send takes.
+     * behind a full outbox, or the flush behind the send, and only closing the seam frees it. It works by
+     * cancelling them, so a seam whose send ignores cancellation holds the leave up for as long as that send takes.
      */
     private suspend fun sayGoodbye() {
         // Shielded, so whatever arrives here is the send's own failure and not a cancellation of ours.
         try {
-            withTimeoutOrNull(goodbyeBudget) { seam.broadcast(AdmitMessage.encode(AdmitMessage.Goodbye)) }
+            withTimeoutOrNull(goodbyeBudget) {
+                seam.broadcast(AdmitMessage.encode(AdmitMessage.Goodbye))
+                // The close that follows loses whatever the seam still has queued, this frame included.
+                seam.flush(Duration.INFINITE)
+            }
                 ?: logger.info { "room.goodbye.dropped self=${selfId.value} budget=$goodbyeBudget: the seam did not take it" }
         } catch (failure: Throwable) {
             logger.debug { "room.goodbye.failed self=${selfId.value}: $failure" }

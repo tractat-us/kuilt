@@ -46,6 +46,10 @@ import kotlin.time.Duration
  *   works again if the address comes back in time.
  * @param weaveReturns when [NwLoom.weave] returns: once it has a peer (default), or at once, alone, with a seam
  *   that goes on advertising until it is closed ([NwWeaveReturn.AtOnce]), for a lobby a device may open first.
+ * @param maxQueuedBytes how many bytes may wait to be sent to one peer. A send to a peer with more than that
+ *   waiting waits for room (default [NwLoom.DEFAULT_MAX_QUEUED_BYTES], 4 MiB).
+ * @param stallBound how long a peer may take none of what it is sent before the seam drops it, and then refuses
+ *   it for a while (default [NwLoom.DEFAULT_STALL_BOUND], 10s): see *A peer that stops reading* in [NwLoom].
  * @sample us.tractat.kuilt.nw.sockets.samples.meetIPhonesFromADesktop
  */
 public fun desktopNwLoom(
@@ -56,6 +60,8 @@ public fun desktopNwLoom(
     weaveTimeout: Duration = NwLoom.DEFAULT_WEAVE_TIMEOUT,
     wovenPathGrace: Duration = NwLoom.DEFAULT_WOVEN_PATH_GRACE,
     weaveReturns: NwWeaveReturn = NwWeaveReturn.OnFirstPeer,
+    maxQueuedBytes: Int = NwLoom.DEFAULT_MAX_QUEUED_BYTES,
+    stallBound: Duration = NwLoom.DEFAULT_STALL_BOUND,
 ): NwLoom = loomOver(
     discovery = mdnsDiscovery(),
     serviceType = serviceType,
@@ -65,6 +71,8 @@ public fun desktopNwLoom(
     weaveTimeout = weaveTimeout,
     wovenPathGrace = wovenPathGrace,
     weaveReturns = weaveReturns,
+    maxQueuedBytes = maxQueuedBytes,
+    stallBound = stallBound,
 )
 
 /**

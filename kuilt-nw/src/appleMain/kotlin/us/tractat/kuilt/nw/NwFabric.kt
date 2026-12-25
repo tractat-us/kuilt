@@ -52,6 +52,10 @@ import kotlin.time.Duration
  *   hardware harness aiming at a narrow timing band — not to make an app "feel more responsive".
  * @param weaveReturns when [NwLoom.weave] returns: once it has a peer (default), or at once, alone, with a seam
  *   that goes on advertising until it is closed ([NwWeaveReturn.AtOnce]), for a lobby a device may open first.
+ * @param maxQueuedBytes how many bytes may wait to be sent to one peer. A send to a peer with more than that
+ *   waiting waits for room (default [NwLoom.DEFAULT_MAX_QUEUED_BYTES], 4 MiB).
+ * @param stallBound how long a peer may take none of what it is sent before the seam drops it, and then refuses
+ *   it for a while (default [NwLoom.DEFAULT_STALL_BOUND], 10s): see *A peer that stops reading* in [NwLoom].
  */
 public fun appleNwLoom(
     serviceType: String,
@@ -61,6 +65,8 @@ public fun appleNwLoom(
     weaveTimeout: Duration = NwLoom.DEFAULT_WEAVE_TIMEOUT,
     wovenPathGrace: Duration = NwLoom.DEFAULT_WOVEN_PATH_GRACE,
     weaveReturns: NwWeaveReturn = NwWeaveReturn.OnFirstPeer,
+    maxQueuedBytes: Int = NwLoom.DEFAULT_MAX_QUEUED_BYTES,
+    stallBound: Duration = NwLoom.DEFAULT_STALL_BOUND,
 ): NwLoom = NwLoom(
     // RealNwApi takes the TXT record's id from the name the loom advertises, which is the id the session
     // presents (ADR-005), so the two agree by construction, a chosen id included (Option A #1502, #3954).
@@ -71,6 +77,8 @@ public fun appleNwLoom(
     weaveTimeout = weaveTimeout,
     wovenPathGrace = wovenPathGrace,
     weaveReturns = weaveReturns,
+    maxQueuedBytes = maxQueuedBytes,
+    stallBound = stallBound,
 )
 
 /**

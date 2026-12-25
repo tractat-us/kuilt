@@ -1,0 +1,67 @@
+@file:OptIn(us.tractat.kuilt.identity.test.TestOnlyKeyScheme::class)
+
+package us.tractat.kuilt.nw
+
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.filterIsInstance
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.runTest
+import us.tractat.kuilt.core.InMemoryTag
+import us.tractat.kuilt.core.Pattern
+import us.tractat.kuilt.identity.RevocationList
+import us.tractat.kuilt.identity.test.fakeKeyStore
+import us.tractat.kuilt.identity.test.fakePersonaCache
+import us.tractat.kuilt.session.ActAs
+import us.tractat.kuilt.session.LeaveReason
+import us.tractat.kuilt.session.MembershipEvent
+import us.tractat.kuilt.session.SeamRoomFactory
+import us.tractat.kuilt.session.admit.AdmissionPolicy
+import us.tractat.kuilt.session.admit.HostAdmission
+import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
+import kotlin.random.Random
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.time.Instant
+
+/**
+ * A room tells its host that it is leaving and then closes the seam. The seam's sends are queued (#4368), so the
+ * room has to flush in between, or the close loses the goodbye and the host sees a link that dropped.
+ */
+class NwRoomLeaveTest {
+
+    @OptIn(ExperimentalCoroutinesApi::class) // testScheduler.currentTime
+    @Test
+    fun aRoomThatLeavesIsSeenToLeaveRatherThanToDrop() =
+        runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+            val radio = FakeNwRadio()
+            val hosting = async {
+                rooms(radio, 0).host(
+                    Pattern("table"),
+                    admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), fakePersonaCache()),
+                )
+            }
+            val joining = async { rooms(radio, 1).join(InMemoryTag(sessionName = "table", peerKey = "dev-1")) }
+            val host = hosting.await()
+            val joiner = joining.await()
+            host.roster.first { it.size == 1 }
+            val left = async { host.events.filterIsInstance<MembershipEvent.Left>().first() }
+            testScheduler.runCurrent()
+
+            joiner.leave()
+
+            assertEquals(LeaveReason.Normal, left.await().reason)
+            host.leave()
+        }
+
+    private fun TestScope.rooms(radio: FakeNwRadio, i: Int): SeamRoomFactory = SeamRoomFactory(
+        NwLoom(FakeNwApi(radio, deviceId = "dev-$i", serviceName = "dev-$i"), serviceType = "_kuilt._tcp", random = Random(i.toLong())),
+        backgroundScope,
+        { Instant.fromEpochMilliseconds(testScheduler.currentTime) },
+        fakeKeyStore(i),
+        actAs = { ActAs.Device },
+        deviceId = { "device-$i" },
+    )
+}

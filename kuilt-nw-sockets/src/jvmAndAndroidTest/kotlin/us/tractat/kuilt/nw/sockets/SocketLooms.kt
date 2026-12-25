@@ -61,6 +61,8 @@ internal class SocketLooms : AutoCloseable {
             weaveTimeout = 60.seconds,
             wovenPathGrace = NwLoom.DEFAULT_WOVEN_PATH_GRACE,
             weaveReturns = NwWeaveReturn.OnFirstPeer,
+            maxQueuedBytes = NwLoom.DEFAULT_MAX_QUEUED_BYTES,
+            stallBound = NwLoom.DEFAULT_STALL_BOUND,
             ownedBinding = binding,
         ).also { looms += it }
     }
