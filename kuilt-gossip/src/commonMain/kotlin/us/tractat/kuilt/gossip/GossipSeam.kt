@@ -165,7 +165,7 @@ public class GossipSeam(
     private val newest: NewestPerAuthorRelay? =
         when (relay) {
             RelayPolicy.InOrder -> null
-            is RelayPolicy.NewestPerAuthor -> NewestPerAuthorRelay(relay)
+            is RelayPolicy.NewestPerAuthor -> NewestPerAuthorRelay(relay, tick = reorderGrace / 2)
         }
 
     // Publish the child job atomically with respect to close: a concurrent start
@@ -334,7 +334,7 @@ public class GossipSeam(
                         is InboundEvent.Sweep -> {
                             dedupNowMs += (reorderGrace / 2).inWholeMilliseconds
                             deliver(dedup.releaseExpired(dedupNowMs, reorderGrace.inWholeMilliseconds))
-                            newest?.advanceTo(dedupNowMs.milliseconds, tick = reorderGrace / 2)
+                            newest?.advanceTo(dedupNowMs.milliseconds)
                         }
                         is InboundEvent.BaseCompleted -> Unit
                     }

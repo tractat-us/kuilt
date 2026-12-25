@@ -20,8 +20,13 @@ private val logger = KotlinLogging.logger("us.tractat.kuilt.gossip.NewestPerAuth
  *
  * [offer] is the inbound loop's side and never waits. [run] is the worker's, and the only caller of
  * the app's `verify`. [admitOwn] is called by whoever broadcasts.
+ *
+ * @param tick how often [advanceTo] is called.
  */
-internal class NewestPerAuthorRelay(private val policy: RelayPolicy.NewestPerAuthor) {
+internal class NewestPerAuthorRelay(
+    private val policy: RelayPolicy.NewestPerAuthor,
+    tick: Duration,
+) {
     /** A payload that passed `read`, waiting for its check. [arrived] is the frame it came in. */
     class Pending(
         val entry: RelayEntry,
@@ -30,7 +35,7 @@ internal class NewestPerAuthorRelay(private val policy: RelayPolicy.NewestPerAut
         val arrived: Swatch,
     )
 
-    private val counters = AuthorCounters(policy.maxAuthors, policy.forgetAfter)
+    private val counters = AuthorCounters(policy.maxAuthors, policy.forgetAfter, tick)
     private val waiting = LinkQueues()
     private val wake = Channel<Unit>(Channel.CONFLATED)
 
@@ -83,10 +88,7 @@ internal class NewestPerAuthorRelay(private val policy: RelayPolicy.NewestPerAut
     }
 
     /** Forgets the authors whose time is up, [now] being time since the start as last counted. */
-    fun advanceTo(
-        now: Duration,
-        tick: Duration,
-    ): Unit = counters.advanceTo(now, tick)
+    fun advanceTo(now: Duration): Unit = counters.advanceTo(now)
 
     /** [block]'s answer, or `null` if it threw: a frame must not be able to stop the relay. */
     private suspend fun <T : Any> refusingThrows(
@@ -110,6 +112,7 @@ internal class NewestPerAuthorRelay(private val policy: RelayPolicy.NewestPerAut
 private class AuthorCounters(
     private val maxAuthors: Int,
     private val forgetAfter: Duration,
+    private val tick: Duration,
 ) {
     private class Highest(
         val counter: Long,
@@ -120,7 +123,7 @@ private class AuthorCounters(
     private val highest = mutableMapOf<RelayAuthor, Highest>()
 
     // The latest this moment can be. Time is counted in ticks, so it is up to one tick past the last.
-    private var nowAtMost = Duration.ZERO
+    private var nowAtMost = tick
 
     val size: Int get() = lock.withLock { highest.size }
 
@@ -143,10 +146,7 @@ private class AuthorCounters(
         return entry.counter > known.counter
     }
 
-    fun advanceTo(
-        now: Duration,
-        tick: Duration,
-    ) {
+    fun advanceTo(now: Duration) {
         lock.withLock {
             nowAtMost = now + tick
             highest.entries.removeAll { now - it.value.roseBy >= forgetAfter }

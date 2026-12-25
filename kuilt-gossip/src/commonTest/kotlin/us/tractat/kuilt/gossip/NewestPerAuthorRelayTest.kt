@@ -479,6 +479,46 @@ class NewestPerAuthorRelayTest {
             )
         }
 
+    /**
+     * Time is counted in one-second ticks, and these two rise just before one: the first of all, and a
+     * later one. Counted from the tick before, each would be forgotten almost a second too soon.
+     */
+    @Test
+    fun aCounterIsNeverForgottenEarly() =
+        relayTest {
+            for (roseAt in listOf(950.milliseconds, 5950.milliseconds)) {
+                val rig = rig(check = Check(forgetAfter = 10.seconds))
+                advanceTimeBy(roseAt)
+                rig.deliver(a, entry(1, 1))
+                advanceTimeBy(9900.milliseconds)
+                rig.deliver(a, entry(1, 1))
+                runCurrent()
+                val justBefore = rig.delivered().size
+                advanceTimeBy(3.seconds)
+                rig.deliver(a, entry(1, 1))
+                runCurrent()
+                assertAll(
+                    { assertEquals(1, justBefore, "still remembered after 9.9 s, having risen at $roseAt") },
+                    { assertEquals(2, rig.delivered().size, "control: forgotten by 12.9 s") },
+                )
+            }
+        }
+
+    /** Repeats are dropped before the queue, so they can't push out an entry that is waiting there. */
+    @Test
+    fun repeatsTakeNoPlaceInTheQueue() =
+        relayTest {
+            val rig = rig(check = Check { delay(1.seconds) })
+            rig.deliver(a, entry(1, 1))
+            advanceTimeBy(2.seconds)
+            rig.deliver(b, entry(2, 1))
+            runCurrent()
+            rig.deliver(a, entry(3, 1))
+            repeat(100) { rig.deliver(a, entry(1, 1)) }
+            advanceTimeBy(10.seconds)
+            assertEquals(listOf("1:1", "2:1", "3:1"), rig.delivered())
+        }
+
     @Test
     fun aDepartedLinksLastWordIsHeardAndSuchLinksStayBounded() =
         relayTest {
