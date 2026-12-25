@@ -366,8 +366,9 @@ Known gaps:
   the proof proves. The published list beside it is signed by its person in the same way, and rides
   unsigned too: a path that rewrites the person's frames can strip it or swap in an older signed one,
   so the host misses the newest revocations from that join. It loses none it already heard.
-  Any revocation heard before the host holds the person is lost as well: when the person's own device is
-  refused or never finishes joining, or the app ignores `NotCached` from `PersonaCache.hear`.
+  A list heard before the host holds the person is kept only while the host decides about an agent of
+  theirs in that room, and only from the person's own device (#4458). Heard earlier, carried by someone
+  else, or handed to `PersonaCache.hear` by an app that ignores `NotCached`, it is lost.
 - The rule that a pass given on a delegation is good only beside a matching one (`Grant.basis`, #4261)
   is not modelled, since passes are opaque here. `RoomDelegationTest` covers it.
 - An endorsement by a stolen trusted device is the graph rules' problem, and out of scope here.

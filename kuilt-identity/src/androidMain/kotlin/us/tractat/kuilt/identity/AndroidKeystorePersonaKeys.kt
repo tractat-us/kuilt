@@ -58,7 +58,7 @@ private val logger = KotlinLogging.logger("us.tractat.kuilt.identity.AndroidKeys
  *
  * **A Keystore key with no head file is deleted only when its marker is there.** A crash while a key is
  * made or forgotten leaves such a key, and so does a head file that was lost. The files alone cannot
- * tell the two apart, and a persona key cannot be made again, so [mark] writes the marker, durably,
+ * tell the two apart, and a persona key cannot be made again, so [writeMarker] writes the marker, durably,
  * before the first step that could leave a key headless, and [unmark] deletes it after the last. Losing
  * files can only lose the marker too, and then the key is kept, however many launches follow, for the
  * files to come back to. The first [personaKeyHandles] call on each store acts on the markers a crash
@@ -134,6 +134,8 @@ internal class AndroidKeystorePersonaKeys(
     private val swept = AtomicBoolean(false)
 
     /**
+     * @throws IllegalStateException when the Keystore makes no key that reads back, or the head file cannot be
+     *   written, with no key kept.
      * @throws PersonaKeyStoreUnavailableException when the lock file or the marker cannot be written, with
      *   no key made.
      */
@@ -339,14 +341,14 @@ internal class AndroidKeystorePersonaKeys(
      * keys, whether or not there was a head file, and last the marker. A forget that stops after the commit
      * keeps its marker, so the next store's first listing finishes it, as forgetting the handle again does.
      *
-     * @throws IllegalStateException when the head file or a temporary file cannot be deleted, with the
-     *   [IOException] as its cause, no marker left, and the key as it was; or when the Keystore refuses to
-     *   delete a key, and the handle already names nothing.
-     * @throws PersonaKeyStoreUnavailableException when the lock file or the marker cannot be written, with
-     *   nothing deleted.
+     * @throws IllegalStateException when the marker cannot be written, or the head file or a temporary file
+     *   cannot be deleted, with the [IOException] as its cause, no marker left, and the key as it was; or when
+     *   the Keystore refuses to delete a key, and the handle already names nothing.
+     * @throws PersonaKeyStoreUnavailableException when the lock file cannot be opened or locked, or the
+     *   directory cannot be listed or searched, with nothing deleted.
      */
     override suspend fun forgetPersonaKey(handle: PersonaKeyHandle): Unit = exclusively(handle) {
-        mark(handle)
+        markForForget(handle)
         var committed = false
         try {
             deleteLeftovers(handle)
@@ -367,7 +369,7 @@ internal class AndroidKeystorePersonaKeys(
      * deletes both keys again and throws.
      */
     private suspend fun make(handle: PersonaKeyHandle): PersonaDeviceKey {
-        mark(handle)
+        mark("persona key $handle", markerFile(directory, handle))
         var kept = false
         try {
             keystore("make persona key $handle") {
@@ -554,26 +556,40 @@ internal class AndroidKeystorePersonaKeys(
     private fun mutexOf(lock: File): Mutex = LOCK_MUTEXES.computeIfAbsent("$realDirectory/${lock.name}") { Mutex() }
 
     /**
-     * Writes [handle]'s marker and forces it and the directory, under its lock, before a step that could
-     * leave its Keystore keys with no head file. A directory force that fails is logged, as [settle]'s are:
-     * a power cut could then lose the marker, which keeps a key rather than costing one.
+     * Writes [marker], the marker of a key about to be made, [what], under its lock.
      *
      * @throws PersonaKeyStoreUnavailableException when it cannot be written: storage that takes no new file
-     *   fails every handle alike.
+     *   makes no key at all.
      */
-    private suspend fun mark(handle: PersonaKeyHandle) = mark("persona key $handle", markerFile(directory, handle))
+    private suspend fun mark(what: String, marker: File) = writeMarker(marker) { e ->
+        PersonaKeyStoreUnavailableException("kuilt-identity: the marker of $what cannot be written (${e::class.simpleName}); nothing was made", e)
+    }
 
-    /** [mark], for the marker [marker] of [what]. */
-    private suspend fun mark(what: String, marker: File) {
+    /**
+     * Writes the marker of [handle], about to be forgotten, under its lock.
+     *
+     * @throws IllegalStateException when it cannot be written, as for any other step of a forget that fails:
+     *   the other keys still read, and [PersonaStore.open], which finishes unfinished forgets, must open them.
+     * @throws PersonaKeyStoreUnavailableException when the directory cannot be searched or is not there.
+     */
+    private suspend fun markForForget(handle: PersonaKeyHandle) = writeMarker(markerFile(directory, handle)) { e ->
+        keyDirectory.requireSearchable(e)
+        IllegalStateException("kuilt-identity: the marker of persona key $handle cannot be written (${e::class.simpleName}); nothing was deleted", e)
+    }
+
+    /**
+     * Writes [marker] and forces it and the directory, before a step that could leave Keystore keys with no
+     * head file; throws what [failure] makes of the [IOException] when it cannot. A directory force that fails
+     * is logged, as [settle]'s are: a power cut could then lose the marker, which keeps a key rather than
+     * costing one.
+     */
+    private suspend fun writeMarker(marker: File, failure: (IOException) -> RuntimeException) {
         try {
             beforeMarker()
             FileChannel.open(marker.toPath(), setOf(CREATE, WRITE), OWNER_ONLY).use { it.force(true) }
         } catch (e: IOException) {
             currentCoroutineContext().ensureActive()
-            throw PersonaKeyStoreUnavailableException(
-                "kuilt-identity: the marker of $what cannot be written (${e::class.simpleName}); nothing was made or deleted",
-                e,
-            )
+            throw failure(e)
         }
         settle()
     }

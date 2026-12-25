@@ -209,6 +209,9 @@ fun moduleDescription(module: String): String = when (module) {
     "kuilt-gossip" ->
         "Relay overlay for a kuilt Seam: a broadcast reaches devices with no direct link, and " +
             "can flood to a few neighbours each so large sessions scale."
+    "kuilt-presence" ->
+        "Who is nearby right now, over a kuilt Seam: signed heartbeats that devices pass on, and a row " +
+            "that goes within seconds of its device leaving."
     "kuilt-heddle" ->
         "Fair-share scheduling of one pooled resource across peers with no central referee, " +
             "and it keeps working while the network is partitioned."

@@ -54,6 +54,7 @@ full rows — what each module holds and depends on — are in [`docs/modules.md
 | `:kuilt-heddle` | all | Fair-share scheduling across peers over a replicated, partition-tolerant ledger. |
 | `:kuilt-liveness` | all | Peer-liveness detection over a `Seam` (`HeartbeatPartitionDetector`). |
 | `:kuilt-session` | all | Membership-aware `Room` over a `Loom` (`SeamRoom`): admission, roster, return. |
+| `:kuilt-presence` | all | Who is nearby right now: `LeasedPresence`, signed heartbeats relayed between devices. |
 | `:kuilt-stream` | all | Byte stream → framed message link (`framed()`), for stream fabrics. |
 
 **Fabrics & discovery**

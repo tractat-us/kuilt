@@ -814,6 +814,7 @@ kuilt-core         the contract + InMemoryLoom + MuxSeam + NamedMux + CompositeL
   │     └── kuilt-cluster  server-cluster facade (ServerCluster / ClusterClient / VoterMesh)  → kuilt-raft + kuilt-session + kuilt-websocket (JVM/Android)
   ├── kuilt-session     membership/room layer (admit, roster, roles, resume)  → kuilt-core + kuilt-liveness + kuilt-quilter + kuilt-identity
   ├── kuilt-gossip      partial-mesh broadcast overlay (GossipSeam)  → kuilt-core + kuilt-liveness
+  │     └── kuilt-presence  who is nearby now, by signed heartbeats (LeasedPresence)  → kuilt-gossip + kuilt-identity
   ├── kuilt-stream      length-prefix framing: a byte stream becomes a Connection  → kuilt-core
   │     └── kuilt-tcp   raw TCP fabric (JVM/Android)            → kuilt-stream
   ├── kuilt-websocket   Ktor WebSocket fabric (Far)            → kuilt-core
