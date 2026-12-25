@@ -54,7 +54,7 @@ import kotlin.time.Duration.Companion.seconds
  * [AndroidKeystoreDeviceKeyStore]'s persona keys: what only this store has, beyond the persona half of
  * the conformance suite that [AndroidKeystoreDeviceKeyStoreConformanceTest] runs over [Rig.fixture]. Two
  * Keystore keys per handle, self-tested on read, a head file whose rename is the commit, and a sweep of
- * the Keystore keys a crash left with no head file.
+ * the Keystore keys a crash left unfinished ([AndroidKeystoreUnfinishedPersonaKeyTest] has every step).
  *
  * [Rig.fixture]'s hooks:
  * - **reopen:** a new store over the same fake Keystore, alias and directory, as a new launch;
@@ -74,17 +74,18 @@ import kotlin.time.Duration.Companion.seconds
 @Config(sdk = [35], manifest = Config.NONE)
 class AndroidKeystorePersonaKeyStoreTest {
     /**
-     * The first listing on a store deletes the Keystore keys of a handle that has no head file, as a
-     * crash between making the keys and committing the head leaves them, and keeps every key a head
+     * The first listing on a store deletes the Keystore keys of a handle that has its marker and no head
+     * file, as a crash between making the keys and committing the head leaves them, and keeps every key a head
      * file names. A second store's first listing finds nothing more to sweep.
      */
     @Test
-    fun theFirstListingSweepsKeysNoHeadFileNames(): TestResult = runTest(timeout = TEST_WEDGE_BACKSTOP) {
+    fun theFirstListingSweepsKeysACrashLeftHalfMade(): TestResult = runTest(timeout = TEST_WEDGE_BACKSTOP) {
         val rig = Rig()
         val kept = rig.open().newPersonaKey()
         val orphan = PersonaKeyHandle("ab".repeat(16))
         rig.keystore.generate(rig.signingAlias(orphan))
         rig.keystore.generateSealing(rig.sealingAlias(orphan))
+        check(rig.markerFile(orphan).createNewFile()) { "rig: a marker was already there" }
         val plantedBefore = rig.keystore.holds(rig.signingAlias(orphan)) && rig.keystore.holds(rig.sealingAlias(orphan))
         val headlessBefore = !rig.headFile(orphan).exists()
 
@@ -105,20 +106,20 @@ class AndroidKeystorePersonaKeyStoreTest {
     }
 
     /**
-     * A sweep that listed a key while it was being made does not delete it once its maker commits the
+     * A sweep that found a key while it was being made does not delete it once its maker commits the
      * head. One store makes a key and parks just before its head file is renamed into place, holding the
      * handle's lock, with both Keystore keys made and no head file. A second store's first listing then
-     * lists the Keystore's aliases, finds that handle with no head file, and waits on the handle's lock.
+     * finds that handle's marker and no head file, and waits on the handle's lock.
      * Released, the maker commits the head, and the sweep's re-check under the lock finds it.
      *
-     * Real threads, because the maker parks a thread inside the lock. The rig's two witnesses: there was
-     * no head file at all when the sweep listed, and the sweeping thread then went to wait.
+     * Real threads, because the maker parks a thread inside the lock. The rig's two witnesses: a marker and
+     * no head file at all while the sweep waited, and its `runBlocking` parked with nothing left to run,
+     * which only the handle's lock can cause there.
      */
     @Test
-    fun aSweepNeverDeletesAKeyItListedWhileItWasBeingMade() {
+    fun aSweepNeverDeletesAKeyItFoundWhileItWasBeingMade() {
         val parked = CountDownLatch(1)
         val release = CountDownLatch(1)
-        val listed = CountDownLatch(1)
         val armed = AtomicBoolean(true)
         val rig = Rig(beforeHeadRename = {
             if (armed.getAndSet(false)) {
@@ -126,7 +127,6 @@ class AndroidKeystorePersonaKeyStoreTest {
                 check(release.await(REAL_TIME_BOUND.inWholeSeconds, TimeUnit.SECONDS)) { "rig: never released" }
             }
         })
-        val headsWhenListed = AtomicReference<List<String>?>(null)
         val made = AtomicReference<PersonaDeviceKey?>(null)
         val sweptListing = AtomicReference<List<PersonaKeyHandle>?>(null)
         val failures = ConcurrentLinkedQueue<Throwable>()
@@ -139,10 +139,6 @@ class AndroidKeystorePersonaKeyStoreTest {
             }
         }
         check(parked.await(REAL_TIME_BOUND.inWholeSeconds, TimeUnit.SECONDS)) { "rig: the maker never reached the rename" }
-        rig.keystore.onAliases = {
-            headsWhenListed.compareAndSet(null, rig.directory.list().orEmpty().filter { it.endsWith(AndroidKeystorePersonaKeys.SUFFIX) })
-            listed.countDown()
-        }
         val sweeper = thread(name = "sweeper") {
             try {
                 runBlocking { sweptListing.set(rig.open().personaKeyHandles()) }
@@ -150,20 +146,20 @@ class AndroidKeystorePersonaKeyStoreTest {
                 failures += e
             }
         }
-        check(listed.await(REAL_TIME_BOUND.inWholeSeconds, TimeUnit.SECONDS)) { "rig: the sweep never listed the Keystore" }
         val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(REAL_TIME_BOUND.inWholeSeconds)
-        while (sweeper.state != Thread.State.WAITING && sweeper.state != Thread.State.TIMED_WAITING && sweeper.isAlive) {
+        while (sweeper.isAlive && !suspendedInRunBlocking(sweeper)) {
             check(System.nanoTime() < deadline) { "rig: the sweeper never waited" }
             Thread.sleep(1)
         }
         val sweeperWaited = sweeper.isAlive
+        val whileWaiting = rig.directory.list().orEmpty().map { it.substringAfterLast('.') }.toSet()
         release.countDown()
         maker.join(TimeUnit.SECONDS.toMillis(REAL_TIME_BOUND.inWholeSeconds))
         sweeper.join(TimeUnit.SECONDS.toMillis(REAL_TIME_BOUND.inWholeSeconds))
         val key = assertNotNull(made.get(), "the maker made a key: $failures")
 
         assertAll(
-            { assertEquals(emptyList(), headsWhenListed.get(), "precondition: no head file existed when the sweep listed") },
+            { assertTrue("unfinished" in whileWaiting && "head" !in whileWaiting, "precondition: a marker and no head file: $whileWaiting") },
             { assertTrue(sweeperWaited, "precondition: the sweep waited on the handle's lock") },
             { assertEquals(emptyList(), failures.toList(), "neither thread failed") },
             { assertEquals(listOf(key.handle), sweptListing.get(), "the sweeping store lists the new key") },
@@ -524,11 +520,17 @@ class AndroidKeystorePersonaKeyStoreTest {
 
     // ── Helpers ──────────────────────────────────────────────────────────────
 
+    /** Whether [thread] is parked in `runBlocking` with its coroutine suspended. */
+    private fun suspendedInRunBlocking(thread: Thread): Boolean =
+        (thread.state == Thread.State.WAITING || thread.state == Thread.State.TIMED_WAITING) &&
+            thread.stackTrace.any { it.className.endsWith("BlockingCoroutine") && it.methodName == "joinBlocking" }
+
     /** One store's world: a fake Keystore, an alias, a directory, and the store's test hooks. */
     internal class Rig(
         private val afterHeadRead: suspend () -> Unit = {},
         private val beforeHeadRename: () -> Unit = {},
         private val beforeDirectoryForce: () -> Unit = {},
+        private val beforeMarker: () -> Unit = {},
     ) {
         val keystore = FakeKeystore()
         val alias = "kuilt-identity-test-${UUID.randomUUID()}"
@@ -555,6 +557,7 @@ class AndroidKeystorePersonaKeyStoreTest {
                 }
                 beforeDirectoryForce()
             },
+            beforePersonaMarker = beforeMarker,
             afterPersonaHeadRead = afterHeadRead,
         )
 
@@ -565,6 +568,8 @@ class AndroidKeystorePersonaKeyStoreTest {
         fun headFile(handle: PersonaKeyHandle): File = AndroidKeystorePersonaKeys.headFile(directory, handle)
 
         fun lockFile(handle: PersonaKeyHandle): File = AndroidKeystorePersonaKeys.lockFile(directory, handle)
+
+        fun markerFile(handle: PersonaKeyHandle): File = AndroidKeystorePersonaKeys.markerFile(directory, handle)
 
         fun fixture(): PersonaKeyStoreFixture = object : PersonaKeyStoreFixture {
             override suspend fun newStore(): DeviceKeyStore = open()
@@ -708,13 +713,13 @@ object PersonaLockFileHolder {
 }
 
 /** What starts each line [PersonaLockFileHolder] prints for the test, so other stdout is ignored. */
-private const val PROTOCOL = "kuilt-persona-lock-holder:"
+internal const val PROTOCOL = "kuilt-persona-lock-holder:"
 
 /**
  * A persona-tagged layout carrying [seq] and [prev], in the header every persona statement opens with:
  * `u16 tag length ‖ tag ‖ version ‖ (u16 length ‖ field)…`. Its tag is one no real statement uses.
  */
-private fun layoutAt(seq: Long, prev: StatementHash?): ByteArray {
+internal fun layoutAt(seq: Long, prev: StatementHash?): ByteArray {
     val tag = "kuilt/persona-android-test"
     val fields = listOf(ByteArray(Long.SIZE_BYTES) { (seq ushr (8 * (Long.SIZE_BYTES - 1 - it))).toByte() }, prev?.bytes ?: ByteArray(0))
     val out = mutableListOf<Byte>()

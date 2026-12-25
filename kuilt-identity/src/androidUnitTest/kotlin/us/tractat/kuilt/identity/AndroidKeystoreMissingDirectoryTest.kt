@@ -20,7 +20,7 @@ import kotlin.test.assertTrue
 /**
  * What happens to a persona's Keystore keys when the files beside them go missing (#4461). The keys
  * cannot be made again, so files that come back must find them: every launch in between leaves them
- * alone. A key a crash left behind is still deleted.
+ * alone. [AndroidKeystoreUnfinishedPersonaKeyTest] has the keys that must go.
  *
  * Each launch is a [PersonaStore.open] over a new key store, as an app does it: it asks for every key
  * its personas name before it lists the handles, and the listing is what sweeps. The persona store's
@@ -85,42 +85,6 @@ class AndroidKeystoreMissingDirectoryTest {
         )
     }
 
-    /** A crash after the Keystore keys are made and before the head file is in place leaves an orphan. */
-    @Test
-    fun aKeyACrashLeftHalfMadeIsSwept(): TestResult = runTest(timeout = TEST_WEDGE_BACKSTOP) {
-        lateinit var rig: Rig
-        var crash: Crash? = null
-        rig = Rig(beforeHeadRename = { crash = rig.crash() })
-        val made = rig.open().newPersonaKey().handle
-        checkNotNull(crash).happened()
-
-        assertSwept(rig, made)
-    }
-
-    /** A crash after a forget deletes the head file and before it deletes the Keystore keys leaves one too. */
-    @Test
-    fun aKeyACrashLeftHalfForgottenIsSwept(): TestResult = runTest(timeout = TEST_WEDGE_BACKSTOP) {
-        lateinit var rig: Rig
-        var crash: Crash? = null
-        rig = Rig(beforeDirectoryForce = { crash = rig.crash() })
-        val made = rig.open().newPersonaKey().handle
-        rig.open().forgetPersonaKey(made)
-        checkNotNull(crash).happened()
-
-        assertSwept(rig, made)
-    }
-
-    private suspend fun assertSwept(rig: Rig, handle: PersonaKeyHandle) {
-        val orphaned = rig.holdsBoth(handle) && !rig.headFile(handle).exists()
-        val listed = rig.open().personaKeyHandles()
-        assertAll(
-            { assertTrue(orphaned, "precondition: both Keystore keys and no head file") },
-            { assertEquals(emptyList(), listed, "it names no persona") },
-            { assertFalse(rig.keystore.holds(rig.signingAlias(handle)), "its signing key is deleted") },
-            { assertFalse(rig.keystore.holds(rig.sealingAlias(handle)), "its sealing key is deleted") },
-        )
-    }
-
     /** Two personas and a device key; [lose] some files; [launches] of the app; the files back; one more. */
     private fun losing(launches: Int, lose: (File) -> Unit): TestResult = runTest(timeout = TEST_WEDGE_BACKSTOP) {
         val rig = Rig()
@@ -144,21 +108,6 @@ class AndroidKeystoreMissingDirectoryTest {
     }
 
     private fun Rig.holdsBoth(handle: PersonaKeyHandle) = keystore.holds(signingAlias(handle)) && keystore.holds(sealingAlias(handle))
-
-    /** The Keystore and the files as they are now, for a crash here to leave. */
-    private fun Rig.crash(): Crash {
-        val files = directory.contents()
-        val keys = keystore.snapshot()
-        return Crash {
-            directory.files().forEach { check(it.delete()) }
-            directory.putBack(files)
-            keys()
-        }
-    }
-
-    private fun interface Crash {
-        fun happened()
-    }
 
     private fun File.files(): List<File> = checkNotNull(listFiles()) { "rig: could not list $this" }.toList()
 
