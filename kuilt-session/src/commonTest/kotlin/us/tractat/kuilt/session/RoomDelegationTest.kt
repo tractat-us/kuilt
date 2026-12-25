@@ -682,6 +682,40 @@ class RoomDelegationTest {
         listOf(kept, stopped).forEach { it.host.room.leave() }
     }
 
+    // ── A list heard before the person is held ────────────────────────────────
+
+    /**
+     * Ada's own device shows a list that revokes the agent, and is refused, while the policy decides about
+     * the agent: the host held nobody then, so the list had nowhere to go (#4458). The control shows no list.
+     */
+    @Test
+    fun aListHeardWhileThePolicyDecidesCountsThoughItsPersonWasRefused() = runTest {
+        suspend fun TestScope.seated(revoked: Boolean): World {
+            val yes = CompletableDeferred<Unit>()
+            val w = world(refusing = { it.delegation == null && it.displayName == ada.value }) { if (it.delegation != null) yes.await() }
+            w.knock(agentPeer, w.agent, nonce = 1, delegation = w.delegate())
+            assertEquals(listOf<PersonaId?>(w.person.id), w.asked.map { it.delegation?.person }, "rig: the policy is deciding")
+            if (revoked) w.person.store.revokeAgent(w.person.id, w.agent.id, w.clock)
+            w.host.knock(ada, w.person, nonce = 2, shown = Shown(revocations = w.list()))
+            assertEquals(1, w.host.rejectsTo(ada).size, "rig: Ada's device was refused")
+            assertNull(w.personas.graph(w.person.id), "rig: and the host holds nobody")
+            w.asked.clear()
+            yes.complete(Unit)
+            testScheduler.runCurrent()
+            return w
+        }
+        val kept = seated(revoked = false)
+        val revoked = seated(revoked = true)
+        assertAll(
+            { assertEquals(kept.person.id, kept.host.member(agentPeer)?.actingFor, "control: a list that names nobody costs it nothing") },
+            { assertEquals(emptyList(), kept.asked, "control: and the policy is not asked again") },
+            { assertEquals(revoked.agent.id, revoked.host.member(agentPeer)?.persona) },
+            { assertNull(revoked.host.member(agentPeer)?.actingFor, "revoked before it was seated") },
+            { assertEquals(listOf<PersonaId?>(null), revoked.asked.map { it.delegation?.person }, "the policy is asked again, about the agent alone") },
+        )
+        listOf(kept, revoked).forEach { it.host.room.leave() }
+    }
+
     // ── The pin, and a host that fails ────────────────────────────────────────
 
     /** Anyone can make up a person and sign for it, so one the policy refuses never enters the host's cache. */
