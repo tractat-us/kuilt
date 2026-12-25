@@ -727,6 +727,9 @@ internal class RealNwApi(
      */
     internal fun liveConnectionCount(): Int = lock.withLock { connections.size }
 
+    /** Test-only: how many sends Network.framework has been given and has not yet taken or refused. */
+    internal fun sendsInFlight(): Int = 0
+
     /**
      * Test-only: register an INERT connection entry ([endpoint], `wasReady=false`) and return its id.
      * The `nw_connection` is created but **never started, never queued, and never receives** — it is a
