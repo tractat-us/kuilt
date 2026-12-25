@@ -1623,7 +1623,7 @@ internal class CompositeSeam(
          */
         fun relayingPlyRefused(id: PlyId): IllegalArgumentException = IllegalArgumentException(
             "ply $id relays broadcasts (Seam.relaysBroadcasts), and a composite reaches only the peers its plies' " +
-                "sendTo reaches. Put the relay above the composite: a GossipSeam over a CompositeLoom works.",
+                "sendTo reaches. Put the relay above the composite instead.",
         )
 
         private fun mintCompositeId(initial: List<InitialPly>): PeerId =

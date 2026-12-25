@@ -8,6 +8,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
 import us.tractat.kuilt.core.InMemoryLoom
+import us.tractat.kuilt.core.Seam
+import us.tractat.kuilt.core.Rendezvous
+import us.tractat.kuilt.core.Loom
 import us.tractat.kuilt.core.InMemoryTag
 import us.tractat.kuilt.core.Pattern
 import us.tractat.kuilt.identity.RevocationList
@@ -50,7 +53,7 @@ class RoomChannelTest {
     private var nextDevice = 0
 
     private fun loom() = InMemoryLoom()
-    private fun factory(loom: InMemoryLoom, scope: CoroutineScope) =
+    private fun factory(loom: Loom, scope: CoroutineScope) =
         SeamRoomFactory(loom, scope, clock = { kotlin.time.Instant.fromEpochMilliseconds(0L) }, deviceKeyStore = fakeKeyStore(nextDevice++), actAs = { ActAs.Device }, deviceId = { "test-device" })
 
     // ── Helper ─────────────────────────────────────────────────────────────────
@@ -66,6 +69,25 @@ class RoomChannelTest {
         host.roster.first { it.size == 1 }
         joiner.roster.first { it.isNotEmpty() }
         return host to joiner
+    }
+
+    @Test
+    fun `a channel says whether the room's fabric relays`() = runTest(UnconfinedTestDispatcher()) {
+        for (relays in listOf(true, false)) {
+            val loom = loom()
+            val fabric = object : Loom by loom {
+                override suspend fun weave(rendezvous: Rendezvous): Seam {
+                    val seam = loom.weave(rendezvous)
+                    return object : Seam by seam {
+                        override val relaysBroadcasts: Boolean get() = relays
+                    }
+                }
+            }
+            val host = factory(fabric, backgroundScope)
+                .host(Pattern("Alice"), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), fakePersonaCache()))
+            assertEquals(relays, host.channel("data").relaysBroadcasts)
+            host.leave()
+        }
     }
 
     // ── peers = admitted roster ────────────────────────────────────────────────

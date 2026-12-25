@@ -6,11 +6,20 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers // ALLOW-realDispatcher: real OS-thread concurrency stress harness — CompositeSeam's data races on `idMap`/`live`/`_plies`/the inbound gate only manifest under genuine cross-thread access.
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.take
+import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.joinAll
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.yield
+import us.tractat.kuilt.core.FlushOutcome
+import us.tractat.kuilt.core.PeerId
+import us.tractat.kuilt.core.Rendezvous
 import us.tractat.kuilt.core.InMemoryLoom
 import us.tractat.kuilt.core.InMemoryTag
 import us.tractat.kuilt.core.Loom
@@ -19,8 +28,11 @@ import us.tractat.kuilt.core.PlyId
 import us.tractat.kuilt.core.SeamState
 import us.tractat.kuilt.core.Seam
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertIs
+import kotlin.time.Duration
 import us.tractat.kuilt.test.runConcurrencyStress
+import java.util.concurrent.ConcurrentLinkedQueue
 
 /**
  * Thread-safety probe for [CompositeSeam] (#411).
@@ -122,6 +134,116 @@ class CompositeSeamConcurrencyTest {
             stage.at("iter=$iter host awaitTorn")
             awaitTorn(host)
             assertIs<SeamState.Torn>(host.state.value, "teardown did not produce a clean Torn state")
+        }
+    }
+
+    /**
+     * Calls that overlap on real threads take one order, and every link carries it (#4518). If a frame took its number
+     * and its places in the queues in two steps, two calls could swap on one link, and the peer would hear them swapped
+     * or skip one.
+     */
+    @Test
+    fun overlappingCallsGoOutInOneOrderOnEveryLink() = runConcurrencyStress { stage ->
+        repeat(200) { iter ->
+            val rig = RecordedPair()
+            stage.at("iter=$iter meet")
+            rig.open()
+            val calls = 8 * 25
+            coroutineScope {
+                val heard = async(Dispatchers.Default) { rig.joiner.incoming.take(calls).toList().map { it.toByteArray().toList() } }
+                stage.at("iter=$iter send")
+                val sent = (0 until 8).map { sender ->
+                    async(Dispatchers.Default) { repeat(25) { rig.host.broadcast(byteArrayOf(sender.toByte(), it.toByte())) } }
+                }
+                sent.awaitAll()
+                stage.at("iter=$iter flush")
+                assertEquals(FlushOutcome.Drained, rig.host.flush(Duration.INFINITE))
+                stage.at("iter=$iter hear")
+                val numbers = rig.plies.map { it.numbers.toList() }
+                assertEquals((0L until calls).toList(), numbers[0], "iter=$iter ply 0")
+                assertEquals((0L until calls).toList(), numbers[1], "iter=$iter ply 1")
+                assertEquals(calls, heard.await().toSet().size, "iter=$iter every frame once")
+            }
+            rig.close()
+        }
+    }
+
+    /** Callers cancelled at every stage of a send leave no frame stuck, no room lost and no link silent. */
+    @Test
+    fun cancelledCallsLeaveEveryQueueWhole() = runConcurrencyStress { stage ->
+        repeat(40) { iter ->
+            val rig = RecordedPair()
+            stage.at("iter=$iter meet")
+            rig.open()
+            stage.at("iter=$iter send and cancel")
+            coroutineScope {
+                val reading = launch(Dispatchers.Default) { rig.joiner.incoming.collect { } }
+                val senders = List(8) { sender ->
+                    launch(Dispatchers.Default) {
+                        repeat(25) { n ->
+                            // A quarter of the queue each, so some calls wait for room.
+                            val call = launch { rig.host.broadcast(ByteArray(PlyLink.MAX_QUEUED_BYTES / 4)) }
+                            repeat((sender + n) % 4) { yield() }
+                            call.cancelAndJoin()
+                        }
+                    }
+                }
+                senders.joinAll()
+                stage.at("iter=$iter last")
+                rig.host.broadcast(byteArrayOf(1))
+                stage.at("iter=$iter flush")
+                assertEquals(FlushOutcome.Drained, rig.host.flush(Duration.INFINITE))
+                reading.cancel()
+            }
+            for (ply in rig.plies) {
+                val numbers = ply.numbers.toList()
+                assertEquals(numbers.sorted().distinct(), numbers, "iter=$iter in order, and none twice")
+                assertEquals(1, ply.lastSize, "iter=$iter the last frame went out")
+            }
+            rig.close()
+        }
+    }
+
+    /** Two composites on two plies, and the number of every data frame the host's plies took. */
+    private class RecordedPair {
+        val plies = List(2) { RecordingPly() }
+        lateinit var host: Seam
+        lateinit var joiner: Seam
+
+        suspend fun open() {
+            host = CompositeLoom(plies.mapIndexed { i, ply -> PlyId("ply-$i") to ply }, Dispatchers.Default).host(Pattern("host"))
+            joiner = CompositeLoom(plies.mapIndexed { i, ply -> PlyId("ply-$i") to ply.fabric }, Dispatchers.Default)
+                .join(InMemoryTag("join"))
+            host.peers.first { it.size == 2 }
+            // Both plies must list the joiner before the first frame, or one of them rightly misses it.
+            plies.forEach { ply -> ply.woven.peers.first { it.size == 2 } }
+        }
+
+        suspend fun close() {
+            host.close()
+            joiner.close()
+        }
+    }
+
+    private class RecordingPly(val fabric: InMemoryLoom = InMemoryLoom()) : Loom by fabric {
+        val numbers = ConcurrentLinkedQueue<Long>()
+
+        @Volatile
+        var lastSize = 0
+        lateinit var woven: Seam
+
+        override suspend fun weave(rendezvous: Rendezvous): Seam {
+            woven = fabric.weave(rendezvous)
+            return object : Seam by woven {
+                override suspend fun sendTo(peer: PeerId, payload: ByteArray) {
+                    yield()
+                    (PlyFrame.decode(payload) as? PlyFrame.Data)?.let {
+                        numbers += it.originSeq
+                        lastSize = it.payload.size
+                    }
+                    woven.sendTo(peer, payload)
+                }
+            }
         }
     }
 
