@@ -63,11 +63,14 @@ private class SuspendingSendSeam(
         private set
 
     /** The delta sequence numbers the seam has actually been handed, in order. */
-    val handedSeqs: List<Long>
+    val handedSeqs: List<Long> get() = handed.map { it.seq }
+
+    /** The deltas the seam has actually been handed, in order. */
+    val handed: List<QuiltMessage.Delta<GCounter>>
         get() = delegate.broadcasts.map { frame ->
             val message = Cbor.decodeFromByteArray(messageSerializer(), frame)
             assertTrue(message is QuiltMessage.Delta<GCounter>, "a GCounter broadcasts only deltas, got $message")
-            message.seq
+            message
         }
 
     override suspend fun broadcast(payload: ByteArray) {
@@ -383,13 +386,15 @@ class QuilterDrainAndCloseTest {
 
         repeat(writes) { quilter.write() }
         runCurrent()
-        assertEquals(writes, quilter.writeSendsForTest.size, "precondition: every send is in flight and visible")
+        assertTrue(quilter.writeSendsForTest.isNotEmpty(), "precondition: sends are in flight and visible")
+        assertTrue(quilter.heldForTest.isNotEmpty(), "precondition: and the rest of the writes are held")
 
         gates.forEach { it.complete(Unit) }
         runCurrent()
 
         assertAll(
-            { assertEquals(writes, seam.handedSeqs.size, "every send finished") },
+            { assertEquals(writes.toLong(), seam.handed.maxOf { it.delta.value }, "every write was sent") },
+            { assertEquals(emptyList(), quilter.heldForTest, "none is still held") },
             { assertEquals(emptyList(), quilter.writeSendsForTest, "and none of them is still tracked") },
         )
     }
