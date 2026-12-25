@@ -37,6 +37,9 @@ internal class StatementHost(run: Int = 1, key: Int = 1, private val roomId: Str
     private val key = fakeDeviceKey(key)
     private val run = HostRun(ByteArray(HostRun.SIZE) { run.toByte() })
 
+    /** The watcher answered this host's challenge for its latest `Hello`. */
+    fun challenged(judge: HostStatementJudge) = judge.answered(roomId, key.id)
+
     fun id(admission: Long) = AdmissionId(run, admission)
 
     suspend fun entry(admission: Long, peer: String): HostSaid.Entry = HostSaid.Entry.check(

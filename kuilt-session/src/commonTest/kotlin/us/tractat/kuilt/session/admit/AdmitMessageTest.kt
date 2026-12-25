@@ -115,26 +115,24 @@ class AdmitMessageTest {
     }
 
     /**
-     * #3215: the direct Welcome names the Hello it answers and the membership it admits. Both
-     * round-trip, `answers` by content, and the roster copy every other member receives — the same
-     * Welcome with neither — writes neither key.
+     * #3215: the direct Welcome names the Hello it answers. It round-trips by content, and the roster
+     * copy every other member receives — the same Welcome without it — writes no key for it.
      */
     @Test
-    fun `Welcome round-trips its answer and membership and the roster copy writes neither`() = runTest {
+    fun `Welcome round-trips its answer and the roster copy writes none`() = runTest {
         val nonce = ByteArray(AdmitMessage.Hello.JOINER_NONCE_SIZE) { it.toByte() }
         val welcome = AdmitMessage.Welcome(
             "peer-1", "Bob", "s-1", DidKey.parse(KEY_A), roomId = "room-9",
             returnKind = ReturnKind.Restored, answers = nonce,
         )
         val decoded = AdmitMessage.decode(AdmitMessage.encode(welcome))
-        val rosterCopy = AdmitMessage.encode(welcome.copy(returnKind = null, answers = null, membership = null)).decodeToString()
+        val rosterCopy = AdmitMessage.encode(welcome.copy(returnKind = null, answers = null)).decodeToString()
         assertAll(
             { assertEquals(welcome, decoded) },
             { assertNotEquals(welcome, welcome.copy(answers = ByteArray(nonce.size))) },
-            // Positive control for the two absences below: the keys ARE visible when written.
-            { assertTrue(AdmitMessage.encode(welcome).decodeToString().let { "answers" in it && "membership" in it }) },
+            // Positive control for the absence below: the key IS visible when written.
+            { assertTrue("answers" in AdmitMessage.encode(welcome).decodeToString()) },
             { assertFalse("answers" in rosterCopy, "the roster copy wrote answers") },
-            { assertFalse("membership" in rosterCopy, "the roster copy wrote membership") },
         )
     }
 
@@ -154,31 +152,31 @@ class AdmitMessageTest {
 
     /**
      * Decided 32 (#3695): a superseded refusal crosses the wire as itself, terminal, with the Hello it
-     * answers and the successor it names. The successor is part of its identity.
+     * answers and the host's signed notice of who has the seat (#4425). The notice is part of its identity.
      */
     @Test
-    fun `a superseded Reject round-trips its successor and is terminal`() {
+    fun `a superseded Reject round-trips its notice and is terminal`() {
         val nonce = ByteArray(AdmitMessage.Hello.JOINER_NONCE_SIZE) { 7 }
-        val reject = AdmitMessage.Reject.superseded("bob-2", nonce)
+        val reject = AdmitMessage.Reject.superseded(byteArrayOf(1, 2), nonce)
         val decoded = AdmitMessage.decode(AdmitMessage.encode(reject)) as AdmitMessage.Reject
         assertAll(
             { assertEquals(reject, decoded) },
-            { assertEquals("bob-2", decoded.supersededBy) },
+            { assertTrue(decoded.notice.contentEquals(byteArrayOf(1, 2))) },
             { assertTrue(decoded.answers.contentEquals(nonce)) },
             { assertEquals(RejectCode.Superseded, decoded.code) },
             { assertEquals("superseded", RejectCode.Superseded.id, "the wire id is fixed once shipped") },
             { assertEquals(RejectCode.Superseded, RejectCode.fromId("superseded")) },
             { assertFalse(decoded.code.retryable) },
-            { assertNotEquals(reject, reject.copy(supersededBy = "bob-3")) },
+            { assertNotEquals(reject, reject.copy(notice = byteArrayOf(1, 3))) },
         )
     }
 
     /**
-     * A successor and the superseded code go together, and a superseded refusal names its Hello: each
+     * A notice and the superseded code go together, and a superseded refusal names its Hello: each
      * half refused in the constructor, and so on decode, where a frame breaking one is dropped.
      */
     @Test
-    fun `a Reject's successor and its superseded code go together`() {
+    fun `a Reject's notice and its superseded code go together`() {
         val nonce = ByteArray(AdmitMessage.Hello.JOINER_NONCE_SIZE) { 7 }
         // The same frame as a valid one but for one code byte, so the decode arm differs only in that.
         val lookalike = AdmitMessage.encode(AdmitMessage.Reject("r", "xuperseded", nonce))
@@ -188,10 +186,10 @@ class AdmitMessageTest {
         assertAll(
             { assertTrue(codeAt > 0, "rig: the code is on the wire") },
             { assertNotNull(AdmitMessage.decode(lookalike), "rig: the lookalike decodes") },
-            { assertFailsWith<IllegalArgumentException>("no successor") { AdmitMessage.Reject("r", RejectCode.Superseded, nonce) } },
-            { assertFailsWith<IllegalArgumentException>("another code") { AdmitMessage.Reject("r", RejectCode.KeyConflict.id, nonce, supersededBy = "bob-2") } },
-            { assertFailsWith<IllegalArgumentException>("no Hello") { AdmitMessage.Reject("r", RejectCode.Superseded.id, answers = null, supersededBy = "bob-2") } },
-            { assertNull(AdmitMessage.decode(codeOnly), "a superseded code with no successor is dropped on decode") },
+            { assertFailsWith<IllegalArgumentException>("no notice") { AdmitMessage.Reject("r", RejectCode.Superseded, nonce) } },
+            { assertFailsWith<IllegalArgumentException>("another code") { AdmitMessage.Reject("r", RejectCode.KeyConflict.id, nonce, notice = byteArrayOf(1)) } },
+            { assertFailsWith<IllegalArgumentException>("no Hello") { AdmitMessage.Reject("r", RejectCode.Superseded.id, answers = null, notice = byteArrayOf(1)) } },
+            { assertNull(AdmitMessage.decode(codeOnly), "a superseded code with no notice is dropped on decode") },
         )
     }
 
@@ -204,7 +202,7 @@ class AdmitMessageTest {
         val pass = byteArrayOf(9, 8, 7, 6)
         val welcome = AdmitMessage.Welcome("peer-1", "Bob", "s-1", DidKey.parse(KEY_A), grant = pass)
         val renewal = AdmitMessage.GrantRenewal(pass)
-        val rosterCopy = AdmitMessage.encode(welcome.copy(membership = null, grant = null)).decodeToString()
+        val rosterCopy = AdmitMessage.encode(welcome.copy(grant = null)).decodeToString()
         assertAll(
             { assertEquals(welcome, AdmitMessage.decode(AdmitMessage.encode(welcome))) },
             { assertEquals(welcome, welcome.copy(grant = pass.copyOf())) },
@@ -298,94 +296,61 @@ class AdmitMessageTest {
     }
 
     /**
-     * #3215 retired the `Resume` and `ResumeAck` frames. A frame still tagged with either decodes to
-     * nothing, so an older peer's is dropped like any malformed frame. The frames are built from
-     * [LegacyAdmit], a surrogate carrying the retired serial names; its `Goodbye` encodes byte for
-     * byte as the real one does, which is what shows the surrogate writes the real frame shape.
+     * #3215 retired the `Resume` and `ResumeAck` frames, and protocol 20 the unsigned `Farewell`, `Paused`
+     * and `Unpaused` (#4425). A frame still tagged with one decodes to nothing, so an older peer's, or a
+     * forger's, is dropped like any malformed frame. So is a `Goodbye` with no statement in it, as every one
+     * was before. The frames are built from [LegacyAdmit], a surrogate carrying the retired serial names;
+     * its `Reject` encodes byte for byte as the real one does, which is what shows the surrogate writes the
+     * real frame shape.
      */
     @Test
-    fun `a frame tagged as a retired Resume or ResumeAck decodes to nothing`() {
+    fun `a frame tagged as a retired one decodes to nothing`() {
         fun legacy(message: LegacyAdmit): ByteArray = byteArrayOf(AdmitMessage.PREFIX_BYTE) + legacyCbor.encodeToByteArray(LegacyAdmit.serializer(), message)
+        val current = AdmitMessage.Reject("why", codeId = "x")
+        val retired = listOf(
+            LegacyAdmit.Resume("peer-1", "room-9", 5L), LegacyAdmit.ResumeAck, LegacyAdmit.Goodbye, LegacyAdmit.Farewell("peer-1"),
+            LegacyAdmit.Farewell("peer-1", supersededBy = "peer-2"), LegacyAdmit.Paused("peer-1", 5L), LegacyAdmit.Unpaused("peer-1"),
+        )
         assertAll(
-            { assertTrue(legacy(LegacyAdmit.Goodbye).contentEquals(AdmitMessage.encode(AdmitMessage.Goodbye)), "the surrogate writes the real shape") },
-            { assertEquals(AdmitMessage.Goodbye, AdmitMessage.decode(legacy(LegacyAdmit.Goodbye)), "and it decodes") },
-            { assertNull(AdmitMessage.decode(legacy(LegacyAdmit.Resume("peer-1", "room-9", 5L))), "a resume frame") },
-            { assertNull(AdmitMessage.decode(legacy(LegacyAdmit.ResumeAck)), "a resume-ack frame") },
+            { assertTrue(legacy(LegacyAdmit.Reject("why", "x")).contentEquals(AdmitMessage.encode(current)), "the surrogate writes the real shape") },
+            { assertEquals(emptyList(), retired.filter { AdmitMessage.decode(legacy(it)) != null }, "each decodes to nothing") },
         )
     }
 
+    /** Protocol 20's two signed frames (#4425) carry a statement, compared by content. */
     @Test
-    fun `Goodbye round-trips`() {
-        assertEquals(AdmitMessage.Goodbye, AdmitMessage.decode(AdmitMessage.encode(AdmitMessage.Goodbye)))
-    }
-
-    @Test
-    fun `Farewell round-trips`() {
-        val original = AdmitMessage.Farewell(peerId = "peer-7")
-        assertEquals(original, AdmitMessage.decode(AdmitMessage.encode(original)))
-    }
-
-    /**
-     * #1557 added [AdmitMessage.Farewell.expired] to distinguish a propagated reconnect-window
-     * expiry from a clean leave. It must be wire-safe in both directions: a clean-leave Farewell
-     * still encodes to the pre-#1557 bytes (defaults are not written), so an older peer decodes
-     * it unchanged; and an expiry Farewell round-trips.
-     */
-    @Test
-    fun `Farewell expired flag round-trips and leaves the clean-leave wire unchanged`() {
-        val expiry = AdmitMessage.Farewell(peerId = "peer-7", expired = true)
-        assertEquals(expiry, AdmitMessage.decode(AdmitMessage.encode(expiry)))
-
-        val cleanLeave = AdmitMessage.encode(AdmitMessage.Farewell(peerId = "peer-7"))
-        assertFalse(
-            cleanLeave.decodeToString().contains("expired"),
-            "a clean-leave Farewell must not write the defaulted field — the wire an older peer " +
-                "sees has to stay byte-identical",
-        )
-        assertEquals(AdmitMessage.Farewell("peer-7", expired = false), AdmitMessage.decode(cleanLeave))
+    fun `Notice and Goodbye round-trip a statement by content`() {
+        val wire = byteArrayOf(4, 5, 6)
+        listOf<Pair<AdmitMessage, (ByteArray) -> AdmitMessage>>(
+            AdmitMessage.Notice(wire) to { AdmitMessage.Notice(it) },
+            AdmitMessage.Goodbye(wire) to { AdmitMessage.Goodbye(it) },
+        ).forEach { (frame, of) ->
+            assertAll(
+                { assertEquals(frame, AdmitMessage.decode(AdmitMessage.encode(frame))) },
+                { assertEquals(frame.hashCode(), of(wire.copyOf()).hashCode()) },
+                { assertNotEquals(frame, of(byteArrayOf(4, 5, 7))) },
+                { assertTrue(AdmitMessage.encode(frame).contains(byteArrayOf(0x43) + wire), "the statement is a CBOR byte string") },
+            )
+        }
     }
 
     /**
-     * #3213 added [AdmitMessage.Farewell.supersededBy]: it round-trips, and a Farewell without it
-     * writes no such field, so every other Farewell keeps its bytes.
-     */
-    @Test
-    fun `Farewell supersededBy round-trips and is absent when unset`() {
-        val superseded = AdmitMessage.Farewell(peerId = "bob-1", supersededBy = "bob-2")
-        val plain = AdmitMessage.encode(AdmitMessage.Farewell(peerId = "bob-1"))
-        assertAll(
-            { assertEquals(superseded, AdmitMessage.decode(AdmitMessage.encode(superseded))) },
-            { assertFalse(plain.decodeToString().contains("supersededBy"), "an unset successor is not written") },
-            { assertEquals(AdmitMessage.Farewell("bob-1", supersededBy = null), AdmitMessage.decode(plain)) },
-        )
-    }
-
-    @Test
-    fun `Paused and Unpaused round-trip`() {
-        val paused = AdmitMessage.Paused(peerId = "peer-7", expiresAt = 1_234_567L)
-        val unpaused = AdmitMessage.Unpaused(peerId = "peer-7")
-        assertEquals(paused, AdmitMessage.decode(AdmitMessage.encode(paused)))
-        assertEquals(unpaused, AdmitMessage.decode(AdmitMessage.encode(unpaused)))
-    }
-
-    /**
-     * Forward compat for whole *variants*, not just fields (the claim #1557's additive
-     * [AdmitMessage.Paused] / [AdmitMessage.Unpaused] rely on): a frame naming a message type an
+     * Forward compat for whole *variants*, not just fields: a frame naming a message type an
      * older build has never heard of must be tolerated — [AdmitMessage.decode] returns null and
      * the receiver ignores it — never thrown out of the decode path.
      *
-     * Crafted from a real Farewell frame by overwriting its `"farewell"` discriminator with an
+     * Crafted from a real Notice frame by overwriting its `"notice"` discriminator with an
      * equal-length unknown name, so only the variant tag differs.
      */
     @Test
     fun `an unknown message variant decodes to null instead of throwing`() {
-        val frame = AdmitMessage.encode(AdmitMessage.Farewell(peerId = "peer-7"))
-        val discriminator = "farewell".encodeToByteArray()
+        val frame = AdmitMessage.encode(AdmitMessage.Notice(byteArrayOf(1)))
+        val discriminator = "notice".encodeToByteArray()
         val at = frame.indices.first { i ->
             i + discriminator.size <= frame.size &&
                 discriminator.indices.all { frame[i + it] == discriminator[it] }
         }
-        val unknown = frame.copyOf().also { "farewe11".encodeToByteArray().copyInto(it, at) }
+        val unknown = frame.copyOf().also { "n0tice".encodeToByteArray().copyInto(it, at) }
 
         assertNull(
             AdmitMessage.decode(unknown),
@@ -659,6 +624,22 @@ private sealed interface LegacyAdmit {
     @Serializable
     @SerialName("goodbye")
     data object Goodbye : LegacyAdmit
+
+    @Serializable
+    @SerialName("farewell")
+    data class Farewell(val peerId: String, val expired: Boolean = false, val supersededBy: String? = null) : LegacyAdmit
+
+    @Serializable
+    @SerialName("paused")
+    data class Paused(val peerId: String, val expiresAt: Long) : LegacyAdmit
+
+    @Serializable
+    @SerialName("unpaused")
+    data class Unpaused(val peerId: String) : LegacyAdmit
+
+    @Serializable
+    @SerialName("reject")
+    data class Reject(val reason: String, val code: String) : LegacyAdmit
 }
 
 /** The admit codec's settings, so the surrogate writes what the real encoder writes. */

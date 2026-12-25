@@ -2,6 +2,7 @@
 
 package us.tractat.kuilt.session
 
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -260,12 +261,16 @@ class PausedFanOutOrderConcurrencyTest {
             }
         }
 
+        /** The challenge each peer answered last, which its `Goodbye` answers to. */
+        private val answered = ConcurrentHashMap<PeerId, AdmitMessage.Challenge>()
+
         /** One admission exchange for [peer]: its Hello, the host's challenge, and the Proof answering it. */
         suspend fun exchange(peer: PeerId) {
             val (device, key) = credentialsOf(peer)
             val hello = currentHello(peer.value, sessionId = peer.value, key = key)
             inbound.send(Swatch(AdmitMessage.encode(hello), sender = peer))
             val challenge = challenges.getValue(peer).receive()
+            answered[peer] = challenge
             inbound.send(Swatch(AdmitMessage.encode(handProof(challenge, HOST, device)), sender = peer))
         }
 
@@ -340,7 +345,7 @@ class PausedFanOutOrderConcurrencyTest {
             // pause it again. Dropped before the Goodbye, so the room's watcher of the route set has
             // long seen the drop when the readmission's Hello opens a challenge it would forget.
             peers.value = setOf(HOST)
-            inbound.send(Swatch(AdmitMessage.encode(AdmitMessage.Goodbye), sender = MEMBER))
+            inbound.send(Swatch(AdmitMessage.encode(handGoodbye(answered.getValue(MEMBER), credentialsOf(MEMBER).first)), sender = MEMBER))
             stage.at("member's Farewell reaches the bystander", ::snapshot)
             bystanderFrames.first { frames -> frames.any { it.saysGone(MEMBER) } }
             val welcomesBefore = bystanderFrames.value.count { it.isWelcomeOf(MEMBER) }

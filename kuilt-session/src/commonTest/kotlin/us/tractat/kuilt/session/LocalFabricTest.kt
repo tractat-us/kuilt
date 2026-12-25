@@ -1,4 +1,4 @@
-@file:OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class, us.tractat.kuilt.identity.test.TestOnlyKeyScheme::class)
+@file:OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class, us.tractat.kuilt.identity.test.TestOnlyKeyScheme::class, us.tractat.kuilt.identity.IdentityInternalApi::class)
 
 package us.tractat.kuilt.session
 
@@ -38,6 +38,12 @@ import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.onEach
+import us.tractat.kuilt.core.Swatch
+import us.tractat.kuilt.identity.HostMemberNotice
+import us.tractat.kuilt.identity.HostRosterEntryV2
+import us.tractat.kuilt.identity.test.fakeDeviceKey
 
 /** The room's injected clock is fixed: these tests assert on transitions, never on elapsed time. */
 private val AT = Instant.fromEpochMilliseconds(1_000L)
@@ -428,7 +434,7 @@ class LocalFabricTest {
      * The tag is read from the **zero-lag projection**, correct with no dispatch in between.
      *
      * The ordering here is the entire test. The host's authoritative
-     * [us.tractat.kuilt.session.admit.AdmitMessage.Paused] is already queued on this room's link
+     * notice that a member is away is already queued on this room's link
      * when our own fabric dies, and there is deliberately **no** `runCurrent()` between the two —
      * so when the room's main loop emits [MembershipEvent.Partitioned], the capability collector
      * has not yet been dispatched for the new value. A level mirrored into a `MutableStateFlow` by
@@ -442,20 +448,21 @@ class LocalFabricTest {
         runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
             val loom = InMemoryLoom()
             // Detection an order of magnitude beyond this test's advancement budget: no detector can
-            // fire on its own, so the only Partitioned is the one the Paused frame drives, at the
+            // fire on its own, so the only Partitioned is the one the notice drives, at the
             // instant we choose.
             // One factory per device: every room here is its own device, with its own key.
             fun device(index: Int) = SeamRoomFactory(loom, backgroundScope, virtualClock(), fakeKeyStore(index), actAs = { ActAs.Device }, deviceId = { "device-$index" }, inertConfig)
 
-            // Adopting the host's seam keeps a handle on it, so the authoritative Paused can be sent
+            // Adopting the host's seam keeps a handle on it, so the authoritative notice can be sent
             // by hand rather than waiting for a detector inside an advanceTimeBy.
             val hostLink = loom.host(Pattern("Table"))
             device(0).adopt(hostLink, AdoptRole.Host(HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), fakePersonaCache())))
             val capability = MutableStateFlow(
                 TransportCapability(emptySet(), FabricAvailability.Available),
             )
+            val heard = mutableListOf<AdmitMessage.Welcome>()
             val self = device(1).adopt(
-                CapabilitySeam(loom.join(InMemoryTag("Table")), capability),
+                CapabilitySeam(loom.join(InMemoryTag("Table")), capability) { frame -> (AdmitMessage.decode(frame) as? AdmitMessage.Welcome)?.let(heard::add) },
                 AdoptRole.Joiner,
             )
             val other = device(2).join(InMemoryTag("Table"))
@@ -465,9 +472,15 @@ class LocalFabricTest {
             backgroundScope.launch { self.events.collect { seen += it } }
             runCurrent()
 
+            // Signed as this host would sign it: about the admission its entry for [other] names.
+            val entry = heard.firstNotNullOf { welcome -> welcome.rosterEntry?.let(HostRosterEntryV2::decode)?.takeIf { it.peerId == other.selfId.value } }
+            val away = AdmitMessage.Notice(
+                HostMemberNotice.sign(fakeDeviceKey(0), entry.roomId, entry.admission, entry.peerId, 1, HostMemberNotice.News.Paused(60_000L)).wire,
+            )
+
             hostLink.sendTo(
                 self.selfId,
-                AdmitMessage.encode(AdmitMessage.Paused(other.selfId.value, expiresAt = 60_000L)),
+                AdmitMessage.encode(away),
             )
             capability.value = TransportCapability(emptySet(), FabricAvailability.Unavailable("radio off"))
             runCurrent()
@@ -588,4 +601,7 @@ class LocalFabricTest {
 private class CapabilitySeam(
     delegate: Seam,
     override val capability: StateFlow<TransportCapability>,
-) : Seam by delegate
+    private val onFrame: (ByteArray) -> Unit = {},
+) : Seam by delegate {
+    override val incoming: Flow<Swatch> = delegate.incoming.onEach { onFrame(it.toByteArray()) }
+}

@@ -69,6 +69,10 @@ import kotlin.time.Duration
 import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
+import us.tractat.kuilt.identity.HostMemberNotice.News
+import us.tractat.kuilt.identity.LiveAdmission
+import us.tractat.kuilt.session.handAdmission
+import us.tractat.kuilt.session.handNotice
 
 /**
  * A joiner's reconnect says Hello again (#3159, Task 1.7), and acts only on an answer that names that
@@ -96,6 +100,7 @@ class ReHelloReconnectTest {
     private val bob = PeerId("bob")
     private val eve = PeerId("eve")
     private val carol = PeerId("carol")
+    private val dave = PeerId("dave")
     private val roomId = RoomId("room-1")
     private val hostDevice = fakeDeviceKey(0)
 
@@ -149,53 +154,39 @@ class ReHelloReconnectTest {
         }
 
         /**
-         * The host's Welcome naming [peer] to this joiner, never its membership, signed as a roster
-         * entry (#4123). An admission burst's names the Hello the burst [answers]; a roster fan-out
-         * copy names none.
+         * The host's Welcome naming [peer] to this joiner, admitted as [admission], signed as a roster entry
+         * (#4123): a burst's and a fan-out copy are the same frame (#4425).
          */
-        suspend fun rosterWelcome(peer: PeerId, answers: ByteArray? = null, signer: DeviceKey = hostDevice, room: RoomId = roomId) {
+        suspend fun rosterWelcome(peer: PeerId, admission: Long = ADMITTED_AS.getValue(peer), signer: DeviceKey = hostDevice, room: RoomId = roomId) {
             fromHost(
                 AdmitMessage.Welcome(
                     assignedPeerId = peer.value,
                     displayName = peer.value,
                     sessionId = "session-${peer.value}",
                     key = fakeDidKey(KEY_INDEX.getValue(peer)),
-                    answers = answers,
-                ).rosteredBy(signer, room.value),
+                ).rosteredBy(signer, room.value, admission),
             )
         }
 
         /**
-         * The self Welcome, a Welcome for each of [others], and the host intro: the shape of an
-         * admission burst answering [hello], naming [membership] and marked [returnKind].
+         * The self Welcome, listing each of [others], and then their entries: the shape of an admission burst
+         * answering [hello], giving Bob admission [admission] and marked [returnKind].
          */
-        suspend fun welcome(hello: AdmitMessage.Hello, membership: String, returnKind: ReturnKind? = null, others: List<PeerId> = emptyList()) {
-            selfWelcome(hello, membership, returnKind)
-            others.forEach { rosterWelcome(it, answers = hello.joinerNonce) }
-            hostIntro(answers = hello.joinerNonce)
+        suspend fun welcome(hello: AdmitMessage.Hello, admission: Long, returnKind: ReturnKind? = null, others: List<PeerId> = emptyList()) {
+            selfWelcome(hello, admission, returnKind, others)
+            others.forEach { rosterWelcome(it) }
         }
 
-        /** The host intro, which closes the admission burst answering the Hello whose nonce is [answers]. */
-        suspend fun hostIntro(answers: ByteArray?) {
-            fromHost(
-                AdmitMessage.Welcome(
-                    assignedPeerId = hostId.value,
-                    displayName = "Host",
-                    sessionId = hostId.value,
-                    key = hostDevice.id,
-                    answers = answers,
-                ),
-            )
-        }
-
-        /** The self Welcome alone, the head of an admission burst answering [hello]. */
+        /** The self Welcome alone, the head of an admission burst answering [hello]: it lists [others] as here. */
         suspend fun selfWelcome(
             hello: AdmitMessage.Hello,
-            membership: String,
+            admission: Long,
             returnKind: ReturnKind? = null,
+            others: List<PeerId> = emptyList(),
             signer: DeviceKey = hostDevice,
             room: RoomId = roomId,
         ) {
+            val here = others.map { ADMITTED_AS.getValue(it) }
             fromHost(
                 AdmitMessage.Welcome(
                     assignedPeerId = bob.value,
@@ -205,9 +196,17 @@ class ReHelloReconnectTest {
                     roomId = room.value,
                     returnKind = returnKind,
                     answers = hello.joinerNonce,
-                ).signedBy(signer, room.value, HOST_NONCE),
+                ).signedBy(
+                    signer, room.value, HOST_NONCE,
+                    admission = handAdmission(admission),
+                    admitted = (here + admission).max(),
+                    live = here.map { LiveAdmission(it, lastNotice = 0) },
+                ),
             )
         }
+
+        /** The host says [peer] left the room. */
+        suspend fun left(peer: PeerId) = fromHost(handNotice(hostDevice, roomId.value, peer, News.Left, admission = ADMITTED_AS.getValue(peer)))
 
         /** Advance [duration] in [TICK] steps, with the host pinging while the link is up. */
         suspend fun advance(duration: Duration) {
@@ -277,7 +276,7 @@ class ReHelloReconnectTest {
         return s
     }
 
-    /** A joiner room the scripted host has admitted under [FIRST_MEMBERSHIP], alongside [others]. */
+    /** A joiner room the scripted host has admitted under [FIRST_ADMISSION], alongside [others]. */
     private suspend fun TestScope.scripted(
         others: List<PeerId> = emptyList(),
         actAs: () -> ActAs = { ActAs.Device },
@@ -286,7 +285,7 @@ class ReHelloReconnectTest {
         val s = unadmitted(actAs, store)
         val first = s.broadcastHellos().single()
         s.challenge(first)
-        s.welcome(first, FIRST_MEMBERSHIP, others = others)
+        s.welcome(first, FIRST_ADMISSION, others = others)
         assertTrue(s.room.roster.value.any { it.id == hostId }, "rig: the joiner was admitted")
         assertTrue(others.all { o -> s.room.roster.value.any { it.id == o } }, "rig: the joiner holds every member its burst named")
         s.advance(TICK * 3)
@@ -324,12 +323,12 @@ class ReHelloReconnectTest {
         val restoreHello = assertNotNull(s.dropAndHeal(), "rig: the first reconnect says Hello again")
         s.challenge(restoreHello)
         val restoreSigned = s.lastProofIsSignedBy(deviceKey)
-        s.welcome(restoreHello, FIRST_MEMBERSHIP, ReturnKind.Restored)
+        s.welcome(restoreHello, FIRST_ADMISSION, ReturnKind.Restored)
         s.advance(TICK)
         val readmitHello = assertNotNull(s.dropAndHeal(), "rig: the second reconnect says Hello again")
         s.challenge(readmitHello)
         val readmitSigned = s.lastProofIsSignedBy(deviceKey)
-        s.welcome(readmitHello, SECOND_MEMBERSHIP)
+        s.welcome(readmitHello, SECOND_ADMISSION)
         s.advance(TICK)
         val since = s.log.since(mark)
         val personaSigned = s.lastProofIsSignedBy(persona.key.id)
@@ -354,7 +353,7 @@ class ReHelloReconnectTest {
         val mark = s.log.mark()
         val reHello = assertNotNull(s.dropAndHeal(), "the reconnect says Hello again")
         s.challenge(reHello)
-        s.welcome(reHello, FIRST_MEMBERSHIP, ReturnKind.Restored)
+        s.welcome(reHello, FIRST_ADMISSION, ReturnKind.Restored)
         s.advance(joinerConfig.reconnectWindow)
 
         val since = s.log.since(mark)
@@ -370,8 +369,8 @@ class ReHelloReconnectTest {
     }
 
     /**
-     * The host had already let the seat go, so the re-Hello was admitted as a new membership: a
-     * `Welcome` naming another membership id. The room keeps that admission, closes the arc, and sends
+     * The host had already let the seat go, so the re-Hello was admitted afresh: a
+     * `Welcome` signing another admission. The room keeps that admission, closes the arc, and sends
      * no second Hello (Amendment C: a fresh admission after the window closed is a success).
      */
     @Test
@@ -380,7 +379,7 @@ class ReHelloReconnectTest {
         val mark = s.log.mark()
         val reHello = assertNotNull(s.dropAndHeal(), "the reconnect says Hello again")
         s.challenge(reHello)
-        s.welcome(reHello, SECOND_MEMBERSHIP)
+        s.welcome(reHello, SECOND_ADMISSION)
         val hellos = s.allHellos()
         s.advance(joinerConfig.reconnectWindow * 2)
 
@@ -405,9 +404,9 @@ class ReHelloReconnectTest {
     // ── A fresh admission rebuilds the roster (#3615) ────────────────────────
 
     /**
-     * Eve left while Bob's link was down, so her `Farewell` went to a seat that was no longer Bob's.
-     * The host's admission burst, which its own intro closes, names every member it holds, and Eve is
-     * not among them: Bob drops her rather than keep a ghost.
+     * Eve left while Bob's link was down, so the host's word of it went to a seat that was no longer
+     * Bob's. The `Welcome` lists every member the host holds, and Eve is not among them: Bob drops her
+     * rather than keep a ghost.
      */
     @Test
     fun aFreshAdmissionDropsAPeerWhoLeftDuringTheOutage() = runTest(timeout = TEST_WEDGE_BACKSTOP) {
@@ -415,7 +414,7 @@ class ReHelloReconnectTest {
         val mark = s.log.mark()
         val reHello = assertNotNull(s.dropAndHeal(), "the reconnect says Hello again")
         s.challenge(reHello)
-        s.welcome(reHello, SECOND_MEMBERSHIP)
+        s.welcome(reHello, SECOND_ADMISSION)
         s.advance(TICK)
 
         val since = s.log.since(mark)
@@ -440,7 +439,7 @@ class ReHelloReconnectTest {
         val mark = s.log.mark()
         val reHello = assertNotNull(s.dropAndHeal(), "the reconnect says Hello again")
         s.challenge(reHello)
-        s.welcome(reHello, SECOND_MEMBERSHIP, others = listOf(eve, carol))
+        s.welcome(reHello, SECOND_ADMISSION, others = listOf(eve, carol))
         s.advance(TICK)
 
         val since = s.log.since(mark)
@@ -453,10 +452,9 @@ class ReHelloReconnectTest {
     }
 
     /**
-     * Carol was admitted after the host built Bob's burst, so the burst does not name her, and her
-     * roster `Welcome` came down Bob's fan-out lane ahead of Bob's own. She is a member, and the
-     * rebuild keeps her: it counts every member the host named since the Hello it answers, not only
-     * the burst's.
+     * Dave was admitted after the host built Bob's burst, so his `Welcome` does not list him, and Dave's
+     * roster `Welcome` came down Bob's fan-out lane ahead of Bob's own. It is held until Bob's `Welcome`
+     * says what it is to be read against, and is then taken: his admission is later than any it counts.
      */
     @Test
     fun aMemberTheHostNamedBeforeTheAnswerIsKept() = runTest(timeout = TEST_WEDGE_BACKSTOP) {
@@ -464,15 +462,16 @@ class ReHelloReconnectTest {
         val mark = s.log.mark()
         val reHello = assertNotNull(s.dropAndHeal(), "the reconnect says Hello again")
         s.challenge(reHello)
-        s.rosterWelcome(carol)
-        val heldCarol = s.room.roster.value.any { it.id == carol }
-        s.welcome(reHello, SECOND_MEMBERSHIP, others = listOf(eve))
+        s.rosterWelcome(dave)
+        val heldDave = s.room.roster.value.any { it.id == dave }
+        s.welcome(reHello, SECOND_ADMISSION, others = listOf(eve))
         s.advance(TICK)
 
         val since = s.log.since(mark)
         assertAll(
-            { assertTrue(heldCarol, "rig: Carol's Welcome added her before Bob's answer") },
-            { assertEquals(setOf(hostId, eve, carol), s.room.roster.value.map { it.id }.toSet(), since.render()) },
+            { assertFalse(heldDave, "an entry that comes before the answer waits for it") },
+            { assertEquals(setOf(hostId, eve, dave), s.room.roster.value.map { it.id }.toSet(), since.render()) },
+            { assertEquals(listOf(dave), since.filterIsInstance<MembershipEvent.Joined>().map { it.member.id }, since.render()) },
             { assertTrue(since.none { it is MembershipEvent.Left }, since.render()) },
         )
         s.room.leave()
@@ -482,7 +481,7 @@ class ReHelloReconnectTest {
      * A challenge forged under the host's peer id at a re-Hello, signed by a key of the forger's own,
      * is not answered, since Bob's room pinned its host (#4427). Nor does it move the key this member
      * checks its roster entries against (#4123): Carol's entry, which the real host signed and names
-     * down Bob's lane, is still taken, and the real host's exchange then admits Bob as before. On the
+     * down Bob's lane, is still taken once the real host's exchange has admitted Bob, as before. On the
      * first cut of #4123 the forged challenge alone made Bob refuse every entry his host signed.
      */
     @Test
@@ -492,16 +491,14 @@ class ReHelloReconnectTest {
         val reHello = assertNotNull(s.dropAndHeal(), "the reconnect says Hello again")
         val answeredForgery = s.answersChallenge(reHello, signer = fakeDeviceKey(9))
         s.rosterWelcome(carol)
-        val heldCarol = s.room.roster.value.any { it.id == carol }
         s.challenge(reHello)
-        s.welcome(reHello, SECOND_MEMBERSHIP, others = listOf(eve, carol))
+        s.selfWelcome(reHello, SECOND_ADMISSION, others = listOf(eve, carol))
         s.advance(TICK)
 
         val since = s.log.since(mark)
         assertAll(
             { assertFalse(answeredForgery, "Bob does not answer the forged challenge (#4427)") },
-            { assertTrue(heldCarol, "the entry the real host signed is taken after the forged challenge") },
-            { assertEquals(setOf(hostId, eve, carol), s.room.roster.value.map { it.id }.toSet(), since.render()) },
+            { assertEquals(setOf(hostId, eve, carol), s.room.roster.value.map { it.id }.toSet(), "the entry the real host signed is taken after the forged challenge: ${since.render()}") },
         )
         s.room.leave()
     }
@@ -518,16 +515,16 @@ class ReHelloReconnectTest {
         val mark = s.log.mark()
         val reHello = assertNotNull(s.dropAndHeal(), "the reconnect says Hello again")
         val answeredForgery = s.answersChallenge(reHello, signer, room)
-        s.selfWelcome(reHello, SECOND_MEMBERSHIP, signer = signer, room = room)
+        s.selfWelcome(reHello, SECOND_ADMISSION, others = listOf(carol), signer = signer, room = room)
         s.rosterWelcome(carol, signer = signer, room = room)
         s.advance(TICK)
         val afterForgery = s.log.since(mark)
         val rosterAfterForgery = s.room.roster.value.map { it.id }.toSet()
 
         s.challenge(reHello)
-        s.welcome(reHello, FIRST_MEMBERSHIP, ReturnKind.Restored, others = listOf(eve))
+        s.welcome(reHello, FIRST_ADMISSION, ReturnKind.Restored, others = listOf(eve))
         s.advance(TICK)
-        s.rosterWelcome(PeerId("dave"))
+        s.rosterWelcome(dave)
         val since = s.log.since(mark)
         assertAll(
             { assertFalse(answeredForgery, "the forged challenge is not answered") },
@@ -535,7 +532,7 @@ class ReHelloReconnectTest {
             { assertTrue(afterForgery.none { it is MembershipEvent.Readmitted || it is MembershipEvent.Resumed }, "nor closes the reconnect: ${afterForgery.render()}") },
             { assertEquals(1, since.count { it is MembershipEvent.Resumed && it.peerId == bob }, "the real host then restores Bob: ${since.render()}") },
             { assertTrue(since.none { it is MembershipEvent.HostLost || it is MembershipEvent.Left }, since.render()) },
-            { assertEquals(setOf(hostId, eve, PeerId("dave")), s.room.roster.value.map { it.id }.toSet(), "and its later entries are taken") },
+            { assertEquals(setOf(hostId, eve, dave), s.room.roster.value.map { it.id }.toSet(), "and its later entries are taken") },
             { assertEquals(roomId, s.room.roomId.value) },
         )
         s.room.leave()
@@ -565,7 +562,7 @@ class ReHelloReconnectTest {
         val reHello = assertNotNull(s.dropAndHeal(), "the reconnect says Hello again")
         s.challenge(reHello)
         s.answersChallenge(reHello, signer = fakeDeviceKey(9))
-        s.welcome(reHello, FIRST_MEMBERSHIP, ReturnKind.Restored)
+        s.welcome(reHello, FIRST_ADMISSION, ReturnKind.Restored)
 
         val since = s.log.since(mark)
         assertEquals(1, since.count { it is MembershipEvent.Resumed && it.peerId == bob }, since.render())
@@ -624,7 +621,7 @@ class ReHelloReconnectTest {
     }
 
     /**
-     * A restore's burst names every member too, and a `Farewell` sent while the seat was held
+     * A restore's `Welcome` lists every member too, and a notice sent while the seat was held
      * partitioned went down a torn link just the same, so the restore rebuilds the roster as well.
      */
     @Test
@@ -633,7 +630,7 @@ class ReHelloReconnectTest {
         val mark = s.log.mark()
         val reHello = assertNotNull(s.dropAndHeal(), "the reconnect says Hello again")
         s.challenge(reHello)
-        s.welcome(reHello, FIRST_MEMBERSHIP, ReturnKind.Restored)
+        s.welcome(reHello, FIRST_ADMISSION, ReturnKind.Restored)
         s.advance(TICK)
 
         val since = s.log.since(mark)
@@ -647,8 +644,8 @@ class ReHelloReconnectTest {
     }
 
     /**
-     * The burst never finished: the host's intro, which closes it, did not arrive. Bob cannot tell a
-     * member the burst left out from one whose Welcome is still on its way, so he drops nobody.
+     * The burst never finished: Eve's entry, after the `Welcome` that lists her, did not arrive. The list
+     * is in the `Welcome` itself, so Bob knows she is still here and keeps her.
      */
     @Test
     fun aBurstCutShortDropsNobody() = runTest(timeout = TEST_WEDGE_BACKSTOP) {
@@ -656,7 +653,7 @@ class ReHelloReconnectTest {
         val mark = s.log.mark()
         val reHello = assertNotNull(s.dropAndHeal(), "the reconnect says Hello again")
         s.challenge(reHello)
-        s.selfWelcome(reHello, SECOND_MEMBERSHIP)
+        s.selfWelcome(reHello, SECOND_ADMISSION, others = listOf(eve))
         s.advance(TICK)
 
         val since = s.log.since(mark)
@@ -669,65 +666,36 @@ class ReHelloReconnectTest {
     }
 
     /**
-     * A burst cut short, then another outage: Bob says Hello again, and the first burst's intro
-     * arrives late, before the host answers the new Hello. It closes nothing — a new Hello ends the
-     * old burst's rebuild — so it drops nobody on the strength of a count the new Hello has reset.
-     */
-    @Test
-    fun aLateIntroFromAnEarlierBurstDropsNobody() = runTest(timeout = TEST_WEDGE_BACKSTOP) {
-        val s = scripted(others = listOf(eve))
-        val firstReHello = assertNotNull(s.dropAndHeal(), "the first reconnect says Hello again")
-        s.challenge(firstReHello)
-        s.selfWelcome(firstReHello, SECOND_MEMBERSHIP)
-        s.advance(TICK)
-        val mark = s.log.mark()
-        assertNotNull(s.dropAndHeal(), "the second reconnect says Hello again")
-        s.hostIntro(answers = firstReHello.joinerNonce)
-        s.advance(TICK)
-
-        val since = s.log.since(mark)
-        assertAll(
-            { assertTrue(s.room.roster.value.any { it.id == eve }, since.render()) },
-            { assertTrue(since.none { it is MembershipEvent.Left }, since.render()) },
-        )
-        s.room.leave()
-    }
-
-    /**
      * Two bursts to Bob interleave on the host. His first re-Hello went unanswered long enough that
      * he said Hello again, and the host answered both: each burst is sent outside the host's lock,
-     * so their frames can mix on the link. Carol was admitted after the host built the first burst,
-     * and her roster `Welcome` reached Bob before his second Hello. Then the first burst's frames
-     * arrive, stale, with the second's answer among them, and the first burst's intro lands after
-     * it. That intro closes the first burst, not the one that answered: it must drop nobody. Before
-     * the intro named its Hello it rebuilt on a count missing Carol, a live member (#3641 review).
+     * so their frames can mix on the link. Carol was admitted after the host built the first burst, so
+     * its `Welcome` does not list her. Whichever side of the second's it lands on, it answers a Hello Bob
+     * has replaced, and must drop nobody.
      */
     @Test
-    fun aLateIntroAfterTheNewAnswerDropsNobody() = runTest(timeout = TEST_WEDGE_BACKSTOP) {
+    fun aLateWelcomeOfAnEarlierHelloDropsNobody() = runTest(timeout = TEST_WEDGE_BACKSTOP) {
         val s = scripted(others = listOf(eve))
-        val firstReHello = assertNotNull(s.dropAndHeal(), "the reconnect says Hello again")
-        s.challenge(firstReHello)
         s.rosterWelcome(carol)
         val heldCarol = s.room.roster.value.any { it.id == carol }
+        val firstReHello = assertNotNull(s.dropAndHeal(), "the reconnect says Hello again")
+        s.challenge(firstReHello)
         val secondReHello = s.awaitNextHello(firstReHello)
         s.challenge(secondReHello)
         val mark = s.log.mark()
-        s.selfWelcome(firstReHello, SECOND_MEMBERSHIP)
-        s.rosterWelcome(eve, answers = firstReHello.joinerNonce)
-        s.selfWelcome(secondReHello, SECOND_MEMBERSHIP)
+        s.selfWelcome(firstReHello, SECOND_ADMISSION, others = listOf(eve))
+        val beforeTheAnswer = s.log.since(mark)
+        s.selfWelcome(secondReHello, SECOND_ADMISSION, others = listOf(eve, carol))
         val readmitted = s.log.since(mark).count { it is MembershipEvent.Readmitted }
-        s.hostIntro(answers = firstReHello.joinerNonce)
-        val afterLateIntro = s.room.roster.value.map { it.id }.toSet()
-        s.rosterWelcome(eve, answers = secondReHello.joinerNonce)
-        s.rosterWelcome(carol, answers = secondReHello.joinerNonce)
-        s.hostIntro(answers = secondReHello.joinerNonce)
+        s.selfWelcome(firstReHello, SECOND_ADMISSION, others = listOf(eve))
+        s.rosterWelcome(eve)
+        s.rosterWelcome(carol)
         s.advance(TICK)
 
         val since = s.log.since(mark)
         assertAll(
-            { assertTrue(heldCarol, "rig: Bob held Carol before his second Hello") },
+            { assertTrue(heldCarol, "rig: Bob held Carol before the link dropped") },
+            { assertTrue(beforeTheAnswer.none { it is MembershipEvent.Readmitted }, "the first Hello's answer closes nothing: ${beforeTheAnswer.render()}") },
             { assertEquals(1, readmitted, "rig: the second Hello's answer closed the episode: ${since.render()}") },
-            { assertEquals(setOf(hostId, eve, carol), afterLateIntro, "the first burst's intro dropped nobody: ${since.render()}") },
             { assertTrue(since.none { it is MembershipEvent.Left }, "nobody left: ${since.render()}") },
             { assertEquals(setOf(hostId, eve, carol), s.room.roster.value.map { it.id }.toSet(), since.render()) },
         )
@@ -735,11 +703,11 @@ class ReHelloReconnectTest {
     }
 
     /**
-     * Eve left while Bob was saying Hello for the second time, and her `Farewell` reached him. Then
-     * the first burst, built before she left, arrives late and names her; the second, which does
-     * not, follows. The first burst's `Welcome` for Eve names a Hello Bob has replaced, so it adds
-     * nobody and counts for nothing: Eve stays gone (#3641 review). Before member `Welcome`s named
-     * their Hello it re-added her, and on a star nothing would ever take her out again.
+     * Eve left while Bob was saying Hello for the second time, and the host's word of it reached him. Then
+     * the first burst, built before she left, arrives late and names her; the second, which does not,
+     * follows. Her entry still says what was true when it was signed. The second `Welcome` counts her
+     * admission and does not list it, so Eve stays gone (#4425), and nothing on a star would ever take her
+     * out again.
      */
     @Test
     fun aStaleBurstsMemberWelcomeAddsNobody() = runTest(timeout = TEST_WEDGE_BACKSTOP) {
@@ -749,19 +717,15 @@ class ReHelloReconnectTest {
         val secondReHello = s.awaitNextHello(firstReHello)
         s.challenge(secondReHello)
         val mark = s.log.mark()
-        s.fromHost(AdmitMessage.Farewell(eve.value))
-        val heldEveAfterFarewell = s.room.roster.value.any { it.id == eve }
-        s.selfWelcome(firstReHello, SECOND_MEMBERSHIP)
-        s.rosterWelcome(eve, answers = firstReHello.joinerNonce)
-        s.hostIntro(answers = firstReHello.joinerNonce)
-        s.selfWelcome(secondReHello, SECOND_MEMBERSHIP)
-        s.hostIntro(answers = secondReHello.joinerNonce)
+        s.left(eve)
+        s.welcome(firstReHello, SECOND_ADMISSION, others = listOf(eve))
+        s.selfWelcome(secondReHello, SECOND_ADMISSION)
         s.advance(TICK)
 
         val since = s.log.since(mark)
         assertAll(
-            { assertFalse(heldEveAfterFarewell, "rig: Eve's Farewell removed her: ${since.render()}") },
             { assertEquals(1, since.count { it is MembershipEvent.Readmitted }, "rig: the second Hello's answer closed the episode: ${since.render()}") },
+            { assertEquals(1, since.count { it is MembershipEvent.Left && it.peerId == eve }, "Eve left, once: ${since.render()}") },
             { assertTrue(since.none { it is MembershipEvent.Joined && it.member.id == eve }, "the stale Welcome did not re-add Eve: ${since.render()}") },
             { assertEquals(setOf(hostId), s.room.roster.value.map { it.id }.toSet(), "no ghost: ${since.render()}") },
         )
@@ -769,9 +733,9 @@ class ReHelloReconnectTest {
     }
 
     /**
-     * The same stale `Welcome` for Eve, arriving after the second burst's intro has rebuilt the
-     * roster and dropped her. It must not undo the rebuild. A roster fan-out copy names no Hello, so
-     * Carol, admitted after the second burst was built, still joins through one.
+     * The same stale `Welcome` for Eve, arriving after the second burst has dropped her. It must not undo
+     * that. Dave, admitted after the second burst was built, still joins: the same kind of frame, and a
+     * later admission.
      */
     @Test
     fun aStaleMemberWelcomeAfterTheRebuildAddsNobody() = runTest(timeout = TEST_WEDGE_BACKSTOP) {
@@ -781,71 +745,17 @@ class ReHelloReconnectTest {
         val secondReHello = s.awaitNextHello(firstReHello)
         s.challenge(secondReHello)
         val mark = s.log.mark()
-        s.welcome(secondReHello, SECOND_MEMBERSHIP)
+        s.welcome(secondReHello, SECOND_ADMISSION)
         val droppedEve = s.log.since(mark).filterIsInstance<MembershipEvent.Left>()
-        s.selfWelcome(firstReHello, SECOND_MEMBERSHIP)
-        s.rosterWelcome(eve, answers = firstReHello.joinerNonce)
-        s.hostIntro(answers = firstReHello.joinerNonce)
-        s.rosterWelcome(carol)
+        s.welcome(firstReHello, SECOND_ADMISSION, others = listOf(eve))
+        s.rosterWelcome(dave)
         s.advance(TICK)
 
         val since = s.log.since(mark)
         assertAll(
-            { assertEquals(listOf<MembershipEvent>(MembershipEvent.Left(eve, LeaveReason.Unobserved)), droppedEve, "rig: the rebuild dropped Eve: ${since.render()}") },
-            { assertTrue(since.none { it is MembershipEvent.Joined && it.member.id == eve }, "the stale Welcome did not re-add Eve: ${since.render()}") },
-            { assertEquals(listOf(carol), since.filterIsInstance<MembershipEvent.Joined>().map { it.member.id }, "a fan-out copy still admits Carol: ${since.render()}") },
-            { assertEquals(setOf(hostId, carol), s.room.roster.value.map { it.id }.toSet(), since.render()) },
-        )
-        s.room.leave()
-    }
-
-    /**
-     * The host intro names the Hello its burst answers, so that a late one from an earlier burst
-     * rebuilds nothing. It is still not the answer to that Hello: only the `Welcome` naming Bob is
-     * (#3215). An intro arriving first closes nothing and drops nobody.
-     */
-    @Test
-    fun anIntroNamingTheHelloIsNotItsAnswer() = runTest(timeout = TEST_WEDGE_BACKSTOP) {
-        val s = scripted(others = listOf(eve))
-        val mark = s.log.mark()
-        val reHello = assertNotNull(s.dropAndHeal(), "the reconnect says Hello again")
-        s.challenge(reHello)
-        s.hostIntro(answers = reHello.joinerNonce)
-        val pendingAfterIntro = (s.room as SeamRoom).hasPendingResume()
-        val afterIntro = s.log.since(mark)
-        s.welcome(reHello, SECOND_MEMBERSHIP, others = listOf(eve))
-        s.advance(TICK)
-
-        val since = s.log.since(mark)
-        assertAll(
-            { assertTrue(pendingAfterIntro, "the intro settled no flight") },
-            { assertTrue(afterIntro.none { it is MembershipEvent.Readmitted || it is MembershipEvent.Resumed }, "the intro closed nothing: ${afterIntro.render()}") },
-            { assertTrue(afterIntro.none { it is MembershipEvent.Left }, "the intro dropped nobody: ${afterIntro.render()}") },
-            { assertEquals(1, since.count { it is MembershipEvent.Readmitted }, "the answer then closed the episode: ${since.render()}") },
-            { assertEquals(setOf(hostId, eve), s.room.roster.value.map { it.id }.toSet(), since.render()) },
-        )
-        s.room.leave()
-    }
-
-    /**
-     * The count of members the host named since the latest Hello holds only members (#3641 review).
-     * Members come and go between reconnects with no new Hello to clear it, so each one that leaves
-     * leaves the count as well, as every other per-member record does.
-     */
-    @Test
-    fun aMemberWhoLeavesIsNoLongerCounted() = runTest(timeout = TEST_WEDGE_BACKSTOP) {
-        val s = scripted(others = listOf(eve))
-        val room = s.room as SeamRoom
-        s.rosterWelcome(carol)
-        val namedWithCarol = room.namedSinceHelloForTest()
-        s.fromHost(AdmitMessage.Farewell(carol.value))
-        s.fromHost(AdmitMessage.Farewell(eve.value))
-        s.advance(TICK)
-
-        assertAll(
-            { assertTrue(carol in namedWithCarol, "rig: Carol was counted: $namedWithCarol") },
-            { assertEquals(setOf(hostId), s.room.roster.value.map { it.id }.toSet(), "rig: Carol and Eve left") },
-            { assertEquals(setOf(hostId), room.namedSinceHelloForTest(), "the count holds only members") },
+            { assertEquals(listOf<MembershipEvent>(MembershipEvent.Left(eve, LeaveReason.Unobserved)), droppedEve, "rig: the Welcome dropped Eve: ${since.render()}") },
+            { assertEquals(listOf(dave), since.filterIsInstance<MembershipEvent.Joined>().map { it.member.id }, "Dave joins, and Eve does not: ${since.render()}") },
+            { assertEquals(setOf(hostId, dave), s.room.roster.value.map { it.id }.toSet(), since.render()) },
         )
         s.room.leave()
     }
@@ -901,7 +811,7 @@ class ReHelloReconnectTest {
         val reHello = assertNotNull(s.dropAndHeal(), "the reconnect says Hello again")
         s.challenge(reHello)
         s.from(eve, AdmitMessage.Reject("bad-proof: forged", RejectCode.BadProof, OTHER_NONCE))
-        s.welcome(reHello, FIRST_MEMBERSHIP, ReturnKind.Restored)
+        s.welcome(reHello, FIRST_ADMISSION, ReturnKind.Restored)
         s.advance(joinerConfig.reconnectWindow)
 
         val since = s.log.since(mark)
@@ -928,7 +838,7 @@ class ReHelloReconnectTest {
         s.challenge(reHello)
         s.fromHost(AdmitMessage.Reject("key-conflict: bob is held by another device", RejectCode.KeyConflict, OTHER_NONCE))
         val pendingAfterReject = (s.room as SeamRoom).hasPendingResume()
-        s.welcome(reHello, FIRST_MEMBERSHIP, ReturnKind.Restored)
+        s.welcome(reHello, FIRST_ADMISSION, ReturnKind.Restored)
         s.advance(joinerConfig.reconnectWindow)
 
         val since = s.log.since(mark)
@@ -954,10 +864,10 @@ class ReHelloReconnectTest {
         val mark = s.log.mark()
         val reHello = assertNotNull(s.dropAndHeal(), "the reconnect says Hello again")
         s.challenge(reHello)
-        s.welcome(admissionHello, FIRST_MEMBERSHIP, ReturnKind.Restored)
+        s.welcome(admissionHello, FIRST_ADMISSION, ReturnKind.Restored)
         val pendingAfterStale = (s.room as SeamRoom).hasPendingResume()
         val resumedByStale = s.log.since(mark).count { it is MembershipEvent.Resumed }
-        s.welcome(reHello, FIRST_MEMBERSHIP, ReturnKind.Restored)
+        s.welcome(reHello, FIRST_ADMISSION, ReturnKind.Restored)
         s.advance(joinerConfig.reconnectWindow)
 
         val since = s.log.since(mark)
@@ -972,7 +882,7 @@ class ReHelloReconnectTest {
 
     /**
      * The joiner reads a restore from the membership, not from `returnKind` (#3215): a Welcome marked
-     * `Restored` that names another membership is a fresh admission, and one that names the joiner's
+     * `Restored` that names another admission is a fresh admission, and one that names the joiner's
      * own membership is its seat coming back even unmarked.
      */
     @Test
@@ -981,14 +891,14 @@ class ReHelloReconnectTest {
         val firstMark = s.log.mark()
         val firstReHello = assertNotNull(s.dropAndHeal(), "the first reconnect says Hello again")
         s.challenge(firstReHello)
-        s.welcome(firstReHello, SECOND_MEMBERSHIP, ReturnKind.Restored)
+        s.welcome(firstReHello, SECOND_ADMISSION, ReturnKind.Restored)
         s.advance(TICK * 3)
         val first = s.log.since(firstMark)
 
         val secondMark = s.log.mark()
         val secondReHello = assertNotNull(s.dropAndHeal(), "the second reconnect says Hello again")
         s.challenge(secondReHello)
-        s.welcome(secondReHello, SECOND_MEMBERSHIP, returnKind = null)
+        s.welcome(secondReHello, SECOND_ADMISSION, returnKind = null)
         s.advance(TICK * 3)
         val second = s.log.since(secondMark)
 
@@ -1016,7 +926,7 @@ class ReHelloReconnectTest {
         s.from(eve, AdmitMessage.Reject("host-failed: forged", RejectCode.HostFailed, OTHER_NONCE))
         val pendingAfterReject = (s.room as SeamRoom).hasPendingResume()
         s.challenge(reHello)
-        s.welcome(reHello, FIRST_MEMBERSHIP, ReturnKind.Restored)
+        s.welcome(reHello, FIRST_ADMISSION, ReturnKind.Restored)
         s.advance(joinerConfig.reconnectWindow)
 
         val since = s.log.since(mark)
@@ -1044,7 +954,7 @@ class ReHelloReconnectTest {
         s.challenge(reHello)
         s.fromHost(AdmitMessage.Reject("host-failed: passing", RejectCode.HostFailed, reHello.joinerNonce))
         val pendingAfterReject = (s.room as SeamRoom).hasPendingResume()
-        s.welcome(reHello, FIRST_MEMBERSHIP, ReturnKind.Restored)
+        s.welcome(reHello, FIRST_ADMISSION, ReturnKind.Restored)
         s.advance(joinerConfig.reconnectWindow * 2)
 
         val since = s.log.since(mark)
@@ -1069,7 +979,7 @@ class ReHelloReconnectTest {
         s.advance(joinerConfig.interval * 2)
         val retry = assertNotNull(s.hellosToHost().drop(1).firstOrNull(), "the refusal scheduled a second Hello")
         s.challenge(retry)
-        s.welcome(retry, FIRST_MEMBERSHIP, ReturnKind.Restored)
+        s.welcome(retry, FIRST_ADMISSION, ReturnKind.Restored)
         s.advance(joinerConfig.reconnectWindow)
 
         val since = s.log.since(mark)
@@ -1083,8 +993,8 @@ class ReHelloReconnectTest {
     }
 
     /**
-     * Inherited obligations 4 and 5: the host says this room was superseded while its reconnect is in
-     * flight. The room ends with `Left(self, Superseded)`, the reconnect loop stops, no Hello follows,
+     * Inherited obligations 4 and 5: the host refuses this room's re-Hello, since the seat is another
+     * process's now. The room ends with `Left(self, Superseded)`, the reconnect loop stops, no Hello follows,
      * and no `HostLost` is announced for a room that was told why it ended.
      */
     @Test
@@ -1095,7 +1005,7 @@ class ReHelloReconnectTest {
         s.challenge(reHello)
         val successor = PeerId("bob-2")
         val reconnectingBefore = (s.room as SeamRoom).isReconnectRunning()
-        s.fromHost(AdmitMessage.Farewell(bob.value, supersededBy = successor.value))
+        s.fromHost(AdmitMessage.Reject.superseded(handNotice(hostDevice, roomId.value, bob, News.Superseded(successor.value), admission = FIRST_ADMISSION).statement, assertNotNull(reHello.joinerNonce)))
         val hellos = s.allHellos()
         s.advance(joinerConfig.reconnectWindow * 2)
 
@@ -1104,7 +1014,7 @@ class ReHelloReconnectTest {
             { assertEquals(listOf<MembershipEvent>(MembershipEvent.Left(bob, LeaveReason.Superseded(successor))), since.filterIsInstance<MembershipEvent.Left>()) },
             { assertTrue(since.none { it is MembershipEvent.HostLost }, since.render()) },
             { assertEquals(hellos, s.allHellos(), "a superseded room never says Hello again") },
-            { assertTrue(reconnectingBefore, "rig: the reconnect loop was running when the Farewell came") },
+            { assertTrue(reconnectingBefore, "rig: the reconnect loop was running when the refusal came") },
             { assertTrue(!(s.room as SeamRoom).isReconnectRunning(), "the reconnect loop stopped") },
         )
     }
@@ -1141,7 +1051,7 @@ class ReHelloReconnectTest {
         s.fromHost(AdmitMessage.Reject("bad-proof: forged", RejectCode.BadProof, answers = null))
         val failedByIt = s.log.since(mark).any { it is MembershipEvent.AdmissionFailed }
         s.challenge(first)
-        s.welcome(first, FIRST_MEMBERSHIP)
+        s.welcome(first, FIRST_ADMISSION)
         s.advance(TICK * 15)
 
         val since = s.log.since(mark)
@@ -1165,7 +1075,7 @@ class ReHelloReconnectTest {
         s.challenge(reHello)
         s.fromHost(AdmitMessage.Reject("protocol-mismatch: 7 not in 6..6", RejectCode.ProtocolMismatch, answers = null))
         val pendingAfterReject = (s.room as SeamRoom).hasPendingResume()
-        s.welcome(reHello, FIRST_MEMBERSHIP, ReturnKind.Restored)
+        s.welcome(reHello, FIRST_ADMISSION, ReturnKind.Restored)
         s.advance(joinerConfig.reconnectWindow)
 
         val since = s.log.since(mark)
@@ -1218,7 +1128,7 @@ class ReHelloReconnectTest {
      * `Resume` would have been refused `ResumeWindowNotYetOpen` until the dwell gave up.
      *
      * The host never saw the member go, so it announces nothing (#3215: `Resumed` is once per
-     * partition), while the joiner, whose Welcome names the membership it held, closes its arc with
+     * partition), while the joiner, whose Welcome names the admission it held, closes its arc with
      * its own `Resumed`.
      */
     @Test
@@ -1300,11 +1210,14 @@ class ReHelloReconnectTest {
         /** The nonce of every challenge the scripted host signs, and so of every Welcome it signs. */
         val HOST_NONCE = ByteArray(Challenge.NONCE_SIZE) { 3 }
 
-        /** The membership the scripted host admits Bob under. */
-        const val FIRST_MEMBERSHIP = "membership-1"
+        /** The admission the scripted host first gives Bob. */
+        const val FIRST_ADMISSION = 1L
 
-        /** Another membership: what a fresh admission is named. */
-        const val SECOND_MEMBERSHIP = "membership-2"
+        /** Another admission, after Eve's and Carol's: what a readmission gives him. */
+        const val SECOND_ADMISSION = 4L
+
+        /** The admission of each bystander: Dave came after them all. */
+        val ADMITTED_AS = mapOf(PeerId("eve") to 2L, PeerId("carol") to 3L, PeerId("dave") to 5L)
 
         /** A nonce no Hello of Bob's carries: what an answer to someone else's Hello names. */
         val OTHER_NONCE = ByteArray(AdmitMessage.Hello.JOINER_NONCE_SIZE) { 7 }

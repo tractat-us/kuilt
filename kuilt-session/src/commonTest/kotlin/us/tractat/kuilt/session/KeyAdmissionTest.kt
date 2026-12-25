@@ -49,6 +49,7 @@ import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
+import us.tractat.kuilt.identity.MemberGoodbye
 
 /**
  * Admission requires a verified proof of the device key (#3211): `Hello → Challenge → Proof →
@@ -106,6 +107,10 @@ class KeyAdmissionTest {
         sentTo(peer).filterIsInstance<AdmitMessage.Challenge>().map { assertNotNull(Challenge.decode(it.statement)) }
 
     private fun FakeSeam.rejectsTo(peer: PeerId): List<AdmitMessage.Reject> = sentTo(peer).filterIsInstance<AdmitMessage.Reject>()
+
+    /** The `Goodbye` Bob signs after answering [answered], before any `Welcome` names his admission. */
+    private suspend fun goodbye(answered: Challenge): AdmitMessage.Goodbye =
+        AdmitMessage.Goodbye(MemberGoodbye.sign(bobKey, answered.roomId, answered.hostKey, answered.joinerNonce, null).wire)
 
     /** The proof [joiner] signs to answer [challenge], in its version, with any field overridden. */
     private suspend fun proof(
@@ -175,7 +180,7 @@ class KeyAdmissionTest {
         val captured = proof(first, joiner = bobKey)
         say(seam, bob, captured)
         assertEquals(setOf(bob), room.roster.value.map { it.id }.toSet(), "rig: attempt 1 admitted Bob")
-        say(seam, bob, AdmitMessage.Goodbye)
+        say(seam, bob, goodbye(first))
         assertTrue(room.roster.value.isEmpty(), "rig: Bob left")
 
         // Attempt 2: a new challenge, answered first with attempt 1's proof, then honestly.
@@ -360,7 +365,7 @@ class KeyAdmissionTest {
         val (seam, room) = hostRoom()
         say(seam, bob, hello("Bob", bobKey.id, nonce = 1))
         val challenge = seam.challengesTo(bob).single()
-        say(seam, bob, AdmitMessage.Goodbye)
+        say(seam, bob, goodbye(challenge))
         say(seam, bob, proof(challenge, joiner = bobKey))
 
         assertAll(
@@ -377,8 +382,8 @@ class KeyAdmissionTest {
         val verifying = CompletableDeferred<Unit>()
         val release = CompletableDeferred<Unit>()
         val scheme = FakeKeyScheme(Random(0)) { op ->
-            if (op is FakeKeyOperation.Verify) {
-                verifying.complete(Unit)
+            // The proof's alone: the Goodbye is signed too, and is checked while the proof waits.
+            if (op is FakeKeyOperation.Verify && verifying.complete(Unit)) {
                 release.await()
             }
         }
@@ -387,7 +392,7 @@ class KeyAdmissionTest {
         say(seam, bob, proof(seam.challengesTo(bob).single(), joiner = bobKey))
         assertTrue(verifying.isCompleted, "rig: the host is checking the proof")
 
-        say(seam, bob, AdmitMessage.Goodbye)
+        say(seam, bob, goodbye(seam.challengesTo(bob).single()))
         release.complete(Unit)
         runCurrent()
 

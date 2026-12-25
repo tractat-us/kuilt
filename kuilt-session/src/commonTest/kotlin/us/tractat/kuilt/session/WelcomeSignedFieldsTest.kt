@@ -7,7 +7,7 @@ import kotlin.test.assertTrue
 
 /**
  * Spec § Crypto agility A9's enforcer: every field of the direct `Welcome`, as its serializer puts it
- * on the wire, is either one a version-2 `HostWelcome` signs or one left unsigned on purpose, with
+ * on the wire, is either one a `HostWelcomeV3` signs or one left unsigned on purpose, with
  * the reason written here. A new `Welcome` field fails this until someone decides which. The same
  * holds for a roster copy and a burst's member `Welcome`, against the roster entry (#4123).
  *
@@ -16,7 +16,7 @@ import kotlin.test.assertTrue
  */
 class WelcomeSignedFieldsTest {
     /**
-     * The `Welcome` fields a version-2 `HostWelcome` signs, by the name of the signed field each is
+     * The `Welcome` fields a `HostWelcomeV3` signs, by the name of the signed field each is
      * checked against ([us.tractat.kuilt.session.admit.KeyAdmission.checkWelcome] refuses a `Welcome`
      * whose field differs from it).
      */
@@ -25,7 +25,6 @@ class WelcomeSignedFieldsTest {
         "key" to "joiner key",
         "persona" to "joiner persona",
         "answers" to "joiner nonce",
-        "membership" to "membership",
         "returnKind" to "return kind",
         "previousPeerId" to "previous peer id",
         "grant" to "grant digest",
@@ -48,12 +47,12 @@ class WelcomeSignedFieldsTest {
         "hostWelcome" to "the signature itself",
         "hostPersonaStatements" to
             "statements that each carry their own signatures and link by hash back to the persona the " +
-            "HostWelcome signs, so a rewritten one fails its own check",
+            "`HostWelcomeV3` signs, so a rewritten one fails its own check",
         "rosterEntry" to "a roster entry's signature, which the joiner does not read on its own direct Welcome",
     )
 
     /**
-     * The `Welcome` fields a [us.tractat.kuilt.identity.HostRosterEntry] signs on a roster copy or a
+     * The `Welcome` fields a [us.tractat.kuilt.identity.HostRosterEntryV2] signs on a roster copy or a
      * burst's member `Welcome` (#4123), by the name of the signed field each is checked against
      * ([us.tractat.kuilt.session.admit.KeyAdmission.checkRosterEntry]).
      */
@@ -71,13 +70,7 @@ class WelcomeSignedFieldsTest {
 
     /** The fields a roster entry leaves unsigned, each with why it is left so and what a rewrite of it gains. */
     private val rosterUnsigned = mapOf(
-        "answers" to
-            "it says which admission burst a member Welcome belongs to (#3615), and a rewrite does gain " +
-            "something: stripped, a bootstrap Welcome reads as a fan-out copy, so a new joiner hears a " +
-            "long-seated member join now, marked returning if it was admitted so, and a stale burst's " +
-            "Welcome escapes the #3615 filter. It changes no identity, only when a member is said to " +
-            "arrive, the same class as a replayed entry; binding it waits on the entry freshness #4425 asks for",
-        "membership" to "read only on the direct Welcome naming this member",
+        "answers" to "read only on the direct Welcome naming this member: which Welcome an entry follows is not read, since the admission it signs says whether it still holds (#4425)",
         "grant" to "read only on the direct Welcome naming this member",
         "hostWelcome" to "read only on the direct Welcome naming this member",
         "hostPersonaStatements" to "read only on the direct Welcome naming this member",
@@ -92,7 +85,7 @@ class WelcomeSignedFieldsTest {
         assertEquals(
             decided,
             onTheWire,
-            "a Welcome field is neither signed by HostWelcome version 2 nor listed as unsigned with a reason " +
+            "a Welcome field is neither signed by HostWelcomeV3 nor listed as unsigned with a reason " +
                 "(spec § A9): new ${onTheWire - decided}, gone ${decided - onTheWire}",
         )
         assertTrue(signed.keys.none { it in unsigned }, "a field is listed both signed and unsigned")

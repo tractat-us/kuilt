@@ -130,6 +130,7 @@ private class Walk(val name: String, private val reached: Reached) {
     fun sayHello() {
         helloCount++
         judge.saidHello(hello(helloCount))
+        StatementHost().challenged(judge)
         plain.heard += Plain.Hello(helloCount)
         held = ArrayList()
     }

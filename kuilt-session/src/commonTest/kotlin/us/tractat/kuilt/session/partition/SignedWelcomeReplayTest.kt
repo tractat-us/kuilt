@@ -11,7 +11,6 @@ import us.tractat.kuilt.core.InMemoryLoom
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.SeamState
 import us.tractat.kuilt.identity.Challenge
-import us.tractat.kuilt.identity.HostWelcome
 import us.tractat.kuilt.identity.test.fakeDeviceKey
 import us.tractat.kuilt.identity.test.fakeKeyStore
 import us.tractat.kuilt.liveness.HeartbeatConfig
@@ -37,6 +36,7 @@ import kotlin.test.assertTrue
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
+import us.tractat.kuilt.session.signedBy
 
 /**
  * A host's signed `Welcome` admits the one Hello it answers (personas Task 5.3).
@@ -89,27 +89,19 @@ class SignedWelcomeReplayTest {
 
         /** The host's signed word that it admitted this joiner in [challenge]'s exchange. */
         suspend fun signed(challenge: Challenge): ByteArray =
-            HostWelcome.sign(
-                hostDevice, challenge.roomId, joinerStore.deviceKey().id, null, null, challenge.joinerNonce, challenge.hostNonce,
-                membership = MEMBERSHIP, returnKind = null, previousPeerId = null, grant = null,
-            ).wire
+            checkNotNull(direct(challenge.joinerNonce).signedBy(hostDevice, challenge.roomId, challenge.hostNonce).hostWelcome)
 
-        /** The direct Welcome answering [answers], carrying [hostWelcome], then the host's intro. */
-        suspend fun welcome(answers: ByteArray, hostWelcome: ByteArray) {
-            fromHost(
-                AdmitMessage.Welcome(
-                    assignedPeerId = bob.value,
-                    displayName = "Bob",
-                    sessionId = "session-bob",
-                    key = joinerStore.deviceKey().id,
-                    roomId = roomId.value,
-                    answers = answers,
-                    membership = MEMBERSHIP,
-                    hostWelcome = hostWelcome,
-                ),
-            )
-            fromHost(AdmitMessage.Welcome(hostId.value, "Host", hostId.value, hostDevice.id, answers = answers))
-        }
+        /** The direct Welcome answering [answers], carrying [hostWelcome]. */
+        suspend fun welcome(answers: ByteArray, hostWelcome: ByteArray) = fromHost(direct(answers).copy(hostWelcome = hostWelcome))
+
+        private suspend fun direct(answers: ByteArray) = AdmitMessage.Welcome(
+            assignedPeerId = bob.value,
+            displayName = "Bob",
+            sessionId = "session-bob",
+            key = joinerStore.deviceKey().id,
+            roomId = roomId.value,
+            answers = answers,
+        )
 
         suspend fun advance(duration: Duration) {
             var left = duration
@@ -227,6 +219,5 @@ class SignedWelcomeReplayTest {
 
     private companion object {
         val TICK = 100.milliseconds
-        const val MEMBERSHIP = "membership-1"
     }
 }

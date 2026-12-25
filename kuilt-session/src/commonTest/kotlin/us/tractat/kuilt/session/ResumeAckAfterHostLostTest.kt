@@ -1,4 +1,4 @@
-@file:OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class, us.tractat.kuilt.identity.test.TestOnlyKeyScheme::class)
+@file:OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class, us.tractat.kuilt.identity.test.TestOnlyKeyScheme::class, us.tractat.kuilt.identity.IdentityInternalApi::class)
 
 package us.tractat.kuilt.session
 
@@ -47,6 +47,7 @@ import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
+import us.tractat.kuilt.identity.HostMemberNotice.News
 
 /**
  * The host's `Welcome` closing a joiner's reconnect — a `ResumeAck` before #3159 Task 1.7 — racing its
@@ -439,13 +440,13 @@ class ResumeAckAfterHostLostTest {
         }
 
     /**
-     * The window was decided lost, and before `HostLost` goes out the host's `Farewell` tells the room
-     * it was superseded. Whichever claim takes the lock first ends the room, and only it: here the
+     * The window was decided lost, and before `HostLost` goes out the host refuses the room's Hello as
+     * superseded. Whichever claim takes the lock first ends the room, and only it: here the
      * window's verdict did, so the room is host-lost and not also superseded (review round 1 on #3614).
      *
      * The gap has no suspension point, and the room launches its supersession rather than running it in
-     * the `Farewell`'s handler, so a test dispatcher can schedule neither into it. The hook is the room's
-     * clock, read for the `HostLost` timestamp once the window is decided: it delivers the `Farewell`
+     * the refusal's handler, so a test dispatcher can schedule neither into it. The hook is the room's
+     * clock, read for the `HostLost` timestamp once the window is decided: it delivers the refusal
      * and runs the scheduler's queue on its own stack, so the supersession runs to its end inside the
      * gap, as a second thread would run it. A rig that missed the gap would leave the supersession to
      * run after `leave()`, where it emits nothing, so the red without the fix is what shows it ran there.
@@ -454,6 +455,7 @@ class ResumeAckAfterHostLostTest {
     fun `a supersession told once the window is decided lost leaves HostLost the only ending`() =
         runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
             val seam = ScriptedSeam(joinerId, hostId)
+            val superseded = supersededNotice()
             var roomRef: SeamRoom? = null
             var hostLostAtRig: Boolean? = null
             var events: List<MembershipEvent> = emptyList()
@@ -463,7 +465,7 @@ class ResumeAckAfterHostLostTest {
                 if (r != null && hostLostAtRig == null && r.hasPendingResume() && !r.hasReconnectInFlight()) {
                     hostLostAtRig = events.any { it is MembershipEvent.HostLost }
                     backgroundScope.launch(start = CoroutineStart.UNDISPATCHED) {
-                        seam.deliverNow(AdmitMessage.Farewell(joinerId.value, supersededBy = "joiner-2"))
+                        seam.deliverNow(AdmitMessage.Reject.superseded(superseded.statement, latestNonce(seam)))
                     }
                     testScheduler.runCurrent()
                 }
@@ -518,7 +520,7 @@ class ResumeAckAfterHostLostTest {
             seam.tear()
             runCurrent()
             val waiting = room.hasPendingResume() && seam.hellosToHost == 0
-            seam.deliver(AdmitMessage.Farewell(joinerId.value, supersededBy = "joiner-2"))
+            seam.deliver(supersededNotice())
             runCurrent()
 
             assertAll(
@@ -530,13 +532,10 @@ class ResumeAckAfterHostLostTest {
         }
 
     /**
-     * Episode one: the host introduces itself (so the joiner monitors it, and a later drop reaches the
-     * room through that detector), the link tears, the joiner says Hello again, the host challenges it,
+     * Episode one: the link to the host tears, the joiner says Hello again, the host challenges it,
      * and its restored `Welcome` closes the episode.
      */
     private suspend fun TestScope.closeEpisodeOne(room: SeamRoom, seam: ScriptedSeam, events: List<MembershipEvent>) {
-        seam.deliver(AdmitMessage.Welcome(assignedPeerId = hostId.value, displayName = "host", sessionId = hostId.value, key = TEST_KEY_B))
-        runCurrent()
         seam.tear()
         runCurrent()
         challengeReHello(seam)
@@ -574,7 +573,7 @@ class ResumeAckAfterHostLostTest {
     }
 
     /**
-     * A joiner the scripted host has admitted under [MEMBERSHIP]. [onClock] runs on every clock read,
+     * A joiner the scripted host has admitted. [onClock] runs on every clock read,
      * and [onReweave] at the start of every re-weave.
      */
     private suspend fun TestScope.admittedJoiner(
@@ -605,7 +604,7 @@ class ResumeAckAfterHostLostTest {
         // The host proves its key, as every host does before its first Welcome (#3211).
         seam.deliver(handChallenge(assertNotNull(seam.hello, "precondition: the joiner said Hello"), joinerId, hostId, roomId = ROOM))
         runCurrent()
-        // The host admits the joiner: its own Welcome, naming that Hello and the membership, identifies
+        // The host admits the joiner: its own Welcome, naming that Hello, identifies
         // the host.
         seam.deliver(restoredWelcome(seam, returnKind = null))
         runCurrent()
@@ -645,14 +644,17 @@ class ResumeAckAfterHostLostTest {
         assertTrue(seam.proofsSent > 0, "precondition: the joiner answered the host's challenge")
     }
 
+    /** The host's word that the joiner's own seat is another process's now. */
+    private suspend fun supersededNotice(): AdmitMessage.Notice = handNotice(TEST_DEVICE_B, ROOM, joinerId, News.Superseded("joiner-2"), admission = 1)
+
     /** The nonce of the joiner's latest Hello, as [seam] saw it go. */
     private fun latestNonce(seam: ScriptedSeam): ByteArray =
         assertNotNull(assertNotNull(seam.hello, "precondition: the joiner said Hello").joinerNonce)
 
     /**
      * The host's Welcome to the joiner after a re-Hello that found its seat held: what a `ResumeAck`
-     * was. It names the joiner's latest Hello as [seam] saw it go and the membership the joiner was
-     * admitted under (#3215), so it closes a reconnect only when that Hello is the latest the joiner
+     * was. It names the joiner's latest Hello as [seam] saw it go and the admission the joiner was
+     * given (#3215), so it closes a reconnect only when that Hello is the latest the joiner
      * minted; delivered after a newer one, it is stale.
      */
     private suspend fun restoredWelcome(seam: ScriptedSeam, returnKind: ReturnKind? = ReturnKind.Restored) = AdmitMessage.Welcome(
@@ -666,9 +668,6 @@ class ResumeAckAfterHostLostTest {
     ).signedBy(TEST_DEVICE_B, ROOM, ByteArray(Challenge.NONCE_SIZE) { 7 })
 
     private companion object {
-        /** The membership id the scripted host admits the joiner under, and restores. */
-        const val MEMBERSHIP = "membership-1"
-
         /** The room the scripted host challenges in, and signs its Welcome over. */
         const val ROOM = "room-1"
     }

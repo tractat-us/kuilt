@@ -1,4 +1,4 @@
-@file:OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class, us.tractat.kuilt.identity.test.TestOnlyKeyScheme::class)
+@file:OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class, us.tractat.kuilt.identity.test.TestOnlyKeyScheme::class, us.tractat.kuilt.identity.IdentityInternalApi::class)
 
 package us.tractat.kuilt.session
 
@@ -24,6 +24,8 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Instant
+import us.tractat.kuilt.identity.HostMemberNotice.News
+import us.tractat.kuilt.identity.test.fakeDeviceKey
 
 /**
  * Host-authoritative prompt propagation of clean leaves (#1292).
@@ -91,7 +93,7 @@ class HostAuthoritativeLeaveTest {
         }
 
     @Test
-    fun `joiner ignores a Farewell forged by a non-host peer`() =
+    fun `joiner ignores a departure notice forged by a non-host peer`() =
         runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
             val loom = InMemoryLoom()
             val clock: () -> Instant = { Instant.fromEpochMilliseconds(testScheduler.currentTime) }
@@ -107,9 +109,10 @@ class HostAuthoritativeLeaveTest {
             joiner1Room.roster.first { it.size == 2 }
             joiner2Room.roster.first { it.size == 2 }
 
-            // Host-authoritative gate: a Farewell is honored only from the identified host.
+            // Host-authoritative gate: a notice is honored only from the identified host.
             // joiner2 forges one naming the host — joiner1 must NOT evict anyone on it.
-            val forged = AdmitMessage.encode(AdmitMessage.Farewell(hostRoom.selfId.value))
+            val room = checkNotNull(hostRoom.roomId.value) { "a host names its room" }
+            val forged = AdmitMessage.encode(handNotice(fakeDeviceKey(2), room.value, hostRoom.selfId, News.Left, admission = 1))
             // Protocol forgery bypasses the raw Room API's send-time refusal.
             joiner2Seam.broadcast(forged)
             testScheduler.advanceTimeBy(fastConfig.interval)
@@ -120,7 +123,7 @@ class HostAuthoritativeLeaveTest {
                 {
                     assertTrue(
                         roster.any { it.id == hostRoom.selfId },
-                        "forged Farewell from a non-host peer must not evict the host",
+                        "forged notice from a non-host peer must not evict the host",
                     )
                 },
                 { assertEquals(2, roster.size, "joiner1's roster must be untouched by the forgery") },
