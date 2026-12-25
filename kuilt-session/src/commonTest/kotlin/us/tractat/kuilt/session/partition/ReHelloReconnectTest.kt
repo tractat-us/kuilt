@@ -15,6 +15,7 @@ import us.tractat.kuilt.core.Rendezvous
 import us.tractat.kuilt.core.SeamState
 import us.tractat.kuilt.identity.AdmissionProof
 import us.tractat.kuilt.identity.Challenge
+import us.tractat.kuilt.identity.DeviceKey
 import us.tractat.kuilt.identity.DeviceKeyStore
 import us.tractat.kuilt.identity.DidKey
 import us.tractat.kuilt.identity.Grant
@@ -133,13 +134,18 @@ class ReHelloReconnectTest {
 
         /** Challenge [hello], as the host would, and assert the joiner answered it — the rig fired. */
         suspend fun challenge(hello: AdmitMessage.Hello) {
+            assertTrue(answersChallenge(hello), "rig: the joiner answered the challenge")
+        }
+
+        /** Challenge [hello] under the host's peer id as [signer] for [room], and say whether the joiner answered it. */
+        suspend fun answersChallenge(hello: AdmitMessage.Hello, signer: DeviceKey = hostDevice, room: RoomId = roomId): Boolean {
             val before = sentToHost().count { it is AdmitMessage.Proof }
             val signed = Challenge.signV2(
-                hostDevice, null, roomId.value, null, hostId.value, bob.value,
+                signer, null, room.value, null, hostId.value, bob.value,
                 assertNotNull(hello.joinerNonce), HOST_NONCE,
             )
             fromHost(AdmitMessage.Challenge(signed.wire))
-            assertEquals(before + 1, sentToHost().count { it is AdmitMessage.Proof }, "rig: the joiner answered the challenge")
+            return sentToHost().count { it is AdmitMessage.Proof } == before + 1
         }
 
         /**
@@ -147,7 +153,7 @@ class ReHelloReconnectTest {
          * entry (#4123). An admission burst's names the Hello the burst [answers]; a roster fan-out
          * copy names none.
          */
-        suspend fun rosterWelcome(peer: PeerId, answers: ByteArray? = null) {
+        suspend fun rosterWelcome(peer: PeerId, answers: ByteArray? = null, signer: DeviceKey = hostDevice, room: RoomId = roomId) {
             fromHost(
                 AdmitMessage.Welcome(
                     assignedPeerId = peer.value,
@@ -155,7 +161,7 @@ class ReHelloReconnectTest {
                     sessionId = "session-${peer.value}",
                     key = fakeDidKey(KEY_INDEX.getValue(peer)),
                     answers = answers,
-                ).rosteredBy(hostDevice, roomId.value),
+                ).rosteredBy(signer, room.value),
             )
         }
 
@@ -183,18 +189,24 @@ class ReHelloReconnectTest {
         }
 
         /** The self Welcome alone, the head of an admission burst answering [hello]. */
-        suspend fun selfWelcome(hello: AdmitMessage.Hello, membership: String, returnKind: ReturnKind? = null) {
+        suspend fun selfWelcome(
+            hello: AdmitMessage.Hello,
+            membership: String,
+            returnKind: ReturnKind? = null,
+            signer: DeviceKey = hostDevice,
+            room: RoomId = roomId,
+        ) {
             fromHost(
                 AdmitMessage.Welcome(
                     assignedPeerId = bob.value,
                     displayName = "Bob",
                     sessionId = "session-bob",
                     key = fakeDidKey(1),
-                    roomId = roomId.value,
+                    roomId = room.value,
                     returnKind = returnKind,
                     answers = hello.joinerNonce,
                     membership = membership,
-                ).signedBy(hostDevice, roomId.value, HOST_NONCE),
+                ).signedBy(signer, room.value, HOST_NONCE),
             )
         }
 
@@ -469,7 +481,7 @@ class ReHelloReconnectTest {
 
     /**
      * A challenge forged under the host's peer id at a re-Hello, signed by a key of the forger's own,
-     * is answered: nothing in it is the host's to check yet. It must not move the key this member
+     * is not answered, since Bob's room pinned its host (#4427). Nor does it move the key this member
      * checks its roster entries against (#4123): Carol's entry, which the real host signed and names
      * down Bob's lane, is still taken, and the real host's exchange then admits Bob as before. On the
      * first cut of #4123 the forged challenge alone made Bob refuse every entry his host signed.
@@ -479,13 +491,7 @@ class ReHelloReconnectTest {
         val s = scripted(others = listOf(eve))
         val mark = s.log.mark()
         val reHello = assertNotNull(s.dropAndHeal(), "the reconnect says Hello again")
-        val proofs = s.sentToHost().count { it is AdmitMessage.Proof }
-        val forged = Challenge.signV2(
-            fakeDeviceKey(9), null, roomId.value, null, hostId.value, bob.value,
-            assertNotNull(reHello.joinerNonce), HOST_NONCE,
-        )
-        s.fromHost(AdmitMessage.Challenge(forged.wire))
-        val answeredForgery = s.sentToHost().count { it is AdmitMessage.Proof } == proofs + 1
+        val answeredForgery = s.answersChallenge(reHello, signer = fakeDeviceKey(9))
         s.rosterWelcome(carol)
         val heldCarol = s.room.roster.value.any { it.id == carol }
         s.challenge(reHello)
@@ -494,15 +500,81 @@ class ReHelloReconnectTest {
 
         val since = s.log.since(mark)
         assertAll(
-            { assertTrue(answeredForgery, "rig: Bob answered the forged challenge") },
+            { assertFalse(answeredForgery, "Bob does not answer the forged challenge (#4427)") },
             { assertTrue(heldCarol, "the entry the real host signed is taken after the forged challenge") },
             { assertEquals(setOf(hostId, eve, carol), s.room.roster.value.map { it.id }.toSet(), since.render()) },
         )
         s.room.leave()
     }
 
+    /**
+     * An exchange forged **whole** under the host's peer id at a re-Hello: a challenge, Bob's own
+     * `Welcome` and a roster entry, all signed by [signer] for [room] over the nonce Bob's Hello sent
+     * in the clear (#4427). Bob's room pinned its host at its first `Welcome`, so none of it is
+     * taken, and it does not end the join either: the real host answers the same Hello after it, and
+     * Bob is back in his seat with the roster the host names.
+     */
+    private suspend fun TestScope.aWholeForgedExchangeChangesNothing(signer: DeviceKey, room: RoomId) {
+        val s = scripted(others = listOf(eve))
+        val mark = s.log.mark()
+        val reHello = assertNotNull(s.dropAndHeal(), "the reconnect says Hello again")
+        val answeredForgery = s.answersChallenge(reHello, signer, room)
+        s.selfWelcome(reHello, SECOND_MEMBERSHIP, signer = signer, room = room)
+        s.rosterWelcome(carol, signer = signer, room = room)
+        s.advance(TICK)
+        val afterForgery = s.log.since(mark)
+        val rosterAfterForgery = s.room.roster.value.map { it.id }.toSet()
+
+        s.challenge(reHello)
+        s.welcome(reHello, FIRST_MEMBERSHIP, ReturnKind.Restored, others = listOf(eve))
+        s.advance(TICK)
+        s.rosterWelcome(PeerId("dave"))
+        val since = s.log.since(mark)
+        assertAll(
+            { assertFalse(answeredForgery, "the forged challenge is not answered") },
+            { assertEquals(setOf(hostId, eve), rosterAfterForgery, "the forger adds nobody: ${afterForgery.render()}") },
+            { assertTrue(afterForgery.none { it is MembershipEvent.Readmitted || it is MembershipEvent.Resumed }, "nor closes the reconnect: ${afterForgery.render()}") },
+            { assertEquals(1, since.count { it is MembershipEvent.Resumed && it.peerId == bob }, "the real host then restores Bob: ${since.render()}") },
+            { assertTrue(since.none { it is MembershipEvent.HostLost || it is MembershipEvent.Left }, since.render()) },
+            { assertEquals(setOf(hostId, eve, PeerId("dave")), s.room.roster.value.map { it.id }.toSet(), "and its later entries are taken") },
+            { assertEquals(roomId, s.room.roomId.value) },
+        )
+        s.room.leave()
+    }
+
+    /** A forger with a key of its own. Red before the pin: Bob ended with `Readmitted` and the forger's Carol. */
+    @Test
+    fun anExchangeForgedUnderAnotherKeyAtAReHelloChangesNothing() = runTest(timeout = TEST_WEDGE_BACKSTOP) {
+        aWholeForgedExchangeChangesNothing(signer = fakeDeviceKey(9), room = roomId)
+    }
+
+    /** The host's own exchange for another room it runs, relayed here: the right key, the wrong room. */
+    @Test
+    fun anExchangeRelayedFromTheHostsOtherRoomAtAReHelloChangesNothing() = runTest(timeout = TEST_WEDGE_BACKSTOP) {
+        aWholeForgedExchangeChangesNothing(signer = hostDevice, room = RoomId("room-2"))
+    }
+
+    /**
+     * A forged challenge that lands **after** the real one, before the host's `Welcome`, does not take
+     * its place: the `Welcome` is checked against the exchange it closes, so a replaced one would be
+     * refused and the attempt lost.
+     */
+    @Test
+    fun aForgedChallengeAfterTheRealOneDoesNotCostTheReturn() = runTest(timeout = TEST_WEDGE_BACKSTOP) {
+        val s = scripted()
+        val mark = s.log.mark()
+        val reHello = assertNotNull(s.dropAndHeal(), "the reconnect says Hello again")
+        s.challenge(reHello)
+        s.answersChallenge(reHello, signer = fakeDeviceKey(9))
+        s.welcome(reHello, FIRST_MEMBERSHIP, ReturnKind.Restored)
+
+        val since = s.log.since(mark)
+        assertEquals(1, since.count { it is MembershipEvent.Resumed && it.peerId == bob }, since.render())
+        s.room.leave()
+    }
+
     /** A pass for Bob's device in this room, issued by [issuer] and good for an hour from now. */
-    private suspend fun TestScope.passFrom(issuer: us.tractat.kuilt.identity.DeviceKey): Grant = Grant.issue(
+    private suspend fun TestScope.passFrom(issuer: DeviceKey): Grant = Grant.issue(
         issuer, fakeDidKey(1), GrantScope.Room(roomId.value),
         testScheduler.currentTime + 1, testScheduler.currentTime + 1.hours.inWholeMilliseconds,
     )
@@ -510,8 +582,8 @@ class ReHelloReconnectTest {
     /**
      * A pass renewal is checked against the key proved by the exchange whose direct `Welcome` admitted
      * this member, not the challenge it answered last (#4433). At a re-Hello a forger under the host's
-     * peer id answers the clear nonce with a challenge of its own, which Bob answers; until the real
-     * host's `Welcome` comes, that challenge is the latest. A renewal the forger signs must not be
+     * peer id answers the clear nonce with a challenge of its own. Before #4427 Bob answered it, and it
+     * was the latest until the real host's `Welcome` came. A renewal the forger signs must not be
      * kept, and the real host's must be. Red before the fix on both counts: the forger's pass was
      * kept under its key, and the host's dropped as issued by another.
      */
@@ -520,14 +592,8 @@ class ReHelloReconnectTest {
         val store = fakeKeyStore(1)
         val s = scripted(store = store)
         val reHello = assertNotNull(s.dropAndHeal(), "the reconnect says Hello again")
-        val proofs = s.sentToHost().count { it is AdmitMessage.Proof }
         val forger = fakeDeviceKey(9)
-        val forged = Challenge.signV2(
-            forger, null, roomId.value, null, hostId.value, bob.value,
-            assertNotNull(reHello.joinerNonce), HOST_NONCE,
-        )
-        s.fromHost(AdmitMessage.Challenge(forged.wire))
-        val answeredForgery = s.sentToHost().count { it is AdmitMessage.Proof } == proofs + 1
+        val answeredForgery = s.answersChallenge(reHello, signer = forger)
         val forgedPass = passFrom(forger)
         s.fromHost(AdmitMessage.GrantRenewal(forgedPass.wire))
         val genuinePass = passFrom(hostDevice)
@@ -535,7 +601,7 @@ class ReHelloReconnectTest {
 
         val held = store.grants()
         assertAll(
-            { assertTrue(answeredForgery, "rig: Bob answered the forged challenge") },
+            { assertFalse(answeredForgery, "Bob does not answer the forged challenge (#4427)") },
             { assertTrue(forgedPass !in held, "the forger's renewal is not kept: $held") },
             { assertTrue(genuinePass in held, "the real host's renewal is kept: $held") },
         )
@@ -1245,6 +1311,6 @@ class ReHelloReconnectTest {
         val OTHER_NONCE = ByteArray(AdmitMessage.Hello.JOINER_NONCE_SIZE) { 7 }
 
         /** The fake key index each scripted bystander was admitted with. */
-        val KEY_INDEX = mapOf(PeerId("eve") to 2, PeerId("carol") to 3)
+        val KEY_INDEX = mapOf(PeerId("eve") to 2, PeerId("carol") to 3, PeerId("dave") to 4)
     }
 }

@@ -276,6 +276,33 @@ class SignedRosterCopyTest {
         s.room.leave()
     }
 
+    /**
+     * The room id a member reads is the one its host's `Welcome` proved, never one a copy named first
+     * (#4427). Before the first `Welcome` a forger under the host's peer id signs a challenge and a
+     * roster copy for a room of its own; the copy is taken provisionally. The room id must not be, since
+     * it is written once: it kept the forger's for the life of the room.
+     */
+    @Test
+    fun aRoomIdPlantedBeforeTheFirstWelcomeIsNotTaken() = runTest(timeout = TEST_WEDGE_BACKSTOP) {
+        val s = unadmitted()
+        val hello = s.hello()
+        val forger = fakeDeviceKey(9)
+        val forged = Challenge.signV2(
+            forger, null, "room-evil", null, hostId.value, bob.value,
+            assertNotNull(hello.joinerNonce), ByteArray(Challenge.NONCE_SIZE) { 3 },
+        )
+        s.from(hostId, AdmitMessage.Challenge(forged.wire))
+        s.from(hostId, forgedCopy(mallory).copy(roomId = "room-evil").rosteredBy(forger, "room-evil"))
+        assertTrue(s.names(mallory), "rig: the forger's copy was taken")
+        val planted = s.room.roomId.value
+        admit(s, hello)
+        assertAll(
+            { assertEquals(null, planted, "no room id before the joiner is admitted") },
+            { assertEquals(roomId, s.room.roomId.value, "the room id is the host's") },
+        )
+        s.room.leave()
+    }
+
     /** The host's own entry on [s]'s roster, as its name and key. */
     private fun hostEntry(s: Scripted): Pair<String, us.tractat.kuilt.identity.DidKey>? =
         s.room.roster.value.firstOrNull { it.id == hostId }?.let { it.identity.displayName to it.key }

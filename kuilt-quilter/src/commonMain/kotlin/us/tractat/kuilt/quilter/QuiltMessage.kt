@@ -11,7 +11,8 @@ import us.tractat.kuilt.crdt.VersionVector
  * [Delta] carries a lattice fragment tagged with the sender's monotonic sequence
  * number. [Ack] tells the sender that the acker has absorbed all deltas through
  * [seq], enabling GC of the delta buffer. [FullState] ships the entire current
- * state — on first contact with a new peer, and in reply to a [FullStateRequest].
+ * state — on first contact with a new peer, in reply to a [FullStateRequest], and in reply to a
+ * [Resend] that the state answers in fewer bytes than the deltas would.
  * [StateReply] ships it too, in answer to a [FullState] that landed behind.
  * [RootDigest] is what the anti-entropy tick sends instead of the state: a hash of
  * it, answered with a [FullStateRequest] only when the recipient's own hash differs.
@@ -169,7 +170,9 @@ public sealed class QuiltMessage<S> {
     /**
      * Gap retransmission request: [requester] has detected that it is missing
      * deltas from [sender] in the range [[fromSeq]..[toSeq]] inclusive.
-     * [sender] should re-broadcast each buffered delta in that range.
+     * [sender] should re-broadcast each buffered delta in that range, or answer with one
+     * [FullState] when it no longer buffers the whole range, or when those deltas weigh more than
+     * its encoded state.
      */
     @Serializable
     @SerialName("resend")
