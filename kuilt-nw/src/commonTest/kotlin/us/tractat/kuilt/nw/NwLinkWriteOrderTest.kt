@@ -526,6 +526,46 @@ class NwLinkWriteOrderTest {
             )
         }
 
+    /**
+     * The second link is replaced while the first one's tail is still awaited. What came on it before that is being
+     * held, so what comes on it afterwards must not go ahead, though the link is now being drained itself (#4368).
+     */
+    @Test
+    fun framesOnALinkReplacedWhileAnOlderOneDrainsStayInOrder() =
+        runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+            val radio = FakeNwRadio()
+            val host = device(radio, "host", NewestLinkWins())
+            val joiner = device(radio, "joiner", NewestLinkWins())
+            val first = radio.dial("host", "joiner")
+            pump()
+            radio.holdSends(first.accepterConnectionId) // the joiner's goodbye on the first link is still to come
+            radio.holdSends(first.dialerConnectionId)
+            radio.dial("host", "joiner")
+            pump()
+            joiner.seam.sendTo(host.seam.selfId, "one".encodeToByteArray())
+            pump()
+            // The host is stopped at its hello on the third link, with the joiner's read. So the joiner is still on the
+            // second, and the host reads "two" there just after retiring it.
+            val hello = CompletableDeferred<Unit>()
+            host.api.beforeSend = { _, _ -> hello.await() }
+            radio.dial("joiner", "host")
+            pump()
+            joiner.seam.sendTo(host.seam.selfId, "two".encodeToByteArray())
+            pump()
+            val early = host.saw()
+
+            hello.complete(Unit)
+            pump()
+            radio.releaseSends(first.accepterConnectionId)
+            radio.releaseSends(first.dialerConnectionId)
+            pump()
+
+            assertAll(
+                { assertEquals(emptyList(), early, "the first link's tail was still to come") },
+                { assertEquals(listOf("one", "two"), host.saw()) },
+            )
+        }
+
     // ── who closes the link ───────────────────────────────────────────────────
 
     /**

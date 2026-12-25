@@ -177,9 +177,9 @@ private val seamMonotonicMillis: () -> Long = kotlin.time.TimeSource.Monotonic.m
  * writes on the link it published, rebinds, then writes on the winner — but *cross-link* ordering is not a
  * transport guarantee, so draining without a hold would trade silent loss for silent reordering. So a
  * per-peer hold ([orderingHolds]) is armed at the dedup and released once every draining link to that peer
- * has had its tail: the remote's `GOODBYE`, or the end of the drain if none comes. While it is armed, frames
- * arriving on the peer's WINNER link are buffered and frames arriving on its DRAINING link are delivered
- * immediately. Our own unfinished send keeps the link open, never the hold (#4369).
+ * has had its tail: the remote's `GOODBYE`, or the end of the drain if none comes. While it is armed, a frame
+ * is buffered if a link the peer wrote on earlier is still to have its tail. So the WINNER's frames wait for every
+ * DRAINING link, and with two of those the newer one's wait for the older (#4368). Our own unfinished send keeps the link open, never the hold (#4369).
  *
  * **The hold buffers and continues; it can never suspend the demux loop.** Both links' bytes arrive
  * through the single [bytesReceivedLoop], so a hold that suspended that loop on a winner frame could
@@ -321,6 +321,9 @@ internal class NwSeam(
         val hearingFrame: AtomicBoolean = atomic(false)
 
         var resolvedPeerId: PeerId? = null
+
+        /** The nonce both ends know this link by, once it has resolved. Written once, before any data is read. */
+        var canonicalNonce: String = ""
 
         /**
          * The browse-time endpoint this connection was dialled to, from [NwConnectionOpened.endpoint];
@@ -630,9 +633,31 @@ internal class NwSeam(
      * second report from the older must not release what the newer is still holding (#4369).
      */
     private class OrderingHold {
-        val awaiting = mutableSetOf<NwConnectionId>()
-        val frames = mutableListOf<ByteArray>()
+        /** Each link's canonical nonce, by which [mustWait] knows its place. */
+        val awaiting = mutableMapOf<NwConnectionId, String>()
+        val frames = mutableListOf<HeldFrame>()
+
+        /**
+         * A peer moves only to a link with a smaller nonce, so it wrote everything on a link with a larger one
+         * first. That covers a link that is itself being drained: its frames wait for an older link's tail too.
+         */
+        fun mustWait(nonce: String): Boolean = awaiting.values.any { it > nonce }
+
+        /** Take out every frame that need wait no longer, in the order the peer wrote them. */
+        fun takeReady(): List<ByteArray> {
+            val (held, ready) = frames.partition { mustWait(it.nonce) }
+            frames.clear()
+            frames += held
+            return inWritingOrder(ready)
+        }
+
+        fun takeAll(): List<ByteArray> = inWritingOrder(frames.toList()).also { frames.clear() }
+
+        private fun inWritingOrder(some: List<HeldFrame>) = some.sortedByDescending { it.nonce }.map { it.bytes }
     }
+
+    /** A frame waiting in an [OrderingHold], and the nonce of the link it came on. */
+    private class HeldFrame(val nonce: String, val bytes: ByteArray)
 
     // Single latch flag, read/written across every path (receive/close/send).
     private val closed = atomic(false)
@@ -1043,11 +1068,10 @@ internal class NwSeam(
         /**
          * A [NwFrameType.Data] frame on an already-resolved connection, attributed to [sender].
          *
-         * [fromDrainingLink] decides whether the ordering hold applies: a frame on the DRAINING link is
-         * part of the tail the hold exists to let through first, so it is delivered immediately; a frame
-         * on the peer's live link is what gets buffered (#2425).
+         * [linkNonce] decides whether the ordering hold applies: the frame waits for the tail of every link
+         * with a larger one (#2425).
          */
-        data class Data(val sender: PeerId, val fromDrainingLink: Boolean) : FrameOutcome
+        data class Data(val sender: PeerId, val linkNonce: String) : FrameOutcome
 
         /** Just-resolved identity: [action] (if any) is what the caller must do outside [lock]. */
         data class Resolved(val action: ResolveAction?) : FrameOutcome
@@ -1190,8 +1214,8 @@ internal class NwSeam(
                         }
                         // #2425: count what the drain actually SAVED, so the report is a quantity rather
                         // than a claim that a mechanism ran.
-                        val drain = draining[connId]?.also { it.drainedFrames += 1 }
-                        FrameOutcome.Data(resolved, fromDrainingLink = drain != null)
+                        draining[connId]?.let { it.drainedFrames += 1 }
+                        FrameOutcome.Data(resolved, cs.canonicalNonce)
                     }
 
                     NwWireFrame.Goodbye -> FrameOutcome.Goodbye(resolved, draining = connId in draining)
@@ -1208,7 +1232,7 @@ internal class NwSeam(
             // `dropFirst` strips the type byte as a ZERO-COPY view (the pattern `Swatch` documents for
             // framing layers) — the alternative, materialising the body in NwWire.decode, would copy every
             // received payload a second time on this loop.
-            is FrameOutcome.Data -> stageInboundData(outcome.sender, frame, outcome.fromDrainingLink)
+            is FrameOutcome.Data -> stageInboundData(outcome.sender, frame, outcome.linkNonce)
             // Whatever the resolution decided, acted on OUTSIDE the lock.
             is FrameOutcome.Resolved -> when (val action = outcome.action) {
                 null -> Unit
@@ -1360,6 +1384,7 @@ internal class NwSeam(
         // peer's endpoint is known even when the surviving link is inbound (endpoint == null) — #1513.
         cs.endpoint?.let { learnEndpointLocked(connId, remoteId, it) }
         val canonical = canonicalLinkNonce(cs.nonce, remoteNonce)
+        cs.canonicalNonce = canonical
         val existing = registry[remoteId]
         if (existing == null) {
             registry[remoteId] = Winner(connId, cs, canonical, nowMillis())
@@ -1540,7 +1565,7 @@ internal class NwSeam(
     private suspend fun startDrain(action: ResolveAction.Drain) {
         val (connId, peer, link) = action
         // No tail to wait for if the remote retired this link first: its goodbye has been read already (#4369).
-        if (!link.order.theirTailIsIn) armOrderingHold(peer, draining = connId)
+        if (!link.order.theirTailIsIn) armOrderingHold(peer, draining = connId, link.canonicalNonce)
         val bound = scope.launch(start = CoroutineStart.LAZY) {
             awaitDrainBound(link)
             endDrain(connId, DrainOutcome.Bound)
@@ -1678,14 +1703,14 @@ internal class NwSeam(
      * LIVE link are buffered instead of delivered. A second concurrent drain to one peer joins the first
      * hold and its contents rather than starting a fresh, empty one.
      */
-    private suspend fun armOrderingHold(peer: PeerId, draining: NwConnectionId) {
-        stageMutex.withMutex { orderingHolds.getOrPut(peer) { OrderingHold() }.awaiting += draining }
+    private suspend fun armOrderingHold(peer: PeerId, draining: NwConnectionId, nonce: String) {
+        stageMutex.withMutex { orderingHolds.getOrPut(peer) { OrderingHold() }.awaiting[draining] = nonce }
     }
 
     /**
-     * No more is to come from [peer] on [drained]. If no other link's tail is awaited, release the peer's
-     * ordering hold, flushing everything it buffered into [deliveryStage] in arrival order, and return how
-     * many frames that was (0 if no hold was armed). `null` if the hold still waits for another link.
+     * No more is to come from [peer] on [drained], so flush into [deliveryStage] every held frame that waited for
+     * that link alone. If no other link's tail is awaited, that is all of them, and this releases the peer's
+     * ordering hold and returns how many there were (0 if no hold was armed). `null` if it still waits for another.
      *
      * The flush happens under [stageMutex], so a frame arriving on the demux loop mid-flush queues behind
      * the buffer rather than overtaking it. That is the entire reason the mutex exists.
@@ -1693,10 +1718,11 @@ internal class NwSeam(
     private suspend fun releaseOrderingHold(peer: PeerId, drained: NwConnectionId): Int? = stageMutex.withMutex {
         val hold = orderingHolds[peer] ?: return@withMutex 0
         hold.awaiting -= drained
-        if (hold.awaiting.isNotEmpty()) return@withMutex null
-        orderingHolds.remove(peer)
-        for (frame in hold.frames) sendStagedLocked(peer, frame)
-        hold.frames.size
+        val released = hold.awaiting.isEmpty()
+        if (released) orderingHolds.remove(peer)
+        val ready = hold.takeReady()
+        for (frame in ready) sendStagedLocked(peer, frame)
+        ready.size.takeIf { released }
     }
 
     /**
@@ -1708,7 +1734,8 @@ internal class NwSeam(
      * permanently. So when the hold is armed and has room this appends and returns; it never waits on
      * anything the demux loop is itself responsible for producing.
      *
-     * A frame from the DRAINING link is never held — it is the tail the hold is waiting for.
+     * A frame from a DRAINING link is held only for a link that was replaced before it: it is the tail that the
+     * live link's frames are waiting for.
      *
      * ## Overflow releases EARLY rather than backpressuring
      * A bounded buffer must do something at the bound, and backpressure is the one option that is not
@@ -1722,18 +1749,18 @@ internal class NwSeam(
      * order is delivery order for held and unheld frames alike. Stamping at classify time (as this used to)
      * would have numbered a held frame ahead of the winner frames delivered while it waited.
      */
-    private suspend fun stageInboundData(sender: PeerId, frame: ByteArray, fromDrainingLink: Boolean) {
+    private suspend fun stageInboundData(sender: PeerId, frame: ByteArray, linkNonce: String) {
         var overflowed = 0
         stageMutex.withMutex {
-            val hold = if (fromDrainingLink) null else orderingHolds[sender]
+            val hold = orderingHolds[sender]?.takeIf { it.mustWait(linkNonce) }
             if (hold != null) {
                 if (hold.frames.size < orderingHoldCapacity) {
-                    hold.frames += frame
+                    hold.frames += HeldFrame(linkNonce, frame)
                     return@withMutex
                 }
                 overflowed = hold.frames.size
                 orderingHolds.remove(sender)
-                for (buffered in hold.frames) sendStagedLocked(sender, buffered)
+                for (buffered in hold.takeAll()) sendStagedLocked(sender, buffered)
             }
             sendStagedLocked(sender, frame)
         }
