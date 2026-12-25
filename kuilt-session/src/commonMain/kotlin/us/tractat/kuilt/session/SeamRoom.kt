@@ -2572,7 +2572,7 @@ internal class SeamRoom(
      *   members are sent `Farewell(old, supersededBy = new)` and then the new member's roster
      *   Welcome, and the old member is sent the same `Farewell` directly (Decided 19), so a room
      *   still running there ends instead of saying Hello again. A refusal releases the seat as above.
-     * - [SeatStep.KeyConflict]: a terminal `Reject`.
+     * - [SeatStep.KeyConflict]: a terminal `Reject`, and [SeatStep.WrongPersona] is refused too.
      * - [SeatStep.Release]: a seat is given up, and the next pass decides again without it (Decided 14,
      *   18, 30). Whether that comes before the policy is asked or only on its `Admit` is
      *   [decideClaim]'s to say.
@@ -3035,12 +3035,8 @@ internal class SeamRoom(
     ): SeatOutcome {
         if (!current && step !is SeatStep.Restore) return SeatOutcome.Stale
         return when (step) {
-            is SeatStep.Restore ->
-                refusedForPersona(claim.id, keyed, claim.persona, generation, seat = step.peerId)
-                    ?: settleRestore(step.peerId, generation, current, asked, decidedAtMs)
-            is SeatStep.TakeOver ->
-                refusedForPersona(claim.id, keyed, claim.persona, generation, seat = step.previous)
-                    ?: settleRestoreUnderNewId(claim.id, generation, step, asked, helloPrincipal, decidedAtMs)
+            is SeatStep.Restore -> settleRestore(step.peerId, generation, current, asked, decidedAtMs)
+            is SeatStep.TakeOver -> settleRestoreUnderNewId(claim.id, generation, step, asked, helloPrincipal, decidedAtMs)
             is SeatStep.Release -> {
                 logger.info { "room.seat.given-up peer=${step.seat.value} joiner=${claim.id.value}: its id or its key came back, and may not keep it" }
                 SeatOutcome.Released(step.seat, releaseHeldSeat(step.seat), decidedAtMs)
@@ -3059,6 +3055,7 @@ internal class SeamRoom(
                 logger.info { "room.admit.policy-refused peer=${claim.id.value} code=${step.code.id}" }
                 SeatOutcome.Refused(AdmitMessage.Reject("refused by the host's admission policy", step.code, keyed.joinerNonce))
             }
+            is SeatStep.WrongPersona -> ifOwed(claim.id, generation) { refusedForPersona(step.seat, claim, keyed) }
             SeatStep.KeyConflict -> ifOwed(claim.id, generation) {
                 SeatOutcome.Refused(
                     AdmitMessage.Reject("key-conflict: ${claim.id.value} is held by another device", RejectCode.KeyConflict, keyed.joinerNonce),
@@ -3189,32 +3186,17 @@ internal class SeamRoom(
                 }
         }
 
-    /**
-     * **Under [lock].** A refusal when the seat a restore would give [joinerPeerId] back, [seat], was
-     * admitted as another persona than [persona], the one this exchange's proof was judged for; `null`
-     * when they agree, and the restore goes on.
-     *
-     * A restore keeps the seat's [Member.persona], so without this a key that held a seat as a persona
-     * could come back claiming none, be judged as its device, and keep the persona on every roster
-     * after the persona revoked it. The other way, a device seat restored as a persona, would stamp a
-     * persona on a seat nobody proved it for at admission. So both are refused: a seat is restored
-     * only as what it was admitted as.
-     */
-    private fun refusedForPersona(joinerPeerId: PeerId, keyed: KeyedHello, persona: PersonaId?, generation: Long, seat: PeerId): SeatOutcome? {
-        val held = checkNotNull(admittedById[seat]) { "a restore names a held seat" }.persona
-        if (held == persona) return null
-        logger.info { "room.seat.persona-mismatch peer=${joinerPeerId.value} seat=${seat.value} held=${held?.value} proven=${persona?.value}" }
-        return if (retire(joinerPeerId, generation)) {
-            SeatOutcome.Refused(
-                AdmitMessage.Reject(
-                    "persona-unproven: ${seat.value} was admitted as ${held?.value ?: "its device"}, and this proof shows ${persona?.value ?: "no persona"}",
-                    RejectCode.PersonaUnproven,
-                    keyed.joinerNonce,
-                ),
-            )
-        } else {
-            SeatOutcome.Stale
-        }
+    /** **Under [lock].** The refusal of [claim], whose key's own [seat] was admitted as another persona ([SeatStep.WrongPersona]). */
+    private fun refusedForPersona(seat: PeerId, claim: SeatClaim, keyed: KeyedHello): SeatOutcome {
+        val held = checkNotNull(admittedById[seat]) { "a WrongPersona names a held seat" }.persona
+        logger.info { "room.seat.persona-mismatch peer=${claim.id.value} seat=${seat.value} held=${held?.value} proven=${claim.persona?.value}" }
+        return SeatOutcome.Refused(
+            AdmitMessage.Reject(
+                "persona-unproven: ${seat.value} was admitted as ${held?.value ?: "its device"}, and this proof shows ${claim.persona?.value ?: "no persona"}",
+                RejectCode.PersonaUnproven,
+                keyed.joinerNonce,
+            ),
+        )
     }
 
     /**

@@ -392,6 +392,27 @@ class AndroidKeystoreDeviceKeyStoreTest {
         )
     }
 
+    /**
+     * A stopped Keystore costs no device key, however long it lasts: past the hour the store decides to
+     * replace the key, and the first step, deleting it, is refused as well (#4462). What that second launch
+     * throws is the Keystore's own exception, not an `IllegalStateException`, so only a throw is asserted.
+     */
+    @Test
+    fun aStoppedKeystoreNeverReplacesTheDeviceKey() = runTest {
+        val outcomes = listOf(32, 35).map { sdk ->
+            val rig = Rig(sdk)
+            val held = rig.launch().deviceKey().id
+            rig.keystore.down = { NullPointerException() }
+            val first = failureOf { rig.launch().deviceKey() }
+            rig.clock += HOUR * 2
+            val later = failureOf { rig.launch().deviceKey() }
+            rig.keystore.down = null
+            listOf(first is IllegalStateException, later != null, rig.launch().deviceKey().id == held, rig.keystore.generated)
+        }
+
+        assertEquals(List(2) { listOf(true, true, true, 1) }, outcomes, "both launches throw, and the same key reads back")
+    }
+
     /** On Android 13 and later code 10 with no flag — a bad blob or a passing TEE fault — waits the hour. */
     @Test
     fun onAndroid13AnUnflaggedKeyMintFailureWaitsTheHour() = runTest {

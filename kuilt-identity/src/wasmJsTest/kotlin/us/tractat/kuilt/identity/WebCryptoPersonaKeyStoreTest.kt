@@ -36,7 +36,7 @@ import kotlin.test.assertTrue
  * - **damageKey** swaps the record's signing pair for two halves of different WebCrypto pairs, so the
  *   record keeps its shape and fails the self-test;
  * - **breakLock** has `navigator.locks.request` reject for the handle's lock, as it does for a page
- *   that is no longer active; **breakListing** has `indexedDB.open` throw for the fixture's database.
+ *   that is no longer active; **breakListing** and **refuseEveryKey** have `indexedDB.open` throw for the fixture's database.
  *   Both wrap the browser's own prototype method for that one name, and the repair puts it back;
  * - every store the fixture makes is a new store over the one database, holding the in-page locks
  *   every store over it in this page shares, as production's do: the device key and the persona keys
@@ -200,6 +200,9 @@ class WebCryptoPersonaKeyStoreTest {
             val undo = refuseDatabase(database)
             return PersonaKeyStoreRepair { undoRig(undo) }
         }
+
+        /** One database holds every key, so the rig is [breakListing]'s: it will not open. */
+        override suspend fun refuseEveryKey(): PersonaKeyStoreRepair = breakListing()
 
         private fun store(): WebCryptoDeviceKeyStore = WebCryptoDeviceKeyStore(
             database,
