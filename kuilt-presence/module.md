@@ -11,7 +11,7 @@ drops the row when the timer runs out.
 |---|---|
 | `publish(value)` | says this device is here, now and every third of the lease |
 | `live` | who else is here, by the key each signs with |
-| `leave()` | says goodbye once, so the row goes at once |
+| `leave()` | says goodbye once, so the row goes at once. Call it before `close()` |
 | `close()` | stops, and closes the channel |
 
 ## What a row is worth
@@ -37,7 +37,7 @@ comes back. `LeasedPresence`'s own page has a sample.
 shown for more than a minute on one heartbeat, and a board remembers 1,024 devices for an hour. When
 that memory is full, a newcomer is turned away and nobody already listed is lost.
 
-Some links wait for a neighbour that has stopped reading. One such neighbour can hold up a device's
-sends, `leave()` among them, so give `leave()` a time limit where the app can't wait.
+A neighbour that has stopped reading holds up only itself. `publish` never waits for one. `leave()`
+waits until its goodbye is sent, for a third of the lease at most.
 
 The design, with each promise and the test behind it, is in `docs/architecture/presence.md`.

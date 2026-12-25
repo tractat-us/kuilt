@@ -164,14 +164,14 @@ class LeasedPresenceTest {
 
     /**
      * One device over a channel with [peers] neighbours, and when it signed and sent, in milliseconds
-     * since [ready]. [beforeSend] runs before each statement goes.
+     * since [ready]. [beforeSend] runs before each statement goes to a neighbour.
      */
     private inner class Speaker(
         private val test: TestScope,
         peers: Int = 1,
         maxPayloadBytes: Int? = null,
         private val beforeSign: suspend () -> Unit = {},
-        private val beforeSend: suspend () -> Unit = {},
+        private val beforeSend: suspend (PeerId) -> Unit = {},
     ) {
         val signedAt = mutableListOf<Long>()
         val sentAt = mutableListOf<Long>()
@@ -189,7 +189,7 @@ class LeasedPresenceTest {
                     // A neighbour that never answered would be taken for silent, and sent nothing after 15 s.
                     base.deliver(peer, HeartbeatPartitionDetector.PONG_PREFIX.encodeToByteArray())
                 } else {
-                    beforeSend()
+                    beforeSend(peer)
                     sentAt += test.currentTime - readyAt
                 }
                 base.sendTo(peer, payload)
@@ -243,7 +243,8 @@ class LeasedPresenceTest {
             alone.publish()
             advanceTimeBy(1.seconds)
             val earlySent = early.sentAt.toList()
-            advanceTimeBy(1.seconds)
+            // Past a heartbeat, which nobody heard either.
+            advanceTimeBy(6.seconds)
             alone.base.addPeer(PeerId("peer-1"))
             advanceTimeBy(1.seconds)
             val aloneSent = alone.sentAt.toList()
@@ -251,7 +252,7 @@ class LeasedPresenceTest {
             advanceTimeBy(1.seconds)
             assertAll(
                 { assertTrue(earlySent.single() <= 200, "within the relay's own delay: $earlySent") },
-                { assertTrue(aloneSent.single() in 2_000..2_200, "2 s in, when the first arrived: $aloneSent") },
+                { assertTrue(aloneSent.single() in 7_000..7_200, "7 s in, when the first arrived: $aloneSent") },
                 { assertEquals(aloneSent, alone.sentAt, "a second neighbour waits for the next heartbeat") },
             )
         }
@@ -291,12 +292,12 @@ class LeasedPresenceTest {
             assertEquals(listOf(100L, 200L), speaker.sentAt)
         }
 
-    /** The neighbour stops reading during a heartbeat, so the send never returns (#4482). */
+    /** A heartbeat is stuck in the key's hardware, and the app does not wait for it. */
     @Test
     fun leavingStopsTheHeartbeatsEvenWhenItIsGivenUpOn() =
         presenceTest {
             var stuck = false
-            val speaker = Speaker(this, beforeSend = { if (stuck) delay(30.seconds) })
+            val speaker = Speaker(this, beforeSign = { if (stuck) delay(30.seconds) })
             speaker.ready()
             speaker.publish()
             stuck = true
@@ -309,6 +310,76 @@ class LeasedPresenceTest {
                 { assertEquals(listOf(0L, 35_000L), speaker.sentAt, "the heartbeat that was stuck, and no more") },
             )
         }
+
+    /** Every send takes 2 s. Closing drops what is still queued, so the departure must be gone by then. */
+    @Test
+    fun aDepartureOnASlowLinkArrivesThoughTheAppClosesNext() =
+        presenceTest {
+            val (host, guest) = pair()
+            val link = host.channel("presence")
+            val slow = object : Seam by link {
+                override suspend fun sendTo(
+                    peer: PeerId,
+                    payload: ByteArray,
+                ) {
+                    delay(2.seconds)
+                    link.sendTo(peer, payload)
+                }
+            }
+            val key = fakeDeviceKey(1)
+            val ada = openFake(slow, key)
+            val bob = openFake(guest, fakeDeviceKey(2))
+            advanceTimeBy(1.seconds)
+            ada.publish("ada".encodeToByteArray())
+            advanceTimeBy(3.seconds)
+            val before = bob.live.value.keys
+            ada.leave()
+            ada.close()
+            runCurrent()
+            assertAll(
+                { assertEquals(setOf(key.id), before, "rig: there was a row") },
+                { assertEquals(emptySet(), bob.live.value.keys) },
+            )
+        }
+
+    /** One neighbour of two stops reading for good (#4482). */
+    @Test
+    fun aNeighbourThatHangsHoldsLeaveForAThirdOfTheLeaseAtMost() =
+        presenceTest {
+            val speaker = hungSpeaker()
+            val began = currentTime
+            speaker.presence.leave()
+            val took = currentTime - began
+            advanceTimeBy(1.minutes)
+            assertAll(
+                { assertEquals(5_000L, took) },
+                { assertEquals(listOf(0L, 5_000, 6_000), speaker.sentAt, "the other neighbour heard at once") },
+                { assertEquals(speaker.sentAt, speaker.signedAt, "and no heartbeat came while it waited") },
+            )
+        }
+
+    @Test
+    fun aDeviceThatComesBackDoesNotWaitForItsDeparture() =
+        presenceTest {
+            val speaker = hungSpeaker()
+            val leaving = backgroundScope.launch { speaker.presence.leave() }
+            advanceTimeBy(1.seconds)
+            val stillLeaving = leaving.isActive
+            speaker.publish("back")
+            assertAll(
+                { assertTrue(stillLeaving, "rig: the departure is waiting") },
+                { assertEquals(listOf(0L, 5_000, 6_000, 7_000), speaker.sentAt) },
+            )
+        }
+
+    /** Published at 0, and now at 6 s. One of its two neighbours has never taken a statement. */
+    private suspend fun TestScope.hungSpeaker(): Speaker {
+        val speaker = Speaker(this, peers = 2, beforeSend = { if (it == PeerId("peer-1")) awaitCancellation() })
+        speaker.ready()
+        speaker.publish()
+        advanceTimeBy(6.seconds)
+        return speaker
+    }
 
     @Test
     fun aKeyThatCannotSignChangesNothingAndTheNextHeartbeatIsTried() =
@@ -519,8 +590,10 @@ class LeasedPresenceTest {
         return NamedMux(host, backgroundScope) to NamedMux(guest, backgroundScope)
     }
 
-    private fun TestScope.openFake(mux: NamedMux, key: DeviceKey) =
+    private fun TestScope.openFake(mux: NamedMux, key: DeviceKey) = openFake(mux.channel("presence"), key)
+
+    private fun TestScope.openFake(channel: Seam, key: DeviceKey) =
         LeasedPresence.open(
-            mux.channel("presence"), key, FakeKeyScheme(Random(9)), BOARD, backgroundScope, Random(9), WallClock(this), testScheduler.timeSource,
+            channel, key, FakeKeyScheme(Random(9)), BOARD, backgroundScope, Random(9), WallClock(this), testScheduler.timeSource,
         )
 }

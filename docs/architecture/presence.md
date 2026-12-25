@@ -84,7 +84,7 @@ An app opens one over a channel of its own, with its `DeviceKey`, a lease and a 
 |---|---|
 | `publish(value)` | signs a new entry now, and again every third of the lease |
 | `live` | a `StateFlow` of who is present, by author key |
-| `leave()` | signs a departure |
+| `leave()` | signs a departure, and waits until it is sent |
 
 The clocks are parameters, and so is the scope it runs in, which brings the dispatcher. `close()`
 stops it and closes its channel without a departure.
@@ -96,6 +96,8 @@ stops it and closes its channel without a departure.
 | it hears its own key | raises its own counter, and does not list itself |
 | it speaks with no neighbour yet | speaks again as soon as there is one, not a third of a lease later |
 | `leave()` and it is not published | says nothing |
+| `leave()` and a neighbour has stopped reading | gives up on it after a third of a lease |
+| the key can't sign a heartbeat | tries again a third of a lease later, and no sooner |
 | the device wakes | drops the rows that lapsed within a second, since a timer may not have counted the sleep |
 | it closes, or its scope is cancelled | empties `live` |
 | its link dies | stops speaking, and lets the rows run out |
@@ -253,6 +255,11 @@ That is the K × L row, with K the number held back.
 
 `leave` signs one departure at the next counter and broadcasts it once. **It is not repeated.** A peer
 that misses it drops the row when the last lease runs out, as when a phone dies.
+
+`broadcast` only queues it, and closing the seam drops the queues, so an app that leaves and then closes
+could lose it on a slow link. `leave` therefore stops the heartbeats, queues the departure and waits on
+`Seam.flush`. It waits for a third of the lease at most. A longer wait gains little, since the row goes
+anyway when the last lease runs out.
 
 A device remembers only the departure's counter, like any other. That stops an older heartbeat, still on a
 slower path, from bringing the row back. The author returns by publishing again.

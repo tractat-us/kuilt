@@ -23,6 +23,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
+import us.tractat.kuilt.core.FlushOutcome
 import us.tractat.kuilt.core.PayloadTooLarge
 import us.tractat.kuilt.core.PumpVerdict
 import us.tractat.kuilt.core.Seam
@@ -68,9 +69,8 @@ private val logger = KotlinLogging.logger("us.tractat.kuilt.presence.LeasedPrese
  * drops every frame that is not a statement for its board, and closes it in [close]. Every device of
  * a board uses the same channel name and board name.
  *
- * **A neighbour that stops reading can hold this up**, on a fabric whose sends wait for it (#4482).
- * Then [publish] and [leave] wait too, and rows go missing as their leases run out. Put a time limit
- * on [leave] where the app must not wait.
+ * **A neighbour that stops reading holds up only itself.** [publish] never waits for one, and [leave]
+ * waits for a third of the lease at most.
  *
  * **Lifecycle.** It runs from [open] until [close], or until the scope it was given is cancelled.
  * After either, [live] is empty. Cancelling the scope does not close the channel, and a mux
@@ -117,7 +117,8 @@ public class LeasedPresence private constructor(
 
     /**
      * Says this device is here with [value], now and again every third of the lease until [leave],
-     * [close] or the next [publish]. Returns once the first is handed to each neighbour.
+     * [close] or the next [publish]. Returns once the first is signed and queued for each neighbour, so a
+     * [close] straight after can lose it.
      *
      * With no neighbour yet it sends nothing now, and speaks as soon as there is one.
      *
@@ -144,7 +145,9 @@ public class LeasedPresence private constructor(
      *
      * A device that misses this drops the row when the lease runs out. [publish] brings the device back.
      *
-     * The heartbeats stop as soon as this is called, even if it is then cancelled.
+     * The heartbeats stop as soon as this is called, even if it is then cancelled. It then waits until
+     * the departure is sent, so a [close] can follow. A slow neighbour can make that a third of the
+     * lease, and no longer: after that this returns, and a [close] loses the departure for that neighbour.
      *
      * @throws IllegalStateException when this is closed, its link is gone, or the key cannot sign.
      */
@@ -153,7 +156,13 @@ public class LeasedPresence private constructor(
         speaking.withLock {
             // Again: a publish under way when this was called has only now finished.
             val since = said.getAndUpdate { null }
-            if (before != null || since != null) send(sign(Duration.ZERO, ByteArray(0)))
+            if (before == null && since == null) return
+            send(sign(Duration.ZERO, ByteArray(0)))
+        }
+        // Outside the lock, so a publish that brings the device back need not wait for a slow neighbour.
+        val sent = gossip.flush(config.lease / 3)
+        if (sent is FlushOutcome.TimedOut || sent is FlushOutcome.Failed) {
+            logger.info { "presence on $board: a neighbour may not have been sent the departure: $sent" }
         }
     }
 
@@ -239,28 +248,34 @@ public class LeasedPresence private constructor(
     }
 
     private suspend fun keepSaying() {
+        var failed = false
         while (true) {
             val current = said.filterNotNull().first()
             withTimeoutOrNull(config.lease / 3) {
                 combine(said, unheard, gossip.activePeers) { latest, nobodyHeard, neighbours ->
-                    latest !== current || (nobodyHeard && neighbours.isNotEmpty())
+                    latest !== current || (nobodyHeard && !failed && neighbours.isNotEmpty())
                 }.first { it }
             }
-            sayAgain(current)
+            // A key that is locked now is likely still locked at once, so a failure waits its full turn.
+            failed = !sayAgain(current)
         }
     }
 
-    /** Sends a new heartbeat for [current], unless this device has said something else or left since. */
-    private suspend fun sayAgain(current: Said) {
+    /**
+     * Sends a new heartbeat for [current], unless this device has said something else or left since.
+     * False if it could not.
+     */
+    private suspend fun sayAgain(current: Said): Boolean =
         try {
             speaking.withLock {
                 if (said.value === current) send(sign(config.lease, current.value))
             }
+            true
         } catch (failure: Throwable) {
             currentCoroutineContext().ensureActive()
             logger.warn(failure) { "presence on $board: a heartbeat was not sent; the next is due in ${config.lease / 3}" }
+            false
         }
-    }
 
     public companion object {
         /** So a device that wakes drops the rows that ran out while it slept within this long. */
