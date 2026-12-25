@@ -18,6 +18,7 @@ import kotlinx.coroutines.flow.takeWhile
 import kotlinx.coroutines.launch
 import us.tractat.kuilt.core.CloseReason
 import us.tractat.kuilt.core.DeliveryPolicy
+import us.tractat.kuilt.core.FlushOutcome
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Principal
 import us.tractat.kuilt.core.PrincipalRoster
@@ -433,6 +434,9 @@ public class GossipSeam(
         peer: PeerId,
         payload: ByteArray,
     ): Unit = base.sendTo(peer, payload)
+
+    // No queue of its own: a flood returns once the base has taken the frame for every neighbour.
+    override suspend fun flush(timeout: Duration): FlushOutcome = base.flush(timeout)
 
     override suspend fun close(reason: CloseReason) {
         try {

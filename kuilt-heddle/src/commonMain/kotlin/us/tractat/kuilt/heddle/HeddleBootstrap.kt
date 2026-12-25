@@ -7,6 +7,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.filter
 import us.tractat.kuilt.core.CloseReason
+import us.tractat.kuilt.core.FlushOutcome
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.SeamState
@@ -15,6 +16,7 @@ import us.tractat.kuilt.crdt.ReplicaId
 import us.tractat.kuilt.quilter.MonotonicMillis
 import us.tractat.kuilt.quilter.checkReplicationTimeUnderTestDispatcher
 import us.tractat.kuilt.crdt.piece
+import kotlin.time.Duration
 import kotlin.time.Instant
 
 /**
@@ -179,5 +181,6 @@ internal class PerPeerLivenessSeam(
     override val incoming: Flow<Swatch> get() = shared.filter { it.sender == targetPeer }
     override suspend fun broadcast(payload: ByteArray): Unit = delegate.broadcast(payload)
     override suspend fun sendTo(peer: PeerId, payload: ByteArray): Unit = delegate.sendTo(peer, payload)
+    override suspend fun flush(timeout: Duration): FlushOutcome = delegate.flush(timeout)
     override suspend fun close(reason: CloseReason): Unit = Unit
 }

@@ -8328,6 +8328,7 @@ internal class PerPeerSeam(
 
     override suspend fun broadcast(payload: ByteArray): Unit = delegate.broadcast(payload)
     override suspend fun sendTo(peer: PeerId, payload: ByteArray): Unit = delegate.sendTo(peer, payload)
+    override suspend fun flush(timeout: Duration): FlushOutcome = delegate.flush(timeout)
 
     /** No-op — lifecycle is owned by [SeamRoom], not this view. */
     override suspend fun close(reason: CloseReason) = Unit

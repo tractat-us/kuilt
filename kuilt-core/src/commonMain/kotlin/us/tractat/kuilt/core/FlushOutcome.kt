@@ -1,7 +1,12 @@
 package us.tractat.kuilt.core
 
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.time.Duration
 
@@ -99,4 +104,42 @@ public suspend fun flushWithin(timeout: Duration, drain: suspend () -> FlushOutc
     } catch (failure: Throwable) {
         currentCoroutineContext().ensureActive()
         FlushOutcome.Failed(failure)
+    }
+
+/**
+ * [Seam.flush] for a seam that hands its frames on to other seams: [drain] asks them, and a tear of this seam ends
+ * the wait as [FlushOutcome.Failed]. Closing a view does not close what it is a view of, so the seam below cannot be
+ * relied on to end the wait.
+ */
+internal suspend fun Seam.flushBelow(timeout: Duration, drain: suspend () -> FlushOutcome): FlushOutcome =
+    flushWithin(timeout) {
+        coroutineScope {
+            val torn = async { state.first { it is SeamState.Torn } }
+            val answer = async { drain() }
+            select<FlushOutcome> {
+                torn.onAwait { FlushOutcome.Failed(IllegalStateException("Seam for $selfId is closed")) }
+                answer.onAwait { it }
+            }.also {
+                torn.cancel()
+                answer.cancel()
+            }
+        }
+    }
+
+/**
+ * Flush every one of these seams, all at once, and give the least certain answer, because a frame may have gone
+ * through any of them. Each is waited for whatever the others say: a caller about to close must not lose what a
+ * healthy seam still holds because another one failed.
+ */
+internal suspend fun List<Seam>.flushAll(): FlushOutcome = coroutineScope {
+    map { seam -> async { flushWithin(Duration.INFINITE) { seam.flush(Duration.INFINITE) } } }.awaitAll()
+}.maxByOrNull { it.doubt } ?: FlushOutcome.Failed(IllegalStateException("no link is up"))
+
+/** How little an answer proves, least first. */
+private val FlushOutcome.doubt: Int
+    get() = when (this) {
+        FlushOutcome.Drained -> 0
+        FlushOutcome.Unsupported -> 1
+        FlushOutcome.TimedOut -> 2
+        is FlushOutcome.Failed -> 3
     }
