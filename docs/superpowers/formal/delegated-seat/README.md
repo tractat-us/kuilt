@@ -74,7 +74,7 @@ docs/superpowers/formal/delegated-seat/run-tlc.sh --matrix              # every 
 
 The matrix compares each verdict with `expected.txt`, and exits 1 if one differs. **A failure that
 stops failing is a difference too**, so a change that makes the model blind to a known hole fails the
-run. `VARIANTS="asBuilt passNoBasis"` limits it to those variants. Each run has two workers and a
+run. It is 102 checks and took about 6 minutes, two at a time, on a loaded 16-core laptop. `VARIANTS="asBuilt passNoBasis"` limits it to those variants. Each run has two workers and a
 590-second limit, and its log, with any counterexample, is in `$OUT/<variant>-<check>/log`.
 
 **A change to `settleSeat` or what it calls changes `DelegatedSeat.tla` in the same PR**, and
