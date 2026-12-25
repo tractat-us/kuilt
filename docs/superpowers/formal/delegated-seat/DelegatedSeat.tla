@@ -12,7 +12,7 @@
 (* without that person's word.                                             *)
 (*                                                                         *)
 (* It models SeamRoom.settleSeat and what it calls, as they are at the     *)
-(* head of #4449: one settle pass is one atomic step (the room's lock),    *)
+(* head of #4449 (69c17fd41a): one settle pass is one atomic step (the room's lock),    *)
 (* and whatever the code does outside the lock (the policy, the pin, the   *)
 (* window, another exchange) falls between steps. Each past fix is behind  *)
 (* a name in Mutants, which takes that fix out again.                      *)
@@ -23,7 +23,8 @@
 (*    the last pass is a subset of that.                                   *)
 (*  - The agent chooses what to show on each Hello, and may show a         *)
 (*    delegation the host will judge dead.                                 *)
-(*  - A reconnect window may refuse any restore.                           *)
+(*  - A reconnect window may refuse any restore, answer at once, or answer *)
+(*    in a later step (a spent `Success`, held by the exchange meanwhile). *)
 (* AND NOT toward anyone, so read the results with these in mind:          *)
 (*  - One key, one agent persona. Nothing about another key claiming this  *)
 (*    one's id (KeyConflict, Decided 18), or a seat restored as another    *)
@@ -35,16 +36,17 @@
 (*  - A pin lasts until a restart. The code drops it when the delegation   *)
 (*    runs out.                                                            *)
 (*  - A stale challenge (a newer Hello, a Goodbye) is the exchange         *)
-(*    vanishing: Hello replaces it, Abandon removes it. The spent-window   *)
-(*    rules are not here.                                                  *)
+(*    vanishing: Hello replaces it, Abandon removes it. So a spent window  *)
+(*    is never left for a stale exchange to settle.                        *)
 (***************************************************************************)
-EXTENDS FiniteSets
+EXTENDS Naturals, FiniteSets
 
 CONSTANTS
     Ids,              \* the peer ids the key may claim
     Dels,             \* the delegations in play, a subset of AllDels
     Mutants,          \* the fixes taken out again: see the README
     ReleaseElsewhere, \* "none" | "partitioned" | "all": which seats under ANOTHER id a pass gives up
+    SkipOnSpent,      \* whether that release is skipped while the exchange holds a spent window answer
     Durable,          \* whether the host's persona cache survives a restart
     Expiry,           \* whether a delegation may run out
     MaxInFlight,      \* how many exchanges may be open at once
@@ -52,6 +54,7 @@ CONSTANTS
 
 NONE == "none"       \* no delegation: the agent as itself
 NOPASS == "nopass"
+NOWIN == "nowin"
 AllDels == {"p1s1", "p1s2", "p2s1"}
 PersonOf(b) == IF b = "p2s1" THEN "p2" ELSE "p1"
 Persons == {PersonOf(b) : b \in Dels}
@@ -92,7 +95,7 @@ TypeOK ==
     /\ \A i \in Ids : \/ ex[i] = NoEx
                       \/ ex[i] \in [phase : {"ready", "policy", "pinning"}, standing : Basis,
                                     pass : Basis \cup {NOPASS}, vetted : {"null", "admit", "reject"},
-                                    asked : Basis, pinned : BOOLEAN]
+                                    asked : Basis, pinned : BOOLEAN, win : Ids \cup {NOWIN}]
     /\ passes \subseteq Basis
     /\ approved \subseteq Basis
     /\ rstate \in [Dels -> {"live", "revoked", "heard"} \cup Lost]
@@ -120,7 +123,7 @@ Hello(i, show, p) ==
     /\ LET st == Judge(show) IN
         /\ p = NOPASS \/ (p \in passes /\ (p = st \/ "passNoBasis" \in Mutants))
         /\ ex' = [ex EXCEPT ![i] = [phase |-> "ready", standing |-> st, pass |-> p,
-                                    vetted |-> "null", asked |-> NONE, pinned |-> FALSE]]
+                                    vetted |-> "null", asked |-> NONE, pinned |-> FALSE, win |-> NOWIN]]
         /\ pinned' = IF "pinAtProof" \in Mutants /\ st # NONE THEN pinned \cup {PersonOf(st)} ELSE pinned
     /\ UNCHANGED <<seat, passes, approved, rstate, expired, bad>>
 
@@ -191,8 +194,8 @@ Decision(i, e) ==
     IF i \in Revoked(i, e.standing) THEN "release"
     ELSE Decide(i, HeldIds \ Revoked(i, e.standing), GrantOK(e, e.standing))
 
-\* The proposed fix for a return under a new id: give up this key's other seats that name a person
-\* on another basis than the one shown.
+\* releaseUnshown: give up this key's seats under another id that name a person on another basis
+\* than the one shown. As built, the partitioned ones.
 Elsewhere(i, st) ==
     {j \in Ids \ {i} : /\ Held(j) /\ seat[j].basis # NONE /\ seat[j].basis # st
                        /\ \/ ReleaseElsewhere = "all"
@@ -204,8 +207,13 @@ Pass(i) ==
     LET e == ex[i]
         st == e.standing
         d == Decision(i, e)
+        free == HeldIds \ Revoked(i, st)
         seatsOnIt == d \in {"restore", "takeover", "returning"}
                      \/ (d \in {"newcomer", "release"} /\ e.vetted = "admit")
+        \* The spent window answer this pass acts on, if it holds one.
+        spentActs == \/ d = "restore" /\ e.win = i
+                     \/ d = "takeover" /\ e.win \in free /\ seat[e.win].st = "part"
+        mayRelease == e.win = NOWIN \/ ~SkipOnSpent
         asNewcomer ==   \* settleNewcomer
             CASE e.vetted = "null" ->
                     /\ Stay(i, [e EXCEPT !.phase = "policy", !.asked = st])
@@ -216,33 +224,44 @@ Pass(i) ==
               [] OTHER ->
                     /\ End(i, st, seat, {"did:refuse"})
                     /\ UNCHANGED passes
+        restore ==
+            /\ End(i, st, Seated(i, seat[i].basis), AffirmTags(seat[i].basis, st) \cup {"did:restore"})
+            /\ passes' = passes \cup {seat[i].basis}
+        takeOver(prev) ==
+            /\ End(i, st, [Seated(i, seat[prev].basis) EXCEPT ![prev] = NoSeat],
+                   AffirmTags(seat[prev].basis, st) \cup {"did:takeover"})
+            /\ passes' = passes \cup {seat[prev].basis}
+        \* The window is asked about seat j, outside the lock: a `Success` the next pass acts on, a
+        \* refusal, which releases the seat, or an answer acted on at once.
+        askWindow(j, now) ==
+            \/ /\ Stay(i, [e EXCEPT !.win = j])
+               /\ UNCHANGED <<seat, passes, bad>>
+            \/ /\ seat' = [seat EXCEPT ![j] = NoSeat]
+               /\ UNCHANGED <<ex, passes, bad>>
+            \/ now
     IN
     /\ Open(i) /\ e.phase = "ready"
     /\ "noRecheckUnderLock" \in Mutants \/ Judge(st) = st
     /\ UNCHANGED <<approved, rstate, expired, pinned>>
-    /\ IF Elsewhere(i, st) # {} THEN
-            /\ seat' = [j \in Ids |-> IF j \in Elsewhere(i, st) THEN NoSeat ELSE seat[j]]
+    /\ IF e.win # NOWIN /\ ~spentActs THEN
+            \* settleSpentWindow: an answer this pass does not act on ends its seat, if still partitioned.
+            /\ seat' = [seat EXCEPT ![e.win] = IF seat[e.win].st = "part" THEN NoSeat ELSE seat[e.win]]
+            /\ Stay(i, [e EXCEPT !.win = NOWIN])
+            /\ UNCHANGED <<passes, bad>>
+       ELSE IF mayRelease /\ Elsewhere(i, st) \ {e.win} # {} THEN
+            /\ seat' = [j \in Ids |-> IF j \in Elsewhere(i, st) \ {e.win} THEN NoSeat ELSE seat[j]]
             /\ UNCHANGED <<ex, passes, bad>>
        ELSE IF st # NONE /\ ~e.pinned /\ seatsOnIt /\ "pinAfterSeat" \notin Mutants THEN
             \* pinFirst: the person is pinned before the seat, outside the lock.
             /\ Stay(i, [e EXCEPT !.phase = "pinning"])
             /\ UNCHANGED <<seat, passes, bad>>
        ELSE CASE d = "restore" ->
-                    \/ /\ End(i, st, Seated(i, seat[i].basis), AffirmTags(seat[i].basis, st) \cup {"did:restore"})
-                       /\ passes' = passes \cup {seat[i].basis}
-                    \/ /\ seat[i].st = "part"      \* the window refused
-                       /\ seat' = [seat EXCEPT ![i] = NoSeat]
-                       /\ UNCHANGED <<ex, passes, bad>>
+                    IF seat[i].st = "part" /\ e.win = NOWIN THEN askWindow(i, restore) ELSE restore
               [] d = "takeover" ->
-                    \E prev \in HeldIds \ Revoked(i, st) :
-                        /\ seat[prev].st = "part"
-                        /\ \/ /\ End(i, st, [Seated(i, seat[prev].basis) EXCEPT ![prev] = NoSeat],
-                                     AffirmTags(seat[prev].basis, st) \cup {"did:takeover"})
-                              /\ passes' = passes \cup {seat[prev].basis}
-                           \/ /\ seat' = [seat EXCEPT ![prev] = NoSeat]      \* the window refused
-                              /\ UNCHANGED <<ex, passes, bad>>
+                    IF spentActs THEN takeOver(e.win)
+                    ELSE \E prev \in free : seat[prev].st = "part" /\ askWindow(prev, takeOver(prev))
               [] d = "release" ->   \* settleRelease
-                    LET after == Decide(i, (HeldIds \ Revoked(i, st)) \ {i}, GrantOK(e, st))
+                    LET after == Decide(i, free \ {i}, GrantOK(e, st))
                         lost == seat[i].basis # NONE /\ seat[i].basis # st /\ "holdSeatUntilPolicy" \notin Mutants
                     IN IF ~lost /\ after = "newcomer" /\ e.vetted # "admit" THEN asNewcomer
                        ELSE /\ seat' = [seat EXCEPT ![i] = NoSeat]
