@@ -60,6 +60,7 @@ class NwReplacedLinkTest {
         val seam = NwSeam(
             PeerId("peer-$name"), api, scope, Nonces(*nonces),
             inboundSilenceProbe = Duration.ZERO, drainBound = DRAIN_BOUND, stallBound = STALL_BOUND, wovenPathGrace = pathGrace,
+            nowMillis = { testScheduler.currentTime },
         )
         return Device(name, api, seam).also { device ->
             backgroundScope.launch(start = CoroutineStart.UNDISPATCHED) { seam.incoming.collect { device.heard += it.toByteArray() } }
@@ -267,6 +268,16 @@ class NwReplacedLinkTest {
     /** The same, where C hears of the first link after it only when it already lives on the second. */
     @Test
     fun whatALostLinkBroughtStaysAheadOfOneThatNeverWon() = theLinksAfterALostOne(45, 30) { a, c, radio ->
+        theFirstIsHeardOfLate(a, c, radio)
+    }
+
+    /** And the lost link counts though it brought nothing: it still says that the oldest one was used first. */
+    @Test
+    fun aLostLinkThatBroughtNothingStillSetsTheOldestApart() = theLinksAfterALostOne(60, 30, onTheLostLink = emptyList()) { a, c, radio ->
+        theFirstIsHeardOfLate(a, c, radio)
+    }
+
+    private suspend fun TestScope.theFirstIsHeardOfLate(a: Device, c: Device, radio: FakeNwRadio) {
         val late = heldLink(radio, a, c)
         a.seam.sendTo(c.id, message("m2"))
         pump()
@@ -277,8 +288,8 @@ class NwReplacedLinkTest {
         pump()
     }
 
-    /** C holds m1 for the oldest link's tail when the link it came on is lost. Then [later] sends m2 and m3. */
-    private fun theLinksAfterALostOne(vararg nonces: Int, later: suspend TestScope.(a: Device, c: Device, radio: FakeNwRadio) -> Unit) =
+    /** C awaits the oldest link's tail when it loses the link after it, and holds what that brought. Then [later] sends m2 and m3. */
+    private fun theLinksAfterALostOne(vararg nonces: Int, onTheLostLink: List<String> = listOf("m1"), later: suspend TestScope.(a: Device, c: Device, radio: FakeNwRadio) -> Unit) =
         runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
             val radio = FakeNwRadio()
             val (a, c) = pair(radio, 50, 40, *nonces)
@@ -288,7 +299,7 @@ class NwReplacedLinkTest {
             a.seam.sendTo(c.id, message("m0"))
             pump()
             val lost = link(radio, a, c)
-            a.seam.sendTo(c.id, message("m1"))
+            onTheLostLink.forEach { a.seam.sendTo(c.id, message(it)) }
             pump()
             radio.disconnect(a.name, lost.dialerConnectionId)
             pump()
@@ -299,7 +310,7 @@ class NwReplacedLinkTest {
 
             assertAll(
                 { assertEquals(emptyList(), early, "m0 is still on its way on the oldest link") },
-                { assertEquals(listOf("m0", "m1", "m2", "m3"), c.saw()) },
+                { assertEquals(listOf("m0") + onTheLostLink + listOf("m2", "m3"), c.saw()) },
             )
         }
 
@@ -505,18 +516,72 @@ class NwReplacedLinkTest {
             advance(STALL_BOUND * 3)
             val duringTheOutage = a.seam.peers.value
             a.api.emitConnectionViability(link.dialerConnectionId, viable = true)
-            advance(STALL_BOUND - TICK * 2)
+            advance(STALL_BOUND / 2 - TICK * 2)
             val justAfter = a.seam.peers.value
             out = false
             advance(TICK)
 
             assertAll(
                 { assertEquals(setOf(a.id, c.id), duringTheOutage) },
-                { assertEquals(setOf(a.id, c.id), justAfter, "it has a whole stall bound once the path is back") },
+                { assertEquals(setOf(a.id, c.id), justAfter, "it has the rest of its stall bound once the path is back") },
                 { assertEquals(listOf("m"), c.saw()) },
                 { assertTrue(radio.isLive(link.dialerConnectionId)) },
             )
         }
+
+    /**
+     * The path goes out for a while and comes back, over and over, and each outage is too short for the grace. Only the
+     * time with a working path counts, and it adds up. The peer may return at once: the outages may be all that is wrong.
+     */
+    @Test
+    fun aPeerThatTakesNothingOnAFlappingPathIsLetGoAndNotRefused() =
+        runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+            val radio = FakeNwRadio()
+            val (a, c) = pair(radio, 50, 40)
+            val link = link(radio, a, c)
+            a.api.beforeSend = { on, _ -> if (on == link.dialerConnectionId) awaitCancellation() }
+            a.seam.sendTo(c.id, message("m"))
+            flap(a, link)
+            advance(STALL_BOUND / 2 - TICK)
+            val before = a.seam.peers.value
+            advance(TICK)
+            val after = a.seam.peers.value
+            link(radio, c, a)
+
+            assertAll(
+                { assertEquals(setOf(a.id, c.id), before, "half a bound with a path, an outage, and not quite the other half") },
+                { assertEquals(setOf(a.id), after) },
+                { assertEquals(setOf(a.id, c.id), a.seam.peers.value, "it is back") },
+            )
+        }
+
+    /** The hello is timed in the same way, and one of the seam's loops waits for it. */
+    @Test
+    fun aHelloThatIsNotTakenOnAFlappingPathEndsTheLink() =
+        runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+            val radio = FakeNwRadio()
+            val (a, c) = pair(radio, 50, 40)
+            a.api.beforeSend = { _, _ -> awaitCancellation() }
+            val link = link(radio, a, c)
+            flap(a, link)
+            advance(STALL_BOUND / 2 - TICK)
+            val before = radio.isLive(link.dialerConnectionId)
+            advance(TICK)
+
+            assertAll(
+                { assertTrue(before) },
+                { assertFalse(radio.isLive(link.dialerConnectionId)) },
+            )
+        }
+
+    /** Half a stall bound with a path, half without, and then it is back. */
+    private suspend fun TestScope.flap(device: Device, link: Link) {
+        advance(STALL_BOUND / 2)
+        device.api.emitConnectionViability(link.dialerConnectionId, viable = false)
+        advance(STALL_BOUND / 2)
+        device.api.emitConnectionViability(link.dialerConnectionId, viable = true)
+        pump()
+    }
 
     /** And if the path does not come back, the grace ends the link, and the peer may return at once. */
     @Test
