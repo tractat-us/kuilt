@@ -7,8 +7,10 @@ import kotlinx.serialization.cbor.Cbor
 import kotlinx.serialization.decodeFromByteArray
 import kotlinx.serialization.encodeToByteArray
 import us.tractat.kuilt.core.runCatchingCancellable
+import us.tractat.kuilt.identity.DeviceProofGate
 import us.tractat.kuilt.identity.DidKey
 import us.tractat.kuilt.identity.IdentityInternalApi
+import us.tractat.kuilt.identity.PublishedRevocations
 import us.tractat.kuilt.session.RoomFramePrefix
 import us.tractat.kuilt.session.partition.RoomId
 import us.tractat.kuilt.identity.Challenge as ChallengeStatement
@@ -558,6 +560,25 @@ public sealed interface AdmitMessage {
      * names a persona, a host refuses a list over 256 KiB unread ([RejectCode.ProofTooLarge]); when it
      * names none, the list is ignored whatever its size, never decoded or checked. Compared by
      * content, element by element.
+     *
+     * [delegation] is the wire form of a signed `us.tractat.kuilt.identity.Delegation` (v19, #4261): a
+     * person's word that the persona [statement] names acts for them. [delegationStatements] are the wire
+     * forms of that person's persona statements, its path to the key that signed the delegation, as
+     * [personaStatements] are the joiner's own. The host checks both when it decides the joiner, and one
+     * that does not hold leaves the joiner a plain persona, refused for nothing. Neither is inside the
+     * signed [statement]: someone on the path can remove the delegation, or put in another one the same
+     * agent holds, but cannot forge one.
+     *
+     * [revocations] is the wire form of a signed `us.tractat.kuilt.identity.PublishedRevocations` (v19,
+     * #4261): the list of agents a joiner admitted as a person has stopped trusting, so the host hears
+     * each revocation the next time the person joins. `null` for a persona that never delegated.
+     *
+     * The host ignores all three when [statement] names no persona. Their limits are the constructor's,
+     * so a frame past one fails to decode and is dropped: [MAX_DELEGATION_BYTES],
+     * [MAX_DELEGATION_STATEMENT_BYTES] in all and none without a [delegation], and
+     * `PublishedRevocations.MAX_BYTES`. No kuilt joiner sends one past them.
+     *
+     * @throws IllegalArgumentException when one of those limits is passed.
      */
     @Serializable
     @SerialName("proof")
@@ -565,23 +586,54 @@ public sealed interface AdmitMessage {
         public val statement: ByteArray,
         public val grants: List<ByteArray> = emptyList(),
         public val personaStatements: List<ByteArray> = emptyList(),
+        public val delegation: ByteArray? = null,
+        public val delegationStatements: List<ByteArray> = emptyList(),
+        public val revocations: ByteArray? = null,
     ) : AdmitMessage {
+        init {
+            require(delegation == null || delegation.size <= MAX_DELEGATION_BYTES) {
+                "a delegation is at most $MAX_DELEGATION_BYTES bytes, not ${delegation?.size}"
+            }
+            require(delegation != null || delegationStatements.isEmpty()) { "a person's statements ride only beside a delegation" }
+            require(delegationStatements.sumOf { it.size.toLong() } <= MAX_DELEGATION_STATEMENT_BYTES) {
+                "a person's statements come to at most $MAX_DELEGATION_STATEMENT_BYTES bytes"
+            }
+            require(revocations == null || revocations.size <= PublishedRevocations.MAX_BYTES) {
+                "a published revocation list is at most ${PublishedRevocations.MAX_BYTES} bytes, not ${revocations?.size}"
+            }
+        }
+
         override fun equals(other: Any?): Boolean =
             other is Proof &&
                 statement.contentEquals(other.statement) &&
                 grants.sameBytes(other.grants) &&
-                personaStatements.sameBytes(other.personaStatements)
+                personaStatements.sameBytes(other.personaStatements) &&
+                delegation.contentEquals(other.delegation) &&
+                delegationStatements.sameBytes(other.delegationStatements) &&
+                revocations.contentEquals(other.revocations)
 
         override fun hashCode(): Int {
             val withGrants = grants.fold(statement.contentHashCode()) { hash, grant -> 31 * hash + grant.contentHashCode() }
-            return personaStatements.fold(withGrants) { hash, wire -> 31 * hash + wire.contentHashCode() }
+            val withPersona = personaStatements.fold(withGrants) { hash, wire -> 31 * hash + wire.contentHashCode() }
+            val withDelegation = 31 * withPersona + delegation.contentHashCode()
+            val withPerson = delegationStatements.fold(withDelegation) { hash, wire -> 31 * hash + wire.contentHashCode() }
+            return 31 * withPerson + revocations.contentHashCode()
         }
 
         override fun toString(): String =
-            "Proof(statement=${statement.size} bytes, grants=${grants.size}, personaStatements=${personaStatements.size})"
+            "Proof(statement=${statement.size} bytes, grants=${grants.size}, personaStatements=${personaStatements.size}, " +
+                "delegation=${delegation?.size} bytes, delegationStatements=${delegationStatements.size}, revocations=${revocations?.size} bytes)"
 
         private fun List<ByteArray>.sameBytes(other: List<ByteArray>): Boolean =
             size == other.size && indices.all { this[it].contentEquals(other[it]) }
+
+        public companion object {
+            /** 32 KiB: the longest [delegation]. The longest version 2 allows, 64 scopes of 255 bytes, is about half that. */
+            public const val MAX_DELEGATION_BYTES: Int = 32 * 1024
+
+            /** 256 KiB: the most [delegationStatements] come to in all, the ceiling a joiner's own persona statements have. */
+            public const val MAX_DELEGATION_STATEMENT_BYTES: Int = DeviceProofGate.MAX_PRESENTED_BYTES
+        }
     }
 
     /**

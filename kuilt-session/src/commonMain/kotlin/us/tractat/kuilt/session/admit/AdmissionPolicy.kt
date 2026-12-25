@@ -1,5 +1,6 @@
 package us.tractat.kuilt.session.admit
 
+import us.tractat.kuilt.identity.DelegationVerdict
 import us.tractat.kuilt.identity.DidKey
 import us.tractat.kuilt.identity.Grant
 import us.tractat.kuilt.identity.PersonaCache
@@ -119,6 +120,14 @@ private class OpenPolicy(terms: GrantTerms) : AdmissionPolicy {
  *   retirement the host has merged for a persona it holds refuses the joiner at the latest when the
  *   host seats it, even when this joiner left it out. Decide about a *person* on it, and about a
  *   device on [key]. `null` for a joiner admitted as its device.
+ * - [delegation] is **checked by the room** (#4261): a person signed that [persona] acts for them,
+ *   through a device that speaks for the person now, and the delegation is in date and not revoked as
+ *   far as this host has heard. It names the person, and every scope the person gave. The room asks for
+ *   no scope, so decide on the ones you need. It is `null` for a joiner that showed none, and for one
+ *   whose delegation did not hold, which the room logs and treats as a plain persona. If it stops
+ *   holding while the policy decides, the answer is dropped and the policy is asked again without it.
+ *   A pass outlives it: an agent let in once comes back inside its pass unasked, acting for nobody, after
+ *   its person revoked it. Revoke the agent's persona in [HostAdmission.revocations] to stop that.
  *
  * **No device id is always `null`, never `""`.** The proof signs a missing device id as the empty
  * string, so a joiner that sends `""` and one that sends nothing sign the same bytes and cannot be
@@ -135,6 +144,8 @@ public class AdmissionRequest @SessionInternalApi constructor(
     public val principal: Principal? = null,
     /** The persona the joiner asked to be admitted as and proved its key valid for, or `null` for a joiner admitted as its device. See above. */
     public val persona: PersonaId? = null,
+    /** The person's delegation to [persona], checked, or `null` when the joiner acts for nobody. See above. */
+    public val delegation: DelegationVerdict.Valid? = null,
 ) {
     /**
      * The app's own device id, if the joiner sent one; signed by [key]. Never empty: see above. For a
@@ -151,7 +162,7 @@ public class AdmissionRequest @SessionInternalApi constructor(
      */
     override fun toString(): String =
         "AdmissionRequest(key=${key.value}, displayName=$displayName, deviceId=$deviceId, " +
-            "principal=${if (principal == null) "none" else "attested"}${persona?.let { ", persona=${it.value}" }.orEmpty()})"
+            "principal=${if (principal == null) "none" else "attested"}${persona?.let { ", persona=${it.value}" }.orEmpty()}${delegation?.let { ", actingFor=${it.person.value}" }.orEmpty()})"
 }
 
 /**
@@ -167,10 +178,11 @@ public class AdmissionRequest @SessionInternalApi constructor(
  * id there. The device id is the Hello's too, and the request reads an empty one as none, as the
  * proof does. [principal] is what the joiner's link was attested as: the value its member will carry.
  * [persona] is the persona the joiner's proof showed its key valid for, judged when the proof was.
+ * [delegation] is the verdict on the delegation it showed, when that holds.
  */
 @Suppress("UNUSED_PARAMETER") // [newcomer]'s job is its type; see the KDoc.
-internal fun newcomerRequest(newcomer: SeatDecision.Newcomer, keyed: KeyedHello, principal: Principal?, persona: PersonaId?): AdmissionRequest =
-    AdmissionRequest(key = keyed.key, displayName = keyed.hello.displayName, deviceId = keyed.hello.deviceId, principal = principal, persona = persona)
+internal fun newcomerRequest(newcomer: SeatDecision.Newcomer, keyed: KeyedHello, principal: Principal?, persona: PersonaId?, delegation: DelegationVerdict.Valid?): AdmissionRequest =
+    AdmissionRequest(key = keyed.key, displayName = keyed.hello.displayName, deviceId = keyed.hello.deviceId, principal = principal, persona = persona, delegation = delegation)
 
 /** An [AdmissionPolicy]'s answer for one newcomer. */
 public sealed interface AdmissionDecision {

@@ -13,7 +13,7 @@ package us.tractat.kuilt.session.admit
  *
  * Each section below describes its version as it was when that version was [CURRENT]. A line there
  * saying an older joiner "is still admitted", or that something holds "until version 1 is dropped",
- * was true of its own time; since version 18 this build admits 18 alone.
+ * was true of its own time; since version 18 no older joiner is.
  *
  * ## Version 2 — the star relay (#1994), and why `null` is no longer tolerated
  *
@@ -303,6 +303,17 @@ package us.tractat.kuilt.session.admit
  * whose direct `Welcome` it last took, so at a re-Hello an exchange forged whole under the host's
  * peer id with another key is taken, and that key then signs entries the member takes (#4427).
  *
+ * ## Version 19 — a delegation comes into the room (#4261)
+ *
+ * An agent joining as its own persona can show the host a person's delegation beside its proof
+ * ([AdmitMessage.Proof.delegation]), with the person's statements behind it, and a person who has
+ * delegated carries the list of agents it revoked ([AdmitMessage.Proof.revocations]). The host checks
+ * the delegation when it decides the joiner.
+ *
+ * All of it is optional, so [MIN_SUPPORTED] stays 18: a v18 joiner sends none of it and is admitted as
+ * the persona or device it is. As at every bump, a v18 host refuses a Hello declaring 19 with
+ * [RejectCode.ProtocolMismatch], so a host upgrades first.
+ *
  * Every later change to what a joiner must send to be admitted, or must read to be admitted on the
  * terms its host meant, bumps this line again.
  *
@@ -314,13 +325,13 @@ package us.tractat.kuilt.session.admit
  */
 public object ProtocolVersion {
     /** The protocol version this build stamps into every [AdmitMessage.Hello] it sends. */
-    public const val CURRENT: Int = 18
+    public const val CURRENT: Int = 19
 
     /** Oldest declared version this build will admit. */
     public const val MIN_SUPPORTED: Int = 18
 
     /** Newest declared version this build will admit. */
-    public const val MAX_SUPPORTED: Int = 18
+    public const val MAX_SUPPORTED: Int = 19
 
     /**
      * Whether a joiner's declared [version] is one this host can admit.
