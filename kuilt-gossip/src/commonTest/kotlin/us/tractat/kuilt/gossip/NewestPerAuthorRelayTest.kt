@@ -418,6 +418,26 @@ class NewestPerAuthorRelayTest {
             )
         }
 
+    @Test
+    fun theSampleRelaysWhatItsCheckPasses() =
+        relayTest {
+            val base = FakeSeam(self, setOf(self, a, b))
+            val seam = relayNewestPerAuthorSample(
+                lobby = base,
+                scope = backgroundScope,
+                random = Random(0),
+                clock = { Instant.fromEpochMilliseconds(0) },
+                parse = { entry -> entry.takeIf { it.size == ENTRY_BYTES }?.let { byteArrayOf(it[0]) to counterOf(it) } },
+                signatureHolds = { entry -> entry[1] == GENUINE },
+            )
+            val incoming = seam.collected(this)
+            for (payload in listOf(entry(1, 1), entry(1, 2, genuine = false), byteArrayOf(0))) {
+                base.deliver(a, GossipFrame.origin(a, 1, 16, payload).encode())
+            }
+            advanceTimeBy(1.seconds)
+            assertEquals(listOf("1:1"), incoming.map { describe(it.toByteArray()) })
+        }
+
     // ── Bounded memory ────────────────────────────────────────────────────────
 
     @Test

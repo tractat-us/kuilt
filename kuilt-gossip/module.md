@@ -51,6 +51,22 @@ membership change with per-peer jitter, and promotes a spare from a short standb
 list when a neighbour fails. Seed its `random` per device, and never use it where
 some devices are not linked to each other: the next section shows what goes wrong.
 
+## Two ways to tell a new broadcast from a repeat
+
+By default a `GossipSeam` trusts the header that each frame carries: an origin and
+a number. It delivers each origin's frames in order, which `Quilter` needs. But the
+header is not signed, so any device in the overlay can forge one.
+
+`relay = RelayPolicy.NewestPerAuthor(read, verify)` ignores the header and asks the
+app. `read` finds an author and a counter in the payload, and `verify` checks that the
+author made it. Only a genuine payload with a higher counter than any before it is
+delivered and passed on. It is for state that each device keeps restating, where
+the newest entry is the only one worth having. Nothing is resent or held for order,
+and `sendTo` throws, because a direct frame would get round the check.
+
+A bad frame stops at the first device it reaches. Each link has its own queue of 64
+and gets its turn, so a flood on one link leaves the others working.
+
 ## A lobby where not every device links to every other
 
 A hostless nearby lobby is one `Quilter` per device over one `GossipSeam` on a mesh

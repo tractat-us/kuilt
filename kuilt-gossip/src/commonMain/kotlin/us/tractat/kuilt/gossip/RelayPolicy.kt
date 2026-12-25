@@ -69,6 +69,7 @@ public sealed interface RelayPolicy {
      * **What it does not limit** is an author with a valid key: each higher counter it signs is
      * verified, relayed and delivered by every device.
      *
+     * @sample us.tractat.kuilt.gossip.relayNewestPerAuthorSample
      * @property maxAuthors how many authors' counters are kept.
      * @property forgetAfter how long a counter is kept after it last rose.
      */

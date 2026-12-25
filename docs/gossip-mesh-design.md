@@ -407,6 +407,22 @@ backstop. And a `broadcast()` whose active view is empty (not yet reconciled, or
 alone) is a no-op that must **not** consume a per-origin seq — a seq flooded to
 nobody is a permanent phantom gap every future receiver reorder-holds behind.
 
+## A second relay mode: the app says what is new
+
+`(origin, seq)` comes from an unsigned header. So one forged frame can silence an origin (#4466), a
+device that restarts under its old id is ignored (#2906), and a newcomer waits out the reorder grace
+(#2916). `RelayPolicy.InOrder`, the default, still works that way. `RelayPolicy.NewestPerAuthor`
+(#4390) takes the decision from the payload instead, through two functions the app supplies. The design
+and its reasons are in [presence.md](architecture/presence.md#how-a-heartbeat-travels). The code is
+`NewestPerAuthorRelay`, and `InOrder` does not touch it.
+
+- **Same wire.** The frame layout is unchanged. The new mode writes its header and never reads it.
+- **One worker checks, relays and delivers.** That is what keeps an author's entries in rising order.
+  The inbound loop only reads and queues, so no check or slow app can delay a ping.
+- **A slow check delays every link by that one check**, because there is one worker. A link then waits
+  for at most one frame from each other link that has some waiting.
+- **A send that suspends delays the worker too.** Under `InOrder` it delays the inbound loop itself.
+
 ## Phase 4 as shipped: GossipSeam through the TCK + the O(k) broadcast measurement
 
 Phase 4 wraps Phases 2–3 as a conforming `Seam` and measures the broadcast win.
