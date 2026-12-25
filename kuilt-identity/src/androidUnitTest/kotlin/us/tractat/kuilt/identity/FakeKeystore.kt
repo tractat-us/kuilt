@@ -10,6 +10,7 @@ import java.security.Signature
 import java.security.UnrecoverableKeyException
 import java.security.spec.ECGenParameterSpec
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CopyOnWriteArrayList
 import javax.crypto.KeyAgreement
 
 /**
@@ -27,6 +28,9 @@ import javax.crypto.KeyAgreement
  *   alias's signatures throw for good, as a damaged key does.
  * - **[generateFault]** is thrown once by the next [generate] or [generateSealing], before anything is
  *   stored: a key that was never made, as a crash or a failure mid-generation leaves.
+ *
+ * - **[down]** is thrown by every call, as a stopped keystore2 throws from each: measured on Android 14, a
+ *   bare `NullPointerException`.
  *
  * A key holds to its purpose as a Keystore key does: one made by [generate] signs and does not agree,
  * and one made by [generateSealing] agrees and does not sign; the wrong use throws. [agreesWith] answers
@@ -62,16 +66,24 @@ internal class FakeKeystore : KeystoreBackend {
     @Volatile
     var generateFault: (() -> Exception)? = null
 
+    @Volatile
+    var down: (() -> Exception)? = null
+
+    /** Every alias [generate] or [generateSealing] made a key under, in order. */
+    val generatedAliases: MutableList<String> = CopyOnWriteArrayList()
+
     /** How many times [generate] ran. */
     @Volatile
     var generated: Int = 0
         private set
 
     override fun getKey(alias: String): KeystoreSigner? {
+        down?.let { throw it() }
         loadFault?.let { throw it() }
         val entry = held[alias] ?: return null
         val key = entry.privateKey ?: return null
         return KeystoreSigner { message ->
+            down?.let { throw it() }
             signFault?.let { throw it() }
             entry.damage?.let { throw it() }
             if (entry.agreement) throw InvalidKeyException("Keystore operation failed: incompatible purpose")
@@ -83,32 +95,39 @@ internal class FakeKeystore : KeystoreBackend {
         }
     }
 
-    override fun getCertificatePublicKey(alias: String): PublicKey? =
-        if (loadFault != null || certificateLost) null else held[alias]?.publicKey
+    override fun getCertificatePublicKey(alias: String): PublicKey? {
+        down?.let { throw it() }
+        return if (loadFault != null || certificateLost) null else held[alias]?.publicKey
+    }
 
     override fun generate(alias: String) {
+        down?.let { throw it() }
         generateFault?.let { fault ->
             generateFault = null
             throw fault()
         }
         generated++
         val pair = newPair()
+        generatedAliases += alias
         held[alias] = Held(pair.public, pair.private)
         onChange()
     }
 
     override fun generateSealing(alias: String) {
+        down?.let { throw it() }
         generateFault?.let { fault ->
             generateFault = null
             throw fault()
         }
         generated++
         val pair = newPair()
+        generatedAliases += alias
         held[alias] = Held(pair.public, pair.private, agreement = true)
         onChange()
     }
 
     override fun agreesWith(alias: String, peer: PublicKey, expected: ByteArray): Boolean? {
+        down?.let { throw it() }
         loadFault?.let { throw it() }
         val entry = held[alias] ?: return null
         val key = entry.privateKey ?: return null
@@ -124,11 +143,13 @@ internal class FakeKeystore : KeystoreBackend {
     }
 
     override fun delete(alias: String) {
+        down?.let { throw it() }
         held.remove(alias)
         onChange()
     }
 
     override fun aliases(): List<String> {
+        down?.let { throw it() }
         loadFault?.let { throw it() }
         return held.keys.toList()
     }
@@ -164,7 +185,7 @@ internal class FakeKeystore : KeystoreBackend {
     /** The key under [alias] now answers every signature by throwing [fault]'s exception. */
     fun damage(alias: String, fault: () -> Exception) {
         val entry = checkNotNull(held[alias]) { "precondition: a key under $alias to damage" }
-        held[alias] = Held(entry.publicKey, entry.privateKey, fault)
+        held[alias] = Held(entry.publicKey, entry.privateKey, fault, entry.agreement)
     }
 
     companion object {

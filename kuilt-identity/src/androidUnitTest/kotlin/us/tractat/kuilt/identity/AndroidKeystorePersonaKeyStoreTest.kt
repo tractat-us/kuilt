@@ -531,6 +531,7 @@ class AndroidKeystorePersonaKeyStoreTest {
         private val beforeHeadRename: () -> Unit = {},
         private val beforeDirectoryForce: () -> Unit = {},
         private val beforeMarker: () -> Unit = {},
+        private val sdk: Int = SDK,
     ) {
         val keystore = FakeKeystore()
         val alias = "kuilt-identity-test-${UUID.randomUUID()}"
@@ -543,7 +544,7 @@ class AndroidKeystorePersonaKeyStoreTest {
             alias,
             directory,
             keystore,
-            SDK,
+            sdk,
             { NOW },
             beforeKeyIsMade = {},
             beforePersonaHeadRename = {
