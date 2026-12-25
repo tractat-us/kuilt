@@ -193,8 +193,9 @@ class GossipHungRelayTest {
         hungRelayTest {
             val rig = rig(RelayPolicy.InOrder)
             rig.seam.broadcast(entry(7, 1))
+            rig.seam.broadcast(entry(7, 2))
             rig.seam.close()
-            assertEquals(listOf("7:1"), rig.sentTo(c), "with no turn given to any other coroutine")
+            assertEquals(listOf("7:1", "7:2"), rig.sentTo(c), "with no turn given to any other coroutine")
         }
 
     // ── Rig ───────────────────────────────────────────────────────────────────
