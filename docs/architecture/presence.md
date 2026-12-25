@@ -50,7 +50,7 @@ The tests in [§ Future](#leased-presence) will enforce these. Until they exist,
    no timer.
 4. **A device sends its own entries, and passes on others' only as they arrive.** It never sends an
    entry because it remembers it.
-5. **A timer counts the device's own sleep**, and the time spent checking the signature.
+5. **A timer counts the device's own sleep.**
 
 ## Current design
 
@@ -71,8 +71,9 @@ Issue: #4390. Folds into a new `presence.md` topic in `Writerside/topics/`, and 
 
 #### A new type, in a new module
 
-**`LeasedPresence`, in `:kuilt-presence`**, over `:kuilt-core` and `:kuilt-identity`. An app opens one
-over a channel of its own, with its `DeviceKey`, a lease and a scope name such as `chess/lobby`:
+**`LeasedPresence`, in `:kuilt-presence`**, over `:kuilt-core`, `:kuilt-gossip` and `:kuilt-identity`.
+An app opens one over a channel of its own, with its `DeviceKey`, a lease and a scope name such as
+`chess/lobby`:
 
 | Member | What it does |
 |---|---|
@@ -82,9 +83,9 @@ over a channel of its own, with its `DeviceKey`, a lease and a scope name such a
 
 The clocks and the dispatcher are parameters, as elsewhere in kuilt.
 
-The type is small, but no module fits it. `:kuilt-identity` has no network, and `:kuilt-gossip` has no
-keys. `:kuilt-session` has both, but its roster means *admitted*, which presence must never be mistaken
-for, and it brings rooms and `Quilter`, which presence doesn't use.
+The type is small, but no module fits it. `:kuilt-identity` has no network, `:kuilt-gossip` has no keys,
+and `:kuilt-session` has no gossip. A session's roster also means *admitted*, which presence must never be
+mistaken for.
 
 #### What is signed
 
@@ -114,46 +115,87 @@ A lease of 0 means *left*, and then the value is empty. So a departure needs no 
 The decoder is strict and never throws. Ranges are checked in the type's `init`, so decoding can't skip
 them.
 
-#### What a device does with an entry
-
-1. Read both clocks as the frame arrives, then queue it. The queue is bounded and drops its oldest
-   frame. It must never make the seam wait: `GossipSeam` delivers a frame before it passes it on, so a
-   slow reader would stop the relay.
-2. Decode it. Drop it if the scope is another board's, or the counter is at or below the highest one
-   known for that author.
-3. Check the signature. Drop it if it is bad.
-4. Record the counter and the arrival time. The entry replaces the author's older one.
-5. It is live until the lease has passed since it arrived.
-
-**The timer is keyed on the counter, not on the signature.** ECDSA lets anyone turn one valid signature
-into a second valid one. `DidKey.verify` has no check for the twin, and the JDK's provider accepts it.
-Keyed on bytes, each entry would get two timers.
-
 #### How a heartbeat travels
 
 The author calls `broadcast` every third of the lease, and
-[`GossipSeam`](../../kuilt-gossip/src/commonMain/kotlin/us/tractat/kuilt/gossip/GossipSeam.kt) floods it
-to every link, hop by hop. There are no acks, digests or resends. A row survives one lost heartbeat, and
-not two in a row.
+[`GossipSeam`](../../kuilt-gossip/src/commonMain/kotlin/us/tractat/kuilt/gossip/GossipSeam.kt) carries it
+hop by hop to the neighbours its `TopologyPolicy` picks. There are no acks, digests or resends. A row
+survives one lost heartbeat, and not two in a row.
 
-**`GossipSeam` keeps no list to hand a newcomer.** It passes each frame on once, to the neighbours it has
-at that moment, and never again when a link comes up. Two delays blur that:
+Today `GossipSeam` tells a new frame from a repeat by an unsigned header. So one forged frame can silence a
+device for good (#4466), a device that restarts under its old peer id is ignored (#2906), and a newcomer
+holds each author's first frame for up to 2 s (#2916). **Presence needs a second way to relay, chosen by a
+new parameter:**
 
-- **A backlog acts like a short list.** Frames that queued while a relay slept or stalled go to whoever
-  is linked when it wakes. A newcomer among them can show a departed device for one lease.
-- **A newcomer holds each author's first frame for up to 2 s**, waiting for earlier ones that will never
-  come (#2916). The same hold follows every lost frame. So a lobby fills in *a third of a lease plus up
-  to 2 s*, and a lease of 6 s or less flickers after one loss.
+| `relay` | A frame is new when | Order |
+|---|---|---|
+| `RelayPolicy.InOrder`, the default | its header's origin and number are new, as today | held for gaps |
+| `RelayPolicy.NewestPerAuthor` | its *payload* passes the app's check, with a higher counter for its author | newest wins, nothing held |
 
-Three more limits of `GossipSeam` matter more here, because presence has nothing else to repair them.
-They are [question 1](#open).
+The app gives `NewestPerAuthor` two functions, so gossip needs no keys:
+
+- **`read`** finds the author and the counter in a payload, or refuses it. It is cheap and can't suspend.
+- **`verify`** checks the signature. It can suspend, because a browser checks one with a promise.
+
+One function would not do. A device hears a copy from every neighbour: 19 copies of each heartbeat among 20
+devices that all link to each other. Reading first drops 18 of them without a signature check. That is
+about 4 checks a second at a 15 s lease, not 72.
+
+**What the seam does with a frame:**
+
+1. `read` it. Drop it if that fails, or if its counter is at or below the author's highest.
+2. Queue it under the link it came from. Each link has 64 places, and a full queue drops its oldest.
+3. A separate worker takes one frame from each link in turn. It compares the counter again, then calls
+   `verify`. A bad frame changes nothing.
+4. Raise the author's counter, pass the payload on, then deliver it.
+
+One worker means one author's entries never swap. The inbound loop never waits for a check, so pings keep
+moving. A device's own broadcasts raise its own counter too, so their echoes are dropped.
+
+**A flood of forgeries stops at the first device it reaches**, since a bad frame is not passed on. That
+device checks signatures without pause, but the liar fills only its own link's queue, and every other link
+still gets its turn. Someone with a valid key can still flood the mesh with real entries of their own.
+
+**The header is ignored, hop limit included, and each hop writes a new one.** Otherwise a liar could pass
+on a genuine heartbeat with a limit of 1: it would arrive first, count as seen, and go no further. The
+counter alone stops loops, because each device passes a counter on only once.
+
+**Direct sends are given up.** A frame with no gossip header would skip the check, so this mode drops it,
+and `sendTo` throws. A `Seam` normally promises `sendTo`, so `LeasedPresence` keeps the seam to itself.
+
+**The timer rests on the counter, never on the signature.** ECDSA lets anyone turn one valid signature into
+a second valid one. `DidKey.verify` has no check for the twin, and the JDK's provider accepts it. Keyed on
+bytes, each entry would get two timers.
+
+**`GossipSeam` keeps no list to hand a newcomer.** It passes each frame once, to the neighbours it has at
+that moment. But a backlog acts like a short list: frames that queued while a relay slept go to whoever is
+linked when it wakes. A newcomer among them can show a departed device for one lease.
+
+#### Where the seam sits
+
+**Presence runs its own `GossipSeam` over its own mux channel.** An app with a second overlay on the same
+links then pays for two sets of pings: two pings and two pongs on each link every 5 s, about 20 bytes each
+before framing.
+
+One seam shared below the mux would save those, but it would have to read channel tags to know which
+payloads to check, and run both kinds of relay at once.
+
+#### A neighbour that went quiet
+
+**Presence can't ship until #3685 is fixed**, and this relay doesn't fix it. A neighbour silent for 15 s is
+no longer sent to until its link drops and returns. `Quilter` repairs that gap for data, and nothing does
+for presence. So a phone that slept 20 s with its links up can wake to a lobby that empties and stays empty.
+
+**Recommended there: keep pinging the quiet neighbour while it is linked, and send to it again once it is
+heard.** Only listening is not enough. When a phone wakes, both sides may have given up on each other, and
+then neither one sends. Today's detector stops for good after its 60 s window, so it needs starting again.
 
 #### How long a departed device can read as present
 
-*L* is the signed lease, or the reader's `maxLease` when that is shorter. *T* is when the author signed
-its last heartbeat. *U* is the time no timer sees: transit on each hop, any wait in a relay's queues or
-behind a slow neighbour, the 2 s hold at the reader for each missing frame, and a wait in the reader's
-own socket while it sleeps.
+A row's timer starts when the seam delivers the entry. *L* is the signed lease, or the reader's `maxLease`
+when that is shorter. *T* is when the author signed its last heartbeat. *U* is the time no timer sees:
+transit, the wait for a signature check and for slow neighbours on each hop, and a wait in the socket of a
+phone that sleeps.
 
 | Case | Present until, at the latest |
 |---|---|
@@ -175,7 +217,7 @@ slower path, from bringing the row back. The author returns by publishing again.
 
 #### Clocks, and a phone that sleeps
 
-Time since arrival is **the larger of two differences: the monotonic clock's and the wall clock's**. Each
+Time since delivery is **the larger of two differences: the monotonic clock's and the wall clock's**. Each
 device compares only with itself.
 
 The monotonic clock alone is not enough: it stops in deep sleep on Android, and on a Mac's JVM (measured).
@@ -186,13 +228,13 @@ the monotonic clock is stopped too.
 
 #### Remembering, in bounded memory
 
-A device keeps one number for each author, the highest counter. So memory grows with authors and not
-with heartbeats.
+The seam keeps one number for each author, the highest counter. The board keeps only live rows. So memory
+grows with authors and not with heartbeats.
 
-- After an entry expires, its value goes. The key and the counter stay for `forgetAfter`, 1 hour by
-  default and at least twice `maxLease`.
-- The table holds `maxAuthors`, 1024 by default. When it is full, the longest-expired author goes, but
-  only once it is twice `maxLease` past its expiry. If there is none, the *new* author is refused.
+- A counter is kept for `forgetAfter` after it last rose, 1 hour by default. `LeasedPresence` refuses less
+  than twice `maxLease`, so no live author is ever forgotten.
+- The table holds `maxAuthors`, 1024 by default. When it is full, a *new* author is refused, and is not
+  passed on.
 
 So 1024 invented keys can keep newcomers off a board, but can't push out anyone live or bring back a
 ghost. A board open to strangers can't stop that.
@@ -213,9 +255,11 @@ old entries, it jumps past that counter at once.
 
 #### Wire compatibility
 
-This is a new frame on a new channel, and a mux silently discards a frame for a channel nobody opened.
-No existing frame changes, nor does the session `ProtocolVersion`. An app that moves its lobby over runs
-both boards for a release, or accepts that old and new builds don't see each other.
+The statement is new. The gossip frame around it keeps its format, and the session `ProtocolVersion` does
+not change. Presence has its own channel, and a mux silently discards a frame for a channel nobody opened,
+so an older build ignores it. A seam on the default relay that shared the channel would still pass
+heartbeats on, but forgeries and repeats too. An app that moves its lobby over runs both boards for a
+release, or accepts that old and new builds don't see each other.
 
 #### What would prove this wrong, and the test for each
 
@@ -223,11 +267,12 @@ both boards for a release, or accepts that old and new builds don't see each oth
 |---|---|
 | a second copy extends a row, as sent or with the signature's twin | `aReplayNeverRestartsTheTimer`, with a control keyed on bytes that must fail |
 | honest devices show someone past T + L + U | `departedDeviceGoesWithinOneLease`: a seeded mesh with random delays, in virtual time |
-| a newcomer hears of someone who already left | `aNewcomerHearsOnlyLiveAuthors`, with a stalled relay as the known exception |
 | a late heartbeat undoes a departure | `aDepartureOutlastsOlderHeartbeats` |
 | a forged entry moves a counter | `aBadSignatureChangesNothing`, with the highest possible counter |
+| a forged header hides a device | `aForgedHeaderHidesNobody`: number, origin and a hop limit of 1, with `InOrder` as the control that must fail |
+| a slow check stalls the seam, or a liar's flood starves another link | `aSlowCheckNeverStallsTheSeam`, `aFloodOnOneLinkLeavesTheOthersTheirTurn` |
+| the flood never ends without a hop limit | `eachDevicePassesACounterOnOnce`, on a mesh with loops |
 | sleep is not counted | `timersCountSleep`: each clock held still in turn while the other moves |
-| a slow signature check stops the relay | `aSlowCheckNeverStallsTheSeam` |
 | replay costs more than K × L | `aRecordingCostsOneLeasePerEntry`, which pins the known gap |
 | a full table erases a live author | `aFloodOfKeysRefusesNewcomersOnly` |
 | two targets sign different bytes | golden vectors for the statement, in `commonTest` |
@@ -239,11 +284,15 @@ both boards for a release, or accepts that old and new builds don't see each oth
    and a hash chain would sign other fields: the chain's end once, then one link revealed per heartbeat.
    For scale, 20 devices at a 15 s lease cost each phone one signature every 5 s and about 4 checks a
    second.
-2. **The board**: a plain class with no coroutines, holding the steps, the clocks and the memory rules.
-3. **`LeasedPresence`**: heartbeats and `leave` over a `Seam`, tested on `inMemoryGossipMeshOf` as a
-   line, as two joined groups and with a relay that lies. Needs [question 1](#open) answered.
+2. **The relay**: `RelayPolicy` in `:kuilt-gossip`, with no presence in it.
+3. **`LeasedPresence`**: the board, as a plain class with the clocks and rows, then heartbeats and `leave`.
+   Tested on `inMemoryGossipMeshOf` as a line, as two joined groups and with a relay that lies. Needs
+   #3685, which can be fixed at any time.
 4. **Docs**: the topic page, the cookbook entry and the `kuilt-primitives` row, and a pointer from
    `EphemeralMapTracker.relayed`.
+
+The boards in warp and heddle also broadcast newest-wins entries, so they could use the relay to lose the
+2 s hold. `Quilter` can't: it needs every delta, in order. Neither is designed for here.
 
 ## Settled — don't reopen
 
@@ -260,22 +309,14 @@ Ruled on #4390, or proposed here and settled when this merges (#4460).
   also merges a frame before a signature can be checked, and never drops an author.
 - **A deadline on the author's wall clock.** Clocks differ, and a wrong one would hide a live author.
 - **Counting hops instead of time.** A hop says nothing about how long the entry waited there.
+- **`GossipSeam` as it is, with its header fixed.** Stopping a forged header takes a signature on it, which
+  brings keys into gossip and changes its wire for everyone. The payload is already signed.
+- **`LeasedPresence` doing its own flood.** It meets the same needs, but copies what `GossipSeam` has:
+  choosing neighbours, `RandomKRegular` for a big room, and lifecycle. So would a separate gossip type.
 
 ## Open
 
-1. **Who passes a heartbeat on: `GossipSeam`, or `LeasedPresence` itself?** (#4390) Reading the code
-   turned up three ways `GossipSeam` can hide a device that is present:
-   - **Anyone can mute anyone.** Its frame header is unsigned. One forged frame that names your peer id
-     and the highest sequence number makes every device that gets it ignore your real frames for good.
-   - **A neighbour that goes quiet for 15 s is cut off** until its link drops and returns, even if it
-     wakes a second later (#3685). Its lobby can empty and stay empty.
-   - **A device that restarts under the same peer id is ignored** until it passes its old frame count
-     (#2906).
-
-   | Option | For | Against |
-   |---|---|---|
-   | **A. Keep `GossipSeam`, and fix those** | presence stays smallest, and every gossip user gains | muting needs a signed header or a new rule, so gossip's own wire changes; the 2 s hold stays until #2916 |
-   | **B. `LeasedPresence` floods** | an entry that raises a counter goes, unchanged, to every link but the one it came from. The counter already stops loops, so all three go, with the 2 s hold. A forgery travels one hop | each hop waits for a signature check, and there is a second flooder to maintain |
-
-   **Recommended: B.** It also meets ruling 1, and the statement is the same either way, so slices 1 and 2
-   can start now. Changing later would split old builds from new, so slice 3 needs the answer.
+1. **Is the relay above the one to build, with #3685's fix as proposed?** (#4390) It gives `GossipSeam` a
+   `relay` parameter, and gives up `sendTo` in the new mode. #3685 is marked as needing a decision, and the
+   other choice there is to try the neighbour again after a back-off. That is simpler, but it keeps adding
+   dead neighbours back. **Recommended: yes to both.** Slice 1 can start now.
