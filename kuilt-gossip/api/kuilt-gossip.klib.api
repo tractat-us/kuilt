@@ -34,6 +34,7 @@ final class us.tractat.kuilt.gossip/GossipSeam : us.tractat.kuilt.core/Principal
     final fun start(kotlinx.coroutines/CoroutineScope) // us.tractat.kuilt.gossip/GossipSeam.start|start(kotlinx.coroutines.CoroutineScope){}[0]
     final suspend fun broadcast(kotlin/ByteArray) // us.tractat.kuilt.gossip/GossipSeam.broadcast|broadcast(kotlin.ByteArray){}[0]
     final suspend fun close(us.tractat.kuilt.core/CloseReason) // us.tractat.kuilt.gossip/GossipSeam.close|close(us.tractat.kuilt.core.CloseReason){}[0]
+    final suspend fun flush(kotlin.time/Duration): us.tractat.kuilt.core/FlushOutcome // us.tractat.kuilt.gossip/GossipSeam.flush|flush(kotlin.time.Duration){}[0]
     final suspend fun sendTo(us.tractat.kuilt.core/PeerId, kotlin/ByteArray) // us.tractat.kuilt.gossip/GossipSeam.sendTo|sendTo(us.tractat.kuilt.core.PeerId;kotlin.ByteArray){}[0]
 
     final object Companion { // us.tractat.kuilt.gossip/GossipSeam.Companion|null[0]
