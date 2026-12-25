@@ -3,6 +3,7 @@ package us.tractat.kuilt.gossip
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
@@ -33,7 +34,7 @@ import kotlin.time.Instant
  * starts another; an edge-down the old detector reported then reaches the hub.
  *
  * Acted on, it drops a healthy B from the active view, and it does more than reshuffle: B goes into
- * the failed set, which keeps it out of re-selection for as long as it stays in the roster. The new
+ * the failed set, which keeps it out of re-selection until its detector reports that it recovered. The new
  * detector never saw B go quiet, so nothing ever lets it back.
  *
  * Two ways there. A collector on a multi-threaded dispatcher can take the event, lose its thread,
@@ -62,20 +63,48 @@ class GossipViewStaleDetectorEventTest {
     @Test
     fun aStaleLossLeavesTheReturnedNeighbourActive() = staleEdgeDownKeepsBActive { at -> PartitionEvent.PeerLost(b, at) }
 
+    /**
+     * The other way round (#3685): B came back and went quiet, and its first detector's recovery
+     * arrives late. Acted on, it makes a quiet B a neighbour again, and B's current detector, which
+     * reports only changes, has already said all it will.
+     */
+    @Test
+    fun aStaleRecoveryLeavesTheQuietNeighbourOut() =
+        runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+            val roster = MutableStateFlow(setOf(hub, b))
+            val view = view(roster)
+            view.start(backgroundScope)
+            settle()
+            val old = assertNotNull(view.detectorForTest(b), "rig: the hub watches B")
+            roster.value = setOf(hub)
+            settle()
+            roster.value = setOf(hub, b)
+            settle()
+            val current = assertNotNull(view.detectorForTest(b), "rig: the hub watches the returned B")
+            advanceTimeBy(config.timeout + config.interval)
+            runCurrent()
+            val whileQuiet = view.active.value
+
+            view.handleDetectorEventForTest(PartitionEvent.PeerRecovered(b, now()), old)
+            runCurrent()
+            val afterStale = view.active.value
+
+            view.handleDetectorEventForTest(PartitionEvent.PeerRecovered(b, now()), current)
+            runCurrent()
+            val afterControl = view.active.value
+
+            assertAll(
+                { assertNotSame(old, current, "rig: the returned B is watched by a new detector") },
+                { assertEquals(emptySet(), whileQuiet, "rig: B went quiet") },
+                { assertEquals(emptySet(), afterStale, "a stale recovery leaves the quiet B out") },
+                { assertEquals(setOf(b), afterControl, "control: from the current detector, B is back") },
+            )
+        }
+
     private fun staleEdgeDownKeepsBActive(event: (Instant) -> PartitionEvent) =
         runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
             val roster = MutableStateFlow(setOf(hub, a, b, c))
-            val view =
-                GossipView(
-                    selfId = hub,
-                    seam = FakeSeam(selfId = hub, initialPeers = roster.value),
-                    roster = roster,
-                    rawIncoming = MutableSharedFlow<Swatch>().asSharedFlow(),
-                    random = Random(1),
-                    clock = { now() },
-                    config = config,
-                    topology = FullFanout,
-                )
+            val view = view(roster)
             view.start(backgroundScope)
             settle()
             val old = assertNotNull(view.detectorForTest(b), "rig: the hub watches B")
@@ -109,6 +138,18 @@ class GossipViewStaleDetectorEventTest {
                 { assertEquals(setOf(a, c), afterControl, "control: from the current detector, B is dropped") },
             )
         }
+
+    private fun TestScope.view(roster: StateFlow<Set<PeerId>>): GossipView =
+        GossipView(
+            selfId = hub,
+            seam = FakeSeam(selfId = hub, initialPeers = roster.value),
+            roster = roster,
+            rawIncoming = MutableSharedFlow<Swatch>().asSharedFlow(),
+            random = Random(1),
+            clock = { now() },
+            config = config,
+            topology = FullFanout,
+        )
 
     /** Advances past the widest recompute jitter so a roster change lands. */
     private fun TestScope.settle() {

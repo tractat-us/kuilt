@@ -33,6 +33,9 @@ class CompositeConformanceTest : SeamConformanceSuite() {
     override fun blankPeerIdDeclaration(): ObligationDeclaration =
         ObligationDeclaration.Gap(CapabilityGaps.BLANK_PEER_ID)
 
+    /** Over an [InMemoryLoom], which confirms a drain, so a composite that forgets to ask it reds here. */
+    override fun flushFixture(): FlushFixture = FlushFixture.CannotHold("InMemoryLoom has no queue to hold a send in")
+
     override fun newLoomPair(): Pair<Loom, Loom> {
         val composite = CompositeLoom(
             plies = listOf(PlyId("mem") to InMemoryLoom()),

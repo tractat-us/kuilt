@@ -138,6 +138,71 @@ class KeystoreFaultDeviceTest {
     }
 
     /**
+     * The Keystore daemon stopped, and a persona key read while it is: the store's failure, not the key's,
+     * and the key reads again once the daemon is back (#4462).
+     */
+    @Test
+    fun aStoppedKeystoreBlamesNoPersonaKey() = runTest {
+        val made = store().newPersonaKey()
+        try {
+            KeystoreFaults.stopKeystore()
+            val during = outcomeOf { store().personaKey(made.handle)?.id }
+            KeystoreFaults.startKeystore()
+            val after = outcomeOf { store().personaKey(made.handle)?.id }
+            record("stopped keystore, persona key", "during=${during.describe()} after=${after.describe()}")
+            assertAll(
+                { assertIs<PersonaKeyStoreUnavailableException>((during as? Outcome.Threw)?.error, "the store's failure: ${during.describe()}") },
+                { assertEquals(Outcome.Returned(made.id), after, "and the key reads again") },
+            )
+        } finally {
+            KeystoreFaults.startKeystore()
+            store().forgetPersonaKey(made.handle)
+        }
+    }
+
+    /**
+     * keystore2 answers an error to a listing of the aliases, for that one call, and is well before and after.
+     * JCA hides it: the list comes back empty, with nothing thrown, measured on Android 12. A forget of the
+     * whole device throws rather than leave a persona key no file names, and the next one erases it (#4479).
+     *
+     * A stopped keystore2 is the other case, and throws from the listing itself.
+     */
+    @Test
+    fun aKeystoreThatFailsToListFailsAForgetOfTheDevice() = runTest {
+        val orphan = store().newPersonaKey().handle
+        val names = listOf(AndroidKeystorePersonaKeys.signingAlias(alias, orphan), AndroidKeystorePersonaKeys.sealingAlias(alias, orphan))
+        fun held() = AndroidKeystoreBackend.aliases().count(names::contains)
+        try {
+            check(AndroidKeystorePersonaKeys.headFile(directory, orphan).delete()) { "rig: no head file to lose" }
+            KeystoreFaults.stopKeystore()
+            val stopped = KeystoreFaults.bounded { AndroidKeystoreBackend.aliases() }
+            KeystoreFaults.startKeystore()
+            val before = held()
+            var answered: List<String>? = null
+            val failsToList = object : KeystoreBackend by AndroidKeystoreBackend {
+                override fun aliases(): List<String> = KeystoreFaults.whileListingFails { AndroidKeystoreBackend.aliases() }.also { answered = it }
+            }
+            val during = outcomeOf { AndroidKeystoreDeviceKeyStore(alias, directory, failsToList, Build.VERSION.SDK_INT, { clock }) {}.forget() }
+            val left = held()
+            val after = outcomeOf { store().forget() }
+            val leftAfter = held()
+            record("alias list", "stopped=${stopped.describe()} failing=$answered forget=${during.describe()} left=$left again=${after.describe()} left=$leftAfter")
+            assertAll(
+                { assertIs<Outcome.Threw>(stopped, "a stopped keystore2 throws") },
+                { assertEquals(2, before, "precondition: both keys are listed") },
+                { assertEquals(emptyList(), answered, "one that fails to list answers no aliases") },
+                { assertIs<IllegalStateException>((during as? Outcome.Threw)?.error, "the forget throws: ${during.describe()}") },
+                { assertEquals(2, left, "the keys are still there") },
+                { assertIs<Outcome.Returned<Unit>>(after, "the next forget ends: ${after.describe()}") },
+                { assertEquals(0, leftAfter, "and erases them") },
+            )
+        } finally {
+            KeystoreFaults.startKeystore()
+            names.forEach(KeystoreFaults::deleteTolerantly)
+        }
+    }
+
+    /**
      * A key that needs the screen lock, after the screen lock is removed. The Keystore is done with it
      * for good — measured on Android 16, keystore2 deletes it, so `getKey` answers no key; older Keystores
      * invalidate it — and the store carries on under one new key at once, on every version. The rig

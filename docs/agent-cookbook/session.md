@@ -483,6 +483,36 @@ Five things to know before you bind this to a UI:
   bonded `CompositeSeam` the **tag** is best-effort when every transport drops inside one dispatch
   window (#1778): re-read `Room.localFabric` at handling time if a decision must be certain.
 
+### Who is nearby, before any room
+
+**Intent:** a hostless lobby that lists the people around you, where a name goes soon after its owner walks off, even on a phone with no link to them. "Online now", "nearby players", "ghosts in the lobby", a TTL that a relayed heartbeat keeps restarting.
+**Primitive:** `LeasedPresence.open` (`:kuilt-presence`), then `publish`, `live` and `leave`. Each device signs a heartbeat every third of a lease, 15 s by default. Devices relay each other's over a `GossipSeam` of its own, so don't build one, and a reader drops the row one lease after its last heartbeat arrived.
+
+<!-- verbatim from kuilt-presence/src/commonSamples/kotlin/us/tractat/kuilt/presence/PresenceSamples.kt#sampleLeasedPresence -->
+```kotlin
+val presence = LeasedPresence.open(
+    channel = mux.channel("presence"),
+    key = key,
+    board = "chess/lobby",
+    scope = scope,
+    random = random,
+    wallClock = wallClock,
+    timeSource = timeSource,
+)
+presence.publish(nickname.encodeToByteArray())
+try {
+    presence.live.collect { devices -> show(devices.values.map { it.value.decodeToString() }.sorted()) }
+} finally {
+    presence.close()
+}
+```
+
+- **A row is a hint, never admission.** The signature says who wrote it, not when. Someone who recorded a device's heartbeats can play them to a newcomer, for up to one lease each. Let a `Room` admit people, since it checks a fresh proof of the key.
+- **Give it a channel of its own**, with the same channel and board names on every device. It reads the whole channel, and `close()` closes it.
+- **`close()` says no goodbye.** Call `leave()` first, and the row goes at once. `leave()` waits for its goodbye to be sent, for a third of the lease at most.
+- **A newcomer's list starts empty** and fills over about a third of a lease. This device is never in its own `live`.
+- **Not for the players in a game**, which is `Room.roster` above, nor for cursors and typing among devices that are all linked to each other, which is [`EphemeralMap`](replication.md#replicated-data).
+
 ## Per-member frames
 
 **Intent:** read one member's frames in its own coroutine — a per-peer channel, a host that attaches each member as the roster shows it, a `room.incoming.filter { it.sender == peer }` — without losing what that member sent before you started reading, such as its first hello.
@@ -512,7 +542,7 @@ public suspend fun perMemberFramesSample(room: Room, member: PeerId, onFrame: su
 - `LinkSeam` over `framed()`, which is what `TcpLoom` weaves.
 - `InMemoryLoom`.
 
-Everything else answers `Unsupported` straight away, including a room on `RoomHubSeam`, `MeshSeam` or `NwSeam`.
+Everything else answers `Unsupported`, including a room on `RoomHubSeam`, `MeshSeam` or `NwSeam`. Most do so straight away. `NwSeam` first waits until the transport has taken what the seam had queued, so call it before you leave anyway: a close throws that queue away.
 
 <!-- verbatim from kuilt-session/src/commonSamples/kotlin/us/tractat/kuilt/session/AgentCookbookSamples.kt#flushThenLeaveSample -->
 ```kotlin
@@ -715,7 +745,7 @@ internal suspend fun samplePassesPerPersona(store: DeviceKeyStore, persona: Pers
 }
 ```
 
-**Writing your own store** — a Secure Enclave key, an app's own vault: subclass `DeviceKeyStoreConformanceSuite` (`:kuilt-conformance`) rather than writing its tests by hand. Your fixture states once whether the store `KeepsNothing` across a restart or is `Durable`; a `Durable` store supplies one hook per damage it must survive (a corrupt key, a key that fails its self-test, a cleared key, a crash mid-write, unreadable grants) and one that puts the key out of reach without damaging it, and the suite checks that the declared arm is the true one. The suite also checks that `forget()` reaches the medium a reopen reads, not just the store's memory. Damage must be *replaced*; a key the medium cannot read right now — a Keychain locked before first unlock — must be *refused* with a throw, or the device becomes a new one on every launch the condition lasts. The two hooks for states a medium may never reach answer with two arms — `UnreadableKey.Rigged`/`CannotOccur`, `KeyWriteInterruption.LeftResidue`/`AtomicMedium` — and the arm that claims the state carries a probe the suite checks, so a hook that does nothing reds. The store takes a `beforeKeyIsMade` hook, called each time it is about to make a key, which is how the suite counts keys and forces concurrent first calls to overlap. Every store also keeps persona keys, so the suite extends `PersonaKeyStoreConformanceSuite` and takes a second fixture from `newPersonaFixture()`: one whose reopen shares the persona keys' medium even where the device key `KeepsNothing`, with hooks to back it up, fail one write, damage one key and make one unreadable. A persona key the store cannot read must be refused with `IllegalStateException`, carrying the platform's own failure as its cause where there is one, so a persona store hides that one persona and opens the rest. A lock or a listing that fails is the whole store's failure: throw `PersonaKeyStoreUnavailableException`, which `PersonaStore.open` passes on, hiding nobody. The hooks `breakLock` and `breakListing` cause each, or answer `null` where it cannot happen.
+**Writing your own store** — a Secure Enclave key, an app's own vault: subclass `DeviceKeyStoreConformanceSuite` (`:kuilt-conformance`) rather than writing its tests by hand. Your fixture states once whether the store `KeepsNothing` across a restart or is `Durable`; a `Durable` store supplies one hook per damage it must survive (a corrupt key, a key that fails its self-test, a cleared key, a crash mid-write, unreadable grants) and one that puts the key out of reach without damaging it, and the suite checks that the declared arm is the true one. The suite also checks that `forget()` reaches the medium a reopen reads, not just the store's memory. Damage must be *replaced*; a key the medium cannot read right now — a Keychain locked before first unlock — must be *refused* with a throw, or the device becomes a new one on every launch the condition lasts. The two hooks for states a medium may never reach answer with two arms — `UnreadableKey.Rigged`/`CannotOccur`, `KeyWriteInterruption.LeftResidue`/`AtomicMedium` — and the arm that claims the state carries a probe the suite checks, so a hook that does nothing reds. The store takes a `beforeKeyIsMade` hook, called each time it is about to make a key, which is how the suite counts keys and forces concurrent first calls to overlap. Every store also keeps persona keys, so the suite extends `PersonaKeyStoreConformanceSuite` and takes a second fixture from `newPersonaFixture()`: one whose reopen shares the persona keys' medium even where the device key `KeepsNothing`, with hooks to back it up, fail one write, damage one key and make one unreadable. A persona key the store cannot read must be refused with `IllegalStateException`, carrying the platform's own failure as its cause where there is one, so a persona store hides that one persona and opens the rest. A lock or a listing that fails, or a key holder that refuses every key, is the whole store's failure: throw `PersonaKeyStoreUnavailableException`, which `PersonaStore.open` passes on, hiding nobody. The hooks `breakLock`, `breakListing` and `refuseEveryKey` cause each, or answer `null` where it cannot happen. A record that cannot be *erased* is that one key's failure: `forgetPersonaKey` throws `IllegalStateException`, never your platform's own type, so a forget that cannot finish stops no other persona opening. The hook is `breakErase`.
 
 <!-- verbatim from kuilt-identity/src/commonTest/kotlin/us/tractat/kuilt/identity/InMemoryDeviceKeyStoreConformanceTest.kt#InMemoryDeviceKeyStoreConformanceTest -->
 ```kotlin
@@ -741,10 +771,16 @@ class InMemoryDeviceKeyStoreConformanceTest : DeviceKeyStoreConformanceSuite() {
 
         override suspend fun makeUnreadable(handle: PersonaKeyHandle) = medium.damage(handle)
 
-        // A map and a mutex in this process: neither the lock nor the listing can fail.
+        // A map and a mutex in this process: none of these can fail.
         override suspend fun breakLock(handle: PersonaKeyHandle): PersonaKeyStoreRepair? = null
 
         override suspend fun breakListing(): PersonaKeyStoreRepair? = null
+
+        override suspend fun refuseEveryKey(): PersonaKeyStoreRepair? = null
+
+        override suspend fun breakErase(handle: PersonaKeyHandle): PersonaKeyStoreRepair? = null
+
+        override suspend fun refuseChanges(): PersonaKeyStoreRepair? = null
     }
 }
 ```

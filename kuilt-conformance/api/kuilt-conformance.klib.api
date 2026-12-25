@@ -89,11 +89,14 @@ abstract interface us.tractat.kuilt.conformance/AnonymousRoomsRig { // us.tracta
 
 abstract interface us.tractat.kuilt.conformance/PersonaKeyStoreFixture { // us.tractat.kuilt.conformance/PersonaKeyStoreFixture|null[0]
     abstract fun failNextWrite() // us.tractat.kuilt.conformance/PersonaKeyStoreFixture.failNextWrite|failNextWrite(){}[0]
+    abstract suspend fun breakErase(us.tractat.kuilt.identity/PersonaKeyHandle): us.tractat.kuilt.conformance/PersonaKeyStoreRepair? // us.tractat.kuilt.conformance/PersonaKeyStoreFixture.breakErase|breakErase(us.tractat.kuilt.identity.PersonaKeyHandle){}[0]
     abstract suspend fun breakListing(): us.tractat.kuilt.conformance/PersonaKeyStoreRepair? // us.tractat.kuilt.conformance/PersonaKeyStoreFixture.breakListing|breakListing(){}[0]
     abstract suspend fun breakLock(us.tractat.kuilt.identity/PersonaKeyHandle): us.tractat.kuilt.conformance/PersonaKeyStoreRepair? // us.tractat.kuilt.conformance/PersonaKeyStoreFixture.breakLock|breakLock(us.tractat.kuilt.identity.PersonaKeyHandle){}[0]
     abstract suspend fun damageKey(us.tractat.kuilt.identity/PersonaKeyHandle) // us.tractat.kuilt.conformance/PersonaKeyStoreFixture.damageKey|damageKey(us.tractat.kuilt.identity.PersonaKeyHandle){}[0]
     abstract suspend fun makeUnreadable(us.tractat.kuilt.identity/PersonaKeyHandle) // us.tractat.kuilt.conformance/PersonaKeyStoreFixture.makeUnreadable|makeUnreadable(us.tractat.kuilt.identity.PersonaKeyHandle){}[0]
     abstract suspend fun newStore(): us.tractat.kuilt.identity/DeviceKeyStore // us.tractat.kuilt.conformance/PersonaKeyStoreFixture.newStore|newStore(){}[0]
+    abstract suspend fun refuseChanges(): us.tractat.kuilt.conformance/PersonaKeyStoreRepair? // us.tractat.kuilt.conformance/PersonaKeyStoreFixture.refuseChanges|refuseChanges(){}[0]
+    abstract suspend fun refuseEveryKey(): us.tractat.kuilt.conformance/PersonaKeyStoreRepair? // us.tractat.kuilt.conformance/PersonaKeyStoreFixture.refuseEveryKey|refuseEveryKey(){}[0]
     abstract suspend fun reopen(): us.tractat.kuilt.identity/DeviceKeyStore // us.tractat.kuilt.conformance/PersonaKeyStoreFixture.reopen|reopen(){}[0]
     abstract suspend fun snapshot(): us.tractat.kuilt.conformance/PersonaKeyStoreBackup // us.tractat.kuilt.conformance/PersonaKeyStoreFixture.snapshot|snapshot(){}[0]
 }
@@ -616,6 +619,35 @@ sealed interface us.tractat.kuilt.conformance/ReusedIdLaunch { // us.tractat.kui
     }
 }
 
+sealed interface us.tractat.kuilt.conformance/StalledMember { // us.tractat.kuilt.conformance/StalledMember|null[0]
+    final class CannotStage : us.tractat.kuilt.conformance/StalledMember { // us.tractat.kuilt.conformance/StalledMember.CannotStage|null[0]
+        constructor <init>(kotlin/String) // us.tractat.kuilt.conformance/StalledMember.CannotStage.<init>|<init>(kotlin.String){}[0]
+
+        final val reason // us.tractat.kuilt.conformance/StalledMember.CannotStage.reason|{}reason[0]
+            final fun <get-reason>(): kotlin/String // us.tractat.kuilt.conformance/StalledMember.CannotStage.reason.<get-reason>|<get-reason>(){}[0]
+    }
+
+    final class FallsShort : us.tractat.kuilt.conformance/StalledMember { // us.tractat.kuilt.conformance/StalledMember.FallsShort|null[0]
+        constructor <init>(us.tractat.kuilt.conformance/StallRig, kotlin/Boolean, kotlin/Boolean, kotlin/String) // us.tractat.kuilt.conformance/StalledMember.FallsShort.<init>|<init>(us.tractat.kuilt.conformance.StallRig;kotlin.Boolean;kotlin.Boolean;kotlin.String){}[0]
+
+        final val holdsUpTheOthers // us.tractat.kuilt.conformance/StalledMember.FallsShort.holdsUpTheOthers|{}holdsUpTheOthers[0]
+            final fun <get-holdsUpTheOthers>(): kotlin/Boolean // us.tractat.kuilt.conformance/StalledMember.FallsShort.holdsUpTheOthers.<get-holdsUpTheOthers>|<get-holdsUpTheOthers>(){}[0]
+        final val reason // us.tractat.kuilt.conformance/StalledMember.FallsShort.reason|{}reason[0]
+            final fun <get-reason>(): kotlin/String // us.tractat.kuilt.conformance/StalledMember.FallsShort.reason.<get-reason>|<get-reason>(){}[0]
+        final val rig // us.tractat.kuilt.conformance/StalledMember.FallsShort.rig|{}rig[0]
+            final fun <get-rig>(): us.tractat.kuilt.conformance/StallRig // us.tractat.kuilt.conformance/StalledMember.FallsShort.rig.<get-rig>|<get-rig>(){}[0]
+        final val staysInPeers // us.tractat.kuilt.conformance/StalledMember.FallsShort.staysInPeers|{}staysInPeers[0]
+            final fun <get-staysInPeers>(): kotlin/Boolean // us.tractat.kuilt.conformance/StalledMember.FallsShort.staysInPeers.<get-staysInPeers>|<get-staysInPeers>(){}[0]
+    }
+
+    final class IsLetGo : us.tractat.kuilt.conformance/StalledMember { // us.tractat.kuilt.conformance/StalledMember.IsLetGo|null[0]
+        constructor <init>(us.tractat.kuilt.conformance/StallRig) // us.tractat.kuilt.conformance/StalledMember.IsLetGo.<init>|<init>(us.tractat.kuilt.conformance.StallRig){}[0]
+
+        final val rig // us.tractat.kuilt.conformance/StalledMember.IsLetGo.rig|{}rig[0]
+            final fun <get-rig>(): us.tractat.kuilt.conformance/StallRig // us.tractat.kuilt.conformance/StalledMember.IsLetGo.rig.<get-rig>|<get-rig>(){}[0]
+    }
+}
+
 sealed interface us.tractat.kuilt.conformance/TwoPersonaCapture { // us.tractat.kuilt.conformance/TwoPersonaCapture|null[0]
     final class Supported : us.tractat.kuilt.conformance/TwoPersonaCapture { // us.tractat.kuilt.conformance/TwoPersonaCapture.Supported|null[0]
         constructor <init>(us.tractat.kuilt.conformance/TwoPersonaRig) // us.tractat.kuilt.conformance/TwoPersonaCapture.Supported.<init>|<init>(us.tractat.kuilt.conformance.TwoPersonaRig){}[0]
@@ -1085,7 +1117,14 @@ abstract class us.tractat.kuilt.conformance/DurableStoreConformanceSuite { // us
 abstract class us.tractat.kuilt.conformance/MeshConformanceSuite { // us.tractat.kuilt.conformance/MeshConformanceSuite|null[0]
     constructor <init>() // us.tractat.kuilt.conformance/MeshConformanceSuite.<init>|<init>(){}[0]
 
+    abstract fun stalledMember(): us.tractat.kuilt.conformance/StalledMember // us.tractat.kuilt.conformance/MeshConformanceSuite.stalledMember|stalledMember(){}[0]
     abstract suspend fun newMeshOfSize(kotlin/Int): kotlin.collections/List<us.tractat.kuilt.core/Seam> // us.tractat.kuilt.conformance/MeshConformanceSuite.newMeshOfSize|newMeshOfSize(kotlin.Int){}[0]
+
+    // Targets: [apple]
+    final fun aMemberThatStopsReading() // us.tractat.kuilt.conformance/MeshConformanceSuite.aMemberThatStopsReading|aMemberThatStopsReading(){}[0]
+
+    // Targets: [apple]
+    final fun aMeshWhoseMembersAllReadLetsNobodyGo() // us.tractat.kuilt.conformance/MeshConformanceSuite.aMeshWhoseMembersAllReadLetsNobodyGo|aMeshWhoseMembersAllReadLetsNobodyGo(){}[0]
 
     // Targets: [apple]
     final fun broadcastIsDeliveredExactlyOnceToEveryPeer() // us.tractat.kuilt.conformance/MeshConformanceSuite.broadcastIsDeliveredExactlyOnceToEveryPeer|broadcastIsDeliveredExactlyOnceToEveryPeer(){}[0]
@@ -1104,6 +1143,12 @@ abstract class us.tractat.kuilt.conformance/MeshConformanceSuite { // us.tractat
 
     // Targets: [apple]
     final fun sendToRoutesToExactlyOnePeer() // us.tractat.kuilt.conformance/MeshConformanceSuite.sendToRoutesToExactlyOnePeer|sendToRoutesToExactlyOnePeer(){}[0]
+
+    // Targets: [wasmJs]
+    final fun aMemberThatStopsReading(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/MeshConformanceSuite.aMemberThatStopsReading|aMemberThatStopsReading(){}[0]
+
+    // Targets: [wasmJs]
+    final fun aMeshWhoseMembersAllReadLetsNobodyGo(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/MeshConformanceSuite.aMeshWhoseMembersAllReadLetsNobodyGo|aMeshWhoseMembersAllReadLetsNobodyGo(){}[0]
 
     // Targets: [wasmJs]
     final fun broadcastIsDeliveredExactlyOnceToEveryPeer(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/MeshConformanceSuite.broadcastIsDeliveredExactlyOnceToEveryPeer|broadcastIsDeliveredExactlyOnceToEveryPeer(){}[0]
@@ -1128,7 +1173,28 @@ abstract class us.tractat.kuilt.conformance/PersonaKeyStoreConformanceSuite { //
     abstract suspend fun newPersonaFixture(): us.tractat.kuilt.conformance/PersonaKeyStoreFixture // us.tractat.kuilt.conformance/PersonaKeyStoreConformanceSuite.newPersonaFixture|newPersonaFixture(){}[0]
 
     // Targets: [apple]
+    final fun aDeviceForgetThatCannotStartThrowsADocumentedFailure() // us.tractat.kuilt.conformance/PersonaKeyStoreConformanceSuite.aDeviceForgetThatCannotStartThrowsADocumentedFailure|aDeviceForgetThatCannotStartThrowsADocumentedFailure(){}[0]
+
+    // Targets: [apple]
+    final fun aForgetThatCannotStartKeepsNoOtherPersonaFromOpening() // us.tractat.kuilt.conformance/PersonaKeyStoreConformanceSuite.aForgetThatCannotStartKeepsNoOtherPersonaFromOpening|aForgetThatCannotStartKeepsNoOtherPersonaFromOpening(){}[0]
+
+    // Targets: [apple]
+    final fun aKeyThatCannotBeErasedIsThatKeysFailure() // us.tractat.kuilt.conformance/PersonaKeyStoreConformanceSuite.aKeyThatCannotBeErasedIsThatKeysFailure|aKeyThatCannotBeErasedIsThatKeysFailure(){}[0]
+
+    // Targets: [apple]
     final fun aLockThatCannotBeTakenIsTheStoresFailureNotTheRecords() // us.tractat.kuilt.conformance/PersonaKeyStoreConformanceSuite.aLockThatCannotBeTakenIsTheStoresFailureNotTheRecords|aLockThatCannotBeTakenIsTheStoresFailureNotTheRecords(){}[0]
+
+    // Targets: [apple]
+    final fun aNewKeyThatCannotBeWrittenIsNotKept() // us.tractat.kuilt.conformance/PersonaKeyStoreConformanceSuite.aNewKeyThatCannotBeWrittenIsNotKept|aNewKeyThatCannotBeWrittenIsNotKept(){}[0]
+
+    // Targets: [apple]
+    final fun aPersonaWhoseKeyCannotBeErasedKeepsNoOtherFromOpening() // us.tractat.kuilt.conformance/PersonaKeyStoreConformanceSuite.aPersonaWhoseKeyCannotBeErasedKeepsNoOtherFromOpening|aPersonaWhoseKeyCannotBeErasedKeepsNoOtherFromOpening(){}[0]
+
+    // Targets: [apple]
+    final fun aStoreThatGoesOutOfReachWhileAKeySignsKeepsNothing() // us.tractat.kuilt.conformance/PersonaKeyStoreConformanceSuite.aStoreThatGoesOutOfReachWhileAKeySignsKeepsNothing|aStoreThatGoesOutOfReachWhileAKeySignsKeepsNothing(){}[0]
+
+    // Targets: [apple]
+    final fun aStoreThatRefusesEveryKeyBlamesNone() // us.tractat.kuilt.conformance/PersonaKeyStoreConformanceSuite.aStoreThatRefusesEveryKeyBlamesNone|aStoreThatRefusesEveryKeyBlamesNone(){}[0]
 
     // Targets: [apple]
     final fun concurrentSignNextInOneProcessNeverSharesASeq() // us.tractat.kuilt.conformance/PersonaKeyStoreConformanceSuite.concurrentSignNextInOneProcessNeverSharesASeq|concurrentSignNextInOneProcessNeverSharesASeq(){}[0]
@@ -1173,7 +1239,28 @@ abstract class us.tractat.kuilt.conformance/PersonaKeyStoreConformanceSuite { //
     final fun unreadableKeyRecordIsRefusedWithIllegalStateListedAndForgettable() // us.tractat.kuilt.conformance/PersonaKeyStoreConformanceSuite.unreadableKeyRecordIsRefusedWithIllegalStateListedAndForgettable|unreadableKeyRecordIsRefusedWithIllegalStateListedAndForgettable(){}[0]
 
     // Targets: [wasmJs]
+    final fun aDeviceForgetThatCannotStartThrowsADocumentedFailure(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/PersonaKeyStoreConformanceSuite.aDeviceForgetThatCannotStartThrowsADocumentedFailure|aDeviceForgetThatCannotStartThrowsADocumentedFailure(){}[0]
+
+    // Targets: [wasmJs]
+    final fun aForgetThatCannotStartKeepsNoOtherPersonaFromOpening(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/PersonaKeyStoreConformanceSuite.aForgetThatCannotStartKeepsNoOtherPersonaFromOpening|aForgetThatCannotStartKeepsNoOtherPersonaFromOpening(){}[0]
+
+    // Targets: [wasmJs]
+    final fun aKeyThatCannotBeErasedIsThatKeysFailure(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/PersonaKeyStoreConformanceSuite.aKeyThatCannotBeErasedIsThatKeysFailure|aKeyThatCannotBeErasedIsThatKeysFailure(){}[0]
+
+    // Targets: [wasmJs]
     final fun aLockThatCannotBeTakenIsTheStoresFailureNotTheRecords(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/PersonaKeyStoreConformanceSuite.aLockThatCannotBeTakenIsTheStoresFailureNotTheRecords|aLockThatCannotBeTakenIsTheStoresFailureNotTheRecords(){}[0]
+
+    // Targets: [wasmJs]
+    final fun aNewKeyThatCannotBeWrittenIsNotKept(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/PersonaKeyStoreConformanceSuite.aNewKeyThatCannotBeWrittenIsNotKept|aNewKeyThatCannotBeWrittenIsNotKept(){}[0]
+
+    // Targets: [wasmJs]
+    final fun aPersonaWhoseKeyCannotBeErasedKeepsNoOtherFromOpening(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/PersonaKeyStoreConformanceSuite.aPersonaWhoseKeyCannotBeErasedKeepsNoOtherFromOpening|aPersonaWhoseKeyCannotBeErasedKeepsNoOtherFromOpening(){}[0]
+
+    // Targets: [wasmJs]
+    final fun aStoreThatGoesOutOfReachWhileAKeySignsKeepsNothing(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/PersonaKeyStoreConformanceSuite.aStoreThatGoesOutOfReachWhileAKeySignsKeepsNothing|aStoreThatGoesOutOfReachWhileAKeySignsKeepsNothing(){}[0]
+
+    // Targets: [wasmJs]
+    final fun aStoreThatRefusesEveryKeyBlamesNone(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/PersonaKeyStoreConformanceSuite.aStoreThatRefusesEveryKeyBlamesNone|aStoreThatRefusesEveryKeyBlamesNone(){}[0]
 
     // Targets: [wasmJs]
     final fun concurrentSignNextInOneProcessNeverSharesASeq(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/PersonaKeyStoreConformanceSuite.concurrentSignNextInOneProcessNeverSharesASeq|concurrentSignNextInOneProcessNeverSharesASeq(){}[0]
@@ -2610,6 +2697,21 @@ final class us.tractat.kuilt.conformance/SeamCapabilities { // us.tractat.kuilt.
         final val FULL // us.tractat.kuilt.conformance/SeamCapabilities.Companion.FULL|{}FULL[0]
             final fun <get-FULL>(): us.tractat.kuilt.conformance/SeamCapabilities // us.tractat.kuilt.conformance/SeamCapabilities.Companion.FULL.<get-FULL>|<get-FULL>(){}[0]
     }
+}
+
+final class us.tractat.kuilt.conformance/StallRig { // us.tractat.kuilt.conformance/StallRig|null[0]
+    constructor <init>(kotlin.time/Duration, kotlin.coroutines/CoroutineContext = ..., kotlin/Function0<kotlin/Int> = ..., kotlin.coroutines/SuspendFunction2<us.tractat.kuilt.core/Seam, us.tractat.kuilt.core/Seam, kotlin/Unit> = ..., kotlin.coroutines/SuspendFunction0<kotlin/Unit> = ...) // us.tractat.kuilt.conformance/StallRig.<init>|<init>(kotlin.time.Duration;kotlin.coroutines.CoroutineContext;kotlin.Function0<kotlin.Int>;kotlin.coroutines.SuspendFunction2<us.tractat.kuilt.core.Seam,us.tractat.kuilt.core.Seam,kotlin.Unit>;kotlin.coroutines.SuspendFunction0<kotlin.Unit>){}[0]
+
+    final val context // us.tractat.kuilt.conformance/StallRig.context|{}context[0]
+        final fun <get-context>(): kotlin.coroutines/CoroutineContext // us.tractat.kuilt.conformance/StallRig.context.<get-context>|<get-context>(){}[0]
+    final val patience // us.tractat.kuilt.conformance/StallRig.patience|{}patience[0]
+        final fun <get-patience>(): kotlin.time/Duration // us.tractat.kuilt.conformance/StallRig.patience.<get-patience>|<get-patience>(){}[0]
+    final val release // us.tractat.kuilt.conformance/StallRig.release|{}release[0]
+        final fun <get-release>(): kotlin.coroutines/SuspendFunction0<kotlin/Unit> // us.tractat.kuilt.conformance/StallRig.release.<get-release>|<get-release>(){}[0]
+    final val sendsHeld // us.tractat.kuilt.conformance/StallRig.sendsHeld|{}sendsHeld[0]
+        final fun <get-sendsHeld>(): kotlin/Function0<kotlin/Int> // us.tractat.kuilt.conformance/StallRig.sendsHeld.<get-sendsHeld>|<get-sendsHeld>(){}[0]
+    final val stop // us.tractat.kuilt.conformance/StallRig.stop|{}stop[0]
+        final fun <get-stop>(): kotlin.coroutines/SuspendFunction2<us.tractat.kuilt.core/Seam, us.tractat.kuilt.core/Seam, kotlin/Unit> // us.tractat.kuilt.conformance/StallRig.stop.<get-stop>|<get-stop>(){}[0]
 }
 
 final class us.tractat.kuilt.conformance/TwoWorldComparison { // us.tractat.kuilt.conformance/TwoWorldComparison|null[0]

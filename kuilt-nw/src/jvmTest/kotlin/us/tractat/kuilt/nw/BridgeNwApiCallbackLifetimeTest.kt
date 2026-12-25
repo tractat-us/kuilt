@@ -20,7 +20,7 @@ import kotlin.test.assertNull
  * ## The hazard
  * JNA holds a callback weakly and frees its native trampoline once the callback object is collected. The
  * bridge's `Cleaner` runs `nw_runtime_destroy` once the bridge is unreachable, and until that destroy
- * returns the dylib may still call any of the six callbacks. If the callbacks become unreachable along
+ * returns the dylib may still call any of the seven callbacks. If the callbacks become unreachable along
  * with the bridge, a native callback in that window lands on a freed trampoline.
  *
  * ## The rig
@@ -48,7 +48,7 @@ class BridgeNwApiCallbackLifetimeTest {
         assertAll(
             { assertNull(bridge.get(), "the rig must collect the bridge") },
             { assertEquals(true, destroyed, "the Cleaner must destroy the runtime of a collected bridge") },
-            { assertEquals(CALLBACKS, lib.registered, "the rig must see all six callbacks registered") },
+            { assertEquals(CALLBACKS, lib.registered, "the rig must see all seven callbacks registered") },
             {
                 assertEquals(
                     emptyList(),
@@ -106,6 +106,9 @@ class BridgeNwApiCallbackLifetimeTest {
         override fun nw_set_connection_viability_callback(handle: Pointer?, cb: NwNativeLib.ViabilityCallback) =
             hold("viability", cb)
 
+        override fun nw_set_send_completed_callback(handle: Pointer?, cb: NwNativeLib.SendCompletedCallback) =
+            hold("sendCompleted", cb)
+
         override fun nw_runtime_destroy(handle: Pointer?) {
             for ((name, ref) in held) {
                 val cb = ref.get()
@@ -123,6 +126,7 @@ class BridgeNwApiCallbackLifetimeTest {
                 is NwNativeLib.ConnectionClosedCallback -> cb.invoke("conn", "")
                 is NwNativeLib.ConnectionClosedStateCallback -> cb.invoke("conn", "")
                 is NwNativeLib.ViabilityCallback -> cb.invoke("conn", 1)
+                is NwNativeLib.SendCompletedCallback -> cb.invoke(1, 0)
                 else -> error("unexpected callback ${cb::class}")
             }
             firedInWindow.incrementAndGet()
@@ -130,7 +134,7 @@ class BridgeNwApiCallbackLifetimeTest {
     }
 
     private companion object {
-        const val CALLBACKS = 6
+        const val CALLBACKS = 7
         const val GC_BOUND_SECONDS = 30L
         const val GC_POLL_MILLIS = 50L
     }

@@ -160,15 +160,17 @@ public class FileDeviceKeyStore internal constructor(
      * Which passes name the device key is read from `device-key.jwk` itself, afresh: a file that fails
      * its read-back keeps no pass.
      */
-    override suspend fun forget(keep: Set<KeptPersona>): Unit = exclusively {
-        val kept = if (keep.isEmpty()) StoredGrants.EMPTY else readGrants().keptThrough(keep, erasedKey())
-        if (kept.isEmpty) grantStore.delete(GRANTS) else grantStore.write(GRANTS, kept.encode())
-        Files.deleteIfExists(directory.resolve(GRANTS_TEMP_FILE))
-        personaKeys.forgetEveryPersonaKey(keep.flatMap { it.handles }.toSet())
-        Files.newDirectoryStream(directory, "$KEY_FILE.*").use { leftovers -> leftovers.forEach(Files::deleteIfExists) }
-        Files.deleteIfExists(keyFile)
-        if (!ON_WINDOWS) FileChannel.open(directory, READ).use { it.force(true) }
-        key = null
+    override suspend fun forget(keep: Set<KeptPersona>): Unit = forgettingDevice {
+        exclusively {
+            val kept = if (keep.isEmpty()) StoredGrants.EMPTY else readGrants().keptThrough(keep, erasedKey())
+            if (kept.isEmpty) grantStore.delete(GRANTS) else grantStore.write(GRANTS, kept.encode())
+            Files.deleteIfExists(directory.resolve(GRANTS_TEMP_FILE))
+            personaKeys.forgetEveryPersonaKey(keep.flatMap { it.handles }.toSet())
+            Files.newDirectoryStream(directory, "$KEY_FILE.*").use { leftovers -> leftovers.forEach(Files::deleteIfExists) }
+            Files.deleteIfExists(keyFile)
+            if (!ON_WINDOWS) FileChannel.open(directory, READ).use { it.force(true) }
+            key = null
+        }
     }
 
     override suspend fun keepGrant(grant: Grant): Unit = keep(grant, fresh = false)

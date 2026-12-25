@@ -102,6 +102,22 @@ internal object KeystoreFaults {
         }
     }
 
+    /** Runs [block] with keystore2's table of keys renamed, so keystore2 runs and answers each query of it with an error. */
+    fun <T> whileListingFails(block: () -> T): T {
+        assumeRoot()
+        renameTable("keyentry", "keyentry_away")
+        return try {
+            block()
+        } finally {
+            renameTable("keyentry_away", "keyentry")
+        }
+    }
+
+    private fun renameTable(from: String, to: String) {
+        val out = DeviceShell.asRoot("sqlite3 /data/misc/keystore/persistent.sqlite 'ALTER TABLE $from RENAME TO $to;'")
+        check(out.isBlank()) { "rig: could not rename $from: $out" }
+    }
+
     /** Stops the Keystore daemon, and waits until init reports it stopped. */
     fun stopKeystore() {
         assumeRoot()

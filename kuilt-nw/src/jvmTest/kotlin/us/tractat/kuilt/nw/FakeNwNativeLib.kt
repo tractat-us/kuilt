@@ -2,6 +2,7 @@ package us.tractat.kuilt.nw
 
 import com.sun.jna.Memory
 import com.sun.jna.Pointer
+import java.util.concurrent.CopyOnWriteArrayList
 
 /**
  * A [NwNativeLib] fake that models a 2-peer host↔joiner Network.framework link
@@ -15,15 +16,16 @@ import com.sun.jna.Pointer
  *    single synthetic host endpoint ([ENDPOINT_ID] / [SERVICE_NAME]).
  *  - [nw_connect]`(JOINER, endpointId)` fires `connectionOpened` on BOTH sides —
  *    the joiner with the dialled endpoint, the host inbound (empty endpoint).
- *  - [nw_send] routes the bytes to the OTHER runtime's `bytesReceived` callback,
- *    preserving call order (synchronous, in-thread).
+ *  - [nw_send_async] routes the bytes to the OTHER runtime's `bytesReceived` callback,
+ *    preserving call order (synchronous, in-thread), then reports the send as taken, or keeps that report
+ *    for the test to make if [holdSends] is set, as the dylib does while a peer is not reading.
  *  - [nw_disconnect] fires `connectionClosed` (unless [dropCloseEvents]) AND the
  *    drop-tolerant `connectionClosedState` (#1539) on both sides.
  *
  * Fidelity is deliberately minimal — a 2-peer deliver-through is enough to prove
  * the wiring; full-mesh conformance is the gated real-dylib test (Task 4.2).
  *
- * [sendFailsFor] lets a test force `nw_send` to return `-1` for a chosen
+ * [sendFailsFor] lets a test force `nw_send_async` to return `-1` for a chosen
  * connection id, exercising [BridgeNwApi.send]'s throw-on-`<0` path.
  *
  * [dropCloseEvents] models the lossy close-EVENT drop (#1539): when set, [nw_disconnect]
@@ -35,6 +37,12 @@ internal class FakeNwNativeLib(
     private val sendFailsFor: String? = null,
     private val dropCloseEvents: Boolean = false,
 ) : NwNativeLib {
+
+    /** Leave every send unreported until [completeSend], as the dylib does toward a peer that is not reading. */
+    var holdSends: Boolean = false
+
+    /** The ids of the sends [holdSends] has kept, oldest first. */
+    val heldSends: MutableList<Long> = CopyOnWriteArrayList()
 
     /** How many times [nw_runtime_destroy] was invoked — for the close()-idempotency test. */
     var destroyCount: Int = 0
@@ -62,6 +70,7 @@ internal class FakeNwNativeLib(
     private val bytesReceivedCbs = mutableMapOf<Pointer, NwNativeLib.BytesReceivedCallback>()
     private val connectionClosedCbs = mutableMapOf<Pointer, NwNativeLib.ConnectionClosedCallback>()
     private val connectionClosedStateCbs = mutableMapOf<Pointer, NwNativeLib.ConnectionClosedStateCallback>()
+    private val sendCompletedCbs = mutableMapOf<Pointer, NwNativeLib.SendCompletedCallback>()
     private val viabilityCbs = mutableMapOf<Pointer, NwNativeLib.ViabilityCallback>()
 
     override fun kuilt_protocol_version(): Int = NwNativeLib.EXPECTED_PROTOCOL_VERSION
@@ -112,6 +121,15 @@ internal class FakeNwNativeLib(
         if (handle != null) viabilityCbs[handle] = cb
     }
 
+    override fun nw_set_send_completed_callback(handle: Pointer?, cb: NwNativeLib.SendCompletedCallback) {
+        if (handle != null) sendCompletedCbs[handle] = cb
+    }
+
+    /** Test hook: report [handle]'s send [sendId] as the dylib does, `0` for taken and negative for failed. */
+    fun completeSend(handle: Pointer, sendId: Long, result: Int) {
+        sendCompletedCbs[handle]?.invoke(sendId, result)
+    }
+
     /**
      * Test hook: drive a per-connection viability transition into [handle]'s bridge, exactly as the real
      * dylib does when a connection moves `ready`↔`waiting`. There is no 2-peer op that naturally produces a
@@ -120,6 +138,25 @@ internal class FakeNwNativeLib(
      */
     fun fireViability(handle: Pointer, connectionId: String, viable: Boolean) {
         viabilityCbs[handle]?.invoke(connectionId, if (viable) 1 else 0)
+    }
+
+    // The dylib runs a forwarder of its own for each callback, so its calls about one link may arrive in any
+    // order (#4498). These let a test choose it; the routing ops below always use the usual one.
+
+    /** Test hook: report [connectionId] to [handle]'s bridge as an inbound link that has opened. */
+    fun fireOpened(handle: Pointer, connectionId: String) {
+        connectionOpenedCbs[handle]?.invoke(connectionId, "", "")
+    }
+
+    /** Test hook: deliver [bytes] from [connectionId]'s far end to [handle]'s bridge. */
+    fun fireBytes(handle: Pointer, connectionId: String, bytes: ByteArray) {
+        val mem = Memory(bytes.size.toLong()).apply { write(0, bytes, 0, bytes.size) }
+        bytesReceivedCbs[handle]?.invoke(connectionId, mem, bytes.size)
+    }
+
+    /** Test hook: latch [connectionId]'s close in [handle]'s bridge. */
+    fun fireClosedState(handle: Pointer, connectionId: String) {
+        connectionClosedStateCbs[handle]?.invoke(connectionId, "")
     }
 
     override fun nw_start_listening(handle: Pointer?, serviceName: String, serviceType: String): Int = 0
@@ -155,7 +192,7 @@ internal class FakeNwNativeLib(
         return 0
     }
 
-    override fun nw_send(handle: Pointer?, connectionId: String, data: ByteArray, len: Int): Int {
+    override fun nw_send_async(handle: Pointer?, connectionId: String, data: ByteArray, len: Int, sendId: Long): Int {
         if (connectionId == sendFailsFor) return -1
         val target = if (handle == HOST) JOINER else HOST
         val targetConn = if (handle == HOST) JOINER_CONN else HOST_CONN
@@ -163,6 +200,7 @@ internal class FakeNwNativeLib(
         val mem = Memory(maxOf(len, 1).toLong())
         if (len > 0) mem.write(0, data, 0, len)
         bytesReceivedCbs[target]?.invoke(targetConn, mem, len)
+        if (holdSends) heldSends += sendId else sendCompletedCbs[handle]?.invoke(sendId, 0)
         return 0
     }
 }

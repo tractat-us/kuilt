@@ -452,6 +452,7 @@ private fun localOverlay(
  * excludes `selfId` from its gossip targets, so it never actually sends). Immutable —
  * trivially correct under any dispatcher.
  */
+// ALLOW-unsupportedFlush: it has no peers and sends nothing.
 private class PeerlessSeam(override val selfId: PeerId) : Seam {
     override val peers: StateFlow<Set<PeerId>> = MutableStateFlow(setOf(selfId))
     // ALLOW-bareSeamState: a constant — nothing retains a handle to the flow, so it has no writer at all.

@@ -694,6 +694,7 @@ private suspend fun admitLink(selfId: PeerId, admission: LinkAdmission, link: Li
  * The buffer is bounded ([orderingHoldCapacity]); on overflow it releases early, reports
  * [MeshDisplacement.OrderingHoldOverflowed] and accepts the reorder rather than backpressuring.
  */
+// ALLOW-unsupportedFlush: a send returns once each link has taken the frame, and nothing asks the links yet.
 private class MeshSeam(
     override val selfId: PeerId,
     initialLinks: Map<PeerId, Link>,

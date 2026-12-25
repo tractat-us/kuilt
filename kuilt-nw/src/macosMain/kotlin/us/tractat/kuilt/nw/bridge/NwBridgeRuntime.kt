@@ -8,16 +8,16 @@
  * `COpaquePointer` — internally a `StableRef<NwBridgeRuntime>` — that roots the
  * runtime so K/N's GC won't reclaim it while the JVM still holds the pointer.
  *
- * The six `set*Callback` methods each start ONE collector on [scope] that
+ * Six of the seven `set*Callback` methods each start ONE collector on [scope] that
  * forwards a `RealNwApi` flow to the registered JVM cdecl callback. Exactly one
  * collector per flow preserves the single-collection contract of `RealNwApi`'s
  * `MutableSharedFlow`s (a second collector would duplicate delivery); two — the
  * `connectionViability` (#1507/#1509) and `connectionClosedState` (#1539) collectors —
  * both observe the ONE unified `connectionStates` `StateFlow<Map>` (a `StateFlow` permits
  * multiple collectors) and forward, respectively, its Viable/PathLost path-state changes
- * and its newly-latched Closed markers.
+ * and its newly-latched Closed markers. The seventh forwards the outcome of each [NwBridgeRuntime.sendAsync].
  * Collectors start `UNDISPATCHED` so they subscribe synchronously before the
- * registering `nw_set_*` call returns — the JVM registers all six callbacks before
+ * registering `nw_set_*` call returns — the JVM registers every callback before
  * it issues any start op, so no hot no-replay event is missed (subscribe-before-start).
  */
 package us.tractat.kuilt.nw.bridge
@@ -40,8 +40,11 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import us.tractat.kuilt.core.PumpVerdict
 import us.tractat.kuilt.core.pumpIn
@@ -51,6 +54,7 @@ import us.tractat.kuilt.nw.NwConnectionId
 import us.tractat.kuilt.nw.NwEndpoint
 import us.tractat.kuilt.nw.NwLoopbackConfig
 import us.tractat.kuilt.nw.NwPskMaterial
+import us.tractat.kuilt.nw.NwSendFailedException
 import us.tractat.kuilt.nw.RealNwApi
 
 private val log = KotlinLogging.logger("us.tractat.kuilt.nw.bridge.NwBridgeRuntime")
@@ -121,6 +125,14 @@ internal typealias ConnectionClosedStateCb = CFunction<(CPointer<ByteVar>?, CPoi
 @OptIn(ExperimentalForeignApi::class)
 internal typealias ConnectionViabilityCb = CFunction<(CPointer<ByteVar>?, Int) -> Unit>
 
+/**
+ * `(sendId: long, result: int) -> void` — the JNA-side `sendCompleted` callback (#4368). It ends the
+ * [NwBridgeRuntime.sendAsync] that was given `sendId`: `0` once the transport has taken the bytes, `<0` if it
+ * did not.
+ */
+@OptIn(ExperimentalForeignApi::class)
+internal typealias SendCompletedCb = CFunction<(Long, Int) -> Unit>
+
 @OptIn(ExperimentalForeignApi::class)
 internal class NwBridgeRuntime(private val api: RealNwApi) {
 
@@ -144,6 +156,11 @@ internal class NwBridgeRuntime(private val api: RealNwApi) {
     private val lock = reentrantLock()
     private val openConnections = mutableSetOf<NwConnectionId>()
     private val gates = mutableListOf<CallbackGate<*>>()
+
+    // How each [sendAsync] ended, on its way to the callback. It holds at most one entry per send in flight.
+    private val sendOutcomes = Channel<SendOutcome>(Channel.UNLIMITED)
+
+    private class SendOutcome(val sendId: Long, val result: Int)
 
     /**
      * Starts one forwarder. `UNDISPATCHED` so it subscribes before the registering call returns. A failure
@@ -260,6 +277,10 @@ internal class NwBridgeRuntime(private val api: RealNwApi) {
         }
     }
 
+    fun setSendCompletedCallback(cb: CPointer<SendCompletedCb>) {
+        forward("send-completed", sendOutcomes.receiveAsFlow()) { cb.invoke(it.sendId, it.result) }
+    }
+
     private fun viabilityChanges(): Flow<Pair<NwConnectionId, Boolean>> = flow {
         var previous = emptyMap<NwConnectionId, NwConnState>()
         api.connectionStates.collect { current ->
@@ -291,6 +312,28 @@ internal class NwBridgeRuntime(private val api: RealNwApi) {
     suspend fun disconnect(connectionId: String): Unit = api.disconnect(NwConnectionId(connectionId))
 
     suspend fun send(connectionId: String, bytes: ByteArray): Unit = api.send(NwConnectionId(connectionId), bytes)
+
+    /**
+     * Give [bytes] to the transport and return without waiting for it to take them. The send-completed callback
+     * is then called with [sendId], once, unless [destroy] comes first: it ends every callback, so the JVM must
+     * end what is still waiting by itself.
+     *
+     * The bytes are handed over before this returns, on the caller's thread, so sends made in turn go out in turn.
+     *
+     * @throws NwSendFailedException if the connection is unknown or closed. No callback follows.
+     */
+    fun sendAsync(connectionId: String, bytes: ByteArray, sendId: Long) {
+        val sending = api.startSend(NwConnectionId(connectionId), bytes)
+        scope.launch {
+            val result = try {
+                sending.await()
+                0
+            } catch (_: NwSendFailedException) {
+                -1
+            }
+            sendOutcomes.trySend(SendOutcome(sendId, result))
+        }
+    }
 
     /**
      * Graceful teardown: stop advertising/browsing, disconnect every still-open connection, cancel the

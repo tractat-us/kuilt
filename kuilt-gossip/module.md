@@ -41,11 +41,31 @@ on a full mesh, where every device relays to every other: one broadcast is
 Each device also runs one heartbeat detector per active neighbour, so that cost
 follows the same choice.
 
+A neighbour silent for 15 s, such as a phone that went to sleep, is no longer
+broadcast to. It is still pinged every 5 s while it stays linked, and is broadcast
+to again within 10 s of answering. `Quilter`'s anti-entropy repairs what it missed.
+
 `RandomKRegular` draws a seeded random *k-out* sample of the roster, so the union of
 everyone's choices is connected with high probability. It heals the sample on
 membership change with per-peer jitter, and promotes a spare from a short standby
 list when a neighbour fails. Seed its `random` per device, and never use it where
 some devices are not linked to each other: the next section shows what goes wrong.
+
+## Two ways to tell a new broadcast from a repeat
+
+By default a `GossipSeam` trusts the header that each frame carries: an origin and
+a number. It delivers each origin's frames in order, which `Quilter` needs. But the
+header is not signed, so any device in the overlay can forge one.
+
+`relay = RelayPolicy.NewestPerAuthor(read, verify)` ignores the header and asks the
+app. `read` finds an author and a counter in the payload, and `verify` checks that the
+author made it. Only a genuine payload with a higher counter than any before it is
+delivered and passed on. It is for state that each device keeps restating, where
+the newest entry is the only one worth having. Nothing is resent or held for order,
+and `sendTo` throws, because a direct frame would get round the check.
+
+A bad frame stops at the first device it reaches. Each link has its own queue of 64
+and gets its turn, so a flood on one link leaves the others working.
 
 ## A lobby where not every device links to every other
 

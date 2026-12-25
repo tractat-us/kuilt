@@ -6,8 +6,8 @@ public final class us/tractat/kuilt/gossip/FullFanout : us/tractat/kuilt/gossip/
 
 public final class us/tractat/kuilt/gossip/GossipSeam : us/tractat/kuilt/core/PrincipalRoster, us/tractat/kuilt/core/Seam {
 	public static final field Companion Lus/tractat/kuilt/gossip/GossipSeam$Companion;
-	public synthetic fun <init> (Lus/tractat/kuilt/core/Seam;Lkotlin/random/Random;Lkotlin/jvm/functions/Function0;Lus/tractat/kuilt/liveness/HeartbeatConfig;ILkotlin/ranges/ClosedRange;ILus/tractat/kuilt/gossip/TopologyPolicy;Lus/tractat/kuilt/core/DeliveryPolicy;JILkotlin/jvm/internal/DefaultConstructorMarker;)V
-	public synthetic fun <init> (Lus/tractat/kuilt/core/Seam;Lkotlin/random/Random;Lkotlin/jvm/functions/Function0;Lus/tractat/kuilt/liveness/HeartbeatConfig;ILkotlin/ranges/ClosedRange;ILus/tractat/kuilt/gossip/TopologyPolicy;Lus/tractat/kuilt/core/DeliveryPolicy;JLkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public synthetic fun <init> (Lus/tractat/kuilt/core/Seam;Lkotlin/random/Random;Lkotlin/jvm/functions/Function0;Lus/tractat/kuilt/liveness/HeartbeatConfig;ILkotlin/ranges/ClosedRange;ILus/tractat/kuilt/gossip/TopologyPolicy;Lus/tractat/kuilt/core/DeliveryPolicy;JLus/tractat/kuilt/gossip/RelayPolicy;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public synthetic fun <init> (Lus/tractat/kuilt/core/Seam;Lkotlin/random/Random;Lkotlin/jvm/functions/Function0;Lus/tractat/kuilt/liveness/HeartbeatConfig;ILkotlin/ranges/ClosedRange;ILus/tractat/kuilt/gossip/TopologyPolicy;Lus/tractat/kuilt/core/DeliveryPolicy;JLus/tractat/kuilt/gossip/RelayPolicy;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public fun broadcast ([BLkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public fun close (Lus/tractat/kuilt/core/CloseReason;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public fun flush-VtjQ1oo (JLkotlin/coroutines/Continuation;)Ljava/lang/Object;
@@ -76,6 +76,47 @@ public final class us/tractat/kuilt/gossip/RandomKRegular : us/tractat/kuilt/gos
 	public fun <init> (Lkotlin/random/Random;)V
 	public fun activeView-t5-yf_A (Ljava/lang/String;Ljava/util/Set;)Ljava/util/Set;
 	public fun antiEntropyPool-t5-yf_A (Ljava/lang/String;Ljava/util/Set;)Ljava/util/Set;
+}
+
+public final class us/tractat/kuilt/gossip/RelayAuthor {
+	public static final field Companion Lus/tractat/kuilt/gossip/RelayAuthor$Companion;
+	public static final field MAX_BYTES I
+	public fun <init> ([B)V
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/gossip/RelayAuthor$Companion {
+}
+
+public final class us/tractat/kuilt/gossip/RelayEntry {
+	public fun <init> (Lus/tractat/kuilt/gossip/RelayAuthor;J)V
+	public final fun getAuthor ()Lus/tractat/kuilt/gossip/RelayAuthor;
+	public final fun getCounter ()J
+}
+
+public abstract interface class us/tractat/kuilt/gossip/RelayPolicy {
+}
+
+public final class us/tractat/kuilt/gossip/RelayPolicy$InOrder : us/tractat/kuilt/gossip/RelayPolicy {
+	public static final field INSTANCE Lus/tractat/kuilt/gossip/RelayPolicy$InOrder;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/gossip/RelayPolicy$NewestPerAuthor : us/tractat/kuilt/gossip/RelayPolicy {
+	public static final field Companion Lus/tractat/kuilt/gossip/RelayPolicy$NewestPerAuthor$Companion;
+	public static final field DEFAULT_MAX_AUTHORS I
+	public synthetic fun <init> (Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function2;IJILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public synthetic fun <init> (Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function2;IJLkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun getForgetAfter-UwyO8pc ()J
+	public final fun getMaxAuthors ()I
+}
+
+public final class us/tractat/kuilt/gossip/RelayPolicy$NewestPerAuthor$Companion {
+	public final fun getDEFAULT_FORGET_AFTER-UwyO8pc ()J
 }
 
 public abstract interface class us/tractat/kuilt/gossip/TopologyPolicy {

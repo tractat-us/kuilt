@@ -39,8 +39,14 @@ internal fun socketNwLoom(
     weaveTimeout: Duration = NwLoom.DEFAULT_WEAVE_TIMEOUT,
     wovenPathGrace: Duration = NwLoom.DEFAULT_WOVEN_PATH_GRACE,
     weaveReturns: NwWeaveReturn = NwWeaveReturn.OnFirstPeer,
+    maxQueuedBytes: Int = NwLoom.DEFAULT_MAX_QUEUED_BYTES,
+    stallBound: Duration = NwLoom.DEFAULT_STALL_BOUND,
+    replacementBound: Duration = NwLoom.DEFAULT_REPLACEMENT_BOUND,
 ): NwLoom {
     val sockets = PskSockets(NwPsk.derive(roomKey, serviceType), group, secureRandom)
     val binding = SocketNwApi(sockets, discovery, listenAddress, scope)
-    return NwLoom(binding, serviceType, selfId, policy, random, weaveTimeout, wovenPathGrace, weaveReturns, ownedBinding = binding)
+    return NwLoom(
+        binding, serviceType, selfId, policy, random, weaveTimeout, wovenPathGrace, weaveReturns,
+        maxQueuedBytes, stallBound, replacementBound, ownedBinding = binding,
+    )
 }

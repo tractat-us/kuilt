@@ -76,6 +76,7 @@ return nearby.map { peers -> peers.filter { it.peerKey != selfId.value } }
 ```
 
 The list is for display only. Choose a host after connecting, never from here.
+Once phones are connected, [`LeasedPresence`](presence.md) lists who is here, with a name or any small value from each.
 
 Once you are hosting or joining, the loom keeps its own list of the devices it has found:
 
@@ -86,6 +87,21 @@ loom.visiblePeers.collect { found -> render(found) }
 
 `appleNwLoom` replaced the older `MultipeerPeerLinkFactory`, and `NwRoomHost`
 replaced `MultipeerRoomHost`, when their module was removed.
+
+## Keep reading, and flush before you close
+
+Each device keeps a queue for every other one, so `broadcast` and `sendTo` return
+before the message has left. Two things follow.
+
+- **Keep collecting `incoming`.** If your app stops, its buffers fill, and to the
+  others it looks like a phone that has gone away. After about 10 seconds they drop
+  it, and they refuse it for a while when it comes back. Hand slow work to another
+  coroutine.
+- **Call `flush` between a last message and `close`.** `close` throws away what is
+  still queued. `flush(timeout)` waits until the system has taken it. On this fabric
+  it then answers `Unsupported`, because the last bytes can still be lost with the
+  connection. If the message must arrive, have the other side answer it. `Room.leave`
+  flushes its own goodbye.
 
 ## What your app has to declare
 

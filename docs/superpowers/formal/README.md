@@ -29,12 +29,18 @@ The admission handshake and the device proof have their own ProVerif models, in
 signing recovery statements, in
 [the last section](#a-passkey-signing-recovery-statements-proverif).
 
-Four models here are not about personas, and are TLA+. [`publish/`](publish/README.md) is how a
+[`delegated-seat/`](delegated-seat/README.md) is a TLA+ model of the seat a room holds for somebody's
+agent, and every way the agent can come back to it (#4261).
+
+Five models here are not about personas, and all are TLA+. [`publish/`](publish/README.md) is how a
 replicator publishes its state to collectors without holding a lock (#4128).
 [`nw-link-order/`](nw-link-order/README.md) is the order of what `NwSeam` writes on one link (#4369).
+[`nw-link-loss/`](nw-link-loss/README.md) is what `NwSeam` does when a link fails: redial, eviction, the
+queue hand-over and the order of frames across links (#4368).
 [`election/`](election/README.md) is how a lobby elects a host and hands over to its room (#4335).
 [`host-statements/`](host-statements/README.md) is what a member may conclude from what its host says,
-late or twice (#4425, #4426).
+late or twice (#4425, #4426). [`host-statements.pv`](#the-hosts-statements-proverif-and-tla) beside it
+is in ProVerif, and is who said it.
 
 ## Running it
 
@@ -365,8 +371,11 @@ Known gaps:
   the proof proves. The published list beside it is signed by its person in the same way, and rides
   unsigned too: a path that rewrites the person's frames can strip it or swap in an older signed one,
   so the host misses the newest revocations from that join. It loses none it already heard.
-  Any revocation heard before the host holds the person is lost as well: when the person's own device is
-  refused or never finishes joining, or the app ignores `NotCached` from `PersonaCache.hear`.
+  A list heard before the host holds the person is kept only while the host decides about an agent of
+  theirs in that room, and only from the person's own device (#4458). The person's retirement, or the
+  revocation of a device of theirs, is kept for as long, whoever shows it (#4489). Heard earlier, either is
+  lost, and so is a list carried by someone else, or one handed to `PersonaCache.hear` by an app that
+  ignores `NotCached`.
 - The rule that a pass given on a delegation is good only beside a matching one (`Grant.basis`, #4261)
   is not modelled, since passes are opaque here. `RoomDelegationTest` covers it.
 - An endorsement by a stolen trusted device is the graph rules' problem, and out of scope here.

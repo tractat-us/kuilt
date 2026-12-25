@@ -155,7 +155,7 @@ internal enum class SendFate {
     /** Handed to the receiving device's `bytesReceived` flow. */
     Delivered,
 
-    /** Queued by [FakeNwRadio.holdSends] — accepted by the transport, not yet at the far end. */
+    /** Queued by [FakeNwRadio.holdSends] — taken by the transport, so `send` has returned, but not yet at the far end. */
     InFlight,
 
     /** Was [InFlight] when its link was torn down: the bytes died with the socket and no error was raised. */
@@ -164,7 +164,7 @@ internal enum class SendFate {
     /**
      * Released onto a link that had gone by the time the queue drained — lost, with **nobody told**.
      *
-     * Reachable only from [FakeNwRadio.releaseSends]: the frame was handed off while the link was live,
+     * Reachable only from [FakeNwRadio.releaseSends]: the transport took the frame while the link was live,
      * so `send` had already returned normally and there is no caller left to raise anything to. Its
      * counterpart on the fresh-send path is [Refused], and the two are separate precisely because they
      * differ in whether the failure was reportable — which is the only part the seam can act on.
@@ -173,7 +173,7 @@ internal enum class SendFate {
 
     /**
      * Refused outright: [FakeNwRadio.send] threw [NwSendFailedException] because the addressed link was
-     * already gone when the caller asked (#2455/#2459). The frame was never handed to the transport and
+     * already gone when the caller asked (#2455/#2459). The transport never took the frame and
      * **the caller was told**, which is what drives `NwSeam`'s `removeByConn`.
      */
     Refused,
@@ -926,14 +926,13 @@ internal class FakeNwRadio {
      * The two reach the same "there is no link" state from call sites with opposite obligations, and
      * `NwApi.send`'s contract mandates both directions:
      *
-     *  - [send] is asked while its caller is on the stack and nothing has been handed to the transport
-     *    yet — an **immediately-known** failure, which MUST throw ([SendFate.Refused]). That throw is
+     *  - [send] is asked while its caller is on the stack and the transport has taken nothing
+     *    yet — a failure the caller is still there to hear, which MUST throw ([SendFate.Refused]). That throw is
      *    what drives `NwSeam`'s `removeByConn`, so making it a silent return is exactly the #2455
      *    defect the reference used to carry.
      *  - This is reached from [releaseSends], long after [send] returned normally on a link that was
-     *    live at the time. The frame was already **handed off**, there is no caller left to tell, and
-     *    the contract is explicit that such a failure is routed through the teardown signals "rather
-     *    than inventing a late throw nobody is waiting to catch". Throwing here would surface an
+     *    live at the time. The frame was already **taken**, there is no caller left to tell, and
+     *    the contract has such a loss surface through the teardown signals. Throwing here would surface an
      *    exception in a coroutine that owns nothing.
      *
      * That asymmetry is why [SendFate.Refused] and [SendFate.DroppedLinkGone] are separate fates

@@ -91,24 +91,45 @@ private val logger = KotlinLogging.logger("us.tractat.kuilt.identity.AndroidKeys
  * neither the Keystore nor the no-backup directory is copied by Auto Backup or a device-to-device
  * transfer, so Android's own restore never brings back an old head beside a surviving key. A backup
  * tool running as root that restores the app's files alone does: the head rewinds, the keys survive,
- * and the next `signNext` reuses a seq, which the persona sees as a fork and raises an alert. A crash
- * while a key is made or forgotten can also leave Keystore keys that no head file names. The first
- * [personaKeyHandles] of each store sweeps them, each under its handle's lock, and [forget] deletes
- * every persona key alias whatever its head file says.
+ * and the next `signNext` reuses a seq, which the persona sees as a fork and raises an alert.
+ *
+ * **A lost head file does not cost the key (#4461).** When the directory, or files in it, go missing, the
+ * personas are not listed, and their Keystore keys are kept for the files to come back to. A crash while a
+ * key is made or forgotten also leaves keys no head file names, and those must go. What tells them apart
+ * is `persona-<handle>.unfinished`, an empty file written before a key is made or its head file deleted,
+ * and removed when that work is done. The first [personaKeyHandles] of each store deletes a handle's
+ * Keystore keys only when that file is there and the head file is not, and removes one it finds beside a
+ * head file. So a key a crash left before kuilt wrote these files, or one whose files never come back,
+ * stays in the Keystore until its handle or the whole device is forgotten: [forget] deletes every persona
+ * key alias not kept, whatever the files say. Such a key names no persona and is never used.
+ *
+ * **A forget of the whole device does not trust a short list (#4479).** The Keystore answers a listing it
+ * fails with an empty list and no error. So [forget] makes a throwaway key first, and throws
+ * [IllegalStateException] when the list does not name it, with the device key still there: forget again to
+ * finish.
  *
  * [personaKey] reads a key back with a self-test of both halves: the signing key signs for the name
  * its certificate gives, as the device key does, and the sealing key agrees the same secret with a
  * fresh key in the Keystore as its certificate's public half does in software. A key that fails
  * either, a key missing from the Keystore, or a head file that is not one is refused with
  * [IllegalStateException] and left where it is. Unlike the device key it is never replaced, because a
- * new key would not be the persona's; there is no waiting out an hour either, and no rule that turns on
- * the Android version.
+ * new key would not be the persona's; there is no waiting out an hour either.
+ *
+ * **A Keystore that is unwell blames no key (#4462).** When the Keystore fails while a key is read, [blame]
+ * says whose fault it is. The key's: [IllegalStateException], and its persona is hidden. The Keystore's own,
+ * and passing: [PersonaKeyStoreUnavailableException]. Where it does not say, the store makes, uses and
+ * deletes a throwaway persona key. If that works, the key that failed is at fault. If any step fails, the
+ * Keystore is, and a new persona's key would have failed too. One [PersonaStore.open] asks at most once,
+ * and a launch on which every key reads asks nothing. The throwaway key is not a persona's to any listing,
+ * sweep or forget, and one a crash left is deleted by the next launch's first [personaKeyHandles].
  *
  * A failure of the store rather than of one key throws [PersonaKeyStoreUnavailableException], with the
  * `IOException` as its cause: a handle's lock file that cannot be opened or locked (storage remounted
- * read-only, a wrong owner), or a directory that cannot be listed or searched. [personaKey] takes the
- * lock, so it throws it too. A Keystore that will not answer for a key is still that key's
- * [IllegalStateException].
+ * read-only, a wrong owner), a new key's unfinished file that cannot be written, or a directory that cannot
+ * be listed or searched. [personaKey] takes the lock, so it throws it too, and throws it for an unwell
+ * Keystore. [PersonaDeviceKey.signNext] and [newPersonaKey] still throw [IllegalStateException] for that. So
+ * does a forget whose unfinished file cannot be written (#4486): one key that cannot be forgotten must not
+ * stop every persona opening.
  *
  * Every persona key call holds its handle's lock, as the device key's calls hold theirs: a mutex per
  * handle shared by every store in this process, then a file lock on `persona-<handle>.lock` across
@@ -128,6 +149,8 @@ private val logger = KotlinLogging.logger("us.tractat.kuilt.identity.AndroidKeys
  *   persona key suite's failed write.
  * @param beforePersonaDirectoryForce called after a persona head file is renamed into place, before
  *   the directory is forced: a test's failing force.
+ * @param beforePersonaMarker called before a persona key's unfinished file is written: a test's storage
+ *   that turns read-only there.
  * @param afterPersonaHeadRead called by [personaKey] between reading the head file and reading the
  *   Keystore, under the handle's lock: a test's place to park a read.
  * @param beforeKeyIsMade called each time this store is about to make a key, and at no other time:
@@ -142,9 +165,10 @@ internal class AndroidKeystoreDeviceKeyStore(
     private val selfTestVerifier: SelfTestVerifier = SelfTestVerifier.Provider,
     beforePersonaHeadRename: () -> Unit = {},
     beforePersonaDirectoryForce: () -> Unit = {},
+    beforePersonaMarker: () -> Unit = {},
     afterPersonaHeadRead: suspend () -> Unit = {},
     private val beforeKeyIsMade: suspend () -> Unit,
-) : DeviceKeyStore {
+) : DeviceKeyStore, ReadsInAPass {
     private val directory: File = directory.absoluteFile
 
     // Constructed first: it creates the directory.
@@ -155,9 +179,11 @@ internal class AndroidKeystoreDeviceKeyStore(
         alias,
         this.directory,
         backend,
+        sdkInt,
         selfTestVerifier,
         beforePersonaHeadRename,
         beforePersonaDirectoryForce,
+        beforePersonaMarker,
         afterPersonaHeadRead,
     )
 
@@ -177,7 +203,7 @@ internal class AndroidKeystoreDeviceKeyStore(
     /**
      * Under both locks: rewrites the grants record to the passes [keep] keeps, or deletes it when none is
      * kept, and deletes the temporary copy a crash in its write can leave; then erases every persona key
-     * not kept ([AndroidKeystorePersonaKeys.forgetEveryPersonaKey]: every head file and every Keystore
+     * not kept ([AndroidKeystorePersonaKeys.forgetEveryPersonaKey]: every head file, marker and Keystore
      * alias a persona key was made under), then the failing-since time and the marker an earlier kuilt
      * wrote ([LEGACY_KEY_MADE]), then the Keystore entry; then drops the key this store read.
      * `deleteEntry` on an alias the Keystore does not hold is not a failure there, so a second forget
@@ -186,15 +212,17 @@ internal class AndroidKeystoreDeviceKeyStore(
      * Which passes name the device key is read from the Keystore afresh: a key that fails its read-back,
      * or that the Keystore cannot load, keeps no pass.
      */
-    override suspend fun forget(keep: Set<KeptPersona>): Unit = exclusively {
-        val kept = if (keep.isEmpty()) StoredGrants.EMPTY else readGrants().keptThrough(keep, erasedKey())
-        if (kept.isEmpty) store.delete(GRANTS) else store.write(GRANTS, kept.encode())
-        File(directory, GRANTS_TEMP_FILE).let { temp -> check(!temp.exists() || temp.delete()) { "kuilt-identity: could not delete $temp" } }
-        personaKeys.forgetEveryPersonaKey(keep.flatMap { it.handles }.toSet())
-        store.delete(FAILING_SINCE)
-        store.delete(LEGACY_KEY_MADE)
-        backend.delete(alias)
-        key = null
+    override suspend fun forget(keep: Set<KeptPersona>): Unit = forgettingDevice {
+        exclusively {
+            val kept = if (keep.isEmpty()) StoredGrants.EMPTY else readGrants().keptThrough(keep, erasedKey())
+            if (kept.isEmpty) store.delete(GRANTS) else store.write(GRANTS, kept.encode())
+            File(directory, GRANTS_TEMP_FILE).let { temp -> check(!temp.exists() || temp.delete()) { "kuilt-identity: could not delete $temp" } }
+            personaKeys.forgetEveryPersonaKey(keep.flatMap { it.handles }.toSet())
+            store.delete(FAILING_SINCE)
+            store.delete(LEGACY_KEY_MADE)
+            backend.delete(alias)
+            key = null
+        }
     }
 
     override suspend fun keepGrant(grant: Grant): Unit = keep(grant, fresh = false)
@@ -202,6 +230,8 @@ internal class AndroidKeystoreDeviceKeyStore(
     override suspend fun newPersonaKey(): PersonaDeviceKey = personaKeys.newPersonaKey()
 
     override suspend fun personaKey(handle: PersonaKeyHandle): PersonaDeviceKey? = personaKeys.personaKey(handle)
+
+    override suspend fun personaKey(handle: PersonaKeyHandle, pass: ReadPass?): PersonaDeviceKey? = personaKeys.personaKey(handle, pass)
 
     override suspend fun personaKeyHandles(): List<PersonaKeyHandle> = personaKeys.personaKeyHandles()
 

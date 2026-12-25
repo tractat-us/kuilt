@@ -81,6 +81,21 @@ internal fun realKeychainPersonaKeyFixture(): PersonaKeyStoreFixture {
             keychain.refusesToList = true
             return PersonaKeyStoreRepair { keychain.refusesToList = false }
         }
+
+        /** The wrapper answers `errSecIO` to a delete of the item, which stays: the real Keychain cannot be made to. */
+        override suspend fun breakErase(handle: PersonaKeyHandle): PersonaKeyStoreRepair {
+            keychain.undeletable = service to handle.value
+            return PersonaKeyStoreRepair { keychain.undeletable = null }
+        }
+
+        /** A Keychain that reads and refuses every change is no state it is known to have; [breakErase] refuses one. */
+        override suspend fun refuseChanges(): PersonaKeyStoreRepair? = null
+
+        /** The wrapper answers `errSecInteractionNotAllowed` to every copy, as a Keychain not yet unlocked does. */
+        override suspend fun refuseEveryKey(): PersonaKeyStoreRepair {
+            keychain.refusesToCopy = true
+            return PersonaKeyStoreRepair { keychain.refusesToCopy = false }
+        }
     }
 }
 
@@ -105,9 +120,16 @@ private class FaultingKeychain(private val delegate: KeychainBackend) : Keychain
     /** While set, a listing answers `errSecInteractionNotAllowed` and is not passed on. */
     var refusesToList: Boolean = false
 
+    /** While set, a delete of the item under this service and account answers `errSecIO` and is not passed on. */
+    var undeletable: Pair<String, String>? = null
+
+    /** While set, a copy of any item answers `errSecInteractionNotAllowed` and is not passed on. */
+    var refusesToCopy: Boolean = false
+
     val unreadable: MutableSet<Pair<String, String>> = HashSet()
 
     override fun copy(service: String, account: String): KeychainCopy {
+        if (refusesToCopy) return KeychainCopy(errSecInteractionNotAllowed, null)
         val found = delegate.copy(service, account)
         return if (found.status == errSecSuccess && service to account in unreadable) KeychainCopy(errSecDecode, null) else found
     }
@@ -122,7 +144,7 @@ private class FaultingKeychain(private val delegate: KeychainBackend) : Keychain
         if (consume()) errSecIO else delegate.update(service, account, data)
 
     override fun delete(service: String, account: String): Int =
-        delegate.delete(service, account).also { if (it == errSecSuccess) unreadable -= service to account }
+        if (service to account == undeletable) errSecIO else delegate.delete(service, account).also { if (it == errSecSuccess) unreadable -= service to account }
 
     private fun consume(): Boolean = failNext.also { failNext = false }
 }

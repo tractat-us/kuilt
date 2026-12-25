@@ -83,6 +83,9 @@ class NwBridgeLoomReleaseRealDylibTest {
                 weaveTimeout = WEAVE_TIMEOUT,
                 wovenPathGrace = NwLoom.DEFAULT_WOVEN_PATH_GRACE,
                 weaveReturns = NwWeaveReturn.OnFirstPeer,
+                maxQueuedBytes = NwLoom.DEFAULT_MAX_QUEUED_BYTES,
+                stallBound = NwLoom.DEFAULT_STALL_BOUND,
+                replacementBound = NwLoom.DEFAULT_REPLACEMENT_BOUND,
             )
             val (hostSeam, joinerSeam) = weavePair(hostLoom, joinerLoom)
             val wovenBeforeClose = hostSeam.peers.value
@@ -200,6 +203,9 @@ class NwBridgeLoomReleaseRealDylibTest {
         weaveTimeout = WEAVE_TIMEOUT,
         wovenPathGrace = NwLoom.DEFAULT_WOVEN_PATH_GRACE,
         weaveReturns = NwWeaveReturn.OnFirstPeer,
+        maxQueuedBytes = NwLoom.DEFAULT_MAX_QUEUED_BYTES,
+        stallBound = NwLoom.DEFAULT_STALL_BOUND,
+        replacementBound = NwLoom.DEFAULT_REPLACEMENT_BOUND,
         ownedBinding = bridge,
     )
 

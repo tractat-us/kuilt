@@ -1,0 +1,115 @@
+# Expected TLC 2.19 verdicts (tla2tools v1.7.4): <variant> <check> <holds|VIOLATED>. Checked by
+# run-tlc.sh --matrix. VIOLATED prints a counterexample; for a did:... check it means that path was
+# reached, which is the wanted result.
+
+# The paths are reached. If one of these holds, the model has gone blind.
+asBuilt did:admit VIOLATED
+asBuilt did:restore VIOLATED
+asBuilt did:takeover VIOLATED
+asBuilt did:returning VIOLATED
+asBuilt did:refuse VIOLATED
+asBuilt did:policyGone VIOLATED
+
+# Each fix taken out again shows the hole it closed. If one of these holds, the model has gone blind.
+# Round 1.
+passNoBasis PassCarriedToAnotherBasis VIOLATED
+passNoBasis PassOutlivedItsDelegation VIOLATED
+passNoBasis SeatsVetted VIOLATED
+passNoBasis PassesVetted VIOLATED
+holdSeatUntilPolicy StaleNameOwnId VIOLATED
+pinAfterSeat SeatedThoughToldSeated VIOLATED
+restoreKeepsSeat SeatNotAsShown VIOLATED
+restoreKeepsSeat SeatedOnDeadDelegation VIOLATED
+keepVetted SeatsVetted VIOLATED
+# Round 2.
+beforeRound2 StaleNamePartitioned VIOLATED
+beforeRound2 StaleNameOwnId holds
+noRecheckUnderLock SeatedOnDeadDelegation VIOLATED
+takeoverIgnoresBasis SeatNotAsShown VIOLATED
+pinAtProof PinOnlyAfterYes VIOLATED
+
+# Two proposals. Neither is built.
+noSkip StaleNamePartitioned holds
+noSkip StaleNameLeftUnsettled VIOLATED
+releaseAll StaleNamePartitioned holds
+releaseAll StaleNameLeftUnsettled holds
+releaseAll StaleNameConnected holds
+releaseAll SeatsVetted holds
+releaseAll SeatNotAsShown holds
+
+# #4449 as built, at five scopes. The seven VIOLATED rows of each are known: see README.md.
+asBuilt TypeOK holds
+asBuilt SeatsVetted holds
+asBuilt PassesVetted holds
+asBuilt PinOnlyAfterYes holds
+asBuilt SeatNotAsShown holds
+asBuilt SeatedOnDeadDelegation holds
+asBuilt PassCarriedToAnotherBasis holds
+asBuilt PassOutlivedItsDelegation holds
+asBuilt StaleNameOwnId holds
+asBuilt SeatedThoughToldSeated holds
+asBuilt StaleNamePartitioned VIOLATED
+asBuilt StaleNameLeftUnsettled VIOLATED
+asBuilt StaleNameConnected VIOLATED
+asBuilt SeatedThoughToldAfterYes VIOLATED
+asBuilt SeatedThoughToldCold VIOLATED
+asBuiltScopes TypeOK holds
+asBuiltScopes SeatsVetted holds
+asBuiltScopes PassesVetted holds
+asBuiltScopes PinOnlyAfterYes holds
+asBuiltScopes SeatNotAsShown holds
+asBuiltScopes SeatedOnDeadDelegation holds
+asBuiltScopes PassCarriedToAnotherBasis holds
+asBuiltScopes PassOutlivedItsDelegation holds
+asBuiltScopes StaleNameOwnId holds
+asBuiltScopes SeatedThoughToldSeated holds
+asBuiltScopes StaleNamePartitioned VIOLATED
+asBuiltScopes StaleNameLeftUnsettled VIOLATED
+asBuiltScopes StaleNameConnected VIOLATED
+asBuiltScopes SeatedThoughToldAfterYes VIOLATED
+asBuiltScopes SeatedThoughToldCold VIOLATED
+asBuiltForgetful TypeOK holds
+asBuiltForgetful SeatsVetted holds
+asBuiltForgetful PassesVetted holds
+asBuiltForgetful PinOnlyAfterYes holds
+asBuiltForgetful SeatNotAsShown holds
+asBuiltForgetful SeatedOnDeadDelegation holds
+asBuiltForgetful PassCarriedToAnotherBasis holds
+asBuiltForgetful PassOutlivedItsDelegation holds
+asBuiltForgetful StaleNameOwnId holds
+asBuiltForgetful SeatedThoughToldSeated holds
+asBuiltForgetful StaleNamePartitioned VIOLATED
+asBuiltForgetful StaleNameLeftUnsettled VIOLATED
+asBuiltForgetful StaleNameConnected VIOLATED
+asBuiltForgetful SeatedThoughToldAfterYes VIOLATED
+asBuiltForgetful SeatedThoughToldCold VIOLATED
+asBuiltExpiry TypeOK holds
+asBuiltExpiry SeatsVetted holds
+asBuiltExpiry PassesVetted holds
+asBuiltExpiry PinOnlyAfterYes holds
+asBuiltExpiry SeatNotAsShown holds
+asBuiltExpiry SeatedOnDeadDelegation holds
+asBuiltExpiry PassCarriedToAnotherBasis holds
+asBuiltExpiry PassOutlivedItsDelegation holds
+asBuiltExpiry StaleNameOwnId holds
+asBuiltExpiry SeatedThoughToldSeated holds
+asBuiltExpiry StaleNamePartitioned VIOLATED
+asBuiltExpiry StaleNameLeftUnsettled VIOLATED
+asBuiltExpiry StaleNameConnected VIOLATED
+asBuiltExpiry SeatedThoughToldAfterYes VIOLATED
+asBuiltExpiry SeatedThoughToldCold VIOLATED
+asBuiltTwoAtOnce TypeOK holds
+asBuiltTwoAtOnce SeatsVetted holds
+asBuiltTwoAtOnce PassesVetted holds
+asBuiltTwoAtOnce PinOnlyAfterYes holds
+asBuiltTwoAtOnce SeatNotAsShown holds
+asBuiltTwoAtOnce SeatedOnDeadDelegation holds
+asBuiltTwoAtOnce PassCarriedToAnotherBasis holds
+asBuiltTwoAtOnce PassOutlivedItsDelegation holds
+asBuiltTwoAtOnce StaleNameOwnId holds
+asBuiltTwoAtOnce SeatedThoughToldSeated holds
+asBuiltTwoAtOnce StaleNamePartitioned VIOLATED
+asBuiltTwoAtOnce StaleNameLeftUnsettled VIOLATED
+asBuiltTwoAtOnce StaleNameConnected VIOLATED
+asBuiltTwoAtOnce SeatedThoughToldAfterYes VIOLATED
+asBuiltTwoAtOnce SeatedThoughToldCold VIOLATED

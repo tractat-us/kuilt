@@ -44,16 +44,16 @@ Each action stands for code in `NwSeam` or `NwLinkOrder`:
 |---|---|
 | `Open` | the binding reports the link open: `NwApi.connectionOpened`, or its loss |
 | `OFill` | `reconcileStates`, where it ends a drain and waits for room on the delivery stage |
-| `OTake`, `OSend` | `connectionOpenedLoop`: `NwLinkOrder.offerHello` claiming the hello, then `writeHello` |
+| `OTake`, `OSend` | `connectionOpenedLoop`: `NwLinkOrder.offerHello` claiming the hello, then `writeHello`, which starts the link's writer |
 | `DTake` | `demuxChunk` and `processFrame` classifying one frame; for a goodbye, `theirGoodbye` and perhaps `endDrain` |
 | `DHello`, `DOwnHello` | `processFrame` calling `NwLinkOrder.helloFirst` before it takes the lock |
 | `DResolve` | `resolveIdentity`: publish the link, or pick the loser and start its drain |
 | `DRetire` | `startDrain`: `NwLinkOrder.retire` |
-| `DByeWrite`, `DByeRecord` | `sayGoodbye` on the bytes loop: the write, then `goodbyeWritten` and perhaps `endDrain` |
-| `GWrite`, `GRecord` | the same `sayGoodbye`, launched by `lastSendFinished` |
+| `DByeWrite`, `DByeRecord` | `writeGoodbye` on the link's writer, told by the bytes loop: the write, then `goodbyeWritten` and perhaps `endDrain` |
+| `GWrite`, `GRecord` | the same `writeGoodbye`, told by the last send |
 | `DStage` | `stageInboundData`, putting a frame on the bounded stage |
-| `ARoute` | `routeLocked`: choose the link and `beginSend`, under the lock |
-| `AWrite`, `AEnd` | `sendOn`: the write, then `NwLinkOrder` counting the send as finished |
+| `ARoute` | `takeWorkLocked`: take the frame off the link's queue and `beginSend`, under the lock |
+| `AWrite`, `AEnd` | `writeFrame`: the write, then `NwLinkOrder` counting the send as finished |
 | `ARead` | the app collecting `incoming` |
 
 ### Steps the model takes as one
@@ -142,6 +142,10 @@ The shipped rows cover 1,619,675, 2,382,543 and 3,316,943 distinct states.
 
 ## What it leaves out
 
+- **The queues, and the one writer for each link (#4368).** The model came first. Its app coroutine and its bytes
+  loop each write for themselves, where the shipped code gives those writes to one coroutine. A frame is still
+  counted before it is written, in the critical section that takes it. The model says nothing about a queue
+  moving to the winner. `NwStalledPeerTest` and `NwOutboxConcurrencyTest` do.
 - **Failure.** No link fails, no write is refused or cancelled, and nothing redials. The rules for a
   refused hello, a refused send and a cancelled send are covered by `NwLinkWriteOrderTest` alone.
 - **Both ends losing the opened event of one link.** Then neither says hello first, and that link never

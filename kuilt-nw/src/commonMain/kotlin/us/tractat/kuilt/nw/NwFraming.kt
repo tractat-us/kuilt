@@ -42,6 +42,9 @@ public class NwFramer(private val maxFrameSize: Int = DEFAULT_MAX_FRAME_SIZE) {
 
     private var buffered: ByteArray = ByteArray(0)
 
+    /** Whether a frame has begun to arrive and not finished. For the single reader, as [decode] is. */
+    internal val isMidFrame: Boolean get() = buffered.isNotEmpty()
+
     /**
      * Feed the next [chunk] of bytes off the wire. Returns the frames this chunk completed, in
      * order (possibly empty). Throws [FrameTooLargeException] before allocating the payload if a

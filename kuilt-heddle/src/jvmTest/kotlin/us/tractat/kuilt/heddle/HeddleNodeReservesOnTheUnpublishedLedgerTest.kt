@@ -67,6 +67,14 @@ class HeddleNodeReservesOnTheUnpublishedLedgerTest {
                     resume.await(TEST_WEDGE_BACKSTOP.inWholeMilliseconds, TimeUnit.MILLISECONDS)
                 }
             }
+            // The node's own thread publishes too, when it handles a frame or a tick, and would publish the charge
+            // for the parked thread. So it is held for the length of the window.
+            val nodeThreadHeld = CountDownLatch(1)
+            pool.execute {
+                nodeThreadHeld.countDown()
+                resume.await(TEST_WEDGE_BACKSTOP.inWholeMilliseconds, TimeUnit.MILLISECONDS)
+            }
+            assertTrue(nodeThreadHeld.await(TEST_WEDGE_BACKSTOP.inWholeMilliseconds, TimeUnit.MILLISECONDS), "the rig: the node's thread is held")
             charger.start()
             assertTrue(parked.await(TEST_WEDGE_BACKSTOP.inWholeMilliseconds, TimeUnit.MILLISECONDS), "the rig: the charger parked before publishing")
             val earmarkedInTheWindow = node.earmarked(g1)

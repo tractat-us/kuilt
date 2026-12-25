@@ -515,6 +515,12 @@ nothing, so a caller knows to fall back on an acknowledgement of its own. A
 fabric confirms a drain by implementing `flush` and picking a `FlushFixture` arm
 in its harness, and the suite checks the arm against what the seam says.
 
+A seam built over other seams has to ask them. If it keeps the default, it
+answers at once, its caller closes, and the seam below loses what it still held.
+So `verifySeamFlushDecision` fails the build when a production `Seam` neither
+overrides `flush`, nor delegates to another seam as a whole, nor says why its
+callers get `Unsupported`.
+
 ### midSessionDeath — harnesses that cannot kill the transport
 
 A connection can end in two quite different ways: politely, because somebody
@@ -808,6 +814,7 @@ kuilt-core         the contract + InMemoryLoom + MuxSeam + NamedMux + CompositeL
   │     └── kuilt-cluster  server-cluster facade (ServerCluster / ClusterClient / VoterMesh)  → kuilt-raft + kuilt-session + kuilt-websocket (JVM/Android)
   ├── kuilt-session     membership/room layer (admit, roster, roles, resume)  → kuilt-core + kuilt-liveness + kuilt-quilter + kuilt-identity
   ├── kuilt-gossip      partial-mesh broadcast overlay (GossipSeam)  → kuilt-core + kuilt-liveness
+  │     └── kuilt-presence  who is nearby now, by signed heartbeats (LeasedPresence)  → kuilt-gossip + kuilt-identity
   ├── kuilt-stream      length-prefix framing: a byte stream becomes a Connection  → kuilt-core
   │     └── kuilt-tcp   raw TCP fabric (JVM/Android)            → kuilt-stream
   ├── kuilt-websocket   Ktor WebSocket fabric (Far)            → kuilt-core
