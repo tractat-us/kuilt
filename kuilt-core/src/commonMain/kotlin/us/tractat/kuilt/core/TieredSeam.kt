@@ -156,6 +156,8 @@ internal class TieredSeam(
     override val maxPayloadBytes: Int?
         get() = listOfNotNull(localTier.maxPayloadBytes, peerTier.maxPayloadBytes).minOrNull()
 
+    override val relaysBroadcasts: Boolean get() = localTier.relaysBroadcasts || peerTier.relaysBroadcasts
+
     // Merged inbound. This seam is the SOLE collector of both tiers' incoming; the merged stream
     // is itself single-collection (Spool). Closed when both tiers' incoming complete (below).
     private val spool = Spool<Swatch>(policy)

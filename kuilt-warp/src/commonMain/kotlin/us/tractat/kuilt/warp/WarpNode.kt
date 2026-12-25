@@ -1800,6 +1800,7 @@ private class RawIncomingProxy(
     override val selfId: PeerId get() = delegate.selfId
     override val peers: StateFlow<Set<PeerId>> get() = delegate.peers
     override val state: StateFlow<SeamState> get() = delegate.state
+    override val relaysBroadcasts: Boolean get() = delegate.relaysBroadcasts
     override suspend fun broadcast(payload: ByteArray) = delegate.broadcast(payload)
     override suspend fun sendTo(peer: PeerId, payload: ByteArray) = delegate.sendTo(peer, payload)
     override suspend fun flush(timeout: Duration): FlushOutcome = delegate.flush(timeout)
@@ -1829,6 +1830,7 @@ private class PerPeerSeam(
     override val selfId: PeerId get() = delegate.selfId
     override val peers: StateFlow<Set<PeerId>> get() = delegate.peers
     override val state: StateFlow<SeamState> get() = delegate.state
+    override val relaysBroadcasts: Boolean get() = delegate.relaysBroadcasts
 
     override val incoming: Flow<Swatch>
         get() = rawIncoming.filter { it.sender == targetPeerId }

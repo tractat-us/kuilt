@@ -63,7 +63,7 @@ class CompositePumpCensusTest {
                     assertEquals(
                         plies.flatMap { ply -> PLY_PUMP_KINDS.map { "$it[${ply.value}]" } }.toSet(),
                         mine,
-                        "each of the six per-ply pumps must carry its own kind, qualified by its ply — a " +
+                        "each of the four per-ply pumps must carry its own kind, qualified by its ply — a " +
                             "shared name here is the blob a census cannot see into",
                     )
                 },
@@ -167,14 +167,12 @@ class CompositePumpCensusTest {
     private companion object {
         const val RECONCILE = "composite-desired"
 
-        /** The six pumps `CompositeSeam.attachPly` launches per ply, by name prefix. */
+        /** The four pumps `CompositeSeam.attachPly` launches per ply, by name prefix. */
         val PLY_PUMP_KINDS = listOf(
             "composite-ply-state",
             "composite-ply-capability",
-            "composite-ply-announce-woven",
             "composite-ply-inbound",
             "composite-ply-peers",
-            "composite-ply-announce-peers",
         )
     }
 }

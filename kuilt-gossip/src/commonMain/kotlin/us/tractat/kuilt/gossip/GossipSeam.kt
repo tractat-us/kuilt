@@ -271,6 +271,9 @@ public class GossipSeam(
     override val maxPayloadBytes: Int?
         get() = base.maxPayloadBytes?.let { (it - GossipFrame.headerBytesFor(selfId)).coerceAtLeast(0) }
 
+    /** Peers pass a broadcast on, and never a [sendTo]. */
+    override val relaysBroadcasts: Boolean get() = true
+
     /** Application frames only — heartbeat ping/pong frames are filtered out. */
     override val incoming: Flow<Swatch> = spool.incoming
 

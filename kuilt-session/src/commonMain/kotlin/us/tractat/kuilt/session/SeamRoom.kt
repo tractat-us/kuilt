@@ -7570,6 +7570,9 @@ internal class SeamRoom(
     override val maxPayloadBytes: Int?
         get() = seam.maxPayloadBytes?.let { (it - RELAY_ENVELOPE_BUDGET).coerceAtLeast(0) }
 
+    /** What this room's fabric says of itself, for the channel views. See [Seam.relaysBroadcasts]. */
+    internal val relaysBroadcasts: Boolean get() = seam.relaysBroadcasts
+
     /**
      * The refusal for a send whose encoded [frameBytes] overflows the fabric, or `null` if it fits.
      *
@@ -7972,6 +7975,7 @@ internal class PerPeerSeam(
     override val selfId: PeerId get() = delegate.selfId
     override val peers: StateFlow<Set<PeerId>> get() = delegate.peers
     override val state: StateFlow<SeamState> get() = delegate.state
+    override val relaysBroadcasts: Boolean get() = delegate.relaysBroadcasts
 
     override val incoming: Flow<Swatch>
         get() = rawIncoming.filter { it.sender == targetPeerId }

@@ -88,6 +88,10 @@ public class CompositeLoom(
      * dropped: this method is their only holder, and `weave` throwing leaves the caller no handle to close
      * them with. So a failure closes them on the way out before rethrowing. The composite is precisely the
      * type that must not leak a transport across a failed attach.
+     *
+     * @throws IllegalArgumentException if the ply set is empty or names one ply twice, or if a ply
+     *   [relays broadcasts][Seam.relaysBroadcasts]. A relaying ply added later is reported through `onPlyFailure`
+     *   instead, as [PlyReconcileException.Phase.ATTACH].
      */
     override suspend fun weave(rendezvous: Rendezvous): Seam {
         val current = plies.value
@@ -104,6 +108,7 @@ public class CompositeLoom(
                 // a throwing `capability()` then has no already-woven transport to orphan.
                 val roles = loom.capability().roles
                 woven += InitialPly(id = id, seam = loom.weave(rendezvous.forPly(id)), roles = roles)
+                if (woven.last().seam.relaysBroadcasts) throw CompositeSeam.relayingPlyRefused(id)
             }
             // Inside the try as well: the constructor starts this composite's pumps, and anything it throws
             // (a consumer seam's `selfId`/flow accessor) would otherwise orphan every transport above.

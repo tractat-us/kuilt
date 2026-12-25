@@ -88,6 +88,8 @@ internal class ManagedSeam(
     // ALLOW-bareSeamState: a constant — nothing retains a handle to the flow, so it has no writer at all.
     override val state: StateFlow<SeamState> = MutableStateFlow(SeamState.Woven)
 
+    override val relaysBroadcasts: Boolean get() = lock.withLock { current }?.relaysBroadcasts ?: false
+
     private val _incoming: MutableSharedFlow<Swatch> =
         MutableSharedFlow(extraBufferCapacity = Int.MAX_VALUE)
     override val incoming: Flow<Swatch> = _incoming

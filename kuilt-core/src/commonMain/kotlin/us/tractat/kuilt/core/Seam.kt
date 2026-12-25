@@ -217,6 +217,20 @@ public interface Seam {
         get() = us.tractat.kuilt.core.internal.StaticUnknownCapability
 
     /**
+     * Whether a [broadcast] can reach a peer that [sendTo] cannot, because other peers pass it on.
+     *
+     * `GossipSeam` answers `true`: a device two hops away hears its broadcasts, and a `sendTo` for that device
+     * goes nowhere. On every other fabric in the tree the two calls reach the same peers, so the default is `false`.
+     *
+     * [us.tractat.kuilt.core.composite.CompositeLoom] asks before it takes a seam as a ply, and refuses one that
+     * answers `true`, because it sends every frame by [sendTo]. Put the relay above the composite instead.
+     *
+     * A seam over another seam passes on the answer of the one it wraps. `Seam by inner` already does. One that inherits
+     * the default says that a relay is none, and the peers further away are then lost in silence.
+     */
+    public val relaysBroadcasts: Boolean get() = false
+
+    /**
      * Frames received from peers, in send order, delivered to **a single collector**.
      * Cold/single-collection semantics: collect once per [Seam]; fan-out consumers
      * wrap with `shareIn`. A second concurrent collector is unsupported and will race.

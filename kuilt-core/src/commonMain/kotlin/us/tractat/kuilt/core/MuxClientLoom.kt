@@ -345,6 +345,8 @@ public class MuxClientLoom(
          */
         override val maxPayloadBytes: Int? get() = current().maxPayloadBytes
 
+        override val relaysBroadcasts: Boolean get() = current().relaysBroadcasts
+
         /**
          * Binds to the current generation **at collection start** and completes when *that*
          * generation reaches [SeamState.Torn]. Unlike [state]/[peers], it does **not** follow a
