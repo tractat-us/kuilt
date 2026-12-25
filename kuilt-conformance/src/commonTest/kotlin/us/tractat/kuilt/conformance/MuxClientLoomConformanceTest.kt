@@ -53,6 +53,9 @@ class MuxClientLoomConformanceTest : SeamConformanceSuite() {
     override fun blankPeerIdDeclaration(): ObligationDeclaration =
         ObligationDeclaration.Gap(CapabilityGaps.BLANK_PEER_ID)
 
+    /** Over an [InMemoryLoom], which confirms a drain, so a mux channel that forgets to ask it reds here. */
+    override fun flushFixture(): FlushFixture = FlushFixture.CannotHold("InMemoryLoom has no queue to hold a send in")
+
 
     /** Retained so the departure hooks can reach the joiner's base rather than its channel view. */
     private var pair: MuxClientLoomPair? = null

@@ -10,6 +10,9 @@ import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import us.tractat.kuilt.core.CloseReason
+import us.tractat.kuilt.core.FlushOutcome
+import us.tractat.kuilt.core.InMemoryLoom
+import us.tractat.kuilt.core.Pattern
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.test.FakeSeam
@@ -18,6 +21,7 @@ import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertIs
 import kotlin.test.assertTrue
 import kotlin.time.Duration
 import kotlin.time.Instant
@@ -60,6 +64,15 @@ class GossipSeamLifetimeTest {
                 { assertEquals(listOf(sibling), caller.children.toList(), "cycle $cycle left gossip workers") },
             )
         }
+    }
+
+    /** The overlay hands every frame to its base before a send returns, so the base's answer is the whole answer. */
+    @Test
+    fun aFlushIsTheBasesToAnswer() = runTest {
+        val seam = gossip(InMemoryLoom().host(Pattern("flush")))
+        assertEquals(FlushOutcome.Drained, seam.flush(Duration.INFINITE))
+        seam.close()
+        assertIs<FlushOutcome.Failed>(seam.flush(Duration.INFINITE), "after the close")
     }
 
     @Test

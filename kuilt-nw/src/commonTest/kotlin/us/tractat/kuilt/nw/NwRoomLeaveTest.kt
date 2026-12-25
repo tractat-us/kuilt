@@ -4,6 +4,7 @@ package us.tractat.kuilt.nw
 
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.filterIsInstance
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -11,7 +12,10 @@ import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeoutOrNull
 import us.tractat.kuilt.core.InMemoryTag
+import us.tractat.kuilt.core.Loom
 import us.tractat.kuilt.core.Pattern
+import us.tractat.kuilt.core.PlyId
+import us.tractat.kuilt.core.composite.CompositeLoom
 import us.tractat.kuilt.identity.RevocationList
 import us.tractat.kuilt.identity.test.fakeKeyStore
 import us.tractat.kuilt.identity.test.fakePersonaCache
@@ -25,6 +29,7 @@ import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
 
@@ -34,18 +39,26 @@ import kotlin.time.Instant
  */
 class NwRoomLeaveTest {
 
-    @OptIn(ExperimentalCoroutinesApi::class) // testScheduler.currentTime
     @Test
-    fun aRoomThatLeavesIsSeenToLeaveRatherThanToDrop() =
+    fun aRoomThatLeavesIsSeenToLeaveRatherThanToDrop() = leaves { _, nw -> nw }
+
+    /** The seam a phone really holds: this fabric as one ply of several. The composite has to pass the flush on. */
+    @OptIn(ExperimentalCoroutinesApi::class) // testScheduler
+    @Test
+    fun aRoomOverACompositeIsSeenToLeaveToo() = leaves { scope, nw ->
+        CompositeLoom(listOf(PlyId("nw") to nw), StandardTestDispatcher(scope.testScheduler))
+    }
+
+    private fun leaves(over: (TestScope, Loom) -> Loom) =
         runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
             val radio = FakeNwRadio()
             val hosting = async {
-                rooms(radio, 0).host(
+                rooms(radio, 0, over).host(
                     Pattern("table"),
                     admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), fakePersonaCache()),
                 )
             }
-            val joining = async { rooms(radio, 1).join(InMemoryTag(sessionName = "table", peerKey = "dev-1")) }
+            val joining = async { rooms(radio, 1, over).join(InMemoryTag(sessionName = "table", peerKey = "dev-1")) }
             val host = hosting.await()
             val joiner = joining.await()
             host.roster.first { it.size == 1 }
@@ -61,12 +74,17 @@ class NwRoomLeaveTest {
             assertEquals(LeaveReason.Normal, heard?.reason, "the host never heard the room leave")
         }
 
-    private fun TestScope.rooms(radio: FakeNwRadio, i: Int): SeamRoomFactory = SeamRoomFactory(
-        NwLoom(FakeNwApi(radio, deviceId = "dev-$i", serviceName = "dev-$i"), serviceType = "_kuilt._tcp", random = Random(i.toLong())),
-        backgroundScope,
-        { Instant.fromEpochMilliseconds(testScheduler.currentTime) },
-        fakeKeyStore(i),
-        actAs = { ActAs.Device },
-        deviceId = { "device-$i" },
-    )
+    @OptIn(ExperimentalCoroutinesApi::class) // testScheduler.currentTime
+    private fun TestScope.rooms(radio: FakeNwRadio, i: Int, over: (TestScope, Loom) -> Loom): SeamRoomFactory {
+        // A send that takes a while, as a real one does, so that a close straight after it has something to lose.
+        val api = FakeNwApi(radio, deviceId = "dev-$i", serviceName = "dev-$i").apply { beforeSend = { _, _ -> delay(10.milliseconds) } }
+        return SeamRoomFactory(
+            over(this, NwLoom(api, serviceType = "_kuilt._tcp", random = Random(i.toLong()))),
+            backgroundScope,
+            { Instant.fromEpochMilliseconds(testScheduler.currentTime) },
+            fakeKeyStore(i),
+            actAs = { ActAs.Device },
+            deviceId = { "device-$i" },
+        )
+    }
 }
