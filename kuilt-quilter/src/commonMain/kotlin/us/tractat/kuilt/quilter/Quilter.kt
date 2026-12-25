@@ -818,8 +818,21 @@ public class Quilter<S : Quilted<S>>(
      *
      * @throws IllegalStateException if this replicator has been [close]d.
      */
-    public fun apply(patch: Patch<S>): Unit = lock.section {
-        check(!closed) { "Quilter($replica) is closed" }
+    public fun apply(patch: Patch<S>): Unit =
+        check(applyIfOpen(patch)) { "Quilter($replica) is closed" }
+
+    /**
+     * [apply], for a writer that outlives this replicator: `false`, with nothing written, once it is
+     * closed, where [apply] throws.
+     *
+     * A replicator closes itself when its [Seam] ends, on whatever thread that happens, so a timer
+     * that asks first and then calls [apply] can still be refused in between. Here the question is
+     * asked once, and a `true` means the patch is in [state]. As with [apply], a close that lands
+     * during the call can still cancel the frame.
+     */
+    @QuilterInternalApi
+    public fun applyIfOpen(patch: Patch<S>): Boolean = lock.section {
+        if (closed) return@section false
         truth.state = truth.state.piece(patch)
         val seq = ++nextSeq
         lastLocalWriteAt = clock.now()
@@ -829,6 +842,7 @@ public class Quilter<S : Quilted<S>>(
         // Last, after the broadcast: [deltaTargets] is the consumer's selector, and a throw from
         // it must not leave a write applied but never sent.
         collectIfUntargeted(deltaTargets(knownPeers))
+        true
     }
 
     /**

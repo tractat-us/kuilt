@@ -1,9 +1,15 @@
+@file:OptIn(us.tractat.kuilt.quilter.QuilterInternalApi::class)
+
 package us.tractat.kuilt.otel.tap
 
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeoutOrNull
 import us.tractat.kuilt.core.Seam
+import us.tractat.kuilt.core.SeamState
+import us.tractat.kuilt.crdt.Patch
+import us.tractat.kuilt.crdt.Quilted
+import us.tractat.kuilt.quilter.Quilter
 import kotlin.time.Duration
 
 /**
@@ -35,4 +41,18 @@ internal suspend fun <T> Flow<T>.settle(step: Duration, initial: T): T {
         current = next
     }
     return current
+}
+
+/**
+ * Offer [snapshot] to whoever is on [link], if it says anything this replicator does not hold.
+ * Both tap hosts call this on their timer and from their public `sync()`.
+ *
+ * Returns `false` once the tap has nobody left to offer to, so the timer can stop. The link's state
+ * is what stops an idle host, whose snapshot never changes. It is not what makes the write safe: the
+ * replicator can close before the state is read as torn, and [Quilter.applyIfOpen] covers that.
+ */
+internal fun <S : Quilted<S>> Quilter<S>.offer(link: Seam, snapshot: S): Boolean = when {
+    link.state.value is SeamState.Torn -> false
+    snapshot == state.value -> true
+    else -> applyIfOpen(Patch(snapshot))
 }
