@@ -102,8 +102,9 @@ session is running that's survivable — the other connections in the same list
 still come up, and the one that failed is simply tried again the next time you
 publish a list. To see *why* it failed, pass `onPlyFailure` when you build the
 `CompositeLoom`; it hands your logger a `PlyReconcileException` naming the
-connection and the cause. kuilt keeps no logger of its own, so that hook is the
-only place this surfaces.
+connection and the cause. The hook also hears when a running connection refuses a
+message for a friend it still lists. kuilt keeps no logger of its own, so that hook
+is the only place this surfaces.
 
 Starting the session is stricter: if any connection in the *first* list can't be
 made, `weave()` itself fails and you get no session at all — so `onPlyFailure`

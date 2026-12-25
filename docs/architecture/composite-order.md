@@ -15,7 +15,9 @@ The seam that joins the paths is `CompositeSeam`, in `:kuilt-core`. Each path is
 
 1. **A peer never hears a frame twice.** Enforcer: tests, `PlyInboundGateTest`.
 2. **A peer hears one sender's frames in the order they were sent, `sendTo` and `broadcast` together.**
-   Enforcer: tests, `CompositeStalledPlyTest` and `CompositeSeamConcurrencyTest`.
+   **Broken today at the receiver** ([#4533](https://github.com/tractat-us/kuilt/issues/4533)): two plies' readers
+   accept frames in order, but then race to deliver them. The sender's half holds. Enforcer: tests,
+   `CompositeStalledPlyTest` and `CompositeSeamConcurrencyTest`.
 3. **A frame that some ply delivered is heard.** Broken today. Not built: [§ Future](#future). The TLA+ model checks the
    rules. The exceptions are under *What it still loses*.
 4. **No peer waits for a frame that was not meant for it.** Broken today. Not built: [§ Future](#future).
@@ -60,7 +62,8 @@ other plies alone. If those are slow, 17 broadcasts can overtake it, and it is l
   alone holds later ones back until that link ends. `MeshSeam` and `:kuilt-nw` do this in about 10 s. These do not, or it
   is not known: `LinkSeam`, `:kuilt-webrtc`, `:kuilt-nearby` (#4526), `InMemoryLoom` (#4513), `:kuilt-websocket` (#4509,
   #4092).
-- **Say so when it refuses a frame.** `RoomHubSeam.sendTo` does not (#4523).
+- **Say so when it refuses a frame.** `RoomHubSeam.sendTo` does not (#4523). When a ply refuses a frame for a peer that
+  it still lists, the composite reports it through `onPlyFailure` as `Phase.SEND`, once for each run of refusals.
 - **Reach each peer it lists by `sendTo`, and list no other.** A composite reaches exactly what its plies' `sendTo`
   reaches. `:kuilt-webrtc` used to list a made-up id until it heard the real one (#2618).
 
@@ -84,7 +87,8 @@ Suppose a peer is on two plies, and one has stalled. A mesh lets it go after abo
 | the healthy ply has the frame after | 10 s if the stalled ply is first in the list, or else at once | at once |
 
 A fast sender can still be held up for the rest of the 10 s, once the stalled link's queue is full. A returned call
-cannot be withdrawn, and a failure on the slow ply after that is not reported.
+cannot be withdrawn, and a caller is not told if the slow ply fails after that. The composite closes its plies without waiting for the queues,
+so a caller that wants its last frames on every ply calls `flush` before `close`.
 
 In bytes, a `sendTo` is sent once for each link, as a broadcast is. On a star, a spoke's one uplink frame becomes one
 for each peer.

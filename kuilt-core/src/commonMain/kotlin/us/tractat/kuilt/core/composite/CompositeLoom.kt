@@ -55,8 +55,9 @@ import kotlin.coroutines.CoroutineContext
  *   behaviour for each woven [CompositeSeam]. Defaults to [DeliveryPolicy.Reliable]
  *   (bounded, backpressured, lossless).
  * @param onPlyFailure Raised whenever one ply fails inside a live session — a constituent [Loom]'s
- *   `capability()`/`weave()` or a ply [Seam]'s `close()` threw while reconciling, or a peer sent an
- *   inbound frame the ply could not process. The composite absorbs the failure and keeps going: the other
+ *   `capability()`/`weave()` or a ply [Seam]'s `close()` threw while reconciling, a peer sent an
+ *   inbound frame the ply could not process, or a ply refused a frame for a peer it still lists
+ *   (reported once until it takes one again). The composite absorbs the failure and keeps going: the other
  *   plies still reconcile, a failed attach is retried on the next [plies] emission, and a ply whose
  *   inbound frame failed drops that frame and keeps delivering. `kuilt-core` is logger-free, so this is
  *   how that surfaces to a consumer's own logger. Best-effort and non-suspending; defaults to a silent
