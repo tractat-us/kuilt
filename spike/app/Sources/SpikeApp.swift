@@ -46,6 +46,7 @@ final class Model: ObservableObject {
 
     private let suite = ConnectivitySuite()
     private let otelProbe = OtelStallProbe()
+    private let presenceProbe = PresenceCostProbe()
 
     /// #1860 measurement. Unlike the connectivity scenarios this needs no second phone and no
     /// human — it times `Rga.insertAfter` against the whole exporter write turn and prints the
@@ -61,6 +62,22 @@ final class Model: ObservableObject {
         self.report = ""
         self.log = "starting otel residual probe…"
         otelProbe.startResidual(onLine: { [weak self] line in
+            print("[probe] " + line)
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.log = line + "\n" + self.log
+                if line.hasPrefix("===PROBE-END===") { self.running = false }
+            }
+        })
+    }
+
+    /// #4390 measurement: what one presence statement costs to sign and to check. One phone, no partner.
+    func startPresenceCost() {
+        guard !running else { return }
+        self.role = "presence-cost"
+        self.running = true
+        self.log = "starting presence cost probe…"
+        presenceProbe.start(onLine: { [weak self] line in
             print("[probe] " + line)
             DispatchQueue.main.async {
                 guard let self else { return }
@@ -254,7 +271,8 @@ struct ContentView: View {
             // per element, but the recover launch passes both-looking args nowhere near each
             // other only by convention, and ordering the specific case first is the same
             // discipline the `-s4`/`-s6` variants above already needed.
-            if args.contains("otel-residual") { model.startOtelResidual() }
+            if args.contains("presence-cost") { model.startPresenceCost() }
+            else if args.contains("otel-residual") { model.startOtelResidual() }
             else if args.contains("otel-probe-recover") { model.startOtelProbe(recover: true) }
             else if args.contains("otel-probe") { model.startOtelProbe() }
             // #2488: not a scenario — advertises a PINNED Bonjour name so an operator holding that

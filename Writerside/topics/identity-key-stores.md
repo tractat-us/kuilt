@@ -82,7 +82,21 @@ count that launch as one with a hidden persona, and do not make a new persona
 because of it. Try again later, or tell the person their storage is not
 working.
 
-The passes follow the same rule. Damaged ones are dropped, never fatal, and
+**On Android, a lost file does not lose the key.** A persona's keys are in the
+Keystore, and a small file beside the passes says which persona key they are.
+If that file or its folder goes missing, the persona does not open, but kuilt
+keeps the keys. Put the file back and the persona opens again, however many
+times the app was launched in between. If the file never comes back, the persona
+stays closed and its keys stay in the Keystore, unused.
+
+A crash can also leave keys with no file, while a persona key is being made or
+forgotten. kuilt writes an "unfinished" file before it starts and removes it
+when it is done. At the next launch it deletes a key only when the unfinished
+file is there and the key's own file is not. Keys that a crash left before kuilt
+wrote unfinished files stay in the Keystore, unused. `forget()` on the store
+deletes them, along with everything else the device holds.
+
+The passes follow the same rule as the device key. Damaged ones are dropped, never fatal, and
 ones the store cannot read right now are refused rather than rewritten. A
 device that lost its pass is still the same device. It just goes back through
 the host's policy.

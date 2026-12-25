@@ -14,7 +14,9 @@ seconds, on every phone, even though most phones only heard about them from anot
    relay of its own.
 5. **#3685 is fixed first**, by pinging a quiet neighbour until it is heard again. That is done.
 
-Only the relay is built yet, as `RelayPolicy.NewestPerAuthor`. The design is [§ Future](#leased-presence).
+Two parts are built: the signed statement, in `:kuilt-identity`, and the relay, as
+`RelayPolicy.NewestPerAuthor` in `:kuilt-gossip`. There is no presence type yet. The design is
+[§ Future](#leased-presence).
 
 ## What this gives, and what it does not
 
