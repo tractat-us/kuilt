@@ -110,9 +110,9 @@ may hold several seats.
 
 **A peer id belongs to one process, so never reuse a superseded one under the same key.** While the
 new id holds the seat, the host refuses every Hello from the old id under that key as superseded,
-and the room behind it ends with `Left(self, LeaveReason.Superseded(by = new))`, at once and without
-an admission timeout. The host cannot tell the old process from a new one reusing its id, so both
-are told, admitted before or not. Once the new id's seat is gone, the old id is admitted like any
+at once and without an admission timeout. The process that held the old seat ends with
+`Left(self, LeaveReason.Superseded(by = new))`. A new process reusing its id never held that seat, so its
+join ends in `AdmissionFailed`, with `RejectCode.Superseded`. Once the new id's seat is gone, the old id is admitted like any
 other. Nothing expires on a timer.
 
 **A room that can no longer read its seam ends with `Left(self, LeaveReason.Error(…))`** (#4340). Taking a
@@ -404,11 +404,10 @@ public suspend fun observePausedPeersSample(room: Room) {
 
 > These events mean the same thing on **every** member, whatever the topology underneath.
 > Liveness is detected locally, which is enough on a mesh but blind on a star — so the host
-> also fans out an authoritative `AdmitMessage.Paused` / `Unpaused`, and a `Farewell` when a
-> window expires (#1557). Receipt is idempotent: a peer that detects the drop itself *and*
+> also sends every member a signed notice when somebody pauses, comes back or leaves (#1557, #4426). Receipt is idempotent: a peer that detects the drop itself *and*
 > receives the fan-out emits one event, not two. A peer that says `Hello` again and proves the same
 > key gets its held seat back: the host emits `Resumed` once per partition, the peer emits it for
-> itself, and every other member hears one `Unpaused` and sees `Recovered` (#2908, #3215). If its seat was already released, they hear `Farewell` and then `Welcome`.
+> itself, and every other member sees `Recovered` (#2908, #3215). If its seat was already released, they see `Left` and then `Joined`.
 
 **Intent:** the same pause/resume presence, but your session is a **game** bootstrapped over a room — "how do I know a player dropped?" should have one answer for a game and a room, not two.
 **Primitive:** `RoomGameSession.presence` + `RoomGameSession.roster` (`:kuilt-game`). Bootstrap the game with `gameOverRoom(adoptedRoom)` and it returns a `RoomGameSession` whose `presence` **is** `room.events` and whose `roster` **is** `room.roster` — the exact `MembershipEvent` + `Member.liveness` vocabulary above. Don't hand-wire a `room.events` → game-presence adapter (and don't infer presence from Raft roster churn — that is where a "premature Resumed" lives). Presence here is **link liveness**: a `Resumed` a few seconds after a drop can be a legitimate link heal, so layer human "seated / away" state on top. `gameOverRoom` owns the room — tear both down with `RoomGameSession.close`, never `room.leave()`. See the compiled `sampleGameOverRoom` (`kuilt-game/src/commonSamples/kotlin/us/tractat/kuilt/game/GameSamples.kt`).

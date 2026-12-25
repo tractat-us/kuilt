@@ -128,7 +128,7 @@ class PausedFanOutOrderConcurrencyTest {
      * this `Unpaused` would then release, on every bystander, a member the host holds `Partitioned`.
      *
      * **What this arm pins, and what it cannot.** That gap runs from the end of `settleSeat`'s section
-     * to `fanOutToOtherMembers`, on the same thread, with no consumer code in it, so nothing outside
+     * to `enqueueFanOut`, on the same thread, with no consumer code in it, so nothing outside
      * the room can park a thread there and no test can force the inverted wire order without a
      * production hook. What a test can see is the section itself: the restore announces `Resumed`
      * under the lock, so parking that announcement holds the restoring thread INSIDE its section. The

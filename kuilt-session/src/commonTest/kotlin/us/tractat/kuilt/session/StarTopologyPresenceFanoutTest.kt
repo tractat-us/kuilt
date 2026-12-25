@@ -87,7 +87,7 @@ class StarTopologyPresenceFanoutTest {
      * A member whose reconnect window expires must be evicted from **every** member's roster,
      * not just the host's.
      *
-     * `propagateFarewell` had exactly one call site — the `Goodbye` handler — so window expiry
+     * `tellOthers` had exactly one call site — the `Goodbye` handler — so window expiry
      * propagated nothing. The documented fallback ("a lost Farewell degrades to that member's
      * heartbeat-window eviction") only holds on a mesh where every member heartbeats every
      * other; in a star a joiner has no heartbeat against another joiner, so the expired peer
@@ -145,7 +145,7 @@ class StarTopologyPresenceFanoutTest {
      * A paused peer must be visible as paused to **every** member, not just the host.
      *
      * The host detects the drop locally and holds the seat; the bystander has no heartbeat
-     * edge to the dropped joiner, so without the host's [us.tractat.kuilt.session.admit.AdmitMessage.Paused]
+     * edge to the dropped joiner, so without the host's `Paused` notice
      * fan-out it sees the peer as `Connected` right up until it vanishes.
      */
     @Test
@@ -246,7 +246,7 @@ class StarTopologyPresenceFanoutTest {
      * An **injected** hold policy's deadline must reach remote members too, not just the host's own
      * roster and events.
      *
-     * `propagatePaused` used to have a single call site — `markPartitioned`, carrying the room's
+     * `tellOthers` used to have a single call site — `markPartitioned`, carrying the room's
      * [HeartbeatConfig]-derived estimate. A host running a custom [JoinerReconnectController] (#1614)
      * — the whole point of which is a deadline unrelated to `at + reconnectWindow` — therefore
      * corrected its *own* level and events and sent nothing, so every other member's roster held
@@ -357,7 +357,7 @@ class StarTopologyPresenceFanoutTest {
      * and the `Resume` frame lands on a member that is already `Connected`. The controller still
      * answers `Success`, because a healed window stays resumable (#2556). The resume path must add
      * nothing to what the bystander already heard, so this is the arm that catches a double send: the
-     * wire count sees it, where [MembershipEvent.Recovered] alone could not, since `handleUnpaused`
+     * wire count sees it, where [MembershipEvent.Recovered] alone could not, since `showUnpaused`
      * drops a repeat without trace.
      */
     @Test

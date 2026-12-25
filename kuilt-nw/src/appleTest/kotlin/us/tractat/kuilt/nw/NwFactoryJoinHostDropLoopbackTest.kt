@@ -40,7 +40,7 @@ import kotlin.time.Duration.Companion.seconds
  * A joiner built with `SeamRoomFactory.join` over the **real** Network.framework binding, whose host link
  * drops with no warning (#3031): a real `127.0.0.1` TLS-PSK link, real GCD sockets, real bytes.
  *
- * The drop is the host's binding closing the socket, which is what a lost `Farewell` or a real radio drop
+ * The drop is the host's binding closing the socket, which is what a lost `Goodbye` or a real radio drop
  * looks like from the joiner's side: the room above the host's seam is told nothing, and no frame says
  * goodbye. The joiner then re-weaves through the factory's `reweave = { loom.join(tag) }`.
  *

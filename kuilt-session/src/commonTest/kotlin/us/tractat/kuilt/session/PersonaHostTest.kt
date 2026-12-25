@@ -133,15 +133,15 @@ class PersonaHostTest {
     }
 
     /**
-     * Version 2 signs what only seating decides (spec § A9), so a joiner's `Welcome` is signed after
+     * The host signs what only seating decides (spec § A9), so a joiner's `Welcome` is signed after
      * it is seated. A host that cannot sign it sends none of the burst, releases the seat it had just
      * announced, and refuses the joiner with a retryable [RejectCode.HostFailed] answering its Hello,
      * as it does a challenge it cannot sign. A joiner says its first Hello once, so an
      * unanswered one would end its join for good. The control's signer works, and its `Welcome` is
-     * signed as version 2.
+     * signed.
      */
     @Test
-    fun aVersionTwoWelcomeTheHostCannotSignIsRefusedRetryably() = runTest {
+    fun aWelcomeTheHostCannotSignIsRefusedRetryably() = runTest {
         val (fired, heard, seated) = answeredWelcome(fails = true)
         val (controlFired, controlHeard, controlSeated) = answeredWelcome(fails = false)
         val controlSigned = controlHeard.filterIsInstance<AdmitMessage.Welcome>().singleOrNull { it.assignedPeerId == bob.value }?.hostWelcome

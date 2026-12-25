@@ -57,7 +57,7 @@ import kotlin.time.Instant
  *
  * `markPartitioned` is role-agnostic, so one inline emission there serves both — and the deadline
  * it emits is the same `expiresAt` that sets [Liveness.Partitioned] and feeds the host's
- * `AdmitMessage.Paused` fan-out, so no two observers can disagree about it.
+ * `Paused` notice, so no two observers can disagree about it.
  *
  * All timings are virtual; the injected clock reads [TestScope.testScheduler] so the detector's
  * `silenceMs = clock() - lastSeen` arithmetic advances in lockstep with `advanceTimeBy`.
@@ -303,7 +303,7 @@ class WindowLevelTest {
                     assertTrue(
                         refined > authorityThreshold,
                         "the host's authoritative 30 s window must replace the local estimate; " +
-                            "handlePaused returning early on an already-partitioned member pins the " +
+                            "showPaused returning early on an already-partitioned member pins the " +
                             "guess forever (#1724) — observed $refined",
                     )
                 },
@@ -321,7 +321,7 @@ class WindowLevelTest {
      * The refinement is **announced**, not merely written to the level.
      *
      * Same timeline as [hostPausedRefinesALocallyEstimatedDeadline], asserting the half that test
-     * cannot see. `handlePaused` used to return before both emissions on an already-partitioned
+     * cannot see. `showPaused` used to return before both emissions on an already-partitioned
      * member, so the authoritative deadline moved the roster **silently**: the last
      * [MembershipEvent.WindowOpened] a consumer heard still named the bystander's own 5 s estimate
      * while the seat was held to the host's 30 s one, and a consumer counting down to the event's
@@ -383,7 +383,7 @@ class WindowLevelTest {
                         2,
                         windows.size,
                         "the host's authoritative deadline must be ANNOUNCED, not only written to " +
-                            "the level; handlePaused returning early on an already-partitioned " +
+                            "the level; showPaused returning early on an already-partitioned " +
                             "member leaves the estimate as the last thing a consumer heard " +
                             "(#1724) — observed $windows",
                     )

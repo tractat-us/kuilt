@@ -310,7 +310,7 @@ class ProvenRestoreTest {
     }
 
     /**
-     * A membership id is the membership's (#3215): Bob's seat is restored and keeps its id, he says
+     * An admission is the membership's (#3215): Bob's seat is restored and keeps its number, he says
      * Goodbye, and he is admitted again as a new member under a new id, which his next restore keeps.
      * Neither restore ends a partition, so neither is announced.
      */

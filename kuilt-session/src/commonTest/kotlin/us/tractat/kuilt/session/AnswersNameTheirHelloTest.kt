@@ -66,13 +66,13 @@ class AnswersNameTheirHelloTest {
     }
 
     /**
-     * The host holds one membership id per current member (#3215): a `Goodbye` drops the member's
-     * id with the member, and the host's own `leave` drops them all, so a fabric that mints a fresh
+     * The host holds one admission per current member (#3215): a `Goodbye` drops the member's
+     * admission with the member, and the host's own `leave` drops them all, so a fabric that mints a fresh
      * peer id per connection cannot grow the map. (An expiry's pruning is pinned in
      * `TransportCloseWindowTest`.)
      */
     @Test
-    fun aMembershipIdGoesWithItsMember() = runTest {
+    fun anAdmissionGoesWithItsMember() = runTest {
         val host = rawHost(joiners = setOf(bob, carol))
         host.admit(bob, bobKey, nonce = 12)
         host.admit(carol, carolKey, nonce = 13)

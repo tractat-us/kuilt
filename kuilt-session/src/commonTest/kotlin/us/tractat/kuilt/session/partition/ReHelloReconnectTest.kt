@@ -82,8 +82,8 @@ import us.tractat.kuilt.session.handNotice
  * re-weave the joiner sends a fresh Hello **to its host** (never a broadcast, which a foreign host on
  * a flat loom would answer), answers the Challenge, and the episode ends on the host's answer to that
  * Hello — a `Welcome` or a `Reject` whose `answers` is its nonce:
- * - a `Welcome` naming the membership the joiner already held: the seat came back;
- * - a `Welcome` naming another membership: the seat was gone and this was a fresh admission, which
+ * - a `Welcome` naming the admission the joiner already held: the seat came back;
+ * - a `Welcome` naming another admission: the seat was gone and this was a fresh admission, which
  *   the room keeps (Amendment C: a success, not `HostLost`). Its `returnKind` decides neither;
  * - a terminal `Reject`: the refusal is surfaced with its code; a retryable one schedules another
  *   Hello.
@@ -853,7 +853,7 @@ class ReHelloReconnectTest {
     }
 
     /**
-     * A `Welcome` from the host naming an earlier Hello — here the admission's, the membership the
+     * A `Welcome` from the host naming an earlier Hello — here the first one's, the admission the
      * joiner holds and all — arrives while the reconnect's own Hello waits for its answer. It answers
      * nothing this joiner is waiting on, so it closes nothing; the Welcome naming the reconnect's Hello
      * then does (#3215).
@@ -882,9 +882,9 @@ class ReHelloReconnectTest {
     }
 
     /**
-     * The joiner reads a restore from the membership, not from `returnKind` (#3215): a Welcome marked
+     * The joiner reads a restore from the admission, not from `returnKind` (#3215): a Welcome marked
      * `Restored` that names another admission is a fresh admission, and one that names the joiner's
-     * own membership is its seat coming back even unmarked.
+     * own is its seat coming back even unmarked.
      */
     @Test
     fun aRestoreIsReadFromTheMembershipNotTheMark() = runTest(timeout = TEST_WEDGE_BACKSTOP) {
