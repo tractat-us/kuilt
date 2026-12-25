@@ -418,7 +418,8 @@ and its reasons are in [presence.md](architecture/presence.md#how-a-heartbeat-tr
 
 - **Same wire.** The frame layout is unchanged. The new mode writes its header and never reads it.
 - **One worker checks, relays and delivers.** That is what keeps an author's entries in rising order.
-  The inbound loop only reads and queues, so no check or slow app can delay a ping.
+  The inbound loop only reads and queues, so no check or slow app can delay a ping. A neighbour that
+  stops reading still can, by holding up the answer to its own ping (#4477).
 - **A slow check delays every link by that one check**, because there is one worker. A link then waits
   for at most one frame from each other link that has some waiting.
 - **A send that suspends delays the worker too.** Under `InOrder` it delays the inbound loop itself.

@@ -6,7 +6,9 @@ import kotlinx.atomicfu.locks.withLock
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -31,7 +33,6 @@ import us.tractat.kuilt.liveness.HeartbeatConfig
 import us.tractat.kuilt.liveness.HeartbeatPartitionDetector
 import kotlin.random.Random
 import kotlin.time.Duration
-import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
 
@@ -306,6 +307,7 @@ public class GossipSeam(
     private suspend fun CoroutineScope.runWorkers() {
         view.start(this)
         newest?.let { relay ->
+            launch { relay.keepTime() }
             launch {
                 relay.run { accepted ->
                     flood(ownFrame(accepted.payload), except = accepted.link)
@@ -334,7 +336,6 @@ public class GossipSeam(
                         is InboundEvent.Sweep -> {
                             dedupNowMs += (reorderGrace / 2).inWholeMilliseconds
                             deliver(dedup.releaseExpired(dedupNowMs, reorderGrace.inWholeMilliseconds))
-                            newest?.advanceTo(dedupNowMs.milliseconds)
                         }
                         is InboundEvent.BaseCompleted -> Unit
                     }
@@ -348,7 +349,7 @@ public class GossipSeam(
      * Routes one inbound frame: fan it to the per-neighbour detectors, answer + drop
      * heartbeats, pass non-gossip frames straight through, and dedup/reorder + relay
      * gossip frames. Under [RelayPolicy.NewestPerAuthor] every frame but a heartbeat goes
-     * to [newest] instead, which never makes this loop wait. Runs only on the single inbound event loop, so [dedup] is
+     * to [newest] instead, which only queues it. Runs only on the single inbound event loop, so [dedup] is
      * accessed without a lock.
      */
     private suspend fun dispatchInbound(swatch: Swatch) {
@@ -467,8 +468,9 @@ public class GossipSeam(
      *
      * Best-effort per neighbour: a send that fails (e.g. a neighbour that just left
      * the base roster) is swallowed so one stale edge can't drop the broadcast to
-     * the rest — anti-entropy (Phase 1) re-delivers anything missed. Cancellation
-     * still propagates ([runCatchingCancellable]).
+     * the rest — anti-entropy (Phase 1) re-delivers anything missed. Our own cancellation
+     * still propagates. One the fabric throws of its own accord is a failed send like any other:
+     * rethrown, it would end the relay without a word.
      */
     private suspend fun flood(
         frame: GossipFrame,
@@ -477,8 +479,12 @@ public class GossipSeam(
         val encoded = frame.encode()
         for (peer in view.active.value) {
             if (peer == except) continue
-            runCatchingCancellable { base.sendTo(peer, encoded) }
-                .onFailure { logger.debug { "gossip flood: dropping frame to $peer — ${it.message}" } }
+            try {
+                base.sendTo(peer, encoded)
+            } catch (failure: Throwable) {
+                currentCoroutineContext().ensureActive()
+                logger.debug(failure) { "gossip flood: dropping frame to $peer" }
+            }
         }
     }
 

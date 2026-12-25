@@ -314,6 +314,38 @@ class NewestPerAuthorRelayTest {
             )
         }
 
+    /** The app may leave as soon as it has an entry, and one passed on first still reaches the others. */
+    @Test
+    fun anEntryIsPassedOnBeforeItIsDelivered() =
+        relayTest {
+            val rig = rig(onSend = { if (it == c) delay(5.seconds) })
+            rig.deliver(a, entry(1, 1))
+            advanceTimeBy(4.seconds)
+            val whileSending = rig.delivered().toList()
+            advanceTimeBy(2.seconds)
+            assertAll(
+                { assertEquals(emptyList(), whileSending, "not delivered while a neighbour is still to be sent it") },
+                { assertEquals(listOf("1:1"), rig.delivered()) },
+                { assertEquals(listOf(b, c), rig.relayed().map { it.first }) },
+            )
+        }
+
+    /** A send that is cut short from inside the fabric throws a cancellation, though nobody cancelled us. */
+    @Test
+    fun aSendThatThrowsACancellationOfItsOwnStopsNothing() =
+        relayTest {
+            var failures = 1
+            val rig = rig(onSend = { if (it == b && failures-- > 0) throw CancellationException("the fabric's own") })
+            for (counter in 1L..3L) {
+                rig.deliver(a, entry(1, counter))
+                runCurrent()
+            }
+            assertAll(
+                { assertEquals(listOf("1:1", "1:2", "1:3"), rig.delivered()) },
+                { assertEquals(listOf(c, b, c, b, c), rig.relayed().map { it.first }, "only the one send is lost") },
+            )
+        }
+
     // ── Sending ───────────────────────────────────────────────────────────────
 
     @Test
@@ -504,6 +536,41 @@ class NewestPerAuthorRelayTest {
             }
         }
 
+    /**
+     * The inbound loop waits 8 s for a send, and the entry is accepted meanwhile. Time must go on being
+     * counted as it passes. Counted by that loop, the 8 s would arrive all at once, after the counter rose.
+     */
+    @Test
+    fun aCounterIsNotForgottenEarlyWhenTheInboundLoopWaits() =
+        relayTest {
+            val rig = rig(
+                check = Check(forgetAfter = 10.seconds) { delay(7500.milliseconds) },
+                topology = WatchesAllBut(b),
+                onSend = { if (it == b) delay(8.seconds) },
+            )
+            advanceTimeBy(5100.milliseconds)
+            rig.deliver(a, entry(1, 1))
+            runCurrent()
+            rig.base.deliver(b, HeartbeatPartitionDetector.PING_PREFIX.encodeToByteArray())
+            advanceTimeBy(7600.milliseconds)
+            val rose = rig.delivered().toList()
+            repeat(9) {
+                advanceTimeBy(1.seconds)
+                rig.deliver(a, entry(1, 1))
+            }
+            advanceTimeBy(800.milliseconds)
+            runCurrent()
+            val withinTen = rig.check.verified.size
+            advanceTimeBy(3.seconds)
+            rig.deliver(a, entry(1, 1))
+            runCurrent()
+            assertAll(
+                { assertEquals(listOf("1:1"), rose, "rig: accepted at 12.6 s") },
+                { assertEquals(1, withinTen, "still remembered 9.9 s later") },
+                { assertEquals(2, rig.check.verified.size, "control: forgotten by 13 s") },
+            )
+        }
+
     /** Repeats are dropped before the queue, so they can't push out an entry that is waiting there. */
     @Test
     fun repeatsTakeNoPlaceInTheQueue() =
@@ -536,6 +603,28 @@ class NewestPerAuthorRelayTest {
                 { assertEquals("30:1", rig.check.verified.last(), "the last to go is still heard") },
                 { assertEquals(9, rig.check.verified.size, "eight departed links, and the frame under way") },
             )
+        }
+
+    /** The first to go is waiting with two frames. Served once, it moves behind the others in turn. */
+    @Test
+    fun theLinkThatDepartedFirstIsTheFirstForgotten() =
+        relayTest {
+            val visitors = (1..9).map { PeerId("visitor-$it") }
+            val rig = rig(check = Check { delay(1.seconds) }, neighbours = setOf(b) + visitors)
+            rig.deliver(b, entry(100, 1))
+            runCurrent()
+            suspend fun leave(visitor: PeerId, vararg entries: ByteArray) {
+                rig.base.removePeer(visitor)
+                entries.forEach { rig.deliver(visitor, it) }
+                runCurrent()
+            }
+            leave(visitors[0], entry(1, 1), entry(1, 2))
+            for (i in 1..7) leave(visitors[i], entry(i + 1, 1))
+            advanceTimeBy(1.seconds)
+            runCurrent()
+            leave(visitors[8], entry(9, 1))
+            advanceTimeBy(1.hours)
+            assertEquals(listOf("100:1", "1:1") + (2..9).map { "$it:1" }, rig.check.verified)
         }
 
     @Test
@@ -609,6 +698,33 @@ class NewestPerAuthorRelayTest {
             )
     }
 
+    /** Runs [onSend] before each send, heartbeats included: a slow fabric, or one that fails. */
+    private class HookedSends(
+        private val base: FakeSeam,
+        private val onSend: suspend (PeerId) -> Unit,
+    ) : Seam by base {
+        override suspend fun sendTo(
+            peer: PeerId,
+            payload: ByteArray,
+        ) {
+            onSend(peer)
+            base.sendTo(peer, payload)
+        }
+    }
+
+    /** Leaves [unwatched] to `answerUnwatchedPing`, which the inbound loop runs itself. */
+    private class WatchesAllBut(private val unwatched: PeerId) : TopologyPolicy {
+        override fun activeView(
+            self: PeerId,
+            roster: Set<PeerId>,
+        ): Set<PeerId> = roster - self - unwatched
+
+        override fun antiEntropyPool(
+            self: PeerId,
+            roster: Set<PeerId>,
+        ): Set<PeerId> = roster - self
+    }
+
     private class Rig(
         val base: FakeSeam,
         val seam: GossipSeam,
@@ -643,9 +759,11 @@ class NewestPerAuthorRelayTest {
         collect: Boolean = true,
         delivery: DeliveryPolicy = DeliveryPolicy.Reliable,
         scope: CoroutineScope = backgroundScope,
+        topology: TopologyPolicy = FullFanout,
+        onSend: suspend (PeerId) -> Unit = {},
     ): Rig {
         val base = FakeSeam(self, neighbours + self)
-        val seam = start(base, relay, delivery, scope)
+        val seam = start(HookedSends(base, onSend), relay, delivery, scope, topology)
         val incoming = mutableListOf<Swatch>()
         val collector = if (collect) backgroundScope.launch { seam.incoming.collect { incoming += it } } else null
         runCurrent()
@@ -657,6 +775,7 @@ class NewestPerAuthorRelayTest {
         relay: RelayPolicy,
         delivery: DeliveryPolicy = DeliveryPolicy.Reliable,
         scope: CoroutineScope = backgroundScope,
+        topology: TopologyPolicy = FullFanout,
     ): GossipSeam =
         GossipSeam(
             base = base,
@@ -665,6 +784,7 @@ class NewestPerAuthorRelayTest {
             jitter = Duration.ZERO..Duration.ZERO,
             policy = delivery,
             relay = relay,
+            topology = topology,
         ).also { it.start(scope) }
 
     private fun GossipSeam.collected(scope: TestScope): List<Swatch> {

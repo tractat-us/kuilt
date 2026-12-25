@@ -23,8 +23,6 @@ sealed interface us.tractat.kuilt.gossip/RelayPolicy { // us.tractat.kuilt.gossi
         final object Companion { // us.tractat.kuilt.gossip/RelayPolicy.NewestPerAuthor.Companion|null[0]
             final const val DEFAULT_MAX_AUTHORS // us.tractat.kuilt.gossip/RelayPolicy.NewestPerAuthor.Companion.DEFAULT_MAX_AUTHORS|{}DEFAULT_MAX_AUTHORS[0]
                 final fun <get-DEFAULT_MAX_AUTHORS>(): kotlin/Int // us.tractat.kuilt.gossip/RelayPolicy.NewestPerAuthor.Companion.DEFAULT_MAX_AUTHORS.<get-DEFAULT_MAX_AUTHORS>|<get-DEFAULT_MAX_AUTHORS>(){}[0]
-            final const val LINK_QUEUE_CAPACITY // us.tractat.kuilt.gossip/RelayPolicy.NewestPerAuthor.Companion.LINK_QUEUE_CAPACITY|{}LINK_QUEUE_CAPACITY[0]
-                final fun <get-LINK_QUEUE_CAPACITY>(): kotlin/Int // us.tractat.kuilt.gossip/RelayPolicy.NewestPerAuthor.Companion.LINK_QUEUE_CAPACITY.<get-LINK_QUEUE_CAPACITY>|<get-LINK_QUEUE_CAPACITY>(){}[0]
 
             final val DEFAULT_FORGET_AFTER // us.tractat.kuilt.gossip/RelayPolicy.NewestPerAuthor.Companion.DEFAULT_FORGET_AFTER|{}DEFAULT_FORGET_AFTER[0]
                 final fun <get-DEFAULT_FORGET_AFTER>(): kotlin.time/Duration // us.tractat.kuilt.gossip/RelayPolicy.NewestPerAuthor.Companion.DEFAULT_FORGET_AFTER.<get-DEFAULT_FORGET_AFTER>|<get-DEFAULT_FORGET_AFTER>(){}[0]

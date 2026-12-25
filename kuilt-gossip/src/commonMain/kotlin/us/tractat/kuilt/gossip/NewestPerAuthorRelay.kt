@@ -5,12 +5,12 @@ import kotlinx.atomicfu.locks.reentrantLock
 import kotlinx.atomicfu.locks.withLock
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.yield
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Swatch
 import kotlin.time.Duration
-import kotlin.time.Duration.Companion.milliseconds
 
 private val logger = KotlinLogging.logger("us.tractat.kuilt.gossip.NewestPerAuthorRelay")
 
@@ -19,13 +19,13 @@ private val logger = KotlinLogging.logger("us.tractat.kuilt.gossip.NewestPerAuth
  * they wait in for their check. It sends nothing itself.
  *
  * [offer] is the inbound loop's side and never waits. [run] is the worker's, and the only caller of
- * the app's `verify`. [admitOwn] is called by whoever broadcasts.
+ * the app's `verify`. [keepTime] runs beside both. [admitOwn] is called by whoever broadcasts.
  *
- * @param tick how often [advanceTo] is called.
+ * @param tick how often [keepTime] looks for authors to forget.
  */
 internal class NewestPerAuthorRelay(
     private val policy: RelayPolicy.NewestPerAuthor,
-    tick: Duration,
+    private val tick: Duration,
 ) {
     /** A payload that passed `read`, waiting for its check. [arrived] is the frame it came in. */
     class Pending(
@@ -87,8 +87,18 @@ internal class NewestPerAuthorRelay(
         return counters.raise(entry, own = true)
     }
 
-    /** Forgets the authors whose time is up, [now] being time since the start as last counted. */
-    fun advanceTo(now: Duration): Unit = counters.advanceTo(now)
+    /**
+     * Counts time, and forgets the authors whose time is up. In a coroutine of its own: a loop that
+     * can be made to wait would count what it missed all at once, and forget an author too soon.
+     */
+    suspend fun keepTime() {
+        var now = Duration.ZERO
+        while (true) {
+            delay(tick)
+            now += tick
+            counters.advanceTo(now)
+        }
+    }
 
     /** [block]'s answer, or `null` if it threw: a frame must not be able to stop the relay. */
     private suspend fun <T : Any> refusingThrows(
@@ -122,8 +132,9 @@ private class AuthorCounters(
     private val lock = reentrantLock()
     private val highest = mutableMapOf<RelayAuthor, Highest>()
 
-    // The latest this moment can be. Time is counted in ticks, so it is up to one tick past the last.
-    private var nowAtMost = tick
+    // The next tick. A counter that rises now is held for [forgetAfter] from there, and each tick takes
+    // at least its full length to come, so running late can only hold it longer.
+    private var nextTick = tick
 
     val size: Int get() = lock.withLock { highest.size }
 
@@ -135,7 +146,7 @@ private class AuthorCounters(
         own: Boolean = false,
     ): Boolean =
         lock.withLock {
-            accepts(entry, own).also { if (it) highest[entry.author] = Highest(entry.counter, nowAtMost) }
+            accepts(entry, own).also { if (it) highest[entry.author] = Highest(entry.counter, nextTick) }
         }
 
     private fun accepts(
@@ -148,7 +159,7 @@ private class AuthorCounters(
 
     fun advanceTo(now: Duration) {
         lock.withLock {
-            nowAtMost = now + tick
+            nextTick = now + tick
             highest.entries.removeAll { now - it.value.roseBy >= forgetAfter }
         }
     }
@@ -164,6 +175,9 @@ private class LinkQueues {
     // In turn order: the next link to serve is first. No link is held with an empty queue.
     private val queues = linkedMapOf<PeerId, ArrayDeque<NewestPerAuthorRelay.Pending>>()
 
+    // Links with a queue here and no link any more, in the order they were found gone.
+    private val departed = linkedSetOf<PeerId>()
+
     fun add(
         frame: NewestPerAuthorRelay.Pending,
         linked: Set<PeerId>,
@@ -174,8 +188,13 @@ private class LinkQueues {
             queue.addLast(frame)
             // A device's last word often arrives just before its link goes, so a departed link's
             // queue is kept. Only a few, or links that come and go could fill memory.
-            val departed = queues.keys.filter { it !in linked }
-            departed.dropLast(MAX_DEPARTED_LINKS).forEach { queues.remove(it) }
+            departed.retainAll { it in queues && it !in linked }
+            departed += queues.keys - linked
+            if (departed.size > MAX_DEPARTED_LINKS) {
+                val first = departed.first()
+                departed -= first
+                queues -= first
+            }
         }
 
     fun next(): NewestPerAuthorRelay.Pending? =

@@ -28,7 +28,9 @@ public sealed interface RelayPolicy {
      *
      * - [read] names the payload's author and counter, or returns `null` to refuse it. It runs on
      *   every copy that arrives, before the frame is queued, so it must be quick. It can run on
-     *   several threads at once, because [GossipSeam.broadcast] calls it too.
+     *   several threads at once, because [GossipSeam.broadcast] calls it too. **It must refuse a
+     *   payload longer than any the app sends**: a queue counts frames, not bytes, so its places
+     *   could otherwise be filled with frames as large as the fabric carries.
      * - [verify] says whether the payload is really that author's, by a signature for example. It
      *   runs once for each new entry and may suspend. **It must finish**: the seam checks one frame
      *   at a time, so a check that never returns stops the relay, though not the heartbeats.
@@ -38,7 +40,7 @@ public sealed interface RelayPolicy {
      * What a [GossipSeam] does with an arriving frame:
      *
      * 1. Reads it, and drops it if that fails or its counter is not above the author's highest.
-     * 2. Queues it under the link it came from: [LINK_QUEUE_CAPACITY] places each, oldest dropped.
+     * 2. Queues it under the link it came from: 64 places each, oldest dropped.
      * 3. In a separate worker, takes one frame from each link in turn, compares the counter again,
      *    and verifies it. A frame that fails changes nothing and goes no further.
      * 4. Raises the author's counter, passes the payload to every active neighbour but the one it
@@ -58,6 +60,13 @@ public sealed interface RelayPolicy {
      * - Delivery never waits for a slow collector. When the buffer is full its oldest frame is
      *   dropped, whatever overflow the seam's `DeliveryPolicy` names.
      * - Closing the seam drops the frames still queued for a check.
+     *
+     * **A neighbour that stops reading can stop this device's relay**, on a fabric whose `sendTo`
+     * waits for it. The worker sends to one neighbour at a time, so every later entry waits, and
+     * the one being sent is delivered to this device's own app only after that send returns. That
+     * neighbour is then not noticed as silent either, and once 256 more frames have arrived no
+     * heartbeat is answered, so the other neighbours give this device up (#4477). kuilt sets no time
+     * limit on a `sendTo` over TCP, WebSocket or its own TLS sockets, or in memory.
      *
      * **Memory.** One counter is kept for each author, for at least [forgetAfter] after it last
      * rose. At [maxAuthors] a new author is refused, so a stranger's invented keys can keep
@@ -91,8 +100,8 @@ public sealed interface RelayPolicy {
             /** Default for [forgetAfter]. */
             public val DEFAULT_FORGET_AFTER: Duration = 1.hours
 
-            /** Frames that wait for a check on each link. */
-            public const val LINK_QUEUE_CAPACITY: Int = 64
+            /** Frames that wait for a check on each link. [NewestPerAuthor]'s KDoc says the number. */
+            internal const val LINK_QUEUE_CAPACITY: Int = 64
         }
     }
 }
