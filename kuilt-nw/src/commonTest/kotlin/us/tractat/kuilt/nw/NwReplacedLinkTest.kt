@@ -653,6 +653,102 @@ class NwReplacedLinkTest {
             )
         }
 
+    /**
+     * C says hello on every link and reads nothing after it, and each link loses its path for a while. One let-go may be
+     * the outage's fault. A second one soon after is not, or C would come and go for ever.
+     */
+    @Test
+    fun aPeerLetGoTwiceOnAFlappingPathIsRefused() =
+        runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+            val radio = FakeNwRadio()
+            val (a, c) = pair(radio, 60, 50, 40, 30, 20)
+            a.takesOnlyHellos()
+            val letGo = List(2) { letGoOnAFlappingPath(radio, a, c) }
+            link(radio, c, a)
+            val refused = a.seam.peers.value
+            advance(STALL_BOUND)
+            val third = letGoOnAFlappingPath(radio, a, c)
+            advance(STALL_BOUND)
+            link(radio, c, a)
+            val refusedForLonger = a.seam.peers.value
+
+            assertAll(
+                { assertEquals(List(2) { setOf(a.id) }, letGo, "rig: it came back after the first, and was let go again") },
+                { assertEquals(setOf(a.id), refused) },
+                { assertEquals(setOf(a.id), third, "rig: it came back when the back-off was over") },
+                { assertEquals(setOf(a.id), refusedForLonger, "and the next back-off is twice as long") },
+            )
+        }
+
+    /** Two let-gos far apart say nothing about each other. */
+    @Test
+    fun aPeerLetGoAgainMuchLaterIsNotRefused() =
+        runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+            val radio = FakeNwRadio()
+            val (a, c) = pair(radio, 60, 50, 40)
+            a.takesOnlyHellos()
+            letGoOnAFlappingPath(radio, a, c)
+            advance(NwSeam.MAX_STALL_BACK_OFF)
+            letGoOnAFlappingPath(radio, a, c)
+            link(radio, c, a)
+
+            assertEquals(setOf(a.id, c.id), a.seam.peers.value)
+        }
+
+    /**
+     * A phone that is reading, and walks about. Every way a link can go except a stall comes soon after a let-go: the path
+     * goes out part-way through a write that is then taken, a new link replaces the old one, and an outage outlasts the
+     * grace. None of them counts against it.
+     */
+    @Test
+    fun aHealthyPeerWhoseLinkMovesIsNotRefused() =
+        runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+            val radio = FakeNwRadio()
+            val (a, c) = pair(radio, 60, 50, 40, 30)
+            a.takesOnlyHellos()
+            letGoOnAFlappingPath(radio, a, c)
+            val second = link(radio, c, a)
+            repeat(3) {
+                a.api.beforeSend = { _, _ -> delay(STALL_BOUND * 0.8) } // of which half has no path
+                a.seam.sendTo(c.id, message("s$it"))
+                a.api.emitConnectionViability(second.accepterConnectionId, viable = false)
+                advance(STALL_BOUND * 0.4)
+                a.api.emitConnectionViability(second.accepterConnectionId, viable = true)
+                advance(STALL_BOUND * 0.4)
+            }
+            a.api.beforeSend = null
+            val third = link(radio, c, a)
+            a.api.emitConnectionViability(third.accepterConnectionId, viable = false)
+            advance(STALL_BOUND) // the path grace
+            val lost = a.seam.peers.value
+            link(radio, c, a)
+
+            assertAll(
+                { assertEquals(listOf("s0", "s1", "s2"), c.saw()) },
+                { assertEquals(setOf(a.id), lost, "rig: the outage outlasted the grace") },
+                { assertEquals(setOf(a.id, c.id), a.seam.peers.value) },
+            )
+        }
+
+    /** Every link takes one write, the hello, and no more. */
+    private fun Device.takesOnlyHellos() {
+        val greeted = mutableSetOf<NwConnectionId>()
+        api.beforeSend = { on, _ -> if (!greeted.add(on)) awaitCancellation() }
+    }
+
+    /** C dials, a message to it sticks, and the path goes out for a while. Returns who is there once the clock has run out. */
+    private suspend fun TestScope.letGoOnAFlappingPath(radio: FakeNwRadio, a: Device, c: Device): Set<PeerId> {
+        val link = link(radio, c, a)
+        assertEquals(setOf(a.id, c.id), a.seam.peers.value, "rig: it was let in")
+        a.seam.sendTo(c.id, message("m"))
+        advance(STALL_BOUND / 2)
+        a.api.emitConnectionViability(link.accepterConnectionId, viable = false)
+        advance(STALL_BOUND / 2)
+        a.api.emitConnectionViability(link.accepterConnectionId, viable = true)
+        advance(STALL_BOUND / 2)
+        return a.seam.peers.value
+    }
+
     /** The hello is timed in the same way, and one of the seam's loops waits for it. */
     @Test
     fun aHelloThatIsNotTakenOnAFlappingPathEndsTheLink() =
