@@ -2336,6 +2336,10 @@ internal class SeamRoom(
 
     // ── Admit protocol ────────────────────────────────────────────────────────
 
+    /**
+     * Decode one admit frame and handle it. A frame whose data does not convert decodes to `null` and
+     * is refused alone (#4436). Nothing here catches what a handler throws: that ends the room.
+     */
     private suspend fun handleAdmitFrame(sender: PeerId, bytes: ByteArray) {
         when (val msg = AdmitMessage.decode(bytes)) {
             is AdmitMessage.Hello -> {
@@ -4764,7 +4768,7 @@ internal class SeamRoom(
      * in one critical section, so a new Hello cannot be minted between the two.
      */
     private fun handleReject(sender: PeerId, reject: AdmitMessage.Reject) {
-        val successor = reject.supersededBy?.let(::PeerId)
+        val successor = reject.successor
         val verdict = lock.withLock {
             val answersLatest = answersLatestHello(reject.answers)
             rejectCheckedForTest?.invoke(answersLatest)
@@ -5098,7 +5102,7 @@ internal class SeamRoom(
         provisionalUnder: Challenge?,
     ): Boolean? {
         run {
-            val assignedId = PeerId(welcome.assignedPeerId)
+            val assignedId = welcome.assigned
 
             // Joiner-side cross-admit hardening (#1180): once we've identified our host, ignore
             // Welcomes from anyone else — a foreign host on a flat loom must not pollute our roster
@@ -5155,7 +5159,7 @@ internal class SeamRoom(
             // bootstrap and host-intro Welcomes send null. Which shape lands first does not matter: they agree on the value,
             // and the write-once guard in [adoptRoomIdIfAbsent] makes every one after the first a
             // no-op.
-            adoptRoomIdIfAbsent(welcome.roomId)
+            adoptRoomIdIfAbsent(welcome.room)
 
             // Self-admission welcome: it counts only as the answer to this joiner's latest Hello
             // (#3215). An answer to an older one — the Hello before a reconnect, or an attempt this
@@ -5216,7 +5220,7 @@ internal class SeamRoom(
             // The host marks a device let back in on its pass on the roster copy it fans out (#3222);
             // a burst's member Welcomes name members already seated, and carry no mark.
             val returning = if (welcome.returnKind == ReturnKind.Returning && welcome.answers == null) {
-                ReturningMark(welcome.previousPeerId?.let(::PeerId))
+                ReturningMark(welcome.previous)
             } else {
                 null
             }
@@ -5258,13 +5262,9 @@ internal class SeamRoom(
      * non-null from construction.
      *
      * Callers hold [lock]; the write itself is to a [MutableStateFlow] and needs no further guard.
-     *
-     * [value] is a decoded `Welcome`'s room id, which its constructor has already held to [RoomId]'s
-     * rule, so this cannot throw on the frame loop: a frame naming a blank room never decodes
-     * ([AdmitMessage.Welcome], #4432).
      */
-    private fun adoptRoomIdIfAbsent(value: String?) {
-        if (value != null && _roomId.value == null) _roomId.value = RoomId(value)
+    private fun adoptRoomIdIfAbsent(value: RoomId?) {
+        if (value != null && _roomId.value == null) _roomId.value = value
     }
 
     /**
@@ -5370,8 +5370,8 @@ internal class SeamRoom(
      * ends it ([endSuperseded]).
      */
     private fun handleFarewell(sender: PeerId, farewell: AdmitMessage.Farewell) {
-        val departed = PeerId(farewell.peerId)
-        val successor = farewell.supersededBy?.let(::PeerId)
+        val departed = farewell.departed
+        val successor = farewell.successor
         lock.withLock {
             val host = hostPeerId
             if (host == null || sender != host || departed == host) return
@@ -7026,7 +7026,7 @@ internal class SeamRoom(
      * that trade.
      */
     private fun handlePaused(sender: PeerId, paused: AdmitMessage.Paused) {
-        val subject = PeerId(paused.peerId)
+        val subject = paused.subject
         val hostDeadline = Instant.fromEpochMilliseconds(paused.expiresAt)
         // One clock read for the whole partition, so the level's `since` and the emitted
         // Partitioned's `at` are the same instant. Two reads would describe one partition with two
@@ -7075,7 +7075,7 @@ internal class SeamRoom(
      * member is not currently paused).
      */
     private fun handleUnpaused(sender: PeerId, unpaused: AdmitMessage.Unpaused) {
-        val subject = PeerId(unpaused.peerId)
+        val subject = unpaused.subject
         val updated = lock.withLock {
             val host = hostPeerId
             if (host == null || sender != host || subject == host || subject == selfId) return
