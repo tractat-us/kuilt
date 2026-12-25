@@ -30,14 +30,17 @@ Shared state — counters, sets, maps, collaborative sequences — replicates by
 The cost above is per peer you actually talk to. On a full mesh every peer talks to
 every other one, so "per peer" means *all N−1 of them*. Both broadcast fan-out
 and the acknowledgements Quilter tracks for garbage collection grow with N.
-[Partial-mesh gossip](partial-mesh.md) uses a smaller set of neighbours **k**
-(≈ `ln N`, so 4–7 peers for tens-to-hundreds). Per-peer costs then track k:
+[Partial-mesh gossip](partial-mesh.md) can use a smaller set of neighbours **k**
+(≈ `ln N`, so 4–7 peers for tens-to-hundreds). You ask for it with
+`topology = RandomKRegular(random)`, and only where all peers are linked to each other.
+Per-peer costs then track k:
 
 - **Broadcast fan-out stays ≈ k.** A single broadcast disseminates across the whole
   overlay, but each node only floods to its ~k neighbours. Measured on the in-memory
   harness, max per-node fan-out is **5 / 5 / 6 at N = 10 / 20 / 40** (= k) and reaches
   every peer — versus the full-mesh **9 / 19 / 39** (N−1). Total relay sends stay below
-  N·k (44 / 95 / 237), sub-quadratic against the full-mesh N·(N−1).
+  N·k (44 / 95 / 237), sub-quadratic against the default topology's (N−1)²
+  (81 / 361 / 1,521), where every peer relays to every link.
 - **GC tracks k acks, not N.** Pointing Quilter's `deltaTargets` at the active-neighbour
   view drops the garbage-collection watermark from `min over N` to `min over k`, so the
   pending-delta buffer no longer grows with membership.

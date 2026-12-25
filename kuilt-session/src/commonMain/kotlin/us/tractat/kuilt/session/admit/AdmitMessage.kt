@@ -3,9 +3,11 @@ package us.tractat.kuilt.session.admit
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.Transient
 import kotlinx.serialization.cbor.Cbor
 import kotlinx.serialization.decodeFromByteArray
 import kotlinx.serialization.encodeToByteArray
+import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.runCatchingCancellable
 import us.tractat.kuilt.identity.DeviceProofGate
 import us.tractat.kuilt.identity.DidKey
@@ -58,6 +60,12 @@ import us.tractat.kuilt.identity.Challenge as ChallengeStatement
  * A roster copy to the other members names no Hello. Since v18 (#4123) it, and every bootstrap
  * Welcome naming another member, carries the host's signature over the entry it names
  * ([Welcome.rosterEntry]), which every member checks before it adds the entry.
+ *
+ * **A message converts its own values (#4436).** A field that names a peer or a room travels as a
+ * string, and each message builds the [PeerId] or [RoomId] from it as it is constructed, in an
+ * `internal` property beside the field. So a string the type refuses fails [decode], which answers
+ * `null` and costs that one frame. A handler reads the converted property and never converts the
+ * string itself: a throw there is a handler's own, and ends the room.
  */
 @Serializable
 @OptIn(ExperimentalSerializationApi::class)
@@ -280,9 +288,19 @@ public sealed interface AdmitMessage {
             require(previousPeerId == null || returnKind == ReturnKind.Returning) {
                 "only a Welcome marking a device returning names a previous id, not one marked $returnKind"
             }
-            // RoomId's own rule, by constructing one: a room id a joiner cannot adopt is refused here.
-            if (roomId != null) RoomId(roomId)
         }
+
+        /** [assignedPeerId], converted as the message is built. */
+        @Transient
+        internal val assigned: PeerId = PeerId(assignedPeerId)
+
+        /** [roomId], converted as the message is built: one [RoomId] refuses fails the decode (#4432). */
+        @Transient
+        internal val room: RoomId? = roomId?.let(::RoomId)
+
+        /** [previousPeerId], converted as the message is built. */
+        @Transient
+        internal val previous: PeerId? = previousPeerId?.let(::PeerId)
 
         /** Compares the byte fields by content: a decoded Welcome equals the one that was encoded. */
         override fun equals(other: Any?): Boolean =
@@ -376,6 +394,10 @@ public sealed interface AdmitMessage {
             }
             require(supersededBy == null || answers != null) { "a ${RejectCode.Superseded.id} Reject names the Hello it answers" }
         }
+
+        /** [supersededBy], converted as the message is built. */
+        @Transient
+        internal val successor: PeerId? = supersededBy?.let(::PeerId)
 
         /** A refusal for [code] of the Hello whose nonce is [answers], stating whether [code] is retryable. */
         public constructor(reason: String, code: RejectCode, answers: ByteArray?) :
@@ -475,7 +497,15 @@ public sealed interface AdmitMessage {
         val peerId: String,
         val expired: Boolean = false,
         val supersededBy: String? = null,
-    ) : AdmitMessage
+    ) : AdmitMessage {
+        /** [peerId], converted as the message is built. */
+        @Transient
+        internal val departed: PeerId = PeerId(peerId)
+
+        /** [supersededBy], converted as the message is built. */
+        @Transient
+        internal val successor: PeerId? = supersededBy?.let(::PeerId)
+    }
 
     /**
      * Sent by the host to every other member when a member's link drops and its seat is
@@ -503,7 +533,11 @@ public sealed interface AdmitMessage {
      */
     @Serializable
     @SerialName("paused")
-    public data class Paused(val peerId: String, val expiresAt: Long) : AdmitMessage
+    public data class Paused(val peerId: String, val expiresAt: Long) : AdmitMessage {
+        /** [peerId], converted as the message is built. */
+        @Transient
+        internal val subject: PeerId = PeerId(peerId)
+    }
 
     /**
      * Sent by the host to every other member when a paused member's link recovered inside its
@@ -517,7 +551,11 @@ public sealed interface AdmitMessage {
      */
     @Serializable
     @SerialName("unpaused")
-    public data class Unpaused(val peerId: String) : AdmitMessage
+    public data class Unpaused(val peerId: String) : AdmitMessage {
+        /** [peerId], converted as the message is built. */
+        @Transient
+        internal val subject: PeerId = PeerId(peerId)
+    }
 
     /**
      * Sent by the host to a joiner whose [Hello] it received: a signed challenge the joiner answers

@@ -36,22 +36,25 @@ import kotlin.time.Instant
 private val logger = KotlinLogging.logger("us.tractat.kuilt.gossip.GossipSeam")
 
 /**
- * A partial-mesh [Seam] over a [base] seam, exposing **two views
+ * A relaying [Seam] over a [base] seam, exposing **two views
  * of the endpoints** (`docs/gossip-mesh-design.md`):
  *
- * - **active-neighbour view** ([activePeers]) — the ~k peers this node pushes
- *   deltas to and GCs against. Shaped by the injected [TopologyPolicy] and
+ * - **active-neighbour view** ([activePeers]) — the peers this node pushes
+ *   deltas to and GCs against: every link by default, about k of them under
+ *   [RandomKRegular]. Shaped by the injected [TopologyPolicy] and
  *   maintained by an internal [GossipView].
  * - **membership view** ([peers]) — everyone the base seam links to, the pool
  *   anti-entropy samples. Delegated straight from [base]: on a full-mesh base that is
  *   the whole room, on a partial mesh only this device's direct links.
  *
- * For a full-mesh base seam the active view is a strict subset, so [broadcast]
- * floods only to the ~k active neighbours rather than the whole room — the
- * O(N)-fan-out win. On a partial mesh with no more links than k the active view is
- * every link; with more, the default [RandomKRegular] leaves some links out, and a
- * device whose only links all leave it out gets no relayed frame (pass [FullFanout]
- * to relay to every link).
+ * **Every link by default, a sample by choice.** The default [FullFanout] relays to
+ * every link, so on a mesh where not everyone links to everyone each device still gets
+ * a relayed frame from every neighbour it has. That is safe on any mesh, and costs
+ * the most on a full one: a broadcast to N fully linked devices puts (N − 1)² frames on
+ * the wire. For a large room whose members are **all linked to each other**, pass
+ * [RandomKRegular]: [broadcast] then floods to about k active neighbours and costs at
+ * most N·k frames. Never pass it on a partial mesh: a device whose only links all leave
+ * it out of their sample gets no relayed frame at all.
  *
  * **Relayed dissemination (Phase 3).** [broadcast] wraps the payload in a
  * [GossipFrame] (origin id + per-origin sequence + a hop-budget TTL) and
@@ -61,7 +64,7 @@ private val logger = KotlinLogging.logger("us.tractat.kuilt.gossip.GossipSeam")
  * holds reordered frames for contiguous release — and, while the TTL permits,
  * decrements the budget and re-floods to *this* node's active neighbours minus
  * the peer the frame arrived from. So a broadcast reaches the whole overlay
- * device-to-device along ~k-regular edges, dedup terminates the flood (a node
+ * device-to-device along active-view edges, dedup terminates the flood (a node
  * relays each message at most once), and the TTL is only a hard cap against
  * pathological loops. Anything a flood drops is backstopped by anti-entropy
  * (Phase 1), so the overlay need only be *usually* connected. [sendTo] is
@@ -75,7 +78,7 @@ private val logger = KotlinLogging.logger("us.tractat.kuilt.gossip.GossipSeam")
  * are consumed by the detectors and never surface to the application. Collect
  * [incoming] exactly once; wrap with `shareIn` for fan-out.
  *
- * **Reverse-edge liveness.** The active view is directed (an independent per-peer
+ * **Reverse-edge liveness.** A sampled active view is directed (an independent per-peer
  * k-out sample), so a peer may watch this node without being watched back. An
  * inbound ping from such a peer is answered with a pong directly (see
  * [answerUnwatchedPing]) — otherwise the watcher's detector would starve and tear
@@ -88,13 +91,14 @@ private val logger = KotlinLogging.logger("us.tractat.kuilt.gossip.GossipSeam")
  * inherits that scope; randomness uses [random], time uses [clock].
  *
  * @param base the underlying seam; its roster is [peers], the whole room on a full mesh.
- * @param random seeded RNG, seeded per-peer by the caller (drives view-recompute jitter;
- *   with the default [topology] it also seeds neighbour selection).
+ * @param random seeded RNG, seeded per-peer by the caller. It drives view-recompute jitter;
+ *   neighbour selection draws only from the [topology]'s own randomness.
  * @param clock injected time source for the per-neighbour detectors; never the wall clock.
  * @param topology the overlay shape — which peers this node eager-floods to (see
- *   [TopologyPolicy]). Defaults to the [RandomKRegular] partial mesh seeded from
- *   [random]; pass [FullFanout] for a hub star. Only broadcast dissemination is
- *   shaped; [sendTo] always passes through unwrapped.
+ *   [TopologyPolicy]). Defaults to [FullFanout], every link; pass
+ *   `RandomKRegular(random)` for a large room whose members are all linked to each
+ *   other. Only broadcast dissemination is shaped; [sendTo] always passes through
+ *   unwrapped.
  * @param jitter per-peer view-recompute jitter window (see [GossipView]); a zero range
  *   makes recompute synchronous, which deterministic tests rely on.
  * @param initialTtl hop budget stamped on a locally-originated broadcast. Dedup is
@@ -118,7 +122,7 @@ public class GossipSeam(
     spareCount: Int = GossipView.DEFAULT_SPARE_COUNT,
     jitter: ClosedRange<Duration> = GossipView.DEFAULT_JITTER,
     private val initialTtl: Int = DEFAULT_TTL,
-    topology: TopologyPolicy = RandomKRegular(random),
+    topology: TopologyPolicy = FullFanout,
     policy: DeliveryPolicy = DeliveryPolicy.Reliable,
     private val reorderGrace: Duration = DEFAULT_REORDER_GRACE,
 ) : Seam, PrincipalRoster {
@@ -183,8 +187,8 @@ public class GossipSeam(
         )
 
     /**
-     * The active-neighbour view — deltas/GC target set. A subset of [peers]: a strict one on a full
-     * mesh larger than k, all of it when the base links to k peers or fewer.
+     * The active-neighbour view — deltas/GC target set. By default every link, so [peers] less
+     * [selfId]; under [RandomKRegular] a strict subset once the base links to more than k peers.
      */
     public val activePeers: StateFlow<Set<PeerId>> get() = view.active
 
@@ -348,7 +352,7 @@ public class GossipSeam(
      * Answers an inbound heartbeat ping from a peer this node does not itself watch
      * — the reverse-edge-liveness half of the directed overlay.
      *
-     * The active view is an independent per-peer k-out sample, so edges are
+     * Under [RandomKRegular] the active view is an independent per-peer k-out sample, so edges are
      * **directed**: a peer may watch us without us watching it back. Its detector's
      * pings would otherwise go unanswered (no local detector matches that sender),
      * so the watcher would tear the edge down after its timeout and blacklist us —

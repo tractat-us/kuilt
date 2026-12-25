@@ -14,6 +14,7 @@ import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.crdt.GSet
 import us.tractat.kuilt.crdt.ReplicaId
 import us.tractat.kuilt.gossip.GossipSeam
+import us.tractat.kuilt.gossip.RandomKRegular
 import us.tractat.kuilt.liveness.HeartbeatConfig
 import us.tractat.kuilt.quilter.MonotonicMillis
 import us.tractat.kuilt.quilter.QuiltMessage
@@ -92,7 +93,15 @@ class GossipAntiEntropyMeasurementTest {
 
         val mesh = buildInMemoryMesh(n)
         val gossips = mesh.seams.mapIndexed { i, base ->
-            GossipSeam(base = base, random = Random(1 + i), clock = clock, config = noHeartbeat, jitter = ZERO..ZERO)
+            val random = Random(1 + i)
+            GossipSeam(
+                base = base,
+                random = random,
+                clock = clock,
+                config = noHeartbeat,
+                jitter = ZERO..ZERO,
+                topology = RandomKRegular(random),
+            )
         }
         gossips.forEach { it.start(backgroundScope) }
         flush()

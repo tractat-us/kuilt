@@ -24,7 +24,7 @@ public suspend fun perSessionIdSample(room: Room) {
 ```
 
 **Intent:** the room's identity is decided *outside* kuilt — a lobby code, an invite link, a matchmaker-assigned game id — and every member must read back that exact value.
-**Primitive:** `RoomFactory.host(pattern, roomId = …, admission = …)`. Note what this is **not**: supplying an id does not make a *host restart* resumable. A restarted host has no roster and no reconnect-window registry, so a device that comes back to it is admitted as a new member, and reusing an id does not change that.
+**Primitive:** `RoomFactory.host(pattern, roomId = …, admission = …)`. Note what this is **not**: supplying an id does not make a *host restart* resumable. A joiner's room is pinned to its host's device key and room id. A host that restarts with a new id, or a new key, is not that host, so the joiner's reconnect runs out its window and the room ends in `HostLost`: join again with a fresh `Room`. Back with the same key and the same id, the host still has no roster and no reconnect-window registry, so the device is admitted as a new member (`Readmitted`).
 
 <!-- verbatim from kuilt-session/src/commonSamples/kotlin/us/tractat/kuilt/session/AgentCookbookSamples.kt#callerSuppliedRoomIdSample -->
 ```kotlin

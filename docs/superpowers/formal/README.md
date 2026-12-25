@@ -268,9 +268,10 @@ that moved. A row takes about a second; the whole file takes about 15 seconds.
 | The room asked for | A5 | B5 | a joiner whose Hello named a room is Welcomed only into it |
 | What rides beside the Welcome | | B6 | the membership id and the pass a Welcomed joiner keeps are the ones its host gave that exchange, so a rewritten membership, or a pass stripped or swapped, is refused (spec § A9) |
 | A member's roster | | B7 | a member that adds a roster entry for a peer id, key and persona was told so by its host, in its room (#4123). Not injective: an entry names no time, so one the host made can be shown again |
+| The roster after a re-Hello | | B8 | a member that said Hello again adds an entry only if the host that first welcomed its room listed it, in that room (#4427). Only that first host's key excuses it |
 | Revocation | | BR | a thief holding a revoked key is not admitted as its persona, even on a handshake begun before |
 | Device proof | D1 | D2 | a server accepts a proof once, only as the device made it out: subject, (v2) persona, audience, path, nonce |
-| Rigs fire | S1–S3 | S1–S6 | each event a lemma speaks of is reached at all; `false` is the wanted verdict. v2's S4 is BR's control: the straddling host does admit, only not the revoked key. S5 is B6's, and a correspondence rather than plain reachability: `JoinerKeeps ==> Compromised(hk)`. False means some run keeps a membership and a pass with the host's key intact, so B6 is not true only because the honest Welcome never arrives. A mutant whose joiner checks the pass's digest against the pass itself, so no honest Welcome is ever kept, reads B6 true and S5 true; reachability alone stayed false there, since a stolen host key still reaches `JoinerKeeps`. S6 is B7's, the same correspondence for `MemberLists` |
+| Rigs fire | S1–S3 | S1–S7 | each event a lemma speaks of is reached at all; `false` is the wanted verdict. v2's S4 is BR's control: the straddling host does admit, only not the revoked key. S5 is B6's, and a correspondence rather than plain reachability: `JoinerKeeps ==> Compromised(hk)`. False means some run keeps a membership and a pass with the host's key intact, so B6 is not true only because the honest Welcome never arrives. A mutant whose joiner checks the pass's digest against the pass itself, so no honest Welcome is ever kept, reads B6 true and S5 true; reachability alone stayed false there, since a stolen host key still reaches `JoinerKeeps`. S6 is B7's, the same correspondence for `MemberLists`, and S7 is B8's, for `ReturnedMemberLists`: the pin does not shut the real host out |
 
 Because B1 excuses only the admitted key's own theft, it is also the lemma that stealing one device
 of a persona never lets the attacker be admitted as another device of it.
@@ -296,6 +297,8 @@ Every switch but `JOINER_CHECKS_TARGET` is `true` in the shipped code.
 | `JOINER_CHECKS_TARGET` | false | proposed fix: the joiner refuses a challenge for another room than its Hello named |
 | `ROSTER_SIGNED` | false | the ruling on #4123, shipped in protocol 18: the host signs each roster copy, and a member checks it. False is the gap as it was found |
 | `ROSTER_SIGNS_ROOM`, `ROSTER_SIGNS_PEER` | true | the signed roster entry names the room and the member's peer id. They act only under `ROSTER_SIGNED`. The shipped entry also signs the display name, session id, device id and returning mark, which are left out of the model |
+| `RE_HELLO` | true | a welcomed joiner may say Hello again, any number of times. False drops it, only so that the rows with `WELCOME_SIGNED` finish |
+| `PIN_HOST_KEY`, `PIN_HOST_ROOM` | false | the ruling on #4427, which the room ships: a joiner that says Hello again answers only a challenge naming the host key, and the room, its first Welcome proved. False is the gap as it was found |
 | `DP_SIGN_PERSONA`, `DP_SIGN_SUBJECT`, `DP_SIGN_AUDIENCE`, `DP_SIGN_RESOURCE` | true | the plan's "nonce signature" covers each field |
 
 ### Results (2026-12-24, ProVerif 2.05)
@@ -319,12 +322,16 @@ Every switch but `JOINER_CHECKS_TARGET` is `true` in the shipped code.
 | v2 `REVOCATION_AT_DECISION=false` | BR false | a revocation that lands mid-handshake is missed when the host checks at the Hello (F5) |
 | v2 `DP_SIGN_PERSONA=false` | D2 false | a "nonce signature" that leaves out the persona lets the network re-label a device's hub link (F6) |
 | v2 as specified | B6 false | an unsigned Welcome lets the path rewrite the membership or swap the pass |
-| v2 `WELCOME_SIGNED=true` | B6 true | version 2 pins the membership and the pass to the exchange |
-| v2 `WELCOME_SIGNED=true` with `WELCOME_SIGNS_MEMBERSHIP=false` or `WELCOME_SIGNS_GRANT=false` | B6 false | each is load-bearing: a welcome signed over the exchange alone (version 1) still lets the path rewrite the membership, or strip or swap the pass |
+| v2 `WELCOME_SIGNED=true`, `RE_HELLO=false` | B6 true | version 2 pins the membership and the pass to the exchange |
+| v2 `WELCOME_SIGNED=true`, `RE_HELLO=false` with `WELCOME_SIGNS_MEMBERSHIP=false` or `WELCOME_SIGNS_GRANT=false` | B6 false | each is load-bearing: a welcome signed over the exchange alone (version 1) still lets the path rewrite the membership, or strip or swap the pass |
 | v2 as specified | B7 false | an unsigned roster copy under the host's peer id adds a roster entry the host never made (#4123) |
 | v2 `ROSTER_SIGNED=true` | B7 true | a signed roster entry is taken only as its host made it |
 | v2 `ROSTER_SIGNED=true` with `ROSTER_SIGNS_ROOM=false` or `ROSTER_SIGNS_PEER=false` | B7 false | each is load-bearing: a host runs many rooms under one key, so an entry naming no room is taken in another, and one naming no peer id is moved to another |
-| v2 `WELCOME_SIGNED=true`, `JOINER_CHECKS_TARGET=true`, `HOST_PERSONA_IN_PROOF=true`, `ROSTER_SIGNED=true` | all true | every proposed fix together |
+| v2 `ROSTER_SIGNED=true` | B8 false | an exchange forged whole at a re-Hello, under any other stolen key, takes the room over (#4427) |
+| v2 `ROSTER_SIGNED=true`, `PIN_HOST_KEY=true`, `PIN_HOST_ROOM=true` | B8 true | a joiner that pins its host at the first Welcome takes entries from that host alone |
+| v2 `ROSTER_SIGNED=true` with only one of `PIN_HOST_KEY`, `PIN_HOST_ROOM` | B8 false | each is load-bearing: without the room, an exchange the same host ran for another of its rooms is relayed in |
+| v2 `PIN_HOST_KEY=true`, `PIN_HOST_ROOM=true`, roster unsigned | B8 false | the pin protects only entries that are signed |
+| v2 `WELCOME_SIGNED=true`, `JOINER_CHECKS_TARGET=true`, `HOST_PERSONA_IN_PROOF=true`, `ROSTER_SIGNED=true`, `RE_HELLO=false` | all true | every proposed fix together |
 
 The findings F1–F6 are written up on #3990.
 
@@ -333,13 +340,14 @@ Known gaps:
   member was seated can be shown again after that member has left, and B7 says nothing against
   that. The rest of the host's word to its members (`Farewell`, `Paused`, `Unpaused`) is unsigned
   and not modelled (#4426). Stripping a bootstrap Welcome's `answers` is the same class (#4425).
-- A re-Hello. Each `Joiner` session here is a fresh exchange that takes roster entries only under the
-  host key it was welcomed by, which is what the room does (#4123). Nothing ties one joiner's
-  sessions together, though, so the model cannot say that a host key, once taken, is kept. The room
-  keeps none: at a re-Hello, a whole exchange forged under the host's peer id with another key is
-  taken, and that key then signs the roster. Whether a joiner should pin its host's key and room
-  across re-Hellos is an open design question, because a host restarted under the same peer id looks
-  the same on the wire (#4427).
+- B8 with a signed Welcome. ProVerif does not finish with `WELCOME_SIGNED`, `ROSTER_SIGNED` and
+  `RE_HELLO` all on (stopped after eight minutes), so the `WELCOME_SIGNED` rows leave the re-Hello out. B8 is proved with
+  the Welcome's signature unchecked, which is the stronger claim: the host sends the signature
+  either way, and checking it only narrows what the joiner accepts.
+- How a join ends when its host restarts. B8 says a room that pinned its host takes nothing from
+  another key or room, a restarted host included, because the two look the same on the wire (#4427).
+  That the reconnect window then ends the join is timing, which the model leaves out.
+  `HostRestartTest` covers it.
 - An entry taken before the first `Welcome`. The room takes one on the challenge it answered, since a
   fan-out copy can run ahead of the joiner's own burst, and drops it when the `Welcome` proves another
   key or room. The model's joiner takes none before it is welcomed, so it checks the state after
