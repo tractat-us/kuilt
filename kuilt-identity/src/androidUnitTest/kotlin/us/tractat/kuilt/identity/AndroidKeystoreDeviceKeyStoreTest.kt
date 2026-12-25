@@ -539,6 +539,26 @@ class AndroidKeystoreDeviceKeyStoreTest {
         )
     }
 
+    /**
+     * A Keystore that refuses to delete the device key fails the forget with [IllegalStateException] and the
+     * Keystore's own exception as its cause, not that exception itself (#4495). Forgetting again finishes.
+     */
+    @Test
+    fun aForgetTheKeystoreRefusesIsAnIllegalState() = runTest {
+        val rig = Rig(sdk = 31)
+        val made = rig.launch().deviceKey().id
+        rig.keystore.deleteFault = { java.security.KeyStoreException("rig: keystore2 answered SYSTEM_ERROR") }
+        val refused = failureOf { rig.launch().forget() }
+        rig.keystore.deleteFault = null
+        val again = failureOf { rig.launch().forget() }
+        val next = rig.launch().deviceKey().id
+        assertAll(
+            { assertIs<java.security.KeyStoreException>(assertIs<IllegalStateException>(refused, "forget: $refused").cause, "its cause") },
+            { assertNull(again, "the next forget does not throw: $again") },
+            { assertNotEquals(made, next, "and erases the key") },
+        )
+    }
+
     /** `forget` deletes the marker an earlier kuilt wrote, so a forgotten store leaves none of it behind. */
     @Test
     fun forgetDeletesTheLegacyMarker() = runTest {
