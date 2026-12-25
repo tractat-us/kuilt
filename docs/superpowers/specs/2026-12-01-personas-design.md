@@ -1465,9 +1465,17 @@ because the policy ran out or threw, or the pin failed. Both are accepted: neith
 policy did not vet, and a connected seat, never given up, may drop a moment later just the same. My calls: other scopes from the same person are asked about too, narrower ones
 included, since the policy saw the scopes. An agent seated as itself that comes back with a delegation
 is asked about, and keeps its seat if refused. The host pins the person before it seats the agent, and
-seats nobody when it cannot. Any revocation the host hears before it
-holds the person is lost. It matters when the person's own device is refused or never finishes joining,
-or when the app ignores `NotCached` from `PersonaCache.hear`.*
+seats nobody when it cannot.*
+
+*A list heard before the host holds the person (#4458): while the host decides about an agent, it keeps a
+list the person's own device shows that room, even a device it refuses, and replays it once the person is
+pinned. A list that revokes the agent then takes the delegation away before the seat, and the policy is
+asked again. A replayed list does not make the person heard. It is kept beside the exchange and never in
+the persona cache, at most four per person, and goes when the exchange ends. Still lost: a list heard
+before the agent's first knock, or between two; one another persona carries, or shown in another room; one
+the app hands `PersonaCache.hear` while ignoring `NotCached`; and the person's retirement or a revoked
+device of theirs, which travel as statements. Holding lists of people the host does not know would let
+strangers fill it.*
 
 *Not protected: the person's published list rides unsigned beside the `Proof` too. Whoever rewrites the
 person's frames can strip it, or swap in an older list the person signed, and the host then misses the
