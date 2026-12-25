@@ -1457,12 +1457,13 @@ beside a valid delegation from the same person. Otherwise the policy is asked, a
 pass says which delegation it was given on, in Grant v2's parent field: `0x02`, the person's inception
 hash, then the SHA-256 of the delegation's scope field. So the rule survives a host restart and every
 renewal. An older host refuses to decode that form and asks its policy. A held seat follows the same
-rule: the agent's own seat is given up at once, before the policy answers, so a refusal cannot leave it
+rule: the agent's own seat, and any partitioned seat of its key under another id, is given up at once, before the policy answers, so a refusal cannot leave it
 naming the person. My calls: other scopes from the same person are asked about too, narrower ones
 included, since the policy saw the scopes. An agent seated as itself that comes back with a delegation
 is asked about, and keeps its seat if refused. The host pins the person before it seats the agent, and
-seats nobody when it cannot. A revocation of a person the host does not hold, heard while the policy is
-still deciding, is not kept.*
+seats nobody when it cannot. Any revocation the host hears before it
+holds the person is lost. It matters when the person's own device is refused or never finishes joining,
+or when the app ignores `NotCached` from `PersonaCache.hear`.*
 
 *Not protected: the person's published list rides unsigned beside the `Proof` too. Whoever rewrites the
 person's frames can strip it, or swap in an older list the person signed, and the host then misses the
