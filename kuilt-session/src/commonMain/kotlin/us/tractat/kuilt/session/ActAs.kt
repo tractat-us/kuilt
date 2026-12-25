@@ -71,8 +71,26 @@ public sealed interface ActAs {
      * between. All of that keeps personas apart from each other, never one persona's rooms: each room
      * names the persona, its key and its device id to every member ([Member]), so rooms that must not
      * be linked take an [ActAs.Ephemeral] each.
+     *
+     * **Acting for a person.** A persona that is somebody's agent passes [actingFor], and the room
+     * shows each host the delegation it answers. A host that finds it good knows whom this member acts
+     * for ([Member.actingFor]). The constructor without one shows none.
+     *
+     * **A person who delegated.** When [personas] holds a delegation this persona gave, or an agent it
+     * revoked, the room also shows each host the persona's signed revocation list
+     * ([PersonaStore.publishRevocations]), so a host hears a revocation the next time the person joins
+     * it. That list names every agent persona in it to the host.
+     *
+     * @property actingFor Where the room finds the delegation it shows; [DelegationSource.None] when it acts for nobody.
      */
-    public class Persona(public val persona: StoredPersona, public val personas: PersonaStore) : ActAs {
+    public class Persona(
+        public val persona: StoredPersona,
+        public val personas: PersonaStore,
+        public val actingFor: DelegationSource,
+    ) : ActAs {
+        /** [persona] as itself, acting for nobody. */
+        public constructor(persona: StoredPersona, personas: PersonaStore) : this(persona, personas, DelegationSource.None)
+
         init {
             require(personas.graph(persona.id) != null) { "ActAs.Persona: the store given does not hold ${persona.id.value}" }
         }
@@ -104,9 +122,16 @@ public sealed interface ActAs {
      * scheme: [persona] must have been minted in that scheme, or the room's entry point throws
      * [IllegalArgumentException].
      *
+     * A throwaway persona may be somebody's agent too: pass [actingFor], as for [Persona]. The
+     * delegation is of no use once the persona is gone.
+     *
+     * @property actingFor Where the room finds the delegation it shows; [DelegationSource.None] when it acts for nobody.
      * @sample us.tractat.kuilt.session.sampleEphemeralRoom
      */
-    public class Ephemeral(public val persona: EphemeralPersona) : ActAs {
+    public class Ephemeral(public val persona: EphemeralPersona, public val actingFor: DelegationSource) : ActAs {
+        /** [persona] as itself, acting for nobody. */
+        public constructor(persona: EphemeralPersona) : this(persona, DelegationSource.None)
+
         override fun toString(): String = "ActAs.Ephemeral(${persona.id.value})"
     }
 }

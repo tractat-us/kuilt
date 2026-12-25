@@ -10,12 +10,16 @@ public final class us/tractat/kuilt/session/ActAs$Device : us/tractat/kuilt/sess
 
 public final class us/tractat/kuilt/session/ActAs$Ephemeral : us/tractat/kuilt/session/ActAs {
 	public fun <init> (Lus/tractat/kuilt/identity/EphemeralPersona;)V
+	public fun <init> (Lus/tractat/kuilt/identity/EphemeralPersona;Lus/tractat/kuilt/session/DelegationSource;)V
+	public final fun getActingFor ()Lus/tractat/kuilt/session/DelegationSource;
 	public final fun getPersona ()Lus/tractat/kuilt/identity/EphemeralPersona;
 	public fun toString ()Ljava/lang/String;
 }
 
 public final class us/tractat/kuilt/session/ActAs$Persona : us/tractat/kuilt/session/ActAs {
 	public fun <init> (Lus/tractat/kuilt/identity/StoredPersona;Lus/tractat/kuilt/identity/PersonaStore;)V
+	public fun <init> (Lus/tractat/kuilt/identity/StoredPersona;Lus/tractat/kuilt/identity/PersonaStore;Lus/tractat/kuilt/session/DelegationSource;)V
+	public final fun getActingFor ()Lus/tractat/kuilt/session/DelegationSource;
 	public final fun getPersona ()Lus/tractat/kuilt/identity/StoredPersona;
 	public final fun getPersonas ()Lus/tractat/kuilt/identity/PersonaStore;
 	public fun toString ()Ljava/lang/String;
@@ -67,6 +71,15 @@ public final class us/tractat/kuilt/session/AdoptRole$Joiner : us/tractat/kuilt/
 	public fun equals (Ljava/lang/Object;)Z
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
+}
+
+public abstract interface class us/tractat/kuilt/session/DelegationSource {
+	public static final field Companion Lus/tractat/kuilt/session/DelegationSource$Companion;
+	public abstract fun current (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+}
+
+public final class us/tractat/kuilt/session/DelegationSource$Companion {
+	public final fun getNone ()Lus/tractat/kuilt/session/DelegationSource;
 }
 
 public abstract interface class us/tractat/kuilt/session/FailureReason {
@@ -193,17 +206,19 @@ public final class us/tractat/kuilt/session/LoomRoomHost : us/tractat/kuilt/sess
 }
 
 public final class us/tractat/kuilt/session/Member {
-	public synthetic fun <init> (Ljava/lang/String;Lus/tractat/kuilt/session/MemberIdentity;Ljava/lang/String;Lus/tractat/kuilt/session/Liveness;Ljava/lang/String;Lus/tractat/kuilt/identity/PersonaId;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
-	public synthetic fun <init> (Ljava/lang/String;Lus/tractat/kuilt/session/MemberIdentity;Ljava/lang/String;Lus/tractat/kuilt/session/Liveness;Ljava/lang/String;Lus/tractat/kuilt/identity/PersonaId;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public synthetic fun <init> (Ljava/lang/String;Lus/tractat/kuilt/session/MemberIdentity;Ljava/lang/String;Lus/tractat/kuilt/session/Liveness;Ljava/lang/String;Lus/tractat/kuilt/identity/PersonaId;Lus/tractat/kuilt/identity/PersonaId;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public synthetic fun <init> (Ljava/lang/String;Lus/tractat/kuilt/session/MemberIdentity;Ljava/lang/String;Lus/tractat/kuilt/session/Liveness;Ljava/lang/String;Lus/tractat/kuilt/identity/PersonaId;Lus/tractat/kuilt/identity/PersonaId;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun component1-PaHlmAU ()Ljava/lang/String;
 	public final fun component2 ()Lus/tractat/kuilt/session/MemberIdentity;
 	public final fun component3-UjzFoJQ ()Ljava/lang/String;
 	public final fun component4 ()Lus/tractat/kuilt/session/Liveness;
 	public final fun component5-ZHFmWLQ ()Ljava/lang/String;
 	public final fun component6 ()Lus/tractat/kuilt/identity/PersonaId;
-	public final fun copy-o-DaUyo (Ljava/lang/String;Lus/tractat/kuilt/session/MemberIdentity;Ljava/lang/String;Lus/tractat/kuilt/session/Liveness;Ljava/lang/String;Lus/tractat/kuilt/identity/PersonaId;)Lus/tractat/kuilt/session/Member;
-	public static synthetic fun copy-o-DaUyo$default (Lus/tractat/kuilt/session/Member;Ljava/lang/String;Lus/tractat/kuilt/session/MemberIdentity;Ljava/lang/String;Lus/tractat/kuilt/session/Liveness;Ljava/lang/String;Lus/tractat/kuilt/identity/PersonaId;ILjava/lang/Object;)Lus/tractat/kuilt/session/Member;
+	public final fun component7 ()Lus/tractat/kuilt/identity/PersonaId;
+	public final fun copy--0j9JH8 (Ljava/lang/String;Lus/tractat/kuilt/session/MemberIdentity;Ljava/lang/String;Lus/tractat/kuilt/session/Liveness;Ljava/lang/String;Lus/tractat/kuilt/identity/PersonaId;Lus/tractat/kuilt/identity/PersonaId;)Lus/tractat/kuilt/session/Member;
+	public static synthetic fun copy--0j9JH8$default (Lus/tractat/kuilt/session/Member;Ljava/lang/String;Lus/tractat/kuilt/session/MemberIdentity;Ljava/lang/String;Lus/tractat/kuilt/session/Liveness;Ljava/lang/String;Lus/tractat/kuilt/identity/PersonaId;Lus/tractat/kuilt/identity/PersonaId;ILjava/lang/Object;)Lus/tractat/kuilt/session/Member;
 	public fun equals (Ljava/lang/Object;)Z
+	public final fun getActingFor ()Lus/tractat/kuilt/identity/PersonaId;
 	public final fun getId-PaHlmAU ()Ljava/lang/String;
 	public final fun getIdentity ()Lus/tractat/kuilt/session/MemberIdentity;
 	public final fun getKey-UjzFoJQ ()Ljava/lang/String;
@@ -388,6 +403,13 @@ public final class us/tractat/kuilt/session/MembershipEvent$WindowOpened : us/tr
 	public final fun getExpiresAt ()Lkotlin/time/Instant;
 	public final fun getPeerId-PaHlmAU ()Ljava/lang/String;
 	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/session/PresentedDelegation {
+	public fun <init> (Lus/tractat/kuilt/identity/Delegation;Ljava/util/List;)V
+	public final fun getDelegation ()Lus/tractat/kuilt/identity/Delegation;
+	public final fun getPersonStatements ()Ljava/util/List;
 	public fun toString ()Ljava/lang/String;
 }
 
@@ -609,8 +631,9 @@ public final class us/tractat/kuilt/session/admit/AdmissionPolicy$Companion {
 }
 
 public final class us/tractat/kuilt/session/admit/AdmissionRequest {
-	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Lus/tractat/kuilt/identity/PersonaId;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
-	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Lus/tractat/kuilt/identity/PersonaId;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Lus/tractat/kuilt/identity/PersonaId;Lus/tractat/kuilt/identity/DelegationVerdict$Valid;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Lus/tractat/kuilt/identity/PersonaId;Lus/tractat/kuilt/identity/DelegationVerdict$Valid;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun getDelegation ()Lus/tractat/kuilt/identity/DelegationVerdict$Valid;
 	public final fun getDeviceId ()Ljava/lang/String;
 	public final fun getDisplayName ()Ljava/lang/String;
 	public final fun getKey-UjzFoJQ ()Ljava/lang/String;
@@ -791,11 +814,16 @@ public final class us/tractat/kuilt/session/admit/AdmitMessage$Paused$Companion 
 
 public final class us/tractat/kuilt/session/admit/AdmitMessage$Proof : us/tractat/kuilt/session/admit/AdmitMessage {
 	public static final field Companion Lus/tractat/kuilt/session/admit/AdmitMessage$Proof$Companion;
-	public fun <init> ([BLjava/util/List;Ljava/util/List;)V
-	public synthetic fun <init> ([BLjava/util/List;Ljava/util/List;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public static final field MAX_DELEGATION_BYTES I
+	public static final field MAX_DELEGATION_STATEMENT_BYTES I
+	public fun <init> ([BLjava/util/List;Ljava/util/List;[BLjava/util/List;[B)V
+	public synthetic fun <init> ([BLjava/util/List;Ljava/util/List;[BLjava/util/List;[BILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public fun equals (Ljava/lang/Object;)Z
+	public final fun getDelegation ()[B
+	public final fun getDelegationStatements ()Ljava/util/List;
 	public final fun getGrants ()Ljava/util/List;
 	public final fun getPersonaStatements ()Ljava/util/List;
+	public final fun getRevocations ()[B
 	public final fun getStatement ()[B
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
