@@ -3,8 +3,10 @@ package us.tractat.kuilt.identity
 import kotlinx.coroutines.test.runTest
 import platform.Security.errSecInteractionNotAllowed
 import platform.Security.errSecItemNotFound
+import us.tractat.kuilt.store.InMemoryDurableStore
 import us.tractat.kuilt.test.assertAll
 import kotlin.coroutines.cancellation.CancellationException
+import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
@@ -80,10 +82,34 @@ class KeychainPersonaKeyStoreTest {
 
         assertAll(
             { assertEquals(listOf(made.handle), listedBefore, "precondition: the key is listed while the Keychain answers") },
-            { assertIs<IllegalStateException>(listing, "listing throws rather than answer none") },
+            { assertIs<PersonaKeyStoreUnavailableException>(listing, "listing throws the store's failure rather than answer none") },
             { assertIs<IllegalStateException>(reading, "reading throws rather than answer no key") },
             { assertIs<IllegalStateException>(minting, "minting throws") },
             { assertEquals(listOf(made.handle), listedAfter, "and the key is there once it answers, alone") },
+        )
+    }
+
+    /**
+     * Each item read while the Keychain is locked fails as that item's, but [PersonaStore.open] also lists
+     * the service, and that fails as the store's. So the open fails, and no persona is hidden by it.
+     */
+    @Test
+    fun aLockedKeychainFailsThePersonaStoresOpenAndHidesNoPersona() = runTest {
+        val keychain = FakeKeychain()
+        val appId = freshAppId()
+        val support = freshDirectory("kuilt-keychain-persona")
+        val durable = InMemoryDurableStore()
+        val minted = PersonaStore.open(durable, keychainDeviceKeyStore(appId, support, keychain) {}).mint(Random(1))
+        val keys = keychainDeviceKeyStore(appId, support, keychain) {}
+
+        keychain.refusing = errSecInteractionNotAllowed
+        val locked = thrownBy { PersonaStore.open(durable, keys) }
+        keychain.refusing = null
+        val unlocked = PersonaStore.open(durable, keys)
+
+        assertAll(
+            { assertIs<PersonaKeyStoreUnavailableException>(locked, "the open fails as the store") },
+            { assertEquals(listOf(minted.id), unlocked.personas().map { it.id }, "and the persona is there once the Keychain answers") },
         )
     }
 
