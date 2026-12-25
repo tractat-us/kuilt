@@ -95,7 +95,7 @@ a delegation, and the assistant's room shows that to the host:
 ```
 
 The host checks it, tells its admission policy whom the agent acts for (`AdmissionRequest.delegation`),
-and names the person on its own roster (`Member.actingFor`). An agent whose delegation does not hold
+and names the person on every member's roster (`Member.actingFor`). An agent whose delegation does not hold
 joins as itself, acting for nobody. An agent let in on one is let back in unasked only while it can
 show it: after Ana revokes it, the policy is asked again.
 

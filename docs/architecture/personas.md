@@ -40,7 +40,8 @@ Copied from #4290. "Linking" means telling that two rooms hold one player.
     `twoPersonasOnOneDeviceSendNothingInCommonAcrossReconnect`, which compare every byte two
     personas send. `TwoPersonaLinkControlTest` plants four different links and shows that each one
     fails the rows.
-3.  **Rooms under separate fresh `ActAs.Ephemeral` personas share nothing a co-player sees.**
+3.  **Rooms under separate fresh `ActAs.Ephemeral` personas share nothing a co-player sees.** That is for a
+    persona that acts for nobody: one that shows a delegation names its person ([Current design](#current-design)).
     Anonymous play is one fresh ephemeral persona per table, the host's included. Reusing one
     across tables links them by its key and id, as with any persona. Enforcer: the two-world
     conformance row `RoomConformanceSuite.anonymousRoomsAreUnlinkableByCoPlayers` (#4285), which
@@ -69,6 +70,10 @@ choice shows co-players this ([`Member.kt`](../../kuilt-session/src/commonMain/k
 | `ActAs.Ephemeral`, minted per room | a fresh in-memory key | a fresh persona | none sent | derived per room | nothing |
 
 A host's own `deviceId` is never sent, so no joiner sees it.
+
+An agent that shows a delegation is one more link: every co-player's `Member.actingFor` names its person.
+So two rooms whose agents act for one person can be linked, even under fresh ephemeral personas. An agent
+that must not be linked to its person shows no delegation (`DelegationSource.None`).
 
 - **Peer ids.** A persona's room presents an id derived from its key on this device and the room
   it dials, starting `kp-` (`SeamRoomFactory.derivedPeerId`,

@@ -410,7 +410,7 @@ statement shown again is [`host-statements/`](host-statements/README.md)'s, in T
 
 | Switches (2026-12-25, ProVerif 2.05) | Result | Meaning |
 |---|---|---|
-| the defaults, protocol 19 | N1–N7 false | the positive control. No frame carries `actingFor` yet, so N5 is what adding it unsigned would give |
+| the defaults, protocol 19 | N1–N7 false | the positive control. No frame carried `actingFor` then, so N5 is what adding it unsigned would have given |
 | `NOTICE_SIGNED=true` | N1, N2 true | the signature stops a forged notice, and nothing else |
 | the design: every switch true but `READS_OLD_ENTRY` | all true | with `BOTH_BYES`, a member that said `Hello` again unanswered says a `Goodbye` for each `Hello`, and N7 still holds |
 | the design, `WELCOME_SIGNS_LIST=false` | N4 false | the ruling on #4425 as worded leaves a newcomer open |

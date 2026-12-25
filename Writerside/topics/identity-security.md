@@ -100,6 +100,40 @@ The binding `LinkAdmission` for a hub is `LinkAdmission.keyed()`, described in
   `KeyedPeerIdTest`: `keyedPeerIdSampleRuns` (`:kuilt-websocket`)
   · `KeyedHostedOverlayTest`, end to end
 
+### What a member can believe about the others {id="host-word"}
+
+On a star a member sees only its host, and learns from it who else is there. So
+what your app shows of the other members is the host's word: their keys, their
+personas, and `Member.actingFor`, the person an agent acts for. A host that lies
+is believed. Nobody else is, even someone who can write the host's peer id on a
+frame, because the host signs what it says and numbers it.
+
+- **Nobody but the host can add a member, drop one, or show one as away.**
+
+  `ForgedHostStatementTest`: `aNoticeNobodyButTheHostSignedIsNotTaken`,
+  `aForgedListInAReconnectDropsNobodyAndNamesNobody` (`:kuilt-session`)
+
+- **An old statement, shown again, changes nothing.** A member who left stays
+  gone.
+
+  `ForgedHostStatementTest`: `aReplayedEntryBringsBackNobodyWhoLeft`,
+  `aReplayedDepartureDoesNotDropAMemberWhoCameBack` (`:kuilt-session`)
+
+- **Nobody can say goodbye for another member.**
+
+  `ForgedGoodbyeTest`: `aGoodbyeAnotherKeySignedDropsNobody` (`:kuilt-session`)
+
+- **Every member sees whom an agent acts for.**
+
+  `RoomDelegationTest`: `everyMembersRosterNamesWhomAnAgentActsFor`
+  (`:kuilt-session`)
+
+Three things stay unsigned. Someone who can write the host's peer id can still end
+a join or a reconnect with a refusal, as dropping its frames would. They can send an
+app message in any member's name. And they can keep a dead host looking alive. The
+rules are in
+[the host statements record](https://github.com/tractat-us/kuilt/blob/main/docs/architecture/host-statements.md).
+
 ### The gap is kept on purpose {id="gap"}
 
 The partitioned-id gap is a deliberate choice, not an oversight. The host
@@ -132,10 +166,18 @@ signature stays valid.
 |---|---|---|---|
 | Challenge | `kuilt/challenge` v1 or v2 | The host | host key, room id, host peer id, joiner peer id, joiner nonce, host nonce; at v2 then host persona, and the room the joiner's Hello asked for |
 | Admission proof | `kuilt/admit-proof` v1 or v2 | The joiner | room id, host key, host peer id, joiner peer id, device id (empty when absent), host nonce, channel binding (reserved, empty); at v2 then joiner persona, host persona |
-| Grant, the pass | `kuilt/grant` v1 or v2 | The host, or a device key of its persona | issuer, subject, scope, issued at, not after, 16-byte grant id, parent grant id (reserved, empty) |
+| Grant, the pass | `kuilt/grant` v1 or v2 | The host, or a device key of its persona | issuer, subject, scope, issued at, not after, 16-byte grant id, parent; at v2 the parent says which delegation an agent was let in on, and is otherwise empty |
+| Welcome | `kuilt/welcome` v3 | The host | room id, joiner key, host key, joiner persona, host persona, both nonces, the joiner's admission, its pass, who else is here, the host's name |
+| Roster entry | `kuilt/roster-entry` v2 | The host | room id, host key, the member's peer id, key, persona and identity, its admission, the person it acts for |
+| Notice | `kuilt/member-notice` v1 | The host | room id, host key, the member's admission and peer id, the notice's number, what happened |
+| Goodbye | `kuilt/goodbye` v1 | The member that leaves | room id, host key, member key, its latest joiner nonce, its admission |
 | Device proof | `kuilt/device-proof` v1 | The device | subject key, audience, resource, server nonce, channel binding (reserved, empty) |
 | Presence | `kuilt/presence` v1 | The device that is present | scope, author key, counter, lease in milliseconds (0 when it has left), value (empty when it has left) |
 | App signature | `app/<context>` v1 | The device, for your app | the message, as given |
+
+The rows for a welcome, a roster entry, a notice and a goodbye sum up their
+fields. An *admission* is the host's run id and a number that goes up by one with
+each member it seats.
 
 A pass from one key to another is written as `kuilt/grant` v1, with a bare
 key as its issuer and its subject, so a build from before personas still reads
@@ -171,7 +213,8 @@ It is a hint about who is around, and never admits anyone.
 
 - **Each layout is exactly its documented bytes.**
 
-  `ChallengeTest`, `AdmissionProofTest`, `DeviceProofTest`, `PresenceStatementTest`: `layoutIsTheDocumentedBytes`
+  `ChallengeTest`, `AdmissionProofTest`, `DeviceProofTest`, `PresenceStatementTest`, `HostWelcomeV3Test`, `HostRosterEntryV2Test`, `MemberGoodbyeTest`: `layoutIsTheDocumentedBytes`
+  · `HostMemberNoticeTest`: `everyKindIsTheDocumentedBytes`
   · `GrantTest`: `layoutIsTheDocumentedBytesForAKeyIssuingToAKey`,
   `layoutIsTheDocumentedBytesForAPersonaIssuingToAPersona`
   · `LayoutTest`: `encodesTheDocumentedBytes`

@@ -213,7 +213,8 @@ two orders above are where the first kind meets the second.
   is never left for a stale exchange to settle.
 - **The wire.** Whoever rewrites the agent's frames can strip its delegation, which is the agent
   showing none. Forgery, replay and what the `Welcome` signs are the ProVerif models' subject.
-- **Other members' view.** `Member.actingFor` is on the host's roster only.
+- **Other members' view.** They show the `actingFor` the host signed in the roster entry, which
+  [`host-statements.pv`](../README.md#the-hosts-statements-proverif-and-tla) checks (N5).
 - **More than two ids, two persons, or one exchange beside another with two persons.** That last
   scope passed ten million states inside the time limit and was cut.
 - **The code.** The model is a reading of `settleSeat`. Nothing checks that reading but review, and the
