@@ -213,6 +213,14 @@ public fun nw_set_connection_viability_callback(handle: COpaquePointer?, cb: CPo
     handle.asStableRef<NwBridgeRuntime>().get().setConnectionViabilityCallback(cb)
 }
 
+@OptIn(ExperimentalForeignApi::class, ExperimentalNativeApi::class)
+@CName("nw_set_send_completed_callback")
+@Suppress("ktlint:standard:function-naming")
+public fun nw_set_send_completed_callback(handle: COpaquePointer?, cb: CPointer<SendCompletedCb>?) {
+    if (handle == null || cb == null) return
+    handle.asStableRef<NwBridgeRuntime>().get().setSendCompletedCallback(cb)
+}
+
 // ── ops (0 ok, <0 error) ─────────────────────────────────────────────────────
 
 @OptIn(ExperimentalForeignApi::class, ExperimentalNativeApi::class)
@@ -291,6 +299,10 @@ public fun nw_disconnect(handle: COpaquePointer?, connectionId: CPointer<ByteVar
     }.getOrDefault(-1)
 }
 
+/**
+ * Test support: sends, and blocks the calling thread until the transport has taken the bytes, which toward a peer
+ * that is not reading may be never. The bridge uses [nw_send_async].
+ */
 @OptIn(ExperimentalForeignApi::class, ExperimentalNativeApi::class)
 @CName("nw_send")
 @Suppress("ktlint:standard:function-naming")
@@ -308,6 +320,32 @@ public fun nw_send(
     }
     return runCatchingCancellable {
         runBlocking { runtime.send(connectionId.toKString(), bytes) }
+        0
+    }.getOrDefault(-1)
+}
+
+/**
+ * Gives the bytes to the transport and returns at once: `0` if it has them, `<0` if the connection is unknown or
+ * closed. After a `0`, the callback from [nw_set_send_completed_callback] is called with [sendId], once, when the
+ * transport has taken the bytes or has failed to (#4368). It may be called before this returns.
+ *
+ * A send still waiting when the runtime is destroyed gets no call.
+ */
+@OptIn(ExperimentalForeignApi::class, ExperimentalNativeApi::class)
+@CName("nw_send_async")
+@Suppress("ktlint:standard:function-naming")
+public fun nw_send_async(
+    handle: COpaquePointer?,
+    connectionId: CPointer<ByteVar>?,
+    data: CPointer<ByteVar>?,
+    len: Int,
+    sendId: Long,
+): Int {
+    if (handle == null || connectionId == null || data == null || len < 0) return -1
+    val runtime = handle.asStableRef<NwBridgeRuntime>().get()
+    val bytes = if (len == 0) ByteArray(0) else data.readBytes(len)
+    return runCatchingCancellable {
+        runtime.sendAsync(connectionId.toKString(), bytes, sendId)
         0
     }.getOrDefault(-1)
 }
