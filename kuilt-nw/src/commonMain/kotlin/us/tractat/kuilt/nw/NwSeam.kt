@@ -27,9 +27,11 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock as withMutex
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import us.tractat.kuilt.core.CloseReason
 import us.tractat.kuilt.core.DeliveryPolicy
 import us.tractat.kuilt.core.FabricAvailability
+import us.tractat.kuilt.core.FlushOutcome
 import us.tractat.kuilt.core.PayloadTooLarge
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.PeerNotConnected
@@ -41,11 +43,13 @@ import us.tractat.kuilt.core.Spool
 import us.tractat.kuilt.core.Swatch
 import us.tractat.kuilt.core.TransportCapability
 import us.tractat.kuilt.core.TransportRole
+import us.tractat.kuilt.core.flushWithin
 import us.tractat.kuilt.core.pumpIn
 import us.tractat.kuilt.core.runCatchingCancellable
 import us.tractat.kuilt.stream.DEFAULT_MAX_FRAME_SIZE
 import kotlin.random.Random
 import kotlin.time.Duration
+import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 
 private val log = KotlinLogging.logger("us.tractat.kuilt.nw.NwSeam")
@@ -291,6 +295,8 @@ internal class NwSeam(
     // structurally impossible rather than merely discouraged: there is no availability to launder.
     private val staticRoles: Set<TransportRole> = NwLoom.NW_ROLES,
     private val maxFrameBytes: Int = DEFAULT_MAX_FRAME_SIZE,
+    private val maxQueuedBytes: Int = DEFAULT_MAX_QUEUED_BYTES,
+    private val stallBound: Duration = DEFAULT_STALL_BOUND,
 ) : Seam {
 
     /**
@@ -298,11 +304,17 @@ internal class NwSeam(
      * only by the single bytes loop. [nonce] is minted once at creation and never mutated — it is
      * this connection's contribution to the canonical dedup nonce.
      */
-    private class ConnState(val nonce: ByteArray, maxFrameBytes: Int) {
+    private class ConnState(val nonce: ByteArray, maxFrameBytes: Int, maxQueuedBytes: Int) {
         val framer: NwFramer = NwFramer(maxFrameBytes)
 
         /** Whose turn it is to write on this connection. Thread-safe by itself, unlike the rest (#4369). */
         val order: NwLinkOrder = NwLinkOrder()
+
+        /** What waits to be written here, taken in order by the link's one writer, [writeLoop] (#4368). */
+        val outbox: NwOutbox = NwOutbox(maxQueuedBytes)
+
+        /** Signalled when the transport takes bytes for this link, or brings some. Thread-safe by itself. */
+        val moved: Channel<Unit> = Channel(Channel.CONFLATED)
 
         var resolvedPeerId: PeerId? = null
 
@@ -332,10 +344,9 @@ internal class NwSeam(
         var silenceReported: Boolean = false
 
         /**
-         * Frames this seam has SET OUT TO SEND on this connection (#2420) — counted under [lock] in
-         * [routeLocked] at the moment the connection is chosen. Not delivered, and perhaps not yet taken by the
-         * transport either: a send waits while the peer is not reading (#4368). So this measures "the consumer
-         * wrote this much to this link", and nothing about what became of it.
+         * Frames this link's writer has STARTED on (#2420), counted under [lock] as it takes each one. Not
+         * delivered, and perhaps not yet taken by the transport either: a write waits while the peer is not
+         * reading (#4368). A frame still queued is not counted, and moves with the queue if the link is replaced.
          * It is what turns `nw.seam.publish-swap` from a window into a quantity.
          */
         var outboundFrames: Long = 0
@@ -368,6 +379,19 @@ internal class NwSeam(
      * Guarded by [lock] like [conns]/[registry].
      */
     private val graceJobs = mutableMapOf<NwConnectionId, Job>()
+
+    /** A peer this seam let go because it had stopped reading (#4368). */
+    private class Stall(
+        /** How long it is refused for. Doubles if it stalls again before [timer] has run out. */
+        val backOff: Duration,
+        /** Ends [refusing] after [backOff], and forgets the stall [MAX_STALL_BACK_OFF] after that. */
+        val timer: Job,
+    ) {
+        var refusing: Boolean = true
+    }
+
+    /** Peers let go for a stall and not yet forgotten. Guarded by [lock]. */
+    private val stalls = mutableMapOf<PeerId, Stall>()
 
     /** Which dedup arm displaced a link — the only thing that differs between the two drains (#2425). */
     private enum class DrainArm(val label: String) {
@@ -407,7 +431,6 @@ internal class NwSeam(
      */
     private class Drain(
         val peer: PeerId,
-        val order: NwLinkOrder,
         val arm: DrainArm,
         /** The winner the peer is (or stayed) bound to, for the report's `now-on=`. */
         val winner: NwConnectionId,
@@ -415,7 +438,7 @@ internal class NwSeam(
         val winnerDialled: String,
         /** How long the peer was published on the drained link before it was displaced; 0 on [DrainArm.Keep]. */
         val visibleForMillis: Long,
-        /** Frames this seam handed to the drained link before the drain began — the window's writes. */
+        /** Frames whose writing began on the drained link before the drain did: the window's writes. */
         val framesWritten: Long,
     ) {
         /** The [drainBound] backstop. Set once, immediately after the drain is registered. */
@@ -670,19 +693,151 @@ internal class NwSeam(
     }
 
     /**
-     * Hand our hello on [connId] to the transport, when [NwLinkOrder] says so. A refusal means the link is
-     * dead, and its teardown signals remove it, so it is only logged.
+     * Start [connId]'s writer, whose first write is our hello, and return once the transport has taken that or
+     * the link has gone. [NwLinkOrder] picks the one caller.
      *
-     * `ensureActive`, not a rethrow by type: a cancellation the binding minted is one refused hello, and
-     * rethrowing it would end the loop this runs on.
+     * `UNDISPATCHED`, so that the hello is offered to the transport before anything else can happen to the link.
      */
     private suspend fun writeHello(connId: NwConnectionId, cs: ConnState) {
+        val settled = CompletableDeferred<Unit>()
+        scope.launch(start = CoroutineStart.UNDISPATCHED) { writeLoop(connId, cs, settled) }
+        settled.await()
+    }
+
+    // ── each link's writer (#4368) ──────────────────────────────────────────────
+
+    /**
+     * Write everything this seam ever writes on [connId]: the hello, then what [ConnState.outbox] holds, in
+     * order, then the goodbye if the link is retired. It is the only caller of [NwApi.send] on the link, and it
+     * ends with the link.
+     */
+    private suspend fun writeLoop(connId: NwConnectionId, cs: ConnState, helloSettled: CompletableDeferred<Unit>) {
         try {
-            api.send(connId, encodeFrame(NwWire.encodeHello(selfId, cs.nonce), maxFrameBytes))
-        } catch (failure: Exception) {
-            currentCoroutineContext().ensureActive()
-            log.debug { "nw.seam.identity-send-failed connId=${connId.value} self=${selfId.value}: ${failure.message}" }
+            if (!handOver(connId, cs, encodeFrame(NwWire.encodeHello(selfId, cs.nonce), maxFrameBytes))) return
+        } finally {
+            helloSettled.complete(Unit)
         }
+        while (true) {
+            when (val work = lock.withLock { takeWorkLocked(cs) }) {
+                null -> cs.outbox.awaitWork()
+                NwOutbox.Work.End -> return
+                is NwOutbox.Work.Barrier -> work.reached.complete(true)
+                is NwOutbox.Work.Frame -> cs.order.send(onGoodbyeDue = { goodbyeIsDue(cs) }) { writeFrame(connId, cs, work.bytes) }
+                NwOutbox.Work.Goodbye -> {
+                    writeGoodbye(connId, cs)
+                    return
+                }
+            }
+        }
+    }
+
+    /** Taking a frame and counting it on the link are one step, so the link cannot be retired between them. */
+    private fun takeWorkLocked(cs: ConnState): NwOutbox.Work? = cs.outbox.next().also {
+        if (it is NwOutbox.Work.Frame) {
+            cs.order.beginSend()
+            cs.outboundFrames += 1
+        }
+    }
+
+    private fun goodbyeIsDue(cs: ConnState): Unit = lockedThenWake { cs.outbox.oweGoodbye(it) }
+
+    private suspend fun writeFrame(connId: NwConnectionId, cs: ConnState, frame: ByteArray) {
+        for (from in frame.indices step MAX_WRITE_BYTES) {
+            val to = minOf(from + MAX_WRITE_BYTES, frame.size)
+            if (!lock.withLock { cs.outbox.startPiece(last = to == frame.size) }) return
+            val piece = if (from == 0 && to == frame.size) frame else frame.copyOfRange(from, to)
+            if (!handOver(connId, cs, piece)) return
+        }
+        lockedThenWake { cs.outbox.finished(it) }
+    }
+
+    /** Write our goodbye, and close the link if the far end's crossed it. */
+    private suspend fun writeGoodbye(connId: NwConnectionId, cs: ConnState) {
+        if (!handOver(connId, cs, encodeFrame(NwWire.encodeGoodbye(), maxFrameBytes))) return
+        lockedThenWake { cs.outbox.finished(it) }
+        if (cs.order.goodbyeWritten()) endDrain(connId, DrainOutcome.Goodbye)
+    }
+
+    /**
+     * Hand [bytes] to the transport and wait until it has taken them. `false` if the link is gone instead: the
+     * transport refused them, or took nothing for [stallBound], and either way the link has been let go.
+     *
+     * `ensureActive`, not a rethrow by type: a cancellation the binding minted is one refused write, and
+     * rethrowing it would end this writer and leave the link up with nobody to write on it.
+     */
+    private suspend fun handOver(connId: NwConnectionId, cs: ConnState, bytes: ByteArray): Boolean {
+        val taken = try {
+            withTimeoutOrNull(stallBound) {
+                api.send(connId, bytes)
+                true
+            }
+        } catch (refusal: Exception) {
+            currentCoroutineContext().ensureActive()
+            log.info { "nw.seam.send-failed connId=${connId.value} self=${selfId.value} peer=${cs.resolvedPeerId?.value}: ${refusal.message} → removeByConn" }
+            disconnectAndEvictConn(connId)
+            return false
+        }
+        if (taken == null) letGoStalled(connId, cs) else cs.moved.trySend(Unit)
+        return taken != null
+    }
+
+    /**
+     * [connId]'s far end has taken nothing for [stallBound], so let the link go. If it is the peer's live link,
+     * the peer is refused for a while too, or it would be back within a redial, to stall again.
+     *
+     * The refusal is in place before the disconnect, because the close that causes can evict the peer first. The
+     * disconnect comes before the eviction because the link is still up in the binding: cancelling the write alone
+     * leaves its bytes in Network.framework, and the socket open.
+     */
+    private suspend fun letGoStalled(connId: NwConnectionId, cs: ConnState) {
+        val refusedFor = lockedThenWake { wakes ->
+            cs.resolvedPeerId?.takeIf { registry[it]?.connId == connId }?.let { refuseLocked(it, wakes) }
+        }
+        log.warn {
+            "nw.seam.stalled connId=${connId.value} self=${selfId.value} peer=${cs.resolvedPeerId?.value} " +
+                "dialled=${cs.endpoint?.id ?: INBOUND_LINK} queued=${lock.withLock { cs.outbox.queuedBytes }}B " +
+                "state=${state.value} peers=${peers.value.map { it.value }} " +
+                "→ it took nothing for $stallBound: disconnect + evict, and refuse the peer for ${refusedFor ?: "no time (not its live link)"} (#4368)"
+        }
+        disconnectAndEvictConn(connId)
+    }
+
+    /** Refuse every link to [peer] for a back-off, and return how long that is. **Called under [lock].** */
+    private fun refuseLocked(peer: PeerId, wakes: Wakeups): Duration {
+        val before = stalls.remove(peer)
+        val backOff = before?.let { minOf(it.backOff * 2, maxOf(MAX_STALL_BACK_OFF, stallBound)) } ?: stallBound
+        val timer = scope.launch(start = CoroutineStart.LAZY) {
+            delay(backOff)
+            lock.withLock {
+                stalls[peer]?.refusing = false
+                refreshSettledLocked()
+            }
+            log.info { "nw.seam.stall.over peer=${peer.value} self=${selfId.value} → it may come back" }
+            delay(MAX_STALL_BACK_OFF)
+            lock.withLock { stalls.remove(peer) }
+        }
+        stalls[peer] = Stall(backOff, timer)
+        wakes += {
+            before?.timer?.cancel()
+            timer.start()
+        }
+        return backOff
+    }
+
+    /** Run [block] under [lock], then wake whoever it decided to, with [lock] free. */
+    private inline fun <T> lockedThenWake(block: (Wakeups) -> T): T {
+        val wakes = Wakeups()
+        val result = lock.withLock { block(wakes) }
+        wakes.run()
+        return result
+    }
+
+    /** [connId] is dead: take it out of [conns], end its queue, and drop whatever still arrives on it (#1528). */
+    private fun forgetConnLocked(connId: NwConnectionId, wakes: Wakeups, reached: PeerId? = null): ConnState? {
+        val cs = conns.remove(connId)
+        tombstoneLocked(connId, reached = reached ?: cs?.resolvedPeerId)
+        cs?.outbox?.end(wakes)
+        return cs
     }
 
     // ── loop 2: bytesReceived — demux + inline handshake ────────────────────────
@@ -772,6 +927,7 @@ internal class NwSeam(
         // is not stranded and a conn that closed before we tracked it is torn on registration. The read
         // happens under the lock inside reconcileStates (#1566), not on this caller's thread.
         if (created) reconcileStates()
+        cs.moved.trySend(Unit)
         // The framer is single-reader (only this loop touches it), so decoding outside the lock is safe.
         // #1528 finding 1: NwFramer.decode throws FrameTooLargeException on a bad 4-byte length prefix
         // (negative or > maxFrameSize). Guard it so a corrupt/hostile chunk on ANY live conn routes through
@@ -826,7 +982,7 @@ internal class NwSeam(
         when {
             existing != null -> existing to false
             connId in tombstones -> null // evicted conn — do not resurrect
-            else -> ConnState(random.nextBytes(NONCE_BYTES), maxFrameBytes).also { conns[connId] = it } to true
+            else -> ConnState(random.nextBytes(NONCE_BYTES), maxFrameBytes, maxQueuedBytes).also { conns[connId] = it } to true
         }
     }
 
@@ -858,7 +1014,7 @@ internal class NwSeam(
         data class Disconnect(val connId: NwConnectionId) : ResolveAction
 
         /** [connId] lost the dedup and is now DRAINING toward [peer] (#2425): send its `GOODBYE`, arm its bound. */
-        data class Drain(val connId: NwConnectionId, val peer: PeerId, val order: NwLinkOrder) : ResolveAction
+        data class Drain(val connId: NwConnectionId, val peer: PeerId, val link: ConnState) : ResolveAction
     }
 
     /** Outcome of classifying one frame under [lock]; the suspend action runs OUTSIDE the lock. */
@@ -971,7 +1127,7 @@ internal class NwSeam(
         // Resolving publishes the link, and the app may write to it at once, so our own hello goes out first
         // (#4369). At most this waits for one write; the lock below then re-checks that the link is still here.
         if (wire is NwWireFrame.Hello) cs.order.helloFirst { writeHello(connId, cs) }
-        val outcome = lock.withLock {
+        val outcome = lockedThenWake { wakes ->
             val resolved = cs.resolvedPeerId
             // #1528 finding 2: getOrCreateConn and this classify are two lock acquisitions, so a
             // removal path can tombstone/replace [connId] between them. Resolving identity on a dead conn
@@ -993,7 +1149,7 @@ internal class NwSeam(
                         // must not be made expensive. Nothing is lost: a binding that goes stale anywhere
                         // else is still caught at `closed`/`removeByConn`, or by the watchdog within one
                         // probe.
-                        FrameOutcome.Resolved(resolveIdentity(connId, cs, wire.hello.peerId, wire.hello.nonce))
+                        FrameOutcome.Resolved(resolveIdentity(connId, cs, wire.hello.peerId, wire.hello.nonce, wakes))
                             .also { auditRegistryLocked("classify") }
                     }
 
@@ -1145,6 +1301,7 @@ internal class NwSeam(
         cs: ConnState,
         remoteId: PeerId,
         remoteNonce: ByteArray,
+        wakes: Wakeups,
     ): ResolveAction? {
         // Self-connection guard (#1466). A peer's own advertisement appears in its own browse results
         // (real mDNS returns it, #1485), so `NwLoom` can dial it — a connection whose remote resolves to
@@ -1161,13 +1318,20 @@ internal class NwSeam(
         if (remoteId == selfId) {
             val dialled = cs.endpoint
             val settledAsSelf = dialled != null && learnEndpointLocked(connId, remoteId, dialled)
-            conns.remove(connId)
-            tombstoneLocked(connId, reached = selfId) // #1528: a late frame on the dropped self-conn must not resurrect it
+            forgetConnLocked(connId, wakes, reached = selfId)
             log.info {
                 "nw.seam.self-connection connId=${connId.value} self=${selfId.value} " +
                     "dialled=${dialled?.id} resolved=${dialled?.identityResolved} settled-as-self=$settledAsSelf " +
                     "→ dropped (dialed own endpoint)"
             }
+            return ResolveAction.Disconnect(connId)
+        }
+        // A peer let go for a stall is back before its back-off is over (#4368). It is not published, and its
+        // endpoint counts as settled until then, so that our own redial waits too.
+        if (stalls[remoteId]?.refusing == true) {
+            cs.endpoint?.let { learnEndpointLocked(connId, remoteId, it) }
+            forgetConnLocked(connId, wakes, reached = remoteId)
+            log.info { "nw.seam.stall.refused connId=${connId.value} self=${selfId.value} peer=${remoteId.value} → dropped: its back-off is not over" }
             return ResolveAction.Disconnect(connId)
         }
         cs.resolvedPeerId = remoteId
@@ -1218,6 +1382,7 @@ internal class NwSeam(
             val swappedAtMillis = nowMillis()
             val visibleForMillis = swappedAtMillis - existing.publishedAtMillis
             registry[remoteId] = Winner(connId, cs, canonical, swappedAtMillis) // new winner; peer stays present
+            displaced.outbox.moveTo(cs.outbox, wakes)
             // The FOURTH wake site, and the one it is easiest to miss: this rebinds an EXISTING peer onto
             // a fresh ConnState whose `silenceReported` is false, so `watchdogPendingLocked` flips false →
             // true without going through [addRemotePeer] (the peer was already present) or the
@@ -1230,7 +1395,6 @@ internal class NwSeam(
             // its inbound frames stay attributed to this peer, and both obligations move to drain-end.
             draining[existing.connId] = Drain(
                 peer = remoteId,
-                order = displaced.order,
                 arm = DrainArm.Replace,
                 winner = connId,
                 loserDialled = displaced.endpoint?.id ?: INBOUND_LINK,
@@ -1243,7 +1407,7 @@ internal class NwSeam(
                     "winner=${connId.value}(nonce=$canonical, dialled=${cs.endpoint?.id ?: INBOUND_LINK}) " +
                     "loser=${existing.connId.value}(nonce=${existing.canonicalNonce}) → drain loser"
             }
-            ResolveAction.Drain(existing.connId, remoteId, displaced.order)
+            ResolveAction.Drain(existing.connId, remoteId, displaced)
         } else {
             // The KEEP arm drains too (#2425). It looks like the harmless half — the peer was never
             // published on this link locally, so there is no local window — but both ends dedup onto the
@@ -1252,7 +1416,6 @@ internal class NwSeam(
             // to hand over.
             draining[connId] = Drain(
                 peer = remoteId,
-                order = cs.order,
                 arm = DrainArm.Keep,
                 winner = existing.connId,
                 loserDialled = cs.endpoint?.id ?: INBOUND_LINK,
@@ -1268,7 +1431,7 @@ internal class NwSeam(
                     "dialled=${existing.cs.endpoint?.id ?: INBOUND_LINK}) " +
                     "loser=${connId.value}(nonce=$canonical) → drain loser"
             }
-            ResolveAction.Drain(connId, remoteId, cs.order)
+            ResolveAction.Drain(connId, remoteId, cs)
         }
     }
 
@@ -1347,18 +1510,18 @@ internal class NwSeam(
      *  2. **arm [drainBound]**, the zombie-link backstop — attached to the [Drain] under [lock] so a drain
      *     that already ended (a close that raced this) cannot leave a stray timer behind;
      *  3. **retire the link**, so exactly one [NwFrameType.Goodbye] is written, the last thing this seam ever
-     *     puts on it: here, or by the last send that chose this link before it was displaced (#4369). It
+     *     puts on it: by the link's writer, once it has finished the frame it is on, if any (#4369). It
      *     is FIFO behind every window frame, which is what makes it a sound end-of-tail marker one layer
      *     above a transport that (#2467) will not give us a FIN at all.
      *
-     * This runs on the demux loop, so it never waits for that send.
+     * This runs on the demux loop, so it never waits for that write: the link's writer says the goodbye.
      */
     private suspend fun startDrain(action: ResolveAction.Drain) {
-        val (connId, peer, order) = action
+        val (connId, peer, link) = action
         // No tail to wait for if the remote retired this link first: its goodbye has been read already (#4369).
-        if (!order.theirTailIsIn) armOrderingHold(peer, draining = connId)
+        if (!link.order.theirTailIsIn) armOrderingHold(peer, draining = connId)
         val bound = scope.launch(start = CoroutineStart.LAZY) {
-            delay(drainBound)
+            awaitDrainBound(link)
             endDrain(connId, DrainOutcome.Bound)
         }
         val drain = lock.withLock { draining[connId]?.also { it.boundJob = bound } }
@@ -1378,43 +1541,17 @@ internal class NwSeam(
             return
         }
         bound.start()
-        if (drain.order.retire()) sayGoodbye(connId, drain)
+        if (link.order.retire()) goodbyeIsDue(link)
     }
 
     /**
-     * Write our goodbye on [connId], a link nothing will be sent on again, and close the link if the far end's
-     * goodbye crossed it. Runs OUTSIDE [lock], for the one caller [NwLinkOrder] gave the goodbye to.
-     *
-     * A goodbye the transport refuses outright means the link is already gone, so the drain ends
-     * immediately rather than waiting out a bound on a link that can never deliver anything.
+     * Return once nothing has moved on [link], in either direction, for [drainBound]. While our own writer is at
+     * work the link is the stall timer's to judge ([stallBound]), as it is for any other link, and this waits.
      */
-    private suspend fun sayGoodbye(connId: NwConnectionId, drain: Drain) {
-        val sent = runCatchingCancellable {
-            api.send(connId, encodeFrame(NwWire.encodeGoodbye(), maxFrameBytes))
-        }
-        if (sent.isFailure) {
-            log.info {
-                "nw.seam.drain.goodbye-refused connId=${connId.value} self=${selfId.value} peer=${drain.peer.value} " +
-                    ": ${sent.exceptionOrNull()} → ending the drain now (#2425)"
-            }
-            endDrain(connId, DrainOutcome.LinkLoss)
-            return
-        }
-        if (drain.order.goodbyeWritten()) endDrain(connId, DrainOutcome.Goodbye)
-    }
-
-    /**
-     * The last send on a retired link has finished, so the goodbye is due (#4369). On [scope] rather than in
-     * the caller, which is an app's `sendTo` or `broadcast`: ending the drain can wait for room on
-     * [deliveryStage], which only the app's reading makes, and the caller may have been cancelled.
-     * `UNDISPATCHED`, so that the goodbye is offered to the transport at once. If [NwApi.send] suspends on it,
-     * the caller goes on without waiting.
-     *
-     * Nothing to do if the drain is over: [drainBound] expired, or the link was lost, or this seam closed.
-     */
-    private fun lastSendFinished(connId: NwConnectionId) {
-        val drain = lock.withLock { draining[connId] } ?: return
-        scope.launch(start = CoroutineStart.UNDISPATCHED) { sayGoodbye(connId, drain) }
+    private suspend fun awaitDrainBound(link: ConnState) {
+        do {
+            val moved = withTimeoutOrNull(drainBound) { link.moved.receive() }
+        } while (moved != null || lock.withLock { link.outbox.isWriting })
     }
 
     /**
@@ -1454,11 +1591,10 @@ internal class NwSeam(
      */
     private suspend fun endDrain(connId: NwConnectionId, outcome: DrainOutcome) {
         var graceJob: Job? = null
-        val ended = lock.withLock {
-            val taken = takeDrainLocked(connId, outcome) ?: return@withLock null
+        val ended = lockedThenWake { wakes ->
+            val taken = takeDrainLocked(connId, outcome) ?: return@lockedThenWake null
             graceJob = graceJobs.remove(connId) // any pending path-loss timer on the drained link is moot
-            conns.remove(connId)
-            tombstoneLocked(connId, reached = taken.drain.peer) // #1528, relocated: late bytes on the drained link must not resurrect it
+            forgetConnLocked(connId, wakes, reached = taken.drain.peer)
             auditRegistryLocked("drain-end")
             taken
         } ?: return
@@ -1668,7 +1804,7 @@ internal class NwSeam(
     private fun refreshSettledLocked() {
         val next = buildSet {
             addAll(selfEndpointIds)
-            for (peer in registry.keys) peerEndpoint[peer]?.let { add(it) }
+            for (peer in registry.keys + refusedLocked()) peerEndpoint[peer]?.let { add(it) }
         }
         val previous = _settledEndpoints.value
         if (next == previous) return
@@ -1681,6 +1817,9 @@ internal class NwSeam(
         }
     }
 
+    /** Peers being kept out after a stall. **Called under [lock].** */
+    private fun refusedLocked(): Set<PeerId> = stalls.filterValues { it.refusing }.keys
+
     /**
      * Why [endpointId] is in [settledEndpoints] — `self` (a dial that resolved to this peer, so it is our
      * own advertisement) or `peer=<id>` (the endpoint a connected peer was reached on). The distinction is
@@ -1690,7 +1829,8 @@ internal class NwSeam(
      */
     private fun settledProvenanceLocked(endpointId: String): String = when {
         endpointId in selfEndpointIds -> "self"
-        else -> registry.keys.firstOrNull { peerEndpoint[it] == endpointId }?.let { "peer=${it.value}" } ?: "?"
+        else -> registry.keys.firstOrNull { peerEndpoint[it] == endpointId }?.let { "peer=${it.value}" }
+            ?: refusedLocked().firstOrNull { peerEndpoint[it] == endpointId }?.let { "stalled=${it.value}" } ?: "?"
     }
 
     /**
@@ -1725,7 +1865,7 @@ internal class NwSeam(
             var verdict = "no-op"
             var graceJob: Job? = null
             var endedDrain: EndedDrain? = null
-            lock.withLock {
+            lockedThenWake { wakes ->
                 // `run` so every early exit still falls through to the #2420 audit below: this block
                 // removes from `conns` on EVERY arm, including the two that deliberately do not evict, so
                 // it is the site where a registry entry could be orphaned.
@@ -1736,8 +1876,7 @@ internal class NwSeam(
                     // left behind would hold the peer's ordering hold open for the whole bound with nothing
                     // left that could ever release it.
                     endedDrain = takeDrainLocked(event.connectionId, DrainOutcome.LinkLoss)
-                    val cs = conns.remove(event.connectionId)
-                    tombstoneLocked(event.connectionId, reached = cs?.resolvedPeerId) // #1528: a closed conn is dead — drop any late/buffered bytes on it
+                    val cs = forgetConnLocked(event.connectionId, wakes)
                     if (cs == null) { verdict = "unknown-conn"; return@run }
                     val peer = cs.resolvedPeerId
                     if (peer == null) { verdict = "unresolved-conn (no peer to evict)"; return@run }
@@ -2236,7 +2375,6 @@ internal class NwSeam(
         val winner = registry[peer] ?: return@withLock null
         draining[winner.connId] = Drain(
             peer = peer,
-            order = winner.cs.order,
             arm = DrainArm.Replace,
             winner = winner.connId,
             loserDialled = INBOUND_LINK,
@@ -2350,50 +2488,17 @@ internal class NwSeam(
             log.debug { "nw.seam.broadcast.over-budget self=${selfId.value} payload=${payload.size}B budget=${maxPayloadBytes}B → dropped (best-effort)" }
             return
         }
-        val frame = encodeFrame(NwWire.encodeData(payload), maxFrameBytes)
-        // Each peer's link is chosen as its turn comes, not all of them up front: a send holds back its
-        // link's goodbye, and one still queued behind another link's write would hold it back for nothing (#4369).
-        for (peer in lock.withLock { registry.keys.toList() }) {
-            val route = lock.withLock { routeLocked(peer) } ?: continue
-            sendOn(route, frame) {
-                log.info { "nw.seam.broadcast.send-failed connId=${route.connId.value} self=${selfId.value}: ${it.message} → removeByConn" }
-            }
-        }
+        val frame = NwOutbox.Work.Frame(encodeFrame(NwWire.encodeData(payload), maxFrameBytes))
+        // Every queue is offered the frame before any is waited for, so a peer with no room holds up only the
+        // next broadcast, and only for as long as its link is moving or [stallBound] allows.
+        awaitRoom(lockedThenWake { wakes -> registry.values.mapNotNull { it.cs.outbox.offer(frame, wakes) } })
     }
 
-    /**
-     * Choose the link to [peer] and count a send on it, or `null` if there is none. **Called under [lock]**,
-     * and followed by exactly one [sendOn].
-     *
-     * Choosing and counting are ONE critical section because the bytes loop can run [resolveIdentity]'s
-     * dedup-REPLACE arm the moment this lock is released. Then `frames-written-to-published-link` already
-     * includes this frame (#2420), and the displaced link's goodbye already waits for it (#4369).
-     *
-     * [registry] names WINNERS only: a draining loser is in [conns] but never here, so it can never be chosen
-     * (#2425). [auditRegistryLocked] asserts that rather than leaving it to this comment.
-     */
-    private fun routeLocked(peer: PeerId): Winner? = registry[peer]?.also {
-        it.cs.order.beginSend()
-        it.cs.outboundFrames += 1
-    }
-
-    /**
-     * Hand [frame] to the transport on [route], and settle what the link is owed. If the link was displaced
-     * after [routeLocked] chose it, the frame still goes out ahead of its goodbye, so it is delivered. The one
-     * exception is a send that takes longer than [drainBound], whose link is closed under it.
-     *
-     * A refused frame costs the link, which is evicted before this returns. Releasing the peer's ordering hold
-     * can wait for the app to read, so that part does not run in the app's own call (see [lastSendFinished]).
-     */
-    private suspend fun sendOn(route: Winner, frame: ByteArray, onRefused: (Throwable) -> Unit) {
-        route.cs.order.send(onGoodbyeDue = { lastSendFinished(route.connId) }) {
-            runCatchingCancellable { api.send(route.connId, frame) }.onFailure { refusal ->
-                onRefused(refusal)
-                evictConn(route.connId)?.let { ended ->
-                    scope.launch(start = CoroutineStart.UNDISPATCHED) { settleDrain(ended) }
-                }
-            }
-        }
+    /** Wait until each of [waiters] has its frame queued. `false` if a link went first. A cancelled caller waits no more. */
+    private suspend fun awaitRoom(waiters: List<NwOutbox.Waiter>): Boolean = try {
+        waiters.map { it.admitted.await() }.all { it }
+    } finally {
+        lockedThenWake { wakes -> waiters.forEach { NwOutbox.withdraw(it, wakes) } }
     }
 
     override suspend fun sendTo(peer: PeerId, payload: ByteArray) {
@@ -2407,10 +2512,32 @@ internal class NwSeam(
         oversizeOrNull(payload)?.let { oversize ->
             throw if (lock.withLock { peer in registry }) oversize else PeerNotConnected(peer)
         }
-        val frame = encodeFrame(NwWire.encodeData(payload), maxFrameBytes)
-        val route = lock.withLock { routeLocked(peer) } ?: throw PeerNotConnected(peer)
-        sendOn(route, frame) {
-            log.info { "nw.seam.sendTo.send-failed peer=${peer.value} connId=${route.connId.value} self=${selfId.value}: ${it.message} → removeByConn" }
+        val frame = NwOutbox.Work.Frame(encodeFrame(NwWire.encodeData(payload), maxFrameBytes))
+        // Choosing the link and queueing on it are ONE step, so the dedup cannot replace the link in between and
+        // leave the frame behind on the loser (#2425).
+        val waiter = lockedThenWake { wakes ->
+            val link = registry[peer] ?: throw PeerNotConnected(peer)
+            link.cs.outbox.offer(frame, wakes)
+        }
+        if (!awaitRoom(listOfNotNull(waiter))) {
+            check(!closed.value) { closedMessage }
+            throw PeerNotConnected(peer)
+        }
+    }
+
+    /**
+     * Waits until each peer's writer has handed over everything queued for it before this call, and then still
+     * answers [FlushOutcome.Unsupported]. The transport has taken the frames, but [NwApi] does not say whether a
+     * disconnect throws away what it has taken, so this never claims [FlushOutcome.Drained]. The wait is worth
+     * having all the same: a [close] straight after a send loses whatever is still queued here (#4368).
+     */
+    override suspend fun flush(timeout: Duration): FlushOutcome = flushWithin(timeout) {
+        val barriers = lockedThenWake { wakes -> registry.values.map { it.cs.outbox.barrier(wakes) } }
+        val passed = barriers.map { it.reached.await() }.all { it }
+        when {
+            closed.value -> FlushOutcome.Failed(IllegalStateException(closedMessage))
+            !passed -> FlushOutcome.Failed(IllegalStateException("a link was lost with frames still queued for it"))
+            else -> FlushOutcome.Unsupported
         }
     }
 
@@ -2434,7 +2561,7 @@ internal class NwSeam(
         var verdict = "no-op"
         var graceJob: Job? = null
         var endedDrain: EndedDrain? = null
-        lock.withLock {
+        lockedThenWake { wakes ->
             // `run` for the same reason as [connectionClosedLoop]'s: every arm removes from `conns`, so
             // every arm must reach the #2420 audit.
             run {
@@ -2444,8 +2571,7 @@ internal class NwSeam(
                 // mandatory: a grace timer armed on a now-draining connection must END the drain, not
                 // orphan it.
                 endedDrain = takeDrainLocked(connId, DrainOutcome.LinkLoss)
-                val cs = conns.remove(connId)
-                tombstoneLocked(connId, reached = cs?.resolvedPeerId) // #1528: this conn is being torn — drop any late/buffered bytes on it
+                val cs = forgetConnLocked(connId, wakes)
                 if (cs == null) { verdict = "unknown-conn"; return@run }
                 val peer = cs.resolvedPeerId
                 if (peer == null) { verdict = "unresolved-conn"; return@run }
@@ -2509,7 +2635,7 @@ internal class NwSeam(
      * lets none of them skip the calls that follow.
      */
     private suspend fun releaseTransport() {
-        val targets = lock.withLock {
+        val targets = lockedThenWake { wakes ->
             // Every link, not only the winners in `registry`. A draining loser is a live socket this seam owns,
             // and so is a link whose hello has not arrived, which only `conns` names: the far end has our hello
             // and would list us for as long as it stayed open (#4367). The losers' bound jobs die with [scope] in
@@ -2518,8 +2644,8 @@ internal class NwSeam(
             val snapshot = registry.values.map { it.connId }.toSet() + draining.keys + conns.keys
             registry.clear()
             draining.clear()
-            conns.forEach { (connId, cs) -> tombstoneLocked(connId, reached = cs.resolvedPeerId) } // #1528: every cleared conn is dead — no resurrection on a late frame
-            conns.clear()
+            conns.keys.toList().forEach { forgetConnLocked(it, wakes) } // also lets go every sender waiting for room
+            stalls.clear()
             graceJobs.clear() // scope cancellation (in latchTorn) stops the jobs; just drop the refs
             peerEndpoint.clear()
             selfEndpointIds.clear()
@@ -2642,6 +2768,8 @@ internal class NwSeam(
         require(maxFrameBytes > NwWire.TYPE_BYTES) {
             "maxFrameBytes=$maxFrameBytes leaves no room for the ${NwWire.TYPE_BYTES}-byte frame type"
         }
+        require(maxQueuedBytes > 0) { "maxQueuedBytes must be positive: $maxQueuedBytes" }
+        require(stallBound > Duration.ZERO) { "stallBound must be positive: $stallBound" }
         scope.launch(start = CoroutineStart.UNDISPATCHED) { connectionOpenedLoop() }
         bytesReceivedLoop()
         scope.launch(start = CoroutineStart.UNDISPATCHED) { connectionClosedLoop() }
@@ -2667,6 +2795,25 @@ internal class NwSeam(
 
         /** Default grace given a path-lost (`ready → waiting`) connection to recover before the seam tears it (#1478). */
         val DEFAULT_WOVEN_PATH_GRACE: Duration = 10.seconds
+
+        /** Default limit on what may wait for one peer (#4368). A starting value to tune, not a derived one. */
+        const val DEFAULT_MAX_QUEUED_BYTES: Int = 4 * 1024 * 1024
+
+        /**
+         * Default time a link may take none of what it is offered before its peer counts as stalled (#4368). A
+         * starting value to tune, not a derived one. With [MAX_WRITE_BYTES] it makes about 6.5 KB/s the slowest
+         * link that is kept.
+         */
+        val DEFAULT_STALL_BOUND: Duration = 10.seconds
+
+        /**
+         * The longest a peer that keeps stalling is refused for, and how long it must then go without a stall to
+         * start again from [stallBound] (#4368).
+         */
+        val MAX_STALL_BACK_OFF: Duration = 2.minutes
+
+        /** The most a writer hands the transport at once, so that a large frame shows progress as it goes (#4368). */
+        const val MAX_WRITE_BYTES: Int = 64 * 1024
 
         /**
          * Default zombie-link backstop for the displacement drain (#2425).
