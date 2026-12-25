@@ -26,8 +26,8 @@ internal class Wakeups {
  * there is no room. Nothing is dropped while the link is up: when another link replaces this one, [moveTo]
  * hands over everything the writer has not started on.
  *
- * **Every member but [awaitWork] and [Waiter.admitted] is guarded by `NwSeam`'s lock**, the same one that says which link a
- * peer is on. So choosing a link and queueing on it are one step, and so are replacing a link and moving its queue.
+ * **Every member but [awaitWork] and [Waiter.admitted] is guarded by `NwSeam`'s lock**, the same one that says which
+ * link a peer is on. So choosing a link and queueing on it are one step, and so are replacing a link and moving its queue.
  * There is no second lock to order against it. Nothing here suspends under it, and whoever must be woken goes into
  * the caller's [Wakeups].
  */

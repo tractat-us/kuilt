@@ -121,11 +121,24 @@ private val seamMonotonicMillis: () -> Long = kotlin.time.TimeSource.Monotonic.m
  *     NEVER on a key's absence.
  *
  * ## Hello first, goodbye last (#4369)
- * Several coroutines write on one link: collectors 1 and 2, and every caller of [broadcast]/[sendTo]. Each
- * [ConnState] holds an [NwLinkOrder], and every write goes through it. A link is published only once our
- * hello is on it, so no data can overtake the hello. A send is counted on the link in the critical section
- * that chose it, so a link retired meanwhile gets its goodbye from the last of those sends, behind the data.
- * An app's send never makes a collector wait, and never waits for one.
+ * One coroutine writes on each link, its writer ([writeLoop]), and it asks the link's [NwLinkOrder] for its turn.
+ * Whichever of collectors 1 and 2 reaches the link first starts it, and the hello is its first write. A link is
+ * published only once our hello is on it, so no data can overtake the hello. A frame is counted on the link in the
+ * critical section that takes it from the queue, so a link retired meanwhile gets its goodbye behind that frame.
+ * A collector waits for no write but the hello, and for that no longer than [stallBound].
+ *
+ * ## A queue for each link, and a peer that stops reading (#4368)
+ * [broadcast] and [sendTo] put a frame on the queue of each peer's link, an [NwOutbox], and the writer hands it to
+ * [NwApi.send], at most [MAX_WRITE_BYTES] at a time. A sender waits only while a queue has no room. So one peer
+ * that does not read holds up nobody's queue but its own.
+ *
+ *  - **A link that takes nothing for [stallBound] is let go** ([letGoStalled]): disconnected, then evicted. What is
+ *    timed is one hand-over, never the depth of the queue, so a slow link that moves is kept.
+ *  - **Its peer is then refused for a while** ([refuseLocked]), or it would be back within a redial, to stall again.
+ *  - **When the dedup replaces a link, its queue goes to the front of the winner's** ([NwOutbox.moveTo]). Only the
+ *    frame its writer has started on stays, and the winner writes nothing until that is out or the link is gone.
+ *
+ * The design, its limits and what was rejected are in `docs/architecture/nw-send.md`.
  *
  * ## Duplicate-dial dedup (canonical-nonce rule, direction-free)
  * A full mesh double-dials each pair, producing two connections to the same peer. Each [ConnState]
@@ -153,9 +166,8 @@ private val seamMonotonicMillis: () -> Long = kotlin.time.TimeSource.Monotonic.m
  *    its peer — the #1528 misparse hazard does not apply, because we know whose it is;
  *  - it is **never selected for a send**: [broadcast]/[sendTo] route through [registry], which names the
  *    winner, and [auditRegistryLocked] reports a [registry] entry that ever names a draining connId;
- *  - it is sent exactly **one [NwFrameType.Goodbye]**, outside [lock], as the last thing written to it. A
- *    send that chose this link before it was displaced and has not finished writes the goodbye instead of
- *    the demux loop (#4369);
+ *  - it is sent exactly **one [NwFrameType.Goodbye]**, outside [lock], as the last thing written to it: its writer
+ *    says it once the frame it is on is out (#4369);
  *  - it terminates when both ends have said goodbye | a terminal close/receive error | the injected
  *    [drainBound], and only THEN is it disconnected, removed from [conns] and tombstoned. The end that said
  *    goodbye first disconnects, on reading the other's, and the other's drain ends on that close (#4369).
@@ -179,7 +191,8 @@ private val seamMonotonicMillis: () -> Long = kotlin.time.TimeSource.Monotonic.m
  * per-peer hold ([orderingHolds]) is armed at the dedup and released once every draining link to that peer
  * has had its tail: the remote's `GOODBYE`, or the end of the drain if none comes. While it is armed, a frame
  * is buffered if a link the peer wrote on earlier is still to have its tail. So the WINNER's frames wait for every
- * DRAINING link, and with two of those the newer one's wait for the older (#4368). Our own unfinished send keeps the link open, never the hold (#4369).
+ * DRAINING link, and with two of those the newer one's wait for the older (#4368). Our own unfinished send keeps
+ * the link open, never the hold (#4369).
  *
  * **The hold buffers and continues; it can never suspend the demux loop.** Both links' bytes arrive
  * through the single [bytesReceivedLoop], so a hold that suspended that loop on a winner frame could
@@ -195,9 +208,9 @@ private val seamMonotonicMillis: () -> Long = kotlin.time.TimeSource.Monotonic.m
  * ## Thread-safety
  * The [registry] and [conns] maps are shared across the four lifecycle collectors (each `collect` is
  * internally sequential, but they run concurrently) and the caller-driven [broadcast]/[sendTo].
- * All map access is guarded by one [reentrantLock] (atomicfu). **No `suspend`/`api.*` call ever
- * runs under the lock** — targets are snapshotted under the lock, then sent/disconnected/delivered
- * outside it. Correct under a multi-threaded dispatcher; no single-thread-confinement crutch.
+ * All map access, and every [NwOutbox], is guarded by one [reentrantLock] (atomicfu). **No `suspend`/`api.*`
+ * call ever runs under the lock** — what to write, disconnect or deliver is decided under it, and done outside it,
+ * and so is every wake-up ([Wakeups]). The only other lock, [stageMutex], is never held together with it. Correct under a multi-threaded dispatcher; no single-thread-confinement crutch.
  *
  * ## Peer loss is recoverable — re-form, don't tear (#1513)
  * A dropped remote (a clean [NwApi.connectionClosed], a send-failure eviction, or a #1478 grace-timer
@@ -259,7 +272,8 @@ private val seamMonotonicMillis: () -> Long = kotlin.time.TimeSource.Monotonic.m
  * @param drainBound how long a deduplicated loser is drained before the seam gives up on the remote's
  *   `GOODBYE` and disconnects it anyway (#2425). A **zombie-link backstop**, never the mechanism: on
  *   a healthy link the remote's frames are released by its goodbye, milliseconds after the swap, with no
- *   timer involved. It also disposes of the link where a binding is slow to report the remote's close (#4363).
+ *   timer involved. It times only the wait for a goodbye. A frame in progress, either way, is moving or not by
+ *   [stallBound]'s measure ([awaitDrainBound]). It also disposes of the link where a binding is slow to report the remote's close (#4363).
  *   Production default [DEFAULT_DRAIN_BOUND]; tests inject a small value and drive it with `advanceTimeBy`.
  *   Injected via [scope]'s (test) dispatcher, so it advances under virtual time.
  * @param orderingHoldCapacity how many winner-link frames the per-peer ordering hold will buffer for a
@@ -278,6 +292,11 @@ private val seamMonotonicMillis: () -> Long = kotlin.time.TimeSource.Monotonic.m
  *   frame's leading type byte is spent out of the caller's budget rather than added to the wire.
  *   Production default [DEFAULT_MAX_FRAME_SIZE] (16 MiB); tests inject a small value so an over-budget
  *   payload costs bytes rather than megabytes.
+ * @param maxQueuedBytes how much may wait on one link before a sender waits for room (#4368). A frame larger than
+ *   this goes onto an empty queue only, alone. Production default [DEFAULT_MAX_QUEUED_BYTES].
+ * @param stallBound how long a link may take nothing it is offered before it is let go, and how long its peer is
+ *   first refused for (#4368). Production default [DEFAULT_STALL_BOUND]. Runs on [scope]'s dispatcher, so it
+ *   advances under virtual time.
  */
 internal class NwSeam(
     override val selfId: PeerId,

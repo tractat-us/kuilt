@@ -512,7 +512,7 @@ public suspend fun perMemberFramesSample(room: Room, member: PeerId, onFrame: su
 - `LinkSeam` over `framed()`, which is what `TcpLoom` weaves.
 - `InMemoryLoom`.
 
-Everything else answers `Unsupported` straight away, including a room on `RoomHubSeam`, `MeshSeam` or `NwSeam`.
+Everything else answers `Unsupported`, including a room on `RoomHubSeam`, `MeshSeam` or `NwSeam`. Most do so straight away. `NwSeam` first waits until the transport has taken what the seam had queued, so call it before you leave anyway: a close throws that queue away.
 
 <!-- verbatim from kuilt-session/src/commonSamples/kotlin/us/tractat/kuilt/session/AgentCookbookSamples.kt#flushThenLeaveSample -->
 ```kotlin

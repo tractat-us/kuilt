@@ -372,8 +372,8 @@ public interface Seam {
      * The call for "send, then close": without it a frame still queued on this device is lost to the
      * close, and a `delay` only guesses at how long the queue takes.
      *
-     * **Most seams answer [FlushOutcome.Unsupported] at once today**, `RoomHubSeam`, `MeshSeam` and
-     * `NwSeam` among them. On those, deleting a working `delay` just loses the frame sooner, so keep it or
+     * **Most seams answer [FlushOutcome.Unsupported] today**, `RoomHubSeam`, `MeshSeam` and `NwSeam` among
+     * them. `NwSeam` first waits until its transport has taken what it had queued. On all of them, deleting a working `delay` just loses the frame sooner, so keep it or
      * an acknowledgement until your fabric answers. What confirms a drain, a list that only grows:
      * `LinkSeam` over a WebSocket except an OkHttp client, `LinkSeam` over `framed()` (so TCP), and
      * `InMemoryLoom`.
