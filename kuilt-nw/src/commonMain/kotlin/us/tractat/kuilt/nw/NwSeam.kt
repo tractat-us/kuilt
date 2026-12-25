@@ -367,12 +367,6 @@ internal class NwSeam(
         var endpoint: NwEndpoint? = null
 
         /**
-         * The peers evicted since this connection was opened, and before it said whose it is. If it turns out to be
-         * one of theirs it is refused ([resolveIdentity]). Guarded by [lock], and unused once [resolvedPeerId] is set.
-         */
-        val evictedMeanwhile: MutableSet<PeerId> = mutableSetOf()
-
-        /**
          * How many DATA frames have arrived on this connection since it resolved (#2420). Counted under
          * [lock] on the [FrameOutcome.Data] arm, so it is the count of frames actually attributed to a
          * peer — the identity handshake is deliberately not counted, because "the `NwHello` arrived" is
@@ -421,6 +415,13 @@ internal class NwSeam(
      * to put in their place. Only the last [MAX_LOST_LINKS], since most peers never have a hold. Guarded by [lock].
      */
     private val lostLinks = mutableMapOf<PeerId, List<NwConnectionId>>()
+
+    /**
+     * The links that were already open when each peer was last evicted. One that turns out to be that peer's is
+     * refused ([resolveIdentity]). It takes in the links that only the binding knows of so far: their opened event and
+     * their bytes come on flows of their own, so the seam may read of the loss first (#4492). Guarded by [lock].
+     */
+    private val openWhenLost = mutableMapOf<PeerId, Set<NwConnectionId>>()
 
     /** Resolved remote identity → the live connection carrying it (+ its canonical link nonce). */
     private val registry = mutableMapOf<PeerId, Winner>()
@@ -691,19 +692,19 @@ internal class NwSeam(
         val size: Int get() = frames.size
 
         /**
-         * [link] has been replaced, and its tail is still to come if [awaitTail]. [wasLive] says that it was our live
-         * link, and [lost] names the live links that have gone since the last call, oldest first.
+         * [link] has been replaced, and its tail is still to come if [awaitTail]. [lost] names the live links
+         * that have gone since the last call, oldest first.
          *
-         * The live link comes after every link already here, whatever their nonces: its frames were waiting for those
-         * until now, and they go on waiting. For a link that was never live, only its nonce says where it belongs. A
-         * peer moves only to a link with a smaller one, so it wrote on this link before any with a smaller nonce.
+         * Its nonce says where it belongs. A peer moves only to a link with a smaller one, so it wrote on this link
+         * before any with a smaller nonce. A link that was live until now so comes last, and its frames, which were
+         * waiting for every link already here, go on waiting.
          *
          * A lost link, and all before it, are older than any link still to come, because one opened before the peer
-         * was dropped is refused ([ConnState.evictedMeanwhile]). So it goes in too, even if it brought nothing.
+         * was dropped is refused ([openWhenLost]). So it goes in too, even if it brought nothing.
          */
-        fun replace(link: NwConnectionId, nonce: String, wasLive: Boolean, lost: List<NwConnectionId>, awaitTail: Boolean) {
+        fun replace(link: NwConnectionId, nonce: String, lost: List<NwConnectionId>, awaitTail: Boolean) {
             lost.forEach { replaced += ReplacedLink(it, nonce = null) }
-            val place = if (wasLive) replaced.size else replaced.indexOfLast { it.nonce == null || it.nonce > nonce } + 1
+            val place = replaced.indexOfLast { it.nonce == null || it.nonce > nonce } + 1
             replaced.add(place, ReplacedLink(link, nonce))
             if (awaitTail) awaiting += link
         }
@@ -1254,13 +1255,12 @@ internal class NwSeam(
 
         /**
          * [connId] lost the dedup and is now DRAINING toward [peer] (#2425): send its `GOODBYE`, arm its bound.
-         * [wasLive] and [lost] are for [OrderingHold.replace].
+         * [lost] is for [OrderingHold.replace].
          */
         data class Drain(
             val connId: NwConnectionId,
             val peer: PeerId,
             val link: ConnState,
-            val wasLive: Boolean,
             val lost: List<NwConnectionId>,
         ) : ResolveAction
     }
@@ -1584,7 +1584,7 @@ internal class NwSeam(
         // still be waiting for its tail with frames of ours in hand, which are older than any we would now put on it.
         // So the peer is met on a new link. Nothing settles its endpoint here, and the disconnect tells the far end if
         // it lives on this link, so whichever of us can dial goes on dialling.
-        if (remoteId in cs.evictedMeanwhile) {
+        if (connId in openWhenLost[remoteId].orEmpty()) {
             cs.endpoint?.let { learnEndpointLocked(connId, remoteId, it) }
             forgetConnLocked(connId, wakes, reached = remoteId)
             log.info { "nw.seam.stale.refused connId=${connId.value} self=${selfId.value} peer=${remoteId.value} → dropped: opened before the peer was last evicted" }
@@ -1668,7 +1668,7 @@ internal class NwSeam(
                     "winner=${connId.value}(nonce=$canonical, dialled=${cs.endpoint?.id ?: INBOUND_LINK}) " +
                     "loser=${existing.connId.value}(nonce=${existing.canonicalNonce}) → drain loser"
             }
-            ResolveAction.Drain(existing.connId, remoteId, displaced, wasLive = true, lostLinks.remove(remoteId).orEmpty())
+            ResolveAction.Drain(existing.connId, remoteId, displaced, lostLinks.remove(remoteId).orEmpty())
         } else {
             // The KEEP arm drains too (#2425). It looks like the harmless half — the peer was never
             // published on this link locally, so there is no local window — but both ends dedup onto the
@@ -1692,7 +1692,7 @@ internal class NwSeam(
                     "dialled=${existing.cs.endpoint?.id ?: INBOUND_LINK}) " +
                     "loser=${connId.value}(nonce=$canonical) → drain loser"
             }
-            ResolveAction.Drain(connId, remoteId, cs, wasLive = false, lostLinks.remove(remoteId).orEmpty())
+            ResolveAction.Drain(connId, remoteId, cs, lostLinks.remove(remoteId).orEmpty())
         }
     }
 
@@ -1932,11 +1932,11 @@ internal class NwSeam(
      * (#4369). A hold that is armed still has to know the link, whose own frames may be in it.
      */
     private suspend fun armOrderingHold(action: ResolveAction.Drain) {
-        val (connId, peer, link, wasLive, lost) = action
+        val (connId, peer, link, lost) = action
         val awaitTail = !link.order.theirTailIsIn
         stageMutex.withMutex {
             val hold = if (awaitTail) orderingHolds.getOrPut(peer) { OrderingHold() } else orderingHolds[peer]
-            hold?.replace(connId, link.canonicalNonce, wasLive, lost, awaitTail)
+            hold?.replace(connId, link.canonicalNonce, lost, awaitTail)
         }
     }
 
@@ -2128,7 +2128,7 @@ internal class NwSeam(
      */
     private fun evictPeerLocked(peer: PeerId) {
         registry.remove(peer)?.let { live -> lostLinks[peer] = (lostLinks[peer].orEmpty() + live.connId).takeLast(MAX_LOST_LINKS) }
-        conns.values.forEach { if (it.resolvedPeerId == null) it.evictedMeanwhile += peer }
+        openWhenLost[peer] = conns.filterValues { it.resolvedPeerId == null }.keys + api.connectionStates.value.keys
         // The re-form is the same write: a roster with no remote left IS a Weaving one (#4395).
         publishLiveLocked { it - peer }
         refreshSettledLocked()
@@ -2930,6 +2930,7 @@ internal class NwSeam(
             val snapshot = registry.values.map { it.connId }.toSet() + draining.keys + conns.keys
             registry.clear()
             lostLinks.clear()
+            openWhenLost.clear()
             draining.clear()
             conns.keys.toList().forEach { forgetConnLocked(it, wakes) } // also lets go every sender waiting for room
             stalls.clear()

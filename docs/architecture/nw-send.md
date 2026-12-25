@@ -102,9 +102,10 @@ waiting for the links it was waiting for. A live link that is lost keeps its pla
 it, comes ahead of the links after it. Two orders are still wrong (see *What it does not promise*).
 
 **A link opened before we last evicted the peer is refused.** The far end may have retired it before that, and may
-still hold older frames until its tail comes. Anything new we sent on it would be delivered ahead of them. A
-refused link settles no endpoint, and the far end sees it close, so the loom dials again
-(`NwRefusedLinkRedialTest`).
+still hold older frames until its tail comes. Anything new we sent on it would be delivered ahead of them. That
+includes a link the seam has not heard of yet but the binding has (#4492): a peer that has gone would otherwise come
+back for a moment, when the hello it sent earlier is read. A refused link settles no endpoint, and the far end sees
+it close, so the loom dials again (`NwRefusedLinkRedialTest`).
 
 **Everything is under one lock.** Each queue is guarded by the lock that says which link a peer is on. So
 choosing a link and queueing on it are one step, and so are replacing a link and moving its queue. Nothing
