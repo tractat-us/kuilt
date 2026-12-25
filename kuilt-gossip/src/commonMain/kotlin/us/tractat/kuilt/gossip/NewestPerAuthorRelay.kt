@@ -191,7 +191,7 @@ private class LinkQueues {
             departed.retainAll { it in queues && it !in linked }
             departed += queues.keys - linked
             if (departed.size > MAX_DEPARTED_LINKS) {
-                val first = departed.first()
+                val first = departed.iterator().next()
                 departed -= first
                 queues -= first
             }

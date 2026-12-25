@@ -5,6 +5,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -379,6 +380,20 @@ class NewestPerAuthorRelayTest {
                 { assertEquals(listOf("7:50"), heard, "the app learns which counter to pass") },
                 { assertEquals(sent, afterStale, "a counter not above it is not sent") },
                 { assertEquals(sent + 3, rig.relayed().size, "and the next one is") },
+            )
+        }
+
+    @Test
+    fun aBroadcastThatIsCancelledGoesNoFurther() =
+        relayTest {
+            val rig = rig(onSend = { if (it == b) awaitCancellation() })
+            val broadcast = backgroundScope.launch { rig.seam.broadcast(entry(7, 1)) }
+            runCurrent()
+            broadcast.cancel()
+            runCurrent()
+            assertAll(
+                { assertTrue(broadcast.isCompleted) },
+                { assertEquals(listOf(a), rig.relayed().map { it.first }, "c came after b, and is not sent to") },
             )
         }
 
