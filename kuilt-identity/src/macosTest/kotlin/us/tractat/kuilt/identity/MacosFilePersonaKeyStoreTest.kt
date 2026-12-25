@@ -144,9 +144,10 @@ internal fun macosFilePersonaKeyFixture(): PersonaKeyStoreFixture {
  */
 class MacosFilePersonaKeyStoreTest {
     /**
-     * A key directory that can be listed and not searched (mode `400`) refuses every key file with the
-     * same `EACCES` one bad file gives. It is the directory's failure, so neither [PersonaKeyStore.personaKey]
-     * nor [PersonaDeviceKey.lastSigned] blames the record; one file's own mode still does.
+     * A key directory that cannot be searched (mode `400`) refuses every key file with the same `EACCES`
+     * one bad file gives. It is the directory's failure, so neither [PersonaKeyStore.personaKey]
+     * nor [PersonaDeviceKey.lastSigned] blames the record. Foundation will not list such a directory
+     * either, where the JVM still does, so [PersonaStore.open] would have failed at its listing.
      */
     @Test
     fun aDirectoryThatCannotBeSearchedIsTheStoresFailure(): TestResult = runTest(timeout = TEST_WEDGE_BACKSTOP) {
@@ -154,15 +155,14 @@ class MacosFilePersonaKeyStoreTest {
         val store = fileDeviceKeyStore(directory, {})
         val key = store.newPersonaKey()
         check(chmod(directory, S_IRUSR.convert()) == 0) { "rig: could not chmod $directory (errno=$errno)" }
-        var listed: List<PersonaKeyHandle>? = null
-        val list = thrownBy { listed = store.personaKeyHandles() }
+        val list = thrownBy { store.personaKeyHandles() }
         val read = thrownBy { store.personaKey(key.handle) }
         val head = thrownBy { key.lastSigned() }
         chmod(directory, OWNER_ALL)
         val back = store.personaKey(key.handle)?.id
 
         assertAll(
-            { assertEquals(listOf(key.handle), listed, "rig: the listing still works, so only the read can tell: $list") },
+            { assertIs<PersonaKeyStoreUnavailableException>(list, "personaKeyHandles: $list") },
             { assertIs<PersonaKeyStoreUnavailableException>(read, "personaKey: $read") },
             { assertIs<PersonaKeyStoreUnavailableException>(head, "lastSigned: $head") },
             { assertEquals(key.id, back, "the key is as it was") },
