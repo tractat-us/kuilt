@@ -29,10 +29,12 @@ The admission handshake and the device proof have their own ProVerif models, in
 signing recovery statements, in
 [the last section](#a-passkey-signing-recovery-statements-proverif).
 
-Three models here are not about personas, and all are TLA+. [`publish/`](publish/README.md) is how a
+Four models here are not about personas, and are TLA+. [`publish/`](publish/README.md) is how a
 replicator publishes its state to collectors without holding a lock (#4128).
 [`nw-link-order/`](nw-link-order/README.md) is the order of what `NwSeam` writes on one link (#4369).
 [`election/`](election/README.md) is how a lobby elects a host and hands over to its room (#4335).
+[`host-statements/`](host-statements/README.md) is what a member may conclude from what its host says,
+late or twice (#4425, #4426).
 
 ## Running it
 
@@ -338,8 +340,8 @@ The findings F1–F6 are written up on #3990.
 Known gaps:
 - A roster entry's freshness. An entry names no time or recipient, so one the host signed while a
   member was seated can be shown again after that member has left, and B7 says nothing against
-  that. The rest of the host's word to its members (`Farewell`, `Paused`, `Unpaused`) is unsigned
-  and not modelled (#4426). Stripping a bootstrap Welcome's `answers` is the same class (#4425).
+  that. [The host's statements](#the-hosts-statements-proverif-and-tla) models that, the host's unsigned
+  `Farewell`, `Paused` and `Unpaused` (#4426), and the design that closes both.
 - B8 with a signed Welcome. ProVerif does not finish with `WELCOME_SIGNED`, `ROSTER_SIGNED` and
   `RE_HELLO` all on (stopped after eight minutes), so the `WELCOME_SIGNED` rows leave the re-Hello out. B8 is proved with
   the Welcome's signature unchecked, which is the stronger claim: the host sends the signature
@@ -373,6 +375,44 @@ Known gaps:
   version 1 `HostWelcome`; a joiner's `checkWelcome` accepts only version 2 all the same
   (`WelcomeV2Test`). So the rewrite costs the joiner its admission, not the binding. The model has
   one Welcome version per run and does not see this.
+
+## The host's statements (ProVerif and TLA+)
+
+`host-statements.pv` checks what a host says to its members about each other and about itself (#4425,
+#4426). It starts where `admission-v2.pv` ends, with a member that holds its host's proven key and room
+(B3, B8) and a Welcome signed over the exchange. It is a file of its own because the two do not finish
+together: `admission-v2.pv` already gives up with the signed Welcome, the signed roster and the re-Hello
+all on. Its defaults are protocol 19. The design is in
+[`host-statements.md`](../../architecture/host-statements.md).
+
+ProVerif proves who said a statement and about which admission. It says nothing about order, so an old
+statement shown again is [`host-statements/`](host-statements/README.md)'s, in TLA+.
+
+| Lemma | Says |
+|---|---|
+| N1 | a notice (`Farewell`, `Paused`, `Unpaused`) a member takes is one its host made: that room, run, admission, peer id, number and kind |
+| N2 | a member's own seat ends as superseded only on its host's notice about that very admission |
+| N3 | the host's name is the one it gave, answering this Hello |
+| N4 | an entry for somebody seated earlier is taken only if the host listed that admission as live, answering this Hello, and seated it as the entry says. This is the newcomer's protection |
+| N5 | the person a member is shown to act for is the one the host found |
+| T1–T5 | each lemma's event is reached with the host's key intact; `false` is the wanted verdict |
+
+| Switches (2026-12-24, ProVerif 2.05) | Result | Meaning |
+|---|---|---|
+| the defaults, protocol 19 | N1–N5 false | the positive control. No frame carries `actingFor` yet, so N5 is what adding it unsigned would give |
+| `NOTICE_SIGNED=true` | N1, N2 true | the signature stops a forged notice, and nothing else |
+| the design: every switch true but `READS_OLD_ENTRY` | all true | |
+| the design, `WELCOME_SIGNS_LIST=false` | N4 false | the ruling on #4425 as worded leaves a newcomer open |
+| the design, `WELCOME_SIGNS_NAME=false` | N3 false | an unsigned intro's name is anyone's |
+| the design, `ENTRY_SIGNS_ADMISSION=false` | N4 false | an entry of somebody gone is moved to a live admission |
+| the design, `ENTRY_SIGNS_ACTING=false` | N5 false | |
+| the design, `READS_OLD_ENTRY=true` | N4, N5 false | why the minimum version rises: one version-1 entry strips the person, and the admission too |
+| the design, `NOTICE_SIGNS_ADMISSION=false`, or `NOTICE_SIGNS_KIND=false` | N1, N2 false | each is load-bearing |
+| the design, `NOTICE_SIGNS_NUMBER=false` | N1 false | the TLA+ model's ordering rests on it |
+| the design, `NOTICE_SIGNS_ROOM=false`, or `NOTICE_SIGNS_PEER=false` | all true | the run and admission already imply both, while run ids do not repeat. Both are signed as ruled |
+
+Known gaps: the pin and the exchange are assumed here, and proved in `admission-v2.pv`. A `Reject`, a
+member's `Goodbye` to its host, relayed app frames and heartbeats are unsigned and not modelled.
 
 ## A passkey signing recovery statements (ProVerif)
 
