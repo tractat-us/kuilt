@@ -36,8 +36,8 @@ import kotlin.time.Instant
  * Phase 3 (#658).
  *
  * Stands up [n] in-memory peers over a shared full-mesh [InMemoryGossipNetwork],
- * each wrapped in a real [GossipSeam] with a **per-peer seeded** RNG and the
- * test's injected [clock]. Every node's [GossipSeam.incoming] is collected into a
+ * each wrapped in a real [GossipSeam] that samples its neighbours ([RandomKRegular],
+ * fit for a full mesh) with a **per-peer seeded** RNG and the test's injected [clock]. Every node's [GossipSeam.incoming] is collected into a
  * per-node sink so a broadcast's reach is observable.
  *
  * **Determinism contract** (same as the Raft harness): all gossip/heartbeat timers
@@ -79,10 +79,12 @@ class GossipSimulation(
     private fun start(id: PeerId, index: Int) {
         val child = CoroutineScope(nodeScope.coroutineContext + Job(nodeScope.coroutineContext[Job]))
         scopes[id] = child
+        val random = Random(seedBase + index)
         val seam =
             GossipSeam(
                 base = network.seam(id),
-                random = Random(seedBase + index),
+                random = random,
+                topology = RandomKRegular(random),
                 clock = clock,
                 config = config,
             )

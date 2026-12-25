@@ -540,8 +540,11 @@ bookkeeping each peer keeps about the others grows with the size of the room rat
 how much of it that peer actually talks to.
 
 **Intent:** make a large session practical without changing anything above the fabric.
-**Primitive:** `GossipSeam` (`:kuilt-gossip`) wrapped around the seam you already have, paired with
-`deltaTargets = { gossip.activePeers.value }` on your `Quilter`. A `GossipSeam` **is** a `Seam`, so
+**Primitive:** `GossipSeam` (`:kuilt-gossip`) wrapped around the seam you already have, with
+`topology = RandomKRegular(random)`, paired with `deltaTargets = { gossip.activePeers.value }` on your
+`Quilter`. **The topology is the opt-in:** by default a `GossipSeam` relays to every link, which on a
+full mesh of N sends (N − 1)² frames a broadcast (1,521 at N = 40, where the sample sends 237). Only
+sample a room whose members are all linked to each other (next section). A `GossipSeam` **is** a `Seam`, so
 `Room`, `Quilter` and everything downstream are untouched: `broadcast` floods to a handful of
 neighbours who re-flood to *their* handful, duplicates are recognised and dropped, and `Quilter`'s
 anti-entropy reconcile is the backstop that makes "usually connected" good enough.
@@ -549,7 +552,15 @@ anti-entropy reconcile is the backstop that makes "usually connected" good enoug
 <!-- verbatim from kuilt-scale/src/test/kotlin/us/tractat/kuilt/scale/GossipQuilterConvergenceTest.kt#quilterOverGossipSeamConverges -->
 ```kotlin
 val gossips = mesh.seams.mapIndexed { i, base ->
-    GossipSeam(base = base, random = Random(1 + i), clock = clock, config = noHeartbeat, jitter = ZERO..ZERO)
+    val random = Random(1 + i)
+    GossipSeam(
+        base = base,
+        random = random,
+        clock = clock,
+        config = noHeartbeat,
+        jitter = ZERO..ZERO,
+        topology = RandomKRegular(random),
+    )
 }
 gossips.forEach { it.start(backgroundScope) }
 flush()
@@ -578,14 +589,15 @@ val quilters = gossips.mapIndexed { i, gossip ->
 ```
 
 (`mesh.seams` there is just the seams you already have; the zeroed jitter, hour-scale heartbeats
-and virtual-time `clock` are what make that test deterministic — production takes the defaults.)
+and virtual-time `clock` are what make that test deterministic — production takes the defaults for
+those, but still passes the `topology`.)
 
 **Two views, answering different questions.** `activePeers` is the ~k neighbours this peer exchanges
 updates with, and is what `deltaTargets` should point at so the GC watermark tracks *those* acks
 rather than the whole room's — that is the scaling win, and it is the line people leave out. `peers`
 is the base seam's membership, and is the pool anti-entropy samples from: the whole room on a full
 mesh, only the direct links on a partial one (next section).
-`recommendedActiveViewSize(n)` is the k the default policy draws (`max(4, ⌈ln N⌉ + 2)`, so ~4–7 for
+`recommendedActiveViewSize(n)` is the k `RandomKRegular` draws (`max(4, ⌈ln N⌉ + 2)`, so ~4–7 for
 tens to low hundreds), which is what keeps the union of everyone's independent choices a single
 connected graph even though nobody is connected to everybody. **Seed `random` per peer** — a shared
 seed makes every peer pick the same neighbours and collapses that graph. (`spares` is the short
@@ -598,8 +610,8 @@ collector of the base seam's — ping/pong frames are consumed by the per-neighb
 surface to you.
 
 Reach for it by size, not by reflex: at a handful of peers a partial mesh buys nothing and costs a
-hop, and adding it later is a one-line change where the seam is built. The other shipped
-`TopologyPolicy` is `FullFanout`, where one hub re-floods every broadcast to all its spokes;
+hop, and adding it later is a one-line change where the seam is built. The default
+`TopologyPolicy`, `FullFanout`, is also what a hub uses to re-flood every broadcast to all its spokes;
 `CoroutineScope.hostedOverlay(selfId, source, dispatcher, …)` is that hub already assembled over a
 `ConnectionSource`.
 
@@ -608,16 +620,16 @@ hop, and adding it later is a one-line change where the seam is built. The other
 **Intent:** a hostless nearby lobby, where each phone links only to the phones in range of it, so a
 device two hops away has no link to you at all. "A line of phones", "two groups joined through one
 phone", "a phone walks into range and should catch up".
-**Primitive:** the same `Quilter` over one `GossipSeam`, with two settings changed:
-`GossipSeam(…, topology = FullFanout)` on every device, and `QuilterConfig(antiEntropyInterval = …)`
-at a few seconds. The tests use five:
+**Primitive:** the same `Quilter` over one `GossipSeam` left at its default topology, which relays to
+every link, with one setting changed: `QuilterConfig(antiEntropyInterval = …)` at a few seconds. The
+tests use five:
 
 <!-- verbatim from kuilt-quilter/src/commonTest/kotlin/us/tractat/kuilt/quilter/QuilterPartialMeshTest.kt#LOBBY_ROUNDS -->
 ```kotlin
 private val LOBBY_ROUNDS = 5.seconds
 ```
 
-**`FullFanout`, because the default relays to a sample.** `RandomKRegular` relays to about four
+**Don't pass `RandomKRegular` here.** It relays to about four
 neighbours drawn from a device's links, and nothing makes the draw symmetric. On a full mesh that is
 the point; on a partial mesh a device whose only links all leave it out gets no relayed frame, hears
 every write by anti-entropy alone, and pins the GC watermark of the device that left it out,
@@ -627,11 +639,11 @@ rounds over 20 seeds:
 
 | Hub's view | Leaf left out | A live write reaches the leaf in |
 |---|---|---|
-| default, all links from the start | 6 of 20 | 0 ms in view; 20–85 s left out |
-| default, the leaf's link forms last | 20 of 20 | 10–225 s |
-| `FullFanout` | 0 of 20 | 0 ms |
+| default (`FullFanout`), either order | 0 of 20 | 0 ms |
+| `RandomKRegular`, all links from the start | 6 of 20 | 0 ms in view; 20–85 s left out |
+| `RandomKRegular`, the leaf's link forms last | 20 of 20 | 10–225 s |
 
-The second row is not chance: the view keeps the neighbours it already holds, so a fifth link that
+The last row is not chance: a sampled view keeps the neighbours it already holds, so a fifth link that
 forms later is never drawn. Radio range bounds a phone's links, so relaying to all of them is cheap.
 
 **With every link relayed, a write on a connected lobby needs no further setting.** The relay
@@ -658,9 +670,9 @@ walked in is running the default interval. Keep the interval well above `GossipS
 
 **What a partial mesh changes, and is not a bug:**
 
-- `peers` lists **direct links only**. Under `FullFanout` the default `deltaTargets` is therefore
+- `peers` lists **direct links only**. The default `deltaTargets` is therefore
   right as it is: a replica relays to and waits for acks from its links, never from a device it
-  cannot reach. (Under the default topology, `deltaTargets = { gossip.activePeers.value }` from the
+  cannot reach. (Under `RandomKRegular`, `deltaTargets = { gossip.activePeers.value }` from the
   section above unpins the watermark, but the left-out leaf still hears only by anti-entropy.)
 - `Quilter`'s ack, resend and whole-state replies to a device two hops away fail with
   `PeerNotConnected` and leave only a debug log. A delta that arrives behind a gap from a far writer

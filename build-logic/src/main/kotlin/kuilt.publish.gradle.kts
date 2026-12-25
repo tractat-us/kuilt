@@ -207,8 +207,8 @@ fun moduleDescription(module: String): String = when (module) {
         "Cryptographically fair card dealing and dealer-less random seed agreement over a " +
             "kuilt Seam."
     "kuilt-gossip" ->
-        "Partial-mesh overlay for a kuilt Seam: broadcast floods to a few neighbours rather " +
-            "than everyone, so large sessions scale."
+        "Relay overlay for a kuilt Seam: a broadcast reaches devices with no direct link, and " +
+            "can flood to a few neighbours each so large sessions scale."
     "kuilt-heddle" ->
         "Fair-share scheduling of one pooled resource across peers with no central referee, " +
             "and it keeps working while the network is partitioned."

@@ -34,11 +34,12 @@ Each consumer gets a typed `Seam` view that strips the tag on reads and prepends
 
 By default Quilter garbage-collects against every peer in the room, which is fine for
 a handful of peers. For dozens-to-hundreds, replicate over a
-[`GossipSeam`](partial-mesh.md) and point `deltaTargets` at its active-neighbour view:
+[`GossipSeam`](partial-mesh.md) built with `topology = RandomKRegular(random)`, and point
+`deltaTargets` at its active-neighbour view:
 
 ```kotlin
 val quilter = Quilter(
-    seam = gossip,                              // a GossipSeam wrapping your base seam
+    seam = gossip,                              // a GossipSeam sampling its neighbours
     initial = GCounter.ZERO,
     valueSerializer = GCounter.serializer(),
     scope = scope,
