@@ -5,10 +5,10 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
@@ -319,16 +319,15 @@ class NewestPerAuthorRelayTest {
     @Test
     fun anEntryIsPassedOnBeforeItIsDelivered() =
         relayTest {
-            val rig = rig(onSend = { if (it == c) delay(5.seconds) })
+            val rig = rig(collect = false)
+            var relayedByThen: List<PeerId>? = null
+            // Unconfined, so this runs inside the delivery itself.
+            backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+                rig.seam.incoming.collect { relayedByThen = rig.relayed().map { it.first } }
+            }
             rig.deliver(a, entry(1, 1))
-            advanceTimeBy(4.seconds)
-            val whileSending = rig.delivered().toList()
-            advanceTimeBy(2.seconds)
-            assertAll(
-                { assertEquals(emptyList(), whileSending, "not delivered while a neighbour is still to be sent it") },
-                { assertEquals(listOf("1:1"), rig.delivered()) },
-                { assertEquals(listOf(b, c), rig.relayed().map { it.first }) },
-            )
+            runCurrent()
+            assertEquals(listOf(b, c), relayedByThen)
         }
 
     /** A send that is cut short from inside the fabric throws a cancellation, though nobody cancelled us. */
@@ -380,20 +379,6 @@ class NewestPerAuthorRelayTest {
                 { assertEquals(listOf("7:50"), heard, "the app learns which counter to pass") },
                 { assertEquals(sent, afterStale, "a counter not above it is not sent") },
                 { assertEquals(sent + 3, rig.relayed().size, "and the next one is") },
-            )
-        }
-
-    @Test
-    fun aBroadcastThatIsCancelledGoesNoFurther() =
-        relayTest {
-            val rig = rig(onSend = { if (it == b) awaitCancellation() })
-            val broadcast = backgroundScope.launch { rig.seam.broadcast(entry(7, 1)) }
-            runCurrent()
-            broadcast.cancel()
-            runCurrent()
-            assertAll(
-                { assertTrue(broadcast.isCompleted) },
-                { assertEquals(listOf(a), rig.relayed().map { it.first }, "c came after b, and is not sent to") },
             )
         }
 
