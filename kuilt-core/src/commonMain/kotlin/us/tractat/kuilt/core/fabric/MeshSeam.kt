@@ -62,6 +62,14 @@ import kotlin.time.Duration.Companion.seconds
  * key-bound ids make the id itself prove its key. A
  * [us.tractat.kuilt.core.RoomHubSeam] has no such hook and needs none for this: it refuses the second
  * principal itself, which a mesh cannot, since both ends must derive the same winner.
+ *
+ * **A broadcast goes to every link at once**, and returns once each has taken the frame or been dropped. On
+ * one link, frames leave in the order of the calls. A link that does not take a frame in time is dropped, as one
+ * whose send fails is: see [DEFAULT_MESH_STALL_BOUND].
+ *
+ * **Cancelling a broadcast drops nobody.** The links that had taken the frame keep it. A send that is still
+ * waiting is withdrawn, so that peer never gets the frame. A transport that cannot withdraw a write it has
+ * begun, as TCP cannot, holds the cancelled caller until the write ends or the limit cuts the link.
  */
 public interface Mesh : Seam, PrincipalRoster {
     /**
@@ -638,9 +646,8 @@ internal class MeshWireOutOfOrderException(message: String) : MeshWireFormatExce
  * Shielding these sites instead would be the wrong trade — a caller that cancels `close()` would then be
  * unable to stop it — and it is also the shape #1824's guard rejects.
  *
- * `broadcast`/`sendTo`'s per-conn `runCatchingCancellable { conn.send(…) }` is deliberately NOT routed
- * here: those are sends, not closes, and rethrowing there propagates a cancellation the [Seam] contract
- * requires `Connection.send` not to have minted in the first place.
+ * `MeshSeam.deliver` guards its `conn.send(…)` the same way itself, because a failed send also costs the
+ * peer its place.
  */
 private suspend fun closeBestEffort(conn: Connection) {
     try {
@@ -1067,10 +1074,9 @@ private class MeshSeam(
     }
 
     // Both sends pre-check the chosen link's own ceiling before writing (#2069). Without it an
-    // oversize frame reached `conn.send`, failed there, and fell into the `onFailure` below — which
-    // exists for a DEAD LINK and so EVICTS the peer. A healthy recipient was dropped from the
-    // roster because the caller mis-sized one payload, and `runCatchingCancellable` swallowed the
-    // throwable, so nothing anywhere recorded that the frame had been oversize.
+    // oversize frame reached `conn.send`, failed there, and was handled as a DEAD LINK, which
+    // EVICTS the peer. A healthy recipient was dropped from the roster because the caller
+    // mis-sized one payload, and the throwable was swallowed, so nothing anywhere recorded that the frame had been oversize.
     //
     // Per link, not against `maxPayloadBytes`: that aggregate is the live minimum and can tighten
     // between a caller's read and this write, and it would refuse a payload the addressed link can
@@ -1107,9 +1113,7 @@ private class MeshSeam(
      * Give [frame] to [link], after every frame given to it before. Returns whether the link took it. One that
      * fails, or takes longer than [stallLimit], loses its peer; one that takes too long is aborted as well.
      *
-     * **Cancelling the caller drops nobody.** A send still waiting is withdrawn, so that peer may miss the
-     * frame, and a broadcast's other links keep what they took. A transport that cannot withdraw a write it
-     * has begun, as TCP cannot, holds the cancelled caller until the write ends or the limit cuts the link.
+     * What cancelling the caller does is on [Mesh].
      */
     private suspend fun deliver(link: Link, frame: ByteArray): Boolean = link.sending.withMutex {
         if (link.failed.value) return@withMutex false

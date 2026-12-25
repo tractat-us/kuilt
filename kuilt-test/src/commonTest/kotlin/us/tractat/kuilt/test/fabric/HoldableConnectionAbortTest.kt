@@ -21,11 +21,11 @@ class HoldableConnectionAbortTest {
         runCurrent()
         val held = link.parkedSends
         link.abort()
-        runCurrent()
+        val failure = sending.await().exceptionOrNull()
         assertAll(
             { assertEquals(1, held, "rig: the send was held") },
             { assertEquals(0, link.parkedSends) },
-            { assertIs<IllegalStateException>(sending.await().exceptionOrNull()) },
+            { assertIs<IllegalStateException>(failure) },
         )
     }
 }

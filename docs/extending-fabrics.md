@@ -32,6 +32,11 @@ public interface Connection {
      * propagates, and throw an ordinary exception.
      * `ConnectionSendConformanceSuite` holds a transport to this only where that transport subclasses
      * it; a binding nobody wrote is not checked.
+     *
+     * **Suspend rather than block the thread.** `MeshSeam` starts every link's send from the caller's
+     * thread, so one that blocks there holds up the links after it.
+     *
+     * Not for concurrent use: `MeshSeam` and `LinkSeam` send one frame at a time on a link.
      */
     public suspend fun send(frame: ByteArray)
 
@@ -39,6 +44,10 @@ public interface Connection {
     public val incoming: Flow<ByteArray>
     // …
     public suspend fun close()
+    // …
+    public suspend fun abort() {
+        close()
+    }
 }
 ```
 
