@@ -3,6 +3,7 @@ package us.tractat.kuilt.identity
 import android.os.Build
 import us.tractat.kuilt.conformance.PersonaKeyStoreBackup
 import us.tractat.kuilt.conformance.PersonaKeyStoreFixture
+import us.tractat.kuilt.conformance.PersonaKeyStoreRepair
 import java.io.File
 import java.io.IOException
 import java.security.PublicKey
@@ -28,7 +29,9 @@ import java.util.concurrent.atomic.AtomicBoolean
  *   `deleteEntry` removes both keys on forget; only the `FakeKeystore` unit test covers that;
  * - **failed write:** the store's own hook throws once, before the new head file is renamed into place;
  * - **damaged key:** the handle's signing key deleted from the real Keystore while its head file stays.
- * - **unreadable key:** the head file's read permission taken away.
+ * - **unreadable key:** the head file's read permission taken away;
+ * - **broken lock:** a directory where the handle's lock file was;
+ * - **broken listing:** the store's directory moved away, and moved back by the repair.
  *
  * Runs only on a device or an emulator (`:kuilt-identity:connectedDebugAndroidTest`); no PR build does.
  */
@@ -90,6 +93,19 @@ internal fun androidKeystorePersonaKeyFixture(
                 true
             }
             check(refused) { "rig: $head is still readable without read permission" }
+        }
+
+        override suspend fun breakLock(handle: PersonaKeyHandle): PersonaKeyStoreRepair {
+            val lock = AndroidKeystorePersonaKeys.lockFile(directory, handle)
+            lock.delete()
+            check(lock.mkdir()) { "rig: could not put a directory at $lock" }
+            return PersonaKeyStoreRepair { check(lock.delete()) { "rig: could not remove $lock" } }
+        }
+
+        override suspend fun breakListing(): PersonaKeyStoreRepair {
+            val away = File(directory.parentFile, "${directory.name}-away")
+            check(directory.renameTo(away)) { "rig: could not move $directory away" }
+            return PersonaKeyStoreRepair { check(away.renameTo(directory)) { "rig: could not move $directory back" } }
         }
     }
 }

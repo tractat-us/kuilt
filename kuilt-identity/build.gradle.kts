@@ -102,7 +102,7 @@ kotlin {
         // hierarchy template's appleMain compiles, but Dokka's source-set discovery never registers
         // it once it holds real files, and dokkaGenerateModuleHtml fails with "Cannot find source
         // set with id :kuilt-identity/appleMain". Creating it by hand disables the template, so
-        // every Apple intermediate is wired here; jvm, android and wasmJs need none.
+        // every Apple intermediate is wired here, and the one jvm and android share; wasmJs needs none.
         val appleMain by creating { dependsOn(commonMain.get()) }
         // iOS keeps the device key in the Keychain and macOS in a file (Decided 28), so each has its
         // own intermediate for its `DeviceKeyStore.platform(appId)`; the store they share is appleMain's.
@@ -111,6 +111,11 @@ kotlin {
         val iosArm64Main by getting { dependsOn(iosMain) }
         val iosSimulatorArm64Main by getting { dependsOn(iosMain) }
         val macosArm64Main by getting { dependsOn(macosMain) }
+        // KeyDirectory: java.nio, which both have, so the two file-backed persona key stores judge a
+        // failing key directory by one rule.
+        val jvmAndAndroidMain by creating { dependsOn(commonMain.get()) }
+        jvmMain.get().dependsOn(jvmAndAndroidMain)
+        androidMain.get().dependsOn(jvmAndAndroidMain)
         val appleTest by creating { dependsOn(commonTest.get()) }
         val iosTest by creating { dependsOn(appleTest) }
         val macosTest by creating { dependsOn(appleTest) }

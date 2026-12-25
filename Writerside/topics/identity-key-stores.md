@@ -71,6 +71,17 @@ turn the device into a stranger.
 | Android | A key that fails its check, or that the Keystore reports invalid, missing or corrupt: replaced, with a warning | `IllegalStateException` while the Keystore says the fault will pass. Any other failure, and every failure below Android 13, also throws and keeps the key, until the Keystore has failed for an hour; then the key is replaced |
 | Browser | A record that is not a non-extractable P-256 pair, or fails its check: replaced, with a warning | `IllegalStateException`: a database upgraded by a newer page, a closing connection, a full disk, a key the browser cannot decrypt while the key that wraps it is out of reach |
 
+**A persona key has a third answer.** A persona key cannot be made again, so a
+damaged one is never replaced: its persona is hidden, and the others open. But
+when the store itself fails, no persona is to blame. A disk that turned
+read-only, a lock file or key folder the app may not open, an iPhone not yet
+unlocked since it restarted, and a browser database that will not open are all
+of this kind. Then `PersonaStore.open`
+throws `PersonaKeyStoreUnavailableException`, and no persona is hidden. Do not
+count that launch as one with a hidden persona, and do not make a new persona
+because of it. Try again later, or tell the person their storage is not
+working.
+
 The passes follow the same rule. Damaged ones are dropped, never fatal, and
 ones the store cannot read right now are refused rather than rewritten. A
 device that lost its pass is still the same device. It just goes back through
@@ -135,6 +146,11 @@ class InMemoryDeviceKeyStoreConformanceTest : DeviceKeyStoreConformanceSuite() {
         override suspend fun damageKey(handle: PersonaKeyHandle) = medium.damage(handle)
 
         override suspend fun makeUnreadable(handle: PersonaKeyHandle) = medium.damage(handle)
+
+        // A map and a mutex in this process: neither the lock nor the listing can fail.
+        override suspend fun breakLock(handle: PersonaKeyHandle): PersonaKeyStoreRepair? = null
+
+        override suspend fun breakListing(): PersonaKeyStoreRepair? = null
     }
 }
 ```
@@ -153,7 +169,9 @@ suite moves that clock to check it.
 A store also keeps the device's persona keys, so it has a second fixture.
 That one always reopens over the same storage, even for a store that keeps
 nothing across a restart, because a persona key's last statement must survive
-one. Its hooks back the storage up, fail one write, and damage one key.
+one. Its hooks back the storage up, fail one write, and damage one key. Two
+more break the store itself: its lock, and the listing of its keys. Answer
+`null` from either only when your store has nothing there that can fail.
 
 A key held outside kuilt still implements `DeviceKey.sign`. Mark that override
 `@IdentityInternalApi`, as the built-in keys do. An `@OptIn` there would

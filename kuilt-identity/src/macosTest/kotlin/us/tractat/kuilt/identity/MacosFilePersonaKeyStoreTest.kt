@@ -4,6 +4,7 @@ package us.tractat.kuilt.identity
 
 import kotlinx.atomicfu.locks.reentrantLock
 import kotlinx.cinterop.alloc
+import kotlinx.cinterop.convert
 import kotlinx.cinterop.memScoped
 import kotlinx.cinterop.ptr
 import platform.posix.stat
@@ -35,12 +36,18 @@ import platform.posix.O_RDONLY
 import platform.posix.O_RDWR
 import platform.posix.chmod
 import platform.posix.close
+import platform.posix.S_IRUSR
+import platform.posix.S_IRWXU
 import platform.posix.errno
 import platform.posix.flock
+import platform.posix.mkdir
 import platform.posix.open
+import platform.posix.rename
+import platform.posix.rmdir
 import platform.posix.unlink
 import us.tractat.kuilt.conformance.PersonaKeyStoreBackup
 import us.tractat.kuilt.conformance.PersonaKeyStoreFixture
+import us.tractat.kuilt.conformance.PersonaKeyStoreRepair
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import us.tractat.kuilt.test.assertAll
 import kotlin.coroutines.cancellation.CancellationException
@@ -65,7 +72,9 @@ import kotlin.time.Duration.Companion.seconds
  * - **failed write:** the store's own hook throws once, after the new file is written and flushed and
  *   before it is renamed into place, which is where a full disk or a refused rename fails;
  * - **damaged key:** the key file cut to half its length, so it no longer parses;
- * - **unreadable key:** the key file's mode set to `000`, so opening it is refused (`EACCES`).
+ * - **unreadable key:** the key file's mode set to `000`, so opening it is refused (`EACCES`);
+ * - **broken lock:** a directory where the handle's lock file was, so opening it is refused (`EISDIR`);
+ * - **broken listing:** the store's directory moved away, and moved back by the repair.
  */
 internal fun macosFilePersonaKeyFixture(): PersonaKeyStoreFixture {
     val directory = FileKeyMedium(freshDirectory("kuilt-persona-key")).directory
@@ -112,6 +121,18 @@ internal fun macosFilePersonaKeyFixture(): PersonaKeyStoreFixture {
             if (fd >= 0) close(fd)
             check(fd < 0 && code == EACCES) { "rig: $file still opens at mode 000, as it does to a superuser; this test cannot run as root" }
         }
+
+        override suspend fun breakLock(handle: PersonaKeyHandle): PersonaKeyStoreRepair {
+            val lock = "$directory/${FileKeyMedium.PERSONA_PREFIX}${handle.value}${FileKeyMedium.PERSONA_LOCK_SUFFIX}"
+            unlink(lock)
+            check(mkdir(lock, OWNER_ALL) == 0) { "rig: could not put a directory at $lock (errno=$errno)" }
+            return PersonaKeyStoreRepair { check(rmdir(lock) == 0) { "rig: could not remove $lock (errno=$errno)" } }
+        }
+
+        override suspend fun breakListing(): PersonaKeyStoreRepair {
+            check(rename(directory, "$directory-away") == 0) { "rig: could not move $directory away (errno=$errno)" }
+            return PersonaKeyStoreRepair { check(rename("$directory-away", directory) == 0) { "rig: could not move $directory back (errno=$errno)" } }
+        }
     }
 }
 
@@ -122,6 +143,32 @@ internal fun macosFilePersonaKeyFixture(): PersonaKeyStoreFixture {
  * and across descriptors, a rename that is the commit point, and a forget that sweeps what a crash left.
  */
 class MacosFilePersonaKeyStoreTest {
+    /**
+     * A key directory that cannot be searched (mode `400`) refuses every key file with the same `EACCES`
+     * one bad file gives. It is the directory's failure, so neither [PersonaKeyStore.personaKey]
+     * nor [PersonaDeviceKey.lastSigned] blames the record. Foundation will not list such a directory
+     * either, where the JVM still does, so [PersonaStore.open] would have failed at its listing.
+     */
+    @Test
+    fun aDirectoryThatCannotBeSearchedIsTheStoresFailure(): TestResult = runTest(timeout = TEST_WEDGE_BACKSTOP) {
+        val directory = FileKeyMedium(freshDirectory("kuilt-persona-key")).directory
+        val store = fileDeviceKeyStore(directory, {})
+        val key = store.newPersonaKey()
+        check(chmod(directory, S_IRUSR.convert()) == 0) { "rig: could not chmod $directory (errno=$errno)" }
+        val list = thrownBy { store.personaKeyHandles() }
+        val read = thrownBy { store.personaKey(key.handle) }
+        val head = thrownBy { key.lastSigned() }
+        chmod(directory, OWNER_ALL)
+        val back = store.personaKey(key.handle)?.id
+
+        assertAll(
+            { assertIs<PersonaKeyStoreUnavailableException>(list, "personaKeyHandles: $list") },
+            { assertIs<PersonaKeyStoreUnavailableException>(read, "personaKey: $read") },
+            { assertIs<PersonaKeyStoreUnavailableException>(head, "lastSigned: $head") },
+            { assertEquals(key.id, back, "the key is as it was") },
+        )
+    }
+
     /**
      * A forget erases every key file and every temporary file a crash left for a key, one whose key
      * file was never renamed into place included. Only lock files are left, which hold nothing.
@@ -440,3 +487,6 @@ private fun wireOf(layout: ByteArray, signature: StatementSignature): ByteArray 
 private fun wireOf(signed: SignedNext): ByteArray = wireOf(signed.layout, signed.signature)
 
 private fun hashOf(layout: ByteArray): StatementHash = StatementHash.of(layout)
+
+/** `rwx------`, for a directory a rig makes or puts back. */
+private val OWNER_ALL: UShort = S_IRWXU.convert()

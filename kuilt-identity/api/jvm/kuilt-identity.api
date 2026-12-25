@@ -1221,6 +1221,11 @@ public abstract interface class us/tractat/kuilt/identity/PersonaKeyStore {
 	public abstract fun personaKeyHandles (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 }
 
+public final class us/tractat/kuilt/identity/PersonaKeyStoreUnavailableException : java/lang/RuntimeException {
+	public fun <init> (Ljava/lang/String;Ljava/lang/Throwable;)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/Throwable;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+}
+
 public final class us/tractat/kuilt/identity/PersonaMerge {
 	public final fun getAdded ()Ljava/util/List;
 	public final fun getGraph ()Lus/tractat/kuilt/identity/PersonaGraph;
