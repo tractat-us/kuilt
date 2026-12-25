@@ -57,8 +57,8 @@ import kotlin.time.Duration.Companion.milliseconds
  * - **`weaveTimeout` — not offered; the narrower `handshakeTimeout` is (#2695).** `HandshakeRunner`
  *   wraps the data-channel wait in a `withTimeout`, and the wait for the far peer is inside it, so a
  *   weave nobody joins fails at the deadline rather than hanging. But the relay dial
- *   (`signaling.open(room)`), the host's offer creation and send, signaling cleanup and the peer-id
- *   exchange all sit outside that clock. Naming it `weaveTimeout` would promise the bound
+ *   (`signaling.open(room)`), the host's offer creation and send and signaling cleanup all sit outside
+ *   that clock, and the peer-id exchange has a clock of its own, as long again. Naming it `weaveTimeout` would promise the bound
  *   [us.tractat.kuilt.core.LoomDefaults.WEAVE_TIMEOUT] describes, which this fabric does not keep,
  *   so the constructor exposes the clock under its real name instead.
  * - **`dispatcher` — omitted, following the convention as amended.** The 2026-07-13 second review
@@ -70,7 +70,8 @@ import kotlin.time.Duration.Companion.milliseconds
  *
  * The policy reachability gap remains a separate follow-up.
  *
- * @param handshakeTimeout positive, finite deadline for the data-channel connection wait.
+ * @param handshakeTimeout positive, finite deadline for the data-channel connection wait. The far end then has as
+ *   long again to say who it is, or the seam closes as [us.tractat.kuilt.core.CloseReason.Unreachable].
  *   Defaults to 30 seconds. Increase it when a peer may be slow to boot, for example
  *   `WebRTCPeerLinkFactory(signaling, room, handshakeTimeout = 90.seconds)`.
  *   Rounded up to whole milliseconds, so the deadline never fires before the configured time.
@@ -150,7 +151,7 @@ public class WebRTCPeerLinkFactory
             } else {
                 HandshakeRunner.runJoiner(facade, session, handshakeTimeoutMs)
             }
-            return buildLink(selfId, facade)
+            return buildLink(selfId, facade, handshakeTimeoutMs.milliseconds)
         }
 
         /**
@@ -170,6 +171,7 @@ public class WebRTCPeerLinkFactory
         private suspend fun buildLink(
             selfId: PeerId,
             facade: RtcPeerConnectionFacade,
+            idTimeout: Duration,
             policy: DeliveryPolicy = DeliveryPolicy.Reliable,
         ): WebRTCPeerLink {
             facade.sendBytes(selfId.value.encodeToByteArray())
@@ -178,7 +180,7 @@ public class WebRTCPeerLinkFactory
             val userSpool = Spool<ByteArray>(policy)
             // Construct the link first so its scope exists, then launch the demux on
             // that scope — no orphan CoroutineScope; the demux dies when the link closes.
-            val link = WebRTCPeerLink(selfId, senderIdDeferred, facade, userSpool.incoming)
+            val link = WebRTCPeerLink(selfId, senderIdDeferred, facade, userSpool.incoming, idTimeout)
             link.scope.launch {
                 var idReceived = false
                 facade.incomingBytes.collect { bytes ->
@@ -192,7 +194,7 @@ public class WebRTCPeerLinkFactory
                 userSpool.close()
             }
             // Return immediately — senderIdDeferred resolves in the background when the
-            // remote's ID frame arrives, and the link is Weaving until it does.
+            // remote's ID frame arrives, and the link is Weaving until it does, or until idTimeout closes it.
             return link
         }
 
@@ -233,7 +235,8 @@ public class WebRTCPeerLinkFactory
          *
          * @param handshakeTimeoutMs overrides the constructor's handshake deadline for this call.
          *   Bounds only the data-channel connection wait; opening signaling, receiving the role,
-         *   the host's initial offer creation/send, cleanup and peer-id exchange are outside it.
+         *   the host's initial offer creation/send and cleanup are outside it. The far end then has as
+         *   long again to say who it is.
          */
         public suspend fun openWithServerRoleResult(
             config: Pattern,
