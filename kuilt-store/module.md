@@ -84,14 +84,24 @@ to arrive as a `JsException`, which is not an `Exception` at all (#3143).
 
 `DurableStore` has no "erase everything": it has no iteration, so `delete` removes only
 the keys you can name. A file-backed store you erase by deleting the directory you gave
-it. The browser store has no such handle, so `IndexedDbDurableStore.drop(dbName)` deletes
-the whole database, records you never indexed included, and `indexedDB.databases()` no
-longer lists it.
+it. The browser store has no such handle, so it offers two ways, and both take the
+records you never indexed.
 
-Close every store open on that database first, in this tab and any other. IndexedDB will
-not delete a database another connection holds, and `drop` throws rather than return as
-if it had. The blocked delete is not cancelled: it runs once the last connection closes,
-so after that throw the database may still disappear later.
+**`clear()` empties the store**, in one transaction. Other tabs can keep the database
+open, so this is the one for a device wipe. The empty database stays, with its name. A
+write another tab queued before the clear is erased. One that starts after it stays, so
+have every tab stop writing first. A tab the browser froze in the middle of a read or a
+write holds the clear up until it wakes or closes. If your own page closes while the
+clear waits, the erase may never run, so keep a note of it and clear again at the next
+launch.
+
+**`IndexedDbDurableStore.drop(dbName)` deletes the database itself**, so
+`indexedDB.databases()` no longer lists it. Close every store open on it first, in this
+tab and any other. IndexedDB will not delete a database another connection holds, and
+`drop` throws rather than return as if it had. The blocked delete is not cancelled: it
+runs once the last connection closes, so after that throw the database may still
+disappear later. When the tab holding it is frozen, `drop` waits until that tab wakes,
+and then throws, or closes, and then finishes.
 
 ## Key names
 
