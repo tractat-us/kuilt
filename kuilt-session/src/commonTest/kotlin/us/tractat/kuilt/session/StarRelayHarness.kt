@@ -623,6 +623,11 @@ internal class WireTapSeam(
         exclude(peer)
     }
 
+    /** [sendTo] to [peer] throws from now on, and [peers] still lists it: a link that fails under the frame. */
+    fun failSendsTo(peer: PeerId) {
+        unreachable.update { it + peer }
+    }
+
     fun silence(peer: PeerId) {
         silenced.update { it + peer }
     }

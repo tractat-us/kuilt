@@ -6539,7 +6539,7 @@ val forbidCoroutineLaunchDuringConstruction by tasks.registering {
 //   * A capitalised identifier before `{` is read as a SAM constructor and masked, so a suspend call
 //     inside a capitalised INLINE helper's lambda would be missed. No such helper exists in tree.
 //   * A thread-bound WRAPPER is known by name: `ReplicatorLock` (`:kuilt-quilter`), `NodeLock` and
-//     `ControlLock` (`:kuilt-heddle`) and `WarpLock` (`:kuilt-warp`), each a `reentrantLock` behind an
+//     `ControlLock` (`:kuilt-heddle`), `WarpLock` (`:kuilt-warp`) and `RoomLock` (`:kuilt-session`), each a `reentrantLock` behind an
 //     inline body call that publishes or runs its effects on release (#4128, #4165). A new wrapper
 //     whose body call is not named `with…Lock` is neither scanned nor reported until its type joins
 //     the two regexes below: `ReplicatorLock`'s `section` was missed that way. A wrapper whose body
@@ -6553,7 +6553,7 @@ object LockBodyScanner {
      * how #4128 found it. `LockBodyControls` sends one arm through this, so it cannot drift alone.
      */
     private val mayLockTokens =
-        listOf("withLock", "synchronized(", "withMutex", "ReplicatorLock", "NodeLock", "ControlLock", "WarpLock")
+        listOf("withLock", "synchronized(", "withMutex", "ReplicatorLock", "NodeLock", "ControlLock", "WarpLock", "RoomLock")
 
     /** Whether [raw], a file's whole text, can hold a lock body at all: the task's pre-filter. */
     fun mayLock(raw: String): Boolean = mayLockTokens.any { it in raw }
@@ -6569,12 +6569,12 @@ object LockBodyScanner {
     private val threadBoundInit =
         Regex(
             """(?<![A-Za-z0-9_.:])(?:val|var)\s+([A-Za-z_][A-Za-z0-9_]*)\s*(?::\s*[^=\n]+?)?=\s*""" +
-                """(?:reentrantLock|ReentrantLock|SynchronizedObject|ReplicatorLock|NodeLock|ControlLock|WarpLock)\s*\(""",
+                """(?:reentrantLock|ReentrantLock|SynchronizedObject|ReplicatorLock|NodeLock|ControlLock|WarpLock|RoomLock)\s*\(""",
         )
     private val threadBoundTyped =
         Regex(
             """(?<![A-Za-z0-9_.:])(?:val|var)\s+([A-Za-z_][A-Za-z0-9_]*)\s*:\s*""" +
-                """(?:ReentrantLock|SynchronizedObject|ReplicatorLock|NodeLock|ControlLock|WarpLock)(?![A-Za-z0-9_])""",
+                """(?:ReentrantLock|SynchronizedObject|ReplicatorLock|NodeLock|ControlLock|WarpLock|RoomLock)(?![A-Za-z0-9_])""",
         )
     private val coroutineBoundInit =
         Regex(
@@ -6591,12 +6591,12 @@ object LockBodyScanner {
     private val afterReleaseInit =
         Regex(
             """(?<![A-Za-z0-9_.:])(?:val|var)\s+([A-Za-z_][A-Za-z0-9_]*)\s*(?::\s*[^=\n]+?)?=\s*""" +
-                """(?:ReplicatorLock|ControlLock)\s*\(""",
+                """(?:ReplicatorLock|ControlLock|RoomLock)\s*\(""",
         )
     private val afterReleaseTyped =
         Regex(
             """(?<![A-Za-z0-9_.:])(?:val|var)\s+([A-Za-z_][A-Za-z0-9_]*)\s*:\s*""" +
-                """(?:ReplicatorLock|ControlLock)(?![A-Za-z0-9_])""",
+                """(?:ReplicatorLock|ControlLock|RoomLock)(?![A-Za-z0-9_])""",
         )
 
     /** A `fun` declared in this file, by its name: `launchAfterRelease` is deferred only where it is one. */
@@ -6786,10 +6786,10 @@ object LockBodyScanner {
      *
      * The two after-release names are decided by receiver, since a bare name would mask a body that
      * runs under the lock on any other type that declares one. `x.afterRelease { … }` is deferred only
-     * when this file declares `x` as a `ReplicatorLock` or a `ControlLock`, the two types whose
+     * when this file declares `x` as a `ReplicatorLock`, a `ControlLock` or a `RoomLock`, the types whose
      * `afterRelease` runs its effect after the outermost release (#4128, #4165).
      * `launchAfterRelease { … }` is deferred only unqualified, in a file that declares that `fun`:
-     * `Quilter`'s. A third type with either member joins `afterReleaseInit`/`afterReleaseTyped`.
+     * `Quilter`'s. Another type with either member joins `afterReleaseInit`/`afterReleaseTyped`.
      */
     private fun isDeferredOpener(code: String, brace: Int, deferral: Deferral): Boolean {
         var i = brace - 1
@@ -7038,6 +7038,12 @@ object LockBodyControls {
         expect(
             "afterReleaseReceiver (ControlLock's afterRelease is deferred; another type's, and a qualified launchAfterRelease, are not)",
             afterReleaseReceiver,
+            2,
+            listOf(".broadcast(", "delay("),
+        )
+        expect(
+            "roomLock (:kuilt-session's RoomLock is held and deferred as ControlLock is)",
+            afterReleaseReceiver.replace("ControlLock()", "RoomLock()"),
             2,
             listOf(".broadcast(", "delay("),
         )

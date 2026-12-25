@@ -13,6 +13,7 @@ import us.tractat.kuilt.identity.IdentityInternalApi
  * A device keeps its peer id in a room, so one that leaves and returns before the host has heard is given
  * the same seat, the same admission. A `Goodbye` held back on the way would then drop a member that is here.
  * So a `Goodbye` names the `Hello` it was said after, and this compares it with the two that can be current.
+ * A member that cannot tell which `Hello` this host heard last says one for each, and one of them is refused.
  *
  * @param key the key the host seated, which must have signed the `Goodbye`.
  * @param gaveSeat the joiner's nonce in the exchange that last gave [key] this seat.
@@ -41,7 +42,7 @@ internal class SeatedExchange(
             fault != null -> GoodbyeVerdict.Refused(fault)
             open != null && goodbye.joinerNonce.contentEquals(open) -> GoodbyeVerdict.Left(endsOpenExchange = true)
             goodbye.joinerNonce.contentEquals(gaveSeat) -> GoodbyeVerdict.Left(endsOpenExchange = false)
-            else -> GoodbyeVerdict.Refused("it was said after an earlier Hello than the one that gave the seat")
+            else -> GoodbyeVerdict.Refused("it was said after neither the Hello that gave the seat nor the one now open")
         }
     }
 }

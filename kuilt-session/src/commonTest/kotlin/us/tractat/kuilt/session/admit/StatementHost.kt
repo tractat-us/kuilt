@@ -29,6 +29,17 @@ internal fun <T> StatementCheck<T>.passed(): T = when (this) {
     is StatementCheck.Refused -> throw AssertionError("the statement was refused: $reason")
 }
 
+/** The statement on [wire], read and then verified, as a member does it. */
+internal suspend fun entryOf(wire: ByteArray): StatementCheck<HostSaid.Entry> = when (val claim = HostClaim.Entry.read(wire)) {
+    is StatementCheck.Passed -> claim.statement.verified(statementScheme)
+    is StatementCheck.Refused -> claim
+}
+
+internal suspend fun noticeOf(wire: ByteArray): StatementCheck<HostSaid.Notice> = when (val claim = HostClaim.Notice.read(wire)) {
+    is StatementCheck.Passed -> claim.statement.verified(statementScheme)
+    is StatementCheck.Refused -> claim
+}
+
 /**
  * Signs what a host in one run says, and runs each statement through its real check, as a member would.
  * It says whatever it is told to: a test decides what is true.
@@ -42,7 +53,7 @@ internal class StatementHost(run: Int = 1, key: Int = 1, private val roomId: Str
 
     fun id(admission: Long) = AdmissionId(run, admission)
 
-    suspend fun entry(admission: Long, peer: String): HostSaid.Entry = HostSaid.Entry.check(
+    suspend fun entry(admission: Long, peer: String): HostSaid.Entry = entryOf(
         HostRosterEntryV2.sign(
             host = key,
             roomId = roomId,
@@ -57,11 +68,10 @@ internal class StatementHost(run: Int = 1, key: Int = 1, private val roomId: Str
             admission = id(admission),
             actingFor = null,
         ).wire,
-        statementScheme,
     ).passed()
 
     suspend fun notice(admission: Long, peer: String, number: Int, news: News): HostSaid.Notice =
-        HostSaid.Notice.check(HostMemberNotice.sign(key, roomId, id(admission), peer, number, news).wire, statementScheme).passed()
+        noticeOf(HostMemberNotice.sign(key, roomId, id(admission), peer, number, news).wire).passed()
 
     /** The answer to the `Hello` that carried [nonce], seating the watcher as [own]. */
     suspend fun welcome(nonce: ByteArray, own: Long, admitted: Long, vararg live: LiveAdmission): CheckedWelcome {

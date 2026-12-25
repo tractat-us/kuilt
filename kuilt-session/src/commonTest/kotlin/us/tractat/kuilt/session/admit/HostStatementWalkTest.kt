@@ -153,7 +153,9 @@ private class Walk(val name: String, private val reached: Reached) {
 
     fun take(said: Said) {
         val wasWaiting = waiting
+        val refusedUnchecked = judge.whyNot(said.signed.claim) != null
         val verdicts = apply(judge.hear(said.signed), said.plain)
+        assertEquals(refusedUnchecked, verdicts.first() is HostVerdict.Refused, "$name: whyNot refuses what hear refuses, and nothing else: $verdicts")
         val notice = said.plain as? Plain.Notice
         if (notice != null) {
             if (wasWaiting) held += notice else if (notice.run == answered?.plain?.run) sawLeave(notice)

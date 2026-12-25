@@ -2,7 +2,6 @@
 
 package us.tractat.kuilt.session.partition
 
-import kotlinx.atomicfu.locks.ReentrantLock
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -19,6 +18,7 @@ import us.tractat.kuilt.core.SeamState
 import us.tractat.kuilt.core.Swatch
 import us.tractat.kuilt.liveness.HeartbeatConfig
 import us.tractat.kuilt.session.FailureReason
+import us.tractat.kuilt.session.RoomLock
 import us.tractat.kuilt.session.SendOnlySeam
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import us.tractat.kuilt.test.assertAll
@@ -67,7 +67,7 @@ class ThrowawaySeamCloseCancellationTest {
                 clock = { Instant.fromEpochMilliseconds(0) },
                 heartbeatConfig = config,
                 reweave = { SendOnlySeam(throwaway) },
-                lock = ReentrantLock(),
+                lock = RoomLock(),
                 host = host,
             )
 

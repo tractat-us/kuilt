@@ -14,14 +14,62 @@ import us.tractat.kuilt.identity.MemberGoodbye
 import us.tractat.kuilt.identity.PersonaId
 
 /**
- * What reading and checking the bytes of one statement came to: the statement, or why there is none.
+ * What one check of a statement's bytes came to: the statement, or why there is none. How much was checked is
+ * what [T] says: a [HostClaim] has only been read, and any other has had its signature checked.
  */
 internal sealed interface StatementCheck<out T> {
-    /** Its signature is good. */
+    /** It holds, as far as [T] was checked. */
     class Passed<out T>(val statement: T) : StatementCheck<T>
 
     /** Not a statement to act on, for [reason]. */
     class Refused(val reason: String) : StatementCheck<Nothing>
+}
+
+/**
+ * What a frame claims its host said about one member: read, with no signature checked. So it can be a reason
+ * to refuse the frame, before the cost of a signature check ([HostStatementJudge.whyNot]), and never a reason
+ * to act on it. [verified] makes it a [HostSaid].
+ */
+internal sealed interface HostClaim {
+    val roomId: String
+    val hostKey: DidKey
+    val admission: AdmissionId
+
+    /** How many bytes it was on the wire. */
+    val size: Int
+
+    /** @throws IllegalStateException when [scheme] cannot run on this platform at all. */
+    suspend fun verified(scheme: KeyScheme): StatementCheck<HostSaid>
+
+    /** That somebody is a member. */
+    class Entry private constructor(val entry: HostRosterEntryV2, override val size: Int) : HostClaim {
+        override val roomId: String get() = entry.roomId
+        override val hostKey: DidKey get() = entry.hostKey
+        override val admission: AdmissionId get() = entry.admission
+
+        override suspend fun verified(scheme: KeyScheme): StatementCheck<HostSaid.Entry> = HostSaid.Entry.check(this, scheme)
+
+        companion object {
+            fun read(wire: ByteArray): StatementCheck<Entry> =
+                HostRosterEntryV2.decode(wire)?.let { StatementCheck.Passed(Entry(it, wire.size)) }
+                    ?: StatementCheck.Refused("the roster entry does not decode")
+        }
+    }
+
+    /** That something happened to a member. */
+    class Notice private constructor(val notice: HostMemberNotice, override val size: Int) : HostClaim {
+        override val roomId: String get() = notice.roomId
+        override val hostKey: DidKey get() = notice.hostKey
+        override val admission: AdmissionId get() = notice.admission
+
+        override suspend fun verified(scheme: KeyScheme): StatementCheck<HostSaid.Notice> = HostSaid.Notice.check(this, scheme)
+
+        companion object {
+            fun read(wire: ByteArray): StatementCheck<Notice> =
+                HostMemberNotice.decode(wire)?.let { StatementCheck.Passed(Notice(it, wire.size)) }
+                    ?: StatementCheck.Refused("the notice does not decode")
+        }
+    }
 }
 
 /**
@@ -35,41 +83,27 @@ internal sealed interface StatementCheck<out T> {
  * is this member's host is the judge's to say, and it says so of every statement.
  */
 internal sealed interface HostSaid {
-    val roomId: String
-    val hostKey: DidKey
-    val admission: AdmissionId
-
-    /** How many bytes it was on the wire. */
-    val size: Int
+    /** What was read, which the signature now stands behind. */
+    val claim: HostClaim
 
     /** Somebody is a member. */
-    class Entry private constructor(val entry: HostRosterEntryV2, override val size: Int) : HostSaid {
-        override val roomId: String get() = entry.roomId
-        override val hostKey: DidKey get() = entry.hostKey
-        override val admission: AdmissionId get() = entry.admission
-
+    class Entry private constructor(override val claim: HostClaim.Entry) : HostSaid {
         companion object {
             /** @throws IllegalStateException when [scheme] cannot run on this platform at all. */
-            suspend fun check(wire: ByteArray, scheme: KeyScheme): StatementCheck<Entry> {
-                val entry = HostRosterEntryV2.decode(wire) ?: return StatementCheck.Refused("the roster entry does not decode")
-                if (!entry.isSignedByHost(scheme)) return StatementCheck.Refused("the host key the roster entry names did not sign it")
-                return StatementCheck.Passed(Entry(entry, wire.size))
+            suspend fun check(claim: HostClaim.Entry, scheme: KeyScheme): StatementCheck<Entry> {
+                if (!claim.entry.isSignedByHost(scheme)) return StatementCheck.Refused("the host key the roster entry names did not sign it")
+                return StatementCheck.Passed(Entry(claim))
             }
         }
     }
 
     /** Something happened to a member. */
-    class Notice private constructor(val notice: HostMemberNotice, override val size: Int) : HostSaid {
-        override val roomId: String get() = notice.roomId
-        override val hostKey: DidKey get() = notice.hostKey
-        override val admission: AdmissionId get() = notice.admission
-
+    class Notice private constructor(override val claim: HostClaim.Notice) : HostSaid {
         companion object {
             /** @throws IllegalStateException when [scheme] cannot run on this platform at all. */
-            suspend fun check(wire: ByteArray, scheme: KeyScheme): StatementCheck<Notice> {
-                val notice = HostMemberNotice.decode(wire) ?: return StatementCheck.Refused("the notice does not decode")
-                if (!notice.isSignedByHost(scheme)) return StatementCheck.Refused("the host key the notice names did not sign it")
-                return StatementCheck.Passed(Notice(notice, wire.size))
+            suspend fun check(claim: HostClaim.Notice, scheme: KeyScheme): StatementCheck<Notice> {
+                if (!claim.notice.isSignedByHost(scheme)) return StatementCheck.Refused("the host key the notice names did not sign it")
+                return StatementCheck.Passed(Notice(claim))
             }
         }
     }

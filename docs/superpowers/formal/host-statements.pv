@@ -25,6 +25,8 @@
     of these.
   - A seat may be given again to the same member, in a new exchange, as a restored one is. The host takes
     a Goodbye only for the exchange that last gave the seat, so each exchange here has its own check.
+  - A member that left never speaks for that seat again: one that comes back says a new Hello, which is
+    another Member here. So N7 is also what a Goodbye held back gains, and it is nothing.
   - Any other refusal is unsigned by design (ruled 2026-12-25), and is not modelled: it ends a join or a
     reconnect, never a seat. Nor is the Hello's nonce that rides beside the signed refusal.
   - A host may still be running, or have run, protocol 19 under the same key and in the same room
@@ -48,6 +50,7 @@ letfun REFUSAL_SIGNED         = false.  (* the refusal saying "you were replaced
 letfun GOODBYE_SIGNED         = false.  (* a member signs its Goodbye *)
 letfun GOODBYE_SIGNS_EXCHANGE = true.   (* the GOODBYE_SIGNS_* act only under GOODBYE_SIGNED: its latest Hello's nonce *)
 letfun GOODBYE_SIGNS_ADMISSION = true.  (* the run and the admission's number *)
+letfun BOTH_BYES              = false.  (* a member that said Hello again unanswered says Goodbye after both Hellos *)
 letfun WELCOME_SIGNS_NAME     = false.  (* #4426: the signed Welcome names the host *)
 letfun WELCOME_SIGNS_LIST     = false.  (* #4425: the signed Welcome lists the live admissions *)
 
@@ -269,6 +272,16 @@ let Member(skM: skey, me: peer, hk: pkey, r: room) =
   | ( (* it leaves *)
       in(c, =own);
       event MemberLeaves(pk(skM), hk, r, nJ);
+      out(c, sign(signedGoodbye(r, hk, pk(skM), nJ, u, own), skM)) )
+  | ( (* or its link dropped, it said Hello again and no Welcome came, and it leaves. The host may never have
+         heard that Hello, or its seat may already be of that exchange, and the member cannot tell which. *)
+      if BOTH_BYES then
+      new nJ2: nonce;
+      out(c, nJ2);
+      in(c, (=own, =nJ2));
+      event MemberLeaves(pk(skM), hk, r, nJ2);
+      event MemberLeaves(pk(skM), hk, r, nJ);
+      out(c, sign(signedGoodbye(r, hk, pk(skM), nJ2, u, own), skM));
       out(c, sign(signedGoodbye(r, hk, pk(skM), nJ, u, own), skM)) )
   | ( ! in(c, (p: peer, k: pkey, a: seat, act: persona, esig: bitstring));
         if signs(esig, signedEntry(r, hk, u, a, p, k, act), hk) ||

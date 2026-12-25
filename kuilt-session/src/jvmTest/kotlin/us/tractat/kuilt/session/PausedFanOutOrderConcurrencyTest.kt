@@ -24,6 +24,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import us.tractat.kuilt.core.CloseReason
+import us.tractat.kuilt.core.FlushOutcome
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.SeamState
@@ -131,10 +132,11 @@ class PausedFanOutOrderConcurrencyTest {
      * to `enqueueFanOut`, on the same thread, with no consumer code in it, so nothing outside
      * the room can park a thread there and no test can force the inverted wire order without a
      * production hook. What a test can see is the section itself: the restore announces `Resumed`
-     * under the lock, so parking that announcement holds the restoring thread INSIDE its section. The
-     * bystander's lane is drained by its own writer, which takes no lock, so an `Unpaused` enqueued in
-     * the section reaches the wire while the thread is parked, and one enqueued after the section
-     * cannot. The arm therefore reds when the enqueue leaves the section, and also when it moves
+     * under the lock, so parking that announcement holds the restoring thread INSIDE its section. From
+     * there it asks the room to flush, which waits for whatever is on the lanes at that moment. The
+     * `Unpaused` is not signed until the section ends, so when it was enqueued in the section the flush
+     * cannot end while the thread is parked. When it is to be enqueued after, the lanes are idle and the
+     * flush ends at once. The arm therefore reds when the enqueue leaves the section, and also when it moves
      * after `Resumed` within it, which would still be correct; that second red is the price of having
      * no later point in the section to park on.
      *
@@ -149,10 +151,11 @@ class PausedFanOutOrderConcurrencyTest {
             rig.admitBystanderAndMember(stage)
             rig.awaitDetection(stage)
             rig.awaitPausedOnTheBystandersWire(stage)
-            rig.parkOn { it is MembershipEvent.Resumed && it.peerId == MEMBER }
+            rig.awaitIdleLanes(stage)
+            rig.parkOn(inSection = { rig.flushFromHere() }) { it is MembershipEvent.Resumed && it.peerId == MEMBER }
             // From its own coroutine: the Proof's coroutine parks inside the restore's section.
             rig.scope.launch { rig.exchange(MEMBER) }
-            rig.assertUnpausedReachedTheBystanderWhileParked(stage)
+            rig.assertUnpausedWasEnqueuedBeforeTheParkingPoint(stage)
         }
     }
 
@@ -218,10 +221,14 @@ class PausedFanOutOrderConcurrencyTest {
         /** Exchanges sent again because the first drew no admission in [EXCHANGE_GRACE]; see [admit]. */
         private var retries = 0
 
-        /** Park the thread that announces the first event matching [match], until [readmitWhileParked] is done. */
-        fun parkOn(match: (MembershipEvent) -> Boolean) {
+        /**
+         * Park the thread that announces the first event matching [match], until [readmitWhileParked] is done.
+         * It runs [inSection] first, with whatever lock it holds.
+         */
+        fun parkOn(inSection: () -> Unit = {}, match: (MembershipEvent) -> Boolean) {
             scope.launch(Dispatchers.Unconfined, start = CoroutineStart.UNDISPATCHED) {
                 room.events.first(match)
+                inSection()
                 parked.complete(Unit)
                 // Blocking on purpose: this IS the deciding thread, resumed inline by tryEmit.
                 releasedInTime = release.await(30, TimeUnit.SECONDS)
@@ -279,14 +286,29 @@ class PausedFanOutOrderConcurrencyTest {
             bystanderFrames.first { frames -> frames.any { it.saysAway(MEMBER) } }
         }
 
+        /** What a flush the parked thread asked for came to, which waits for what was on the lanes just then. */
+        private val flushFromSection = CompletableDeferred<FlushOutcome>()
+
+        /**
+         * Undispatched, so the lanes are read on this thread, inside the section it is in. The wait goes on
+         * the pool, since this thread is about to park.
+         */
+        fun flushFromHere() {
+            scope.launch(start = CoroutineStart.UNDISPATCHED) { flushFromSection.complete(room.flush(PARKED_GRACE)) }
+        }
+
+        /** The control of [flushFromHere]: with nothing on the lanes a flush does end. */
+        suspend fun awaitIdleLanes(stage: StageTracker) {
+            stage.at("lanes idle before the restore", ::snapshot)
+            assertEquals<FlushOutcome>(FlushOutcome.Unsupported, room.flush(EXCHANGE_GRACE), "rig: the lanes were idle before the Proof")
+        }
+
         /** The restore arm's verdict: see [aRestoredSeatsUnpausedIsEnqueuedInTheSectionThatRestoredIt]. */
-        suspend fun assertUnpausedReachedTheBystanderWhileParked(stage: StageTracker) {
+        suspend fun assertUnpausedWasEnqueuedBeforeTheParkingPoint(stage: StageTracker) {
             stage.at("restoring thread parked in its section", ::snapshot)
             parked.await()
-            stage.at("member's Unpaused reaches the bystander while parked", ::snapshot)
-            val whileParked = withTimeoutOrNull(PARKED_GRACE) {
-                bystanderFrames.first { frames -> frames.any { it.saysBack(MEMBER) } }
-            } != null
+            stage.at("flush asked for in the section ends", ::snapshot)
+            val flushed = flushFromSection.await()
             release.countDown()
             stage.at("latecomer's Welcome reaches the bystander (lane drained)", ::snapshot)
             admit(LATECOMER) { bystanderFrames.value.any { it.isWelcomeOf(LATECOMER) } }
@@ -299,7 +321,7 @@ class PausedFanOutOrderConcurrencyTest {
             }
             val naming = bystanderFrames.value.filter { it.names(MEMBER) }
             val edges = events.value.filter { it.peerId() == MEMBER }.map { it::class.simpleName }
-            println("paused-fanout-order restore: whileParked=$whileParked asked=${policy.asked.get()} edges=$edges frames naming member=$naming")
+            println("paused-fanout-order restore: flushed=$flushed asked=${policy.asked.get()} edges=$edges frames naming member=$naming")
             assertAll(
                 { assertTrue(releasedInTime, "rig: the parked thread must have been released by the probe, not by its timeout") },
                 { assertTrue(policy.asked.get() >= 1, "rig: the Proof must have asked the hold policy about the partitioned seat") },
@@ -323,8 +345,9 @@ class PausedFanOutOrderConcurrencyTest {
                     )
                 },
                 {
-                    assertTrue(
-                        whileParked,
+                    assertEquals<FlushOutcome>(
+                        FlushOutcome.TimedOut,
+                        flushed,
                         "#3625: the restore's Unpaused must be enqueued inside the section that restored the seat; " +
                             "enqueued after it, a re-detection's Paused can reach the bystander first. Frames naming the member: $naming",
                     )
@@ -463,7 +486,7 @@ class PausedFanOutOrderConcurrencyTest {
          */
         val SLOW_POLL = FAST_POLL.copy(interval = 1.seconds)
 
-        /** How long the restore arm waits for an `Unpaused` while the restoring thread is parked. */
+        /** How long the restore arm lets a flush wait for the lanes while the restoring thread is parked. */
         val PARKED_GRACE = 3.seconds
 
         fun MembershipEvent.peerId(): PeerId? = when (this) {
