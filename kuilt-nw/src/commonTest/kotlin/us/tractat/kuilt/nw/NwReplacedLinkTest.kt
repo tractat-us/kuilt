@@ -411,8 +411,41 @@ class NwReplacedLinkTest {
             )
         }
 
+    /** Nothing is kept of a link that has said whose it is, or has gone, however many peers have come and gone. */
+    @Test
+    fun nothingIsKeptOfTheOpenLinksOfPeersThatHaveGone() =
+        runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+            val radio = FakeNwRadio()
+            val a = device(radio, "a", IntArray(12) { 100 - it })
+            val stays = device(radio, "s", intArrayOf(50))
+            link(radio, a, stays)
+            val visitors = List(5) { device(radio, "v$it", intArrayOf(50)) }
+            val goes = heldHello(radio, a, device(radio, "x", intArrayOf(50)))
+            val speaks = heldHello(radio, a, device(radio, "y", intArrayOf(50)))
+            visitors.forEach { radio.disconnect(it.name, link(radio, a, it).accepterConnectionId) }
+            pump()
+            val whileTwoAreSilent = a.seam.lostPeersWithOpenLinks
+            radio.disconnect("x", goes.accepterConnectionId)
+            pump()
+            val whileOneIsSilent = a.seam.lostPeersWithOpenLinks
+            radio.releaseSends(speaks.accepterConnectionId)
+            pump()
+
+            assertAll(
+                { assertEquals(setOf(a.id, stays.id, PeerId("peer-y")), a.seam.peers.value, "rig: the visitors have gone") },
+                { assertEquals(visitors.size to visitors.size, whileTwoAreSilent to whileOneIsSilent, "rig: a silent link may be any visitor's") },
+                { assertEquals(0, a.seam.lostPeersWithOpenLinks) },
+            )
+        }
+
+    /** A link on which nothing [to] sends has arrived yet, not even its hello. */
+    private suspend fun TestScope.heldHello(radio: FakeNwRadio, from: Device, to: Device): Link =
+        radio.connect(from.name, NwEndpoint(id = "ep-${to.name}", serviceName = "svc-${to.name}"))
+            .also { radio.holdSends(it.accepterConnectionId) }
+            .also { pump() }
+
     /**
-     * The control for the test above it: A hears of the second link only after the loss, so it had not said hello there,
+     * The control for [aPeerThatHasGoneStaysGone]: A hears of the second link only after the loss, so it had not said hello there,
      * and C cannot have retired that link or be waiting for its tail. Nothing is held, and so nothing can be overtaken.
      */
     @Test

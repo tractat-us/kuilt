@@ -83,8 +83,10 @@ end may have all of it, so it is not sent again.
 `wovenPathGrace` decides how long to wait. When the path comes back, the clock goes on from where it was. The grace
 starts again with each outage, so if the clock did too, a path that goes in and out would keep a dead link for ever.
 
-A peer is refused only if its path was up for the whole `stallBound` without a break. Otherwise it is let go and may
-come back at once. An outage is often noticed late, and a transport takes a while to get going again after one, so
+If the path was out for part of the time, the peer is let go and may come back at once, the first time. It is
+remembered as a stall all the same, so if it happens again within 2 minutes the peer is refused, as for any stall.
+Without that, a peer that never reads would come and go for ever on a path that keeps dropping. Only a stall counts:
+a link that is replaced, or lost to an outage, does not. An outage is often noticed late, and a transport takes a while to get going again after one, so
 the peer may be healthy. The cost is that a healthy link can be let go soon after an outage, with what it had queued,
 if it had been stuck for most of a `stallBound` before the outage was noticed.
 
@@ -105,7 +107,8 @@ it, comes ahead of the links after it. Two orders are still wrong (see *What it 
 still hold older frames until its tail comes. Anything new we sent on it would be delivered ahead of them. That
 includes a link the seam has not heard of yet but the binding has (#4492): a peer that has gone would otherwise come
 back for a moment, when the hello it sent earlier is read. A refused link settles no endpoint, and the far end sees
-it close, so the loom dials again (`NwRefusedLinkRedialTest`).
+it close, so the loom dials again (`NwRefusedLinkRedialTest`). Once a link has said whose it is, or has gone, nothing
+is kept of it here. The seam remembers the last 1024 peers it lost, and `NwLossRecord` says what forgetting one costs.
 
 **Everything is under one lock.** Each queue is guarded by the lock that says which link a peer is on. So
 choosing a link and queueing on it are one step, and so are replacing a link and moving its queue. Nothing

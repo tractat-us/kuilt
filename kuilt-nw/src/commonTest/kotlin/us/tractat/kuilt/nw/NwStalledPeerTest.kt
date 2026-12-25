@@ -76,6 +76,7 @@ class NwStalledPeerTest {
             PeerId("peer-$name"), api, scope, NewestLinkWins(),
             inboundSilenceProbe = Duration.ZERO, drainBound = DRAIN_BOUND,
             maxQueuedBytes = maxQueuedBytes, stallBound = stallBound, replacementBound = REPLACEMENT_BOUND,
+            nowMillis = { testScheduler.currentTime },
         )
         return Device(name, api, seam).also { device ->
             backgroundScope.launch(start = CoroutineStart.UNDISPATCHED) { seam.incoming.collect { device.heard(it.toByteArray()) } }
@@ -203,7 +204,7 @@ class NwStalledPeerTest {
                 }
             }
             val scope = CoroutineScope(backgroundScope.coroutineContext + Job(backgroundScope.coroutineContext[Job]))
-            val a = NwSeam(PeerId("peer-a"), api, scope, inboundSilenceProbe = Duration.ZERO, stallBound = STALL_BOUND)
+            val a = NwSeam(PeerId("peer-a"), api, scope, inboundSilenceProbe = Duration.ZERO, stallBound = STALL_BOUND, nowMillis = { testScheduler.currentTime })
             val c = device(radio, "c")
             radio.connect("a", NwEndpoint(id = "ep-c", serviceName = "svc-c"))
             pump()

@@ -226,7 +226,8 @@ internal class NwOutbox(private val maxQueuedBytes: Int) {
      * all of it, and sending it again could deliver it twice.
      *
      * Returns the frame a replaced link took down with it: one that may have arrived, or that has no link left to go
-     * out on again. Its peer may still be there on another link, so nobody else would say that it is missing.
+     * out on again. In the first case its peer may still be there, on the link that replaced this one, so nobody else
+     * would say that it is missing. In the second that link has gone too, and the peer may have gone with it.
      */
     fun end(wakes: Wakeups): Dropped? {
         if (ended) return null

@@ -187,8 +187,9 @@ public class NwUnreachableException(message: String) : Exception(message)
  * app does not collect `incoming`. It is dropped from [Seam.peers], and refused if it comes back, for [stallBound]
  * the first time and twice as long each time it does it again, up to two minutes. So a broadcast is held up by it
  * for [stallBound] at most, while its network path is up (#4368). Time with the path out does not count, and
- * [wovenPathGrace] limits each outage. So on a path that keeps going out and coming back it can take longer, and a
- * peer dropped after that is not refused.
+ * [wovenPathGrace] limits each outage. So on a path that keeps going out and coming back it can take longer. The
+ * outages may be all that is wrong with a peer dropped after that, so it may come back at once, the first time. If the
+ * same happens again within two minutes, it is refused.
  *
  * **One frame can go missing while its peer stays.** Two phones may have two links for a moment, and give one up. If
  * the last part of a frame is on that one when it fails, the frame may or may not have arrived. It is not sent again,

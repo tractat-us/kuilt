@@ -138,7 +138,7 @@ private val seamMonotonicMillis: () -> Long = kotlin.time.TimeSource.Monotonic.m
  *  - **A link that takes nothing for [stallBound] is let go** ([letGoStalled]): disconnected, then evicted. What is
  *    timed is one hand-over, never the depth of the queue, so a slow link that moves is kept. The clock stands still
  *    while the path is out ([unlessStalled]).
- *  - **Its peer is then refused for a while** ([refuseLocked]), or it would be back within a redial, to stall again.
+ *  - **Its peer is then refused for a while** ([recordStallLocked]), or it would be back within a redial, to stall again.
  *  - **When the dedup replaces a link, its queue goes to the front of the winner's** ([NwOutbox.moveTo]). Only the
  *    frame its writer has started on stays, and the winner writes nothing until that is out or the link is gone.
  *    That is at most [replacementBound] ([limitHoldBack]), after which the winner sends the frame itself.
@@ -411,17 +411,14 @@ internal class NwSeam(
     private val lock = reentrantLock()
 
     /**
-     * Each peer's live links that were lost since the dedup last replaced one, oldest first, for its [OrderingHold]
-     * to put in their place. Only the last [MAX_LOST_LINKS], since most peers never have a hold. Guarded by [lock].
+     * The peers this seam has lost. A link that was already open when a peer was lost, and turns out to be that peer's, is
+     * refused ([resolveIdentity]). The live links a peer has lost are for its [OrderingHold] to put in their place.
+     * Guarded by [lock].
      */
-    private val lostLinks = mutableMapOf<PeerId, List<NwConnectionId>>()
+    private val losses = NwLossRecord(cap = TOMBSTONE_CAP)
 
-    /**
-     * The links that were already open when each peer was last evicted. One that turns out to be that peer's is
-     * refused ([resolveIdentity]). It takes in the links that only the binding knows of so far: their opened event and
-     * their bytes come on flows of their own, so the seam may read of the loss first (#4492). Guarded by [lock].
-     */
-    private val openWhenLost = mutableMapOf<PeerId, Set<NwConnectionId>>()
+    /** Test-only window onto what [losses] holds. */
+    internal val lostPeersWithOpenLinks: Int get() = lock.withLock { losses.peersWithOpenLinks }
 
     /** Resolved remote identity → the live connection carrying it (+ its canonical link nonce). */
     private val registry = mutableMapOf<PeerId, Winner>()
@@ -439,12 +436,15 @@ internal class NwSeam(
 
     /** A peer this seam let go because it had stopped reading (#4368). */
     private class Stall(
-        /** How long it is refused for. Doubles if it stalls again before [timer] has run out. */
+        /**
+         * How long it is refused for. Doubles if it stalls again before [timer] has run out. Zero if its path was out for
+         * part of the time, and it had not stalled lately: that may be no fault of its own, but the next one counts.
+         */
         val backOff: Duration,
         /** Ends [refusing] after [backOff], and forgets the stall [MAX_STALL_BACK_OFF] after that. */
         val timer: Job,
     ) {
-        var refusing: Boolean = true
+        var refusing: Boolean = backOff > Duration.ZERO
     }
 
     /** Peers let go for a stall and not yet forgotten. Guarded by [lock]. */
@@ -700,7 +700,7 @@ internal class NwSeam(
          * waiting for every link already here, go on waiting.
          *
          * A lost link, and all before it, are older than any link still to come, because one opened before the peer
-         * was dropped is refused ([openWhenLost]). So it goes in too, even if it brought nothing.
+         * was dropped is refused ([NwLossRecord.wasOpen]). So it goes in too, even if it brought nothing.
          */
         fun replace(link: NwConnectionId, nonce: String, lost: List<NwConnectionId>, awaitTail: Boolean) {
             lost.forEach { replaced += ReplacedLink(it, nonce = null) }
@@ -908,7 +908,7 @@ internal class NwSeam(
             if (evictIfRefused) hangUpAndEvict(connId)
             return false
         }
-        if (taken == null) letGoStalled(connId, cs, refuse = unbroken)
+        if (taken == null) letGoStalled(connId, cs, unbroken)
         return taken != null
     }
 
@@ -960,15 +960,16 @@ internal class NwSeam(
 
     /**
      * [connId]'s far end has taken nothing for [stallBound], so let the link go. If it is the peer's live link,
-     * and [refuse] is set, the peer is refused for a while too, or it would be back within a redial, to stall again.
+     * the peer is refused for a while too, or it would be back within a redial, to stall again. The exception is a
+     * first stall whose path was not [unbroken].
      *
      * The refusal is in place before the disconnect, because the close that causes can evict the peer first. The
      * disconnect comes before the eviction because the link is still up in the binding: cancelling the write alone
      * leaves its bytes in Network.framework, and the socket open.
      */
-    private suspend fun letGoStalled(connId: NwConnectionId, cs: ConnState, refuse: Boolean) {
+    private suspend fun letGoStalled(connId: NwConnectionId, cs: ConnState, unbroken: Boolean) {
         val refusedFor = lockedThenWake { wakes ->
-            cs.resolvedPeerId?.takeIf { refuse && registry[it]?.connId == connId }?.let { refuseLocked(it, wakes) }
+            cs.resolvedPeerId?.takeIf { registry[it]?.connId == connId }?.let { recordStallLocked(it, unbroken, wakes) }
         }
         val queued = lock.withLock { cs.outbox.queuedBytes }
         log.warn {
@@ -976,7 +977,11 @@ internal class NwSeam(
                 "dialled=${cs.endpoint?.id ?: INBOUND_LINK} queued=${queued}B " +
                 "state=${state.value} peers=${peers.value.map { it.value }} " +
                 "→ it took nothing for $stallBound with a working path: disconnect + evict, and refuse the peer for " +
-                "${refusedFor ?: if (refuse) "no time (not its live link)" else "no time (its path was out for part of that)"} (#4368)"
+                "${when (refusedFor) {
+                    null -> "no time (not its live link)"
+                    Duration.ZERO -> "no time (its path was out for part of that, and this is the first)"
+                    else -> refusedFor
+                }} (#4368)"
         }
         hangUpAndEvict(connId)
     }
@@ -1029,17 +1034,20 @@ internal class NwSeam(
         removeByConn(connId)
     }
 
-    /** Refuse every link to [peer] for a back-off, and return how long that is. **Called under [lock].** */
-    private fun refuseLocked(peer: PeerId, wakes: Wakeups): Duration {
+    /** Refuse every link to [peer] for a back-off, and return how long that is ([Stall.backOff]). **Called under [lock].** */
+    private fun recordStallLocked(peer: PeerId, unbroken: Boolean, wakes: Wakeups): Duration {
         val before = stalls.remove(peer)
-        val backOff = before?.let { minOf(it.backOff * 2, maxOf(MAX_STALL_BACK_OFF, stallBound)) } ?: stallBound
+        val backOff = when {
+            before == null -> if (unbroken) stallBound else Duration.ZERO
+            else -> (before.backOff * 2).coerceIn(stallBound, maxOf(MAX_STALL_BACK_OFF, stallBound))
+        }
         val timer = scope.launch(start = CoroutineStart.LAZY) {
             delay(backOff)
             lock.withLock {
                 stalls[peer]?.refusing = false
                 refreshSettledLocked()
             }
-            log.info { "nw.seam.stall.over peer=${peer.value} self=${selfId.value} → it may come back" }
+            if (backOff > Duration.ZERO) log.info { "nw.seam.stall.over peer=${peer.value} self=${selfId.value} → it may come back" }
             delay(MAX_STALL_BACK_OFF)
             lock.withLock { stalls.remove(peer) }
         }
@@ -1065,6 +1073,7 @@ internal class NwSeam(
      */
     private fun forgetConnLocked(connId: NwConnectionId, wakes: Wakeups, reached: PeerId? = null): ConnState? {
         val cs = conns.remove(connId)
+        losses.settled(connId)
         tombstoneLocked(connId, reached = reached ?: cs?.resolvedPeerId)
         cs?.outbox?.end(wakes)?.takeUnless { closed.value }?.let { dropped ->
             wakes += {
@@ -1584,13 +1593,14 @@ internal class NwSeam(
         // still be waiting for its tail with frames of ours in hand, which are older than any we would now put on it.
         // So the peer is met on a new link. Nothing settles its endpoint here, and the disconnect tells the far end if
         // it lives on this link, so whichever of us can dial goes on dialling.
-        if (connId in openWhenLost[remoteId].orEmpty()) {
+        if (losses.wasOpen(remoteId, connId)) {
             cs.endpoint?.let { learnEndpointLocked(connId, remoteId, it) }
             forgetConnLocked(connId, wakes, reached = remoteId)
             log.info { "nw.seam.stale.refused connId=${connId.value} self=${selfId.value} peer=${remoteId.value} → dropped: opened before the peer was last evicted" }
             return ResolveAction.Disconnect(connId)
         }
         cs.resolvedPeerId = remoteId
+        losses.settled(connId)
         // Learn this peer's endpoint from ANY connection that carried one (winner OR dedup-loser), so the
         // peer's endpoint is known even when the surviving link is inbound (endpoint == null) — #1513.
         cs.endpoint?.let { learnEndpointLocked(connId, remoteId, it) }
@@ -1668,7 +1678,7 @@ internal class NwSeam(
                     "winner=${connId.value}(nonce=$canonical, dialled=${cs.endpoint?.id ?: INBOUND_LINK}) " +
                     "loser=${existing.connId.value}(nonce=${existing.canonicalNonce}) → drain loser"
             }
-            ResolveAction.Drain(existing.connId, remoteId, displaced, lostLinks.remove(remoteId).orEmpty())
+            ResolveAction.Drain(existing.connId, remoteId, displaced, losses.takeLostLinks(remoteId))
         } else {
             // The KEEP arm drains too (#2425). It looks like the harmless half — the peer was never
             // published on this link locally, so there is no local window — but both ends dedup onto the
@@ -1692,7 +1702,7 @@ internal class NwSeam(
                     "dialled=${existing.cs.endpoint?.id ?: INBOUND_LINK}) " +
                     "loser=${connId.value}(nonce=$canonical) → drain loser"
             }
-            ResolveAction.Drain(connId, remoteId, cs, lostLinks.remove(remoteId).orEmpty())
+            ResolveAction.Drain(connId, remoteId, cs, losses.takeLostLinks(remoteId))
         }
     }
 
@@ -2127,11 +2137,20 @@ internal class NwSeam(
      * stays open; the seam only completes it on a true [close]/weave-timeout tear.
      */
     private fun evictPeerLocked(peer: PeerId) {
-        registry.remove(peer)?.let { live -> lostLinks[peer] = (lostLinks[peer].orEmpty() + live.connId).takeLast(MAX_LOST_LINKS) }
-        openWhenLost[peer] = conns.filterValues { it.resolvedPeerId == null }.keys + api.connectionStates.value.keys
+        losses.lost(peer, live = registry.remove(peer)?.connId, unsettled = unsettledLinksLocked())
         // The re-form is the same write: a roster with no remote left IS a Weaving one (#4395).
         publishLiveLocked { it - peer }
         refreshSettledLocked()
+    }
+
+    /**
+     * The open links that have not said whose they are. They take in the links that only the binding knows of so far:
+     * their opened event and their bytes come on flows of their own, so the seam may read of a loss first (#4492).
+     */
+    private fun unsettledLinksLocked(): Set<NwConnectionId> {
+        val heardOf = conns.filterValues { it.resolvedPeerId == null }.keys
+        val unheardOf = api.connectionStates.value.filter { (id, state) -> state !is NwConnState.Closed && id !in conns && id !in tombstones }.keys
+        return heardOf + unheardOf
     }
 
     /** Log line for a completed [evictPeerLocked]; reads post-eviction [peers]/[state] under [lock]. */
@@ -2929,8 +2948,7 @@ internal class NwSeam(
             // release them to.
             val snapshot = registry.values.map { it.connId }.toSet() + draining.keys + conns.keys
             registry.clear()
-            lostLinks.clear()
-            openWhenLost.clear()
+            losses.clear()
             draining.clear()
             conns.keys.toList().forEach { forgetConnLocked(it, wakes) } // also lets go every sender waiting for room
             stalls.clear()
@@ -3173,8 +3191,5 @@ internal class NwSeam(
          * keeping the set from growing without bound on a long-lived, churny seam.
          */
         const val TOMBSTONE_CAP: Int = 1024
-
-        /** How many of a peer's lost links are kept for its next [OrderingHold]. Each took a redial, and a hold lasts seconds. */
-        const val MAX_LOST_LINKS: Int = 64
     }
 }

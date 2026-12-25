@@ -55,7 +55,10 @@ class NwDroppedFrameLogTest {
     private fun TestScope.device(radio: FakeNwRadio, name: String): Device {
         val api = FakeNwApi(radio, deviceId = name, serviceName = "svc-$name")
         val scope = CoroutineScope(backgroundScope.coroutineContext + Job(backgroundScope.coroutineContext[Job]))
-        val seam = NwSeam(PeerId("peer-$name"), api, scope, Descending(), inboundSilenceProbe = Duration.ZERO, stallBound = STALL_BOUND)
+        val seam = NwSeam(
+            PeerId("peer-$name"), api, scope, Descending(),
+            inboundSilenceProbe = Duration.ZERO, stallBound = STALL_BOUND, nowMillis = { testScheduler.currentTime },
+        )
         return Device(name, api, seam).also { device ->
             backgroundScope.launch(start = CoroutineStart.UNDISPATCHED) { seam.incoming.collect { device.heard += it.toByteArray().decodeToString() } }
         }
