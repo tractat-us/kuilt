@@ -1,12 +1,14 @@
 package us.tractat.kuilt.webrtc
 
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.take
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
@@ -106,10 +108,11 @@ class WebRTCPeerLinkTest {
             assertEquals(listOf("early", "hi"), received)
         }
 
+    /** The observer runs inside the link's own write. So the link is not unconfined: that would put the observer off. */
     @Test
     fun whoeverSeesTheLinkWovenSeesItsPeer() =
         runTest {
-            val (link, senderId) = linkToAStranger()
+            val (link, senderId) = linkToAStranger(dispatcher = StandardTestDispatcher(testScheduler))
             val atWoven = CompletableDeferred<Set<PeerId>>()
             backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
                 link.state.first { it is SeamState.Woven }
@@ -137,7 +140,7 @@ class WebRTCPeerLinkTest {
     fun aFarEndThatNeverSaysWhoItIsEndsTheLinkInTime() =
         runTest {
             val (link, _) = linkToAStranger(idTimeout = 30.seconds)
-            val sending = async { runCatching { link.sendTo(PeerId("remote"), byteArrayOf(1)) }.exceptionOrNull() }
+            val sending = async { assertFailsWith<IllegalStateException> { link.sendTo(PeerId("remote"), byteArrayOf(1)) } }
 
             advanceTimeBy(30.seconds)
             assertEquals<SeamState>(SeamState.Weaving, link.state.value)
@@ -145,7 +148,8 @@ class WebRTCPeerLinkTest {
             runCurrent()
             assertEquals<SeamState>(SeamState.Torn(CloseReason.Unreachable), link.state.value)
             assertFalse(link.scope.isActive, "the channel and the scope go with it")
-            assertTrue(sending.await() is IllegalStateException, "and a sendTo does not wait on")
+            // Nor does a sendTo wait on.
+            sending.await()
         }
 
     @Test
@@ -162,6 +166,7 @@ class WebRTCPeerLinkTest {
     private fun TestScope.linkToAStranger(
         senderId: CompletableDeferred<PeerId> = CompletableDeferred(),
         idTimeout: Duration = Duration.INFINITE,
+        dispatcher: CoroutineDispatcher = UnconfinedTestDispatcher(testScheduler),
         onClose: () -> Unit = {},
     ): Pair<WebRTCPeerLink, CompletableDeferred<PeerId>> {
         val paired = PairedFacadeFactory.pair().first.create(IceConfig.NoServers, hostInitiated = true)
@@ -176,7 +181,7 @@ class WebRTCPeerLinkTest {
             remoteId = senderId,
             facade = facade,
             idTimeout = idTimeout,
-            dispatcher = UnconfinedTestDispatcher(testScheduler),
+            dispatcher = dispatcher,
         ) to senderId
     }
 
