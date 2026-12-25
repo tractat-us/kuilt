@@ -77,6 +77,7 @@ This file is generated from the repository by `.github/scripts/llms-txt.py` — 
 - [Scaling to many peers](https://raw.githubusercontent.com/tractat-us/kuilt/main/docs/agent-cookbook/replication.md#scaling-to-many-peers)
 - [Dealing cards nobody can peek at](https://raw.githubusercontent.com/tractat-us/kuilt/main/docs/agent-cookbook/replication.md#dealing-cards-nobody-can-peek-at)
 - [Sealed boxes](https://raw.githubusercontent.com/tractat-us/kuilt/main/docs/agent-cookbook/replication.md#sealed-boxes)
+- [A peer's CBOR](https://raw.githubusercontent.com/tractat-us/kuilt/main/docs/agent-cookbook/replication.md#a-peers-cbor)
 - [Counting past what a Long holds](https://raw.githubusercontent.com/tractat-us/kuilt/main/docs/agent-cookbook/replication.md#counting-past-what-a-long-holds)
 - [Dedup](https://raw.githubusercontent.com/tractat-us/kuilt/main/docs/agent-cookbook/replication.md#dedup)
 - [Archiving what the live replica forgets](https://raw.githubusercontent.com/tractat-us/kuilt/main/docs/agent-cookbook/replication.md#archiving-what-the-live-replica-forgets)

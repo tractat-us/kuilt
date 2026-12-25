@@ -1323,10 +1323,10 @@ public abstract class RoomConformanceSuite {
     /**
      * `Superseded` is promised to the members present for it (plan Amendment G). A member that was
      * away when another device's process came back under a fresh id and took its old seat over hears
-     * neither half of the takeover: the host's `Farewell` naming the successor went down its dead
-     * link. When it comes back inside the host's hold, the host restores its seat and re-sends the
-     * burst, so it hears `Joined(new)` from the burst, and its roster rebuild then drops the old id as
-     * `LeaveReason.Unobserved`. It never says `Superseded`, which would claim a takeover it did not
+     * neither half of the takeover: the host's notice naming the successor went down its dead
+     * link. When it comes back inside the host's hold, the host restores its seat with a `Welcome` that
+     * lists who is live. The old id is not among them, so the member drops it as
+     * `LeaveReason.Unobserved`, and then hears `Joined(new)` from the burst. It never says `Superseded`, which would claim a takeover it did not
      * see, and keeps no ghost of the old id. The away member's app makes no call.
      *
      * The row first proves the ghost is real, as [aReadmittedJoinerDropsAPeerWhoLeftDuringTheOutage]
@@ -1411,9 +1411,9 @@ public abstract class RoomConformanceSuite {
                     },
                     {
                         assertEquals(
-                            listOf("Joined(${new.value})", "Left(${old.value}, ${LeaveReason.Unobserved})"),
+                            listOf("Left(${old.value}, ${LeaveReason.Unobserved})", "Joined(${new.value})"),
                             awayEvents.filter { it.isAbout(old, new) }.map { it.edge() },
-                            "the away member hears the successor in its burst, then drops the old id at the rebuild: $awayEvents",
+                            "the away member drops the old id at its Welcome, then hears the successor in its burst: $awayEvents",
                         )
                     },
                     { assertTrue(awayEvents.none { it is MembershipEvent.Left && it.reason is LeaveReason.Superseded }, "it never says Superseded: $awayEvents") },
@@ -2003,9 +2003,9 @@ public abstract class RoomConformanceSuite {
     /**
      * A process comes up under the peer id of a dead process of its device, with the device's key,
      * after a newer id took that seat over (gate finding I1, Decided 32). The host answers its Hello
-     * with a `Reject` naming the successor: the process ends `Left(self, Superseded(by))` without
-     * ever being seated or failing its admission, the successor keeps the key's one seat, and the
-     * admission policy is not asked.
+     * with a superseded `Reject`. The process never held the seat, so it has none to lose: its admission
+     * fails with [RejectCode.Superseded], once and without ever being seated (#4425). The successor keeps
+     * the key's one seat, and the admission policy is not asked.
      *
      * The successor is still seated, which is what makes the old id superseded rather than free: a
      * successor that has left leaves the old id to be challenged as any Hello is.
@@ -2042,7 +2042,7 @@ public abstract class RoomConformanceSuite {
 
                 val arrived = device.launchBesideAs(old).join(h.joinTag).also { stale = it }
                 val staleTape = EventTape(arrived, backgroundScope)
-                val ended = arrived.awaitEvent("the process under the superseded id leaves") { it as? MembershipEvent.Left }
+                val ended = arrived.awaitEvent("the process under the superseded id is refused") { it as? MembershipEvent.AdmissionFailed }
                 runCurrent()
                 val staleEvents = staleTape.events()
                 val seatsOfKey = host.roster.value.filter { it.key == key }
@@ -2057,8 +2057,9 @@ public abstract class RoomConformanceSuite {
                     },
                     { assertEquals(old, arrived.selfId, "rig: the new process presents the superseded id") },
                     { assertEquals(Liveness.Connected, host.roster.value.singleOrNull { it.id == fresh }?.liveness, "rig: the successor is still seated") },
-                    { assertEquals(MembershipEvent.Left(old, LeaveReason.Superseded(fresh)), ended, "it ends superseded, naming the successor: $staleEvents") },
-                    { assertTrue(staleEvents.none { it is MembershipEvent.AdmissionFailed }, "it ended superseded, not refused or timed out: $staleEvents") },
+                    { assertEquals<RejectCode?>(RejectCode.Superseded, (ended.reason as? AdmissionFailure.Rejected)?.code, "refused as superseded, not timed out: $staleEvents") },
+                    { assertEquals(1, staleEvents.count { it is MembershipEvent.AdmissionFailed }, "once: $staleEvents") },
+                    { assertTrue(staleEvents.none { it is MembershipEvent.Left && it.reason is LeaveReason.Superseded }, "it never held the seat: $staleEvents") },
                     { assertTrue(staleEvents.none { it is MembershipEvent.Joined }, "it was never seated: $staleEvents") },
                     { assertTrue(arrived.roster.value.isEmpty(), "its room has ended") },
                     { assertEquals(listOf(fresh), seatsOfKey.map { it.id }, "the key holds one seat, the successor's") },

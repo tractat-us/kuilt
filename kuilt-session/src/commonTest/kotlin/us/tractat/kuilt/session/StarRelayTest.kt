@@ -272,7 +272,7 @@ class StarRelayTest {
      * §T6. A relayed `Welcome` naming the sender as host must change nothing on the recipient.
      *
      * Re-entering the full `dispatchIncoming` would route any `0x61` payload to `handleAdmitFrame`,
-     * and `handleWelcome` is host-authoritative only *after* a host exists — so an admitted joiner
+     * and `takeDirectWelcome` is host-authoritative only *after* a host exists — so an admitted joiner
      * could capture a co-joiner's `hostPeerId` and then drive every host-authoritative gate on it.
      */
     @Test

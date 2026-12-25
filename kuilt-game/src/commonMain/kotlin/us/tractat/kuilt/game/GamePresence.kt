@@ -18,6 +18,7 @@ import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.cbor.Cbor
 import kotlinx.serialization.decodeFromByteArray
 import kotlinx.serialization.encodeToByteArray
+import us.tractat.kuilt.core.BoundedCbor
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.crdt.EphemeralEntry
 import us.tractat.kuilt.crdt.EphemeralMap
@@ -70,6 +71,10 @@ private const val SPECTATORS_CLOSED_SUFFIX = ":sc"
 
 /** Serializer for the admission-closed voter list — CBOR bytes, hex-encoded into the slot string. */
 private val VOTER_LIST_SERIALIZER = ListSerializer(String.serializer())
+
+/** Reads the voter list a peer wrote into its slot; throws when [hex] does not hold one. */
+internal fun decodeVoterList(hex: String): List<String> =
+    BoundedCbor(Cbor).decodeFromByteArray(VOTER_LIST_SERIALIZER, hex.hexToByteArray())
 
 /**
  * Lobby presence over [seam], backed by an [EphemeralMap] replicated by [Quilter].
@@ -377,7 +382,7 @@ public class GamePresence(
             ?.value
             ?.removeSuffix(SPECTATORS_CLOSED_SUFFIX)
             ?.removePrefix(ADMISSION_CLOSED_PREFIX)
-            ?.let { hex -> Cbor.decodeFromByteArray(VOTER_LIST_SERIALIZER, hex.hexToByteArray()) }
+            ?.let { hex -> decodeVoterList(hex) }
             ?.map { NodeId(it) }
             ?.toSet()
 

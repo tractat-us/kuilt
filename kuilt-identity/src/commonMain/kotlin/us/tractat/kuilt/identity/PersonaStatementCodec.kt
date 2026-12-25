@@ -312,7 +312,7 @@ internal object PersonaStatementCodec {
  * A persona statement names a key tag or signature kind this build does not know: the signal
  * [PersonaStatementCodec]'s readers use for [StatementRefusal.UnsupportedAlgorithm]. Thrown only by
  * those readers, and caught only by [PersonaStatementCodec.readTotally], which every decoder over
- * them ([PersonaStatement.decodeOrRefusal], and [HostWelcome.decode] for the signer list it shares)
+ * them ([PersonaStatement.decodeOrRefusal], and [SoleSigned] for the signer list it shares)
  * runs them inside, so it never leaves a decode.
  */
 internal class UnsupportedAlgorithmException(what: String) : Exception("unsupported algorithm: $what")

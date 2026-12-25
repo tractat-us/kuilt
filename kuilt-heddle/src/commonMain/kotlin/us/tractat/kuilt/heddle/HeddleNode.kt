@@ -16,6 +16,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.yield
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.cbor.Cbor
+import us.tractat.kuilt.core.BoundedCbor
 import us.tractat.kuilt.core.NamedMux
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.PumpVerdict
@@ -152,7 +153,6 @@ public class HeddleNode internal constructor(
     public val ledger: StateFlow<EntitlementLedger> get() = ledgerReplicator.state
 
     // ── demand board: an EphemeralMap broadcast best-effort, aged out by local time ──
-    private val demandSerializer = EphemeralMap.serializer(DemandBoard.serializer())
     private val demandTracker =
         EphemeralMapTracker<DemandBoard>(
             ttlMs = config.demandTtl.inWholeMilliseconds,
@@ -1484,7 +1484,7 @@ public class HeddleNode internal constructor(
         scope.launch {
             demandSeam.incoming.collect { swatch ->
                 val update = runCatchingCancellable {
-                    Cbor.decodeFromByteArray(demandSerializer, swatch.toByteArray())
+                    decodeDemand(swatch.toByteArray())
                 }.getOrNull() ?: return@collect
                 lock.withLock { demandTracker.received(update) }
             }
@@ -1524,3 +1524,9 @@ public class HeddleNode internal constructor(
 
 /** What a [HeddleNode]'s lock publishes as its outermost hold lets go ([NodeLock]). */
 private class NodePublication(val ledgerWritten: Boolean, val unreachable: Versioned<Set<ReplicaId>>)
+
+private val demandSerializer = EphemeralMap.serializer(DemandBoard.serializer())
+
+/** Reads a peer's demand board; throws on a malformed frame. */
+internal fun decodeDemand(bytes: ByteArray): EphemeralMap<DemandBoard> =
+    BoundedCbor(Cbor).decodeFromByteArray(demandSerializer, bytes)

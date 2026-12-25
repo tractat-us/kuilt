@@ -1127,6 +1127,9 @@ abstract class us.tractat.kuilt.conformance/MeshConformanceSuite { // us.tractat
     final fun aMeshWhoseMembersAllReadLetsNobodyGo() // us.tractat.kuilt.conformance/MeshConformanceSuite.aMeshWhoseMembersAllReadLetsNobodyGo|aMeshWhoseMembersAllReadLetsNobodyGo(){}[0]
 
     // Targets: [apple]
+    final fun aSendToAMemberThatIsLetGoThrows() // us.tractat.kuilt.conformance/MeshConformanceSuite.aSendToAMemberThatIsLetGoThrows|aSendToAMemberThatIsLetGoThrows(){}[0]
+
+    // Targets: [apple]
     final fun broadcastIsDeliveredExactlyOnceToEveryPeer() // us.tractat.kuilt.conformance/MeshConformanceSuite.broadcastIsDeliveredExactlyOnceToEveryPeer|broadcastIsDeliveredExactlyOnceToEveryPeer(){}[0]
 
     // Targets: [apple]
@@ -1149,6 +1152,9 @@ abstract class us.tractat.kuilt.conformance/MeshConformanceSuite { // us.tractat
 
     // Targets: [wasmJs]
     final fun aMeshWhoseMembersAllReadLetsNobodyGo(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/MeshConformanceSuite.aMeshWhoseMembersAllReadLetsNobodyGo|aMeshWhoseMembersAllReadLetsNobodyGo(){}[0]
+
+    // Targets: [wasmJs]
+    final fun aSendToAMemberThatIsLetGoThrows(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/MeshConformanceSuite.aSendToAMemberThatIsLetGoThrows|aSendToAMemberThatIsLetGoThrows(){}[0]
 
     // Targets: [wasmJs]
     final fun broadcastIsDeliveredExactlyOnceToEveryPeer(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/MeshConformanceSuite.broadcastIsDeliveredExactlyOnceToEveryPeer|broadcastIsDeliveredExactlyOnceToEveryPeer(){}[0]

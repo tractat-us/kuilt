@@ -395,11 +395,11 @@ class TransportCloseWindowTest {
             repeat(8) { clockMs += 100L; advanceTimeBy(100L) }
 
             assertEquals(LeaveReason.PartitionExpired, left.await().reason)
-            // The expired member's membership id goes with it (#3215): the host holds one per
+            // The expired member's admission goes with it (#3215): the host holds one per
             // current member, so a fabric minting a fresh id per connection cannot grow the map.
             assertAll(
-                { assertEquals(1, heldWhileAdmitted, "precondition: the admitted member's membership id is held") },
-                { assertEquals(0, hostRoom.heldMembershipCount(), "an expired member's membership id must be pruned") },
+                { assertEquals(1, heldWhileAdmitted, "precondition: the admitted member's admission is held") },
+                { assertEquals(0, hostRoom.heldMembershipCount(), "an expired member's admission must be pruned") },
             )
         }
 }

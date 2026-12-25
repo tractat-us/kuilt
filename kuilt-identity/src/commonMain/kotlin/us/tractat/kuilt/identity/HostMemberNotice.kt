@@ -26,8 +26,6 @@ package us.tractat.kuilt.identity
  * then the signer list.
  * ```
  *
- * Nothing sends one yet: it is part of the wire change for #4425 and #4426.
- *
  * [decode] reads the form only; [isSignedByHost] checks the signature. Neither says whether [hostKey] is
  * the host of the room a member is in: that is the member's to check, against the key its host proved.
  */

@@ -620,6 +620,16 @@ final class us.tractat.kuilt.core/ActiveSeamSlot { // us.tractat.kuilt.core/Acti
     final fun release(us.tractat.kuilt.core/Seam) // us.tractat.kuilt.core/ActiveSeamSlot.release|release(us.tractat.kuilt.core.Seam){}[0]
 }
 
+final class us.tractat.kuilt.core/BoundedCbor : kotlinx.serialization/BinaryFormat { // us.tractat.kuilt.core/BoundedCbor|null[0]
+    constructor <init>(kotlinx.serialization/BinaryFormat) // us.tractat.kuilt.core/BoundedCbor.<init>|<init>(kotlinx.serialization.BinaryFormat){}[0]
+
+    final val serializersModule // us.tractat.kuilt.core/BoundedCbor.serializersModule|{}serializersModule[0]
+        final fun <get-serializersModule>(): kotlinx.serialization.modules/SerializersModule // us.tractat.kuilt.core/BoundedCbor.serializersModule.<get-serializersModule>|<get-serializersModule>(){}[0]
+
+    final fun <#A1: kotlin/Any?> decodeFromByteArray(kotlinx.serialization/DeserializationStrategy<#A1>, kotlin/ByteArray): #A1 // us.tractat.kuilt.core/BoundedCbor.decodeFromByteArray|decodeFromByteArray(kotlinx.serialization.DeserializationStrategy<0:0>;kotlin.ByteArray){0§<kotlin.Any?>}[0]
+    final fun <#A1: kotlin/Any?> encodeToByteArray(kotlinx.serialization/SerializationStrategy<#A1>, #A1): kotlin/ByteArray // us.tractat.kuilt.core/BoundedCbor.encodeToByteArray|encodeToByteArray(kotlinx.serialization.SerializationStrategy<0:0>;0:0){0§<kotlin.Any?>}[0]
+}
+
 final class us.tractat.kuilt.core/ChosenHostId { // us.tractat.kuilt.core/ChosenHostId|null[0]
     constructor <init>(us.tractat.kuilt.core/PeerId, us.tractat.kuilt.core/ChosenHostId.OldClients) // us.tractat.kuilt.core/ChosenHostId.<init>|<init>(us.tractat.kuilt.core.PeerId;us.tractat.kuilt.core.ChosenHostId.OldClients){}[0]
 

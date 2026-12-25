@@ -79,7 +79,7 @@ class FairRandomReportTest {
         runCurrent()
         val malformed = listOf(byteArrayOf(0), unconstrainedRevealFrame(
             preimage.copyOfRange(0, 33), preimage.copyOfRange(33, 48),
-        ), byteArrayOf(1))
+        ), byteArrayOf(1), aRevealWhoseNonceClaimsTwoBillionBytes(preimage))
         for (frame in malformed) {
             seam.deliver(alice, frame)
             runCurrent()
@@ -114,6 +114,14 @@ class FairRandomReportTest {
         seam.deliver(alice, byteArrayOf(0))
         runCurrent()
         assertEquals(expected, round.malformedFrameCounts, "snapshot must remain final")
+    }
+
+    /** A reveal whose last array, the nonce, states 2^31 - 1 items and ends there. */
+    private fun aRevealWhoseNonceClaimsTwoBillionBytes(preimage: ByteArray): ByteArray {
+        val frame = unconstrainedRevealFrame(preimage.copyOfRange(0, 32), preimage.copyOfRange(32, 48))
+        val nonceStart = frame.lastIndexOf(0x9F.toByte())
+        check(nonceStart > 0) { "the fixture must hold an array to falsify" }
+        return frame.copyOfRange(0, nonceStart) + byteArrayOf(0x9A.toByte(), 0x7F, -1, -1, -1)
     }
 
     @Test

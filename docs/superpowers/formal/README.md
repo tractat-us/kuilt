@@ -303,7 +303,7 @@ Every switch but `JOINER_CHECKS_TARGET` is `true` in the shipped code.
 | `HOST_PERSONA_IN_PROOF` | false | the proof also names the host's persona; the spec does not say |
 | `REVOCATION_AT_DECISION` | true | the host checks revocation when it decides, as the shipped code reads its revocations under the deciding lock; false checks at the Hello |
 | `WELCOME_SIGNED` | false | proposed fix: the host signs the Welcome over room, both keys, both personas and both nonces |
-| `WELCOME_SIGNS_MEMBERSHIP`, `WELCOME_SIGNS_GRANT` | true | `HostWelcome` version 2 also signs the membership id and the pass's SHA-256 digest (spec § A9). They act only under `WELCOME_SIGNED`. The return kind and previous peer id are signed the same way and left out of the model |
+| `WELCOME_SIGNS_MEMBERSHIP`, `WELCOME_SIGNS_GRANT` | true | `HostWelcome` version 2 also signs the membership id and the pass's SHA-256 digest (spec § A9). Version 3, protocol 20's, signs the admission's run and number in the membership id's place. They act only under `WELCOME_SIGNED`. The return kind and previous peer id are signed the same way and left out of the model |
 | `JOINER_CHECKS_TARGET` | false | proposed fix: the joiner refuses a challenge for another room than its Hello named |
 | `ROSTER_SIGNED` | false | the ruling on #4123, shipped in protocol 18: the host signs each roster copy, and a member checks it. False is the gap as it was found |
 | `ROSTER_SIGNS_ROOM`, `ROSTER_SIGNS_PEER` | true | the signed roster entry names the room and the member's peer id. They act only under `ROSTER_SIGNED`. The shipped entry also signs the display name, session id, device id and returning mark, which are left out of the model |
@@ -348,8 +348,8 @@ The findings F1–F6 are written up on #3990.
 Known gaps:
 - A roster entry's freshness. An entry names no time or recipient, so one the host signed while a
   member was seated can be shown again after that member has left, and B7 says nothing against
-  that. [The host's statements](#the-hosts-statements-proverif-and-tla) models that, the host's unsigned
-  `Farewell`, `Paused` and `Unpaused` (#4426), and the design that closes both.
+  that. [The host's statements](#the-hosts-statements-proverif-and-tla) models that, the unsigned
+  `Farewell`, `Paused` and `Unpaused` of protocol 19 (#4426), and the design in protocol 20 that closes both.
 - B8 with a signed Welcome. ProVerif does not finish with `WELCOME_SIGNED`, `ROSTER_SIGNED` and
   `RE_HELLO` all on (stopped after eight minutes), so the `WELCOME_SIGNED` rows leave the re-Hello out. B8 is proved with
   the Welcome's signature unchecked, which is the stronger claim: the host sends the signature
@@ -382,9 +382,9 @@ Known gaps:
   is not modelled, since passes are opaque here. `RoomDelegationTest` covers it.
 - An endorsement by a stolen trusted device is the graph rules' problem, and out of scope here.
 - A downgrade of the Hello. The protocol version is not signed, so a path can rewrite it. Since
-  protocol 17 a host admits 17 alone and refuses any other with `ProtocolMismatch`, and signs no
-  version 1 `HostWelcome`; a joiner's `checkWelcome` accepts only version 2 all the same
-  (`WelcomeV2Test`). So the rewrite costs the joiner its admission, not the binding. The model has
+  protocol 20 a host admits 20 alone and refuses any other with `ProtocolMismatch`, and signs no
+  `HostWelcome` before version 3; a joiner's `checkWelcome` accepts only version 3 all the same
+  (`WelcomeV3Test`). So the rewrite costs the joiner its admission, not the binding. The model has
   one Welcome version per run and does not see this.
 
 ## The host's statements (ProVerif and TLA+)

@@ -84,12 +84,6 @@ class SignedKindsTest {
                 "welcome 3",
                 HostWelcomeV3.sign(key, "room", key.id, null, null, joinerNonce, hostNonce, ADMISSION, null, null, null, 9, listOf(LiveAdmission(2, 0)), "Hal", "h-1").wire,
             ) { HostWelcomeV3.decode(it)?.isSignedByHost(scheme) },
-            Kind("roster entry 1", HostRosterEntry.sign(key, "room", "bob", key.id, null, "Bob", "s-1", null, false, null).wire) {
-                HostRosterEntry.decode(it)?.isSignedByHost(scheme)
-            },
-            Kind("welcome 2", HostWelcome.sign(key, "room", key.id, null, null, joinerNonce, hostNonce, "m1", null, null, null).wire) {
-                HostWelcome.decode(it)?.isSignedByHost(scheme)
-            },
             Kind("challenge", Challenge.signV2(key, null, "room", null, "host", "bob", joinerNonce, hostNonce).wire) {
                 Challenge.decode(it)?.isSignedByHost(scheme)
             },

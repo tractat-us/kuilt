@@ -3,6 +3,7 @@
 package us.tractat.kuilt.otel.tap
 
 import kotlinx.serialization.cbor.Cbor
+import us.tractat.kuilt.core.BoundedCbor
 
 /**
  * The binary codec used on every tap's replication wire (log and metric alike).
@@ -12,4 +13,4 @@ import kotlinx.serialization.cbor.Cbor
  * makes CBOR encode them as native byte strings — the same setting the on-device buffers
  * use — so state round-trips byte-for-byte between the device and the joining peer.
  */
-internal val TapCbor: Cbor = Cbor { alwaysUseByteString = true }
+internal val TapCbor: BoundedCbor = BoundedCbor(Cbor { alwaysUseByteString = true })

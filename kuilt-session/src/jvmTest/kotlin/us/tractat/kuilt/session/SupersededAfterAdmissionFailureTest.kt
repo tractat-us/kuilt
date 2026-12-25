@@ -1,4 +1,4 @@
-@file:OptIn(us.tractat.kuilt.identity.test.TestOnlyKeyScheme::class)
+@file:OptIn(us.tractat.kuilt.identity.test.TestOnlyKeyScheme::class, us.tractat.kuilt.identity.IdentityInternalApi::class)
 
 package us.tractat.kuilt.session
 
@@ -39,6 +39,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 import kotlin.time.Clock
 import kotlin.time.Duration.Companion.seconds
+import us.tractat.kuilt.identity.HostMemberNotice.News
 
 /**
  * A never-admitted joiner ends once (review of #3697). A refusal fails its admission, and a
@@ -53,6 +54,9 @@ import kotlin.time.Duration.Companion.seconds
  * superseded `Reject` and waits until the room's other thread has checked it
  * ([SeamRoom.rejectCheckedForTest]). `leave` then waits on the lock that check holds, so the
  * decision is taken with the admission failed and the room still open.
+ *
+ * Since protocol 20 such a refusal is an ordinary one to a joiner with no seat (#4425), so what is left to
+ * hold is that a second refusal in that window adds no second ending.
  *
  * Real threads, but not a stress probe, so not a `*ConcurrencyTest`: the interleaving is forced,
  * not sampled, and every wait is bounded, so a broken rig fails rather than hangs.
@@ -77,6 +81,9 @@ class SupersededAfterAdmissionFailureTest {
                 val hello = withTimeout(STEP.seconds) { seam.hellos.first { it.isNotEmpty() } }.single()
                 val nonce = checkNotNull(hello.joinerNonce) { "a current Hello carries a nonce" }
 
+                // A stranger's: a joiner with no seat has no host whose word could end its room as superseded.
+                val notice = handNotice(TEST_DEVICE_B, "room-1", self, News.Superseded("tab-b"), admission = 1).statement
+
                 // The second Reject the room checks is the superseded one: the refusal is the first.
                 val checks = AtomicInteger()
                 val supersededChecked = CountDownLatch(1)
@@ -96,7 +103,7 @@ class SupersededAfterAdmissionFailureTest {
                     room.events.collect { event ->
                         seen += event
                         if (event is MembershipEvent.AdmissionFailed && heldInEmit.compareAndSet(false, true)) {
-                            seam.inbound.trySend(Swatch(AdmitMessage.encode(AdmitMessage.Reject.superseded("tab-b", nonce)), sender = host))
+                            seam.inbound.trySend(Swatch(AdmitMessage.encode(AdmitMessage.Reject.superseded(notice, nonce)), sender = host))
                             checkedWhileHeld.set(supersededChecked.await(STEP, TimeUnit.SECONDS))
                         }
                     }

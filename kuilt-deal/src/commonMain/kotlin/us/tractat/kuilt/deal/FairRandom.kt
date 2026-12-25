@@ -12,6 +12,7 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.cbor.Cbor
 import kotlinx.serialization.encodeToByteArray
 import org.kotlincrypto.hash.sha2.SHA256
+import us.tractat.kuilt.core.BoundedCbor
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.SeamCollapsedException
@@ -155,7 +156,7 @@ public class FairRandom(
             seam.incoming.collect { swatch ->
                 val sender = swatch.sender ?: return@collect
                 val msg = try {
-                    swatch.decode(Cbor, FairRandomMessage.serializer())
+                    swatch.decode(BoundedCbor(Cbor), FairRandomMessage.serializer())
                 } catch (e: CancellationException) {
                     throw e
                 } catch (refusal: IllegalArgumentException) {

@@ -14,6 +14,7 @@ Rows pair `;`-separated groups in order.
 |dealing cards nobody can peek at|`DealSession` + `SraScheme()`|`replication.md#dealing-cards-nobody-can-peek-at`|
 |a shared random nobody could steer — a seed, a die roll|`FairRandom.roll()`|`replication.md#nobody-chose-that-number`|
 |a `seenIds` set|`GSet`/kuilt dedup|`replication.md#dedup`|
+|decoding a peer's CBOR; an out-of-memory from a small frame|`BoundedCbor(Cbor { … })`|`replication.md#a-peers-cbor`|
 |a `Long` total that must not wrap; cross-multiplied fractions, `a * b / c`|`plusOrNull`/`timesOrNull`; `compareProducts`, `mulDiv`, `WideSum`, `Int128`|`replication.md#counting-past-what-a-long-holds`|
 |a longer-lived copy of a replicated log; replaying it, a resume cursor|`BoltDecorator` + `AppliedOpSink` (`WarpLogRecordExporter(appliedOps = …)`); `Bolt.replay` + `ReplayScope` → `CleanTail`/`Truncated`; `Bolt.durability()`|`replication.md#archiving-what-the-live-replica-forgets`|
 |encrypting to a public key, bytes only one recipient can open|`SealedBox.seal`/`open` + `SealPublicKey`/`SealPrivateKey`|`replication.md#sealed-boxes`|

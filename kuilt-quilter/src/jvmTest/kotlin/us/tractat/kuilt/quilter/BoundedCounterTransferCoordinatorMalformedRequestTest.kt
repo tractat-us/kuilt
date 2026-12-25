@@ -71,6 +71,7 @@ class BoundedCounterTransferCoordinatorMalformedRequestTest {
 
             seam.deliver(attackerPeer, unvalidatedTransferRequestFrame(attacker, 0L))
             seam.deliver(attackerPeer, unvalidatedTransferRequestFrame(attacker, -1L))
+            seam.deliver(attackerPeer, byteArrayOf(0x9A.toByte(), 0x7F, -1, -1, -1)) // an array of 2^31 - 1 items
             runCurrent()
             val afterMalformed = state.value
             val warnsAfterMalformed = appender.at(Level.WARN)
@@ -85,9 +86,16 @@ class BoundedCounterTransferCoordinatorMalformedRequestTest {
                 { assertEquals(emptyList(), warnsAfterMalformed, "no WARN for a malformed request: ${appender.dump()}") },
                 {
                     assertEquals(
-                        2,
+                        3,
                         debugsAfterMalformed.size,
                         "each malformed frame is dropped at DEBUG, naming its sender: ${appender.dump()}",
+                    )
+                },
+                {
+                    assertEquals(
+                        1,
+                        debugsAfterMalformed.count { "refused CBOR" in it },
+                        "the false length is refused before the decode: ${appender.dump()}",
                     )
                 },
                 { assertEquals(1, applied.size, "the valid request was still served") },

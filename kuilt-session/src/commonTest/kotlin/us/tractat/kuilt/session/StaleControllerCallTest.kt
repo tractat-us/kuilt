@@ -2,15 +2,6 @@
 
 package us.tractat.kuilt.session
 
-import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.test.TestScope
-import kotlinx.coroutines.test.runTest
-import us.tractat.kuilt.core.PeerId
-import us.tractat.kuilt.identity.DeviceKey
-import us.tractat.kuilt.identity.test.fakeDeviceKey
-import us.tractat.kuilt.session.admit.AdmitMessage
-import us.tractat.kuilt.session.partition.ResumeResult
-import us.tractat.kuilt.test.assertAll
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
@@ -18,6 +9,16 @@ import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.runTest
+import us.tractat.kuilt.core.PeerId
+import us.tractat.kuilt.identity.DeviceKey
+import us.tractat.kuilt.identity.HostMemberNotice.News
+import us.tractat.kuilt.identity.test.fakeDeviceKey
+import us.tractat.kuilt.session.admit.AdmitMessage
+import us.tractat.kuilt.session.partition.ResumeResult
+import us.tractat.kuilt.test.assertAll
 
 /**
  * A reconnect-controller call meant for a membership that has ended leaves the newer membership's
@@ -123,9 +124,9 @@ class StaleControllerCallTest {
         val clockNow = { testScheduler.currentTime + offsetMs }
 
         host.advanceKeeping(setOf(carol), (t2 + window - 100 - clockNow()).milliseconds)
-        val beforeEnd = host.sentTo(carol).drop(toCarol).farewellsFor(bob)
+        val beforeEnd = host.sentTo(carol).drop(toCarol).departuresOf(bob)
         host.advanceKeeping(setOf(carol), 300.milliseconds)
-        val afterEnd = host.sentTo(carol).drop(toCarol).farewellsFor(bob)
+        val afterEnd = host.sentTo(carol).drop(toCarol).departuresOf(bob)
 
         assertAll(
             { assertEquals(Liveness.Connected, recoveredFirst, "rig: bob recovered from his first drop") },
@@ -134,7 +135,7 @@ class StaleControllerCallTest {
             { assertTrue(t2 < t1, "rig: the clock stepped back past t1 = $t1, to t2 = $t2") },
             { assertEquals(listOf(t1, t2), host.hold.opened, "rig: the controller was told of both drops") },
             { assertEquals(emptyList(), beforeEnd, "no farewell before the new window ends") },
-            { assertEquals(listOf(AdmitMessage.Farewell(bob.value, expired = true)), afterEnd, "the bystander is told when it ends") },
+            { assertEquals(listOf<News>(News.Expired), afterEnd, "the bystander is told when it ends") },
             { assertTrue(bob !in host.rosterHeardBy(carol), "no ghost on the bystander: ${host.rosterHeardBy(carol)}") },
         )
         host.room.leave()
@@ -143,15 +144,15 @@ class StaleControllerCallTest {
     private suspend fun TestScope.assertFarewellAtTheNewWindowsEnd(rig: Rig) {
         val host = rig.host
         host.advanceKeeping(setOf(carol), (rig.t2 + window - 100 - now()).milliseconds)
-        val beforeEnd = host.sentTo(carol).drop(rig.toCarol).farewellsFor(bob)
+        val beforeEnd = host.sentTo(carol).drop(rig.toCarol).departuresOf(bob)
         val heardBeforeEnd = host.rosterHeardBy(carol)
         host.advanceKeeping(setOf(carol), 300.milliseconds)
-        val afterEnd = host.sentTo(carol).drop(rig.toCarol).farewellsFor(bob)
+        val afterEnd = host.sentTo(carol).drop(rig.toCarol).departuresOf(bob)
 
         assertAll(
             { assertTrue(bob in heardBeforeEnd, "rig: carol holds bob's new membership before t2 + W") },
             { assertEquals(emptyList(), beforeEnd, "no farewell before the new window ends") },
-            { assertEquals(listOf(AdmitMessage.Farewell(bob.value, expired = true)), afterEnd, "the bystander is told when it ends") },
+            { assertEquals(listOf<News>(News.Expired), afterEnd, "the bystander is told when it ends") },
             { assertTrue(bob !in host.rosterHeardBy(carol), "no ghost on the bystander: ${host.rosterHeardBy(carol)}") },
             { assertEquals(null, host.member(bob), "and the host no longer holds bob") },
         )
@@ -195,7 +196,7 @@ class StaleControllerCallTest {
             }
         }
 
-        host.say(bob, AdmitMessage.Goodbye)
+        host.sayGoodbye(bob)
         assertEquals(null, host.member(bob), "rig: bob's Goodbye ended his first membership")
         host.admit(bob, bobKey, nonce = 3)
         host.advanceKeeping(setOf(bob, carol), 1.seconds)

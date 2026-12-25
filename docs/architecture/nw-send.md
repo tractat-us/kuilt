@@ -204,7 +204,8 @@ short says in which way, and the test checks that claim. What was measured on 20
 - **`MeshSeam` sends to every link at once, with a time limit for each** (#4402). `broadcast` still ends once every
   link has taken the frame or been dropped, so it has no queue, and a stalled peer delays the next frame by one
   limit at most. The limit is `stallBound` on `peerMesh` and `hubMesh`, 10 s, and longer for a frame over 64 KiB:
-  `DEFAULT_MESH_STALL_BOUND` has the numbers. Rejected: a queue for each link as here, since `broadcast` would
+  `DEFAULT_MESH_STALL_BOUND` has the numbers. A `sendTo` whose link is dropped or fails throws
+  `PeerNotConnected` (#4519). Rejected: a queue for each link as here, since `broadcast` would
   then mean "queued" and need a real `flush`, a back-off and a rule for replaced links.
 - **Over WebSocket a send never waits.** Ktor's outgoing queue has no limit by default, so the frames for a
   stalled peer pile up in memory until something ends its session. That is a Netty server's write timeout

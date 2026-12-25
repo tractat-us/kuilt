@@ -173,7 +173,8 @@ the same peer id restores it. Under a new peer id it takes over a held seat of i
 key whose member is partitioned, and the old member leaves with
 `LeaveReason.Superseded`; beside a connected seat it gets a seat of its own. Peer ids
 are per-process: while the successor holds the seat, a Hello under the superseded id,
-from whichever process, ends `Left(self, Superseded(by))`, so never reuse one. See the
+is refused with `RejectCode.Superseded`. The replaced process ends `Left(self, Superseded(by))`,
+and a new one reusing the id ends in `AdmissionFailed`, so never reuse one. See the
 [resume recipe](agent-cookbook/session.md#rejoin--reconnect).
 
 `SeamRoomFactory` takes an injectable `clock: () -> Instant` and a

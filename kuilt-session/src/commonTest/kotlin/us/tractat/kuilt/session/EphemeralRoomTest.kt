@@ -275,7 +275,7 @@ class EphemeralRoomTest {
         val device = fakeDeviceKey(GUEST_DEVICE)
         host.admit(guest, device, nonce = 1)
         val pass = host.passesTo(guest).single()
-        host.say(guest, AdmitMessage.Goodbye)
+        host.sayGoodbye(guest)
         host.admit(guest, device, nonce = 2, grants = listOf(pass))
         return Triple(host, pass, asked)
     }
@@ -303,7 +303,7 @@ class EphemeralRoomTest {
 
         assertAll(
             { assertEquals(listOf(fakeDeviceKey(GUEST_DEVICE).id), asked, "rig: the guest was vetted once, then came back") },
-            { assertEquals(ReturnKind.Returning, host.sentTo(guest).welcomesFor(guest).last { it.membership != null }.returnKind, "rig: it came back on its pass") },
+            { assertEquals(ReturnKind.Returning, host.sentTo(guest).welcomesFor(guest).last { it.seat != null }.returnKind, "rig: it came back on its pass") },
             { assertEquals(emptyList(), durable.writes, "the ephemeral host wrote nothing to its persona cache") },
             { assertNull(reopened.graph(persona.id), "and the cache holds no graph of it") },
             { assertEquals(GrantAuthority.Key(persona.key.id), pass.issuer, "its pass is issued as its one key") },

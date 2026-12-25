@@ -14,6 +14,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.cbor.Cbor
 import kotlinx.serialization.encodeToByteArray
+import us.tractat.kuilt.core.BoundedCbor
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.ScopedCloseable
 import us.tractat.kuilt.crdt.GSet
@@ -56,7 +57,7 @@ public class DealSession(
     private val incomingJob: Job = seam.incoming
         .onEach { swatch ->
             val frame = try {
-                swatch.decode(Cbor, IndexedCardOp.serializer())
+                swatch.decode(BoundedCbor(Cbor), IndexedCardOp.serializer())
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {

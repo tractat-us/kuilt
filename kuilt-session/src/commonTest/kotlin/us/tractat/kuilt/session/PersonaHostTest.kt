@@ -19,7 +19,6 @@ import us.tractat.kuilt.identity.DeviceKey
 import us.tractat.kuilt.identity.DeviceKeyStore
 import us.tractat.kuilt.identity.DeviceRank
 import us.tractat.kuilt.identity.DidKey
-import us.tractat.kuilt.identity.HostWelcome
 import us.tractat.kuilt.identity.Inception
 import us.tractat.kuilt.identity.PersonaDeviceKey
 import us.tractat.kuilt.identity.PersonaGraph
@@ -52,6 +51,8 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.test.fail
 import kotlin.time.Instant
+import us.tractat.kuilt.identity.HostWelcomeV3
+import us.tractat.kuilt.session.admit.StatementCheck
 
 /**
  * A host proves its persona in the `Welcome` (personas Task 5.3).
@@ -110,7 +111,7 @@ class PersonaHostTest {
         val challenge = host.admit(bob, TEST_DEVICE_A, nonce = 2)
         val burst = host.sentTo(bob).filterIsInstance<AdmitMessage.Welcome>()
         val direct = burst.single { it.assignedPeerId == bob.value }
-        val signed = assertNotNull(direct.hostWelcome?.let(HostWelcome::decode), "the direct Welcome carries a signed welcome that decodes")
+        val signed = assertNotNull(direct.hostWelcome?.let(HostWelcomeV3::decode), "the direct Welcome carries a signed welcome that decodes")
         val signedByHost = signed.isSignedByHost(store.keyScheme)
         val proven = judged(direct.hostPersonaStatements, stored.id, stored.key.id, store)
         assertAll(
@@ -125,23 +126,22 @@ class PersonaHostTest {
             { assertTrue(signedByHost, "signed by the challenge key") },
             { assertTrue(proven, "the statements beside it hold that key valid for the persona") },
             { assertTrue(burst.filter { it !== direct }.all { it.hostWelcome == null && it.hostPersonaStatements.isEmpty() }, "the rest of the burst carries neither") },
-            { assertTrue(burst.size >= 3, "rig: the burst also held Carol's Welcome and the host's intro") },
+            { assertEquals(2, burst.size, "rig: the burst also held Carol's Welcome") },
             { assertTrue(personas.graph(stored.id) != null, "rig: the host's store holds its persona") },
-            { assertEquals(stored.id.value, burst.single { it.assignedPeerId == KEY_SEAT_HOST.value }.persona, "the host's intro names its persona") },
         )
         host.room.leave()
     }
 
     /**
-     * Version 2 signs what only seating decides (spec § A9), so a joiner's `Welcome` is signed after
+     * The host signs what only seating decides (spec § A9), so a joiner's `Welcome` is signed after
      * it is seated. A host that cannot sign it sends none of the burst, releases the seat it had just
      * announced, and refuses the joiner with a retryable [RejectCode.HostFailed] answering its Hello,
      * as it does a challenge it cannot sign. A joiner says its first Hello once, so an
      * unanswered one would end its join for good. The control's signer works, and its `Welcome` is
-     * signed as version 2.
+     * signed.
      */
     @Test
-    fun aVersionTwoWelcomeTheHostCannotSignIsRefusedRetryably() = runTest {
+    fun aWelcomeTheHostCannotSignIsRefusedRetryably() = runTest {
         val (fired, heard, seated) = answeredWelcome(fails = true)
         val (controlFired, controlHeard, controlSeated) = answeredWelcome(fails = false)
         val controlSigned = controlHeard.filterIsInstance<AdmitMessage.Welcome>().singleOrNull { it.assignedPeerId == bob.value }?.hostWelcome
@@ -154,7 +154,7 @@ class PersonaHostTest {
             { assertTrue(heard.none { it is AdmitMessage.Welcome }, "with no Welcome of the burst sent: $heard") },
             { assertEquals(1, controlFired, "rig: the control signed its Welcome once") },
             { assertNotNull(controlSeated, "control: seated") },
-            { assertNotNull(controlSigned?.let { HostWelcome.decode(it) }, "control: the Welcome carries a signed welcome that decodes") },
+            { assertNotNull(controlSigned?.let { HostWelcomeV3.decode(it) }, "control: the Welcome carries a signed welcome that decodes") },
         )
     }
 
@@ -280,13 +280,13 @@ class PersonaHostTest {
         val stranger = mint(fakeKeyStore(50), seed = 5).second.id
         val otherNonce = ByteArray(Challenge.NONCE_SIZE) { 9 }
         val arms: List<Pair<String, suspend HandHost.(Challenge) -> ByteArray>> = listOf(
-            "another room" to { c -> signedV2(host, "room-elsewhere", joinerKey, null, null, c.joinerNonce, c.hostNonce).wire },
-            "another host persona" to { c -> signedV2(host, c.roomId, joinerKey, stranger, null, c.joinerNonce, c.hostNonce).wire },
-            "another joiner key" to { c -> signedV2(host, c.roomId, TEST_KEY_A, null, null, c.joinerNonce, c.hostNonce).wire },
-            "another joiner persona" to { c -> signedV2(host, c.roomId, joinerKey, null, stranger, c.joinerNonce, c.hostNonce).wire },
-            "another Hello's nonce" to { c -> signedV2(host, c.roomId, joinerKey, null, null, otherNonce, c.hostNonce).wire },
-            "another challenge's nonce" to { c -> signedV2(host, c.roomId, joinerKey, null, null, c.joinerNonce, otherNonce).wire },
-            "control: this exchange" to { c -> signedV2(host, c.roomId, joinerKey, null, null, c.joinerNonce, c.hostNonce).wire },
+            "another room" to { c -> signedV3(host, "room-elsewhere", joinerKey, null, null, c.joinerNonce, c.hostNonce).wire },
+            "another host persona" to { c -> signedV3(host, c.roomId, joinerKey, stranger, null, c.joinerNonce, c.hostNonce).wire },
+            "another joiner key" to { c -> signedV3(host, c.roomId, TEST_KEY_A, null, null, c.joinerNonce, c.hostNonce).wire },
+            "another joiner persona" to { c -> signedV3(host, c.roomId, joinerKey, null, stranger, c.joinerNonce, c.hostNonce).wire },
+            "another Hello's nonce" to { c -> signedV3(host, c.roomId, joinerKey, null, null, otherNonce, c.hostNonce).wire },
+            "another challenge's nonce" to { c -> signedV3(host, c.roomId, joinerKey, null, null, c.joinerNonce, otherNonce).wire },
+            "control: this exchange" to { c -> signedV3(host, c.roomId, joinerKey, null, null, c.joinerNonce, c.hostNonce).wire },
         )
         val admitted = arms.map { (name, signed) ->
             val hand = handHost()
@@ -353,7 +353,7 @@ class PersonaHostTest {
             if (replayChallenge) hand.replay(c)
             val replayed = verifies - beforeReplay
             val beforeSecond = verifies
-            hand.welcome(c, signed = signed, statements = List(64) { ByteArray(4 * 1024) { 1 } }, intro = false)
+            hand.welcome(c, signed = signed, statements = List(64) { ByteArray(4 * 1024) { 1 } })
             return Cost(admitted, first, replayed, verifies - beforeSecond, hand.proofs()).also { hand.room.leave() }
         }
         val plain = secondWelcome(replayChallenge = false)
@@ -382,16 +382,16 @@ class PersonaHostTest {
         val other = ByteArray(Challenge.NONCE_SIZE) { 9 }
         val hostNonce = ByteArray(Challenge.NONCE_SIZE) { 7 }
         val challenge = Challenge.signV2(TEST_DEVICE_B, null, KEY_SEAT_ROOM.value, null, KEY_SEAT_HOST.value, bob.value, nonce, hostNonce)
-        suspend fun signedOver(joinerNonce: ByteArray) = signedV2(TEST_DEVICE_B, KEY_SEAT_ROOM.value, joiner, null, null, joinerNonce, hostNonce, membership = null).wire
+        suspend fun signedOver(joinerNonce: ByteArray) = signedV3(TEST_DEVICE_B, KEY_SEAT_ROOM.value, joiner, null, null, joinerNonce, hostNonce).wire
         suspend fun verdict(answers: ByteArray, signed: ByteArray) =
             KeyAdmission.checkWelcome(AdmitMessage.Welcome(bob.value, "Bob", "s", joiner, roomId = KEY_SEAT_ROOM.value, answers = answers, hostWelcome = signed), challenge, joiner, null, scheme)
         val swapped = verdict(answers = other, signed = signedOver(nonce))
         val elsewhere = verdict(answers = other, signed = signedOver(other))
         val honest = verdict(answers = nonce, signed = signedOver(nonce))
         assertAll(
-            { assertEquals("it answers another Hello than it signs", (swapped as? KeyAdmission.WelcomeVerdict.Refused)?.reason, "a swapped answer is refused") },
-            { assertEquals("it answers another Hello", (elsewhere as? KeyAdmission.WelcomeVerdict.Refused)?.reason, "and one signed over another Hello") },
-            { assertIs<KeyAdmission.WelcomeVerdict.Accepted>(honest, "control: the exchange as it was") },
+            { assertEquals("it answers another Hello than it signs", (swapped as? StatementCheck.Refused)?.reason, "a swapped answer is refused") },
+            { assertEquals("it answers another Hello", (elsewhere as? StatementCheck.Refused)?.reason, "and one signed over another Hello") },
+            { assertIs<StatementCheck.Passed<*>>(honest, "control: the exchange as it was") },
         )
     }
 
@@ -409,21 +409,22 @@ class PersonaHostTest {
         val joinerNonce = ByteArray(Challenge.NONCE_SIZE) { 3 }
         val hostNonce = ByteArray(Challenge.NONCE_SIZE) { 7 }
         val challenge = Challenge.signV2(stored.key, stored.id, KEY_SEAT_ROOM.value, null, KEY_SEAT_HOST.value, bob.value, joinerNonce, hostNonce)
-        val sound = signedV2(stored.key, KEY_SEAT_ROOM.value, joiner, stored.id, null, joinerNonce, hostNonce, membership = null).wire
+        val sound = signedV3(stored.key, KEY_SEAT_ROOM.value, joiner, stored.id, null, joinerNonce, hostNonce).wire
         val tampered = sound.copyOf().also { it[it.lastIndex] = (it[it.lastIndex] + 1).toByte() }
         val oversized = listOf(ByteArray(KeyAdmission.MAX_PERSONA_PROOF_BYTES + 1))
         fun welcome(signed: ByteArray) = AdmitMessage.Welcome(bob.value, "Bob", "s", joiner, roomId = KEY_SEAT_ROOM.value, answers = joinerNonce, hostWelcome = signed, hostPersonaStatements = oversized)
         val forged = KeyAdmission.checkWelcome(welcome(tampered), challenge, joiner, null, store.keyScheme)
         val honest = KeyAdmission.checkWelcome(welcome(sound), challenge, joiner, null, store.keyScheme)
         assertAll(
-            { assertEquals("the challenge key did not sign it", assertIs<KeyAdmission.WelcomeVerdict.Refused>(forged).reason, "the forgery is refused for its signature") },
-            { assertTrue(assertIs<KeyAdmission.WelcomeVerdict.Refused>(honest).reason.contains("bytes"), "control: under a sound signature the same statements are refused for their size") },
+            { assertEquals("the challenge key did not sign it", assertIs<StatementCheck.Refused>(forged).reason, "the forgery is refused for its signature") },
+            { assertTrue(assertIs<StatementCheck.Refused>(honest).reason.contains("bytes"), "control: under a sound signature the same statements are refused for their size") },
         )
     }
 
     /**
      * The joiner's roster shows the persona the host's signed `Welcome` proved, never the one its
-     * unsigned intro names. A host acting as its device whose intro names a persona is seen with none;
+     * unsigned frame names. A host acting as its device, with an unsigned entry beside it that names a
+     * persona, is seen with none;
      * the control, a host that proved its persona, is seen with it.
      */
     @Test
@@ -432,7 +433,10 @@ class PersonaHostTest {
         val (personas, stored, _) = personaHost(store)
         val claimed = handHost().apply {
             val c = challenge(TEST_DEVICE_B)
-            welcome(c, signed = sign(TEST_DEVICE_B, c), introPersona = stored.id)
+            welcome(c, signed = sign(TEST_DEVICE_B, c))
+            // What a host's own entry was before protocol 20, unsigned: nobody takes one now.
+            board.inject(KEY_SEAT_HOST, bob, AdmitMessage.Welcome(KEY_SEAT_HOST.value, "Host", KEY_SEAT_HOST.value, c.hostKey, answers = c.joinerNonce, persona = stored.id.value))
+            testScheduler.runCurrent()
         }
         val proven = personaWelcomed(stored, proofOf(personas, stored))
         val seen = listOf(claimed, proven).map { hand ->
@@ -592,7 +596,7 @@ class PersonaHostTest {
 
         /**
          * Inject a version-1 challenge signed by [host], as builds before protocol 17 sent it, then
-         * the unsigned direct Welcome and intro such a host sent after it.
+         * the unsigned direct Welcome such a host sent after it.
          */
         suspend fun versionOneExchange(host: DeviceKey) {
             val joinerNonce = checkNotNull(hello.joinerNonce)
@@ -602,26 +606,22 @@ class PersonaHostTest {
             board.inject(
                 KEY_SEAT_HOST,
                 bob,
-                AdmitMessage.Welcome(bob.value, "Bob", "session-bob", joinerKey, roomId = KEY_SEAT_ROOM.value, answers = joinerNonce, membership = HAND_MEMBERSHIP),
+                AdmitMessage.Welcome(bob.value, "Bob", "session-bob", joinerKey, roomId = KEY_SEAT_ROOM.value, answers = joinerNonce),
             )
-            board.inject(KEY_SEAT_HOST, bob, AdmitMessage.Welcome(KEY_SEAT_HOST.value, "Host", KEY_SEAT_HOST.value, host.id, answers = joinerNonce))
             test.testScheduler.runCurrent()
         }
 
         /** The welcome [host] signs for this joiner in [challenge]'s exchange, as [hostPersona]. */
         suspend fun sign(host: DeviceKey, challenge: Challenge, hostPersona: PersonaId? = null): ByteArray =
-            signedV2(host, challenge.roomId, joinerKey, hostPersona, null, challenge.joinerNonce, challenge.hostNonce).wire
+            signedV3(host, challenge.roomId, joinerKey, hostPersona, null, challenge.joinerNonce, challenge.hostNonce).wire
 
         /**
-         * Inject the direct Welcome answering [challenge]'s Hello, carrying [signed] and [statements],
-         * then, when [intro], the host's intro, naming [introPersona].
+         * Inject the direct Welcome answering [challenge]'s Hello, carrying [signed] and [statements].
          */
         suspend fun welcome(
             challenge: Challenge,
             signed: ByteArray?,
             statements: List<ByteArray> = emptyList(),
-            introPersona: PersonaId? = null,
-            intro: Boolean = true,
         ) {
             val nonce = challenge.joinerNonce
             board.inject(
@@ -634,12 +634,10 @@ class PersonaHostTest {
                     key = joinerKey,
                     roomId = KEY_SEAT_ROOM.value,
                     answers = nonce,
-                    membership = HAND_MEMBERSHIP,
                     hostWelcome = signed,
                     hostPersonaStatements = statements,
                 ),
             )
-            if (intro) board.inject(KEY_SEAT_HOST, bob, AdmitMessage.Welcome(KEY_SEAT_HOST.value, "Host", KEY_SEAT_HOST.value, challenge.hostKey, answers = nonce, persona = introPersona?.value))
             test.testScheduler.runCurrent()
         }
 
@@ -724,13 +722,11 @@ class PersonaHostTest {
     }
 
     private companion object {
-        const val HAND_MEMBERSHIP = "m-1"
-
         /**
-         * The version-2 [HostWelcome] a joiner reads (spec § A9), over a `Welcome` carrying
-         * [membership] — [HandHost.welcome]'s, by default — and no return kind, previous peer id or pass.
+         * The [HostWelcomeV3] a joiner reads (spec § A9): the first admission of its host's run, with no
+         * return kind, previous peer id or pass.
          */
-        suspend fun signedV2(
+        suspend fun signedV3(
             host: DeviceKey,
             roomId: String,
             joinerKey: DidKey,
@@ -738,8 +734,10 @@ class PersonaHostTest {
             joinerPersona: PersonaId?,
             joinerNonce: ByteArray,
             hostNonce: ByteArray,
-            membership: String? = HAND_MEMBERSHIP,
-        ): HostWelcome = HostWelcome.sign(host, roomId, joinerKey, hostPersona, joinerPersona, joinerNonce, hostNonce, membership, null, null, null)
+        ): HostWelcomeV3 = HostWelcomeV3.sign(
+            host, roomId, joinerKey, hostPersona, joinerPersona, joinerNonce, hostNonce, handAdmission(1), null, null, null,
+            admitted = 1, live = emptyList(), hostDisplayName = "Host", hostSessionId = "session-host",
+        )
 
         val CAROL = PeerId("carol")
         val DAVE = PeerId("dave")

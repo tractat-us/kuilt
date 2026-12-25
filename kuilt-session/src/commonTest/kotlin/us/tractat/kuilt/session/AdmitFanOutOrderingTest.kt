@@ -46,13 +46,14 @@ import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
+import us.tractat.kuilt.identity.HostMemberNotice.News
 
 /**
  * Host-authoritative admit fan-outs reach the wire in the order the host raised them (#1781).
  *
  * ### What was wrong
  *
- * `fanOutToOtherMembers` used to launch its own coroutine per call, so two fan-outs raised close
+ * `enqueueFanOut` used to launch its own coroutine per call, so two fan-outs raised close
  * together had **no ordering relationship at all** — either could reach [Seam.sendTo] first. Two of
  * the resulting inversions corrupt a remote roster:
  *
@@ -60,7 +61,7 @@ import kotlin.time.Instant
  *   deadline) moves a remote member's deadline **backwards**, so it counts an indefinitely-held seat
  *   down to a few seconds and drops it while the host still holds it;
  * - `Unpaused` overtaken by its own `Paused` leaves a **recovered** member pinned
- *   [Liveness.Partitioned] in that remote roster **forever** — `handleUnpaused` no-ops for a member
+ *   [Liveness.Partitioned] in that remote roster **forever** — `showUnpaused` no-ops for a member
  *   it does not currently hold as partitioned, and neither frame carries episode identity.
  *
  * ### Why these tests can see it and the rest of the suite cannot
@@ -211,7 +212,7 @@ class AdmitFanOutOrderingTest {
     /**
      * The unbounded sibling: an `Unpaused` must not be overtaken by the `Paused` it releases.
      *
-     * `handleUnpaused` deliberately no-ops for a member it does not currently hold as partitioned, so
+     * `showUnpaused` deliberately no-ops for a member it does not currently hold as partitioned, so
      * an inverted pair is not merely a transient wrong value — the `Unpaused` is *discarded*, the late
      * `Paused` then applies, and the remote holds a **recovered** member as [Liveness.Partitioned] for
      * the rest of the room's life. Nothing re-announces it: recovery fires once.
@@ -261,9 +262,9 @@ class AdmitFanOutOrderingTest {
         }
 
     /**
-     * `propagateFarewell` shares the queue too — a `Farewell` cannot overtake the `Paused` for the
+     * `tellOthers` shares the queue too — a `Farewell` cannot overtake the `Paused` for the
      * same peer. A FIFO half the announcements bypass is not a FIFO, and this is the assertion that
-     * notices if `propagateFarewell` ever grows its own `scope.launch` back.
+     * notices if `tellOthers` ever grows its own `scope.launch` back.
      *
      * End state is the same either way (a `Paused` for an already-evicted peer is dropped on receipt),
      * so this pins the ordering itself rather than a corrupted roster.
@@ -287,7 +288,7 @@ class AdmitFanOutOrderingTest {
             assertAll(
                 {
                     assertEquals(
-                        listOf("Paused", "Farewell"),
+                        listOf("Paused", "Expired"),
                         star.hostSeam.presenceFrames,
                         "the seat's pause must reach the wire before its expiry",
                     )
@@ -431,7 +432,7 @@ class AdmitFanOutOrderingTest {
      * A [Seam] decorator that stalls the host's **first** admit-presence frame in [Seam.sendTo] and
      * records the order every such frame reaches the delegate.
      *
-     * "Presence frame" means [AdmitMessage.Paused] / [AdmitMessage.Unpaused] / [AdmitMessage.Farewell]
+     * "Presence frame" means a [notice][AdmitMessage.Notice]
      * — the fan-outs under test. Everything else (heartbeats, the admit handshake, application frames)
      * passes through untouched, so stalling here cannot stall detection itself.
      *
@@ -448,11 +449,11 @@ class AdmitFanOutOrderingTest {
         private var stalled = false
 
         /** Presence frames in the order they reached the fabric, by [AdmitMessage] subclass name. */
-        val presenceFrames: List<String> get() = recorded.map { it::class.simpleName ?: "?" }
+        val presenceFrames: List<String> get() = recorded.map { it.kind }
 
-        /** `expiresAt` of every [AdmitMessage.Paused] that reached the fabric, in wire order. */
+        /** `expiresAt` of every notice of a pause that reached the fabric, in wire order. */
         val pausedExpiries: List<Long>
-            get() = recorded.filterIsInstance<AdmitMessage.Paused>().map { it.expiresAt }
+            get() = recorded.mapNotNull { (it.said()?.news as? News.Paused)?.untilEpochMillis }
 
         override val selfId: PeerId get() = delegate.selfId
         override val peers: StateFlow<Set<PeerId>> get() = delegate.peers
@@ -483,7 +484,7 @@ class AdmitFanOutOrderingTest {
         override suspend fun close(reason: CloseReason): Unit = delegate.close(reason)
 
         private fun AdmitMessage.isPresence(): Boolean =
-            this is AdmitMessage.Paused || this is AdmitMessage.Unpaused || this is AdmitMessage.Farewell
+            this is AdmitMessage.Notice
     }
 
     /**
@@ -542,7 +543,7 @@ class AdmitFanOutOrderingTest {
 
         /** Presence frames that reached the fabric for [peer], in wire order, by subclass name. */
         fun presenceFramesTo(peer: PeerId): List<String> =
-            recorded.filter { it.first == peer }.map { it.second::class.simpleName ?: "?" }
+            recorded.filter { it.first == peer }.map { it.second.kind }
 
         override val selfId: PeerId get() = delegate.selfId
         override val peers: StateFlow<Set<PeerId>> get() = delegate.peers
@@ -572,7 +573,7 @@ class AdmitFanOutOrderingTest {
         override suspend fun close(reason: CloseReason): Unit = delegate.close(reason)
 
         private fun AdmitMessage.isPresence(): Boolean =
-            this is AdmitMessage.Paused || this is AdmitMessage.Unpaused || this is AdmitMessage.Farewell
+            this is AdmitMessage.Notice
     }
 
     /** A four-peer star: one subject to drop, one recipient that throws, one that must still be served. */

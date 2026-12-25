@@ -2,6 +2,7 @@
 
 package us.tractat.kuilt.core.fabric
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.NonCancellable
@@ -18,7 +19,10 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import us.tractat.kuilt.core.PeerId
+import us.tractat.kuilt.core.PeerNotConnected
 import us.tractat.kuilt.core.Principal
+import us.tractat.kuilt.core.SeamState
+import us.tractat.kuilt.core.runCatchingCancellable
 import us.tractat.kuilt.core.withPrincipal
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import us.tractat.kuilt.test.assertAll
@@ -28,6 +32,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
+import kotlin.test.assertIs
 import kotlin.test.assertTrue
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.ZERO
@@ -98,17 +103,92 @@ class MeshSeamStallTest {
         )
     }
 
+    /** The caller named this peer, so it is told that the peer never got the frame. So is one waiting behind it. */
     @Test
-    fun aSendToOnePeerHasTheSameLimit(): TestResult = test {
+    fun aSendToAStalledPeerThrowsAtTheLimit(): TestResult = test {
         val rig = rig(stallBound = 3.seconds)
         rig.a.onSend = { NEVER.await() }
-        val sending = launch { rig.mesh.sendTo(a, frame(1)) }
-        advanceTimeBy(3.seconds)
+        val sending = List(2) { async { runCatchingCancellable { rig.mesh.sendTo(a, frame(it)) }.exceptionOrNull() } }
+        advanceTimeBy(3.seconds - 1.milliseconds)
+        runCurrent()
+        val before = sending.any { it.isCompleted }
+        advanceTimeBy(1.milliseconds)
         runCurrent()
         assertAll(
-            { assertTrue(sending.isCompleted) },
+            { assertFalse(before, "not before the limit") },
+            { assertTrue(sending.all { it.isCompleted }, "one limit for both") },
+            { assertEquals(listOf<PeerId?>(a, a), sending.map { (it.getCompleted() as? PeerNotConnected)?.peer }) },
             { assertEquals(setOf(me, b), rig.mesh.peers.value) },
         )
+    }
+
+    @Test
+    fun aSendToOnALinkThatFailsThrowsAtOnce(): TestResult = test {
+        val rig = rig()
+        rig.a.onSend = { error("the link is dead") }
+        val failure = assertFailsWith<PeerNotConnected> { rig.mesh.sendTo(a, frame(1)) }
+        assertAll(
+            { assertEquals(a, failure.peer) },
+            { assertEquals(setOf(me, b), rig.mesh.peers.value) },
+        )
+    }
+
+    /** A transport's own timeout is a cancellation by type. The caller was not cancelled, and must not be told so. */
+    @Test
+    fun aCancellationTheTransportMadeUpIsAFailedSend(): TestResult = test {
+        val rig = rig()
+        rig.a.onSend = { throw CancellationException("the transport's own") }
+        assertFailsWith<PeerNotConnected> { rig.mesh.sendTo(a, frame(1)) }
+    }
+
+    /** Losing the last peer ends a peer mesh. The send still says which peer, and not that the seam is closed. */
+    @Test
+    fun aFailedSendToTheLastPeerOfAPeerMeshNamesThePeer(): TestResult = test {
+        val link = link(a, theirNonce = 0)
+        val mesh = async { peerMesh(me, listOf(link), StandardTestDispatcher(testScheduler), Random(1)) }.await()
+        link.recording = true
+        link.onSend = { error("the link is dead") }
+        assertFailsWith<PeerNotConnected> { mesh.sendTo(a, frame(1)) }
+        assertIs<SeamState.Torn>(mesh.state.value)
+    }
+
+    /** Closing the seam is about the seam and not about the peer (#2448). */
+    @Test
+    fun aSendToCutOffByOurOwnCloseSaysTheSeamIsClosed(): TestResult = test {
+        val rig = rig()
+        rig.a.onSend = {
+            rig.a.untilClosed()
+            error("closed under the frame")
+        }
+        val sending = async { runCatchingCancellable { rig.mesh.sendTo(a, frame(1)) }.exceptionOrNull() }
+        runCurrent()
+        rig.mesh.close()
+        runCurrent()
+        val failure = assertIs<IllegalStateException>(sending.await())
+        assertFalse(failure is PeerNotConnected, "said the peer was gone: $failure")
+    }
+
+    /** Whether the write can be withdrawn, or outlives the caller's cancellation until the limit cuts the link. */
+    @Test
+    fun aCancelledSendToEndsAsACancellation(): TestResult = test {
+        for (stuck in listOf<suspend (Link) -> Unit>({ NEVER.await() }, { withContext(NonCancellable) { it.untilAborted() } })) {
+            val rig = rig()
+            rig.a.onSend = { stuck(rig.a) }
+            var ended: Throwable? = null
+            val sending = launch {
+                try {
+                    rig.mesh.sendTo(a, frame(1))
+                } catch (failure: Throwable) {
+                    ended = failure
+                    throw failure
+                }
+            }
+            runCurrent()
+            sending.cancel()
+            advanceTimeBy(DEFAULT_MESH_STALL_BOUND)
+            runCurrent()
+            assertIs<CancellationException>(ended)
+        }
     }
 
     @Test
@@ -270,6 +350,7 @@ class MeshSeamStallTest {
 
     /** A link whose sends do [onSend] first, and which counts what is done to it. */
     private class Link(private val delegate: Connection) : Connection by delegate {
+        private val closed = CompletableDeferred<Unit>()
         var recording = false
         var onSend: suspend () -> Unit = {}
         var onClose: suspend () -> Unit = {}
@@ -286,6 +367,10 @@ class MeshSeamStallTest {
             withTimeoutOrNull(1.hours) { aborted.await() }
         }
 
+        suspend fun untilClosed() {
+            withTimeoutOrNull(1.hours) { closed.await() }
+        }
+
         override suspend fun send(frame: ByteArray) {
             if (!recording) return delegate.send(frame)
             attempts++
@@ -300,6 +385,7 @@ class MeshSeamStallTest {
 
         override suspend fun close() {
             closes++
+            closed.complete(Unit)
             onClose()
             delegate.close()
         }

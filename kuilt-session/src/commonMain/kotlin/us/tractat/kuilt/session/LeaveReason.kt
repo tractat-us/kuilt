@@ -28,8 +28,8 @@ public sealed interface LeaveReason {
      *   old link being over, and the joiner joins afresh.
      *
      * A **clean** leave never carries this reason: the departing peer's Goodbye reaches the
-     * host, which propagates an authoritative
-     * [us.tractat.kuilt.session.admit.AdmitMessage.Farewell] to every remaining member, so
+     * host, which signs one
+     * [notice][us.tractat.kuilt.session.admit.AdmitMessage.Notice] of it to every remaining member, so
      * all of them evict promptly with [Normal] (#1292).
      */
     public data object PartitionExpired : LeaveReason
@@ -46,8 +46,9 @@ public sealed interface LeaveReason {
      * [Unobserved], since it never saw the takeover. The superseded room itself, if it is still
      * running, sees `Left(self, Superseded(by))` and then ends: it never says Hello again, so two
      * processes of one device cannot take a seat back and forth. A new process of the device that
-     * reuses the old id under the same key, while `by` holds the seat, ends the same way at its first
-     * Hello, before it was ever admitted.
+     * reuses the old id under the same key, while `by` holds the seat, was never that member: its first
+     * Hello is refused with [us.tractat.kuilt.session.admit.RejectCode.Superseded], and its room ends
+     * as any refused join does.
      */
     public data class Superseded(val by: PeerId) : LeaveReason
 

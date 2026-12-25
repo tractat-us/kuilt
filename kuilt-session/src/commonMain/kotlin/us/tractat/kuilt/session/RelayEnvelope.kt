@@ -6,6 +6,7 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.cbor.Cbor
 import kotlinx.serialization.decodeFromByteArray
 import kotlinx.serialization.encodeToByteArray
+import us.tractat.kuilt.core.BoundedCbor
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.runCatchingCancellable
 
@@ -137,10 +138,12 @@ internal class RelayEnvelope(
          * on either side of it drops the other's as malformed, so a room upgrades all its members
          * together.
          */
-        private val cbor = Cbor {
-            ignoreUnknownKeys = true
-            alwaysUseByteString = true
-        }
+        internal val cbor = BoundedCbor(
+            Cbor {
+                ignoreUnknownKeys = true
+                alwaysUseByteString = true
+            },
+        )
 
         /** Encode [envelope] with the [RoomFramePrefix.Relay] framing prefix. */
         fun encode(envelope: RelayEnvelope): ByteArray {

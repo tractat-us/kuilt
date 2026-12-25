@@ -427,7 +427,7 @@ class PersonaAdmissionTest {
      * challenged (personas Task 10.1): each answers a version-1 challenge, which this build no longer
      * signs or reads. So is one of protocol 17, which checks no roster entry (#4123). Its Hello is
      * replayed byte for byte from a recording of the protocol-10 build, with the version byte
-     * changed. The control is the same recording declaring 18, which is challenged with version 2.
+     * changed. The control is the same recording declaring 20, which is challenged with version 2.
      *
      * The recording is [RECORDED_HELLO]: the joiner's first frame of `ActAsDeviceWireTest`'s capture
      * as it stood at protocol 10 (a `..` is a byte drawn from the random source).
@@ -446,13 +446,13 @@ class PersonaAdmissionTest {
             host.leave()
             return assertNotNull(AdmitMessage.decode(answer.toByteArray()))
         }
-        val older = listOf("09", "0a", "10", "11").associateWith { replayed(it) }
-        val current = replayed("12")
+        val older = listOf("09", "0a", "10", "11", "12", "13").associateWith { replayed(it) }
+        val current = replayed("14")
         assertAll(
             *older.map { (version, answer) ->
                 { assertEquals(RejectCode.ProtocolMismatch, (answer as? AdmitMessage.Reject)?.code, "0x$version: refused, not challenged") }
             }.toTypedArray(),
-            { assertEquals(2, (current as? AdmitMessage.Challenge)?.let { Challenge.decode(it.statement) }?.version, "control: 18 is challenged with version 2") },
+            { assertEquals(2, (current as? AdmitMessage.Challenge)?.let { Challenge.decode(it.statement) }?.version, "control: 20 is challenged with version 2") },
         )
     }
 

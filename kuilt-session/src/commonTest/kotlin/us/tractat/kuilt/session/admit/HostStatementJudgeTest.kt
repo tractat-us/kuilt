@@ -30,9 +30,15 @@ class HostStatementJudgeTest {
 
     private fun welcomed(answer: CheckedWelcome) = room.apply(judge.welcomed(answer))
 
+    /** The watcher says its [number]th `Hello`, and answers the challenge of each of [by]. */
+    private fun saidHello(number: Int, vararg by: StatementHost = arrayOf(host)) {
+        judge.saidHello(hello(number))
+        by.forEach { it.challenged(judge) }
+    }
+
     /** Seats the watcher as admission [own], with [live] on the list. */
     private suspend fun join(own: Long, admitted: Long, vararg live: LiveAdmission, by: StatementHost = host, helloNumber: Int = 1) {
-        judge.saidHello(hello(helloNumber))
+        saidHello(helloNumber, by)
         assertIs<HostVerdict.Seated>(welcomed(by.welcome(hello(helloNumber), own, admitted, *live)).first())
     }
 
@@ -55,7 +61,7 @@ class HostStatementJudgeTest {
         join(own = 1, admitted = 1)
         val ann = host.entry(2, "ann")
         hear(ann)
-        judge.saidHello(hello(2))
+        saidHello(2)
         val dropped = welcomed(host.welcome(hello(2), own = 1, admitted = 2)).drop(1)
         hear(ann).assertRefused()
         assertAll(
@@ -70,7 +76,7 @@ class HostStatementJudgeTest {
         join(own = 1, admitted = 1)
         hear(host.entry(2, "ann"))
         hear(host.entry(3, "bob"))
-        judge.saidHello(hello(2))
+        saidHello(2)
         val verdicts = welcomed(host.welcome(hello(2), own = 1, admitted = 3, LiveAdmission(3, 0)))
         assertAll(
             { assertEquals(listOf<HostVerdict>(HostVerdict.Dropped(PeerId("ann"), 2, LeaveReason.Unobserved)), verdicts.drop(1)) },
@@ -181,7 +187,7 @@ class HostStatementJudgeTest {
         // The Welcome was made while Ann was here, and Ann's departure overtook it. Judged when it came, the
         // departure would be undone by the list.
         join(own = 1, admitted = 1)
-        judge.saidHello(hello(2))
+        saidHello(2)
         val left = hear(host.notice(2, "ann", 1, News.Left))
         val welcome = welcomed(host.welcome(hello(2), own = 1, admitted = 2, LiveAdmission(2, 0)))
         hear(host.entry(2, "ann")).assertRefused()
@@ -232,7 +238,7 @@ class HostStatementJudgeTest {
         join(own = 1, admitted = 1)
         hear(host.entry(2, "ann"))
         hear(host.entry(3, "bob"))
-        judge.saidHello(hello(2))
+        saidHello(2)
         // Ann's old number is on the new list, about somebody else.
         val verdicts = welcomed(restarted.welcome(hello(2), own = 1, admitted = 2, LiveAdmission(2, 0)))
         assertEquals(emptyMap(), room.members)
@@ -254,7 +260,7 @@ class HostStatementJudgeTest {
         val otherRoom = StatementHost(roomId = "elsewhere")
         hear(otherKey.entry(2, "ann")).assertRefused()
         hear(otherRoom.entry(2, "ann")).assertRefused()
-        judge.saidHello(hello(2))
+        saidHello(2)
         // While waiting too: neither can be this host's word, so neither takes a place among the held.
         hear(otherKey.entry(2, "ann")).assertRefused()
         hear(otherRoom.entry(2, "ann")).assertRefused()
@@ -264,10 +270,12 @@ class HostStatementJudgeTest {
         assertEquals(Seating.Resumed, assertIs<HostVerdict.Seated>(welcomed(host.welcome(hello(2), own = 1, admitted = 1)).single()).how)
     }
 
+    /** One whose challenge the watcher answered might turn out to be its host. The `Welcome` says it is not. */
     @Test
     fun aStrangersStatementHeldForTheFirstWelcomeIsRefusedByIt() = runTest {
-        judge.saidHello(hello(1))
-        hear(StatementHost(key = 2).entry(2, "mallory"))
+        val stranger = StatementHost(key = 2)
+        saidHello(1, stranger, host)
+        assertEquals(listOf<HostVerdict>(HostVerdict.Held), hear(stranger.entry(2, "mallory")))
         val verdicts = welcomed(host.welcome(hello(1), own = 1, admitted = 1))
         assertAll(
             { assertIs<HostVerdict.Refused>(verdicts.last()) },
@@ -391,10 +399,10 @@ class HostStatementJudgeTest {
     @Test
     fun aSupersededRefusalEndsTheRoomOnlyForTheSeatThisMemberHolds() = runTest {
         val taken = host.notice(1, WATCHER, 1, News.Superseded("other"))
-        judge.saidHello(hello(1))
+        saidHello(1)
         assertIs<RefusalVerdict.Ordinary>(judge.hearRefusal(taken), "it has no proven host yet")
         welcomed(host.welcome(hello(1), own = 1, admitted = 1))
-        judge.saidHello(hello(2))
+        saidHello(2)
         val others = listOf(
             host.notice(2, WATCHER, 1, News.Superseded("other")),
             host.notice(1, WATCHER, 1, News.Left),
@@ -415,8 +423,8 @@ class HostStatementJudgeTest {
         val first = host.welcome(hello(1), own = 1, admitted = 1)
         val second = host.welcome(hello(2), own = 1, admitted = 1)
         welcomed(first).assertRefused()
-        judge.saidHello(hello(1))
-        judge.saidHello(hello(2))
+        saidHello(1)
+        saidHello(2)
         welcomed(first).assertRefused()
         assertEquals(Seating.Admitted, assertIs<HostVerdict.Seated>(welcomed(second).single()).how)
         welcomed(second).assertRefused()
@@ -426,7 +434,7 @@ class HostStatementJudgeTest {
     fun aNewSeatInTheSameRunIsReadmittedAndKeepsWhoeverIsListed() = runTest {
         join(own = 1, admitted = 1)
         hear(host.entry(2, "ann"))
-        judge.saidHello(hello(2))
+        saidHello(2)
         val verdicts = welcomed(host.welcome(hello(2), own = 3, admitted = 3, LiveAdmission(2, 0)))
         assertAll(
             { assertEquals(Seating.Readmitted, assertIs<HostVerdict.Seated>(verdicts.single()).how) },
@@ -471,7 +479,7 @@ class HostStatementJudgeTest {
 
     @Test
     fun heldStatementsAreJudgedInTheOrderTheyCame() = runTest {
-        judge.saidHello(hello(1))
+        saidHello(1)
         hear(host.entry(2, "ann"))
         hear(host.notice(2, "ann", 1, News.Paused(50)))
         hear(host.notice(2, "ann", 2, News.Unpaused))
@@ -484,16 +492,16 @@ class HostStatementJudgeTest {
 
     @Test
     fun anotherHelloDropsWhatWasHeldForTheLast() = runTest {
-        judge.saidHello(hello(1))
+        saidHello(1)
         hear(host.entry(2, "ann"))
-        judge.saidHello(hello(2))
+        saidHello(2)
         assertEquals(1, welcomed(host.welcome(hello(2), own = 1, admitted = 1)).size)
     }
 
     @Test
     fun oneStatementPastTheLimitAsksForAnotherHello() = runTest {
         val entry = host.entry(2, "ann")
-        judge.saidHello(hello(1))
+        saidHello(1)
         val held = List(HostStatementJudge.MAX_HELD) { hear(entry).single() }
         val overrun = hear(entry).single()
         assertAll(
@@ -503,7 +511,7 @@ class HostStatementJudgeTest {
         // Said once, and the answer to that Hello came too late: what followed it is lost.
         hear(entry).assertRefused()
         welcomed(host.welcome(hello(1), own = 1, admitted = 1)).assertRefused()
-        judge.saidHello(hello(2))
+        saidHello(2)
         assertEquals(listOf<HostVerdict>(HostVerdict.Held), hear(entry))
         assertEquals(2, welcomed(host.welcome(hello(2), own = 1, admitted = 1)).size)
     }
@@ -521,7 +529,7 @@ class HostStatementJudgeTest {
         assertEquals(rest, exact.size)
 
         fun lastOf(last: HostSaid): HostVerdict {
-            judge.saidHello(hello(1))
+            saidHello(1)
             repeat(fits) { assertEquals(listOf<HostVerdict>(HostVerdict.Held), judge.hear(large)) }
             return judge.hear(last).single()
         }
@@ -529,5 +537,47 @@ class HostStatementJudgeTest {
             { assertEquals<HostVerdict>(HostVerdict.Held, lastOf(exact)) },
             { assertEquals<HostVerdict>(HostVerdict.SayHelloAgain, lastOf(over)) },
         )
+    }
+
+    /**
+     * What nobody challenged signs takes no place from the host's: neither another key's, nor the host's
+     * own key's about another room. Before the first `Welcome`, and at a later `Hello`, when the host is known.
+     */
+    @Test
+    fun aStrangersStatementsDoNotCountTowardsTheLimit() = runTest {
+        val strangers = listOf(StatementHost(key = 2).entry(2, "mallory"), StatementHost(roomId = "elsewhere").entry(2, "mallory"))
+        suspend fun flooded(helloNumber: Int, vararg answered: StatementHost): List<HostVerdict> {
+            saidHello(helloNumber, *answered)
+            strangers.forEach { entry -> repeat(HostStatementJudge.MAX_HELD + 1) { hear(entry).assertRefused() } }
+            assertEquals(listOf<HostVerdict>(HostVerdict.Held), hear(host.entry(helloNumber + 1L, "ann-$helloNumber")))
+            return welcomed(host.welcome(hello(helloNumber), own = 1, admitted = 1))
+        }
+        val first = flooded(1, host)
+        val later = flooded(2)
+        assertAll(
+            { assertEquals(listOf(HostVerdict.Seated::class, HostVerdict.Added::class), first.map { it::class }) },
+            { assertEquals(listOf(HostVerdict.Seated::class, HostVerdict.Added::class), later.map { it::class }) },
+        )
+    }
+
+    /** A challenge answered for one `Hello` says nothing of who answers the next. */
+    @Test
+    fun aChallengeCountsForItsOwnHelloAlone() = runTest {
+        saidHello(1)
+        saidHello(2, by = emptyArray())
+        hear(host.entry(2, "ann")).assertRefused()
+    }
+
+    /** A member this one gave up on by itself is not brought back by an entry it has had, and is by the next list. */
+    @Test
+    fun aMemberLostToThisOneComesBackOnlyOnALaterList() = runTest {
+        join(own = 1, admitted = 2, LiveAdmission(2, lastNotice = 0))
+        val entry = host.entry(2, "ann")
+        assertIs<HostVerdict.Added>(hear(entry).single())
+        judge.lost(PeerId("ann"))
+        hear(entry).assertRefused()
+        saidHello(2)
+        welcomed(host.welcome(hello(2), own = 1, admitted = 2, LiveAdmission(2, lastNotice = 0)))
+        assertIs<HostVerdict.Added>(judge.hear(entry).single())
     }
 }

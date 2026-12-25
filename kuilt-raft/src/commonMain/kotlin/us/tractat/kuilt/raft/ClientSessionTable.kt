@@ -4,6 +4,7 @@ package us.tractat.kuilt.raft
 
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.cbor.Cbor
+import us.tractat.kuilt.core.BoundedCbor
 
 /**
  * The authoritative client-serial dedup table for a consumer's state machine (Raft §8).
@@ -72,6 +73,6 @@ public class ClientSessionTable private constructor(
     public companion object {
         /** Restore from bytes produced by [toBytes]. */
         public fun fromBytes(bytes: ByteArray): ClientSessionTable =
-            ClientSessionTable(Cbor.decodeFromByteArray(Snapshot.serializer(), bytes).marks.toMutableMap())
+            ClientSessionTable(BoundedCbor(Cbor).decodeFromByteArray(Snapshot.serializer(), bytes).marks.toMutableMap())
     }
 }

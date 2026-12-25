@@ -411,12 +411,12 @@ class LeaveAlwaysFinishesTest {
         }
 
         private inner class Channel(private val inner: Seam) : Seam by inner {
-            override suspend fun broadcast(payload: ByteArray) {
-                if (parkGoodbyes && payload.contentEquals(AdmitMessage.encode(AdmitMessage.Goodbye))) {
+            override suspend fun sendTo(peer: PeerId, payload: ByteArray) {
+                if (parkGoodbyes && AdmitMessage.decode(payload) is AdmitMessage.Goodbye) {
                     goodbyesParked++
                     goodbyeGate.await()
                 }
-                inner.broadcast(payload)
+                inner.sendTo(peer, payload)
             }
 
             override suspend fun close(reason: CloseReason) {

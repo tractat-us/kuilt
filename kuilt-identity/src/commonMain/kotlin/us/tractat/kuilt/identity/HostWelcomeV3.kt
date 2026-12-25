@@ -1,7 +1,11 @@
 package us.tractat.kuilt.identity
 
 /**
- * A host's signed word that it let a joiner in, as [HostWelcome] is, and who else is there (#4425, #4426).
+ * A host's signed word that it let a joiner in, and who else is there: "I, the key that challenged you,
+ * admitted you, the key that answered, to this room, as this persona, in the exchange these two nonces
+ * name." The joiner checks it before it believes it was admitted, so a forged `Welcome` from anyone who can
+ * put a frame on its link proves nothing (ProVerif finding F3), and one from another exchange, for another
+ * key or in another room proves nothing here.
  *
  * It is the one host statement a joiner knows to be fresh, since it signs the [joinerNonce] of the joiner's
  * own Hello. So it carries what a joiner cannot learn from an entry or a notice, which may be old:
@@ -9,8 +13,10 @@ package us.tractat.kuilt.identity
  * [admitted], how many admissions the host had made. An entry for an admission no later than [admitted] and
  * not in [live] is somebody who has left. It also names the host.
  *
- * It names the joiner's own [admission], where a [HostWelcome] named a random membership id: the same
- * run and admission mean the same seat.
+ * It names the joiner's own [admission]: the same run and admission mean the same seat. It also signs what
+ * the `Welcome` carries beside it, where someone on the path could rewrite it: how the joiner was seated, the
+ * peer id it held before, and which pass, if any, the exchange gave it. The pass is signed by its digest. It
+ * verifies on its own, but nothing else ties it to this exchange ([signsGrant]).
  *
  * Its [wire] form is the layout below, then a signer list in the shape a [PersonaStatement] carries: a
  * `u16` count, which is always one here, then the signer's 33-byte point, a kind byte and a
@@ -33,11 +39,12 @@ package us.tractat.kuilt.identity
  * then the signer list.
  * ```
  *
- * Nothing sends one yet: it is part of the wire change for #4425 and #4426, which takes its place beside
- * the version-2 welcome that protocol 19 sends.
+ * Version 3 is the only version [decode] reads. Version 2, which protocol 11 to 19 sent, named a random
+ * membership id and no list.
  *
  * [decode] reads the form only; [isSignedByHost] checks the signature. Neither says whether [hostKey] is
- * valid in [hostPersona] now: that is the persona graph's question, as for a [HostWelcome].
+ * valid in [hostPersona] now: that is the persona graph's question, which a joiner asks of the statements the
+ * host shows beside this.
  */
 @IdentityInternalApi
 public class HostWelcomeV3 private constructor(

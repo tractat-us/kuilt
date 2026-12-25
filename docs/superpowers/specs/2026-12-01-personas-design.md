@@ -1002,6 +1002,9 @@ direct `AdmitMessage.Welcome` also carries `membership`, `returnKind`, `previous
 outside it. Someone on the path can rewrite `membership` to flip the joiner between resumed and
 readmitted, and the joiner then keeps a false membership id.
 
+*Protocol 20 replaced `membership` with a numbered admission, in `HostWelcome` version 3
+([`host-statements.md`](../../architecture/host-statements.md)).*
+
 **`HostWelcome` version 2 signs them,** in 5.5 (#3949), which already bumps
 `ProtocolVersion` to 13. The host signs version 2 for a joiner that declared 13 or later and
 version 1 for one that declared 12, until 10.1 drops both older versions. After version 1's seven
@@ -1448,8 +1451,8 @@ and a bootstrap `Welcome` carry a signed `HostRosterEntry`, and `WelcomeSignedFi
 entry, which every member can check, or listed unsigned there with its reason.*
 
 *Built so far (#4261): the `Proof` fields, the host's check, `AdmissionRequest.delegation` and
-`Member.actingFor` on the host's own roster. No `Welcome` carries `actingFor` yet: version 2 of the
-roster entry will sign it, in the wire change for #4425 and #4426 (ruled 2026-12-24), designed in
+`Member.actingFor` on the host's own roster. Since protocol 20 version 2 of the roster entry signs it
+(#4425 and #4426, ruled 2026-12-24), and the members do not read it yet. The design is in
 [`host-statements.md`](../../architecture/host-statements.md). So the new field is on the signed list,
 not the unsigned one this section first chose. A delegation that does not hold refuses nobody (my call): the joiner is
 admitted or vetted as a plain persona, which is what stripping it gives anyway.*

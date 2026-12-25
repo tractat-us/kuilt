@@ -2,15 +2,6 @@
 
 package us.tractat.kuilt.session
 
-import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.test.TestScope
-import kotlinx.coroutines.test.runTest
-import us.tractat.kuilt.core.PeerId
-import us.tractat.kuilt.identity.DeviceKey
-import us.tractat.kuilt.identity.test.fakeDeviceKey
-import us.tractat.kuilt.session.admit.AdmitMessage
-import us.tractat.kuilt.session.partition.ResumeResult
-import us.tractat.kuilt.test.assertAll
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
@@ -18,6 +9,16 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.runTest
+import us.tractat.kuilt.core.PeerId
+import us.tractat.kuilt.identity.DeviceKey
+import us.tractat.kuilt.identity.HostMemberNotice.News
+import us.tractat.kuilt.identity.test.fakeDeviceKey
+import us.tractat.kuilt.session.admit.AdmitMessage
+import us.tractat.kuilt.session.partition.ResumeResult
+import us.tractat.kuilt.test.assertAll
 
 /**
  * A seat a Proof restores, releases or takes over tells the reconnect controller the instant the
@@ -137,16 +138,16 @@ class StaleSeatRecoveryTest {
         val recoveries = host.hold.recovered.drop(recoveriesBefore)
 
         host.advanceKeeping(alive, (t2 + window - 100 - testScheduler.currentTime).milliseconds)
-        val beforeEnd = host.sentTo(carol).drop(toCarol).farewellsFor(bob)
+        val beforeEnd = host.sentTo(carol).drop(toCarol).departuresOf(bob)
         host.advanceKeeping(alive, 300.milliseconds)
-        val afterEnd = host.sentTo(carol).drop(toCarol).farewellsFor(bob)
+        val afterEnd = host.sentTo(carol).drop(toCarol).departuresOf(bob)
 
         assertAll(
             { assertTrue(releasedAt > t2, "rig: the stalled exchange resumes after t2 = $t2, at $releasedAt") },
             { assertEquals(1, recoveries.size, "rig: the resumed exchange told the controller of one recovery: $recoveries") },
             { assertTrue(recoveries.single() < t2, "it names the instant the room decided, before t2 = $t2: $recoveries") },
             { assertEquals(emptyList(), beforeEnd, "no farewell before the t2 window ends") },
-            { assertEquals(listOf(AdmitMessage.Farewell(bob.value, expired = true)), afterEnd, "the bystander is told when it ends") },
+            { assertEquals(listOf<News>(News.Expired), afterEnd, "the bystander is told when it ends") },
             { assertTrue(bob !in host.rosterHeardBy(carol), "no ghost on the bystander: ${host.rosterHeardBy(carol)}") },
         )
         host.room.leave()

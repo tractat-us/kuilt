@@ -294,7 +294,8 @@ public interface Seam {
      * @throws IllegalArgumentException if [peer] is [selfId] — see the first section. Checked after
      *   the [SeamState.Torn] state check and before the roster lookup, so it is never masked by a
      *   [PeerNotConnected] for an id [peers] names.
-     * @throws PeerNotConnected if [peer] is absent from [peers]. Reserved for a statement about the
+     * @throws PeerNotConnected if [peer] is absent from [peers], or was let go while the frame was still
+     *   waiting for it. In the second case the peer may have had the frame (#4519). Reserved for a statement about the
      *   **addressee** — never about this seam. A [SeamState.Torn] seam owes its caller an
      *   [IllegalStateException] that is *not* a [PeerNotConnected] (#2448): the tear is a fact about
      *   this seam, and reporting it as an absent peer sends the caller re-resolving the roster and
