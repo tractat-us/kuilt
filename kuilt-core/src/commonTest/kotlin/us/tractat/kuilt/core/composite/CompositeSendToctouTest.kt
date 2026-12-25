@@ -34,7 +34,7 @@ import kotlin.test.assertTrue
 /**
  * #542 — a ply that tears between the composite's `Torn` filter and the actual send must not
  * fail a [CompositeSeam.broadcast] that another live ply can carry. Modelled by a ply whose
- * `state` reports [SeamState.Woven] (passes the filter) but whose `broadcast` throws (the
+ * `state` reports [SeamState.Woven] (passes the filter) but whose `sendTo` throws (the
  * `Seam` contract: a send while `Torn` throws [IllegalStateException]).
  */
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -141,7 +141,7 @@ class CompositeSendToctouTest {
      * [announce] emits a [PlyFrame.Announce] mapping `transportPeer → advertises` so the composite's
      * idMap resolves [advertises] to this ply; the test calls it after `weave()` returns so the ply is
      * already registered in the composite's live map (mirroring async Announce delivery). When
-     * [failOnSend] it throws on `sendTo` (the `Torn`-send contract); otherwise it records [label].
+     * [failOnSend] it throws on `sendTo` (the `Torn`-send contract); otherwise it records [label] for a data frame.
      */
     private class ReachablePlySeam(
         private val label: String,
@@ -169,7 +169,7 @@ class CompositeSendToctouTest {
 
         override suspend fun sendTo(peer: PeerId, payload: ByteArray) {
             if (failOnSend) throw IllegalStateException("Seam for $selfId is closed")
-            recorder.successes += label
+            if (PlyFrame.decode(payload) is PlyFrame.Data) recorder.successes += label
         }
 
         override suspend fun close(reason: CloseReason) = Unit
@@ -184,7 +184,7 @@ class CompositeSendToctouTest {
 
     private class TearOnSendSeam : Seam {
         override val selfId: PeerId = PeerId("bad-self")
-        override val peers: StateFlow<Set<PeerId>> = MutableStateFlow(setOf(selfId)).asStateFlow()
+        override val peers: StateFlow<Set<PeerId>> = MutableStateFlow(setOf(selfId, PeerId("bad-peer"))).asStateFlow()
         override val state: StateFlow<SeamState> = MutableStateFlow<SeamState>(SeamState.Woven).asStateFlow()
         override val incoming: Flow<Swatch> = emptyFlow()
 

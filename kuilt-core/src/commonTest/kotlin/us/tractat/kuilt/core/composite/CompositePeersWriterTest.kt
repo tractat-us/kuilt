@@ -237,14 +237,11 @@ class CompositePeersWriterTest {
      * black-holing transport that never tears (#1655) it does not, which is the class this strand exists to
      * close.
      *
-     * The fix is to collect `seam.peers` **twice**: mirror-and-request in one collector with nothing
-     * suspending in it, and the re-announce isolated in its own — precisely how `seam.state` is already
-     * split between its mirror pump and its Woven re-announce pump. This test pins the split so it cannot be
-     * refused later as duplication.
+     * So the announcement is only queued, and the link's own writer sends it (#4518).
      */
     @Test
     fun aPlyWhoseReAnnounceNeverReturnsStillLetsTheMirrorAdvance() = runTest {
-        val plyA = ParkingBroadcastSeam(FakeSeam(selfId = A_LOCAL, initialPeers = setOf(A_LOCAL)))
+        val plyA = ParkingSeam(FakeSeam(selfId = A_LOCAL, initialPeers = setOf(A_LOCAL)))
         val plyB = FakeSeam(selfId = B_LOCAL, initialPeers = setOf(B_LOCAL, B_REMOTE))
         plyA.delegate.deliver(A_REMOTE, PlyFrame.encode(PlyFrame.Announce(VIA_A)))
         plyB.deliver(B_REMOTE, PlyFrame.encode(PlyFrame.Announce(VIA_B)))
@@ -254,14 +251,14 @@ class CompositePeersWriterTest {
             dispatcher = UnconfinedTestDispatcher(testScheduler),
         ).host(Pattern("host"))
 
-        // Ply A's remote joins. Its peers pump mirrors {A_LOCAL, A_REMOTE} and then — size > 1 and Woven —
-        // enters the best-effort re-announce, whose send never returns.
+        // Ply A's remote joins. Its peers pump mirrors {A_LOCAL, A_REMOTE} and queues our announcement on the
+        // new link, whose send never returns.
         plyA.delegate.addPeer(A_REMOTE)
         val both = setOf(composite.selfId, VIA_A, VIA_B)
         assertEquals(both, await(composite) { it == both }, "precondition: both composite peers are reachable")
 
-        // The remote leaves. Pre-split this delivery queues behind the parked send, so the mirror — the
-        // fold's only input — is frozen holding a peer that is gone.
+        // The remote leaves. If the pump sent it itself, this delivery would queue behind the parked send,
+        // and the mirror, the fold's only input, would be frozen holding a peer that is gone.
         plyA.delegate.removePeer(A_REMOTE)
         // A surviving trigger drives a fold.
         plyB.deliver(B_REMOTE, PlyFrame.encode(PlyFrame.Announce(VIA_B)))
@@ -288,9 +285,8 @@ class CompositePeersWriterTest {
                     reachable,
                     observed,
                     "the peers mirror froze behind this ply's own parked re-announce, so no trigger could " +
-                        "observe its true peer set and `peers` kept advertising a departed peer. The mirror " +
-                        "write must live in a collector with nothing suspending in it — split the " +
-                        "re-announce out, exactly as seam.state's mirror and re-announce already are.",
+                        "observe its true peer set and `peers` kept advertising a departed peer. Nothing in the " +
+                        "peers pump may suspend: queue the announcement for the link's writer.",
                 )
             },
         )
@@ -307,16 +303,16 @@ class CompositePeersWriterTest {
     }
 
     /**
-     * A ply seam whose [broadcast] **never returns**, modelling a backpressured or black-holing transport —
+     * A ply seam whose [sendTo] **never returns**, modelling a backpressured or black-holing transport —
      * the `Seam` contract's "suspends until accepted by the local transport" with no bound and no timeout at
      * the composite's call site. Everything else delegates, so its `peers`/`state`/`incoming` behave normally
      * and only the *send* parks.
      */
-    private class ParkingBroadcastSeam(val delegate: FakeSeam) : Seam by delegate {
+    private class ParkingSeam(val delegate: FakeSeam) : Seam by delegate {
         var parkedSends: Int = 0
             private set
 
-        override suspend fun broadcast(payload: ByteArray): Nothing {
+        override suspend fun sendTo(peer: PeerId, payload: ByteArray): Nothing {
             parkedSends++
             awaitCancellation()
         }

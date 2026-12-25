@@ -23,9 +23,9 @@ import kotlin.test.Test
 
 /**
  * Regression for #535. A ply that reaches [SeamState.Woven] and is then torn down
- * throws [IllegalStateException] from `broadcast` (the documented `Seam` contract:
+ * throws [IllegalStateException] from `sendTo` (the documented `Seam` contract:
  * "either call when Torn throws IllegalStateException"). The composite's per-ply
- * announce pump must treat that announce as a best-effort fabric send and swallow
+ * link writer must treat that announce as a best-effort fabric send and swallow
  * the failure — otherwise it surfaces as an uncaught coroutine exception on the
  * composite's own (test-outliving) scope and `runTest` reports it as
  * `UncaughtExceptionsBeforeTest` against whatever test runs next.
@@ -38,8 +38,8 @@ class CompositeAnnounceCloseRaceTest {
             listOf(PlyId("torn") to TornOnBroadcastLoom()),
             dispatcher = UnconfinedTestDispatcher(testScheduler),
         )
-        // Weaving attaches the ply, whose Woven state drives the announce pump to call
-        // broadcast — which throws. Before the fix this leaks an uncaught exception.
+        // Weaving attaches the ply, which lists a peer, so the composite says who it is on that link, and
+        // the send throws. Before the fix this leaks an uncaught exception.
         loom.host(Pattern("host"))
     }
 
@@ -52,7 +52,7 @@ class CompositeAnnounceCloseRaceTest {
 
     private class TornOnBroadcastSeam : Seam {
         override val selfId: PeerId = PeerId("torn-self")
-        override val peers: StateFlow<Set<PeerId>> = MutableStateFlow(setOf(selfId)).asStateFlow()
+        override val peers: StateFlow<Set<PeerId>> = MutableStateFlow(setOf(selfId, PeerId("other"))).asStateFlow()
         override val state: StateFlow<SeamState> = MutableStateFlow<SeamState>(SeamState.Woven).asStateFlow()
         override val incoming: Flow<Swatch> = emptyFlow()
 

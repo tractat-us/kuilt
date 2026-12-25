@@ -24,7 +24,7 @@ import kotlin.test.assertTrue
  * ### Why the sibling unit test is not enough
  * `PumpInTest.theNameReachesTheLaunchedCoroutinesOwnContext` proves the mechanism — `pumpIn` puts a
  * [CoroutineName] on the launch. It says nothing about whether `CompositeSeam` then uses *distinct*
- * names, and a composite naming all six of a ply's pumps `"composite-ply"` would satisfy it while
+ * names, and a composite naming all four of a ply's pumps `"composite-ply"` would satisfy it while
  * leaving the census exactly as blind as before. So this reads the same observable the census reads —
  * `DebugProbes.dumpCoroutinesInfo()` → `CoroutineInfo.context[CoroutineName]` — off a **live** composite.
  *
