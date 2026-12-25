@@ -137,8 +137,8 @@ If you catch yourself writing any of these, stop — kuilt already ships it:
 | a shared random seed nobody could steer — one peer picks a number and broadcasts it | `FairRandom.roll()` | [Nobody chose that number](agent-cookbook/replication.md#nobody-chose-that-number) |
 | encrypting bytes to a recipient's public key — hand-rolled ECIES, an AES mode picked by hand, "encrypt so only the collector can read it" | `SealedBox.seal`/`open` + `SealPublicKey`/`SealPrivateKey` | [Sealed boxes](agent-cookbook/replication.md#sealed-boxes) |
 | a server holding the authoritative log while many clients propose into it, and a client that must survive losing its server | `ClusterClient` + `ServerCluster` | [When one of the peers is a server](agent-cookbook/consensus.md#when-one-of-the-peers-is-a-server) |
-| a session too big for everyone-talks-to-everyone — N² links, a broadcast sent N times, memory that grows with the room | `GossipSeam` + `deltaTargets = { gossip.activePeers.value }` | [Scaling to many peers](agent-cookbook/replication.md#scaling-to-many-peers) |
-| a hostless nearby lobby where not every phone links to every other — a line of phones, two groups joined through one, a phone that walks into range and waits minutes to catch up | `Quilter` over `GossipSeam(topology = FullFanout)`, `antiEntropyInterval` a few seconds | [A lobby on a partial mesh](agent-cookbook/replication.md#a-lobby-on-a-partial-mesh) |
+| a session too big for everyone-talks-to-everyone — N² links, a broadcast sent N times, memory that grows with the room | `GossipSeam(topology = RandomKRegular(random))` + `deltaTargets = { gossip.activePeers.value }` | [Scaling to many peers](agent-cookbook/replication.md#scaling-to-many-peers) |
+| a hostless nearby lobby where not every phone links to every other — a line of phones, two groups joined through one, a phone that walks into range and waits minutes to catch up | `Quilter` over `GossipSeam` at its default topology, `antiEntropyInterval` a few seconds | [A lobby on a partial mesh](agent-cookbook/replication.md#a-lobby-on-a-partial-mesh) |
 
 ## Families
 

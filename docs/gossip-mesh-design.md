@@ -6,6 +6,13 @@
 > where the real O(N²) cost lives. Implementation is phased; Phase 1 was the
 > prerequisite. See the per-phase "as shipped" sections below.
 
+> **The k-regular sample is an opt-in since #4400.** `GossipSeam` relays to every link
+> by default (`FullFanout`), and a room whose members are all linked to each other passes
+> `topology = RandomKRegular(random)` to get the design below. The sample is not symmetric
+> and keeps the neighbours it holds, so on a mesh with missing links it can leave a device
+> with no relay at all (`QuilterHubLeafTest`). On a full mesh of N the default sends
+> (N−1)² frames a broadcast, 1,521 at N=40, against 237 sampled.
+
 ## What this is, in plain terms
 
 When a group of devices shares data, the simple approach has **every device
