@@ -11,12 +11,13 @@ import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeoutOrNull
+import us.tractat.kuilt.core.InMemoryLoom
 import us.tractat.kuilt.core.InMemoryTag
 import us.tractat.kuilt.core.Loom
 import us.tractat.kuilt.core.Pattern
+import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Rendezvous
 import us.tractat.kuilt.core.Seam
-import us.tractat.kuilt.core.fabric.Connection
 import us.tractat.kuilt.gossip.GossipSeam
 import us.tractat.kuilt.identity.RevocationList
 import us.tractat.kuilt.identity.test.fakeKeyStore
@@ -25,14 +26,11 @@ import us.tractat.kuilt.session.admit.AdmissionPolicy
 import us.tractat.kuilt.session.admit.HostAdmission
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import us.tractat.kuilt.test.assertAll
-import us.tractat.kuilt.test.fabric.connectionPair
-import us.tractat.kuilt.test.fabric.identifiedLoomPair
 import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 import kotlin.time.Duration
-import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
 
 /**
@@ -47,14 +45,13 @@ class RoomLeaveOverGossipTest {
     fun `a goodbye crosses a slow gossip link before the room closes it`() =
         runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
             val budget = relayHeartbeat.interval
-            val (hostEnd, joinerEnd) = connectionPair()
-            val slow = SlowConnection(joinerEnd)
-            val (hostLoom, joinerLoom) = identifiedLoomPair(hostEnd to slow)
-            val host = rooms(0, hostLoom).host(
+            val fabric = InMemoryLoom()
+            val slow = SlowLoom(fabric)
+            val host = rooms(0, fabric).host(
                 Pattern("table"),
                 admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), fakePersonaCache()),
             )
-            val joiner = rooms(1, joinerLoom).join(InMemoryTag("table"))
+            val joiner = rooms(1, slow).join(InMemoryTag("table"))
             host.roster.first { it.size == 1 }
             joiner.roster.first { it.size == 1 }
             val left = async { host.events.filterIsInstance<MembershipEvent.Left>().first() }
@@ -67,7 +64,7 @@ class RoomLeaveOverGossipTest {
             joiner.leave()
             val took = testScheduler.currentTime - began
 
-            // Less than the host's own heartbeat needs to notice, so what it hears is the goodbye.
+            // A link that only dropped would hold the seat for the whole reconnect window, far longer than this.
             val heard = withTimeoutOrNull(relayHeartbeat.interval) { left.await() }
             left.cancel()
             host.leave()
@@ -101,18 +98,27 @@ class RoomLeaveOverGossipTest {
             val overlay = GossipSeam(link.weave(rendezvous), random, clock, jitter = Duration.ZERO..Duration.ZERO)
             overlay.start(scope)
             // An overlay floods to nobody until it has seen its first neighbour, and a room says Hello at once.
-            overlay.activePeers.first { it.isNotEmpty() }
+            if (rendezvous is Rendezvous.Existing) overlay.activePeers.first { it.isNotEmpty() }
             return overlay
         }
     }
 
-    /** A link that is moving, but takes [sendTakes] over each frame. */
-    private class SlowConnection(private val delegate: Connection) : Connection by delegate {
-        var sendTakes: Duration = 0.seconds
+    /** Seams that are moving, but take [sendTakes] over each frame. */
+    private class SlowLoom(private val delegate: Loom) : Loom by delegate {
+        var sendTakes: Duration = Duration.ZERO
 
-        override suspend fun send(frame: ByteArray) {
-            delay(sendTakes)
-            delegate.send(frame)
+        override suspend fun weave(rendezvous: Rendezvous): Seam = SlowSeam(delegate.weave(rendezvous))
+
+        private inner class SlowSeam(private val seam: Seam) : Seam by seam {
+            override suspend fun broadcast(payload: ByteArray) {
+                delay(sendTakes)
+                seam.broadcast(payload)
+            }
+
+            override suspend fun sendTo(peer: PeerId, payload: ByteArray) {
+                delay(sendTakes)
+                seam.sendTo(peer, payload)
+            }
         }
     }
 }
