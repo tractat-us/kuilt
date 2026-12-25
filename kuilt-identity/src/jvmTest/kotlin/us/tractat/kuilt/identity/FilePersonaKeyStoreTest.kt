@@ -24,10 +24,13 @@ import us.tractat.kuilt.conformance.PersonaKeyStoreRepair
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import us.tractat.kuilt.test.assertAll
 import java.io.IOException
+import java.nio.channels.FileChannel
+import java.nio.channels.OverlappingFileLockException
 import java.nio.file.AccessDeniedException
 import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.Path
+import java.nio.file.StandardOpenOption.WRITE
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
@@ -162,6 +165,31 @@ class FilePersonaKeyStoreTest {
                         Unit
                     }
                 }.toTypedArray(),
+        )
+    }
+
+    /**
+     * A lock file something else in this process holds, as a second class loader's kuilt would, is the
+     * store's failure. The JVM reports it as `OverlappingFileLockException`, an [IllegalStateException],
+     * so left alone it would read as one damaged record.
+     */
+    @Test
+    fun aLockHeldElsewhereInThisProcessIsTheStoresFailure(): TestResult = runTest(timeout = TEST_WEDGE_BACKSTOP) {
+        val directory = createTempDirectory("kuilt-persona-key")
+        val store = FileDeviceKeyStore(directory)
+        val key = store.newPersonaKey()
+        val (sign, forget) = FileChannel.open(lockFile(directory, key.handle), WRITE).use { held ->
+            held.lock()
+            thrownBy { key.signNext({ seq, prev -> layoutAt(seq, prev) }, ::wireOf) } to thrownBy { store.forgetPersonaKey(key.handle) }
+        }
+        val after = store.personaKey(key.handle)?.id
+
+        assertAll(
+            { assertIs<PersonaKeyStoreUnavailableException>(sign, "signNext: $sign") },
+            { assertIs<OverlappingFileLockException>(sign?.cause, "signNext's cause: ${sign?.cause}") },
+            { assertIs<PersonaKeyStoreUnavailableException>(forget, "forgetPersonaKey: $forget") },
+            { assertIs<OverlappingFileLockException>(forget?.cause, "forgetPersonaKey's cause: ${forget?.cause}") },
+            { assertEquals(key.id, after, "and the key is kept") },
         )
     }
 

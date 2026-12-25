@@ -25,6 +25,7 @@ import kotlin.random.Random
 import java.io.File
 import java.io.IOException
 import java.nio.channels.FileChannel
+import java.nio.channels.OverlappingFileLockException
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardOpenOption
@@ -494,6 +495,30 @@ class AndroidKeystorePersonaKeyStoreTest {
             { assertIs<IOException>(read?.cause, "its cause: ${read?.cause}") },
             { assertIs<PersonaKeyStoreUnavailableException>(opened, "open: $opened") },
             { assertEquals(listOf(minted.id), after, "once the lock opens the persona does") },
+        )
+    }
+
+    /**
+     * A lock file something else in this process holds, as a second class loader's kuilt would, fails
+     * [PersonaStore.open] too. It arrives as `OverlappingFileLockException`, an [IllegalStateException],
+     * and `personaKey` takes the lock here, so left alone it would hide the persona.
+     */
+    @Test
+    fun aLockHeldElsewhereInThisProcessFailsThePersonaStoresOpen(): Unit = runBlocking {
+        val rig = Rig()
+        val durable = InMemoryDurableStore()
+        val minted = PersonaStore.open(durable, rig.open()).mint(Random(4411))
+        var opened: PersonaStore? = null
+        val refused = FileChannel.open(rig.lockFile(minted.key.handle).toPath(), StandardOpenOption.WRITE).use { held ->
+            held.lock()
+            thrownBy { opened = PersonaStore.open(durable, rig.open()) }
+        }
+        val after = PersonaStore.open(durable, rig.open()).personas().map { it.id }
+
+        assertAll(
+            { assertIs<PersonaKeyStoreUnavailableException>(refused, "open: $refused, or it opened with ${opened?.personas()?.size} of 1 personas") },
+            { assertIs<OverlappingFileLockException>(refused?.cause, "its cause: ${refused?.cause}") },
+            { assertEquals(listOf(minted.id), after, "once the lock is free the persona opens") },
         )
     }
 

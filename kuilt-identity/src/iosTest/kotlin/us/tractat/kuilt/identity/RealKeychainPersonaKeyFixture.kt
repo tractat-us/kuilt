@@ -2,6 +2,7 @@
 
 package us.tractat.kuilt.identity
 
+import platform.Security.errSecDecode
 import platform.Security.errSecIO
 import platform.Security.errSecInteractionNotAllowed
 import platform.Security.errSecSuccess
@@ -28,8 +29,8 @@ import us.tractat.kuilt.conformance.PersonaKeyStoreRepair
  * write** is therefore a [FaultingKeychain] in front of the real one, answering `errSecIO` to the next
  * add or update without passing it on: what the property gains from the real Keychain is that the item
  * it holds is the one from before the refused write. **Unreadable key** is the same wrapper answering
- * `errSecInteractionNotAllowed`, as a locked Keychain does, to every copy of an item the real Keychain
- * holds, until it is deleted: what the property gains is that the real delete still removes it.
+ * `errSecDecode`, a failure of that one item, to every copy of an item the real Keychain holds, until
+ * it is deleted: what the property gains is that the real delete still removes it.
  *
  * Each fixture has a fresh app id, so its own service. Nothing is deleted after a row: the nightly
  * creates the simulator for the run and deletes it after.
@@ -94,7 +95,7 @@ internal fun accountsIn(service: String): List<String> {
 /**
  * [delegate], except that once [failNext] is set the next add or update answers `errSecIO` and is not
  * passed on: a refused write the real Keychain cannot be made to give. And a copy of an item in
- * [unreadable] that the real Keychain holds answers `errSecInteractionNotAllowed`, until the item is
+ * [unreadable] that the real Keychain holds answers `errSecDecode`, until the item is
  * deleted: a refused read it cannot be made to give for one item. Set from the one `runTest` thread
  * that then calls it.
  */
@@ -108,7 +109,7 @@ private class FaultingKeychain(private val delegate: KeychainBackend) : Keychain
 
     override fun copy(service: String, account: String): KeychainCopy {
         val found = delegate.copy(service, account)
-        return if (found.status == errSecSuccess && service to account in unreadable) KeychainCopy(errSecInteractionNotAllowed, null) else found
+        return if (found.status == errSecSuccess && service to account in unreadable) KeychainCopy(errSecDecode, null) else found
     }
 
     override fun accounts(service: String): KeychainAccounts =
