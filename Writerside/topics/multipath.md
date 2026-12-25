@@ -39,10 +39,27 @@ What the composite does underneath:
 
 - mints **one stable `selfId`** that survives plies attaching and detaching, so a
   path change is not an identity change;
-- broadcasts a `PlyFrame.Announce` on each ply so the far side **collapses a
+- says a `PlyFrame.Announce` to each peer on each ply so the far side **collapses a
   remote multi-homed peer to one entry** in `peers`;
-- **sends over every live ply** and **dedupes + reorders** inbound frames by
-  `(originId, originSeq)`, dropping the redundant copy from the second path.
+- **sends a broadcast to every peer on every live ply** and **dedupes + reorders**
+  inbound frames by `(originId, originSeq)`, dropping the redundant copy from the
+  second path.
+
+## A slow path does not hold up the others
+
+Each path to each peer has its own queue. `broadcast` returns once one path has
+taken the frame for each peer, and the other copies stay queued. So when a radio
+stalls, friends who are also on the WebSocket hear you at once, and your call does not
+wait for the radio. A friend who is on the radio alone does hold the call, until the
+radio takes the frame or drops them.
+
+A queue holds up to 4 MiB for one peer on one path. When one is full, the next call
+waits for room. To be sure that everything has left before you close, call `flush()`:
+it waits for every path. Once a call has returned, nobody is told if a slower path
+then fails.
+
+`sendTo` uses one path at a time, the first in your list that reaches the peer, and
+goes to the next if that one refuses the frame.
 
 ## Exactly-once delivery across plies
 
@@ -94,6 +111,15 @@ retry from. It is still tidy about it: the connections that *did* come up before
 the failure are closed on the way out, so a failed start leaves nothing open
 behind it. Put only connections you expect to work in the list you start with,
 and add the opportunistic ones by publishing a new list afterwards.
+
+## A path that relays is refused
+
+A composite reaches exactly the peers that its paths can `sendTo`. A `GossipSeam`
+passes a broadcast from device to device, so it reaches further than that, and as a
+path it would lose the far devices without a word. `weave()` throws
+`IllegalArgumentException` for one, and one that you add later is reported through
+`onPlyFailure`. Any `Seam` says which kind it is with `relaysBroadcasts`. Put the
+relay above the composite instead.
 
 ## Feeding the layers above
 

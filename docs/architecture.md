@@ -79,12 +79,13 @@ unchanged. What it does underneath:
 
 - **One stable `selfId`.** Minted once and kept across plies attaching and
   detaching, so a path change is *not* an identity change.
-- **Remote-peer collapse.** On each ply reaching `Woven` the peer broadcasts a
-  `PlyFrame.Announce(compositeId)`; the far side maps every `(plyId, transportId)`
+- **Remote-peer collapse.** The peer says a `PlyFrame.Announce(compositeId)` to each
+  peer of each ply, first on every new link and again when the ply reaches `Woven`; the far side maps every `(plyId, transportId)`
   back to one composite id. A remote peer that is itself multi-homed therefore
   appears **once** in `peers`, not once per path.
-- **Send over all live plies; dedup + reorder on receive.** `broadcast` fans out
-  over every non-torn ply, and an inbound gate keyed on `(originId, originSeq)`
+- **Send over all live plies; dedup + reorder on receive.** `broadcast` queues a copy
+  for each peer of every non-torn ply, and returns once one ply has taken it for each
+  peer. A stalled ply holds up only its own queue, and `flush` waits for them all. An inbound gate keyed on `(originId, originSeq)`
   drops the duplicate copy that arrives over the second path and restores
   per-origin order.
 - **Failover with no membership event.** Tear one ply and the aggregate stays

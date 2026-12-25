@@ -18,6 +18,7 @@ public final class us/tractat/kuilt/gossip/GossipSeam : us/tractat/kuilt/core/Pr
 	public fun getMaxPayloadBytes ()Ljava/lang/Integer;
 	public fun getPeers ()Lkotlinx/coroutines/flow/StateFlow;
 	public fun getPlies ()Lkotlinx/coroutines/flow/StateFlow;
+	public fun getRelaysBroadcasts ()Z
 	public fun getSelfId-PaHlmAU ()Ljava/lang/String;
 	public final fun getSpares ()Lkotlinx/coroutines/flow/StateFlow;
 	public fun getState ()Lkotlinx/coroutines/flow/StateFlow;

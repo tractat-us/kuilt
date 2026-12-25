@@ -137,6 +137,8 @@ abstract interface us.tractat.kuilt.core/Seam { // us.tractat.kuilt.core/Seam|nu
         open fun <get-maxPayloadBytes>(): kotlin/Int? // us.tractat.kuilt.core/Seam.maxPayloadBytes.<get-maxPayloadBytes>|<get-maxPayloadBytes>(){}[0]
     open val plies // us.tractat.kuilt.core/Seam.plies|{}plies[0]
         open fun <get-plies>(): kotlinx.coroutines.flow/StateFlow<kotlin.collections/Map<us.tractat.kuilt.core/PlyId, us.tractat.kuilt.core/SeamState>> // us.tractat.kuilt.core/Seam.plies.<get-plies>|<get-plies>(){}[0]
+    open val relaysBroadcasts // us.tractat.kuilt.core/Seam.relaysBroadcasts|{}relaysBroadcasts[0]
+        open fun <get-relaysBroadcasts>(): kotlin/Boolean // us.tractat.kuilt.core/Seam.relaysBroadcasts.<get-relaysBroadcasts>|<get-relaysBroadcasts>(){}[0]
 
     abstract suspend fun broadcast(kotlin/ByteArray) // us.tractat.kuilt.core/Seam.broadcast|broadcast(kotlin.ByteArray){}[0]
     abstract suspend fun close(us.tractat.kuilt.core/CloseReason = ...) // us.tractat.kuilt.core/Seam.close|close(us.tractat.kuilt.core.CloseReason){}[0]

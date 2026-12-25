@@ -34,6 +34,7 @@ public final class us/tractat/kuilt/test/ControllableSeam : us/tractat/kuilt/cor
 	public fun getMaxPayloadBytes ()Ljava/lang/Integer;
 	public fun getPeers ()Lkotlinx/coroutines/flow/StateFlow;
 	public fun getPlies ()Lkotlinx/coroutines/flow/StateFlow;
+	public fun getRelaysBroadcasts ()Z
 	public fun getSelfId-PaHlmAU ()Ljava/lang/String;
 	public fun getState ()Lkotlinx/coroutines/flow/StateFlow;
 	public fun sendTo-PW_baCY (Ljava/lang/String;[BLkotlin/coroutines/Continuation;)Ljava/lang/Object;
@@ -79,6 +80,7 @@ public final class us/tractat/kuilt/test/FakeSeam : us/tractat/kuilt/core/Seam {
 	public fun getMaxPayloadBytes ()Ljava/lang/Integer;
 	public fun getPeers ()Lkotlinx/coroutines/flow/StateFlow;
 	public fun getPlies ()Lkotlinx/coroutines/flow/StateFlow;
+	public fun getRelaysBroadcasts ()Z
 	public fun getSelfId-PaHlmAU ()Ljava/lang/String;
 	public fun getState ()Lkotlinx/coroutines/flow/StateFlow;
 	public final fun removePeer-ngToHgY (Ljava/lang/String;)V
@@ -234,6 +236,7 @@ public final class us/tractat/kuilt/test/FaultySeam : us/tractat/kuilt/core/Seam
 	public fun getMaxPayloadBytes ()Ljava/lang/Integer;
 	public fun getPeers ()Lkotlinx/coroutines/flow/StateFlow;
 	public fun getPlies ()Lkotlinx/coroutines/flow/StateFlow;
+	public fun getRelaysBroadcasts ()Z
 	public fun getSelfId-PaHlmAU ()Ljava/lang/String;
 	public fun getState ()Lkotlinx/coroutines/flow/StateFlow;
 	public final fun getTeardownFaultsFired ()J
@@ -270,6 +273,7 @@ public final class us/tractat/kuilt/test/FlakyLifecycleSeam : us/tractat/kuilt/c
 	public fun getMaxPayloadBytes ()Ljava/lang/Integer;
 	public fun getPeers ()Lkotlinx/coroutines/flow/StateFlow;
 	public fun getPlies ()Lkotlinx/coroutines/flow/StateFlow;
+	public fun getRelaysBroadcasts ()Z
 	public fun getSelfId-PaHlmAU ()Ljava/lang/String;
 	public fun getState ()Lkotlinx/coroutines/flow/StateFlow;
 	public final fun recover ()V

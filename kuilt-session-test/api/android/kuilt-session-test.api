@@ -63,6 +63,7 @@ public final class us/tractat/kuilt/session/test/FakeRoom$FakeChannelSeam : us/t
 	public fun getMaxPayloadBytes ()Ljava/lang/Integer;
 	public fun getPeers ()Lkotlinx/coroutines/flow/StateFlow;
 	public fun getPlies ()Lkotlinx/coroutines/flow/StateFlow;
+	public fun getRelaysBroadcasts ()Z
 	public fun getSelfId-PaHlmAU ()Ljava/lang/String;
 	public fun getState ()Lkotlinx/coroutines/flow/StateFlow;
 	public fun sendTo-PW_baCY (Ljava/lang/String;[BLkotlin/coroutines/Continuation;)Ljava/lang/Object;
