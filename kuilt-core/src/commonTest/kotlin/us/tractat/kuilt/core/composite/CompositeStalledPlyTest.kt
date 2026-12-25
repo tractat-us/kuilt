@@ -235,6 +235,25 @@ class CompositeStalledPlyTest {
         )
     }
 
+    @Test
+    fun aWithdrawnFrameGivesItsRoomBack(): TestResult = test {
+        val rig = rig()
+        rig.join(listOf(A, B))
+        val alone = rig.join(listOf(A))
+        rig.ply(A).beforeSend = { NEVER.await() }
+        val large = PlyLink.MAX_QUEUED_BYTES / 4 * 3
+        // The peer on A alone keeps both calls waiting, so the second can still be withdrawn.
+        val first = launch { rig.host.broadcast(frame(1)) }
+        val second = launch { rig.host.broadcast(frame(2, large)) }
+        runCurrent()
+        second.cancel()
+        alone.seam.close()
+        runCurrent()
+        val third = async { rig.host.broadcast(frame(3, large)) }
+        runCurrent()
+        assertAll({ assertTrue(first.isCompleted) }, { assertTrue(third.isCompleted, "there is room for it") })
+    }
+
     // ── order ─────────────────────────────────────────────────────────────────
 
     @Test
