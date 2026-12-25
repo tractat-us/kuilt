@@ -15,6 +15,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import us.tractat.kuilt.core.CloseReason
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.PeerNotConnected
@@ -25,6 +26,7 @@ import us.tractat.kuilt.core.TransportCapability
 import us.tractat.kuilt.webrtc.UNOBSERVED_ICE_AVAILABILITY
 import us.tractat.kuilt.webrtc.WEBRTC_ROLES
 import us.tractat.kuilt.webrtc.toAvailability
+import kotlin.time.Duration
 
 private val log = KotlinLogging.logger("us.tractat.kuilt.webrtc.internal.WebRTCPeerLink")
 
@@ -44,6 +46,8 @@ private val log = KotlinLogging.logger("us.tractat.kuilt.webrtc.internal.WebRTCP
  * [SeamState.Weaving] and lists nobody, because [Seam.peers] may name only a peer that [sendTo] can reach.
  * The channel itself is open from the start, so a [broadcast] made before that is still carried.
  *
+ * @param idTimeout how long the far end has to say who it is, from construction. After that the seam closes as
+ *   [CloseReason.Unreachable]. No bound unless the factory gives one.
  * @param dispatcher Dispatcher for the internal [CoroutineScope]. Production default is
  *   [Dispatchers.Default]; tests inject [kotlinx.coroutines.test.UnconfinedTestDispatcher].
  */
@@ -53,6 +57,7 @@ internal class WebRTCPeerLink(
     private val remoteId: Deferred<PeerId>,
     private val facade: RtcPeerConnectionFacade,
     private val userFrames: Flow<ByteArray> = facade.incomingBytes,
+    private val idTimeout: Duration = Duration.INFINITE,
     dispatcher: CoroutineDispatcher = Dispatchers.Default,
 ) : Seam {
     internal val scope = CoroutineScope(SupervisorJob() + dispatcher)
@@ -99,7 +104,12 @@ internal class WebRTCPeerLink(
         // UNDISPATCHED, so an id that is known already is listed before construction returns. The roster goes first:
         // whoever sees Woven sees the peer. Guarded on state, so that a tear which came first stays.
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
-            val resolved = remoteId.await()
+            val resolved = withTimeoutOrNull(idTimeout) { remoteId.await() }
+            if (resolved == null) {
+                log.warn { "Seam closing self=$selfId: the far end did not say who it is within $idTimeout" }
+                close(CloseReason.Unreachable)
+                return@launch
+            }
             if (_state.value is SeamState.Torn) return@launch
             _peers.value = setOf(selfId, resolved)
             _state.value = SeamState.Woven
@@ -167,21 +177,16 @@ internal class WebRTCPeerLink(
         payload: ByteArray,
     ) {
         check(_state.value !is SeamState.Torn) { closedMessage }
-        // `resolvedRoster()` is { selfId, remote } and `facade.sendBytes` has exactly one addressee,
+        // The channel has one far end, and `facade.sendBytes` has exactly one addressee,
         // so without this a self-send went down the data channel to the REMOTE and was reported as
         // success — a misdelivery, not merely a permissive no-op (#2428).
         require(peer != selfId) { "Cannot send to self — use broadcast if you intend to loop back" }
-        if (peer !in resolvedRoster()) throw PeerNotConnected(peer)
+        // An id read out of band can be here before the far end's own frame. The wait ends with the seam, too.
+        _state.first { it !is SeamState.Weaving }
+        check(_state.value !is SeamState.Torn) { closedMessage }
+        if (peer !in _peers.value) throw PeerNotConnected(peer)
         facade.sendBytes(payload)
     }
-
-    /**
-     * The roster with the remote's real [PeerId] resolved. Awaits the ID-exchange
-     * if it is still pending, so a `sendTo` addressed to the peer's id — read
-     * out-of-band before it lands in [_peers] — succeeds. The remote's id is intrinsic to a
-     * 2-peer point-to-point link's handshake, so the await is bounded in practice.
-     */
-    private suspend fun resolvedRoster(): Set<PeerId> = setOf(selfId, remoteId.await())
 
     /**
      * Latch [SeamState.Torn], collapsing the roster to `{ selfId }` **first**.

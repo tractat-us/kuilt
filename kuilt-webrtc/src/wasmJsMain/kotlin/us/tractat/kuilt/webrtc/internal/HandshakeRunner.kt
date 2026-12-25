@@ -17,7 +17,7 @@ private val log = KotlinLogging.logger("us.tractat.kuilt.webrtc.internal.Handsha
  * For a slow-booting peer, callers can increase `handshakeTimeout` on
  * [us.tractat.kuilt.webrtc.WebRTCPeerLinkFactory]. This clock covers only the
  * data-channel connection wait, after the host's initial offer creation/send;
- * signaling open, cleanup and peer-id exchange are outside it.
+ * signaling open and cleanup are outside it, and the peer-id exchange has its own.
  */
 internal const val DEFAULT_HANDSHAKE_TIMEOUT_MS = 30_000L
 

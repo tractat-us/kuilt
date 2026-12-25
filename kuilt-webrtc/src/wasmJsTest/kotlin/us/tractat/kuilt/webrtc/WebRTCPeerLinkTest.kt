@@ -1,12 +1,16 @@
 package us.tractat.kuilt.webrtc
 
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.take
 import kotlinx.coroutines.flow.toList
-import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.yield
 import us.tractat.kuilt.webrtc.internal.RtcPeerConnectionFacade
@@ -21,6 +25,8 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.seconds
 
 class WebRTCPeerLinkTest {
     @Test
@@ -99,6 +105,80 @@ class WebRTCPeerLinkTest {
             val received = joiner.incomingBytes.take(2).toList().map { it.decodeToString() }
             assertEquals(listOf("early", "hi"), received)
         }
+
+    @Test
+    fun whoeverSeesTheLinkWovenSeesItsPeer() =
+        runTest {
+            val (link, senderId) = linkToAStranger()
+            val atWoven = CompletableDeferred<Set<PeerId>>()
+            backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+                link.state.first { it is SeamState.Woven }
+                atWoven.complete(link.peers.value)
+            }
+
+            senderId.complete(PeerId("remote"))
+            assertEquals(setOf(PeerId("self"), PeerId("remote")), atWoven.await())
+        }
+
+    /** The far end's id can come from inside the channel's own close. */
+    @Test
+    fun anIdThatComesWhileTheLinkIsClosingDoesNotBringItBack() =
+        runTest {
+            val senderId = CompletableDeferred<PeerId>()
+            val (link, _) = linkToAStranger(senderId) { senderId.complete(PeerId("remote")) }
+
+            link.close()
+
+            assertEquals(setOf(PeerId("self")), link.peers.value)
+            assertEquals<SeamState>(SeamState.Torn(CloseReason.Normal), link.state.value)
+        }
+
+    @Test
+    fun aFarEndThatNeverSaysWhoItIsEndsTheLinkInTime() =
+        runTest {
+            val (link, _) = linkToAStranger(idTimeout = 30.seconds)
+            val sending = async { runCatching { link.sendTo(PeerId("remote"), byteArrayOf(1)) }.exceptionOrNull() }
+
+            advanceTimeBy(30.seconds)
+            assertEquals<SeamState>(SeamState.Weaving, link.state.value)
+
+            runCurrent()
+            assertEquals<SeamState>(SeamState.Torn(CloseReason.Unreachable), link.state.value)
+            assertFalse(link.scope.isActive, "the channel and the scope go with it")
+            assertTrue(sending.await() is IllegalStateException, "and a sendTo does not wait on")
+        }
+
+    @Test
+    fun aFarEndThatSaysWhoItIsInTimeKeepsTheLink() =
+        runTest {
+            val (link, senderId) = linkToAStranger(idTimeout = 30.seconds)
+            advanceTimeBy(29.seconds)
+            senderId.complete(PeerId("remote"))
+            advanceTimeBy(60.seconds)
+            assertEquals<SeamState>(SeamState.Woven, link.state.value)
+        }
+
+    /** A link whose far end has not said yet who it is. */
+    private fun TestScope.linkToAStranger(
+        senderId: CompletableDeferred<PeerId> = CompletableDeferred(),
+        idTimeout: Duration = Duration.INFINITE,
+        onClose: () -> Unit = {},
+    ): Pair<WebRTCPeerLink, CompletableDeferred<PeerId>> {
+        val paired = PairedFacadeFactory.pair().first.create(IceConfig.NoServers, hostInitiated = true)
+        val facade = object : RtcPeerConnectionFacade by paired {
+            override suspend fun close() {
+                onClose()
+                paired.close()
+            }
+        }
+        return WebRTCPeerLink(
+            selfId = PeerId("self"),
+            remoteId = senderId,
+            facade = facade,
+            idTimeout = idTimeout,
+            dispatcher = UnconfinedTestDispatcher(testScheduler),
+        ) to senderId
+    }
 
     @Test
     fun sendToUnknownPeerThrowsPeerNotConnected() =
