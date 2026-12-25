@@ -197,6 +197,51 @@ class AndroidKeystorePersonaKeyStoreTest {
     }
 
     /**
+     * A Keystore that fails while it lists its aliases answers the ones it had, or none, and throws nothing
+     * (#4479). A forget of the whole device does not take that for the whole list: it throws, and the next
+     * one, once the Keystore lists again, erases the key only the Keystore still names.
+     */
+    @Test
+    fun aForgetThatCannotListTheKeystoreWholeThrows(): TestResult = runTest(timeout = TEST_WEDGE_BACKSTOP) {
+        val outcomes = listOf<Pair<String, (List<String>) -> List<String>>>(
+            "an empty list" to { _ -> emptyList() },
+            "a list cut short" to { it.take(1) },
+        ).map { (name, short) ->
+            val rig = Rig()
+            val store = rig.open()
+            val orphans = List(2) { store.newPersonaKey().handle }
+            orphans.forEach { check(rig.headFile(it).delete()) { "rig: no head file under $it" } }
+            rig.keystore.shortList = short
+            val failure = thrownBy { rig.open().forget() }
+            val left = rig.keystore.heldCount()
+            rig.keystore.shortList = { it }
+            val again = thrownBy { rig.open().forget() }
+            listOf(name, failure is IllegalStateException, left > 0, again, rig.keystore.heldCount())
+        }
+
+        assertAll(
+            *outcomes.map { outcome ->
+                { assertEquals(listOf(outcome.first(), true, true, null, 0), outcome, "what it was, threw, left some, threw again, left after") }
+            }.toTypedArray(),
+        )
+    }
+
+    /** A forget of the whole device leaves nothing in the Keystore, the throwaway key it checked the list with included. */
+    @Test
+    fun aForgetOfTheDeviceLeavesTheKeystoreEmpty(): TestResult = runTest(timeout = TEST_WEDGE_BACKSTOP) {
+        val rig = Rig()
+        val store = rig.open()
+        store.newPersonaKey()
+        store.deviceKey()
+        store.forget()
+
+        assertAll(
+            { assertEquals(0, rig.keystore.heldCount(), "no key") },
+            { assertFalse(File(rig.directory, AndroidKeystorePersonaKeys.PROBE_MARKER).exists(), "no marker") },
+        )
+    }
+
+    /**
      * Every way a persona key's record can fail its read-back is refused on a reopened store, left as
      * it is, still listed, and removed by forgetting it; an intact key beside them reads back.
      */
