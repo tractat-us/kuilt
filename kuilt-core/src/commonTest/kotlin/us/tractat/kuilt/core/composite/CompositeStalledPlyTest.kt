@@ -196,10 +196,12 @@ class CompositeStalledPlyTest {
             }
         }
 
-        private suspend fun send(payload: ByteArray, deliver: suspend () -> Unit) {
-            offered += payload.last().toInt()
+        /** Announcements go straight through: the tests are about data frames. */
+        private suspend fun send(bytes: ByteArray, deliver: suspend () -> Unit) {
+            val n = (PlyFrame.decode(bytes) as? PlyFrame.Data)?.payload?.single()?.toInt() ?: return deliver()
+            offered += n
             beforeSend()
-            taken += payload.last().toInt()
+            taken += n
             val transit = inTransit ?: return deliver()
             test.backgroundScope.launch {
                 transit.await()

@@ -41,8 +41,9 @@ What the composite does underneath:
   path change is not an identity change;
 - broadcasts a `PlyFrame.Announce` on each ply so the far side **collapses a
   remote multi-homed peer to one entry** in `peers`;
-- **sends over every live ply** and **dedupes + reorders** inbound frames by
-  `(originId, originSeq)`, dropping the redundant copy from the second path.
+- **sends over every live ply at once**, so a stalled path does not delay the
+  others, and **dedupes + reorders** inbound frames by `(originId, originSeq)`,
+  dropping the redundant copy from the second path.
 
 ## Exactly-once delivery across plies
 

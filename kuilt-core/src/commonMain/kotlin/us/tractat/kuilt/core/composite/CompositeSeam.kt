@@ -4,12 +4,14 @@ import kotlinx.atomicfu.atomic
 import kotlinx.atomicfu.locks.reentrantLock
 import kotlinx.atomicfu.locks.withLock
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
@@ -153,7 +155,9 @@ internal class PeersStrand(
  * map `(plyId, transportId) → compositeId`.
  *
  * **Send:** [broadcast] wraps the payload in a [PlyFrame.Data] envelope and sends
- * over every live, non-torn ply. [sendTo] resolves the composite id to every
+ * over every live, non-torn ply at once, returning when all of those sends have ended. Cancelling it
+ * withdraws the copies no ply has taken yet, so a peer reachable only on those plies misses the frame;
+ * the copies already taken still go out. [sendTo] resolves the composite id to every
  * reachable `(ply, transportId)` in send-preference order and tries them in turn,
  * falling through to the next when a ply tears mid-send.
  *
@@ -1272,13 +1276,20 @@ internal class CompositeSeam(
         check(state.value !is SeamState.Torn) { "seam is Torn" }
         val bytes = PlyFrame.encode(PlyFrame.Data(selfId, outSeq.getAndIncrement(), payload))
         // Snapshot the live, non-torn plies under the lock, then send OUTSIDE it.
-        val targets = lock.withLock { live.values.toList() }
-        targets
-            .filter { it.seam.state.value !is SeamState.Torn }
-            // Best-effort per ply: a ply can tear between the filter and the send (the Seam
-            // contract throws on a Torn send), and the point of bonding plies is that one
-            // tearing must not fail a broadcast another ply can carry (#542).
-            .forEach { runCatchingCancellable { it.seam.broadcast(bytes) } }
+        val targets = lock.withLock { live.values.toList() }.filter { it.seam.state.value !is SeamState.Torn }
+        // All at once, so that a stalled peer on one ply does not hold up those on the others (#4516). Undispatched,
+        // so every ply is given its copy before this call suspends, and overlapping calls keep their order on each.
+        coroutineScope {
+            for (ply in targets) {
+                launch(start = CoroutineStart.UNDISPATCHED) {
+                    // Best-effort per ply: a ply can tear between the filter and the send (the Seam
+                    // contract throws on a Torn send), and the point of bonding plies is that one
+                    // tearing must not fail a broadcast another ply can carry (#542). A cancellation
+                    // that the ply made itself ends this child and nothing else.
+                    runCatchingCancellable { ply.seam.broadcast(bytes) }
+                }
+            }
+        }
     }
 
     override suspend fun sendTo(peer: PeerId, payload: ByteArray) {
