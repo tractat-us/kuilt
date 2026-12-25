@@ -14,7 +14,9 @@ seconds, on every phone, even though most phones only heard about them from anot
    relay of its own.
 5. **#3685 is fixed first**, by pinging a quiet neighbour until it is heard again. That is done.
 
-No presence is built yet. The design is [§ Future](#leased-presence).
+Two parts are built: the signed statement, in `:kuilt-identity`, and the relay, as
+`RelayPolicy.NewestPerAuthor` in `:kuilt-gossip`. There is no presence type yet. The design is
+[§ Future](#leased-presence).
 
 ## What this gives, and what it does not
 
@@ -127,8 +129,8 @@ survives one lost heartbeat, and not two in a row.
 
 Today `GossipSeam` tells a new frame from a repeat by an unsigned header. So one forged frame can silence a
 device for good (#4466), a device that restarts under its old peer id is ignored (#2906), and a newcomer
-holds each author's first frame for up to 2 s (#2916). **Presence needs a second way to relay, chosen by a
-new parameter:**
+holds each author's first frame for up to 2 s (#2916). **So there is a second way to relay, chosen by a
+parameter:**
 
 | `relay` | A frame is new when | Order |
 |---|---|---|
@@ -148,20 +150,46 @@ about 4 checks a second at a 15 s lease, not 72.
 
 1. `read` it. Drop it if that fails, or if its counter is at or below the author's highest.
 2. Queue it under the link it came from. Each link has 64 places, and a full queue drops its oldest.
+   The queues of eight links that have gone are kept, since a `leave` often comes just before the link drops.
 3. A separate worker takes one frame from each link in turn. It compares the counter again, then calls
    `verify`. A bad frame changes nothing.
 4. Raise the author's counter, pass the payload on, then deliver it.
 
 One worker means one author's entries never swap. The inbound loop never waits for a check, so pings keep
-moving. A device's own broadcasts raise its own counter too, so their echoes are dropped.
+moving. **A slow check does delay the other links, by that one check**, and a `verify` that never returns
+stops the relay. A device's own broadcasts raise its own counter too, so their echoes are dropped.
 
 **A flood of forgeries stops at the first device it reaches**, since a bad frame is not passed on. That
 device checks signatures without pause, but the liar fills only its own link's queue, and every other link
 still gets its turn. Someone with a valid key can still flood the mesh with real entries of their own.
 
+**A neighbour that stops reading can stall a device's relay, and then its pings.** kuilt puts no time limit
+on a send over TCP, WebSocket or its own TLS sockets, or in memory.
+
+- The worker sends to one neighbour at a time, so a send that waits holds up every entry behind it. The app
+  hears an entry only after it has been passed on, so it waits too.
+- The neighbour is never dropped as silent, because its detector pings before it looks at the time. If it
+  sent a ping, the detector waits on the answer, and after 256 more frames the inbound loop waits as well.
+  Then no neighbour's ping is answered (#4477).
+
+Under the default relay the inbound loop sends, so it can wait at once. A queue for each outgoing link would
+free the relay, and is not built.
+
 **The header is ignored, hop limit included, and each hop writes a new one.** Otherwise a liar could pass
 on a genuine heartbeat with a limit of 1: it would arrive first, count as seen, and go no further. The
 counter alone stops loops, because each device passes a counter on only once.
+
+**The rest was settled when it was built:**
+
+| When | The seam |
+|---|---|
+| `read` or `verify` throws on an arriving frame | drops the frame and carries on |
+| `read` refuses the app's own broadcast, or throws | throws to the caller: every neighbour would refuse it |
+| the app broadcasts a counter it has already passed | sends nothing |
+| the app reads slowly | drops the oldest entries waiting for it, and keeps relaying |
+| it closes | drops the frames not yet checked |
+
+A delivered frame's `sender` is the neighbour it came from, because the payload names its own author.
 
 **Direct sends are given up.** A frame with no gossip header would skip the check, so this mode drops it,
 and `sendTo` throws. A `Seam` normally promises `sendTo`, so `LeasedPresence` keeps the seam to itself.
@@ -234,13 +262,14 @@ the monotonic clock is stopped too.
 The seam keeps one number for each author, the highest counter. The board keeps only live rows. So memory
 grows with authors and not with heartbeats.
 
-- A counter is kept for `forgetAfter` after it last rose, 1 hour by default. `LeasedPresence` refuses less
-  than twice `maxLease`, so no live author is ever forgotten.
+- A counter is kept for `forgetAfter` after it last rose, 1 hour by default. Only time awake counts, so
+  sleep can make it longer and never shorter. `LeasedPresence` refuses less than twice `maxLease`, so no
+  live author is ever forgotten.
 - The table holds `maxAuthors`, 1024 by default. When it is full, a *new* author is refused, and is not
-  passed on.
+  passed on. An author this device broadcasts for is always let in.
 
-So 1024 invented keys can keep newcomers off a board, but can't push out anyone live or bring back a
-ghost. A board open to strangers can't stop that.
+So 1024 invented keys can keep newcomers off a board for `forgetAfter`, one signature each, but can't
+push out anyone live or bring back a ghost. A board open to strangers can't stop that.
 
 #### Restarting, and hostile numbers
 
@@ -284,7 +313,7 @@ release, or accepts that old and new builds don't see each other.
 
 1. **The statement**: codec, limits and golden vectors in `:kuilt-identity`, timed on a real phone (#4467).
    20 devices at a 15 s lease cost each phone one signature every 5 s and about 4 checks a second.
-2. **The relay**: `RelayPolicy` in `:kuilt-gossip`, with no presence in it.
+2. **The relay, built**: `RelayPolicy` in `:kuilt-gossip`, with no presence in it.
 3. **`LeasedPresence`**: the board, as a plain class with the clocks and rows, then heartbeats and `leave`.
    Tested on `inMemoryGossipMeshOf` as a line, as two joined groups and with a relay that lies.
 4. **Docs**: the topic page, the cookbook entry and the `kuilt-primitives` row, and a pointer from

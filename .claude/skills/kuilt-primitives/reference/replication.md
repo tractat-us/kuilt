@@ -10,6 +10,7 @@ Rows pair `;`-separated groups in order.
 |replicating a CRDT by hand; "claim it only if it's free"; a hop so two guests can see each other; averaging model updates privately; comparing two peers' state as one number; a write lost to close; a wrapper's own `TimeSource.Monotonic` clock|`Quilter`; `Quilter.mutateOrSkip { … }`; `Room.channel(id)`; `FedAvg` + `TrainingUpdate`; `canonicalDigest`; `Quilter.drainAndClose`; forward `MonotonicMillis.System`|`replication.md#replicated-data`|
 |a session too big for all-to-all|`GossipSeam(topology = RandomKRegular(random))`, only if all are linked to each other, + `deltaTargets = { gossip.activePeers.value }` (`recommendedActiveViewSize`, `hostedOverlay`)|`replication.md#scaling-to-many-peers`|
 |a hostless lobby where not every device links to every other; a phone in range that catches up slowly|`Quilter` over `GossipSeam` at its default topology (every link), `antiEntropyInterval` a few seconds|`replication.md#a-lobby-on-a-partial-mesh`|
+|relaying signed entries where only each author's newest counts, through devices you don't trust|`GossipSeam(relay = RelayPolicy.NewestPerAuthor(read, verify))`|`replication.md#relaying-signed-entries-where-only-the-newest-counts`|
 |dealing cards nobody can peek at|`DealSession` + `SraScheme()`|`replication.md#dealing-cards-nobody-can-peek-at`|
 |a shared random nobody could steer — a seed, a die roll|`FairRandom.roll()`|`replication.md#nobody-chose-that-number`|
 |a `seenIds` set|`GSet`/kuilt dedup|`replication.md#dedup`|
