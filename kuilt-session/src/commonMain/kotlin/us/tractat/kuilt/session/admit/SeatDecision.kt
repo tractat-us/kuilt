@@ -2,6 +2,7 @@ package us.tractat.kuilt.session.admit
 
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.identity.DidKey
+import us.tractat.kuilt.identity.PersonaId
 import kotlin.time.Instant
 
 /**
@@ -13,8 +14,18 @@ import kotlin.time.Instant
  * holds several partitioned seats: the one heard from most recently is the one a new id restores
  * (Decided 30). It is not when the host noticed the silence — a closed transport is noticed at once
  * and a quiet one only after the heartbeat timeout, so that order can disagree with this one.
+ *
+ * [persona], [vetting] and [admittedAtMs] are what the seat was admitted as, for whom, and when. Only
+ * [decideClaim] reads them; [decideSeat] sees the seats it lets through.
  */
-internal data class Seat(val key: DidKey, val liveness: SeatLiveness, val lastContact: Instant)
+internal data class Seat(
+    val key: DidKey,
+    val liveness: SeatLiveness,
+    val lastContact: Instant,
+    val persona: PersonaId?,
+    val vetting: Vetting,
+    val admittedAtMs: Long,
+)
 
 /** Whether a held seat's member is reachable right now. */
 internal enum class SeatLiveness {
@@ -61,13 +72,10 @@ internal sealed interface SeatDecision {
      * - [decideSeat]'s rule 3: the seat is held **partitioned** under a different key. This is how a
      *   device whose key store was cleared, and whose peer id is durable, gets back in with no prompt
      *   (Decided 18); the key it now holds may have seats of its own (Decided 30).
-     * - the room's revocation check, never [decideSeat]: the seat is held under the joiner's **own**
-     *   key, connected or partitioned, and that key was revoked after the seat was admitted (Decided
-     *   14).
+     * - [decideClaim], never [decideSeat]: the seat is held under the joiner's **own** key, connected
+     *   or partitioned, and is not the joiner's to come back to ([SeatClaim.mayNotKeep]).
      *
-     * The caller **vets before it releases**: when the key decided without the seat is a [Newcomer],
-     * the host's policy is asked first with the seat still held, and the seat is released only for an
-     * `Admit` (#3220). A refusal, a failed policy or a challenge that runs out leaves the seat held.
+     * [decideClaim] says when it is given up: before the policy is asked, or only for its `Admit`.
      */
     data class ReleaseAndAdmit(val released: PeerId) : SeatDecision
 
@@ -127,7 +135,7 @@ internal sealed interface SeatDecision {
  * with the seat removed from [held], and acts on that answer. It does not substitute
  * [SeatDecision.Ordinary]: the answer may be [SeatDecision.Returning], or another seat under the same
  * key. [SeatDecision.ReleaseAndAdmit] asks for that same re-decision once the seat is released.
- * Revocation is the caller's to check; this function never sees it.
+ * Revocation and delegations are [decideClaim]'s to check; this function never sees them.
  *
  * **One key may hold many seats (Decided 30), so nothing here assumes one.** Ties on
  * [Seat.lastContact] go to the lowest peer id, so the answer never depends on the map's iteration
@@ -161,4 +169,169 @@ private fun decideFreshId(provenKey: DidKey, held: Map<PeerId, Seat>, holdsValid
         holdsValidGrant -> SeatDecision.Returning
         else -> SeatDecision.Ordinary
     }
+}
+
+/**
+ * What a joiner that proved [key] asks for: a seat under [id], as [persona] (`null` for its device),
+ * let in as [shown].
+ *
+ * [shown] is the room's last judgement of the delegation, which may have stopped holding since. What makes
+ * that safe is the order in `SeamRoom.settleSeat`: under the same lock, `settlePersona` finds that it no
+ * longer stands, and the ruling is thrown away, before the room pins anyone or takes the step. Only
+ * `settleSpentWindow` reads the ruling earlier, to see whether it uses a window already spent. The claim is
+ * then judged and decided again.
+ *
+ * [pass] is whom the joiner's pass was given to it as, or `null` when it holds none that is still good.
+ * [cutoff] is when the host revoked the key or the persona, whichever is later, or `null` for neither.
+ */
+internal class SeatClaim(
+    val id: PeerId,
+    val key: DidKey,
+    val persona: PersonaId?,
+    val shown: Vetting,
+    val pass: Vetting?,
+    val cutoff: Long?,
+) {
+    /**
+     * Whether [seat] is this key's, and names a person whom the joiner does not show it acts for now
+     * (#4261). Such a seat is given up whatever the policy says of the joiner: kept, it would outlive a
+     * refusal, and heal on the next heartbeat still naming the person.
+     */
+    fun namesAnother(seat: Seat): Boolean = seat.key == key && seat.vetting is Vetting.For && seat.vetting != shown
+
+    /**
+     * Whether [seat] is this key's, but not the joiner's to come back to:
+     * - it was admitted before [cutoff] (Decided 14); or
+     * - it was admitted as someone else than [shown] (#4261). A restore keeps the seat's
+     *   `Member.actingFor`, so a revoked agent would go on naming its person, and a plain one would never
+     *   gain its own. A plain seat asked for as another persona is not one of these: the room refuses
+     *   that outright.
+     */
+    fun mayNotKeep(seat: Seat): Boolean =
+        seat.key == key &&
+            ((cutoff != null && seat.admittedAtMs < cutoff) || namesAnother(seat) || (seat.vetting != shown && seat.persona == persona))
+}
+
+/** The policy's [decision] about a joiner let in as [about]. It says nothing about any other. */
+internal class PolicyVerdict(val decision: AdmissionDecision, val about: Vetting)
+
+/**
+ * The right to be added to the roster, as [vetting]. [decideClaim] gives them out, and nothing outside this
+ * package can make one, so the room cannot add a member without the comparison that function makes. A
+ * file in this package still could: none should.
+ */
+internal sealed interface SeatRight {
+    val vetting: Vetting
+}
+
+private class Compared(override val vetting: Vetting) : SeatRight
+
+/** What the room does next for a joiner: see [decideClaim]. */
+internal sealed interface SeatStep {
+    /** The joiner comes back to the seat its own id [peerId] holds. */
+    class Restore(val peerId: PeerId) : SeatStep
+
+    /** The joiner takes over the partitioned seat [previous], under its new id. */
+    class TakeOver(val previous: PeerId, val right: SeatRight) : SeatStep
+
+    /** The joiner is let in unasked on its pass. */
+    class Return(val right: SeatRight) : SeatStep
+
+    /** The policy said yes: the joiner is a new member, on [terms]. */
+    class Admit(val terms: GrantTerms, val right: SeatRight) : SeatStep
+
+    /** [seat] is given up, and the claim decided again without it. */
+    class Release(val seat: PeerId) : SeatStep
+
+    /** The host's policy decides about [newcomer], and the claim is then decided again. */
+    class Ask(val newcomer: SeatDecision.Newcomer) : SeatStep
+
+    /** The policy said no. */
+    class Refuse(val code: RejectCode) : SeatStep
+
+    /** The claimed id is held, connected, by another device. */
+    data object KeyConflict : SeatStep
+}
+
+/**
+ * [step], and whether the person the joiner shows it acts for must be pinned before it is taken: true
+ * for a step that seats the joiner, or that gives up a seat for a joiner the policy said yes to.
+ */
+internal class SeatRuling(val step: SeatStep, val pinFirst: Boolean)
+
+/**
+ * Whether [claim] gets a seat among those [held], and which seat goes first (#4465). It
+ * compares whom each seat, the pass and the policy's [answer] were [vetted][Vetting] for with whom the
+ * joiner shows it is now, and no seat is given without it.
+ *
+ * Three more places compare a pass, before this is called, to choose the one it is told of:
+ * `SeamRoom.returnPass`, `SeamRoom.presentedPass` and `GrantTrust.verify`.
+ *
+ * Pure, like [decideSeat], which it asks once the seats the joiner may not keep are set aside. It gives
+ * up one seat at a time: the room does so and asks again, until the step ends the exchange.
+ *
+ * **1. A partitioned seat of the key that names another person goes first**, under any id
+ * ([SeatClaim.namesAnother]). An agent back under a new id leaves its old seat under the old one, where
+ * a heartbeat would heal it. A connected seat is a member who is here, and stays: a revocation evicts
+ * nobody (Decided 12).
+ *
+ * For a seat under another id this is best effort, since only a call of this looks. A seat that drops
+ * after the last one stays, naming the person, until its window ends or it heals. Two orders get there,
+ * both accepted, and neither seats anyone the policy did not vet:
+ * - [spent] names a seat whose reconnect window was spent on this joiner. That must be acted on first,
+ *   so nothing is given up here, and the restore ends the exchange.
+ * - The policy runs out or throws, or the pin fails. The exchange ends with no further call.
+ *
+ * **2. Then the key decides** ([decideSeat]), without the seats the joiner may not keep
+ * ([SeatClaim.mayNotKeep]): the claimed id's own is given up, and any other is as if not there, so it is
+ * never taken over. A partitioned one then ends when its window does. A pass counts only when it was
+ * given to the joiner as whom it shows it is: beside any other delegation, or none, the policy is asked
+ * as at a first join (ruled 2026-12-24).
+ *
+ * **3. The claimed id's seat is vetted for before it is given up** (#3220). When the key without it is a
+ * newcomer, the policy is asked with the seat still held, and only its `Admit` gives the seat up. So
+ * nobody evicts a partitioned member by knocking under its id, and an agent seated as itself, then
+ * refused as a person's, keeps the seat it was vetted for. Two cases need no vetting: a key with a seat
+ * or a good pass of its own, and a seat that names another person. That last joiner proved the seat's
+ * key, so no other device can bring it about by knocking. Someone who can rewrite the agent's frames can,
+ * by stripping the delegation, which rides unsigned; they could drop its frames and cost it the seat too.
+ */
+internal fun decideClaim(claim: SeatClaim, held: Map<PeerId, Seat>, answer: PolicyVerdict?, spent: PeerId?): SeatRuling {
+    if (spent == null) {
+        val unshown = held.entries.firstOrNull { it.value.liveness == SeatLiveness.Partitioned && claim.namesAnother(it.value) }
+        if (unshown != null) return SeatRuling(SeatStep.Release(unshown.key), pinFirst = false)
+    }
+    // An answer about whom the joiner no longer shows it is, is no answer about it: it is asked again.
+    val verdict = answer?.takeIf { it.about == claim.shown }?.decision
+    return when (val decision = decideByKey(claim, held)) {
+        is SeatDecision.Restore -> SeatRuling(SeatStep.Restore(decision.peerId), pinFirst = true)
+        is SeatDecision.RestoreUnderNewId ->
+            SeatRuling(SeatStep.TakeOver(decision.previous, Compared(held.getValue(decision.previous).vetting)), pinFirst = true)
+        SeatDecision.Returning -> SeatRuling(SeatStep.Return(Compared(claim.shown)), pinFirst = true)
+        is SeatDecision.Newcomer -> decideNewcomer(decision, claim, verdict)
+        SeatDecision.KeyConflict -> SeatRuling(SeatStep.KeyConflict, pinFirst = false)
+        is SeatDecision.ReleaseAndAdmit -> {
+            val without = decideByKey(claim, held - decision.released)
+            val vetFirst = without is SeatDecision.Newcomer && !claim.namesAnother(held.getValue(decision.released))
+            if (vetFirst && verdict !is AdmissionDecision.Admit) {
+                decideNewcomer(without, claim, verdict)
+            } else {
+                SeatRuling(SeatStep.Release(decision.released), pinFirst = verdict is AdmissionDecision.Admit)
+            }
+        }
+    }
+}
+
+/** [decideSeat] for [claim], without the seats it may not keep. */
+private fun decideByKey(claim: SeatClaim, held: Map<PeerId, Seat>): SeatDecision =
+    if (held[claim.id]?.let(claim::mayNotKeep) == true) {
+        SeatDecision.ReleaseAndAdmit(released = claim.id)
+    } else {
+        decideSeat(claim.id, claim.key, held.filterValues { !claim.mayNotKeep(it) }, holdsValidGrant = claim.pass == claim.shown)
+    }
+
+private fun decideNewcomer(newcomer: SeatDecision.Newcomer, claim: SeatClaim, verdict: AdmissionDecision?): SeatRuling = when (verdict) {
+    null -> SeatRuling(SeatStep.Ask(newcomer), pinFirst = false)
+    is AdmissionDecision.Admit -> SeatRuling(SeatStep.Admit(verdict.grant, Compared(claim.shown)), pinFirst = true)
+    is AdmissionDecision.Reject -> SeatRuling(SeatStep.Refuse(verdict.code), pinFirst = false)
 }

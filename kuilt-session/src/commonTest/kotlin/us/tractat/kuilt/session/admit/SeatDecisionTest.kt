@@ -24,9 +24,12 @@ class SeatDecisionTest {
     private val p2 = PeerId("p2")
     private val p3 = PeerId("p3")
 
-    private fun live(key: DidKey, heardAt: Long = 0) = Seat(key, SeatLiveness.Connected, Instant.fromEpochMilliseconds(heardAt))
+    private fun live(key: DidKey, heardAt: Long = 0) = seat(key, SeatLiveness.Connected, heardAt)
 
-    private fun away(key: DidKey, heardAt: Long = 0) = Seat(key, SeatLiveness.Partitioned, Instant.fromEpochMilliseconds(heardAt))
+    private fun away(key: DidKey, heardAt: Long = 0) = seat(key, SeatLiveness.Partitioned, heardAt)
+
+    private fun seat(key: DidKey, liveness: SeatLiveness, heardAt: Long) =
+        Seat(key, liveness, Instant.fromEpochMilliseconds(heardAt), persona = null, vetting = Vetting.AsItself, admittedAtMs = 0)
 
     private fun seatTest(body: (a: DidKey, b: DidKey, c: DidKey) -> Unit) = runTest {
         val a = DidKey.parse("did:key:zDnaerx9CtbPJ1q36T5Ln5wYt3MQYeGRG5ehnPAmxcf5mDZpv")
