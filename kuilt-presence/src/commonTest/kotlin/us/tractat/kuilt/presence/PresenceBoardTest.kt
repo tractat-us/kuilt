@@ -3,6 +3,7 @@
 package us.tractat.kuilt.presence
 
 import us.tractat.kuilt.gossip.RelayPolicy
+import us.tractat.kuilt.identity.KeyScheme
 import us.tractat.kuilt.identity.test.TestOnlyKeyScheme
 import us.tractat.kuilt.identity.test.fakeDidKey
 import us.tractat.kuilt.test.assertAll
@@ -138,7 +139,7 @@ class PresenceBoardTest {
     @Test
     fun theRelayIsGivenTheConfigsBounds() {
         val config = PresenceConfig(forgetAfter = 7.hours, maxAuthors = 77)
-        val relay: RelayPolicy.NewestPerAuthor = presenceRelay(BOARD, config, us.tractat.kuilt.identity.KeyScheme.P256)
+        val relay: RelayPolicy.NewestPerAuthor = presenceRelay(BOARD, config, KeyScheme.P256)
         assertAll(
             { assertEquals(7.hours, relay.forgetAfter) },
             { assertEquals(77, relay.maxAuthors) },
