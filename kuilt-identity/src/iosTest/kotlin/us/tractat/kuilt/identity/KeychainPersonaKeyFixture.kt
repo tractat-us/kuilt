@@ -62,6 +62,9 @@ internal fun keychainPersonaKeyFixture(): PersonaKeyStoreFixture {
             return PersonaKeyStoreRepair { keychain.undeletable = null }
         }
 
+        /** A Keychain that reads and refuses every change is no state it is known to have; [breakErase] refuses one. */
+        override suspend fun refuseChanges(): PersonaKeyStoreRepair? = null
+
         /** Every call answers `errSecInteractionNotAllowed`, as before the first unlock after a restart. */
         override suspend fun refuseEveryKey(): PersonaKeyStoreRepair {
             keychain.refusing = errSecInteractionNotAllowed

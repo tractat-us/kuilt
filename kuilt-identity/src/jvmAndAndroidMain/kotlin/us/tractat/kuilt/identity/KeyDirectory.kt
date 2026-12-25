@@ -72,8 +72,10 @@ internal class KeyDirectory(private val path: Path) {
     /**
      * Looks up `.` in the directory, which needs the search permission a file in it needs, and no
      * file's own. [met] is the failure that asked, and the cause when the directory is to blame.
+     *
+     * @throws PersonaKeyStoreUnavailableException when the directory cannot be searched or is not there.
      */
-    private fun requireSearchable(met: IOException) {
+    fun requireSearchable(met: IOException) {
         try {
             Files.readAttributes(path.resolve("."), BasicFileAttributes::class.java)
         } catch (probe: IOException) {
