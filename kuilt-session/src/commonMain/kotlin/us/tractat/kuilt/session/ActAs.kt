@@ -74,7 +74,7 @@ public sealed interface ActAs {
      *
      * **Acting for a person.** A persona that is somebody's agent passes [actingFor], and the room
      * shows each host the delegation it answers. A host that finds it good knows whom this member acts
-     * for ([Member.actingFor]). The constructor without one shows none.
+     * for ([Member.actingFor]), and tells every member. The constructor without one shows none.
      *
      * **A person who delegated.** When [personas] holds a delegation this persona gave, or an agent it
      * revoked, the room also shows each host the persona's signed revocation list
@@ -123,7 +123,8 @@ public sealed interface ActAs {
      * [IllegalArgumentException].
      *
      * A throwaway persona may be somebody's agent too: pass [actingFor], as for [Persona]. The
-     * delegation is of no use once the persona is gone.
+     * delegation is of no use once the persona is gone. Every member is then told whom it acts for, so
+     * throwaway personas that act for one person can be linked to that person, and so to each other.
      *
      * @property actingFor Where the room finds the delegation it shows; [DelegationSource.None] when it acts for nobody.
      * @sample us.tractat.kuilt.session.sampleEphemeralRoom

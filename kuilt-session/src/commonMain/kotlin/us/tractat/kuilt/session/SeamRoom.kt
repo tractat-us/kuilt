@@ -3743,7 +3743,7 @@ internal class SeamRoom(
      * [right] comes from [decideClaim] (#4465), and nothing outside its package can make one, so this room adds
      * nobody whom that did not compare. Whom it was made out to gives [Member.actingFor]: the person whose delegation to [persona] the host found
      * good in this exchange, or, for a seat taken over, the one the seat was admitted with. The entry signs
-     * it, but no member shows it yet, so only this host's roster names it (#4261).
+     * it, so every member's roster names it too (#4261, #4425).
      *
      * [gaveSeat] is the joiner's nonce in the exchange seating it ([Membership.gaveSeat]).
      */
@@ -5219,6 +5219,7 @@ internal class SeamRoom(
         key = entry.memberKey,
         liveness = Liveness.Connected,
         persona = entry.memberPersona,
+        actingFor = entry.actingFor,
     )
 
     /**

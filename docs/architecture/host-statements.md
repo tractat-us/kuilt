@@ -8,8 +8,8 @@ can't answer the second: "Ann is here" was true when the host signed it, and Ann
 This doc is the truth for what a host says to its members about the room, and for how a member judges it.
 How a member proves who its host is, is in the [personas spec](../superpowers/specs/2026-12-01-personas-design.md).
 
-> **Status.** In force since protocol 20 (#4425, #4426): [slices](#slices) 1 to 3 are built. Slice 4 is
-> left: until it lands, a member other than the host does not show the person an agent acts for.
+> **Status.** In force since protocol 20 (#4425, #4426). All of it is built. What is still undecided or
+> unmeasured is under [Open](#open).
 
 ## Invariants
 
@@ -63,7 +63,7 @@ nobody leave can then tell a member from a ghost.
 
 #### What is signed
 
-Each is a `Layout` with a signer list, as `HostRosterEntry` is today, and each has its own tag or version.
+Each is a `Layout` with a signer list, like `HostRosterEntry`, and each has its own tag or version.
 An admission's number is 8 bytes and a notice's is 4, both big-endian, from 1. A run id is 16 random bytes.
 
 | Statement | Tag, version | Fields, in order |
@@ -185,14 +185,7 @@ would bring back a ghost or strip `actingFor` (`READS_OLD_ENTRY` in the model).
 
 ## Future
 
-### Slices
-
-Slices 1 to 3 are built: the layouts in `:kuilt-identity`, the judge in `:kuilt-session`, and the wire.
-
-Left:
-
-- **Slice 4: `actingFor` on every member's roster.** The signed entry carries it; the members do not read it
-  yet. With it go the docs: the personas spec and `identity-security.md`.
+Nothing is planned. The batched notice under [Cost](#cost) waits for a measurement.
 
 ## Settled — don't reopen
 

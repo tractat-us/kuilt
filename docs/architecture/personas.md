@@ -70,6 +70,10 @@ choice shows co-players this ([`Member.kt`](../../kuilt-session/src/commonMain/k
 
 A host's own `deviceId` is never sent, so no joiner sees it.
 
+An agent that shows a delegation is one more link: every co-player's `Member.actingFor` names its person.
+So two rooms whose agents act for one person can be linked, even under fresh ephemeral personas. An agent
+that must not be linked to its person shows no delegation (`DelegationSource.None`).
+
 - **Peer ids.** A persona's room presents an id derived from its key on this device and the room
   it dials, starting `kp-` (`SeamRoomFactory.derivedPeerId`,
   [`SeamRoom.kt`](../../kuilt-session/src/commonMain/kotlin/us/tractat/kuilt/session/SeamRoom.kt)).

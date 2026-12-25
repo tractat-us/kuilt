@@ -65,8 +65,10 @@ import kotlin.time.Instant
  * host's policy vetted the person and the scopes, so a member that comes back without a good delegation
  * from the same person for the same scopes loses its seat, and the policy is asked about it afresh. A
  * member seated as itself that comes back with a delegation is asked about too: it gains its person if
- * the policy admits it, and keeps the seat it had if not. **Only the host's roster names it so far**; on
- * every other member it is `null`.
+ * the policy admits it, and keeps the seat it had if not. On every other member it is **host-asserted**,
+ * like a member's [persona]: the host signs it in the roster entry, so nobody on the way can strip or change
+ * it, and a member does not see the delegation itself. A host's own entry names nobody, since a host shows
+ * its members no delegation.
  *
  * **What links one persona's rooms.** A device acting as one stored persona shows every room it
  * joins the same three values, and each host names them to every member there: [persona], [key] (the
@@ -77,7 +79,7 @@ import kotlin.time.Instant
  * same in all its rooms there too. That is by design, and it is what the `persona ?: key` merge above
  * relies on. Two personas share none of the three, so they can't be linked to each other this way.
  * Rooms that must not be linked to each other need a fresh [ActAs.Ephemeral] each: a new persona and
- * key, and no device id. The anonymous-play decision record, `docs/architecture/personas.md`, says
+ * key, and no device id. An agent's rooms are linked by its [actingFor] too, whatever persona it acts as. The anonymous-play decision record, `docs/architecture/personas.md`, says
  * who can link what.
  *
  * @sample us.tractat.kuilt.session.samplePeopleInRoom

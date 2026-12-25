@@ -1450,11 +1450,11 @@ and a bootstrap `Welcome` carry a signed `HostRosterEntry`, and `WelcomeSignedFi
 `Welcome` field to that entry's lists too: the new field is either signed by a version 2 of the
 entry, which every member can check, or listed unsigned there with its reason.*
 
-*Built so far (#4261): the `Proof` fields, the host's check, `AdmissionRequest.delegation` and
-`Member.actingFor` on the host's own roster. Since protocol 20 version 2 of the roster entry signs it
-(#4425 and #4426, ruled 2026-12-24), and the members do not read it yet. The design is in
+*Built (#4261): the `Proof` fields, the host's check, `AdmissionRequest.delegation` and
+`Member.actingFor`. Every member's roster names the person since protocol 20, where version 2 of the
+roster entry signs it (#4425 and #4426, ruled 2026-12-24). The design is in
 [`host-statements.md`](../../architecture/host-statements.md). So the new field is on the signed list,
-not the unsigned one this section first chose. A delegation that does not hold refuses nobody (my call): the joiner is
+not the unsigned one this section first chose, and it is a field of the entry, not of the `Welcome`. A delegation that does not hold refuses nobody (my call): the joiner is
 admitted or vetted as a plain persona, which is what stripping it gives anyway.*
 
 *Coming back (ruled 2026-12-24, #4261): an agent let in on a delegation comes back on its pass only
