@@ -71,14 +71,26 @@ class GossipQuietNeighbourTest {
             assertBothRecover(sim, wake = { sim.network.muted = emptySet() })
         }
 
+    /**
+     * With no frame lost, only one side gives up. A's heartbeat runs first and finds 20 s of
+     * silence; the ping it has just sent is what B then hears, so B never gives up on A.
+     */
     @Test
-    fun twoNeighboursSuspendedTogetherBothRecover() =
+    fun aNeighbourGivenUpOnAfterBothWereSuspendedRecovers() =
         gossipTest {
             val sim = pair()
+            val (a, b) = sim.nodeIds
             sim.suspendAll(20.seconds)
-            // The first heartbeat after the wake finds 20 s of silence on both sides.
             run(config.interval)
-            assertBothRecover(sim, wake = {})
+            val afterWaking = sim.activeOf(a) to sim.activeOf(b)
+
+            run(recovery)
+            val got = sim.deliveredBroadcast(a, b)
+
+            assertAll(
+                { assertEquals(emptySet<PeerId>() to setOf(a), afterWaking, "rig: A gave up on B, and not B on A") },
+                { assertTrue(got, "A's broadcast reaches B") },
+            )
         }
 
     @Test
@@ -145,8 +157,6 @@ class GossipQuietNeighbourTest {
                 run(config.interval)
             }
             val sent = sim.network.attempts.filter { it.from == a && it.to == b }
-            // B keeps pinging A in this rig, and A answers each: those pongs are not the probe.
-            val answers = sim.network.attempts.count { it.from == b }
 
             sim.network.disconnect(b)
             sim.settle()
@@ -157,7 +167,7 @@ class GossipQuietNeighbourTest {
             assertAll(
                 { assertEquals(emptySet(), sim.activeOf(a), "B is never a neighbour again") },
                 { assertEquals(0, sent.count { it.isRelay }, "no broadcast is sent to a dead neighbour") },
-                { assertEquals(rounds, sent.size, "one ping an interval, and nothing else (B sent $answers)") },
+                { assertEquals(rounds, sent.size, "one ping an interval, and nothing else") },
                 { assertEquals(0, afterLeaving, "the probe ends when B leaves the roster") },
             )
         }
