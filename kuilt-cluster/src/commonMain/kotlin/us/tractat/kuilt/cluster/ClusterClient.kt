@@ -152,8 +152,9 @@ public class ClusterClient internal constructor(
      * the client, it returns without waiting for that loop, which ends at its next suspension.
      *
      * **How long it can take.** It waits for the room's leave, which is shielded from cancellation, sends
-     * its goodbye first and closes the seam only after that. A peer that has stopped reading holds the
-     * goodbye up for one heartbeat interval at most. The seam's own close has no bound here.
+     * its goodbye first and closes the seam only after that. The goodbye is given one heartbeat interval,
+     * and never more than 5 seconds, against a peer that has stopped reading. A seam whose send ignores
+     * cancellation can take longer, and the seam's own close has no bound here.
      */
     public suspend fun close() {
         // Read before the shield: inside it, the current job's parent is NonCancellable, not the caller.

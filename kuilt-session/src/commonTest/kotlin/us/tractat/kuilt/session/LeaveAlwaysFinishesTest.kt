@@ -252,13 +252,13 @@ class LeaveAlwaysFinishesTest {
         val closeGate = CompletableDeferred<Unit>()
         onChannelClose = {
             closeGate.await()
-            error("the channel would not close")
+            throw UnsupportedOperationException("the channel would not close")
         }
         var thrown: Throwable? = null
         val first = launch {
             try {
                 room.leave()
-            } catch (failure: IllegalStateException) {
+            } catch (failure: UnsupportedOperationException) {
                 thrown = failure
             }
         }

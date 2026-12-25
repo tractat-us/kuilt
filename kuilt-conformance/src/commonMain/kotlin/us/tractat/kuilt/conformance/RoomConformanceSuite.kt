@@ -226,7 +226,7 @@ import kotlin.time.Instant
  *
  * **T5 and T6 are why the `Slow` arm is measured at all — and T5 was GREEN in the first draft.**
  * This test originally measured only [TeardownFault.Fails], and a no-op `Slow` reddened nothing
- * anywhere in the tree: `SeamRoom.leave` bounds nothing today, so a zero-duration teardown mints no
+ * anywhere in the tree: `SeamRoom.leave` does not bound its `seam.close(...)`, so a zero-duration teardown mints no
  * cancellation either. T6 is the proof that the omission mattered rather than a guess about it —
  * with `Slow` silently no-op, T1's genuine defect stops being detectable at all. The fix for one
  * vacuity had landed one level up inside itself, which is the recurrence this repo's conventions
@@ -3641,7 +3641,7 @@ public abstract class RoomConformanceSuite {
      * **Both arms, not just the failing one, and the second one is here because it was missing.**
      * The first draft of this test measured only [TeardownFault.Fails] — and a mutation that made
      * [TeardownFault.Slow] stop delaying was **green everywhere in the tree**, because
-     * `SeamRoom.leave` bounds nothing today so a teardown of zero duration mints no cancellation
+     * `SeamRoom.leave` does not bound its `seam.close(...)`, so a teardown of zero duration mints no cancellation
      * either. The `Slow` arm would have quietly stopped being about a *slow* teardown, and the
      * property built on it would have gone on passing. Virtual time is the direct measurement, so
      * that is what is measured.
@@ -3806,6 +3806,10 @@ public abstract class RoomConformanceSuite {
      * job stays perfectly alive. `SeamRoom.leave` calls `seam.close(...)` unguarded today, so this is
      * a **live guard** against someone later bounding it — not a regression test for a fix.
      *
+     * **And a second leave waits for the first** (#3043). A slow teardown is also the only one a second call
+     * can overlap, so this row makes one meanwhile: when it returns, the room must really have left, which
+     * is read off the link. A caller about to join again relies on it.
+     *
      * [TeardownFault.Slow] suspends through `delay`, so the whole thing runs in virtual time and
      * costs no wall clock. A harness whose fabric does real I/O gets a virtual delay here too, which
      * is the same trade [FaultProfile.DelayAll] already makes: what is being modelled is a teardown
@@ -3823,9 +3827,26 @@ public abstract class RoomConformanceSuite {
             val seam = faultyLoom.requireLink()
             seam.setTeardownFault(TeardownFault.Slow(SLOW_TEARDOWN))
 
-            val failure = failureOf { room.leave() }
+            // Undispatched, so the first leave is under way before the second is made.
+            val first = async(start = CoroutineStart.UNDISPATCHED) { failureOf { room.leave() } }
+            val firstStillLeaving = !first.isCompleted
+            val secondFailure = failureOf { room.leave() }
+            val stateAtTheSecondsReturn = seam.state.value
+            val failure = first.await()
 
             assertAll(
+                {
+                    assertTrue(firstStillLeaving, "precondition: the first leave() was over before the second was made")
+                },
+                {
+                    assertTrue(
+                        secondFailure == null && stateAtTheSecondsReturn is SeamState.Torn,
+                        "a second leave() made while the first is still at work must wait for it and return " +
+                            "normally (Room.leave, #3043): a caller that joins again on its return is otherwise " +
+                            "handed the link that is about to close. It returned with the link " +
+                            "$stateAtTheSecondsReturn; it threw: $secondFailure",
+                    )
+                },
                 {
                     assertTrue(
                         seam.teardownFaultsFired > 0L,

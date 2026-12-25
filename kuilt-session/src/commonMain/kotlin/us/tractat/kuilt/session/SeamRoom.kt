@@ -947,6 +947,9 @@ private const val UNSIGNED_WELCOME = "host-failed: the host could not sign its W
 /** How a room whose seam reader failed names its ending, ahead of the failure itself (#4340). */
 private const val READER_FAILED = "seam reader failed"
 
+/** The most a leave waits for its `Goodbye` to be sent, however long the heartbeat interval is (#3043). */
+private val MAX_GOODBYE_BUDGET = 5.seconds
+
 /** The reason a host refuses a persona proof among whose statements is one in an algorithm it cannot read (spec § A1). */
 private const val UNSUPPORTED_ALGORITHM = "unsupported-algorithm: a persona statement shown uses an algorithm this host cannot read"
 
@@ -1747,7 +1750,7 @@ internal class SeamRoom(
      * **Joiner only.** The child job running the admit-deadline watcher ([watchAdmitDeadline]),
      * or null on a host / after teardown. Tracked so [leave] cancels it. The watcher itself
      * hands the actual failure off to a *detached* coroutine so [leave]'s cancellation of this
-     * job can never cancel [failAdmission] mid-teardown (same discipline as the
+     * job can never cancel [failAdmission] (same discipline as the
      * [JoinerResumeMachine]'s reconnect job).
      */
     private var admitDeadlineJob: Job? = null
@@ -2232,10 +2235,10 @@ internal class SeamRoom(
      * completes, fails the room loudly with [AdmissionFailure.TimedOut].
      *
      * The failure is handed to a **detached** `scope.launch` rather than run inline: [failAdmission]
-     * calls [leave], and [leave] cancels [admitDeadlineJob] — the very coroutine this runs on — which
-     * would otherwise cancel the teardown mid-flight (the reconnect-job discipline of
-     * [JoinerResumeMachine]). Detaching makes the failure a sibling of this job, immune to that
-     * cancellation.
+     * calls [leave], and [leave] cancels [admitDeadlineJob], the very coroutine this runs on. The room would
+     * still end (#3043), but [leave] would then throw that cancellation and nothing after it would run (the
+     * reconnect-job discipline of [JoinerResumeMachine]). Detaching makes the failure a sibling of this job,
+     * immune to that cancellation.
      */
     private suspend fun watchAdmitDeadline() {
         val admittedInTime = withTimeoutOrNull(admitTimeout) { admitted.await() } != null
@@ -5438,7 +5441,7 @@ internal class SeamRoom(
 
     /**
      * The [SeamReader] stopped on [cause], so no frame reaches this room again (#4340). Ended on a detached
-     * coroutine, as [failAdmission] is: [leave] cancels the room's loops, and must not cancel its own ending.
+     * coroutine, as [failAdmission] is: [leave] cancels the room's loops, and its caller should not be one.
      */
     private fun readerFailed(cause: Throwable) {
         scope.launch { endBecauseReaderFailed(cause) }
@@ -7821,18 +7824,27 @@ internal class SeamRoom(
      * **The first call ends the room, and nothing stops it part way** (#3043). [closed] makes every later call
      * leave the work to this one, so a cancellation let in here would strand a live seam behind a closed room
      * for good. So the ending is shielded, and its one step that waits on a peer, the `Goodbye`, is bounded.
-     * Any other call waits for it, except one made from inside it: a seam's close may call back into the room.
+     * Any other call waits for it, except one made on the same coroutine from inside it: a seam's close may
+     * call back into the room. A close that hops to another coroutine and waits there for a [leave] is not
+     * recognised, and waits for itself ([Seam.close] warns implementers).
      *
-     * A cancellation that arrives meanwhile is told to the caller afterwards. One that was there already is
-     * not: such a caller is a teardown path with cleanup of its own to go on with, and it knows.
+     * A cancellation that arrives meanwhile is told to the caller: to the first call once the room has ended,
+     * to a waiting one at once. One that was there already is not, whichever call it is: such a caller is a
+     * teardown path with cleanup of its own to go on with, and it knows.
+     *
+     * When the seam's close throws, the first call throws that and a waiting one returns normally.
      */
     private suspend fun leave(reason: LeaveReason, closeCause: Throwable?) {
         val ending = lock.withLock { if (closed) null else beginEnding(reason) }
+        val callerWasActive = currentCoroutineContext().isActive
         if (ending == null) {
-            if (currentCoroutineContext()[leavingKey] == null) left.await()
+            when {
+                currentCoroutineContext()[leavingKey] != null -> Unit
+                callerWasActive -> left.await()
+                else -> withContext(NonCancellable) { left.await() }
+            }
             return
         }
-        val callerWasActive = currentCoroutineContext().isActive
         try {
             withContext(NonCancellable + Leaving()) { end(ending, reason, closeCause) }
         } finally {
@@ -7859,7 +7871,8 @@ internal class SeamRoom(
      * finds out from the link or its own heartbeat.
      *
      * The bound is what lets the seam close at all when a peer has stopped reading. The send then waits
-     * behind a full outbox, and only closing the seam frees it.
+     * behind a full outbox, and only closing the seam frees it. It works by cancelling the send, so a seam
+     * whose send ignores cancellation holds the leave up for as long as that send takes.
      */
     private suspend fun sayGoodbye() {
         // Shielded, so whatever arrives here is the send's own failure and not a cancellation of ours.
@@ -7874,8 +7887,9 @@ internal class SeamRoom(
     /**
      * How long [sayGoodbye] may hold up a leave. [HeartbeatConfig.interval], as [relaySendBudget] is: far
      * above what a link that is moving needs to take one frame, and shorter than the host takes to miss us.
+     * Never above [MAX_GOODBYE_BUDGET], since an app may ping hourly and nobody can cancel this wait.
      */
-    private val goodbyeBudget: Duration get() = heartbeatConfig.interval
+    private val goodbyeBudget: Duration get() = minOf(heartbeatConfig.interval, MAX_GOODBYE_BUDGET)
 
     /** The rest of [leave], run once and shielded. */
     private suspend fun end(ending: Ending, reason: LeaveReason, closeCause: Throwable?) {

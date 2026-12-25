@@ -85,8 +85,11 @@ Enforcer: tests, `MuxClientLoomRejoinTest` and `RejoinedRoomOverClientMuxTest`.
 
 **A leave that has started always finishes, and no `leave()` returns before it has** (#3043). The first call
 ends the room, shielded from cancellation, and passes a cancellation on once the room has ended. Every other
-call waits for it. The `Goodbye` is the one step that waits on a peer, so it gets one heartbeat interval: a
-peer that has stopped reading takes no frame, and only closing the seam frees a send stuck behind it.
+call waits for it, with two exceptions: one made from inside the room's own close, on the same coroutine,
+returns at once, and one cancelled while it waits throws at once. A caller already cancelled when it calls
+waits like any other and returns normally. The `Goodbye` is the one step that waits on a peer, so it gets one
+heartbeat interval, 5 s at most: a peer that has stopped reading takes no frame, and only closing the seam
+frees a send stuck behind it.
 Enforcer: tests, `LeaveAlwaysFinishesTest`.
 
 ### A resume
