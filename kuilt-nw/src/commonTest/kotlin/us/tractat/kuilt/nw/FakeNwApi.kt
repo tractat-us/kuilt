@@ -464,6 +464,8 @@ internal class FakeNwApi(
     }
     internal suspend fun emitConnectionOpened(event: NwConnectionOpened) {
         lock.withLock { liveConnIds += event.connectionId } // #1618: track liveness for the device-path self-loss demotion
+        // Before the event, as every real binding does, so the state knows of a link whose event is still to be read.
+        if (reportsCloseStates) emitConnectionViability(event.connectionId, viable = true)
         if (holdOpened?.invoke(event) == true) {
             lock.withLock { heldOpened += event }
             return

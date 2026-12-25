@@ -351,6 +351,94 @@ class NwReplacedLinkTest {
             )
         }
 
+    /** When A first hears of a link that opened before it lost C. */
+    private enum class HeardOf { BeforeTheLoss, AfterItByItsOpening, AfterItByCsHello, AfterItAndAfterItsOwnEnd }
+
+    @Test
+    fun aPeerThatHasGoneDoesNotComeBackOnALinkHeardOfBefore() = aPeerThatHasGoneStaysGone(HeardOf.BeforeTheLoss)
+
+    /** The opened events, the bytes and the closes arrive on flows of their own, so A may read of the loss first (#4492). */
+    @Test
+    fun aPeerThatHasGoneDoesNotComeBackOnALinkHeardOfAfterwards() = aPeerThatHasGoneStaysGone(HeardOf.AfterItByItsOpening)
+
+    @Test
+    fun aPeerThatHasGoneDoesNotComeBackOnALinkWhoseHelloIsTheFirstAHearsOfIt() = aPeerThatHasGoneStaysGone(HeardOf.AfterItByCsHello)
+
+    /** The second link too has ended when A reads the hello from it. */
+    @Test
+    fun aPeerThatHasGoneDoesNotComeBackOnALinkThatHasEndedToo() = aPeerThatHasGoneStaysGone(HeardOf.AfterItAndAfterItsOwnEnd)
+
+    /**
+     * Two links, and A lives on the first. C goes: the first link ends, A reads C's hello on the second, and that ends
+     * too. An app must see C leave once, and not come back for a moment.
+     */
+    private fun aPeerThatHasGoneStaysGone(heardOf: HeardOf) =
+        runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+            val radio = FakeNwRadio()
+            val (a, c) = pair(radio, 40, 50)
+            val first = link(radio, a, c)
+            if (heardOf != HeardOf.BeforeTheLoss) a.api.holdOpened = { true }
+            val second = radio.connect(a.name, NwEndpoint(id = "ep-c", serviceName = "svc-c"))
+            radio.holdSends(second.accepterConnectionId)
+            pump()
+            val rosters = mutableListOf<Set<PeerId>>()
+            backgroundScope.launch { a.seam.peers.collect { rosters += it } }
+            pump()
+            radio.disconnect(a.name, first.dialerConnectionId)
+            if (heardOf == HeardOf.AfterItAndAfterItsOwnEnd) {
+                a.api.dropCloseEvents = true // the state says that it has ended, and the hello is ahead of the event
+                radio.releaseSends(second.accepterConnectionId)
+                radio.disconnect(a.name, second.dialerConnectionId)
+            }
+            pump()
+            if (heardOf == HeardOf.AfterItByItsOpening) a.api.releaseOpened()
+            pump()
+            radio.releaseSends(second.accepterConnectionId)
+            pump()
+            val taken = radio.isLive(second.dialerConnectionId)
+            radio.disconnect(a.name, second.dialerConnectionId)
+            pump()
+
+            assertAll(
+                { assertEquals(listOf(setOf(a.id, c.id), setOf(a.id)), rosters) },
+                { assertFalse(taken, "the second link was opened before C was lost") },
+            )
+        }
+
+    /**
+     * The control for the test above it: A hears of the second link only after the loss, so it had not said hello there,
+     * and C cannot have retired that link or be waiting for its tail. Nothing is held, and so nothing can be overtaken.
+     */
+    @Test
+    fun aLinkWeHaveNotHeardOfHoldsNothingUp() =
+        runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+            val radio = FakeNwRadio()
+            val (a, c) = pair(radio, 40, 50, 30)
+            val kept = link(radio, a, c)
+            a.api.holdOpened = { true }
+            val unheard = radio.connect(a.name, NwEndpoint(id = "ep-c", serviceName = "svc-c"))
+            radio.holdSends(unheard.accepterConnectionId)
+            pump()
+            a.seam.sendTo(c.id, message("m1"))
+            pump()
+            val atOnce = c.saw()
+            radio.disconnect(a.name, kept.dialerConnectionId)
+            pump()
+            backgroundScope.launch {
+                a.seam.peers.first { c.id in it }
+                a.seam.sendTo(c.id, message("m2"))
+            }
+            a.api.releaseOpened()
+            radio.releaseSends(unheard.accepterConnectionId)
+            pump()
+            link(radio, a, c)
+
+            assertAll(
+                { assertEquals(listOf("m1"), atOnce) },
+                { assertEquals(listOf("m1", "m2"), c.saw()) },
+            )
+        }
+
     /** Held frames of two links are delivered in the order they were written, and they arrived in the other. */
     @Test
     fun heldFramesOfSeveralLinksAreDeliveredInTheOrderTheyWereWritten() =
