@@ -108,6 +108,19 @@ internal fun filePersonaKeyFixture(): PersonaKeyStoreFixture {
             return PersonaKeyStoreRepair { Files.move(away, directory) }
         }
 
+        /** A directory with a file in it where the key file was, which a superuser cannot delete as a file either. */
+        override suspend fun breakErase(handle: PersonaKeyHandle): PersonaKeyStoreRepair {
+            val file = keyFile(directory, handle)
+            val away = directory.resolveSibling("${directory.fileName}-${file.fileName}")
+            Files.move(file, away)
+            val inTheWay = Files.createFile(Files.createDirectory(file).resolve("in-the-way"))
+            return PersonaKeyStoreRepair {
+                Files.delete(inTheWay)
+                Files.delete(file)
+                Files.move(away, file)
+            }
+        }
+
         /** Each key is a file of its own, and nothing between them and this store can refuse them all. */
         override suspend fun refuseEveryKey(): PersonaKeyStoreRepair? = null
     }
