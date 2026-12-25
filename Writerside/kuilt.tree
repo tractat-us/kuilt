@@ -23,6 +23,7 @@
         <toc-element topic="multipath.md"/>
         <toc-element topic="composing-a-seam.md"/>
         <toc-element topic="partial-mesh.md"/>
+        <toc-element topic="presence.md"/>
     </toc-element>
 
     <toc-element toc-title="Recognising Devices">

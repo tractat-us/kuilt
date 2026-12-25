@@ -558,6 +558,18 @@ class LeasedPresenceTest {
             assertEquals(listOf("bob"), shown)
         }
 
+    @Test
+    fun theLeavingSampleTakesTheRowOffAtOnceAndCloses() =
+        presenceTest {
+            val (lobby, author, reader) = watched()
+            sampleLeavingPresence(author.presence)
+            runCurrent()
+            assertAll(
+                { assertEquals(emptySet(), reader.shown()) },
+                { assertIs<SeamState.Torn>(lobby.mesh.seams[0].state.value) },
+            )
+        }
+
     /** Real keys, on each target's own provider. Time is not under test, so nothing is allowed to run out. */
     @Test
     fun realKeysAreShownToEachOther() =

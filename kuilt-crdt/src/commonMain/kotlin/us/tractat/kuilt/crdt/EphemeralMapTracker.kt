@@ -171,6 +171,10 @@ public class EphemeralMapTracker<V>(
      * Presence is a claim about the author being alive *now*, and only the author can make it.
      * Route each replica's own heartbeat to [received] and everything else here.
      *
+     * **For presence that devices pass on to each other, use `LeasedPresence` in `:kuilt-presence`.**
+     * There the author signs how long it may be shown, and no relay can restart that time for a device
+     * that has already heard the entry.
+     *
      * @sample us.tractat.kuilt.crdt.sampleEphemeralMapTrackerChannels
      */
     public fun relayed(update: EphemeralMap<V>) {

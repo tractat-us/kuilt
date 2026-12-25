@@ -693,6 +693,7 @@ silenced a player".
 **Primitive:** `GossipSeam(relay = RelayPolicy.NewestPerAuthor(read, verify))`. `read` finds the author
 and the counter in a payload; `verify` checks that the author really made it. A payload is delivered
 and passed on only if it passes both, with a higher counter than any seen from its author.
+For a list of who is here, don't build on this: [`LeasedPresence`](session.md#who-is-nearby-before-any-room) already does.
 
 <!-- verbatim from kuilt-gossip/src/commonSamples/kotlin/us/tractat/kuilt/gossip/RelayPolicySamples.kt#relayNewestPerAuthorSample -->
 ```kotlin
