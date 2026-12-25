@@ -854,6 +854,9 @@ private class MeshSeam(
     private val _peers = MutableStateFlow(setOf(selfId))
     override val peers: StateFlow<Set<PeerId>> = _peers.asStateFlow()
 
+    /** [close] was called. A peer mesh that lost its last peer is [SeamState.Torn] without it. */
+    private val closedHere = atomic(false)
+
     private val stateGate = SeamStateGate(SeamState.Woven)
     override val state: StateFlow<SeamState> = stateGate.state
 
@@ -946,9 +949,6 @@ private class MeshSeam(
         // never latch, so an empty hub stays `Woven` awaiting joiners.)
         if (bornDead) tearDown(CloseReason.Unreachable)
     }
-
-    /** [close] was called. A peer mesh that lost its last peer is [SeamState.Torn] without it. */
-    private val closedHere = atomic(false)
 
     private val closedMessage get() = "MeshSeam for $selfId is closed"
 

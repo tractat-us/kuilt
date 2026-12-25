@@ -441,8 +441,10 @@ public abstract class MeshConformanceSuite {
      * peer, and may have another way to reach it (#4519).
      *
      * A fabric with a queue may accept frames for the member until its queue is full. So this sends until a
-     * call throws. A call that returns as if all were well, with the member gone, is the fault. It runs only for
-     * [StalledMember.IsLetGo]: elsewhere the member is never let go, so there is nothing to tell.
+     * call throws, with a pause after each once [STALL_FRAMES] have gone. A call that waited, and then returned as
+     * if all were well with the member gone, is the fault. On a fabric whose queue has no limit no call ever waits,
+     * and this checks only that the next call throws. It runs only for [StalledMember.IsLetGo]: elsewhere the
+     * member is never let go, so there is nothing to tell.
      */
     @Test
     public fun aSendToAMemberThatIsLetGoThrows(): TestResult =
@@ -456,7 +458,7 @@ public abstract class MeshConformanceSuite {
             rig.stop(sender, member)
             try {
                 val ended = withContext(rig.context) {
-                    withTimeoutOrNull(rig.patience * 2) { sendUntilTold(sender, member.selfId) }
+                    withTimeoutOrNull(rig.patience * 2) { sendUntilTold(sender, member.selfId, step = rig.patience / 20) }
                 }
                 assertNotNull(ended, "rig: no sendTo failed, and the member was never let go")
                 assertIs<PeerNotConnected>(ended.failure, "a sendTo returned normally, and its peer had been let go: $ended")
@@ -472,19 +474,33 @@ public abstract class MeshConformanceSuite {
         override fun toString(): String = "failure=$failure, after $before that were accepted"
     }
 
-    private suspend fun sendUntilTold(sender: Seam, member: PeerId): LastSend? {
+    private suspend fun sendUntilTold(sender: Seam, member: PeerId, step: Duration): LastSend {
         val frame = ByteArray(STALL_FRAME_BYTES)
-        repeat(STALL_FRAMES) { before ->
-            try {
-                sender.sendTo(member, frame)
-            } catch (failure: Throwable) {
-                currentCoroutineContext().ensureActive()
-                return LastSend(failure, before)
-            }
-            if (member !in sender.peers.value) return LastSend(failure = null, before)
-            yield()
+        var accepted = 0
+        while (true) {
+            val sent = sendOnce(sender, member, frame, step)
+            if (sent.failure != null) return LastSend(sent.failure, accepted)
+            // One that did not wait was queued, and the member can have been let go just after.
+            if (sent.waited && member !in sender.peers.value) return LastSend(failure = null, accepted)
+            if (++accepted < STALL_FRAMES) yield() else delay(step)
         }
-        return null
+    }
+
+    private class Sent(val failure: Throwable?, val waited: Boolean)
+
+    /** Whether it waited is told by a timer and not a clock, so that it holds in virtual time and in real time. */
+    private suspend fun sendOnce(sender: Seam, member: PeerId, frame: ByteArray, step: Duration): Sent = coroutineScope {
+        val timer = launch { delay(step) }
+        val failure = try {
+            sender.sendTo(member, frame)
+            null
+        } catch (failure: Throwable) {
+            currentCoroutineContext().ensureActive()
+            failure
+        }
+        val waited = timer.isCompleted
+        timer.cancel()
+        Sent(failure, waited)
     }
 
     /** What the sender and the reader saw while the second seam did or did not read. */
