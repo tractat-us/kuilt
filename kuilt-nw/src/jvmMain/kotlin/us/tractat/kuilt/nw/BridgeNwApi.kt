@@ -59,7 +59,7 @@ private val log = KotlinLogging.logger("us.tractat.kuilt.nw.BridgeNwApi")
  *
  * ## Lifecycle is drop-tolerant STATE, sourced from native signals (#1509/#1522/#1539)
  * [connectionStates] mirrors `RealNwApi`'s `MutableStateFlow<Map<NwConnectionId, NwConnState>>`, unifying the
- * former separate viability and closed-markers maps. Two native callbacks write it directly (no drain
+ * former separate viability and closed-markers maps. Four native callbacks write it directly (no drain
  * coroutine, no staging channel — each is an atomic CAS `update{}`, thread-safe from any JNA thread):
  *  - the native viability callback delivers a per-connection `(id, viable)` change → [NwConnState.Viable]/[NwConnState.PathLost],
  *    so the map converges to each connection's LATEST path state even if intermediate transitions coalesce at
@@ -67,7 +67,9 @@ private val log = KotlinLogging.logger("us.tractat.kuilt.nw.BridgeNwApi")
  *  - the native `connectionClosedState` callback — the **authoritative drop-tolerant native `connectionClosedState`
  *    signal** — fires once per newly-latched marker in `RealNwApi.connectionStates` (the transport's own
  *    monotone STATE that never drops a close), NOT the droppable per-event stream, and latches
- *    [NwConnState.Closed] SYNCHRONOUSLY via [markClosedFromCallback] (CAS add + FIFO cap under [closedOrderLock]).
+ *    [NwConnState.Closed] SYNCHRONOUSLY via [markClosedFromCallback] (CAS add + FIFO cap under [closedOrderLock]);
+ *  - the opened and bytes callbacks add a link the map does not have yet, as [NwConnState.Viable]
+ *    ([markUpFromCallback], #4498).
  * Because [setViabilityFromCallback] refuses to overwrite a `Closed` entry (the in-lambda dominance check), a
  * late viability change can never resurrect a closed connection regardless of the order the two callbacks fire
  * from their K/N threads. So a close is reflected in [connectionStates] whether or not the close EVENT survives.
@@ -130,9 +132,10 @@ public class BridgeNwApi internal constructor(
 
     // Per-connection LATEST lifecycle state as the ONE drop-tolerant STATE signal (#1539), the JVM analogue of
     // RealNwApi's MutableStateFlow, unifying the former separate viability (#1509) and closed-markers (#1522)
-    // maps. Two JNA callbacks write it, both via atomic CAS `update{}` (thread-safe from any JNA thread):
-    // the viability callback sets Viable/PathLost (refusing to overwrite a Closed entry — dominance), and
-    // the `connectionClosedState` callback latches Closed (monotone, drop-tolerant) via [markClosedFromCallback].
+    // maps. JNA callbacks write it, all via atomic CAS `update{}` (thread-safe from any JNA thread):
+    // the viability callback sets Viable/PathLost (refusing to overwrite a Closed entry — dominance), the
+    // `connectionClosedState` callback latches Closed (monotone, drop-tolerant) via [markClosedFromCallback], and
+    // the opened and bytes callbacks add a link that is not there yet ([markUpFromCallback]).
     private val _connectionStates = MutableStateFlow<Map<NwConnectionId, NwConnState>>(emptyMap())
     private val closedOrderLock = Any()
 
@@ -201,6 +204,20 @@ public class BridgeNwApi internal constructor(
         }
     }
 
+    /**
+     * Publish [id] as up if [connectionStates] has nothing on it yet (#4498). Its opened event or its first bytes
+     * are here, and the native viability callback may still be on its way: the dylib runs a forwarder for each, and
+     * nothing orders them. Called before either is staged, so the state names every link that [NwSeam] can hear of.
+     * When the seam loses a peer it refuses the links named there, and one that is missing would bring the peer
+     * back for a moment.
+     *
+     * **It does not cover a link the dylib has said nothing about.** If the loss of a peer's other link overtakes
+     * everything about this one, this one looks like a redial. Only the dylib could order those.
+     */
+    private fun markUpFromCallback(id: NwConnectionId) {
+        _connectionStates.update { if (id in it) it else it + (id to NwConnState.Viable) }
+    }
+
     // Bounded staging channels: the JNA callbacks deposit here non-suspendingly; per-flow drains
     // forward to the SharedFlows in FIFO order. DROP_OLDEST so the JNA thread never blocks.
     private val endpointFoundStaging = Channel<NwEndpoint>(EVENT_BUFFER, BufferOverflow.DROP_OLDEST)
@@ -234,13 +251,17 @@ public class BridgeNwApi internal constructor(
     private fun onConnectionOpened(connectionId: String, endpointId: String, serviceName: String) {
         // Empty endpointId ⇒ inbound/host connection with no dialled endpoint.
         val endpoint = if (endpointId.isEmpty()) null else NwEndpoint(id = endpointId, serviceName = serviceName)
-        connectionOpenedStaging.trySend(NwConnectionOpened(NwConnectionId(connectionId), endpoint))
+        val id = NwConnectionId(connectionId)
+        markUpFromCallback(id)
+        connectionOpenedStaging.trySend(NwConnectionOpened(id, endpoint))
     }
 
     private fun onBytesReceived(connectionId: String, data: Pointer, len: Int) {
         // Copy out of the raw pointer immediately — it is valid only for this call.
         val bytes = if (len > 0) data.getByteArray(0, len) else ByteArray(0)
-        stageBytesReceived(NwBytesReceived(NwConnectionId(connectionId), bytes))
+        val id = NwConnectionId(connectionId)
+        markUpFromCallback(id)
+        stageBytesReceived(NwBytesReceived(id, bytes))
     }
 
     /**
