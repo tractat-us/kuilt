@@ -67,9 +67,10 @@ public interface Room {
      * was added from a `Welcome` the host signed for this room, over that member's peer id, key, persona and
      * identity (protocol 18, #4123); one that is unsigned, signed by another key or for another room,
      * or rewritten on the way, is dropped and the roster stays as it was. So nobody on the link can add
-     * an entry under the host key this member was admitted by. That key is not pinned, though: at a
-     * re-Hello, an exchange forged whole under the host's peer id with another key is taken, and that
-     * key then signs entries this member takes (#4427). An entry taken before this member is admitted
+     * an entry the host never made, for as long as this room lives: it pins the host key and room id
+     * its first `Welcome` proved, and answers no other host's challenge when it reconnects (#4427; see
+     * [roomId] for a host that restarted). The first `Welcome` is taken on trust: nothing here says
+     * whose key a host *should* have. An entry taken before this member is admitted
      * is checked again when it is: one its host did not sign is withdrawn then, with a
      * `Left(LeaveReason.Error)` on [events]. What the signature does not say is *when*
      * either: an entry the host made for a member that has since left can be shown again (#4425). A
@@ -334,9 +335,19 @@ public interface Room {
      * **A host signs this id into every admission challenge**, so a joiner's proof of its device key
      * is good only in the room that asked for it.
      *
-     * It does **not** carry a seat across a host restart, and reusing an id will not make it. A
-     * restarted host has no memory of the peer — an empty roster and an empty reconnect-window
-     * registry — so a device that comes back to it is admitted as a new member.
+     * **A joiner's room is pinned to one host for its life** (#4427): the device key and the room id
+     * its first `Welcome` proved. A host that restarts under the same peer id with another key or
+     * another room id is not that host, and nothing on the wire tells it from a forger. So the room
+     * does not answer it, and neither one can end the join by itself: the reconnect runs out its
+     * window ([us.tractat.kuilt.liveness.HeartbeatConfig.reconnectWindow], a minute by default), and
+     * the room ends with [MembershipEvent.HostLost]. Join again with a fresh [Room] to be admitted by
+     * the restarted host.
+     *
+     * An id the factory mints is new each time, so an ordinary host restart ends the join this way.
+     * Only a host back with the **same** key and the **same** id keeps its joiners' rooms in session,
+     * and even then without their seats. It has no memory of the peer — an empty roster and an empty
+     * reconnect-window registry — so a device that comes back to it is a new member
+     * ([MembershipEvent.Readmitted]).
      *
      * Deliberately has **no** interface default. A default would let an implementation — a test
      * double above all — silently answer "this room has no identity" for a room that plainly has

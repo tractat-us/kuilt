@@ -239,8 +239,11 @@ class QuilterResendRetryTest {
         val retryInterval = 200.milliseconds
         val config = QuilterConfig(resendRetryInterval = retryInterval, expectVirtualTime = true)
 
-        val repA = replicatorFor(droppingSeamA, GSet.empty<String>(), gsetSer, backgroundScope, config)
-        val repB = replicatorFor(rawSeamB, GSet.empty<String>(), gsetSer, backgroundScope, config)
+        // Large enough that the two lost deltas weigh less than the state, so they are replayed
+        // rather than answered with a whole state (#4452), which would close the gap in one step.
+        val bulk = "b".repeat(1_000)
+        val repA = replicatorFor(droppingSeamA, GSet.of(bulk), gsetSer, backgroundScope, config)
+        val repB = replicatorFor(rawSeamB, GSet.of(bulk), gsetSer, backgroundScope, config)
 
         repA.apply(Patch(GSet.of("one")))    // seq=1 DROPPED
         repA.apply(Patch(GSet.of("two")))    // seq=2 DROPPED
@@ -249,7 +252,7 @@ class QuilterResendRetryTest {
 
         // Partial drain happened: B applied seq=1 only; gap 2..2 open, seq=3 buffered.
         assertEquals(
-            setOf("one"),
+            setOf(bulk, "one"),
             repB.state.value.elements,
             "B should have applied only seq=1 — seq=2 was dropped twice, seq=3 is buffered",
         )
@@ -259,7 +262,7 @@ class QuilterResendRetryTest {
         testScheduler.advanceUntilIdle()
 
         assertEquals(
-            setOf("one", "two", "three"),
+            setOf(bulk, "one", "two", "three"),
             repB.state.value.elements,
             "retry Resend must re-fire after a partial drain — the 2..2 gap was still open",
         )

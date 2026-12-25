@@ -20,7 +20,9 @@ and `:kuilt-crdt` (value types); `:kuilt-crdt` itself has no transport dependenc
   seen of every replica's deltas (#3622). `FullState` is untouched and remains the
   always-correct fallback that every convergence guarantee traces to. `StateReply` is the
   same whole state, pushed back when a peer's `FullState` lands behind; one that lands
-  behind in turn draws digests rather than another whole state (#3629).
+  behind in turn draws digests rather than another whole state (#3629). A `Resend` is
+  answered with the deltas it names, or with one `FullState` when some are gone or they
+  weigh more than the state (#4452).
 
 - **`RgaGcCoordinator`** — causal-stability GC coordinator for `Rga`. Consumes
   `Quilter.cutFrontier` + `deliveredLocal` and emits `Compact` patches that evict
