@@ -30,6 +30,6 @@ class InMemoryLoomMeshConformanceTest : MeshConformanceSuite() {
         StallRig(patience = 60.seconds),
         holdsUpTheOthers = true,
         staysInPeers = true,
-        reason = "a send puts the frame in each member's own buffer in turn, and waits for as long as one is full (#4402)",
+        reason = "a send puts the frame in each member's own buffer in turn, and waits for as long as one is full (#4513)",
     )
 }

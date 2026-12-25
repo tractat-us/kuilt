@@ -208,6 +208,7 @@ final class us.tractat.kuilt.test.fabric/HoldableConnection : us.tractat.kuilt.c
     final fun hold() // us.tractat.kuilt.test.fabric/HoldableConnection.hold|hold(){}[0]
     final fun releaseAll() // us.tractat.kuilt.test.fabric/HoldableConnection.releaseAll|releaseAll(){}[0]
     final fun releaseOne() // us.tractat.kuilt.test.fabric/HoldableConnection.releaseOne|releaseOne(){}[0]
+    final suspend fun abort() // us.tractat.kuilt.test.fabric/HoldableConnection.abort|abort(){}[0]
     final suspend fun close() // us.tractat.kuilt.test.fabric/HoldableConnection.close|close(){}[0]
     final suspend fun flush(kotlin.time/Duration): us.tractat.kuilt.core/FlushOutcome // us.tractat.kuilt.test.fabric/HoldableConnection.flush|flush(kotlin.time.Duration){}[0]
     final suspend fun send(kotlin/ByteArray) // us.tractat.kuilt.test.fabric/HoldableConnection.send|send(kotlin.ByteArray){}[0]

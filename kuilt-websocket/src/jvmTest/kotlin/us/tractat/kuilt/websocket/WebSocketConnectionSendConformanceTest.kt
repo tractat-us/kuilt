@@ -17,28 +17,41 @@ import io.ktor.server.websocket.WebSockets
 import io.ktor.server.websocket.webSocket
 import io.ktor.websocket.DefaultWebSocketSession
 import io.ktor.websocket.close
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers // ALLOW-realDispatcher: a real Ktor session needs real time and a thread that outlives the test's own job
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.TestResult
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.io.IOException
 import us.tractat.kuilt.conformance.CancelledCallerFixture
 import us.tractat.kuilt.conformance.ConnectionSendConformanceSuite
 import us.tractat.kuilt.core.FlushOutcome
 import us.tractat.kuilt.core.fabric.Connection
+import us.tractat.kuilt.core.runCatchingCancellable
 import us.tractat.kuilt.test.RealThreadTestScope
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import us.tractat.kuilt.test.assertAll
+import java.net.Socket
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
+import kotlin.test.assertNotNull
+import kotlin.test.assertTrue
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
@@ -178,6 +191,69 @@ abstract class WebSocketConnectionSendConformanceRig(
             assertEquals(listOf(FlushOutcome.Drained, liveClientAnswer), outcomes, "server end, then client end")
         }
 
+    /** Each end aborts in turn. No close frame is sent, so this is also what the far end makes of that. */
+    @Test
+    fun anAbortEndsTheLinkAtBothEnds(): TestResult =
+        runTest(timeout = TEST_WEDGE_BACKSTOP) {
+            val seen = rigScope.async {
+                listOf(true, false).map { serverAborts ->
+                    val (serverEnd, clientEnd) = openSession()
+                    val ends = listOf(WebSocketConnection(serverEnd), WebSocketConnection(clientEnd))
+                    val (near, far) = if (serverAborts) ends else ends.reversed()
+                    val reads = listOf(near, far).map { rigScope.async { it.incoming.outcome() } }
+                    delay(POLL)
+                    near.abort()
+                    val sent = try {
+                        near.send(byteArrayOf(1))
+                        null
+                    } catch (failure: Throwable) {
+                        currentCoroutineContext().ensureActive()
+                        failure
+                    }
+                    Aborted(serverAborts, reads.map { withTimeoutOrNull(SESSION_BOUND) { it.await() } }, sent, near.flush(Duration.INFINITE))
+                }
+            }.await()
+            assertAll(
+                *seen.map { end ->
+                    {
+                        assertAll(
+                            { assertEquals(listOf("ended", "ended"), end.reads.map { it?.substringBefore(':') }, "near then far, $end") },
+                            { assertIs<IOException>(end.sent, "$end") },
+                            { assertIs<FlushOutcome.Failed>(end.flush, "$end") },
+                        )
+                    }
+                }.toTypedArray(),
+            )
+        }
+
+    /**
+     * The server's end of a session whose client reads nothing after the upgrade. A raw socket, because Ktor's
+     * clients go on reading theirs whatever the app does.
+     */
+    protected suspend fun <T> withAPeerThatNeverReads(body: suspend CoroutineScope.(DefaultWebSocketServerSession) -> T): T {
+        val port = server.engine.resolvedConnectors().first().port
+        return Socket(LOOPBACK_HOST, port).use { socket ->
+            val upgrade = listOf(
+                "GET $PATH HTTP/1.1", "Host: $LOOPBACK_HOST:$port", "Upgrade: websocket", "Connection: Upgrade",
+                "Sec-WebSocket-Version: 13", "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==", "", "",
+            )
+            socket.getOutputStream().write(upgrade.joinToString("\r\n").encodeToByteArray())
+            rigScope.async { body(withTimeout(SESSION_BOUND) { serverSessions.receive() }) }.await()
+        }
+    }
+
+    private data class Aborted(val serverAborts: Boolean, val reads: List<String?>, val sent: Throwable?, val flush: FlushOutcome)
+
+    /** How reading ended: a cancellation nobody asked for is told apart, since it would cancel the reader's seam. */
+    private suspend fun Flow<ByteArray>.outcome(): String =
+        try {
+            collect { }
+            "ended"
+        } catch (failure: Throwable) {
+            currentCoroutineContext().ensureActive()
+            if (failure is CancellationException) "cancelled: $failure" else "ended: $failure"
+        }
+
     private companion object {
         const val PATH = "/send-conformance"
         val SESSION_BOUND = 15.seconds
@@ -215,6 +291,31 @@ class ServerEndAfterLocalCloseSendConformanceTest : WebSocketConnectionSendConfo
     ): DefaultWebSocketSession {
         serverEnd.close()
         return serverEnd
+    }
+
+    /**
+     * Why `abort` is not `close`: a close frame waits behind the frames the peer has not read, and the session
+     * waits with it.
+     */
+    @Test
+    fun anAbortEndsASessionWhosePeerHasStoppedReading(): TestResult =
+        runTest(timeout = TEST_WEDGE_BACKSTOP) {
+            val (stuck, ended) = withAPeerThatNeverReads { serverEnd ->
+                val link = WebSocketConnection(serverEnd)
+                launch(start = CoroutineStart.UNDISPATCHED) { runCatchingCancellable { repeat(UNREAD_FRAMES) { link.send(ByteArray(UNREAD_FRAME_BYTES)) } } }
+                val stuck = withTimeoutOrNull(1.seconds) { serverEnd.flush() } == null
+                launch { link.abort() }
+                stuck to withTimeoutOrNull(3.seconds) { checkNotNull(serverEnd.coroutineContext[Job]).join() }
+            }
+            assertAll(
+                { assertTrue(stuck, "rig: frames are waiting for the far end to read") },
+                { assertNotNull(ended, "the session is over") },
+            )
+        }
+
+    private companion object {
+        const val UNREAD_FRAMES = 200
+        const val UNREAD_FRAME_BYTES = 256 * 1024
     }
 }
 

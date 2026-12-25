@@ -147,7 +147,7 @@ private suspend fun weaveSeam(socket: Socket, selfId: PeerId): Seam =
     handshaking(rpcConnection(socket), selfId, Dispatchers.IO)
 ```
 
-If you write your own `Connection`, subclass `ConnectionSendConformanceSuite` (`:kuilt-conformance`) once per way your link can die: it holds `send` to throwing an ordinary exception into a live caller rather than a `CancellationException`, and to leaving a cancelled caller cancelled.
+If you write your own `Connection`, subclass `ConnectionSendConformanceSuite` (`:kuilt-conformance`) once per way your link can die: it holds `send` to throwing an ordinary exception into a live caller rather than a `CancellationException`, and to leaving a cancelled caller cancelled. If its `close` flushes or waits for the peer, override `abort()` too: a mesh calls it on a link that has not taken a frame within `stallBound` (10 s by default, a parameter of `peerMesh` and `hubMesh`).
 
 **The size ceiling is symmetric, and publishing it matters as much as enforcing it.**
 `maxFrameSize` (default `DEFAULT_MAX_FRAME_SIZE`, 16 MiB) is checked in both directions: an oversize

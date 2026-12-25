@@ -52,7 +52,7 @@ class TcpMeshConformanceTest : MeshConformanceSuite() {
             links[i] += tcpConnection(atI, Dispatchers.IO)
             links[j] += tcpConnection(atJ, Dispatchers.IO)
         }
-        links.mapIndexed { i, ends -> async { peerMesh(PeerId("peer-$i"), ends, Dispatchers.IO, Random(i)) } }.awaitAll()
+        links.mapIndexed { i, ends -> async { peerMesh(PeerId("peer-$i"), ends, Dispatchers.IO, Random(i), stallBound = STALL_BOUND) } }.awaitAll()
     }
 
     private suspend fun socketPair(): Pair<Socket, Socket> = withContext(Dispatchers.IO) {
@@ -64,10 +64,12 @@ class TcpMeshConformanceTest : MeshConformanceSuite() {
         dialed to accepted
     }
 
-    override fun stalledMember(): StalledMember = StalledMember.FallsShort(
-        StallRig(patience = 3.seconds, context = Dispatchers.IO, release = { sockets.forEach { it.close() } }),
-        holdsUpTheOthers = true,
-        staysInPeers = true,
-        reason = "MeshSeam.broadcast sends to one link after another, and a send into a full socket blocks its thread (#4402)",
+    override fun stalledMember(): StalledMember = StalledMember.IsLetGo(
+        StallRig(patience = STALL_BOUND * 3, context = Dispatchers.IO, release = { sockets.forEach { it.close() } }),
     )
+
+    private companion object {
+        /** Shorter than the mesh's own 10 s, to keep the test quick. */
+        val STALL_BOUND = 2.seconds
+    }
 }

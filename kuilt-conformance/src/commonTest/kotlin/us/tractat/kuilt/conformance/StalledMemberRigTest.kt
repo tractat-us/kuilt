@@ -8,10 +8,12 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestResult
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeoutOrNull
+import us.tractat.kuilt.core.InMemoryLoom
+import us.tractat.kuilt.core.InMemoryTag
+import us.tractat.kuilt.core.Pattern
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
-import us.tractat.kuilt.test.fabric.inMemoryMeshOfSize
 import kotlin.test.Test
 import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
@@ -25,7 +27,7 @@ import kotlin.time.Duration.Companion.seconds
  */
 class StalledMemberRigTest {
 
-    /** `MeshSeam` as it is on main, under the arm that says it meets the rule. */
+    /** `InMemoryLoom`, which waits for each peer in turn and for ever, under the arm that says it meets the rule. */
     @Test
     fun aMeshThatWaitsForEverUnderIsLetGoIsRefused(): TestResult = refused(
         "another stopped hearing",
@@ -113,8 +115,12 @@ class StalledMemberRigTest {
 
     private fun harness(sender: (Seam) -> Seam, declared: () -> StalledMember): MeshConformanceSuite =
         object : MeshConformanceSuite() {
-            override suspend fun newMeshOfSize(n: Int): List<Seam> =
-                inMemoryMeshOfSize(n).mapIndexed { i, seam -> if (i == 0) sender(seam) else seam }
+            override suspend fun newMeshOfSize(n: Int): List<Seam> {
+                val loom = InMemoryLoom()
+                val host = loom.host(Pattern("mesh"))
+                val joiners = (1 until n).map { i -> loom.join(InMemoryTag(sessionName = "mesh", peerKey = "peer-$i")) }
+                return listOf(sender(host)) + joiners
+            }
 
             override fun stalledMember(): StalledMember = declared()
         }

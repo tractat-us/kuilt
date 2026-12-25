@@ -105,4 +105,9 @@ private class SingleCollectionConnection(
         scope.cancel()
         runCatchingCancellable { delegate.close() }
     }
+
+    override suspend fun abort() {
+        scope.cancel()
+        runCatchingCancellable { delegate.abort() }
+    }
 }
