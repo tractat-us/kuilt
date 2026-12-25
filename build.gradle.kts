@@ -7434,6 +7434,9 @@ val forbidDemotedFieldTrail by tasks.registering {
         "nw.seam.drain.hold-overflow",
         "nw.seam.drain.goodbye-unmatched",
         "nw.seam.drain.goodbye-refused",
+        // A peer dropped because it stopped reading, and for how long it is refused (#4368). Without it a capture
+        // shows a peer that left, and redials that come to nothing.
+        "nw.seam.stalled",
         // The transport's own account, which is the only place a browse result or a path change appears.
         "nw.api.browse-result",
         "nw.path.update",

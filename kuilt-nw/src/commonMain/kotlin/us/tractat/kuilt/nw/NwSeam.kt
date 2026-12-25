@@ -803,7 +803,13 @@ internal class NwSeam(
 
     /** Write our goodbye, and close the link if the far end's crossed it. */
     private suspend fun writeGoodbye(connId: NwConnectionId, cs: ConnState) {
-        if (!handOver(connId, cs, encodeFrame(NwWire.encodeGoodbye(), maxFrameBytes))) return
+        if (!handOver(connId, cs, encodeFrame(NwWire.encodeGoodbye(), maxFrameBytes))) {
+            log.info {
+                "nw.seam.drain.goodbye-refused connId=${connId.value} self=${selfId.value} peer=${cs.resolvedPeerId?.value} " +
+                    "→ the link has been let go, and its drain with it (#2425)"
+            }
+            return
+        }
         lockedThenWake { cs.outbox.finished(it) }
         if (cs.order.goodbyeWritten()) endDrain(connId, DrainOutcome.Goodbye)
     }
@@ -843,9 +849,10 @@ internal class NwSeam(
         val refusedFor = lockedThenWake { wakes ->
             cs.resolvedPeerId?.takeIf { registry[it]?.connId == connId }?.let { refuseLocked(it, wakes) }
         }
+        val queued = lock.withLock { cs.outbox.queuedBytes }
         log.warn {
             "nw.seam.stalled connId=${connId.value} self=${selfId.value} peer=${cs.resolvedPeerId?.value} " +
-                "dialled=${cs.endpoint?.id ?: INBOUND_LINK} queued=${lock.withLock { cs.outbox.queuedBytes }}B " +
+                "dialled=${cs.endpoint?.id ?: INBOUND_LINK} queued=${queued}B " +
                 "state=${state.value} peers=${peers.value.map { it.value }} " +
                 "→ it took nothing for $stallBound: disconnect + evict, and refuse the peer for ${refusedFor ?: "no time (not its live link)"} (#4368)"
         }
