@@ -5,10 +5,13 @@ import io.ktor.network.sockets.InetSocketAddress
 import io.ktor.network.sockets.ServerSocket
 import io.ktor.network.sockets.Socket
 import io.ktor.network.sockets.aSocket
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers // ALLOW-realDispatcher: a real socket's write blocks a real thread
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
 import us.tractat.kuilt.core.runCatchingCancellable
@@ -22,6 +25,7 @@ import kotlin.test.Test
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
@@ -82,6 +86,29 @@ class TcpAbortTest {
         assertAll(
             { assertNull(closed, "the close is still waiting for the peer to read") },
             { assertNotNull(freed, "and an abort ends it") },
+        )
+    }
+
+    /** The caller is on the IO dispatcher itself, where `withContext(IO)` would run the blocking write in place. */
+    @Test
+    fun aStuckSendDoesNotHoldItsCallersThread() = runBlocking {
+        val link = tcpConnection(dialed, Dispatchers.IO)
+        val sent = AtomicInteger()
+        val callerIsBack = CompletableDeferred<Unit>()
+        val sending = scope.async {
+            // Undispatched, as a mesh starts its sends: `launch` returns when the sends first suspend.
+            launch(start = CoroutineStart.UNDISPATCHED) {
+                runCatchingCancellable { while (isActive) { link.send(ByteArray(FRAME)); sent.incrementAndGet() } }
+            }
+            callerIsBack.complete(Unit)
+        }
+        waitUntilStuck(sent)
+        val back = callerIsBack.isCompleted
+        link.abort()
+        val ended = withTimeoutOrNull(BOUND) { sending.await() }
+        assertAll(
+            { assertTrue(back, "the caller has its thread back while the write is stuck") },
+            { assertNotNull(ended, "rig: the sends ended") },
         )
     }
 

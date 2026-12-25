@@ -197,6 +197,27 @@ class MeshSeamStallTest {
         assertAll({ assertTrue(sending.isCompleted) }, { assertTrue(closing.isCompleted) })
     }
 
+    /** A link being replaced is told goodbye in its turn: a transport is never given two frames at once. */
+    @Test
+    fun theGoodbyeToAReplacedLinkWaitsForTheFrameBeforeIt(): TestResult = test {
+        val rig = rig(theirNonce = 0xFF.toByte())
+        val reading = CompletableDeferred<Unit>()
+        rig.a.onSend = { reading.await() }
+        backgroundScope.launch { rig.mesh.broadcast(frame(1)) }
+        runCurrent()
+        // The lower nonce wins, so this link replaces the one that is still sending.
+        rig.mesh.addLink(link(a, theirNonce = 0))
+        runCurrent()
+        val attemptsWhileStuck = rig.a.attempts
+        reading.complete(Unit)
+        runCurrent()
+        assertAll(
+            { assertEquals(1, attemptsWhileStuck, "the goodbye is waiting") },
+            { assertEquals(listOf(1, MeshWire.encodeGoodbye().last().toInt()), rig.a.sent) },
+            { assertEquals(1, rig.a.mostAtOnce) },
+        )
+    }
+
     /** A link that fails outright still loses its peer at once, and takes nobody with it. */
     @Test
     fun aFailedSendStillDropsOnlyItsOwnPeer(): TestResult = test {
@@ -227,19 +248,22 @@ class MeshSeamStallTest {
 
     private class Rig(val mesh: Mesh, val a: Link, val b: Link)
 
-    private suspend fun TestScope.rig(stallBound: Duration = DEFAULT_MESH_STALL_BOUND): Rig {
-        val links = listOf(a, b).map { peer ->
-            val (mine, theirs) = connectionPair()
-            backgroundScope.launch {
-                theirs.incoming.first()
-                theirs.send(MeshWire.encodeHello(peer, ByteArray(16)))
-            }
-            Link(mine)
-        }
+    private suspend fun TestScope.rig(stallBound: Duration = DEFAULT_MESH_STALL_BOUND, theirNonce: Byte = 0): Rig {
+        val links = listOf(a, b).map { link(it, theirNonce) }
         val dispatcher = StandardTestDispatcher(testScheduler)
         val mesh = async { hubMesh(me, links, dispatcher, Random(1), stallBound = stallBound) }.await()
         links.forEach { it.recording = true }
         return Rig(mesh, links[0], links[1])
+    }
+
+    /** Our end of a link to [peer], whose own end answers the handshake. */
+    private fun TestScope.link(peer: PeerId, theirNonce: Byte): Link {
+        val (mine, theirs) = connectionPair()
+        backgroundScope.launch {
+            theirs.incoming.first()
+            theirs.send(MeshWire.encodeHello(peer, ByteArray(16) { theirNonce }))
+        }
+        return Link(mine)
     }
 
     private fun frame(n: Int) = byteArrayOf(n.toByte())
