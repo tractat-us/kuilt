@@ -138,7 +138,7 @@ internal class RelayEnvelope(
          * on either side of it drops the other's as malformed, so a room upgrades all its members
          * together.
          */
-        private val cbor = BoundedCbor(
+        internal val cbor = BoundedCbor(
             Cbor {
                 ignoreUnknownKeys = true
                 alwaysUseByteString = true

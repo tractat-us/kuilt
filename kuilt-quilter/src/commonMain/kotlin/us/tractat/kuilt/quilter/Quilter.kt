@@ -320,12 +320,12 @@ public class Quilter<S : Quilted<S>>(
     private val clock: MonotonicMillis = MonotonicMillis.System,
     /**
      * Binary format used to encode and decode [QuiltMessage] frames.
-     * Defaults to [Cbor] behind [BoundedCbor], which refuses a peer's false lengths: wrap
-     * a CBOR format of your own the same way. Override in tests or for CRDTs whose serializer
+     * Defaults to [Cbor]. Any [Cbor] given here reads behind [BoundedCbor], which refuses a peer's
+     * false lengths; another format is used as it is. Override in tests or for CRDTs whose serializer
      * requires a custom [kotlinx.serialization.modules.SerializersModule]
      * (e.g. [us.tractat.kuilt.crdt.Rga] with a generic value type).
      */
-    private val binaryFormat: BinaryFormat = BoundedCbor(Cbor),
+    binaryFormat: BinaryFormat = Cbor,
     /**
      * Narrows the peers this replica pushes deltas *to* and GCs *against*, out of the
      * full membership. The default — identity, i.e. all of `knownPeers` — preserves
@@ -355,6 +355,8 @@ public class Quilter<S : Quilted<S>>(
      */
     private val random: kotlin.random.Random = kotlin.random.Random.Default,
 ) : ScopedCloseable(scope) {
+    private val binaryFormat: BinaryFormat = if (binaryFormat is Cbor) BoundedCbor(binaryFormat) else binaryFormat
+
     /**
      * The replicator's truth (#4128): its state and the three views derived from it. Read and
      * written only under [lock]. A section reads these, never the public flows: those show what
@@ -2671,7 +2673,7 @@ public fun <S : Quilted<S>> Quilter(
     replica: ReplicaId = ReplicaId(seam.selfId.value),
     config: QuilterConfig = QuilterConfig(),
     clock: MonotonicMillis = MonotonicMillis.System,
-    binaryFormat: BinaryFormat = BoundedCbor(Cbor),
+    binaryFormat: BinaryFormat = Cbor,
     deltaTargets: (Set<PeerId>) -> Set<PeerId> = { it },
     random: Random = Random.Default,
 ): Quilter<S> = Quilter(

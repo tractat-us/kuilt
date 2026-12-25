@@ -12,7 +12,7 @@ import us.tractat.kuilt.raft.Committed
 import us.tractat.kuilt.raft.LeadershipLostException
 import us.tractat.kuilt.raft.RaftNode
 
-private val DEFAULT_FORMAT: BinaryFormat = BoundedCbor(Cbor)
+private val DEFAULT_FORMAT: BinaryFormat = Cbor
 
 /**
  * A game-developer-friendly facade over [RaftNode].
@@ -63,7 +63,8 @@ private val DEFAULT_FORMAT: BinaryFormat = BoundedCbor(Cbor)
  *   becomes the single source of truth for the wire encoding of every log
  *   entry, so any replay layer (e.g. snapshot / log scan) must use the same
  *   [format] instance to produce byte-identical payloads. Defaults to a
- *   shared CBOR instance.
+ *   shared CBOR instance. A [Cbor] given here reads behind [BoundedCbor], which
+ *   refuses an entry whose claimed lengths its bytes cannot hold.
  *
  * **Note:** [A] is invariant because it appears in both input position
  * (`propose(action: A)`) and output position ([events]). Only [IndexedAction] and [TurnEvent]
@@ -72,8 +73,10 @@ private val DEFAULT_FORMAT: BinaryFormat = BoundedCbor(Cbor)
 public class TurnSequencer<A>(
     private val node: RaftNode,
     private val serializer: KSerializer<A>,
-    private val format: BinaryFormat = DEFAULT_FORMAT,
+    format: BinaryFormat = DEFAULT_FORMAT,
 ) {
+    private val format: BinaryFormat = if (format is Cbor) BoundedCbor(format) else format
+
     /**
      * A hot [Flow] of [TurnEvent]s in index order, emitted on every node in the cluster.
      *

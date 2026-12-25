@@ -407,7 +407,6 @@ public class WarpNode(
     //    is deliberately NOT a Quilter: anti-entropy would resurrect a crashed peer's stale
     //    capability; presence-with-TTL lets it decay. Same shape as heddle's demand board (§6).
     private val capabilitySeam = mux.channel(CHANNEL_CAPABILITY)
-    private val capabilitySerializer = EphemeralMap.serializer(CapSet.serializer())
     private val capabilityTracker = EphemeralMapTracker<CapSet>(
         ttlMs = capabilityTtl.inWholeMilliseconds,
         clock = { clock().toEpochMilliseconds() },
@@ -628,7 +627,7 @@ public class WarpNode(
         ownScope.launch {
             capabilitySeam.incoming.collect { swatch ->
                 val update = runCatchingCancellable {
-                    BoundedCbor(Cbor).decodeFromByteArray(capabilitySerializer, swatch.toByteArray())
+                    decodeCapabilities(swatch.toByteArray())
                 }.getOrNull() ?: return@collect
                 lock.withLock { capabilityTracker.received(update) }
                 claimOwned(queueQuilter.current.keys, CoordinationKind.Free)
@@ -1879,3 +1878,8 @@ public fun Seam.rosterSnapshot(): Flow<Set<PeerId>> = peers
 public fun RaftNode.rosterSnapshot(): Flow<Set<PeerId>> =
     membership.map { config -> config.voters.mapTo(mutableSetOf()) { PeerId(it.value) } }
 
+private val capabilitySerializer = EphemeralMap.serializer(CapSet.serializer())
+
+/** Reads a peer's capability board; throws on a malformed frame. */
+internal fun decodeCapabilities(bytes: ByteArray): EphemeralMap<CapSet> =
+    BoundedCbor(Cbor).decodeFromByteArray(capabilitySerializer, bytes)

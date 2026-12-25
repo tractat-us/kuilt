@@ -868,8 +868,8 @@ val falseLength = byteArrayOf(0x9A.toByte(), 0x7F, -1, -1, -1)
 assertFailsWith<SerializationException> { format.decodeFromByteArray(names, falseLength) }
 ```
 
-kuilt decodes its own frames this way, and `Quilter` and `TurnSequencer` use it when you give them no
-format. If you do give one, wrap it: they decode with whatever they get.
+kuilt decodes its own frames this way, and `Quilter` and `TurnSequencer` do the same to a `Cbor` you give
+them. Wrap the format yourself when you decode a frame with `Swatch.decode` or on your own.
 
 ## Counting past what a Long holds
 

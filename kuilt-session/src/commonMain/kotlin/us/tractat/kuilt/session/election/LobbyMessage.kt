@@ -65,7 +65,7 @@ public sealed interface LobbyMessage {
         public val PREFIX_BYTE: Byte = RoomFramePrefix.Lobby.byte
 
         @OptIn(ExperimentalSerializationApi::class)
-        private val cbor = BoundedCbor(Cbor { ignoreUnknownKeys = true })
+        internal val cbor = BoundedCbor(Cbor { ignoreUnknownKeys = true })
 
         /** Encode a [LobbyMessage] to bytes with the [PREFIX_BYTE] framing prefix. */
         @OptIn(ExperimentalSerializationApi::class)

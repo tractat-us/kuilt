@@ -1,10 +1,12 @@
-@file:OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+@file:OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class, kotlinx.serialization.ExperimentalSerializationApi::class)
 
 package us.tractat.kuilt.quilter
 
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.KSerializer
+import kotlinx.serialization.cbor.Cbor
 import kotlinx.serialization.encoding.Decoder
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.crdt.GCounter
@@ -15,27 +17,35 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 
 /**
- * A [Quilter] given no format of its own refuses a peer's false length before it decodes the state.
+ * A [Quilter] refuses a peer's false length before it decodes the state.
  *
  * The replicator drops a frame whatever its decode throws, so survival proves nothing: what is counted is whether the
  * state's serializer was reached, since that is where a list would be sized.
  */
 class QuilterFalseLengthTest {
     @Test
-    fun aDeltaClaimingTwoBillionItemsNeverReachesTheStateSerializer() = runTest(UnconfinedTestDispatcher()) {
+    fun aDeltaClaimingTwoBillionItemsNeverReachesTheStateSerializer() = refusesAFalseLength { state, seam, scope, clock ->
+        Quilter(ReplicaId("self"), seam, GCounter.ZERO, QuiltMessage.serializer(state), scope, config, clock, random = Random(1))
+    }
+
+    @Test
+    fun norDoesItInACborTheCallerGave() = refusesAFalseLength { state, seam, scope, clock ->
+        Quilter(
+            ReplicaId("self"), seam, GCounter.ZERO, QuiltMessage.serializer(state), scope, config, clock,
+            binaryFormat = Cbor { ignoreUnknownKeys = true },
+            random = Random(1),
+        )
+    }
+
+    private val config = QuilterConfig(expectVirtualTime = true)
+
+    private fun refusesAFalseLength(
+        quilter: (CountingSerializer, FakeSeam, CoroutineScope, MonotonicMillis) -> Quilter<GCounter>,
+    ) = runTest(UnconfinedTestDispatcher()) {
         val other = PeerId("other")
         val seam = FakeSeam(PeerId("self"), setOf(PeerId("self"), other))
         val state = CountingSerializer()
-        Quilter(
-            replica = ReplicaId("self"),
-            seam = seam,
-            initial = GCounter.ZERO,
-            messageSerializer = QuiltMessage.serializer(state),
-            scope = backgroundScope,
-            config = QuilterConfig(expectVirtualTime = true),
-            clock = MonotonicMillis { testScheduler.currentTime },
-            random = Random(1),
-        )
+        quilter(state, seam, backgroundScope, MonotonicMillis { testScheduler.currentTime })
 
         seam.deliver(other, delta(byteArrayOf(0xA0.toByte())))
         assertEquals(1, state.decodes, "rig: a delta whose state is an empty map reaches the serializer")

@@ -7,6 +7,7 @@ import kotlinx.serialization.decodeFromByteArray
 import us.tractat.kuilt.raft.internal.RaftMessage
 import us.tractat.kuilt.raft.internal.raftCbor
 import kotlin.test.Test
+import kotlin.test.assertContains
 import kotlin.test.assertFailsWith
 
 /**
@@ -22,5 +23,14 @@ class RaftFalseLengthTest {
             byteArrayOf(0xA1.toByte(), 0x67) + "entries".encodeToByteArray() +
             byteArrayOf(0x9A.toByte(), 0x7F, -1, -1, -1)
         assertFailsWith<SerializationException> { raftCbor.decodeFromByteArray<RaftMessage>(frame) }
+    }
+
+    /** The table arrives inside a leader's snapshot. The plain format throws too, so the message tells them apart. */
+    @Test
+    fun aSessionTableWithAFalseLengthIsRefused() {
+        val refusal = assertFailsWith<SerializationException> {
+            ClientSessionTable.fromBytes(byteArrayOf(0x9A.toByte(), 0x7F, -1, -1, -1))
+        }
+        assertContains(refusal.message.orEmpty(), "refused CBOR")
     }
 }

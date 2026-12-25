@@ -19,8 +19,8 @@ import kotlinx.serialization.modules.SerializersModule
  * would decode, this decodes to the same value, and [encodeToByteArray] writes exactly [cbor]'s bytes, so a peer
  * using the plain format reads and writes the same frames.
  *
- * Every kuilt module decodes a peer's CBOR through this class. Wrap a format of your own before you hand it to a
- * primitive that takes a [BinaryFormat] for its frames, because that primitive decodes with whatever it is given.
+ * Every kuilt module decodes a peer's CBOR through this class. Wrap your own format when you decode a peer's frame
+ * yourself, with [Swatch.decode] for example, because that decodes with whatever it is given.
  *
  * It does not limit how deeply an input nests.
  *
