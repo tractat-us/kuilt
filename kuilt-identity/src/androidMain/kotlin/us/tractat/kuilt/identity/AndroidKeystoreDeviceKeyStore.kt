@@ -110,7 +110,10 @@ private val logger = KotlinLogging.logger("us.tractat.kuilt.identity.AndroidKeys
  *
  * [personaKey] reads a key back with a self-test of both halves: the signing key signs for the name
  * its certificate gives, as the device key does, and the sealing key agrees the same secret with a
- * fresh key in the Keystore as its certificate's public half does in software. A key that fails
+ * fresh key in the Keystore as its certificate's public half does in software. **On Android 12 and 12L
+ * the sealing key is not tested (#4494)**: a broken one is not noticed until it is used, and each key
+ * agreement made there later still costs one of the Keystore's few operation slots, which
+ * [agreementMayKeepASlot] explains. A key that fails
  * either, a key missing from the Keystore, or a head file that is not one is refused with
  * [IllegalStateException] and left where it is. Unlike the device key it is never replaced, because a
  * new key would not be the persona's; there is no waiting out an hour either.
@@ -503,6 +506,11 @@ internal class KeystoreDeviceKey(override val id: DidKey, private val signer: Ke
  * and keeps the key. Any other failure, a system error included and every failure below Android 13,
  * throws and keeps it until the Keystore has been failing for an hour with no good read in between;
  * then the key is replaced.
+ *
+ * **On Android 12 and 12L a persona's sealing key is not checked** when it is made or opened, because each key
+ * agreement there can cost the phone one of its few Keystore operation slots until it restarts. A sealing key
+ * that is broken is not noticed until it is used, and each later agreement with it still costs a slot. The
+ * device key and each persona's signing key are checked on every version.
  *
  * No Keystore call is made until the first [DeviceKeyStore.deviceKey]; that call, and every grant
  * call, does disk and Keystore work on the caller's dispatcher.

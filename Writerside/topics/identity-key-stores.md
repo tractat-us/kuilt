@@ -98,6 +98,12 @@ time `PersonaStore.open` runs, and never when every key can be read. It also mea
 full to make a new key cannot tell the two apart, so there one damaged key
 fails the open until there is room.
 
+**On Android 12 and 12L, a damaged sealing key is not noticed at once.** A
+persona key has two halves, one to sign with and one to unseal with. When kuilt
+opens a persona it tests both. On those two versions it tests only the signing
+half, because on some phones each test of the other uses up a little of the
+Keystore for good, until the phone restarts. So a damaged sealing half shows only when it is used.
+
 **On Android, a lost file does not lose the key.** A persona's keys are in the
 Keystore, and a small file beside the passes says which persona key they are.
 If that file or its folder goes missing, the persona does not open, but kuilt

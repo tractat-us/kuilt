@@ -86,6 +86,11 @@ internal class FakeKeystore : KeystoreBackend {
     var generated: Int = 0
         private set
 
+    /** How many key agreements [agreesWith] was asked for, whatever came of them: each begins one Keystore operation. */
+    @Volatile
+    var agreementsAsked: Int = 0
+        private set
+
     override fun getKey(alias: String): KeystoreSigner? {
         down?.let { throw it() }
         loadFault?.let { throw it() }
@@ -136,6 +141,7 @@ internal class FakeKeystore : KeystoreBackend {
     }
 
     override fun agreesWith(alias: String, peer: PublicKey, expected: ByteArray): Boolean? {
+        agreementsAsked++
         down?.let { throw it() }
         loadFault?.let { throw it() }
         val entry = held[alias] ?: return null
