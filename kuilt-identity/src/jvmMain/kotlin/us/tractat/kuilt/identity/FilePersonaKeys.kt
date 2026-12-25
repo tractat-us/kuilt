@@ -140,10 +140,14 @@ internal class FilePersonaKeys(
      * Deletes, under the handle's lock, any temporary file a crash left for it and then its key file,
      * and forces the directory. The lock file stays: it holds nothing, and deleting a file another
      * process may be waiting to lock would let two processes hold two locks on one handle.
+     *
+     * @throws IllegalStateException when a file cannot be deleted, with the [IOException] as its cause.
+     * @throws PersonaKeyStoreUnavailableException when the lock file cannot be locked or the directory
+     *   cannot be listed or searched.
      */
     override suspend fun forgetPersonaKey(handle: PersonaKeyHandle): Unit = exclusively(handle) {
         deleteLeftovers(handle)
-        Files.deleteIfExists(keyFile(handle))
+        keyDirectory.deleteIfThere(keyFile(handle), "the record of persona key $handle")
         settle()
     }
 
@@ -159,7 +163,7 @@ internal class FilePersonaKeys(
         handles.forEach { handle ->
             exclusively(handle) {
                 deleteLeftovers(handle)
-                Files.deleteIfExists(keyFile(handle))
+                keyDirectory.deleteIfThere(keyFile(handle), "the record of persona key $handle")
             }
         }
         settle()
@@ -265,6 +269,7 @@ internal class FilePersonaKeys(
      * temporary file for it is live.
      *
      * @throws IOException only when the rename has not happened, so the old file is what is kept.
+     * @throws IllegalStateException when a crash leftover cannot be deleted, before anything is written.
      * @throws PersonaKeyStoreUnavailableException when the directory cannot be listed, before anything is written.
      */
     private fun commit(handle: PersonaKeyHandle, record: PersonaKeyRecord) {
@@ -300,7 +305,8 @@ internal class FilePersonaKeys(
     }
 
     private fun deleteLeftovers(handle: PersonaKeyHandle) {
-        keyDirectory.names("${keyFile(handle).fileName}.*$TEMP_SUFFIX").forEach { Files.deleteIfExists(directory.resolve(it)) }
+        keyDirectory.names("${keyFile(handle).fileName}.*$TEMP_SUFFIX")
+            .forEach { keyDirectory.deleteIfThere(directory.resolve(it), "a temporary file of persona key $handle") }
     }
 
     private fun forceDirectory() {

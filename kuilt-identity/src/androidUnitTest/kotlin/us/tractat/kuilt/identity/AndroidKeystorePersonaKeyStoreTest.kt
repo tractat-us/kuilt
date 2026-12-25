@@ -617,6 +617,8 @@ class AndroidKeystorePersonaKeyStoreTest {
 
             override suspend fun breakListing(): PersonaKeyStoreRepair = moveAway(directory)
 
+            override suspend fun breakErase(handle: PersonaKeyHandle): PersonaKeyStoreRepair = blockErase(headFile(handle))
+
             /** Every call to the Keystore throws, as from a stopped keystore2. */
             override suspend fun refuseEveryKey(): PersonaKeyStoreRepair {
                 keystore.down = { NullPointerException() }
@@ -748,3 +750,13 @@ private fun wireOf(layout: ByteArray, signature: StatementSignature): ByteArray 
     layout + signature.signer.compressedPoint() + signature.value
 
 private fun wireOf(signed: SignedNext): ByteArray = wireOf(signed.layout, signed.signature)
+
+/** A directory with a file in it where the head file [head] was, which cannot be deleted as a file. */
+internal fun blockErase(head: File): PersonaKeyStoreRepair {
+    val away = File(head.parentFile.parentFile, "${head.parentFile.name}-${head.name}")
+    val inTheWay = File(head, "in-the-way")
+    check(head.renameTo(away) && head.mkdir() && inTheWay.createNewFile()) { "rig: could not block $head" }
+    return PersonaKeyStoreRepair {
+        check(inTheWay.delete() && head.delete() && away.renameTo(head)) { "rig: could not put $head back" }
+    }
+}

@@ -296,9 +296,26 @@ class AndroidKeystoreUnfinishedPersonaKeyTest {
         val failed = thrownBy { store.forgetPersonaKey(made) }
 
         assertAll(
-            { assertIs<IOException>(failed, "forgetPersonaKey: $failed") },
+            { assertIs<IOException>(assertIs<IllegalStateException>(failed, "forgetPersonaKey: $failed").cause, "its cause") },
             { assertFalse(rig.markerFile(made).exists(), "no marker") },
             { assertEquals(2, rig.keystore.heldCount(), "both Keystore keys stay") },
+        )
+    }
+
+    /** A temporary file a crash left that cannot be deleted is that key's failure too, and nothing is deleted. */
+    @Test
+    fun aForgetThatCannotDeleteATemporaryFileDeletesNothing(): TestResult = runTest(timeout = TEST_WEDGE_BACKSTOP) {
+        val rig = Rig()
+        val store = rig.open()
+        val made = store.newPersonaKey().handle
+        val temp = File(rig.directory, "${rig.headFile(made).name}.1.tmp")
+        check(temp.mkdir() && File(temp, "in-the-way").createNewFile()) { "rig: could not block $temp" }
+        val failed = thrownBy { store.forgetPersonaKey(made) }
+
+        assertAll(
+            { assertIs<IllegalStateException>(failed, "forgetPersonaKey: $failed") },
+            { assertTrue(rig.headFile(made).exists(), "the head file stays") },
+            { assertEquals(2, rig.keystore.heldCount(), "and both Keystore keys") },
         )
     }
 
