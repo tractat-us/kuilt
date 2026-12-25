@@ -159,7 +159,8 @@ class NwReplacedLinkTest {
     fun aRetiredLinkWhoseFarEndStopsPartWayIsClosedAtTheStallBound() =
         runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
             val radio = FakeNwRadio()
-            val (a, c) = pair(radio, 50, 60)
+            // A longer grace than the stall bound, or A would give the link up for its path just then.
+            val (a, c) = pair(radio, 50, 60, pathGrace = STALL_BOUND * 9)
             val live = disagree(radio, a, c)
             var pieces = 0
             a.api.beforeSend = { on, _ -> if (on == live.dialerConnectionId && ++pieces == 3) delay(STALL_BOUND * 9) }

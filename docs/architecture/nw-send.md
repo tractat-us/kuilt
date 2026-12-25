@@ -88,10 +88,16 @@ for as long as it moves within `stallBound`, and then for 2 s more. Whole frames
 it: an end that has retired a link begins no frame on it, so they say that the far end still lives on this link and
 has not heard. Closing the link is what tells it.
 
-**The receiver puts links in the order the sender used them, while neither end has evicted the other.** Dedup keeps
-the smaller nonce, so until then a peer moves only to a link with a smaller one. Frames on a link wait for the tail
-of every link with a larger nonce. That covers a link that is replaced while an older one is still draining. After
-an eviction the nonces no longer give the order (see *What it does not promise*).
+**The receiver puts links in the order the sender used them.** Frames on the live link wait for the tail of every
+link that is draining, whatever its nonce. After an eviction the next link may have any nonce, so the nonce would
+not do here. Among the draining links it does: dedup keeps the smaller nonce, so a peer moves only to a link with a
+smaller one, and frames wait for the tail of every link with a larger one. A live link that is replaced goes on
+waiting for the links it was waiting for. Two orders are still wrong (see *What it does not promise*).
+
+**A link opened before we last evicted the peer is refused.** The far end may have retired it before that, and may
+still hold older frames until its tail comes. Anything new we sent on it would be delivered ahead of them. A
+refused link settles no endpoint, and the far end sees it close, so the loom dials again
+(`NwRefusedLinkRedialTest`).
 
 **Everything is under one lock.** Each queue is guarded by the lock that says which link a peer is on. So
 choosing a link and queueing on it are one step, and so are replacing a link and moving its queue. Nothing
@@ -130,11 +136,15 @@ suspends under it, and no coroutine is woken under it.
 - **Order across two links has a limit.** The receiver holds 256 frames for the older link's tail. Past that
   it delivers them out of order, with a warning. The winner waits for the older link's last hand-over, so
   this takes an older link whose transport is 256 frames behind.
-- **A link opened after an eviction can deliver ahead of an older one.** Its nonce may be the larger, and then its
-  frames do not wait for the tail of a link that was in use before the eviction. The receiver cannot always tell:
-  the sender may be the only end that evicted. `NwReplacedLinkTest` pins one case as a known defect.
+- **An eviction that only the sender has made can reorder.** The sender loses link 1 and goes on over link 2. The
+  receiver has not noticed, still lives on link 1, and holds what is left of it until link 2 has drained. So the
+  newer frames come first. Nothing the receiver sees tells this from a sender that used link 2 first.
 - **A hello that arrives after another link's frames reorders, with no failure at all.** If the sender starts on
   link 2 and moves to link 1, and the receiver reads link 1 first, nothing has told it that link 2 exists.
+
+  Both of these were so before the queues. #4481 would end them, with a number on every data frame.
+- **Two links that drain across an eviction are put in order by nonce**, which may be wrong. It takes four links: one
+  still draining from before the eviction, the one that was lost, and two since.
 - **A silent pause can cut a retired link.** If nothing at all moves for `drainBound`, and the last thing heard
   ended a whole frame, a small frame still on its way is lost.
 - **A peer that does not collect `incoming` looks like one that has stopped reading**, because it has. After

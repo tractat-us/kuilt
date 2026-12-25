@@ -129,7 +129,7 @@ class DecoratorFlushTest {
 
     private suspend fun ply(answer: suspend () -> FlushOutcome): Seam = Flushing(answer).host(Pattern("flush"))
 
-    /** An in-memory fabric whose seams answer a flush with [answer]. */
+    /** An in-memory fabric whose seams answer a flush with [answer], and pass on what it throws. */
     private class Flushing(private val answer: suspend () -> FlushOutcome) : Loom {
         private val inner = InMemoryLoom()
 
@@ -137,6 +137,6 @@ class DecoratorFlushTest {
     }
 
     private class FlushingSeam(inner: Seam, private val answer: suspend () -> FlushOutcome) : Seam by inner {
-        override suspend fun flush(timeout: Duration): FlushOutcome = flushWithin(timeout) { answer() }
+        override suspend fun flush(timeout: Duration): FlushOutcome = answer()
     }
 }
