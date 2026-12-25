@@ -150,36 +150,41 @@ both, by giving up connected seats, which Decided 12 rules out.
 
 ## Where the code decides it
 
-Read at 69c17fd41a, in `SeamRoom.kt` unless named. The model has one predicate for "is this the basis
-shown", and the code has nine places that each work it out:
+Read after #4470, which gathered the comparisons into one pure function: `decideClaim`, in
+`SeatDecision.kt`. **No decision moved**, so `DelegatedSeat.tla` and `expected.txt` stand as they were
+checked at 69c17fd41a. The comments in the `.tla` file still use that commit's function names.
+`DelegatedSeatTableTest` holds what the host decided before the change and after it.
 
-| | Place | What it compares | Shape |
-|---|---|---|---|
-| 1 | `settlePersona` | the delegation still stands, under the lock | `judgement.stands(now)` |
-| 2 | `seatProvenJoiner`, the `Rejudge` arm | the policy's answer is still about this basis | `standing.basis != before` |
-| 3 | `decideUnderRevocation` | the pass's basis is the one shown | equal |
-| 4 | `vettedOtherwise` | a seat's basis is the one shown | not equal, with a persona clause |
-| 5 | `lostItsBasis`, in `releaseUnshown` and `settleRelease` | a seat's basis is the one shown | not equal, and only for a seat that names a person |
-| 6 | `returnPass`, the host's recorded pass | its basis is the one shown | equal |
-| 7 | `presentedPass` | each presented pass's basis is the one shown | equal |
-| 8 | `GrantTrust.verify` (`:kuilt-identity`) | the pass's basis is the one shown | only for a pass that names a person |
-| 9 | `pinFirst` | which seat decisions will seat the agent | a second table of the decisions, beside `settleSeat`'s |
+| | Place | What it asks |
+|---|---|---|
+| 1 | `settlePersona` | does the delegation still stand, under the lock? |
+| 2 | `decideClaim`, the policy's answer | was it about whom the agent shows now? |
+| 3 | `decideClaim`, the pass | was it given for whom the agent shows now? |
+| 4 | `SeatClaim.mayNotKeep` | was this seat given for anyone else? |
+| 5 | `SeatClaim.namesAnother` | the same, for a seat that names a person |
+| 6 | `returnPass` | which recorded pass is worth checking? |
+| 7 | `presentedPass` | which presented passes are? |
+| 8 | `GrantTrust.verify` (`:kuilt-identity`) | is a pass that names a person shown with that person's word? |
+| 9 | `decideClaim`, `SeatRuling.pinFirst` | must the person be pinned before this step? |
 
-Three more rely on one of those having run: `restoreSeat` and `supersedeSeat` keep the seat's own basis
-(they rest on 4), and `settleNewcomer` and `admitReturning` build the basis again from the standing.
+`SeamRoom` calls 1 after `decideClaim` and before it acts, all under one lock. A ruling on a delegation
+that has stopped holding is thrown away there, so that order matters.
 
-A seat is released in six places. Three know about delegations: `decideUnderRevocation` (the claimed
-id's seat), `settleRelease` (before or after the policy) and `releaseUnshown` (another id's, skipped
-for a spent window answer). Three do not: `settleSpentWindow`, `settleRestore` and
-`settleRestoreUnderNewId`. The two orders above are where the first kind meets the second.
+`admitMember` takes a `SeatRight`, which `decideClaim` gives out and nothing outside its package can make.
+A restore adds nobody and takes none: it is reached only from the `Restore` step.
+
+A seat is given up in four places. `SeatStep.Release` is the one that knows about delegations: the claimed
+id's seat, before or after the policy, or a partitioned one under another id, skipped for a spent window
+answer. `settleSpentWindow`, `settleRestore` and `settleRestoreUnderNewId` act on a window's answer. The
+two orders above are where the first kind meets the second.
 
 | Invariant | Enforced by |
 |---|---|
-| I1 | 2, and `settleNewcomer` seating only on an `Admit` |
+| I1 | 2, and `SeatStep.Admit` coming only from an `Admit` |
 | I2 | 4, then `restoreSeat`, `supersedeSeat`, `admitNewMember` |
 | I3 | 1 |
-| I4 | 4 and 5, in `settleRelease` |
-| I4b | 5, in `releaseUnshown` |
+| I4 | 4 and 5, in `decideClaim`'s release of the claimed id's seat |
+| I4b | 5, in `decideClaim`'s first rule |
 | I5 | 3, 6, 7, 8, and `issueGrant` signing the seat's basis |
 | I6 | 9, and `pinPerson` |
 | I7 | 9 |
