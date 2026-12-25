@@ -508,6 +508,62 @@ public abstract class PersonaKeyStoreConformanceSuite internal constructor() {
         )
     }
 
+    /**
+     * A forget of the whole device that cannot start throws a documented failure, whether or not the device
+     * ever made a key: [IllegalStateException] where the store reads and changes nothing, and that or
+     * [PersonaKeyStoreUnavailableException] where its keys cannot be reached. Never a platform's own type. A
+     * store that never kept anything may return instead, with nothing to erase. Forgetting again once the
+     * store is well erases the device key and its grants.
+     *
+     * Checks only what [PersonaKeyStoreFixture.refuseChanges] and [PersonaKeyStoreFixture.breakListing] can
+     * rig: nothing on a store where both answer `null`.
+     */
+    @Test
+    public fun aDeviceForgetThatCannotStartThrowsADocumentedFailure(): TestResult = runTest(timeout = TEST_WEDGE_BACKSTOP) {
+        val rigs = listOf<Pair<String, suspend PersonaKeyStoreFixture.() -> PersonaKeyStoreRepair?>>(
+            "no change taken" to { refuseChanges() },
+            "keys out of reach" to { breakListing() },
+        )
+        val checks = rigs.flatMap { (rigName, rig) ->
+            listOf(false, true).flatMap { hadKey -> deviceForgetChecks("$rigName, ${if (hadKey) "a device key" else "nothing"} made", hadKey, rig) }
+        }
+
+        assertAll(*checks.toTypedArray())
+    }
+
+    /** One arm of [aDeviceForgetThatCannotStartThrowsADocumentedFailure]; no checks where [rig] answers `null`. */
+    private suspend fun deviceForgetChecks(
+        arm: String,
+        hadKey: Boolean,
+        rig: suspend PersonaKeyStoreFixture.() -> PersonaKeyStoreRepair?,
+    ): List<() -> Unit> {
+        val fixture = newPersonaFixture()
+        val store = fixture.newStore()
+        val made = if (hadKey) store.deviceKey().id else null
+        if (made != null) store.keepGrant(Grant.issue(DeviceKey.generate(), made, GrantScope.Room("A"), T, T + HOUR))
+        // Read only where there is a grant: reading takes the store's lock, and a store never used has none yet.
+        val held = if (hadKey) store.grants().size else 0
+
+        val repair = fixture.rig() ?: return emptyList()
+        val failure = thrownBy { store.forget() }
+        repair.repair()
+        val again = thrownBy { fixture.reopen().forget() }
+        val left = fixture.reopen().grants()
+        val next = fixture.reopen().deviceKey().id
+
+        return listOf(
+            { assertEquals(if (hadKey) 1 else 0, held, "$arm: precondition: the grants held") },
+            {
+                val documented = failure is IllegalStateException || failure is PersonaKeyStoreUnavailableException ||
+                    (failure == null && !hadKey)
+                assertTrue(documented, "$arm: forget threw $failure")
+            },
+            { assertNull(again, "$arm: forgetting again does not throw") },
+            { assertEquals(emptyList(), left, "$arm: and erases the grants") },
+            { assertNotEquals(made, next, "$arm: and the device key") },
+        )
+    }
+
     /** [call] threw the store's failure, or threw nothing and [answered] what it should have. */
     private fun assertStoreFailureOr(failure: Throwable?, call: String, answered: () -> Boolean) {
         if (failure == null) {

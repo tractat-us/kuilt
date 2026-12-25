@@ -6,15 +6,15 @@ import kotlinx.coroutines.CompletableDeferred
 /**
  * The order of everything a seam writes on one link: its hello, then data, then its goodbye (#4369).
  *
- * A link has several writers: the loop that hears it open, the loop that reads it, and every caller of
- * `sendTo` and `broadcast`. The far end drops a link whose first frame is not a hello, and closes one after
- * its goodbye, so a frame written out of turn is lost. Each writer asks this class for its turn:
+ * Three coroutines take part: the loop that hears the link open, the loop that reads it, and the link's one writer,
+ * which writes everything on it (#4368). The far end drops a link whose first frame is not a hello, and closes one after
+ * its goodbye, so a frame written out of turn is lost. So each asks this class for its turn:
  *
  *  - **Whoever reaches the link first writes the hello.** [helloFirst] returns once the hello has been
  *    handed to the transport, whoever did it, and only then may the link be published. The wait is for that
  *    one write. It is never for the opened event, which a binding may drop.
- *  - **The last writer says goodbye.** A send is counted from [beginSend], in the critical section that
- *    chose this link, to the end of [send]. [retire] hands the goodbye to the caller when no send is in
+ *  - **The last send says goodbye.** A send is counted from [beginSend], in the critical section that
+ *    took its frame off the queue, to the end of [send]. [retire] hands the goodbye to the caller when no send is in
  *    flight, and to the last of them otherwise.
  *  - **Whoever said goodbye first closes the link**, on reading the other's, which has everything the other
  *    wrote ahead of it. An end that read the far end's goodbye before writing its own leaves the close to the
@@ -83,7 +83,7 @@ internal class NwLinkOrder {
     // ── data ──────────────────────────────────────────────────────────────────
 
     /**
-     * Count a send that has just chosen this link. Call it in the critical section that chose the link, so
+     * Count a send whose frame has just been taken off the queue. Call it in the critical section that took it, so
      * that nobody can retire the link in between, and follow it with exactly one [send].
      */
     fun beginSend() {
@@ -115,7 +115,7 @@ internal class NwLinkOrder {
     // ── the goodbye ───────────────────────────────────────────────────────────
 
     /**
-     * No send will choose this link again. `true` if none is in flight, so the caller must now write the
+     * No more frames will be queued on this link. `true` if none is in flight, so the caller must now write the
      * goodbye and then call [goodbyeWritten]; `false` if the last of them will.
      */
     fun retire(): Boolean =

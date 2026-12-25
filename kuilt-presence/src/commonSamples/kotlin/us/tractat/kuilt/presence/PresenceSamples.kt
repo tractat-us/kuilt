@@ -37,3 +37,13 @@ public suspend fun sampleLeasedPresence(
         presence.close()
     }
 }
+
+/** The player taps Leave: say goodbye, so the row goes at once, then stop. */
+public suspend fun sampleLeavingPresence(presence: LeasedPresence) {
+    try {
+        presence.leave()
+    } finally {
+        // `leave` throws if the link is already gone. Close either way.
+        presence.close()
+    }
+}

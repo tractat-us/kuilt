@@ -3,6 +3,11 @@ package us.tractat.kuilt.nw
 import com.sun.jna.Pointer
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.job
@@ -79,6 +84,77 @@ class BridgeNwApiTest {
             host.send(NwConnectionId("dead"), byteArrayOf(9))
         }
     }
+
+    @Test
+    fun aSendWaitsForTheCompletionTheDylibReports() = runTest {
+        val fake = FakeNwNativeLib().apply { holdSends = true }
+        val api = BridgeNwApi(fake, FakeNwNativeLib.HOST, StandardTestDispatcher(testScheduler))
+        val taken = async { outcomeOf { api.send(NwConnectionId("c"), byteArrayOf(1)) } }
+        val refused = async { outcomeOf { api.send(NwConnectionId("c"), byteArrayOf(2)) } }
+        testScheduler.runCurrent()
+        val endedBeforeTheReport = listOf(taken, refused).count { it.isCompleted }
+        val (first, second) = fake.heldSends
+
+        fake.completeSend(FakeNwNativeLib.HOST, first, 0)
+        testScheduler.runCurrent()
+        val secondStillWaits = refused.isActive
+        fake.completeSend(FakeNwNativeLib.HOST, second, -1)
+        fake.completeSend(FakeNwNativeLib.HOST, first, -1) // late and wrong: the first is already decided
+
+        assertAll(
+            { assertEquals(0, endedBeforeTheReport, "neither send may end before the dylib reports it") },
+            { assertTrue(secondStillWaits, "one send's report must not end another") },
+        )
+        assertEquals(listOf(null, "NwSendFailedException"), listOf(taken.await(), refused.await()))
+        assertEquals(0, api.sendsInFlightForTest())
+    }
+
+    @Test
+    fun aCancelledSendIsForgottenAndItsLateReportIsIgnored() = runTest {
+        val fake = FakeNwNativeLib().apply { holdSends = true }
+        val api = BridgeNwApi(fake, FakeNwNativeLib.HOST, StandardTestDispatcher(testScheduler))
+        val sending = launch { api.send(NwConnectionId("c"), byteArrayOf(1)) }
+        testScheduler.runCurrent()
+        val waiting = api.sendsInFlightForTest()
+
+        sending.cancelAndJoin()
+        val leftBehind = api.sendsInFlightForTest()
+        fake.completeSend(FakeNwNativeLib.HOST, fake.heldSends.single(), 0)
+
+        assertAll(
+            { assertEquals(1, waiting, "rig: a send was waiting") },
+            { assertEquals(0, leftBehind, "a cancelled send must leave nothing behind") },
+        )
+    }
+
+    @Test
+    fun closeFailsEverySendStillWaiting() = runTest {
+        val fake = FakeNwNativeLib().apply { holdSends = true }
+        val api = BridgeNwApi(fake, FakeNwNativeLib.HOST, StandardTestDispatcher(testScheduler))
+        val sending = List(3) { async { outcomeOf { api.send(NwConnectionId("c"), byteArrayOf(1)) } } }
+        testScheduler.runCurrent()
+        val waiting = api.sendsInFlightForTest()
+
+        api.close()
+
+        // The destroy ends every callback, so no report comes for these.
+        assertEquals(List(3) { "NwSendFailedException" }, sending.awaitAll())
+        assertAll(
+            { assertEquals(3, waiting, "rig: the sends were waiting") },
+            { assertEquals(1, fake.destroyCount, "a send that waits must not put the destroy off") },
+            { assertEquals(0, api.sendsInFlightForTest()) },
+        )
+    }
+
+    /** What [op] threw, or `null`. */
+    private suspend fun outcomeOf(op: suspend () -> Unit): String? =
+        try {
+            op()
+            null
+        } catch (failure: Exception) {
+            currentCoroutineContext().ensureActive()
+            failure::class.simpleName
+        }
 
     /** Every call here hops through `withContext`, which refuses a caller already cancelled (#4378). */
     @Test

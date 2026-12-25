@@ -1,5 +1,9 @@
 package us.tractat.kuilt.identity
 
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlin.coroutines.cancellation.CancellationException
+
 /**
  * Where a device keeps its own [DeviceKey], the [Grant]s that let it back into rooms, and its persona
  * keys.
@@ -178,6 +182,11 @@ public interface DeviceKeyStore : PersonaKeyStore {
      * reopened.
      *
      * @param keep the personas to keep, with their keys and passes; none by default.
+     * @throws IllegalStateException when something could not be erased: a directory that takes no change, a
+     *   lock that cannot be taken, a Keychain or a Keystore that refuses. It carries the platform's own
+     *   exception as the cause where there is one. Some of it may be gone already; forget again to finish.
+     * @throws PersonaKeyStoreUnavailableException when a persona key's lock cannot be taken, or the place the
+     *   persona keys are kept cannot be reached or listed. Forget again once it can.
      * @sample us.tractat.kuilt.identity.sampleForgetDevice
      */
     public suspend fun forget(keep: Set<KeptPersona> = emptySet())
@@ -340,4 +349,28 @@ private fun Grant.isPostDatedPast(fresh: Grant): Boolean {
     val allowance = GrantTrust.CLOCK_SKEW_ALLOWANCE_MILLIS
     val latestAccepted = if (fresh.issuedAt > Long.MAX_VALUE - allowance) Long.MAX_VALUE else fresh.issuedAt + allowance
     return issuedAt > latestAccepted
+}
+
+/**
+ * Runs [erase], a platform store's whole [DeviceKeyStore.forget] with the lock it takes, and reports any
+ * failure of the platform's own type, such as an `IOException`, as the [IllegalStateException] that call
+ * promises. The failures it already promises, and the caller's own cancellation, pass through.
+ */
+internal suspend fun forgettingDevice(erase: suspend () -> Unit) {
+    try {
+        erase()
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: IllegalStateException) {
+        throw e
+    } catch (e: PersonaKeyStoreUnavailableException) {
+        throw e
+    } catch (e: Exception) {
+        // A cancellation can interrupt the thread inside a file call, which then throws an IOException.
+        currentCoroutineContext().ensureActive()
+        throw IllegalStateException(
+            "kuilt-identity: this device could not be forgotten whole (${e::class.simpleName}); forget it again to finish",
+            e,
+        )
+    }
 }

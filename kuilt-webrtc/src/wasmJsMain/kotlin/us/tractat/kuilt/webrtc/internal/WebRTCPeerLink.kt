@@ -49,6 +49,7 @@ private val log = KotlinLogging.logger("us.tractat.kuilt.webrtc.internal.WebRTCP
  * @param dispatcher Dispatcher for the internal [CoroutineScope]. Production default is
  *   [Dispatchers.Default]; tests inject [kotlinx.coroutines.test.UnconfinedTestDispatcher].
  */
+// ALLOW-unsupportedFlush: the data channel is given the frame and is not asked when it has gone.
 internal class WebRTCPeerLink(
     override val selfId: PeerId,
     private val remoteId: PeerId,

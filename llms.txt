@@ -107,6 +107,7 @@ This file is generated from the repository by `.github/scripts/llms-txt.py` — 
 - [Multipath](https://raw.githubusercontent.com/tractat-us/kuilt/main/Writerside/topics/multipath.md)
 - [Composing a Seam](https://raw.githubusercontent.com/tractat-us/kuilt/main/Writerside/topics/composing-a-seam.md)
 - [Scaling to many peers](https://raw.githubusercontent.com/tractat-us/kuilt/main/Writerside/topics/partial-mesh.md)
+- [Who is here right now](https://raw.githubusercontent.com/tractat-us/kuilt/main/Writerside/topics/presence.md)
 
 ## Guide: Recognising Devices
 

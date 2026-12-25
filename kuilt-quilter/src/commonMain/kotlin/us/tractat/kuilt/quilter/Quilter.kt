@@ -9,7 +9,9 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onCompletion
@@ -651,6 +653,14 @@ public class Quilter<S : Quilted<S>>(
     private val fullStateSlots: MutableMap<PeerId, FullStateSlot> = mutableMapOf()
 
     /**
+     * The send slots of the messages of which only the newest matters (#4452): the
+     * [QuiltMessage.Delivered] broadcast, and the [QuiltMessage.Ack]s to each peer for each author.
+     * An entry means one coroutine is sending, and holds at most one message owed after it
+     * ([sendNewest]). Under [lock].
+     */
+    private val newestSlots: MutableMap<NewestKey, NewestSlot<S>> = mutableMapOf()
+
+    /**
      * When this replica last applied a local write, read from [clock] (#3617). It is what tells a
      * delta still crossing the link from one that was lost: [mayRequestFullStateFrom] skips a
      * digest only while our newest unacked write is younger than [QuilterConfig.antiEntropyInterval].
@@ -798,9 +808,9 @@ public class Quilter<S : Quilted<S>>(
             pendingResendJobs.clear()
             pendingFullStateJobs.values.forEach { it.cancel() }
             pendingFullStateJobs.clear()
-            // The whole-state senders are not touched here. They are children of [ownJob], which
-            // close cancels straight after this and outside the lock, and each one frees its own
-            // slot on the way out. Cancelling one here would run the seam's cancellation handler
+            // The senders in [fullStateSlots] and [newestSlots] are not touched here. They are
+            // children of [ownJob], which close cancels straight after this and outside the lock,
+            // and each one frees its own slot on the way out. Cancelling one here would run the seam's cancellation handler
             // for a parked send while this thread holds the lock (see [forgetFullStateSlot]).
         }
     }
@@ -1058,16 +1068,81 @@ public class Quilter<S : Quilted<S>>(
      * broadcast. Fired on local [apply] and on the anti-entropy tick — its own cadence,
      * separate from the delta/ack path. Skipped while the vector is empty (nothing yet
      * delivered, so no peer's matrix row gains information).
+     *
+     * A recipient keeps only the last row it was sent, so behind a seam that waits, one is in
+     * flight and one is owed, the newest ([sendNewest]). A broadcast waits for its slowest peer, so
+     * while one peer is stalled the others hear the newest row when that send ends, and not before.
+     * Until then they hold an older row of ours, as they do when a frame is lost.
      */
     private fun gossipDelivered() {
         val vector = truth.delivered
         if (vector.entries.isEmpty()) return
-        val msg = QuiltMessage.Delivered<S>(sender = replica, vector = vector)
-        val bytes = encode(msg)
-        launchAfterRelease {
-            runCatchingCancellable { seam.broadcast(bytes) }
-                .onFailure { logger.debug { "gossipDelivered broadcast failed: ${it.message}" } }
+        sendNewest(NewestKey.Delivered, QuiltMessage.Delivered(sender = replica, vector = vector)) { seam.broadcast(it) }
+    }
+
+    /**
+     * Sends [message], or leaves it owed in place of the one owed before it while an earlier send
+     * under [key] has not ended (#4452). So the seam holds one frame for each key, however many were
+     * asked for. For a message that makes the earlier ones under its key worthless. Under [lock].
+     *
+     * As with [fullStateSlots], a send that hangs holds the slot for as long as it hangs. An ack's is
+     * freed when its peer leaves ([forgetLink]).
+     */
+    private fun sendNewest(key: NewestKey, message: QuiltMessage<S>, send: suspend (ByteArray) -> Unit) {
+        val busy = newestSlots[key]
+        if (busy != null) {
+            busy.owed = message
+            return
         }
+        // Started after release, so the slot is in the map before its coroutine looks itself up.
+        lateinit var slot: NewestSlot<S>
+        slot = NewestSlot(launchAfterRelease { runNewestSlot(key, slot, send) }, owed = message)
+        newestSlots[key] = slot
+    }
+
+    /**
+     * The sender coroutine of one [NewestSlot]: sends what is owed until nothing is. Taking the owed
+     * message and freeing the slot are one locked section, so a message is either taken here or
+     * finds the key idle.
+     *
+     * A failed send is not repeated, but what is owed after it still goes. That includes a
+     * cancellation the seam throws of its own accord, such as a time limit inside it, which is why
+     * the guard asks whether *this* coroutine was cancelled.
+     */
+    private suspend fun runNewestSlot(key: NewestKey, slot: NewestSlot<S>, send: suspend (ByteArray) -> Unit) {
+        try {
+            while (true) {
+                val bytes = lock.section {
+                    if (newestSlots[key] !== slot) return
+                    val message = slot.owed
+                    if (message == null) {
+                        newestSlots.remove(key)
+                        return
+                    }
+                    slot.owed = null
+                    encode(message)
+                }
+                try {
+                    send(bytes)
+                } catch (failure: Throwable) {
+                    currentCoroutineContext().ensureActive()
+                    logger.debug { "$key send failed: ${failure.message}" }
+                }
+            }
+        } finally {
+            // For the paths that leave without deciding: a failed encode, a cancellation.
+            lock.section { if (newestSlots[key] === slot) newestSlots.remove(key) }
+        }
+    }
+
+    /**
+     * Frees the slots of the acks to [peer], and cancels their senders once [lock] is let go, for the
+     * reason [forgetFullStateSlot] gives. Under [lock].
+     */
+    private fun forgetAckSlots(peer: PeerId) {
+        val gone = newestSlots.filterKeys { it is NewestKey.Ack && it.to == peer }
+        newestSlots -= gone.keys
+        gone.values.forEach { slot -> lock.afterRelease { slot.job.cancel() } }
     }
 
     private fun touch(peer: PeerId): Unit = lock.section {
@@ -1685,13 +1760,16 @@ public class Quilter<S : Quilted<S>>(
         pendingResendJobs.remove(sender)?.cancel()
     }
 
+    /**
+     * Acks [originalSender]'s deltas through [seq] to [to]. An ack covers every lower one and
+     * [onAck] keeps the highest, so behind a peer that is not reading one waits and the highest
+     * since is owed ([sendNewest]). With none waiting, every call sends, a repeat too: the ack
+     * before it may have been lost. Under [lock].
+     */
     private fun sendAck(to: PeerId, originalSender: ReplicaId, seq: Long) {
-        val msg = QuiltMessage.Ack<S>(acker = replica, sender = originalSender, seq = seq)
-        val bytes = encode(msg)
-        launchAfterRelease {
-            runCatchingCancellable { seam.sendTo(to, bytes) }
-                .onFailure { logger.debug { "sendAck to $to failed: ${it.message}" } }
-        }
+        val key = NewestKey.Ack(to, originalSender)
+        val owed = (newestSlots[key]?.owed as? QuiltMessage.Ack)?.seq ?: 0L
+        sendNewest(key, QuiltMessage.Ack(acker = replica, sender = originalSender, seq = maxOf(owed, seq))) { seam.sendTo(to, it) }
     }
 
     /**
@@ -2045,13 +2123,13 @@ public class Quilter<S : Quilted<S>>(
     }
 
     /**
-     * Drops what this replica holds against [peer]'s current link: its whole-state send slot, the
+     * Drops what this replica holds against [peer]'s current link: its whole-state and ack send slots, the
      * request in flight to it, its skip count, and whether it has sent a digest on this link.
      * Called when [peer] leaves [Seam.peers] and when it is evicted. A frame lost with the old link
      * must not leave either bound shut. Under [lock].
      *
-     * The orphaned whole-state sender, if any, is cancelled once the lock is let go
-     * ([forgetFullStateSlot]).
+     * The orphaned senders, if any, are cancelled once the lock is let go ([forgetFullStateSlot],
+     * [forgetAckSlots]).
      */
     private fun forgetLink(peer: PeerId) {
         if (outstandingRequest?.peer == peer) clearOutstandingRequest()
@@ -2059,6 +2137,7 @@ public class Quilter<S : Quilted<S>>(
         dominatedSince.remove(peer)
         digestSeenThisLink.remove(peer)
         forgetFullStateSlot(peer)
+        forgetAckSlots(peer)
     }
 
     /**
@@ -2267,6 +2346,21 @@ internal class PendingDelta<S>(val delta: S, val encodedBytes: Int)
 private class FullStateSlot(val job: Job, var plainOwed: Boolean) {
     var dirty: Boolean = false
 }
+
+/** What a [Quilter] sends only the newest of: two messages under equal keys replace each other. */
+private sealed interface NewestKey {
+    data object Delivered : NewestKey
+
+    /** Acks to [to] of the deltas [author] wrote, which another peer may have passed on. */
+    data class Ack(val to: PeerId, val author: ReplicaId) : NewestKey
+}
+
+/**
+ * One [NewestKey]'s send slot in [Quilter]: present while [job] is sending. [owed] is the message to
+ * send next, or `null` when nothing was asked for since the last was taken. Mutated only under the
+ * owning [Quilter]'s lock.
+ */
+private class NewestSlot<S>(val job: Job, var owed: QuiltMessage<S>?)
 
 /**
  * A [Quilter]'s truth: its state and the views derived from it, which it publishes as one [View]

@@ -14,6 +14,7 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.launch
 import us.tractat.kuilt.core.CloseReason
+import us.tractat.kuilt.core.FlushOutcome
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.SeamState
@@ -370,6 +371,8 @@ internal class PerPeerSeam(
         peer: PeerId,
         payload: ByteArray,
     ): Unit = delegate.sendTo(peer, payload)
+
+    override suspend fun flush(timeout: Duration): FlushOutcome = delegate.flush(timeout)
 
     override suspend fun close(reason: CloseReason) = Unit
 }

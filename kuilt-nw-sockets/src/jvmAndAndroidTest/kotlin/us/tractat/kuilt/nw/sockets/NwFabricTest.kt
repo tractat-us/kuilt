@@ -34,7 +34,7 @@ class NwFabricTest {
 
     private fun loom(name: String, weaveReturns: NwWeaveReturn = NwWeaveReturn.OnFirstPeer): NwLoom = loomOver(
         network, SERVICE_TYPE, ROOM_KEY, PeerId(name), DeliveryPolicy.Reliable, weaveTimeout = 30.seconds, NwLoom.DEFAULT_WOVEN_PATH_GRACE, weaveReturns,
-        InetAddress.getLoopbackAddress(),
+        NwLoom.DEFAULT_MAX_QUEUED_BYTES, NwLoom.DEFAULT_STALL_BOUND, NwLoom.DEFAULT_REPLACEMENT_BOUND, InetAddress.getLoopbackAddress(),
     )
 
     @Test

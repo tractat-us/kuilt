@@ -133,7 +133,8 @@ private class OpenPolicy(terms: GrantTerms) : AdmissionPolicy {
  *   The host remembers a person only once it has admitted them or an agent of theirs. While this policy
  *   decides about an agent, a revocation list the person's own device shows this room is kept, even when
  *   that device is refused, and counts before the agent is seated (#4458): the policy is then asked again.
- *   A revocation the host hears at any other time before it holds the person is lost. An app that calls
+ *   So does the person's retirement, or the revocation of one of their devices, whoever shows it (#4489).
+ *   What the host hears at any other time before it holds the person is lost. An app that calls
  *   [PersonaCache.hear][us.tractat.kuilt.identity.PersonaCache.hear] itself must act on `NotCached`.
  *
  * **No device id is always `null`, never `""`.** The proof signs a missing device id as the empty

@@ -75,11 +75,12 @@ class NwNativeLibTest {
             lib.nw_set_bytes_received_callback(handle, NwNativeLib.BytesReceivedCallback { _, _, _ -> })
             lib.nw_set_connection_closed_callback(handle, NwNativeLib.ConnectionClosedCallback { _, _ -> })
             lib.nw_set_connection_viability_callback(handle, NwNativeLib.ViabilityCallback { _, _ -> })
+            lib.nw_set_send_completed_callback(handle, NwNativeLib.SendCompletedCallback { _, _ -> })
 
             assertEquals(0, lib.nw_start_browsing(handle, "_kuiltnwsmoke._tcp"), "nw_start_browsing")
             assertEquals(0, lib.nw_stop_browsing(handle), "nw_stop_browsing")
 
-            // The reviewer's empty-payload nw_send concern, resolved empirically on the real dylib:
+            // The reviewer's empty-payload send concern, resolved empirically on the real dylib:
             // JNA marshals byte[0] to a NON-null pointer, so the K/N `data == null` guard is not hit
             // and the empty send does not crash.
             //
@@ -87,11 +88,11 @@ class NwNativeLibTest {
             // fix crosses the ABI. `RealNwApi.send` used to treat an unknown connection as a best-effort
             // no-op (log at debug, return), so the dylib reported success for a frame that went nowhere —
             // this assertion pinned that silence in the one place a consumer could still have seen it.
-            // The unknown id now throws, `nw_send`'s runCatchingCancellable maps the throw to -1, and
+            // The unknown id now throws, `nw_send_async`'s runCatchingCancellable maps the throw to -1, and
             // `BridgeNwApi.send` raises NwSendFailedException — so the JVM bridge gets the same eviction
             // signal as appleMain. -1 here is therefore the SUCCESS condition, and it is a real
             // measurement: it comes back through the bundled dylib, not a fake.
-            assertEquals(-1, lib.nw_send(handle, "no-such-conn", ByteArray(0), 0), "empty nw_send to unknown conn")
+            assertEquals(-1, lib.nw_send_async(handle, "no-such-conn", ByteArray(0), 0, 1), "empty send to unknown conn")
         } finally {
             lib.nw_runtime_destroy(handle)
         }

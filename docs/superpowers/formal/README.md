@@ -32,9 +32,11 @@ signing recovery statements, in
 [`delegated-seat/`](delegated-seat/README.md) is a TLA+ model of the seat a room holds for somebody's
 agent, and every way the agent can come back to it (#4261).
 
-Three models here are not about personas, and all are TLA+. [`publish/`](publish/README.md) is how a
+Four models here are not about personas, and all are TLA+. [`publish/`](publish/README.md) is how a
 replicator publishes its state to collectors without holding a lock (#4128).
 [`nw-link-order/`](nw-link-order/README.md) is the order of what `NwSeam` writes on one link (#4369).
+[`nw-link-loss/`](nw-link-loss/README.md) is what `NwSeam` does when a link fails: redial, eviction, the
+queue hand-over and the order of frames across links (#4368).
 [`election/`](election/README.md) is how a lobby elects a host and hands over to its room (#4335).
 
 ## Running it
@@ -367,8 +369,10 @@ Known gaps:
   unsigned too: a path that rewrites the person's frames can strip it or swap in an older signed one,
   so the host misses the newest revocations from that join. It loses none it already heard.
   A list heard before the host holds the person is kept only while the host decides about an agent of
-  theirs in that room, and only from the person's own device (#4458). Heard earlier, carried by someone
-  else, or handed to `PersonaCache.hear` by an app that ignores `NotCached`, it is lost.
+  theirs in that room, and only from the person's own device (#4458). The person's retirement, or the
+  revocation of a device of theirs, is kept for as long, whoever shows it (#4489). Heard earlier, either is
+  lost, and so is a list carried by someone else, or one handed to `PersonaCache.hear` by an app that
+  ignores `NotCached`.
 - The rule that a pass given on a delegation is good only beside a matching one (`Grant.basis`, #4261)
   is not modelled, since passes are opaque here. `RoomDelegationTest` covers it.
 - An endorsement by a stolen trusted device is the graph rules' problem, and out of scope here.

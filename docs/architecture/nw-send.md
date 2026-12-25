@@ -1,0 +1,260 @@
+# Sending over `:kuilt-nw`: a peer that stops reading
+
+A room of phones keeps talking while one of them goes quiet. A phone that walks out of range, or whose
+app iOS has suspended, still has its connection open, but it has stopped reading. The others carry on
+without it, and after ten seconds the room sees that it is gone. This page says how a seam over
+`:kuilt-nw` sends, and what it does about a peer like that (#4368).
+
+`:kuilt-nw` is the seam (`NwSeam`). It sits on one of three bindings: `SocketNwApi` in `:kuilt-nw-sockets`
+(the JVM and Android), `RealNwApi` (Apple's Network.framework), and `BridgeNwApi`, which is the JVM's
+`appleNwLoom` on a Mac, calling `RealNwApi` inside `libkuilt.dylib` over JNA.
+
+## Invariants
+
+1. **Everything a seam writes on one link goes out as hello, then data, then goodbye** (#4369). Enforcer:
+   a type, `NwLinkOrder`, through which every write passes, and `NwLinkOrderLincheckTest`.
+2. **`NwApi.send` throws for a connection it knows to be closed** (#2455). Enforcer: tests,
+   `NwSendFailurePathTest` on Apple and `SocketNwApiTest` on the JVM.
+3. **`NwApi.send` returns once the transport has taken the bytes, and not before.** Enforcer: tests,
+   `NwSendWaitsForTheTransportTest` on Apple, `BridgeNwApiStalledSendRealDylibTest` on the bridge.
+4. **Only a link's writer calls `NwApi.send` on it, one call at a time.** Enforcer: review. `handOver` is
+   `NwSeam`'s one call site.
+5. **A peer that stops reading holds up a broadcast for at most `stallBound` of working path, and is then let
+   go.** Outages come on top, each no longer than `wovenPathGrace`, and nothing limits how many. Enforcer: tests,
+   `NwStalledPeerTest` and `NwReplacedLinkTest` on virtual time, `StalledReaderBroadcastTest` over real sockets.
+6. **A peer that keeps taking bytes is never let go for being slow.** Enforcer: `NwStalledPeerTest`.
+7. **A frame that has been queued reaches the transport once, in the order it was queued, while its peer has a
+   link.** The dedup may replace that link any number of times. Enforcer: `NwStalledPeerTest`, and
+   `NwOutboxConcurrencyTest` on real threads. The exceptions are under *What it does not promise*.
+
+## Current design
+
+**Each link has a queue and one writer.** `broadcast` and `sendTo` put the frame on the queue of each peer
+they send to (`NwOutbox`), and return. The link's writer is a coroutine that takes frames off in order and
+hands them to `NwApi.send`. So "accepted by the local transport", in `Seam`'s contract, means "in this
+seam's queue for that peer".
+
+**A sender waits for room, and only while the link is moving.** The queue holds `maxQueuedBytes`, 4 MiB by
+default. A sender whose frame does not fit waits, in turn. That is what paces a fast sender to a slow but
+healthy peer. A broadcast offers its frame to every queue before it waits for any, so the peers with room
+have it at once. A caller that gives up leaves its frame either queued or never sent.
+
+**A link that takes nothing for `stallBound` is let go.** That is 10 s by default. The writer hands over at
+most 64 KiB at a time, so even one large frame shows progress as it goes. What is timed is one hand-over.
+The depth of the queue is never judged. A link is kept if it takes 64 KiB in each `stallBound`, about
+6.5 KB/s. Letting go is `api.disconnect` first and the eviction second. Cancelling the write alone would leave
+its bytes in Network.framework, and the socket open.
+
+**A peer dropped for a stall is refused for a while.** `NwLoom` redials after 250 ms, and a peer that is not
+reading still says hello, so without this `peers` would flap for ever. While the peer is refused, any link
+that resolves to it is disconnected. The first refusal lasts `stallBound`, and each repeat doubles it, up to
+2 minutes. A peer that then goes 2 minutes without a stall starts again from the beginning. Nothing on the
+wire says any of this.
+
+**When the dedup replaces a link, its queue goes to the front of the winner's.** The senders waiting for room
+move with it. One frame stays: the one the writer has started on. Part of it may be out already, and a
+goodbye in the middle of a frame would be read as the frame's own bytes. So the old link finishes that
+frame, all of it and not only the 64 KiB in flight, and then says goodbye. Until then the winner writes nothing, because
+its frames come later in the order. It is waiting and not stalled, so its stall timer does not run. The wait
+ends however the old link does: with the frame out, a stall, a disconnect or a closed seam.
+
+**That wait has a limit of its own, `replacementBound`, 30 s by default.** Taking one piece just inside each
+`stallBound` is enough to avoid a stall, and a 16 MiB frame has 257 pieces. So when the 30 s are up, the old link is
+disconnected, and the winner sends the frame again from its start.
+
+- **It is one total, and progress does not extend it.** It runs from the moment the old link is replaced. If the
+  winner is itself replaced while it waits, the frame it waits for is the same one, and the clock runs on.
+- **A winner that has begun a frame of its own, and is then replaced, gets 30 s too.** So a waiting sender may be
+  held once for each link that was replaced partway through a frame, and each time only after a newer link had
+  its turn. One budget for them all was rejected. Once spent, it would cut a link that had only just begun a
+  frame, and lose finished frames ahead of it (see *What it does not promise*).
+- **The last piece is not begun in the final `stallBound` of the wait.** A last piece may have arrived once it is
+  handed over, so it can be neither sent again nor cut off. Begun any later, it could outlast the 30 s. The link is
+  cut off instead, so a cut-off can come from 20 s on. With `replacementBound` no longer than `stallBound`,
+  that is at once, and a last piece already out may take up to `stallBound`.
+- **It is not a stall.** The peer is on another link, so it is not refused, and its next back-off is no longer. The
+  winner's own stall timer starts with its first write.
+
+**If the old link dies partway through that frame, the winner sends the frame again, first.** The far end
+threw its part away with the link. The exception is a frame whose last piece had been handed over. The far
+end may have all of it, so it is not sent again.
+
+**A path that is out is not a stall.** While a link is `PathLost` its stall clock stands still, and
+`wovenPathGrace` decides how long to wait. When the path comes back, the clock goes on from where it was. The grace
+starts again with each outage, so if the clock did too, a path that goes in and out would keep a dead link for ever.
+
+If the path was out for part of the time, the peer is let go and may come back at once, the first time. It is
+remembered as a stall all the same, so if it happens again within 2 minutes the peer is refused, as for any stall.
+Without that, a peer that never reads would come and go for ever on a path that keeps dropping. Only a stall counts:
+a link that is replaced, or lost to an outage, does not. An outage is often noticed late, and a transport takes a while to get going again after one, so
+the peer may be healthy. The cost is that a healthy link can be let go soon after an outage, with what it had queued,
+if it had been stuck for most of a `stallBound` before the outage was noticed.
+
+**A retired link is kept until its writer is done, and then for 2 s (`drainBound`).** That is the wait for the far
+end's goodbye. If the far end is partway through a frame when the 2 s are up, the link is kept for that one frame,
+for as long as it moves within `stallBound`, and then for 2 s more. Whole frames that go on arriving do not extend
+it: an end that has retired a link begins no frame on it, so they say that the far end still lives on this link and
+has not heard. Closing the link is what tells it.
+
+**The receiver puts links in the order the sender used them.** Frames on the live link wait for the tail of every
+link that is draining, whatever its nonce. After an eviction the next link may have any nonce, so the nonce would
+not do here. Among the draining links it does: dedup keeps the smaller nonce, so a peer moves only to a link with a
+smaller one, and frames wait for the tail of every link with a larger one. A live link that is replaced goes on
+waiting for the links it was waiting for. A live link that is lost keeps its place too: it, and every link before
+it, comes ahead of the links after it. Two orders are still wrong (see *What it does not promise*).
+
+**A link opened before we last evicted the peer is refused.** The far end may have retired it before that, and may
+still hold older frames until its tail comes. Anything new we sent on it would be delivered ahead of them. That
+includes a link the seam has not heard of yet but the binding has (#4492): a peer that has gone would otherwise come
+back for a moment, when the hello it sent earlier is read. A refused link settles no endpoint, and the far end sees
+it close, so the loom dials again (`NwRefusedLinkRedialTest`). Once a link has said whose it is, or has gone, nothing
+is kept of it here. The seam remembers the last 1024 peers it lost, and `NwLossRecord` says what forgetting one costs.
+
+**Everything is under one lock.** Each queue is guarded by the lock that says which link a peer is on. So
+choosing a link and queueing on it are one step, and so are replacing a link and moving its queue. Nothing
+suspends under it, and no coroutine is woken under it.
+
+**The three settings** are parameters of `NwLoom` and of every factory: `maxQueuedBytes`, `stallBound` and
+`replacementBound`. Their defaults are starting values to tune, and were not derived from a measurement.
+
+### What follows
+
+- **Memory.** Each peer's queue holds at most `maxQueuedBytes`, or one larger frame alone, up to
+  `maxPayloadBytes` (16 MiB). On top come the frames of senders that are waiting, which are theirs, and the
+  kernel's buffers, which were under 1 MiB in every measurement below. A broadcast's frame is one array
+  shared by every queue.
+- **A frame larger than `maxQueuedBytes`** goes onto an empty queue only. Later senders do not overtake it.
+- **`flush` waits, and still answers `Unsupported`.** It returns once each writer has passed what was queued
+  before the call. The transport has those bytes then, but `NwApi` does not say whether a disconnect throws
+  them away. So `flush` never says `Drained`.
+- **A close throws the queues away.** Before the queues, a `sendTo` that returned had reached the transport.
+  Now it may not have, so call `flush` before `close`. `SeamRoom` does that for its own leave message.
+
+### What it does not promise
+
+- **A frame can be lost with its link.** That goes for whatever is queued when the peer's last link goes.
+- **One frame can go missing while its peer stays in `peers`.** Its last piece had been handed to a link that was
+  then replaced, and that link went before the transport said it had taken the piece. The frame may have arrived, so
+  it is not sent again. `sendTo` has returned and later frames arrive. A frame of 64 KiB or less is one piece, so
+  that can be any small frame in flight at that moment. The seam logs a warning, `nw.seam.frame-dropped`, with the
+  peer, the link and the size, and does nothing else: a replicated structure catches up, and closing the live link
+  would lose more. It logs the same if the link that would have sent the frame again has gone too. #4481 would end it.
+- **Goodbyes that cross can lose the last few frames** on the replaced link, as before (#4369). Both ends
+  close, and a close can arrive ahead of the bytes before it. `NwSeam.endDrain` has the argument.
+- **A disconnect loses the last of what the transport had taken.** Over Apple's loopback, cancelling a link
+  lost the last 48 to 64 KiB of what `send` had already returned for, in three runs of three. A stall, a cut-off
+  link and a seam that closes all lose their tail this way. A cut-off link has had at least two 64 KiB pieces of
+  its unfinished frame taken since it was replaced, so its tail is that frame, and the frame is sent again. On a
+  transport that keeps more than that, a finished frame just ahead of it could be lost.
+- **Cutting off an old link also ends the other direction on it.** The far end may have been finishing a frame of
+  its own there. It sends that again on the new link, by the same rule, but its tail is exposed as above.
+- **Order across two links has a limit.** The receiver holds 256 frames for the older link's tail. Past that
+  it delivers them out of order, with a warning. The winner waits for the older link's last hand-over, so
+  this takes an older link whose transport is 256 frames behind.
+- **An eviction that only the sender has made can reorder.** The sender loses link 1 and goes on over link 2. The
+  receiver has not noticed, still lives on link 1, and holds what is left of it until link 2 has drained. So the
+  newer frames come first. Nothing the receiver sees tells this from a sender that used link 2 first.
+- **A hello that arrives after another link's frames reorders, with no failure at all.** If the sender starts on
+  link 2 and moves to link 1, and the receiver reads link 1 first, nothing has told it that link 2 exists.
+
+  Both of these were so before the queues. #4481 would end them, with a number on every data frame.
+- **A silent pause can cut a retired link.** If nothing at all moves for `drainBound`, and the last thing heard
+  ended a whole frame, a small frame still on its way is lost.
+- **A peer that does not collect `incoming` looks like one that has stopped reading**, because it has. After
+  10 s with full buffers it is dropped.
+- **A stalled peer does not see itself refused.** Its own seam publishes us at each redial and drops us
+  again. A peer that reads its socket again hears the close. One that never does hears nothing.
+- **A peer that restarts may be refused at first**, for up to the back-off, if its old link stalled here.
+- **A stalled hello holds up one of the seam's loops** for up to `stallBound` of working path. Its first bytes fit the
+  transport's buffers in every case measured.
+
+### What it did before, measured (#4368)
+
+This is why the queues exist. Three looms on loopback on a Mac, before any of the above. A broadcasts, B reads, and C never collects `incoming`, so C's binding
+stops reading its socket. The evidence and the probes are in the comments on #4368.
+
+| Case | What happens |
+|---|---|
+| Socket binding, 16 KiB frames | A's 560th broadcast never returns. Before that, about 8.7 MiB reached C: 512 frames in C's seam (`Spool` plus `deliveryStage`, 256 each), the rest in the two kernels' buffers. |
+| Socket binding, 1 KiB frames | A hangs after 1 033 KiB. C's seam buffers count frames, not bytes, so small frames hang it sooner. |
+| B's share | If C comes before B in A's registry, B gets nothing more. If C comes after B, B gets one frame for each of A's calls. The order is set by dedup and changes from run to run. |
+| How long | For ever. 28 s on, C was still in `peers`, the seam was still `Woven` and the connection was still `Viable`. |
+| A caller that sets a time limit | 300 broadcasts of 64 KiB, each with a 20 ms limit, left 300 more coroutines in A's binding and 18 to 20 MiB more heap. Every cancelled frame was still delivered to C once C read again. B never received the 300 cancelled frames when C came first. |
+| `RealNwApi` toward a stalled reader | 512 MiB sent in 180 ms, with no error and no close. Process memory grew by 493 MiB, and all 512 MiB arrived once the reader resumed. Nothing limits it. |
+| `nw_connection_send` whose completion is awaited | Stops after 832 KiB, the same depth as a socket write. The completion comes as soon as the reader resumes. |
+| Suspended iPhone (not run) | Apple's TN2277 says that a suspended app's socket stays open until the system "may choose to reclaim" it, and gives no time. Until then, to its peers it is the stalled reader above. |
+
+## Future
+
+### #4402: the other fabrics
+
+`MeshConformanceSuite.aMemberThatStopsReading` asks every mesh for what this page rules for `NwSeam`: a
+member that stops reading does not keep the others from hearing, and is let go. A harness whose fabric falls
+short says in which way, and the test checks that claim. What was measured on 2026-12-25:
+
+| Mesh | Others go on hearing | The member is let go |
+|---|---|---|
+| `NwSeam`, on the fake binding and on sockets | yes | yes |
+| `MeshSeam` in memory and over TCP | **no** | **no** |
+| `MeshSeam` over WebSocket, on `KtorConnectionSource` | yes | yes, by the server's ping |
+| `MeshSeam` over WebSocket, with no ping and no write timeout | yes | **no** |
+| `GossipSeam` over an in-memory `peerMesh` | yes | **no** |
+| `InMemoryLoom`, `CompositeLoom` over it | **no** | **no** |
+
+- **`MeshSeam` sends to one link after another**, and nothing limits how long a send waits.
+- **Over WebSocket a send never waits.** Ktor's outgoing queue has no limit by default, so the frames for a
+  stalled peer pile up in memory until something ends its session. That is a Netty server's write timeout
+  after 10 s, or on any engine `KtorConnectionSource`'s ping after two periods, 30 s by default. A dialler
+  pings only if its app sets `pingInterval`. A stall timer on `Connection.send` would never fire there.
+- **Over TCP a waiting send blocks its thread.** Cancelling it does not free it; closing the socket does.
+- **`GossipSeam` has a queue for each neighbour**, but its `peers` is the roster of the seam under it.
+
+`:kuilt-nearby` and `:kuilt-webrtc` have no mesh harness, since each session joins two peers. How `MeshSeam`
+should meet the rule is not decided.
+
+## Settled — don't reopen
+
+Ruled on 2026-12-24 (#4368):
+
+- **Pacing: a sender waits for room while the link moves, and a link with no progress for `stallBound` is
+  closed.** Rejected:
+  - **Never wait, and close a full link.** The sender would never be paced. A fast sender would close healthy
+    links: 16 KiB broadcasts at 1 000 a second fill 4 MiB in about 0.4 s toward a reader taking 5 MB/s. Every
+    app would have to pace itself against a limit it cannot see.
+  - **Keep sending to one peer after another, and add only the stall timer.** Every stall would still hold up
+    each peer after it in the registry, and which peers those are changes from run to run. A caller's time
+    limit would still leave frames in the binding.
+- **`maxQueuedBytes` is 4 MiB and `stallBound` is 10 s, as values to tune.** `stallBound` is its own setting.
+  Rejected: sharing the `PathLost` grace, which answers a different question.
+- **A stalled peer is refused for a back-off, with no wire change.** Rejected: publishing a peer only once it has
+  answered our hello, which costs a `ProtocolVersion` and a round trip in every formation. Also rejected:
+  letting `peers` flap.
+- **`send` waits until the transport has taken the bytes**, on every binding, and the bridge waits on a
+  callback. Rejected: blocking one of the bridge's threads for each stalled link.
+- **A replaced link may hold back its winner for 30 s in all, and is then disconnected.** The winner sends the
+  unfinished frame again, whole. Rejected: no limit, under which a 16 MiB frame could hold the winner for about 43
+  minutes.
+- **A replaced link's queue moves to the winner.** Raft and `Room` frames share it, and no CRDT snapshot can
+  recover them. Rejected: keeping every queue within the receiver's 256-frame hold.
+
+Also rejected:
+
+- **Send to every peer at once and wait for all of them.** B gets its frame, but `broadcast` still never
+  returns, so a caller's time limit piles frames up as before.
+- **Send to every peer at once and do not wait, with no limit.** Nothing would limit memory, which is
+  `RealNwApi`'s failure moved into the seam.
+- **Fix it in each binding.** There are three, each would need its own queue, limit and timer, and
+  `RealNwApi` runs on a GCD queue with no injectable clock, so its timer could not run on virtual time.
+  The seam already owns the `PathLost` timer for that reason.
+- **A queue that waits when full, with no stall timer.** That is `LinkSeam`'s outbox. It limits memory, but
+  once a stalled peer's queue is full the broadcast is held for ever, as today.
+- **Throw from `sendTo` on a full queue and keep the link open.** For `broadcast` this leaves either a silent
+  gap in that peer's stream, which #4368 rules out, or a throw from a call whose contract is best effort for
+  timer-driven loops.
+- **Leave stalls to the session's heartbeats.** They detect a peer that has stopped *sending*, not one that
+  has stopped reading. They also exist only for apps that run a `Room`. The seam would still hold the
+  broadcast up, and still buffer, until the room acted.
+
+## Open
+
+Nothing.

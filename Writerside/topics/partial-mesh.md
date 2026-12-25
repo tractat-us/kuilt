@@ -69,6 +69,11 @@ background safety net (Quilter's anti-entropy reconcile) still guarantees **ever
 converges, even peers outside the neighbour set — so the neighbour network only has
 to be *usually* connected, not perfectly so.
 
+## Listing who is here
+
+To show who is in a lobby, use [`LeasedPresence`](presence.md) rather than a `Quilter`.
+A `Quilter` keeps everything it was ever told, so people who left stay listed.
+
 ## The two views
 
 A `GossipSeam` exposes two views of the room, and they answer different questions:

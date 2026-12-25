@@ -103,6 +103,11 @@ private val logger = KotlinLogging.logger("us.tractat.kuilt.identity.AndroidKeys
  * stays in the Keystore until its handle or the whole device is forgotten: [forget] deletes every persona
  * key alias not kept, whatever the files say. Such a key names no persona and is never used.
  *
+ * **A forget of the whole device does not trust a short list (#4479).** The Keystore answers a listing it
+ * fails with an empty list and no error. So [forget] makes a throwaway key first, and throws
+ * [IllegalStateException] when the list does not name it, with the device key still there: forget again to
+ * finish.
+ *
  * [personaKey] reads a key back with a self-test of both halves: the signing key signs for the name
  * its certificate gives, as the device key does, and the sealing key agrees the same secret with a
  * fresh key in the Keystore as its certificate's public half does in software. A key that fails
@@ -207,15 +212,17 @@ internal class AndroidKeystoreDeviceKeyStore(
      * Which passes name the device key is read from the Keystore afresh: a key that fails its read-back,
      * or that the Keystore cannot load, keeps no pass.
      */
-    override suspend fun forget(keep: Set<KeptPersona>): Unit = exclusively {
-        val kept = if (keep.isEmpty()) StoredGrants.EMPTY else readGrants().keptThrough(keep, erasedKey())
-        if (kept.isEmpty) store.delete(GRANTS) else store.write(GRANTS, kept.encode())
-        File(directory, GRANTS_TEMP_FILE).let { temp -> check(!temp.exists() || temp.delete()) { "kuilt-identity: could not delete $temp" } }
-        personaKeys.forgetEveryPersonaKey(keep.flatMap { it.handles }.toSet())
-        store.delete(FAILING_SINCE)
-        store.delete(LEGACY_KEY_MADE)
-        backend.delete(alias)
-        key = null
+    override suspend fun forget(keep: Set<KeptPersona>): Unit = forgettingDevice {
+        exclusively {
+            val kept = if (keep.isEmpty()) StoredGrants.EMPTY else readGrants().keptThrough(keep, erasedKey())
+            if (kept.isEmpty) store.delete(GRANTS) else store.write(GRANTS, kept.encode())
+            File(directory, GRANTS_TEMP_FILE).let { temp -> check(!temp.exists() || temp.delete()) { "kuilt-identity: could not delete $temp" } }
+            personaKeys.forgetEveryPersonaKey(keep.flatMap { it.handles }.toSet())
+            store.delete(FAILING_SINCE)
+            store.delete(LEGACY_KEY_MADE)
+            backend.delete(alias)
+            key = null
+        }
     }
 
     override suspend fun keepGrant(grant: Grant): Unit = keep(grant, fresh = false)

@@ -37,6 +37,7 @@ import us.tractat.kuilt.identity.PersonaWrite
 import us.tractat.kuilt.identity.RequestOrigin
 import us.tractat.kuilt.identity.Retirement
 import us.tractat.kuilt.identity.RevocationList
+import us.tractat.kuilt.identity.RevocationOutcome
 import us.tractat.kuilt.identity.StoredPersona
 import us.tractat.kuilt.identity.proofFor
 import us.tractat.kuilt.identity.retire
@@ -858,6 +859,121 @@ class RoomDelegationTest {
         h.w.host.room.leave()
     }
 
+    /** Ada's device shows her retirement, and is refused, while the policy decides about her agent (#4489). */
+    @Test
+    fun aRetirementHeardWhileThePolicyDecidesCounts() = runTest {
+        val h = asking()
+        val retirement = h.w.retirement()
+        h.w.host.knock(ada, h.w.person, nonce = 2, own = h.w.person.statements() + retirement.wire)
+        assertEquals(1, h.w.host.rejectsTo(ada).size, "rig: a retired persona is refused")
+        h.answer(this)
+        h.assertSeatedAsItself()
+        h.w.host.room.leave()
+    }
+
+    /**
+     * Ada's laptop signed the delegation. Her phone shows that it revoked the laptop, and is refused, while
+     * the policy decides about her agent (#4489). The control shows the phone's statements from before.
+     */
+    @Test
+    fun aRevocationOfTheSigningDeviceHeardWhileThePolicyDecidesCounts() = runTest {
+        suspend fun TestScope.seated(revoked: Boolean): Asking {
+            lateinit var laptop: Holder
+            val h = asking(signedBy = { laptop().also { laptop = it } })
+            val before = h.w.person.graphWires()
+            assertIs<RevocationOutcome.Revoked>(h.w.person.store.revoke(h.w.person.id, h.w.person.key, laptop.key.id))
+            h.w.host.knock(ada, h.w.person, nonce = 2, own = if (revoked) h.w.person.graphWires() else before)
+            assertEquals(1, h.w.host.rejectsTo(ada).size, "rig: the phone was refused")
+            h.answer(this)
+            return h
+        }
+        val kept = seated(revoked = false)
+        val revoked = seated(revoked = true)
+        assertEquals(kept.w.person.id, kept.w.host.member(agentPeer)?.actingFor, "control: the laptop's word is good")
+        revoked.assertSeatedAsItself()
+        listOf(kept, revoked).forEach { it.w.host.room.leave() }
+    }
+
+    /**
+     * Only news about the person, signed by the person, is kept, and nothing for a person nobody awaits. Any
+     * device may carry it. None of it pins anyone, and it goes when the policy refuses the agent.
+     */
+    @Test
+    fun onlyThePersonsOwnStandingNewsIsKept() = runTest {
+        val h = asking(refusing = { true })
+        val w = h.w
+        val bob = persona(51, seed = 5)
+        w.laptop()
+        val plain = w.person.graphWires()
+        val retirement = w.retirement().wire
+        val bobs = assertIs<PersonaWrite.Written<Retirement>>(assertNotNull(bob.store.graph(bob.id)).retire(bob.key)).statement.wire
+        val forged = retirement.copyOf().also { it[it.lastIndex] = (it.last() + 1).toByte() }
+        var nonce: Byte = 2
+        suspend fun keptAfter(who: Holder, own: List<ByteArray>, signing: Holder = who): Int {
+            w.host.knock(ada, who, nonce++, own = own, signing = signing)
+            return w.kept()
+        }
+        val kept = listOf(
+            "statements with no news in them" to keptAfter(w.person, plain),
+            "her retirement, its signature changed" to keptAfter(w.person, plain + forged),
+            "Bob's retirement beside her statements" to keptAfter(w.person, plain + bobs),
+            "Bob's own, whom nobody awaits" to keptAfter(bob, bob.statements() + bobs),
+            "her retirement, shown by Bob's device in her name" to keptAfter(w.person, plain + retirement, signing = bob),
+            "the same again" to keptAfter(w.person, plain + retirement),
+        )
+        val heldMeanwhile = w.personas.graph(w.person.id)
+        h.answer(this)
+        assertAll(
+            *kept.take(4).map { (what, count) -> { assertEquals(0, count, what) } }.toTypedArray(),
+            *kept.drop(4).map { (what, count) -> { assertEquals(2, count, "$what: kept once, with the laptop's endorsement it names") } }.toTypedArray(),
+            { assertEquals(kept.size, w.host.rejectsTo(ada).size, "rig: each was refused") },
+            { assertNull(heldMeanwhile, "the cache holds nobody for it") },
+            { assertEquals(1, w.host.rejectsTo(agentPeer).size, "rig: the agent was refused") },
+            { assertNull(w.personas.graph(w.person.id), "and nobody after") },
+            { assertEquals(0, w.kept(), "gone with the exchange") },
+        )
+        w.host.room.leave()
+    }
+
+    /** The agent is seated while the host is still checking the news: too late for that seat, and not lost. */
+    @Test
+    fun newsStillBeingCheckedWhenTheAgentIsSeatedIsNotLost() = runTest {
+        val checked = CompletableDeferred<Unit>()
+        val news = NewsCheck { checked.await() }
+        val h = asking(store = fakeKeyStore(HOST_DEVICE, news.scheme))
+        val retirement = h.w.retirement().also { news.watched = it }
+        h.w.host.knock(ada, h.w.person, nonce = 2, own = h.w.person.statements() + retirement.wire)
+        h.answer(this)
+        val seated = h.w.host.member(agentPeer)?.actingFor
+        checked.complete(Unit)
+        testScheduler.runCurrent()
+        h.w.knock(agentAgain, h.w.agent, nonce = 3, delegation = h.delegation)
+        assertAll(
+            { assertTrue(news.reached > 0, "rig: the check was held") },
+            { assertEquals(h.w.person.id, seated, "rig: the agent was seated meanwhile") },
+            { assertEquals(h.w.agent.id, h.w.host.member(agentAgain)?.persona) },
+            { assertNull(h.w.host.member(agentAgain)?.actingFor) },
+        )
+        h.w.host.room.leave()
+    }
+
+    /** News the host cannot check is not kept, and the host goes on deciding about the agent. */
+    @Test
+    fun newsTheHostCannotCheckIsNotKept() = runTest {
+        val news = NewsCheck { error("the provider cannot run") }
+        val h = asking(store = fakeKeyStore(HOST_DEVICE, news.scheme))
+        val retirement = h.w.retirement().also { news.watched = it }
+        h.w.host.knock(ada, h.w.person, nonce = 2, own = h.w.person.statements() + retirement.wire)
+        val kept = h.w.kept()
+        h.answer(this)
+        assertAll(
+            { assertTrue(news.reached > 0, "rig: the check threw") },
+            { assertEquals(0, kept) },
+            { assertEquals(h.w.person.id, h.w.host.member(agentPeer)?.actingFor) },
+        )
+        h.w.host.room.leave()
+    }
+
     // ── The pin, and a host that fails ────────────────────────────────────────
 
     /** Anyone can make up a person and sign for it, so one the policy refuses never enters the host's cache. */
@@ -916,6 +1032,38 @@ class RoomDelegationTest {
             { assertEquals(w.person.id, w.host.member(agentPeer)?.actingFor, "the retry, once the store writes") },
         )
         w.host.room.leave()
+    }
+
+    /**
+     * An accepted limit (#4489): the pin is written and the replay of a kept list is not. The agent is refused,
+     * the list goes with its exchange, and the retry is seated on the delegation the list revoked. The control
+     * fails no write.
+     */
+    @Test
+    fun anAcceptedLimitARetryAfterAFailedReplayIsSeated() = runTest {
+        suspend fun TestScope.retried(failing: Boolean): Pair<World, FailingWrites> {
+            val durable = FailingWrites()
+            val h = asking(personas = PersonaCache.open(durable, 64, FakeKeyScheme(Random(0))))
+            h.w.person.store.revokeAgent(h.w.person.id, h.w.agent.id, h.w.clock)
+            h.w.host.knock(ada, h.w.person, nonce = 2, shown = Shown(revocations = h.w.list()))
+            assertEquals(1, h.w.kept(), "rig: kept")
+            // The pin, then the person's entry, then the list.
+            if (failing) durable.failAfter = 2
+            h.answer(this)
+            assertEquals(if (failing) listOf<RejectCode>(RejectCode.HostFailed) else emptyList(), h.w.host.rejectsTo(agentPeer).map { it.code }, "rig")
+            durable.failAfter = null
+            h.w.knock(agentAgain, h.w.agent, nonce = 3, delegation = h.delegation)
+            return h.w to durable
+        }
+        val (written, _) = retried(failing = false)
+        val (lost, durable) = retried(failing = true)
+        assertAll(
+            { assertNull(written.host.member(agentAgain)?.actingFor, "control: the replayed list stands") },
+            { assertEquals(1, durable.failed, "rig: one write failed") },
+            { assertNotNull(lost.personas.graph(lost.person.id), "rig: and it was the list's"); Unit },
+            { assertEquals(lost.person.id, lost.host.member(agentAgain)?.actingFor, "seated, until the list is heard again") },
+        )
+        listOf(written, lost).forEach { it.host.room.leave() }
     }
 
     /** A host whose provider cannot check a delegation says so, retryably, and keeps serving. */
@@ -1044,13 +1192,28 @@ class RoomDelegationTest {
 
     // ── Rigs ──────────────────────────────────────────────────────────────────
 
-    /** A durable store whose writes throw while [failing]. */
+    /** Runs [at] when the host checks [watched] for its news: after the check that judged the joiner. */
+    private class NewsCheck(private val at: suspend () -> Unit) {
+        var watched: PersonaStatement? = null
+        var reached = 0
+        private var checks = 0
+        val scheme = FakeKeyScheme(Random(HOST_DEVICE)) { operation ->
+            val signature = watched?.signatures?.single()?.value
+            if (operation is FakeKeyOperation.Verify && signature != null && operation.signature.contentEquals(signature) && ++checks > 1) {
+                reached++
+                at()
+            }
+        }
+    }
+
+    /** A durable store whose writes throw while [failing], or once [failAfter] more have been written. */
     private class FailingWrites(private val inner: DurableStore = InMemoryDurableStore()) : DurableStore by inner {
         var failing = false
+        var failAfter: Int? = null
         var failed = 0
 
         override suspend fun write(key: StoreKey, bytes: ByteArray) {
-            if (failing) {
+            if (failing || failAfter?.let { left -> failAfter = left - 1; left <= 0 } == true) {
                 failed++
                 error("the disk is full")
             }
@@ -1069,6 +1232,9 @@ class RoomDelegationTest {
             checkNotNull(store.graph(id)).proofFor(key.id, hostHasSeen = emptySet(), budgetBytes = 16 * 1024).statements
 
         fun statements(): List<ByteArray> = proof().map { it.wire }
+
+        /** Every statement this device's store holds about its persona. */
+        fun graphWires(): List<ByteArray> = checkNotNull(store.graph(id)).statements.map { it.wire }
     }
 
     private suspend fun persona(device: Int, seed: Int): Holder {
@@ -1107,8 +1273,12 @@ class RoomDelegationTest {
         /** Ada's published list, as her device signs it now. */
         suspend fun list(of: Holder = person): ByteArray = of.store.publishRevocations(of.id, of.key, clock).wire
 
-        /** How many early lists the host keeps. */
+        /** How many early lists and statements the host keeps. */
         fun kept(): Int = assertIs<SeamRoom>(host.room).earlyRevocations.retained
+
+        /** Ada's word that her persona is over, signed and not kept by her store. */
+        suspend fun retirement(): Retirement =
+            assertIs<PersonaWrite.Written<Retirement>>(assertNotNull(person.store.graph(person.id)).retire(person.key)).statement
 
         /** Ada's second device, which her first one endorsed. */
         suspend fun laptop(): Holder {
@@ -1128,15 +1298,25 @@ class RoomDelegationTest {
         }
     }
 
+    /** The person's word stopped counting before the agent was seated, so it is seated as itself, after a second question. */
+    private fun Asking.assertSeatedAsItself() = assertAll(
+        { assertEquals(w.agent.id, w.host.member(agentPeer)?.persona) },
+        { assertNull(w.host.member(agentPeer)?.actingFor, "its person's word no longer counts") },
+        { assertNull(w.asked.last().delegation, "the policy is asked again, about the agent alone") },
+    )
+
     /** A host that holds nobody yet, deciding about Ada's agent. Ada's own device is refused, unless [refusing] says otherwise. */
     private suspend fun TestScope.asking(
         store: DeviceKeyStore = fakeKeyStore(HOST_DEVICE),
+        personas: PersonaCache = fakePersonaCache(64),
         refusing: (AdmissionRequest) -> Boolean = { it.displayName == ada.value },
+        signedBy: suspend World.() -> Holder = { person },
     ): Asking {
         val yes = CompletableDeferred<Unit>()
-        val w = world(store = store, refusing = refusing) { if (it.delegation != null) yes.await() }
-        val delegation = w.delegate()
-        w.knock(agentPeer, w.agent, nonce = 1, delegation = delegation)
+        val w = world(store = store, personas = personas, refusing = refusing) { if (it.delegation != null) yes.await() }
+        val signer = w.signedBy()
+        val delegation = delegation(signer, w.agent, 3_600_000, w.clock)
+        w.knock(agentPeer, w.agent, nonce = 1, delegation = delegation, signedBy = signer)
         assertEquals(listOf<PersonaId?>(w.person.id), w.asked.map { it.delegation?.person }, "rig: the policy is deciding")
         assertNull(w.personas.graph(w.person.id), "rig: the host holds nobody")
         return Asking(w, delegation, yes)
@@ -1177,13 +1357,24 @@ class RoomDelegationTest {
         return World(host, personas, persona(41, seed = 1), persona(42, seed = 2), asked, hostClock)
     }
 
-    /** One whole exchange: [who] proves its persona from [from], with [shown] beside the proof. */
-    private suspend fun RawHost.knock(from: PeerId, who: Holder, nonce: Byte, shown: Shown = Shown(), grants: List<Grant> = emptyList()) {
+    /**
+     * One whole exchange: [who] proves its persona from [from], showing its [own] statements, with [shown]
+     * beside the proof. [signing] is whose key says so, for a stranger who claims to be [who].
+     */
+    private suspend fun RawHost.knock(
+        from: PeerId,
+        who: Holder,
+        nonce: Byte,
+        shown: Shown = Shown(),
+        grants: List<Grant> = emptyList(),
+        own: List<ByteArray> = who.statements(),
+        signing: Holder = who,
+    ) {
         val before = challengesTo(from).size
-        say(from, hello(from.value, who.key.id, nonce))
+        say(from, hello(from.value, signing.key.id, nonce))
         assertEquals(before + 1, challengesTo(from).size, "rig: ${from.value}'s Hello drew a challenge")
         val c = challengesTo(from).last()
-        val proof = AdmissionProof.signV2(who.key, who.id, c.roomId, c.hostKey, c.hostPersona, KEY_SEAT_HOST.value, from.value, null, c.hostNonce)
-        say(from, AdmitMessage.Proof(proof.wire, grants.map { it.wire }, who.statements(), shown.delegation, shown.statements, shown.revocations))
+        val proof = AdmissionProof.signV2(signing.key, who.id, c.roomId, c.hostKey, c.hostPersona, KEY_SEAT_HOST.value, from.value, null, c.hostNonce)
+        say(from, AdmitMessage.Proof(proof.wire, grants.map { it.wire }, own, shown.delegation, shown.statements, shown.revocations))
     }
 }

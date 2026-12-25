@@ -75,6 +75,7 @@ import us.tractat.kuilt.identity.GrantVerdict
 import us.tractat.kuilt.identity.HearOutcome
 import us.tractat.kuilt.identity.HostRosterEntry
 import us.tractat.kuilt.identity.HostWelcome
+import us.tractat.kuilt.identity.Inception
 import us.tractat.kuilt.identity.PersonaCache
 import us.tractat.kuilt.identity.PersonaGraph
 import us.tractat.kuilt.identity.PersonaId
@@ -1808,8 +1809,8 @@ internal class SeamRoom(
     private val pendingChallenges = PendingChallenges(clock)
 
     /**
-     * **Host only.** Revocation lists shown by a person whose agent this host is deciding about, before it
-     * holds the person ([keepEarly]): [pinPerson] replays them (#4458). Internal for tests alone.
+     * **Host only.** What this host heard of a person whose agent it is deciding about, before it holds the
+     * person ([keepEarly], [keepEarlyNews]): [pinPerson] replays it (#4458, #4489). Internal for tests alone.
      */
     internal val earlyRevocations = EarlyRevocations()
 
@@ -3137,14 +3138,15 @@ internal class SeamRoom(
      * does for the stranger's own persona.
      *
      * A list the person's own device shows this room while the policy decides is kept beside the exchange,
-     * and replayed once the person is pinned ([keepEarly], #4458). What is still lost, until the host hears
-     * it again:
-     * - a list shown before the host had judged the agent's delegation, or between two knocks of the agent.
-     *   Keeping it would mean holding lists of people the host does not know, which a stranger could fill;
-     * - a list somebody else carried, one shown to another room of this host, or one the app hands the cache
-     *   itself, which must act on [HearOutcome.NotCached];
-     * - the person's retirement, or the revocation of one of their devices: those are statements and not the
-     *   list, and [rememberPersona] keeps none of a person the host does not hold.
+     * and replayed once the person is pinned ([keepEarly], #4458). So is the person's retirement, or the
+     * revocation of one of their devices, whoever shows it ([keepEarlyNews], #4489). What is still lost, until
+     * the host hears it again:
+     * - either, shown before the host had judged the agent's delegation, or between two knocks of the agent.
+     *   Keeping it would mean holding news of people the host does not know, which a stranger could fill;
+     * - either, shown to another room of this host, or handed to the cache by the app itself, which must act on
+     *   [HearOutcome.NotCached], and on the `null` a merge answers;
+     * - a list somebody else carried;
+     * - what was kept, when the pin fails ([pinPerson]).
      *
      * A person whose own device is let in shows its list again, and is held by then ([rememberAdmitted]).
      */
@@ -4530,6 +4532,29 @@ internal class SeamRoom(
     }
 
     /**
+     * **Host only.** [keepEarly] for the news in the statements [claim] came with: a retirement of its persona,
+     * or the revocation of a device (#4489). Whoever shows them, since they are the person's own signed word,
+     * and a retired or revoked device can prove nothing. Kept are those a cache that has pinned the person,
+     * and holds nothing else, would keep: the news that stands, and the statements it names, each checked.
+     */
+    private suspend fun keepEarlyNews(sender: PeerId, claim: KeyAdmission.PersonaClaim) {
+        if (!earlyRevocations.isAwaited(claim.persona)) return
+        val news = try {
+            val now = clock().toEpochMilliseconds()
+            val alone = PersonaCache.inMemory(bound = 1, device.scheme)
+            alone.recordDelegationFrom(claim.persona, Grant.NO_EXPIRY, now)
+            alone.merge(claim.persona, claim.statements, presenterAdmitted = false, now = now)?.graph?.statements.orEmpty().filterNot { it is Inception }
+        } catch (failure: Throwable) {
+            currentCoroutineContext().ensureActive()
+            logger.warn(failure) { "room.persona.early-check-failed peer=${sender.value} persona=${claim.persona.value}" }
+            return
+        }
+        if (news.isEmpty()) return
+        val kept = earlyRevocations.keep(claim.persona, news)
+        logger.info { "room.persona.early peer=${sender.value} persona=${claim.persona.value} statements=${news.size} kept=$kept" }
+    }
+
+    /**
      * **Host only.** [standing] judged again, against what [HostAdmission.personas] holds now:
      * [settleSeat] found something it was judged against has changed. Its persona first, then the
      * delegation beside it, which is dropped when it no longer holds. Refused retryably when a check
@@ -4575,6 +4600,8 @@ internal class SeamRoom(
      * of the persona carries the same news.
      */
     private suspend fun rememberPersona(sender: PeerId, claim: KeyAdmission.PersonaClaim, admitted: Boolean) {
+        // Before the merge, for the reason a list is kept before it is heard ([handleProof]).
+        if (!admitted) keepEarlyNews(sender, claim)
         val merged = try {
             hostPersonas().merge(claim.persona, claim.statements, presenterAdmitted = admitted, now = clock().toEpochMilliseconds())
         } catch (failure: Throwable) {
@@ -4612,21 +4639,25 @@ internal class SeamRoom(
      * person never joined. Outside [lock], since the cache may write to disk; the seat is then decided again,
      * and the delegation judged again if the merge changed what it was judged on.
      *
-     * Then the lists the person showed while the host was deciding are replayed ([keepEarly], #4458), after
+     * What was heard of the person while the host was deciding goes in too. The news in their statements
+     * ([keepEarlyNews], #4489) is merged with the rest, read once the pin is recorded: news that comes later is
+     * kept by the cache itself. Then the lists they showed are replayed ([keepEarly], #4458), after
      * the merge, since the cache keeps nothing of a person it does not hold. A list that revokes this agent
      * thus takes its delegation away before the seat, and the policy is asked again without it. They are
      * replayed as carried by nobody: their cutoffs count, and they do not make the person heard, since the
      * device that showed them may have been refused.
      *
      * A pin that throws refuses the joiner, retryably: a host that cannot keep the person's revocations must
-     * not seat an agent on their word.
+     * not seat an agent on their word. What was kept goes with that exchange, so once the store writes again a
+     * retry may be seated on a delegation it revoked, until the host hears the news again (#4489).
      */
     private suspend fun pinPerson(joinerPeerId: PeerId, standing: PersonaStanding.Proven, delegation: DelegationStanding): PersonaStanding {
         val person = delegation.valid.person
         try {
             val now = clock().toEpochMilliseconds()
             hostPersonas().recordDelegationFrom(person, delegation.judgement.delegation.notAfter, now)
-            hostPersonas().merge(person, delegation.personStatements, presenterAdmitted = false, now = now)
+            val news = earlyRevocations.newsOf(person)
+            hostPersonas().merge(person, delegation.personStatements + news, presenterAdmitted = false, now = now)
             earlyRevocations.of(person).forEach { early ->
                 val outcome = hostPersonas().hear(early.list.wire, carrier = null, early.statements)
                 logger.info { "room.revocations.replayed peer=${joinerPeerId.value} person=${person.value} outcome=$outcome" }
@@ -8120,13 +8151,17 @@ internal class SeamRoom(
      * finds out from the link or its own heartbeat.
      *
      * The bound is what lets the seam close at all when a peer has stopped reading. The send then waits
-     * behind a full outbox, and only closing the seam frees it. It works by cancelling the send, so a seam
-     * whose send ignores cancellation holds the leave up for as long as that send takes.
+     * behind a full outbox, or the flush behind the send, and only closing the seam frees it. It works by
+     * cancelling them, so a seam whose send ignores cancellation holds the leave up for as long as that send takes.
      */
     private suspend fun sayGoodbye() {
         // Shielded, so whatever arrives here is the send's own failure and not a cancellation of ours.
         try {
-            withTimeoutOrNull(goodbyeBudget) { seam.broadcast(AdmitMessage.encode(AdmitMessage.Goodbye)) }
+            withTimeoutOrNull(goodbyeBudget) {
+                seam.broadcast(AdmitMessage.encode(AdmitMessage.Goodbye))
+                // The close that follows loses whatever the seam still has queued, this frame included.
+                seam.flush(Duration.INFINITE)
+            }
                 ?: logger.info { "room.goodbye.dropped self=${selfId.value} budget=$goodbyeBudget: the seam did not take it" }
         } catch (failure: Throwable) {
             logger.debug { "room.goodbye.failed self=${selfId.value}: $failure" }
@@ -8230,6 +8265,7 @@ internal class PerPeerSeam(
 
     override suspend fun broadcast(payload: ByteArray): Unit = delegate.broadcast(payload)
     override suspend fun sendTo(peer: PeerId, payload: ByteArray): Unit = delegate.sendTo(peer, payload)
+    override suspend fun flush(timeout: Duration): FlushOutcome = delegate.flush(timeout)
 
     /** No-op — lifecycle is owned by [SeamRoom], not this view. */
     override suspend fun close(reason: CloseReason) = Unit

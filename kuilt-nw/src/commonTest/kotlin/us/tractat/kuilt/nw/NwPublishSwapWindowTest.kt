@@ -716,8 +716,8 @@ class NwPublishSwapWindowTest {
                 {
                     assertEquals(
                         emptyMap(),
-                        s.joinerApi.connectionStates.value,
-                        "rig check: this binding must publish NO connection state at all, or the close " +
+                        s.joinerApi.connectionStates.value.filterValues { it is NwConnState.Closed },
+                        "rig check: this binding must publish NO close state, or the close " +
                             "EVENT is not the only signal and this arm proves nothing",
                     )
                 },

@@ -58,6 +58,7 @@ import us.tractat.kuilt.test.internal.SelfContainingRoster
  * test cannot drive this fake through a transition no real seam performs. See [weave] for why that arm
  * throws while [tear] is a silent no-op.
  */
+// ALLOW-unsupportedFlush: a fake records sends and delivers none. A test that needs an answer wraps it.
 public class FakeSeam(
     override val selfId: PeerId = PeerId("self"),
     initialPeers: Set<PeerId> = setOf(selfId),

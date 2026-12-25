@@ -104,6 +104,7 @@ public class DelayedWovenLoom(
  * `InMemoryLoom` — so backpressure and overflow behaviour follow the loom's
  * [DeliveryPolicy].
  */
+// ALLOW-unsupportedFlush: a test seam for the Weaving state, with nothing to say about sends.
 public class DelayedWovenSeam internal constructor(
     override val selfId: PeerId,
     private val loom: DelayedWovenLoom,

@@ -30,7 +30,7 @@ import us.tractat.kuilt.core.runCatchingCancellable
  * - The JVM caller MUST hold a strong reference to every registered [Callback]
  *   object for the whole runtime lifetime, otherwise JNA may release the
  *   trampoline and the K/N side will SIGSEGV when it next fires the callback.
- *   [BridgeNwApi] holds all six as fields for exactly this reason.
+ *   [NwNativeRuntime] holds all seven for exactly this reason.
  */
 internal interface NwNativeLib : Library {
     @Suppress("ktlint:standard:function-naming")
@@ -148,6 +148,16 @@ internal interface NwNativeLib : Library {
         fun invoke(connectionId: String, viable: Int)
     }
 
+    /**
+     * `(sendId: long, result: int) -> void` (#4368). Ends the [nw_send_async] that was given [sendId]: `0` once the
+     * transport has taken the bytes, `<0` if it did not. Called once for each send that returned `0`, possibly
+     * before it returned, and not at all for one still waiting when the runtime is destroyed.
+     */
+    fun interface SendCompletedCallback : Callback {
+        @Suppress("ktlint:standard:function-naming")
+        fun invoke(sendId: Long, result: Int)
+    }
+
     @Suppress("ktlint:standard:function-naming")
     fun nw_set_endpoint_found_callback(handle: Pointer?, cb: EndpointFoundCallback)
 
@@ -165,6 +175,9 @@ internal interface NwNativeLib : Library {
 
     @Suppress("ktlint:standard:function-naming")
     fun nw_set_connection_viability_callback(handle: Pointer?, cb: ViabilityCallback)
+
+    @Suppress("ktlint:standard:function-naming")
+    fun nw_set_send_completed_callback(handle: Pointer?, cb: SendCompletedCallback)
 
     /** All ops return `0` on success, `<0` on error. */
     @Suppress("ktlint:standard:function-naming")
@@ -185,8 +198,12 @@ internal interface NwNativeLib : Library {
     @Suppress("ktlint:standard:function-naming")
     fun nw_disconnect(handle: Pointer?, connectionId: String): Int
 
+    /**
+     * Gives the bytes to the transport and returns without waiting for it to take them; [SendCompletedCallback]
+     * says when it has. The dylib also exports a `nw_send` that blocks its thread instead, for tests.
+     */
     @Suppress("ktlint:standard:function-naming")
-    fun nw_send(handle: Pointer?, connectionId: String, data: ByteArray, len: Int): Int
+    fun nw_send_async(handle: Pointer?, connectionId: String, data: ByteArray, len: Int, sendId: Long): Int
 
     companion object {
         const val LIBRARY_NAME: String = "kuilt"
@@ -199,8 +216,10 @@ internal interface NwNativeLib : Library {
          * Bumped to `2` for the `nw_set_connection_closed_state_callback` export (#1539): the bridge now
          * registers that callback at construction, so a stale dylib lacking the symbol must fail the fast
          * ABI check ([openBridge]) rather than the later JNA `UnsatisfiedLinkError`.
+         *
+         * Bumped to `3` for `nw_set_send_completed_callback` and `nw_send_async` (#4368), for the same reason.
          */
-        const val EXPECTED_PROTOCOL_VERSION: Int = 2
+        const val EXPECTED_PROTOCOL_VERSION: Int = 3
 
         /** The reason attached to [FabricAvailability.Unavailable] off macOS-arm64. */
         const val UNAVAILABLE_REASON: String =

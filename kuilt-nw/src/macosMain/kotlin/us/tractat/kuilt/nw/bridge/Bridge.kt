@@ -27,12 +27,15 @@ import kotlin.native.CName
 public fun kuilt_protocol_version(): Int = PROTOCOL_VERSION
 
 /**
- * Bridge ABI version. The JVM side expects `2`; mismatch is a build error.
+ * Bridge ABI version. The JVM side expects `3`; mismatch is a build error.
  *
  * Bumped to `2` for the `nw_set_connection_closed_state_callback` export (#1539). Although the export is
  * additive, the JVM bridge now *registers* it at construction — so a stale dylib lacking the symbol must fail
  * the fast `kuilt_protocol_version()` ABI check (the JVM side's `openBridge`) rather than surface as a cryptic
  * later JNA `UnsatisfiedLinkError`. Bump when an existing cdecl signature changes, OR when the JVM begins
  * unconditionally calling a newly-added export (as here).
+ *
+ * Bumped to `3` for `nw_set_send_completed_callback` and `nw_send_async` (#4368), which the JVM bridge calls for
+ * the same reason. `nw_send` keeps its name and signature, but now blocks its thread while a peer is not reading.
  */
-private const val PROTOCOL_VERSION: Int = 2
+private const val PROTOCOL_VERSION: Int = 3
