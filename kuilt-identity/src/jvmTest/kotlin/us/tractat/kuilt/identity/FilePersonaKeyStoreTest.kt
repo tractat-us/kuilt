@@ -108,6 +108,19 @@ internal fun filePersonaKeyFixture(): PersonaKeyStoreFixture {
             return PersonaKeyStoreRepair { Files.move(away, directory) }
         }
 
+        /** A directory with a file in it where the key file was, which a superuser cannot delete as a file either. */
+        override suspend fun breakErase(handle: PersonaKeyHandle): PersonaKeyStoreRepair {
+            val file = keyFile(directory, handle)
+            val away = directory.resolveSibling("${directory.fileName}-${file.fileName}")
+            Files.move(file, away)
+            val inTheWay = Files.createFile(Files.createDirectory(file).resolve("in-the-way"))
+            return PersonaKeyStoreRepair {
+                Files.delete(inTheWay)
+                Files.delete(file)
+                Files.move(away, file)
+            }
+        }
+
         /** Each key is a file of its own, and nothing between them and this store can refuse them all. */
         override suspend fun refuseEveryKey(): PersonaKeyStoreRepair? = null
     }
@@ -137,6 +150,22 @@ internal fun denyReads(file: Path) {
  * force that fails after the commit, and a forget that sweeps what a crash left.
  */
 class FilePersonaKeyStoreTest {
+    /** A temporary file a crash left that cannot be deleted is that key's failure, and the key file stays (#4463). */
+    @Test
+    fun aForgetThatCannotDeleteATemporaryFileDeletesNothing(): TestResult = runTest(timeout = TEST_WEDGE_BACKSTOP) {
+        val directory = createTempDirectory("kuilt-persona-leftover")
+        val store = FileDeviceKeyStore(directory)
+        val key = store.newPersonaKey()
+        val temp = Files.createDirectory(directory.resolve("${keyFile(directory, key.handle).fileName}.1.tmp"))
+        Files.createFile(temp.resolve("in-the-way"))
+        val failed = thrownBy { store.forgetPersonaKey(key.handle) }
+
+        assertAll(
+            { assertIs<IllegalStateException>(failed, "forgetPersonaKey: $failed") },
+            { assertTrue(Files.exists(keyFile(directory, key.handle)), "the key file stays") },
+        )
+    }
+
     /**
      * A failure of the lock file or of the key directory is [PersonaKeyStoreUnavailableException] with
      * the `IOException` that says why as its cause, from every call that meets it. The conformance suite
