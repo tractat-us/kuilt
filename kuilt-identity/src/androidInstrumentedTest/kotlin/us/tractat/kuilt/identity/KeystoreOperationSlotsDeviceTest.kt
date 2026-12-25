@@ -8,11 +8,9 @@ import org.junit.Assume.assumeTrue
 import us.tractat.kuilt.test.assertAll
 import java.io.File
 import java.security.KeyPairGenerator
-import java.security.KeyStore
-import java.security.PrivateKey
-import java.security.Signature
 import java.security.spec.ECGenParameterSpec
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.concurrent.thread
@@ -30,9 +28,10 @@ import kotlin.test.assertEquals
  * logs how many ended under [TAG]. It needs root, to give each row a Keystore with every slot free and
  * to leave one behind.
  *
- * **On Android 12 and 12L over a Keymaster 4 HAL, the rows that agree a secret fail**, at 15: there the
- * platform takes a slot for each agreement and never gives it back, finished or not. Measured on the
- * Android 12 emulator.
+ * **On Android 12 and 12L over a Keymaster 4 HAL these rows fail**: there the platform takes a slot for
+ * each agreement and never gives it back, finished or not. Measured on the Android 12 emulator: 15
+ * agreements end, or one persona key made and 14 opened, and then no operation starts, in this process
+ * or the next, until keystore2 restarts.
  */
 class KeystoreOperationSlotsDeviceTest {
     private val prefix = "kuilt-identity-slots-device-test-${UUID.randomUUID()}"
@@ -55,15 +54,7 @@ class KeystoreOperationSlotsDeviceTest {
         directory.deleteRecursively()
     }
 
-    /** The control: the platform takes back the slot of a signature begun and dropped, so this count can reach [ROUNDS]. */
-    @Test
-    fun signaturesBegunAndDroppedLeaveTheKeystoreFree() {
-        AndroidKeystoreBackend.generate(signing)
-        val key = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }.getKey(signing, null) as PrivateKey
-        val held = mutableListOf<Signature>()
-        assertEquals(ROUNDS, ended("signatures begun and dropped") { held += Signature.getInstance(SIGNATURE_ALGORITHM).apply { initSign(key) } })
-    }
-
+    /** The signatures before the agreements are the control: they show the count can reach [ROUNDS]. */
     @Test
     fun finishedAgreementsLeaveTheKeystoreFree() {
         AndroidKeystoreBackend.generate(signing)
@@ -73,9 +64,11 @@ class KeystoreOperationSlotsDeviceTest {
             initialize(ECGenParameterSpec("secp256r1"))
             generateKeyPair().public
         }
+        val control = ended("signatures before any agreement") { signer.signDer(byteArrayOf(1)) }
         val agreements = ended("agreements finished") { AndroidKeystoreBackend.agreesWith(sealing, peer, ByteArray(32)) }
         val signatures = ended("signatures after them") { signer.signDer(byteArrayOf(1)) }
         assertAll(
+            { assertEquals(ROUNDS, control, "signatures that ended before any agreement") },
             { assertEquals(ROUNDS, agreements, "agreements that ended") },
             { assertEquals(ROUNDS, signatures, "signatures that ended after them, with a key that agrees nothing") },
         )
@@ -89,13 +82,17 @@ class KeystoreOperationSlotsDeviceTest {
         assertEquals(ROUNDS, ended("persona keys opened") { runBlocking { checkNotNull(store().personaKey(handle)) } })
     }
 
-    /** How many of [ROUNDS] runs of [step] ended before one took longer than [STUCK_MS]. */
+    /**
+     * How many of [ROUNDS] runs of [step] ended before one took longer than [STUCK_MS]. A stuck thread
+     * wakes when the Keystore restarts, so it is told to stop there rather than use up the next row's slots.
+     */
     private fun ended(what: String, step: () -> Unit): Int {
         val done = AtomicInteger()
+        val givenUp = AtomicBoolean(false)
         val threw = AtomicReference<Throwable>()
         val worker = thread(isDaemon = true, name = "slots") {
             try {
-                repeat(ROUNDS) {
+                while (done.get() < ROUNDS && !givenUp.get()) {
                     step()
                     done.incrementAndGet()
                 }
@@ -108,8 +105,11 @@ class KeystoreOperationSlotsDeviceTest {
             before = done.get()
             worker.join(STUCK_MS)
         } while (worker.isAlive && done.get() > before)
-        Log.i(TAG, "sdk=${Build.VERSION.SDK_INT} $what: ${done.get()} of $ROUNDS, stuck=${worker.isAlive}, threw=${threw.get()?.describeChain()}")
-        return done.get()
+        givenUp.set(true)
+        val count = done.get()
+        Log.i(TAG, "sdk=${Build.VERSION.SDK_INT} $what: $count of $ROUNDS, stuck=${worker.isAlive}, threw=${threw.get()?.describeChain()}")
+        if (worker.isAlive) Log.i(TAG, "$what is stuck at ${worker.stackTrace.take(12).joinToString(" < ") { "${it.className.substringAfterLast('.')}.${it.methodName}" }}")
+        return count
     }
 
     private fun restartKeystore() {
