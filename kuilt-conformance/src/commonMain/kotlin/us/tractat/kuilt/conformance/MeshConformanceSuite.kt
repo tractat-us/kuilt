@@ -451,7 +451,7 @@ public abstract class MeshConformanceSuite {
         val memberReading = if (stall) null else launch { member.incoming.collect { } }
         if (stall) rig.stop(sender, member)
         val frame = ByteArray(STALL_FRAME_BYTES)
-        val broadcasts = launch(rig.context) { 
+        val broadcasts = launch(rig.context) {
             repeat(STALL_FRAMES) {
                 sender.broadcast(frame)
                 // A fabric whose broadcast never waits may drop what a sender piles up without a pause.
