@@ -97,6 +97,33 @@ class DelegatedSeatTableTest {
     }
 
     /**
+     * An agent holds two good passes, one given to it as itself and one as Ada's. Showing Ada's delegation
+     * it comes back unasked on the second, and the first does not stand in its way: neither presented
+     * beside it, nor kept by the host as the last one it signed.
+     */
+    @Test
+    fun aPassForAnotherDoesNotHideTheOneThatCounts() = runTest {
+        val w = world()
+        suspend fun visit(shown: Char, passes: List<Grant> = emptyList()): Grant {
+            w.knock(own, shown, passes)
+            assertEquals("$shown-", w.seats(), "rig: seated")
+            return w.host.passesTo(own).last().also { w.host.say(own, AdmitMessage.Goodbye) }
+        }
+        val adas = visit('A')
+        val asItself = visit('I')
+        val asked = w.asked
+        visit('A', listOf(adas))
+        val besideTheRecord = w.asked - asked
+        visit('A', listOf(asItself, adas))
+        assertAll(
+            { assertEquals(listOf(null, w.people.getValue('A').stored.id), listOf(asItself, adas).map { it.basis?.person }, "rig: one of each") },
+            { assertEquals(0, besideTheRecord, "the host's record is of the pass it gave the agent as itself") },
+            { assertEquals(0, w.asked - asked - besideTheRecord, "both presented") },
+        )
+        w.host.room.leave()
+    }
+
+    /**
      * Recorded, not wanted: a key seated as its device comes back as a persona acting for Ada. It is
      * refused, since a seat is restored only as whom it was admitted as, but Ada is pinned first, though
      * the policy was never asked about an agent of hers.
