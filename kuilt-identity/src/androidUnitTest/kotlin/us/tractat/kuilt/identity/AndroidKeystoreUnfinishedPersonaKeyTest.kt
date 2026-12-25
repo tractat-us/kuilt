@@ -8,6 +8,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import us.tractat.kuilt.identity.AndroidKeystorePersonaKeyStoreTest.Rig
+import us.tractat.kuilt.conformance.PersonaKeyStoreRepair
 import us.tractat.kuilt.store.DurableStore
 import us.tractat.kuilt.store.InMemoryDurableStore
 import us.tractat.kuilt.store.StoreKey
@@ -259,6 +260,26 @@ class AndroidKeystoreUnfinishedPersonaKeyTest {
         assertAll(
             { assertIs<IllegalStateException>(failed, "forgetPersonaKey: $failed") },
             { assertIs<IOException>(failed?.cause, "its cause: ${failed?.cause}") },
+            { runBlocking { assertEquals(WHOLE, rig.outcome(made), "the key is as it was") } },
+        )
+    }
+
+    /** A directory that goes away before a forget's marker is written is the store's failure, not that key's. */
+    @Test
+    fun aForgetWhoseDirectoryGoesAwayBeforeItsMarkerIsTheStoresFailure(): TestResult = runTest(timeout = TEST_WEDGE_BACKSTOP) {
+        lateinit var rig: Rig
+        var repair: PersonaKeyStoreRepair? = null
+        var armed = false
+        rig = Rig(beforeMarker = { if (armed) repair = runBlocking { rig.fixture().breakListing() } })
+        val store = rig.open()
+        val made = store.newPersonaKey().handle
+        armed = true
+        val failed = thrownBy { store.forgetPersonaKey(made) }
+        armed = false
+        checkNotNull(repair) { "rig: the directory never went away" }.repair()
+
+        assertAll(
+            { assertIs<PersonaKeyStoreUnavailableException>(failed, "forgetPersonaKey: $failed") },
             { runBlocking { assertEquals(WHOLE, rig.outcome(made), "the key is as it was") } },
         )
     }
