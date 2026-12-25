@@ -144,7 +144,7 @@ nearer the truth among honest devices, but one hostile phone could then erase an
 claiming a large age. With the first copy, it has to win a race at every heartbeat.
 
 **The timer is keyed on the counter, not on the signature.** ECDSA lets anyone turn one valid signature
-into a second valid one, and `DidKey.verify` does not refuse the twin. Keyed on bytes, each entry would
+into a second valid one. `DidKey.verify` has no check for the twin, and the JDK's provider accepts it. Keyed on bytes, each entry would
 get two timers.
 
 #### Merging
@@ -213,8 +213,8 @@ phone can show a ghost for up to one lease after it wakes.
 #### How long a departed device can read as present
 
 *L* is the signed lease, or the reader's `maxLease` when that is shorter. *T* is when the author signed
-its last entry. *U* is the uncounted time: each hop's transit, plus up to 2 s that `GossipSeam` may hold
-a frame back for an earlier one.
+its last entry. *U* is the uncounted time: each hop's transit, plus the time `GossipSeam` holds a
+frame back for a missing earlier one, 2 s by default for each gap.
 
 | Case | Present until, at the latest |
 |---|---|
@@ -298,7 +298,7 @@ A scratch model of these rules, not committed, held the honest bound in 3,000 ra
 
 ## Settled — don't reopen
 
-Proposed with this design, and settled when it merges (#PRNUM).
+Proposed with this design, and settled when it merges (#4460).
 
 - **An option on `EphemeralMap`.** A dependency cycle, a rule that contradicts its restart rule, and a
   wire change for types that don't need it.
