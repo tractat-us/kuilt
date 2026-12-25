@@ -81,6 +81,12 @@ class NwReplacedLinkTest {
     private suspend fun TestScope.link(radio: FakeNwRadio, from: Device, to: Device): Link =
         radio.connect(from.name, NwEndpoint(id = "ep-${to.name}", serviceName = "svc-${to.name}")).also { pump() }
 
+    /** A link on which nothing [from] sends has arrived yet, not even its hello. It has heard [to]'s. */
+    private suspend fun TestScope.heldLink(radio: FakeNwRadio, from: Device, to: Device): Link =
+        radio.connect(from.name, NwEndpoint(id = "ep-${to.name}", serviceName = "svc-${to.name}"))
+            .also { radio.holdSends(it.dialerConnectionId) }
+            .also { pump() }
+
     private fun message(mark: String, size: Int = mark.length): ByteArray = mark.padEnd(size, '.').encodeToByteArray()
 
     // ── the ends disagree about which link was replaced ───────────────────────
@@ -261,9 +267,7 @@ class NwReplacedLinkTest {
     /** The same, where C hears of the first link after it only when it already lives on the second. */
     @Test
     fun whatALostLinkBroughtStaysAheadOfOneThatNeverWon() = theLinksAfterALostOne(45, 30) { a, c, radio ->
-        val late = radio.connect(a.name, NwEndpoint(id = "ep-c", serviceName = "svc-c"))
-        radio.holdSends(late.dialerConnectionId)
-        pump()
+        val late = heldLink(radio, a, c)
         a.seam.sendTo(c.id, message("m2"))
         pump()
         link(radio, a, c)
@@ -362,6 +366,74 @@ class NwReplacedLinkTest {
             assertAll(
                 { assertEquals(emptyList(), early, "rig: m2 came, then m1, and both wait for m0") },
                 { assertEquals(listOf("m0", "m1", "m2"), c.saw()) },
+            )
+        }
+
+    /** C lives on L3 and waits for L2's tail when it first hears of L1, which A used before both. */
+    @Test
+    fun aLinkHeardOfLateGoesAheadOfTheOnesUsedAfterIt() =
+        runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+            val radio = FakeNwRadio()
+            val (a, c) = pair(radio, 50, 40, 30)
+            val late = heldLink(radio, a, c)
+            a.seam.sendTo(c.id, message("m0"))
+            pump()
+            val second = link(radio, a, c)
+            radio.holdSends(second.dialerConnectionId)
+            radio.holdSends(second.accepterConnectionId)
+            a.seam.sendTo(c.id, message("m1"))
+            pump()
+            link(radio, a, c)
+            a.seam.sendTo(c.id, message("m2"))
+            pump()
+            val before = c.saw()
+            radio.releaseSends(late.dialerConnectionId)
+            pump()
+            val between = c.saw()
+            radio.releaseSends(second.dialerConnectionId)
+            pump()
+
+            assertAll(
+                { assertEquals(emptyList(), before, "rig: m2 waits for L2's tail") },
+                { assertEquals(listOf("m0"), between) },
+                { assertEquals(listOf("m0", "m1", "m2"), c.saw()) },
+            )
+        }
+
+    /**
+     * A used the links in the order 50, 45, 40, 20. C reads A's goodbye on 40 while it still lives there, so it has no
+     * tail to wait for when 20 replaces it. What 40 brought is held for 50, and goes behind 45, which C hears of last.
+     */
+    @Test
+    fun aReplacedLinkWhoseGoodbyeIsInKeepsItsPlace() =
+        runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+            val radio = FakeNwRadio()
+            val (a, c) = pair(radio, 50, 45, 40, 20)
+            val oldest = link(radio, a, c)
+            radio.holdSends(oldest.dialerConnectionId)
+            radio.holdSends(oldest.accepterConnectionId)
+            a.seam.sendTo(c.id, message("m0"))
+            pump()
+            val late = heldLink(radio, a, c)
+            a.seam.sendTo(c.id, message("m1"))
+            pump()
+            link(radio, a, c)
+            a.seam.sendTo(c.id, message("m2"))
+            pump()
+            val last = heldLink(radio, a, c)
+            a.seam.sendTo(c.id, message("m3"))
+            pump()
+            for (held in listOf(last, late)) {
+                radio.releaseSends(held.dialerConnectionId)
+                pump()
+            }
+            val early = c.saw()
+            radio.releaseSends(oldest.dialerConnectionId)
+            pump()
+
+            assertAll(
+                { assertEquals(emptyList(), early, "rig: all wait for the oldest link") },
+                { assertEquals(listOf("m0", "m1", "m2", "m3"), c.saw()) },
             )
         }
 
