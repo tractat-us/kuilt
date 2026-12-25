@@ -140,6 +140,25 @@ internal class FakeNwNativeLib(
         viabilityCbs[handle]?.invoke(connectionId, if (viable) 1 else 0)
     }
 
+    // The dylib runs a forwarder of its own for each callback, so its calls about one link may arrive in any
+    // order (#4498). These let a test choose it; the routing ops below always use the usual one.
+
+    /** Test hook: report [connectionId] to [handle]'s bridge as an inbound link that has opened. */
+    fun fireOpened(handle: Pointer, connectionId: String) {
+        connectionOpenedCbs[handle]?.invoke(connectionId, "", "")
+    }
+
+    /** Test hook: deliver [bytes] from [connectionId]'s far end to [handle]'s bridge. */
+    fun fireBytes(handle: Pointer, connectionId: String, bytes: ByteArray) {
+        val mem = Memory(bytes.size.toLong()).apply { write(0, bytes, 0, bytes.size) }
+        bytesReceivedCbs[handle]?.invoke(connectionId, mem, bytes.size)
+    }
+
+    /** Test hook: latch [connectionId]'s close in [handle]'s bridge. */
+    fun fireClosedState(handle: Pointer, connectionId: String) {
+        connectionClosedStateCbs[handle]?.invoke(connectionId, "")
+    }
+
     override fun nw_start_listening(handle: Pointer?, serviceName: String, serviceType: String): Int = 0
 
     override fun nw_stop_listening(handle: Pointer?): Int = 0
