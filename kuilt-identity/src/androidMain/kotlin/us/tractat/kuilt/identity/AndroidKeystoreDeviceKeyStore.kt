@@ -212,15 +212,17 @@ internal class AndroidKeystoreDeviceKeyStore(
      * Which passes name the device key is read from the Keystore afresh: a key that fails its read-back,
      * or that the Keystore cannot load, keeps no pass.
      */
-    override suspend fun forget(keep: Set<KeptPersona>): Unit = exclusively {
-        val kept = if (keep.isEmpty()) StoredGrants.EMPTY else readGrants().keptThrough(keep, erasedKey())
-        if (kept.isEmpty) store.delete(GRANTS) else store.write(GRANTS, kept.encode())
-        File(directory, GRANTS_TEMP_FILE).let { temp -> check(!temp.exists() || temp.delete()) { "kuilt-identity: could not delete $temp" } }
-        personaKeys.forgetEveryPersonaKey(keep.flatMap { it.handles }.toSet())
-        store.delete(FAILING_SINCE)
-        store.delete(LEGACY_KEY_MADE)
-        backend.delete(alias)
-        key = null
+    override suspend fun forget(keep: Set<KeptPersona>): Unit = forgettingDevice {
+        exclusively {
+            val kept = if (keep.isEmpty()) StoredGrants.EMPTY else readGrants().keptThrough(keep, erasedKey())
+            if (kept.isEmpty) store.delete(GRANTS) else store.write(GRANTS, kept.encode())
+            File(directory, GRANTS_TEMP_FILE).let { temp -> check(!temp.exists() || temp.delete()) { "kuilt-identity: could not delete $temp" } }
+            personaKeys.forgetEveryPersonaKey(keep.flatMap { it.handles }.toSet())
+            store.delete(FAILING_SINCE)
+            store.delete(LEGACY_KEY_MADE)
+            backend.delete(alias)
+            key = null
+        }
     }
 
     override suspend fun keepGrant(grant: Grant): Unit = keep(grant, fresh = false)
