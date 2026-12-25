@@ -564,7 +564,10 @@ public abstract interface class us/tractat/kuilt/conformance/PersonaKeyStoreBack
 }
 
 public abstract class us/tractat/kuilt/conformance/PersonaKeyStoreConformanceSuite {
+	public final fun aKeyThatCannotBeErasedIsThatKeysFailure ()V
 	public final fun aLockThatCannotBeTakenIsTheStoresFailureNotTheRecords ()V
+	public final fun aPersonaWhoseKeyCannotBeErasedKeepsNoOtherFromOpening ()V
+	public final fun aStoreThatGoesOutOfReachWhileAKeySignsKeepsNothing ()V
 	public final fun aStoreThatRefusesEveryKeyBlamesNone ()V
 	public final fun concurrentSignNextInOneProcessNeverSharesASeq ()V
 	public final fun damagedKeyRecordIsRefusedListedKeptAndForgettable ()V
@@ -584,6 +587,7 @@ public abstract class us/tractat/kuilt/conformance/PersonaKeyStoreConformanceSui
 }
 
 public abstract interface class us/tractat/kuilt/conformance/PersonaKeyStoreFixture {
+	public abstract fun breakErase (Lus/tractat/kuilt/identity/PersonaKeyHandle;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public abstract fun breakListing (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public abstract fun breakLock (Lus/tractat/kuilt/identity/PersonaKeyHandle;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public abstract fun damageKey (Lus/tractat/kuilt/identity/PersonaKeyHandle;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;

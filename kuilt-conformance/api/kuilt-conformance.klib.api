@@ -89,6 +89,7 @@ abstract interface us.tractat.kuilt.conformance/AnonymousRoomsRig { // us.tracta
 
 abstract interface us.tractat.kuilt.conformance/PersonaKeyStoreFixture { // us.tractat.kuilt.conformance/PersonaKeyStoreFixture|null[0]
     abstract fun failNextWrite() // us.tractat.kuilt.conformance/PersonaKeyStoreFixture.failNextWrite|failNextWrite(){}[0]
+    abstract suspend fun breakErase(us.tractat.kuilt.identity/PersonaKeyHandle): us.tractat.kuilt.conformance/PersonaKeyStoreRepair? // us.tractat.kuilt.conformance/PersonaKeyStoreFixture.breakErase|breakErase(us.tractat.kuilt.identity.PersonaKeyHandle){}[0]
     abstract suspend fun breakListing(): us.tractat.kuilt.conformance/PersonaKeyStoreRepair? // us.tractat.kuilt.conformance/PersonaKeyStoreFixture.breakListing|breakListing(){}[0]
     abstract suspend fun breakLock(us.tractat.kuilt.identity/PersonaKeyHandle): us.tractat.kuilt.conformance/PersonaKeyStoreRepair? // us.tractat.kuilt.conformance/PersonaKeyStoreFixture.breakLock|breakLock(us.tractat.kuilt.identity.PersonaKeyHandle){}[0]
     abstract suspend fun damageKey(us.tractat.kuilt.identity/PersonaKeyHandle) // us.tractat.kuilt.conformance/PersonaKeyStoreFixture.damageKey|damageKey(us.tractat.kuilt.identity.PersonaKeyHandle){}[0]
@@ -1129,7 +1130,16 @@ abstract class us.tractat.kuilt.conformance/PersonaKeyStoreConformanceSuite { //
     abstract suspend fun newPersonaFixture(): us.tractat.kuilt.conformance/PersonaKeyStoreFixture // us.tractat.kuilt.conformance/PersonaKeyStoreConformanceSuite.newPersonaFixture|newPersonaFixture(){}[0]
 
     // Targets: [apple]
+    final fun aKeyThatCannotBeErasedIsThatKeysFailure() // us.tractat.kuilt.conformance/PersonaKeyStoreConformanceSuite.aKeyThatCannotBeErasedIsThatKeysFailure|aKeyThatCannotBeErasedIsThatKeysFailure(){}[0]
+
+    // Targets: [apple]
     final fun aLockThatCannotBeTakenIsTheStoresFailureNotTheRecords() // us.tractat.kuilt.conformance/PersonaKeyStoreConformanceSuite.aLockThatCannotBeTakenIsTheStoresFailureNotTheRecords|aLockThatCannotBeTakenIsTheStoresFailureNotTheRecords(){}[0]
+
+    // Targets: [apple]
+    final fun aPersonaWhoseKeyCannotBeErasedKeepsNoOtherFromOpening() // us.tractat.kuilt.conformance/PersonaKeyStoreConformanceSuite.aPersonaWhoseKeyCannotBeErasedKeepsNoOtherFromOpening|aPersonaWhoseKeyCannotBeErasedKeepsNoOtherFromOpening(){}[0]
+
+    // Targets: [apple]
+    final fun aStoreThatGoesOutOfReachWhileAKeySignsKeepsNothing() // us.tractat.kuilt.conformance/PersonaKeyStoreConformanceSuite.aStoreThatGoesOutOfReachWhileAKeySignsKeepsNothing|aStoreThatGoesOutOfReachWhileAKeySignsKeepsNothing(){}[0]
 
     // Targets: [apple]
     final fun aStoreThatRefusesEveryKeyBlamesNone() // us.tractat.kuilt.conformance/PersonaKeyStoreConformanceSuite.aStoreThatRefusesEveryKeyBlamesNone|aStoreThatRefusesEveryKeyBlamesNone(){}[0]
@@ -1177,7 +1187,16 @@ abstract class us.tractat.kuilt.conformance/PersonaKeyStoreConformanceSuite { //
     final fun unreadableKeyRecordIsRefusedWithIllegalStateListedAndForgettable() // us.tractat.kuilt.conformance/PersonaKeyStoreConformanceSuite.unreadableKeyRecordIsRefusedWithIllegalStateListedAndForgettable|unreadableKeyRecordIsRefusedWithIllegalStateListedAndForgettable(){}[0]
 
     // Targets: [wasmJs]
+    final fun aKeyThatCannotBeErasedIsThatKeysFailure(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/PersonaKeyStoreConformanceSuite.aKeyThatCannotBeErasedIsThatKeysFailure|aKeyThatCannotBeErasedIsThatKeysFailure(){}[0]
+
+    // Targets: [wasmJs]
     final fun aLockThatCannotBeTakenIsTheStoresFailureNotTheRecords(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/PersonaKeyStoreConformanceSuite.aLockThatCannotBeTakenIsTheStoresFailureNotTheRecords|aLockThatCannotBeTakenIsTheStoresFailureNotTheRecords(){}[0]
+
+    // Targets: [wasmJs]
+    final fun aPersonaWhoseKeyCannotBeErasedKeepsNoOtherFromOpening(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/PersonaKeyStoreConformanceSuite.aPersonaWhoseKeyCannotBeErasedKeepsNoOtherFromOpening|aPersonaWhoseKeyCannotBeErasedKeepsNoOtherFromOpening(){}[0]
+
+    // Targets: [wasmJs]
+    final fun aStoreThatGoesOutOfReachWhileAKeySignsKeepsNothing(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/PersonaKeyStoreConformanceSuite.aStoreThatGoesOutOfReachWhileAKeySignsKeepsNothing|aStoreThatGoesOutOfReachWhileAKeySignsKeepsNothing(){}[0]
 
     // Targets: [wasmJs]
     final fun aStoreThatRefusesEveryKeyBlamesNone(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/PersonaKeyStoreConformanceSuite.aStoreThatRefusesEveryKeyBlamesNone|aStoreThatRefusesEveryKeyBlamesNone(){}[0]

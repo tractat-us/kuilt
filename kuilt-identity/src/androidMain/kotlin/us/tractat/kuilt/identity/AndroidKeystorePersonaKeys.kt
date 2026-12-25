@@ -339,8 +339,9 @@ internal class AndroidKeystorePersonaKeys(
      * keys, whether or not there was a head file, and last the marker. A forget that stops after the commit
      * keeps its marker, so the next store's first listing finishes it, as forgetting the handle again does.
      *
-     * @throws IllegalStateException when the Keystore refuses to delete a key; the handle already names
-     *   nothing.
+     * @throws IllegalStateException when the head file or a temporary file cannot be deleted, with the
+     *   [IOException] as its cause, no marker left, and the key as it was; or when the Keystore refuses to
+     *   delete a key, and the handle already names nothing.
      * @throws PersonaKeyStoreUnavailableException when the lock file or the marker cannot be written, with
      *   nothing deleted.
      */
@@ -349,7 +350,7 @@ internal class AndroidKeystorePersonaKeys(
         var committed = false
         try {
             deleteLeftovers(handle)
-            Files.deleteIfExists(headFile(directory, handle).toPath())
+            keyDirectory.deleteIfThere(headFile(directory, handle).toPath(), "the head file of persona key $handle")
             committed = true
         } finally {
             // This forget is over and the key is whole, so nothing is unfinished.
@@ -609,6 +610,7 @@ internal class AndroidKeystorePersonaKeys(
      * file for it is live in this process.
      *
      * @throws IOException only when the rename has not happened, so the old file is what is kept.
+     * @throws IllegalStateException when a crash leftover cannot be deleted, before anything is written.
      */
     private fun commit(handle: PersonaKeyHandle, record: HeadRecord) {
         deleteLeftovers(handle)
@@ -643,7 +645,8 @@ internal class AndroidKeystorePersonaKeys(
     }
 
     private fun deleteLeftovers(handle: PersonaKeyHandle) {
-        keyDirectory.names("${headFile(directory, handle).name}.*$TEMP_SUFFIX").forEach { Files.deleteIfExists(File(directory, it).toPath()) }
+        keyDirectory.names("${headFile(directory, handle).name}.*$TEMP_SUFFIX")
+            .forEach { keyDirectory.deleteIfThere(File(directory, it).toPath(), "a temporary file of persona key $handle") }
     }
 
     /**
