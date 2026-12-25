@@ -184,7 +184,15 @@ accepted by him, or are review corrections he has not yet seen (marked *revised*
     `SYSTEM_ERROR` (measured in #3742) and damaged metadata is replaced, not kept. Transient codes and
     `requiresUserAuthentication()` still keep, including those AOSP also flags a system error. So a
     Keystore outage answering `SYSTEM_ERROR` for over an hour now replaces the key, the cost the
-    2026-11-13 amendment avoided, accepted here.
+    2026-11-13 amendment avoided, accepted here. **Amended a fourth time (Iain, 2026-12-25, #4478):**
+    the hour alone no longer replaces a key, and that cost is no longer accepted. Once the hour is up
+    the store makes, uses and deletes a throwaway key, the one that already settles whose fault a
+    persona key's failed read is (#4462). If it works, the Keystore is well, and the device
+    key is read once more: an outage can end with the failed read, so a key that now reads is kept
+    and the run is over. It is replaced only if that read fails too, and not with a failure the
+    Keystore calls temporary. If any step fails, the key is kept and the call throws `IllegalStateException`, as
+    within the hour. A Keystore that never recovers therefore fails every launch until the app's data
+    is cleared; a new key would not work in it either.
 30. **One key may hold many seats; a connected seat is never superseded (Iain, 2026-11-16, #3257).**
     Every tab of one browser shares one IndexedDB key, and many admitted tabs are the point ("if it's
     browser tabs I don't mind having many many admitted tabs"). So a Proof under a new peer id with a
