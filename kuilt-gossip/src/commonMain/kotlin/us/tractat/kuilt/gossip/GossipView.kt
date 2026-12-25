@@ -48,15 +48,21 @@ private val logger = KotlinLogging.logger("us.tractat.kuilt.gossip.GossipView")
  * (from [spares] first, then fresh policy picks) — so a single join/leave does
  * not reshuffle the whole overlay.
  *
- * **Liveness.** One [HeartbeatPartitionDetector] runs per active neighbour over a
- * shared [rawIncoming] fan-out (the SeamRoom-style composer the design calls for;
+ * **Liveness.** One [HeartbeatPartitionDetector] runs per active neighbour, and per
+ * failed one, over a shared [rawIncoming] fan-out (the SeamRoom-style composer the design calls for;
  * see [PerPeerSeam]). When a detector reports [PartitionEvent.PeerUnresponsive] or
  * [PartitionEvent.PeerLost] the edge is treated as down: the neighbour is dropped,
  * the next spare is promoted immediately (reactive healing), and the view is
- * reconciled. A failed peer is excluded from re-selection until it leaves the
- * roster; transient blips are healed by anti-entropy (Phase 1), not by this
- * manager re-admitting the peer (a documented v1 simplification — see
- * `gossip-mesh-design.md`).
+ * reconciled.
+ *
+ * **A failed peer is probed, not forgotten (#3685).** It is excluded from selection, and its
+ * detector keeps running: one ping every [HeartbeatConfig.interval], for as long as the peer
+ * stays in the roster and this view runs. Pinging matters as well as listening. After a sleep
+ * both sides may have given up on each other, and then neither would send. Any frame from the
+ * peer counts as hearing it, not only a pong, because that is what keeps an active neighbour
+ * active. The detector then reports [PartitionEvent.PeerRecovered], within two intervals of the
+ * peer answering, and the peer is eligible again. It takes a free place, or becomes a spare: it
+ * never pushes out the neighbour that replaced it.
  *
  * **Determinism (required).** All scheduling runs on the [start] scope's
  * dispatcher; all randomness draws from the injected [random] and the
@@ -78,6 +84,8 @@ private val logger = KotlinLogging.logger("us.tractat.kuilt.gossip.GossipView")
  * @param random a **seeded** RNG, seeded per-peer by the caller so peers choose
  *   independently. Drives the recompute jitter only.
  * @param clock injected time source for the per-peer detectors; never the wall clock.
+ * @param config heartbeat timings of the per-peer detectors. [HeartbeatConfig.reconnectWindow] is
+ *   not used: a quiet peer is probed until it leaves the roster.
  * @param topology the overlay shape — which peers fill the active view. Owns all
  *   selection randomness; defaults to [FullFanout], every link.
  */
@@ -88,11 +96,15 @@ public class GossipView(
     private val rawIncoming: SharedFlow<Swatch>,
     private val random: Random,
     private val clock: () -> Instant,
-    private val config: HeartbeatConfig = HeartbeatConfig(),
+    config: HeartbeatConfig = HeartbeatConfig(),
     private val spareCount: Int = DEFAULT_SPARE_COUNT,
     private val jitter: ClosedRange<Duration> = DEFAULT_JITTER,
     private val topology: TopologyPolicy = FullFanout,
 ) {
+    // A detector stops for good when its reconnect window runs out. This one never does, so it
+    // goes on pinging a quiet peer until [reconcileDetectors] stops it (#3685).
+    private val detectorConfig = config.copy(reconnectWindow = Duration.INFINITE)
+
     private val _active = MutableStateFlow<Set<PeerId>>(emptySet())
 
     /** The active neighbours this peer gossips deltas with and GCs against. */
@@ -108,8 +120,9 @@ public class GossipView(
     private val commands = Channel<Command>(Channel.UNLIMITED)
     private val detectors = mutableMapOf<PeerId, DetectorHandle>()
 
-    // Peers whose edge is currently down; excluded from re-selection while still in
-    // the roster. Pruned to roster membership on each reconcile.
+    // Peers whose edge is currently down; excluded from selection, and still watched by the
+    // detector that reported them. A peer leaves when that detector hears it again, or when it
+    // leaves the roster (pruned on each reconcile).
     private var failed: Set<PeerId> = emptySet()
 
     private sealed interface Command {
@@ -117,6 +130,12 @@ public class GossipView(
 
         /** [detector] reported [peer]'s edge down; it counts only while [detector] still watches [peer]. */
         data class EdgeDown(
+            val peer: PeerId,
+            val detector: HeartbeatPartitionDetector,
+        ) : Command
+
+        /** [detector] heard [peer] again; it counts only while [detector] still watches [peer]. */
+        data class EdgeUp(
             val peer: PeerId,
             val detector: HeartbeatPartitionDetector,
         ) : Command
@@ -158,27 +177,41 @@ public class GossipView(
         when (command) {
             is Command.RosterChanged -> reconcile(scope, command.roster)
             is Command.EdgeDown -> {
-                // An edge-down from a detector that has since been stopped, and perhaps replaced, is
-                // stale (#3672): the peer it names may be back under a new detector that never saw it
-                // go quiet. Acted on, it would drop that healthy neighbour and hold it in [failed] for
-                // as long as it stays rostered. It gets here two ways: queued behind the roster change
-                // that stopped its detector, or sent late by a collector that lost its thread, since a
-                // send to the unlimited [commands] does not suspend and so ignores the cancel.
-                if (detectors[command.peer]?.detector !== command.detector) {
-                    logger.debug { "gossip view: ignoring an edge-down of ${command.peer} from a replaced detector" }
-                    return
-                }
+                if (!isCurrent(command.peer, command.detector)) return
                 failed = failed + command.peer
+                reconcile(scope, roster.value)
+            }
+            is Command.EdgeUp -> {
+                if (!isCurrent(command.peer, command.detector)) return
+                failed = failed - command.peer
                 reconcile(scope, roster.value)
             }
         }
     }
 
     /**
+     * Whether [detector] still watches [peer]. A report from one that has since been stopped, and
+     * perhaps replaced, is stale (#3672): the peer it names may be back under a new detector that
+     * never saw it go quiet. Acted on, a stale edge-down would drop that healthy neighbour, and
+     * the new detector, which reports only changes, would never say it recovered. A stale report
+     * gets here two ways: queued behind the roster change that stopped its detector, or sent late
+     * by a collector that lost its thread, since a send to the unlimited [commands] does not
+     * suspend and so ignores the cancel.
+     */
+    private fun isCurrent(
+        peer: PeerId,
+        detector: HeartbeatPartitionDetector,
+    ): Boolean {
+        val current = detectors[peer]?.detector === detector
+        if (!current) logger.debug { "gossip view: ignoring a report about $peer from a replaced detector" }
+        return current
+    }
+
+    /**
      * Recomputes the view against [currentRoster]: asks [topology] for a fresh
      * target view over the live (non-failed) roster, retains healthy active
      * neighbours, and fills freed slots from spares-then-target, then reconciles
-     * the running detector set to match [active]. Selection — which peers, and
+     * the running detector set to match [active] and [failed]. Selection — which peers, and
      * any randomness — is the policy's; this manager owns only stability:
      * retention, spare promotion, and failed-peer exclusion.
      */
@@ -214,17 +247,17 @@ public class GossipView(
         val standby = topology.activeView(selfId, liveRoster - newActive).filter { it !in leftoverSet }
         val newSpares = (leftover + standby).take(spareCount)
 
-        reconcileDetectors(scope, newActive)
+        reconcileDetectors(scope, watched = newActive + failed)
         _spares.value = newSpares
         _active.value = newActive
     }
 
     private suspend fun reconcileDetectors(
         scope: CoroutineScope,
-        newActive: Set<PeerId>,
+        watched: Set<PeerId>,
     ) {
-        val toStop = detectors.keys - newActive
-        val toStart = newActive - detectors.keys
+        val toStop = detectors.keys - watched
+        val toStart = watched - detectors.keys
         for (peer in toStop) stopDetector(peer)
         for (peer in toStart) startDetector(scope, peer)
     }
@@ -234,7 +267,7 @@ public class GossipView(
         peer: PeerId,
     ) {
         val link = PerPeerSeam(seam, peer, rawIncoming)
-        val detector = HeartbeatPartitionDetector(link, peer, config, clock)
+        val detector = HeartbeatPartitionDetector(link, peer, detectorConfig, clock)
         val eventsJob =
             scope.launch {
                 detector.events.collect { event -> onDetectorEvent(event, detector) }
@@ -255,9 +288,8 @@ public class GossipView(
             is PartitionEvent.PeerUnresponsive,
             is PartitionEvent.PeerLost,
             -> commands.send(Command.EdgeDown(event.peerId, detector))
-            // A still-active peer that recovers needs no overlay change;
-            // anti-entropy backstops any data missed during the blip.
-            is PartitionEvent.PeerRecovered -> Unit
+            // Broadcasts missed while it was quiet are anti-entropy's to repair, not this view's.
+            is PartitionEvent.PeerRecovered -> commands.send(Command.EdgeUp(event.peerId, detector))
         }
     }
 

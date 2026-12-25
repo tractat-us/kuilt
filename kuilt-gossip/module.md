@@ -41,6 +41,10 @@ on a full mesh, where every device relays to every other: one broadcast is
 Each device also runs one heartbeat detector per active neighbour, so that cost
 follows the same choice.
 
+A neighbour silent for 15 s, such as a phone that went to sleep, is no longer
+broadcast to. It is still pinged every 5 s while it stays linked, and is broadcast
+to again within 10 s of answering. `Quilter`'s anti-entropy repairs what it missed.
+
 `RandomKRegular` draws a seeded random *k-out* sample of the roster, so the union of
 everyone's choices is connected with high probability. It heals the sample on
 membership change with per-peer jitter, and promotes a spare from a short standby
