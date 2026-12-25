@@ -822,6 +822,8 @@ final class us.tractat.kuilt.core/RoomHubSeam : us.tractat.kuilt.core/PrincipalR
         final fun <get-maxPayloadBytes>(): kotlin/Int? // us.tractat.kuilt.core/RoomHubSeam.maxPayloadBytes.<get-maxPayloadBytes>|<get-maxPayloadBytes>(){}[0]
     final val peers // us.tractat.kuilt.core/RoomHubSeam.peers|{}peers[0]
         final fun <get-peers>(): kotlinx.coroutines.flow/StateFlow<kotlin.collections/Set<us.tractat.kuilt.core/PeerId>> // us.tractat.kuilt.core/RoomHubSeam.peers.<get-peers>|<get-peers>(){}[0]
+    final val relaysBroadcasts // us.tractat.kuilt.core/RoomHubSeam.relaysBroadcasts|{}relaysBroadcasts[0]
+        final fun <get-relaysBroadcasts>(): kotlin/Boolean // us.tractat.kuilt.core/RoomHubSeam.relaysBroadcasts.<get-relaysBroadcasts>|<get-relaysBroadcasts>(){}[0]
     final val selfId // us.tractat.kuilt.core/RoomHubSeam.selfId|{}selfId[0]
         final fun <get-selfId>(): us.tractat.kuilt.core/PeerId // us.tractat.kuilt.core/RoomHubSeam.selfId.<get-selfId>|<get-selfId>(){}[0]
     final val state // us.tractat.kuilt.core/RoomHubSeam.state|{}state[0]
