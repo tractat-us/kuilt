@@ -5,6 +5,7 @@ A dated log of how large this repo's instruction files have grown and how many w
 ## Living docs
 
 - [`personas.md`](personas.md): who can link a player across rooms, and what anonymous play rests on.
+- [`presence.md`](presence.md): who is nearby right now, and how soon someone who left stops being listed.
 - [`session.md`](session.md): who reads a connection while a lobby hands it to a room, so no message is lost.
 
 ## Census
