@@ -50,6 +50,12 @@
     room or the member's peer id from the signed entry; they act only under ROSTER_SIGNED. The shipped
     entry also signs the member's display name, session id, device id and returning mark; they add
     nothing a third field would show, so they are left out, as the Welcome's return kind is.
+  - What a joiner holds its host to when it says Hello again (#4427). Its link drops, and the same
+    room says a fresh Hello and runs a fresh exchange. PIN_HOST_KEY and PIN_HOST_ROOM: it answers
+    only a challenge naming the host key, and the room, its first Welcome proved. Default false as
+    the gap was found; both true is the ruling, which the room ships. A host restarted under the
+    same peer id with another key or room is refused with the forger, since nothing on the wire
+    tells the two apart; that the join then ends by a deadline is timing, which is not modelled.
   - The plan's hub URL carries "the persona id, the key, the pass and the nonce signature". Read
     literally, the signature might cover the nonce alone. DP_SIGN_PERSONA and the other DP_SIGN_*
     switches cover each field.
@@ -104,6 +110,10 @@ letfun DP_SIGN_PERSONA        = true.   (* device proof v2 signs the persona id 
 letfun DP_SIGN_SUBJECT        = true.
 letfun DP_SIGN_AUDIENCE       = true.
 letfun DP_SIGN_RESOURCE       = true.
+
+letfun RE_HELLO               = true.   (* a welcomed joiner may say Hello again (#4427) *)
+letfun PIN_HOST_KEY           = false.  (* #4427: a re-Hello answers only the first host's key *)
+letfun PIN_HOST_ROOM          = false.  (* #4427: and only for the first room *)
 
 (* ---------------- primitives ---------------- *)
 (* A `get` runs its branch once, not once per matching row. Without this, ProVerif's abstraction
@@ -172,6 +182,9 @@ event JoinerKeeps(pkey, persona, pkey, persona, nonce, bitstring, bitstring).
 event HostLists(pkey, room, peer, pkey, persona).
 (* member key, room, host key, listed peer, listed key, listed persona: a member adds the entry *)
 event MemberLists(pkey, room, pkey, peer, pkey, persona).
+(* member key, FIRST room, FIRST host key, listed peer, listed key, listed persona: a member that said
+   Hello again adds the entry, whichever exchange it was welcomed by last *)
+event ReturnedMemberLists(pkey, room, pkey, peer, pkey, persona).
 (* persona, key: admitted by a host whose handshake straddled the revocation *)
 event AdmittedAfterRevocation(persona, pkey).
 (* subject, persona, audience, resource, nonce *)
@@ -232,6 +245,14 @@ query mk: pkey, r: room, hk: pkey, p: peer, k: pkey, P: persona;
   event(MemberLists(mk, r, hk, p, k, P)) ==>
     event(HostLists(hk, r, p, k, P)) || event(Compromised(hk)).
 
+(* B8 the same across a re-Hello (#4427): an entry a member adds after it said Hello again was told it
+   by the host that FIRST welcomed its room, in that room. Only that host's key excuses it, so stealing
+   some other device's key never lets the attacker take over a room already joined. FALSE without
+   PIN_HOST_KEY, and, for a host that runs two rooms, without PIN_HOST_ROOM. *)
+query mk: pkey, r: room, hk: pkey, p: peer, k: pkey, P: persona;
+  event(ReturnedMemberLists(mk, r, hk, p, k, P)) ==>
+    event(HostLists(hk, r, p, k, P)) || event(Compromised(hk)).
+
 (* BR revocation: once the revocation of (pR, kR) has reached a host, the thief holding kR is not
    admitted as pR, even on a handshake it began before. Reachability: "not event" is the verdict
    wanted. With the check at the Hello, it is reached. *)
@@ -264,9 +285,17 @@ query jk: pkey, jP: persona, hk: pkey, hP: persona, nH: nonce, m: bitstring, g: 
 query mk: pkey, r: room, hk: pkey, p: peer, k: pkey, P: persona;
   event(MemberLists(mk, r, hk, p, k, P)) ==> event(Compromised(hk)).
 
+(* S7 B8's rig, the same: a member that said Hello again adds an entry with its first host's key NOT
+   stolen, so the pin does not shut the real host out. Wanted verdict false. *)
+query mk: pkey, r: room, hk: pkey, p: peer, k: pkey, P: persona;
+  event(ReturnedMemberLists(mk, r, hk, p, k, P)) ==> event(Compromised(hk)).
+
 (* ---------------- processes ---------------- *)
 
-let Joiner(skJ: skey, jP: persona, jp: peer, did: bitstring, tgt: room) =
+(* One exchange. hk0 and r0 are the host key and room the room's first Welcome proved, noKey and noRoom
+   for the first exchange itself. Once that welcomed it, the joiner may say Hello again any number of
+   times: it hands itself on along the device's private channel `again`, each time with that pin. *)
+let Joiner(skJ: skey, jP: persona, jp: peer, did: bitstring, tgt: room, hk0: pkey, r0: room, again: channel) =
   new nJ: nonce;
   out(c, (jp, hello2(pk(skJ), jP, nJ, tgt, did)));
   ! in(c, (hs: peer, chl: bitstring, chsig: bitstring, hPside: persona));
@@ -275,6 +304,8 @@ let Joiner(skJ: skey, jP: persona, jp: peer, did: bitstring, tgt: room) =
     let hP = (if PERSONA_IN_CHALLENGE then hPc else hPside) in
     if verify(chsig, chl, hk) = true then
     if JOINER_CHECKS_TARGET = false || tgt = anyRoom || tgt = r then
+    if PIN_HOST_KEY = false || hk0 = noKey || hk0 = hk then
+    if PIN_HOST_ROOM = false || hk0 = noKey || r0 = r then
     let pr = proof2(
         if SIGN_ROOM then r else noRoom,
         if SIGN_HOST_KEY then hk else noKey,
@@ -294,13 +325,15 @@ let Joiner(skJ: skey, jP: persona, jp: peer, did: bitstring, tgt: room) =
     event JoinerWelcomed(pk(skJ), jP, tgt, r, hk, hP, nH);
     event JoinerKeeps(pk(skJ), jP, hk, hP, nH, m, g);
     ( ( if tgt <> anyRoom then event JoinerInRoom(tgt, r) )
+    | ( if RE_HELLO then if hk0 = noKey then ! out(again, (jp, did, tgt, hk, r)) )
     (* a member now: it adds every roster copy from its host's peer id that checks *)
     | ( ! in(c, (=hs, rc: bitstring, rsig: bitstring));
           let rosterCopy(mp: peer, mk: pkey, mP: persona) = rc in
           if ROSTER_SIGNED = false ||
              verify(rsig, rosterSigned(if ROSTER_SIGNS_ROOM then r else noRoom, hk,
                                        if ROSTER_SIGNS_PEER then mp else noPeer, mk, mP), hk) = true then
-          event MemberLists(pk(skJ), r, hk, mp, mk, mP) ) ).
+          event MemberLists(pk(skJ), r, hk, mp, mk, mP);
+          if hk0 <> noKey then event ReturnedMemberLists(pk(skJ), r0, hk0, mp, mk, mP) ) ).
 
 let Host(skH: skey, hP: persona, hp: peer, r: room) =
   ! in(c, (jp: peer, hm: bitstring));
@@ -371,7 +404,9 @@ let PersonaDevice(p: persona) =
   new skD: skey;
   insert valid(p, pk(skD));
   out(c, pk(skD));
-  ( ( ! in(c, (jp: peer, did: bitstring, tgt: room)); Joiner(skD, p, jp, did, tgt) )
+  new again: channel;
+  ( ( ! in(c, (jp: peer, did: bitstring, tgt: room)); Joiner(skD, p, jp, did, tgt, noKey, noRoom, again) )
+  | ( ! in(again, (jp: peer, did: bitstring, tgt: room, hk0: pkey, r0: room)); Joiner(skD, p, jp, did, tgt, hk0, r0, again) )
   | ( ! in(c, (hp: peer, r: room)); Host(skD, p, hp, r) )
   | Device(skD, p)
   | ( event Compromised(pk(skD)); out(c, skD) ) ).
