@@ -76,7 +76,8 @@ import kotlin.time.Duration.Companion.seconds
  * - **damaged key:** the key file cut to half its length, so it no longer parses;
  * - **unreadable key:** the key file's mode set to `000`, so opening it is refused (`EACCES`);
  * - **broken lock:** a directory where the handle's lock file was, so opening it is refused (`EISDIR`);
- * - **broken listing:** the store's directory moved away, and moved back by the repair.
+ * - **broken listing:** the store's directory moved away, and moved back by the repair;
+ * - **changes refused:** the store's directory without its write permission.
  */
 internal fun macosFilePersonaKeyFixture(): PersonaKeyStoreFixture {
     val directory = FileKeyMedium(freshDirectory("kuilt-persona-key")).directory
@@ -146,6 +147,14 @@ internal fun macosFilePersonaKeyFixture(): PersonaKeyStoreFixture {
                 check(rmdir(file) == 0) { "rig: could not remove $file (errno=$errno)" }
                 check(rename(away, file) == 0) { "rig: could not move $file back (errno=$errno)" }
             }
+        }
+
+        override suspend fun refuseChanges(): PersonaKeyStoreRepair {
+            check(chmod(directory, (S_IRUSR or S_IXUSR).convert()) == 0) { "rig: could not chmod $directory (errno=$errno)" }
+            val made = mkdir("$directory/rig", OWNER_ALL) == 0
+            val code = errno
+            check(!made && code == EACCES) { "rig: $directory still takes a new entry, as it does from a superuser; this test cannot run as root" }
+            return PersonaKeyStoreRepair { check(chmod(directory, OWNER_ALL) == 0) { "rig: could not chmod $directory back (errno=$errno)" } }
         }
 
         /** Each key is a file of its own, and nothing between them and this store can refuse them all. */

@@ -63,7 +63,8 @@ import kotlin.time.Duration.Companion.seconds
  * - **unreadable key:** the key file's mode set to `000`, so opening it is refused (`EACCES`);
  * - **broken lock:** a directory where the handle's lock file was, so opening it is refused, to a
  *   superuser too;
- * - **broken listing:** the store's directory moved away, and moved back by the repair.
+ * - **broken listing:** the store's directory moved away, and moved back by the repair;
+ * - **changes refused:** the store's directory without its write permission.
  */
 internal fun filePersonaKeyFixture(): PersonaKeyStoreFixture {
     val directory = createTempDirectory("kuilt-persona-key")
@@ -119,6 +120,19 @@ internal fun filePersonaKeyFixture(): PersonaKeyStoreFixture {
                 Files.delete(file)
                 Files.move(away, file)
             }
+        }
+
+        override suspend fun refuseChanges(): PersonaKeyStoreRepair {
+            val mode = Files.getPosixFilePermissions(directory)
+            Files.setPosixFilePermissions(directory, mode.filterNot { it.name.endsWith("_WRITE") }.toSet())
+            val refused = try {
+                Files.delete(Files.createFile(directory.resolve("rig")))
+                false
+            } catch (_: AccessDeniedException) {
+                true
+            }
+            check(refused) { "rig: $directory still takes a new file, as it does from a superuser; this test cannot run as root" }
+            return PersonaKeyStoreRepair { Files.setPosixFilePermissions(directory, mode) }
         }
 
         /** Each key is a file of its own, and nothing between them and this store can refuse them all. */

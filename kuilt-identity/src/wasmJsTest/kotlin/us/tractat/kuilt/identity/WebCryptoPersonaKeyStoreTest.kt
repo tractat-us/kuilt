@@ -34,7 +34,7 @@ import kotlin.test.assertTrue
  * - **snapshot** copies every record of the database, `CryptoKey`s included, and **restore** clears it
  *   and writes them back in one transaction: a `CryptoKey` survives structured clone, so the very same
  *   keys come back, as from a browser profile restored from backup;
- * - **failNextWrite** aborts the next transaction that carries a head, after its put has been issued,
+ * - **failNextWrite** aborts the next transaction that carries a head or a new key, after its write is issued,
  *   so IndexedDB itself throws the write away and the store sees it fail. Every later fixture call
  *   checks the rig fired;
  * - **damageKey** swaps the record's signing pair for two halves of different WebCrypto pairs, so the
@@ -215,6 +215,9 @@ class WebCryptoPersonaKeyStoreTest {
     internal class Fixture(private val database: String) : PersonaKeyStoreFixture {
         private var armed = false
 
+        /** The half of [failNextWrite] that meets a new key's record, while it is armed. */
+        private var adds: JsAny? = null
+
         override suspend fun newStore(): DeviceKeyStore = store()
 
         override suspend fun reopen(): DeviceKeyStore {
@@ -233,6 +236,7 @@ class WebCryptoPersonaKeyStoreTest {
         override fun failNextWrite() {
             check(!armed) { "rig: failNextWrite armed twice" }
             armed = true
+            adds = abortNextAdd(database) { disarm() }
         }
 
         /**
@@ -277,6 +281,9 @@ class WebCryptoPersonaKeyStoreTest {
             return PersonaKeyStoreRepair { undoRig(undo) }
         }
 
+        /** IndexedDB has no state that answers reads and refuses every write; [breakErase] refuses one. */
+        override suspend fun refuseChanges(): PersonaKeyStoreRepair? = null
+
         /**
          * One database holds every key. It opens, and each connection to it drops while a read is under way
          * (#4463); [breakListing] is the database that does not open.
@@ -294,7 +301,7 @@ class WebCryptoPersonaKeyStoreTest {
             headWriteRig = object : HeadWriteRig {
                 override fun abort(): Boolean {
                     val abort = armed
-                    armed = false
+                    disarm()
                     return abort
                 }
 
@@ -302,8 +309,14 @@ class WebCryptoPersonaKeyStoreTest {
             },
         )
 
-        /** A rig armed and never reached by a head write would leave its property green by absence. */
-        private fun checkRig() = check(!armed) { "rig: failNextWrite was armed but no head write came" }
+        private fun disarm() {
+            armed = false
+            adds?.let(::undoRig)
+            adds = null
+        }
+
+        /** A rig armed and never reached by a write would leave its property green by absence. */
+        private fun checkRig() = check(!armed) { "rig: failNextWrite was armed but no write came" }
     }
 }
 
@@ -476,6 +489,26 @@ private external fun failReads(dbName: String, key: String, connection: String):
     """,
 )
 private external fun abortDeletes(dbName: String, key: String): JsAny
+
+/**
+ * Aborts the next transaction that adds a record to [dbName], after the add is issued, and calls [onAborted].
+ * [undoRig] ends the rig before one comes.
+ */
+@JsFun(
+    """
+    (dbName, onAborted) => {
+        const real = IDBObjectStore.prototype.add;
+        const undo = () => { IDBObjectStore.prototype.add = real; };
+        IDBObjectStore.prototype.add = function (value, key) {
+            const request = real.apply(this, arguments);
+            if (this.transaction.db.name === dbName) { this.transaction.abort(); onAborted(); }
+            return request;
+        };
+        return undo;
+    }
+    """,
+)
+private external fun abortNextAdd(dbName: String, onAborted: () -> Unit): JsAny
 
 @JsFun("(undo) => undo()")
 private external fun undoRig(undo: JsAny)

@@ -243,7 +243,7 @@ class AndroidKeystoreUnfinishedPersonaKeyTest {
         )
     }
 
-    /** The same for a forget: nothing is deleted, and the persona is whole once the storage is back. */
+    /** For a forget it is that key's failure (#4486): nothing is deleted, and the persona is whole once the storage is back. */
     @Test
     fun aForgetWhoseMarkerCannotBeWrittenDeletesNothing(): TestResult = runTest(timeout = TEST_WEDGE_BACKSTOP) {
         val rig = Rig()
@@ -257,7 +257,7 @@ class AndroidKeystoreUnfinishedPersonaKeyTest {
         }
 
         assertAll(
-            { assertIs<PersonaKeyStoreUnavailableException>(failed, "forgetPersonaKey: $failed") },
+            { assertIs<IllegalStateException>(failed, "forgetPersonaKey: $failed") },
             { assertIs<IOException>(failed?.cause, "its cause: ${failed?.cause}") },
             { runBlocking { assertEquals(WHOLE, rig.outcome(made), "the key is as it was") } },
         )
