@@ -12,6 +12,7 @@ import us.tractat.kuilt.core.InMemoryLoom
 import us.tractat.kuilt.core.InMemoryTag
 import us.tractat.kuilt.core.Pattern
 import us.tractat.kuilt.core.PeerId
+import us.tractat.kuilt.core.PeerNotConnected
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import kotlin.test.Test
@@ -40,6 +41,21 @@ class StalledMemberRigTest {
         val honest = harness({ LettingGoSeam(it) }) { StalledMember.IsLetGo(StallRig(PATIENCE)) }
         honest.runAMemberThatStopsReading()
         honest.runAMeshWhoseMembersAllReadLetsNobodyGo()
+        honest.runASendToAMemberThatIsLetGoThrows()
+    }
+
+    /** The member is let go, and the `sendTo` that was waiting for it returns as if it had arrived (#4519). */
+    @Test
+    fun aFabricThatKeepsQuietAboutALostSendToIsRefused(): TestResult = runTest(timeout = TEST_WEDGE_BACKSTOP) {
+        val silent = harness({ LettingGoSeam(it, saysSo = false) }) { StalledMember.IsLetGo(StallRig(PATIENCE)) }
+        assertRefused("a sendTo returned normally", silent::runASendToAMemberThatIsLetGoThrows)
+    }
+
+    /** With nobody stalled the property has proved nothing, and says so. */
+    @Test
+    fun aSendToTestWhoseMemberNeverStoppedReadingIsRefused(): TestResult = runTest(timeout = TEST_WEDGE_BACKSTOP) {
+        val reads = readsAnyway(backgroundScope)
+        assertRefused("rig: no sendTo failed", harness({ LettingGoSeam(it) }) { StalledMember.IsLetGo(reads) }::runASendToAMemberThatIsLetGoThrows)
     }
 
     /** One half of the rule: nobody is held up, but the member is listed for ever. */
@@ -134,10 +150,17 @@ class StalledMemberRigTest {
         private val delists: Boolean = true,
         private val goesOnSending: Boolean = true,
         private val delistsAtOnce: Boolean = false,
+        private val saysSo: Boolean = true,
     ) : Seam by base {
         private val listed = MutableStateFlow(base.peers.value)
         private val gone = mutableSetOf<PeerId>()
         override val peers: StateFlow<Set<PeerId>> = listed
+
+        override suspend fun sendTo(peer: PeerId, payload: ByteArray) {
+            if (withTimeoutOrNull(BOUND) { base.sendTo(peer, payload) } != null) return
+            listed.update { it - peer }
+            if (saysSo) throw PeerNotConnected(peer)
+        }
 
         override suspend fun broadcast(payload: ByteArray) {
             if (gone.isNotEmpty() && !goesOnSending) return
