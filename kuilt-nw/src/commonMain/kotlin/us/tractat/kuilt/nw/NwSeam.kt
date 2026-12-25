@@ -1,6 +1,7 @@
 package us.tractat.kuilt.nw
 
 import io.github.oshai.kotlinlogging.KotlinLogging
+import kotlinx.atomicfu.AtomicBoolean
 import kotlinx.atomicfu.atomic
 import kotlinx.atomicfu.locks.reentrantLock
 import kotlinx.atomicfu.locks.withLock
@@ -315,6 +316,9 @@ internal class NwSeam(
 
         /** Signalled when the transport takes bytes for this link, or brings some. Thread-safe by itself. */
         val moved: Channel<Unit> = Channel(Channel.CONFLATED)
+
+        /** Whether the far end is part-way through a frame, as of the last bytes from it. Thread-safe by itself. */
+        val hearingFrame: AtomicBoolean = atomic(false)
 
         var resolvedPeerId: PeerId? = null
 
@@ -713,7 +717,9 @@ internal class NwSeam(
      */
     private suspend fun writeLoop(connId: NwConnectionId, cs: ConnState, helloSettled: CompletableDeferred<Unit>) {
         try {
-            if (!handOver(connId, cs, encodeFrame(NwWire.encodeHello(selfId, cs.nonce), maxFrameBytes))) return
+            // A refusal means the link is dead, and its teardown signals remove it, so it costs nothing here. If
+            // none come, the first frame is refused too, and that does.
+            handOver(connId, cs, encodeFrame(NwWire.encodeHello(selfId, cs.nonce), maxFrameBytes), evictIfRefused = false)
         } finally {
             helloSettled.complete(Unit)
         }
@@ -759,13 +765,13 @@ internal class NwSeam(
     }
 
     /**
-     * Hand [bytes] to the transport and wait until it has taken them. `false` if the link is gone instead: the
-     * transport refused them, or took nothing for [stallBound], and either way the link has been let go.
+     * Hand [bytes] to the transport and wait until it has taken them. `false` if it refused them, or took nothing
+     * for [stallBound]. Either way the link has then been let go, unless [evictIfRefused] says otherwise.
      *
      * `ensureActive`, not a rethrow by type: a cancellation the binding minted is one refused write, and
      * rethrowing it would end this writer and leave the link up with nobody to write on it.
      */
-    private suspend fun handOver(connId: NwConnectionId, cs: ConnState, bytes: ByteArray): Boolean {
+    private suspend fun handOver(connId: NwConnectionId, cs: ConnState, bytes: ByteArray, evictIfRefused: Boolean = true): Boolean {
         val taken = try {
             withTimeoutOrNull(stallBound) {
                 api.send(connId, bytes)
@@ -773,8 +779,8 @@ internal class NwSeam(
             }
         } catch (refusal: Exception) {
             currentCoroutineContext().ensureActive()
-            log.info { "nw.seam.send-failed connId=${connId.value} self=${selfId.value} peer=${cs.resolvedPeerId?.value}: ${refusal.message} → removeByConn" }
-            disconnectAndEvictConn(connId)
+            log.info { "nw.seam.send-failed connId=${connId.value} self=${selfId.value} peer=${cs.resolvedPeerId?.value} evict=$evictIfRefused: ${refusal.message}" }
+            if (evictIfRefused) hangUpAndEvict(connId)
             return false
         }
         if (taken == null) letGoStalled(connId, cs) else cs.moved.trySend(Unit)
@@ -799,7 +805,21 @@ internal class NwSeam(
                 "state=${state.value} peers=${peers.value.map { it.value }} " +
                 "→ it took nothing for $stallBound: disconnect + evict, and refuse the peer for ${refusedFor ?: "no time (not its live link)"} (#4368)"
         }
-        disconnectAndEvictConn(connId)
+        hangUpAndEvict(connId)
+    }
+
+    /**
+     * [disconnectAndEvictConn] for a writer. A cancellation the binding mints must not end the writer here, since
+     * the eviction still has to follow and nothing else would do it.
+     */
+    private suspend fun hangUpAndEvict(connId: NwConnectionId) {
+        try {
+            api.disconnect(connId)
+        } catch (failure: Exception) {
+            currentCoroutineContext().ensureActive()
+            log.debug { "nw.seam.writer.disconnect-failed connId=${connId.value}: ${failure.message}" }
+        }
+        removeByConn(connId)
     }
 
     /** Refuse every link to [peer] for a back-off, and return how long that is. **Called under [lock].** */
@@ -927,7 +947,6 @@ internal class NwSeam(
         // is not stranded and a conn that closed before we tracked it is torn on registration. The read
         // happens under the lock inside reconcileStates (#1566), not on this caller's thread.
         if (created) reconcileStates()
-        cs.moved.trySend(Unit)
         // The framer is single-reader (only this loop touches it), so decoding outside the lock is safe.
         // #1528 finding 1: NwFramer.decode throws FrameTooLargeException on a bad 4-byte length prefix
         // (negative or > maxFrameSize). Guard it so a corrupt/hostile chunk on ANY live conn routes through
@@ -941,6 +960,8 @@ internal class NwSeam(
             evictCorruptConn(connId, "framer decode failed: ${e.message}")
             return
         }
+        cs.hearingFrame.value = cs.framer.isMidFrame
+        cs.moved.trySend(Unit)
         for (frame in frames) {
             processFrame(connId, cs, frame)
         }
@@ -1545,12 +1566,16 @@ internal class NwSeam(
     }
 
     /**
-     * Return once nothing has moved on [link], in either direction, for [drainBound]. While our own writer is at
-     * work the link is the stall timer's to judge ([stallBound]), as it is for any other link, and this waits.
+     * Return once [link] has nothing left to wait for but a goodbye, and none has come for [drainBound].
+     *
+     * A frame in progress is a different question, whether the link is moving, and that has one answer
+     * everywhere: it is, unless nothing has moved for [stallBound]. So while our writer is at work this leaves
+     * the link to the stall timer, and while the far end is part-way through a frame it waits that long.
      */
     private suspend fun awaitDrainBound(link: ConnState) {
         do {
-            val moved = withTimeoutOrNull(drainBound) { link.moved.receive() }
+            val bound = if (link.hearingFrame.value) maxOf(drainBound, stallBound) else drainBound
+            val moved = withTimeoutOrNull(bound) { link.moved.receive() }
         } while (moved != null || lock.withLock { link.outbox.isWriting })
     }
 

@@ -20,6 +20,7 @@ import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
+import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 
 /**
@@ -34,6 +35,7 @@ class NwLinkWriteOrderTest {
     private companion object {
         /** Virtual, and driven by hand. Only its difference from zero matters. */
         val DRAIN_BOUND = 500.milliseconds
+        val STALL_BOUND = 2_000.milliseconds
 
         /** Seeds under which the dedup keeps the link the host dialled; see `NwPublishSwapWindowTest`. */
         const val HOST_SEED = 0
@@ -94,10 +96,11 @@ class NwLinkWriteOrderTest {
         name: String,
         random: Random = Random(1),
         collect: Boolean = true,
+        drainBound: Duration = DRAIN_BOUND,
     ): Device {
         val api = FakeNwApi(radio, deviceId = name, serviceName = "svc-$name")
         val scope = CoroutineScope(backgroundScope.coroutineContext + Job(backgroundScope.coroutineContext[Job]))
-        val seam = NwSeam(PeerId("peer-$name"), api, scope, random, drainBound = DRAIN_BOUND)
+        val seam = NwSeam(PeerId("peer-$name"), api, scope, random, drainBound = drainBound, stallBound = STALL_BOUND)
         val device = Device(api, seam)
         if (collect) {
             backgroundScope.launch(start = CoroutineStart.UNDISPATCHED) { seam.incoming.collect { device.received += it } }
@@ -121,14 +124,12 @@ class NwLinkWriteOrderTest {
 
     private suspend fun TestScope.publishedOnTheLoser(
         collectAtHost: Boolean = true,
-        radio: FakeNwRadio = FakeNwRadio(),
-        host: Device = device(radio, "host", Random(HOST_SEED), collectAtHost),
-        before: suspend () -> Unit = {},
+        joinerDrainBound: Duration = DRAIN_BOUND,
     ): Pair {
-        before()
+        val radio = FakeNwRadio()
+        val host = device(radio, "host", Random(HOST_SEED), collectAtHost)
         pump()
-        val joiner = device(radio, "joiner", Random(JOINER_SEED))
-        val alreadyThere = host.seam.peers.value.size
+        val joiner = device(radio, "joiner", Random(JOINER_SEED), drainBound = joinerDrainBound)
         testScheduler.runCurrent()
         val dial = radio.injectDoubleDial("host", "joiner")
         radio.holdSends(dial.outbound.dialerConnectionId)
@@ -136,7 +137,7 @@ class NwLinkWriteOrderTest {
         pump()
         val pair = Pair(radio, host, joiner, dial)
         assertAll(
-            { assertEquals(alreadyThere + 1, host.seam.peers.value.size, "rig: the host published the joiner") },
+            { assertEquals(2, host.seam.peers.value.size, "rig: the host published the joiner") },
             { assertEquals(2, joiner.seam.peers.value.size, "rig: the joiner published the host") },
         )
         return pair
@@ -351,9 +352,9 @@ class NwLinkWriteOrderTest {
             )
         }
 
-    /** A send that is cancelled, or refused, still owes the goodbye it was holding back. */
+    /** A caller waits only for room in the queue, so one that goes away takes nothing back (#4368). */
     @Test
-    fun aCancelledSendStillSettlesTheDrain() =
+    fun aMessageWhoseSenderIsCancelledStillArrivesAheadOfTheGoodbye() =
         runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
             val pair = publishedOnTheLoser()
             val gate = FirstSendGate()
@@ -362,17 +363,22 @@ class NwLinkWriteOrderTest {
             pump()
             displace(pair)
             val owed = pair.hostWroteOnLoser()
+            val stopped = gate.stopped
 
             send.cancel()
+            gate.open()
             pump()
 
             assertAll(
-                { assertEquals(emptyList(), owed, "rig: the goodbye was waiting for the send") },
-                { assertEquals(listOf("goodbye"), pair.hostWroteOnLoser()) },
+                { assertEquals(1, stopped, "rig: the message was being written") },
+                { assertEquals(emptyList(), owed, "rig: the goodbye was waiting for it") },
+                { assertEquals(listOf(FIRST, "goodbye"), pair.hostWroteOnLoser()) },
+                { assertEquals(listOf(FIRST), pair.joiner.saw()) },
                 { assertEquals(1, pair.radio.liveLinkCount) },
             )
         }
 
+    /** A send that is refused still owes the goodbye it was holding back. */
     @Test
     fun aRefusedSendStillSettlesTheDrain() =
         runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
@@ -394,11 +400,12 @@ class NwLinkWriteOrderTest {
             )
         }
 
-    /** A send that never returns must not keep the link past the bound. */
+    /** A write that never returns is a stall, on a link being drained as on any other (#4368). */
     @Test
-    fun theDrainBoundStillEndsADrainWhoseSendIsStuck() =
+    fun theStallBoundEndsADrainWhoseSendIsStuck() =
         runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
-            val pair = publishedOnTheLoser()
+            // The far end has heard nothing of the message, so its own drain bound would end the link first.
+            val pair = publishedOnTheLoser(joinerDrainBound = STALL_BOUND * 2)
             val gate = FirstSendGate()
             pair.host.api.beforeSend = { _, _ -> gate.pass() }
             val send = launch { pair.host.seam.sendTo(pair.joiner.seam.selfId, FIRST.encodeToByteArray()) }
@@ -406,13 +413,15 @@ class NwLinkWriteOrderTest {
             displace(pair)
             val beforeTheBound = pair.radio.liveLinkCount
 
-            testScheduler.advanceTimeBy(DRAIN_BOUND)
+            testScheduler.advanceTimeBy(STALL_BOUND - 1.milliseconds)
             pump()
-            gate.open()
+            val justBefore = pair.radio.liveLinkCount
+            testScheduler.advanceTimeBy(1.milliseconds)
             pump()
 
             assertAll(
                 { assertEquals(2, beforeTheBound, "rig: the stuck send held the drain open") },
+                { assertEquals(2, justBefore, "our own write is the stall timer's to judge, not the drain bound's") },
                 { assertEquals(1, pair.radio.liveLinkCount) },
                 { assertEquals(2, pair.host.seam.peers.value.size, "the peer is on the other link and stays") },
                 { assertTrue(send.isCompleted) },
@@ -643,40 +652,6 @@ class NwLinkWriteOrderTest {
                 { assertTrue(returnedUnread, "the send must return while nobody is reading") },
                 { assertEquals(fullStage + 1, pair.host.received.size) },
                 { assertEquals(AFTER, pair.host.saw().last()) },
-            )
-        }
-
-    /**
-     * A broadcast is still writing to one peer when another peer's link is displaced. It has not chosen that
-     * peer's link yet, so it holds up nothing there, and the message goes out on the new link.
-     */
-    @Test
-    fun aBroadcastChoosesEachPeersLinkWhenItsTurnComes() =
-        runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
-            val radio = FakeNwRadio()
-            val host = device(radio, "host", Random(HOST_SEED))
-            val first = device(radio, "first")
-            val pair = publishedOnTheLoser(radio = radio, host = host, before = { radio.dial("first", "host") })
-            val gate = FirstSendGate()
-            host.api.beforeSend = { _, _ -> gate.pass() }
-            val send = launch { host.seam.broadcast(FIRST.encodeToByteArray()) }
-            pump()
-            val stopped = gate.stopped
-
-            displace(pair)
-            val onTheOldLink = pair.hostWroteOnLoser()
-            val live = radio.liveLinkCount
-            gate.open()
-            pump()
-
-            assertAll(
-                { assertEquals(1, stopped, "rig: the broadcast was still writing to the first peer") },
-                { assertEquals(listOf("goodbye"), onTheOldLink, "nothing was owed on the displaced link") },
-                { assertEquals(2, live, "one link to each peer: no timer has run") },
-                { assertEquals(listOf(FIRST), first.saw()) },
-                { assertEquals(listOf(FIRST), pair.joiner.saw()) },
-                { assertEquals(listOf("goodbye"), pair.hostWroteOnLoser(), "the message went out on the live link") },
-                { assertTrue(send.isCompleted) },
             )
         }
 

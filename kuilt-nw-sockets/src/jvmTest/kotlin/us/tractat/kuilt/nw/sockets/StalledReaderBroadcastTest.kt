@@ -5,6 +5,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.take
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -30,7 +31,8 @@ import kotlin.time.Duration.Companion.seconds
  * check held (measured on `main` at f4deff3028, a 16-core Mac).
  *
  * What it asks of a fix: A's broadcasts and B's frames are not held up for long, **and A drops C from `peers`,
- * and C hears its link to A close.** The last two are what tell a fix from sending to every peer at once with
+ * and C hears its link to A close once it reads again.** C cannot hear it before: a socket says that the other
+ * end has gone only to whoever reads it. The last two are what tell a fix from sending to every peer at once with
  * no limit, which would pass the first two. It does not care whether a full queue or a stall timer gives up on
  * C. [WITHIN] has to exceed the fix's stall bound, plus the time to send [FRAMES] × [FRAME_BYTES] (32 MiB).
  *
@@ -56,14 +58,15 @@ class StalledReaderBroadcastTest {
             }
 
             var cRead = 0
-            val cStops = async { c.incoming.take(C_READS).collect { cRead++ } } // and then C reads no more
+            val cStops = async { c.incoming.take(C_READS).collect { cRead++ } } // and then C reads no more, for now
             val atB = async { withTimeoutOrNull(WITHIN) { b.incoming.take(FRAMES).collect {} } != null }
             val aDropsC = async { withTimeoutOrNull(WITHIN) { a.peers.first { c.selfId !in it } } != null }
-            val cHearsTheClose = async { withTimeoutOrNull(WITHIN) { c.peers.first { a.selfId !in it } } != null }
+            val cHearsTheClose = async { withTimeoutOrNull(WITHIN * 2) { c.peers.first { a.selfId !in it } } != null }
             val sent = withTimeoutOrNull(WITHIN) { repeat(FRAMES) { a.broadcast(ByteArray(FRAME_BYTES)) } } != null
             cStops.await()
             val bGotEverything = atB.await()
             val cDropped = aDropsC.await()
+            val cResumes = launch { c.incoming.collect {} }
             val closeHeard = cHearsTheClose.await()
 
             assertAll(
@@ -71,8 +74,9 @@ class StalledReaderBroadcastTest {
                 { assertTrue(sent, "A's broadcasts were held up by C for longer than $WITHIN") },
                 { assertTrue(bGotEverything, "B did not get all $FRAMES frames within $WITHIN") },
                 { assertTrue(cDropped, "A never gave up on C within $WITHIN") },
-                { assertTrue(closeHeard, "C never heard its link to A close within $WITHIN") },
+                { assertTrue(closeHeard, "C read again and never heard its link to A close, within $WITHIN") },
             )
+            cResumes.cancel()
             listOf(a, b, c).forEach { it.close() }
         }
     }
