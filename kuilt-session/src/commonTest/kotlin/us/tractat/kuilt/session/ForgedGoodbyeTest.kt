@@ -43,6 +43,7 @@ class ForgedGoodbyeTest {
         val host = hosted()
         val challenge = host.admit(ann, annKey, nonce = 1)
         host.say(ann, after(challenge, by = fakeDeviceKey(66)))
+        host.say(ann, after(challenge, by = Impostor(annKey.id, fakeDeviceKey(66))))
         val (afterForged, heard) = host.member(ann) to host.bobHeard()
         host.say(ann, after(challenge))
         assertAll(

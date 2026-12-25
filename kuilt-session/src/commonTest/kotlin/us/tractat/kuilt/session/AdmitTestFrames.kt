@@ -315,3 +315,6 @@ internal suspend fun Seam.helloAndProve(hello: AdmitMessage.Hello, device: Devic
     sendTo(host, AdmitMessage.encode(handProof(challenge, host, device, hello.deviceId)))
     return challenge
 }
+
+/** Somebody who writes [id] as the signer and has only [actual] to sign with. */
+internal class Impostor(override val id: DidKey, private val actual: DeviceKey) : DeviceKey by actual

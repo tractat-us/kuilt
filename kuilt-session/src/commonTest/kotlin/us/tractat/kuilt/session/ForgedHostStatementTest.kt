@@ -232,7 +232,10 @@ class ForgedHostStatementTest {
 
     // ── What a notice says ───────────────────────────────────────────────────
 
-    /** Each departure a host can announce, and a pause: forged it changes nothing, and signed by the host it does. */
+    /**
+     * Each departure a host can announce, and a pause: it changes nothing over the forger's own key, nor over the
+     * host's with a signature the host did not make. Signed by the host it does.
+     */
     @Test
     fun aNoticeNobodyButTheHostSignedIsNotTaken() = runTest(timeout = TEST_WEDGE_BACKSTOP) {
         val pause = News.Paused(untilEpochMillis = 99_000)
@@ -245,11 +248,11 @@ class ForgedHostStatementTest {
                 w.fromHost(bob, notice(signer, about, ann, 1, news))
                 return if (news == pause) bobRoom.liveness(ann) is Liveness.Partitioned else ann !in bobRoom.ids()
             }
-            Triple(news, shownAfter(mallory), shownAfter(hostKey()))
+            news to listOf(mallory, Impostor(hostKey().id, mallory), hostKey()).map { shownAfter(it) }
         }
         assertAll(
-            *taken.map { (news, forged, genuine) ->
-                { assertEquals(false to true, forged to genuine, "$news: forged, then as the host signs it") }
+            *taken.map { (news, acted) ->
+                { assertEquals(listOf(false, false, true), acted, "$news: over the forger's key, in the host's name, and as the host signs it") }
             }.toTypedArray(),
         )
     }
