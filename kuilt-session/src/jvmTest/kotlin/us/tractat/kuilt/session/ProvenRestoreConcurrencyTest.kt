@@ -32,6 +32,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.withTimeoutOrNull
 import us.tractat.kuilt.core.CloseReason
+import us.tractat.kuilt.core.FlushOutcome
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.SeamState
@@ -80,8 +81,8 @@ import us.tractat.kuilt.identity.HostMemberNotice.News
  * Bob holds a seat and carol is a bystander. Each round partitions bob by dropping him from the
  * fabric's peers, waits for the controller's window to be seen, then has bob prove his key again
  * while a second thread does the thing the arm races against. A round quiesces before it is read:
- * the joiner's whole burst sent, the reconnect loop past a sentinel, and carol's lane drained past a
- * sentinel `Farewell`. So every count is of a settled state, not of a read across a transition.
+ * the joiner's own `Welcome` sent, the reconnect loop past a sentinel, and then every lane flushed, carol's
+ * among them. So every count is of a settled state, not of a read across a transition.
  *
  * The clock is a counter, so every partition episode has its own identity; the heartbeat timeout is
  * far beyond anything the counter reaches, so only a fabric drop partitions and only a frame heals.
@@ -111,7 +112,7 @@ class ProvenRestoreConcurrencyTest {
                 var completed = 0
                 var expiryFirst = 0
                 var proofFirst = 0
-                var expiryBetweenProofSections = 0
+                var notToldOnce = 0
                 var notSeated = 0
                 var noDetector = 0
                 var lastEventNotJoined = 0
@@ -149,12 +150,10 @@ class ProvenRestoreConcurrencyTest {
 
                         val released = rig.controller.recovered.get() > recoveredBefore
                         val toCarol = rig.framesToCarolNaming(bob)
-                        val farewells = toCarol.count { it.saysGone() }
-                        when {
-                            !released -> expiryFirst++
-                            farewells >= 2 -> expiryBetweenProofSections++
-                            else -> proofFirst++
-                        }
+                        if (released) proofFirst++ else expiryFirst++
+                        // One seat ends, whichever ends it, so carol is told of one departure. An expiry that
+                        // finds the seat gone says nothing: whatever ended it did.
+                        val toldOnce = toCarol.count { it.saysGone() } == 1
                         val edges = rig.edgesOf(bob)
                         val seated = rig.room.isAdmitted(bob)
                         val watched = rig.room.hasDetector(bob)
@@ -164,7 +163,8 @@ class ProvenRestoreConcurrencyTest {
                         if (!watched) noDetector++
                         if (!lastIsJoined) lastEventNotJoined++
                         if (!carolLastIsWelcome) carolLastNotWelcome++
-                        if (!(seated && watched && lastIsJoined && carolLastIsWelcome) && failures.size < 5) {
+                        if (!toldOnce) notToldOnce++
+                        if (!(seated && watched && lastIsJoined && carolLastIsWelcome && toldOnce) && failures.size < 5) {
                             failures += "round $round released=$released edges=$edges toCarol=${toCarol.map { it::class.simpleName }} " +
                                 "seated=$seated watched=$watched"
                         }
@@ -174,7 +174,7 @@ class ProvenRestoreConcurrencyTest {
                     }
                     println(
                         "proven-restore expiry: completed=$completed expiryFirst=$expiryFirst proofFirst=$proofFirst " +
-                            "expiryBetweenProofSections=$expiryBetweenProofSections notSeated=$notSeated " +
+                            "notToldOnce=$notToldOnce notSeated=$notSeated " +
                             "noDetector=$noDetector lastEventNotJoined=$lastEventNotJoined " +
                             "carolLastNotWelcome=$carolLastNotWelcome retries=${rig.retries.get()} failures=$failures",
                     )
@@ -185,7 +185,8 @@ class ProvenRestoreConcurrencyTest {
                         { assertEquals(0, lastEventNotJoined, "bob's last membership edge is Joined: $failures") },
                         { assertEquals(0, carolLastNotWelcome, "carol's last frame naming bob is his Welcome: $failures") },
                         { assertTrue(expiryFirst > 0, "the expiry's section ran first in some round") },
-                        { assertTrue(proofFirst + expiryBetweenProofSections > 0, "the Proof's release ran first in some round") },
+                        { assertEquals(0, notToldOnce, "carol is told of bob's departure once: $failures") },
+                        { assertTrue(proofFirst > 0, "the Proof's release ran first in some round") },
                         { rig.scope.assertNoneEscaped() },
                     )
                 } finally {
@@ -1497,8 +1498,10 @@ class ProvenRestoreConcurrencyTest {
 
         /**
          * The reconnect loop is past everything emitted before (an emit returns only once the loop has
-         * taken it, after finishing the one before), and carol's lane is drained past the sentinel
-         * `Farewell` the second sentinel fans out.
+         * taken it, after finishing the one before), and every frame that put on a lane has been sent.
+         *
+         * The sentinels are events about somebody who was never here, so the room answers them with nothing:
+         * a host's word about a member names its admission. The lanes are waited for by [Room.flush].
          */
         suspend fun quiesce(stage: StageTracker, round: Int) {
             stage.at("round $round: quiescing") { snapshot() }
@@ -1506,7 +1509,9 @@ class ProvenRestoreConcurrencyTest {
             pendingExpiry = null
             controller.flow.emit(JoinerReconnectEvent.Resumed(sentinel, 0))
             controller.flow.emit(JoinerReconnectEvent.WindowExpired(sentinel, 0, 0))
-            sent.first { frames -> frames.any { (to, m) -> to == carol && m.saysGone(sentinel) } }
+            val flushed = room.flush(Duration.INFINITE)
+            // This rig's seam has no barrier of its own, and the room asks it only once the lanes have passed theirs.
+            check(flushed == FlushOutcome.Unsupported) { "the lanes were not flushed: $flushed" }
         }
 
         fun framesToCarolNaming(peer: PeerId): List<AdmitMessage> =
