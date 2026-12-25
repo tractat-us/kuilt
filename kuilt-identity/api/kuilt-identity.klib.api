@@ -1046,6 +1046,15 @@ final class us.tractat.kuilt.identity/DelegationAnswer { // us.tractat.kuilt.ide
     final fun toString(): kotlin/String // us.tractat.kuilt.identity/DelegationAnswer.toString|toString(){}[0]
 }
 
+final class us.tractat.kuilt.identity/DelegationJudgement { // us.tractat.kuilt.identity/DelegationJudgement|null[0]
+    final val delegation // us.tractat.kuilt.identity/DelegationJudgement.delegation|{}delegation[0]
+        final fun <get-delegation>(): us.tractat.kuilt.identity/Delegation // us.tractat.kuilt.identity/DelegationJudgement.delegation.<get-delegation>|<get-delegation>(){}[0]
+    final val verdict // us.tractat.kuilt.identity/DelegationJudgement.verdict|{}verdict[0]
+        final fun <get-verdict>(): us.tractat.kuilt.identity/DelegationVerdict // us.tractat.kuilt.identity/DelegationJudgement.verdict.<get-verdict>|<get-verdict>(){}[0]
+
+    final fun stands(kotlin/Long): kotlin/Boolean // us.tractat.kuilt.identity/DelegationJudgement.stands|stands(kotlin.Long){}[0]
+}
+
 final class us.tractat.kuilt.identity/DelegationRequest { // us.tractat.kuilt.identity/DelegationRequest|null[0]
     constructor <init>(us.tractat.kuilt.identity/PersonaId, us.tractat.kuilt.identity/PersonaId, kotlin.collections/Set<us.tractat.kuilt.identity/DelegatedScope>, kotlin/Long, us.tractat.kuilt.identity/RequestOrigin) // us.tractat.kuilt.identity/DelegationRequest.<init>|<init>(us.tractat.kuilt.identity.PersonaId;us.tractat.kuilt.identity.PersonaId;kotlin.collections.Set<us.tractat.kuilt.identity.DelegatedScope>;kotlin.Long;us.tractat.kuilt.identity.RequestOrigin){}[0]
 
@@ -1071,6 +1080,7 @@ final class us.tractat.kuilt.identity/DelegationTrust { // us.tractat.kuilt.iden
         final fun <get-personas>(): us.tractat.kuilt.identity/PersonaCache // us.tractat.kuilt.identity/DelegationTrust.personas.<get-personas>|<get-personas>(){}[0]
 
     final fun toString(): kotlin/String // us.tractat.kuilt.identity/DelegationTrust.toString|toString(){}[0]
+    final suspend fun judge(us.tractat.kuilt.identity/Delegation, us.tractat.kuilt.identity/GrantPresenter, kotlin.collections/Collection<us.tractat.kuilt.identity/PersonaStatement>, kotlin.collections/Collection<us.tractat.kuilt.identity/PersonaStatement>, kotlin.collections/Set<us.tractat.kuilt.identity/DelegatedScope>, kotlin/Long): us.tractat.kuilt.identity/DelegationJudgement // us.tractat.kuilt.identity/DelegationTrust.judge|judge(us.tractat.kuilt.identity.Delegation;us.tractat.kuilt.identity.GrantPresenter;kotlin.collections.Collection<us.tractat.kuilt.identity.PersonaStatement>;kotlin.collections.Collection<us.tractat.kuilt.identity.PersonaStatement>;kotlin.collections.Set<us.tractat.kuilt.identity.DelegatedScope>;kotlin.Long){}[0]
     final suspend fun verify(us.tractat.kuilt.identity/Delegation, us.tractat.kuilt.identity/GrantPresenter, kotlin.collections/Collection<us.tractat.kuilt.identity/PersonaStatement>, kotlin.collections/Collection<us.tractat.kuilt.identity/PersonaStatement>, kotlin.collections/Set<us.tractat.kuilt.identity/DelegatedScope>, kotlin/Long): us.tractat.kuilt.identity/DelegationVerdict // us.tractat.kuilt.identity/DelegationTrust.verify|verify(us.tractat.kuilt.identity.Delegation;us.tractat.kuilt.identity.GrantPresenter;kotlin.collections.Collection<us.tractat.kuilt.identity.PersonaStatement>;kotlin.collections.Collection<us.tractat.kuilt.identity.PersonaStatement>;kotlin.collections.Set<us.tractat.kuilt.identity.DelegatedScope>;kotlin.Long){}[0]
 }
 

@@ -222,6 +222,12 @@ public abstract interface class us/tractat/kuilt/identity/DelegationApprover {
 	public abstract fun answer (Lus/tractat/kuilt/identity/DelegationRequest;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 }
 
+public final class us/tractat/kuilt/identity/DelegationJudgement {
+	public final fun getDelegation ()Lus/tractat/kuilt/identity/Delegation;
+	public final fun getVerdict ()Lus/tractat/kuilt/identity/DelegationVerdict;
+	public final fun stands (J)Z
+}
+
 public abstract interface class us/tractat/kuilt/identity/DelegationOutcome {
 }
 
@@ -256,6 +262,7 @@ public final class us/tractat/kuilt/identity/DelegationTrust {
 	public fun <init> (Lus/tractat/kuilt/identity/PersonaCache;)V
 	public fun <init> (Lus/tractat/kuilt/identity/PersonaCache;Lus/tractat/kuilt/identity/KeyScheme;)V
 	public final fun getPersonas ()Lus/tractat/kuilt/identity/PersonaCache;
+	public final fun judge (Lus/tractat/kuilt/identity/Delegation;Lus/tractat/kuilt/identity/GrantPresenter;Ljava/util/Collection;Ljava/util/Collection;Ljava/util/Set;JLkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public fun toString ()Ljava/lang/String;
 	public final fun verify (Lus/tractat/kuilt/identity/Delegation;Lus/tractat/kuilt/identity/GrantPresenter;Ljava/util/Collection;Ljava/util/Collection;Ljava/util/Set;JLkotlin/coroutines/Continuation;)Ljava/lang/Object;
 }

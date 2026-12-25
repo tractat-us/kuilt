@@ -78,6 +78,15 @@ abstract fun interface us.tractat.kuilt.session.partition/EndpointSelector { // 
     abstract fun next(kotlin/Int): kotlin/Int // us.tractat.kuilt.session.partition/EndpointSelector.next|next(kotlin.Int){}[0]
 }
 
+abstract fun interface us.tractat.kuilt.session/DelegationSource { // us.tractat.kuilt.session/DelegationSource|null[0]
+    abstract suspend fun current(): us.tractat.kuilt.session/PresentedDelegation? // us.tractat.kuilt.session/DelegationSource.current|current(){}[0]
+
+    final object Companion { // us.tractat.kuilt.session/DelegationSource.Companion|null[0]
+        final val None // us.tractat.kuilt.session/DelegationSource.Companion.None|{}None[0]
+            final fun <get-None>(): us.tractat.kuilt.session/DelegationSource // us.tractat.kuilt.session/DelegationSource.Companion.None.<get-None>|<get-None>(){}[0]
+    }
+}
+
 abstract interface us.tractat.kuilt.session.admit/RejectCode { // us.tractat.kuilt.session.admit/RejectCode|null[0]
     abstract val id // us.tractat.kuilt.session.admit/RejectCode.id|{}id[0]
         abstract fun <get-id>(): kotlin/String // us.tractat.kuilt.session.admit/RejectCode.id.<get-id>|<get-id>(){}[0]
@@ -428,12 +437,18 @@ sealed interface us.tractat.kuilt.session.admit/AdmitMessage { // us.tractat.kui
     }
 
     final class Proof : us.tractat.kuilt.session.admit/AdmitMessage { // us.tractat.kuilt.session.admit/AdmitMessage.Proof|null[0]
-        constructor <init>(kotlin/ByteArray, kotlin.collections/List<kotlin/ByteArray> = ..., kotlin.collections/List<kotlin/ByteArray> = ...) // us.tractat.kuilt.session.admit/AdmitMessage.Proof.<init>|<init>(kotlin.ByteArray;kotlin.collections.List<kotlin.ByteArray>;kotlin.collections.List<kotlin.ByteArray>){}[0]
+        constructor <init>(kotlin/ByteArray, kotlin.collections/List<kotlin/ByteArray> = ..., kotlin.collections/List<kotlin/ByteArray> = ..., kotlin/ByteArray? = ..., kotlin.collections/List<kotlin/ByteArray> = ..., kotlin/ByteArray? = ...) // us.tractat.kuilt.session.admit/AdmitMessage.Proof.<init>|<init>(kotlin.ByteArray;kotlin.collections.List<kotlin.ByteArray>;kotlin.collections.List<kotlin.ByteArray>;kotlin.ByteArray?;kotlin.collections.List<kotlin.ByteArray>;kotlin.ByteArray?){}[0]
 
+        final val delegation // us.tractat.kuilt.session.admit/AdmitMessage.Proof.delegation|{}delegation[0]
+            final fun <get-delegation>(): kotlin/ByteArray? // us.tractat.kuilt.session.admit/AdmitMessage.Proof.delegation.<get-delegation>|<get-delegation>(){}[0]
+        final val delegationStatements // us.tractat.kuilt.session.admit/AdmitMessage.Proof.delegationStatements|{}delegationStatements[0]
+            final fun <get-delegationStatements>(): kotlin.collections/List<kotlin/ByteArray> // us.tractat.kuilt.session.admit/AdmitMessage.Proof.delegationStatements.<get-delegationStatements>|<get-delegationStatements>(){}[0]
         final val grants // us.tractat.kuilt.session.admit/AdmitMessage.Proof.grants|{}grants[0]
             final fun <get-grants>(): kotlin.collections/List<kotlin/ByteArray> // us.tractat.kuilt.session.admit/AdmitMessage.Proof.grants.<get-grants>|<get-grants>(){}[0]
         final val personaStatements // us.tractat.kuilt.session.admit/AdmitMessage.Proof.personaStatements|{}personaStatements[0]
             final fun <get-personaStatements>(): kotlin.collections/List<kotlin/ByteArray> // us.tractat.kuilt.session.admit/AdmitMessage.Proof.personaStatements.<get-personaStatements>|<get-personaStatements>(){}[0]
+        final val revocations // us.tractat.kuilt.session.admit/AdmitMessage.Proof.revocations|{}revocations[0]
+            final fun <get-revocations>(): kotlin/ByteArray? // us.tractat.kuilt.session.admit/AdmitMessage.Proof.revocations.<get-revocations>|<get-revocations>(){}[0]
         final val statement // us.tractat.kuilt.session.admit/AdmitMessage.Proof.statement|{}statement[0]
             final fun <get-statement>(): kotlin/ByteArray // us.tractat.kuilt.session.admit/AdmitMessage.Proof.statement.<get-statement>|<get-statement>(){}[0]
 
@@ -451,6 +466,11 @@ sealed interface us.tractat.kuilt.session.admit/AdmitMessage { // us.tractat.kui
         }
 
         final object Companion { // us.tractat.kuilt.session.admit/AdmitMessage.Proof.Companion|null[0]
+            final const val MAX_DELEGATION_BYTES // us.tractat.kuilt.session.admit/AdmitMessage.Proof.Companion.MAX_DELEGATION_BYTES|{}MAX_DELEGATION_BYTES[0]
+                final fun <get-MAX_DELEGATION_BYTES>(): kotlin/Int // us.tractat.kuilt.session.admit/AdmitMessage.Proof.Companion.MAX_DELEGATION_BYTES.<get-MAX_DELEGATION_BYTES>|<get-MAX_DELEGATION_BYTES>(){}[0]
+            final const val MAX_DELEGATION_STATEMENT_BYTES // us.tractat.kuilt.session.admit/AdmitMessage.Proof.Companion.MAX_DELEGATION_STATEMENT_BYTES|{}MAX_DELEGATION_STATEMENT_BYTES[0]
+                final fun <get-MAX_DELEGATION_STATEMENT_BYTES>(): kotlin/Int // us.tractat.kuilt.session.admit/AdmitMessage.Proof.Companion.MAX_DELEGATION_STATEMENT_BYTES.<get-MAX_DELEGATION_STATEMENT_BYTES>|<get-MAX_DELEGATION_STATEMENT_BYTES>(){}[0]
+
             final val $childSerializers // us.tractat.kuilt.session.admit/AdmitMessage.Proof.Companion.$childSerializers|{}$childSerializers[0]
 
             final fun serializer(): kotlinx.serialization/KSerializer<us.tractat.kuilt.session.admit/AdmitMessage.Proof> // us.tractat.kuilt.session.admit/AdmitMessage.Proof.Companion.serializer|serializer(){}[0]
@@ -887,7 +907,10 @@ sealed interface us.tractat.kuilt.session.partition/ResumeResult { // us.tractat
 sealed interface us.tractat.kuilt.session/ActAs { // us.tractat.kuilt.session/ActAs|null[0]
     final class Ephemeral : us.tractat.kuilt.session/ActAs { // us.tractat.kuilt.session/ActAs.Ephemeral|null[0]
         constructor <init>(us.tractat.kuilt.identity/EphemeralPersona) // us.tractat.kuilt.session/ActAs.Ephemeral.<init>|<init>(us.tractat.kuilt.identity.EphemeralPersona){}[0]
+        constructor <init>(us.tractat.kuilt.identity/EphemeralPersona, us.tractat.kuilt.session/DelegationSource) // us.tractat.kuilt.session/ActAs.Ephemeral.<init>|<init>(us.tractat.kuilt.identity.EphemeralPersona;us.tractat.kuilt.session.DelegationSource){}[0]
 
+        final val actingFor // us.tractat.kuilt.session/ActAs.Ephemeral.actingFor|{}actingFor[0]
+            final fun <get-actingFor>(): us.tractat.kuilt.session/DelegationSource // us.tractat.kuilt.session/ActAs.Ephemeral.actingFor.<get-actingFor>|<get-actingFor>(){}[0]
         final val persona // us.tractat.kuilt.session/ActAs.Ephemeral.persona|{}persona[0]
             final fun <get-persona>(): us.tractat.kuilt.identity/EphemeralPersona // us.tractat.kuilt.session/ActAs.Ephemeral.persona.<get-persona>|<get-persona>(){}[0]
 
@@ -896,7 +919,10 @@ sealed interface us.tractat.kuilt.session/ActAs { // us.tractat.kuilt.session/Ac
 
     final class Persona : us.tractat.kuilt.session/ActAs { // us.tractat.kuilt.session/ActAs.Persona|null[0]
         constructor <init>(us.tractat.kuilt.identity/StoredPersona, us.tractat.kuilt.identity/PersonaStore) // us.tractat.kuilt.session/ActAs.Persona.<init>|<init>(us.tractat.kuilt.identity.StoredPersona;us.tractat.kuilt.identity.PersonaStore){}[0]
+        constructor <init>(us.tractat.kuilt.identity/StoredPersona, us.tractat.kuilt.identity/PersonaStore, us.tractat.kuilt.session/DelegationSource) // us.tractat.kuilt.session/ActAs.Persona.<init>|<init>(us.tractat.kuilt.identity.StoredPersona;us.tractat.kuilt.identity.PersonaStore;us.tractat.kuilt.session.DelegationSource){}[0]
 
+        final val actingFor // us.tractat.kuilt.session/ActAs.Persona.actingFor|{}actingFor[0]
+            final fun <get-actingFor>(): us.tractat.kuilt.session/DelegationSource // us.tractat.kuilt.session/ActAs.Persona.actingFor.<get-actingFor>|<get-actingFor>(){}[0]
         final val persona // us.tractat.kuilt.session/ActAs.Persona.persona|{}persona[0]
             final fun <get-persona>(): us.tractat.kuilt.identity/StoredPersona // us.tractat.kuilt.session/ActAs.Persona.persona.<get-persona>|<get-persona>(){}[0]
         final val personas // us.tractat.kuilt.session/ActAs.Persona.personas|{}personas[0]
@@ -1259,8 +1285,10 @@ sealed interface us.tractat.kuilt.session/ReconnectReason { // us.tractat.kuilt.
 }
 
 final class us.tractat.kuilt.session.admit/AdmissionRequest { // us.tractat.kuilt.session.admit/AdmissionRequest|null[0]
-    constructor <init>(us.tractat.kuilt.identity/DidKey, kotlin/String, kotlin/String?, us.tractat.kuilt.core/Principal? = ..., us.tractat.kuilt.identity/PersonaId? = ...) // us.tractat.kuilt.session.admit/AdmissionRequest.<init>|<init>(us.tractat.kuilt.identity.DidKey;kotlin.String;kotlin.String?;us.tractat.kuilt.core.Principal?;us.tractat.kuilt.identity.PersonaId?){}[0]
+    constructor <init>(us.tractat.kuilt.identity/DidKey, kotlin/String, kotlin/String?, us.tractat.kuilt.core/Principal? = ..., us.tractat.kuilt.identity/PersonaId? = ..., us.tractat.kuilt.identity/DelegationVerdict.Valid? = ...) // us.tractat.kuilt.session.admit/AdmissionRequest.<init>|<init>(us.tractat.kuilt.identity.DidKey;kotlin.String;kotlin.String?;us.tractat.kuilt.core.Principal?;us.tractat.kuilt.identity.PersonaId?;us.tractat.kuilt.identity.DelegationVerdict.Valid?){}[0]
 
+    final val delegation // us.tractat.kuilt.session.admit/AdmissionRequest.delegation|{}delegation[0]
+        final fun <get-delegation>(): us.tractat.kuilt.identity/DelegationVerdict.Valid? // us.tractat.kuilt.session.admit/AdmissionRequest.delegation.<get-delegation>|<get-delegation>(){}[0]
     final val deviceId // us.tractat.kuilt.session.admit/AdmissionRequest.deviceId|{}deviceId[0]
         final fun <get-deviceId>(): kotlin/String? // us.tractat.kuilt.session.admit/AdmissionRequest.deviceId.<get-deviceId>|<get-deviceId>(){}[0]
     final val displayName // us.tractat.kuilt.session.admit/AdmissionRequest.displayName|{}displayName[0]
@@ -1378,8 +1406,10 @@ final class us.tractat.kuilt.session/LoomRoomHost : us.tractat.kuilt.session/Roo
 }
 
 final class us.tractat.kuilt.session/Member { // us.tractat.kuilt.session/Member|null[0]
-    constructor <init>(us.tractat.kuilt.core/PeerId, us.tractat.kuilt.session/MemberIdentity, us.tractat.kuilt.identity/DidKey, us.tractat.kuilt.session/Liveness, us.tractat.kuilt.core/Principal? = ..., us.tractat.kuilt.identity/PersonaId? = ...) // us.tractat.kuilt.session/Member.<init>|<init>(us.tractat.kuilt.core.PeerId;us.tractat.kuilt.session.MemberIdentity;us.tractat.kuilt.identity.DidKey;us.tractat.kuilt.session.Liveness;us.tractat.kuilt.core.Principal?;us.tractat.kuilt.identity.PersonaId?){}[0]
+    constructor <init>(us.tractat.kuilt.core/PeerId, us.tractat.kuilt.session/MemberIdentity, us.tractat.kuilt.identity/DidKey, us.tractat.kuilt.session/Liveness, us.tractat.kuilt.core/Principal? = ..., us.tractat.kuilt.identity/PersonaId? = ..., us.tractat.kuilt.identity/PersonaId? = ...) // us.tractat.kuilt.session/Member.<init>|<init>(us.tractat.kuilt.core.PeerId;us.tractat.kuilt.session.MemberIdentity;us.tractat.kuilt.identity.DidKey;us.tractat.kuilt.session.Liveness;us.tractat.kuilt.core.Principal?;us.tractat.kuilt.identity.PersonaId?;us.tractat.kuilt.identity.PersonaId?){}[0]
 
+    final val actingFor // us.tractat.kuilt.session/Member.actingFor|{}actingFor[0]
+        final fun <get-actingFor>(): us.tractat.kuilt.identity/PersonaId? // us.tractat.kuilt.session/Member.actingFor.<get-actingFor>|<get-actingFor>(){}[0]
     final val id // us.tractat.kuilt.session/Member.id|{}id[0]
         final fun <get-id>(): us.tractat.kuilt.core/PeerId // us.tractat.kuilt.session/Member.id.<get-id>|<get-id>(){}[0]
     final val identity // us.tractat.kuilt.session/Member.identity|{}identity[0]
@@ -1399,7 +1429,8 @@ final class us.tractat.kuilt.session/Member { // us.tractat.kuilt.session/Member
     final fun component4(): us.tractat.kuilt.session/Liveness // us.tractat.kuilt.session/Member.component4|component4(){}[0]
     final fun component5(): us.tractat.kuilt.core/Principal? // us.tractat.kuilt.session/Member.component5|component5(){}[0]
     final fun component6(): us.tractat.kuilt.identity/PersonaId? // us.tractat.kuilt.session/Member.component6|component6(){}[0]
-    final fun copy(us.tractat.kuilt.core/PeerId = ..., us.tractat.kuilt.session/MemberIdentity = ..., us.tractat.kuilt.identity/DidKey = ..., us.tractat.kuilt.session/Liveness = ..., us.tractat.kuilt.core/Principal? = ..., us.tractat.kuilt.identity/PersonaId? = ...): us.tractat.kuilt.session/Member // us.tractat.kuilt.session/Member.copy|copy(us.tractat.kuilt.core.PeerId;us.tractat.kuilt.session.MemberIdentity;us.tractat.kuilt.identity.DidKey;us.tractat.kuilt.session.Liveness;us.tractat.kuilt.core.Principal?;us.tractat.kuilt.identity.PersonaId?){}[0]
+    final fun component7(): us.tractat.kuilt.identity/PersonaId? // us.tractat.kuilt.session/Member.component7|component7(){}[0]
+    final fun copy(us.tractat.kuilt.core/PeerId = ..., us.tractat.kuilt.session/MemberIdentity = ..., us.tractat.kuilt.identity/DidKey = ..., us.tractat.kuilt.session/Liveness = ..., us.tractat.kuilt.core/Principal? = ..., us.tractat.kuilt.identity/PersonaId? = ..., us.tractat.kuilt.identity/PersonaId? = ...): us.tractat.kuilt.session/Member // us.tractat.kuilt.session/Member.copy|copy(us.tractat.kuilt.core.PeerId;us.tractat.kuilt.session.MemberIdentity;us.tractat.kuilt.identity.DidKey;us.tractat.kuilt.session.Liveness;us.tractat.kuilt.core.Principal?;us.tractat.kuilt.identity.PersonaId?;us.tractat.kuilt.identity.PersonaId?){}[0]
     final fun equals(kotlin/Any?): kotlin/Boolean // us.tractat.kuilt.session/Member.equals|equals(kotlin.Any?){}[0]
     final fun hashCode(): kotlin/Int // us.tractat.kuilt.session/Member.hashCode|hashCode(){}[0]
     final fun toString(): kotlin/String // us.tractat.kuilt.session/Member.toString|toString(){}[0]
@@ -1437,6 +1468,17 @@ final class us.tractat.kuilt.session/MemberMetadata { // us.tractat.kuilt.sessio
     final object Companion { // us.tractat.kuilt.session/MemberMetadata.Companion|null[0]
         final fun empty(): us.tractat.kuilt.session/MemberMetadata // us.tractat.kuilt.session/MemberMetadata.Companion.empty|empty(){}[0]
     }
+}
+
+final class us.tractat.kuilt.session/PresentedDelegation { // us.tractat.kuilt.session/PresentedDelegation|null[0]
+    constructor <init>(us.tractat.kuilt.identity/Delegation, kotlin.collections/List<us.tractat.kuilt.identity/PersonaStatement>) // us.tractat.kuilt.session/PresentedDelegation.<init>|<init>(us.tractat.kuilt.identity.Delegation;kotlin.collections.List<us.tractat.kuilt.identity.PersonaStatement>){}[0]
+
+    final val delegation // us.tractat.kuilt.session/PresentedDelegation.delegation|{}delegation[0]
+        final fun <get-delegation>(): us.tractat.kuilt.identity/Delegation // us.tractat.kuilt.session/PresentedDelegation.delegation.<get-delegation>|<get-delegation>(){}[0]
+    final val personStatements // us.tractat.kuilt.session/PresentedDelegation.personStatements|{}personStatements[0]
+        final fun <get-personStatements>(): kotlin.collections/List<us.tractat.kuilt.identity/PersonaStatement> // us.tractat.kuilt.session/PresentedDelegation.personStatements.<get-personStatements>|<get-personStatements>(){}[0]
+
+    final fun toString(): kotlin/String // us.tractat.kuilt.session/PresentedDelegation.toString|toString(){}[0]
 }
 
 final class us.tractat.kuilt.session/ReservedRoomPrefix : kotlin/IllegalArgumentException { // us.tractat.kuilt.session/ReservedRoomPrefix|null[0]
