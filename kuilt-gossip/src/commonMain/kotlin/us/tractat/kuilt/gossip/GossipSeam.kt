@@ -6,7 +6,9 @@ import kotlinx.atomicfu.locks.withLock
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -166,6 +168,10 @@ public class GossipSeam(
     // inbound event loop (ADR-034 single-collection), so it needs no lock.
     private val dedup = GossipDedup()
 
+    // The pongs [answerUnwatchedPing] has sent and the fabric has not yet taken, by who they are for.
+    // Touched only by the inbound event loop, so it needs no lock.
+    private val pongsOnTheirWay = mutableMapOf<PeerId, Job>()
+
     // The dedup/reorder time source: a monotonic ms counter advanced by the sweep ticker
     // on the single inbound event loop — i.e. **dispatcher time** (virtual under a test
     // dispatcher), quantized to reorderGrace/2. NEVER the injected [clock]: that is the
@@ -298,7 +304,7 @@ public class GossipSeam(
                 .takeWhile { it !is InboundEvent.BaseCompleted }
                 .collect { event ->
                     when (event) {
-                        is InboundEvent.Frame -> dispatchInbound(event.swatch)
+                        is InboundEvent.Frame -> dispatchInbound(event.swatch, workers = this)
                         is InboundEvent.Sweep -> {
                             dedupNowMs += (reorderGrace / 2).inWholeMilliseconds
                             deliver(dedup.releaseExpired(dedupNowMs, reorderGrace.inWholeMilliseconds))
@@ -317,10 +323,13 @@ public class GossipSeam(
      * gossip frames. Runs only on the single inbound event loop, so [dedup] is
      * accessed without a lock.
      */
-    private suspend fun dispatchInbound(swatch: Swatch) {
+    private suspend fun dispatchInbound(
+        swatch: Swatch,
+        workers: CoroutineScope,
+    ) {
         rawIncoming.emit(swatch)
         if (swatch.isHeartbeat()) {
-            answerUnwatchedPing(swatch)
+            answerUnwatchedPing(swatch, workers)
             return
         }
 
@@ -361,8 +370,8 @@ public class GossipSeam(
      * **directed**: a peer may watch us without us watching it back. Its detector's
      * pings would otherwise go unanswered (no local detector matches that sender),
      * so the watcher would tear the edge down after its timeout and blacklist us —
-     * collapsing the overlay to mutual-only edges. Answering here is stateless, so
-     * it needs no reconciliation on roster or view churn, and it leaves the k-out
+     * collapsing the overlay to mutual-only edges. Answering here needs no
+     * reconciliation on roster or view churn, and it leaves the k-out
      * view and detector set untouched — k-regularity is preserved; the pong merely
      * makes an existing directed edge observable from the watcher's side.
      *
@@ -372,13 +381,34 @@ public class GossipSeam(
      * churn: a double pong is harmless, and a missed pong is retried by the
      * watcher's next ping one interval later. A neighbour that went quiet also gets a
      * double pong, from here and from the detector still probing it, until it is active again.
+     *
+     * The inbound loop does not wait for the pong, because a watcher that has stopped reading can
+     * hold one up for ever (#4477). It gets no second one until the first is out, and the first is
+     * given up at the next ping from anyone once the watcher has left.
      */
-    private suspend fun answerUnwatchedPing(swatch: Swatch) {
+    private fun answerUnwatchedPing(
+        swatch: Swatch,
+        workers: CoroutineScope,
+    ) {
         if (!swatch.startsWithBytes(PING_PREFIX_BYTES)) return
+        dropFinishedPongs()
         val watcher = swatch.sender ?: return
-        if (watcher in view.active.value) return
-        runCatchingCancellable { base.sendTo(watcher, PONG_PAYLOAD) }
-            .onFailure { logger.debug { "gossip pong: dropping reply to $watcher — ${it.message}" } }
+        if (watcher in view.active.value || watcher in pongsOnTheirWay) return
+        // Undispatched, so a fabric that takes the frame at once has it before this returns.
+        pongsOnTheirWay[watcher] = workers.launch(start = CoroutineStart.UNDISPATCHED) {
+            try {
+                base.sendTo(watcher, PONG_PAYLOAD)
+            } catch (failure: Throwable) {
+                currentCoroutineContext().ensureActive()
+                logger.debug(failure) { "gossip pong: dropping reply to $watcher" }
+            }
+        }
+    }
+
+    private fun dropFinishedPongs() {
+        val linked = peers.value
+        pongsOnTheirWay.filterKeys { it !in linked }.values.forEach { it.cancel() }
+        pongsOnTheirWay.values.removeAll { !it.isActive }
     }
 
     /**

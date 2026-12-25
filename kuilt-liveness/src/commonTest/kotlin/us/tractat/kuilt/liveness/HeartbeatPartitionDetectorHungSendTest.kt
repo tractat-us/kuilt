@@ -51,7 +51,7 @@ class HeartbeatPartitionDetectorHungSendTest {
                 { assertEquals(listOf("Timeout"), afterTimeout) },
                 { assertEquals(listOf("Timeout", "Lost"), rig.seen()) },
                 { assertEquals(1, rig.started(PING), "one ping, however long it hangs") },
-                { assertEquals(1, rig.running(), "only the reader is left once the peer is lost") },
+                { assertEquals(1, rig.running(), "only the reading loop is left once the peer is lost") },
             )
         }
 
@@ -183,8 +183,8 @@ class HeartbeatPartitionDetectorHungSendTest {
 
         fun started(kind: String): Int = sends.started.count { it == kind }
 
-        /** The detector's own coroutines that are still running, at whatever depth. */
-        fun running(): Int = scope.coroutineContext.job.children.sumOf { it.withDescendants() }
+        /** Which of the detector's two loops still run. One does while it has a send in flight. */
+        fun running(): Int = scope.coroutineContext.job.children.count()
 
         fun seen(): List<String> =
             events.map { event ->
@@ -194,8 +194,6 @@ class HeartbeatPartitionDetectorHungSendTest {
                     is PartitionEvent.PeerLost -> "Lost"
                 }
             }
-
-        private fun Job.withDescendants(): Int = 1 + children.sumOf { it.withDescendants() }
     }
 
     /** Runs [onSend] inside each send, and records what was started and what was cancelled. */

@@ -3,10 +3,15 @@ package us.tractat.kuilt.liveness
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.atomicfu.atomic
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.receiveAsFlow
@@ -15,7 +20,6 @@ import kotlinx.coroutines.withTimeoutOrNull
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.Swatch
-import us.tractat.kuilt.core.runCatchingCancellable
 import kotlin.time.Instant
 
 private val logger = KotlinLogging.logger("us.tractat.kuilt.liveness.HeartbeatPartitionDetector")
@@ -39,6 +43,11 @@ private val logger = KotlinLogging.logger("us.tractat.kuilt.liveness.HeartbeatPa
  * Ping frames carry the prefix `kuilt.heartbeat.ping`; pong frames carry `kuilt.heartbeat.pong`.
  * Both are consumed internally and never forwarded to the application's [Seam.incoming]
  * subscription. Applications must not emit frames with these prefixes.
+ *
+ * **A send that hangs.** On some fabrics [Seam.sendTo] waits for a peer that has stopped reading. No
+ * ping or pong holds up anything here: the peer is still timed out, and its frames are still read.
+ * At most one ping and one pong are on their way at a time, so a ping due while the last one is still
+ * going out is skipped, and so is the answer to a ping. [stop] cancels both.
  *
  * **Clock injection:** [clock] is never [kotlin.time.Clock.System] — it is injected by the
  * caller so tests can use a fixed value and [runTest] virtual time controls all delays.
@@ -133,7 +142,8 @@ public class HeartbeatPartitionDetector(
 
     // ── Incoming frame collection ─────────────────────────────────────────────
 
-    private suspend fun collectIncoming() {
+    private suspend fun collectIncoming() = coroutineScope {
+        val pongs = OneAtATime(this, pongPayload())
         link.incoming.collect { frame ->
             // Any inbound frame is proof of liveness — [link] is the per-peer view, so
             // every frame it carries is from the monitored peer. This matches the
@@ -151,17 +161,26 @@ public class HeartbeatPartitionDetector(
                 }
             }
             observedPeer(peerId)
-            if (isPingFrame(frame)) replyWithPong()
+            if (isPingFrame(frame)) pongs.send()
         }
         // Flow completed — the link was closed.
         logger.info { "heartbeat.link-closed peer=${peerId.value} → PeerUnresponsive(TransportClosed)" }
         emitIfOpen(PartitionEvent.PeerUnresponsive(peerId, clock(), PartitionEvent.Reason.TransportClosed))
+        coroutineContext.cancelChildren()
     }
 
     // ── Heartbeat loop ────────────────────────────────────────────────────────
 
-    private suspend fun runHeartbeatLoop() {
+    private suspend fun runHeartbeatLoop() = coroutineScope {
+        watch(pings = OneAtATime(this, pingPayload()))
+        // The peer is lost. A ping still on its way to it would keep this scope open.
+        coroutineContext.cancelChildren()
+    }
+
+    /** Pings and checks, once an interval, until [PartitionEvent.PeerLost]. */
+    private suspend fun watch(pings: OneAtATime) {
         var observedPresent = false
+        var pingWasHeldUp = false
         while (true) {
             if (refreshObservedPresent(observedPresent)) observedPresent = true
 
@@ -173,20 +192,25 @@ public class HeartbeatPartitionDetector(
             if (refreshObservedPresent(observedPresent)) observedPresent = true
 
             if (observedPresent && peerId !in link.peers.value) {
-                if (!handleUnresponsive(PartitionEvent.Reason.TransportClosed)) return
+                if (!handleUnresponsive(PartitionEvent.Reason.TransportClosed, pings)) return
                 continue
             }
 
             if (backpressurePending.compareAndSet(expect = true, update = false)) {
-                if (!handleUnresponsive(PartitionEvent.Reason.Backpressure)) return
+                if (!handleUnresponsive(PartitionEvent.Reason.Backpressure, pings)) return
                 continue
             }
 
-            sendPing()
+            val pinged = pings.send()
+            // The last ping got out since the last check, after being held up through it. Its answer
+            // may be on its way, so silence is not held against the peer until the next check (#3620).
+            val pingJustGotOut = pinged && pingWasHeldUp
+            pingWasHeldUp = !pinged
+            if (pingJustGotOut) continue
 
             val silenceMs = clock().toEpochMilliseconds() - lastSeenEpochMs.value
             if (silenceMs >= config.timeout.inWholeMilliseconds) {
-                if (!handleUnresponsive(PartitionEvent.Reason.Timeout)) return
+                if (!handleUnresponsive(PartitionEvent.Reason.Timeout, pings)) return
             }
         }
     }
@@ -200,7 +224,10 @@ public class HeartbeatPartitionDetector(
      * Returns `true` if the peer recovered (resume the loop), `false` if [PartitionEvent.PeerLost]
      * was emitted (the loop should return).
      */
-    private suspend fun handleUnresponsive(reason: PartitionEvent.Reason): Boolean {
+    private suspend fun handleUnresponsive(
+        reason: PartitionEvent.Reason,
+        pings: OneAtATime,
+    ): Boolean {
         // #1618: the measured silence at the moment of the Healthy→Unresponsive transition. Logged HERE
         // (at the transition), never every loop, so the reader sees exactly how stale the peer's last
         // inbound frame was when the detector gave up — distinguishing a genuine `timeout`-length silence
@@ -212,7 +239,7 @@ public class HeartbeatPartitionDetector(
                 "timeoutMs=${config.timeout.inWholeMilliseconds} inboundCount=$inboundAtUnresponsive → PeerUnresponsive"
         }
         emitIfOpen(PartitionEvent.PeerUnresponsive(peerId, clock(), reason))
-        return awaitRecoveryOrLoss(inboundAtUnresponsive)
+        return awaitRecoveryOrLoss(inboundAtUnresponsive, pings)
     }
 
     /**
@@ -241,7 +268,10 @@ public class HeartbeatPartitionDetector(
      * Returns `true` if the peer recovered (the outer loop should resume normal monitoring).
      * Returns `false` if [PartitionEvent.PeerLost] was emitted (the outer loop should stop).
      */
-    private suspend fun awaitRecoveryOrLoss(inboundAtUnresponsive: Long): Boolean {
+    private suspend fun awaitRecoveryOrLoss(
+        inboundAtUnresponsive: Long,
+        pings: OneAtATime,
+    ): Boolean {
         val windowMs = config.reconnectWindow.inWholeMilliseconds
         val pollMs = config.interval.inWholeMilliseconds
         val timeoutMs = config.timeout.inWholeMilliseconds
@@ -278,7 +308,7 @@ public class HeartbeatPartitionDetector(
                 return true
             }
 
-            sendPing()
+            pings.send()
         }
 
         logger.info {
@@ -324,16 +354,33 @@ public class HeartbeatPartitionDetector(
     // ── Ping / pong frame encoding ────────────────────────────────────────────
 
     /**
-     * Sends a ping frame on [link]. Non-cancellation failures are swallowed — the timeout
-     * fires regardless, and a send failure typically means the link is already closed.
-     * [CancellationException] propagates so structured-concurrency cancellation is not hidden.
+     * Sends [payload] to the peer without making the caller wait, one send at a time (#4477).
+     *
+     * A failure is swallowed: the timeout fires regardless, and a send failure typically means the
+     * link is already closed. So is a cancellation that [link] throws when nobody cancelled us.
+     *
+     * Used by one coroutine, the one whose [scope] it is given.
      */
-    private suspend fun sendPing() {
-        runCatchingCancellable { link.sendTo(peerId, pingPayload()) }
-    }
+    private inner class OneAtATime(
+        private val scope: CoroutineScope,
+        private val payload: ByteArray,
+    ) {
+        private var sending: Job? = null
 
-    private suspend fun replyWithPong() {
-        runCatchingCancellable { link.sendTo(peerId, pongPayload()) }
+        /** False, and nothing sent, if the last one is still on its way. */
+        fun send(): Boolean {
+            if (sending?.isActive == true) return false
+            // Undispatched, so a fabric that takes the frame at once has it before this returns.
+            sending = scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                try {
+                    link.sendTo(peerId, payload)
+                } catch (failure: Throwable) {
+                    currentCoroutineContext().ensureActive()
+                    logger.debug(failure) { "heartbeat.send-failed peer=${peerId.value}" }
+                }
+            }
+            return true
+        }
     }
 
     public companion object {
