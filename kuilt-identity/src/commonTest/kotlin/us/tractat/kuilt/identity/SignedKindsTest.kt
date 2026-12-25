@@ -11,8 +11,8 @@ import kotlin.test.assertEquals
  * No signed statement can be read as another kind (#4425, #4426). One device key signs one of every kind this
  * module has, so nothing but the bytes keeps them apart: each reads, and verifies, only as itself.
  *
- * A new kind, or a new version of one, belongs in [kinds]. A [Delegation] is not there: it is a [Grant]'s
- * bytes on purpose, and `DelegationTest` holds the two apart.
+ * A new kind, or a new version of one, belongs in [kinds]. A [Delegation] is not there: it shares
+ * a [Grant]'s tag and version on purpose, and `DelegationTest` holds the two apart.
  */
 class SignedKindsTest {
     @Test
