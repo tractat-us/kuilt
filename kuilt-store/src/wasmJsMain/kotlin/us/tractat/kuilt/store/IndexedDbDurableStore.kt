@@ -13,7 +13,7 @@ import kotlin.js.JsAny
  * Each store instance owns a named IDB database with one object store
  * (`"kv"`) that maps string keys to binary values (`Uint8Array`).
  *
- * **Durability contract:** [write] and [delete] suspend until their IDB
+ * **Durability contract:** [write], [delete] and [clear] suspend until their IDB
  * transaction fires its `complete` event, not the request's `onsuccess`. Every
  * readwrite transaction here is opened with `durability: 'strict'`, and that is
  * what makes `complete` the durability point. A readwrite transaction is
@@ -41,7 +41,8 @@ import kotlin.js.JsAny
  * **Usage:** call [IndexedDbDurableStore.open] to obtain a ready-to-use
  * instance.  The returned store has already opened the underlying IDB
  * database and is ready for reads and writes.  Call [close] when done.
- * To erase the database wholesale, [close] it and call [IndexedDbDurableStore.drop].
+ * To erase every record, call [clear]. To remove the database itself, [close] every connection to
+ * it and call [IndexedDbDurableStore.drop].
  *
  * @param dbName The IndexedDB database name. Use a stable, app-specific
  *   name in production.  Tests should use unique names per test so that
@@ -66,9 +67,9 @@ public class IndexedDbDurableStore private constructor(private val db: JsAny) : 
          * `indexedDB.databases()` no longer lists it. Dropping a database that does not exist
          * succeeds.
          *
-         * This is how a consumer erases a store wholesale, such as on a device wipe, including
-         * records it has no index of. [IndexedDbDurableStore.delete] removes only the keys a caller
-         * can name.
+         * It takes the records no index names, as [IndexedDbDurableStore.clear] does, and the
+         * database's name with them. To erase a store that another tab may hold open, such as on a
+         * device wipe, use [IndexedDbDurableStore.clear]: a drop has to wait for that tab.
          *
          * **Close every connection first**, this store's own included: call
          * [IndexedDbDurableStore.close] on every store open on [dbName], in this page and in any
@@ -81,6 +82,10 @@ public class IndexedDbDurableStore private constructor(private val db: JsAny) : 
          * connection closes, which may be long after this call has thrown. Until it runs, an
          * [IndexedDbDurableStore.open] of the same name from this page waits behind it, then opens
          * an empty database. Dropping again once the blocker has closed completes normally either way.
+         *
+         * **It may not throw at all.** When the browser has frozen the tab that holds the connection,
+         * Chrome sends no `blocked` event, and this call suspends until that tab closes. So does a
+         * second drop queued behind a blocked one. Bound the call if you can't wait.
          *
          * Every other failure throws an [Exception] too, under the same rule as the rest of this
          * class: a JavaScript error, including the synchronous throw where the page has no
@@ -134,8 +139,38 @@ public class IndexedDbDurableStore private constructor(private val db: JsAny) : 
         deferred.await()
     }
 
-    /** Not written yet: it erases nothing. */
-    public suspend fun clear() {}
+    /**
+     * Erase every record in this store, those no index of yours names included, and suspend until
+     * the erase is durable. The store stays open and usable, and so does every other connection.
+     *
+     * It is one IndexedDB transaction, so it erases every record or, if it throws, none. Unlike
+     * [IndexedDbDurableStore.drop] it needs no other tab to close its connection, and it leaves nothing
+     * queued behind it. The empty database stays, so `indexedDB.databases()` still lists its name.
+     *
+     * **A write from another tab lands on one side or the other.** IndexedDB runs the readwrite
+     * transactions of a database one at a time, in the order they started, whichever tab started them:
+     * - a write already queued when the clear starts runs first, and the clear erases it;
+     * - a write that starts after the clear does runs after it, and **stays**, even when it started
+     *   before this call returned.
+     *
+     * So a clear does not stop writers. To leave the store empty, have every tab stop writing first.
+     *
+     * **It waits for a transaction already running**, another tab's included, with no time limit. An
+     * idle tab holds up nothing, even one the browser has frozen. A tab frozen in the middle of a write
+     * does, until it wakes or closes.
+     *
+     * Cancelling a [clear] abandons the await and does not stop the erase, as with [write]. An erase
+     * that runs late still keeps its place, so it takes no write that started after it.
+     */
+    public suspend fun clear() {
+        val deferred = CompletableDeferred<Unit>()
+        idbClear(
+            db,
+            onComplete = { deferred.complete(Unit) },
+            onError = { msg -> deferred.completeExceptionally(IndexedDbException(msg)) },
+        )
+        deferred.await()
+    }
 
     /** Close the underlying IDB database connection. */
     public fun close() {
@@ -281,6 +316,35 @@ private external fun idbPut(
 private external fun idbDelete(
     db: JsAny,
     key: String,
+    onComplete: () -> Unit,
+    onError: (String) -> Unit,
+)
+
+/**
+ * Delete every entry in the `"kv"` store.
+ *
+ * Calls [onComplete] after the `oncomplete` event of a transaction opened with
+ * `durability: 'strict'`, so the erase has reached the disk. Calls [onError] if the
+ * transaction aborts.
+ */
+@JsFun(
+    """
+    (db, onComplete, onError) => {
+        const describe = (e) => (e && e.name ? e.name + ': ' + e.message : String(e));
+        try {
+            const tx = db.transaction('kv', 'readwrite', { durability: 'strict' });
+            tx.oncomplete = () => onComplete();
+            tx.onerror = (e) => onError(e.target.error ? describe(e.target.error) : 'clear error');
+            tx.onabort = (e) => onError(e.target.error ? describe(e.target.error) : 'clear aborted');
+            tx.objectStore('kv').clear();
+        } catch (e) {
+            onError(describe(e));
+        }
+    }
+    """,
+)
+private external fun idbClear(
+    db: JsAny,
     onComplete: () -> Unit,
     onError: (String) -> Unit,
 )
