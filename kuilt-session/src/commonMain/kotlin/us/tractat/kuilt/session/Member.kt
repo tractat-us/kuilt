@@ -61,10 +61,12 @@ import kotlin.time.Instant
  * host checks that when it seats the member. It says who sent the agent, not what the agent may do.
  * It is what held when the member was seated: a delegation that runs out or is revoked while the
  * member stays connected does not change it, so check one with
- * [DelegationTrust][us.tractat.kuilt.identity.DelegationTrust] before each action that needs it. A
- * member that comes back without a good delegation from the same person does not get its seat back: it
- * is admitted afresh, as acting for nobody or for whom its new one names. **Only the host's roster
- * names it so far**; on every other member it is `null`.
+ * [DelegationTrust][us.tractat.kuilt.identity.DelegationTrust] before each action that needs it. The
+ * host's policy vetted the person and the scopes, so a member that comes back without a good delegation
+ * from the same person for the same scopes loses its seat, and the policy is asked about it afresh. A
+ * member seated as itself that comes back with a delegation is asked about too: it gains its person if
+ * the policy admits it, and keeps the seat it had if not. **Only the host's roster names it so far**; on
+ * every other member it is `null`.
  *
  * **What links one persona's rooms.** A device acting as one stored persona shows every room it
  * joins the same three values, and each host names them to every member there: [persona], [key] (the

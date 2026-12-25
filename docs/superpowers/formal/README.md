@@ -352,7 +352,11 @@ Known gaps:
 - The delegation an agent shows beside its `Proof` (#4261) is not modelled. It rides unsigned there, so
   a path that rewrites the joiner's frames can strip it, or swap it for another the same agent holds.
   It cannot forge one: a delegation is signed by a device of the person, and names the agent whose key
-  the proof proves. The published list beside it is signed by its person in the same way.
+  the proof proves. The published list beside it is signed by its person in the same way, and rides
+  unsigned too: a path that rewrites the person's frames can strip it or swap in an older signed one,
+  so the host misses the newest revocations from that join. It loses none it already heard.
+- The rule that a pass given on a delegation is good only beside a matching one (`Grant.basis`, #4261)
+  is not modelled, since passes are opaque here. `RoomDelegationTest` covers it.
 - An endorsement by a stolen trusted device is the graph rules' problem, and out of scope here.
 - A downgrade of the Hello. The protocol version is not signed, so a path can rewrite it. Since
   protocol 17 a host admits 17 alone and refuses any other with `ProtocolMismatch`, and signs no

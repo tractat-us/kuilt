@@ -571,7 +571,11 @@ public sealed interface AdmitMessage {
      *
      * [revocations] is the wire form of a signed `us.tractat.kuilt.identity.PublishedRevocations` (v19,
      * #4261): the list of agents a joiner admitted as a person has stopped trusting, so the host hears
-     * each revocation the next time the person joins. `null` for a persona that never delegated.
+     * each revocation the next time the person joins. `null` for a persona that never delegated. It is
+     * not inside the signed [statement] either: someone who can rewrite the person's frames can remove
+     * it, or put in an older list the person signed, and the host then does not hear the newest
+     * revocations from this join. An older list undoes nothing: the host keeps the latest cutoff it heard
+     * for each agent.
      *
      * The host ignores all three when [statement] names no persona. Their limits are the constructor's,
      * so a frame past one fails to decode and is dropped: [MAX_DELEGATION_BYTES],

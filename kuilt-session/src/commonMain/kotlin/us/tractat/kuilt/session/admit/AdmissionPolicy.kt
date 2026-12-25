@@ -126,8 +126,10 @@ private class OpenPolicy(terms: GrantTerms) : AdmissionPolicy {
  *   no scope, so decide on the ones you need. It is `null` for a joiner that showed none, and for one
  *   whose delegation did not hold, which the room logs and treats as a plain persona. If it stops
  *   holding while the policy decides, the answer is dropped and the policy is asked again without it.
- *   A pass outlives it: an agent let in once comes back inside its pass unasked, acting for nobody, after
- *   its person revoked it. Revoke the agent's persona in [HostAdmission.revocations] to stop that.
+ *   An agent let in on one comes back unasked only while it shows a good delegation from the same person
+ *   for the same scopes. Its pass says so, inside the signed bytes, so this holds on a host that restarted
+ *   too. Without one the policy is asked again, as at a first join, with [delegation] `null` or naming
+ *   what the agent shows now: a revoked agent is turned away by a policy that turns away agents of nobody.
  *
  * **No device id is always `null`, never `""`.** The proof signs a missing device id as the empty
  * string, so a joiner that sends `""` and one that sends nothing sign the same bytes and cannot be

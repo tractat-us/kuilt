@@ -166,6 +166,7 @@ public suspend fun sampleJoinActingForAPerson(
 /** A host that lets in only the agents of [people], and only those trusted to write. Others get the app's own [notAnAgent] code. */
 public fun sampleAdmitAgentsOf(people: Set<PersonaId>, notAnAgent: RejectCode): AdmissionPolicy = AdmissionPolicy { request ->
     // The host has checked the delegation: null means none held, whatever the joiner showed.
+    // Asked again when an agent comes back without the one it was let in on, so a revoked agent stops here.
     val delegation = request.delegation
     if (delegation != null && delegation.person in people && DelegatedScope("board:write") in delegation.scopes) {
         AdmissionDecision.Admit(GrantTerms(readmitFor = 1.hours))

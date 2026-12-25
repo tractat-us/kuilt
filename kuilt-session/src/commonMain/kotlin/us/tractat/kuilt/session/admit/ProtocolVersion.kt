@@ -310,6 +310,13 @@ package us.tractat.kuilt.session.admit
  * delegated carries the list of agents it revoked ([AdmitMessage.Proof.revocations]). The host checks
  * the delegation when it decides the joiner.
  *
+ * The pass an agent let in on a delegation is given says so, in the parent field every earlier pass left
+ * empty ([us.tractat.kuilt.identity.Grant.basis]): the person, and a hash of the scopes. The host lets it
+ * back in unasked only beside a good delegation that matches. No other pass changes, and no pass already
+ * issued is ambiguous: no build before 19 let anyone in on a delegation, so an empty field means the
+ * member was let in as itself. A v18 host refuses to decode the new form and asks its policy, and a v18
+ * joiner shows no delegation, so it is never given one.
+ *
  * All of it is optional, so [MIN_SUPPORTED] stays 18: a v18 joiner sends none of it and is admitted as
  * the persona or device it is. As at every bump, a v18 host refuses a Hello declaring 19 with
  * [RejectCode.ProtocolMismatch], so a host upgrades first.

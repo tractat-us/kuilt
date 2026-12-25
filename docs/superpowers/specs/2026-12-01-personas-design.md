@@ -1114,7 +1114,7 @@ no new field and no new version. It is a distinct Kotlin type, `Delegation`, nev
 | issuedAt | As in a pass. |
 | notAfter | As in a pass. `Grant.NO_EXPIRY` only under Decided 38 (*The cut-off*). |
 | id | 16 random bytes, as in a pass. |
-| parent | Empty for every delegation phase 3 honours. The one other form it may hold is `0x01` then the 32-byte SHA-256 of the parent's signed layout (*Room for a coordinator*). |
+| parent | Empty for every delegation phase 3 honours. A pass may hold `0x02` here, the delegation it was given on (*Carrying a delegation into a room*); `Delegation.decode` refuses that arm. The one other form it may hold is `0x01` then the 32-byte SHA-256 of the parent's signed layout (*Room for a coordinator*). |
 
 The scope field tells the two apart, and it is inside the signed layout. `Grant.decode` already
 refuses arm `0x03`, since its `scopeOf` knows only `0x01` and `0x02`, and `Delegation.decode`
@@ -1448,10 +1448,25 @@ and a bootstrap `Welcome` carry a signed `HostRosterEntry`, and `WelcomeSignedFi
 entry, which every member can check, or listed unsigned there with its reason.*
 
 *Built so far (#4261): the `Proof` fields, the host's check, `AdmissionRequest.delegation` and
-`Member.actingFor` on the host's own roster. No `Welcome` carries `actingFor` yet: whether the roster
-entry signs it is open. A delegation that does not hold refuses nobody (my call): the joiner is
-admitted or vetted as a plain persona, which is what stripping it gives anyway. A seat held for an
-agent is given up when the agent comes back without a good delegation from the same person.*
+`Member.actingFor` on the host's own roster. No `Welcome` carries `actingFor` yet: the roster entry
+will sign it, in the wire change for #4425 and #4426 (ruled 2026-12-24). A delegation that does not hold refuses nobody (my call): the joiner is
+admitted or vetted as a plain persona, which is what stripping it gives anyway.*
+
+*Coming back (ruled 2026-12-24, #4261): an agent let in on a delegation comes back on its pass only
+beside a valid delegation from the same person. Otherwise the policy is asked, as for a first join. The
+pass says which delegation it was given on, in Grant v2's parent field: `0x02`, the person's inception
+hash, then the SHA-256 of the delegation's scope field. So the rule survives a host restart and every
+renewal. An older host refuses to decode that form and asks its policy. A held seat follows the same
+rule: the agent's own seat is given up at once, before the policy answers, so a refusal cannot leave it
+naming the person. My calls: other scopes from the same person are asked about too, narrower ones
+included, since the policy saw the scopes. An agent seated as itself that comes back with a delegation
+is asked about, and keeps its seat if refused. The host pins the person before it seats the agent, and
+seats nobody when it cannot. A revocation of a person the host does not hold, heard while the policy is
+still deciding, is not kept.*
+
+*Not protected: the person's published list rides unsigned beside the `Proof` too. Whoever rewrites the
+person's frames can strip it, or swap in an older list the person signed, and the host then misses the
+newest revocations from that join. It loses none it already heard, since cutoffs only move later.*
 
 bee reaches its verifier through its own channel (the Claude token), with `DelegationTrust`, so
 this carriage is not on bee's path.

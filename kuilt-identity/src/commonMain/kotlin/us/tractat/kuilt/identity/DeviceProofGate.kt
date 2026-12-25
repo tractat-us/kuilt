@@ -61,7 +61,9 @@ package us.tractat.kuilt.identity
  * ([GrantPresenter.PersonaKey]) in [PersonaVerdict.Proven.pass]. [GrantTrust] judges a pass to a
  * persona against [personas] alone,
  * never against what the device presented, so a pass to a persona is good only for a persona the
- * server holds: one it issued a pass to records it ([PersonaCache.recordPassIssuedTo]).
+ * server holds: one it issued a pass to records it ([PersonaCache.recordPassIssuedTo]). The gate checks
+ * no delegation, so a pass given to an agent on its person's ([Grant.basis]) is
+ * [GrantVerdict.DelegationNotShown] here, never [GrantVerdict.Valid].
  *
  * **It reads no clock.** The nonce checks run on [nonces]' own time source and wall clock; the
  * `now` passed to [verify] is read only by [GrantTrust]. That is why [nonces] must be the instance

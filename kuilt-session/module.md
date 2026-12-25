@@ -96,7 +96,8 @@ a delegation, and the assistant's room shows that to the host:
 
 The host checks it, tells its admission policy whom the agent acts for (`AdmissionRequest.delegation`),
 and names the person on its own roster (`Member.actingFor`). An agent whose delegation does not hold
-joins as itself, acting for nobody.
+joins as itself, acting for nobody. An agent let in on one is let back in unasked only while it can
+show it: after Ana revokes it, the policy is asked again.
 
 A room for which nothing should be saved, such as a one-off whiteboard or a guest who wants no
 history, acts as an `EphemeralPersona`, minted in memory for that room alone:

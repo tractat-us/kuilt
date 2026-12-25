@@ -16,6 +16,12 @@ import us.tractat.kuilt.session.admit.AdmitMessage
  * room a fixed one that runs out. `null` shows none: the room joins as a plain persona. A call that
  * throws is logged and shows none, and so does a delegation to another persona than the room's own.
  *
+ * **Answer from what the app already holds.** The room waits a quarter of its admit timeout, 7.5 seconds
+ * by default, then shows none and logs it, so a source that never answers does not hold the join. It
+ * waits by cancelling [current], so a call that blocks its thread is not bounded. Showing none costs an
+ * agent more than its person's name: a host let it in as that person's agent, so without the delegation
+ * its seat and its pass are not enough, and the host's policy is asked again.
+ *
  * @sample us.tractat.kuilt.session.sampleJoinActingForAPerson
  */
 public fun interface DelegationSource {
