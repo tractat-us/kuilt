@@ -3,7 +3,9 @@ package us.tractat.kuilt.conformance
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.take
@@ -15,6 +17,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.yield
 import us.tractat.kuilt.core.PeerId
+import us.tractat.kuilt.core.PeerNotConnected
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.SeamState
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
@@ -23,6 +26,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
+import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
@@ -430,6 +434,73 @@ public abstract class MeshConformanceSuite {
         } finally {
             closeAll(seams)
         }
+    }
+
+    /**
+     * A `sendTo` that is waiting for a member when the member is let go has to throw: the caller named that
+     * peer, and may have another way to reach it (#4519).
+     *
+     * A fabric with a queue may accept frames for the member until its queue is full. So this sends until a
+     * call throws, with a pause after each once [STALL_FRAMES] have gone. A call that waited, and then returned as
+     * if all were well with the member gone, is the fault. On a fabric whose queue has no limit no call ever waits,
+     * and this checks only that the next call throws. It runs only for [StalledMember.IsLetGo]: elsewhere the
+     * member is never let go, so there is nothing to tell.
+     */
+    @Test
+    public fun aSendToAMemberThatIsLetGoThrows(): TestResult =
+        runTest(timeout = TEST_WEDGE_BACKSTOP) { runASendToAMemberThatIsLetGoThrows() }
+
+    internal suspend fun runASendToAMemberThatIsLetGoThrows() {
+        val seams = newMeshOfSize(3)
+        try {
+            val rig = (stalledMember() as? StalledMember.IsLetGo)?.rig ?: return
+            val (sender, member) = seams
+            rig.stop(sender, member)
+            try {
+                val ended = withContext(rig.context) {
+                    withTimeoutOrNull(rig.patience * 2) { sendUntilTold(sender, member.selfId, step = rig.patience / 20) }
+                }
+                assertNotNull(ended, "rig: no sendTo failed, and the member was never let go")
+                assertIs<PeerNotConnected>(ended.failure, "a sendTo returned normally, and its peer had been let go: $ended")
+            } finally {
+                withContext(NonCancellable) { rig.release() }
+            }
+        } finally {
+            closeAll(seams)
+        }
+    }
+
+    private class LastSend(val failure: Throwable?, private val before: Int) {
+        override fun toString(): String = "failure=$failure, after $before that were accepted"
+    }
+
+    private suspend fun sendUntilTold(sender: Seam, member: PeerId, step: Duration): LastSend {
+        val frame = ByteArray(STALL_FRAME_BYTES)
+        var accepted = 0
+        while (true) {
+            val sent = sendOnce(sender, member, frame, step)
+            if (sent.failure != null) return LastSend(sent.failure, accepted)
+            // One that did not wait was queued, and the member can have been let go just after.
+            if (sent.waited && member !in sender.peers.value) return LastSend(failure = null, accepted)
+            if (++accepted < STALL_FRAMES) yield() else delay(step)
+        }
+    }
+
+    private class Sent(val failure: Throwable?, val waited: Boolean)
+
+    /** Whether it waited is told by a timer and not a clock, so that it holds in virtual time and in real time. */
+    private suspend fun sendOnce(sender: Seam, member: PeerId, frame: ByteArray, step: Duration): Sent = coroutineScope {
+        val timer = launch { delay(step) }
+        val failure = try {
+            sender.sendTo(member, frame)
+            null
+        } catch (failure: Throwable) {
+            currentCoroutineContext().ensureActive()
+            failure
+        }
+        val waited = timer.isCompleted
+        timer.cancel()
+        Sent(failure, waited)
     }
 
     /** What the sender and the reader saw while the second seam did or did not read. */

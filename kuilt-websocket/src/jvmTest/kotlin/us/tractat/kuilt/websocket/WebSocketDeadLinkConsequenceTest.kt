@@ -34,6 +34,7 @@ import us.tractat.kuilt.core.MuxClientLoom
 import us.tractat.kuilt.core.MuxServerLoom
 import us.tractat.kuilt.core.Pattern
 import us.tractat.kuilt.core.PeerId
+import us.tractat.kuilt.core.PeerNotConnected
 import us.tractat.kuilt.core.Rendezvous
 import us.tractat.kuilt.core.RoomAuthorizer
 import us.tractat.kuilt.core.Seam
@@ -63,6 +64,7 @@ import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
+import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -211,7 +213,7 @@ class WebSocketDeadLinkConsequenceTest {
 
         val thrown = attempt { mesh.sendTo(SPOKE, PAYLOAD) }
 
-        assertNull(thrown, "MeshSeam.sendTo reports a dead link by evicting it and returning normally")
+        assertIs<PeerNotConnected>(thrown, "the caller named this peer, and is told that it never got the frame (#4519)")
         assertFalse(SPOKE in mesh.peers.value, "the failed send must evict the link, with the read loop still held")
     }
 

@@ -67,6 +67,10 @@ import kotlin.time.Duration.Companion.seconds
  * one link, frames leave in the order of the calls. A link that does not take a frame in time is dropped, as one
  * whose send fails is: see [DEFAULT_MESH_STALL_BOUND].
  *
+ * **[sendTo] throws [PeerNotConnected] when its link fails or is dropped under the frame.** The peer may have had
+ * the frame all the same: a link can fail after the last byte has gone. When a duplicate link had already replaced
+ * the one that failed, the peer is still in [peers], and sending again will use the new link.
+ *
  * **Cancelling a broadcast drops nobody.** The links that had taken the frame keep it. A send that is still
  * waiting is withdrawn, so that peer never gets the frame. A transport that cannot withdraw a write it has
  * begun, as TCP cannot, holds the cancelled caller until the write ends or the limit cuts the link.
@@ -850,6 +854,9 @@ private class MeshSeam(
     private val _peers = MutableStateFlow(setOf(selfId))
     override val peers: StateFlow<Set<PeerId>> = _peers.asStateFlow()
 
+    /** [close] was called. A peer mesh that lost its last peer is [SeamState.Torn] without it. */
+    private val closedHere = atomic(false)
+
     private val stateGate = SeamStateGate(SeamState.Woven)
     override val state: StateFlow<SeamState> = stateGate.state
 
@@ -1106,7 +1113,12 @@ private class MeshSeam(
         require(peer != selfId) { "Cannot send to self — use broadcast if you intend to loop back" }
         val link = lock.withLock { links[peer] } ?: throw PeerNotConnected(peer)
         link.conn.oversizeOrNull(payload, reservedBytes = MeshWire.TYPE_BYTES)?.let { throw it }
-        deliver(link, MeshWire.encodeData(payload))
+        if (deliver(link, MeshWire.encodeData(payload))) return
+        // Losing the peer can take a while, and a caller cancelled meanwhile is owed its own cancellation.
+        currentCoroutineContext().ensureActive()
+        // Not `state`: losing the last peer tears a peer mesh, and that is still news about the peer (#2448).
+        check(!closedHere.value) { closedMessage }
+        throw PeerNotConnected(peer)
     }
 
     /**
@@ -1169,6 +1181,9 @@ private class MeshSeam(
         // Per-conn best-effort (see [closeBestEffort]): one wedged or timing-out peer must not strand
         // the rest of the roster half-open, and the roster is unbounded on a hub (#1834).
         val toClose = tearDown(reason) ?: return
+        // After `Torn`, so a sendTo that says the seam is closed never says it of one that reads as live (#3048),
+        // and before any link is closed under a send.
+        closedHere.value = true
         toClose.forEach { conn -> closeBestEffort(conn) }
     }
 

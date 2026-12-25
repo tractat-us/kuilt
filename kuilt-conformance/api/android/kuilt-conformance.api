@@ -434,6 +434,7 @@ public abstract class us/tractat/kuilt/conformance/MeshConformanceSuite {
 	public fun <init> ()V
 	public final fun aMemberThatStopsReading ()V
 	public final fun aMeshWhoseMembersAllReadLetsNobodyGo ()V
+	public final fun aSendToAMemberThatIsLetGoThrows ()V
 	public final fun broadcastIsDeliveredExactlyOnceToEveryPeer ()V
 	public final fun broadcastReachesAllPeers ()V
 	public final fun eachPeerSeesMeshSize ()V
