@@ -29,6 +29,8 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.yield
+import kotlinx.serialization.builtins.serializer
+import kotlinx.serialization.cbor.Cbor
 import kotlinx.serialization.serializer
 import us.tractat.kuilt.core.InMemoryLoom
 import us.tractat.kuilt.core.InMemoryTag
@@ -43,6 +45,7 @@ import us.tractat.kuilt.test.assertAll
 import us.tractat.kuilt.test.closingAll
 import us.tractat.kuilt.test.fakeSeamPair
 import java.lang.management.ManagementFactory
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
@@ -476,6 +479,10 @@ class QuilterConcurrencyTest {
      * normally has been handed to the seam by the time the drain returns**, with `apply` and the drain
      * genuinely overlapping, which the virtual-time `QuilterDrainAndCloseTest` cannot arrange.
      *
+     * Writes that overlap a send are held and joined (#4452), so each write is an element of its own
+     * and the test compares elements, not frames. `mergedRounds` counts the rounds that joined some, so
+     * this also covers a release of held writes racing both a write and the drain.
+     *
      * The rig asserts it fired. `racedRounds` counts rounds where a write was accepted **and** a writer
      * met the closed replica. A refusal alone is not enough: a drain that closes before any writer has
      * written refuses all of them, and `accepted == handed == 0` then holds with nothing raced. With
@@ -498,67 +505,74 @@ class QuilterConcurrencyTest {
         val perWriter = 300
         var roundsRun = 0
         var racedRounds = 0
+        var mergedRounds = 0
+        val serializer = QuiltMessage.serializer(GSet.serializer(String.serializer()))
 
         withContext(Dispatchers.Default) {
             repeat(rounds) { round ->
                 val scope = RealThreadTestScope(Dispatchers.Default)
                 closingAll(scope) {
-                    val accepted = AtomicInteger()
+                    val accepted = ConcurrentHashMap.newKeySet<String>()
                     val refused = AtomicInteger()
-                    val handed = AtomicInteger()
+                    val frames = AtomicInteger()
+                    val handed = ConcurrentHashMap.newKeySet<String>()
                     val raw = InMemoryLoom().host(Pattern("drain-race-$round"))
                     val seam = object : Seam by raw {
                         override suspend fun broadcast(payload: ByteArray) {
                             yield() // a send that suspends, so sends overlap the drain
-                            handed.incrementAndGet()
+                            val delta = Cbor.decodeFromByteArray(serializer, payload) as QuiltMessage.Delta<GSet<String>>
+                            frames.incrementAndGet()
+                            handed += delta.delta.elements
                         }
                     }
                     val rep = Quilter(
                         replica = ReplicaId(seam.selfId.value),
                         seam = seam,
-                        initial = PNCounter.ZERO,
-                        messageSerializer = QuiltMessage.serializer(PNCounter.serializer()),
+                        initial = GSet.empty<String>(),
+                        messageSerializer = serializer,
                         scope = scope,
                     )
 
-                    var handedWhenTheDrainReturned = 0
+                    var handedWhenTheDrainReturned = emptySet<String>()
                     coroutineScope {
-                        val writerJobs = List(writers) {
+                        val writerJobs = List(writers) { w ->
                             launch {
                                 for (i in 0 until perWriter) {
                                     try {
-                                        rep.mutate { it.increment(rep.replica) }
+                                        rep.mutate { it.add("$w-$i") }
                                     } catch (e: kotlinx.coroutines.CancellationException) {
                                         throw e
                                     } catch (_: IllegalStateException) {
                                         refused.incrementAndGet()
                                         break
                                     }
-                                    accepted.incrementAndGet()
+                                    accepted += "$w-$i"
                                     yield()
                                 }
                             }
                         }
                         yield()
                         rep.drainAndClose()
-                        handedWhenTheDrainReturned = handed.get()
+                        handedWhenTheDrainReturned = handed.toSet()
                         writerJobs.joinAll()
                     }
 
                     assertEquals(
-                        accepted.get(),
+                        accepted.toSet(),
                         handedWhenTheDrainReturned,
                         "round $round: every accepted write should have been handed to the seam by " +
                             "the time the drain returned",
                     )
-                    if (accepted.get() > 0 && refused.get() > 0) racedRounds++
+                    if (accepted.isNotEmpty() && refused.get() > 0) racedRounds++
+                    if (frames.get() < accepted.size) mergedRounds++
                     roundsRun++
                 }
             }
         }
 
-        println("aWriteThatReturnedIsNeverLostToARacingDrain: racedRounds=$racedRounds of $rounds")
+        println("aWriteThatReturnedIsNeverLostToARacingDrain: racedRounds=$racedRounds mergedRounds=$mergedRounds of $rounds")
         assertEquals(rounds, roundsRun, "every round should have run")
+        assertTrue(mergedRounds > 0, "rig never fired: no round held and joined a write")
         assertTrue(
             racedRounds > 0,
             "rig never fired: in no round did a writer get a write accepted and a writer then meet the " +

@@ -86,9 +86,12 @@ class QuilterResendSnapshotTest {
         random = Random(1),
     )
 
+    /** Lets each write's send finish before the next, so each goes out as a delta of its own. */
     private fun TestScope.write(quilter: Quilter<GSet<String>>, count: Int) {
-        repeat(count) { quilter.apply(Patch(GSet.of("w$it"))) }
-        testScheduler.runCurrent()
+        repeat(count) {
+            quilter.apply(Patch(GSet.of("w$it")))
+            testScheduler.runCurrent()
+        }
     }
 
     private suspend fun TestScope.ask(seam: FakeSeam, from: Long, to: Long) {

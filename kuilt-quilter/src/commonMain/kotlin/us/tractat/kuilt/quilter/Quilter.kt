@@ -218,6 +218,10 @@ public fun interface MonotonicMillis {
  * ## Protocol
  * - **[apply]** applies a local mutation, updates [state], and broadcasts a [QuiltMessage.Delta]
  *   to all current peers. Each delta is tagged with a monotonic [seq].
+ * - While the broadcasts of earlier writes are still waiting in the seam and together weigh more
+ *   than the encoded state, new writes are held back, joined into one delta, and numbered when it
+ *   is sent (#4452). [Seam.broadcast] is one call for every peer, so while one peer has stopped
+ *   reading, the others wait for those writes too.
  * - On receiving a [QuiltMessage.Delta], the state is joined and an [QuiltMessage.Ack]
  *   is sent back to the original sender.
  * - On receiving an [QuiltMessage.Ack], the acker's progress is recorded; once every
@@ -456,6 +460,10 @@ public class Quilter<S : Quilted<S>>(
      * peer actually acks (or is evicted). Eviction of a lagging peer may legitimately
      * raise the watermark.
      *
+     * **An app cannot count its own writes against this.** Behind a slow link several writes are
+     * joined into one delta with one sequence number (#4452), so after ten writes the flow may never
+     * reach 10. It says how far the numbered deltas have been acknowledged, and not which writes.
+     *
      * Emits `0L` until at least one delta has been universally acknowledged.
      */
     public val universalAckFlow: StateFlow<Long> = ViewField(lock.published) { it.universalAck }
@@ -513,6 +521,25 @@ public class Quilter<S : Quilted<S>>(
 
     private var nextSeq: Long = 0L
     private val pendingDeltas: MutableMap<Long, PendingDelta<S>> = mutableMapOf()
+
+    /** What the frames of local writes that are in [Seam.broadcast], or about to be, weigh together (#4452). Under [lock]. */
+    private var waitingBytes: Long = 0L
+
+    /**
+     * Local writes in the state that have no seq yet, joined into as few deltas as [Seam.maxPayloadBytes]
+     * allows (#4452). Nearly always none or one. Not empty only while [waitingBytes] is above zero, so
+     * a send in [writeSends] is always there to release them ([releaseHeld]). Under [lock].
+     */
+    private val held: ArrayDeque<HeldDelta<S>> = ArrayDeque()
+
+    /** Exposed internally so tests can verify what is held, and that nothing stays held. */
+    internal val heldForTest: List<S> get() = lock.section { held.map { it.delta } }
+
+    /**
+     * [Seam.maxPayloadBytes] as last read, or `null` before the first read. A send reads it, holding no
+     * lock, because a mesh takes its own lock to answer ([sendFullStateOrReplay]).
+     */
+    private val payloadLimit = atomic<PayloadLimit?>(null)
     private val knownPeers: MutableSet<PeerId> = mutableSetOf()
 
     /** Per-peer acked-through-seq for MY deltas: ackedThrough[peer] = highest seq B has acked. */
@@ -709,6 +736,9 @@ public class Quilter<S : Quilted<S>>(
      * flight, so close" one atomic step against a concurrent [apply]. A send is its child from the
      * moment it is created under the lock, though it starts only once the lock is let go
      * ([launchAfterRelease]): a drain that finds it unstarted joins it, which starts it.
+     *
+     * Writes that are [held] have no job, and need none: a send releases them in a locked section
+     * before it completes, so while any are held there is always a child here to join.
      */
     private val writeSends: CompletableJob = SupervisorJob(ownJob)
 
@@ -817,7 +847,8 @@ public class Quilter<S : Quilted<S>>(
 
     /**
      * Apply a local mutation. Updates [state] synchronously; broadcasts a [QuiltMessage.Delta]
-     * to all current peers asynchronously (fire-and-forget within [scope]).
+     * to all current peers asynchronously (fire-and-forget within [scope]), on its own or, behind a
+     * slow link, joined with later writes (#4452).
      *
      * **Thread-safe.** Safe to call from any thread or coroutine context — the state mutation is
      * serialised against the inbound/peers/anti-entropy collectors by an internal reentrant
@@ -848,12 +879,9 @@ public class Quilter<S : Quilted<S>>(
     public fun applyIfOpen(patch: Patch<S>): Boolean = lock.section {
         if (closed) return@section false
         truth.state = truth.state.piece(patch)
-        val seq = ++nextSeq
         lastLocalWriteAt = clock.now()
         recomputeDeliveredLocal()
-        val frame = encodeDelta(seq, patch.delta)
-        pendingDeltas[seq] = PendingDelta(patch.delta, encodedBytes = frame.size)
-        broadcastFrame(frame, parent = writeSends)
+        if (held.isNotEmpty() || outweighsState(waitingBytes)) hold(patch.delta) else sendDelta(patch.delta)
         // Last, after the broadcast: [deltaTargets] is the consumer's selector, and a throw from
         // it must not leave a write applied but never sent.
         collectIfUntargeted(deltaTargets(knownPeers))
@@ -940,8 +968,8 @@ public class Quilter<S : Quilted<S>>(
      * [close], after every local write's frame has been handed to the [Seam]. The teardown to use
      * when the last write matters, such as a departure notice: [close] alone would cancel it.
      *
-     * Suspends until no [apply] send is in flight, then closes. Bound it with your own timeout,
-     * because a seam can hold a send for as long as it likes:
+     * Suspends until no [apply] send is in flight and no write is held back for one, then closes.
+     * Bound it with your own timeout, because a seam can hold a send for as long as it likes:
      *
      * ```kotlin
      * quilter.apply(departingPresence)
@@ -952,9 +980,9 @@ public class Quilter<S : Quilted<S>>(
      * anyway, which cancels whatever is still in flight, and the cancellation goes on to
      * the caller. A send stuck in the seam therefore cannot leave an unclosed replica behind.
      *
-     * **What a normal return promises:** every [apply] that returned normally has had its
-     * [Seam.broadcast] call *finish*. It does **not** promise delivery, for three reasons, and this
-     * method reports none of them:
+     * **What a normal return promises:** every [apply] that returned normally has had the
+     * [Seam.broadcast] call that carries it *finish*, whether it went alone or joined with others.
+     * It does **not** promise delivery, for three reasons, and this method reports none of them:
      * - A returning `broadcast` means the seam accepted the frame. Whether the seam then delivers it
      *   before its own close is the seam's business, not this replica's. Ask it with [Seam.flush] after
      *   this returns and before closing the seam: a `GossipSeam` queues for a neighbour that is behind.
@@ -1455,10 +1483,10 @@ public class Quilter<S : Quilted<S>>(
     /**
      * What this replica has seen of every replica's deltas, as a [QuiltMessage.VectorDigest]
      * carries it: our own high-water, and the highest contiguous seq received from each other
-     * replica. Under [lock].
+     * replica. [own] is anything but [nextSeq] only in a vector that is not sent. Under [lock].
      */
-    private fun seenVector(): VersionVector =
-        VersionVector.of(expectedReceiveSeq.mapValues { (_, expected) -> expected - 1 } + (replica to nextSeq))
+    private fun seenVector(own: Long = nextSeq): VersionVector =
+        VersionVector.of(expectedReceiveSeq.mapValues { (_, expected) -> expected - 1 } + (replica to own))
 
     /** Drops every known peer absent from [Seam.peers] for [QuilterConfig.evictionAfter]. Under [lock]. */
     private fun evictStalePeers() {
@@ -1539,19 +1567,109 @@ public class Quilter<S : Quilted<S>>(
         return job
     }
 
+    /**
+     * Numbers [delta] and sends it. Its frame counts in [waitingBytes] until [Seam.broadcast] has
+     * ended, however it ends, and what is held is looked at again then. Under [lock].
+     */
+    private fun sendDelta(delta: S) {
+        val seq = ++nextSeq
+        val frame = encodeDelta(seq, delta)
+        pendingDeltas[seq] = PendingDelta(delta, encodedBytes = frame.size)
+        waitingBytes += frame.size
+        launchAfterRelease(writeSends) {
+            try {
+                notePayloadLimit()
+                broadcastOrLog(frame)
+                notePayloadLimit()
+            } finally {
+                lock.section {
+                    waitingBytes -= frame.size
+                    if (!closed) releaseHeld()
+                }
+            }
+        }
+    }
+
+    /**
+     * Reads [payloadLimit]. A burst can be held before the first read, and is then kept write by write
+     * ([fitTogether]), so the first read joins it. A [hold] that saw no limit had [lock], so this waits
+     * for it and finds its write.
+     */
+    private fun notePayloadLimit() {
+        if (payloadLimit.getAndSet(PayloadLimit(seam.maxPayloadBytes)) != null) return
+        lock.section {
+            val separate = held.toList()
+            held.clear()
+            separate.forEach(::keep)
+        }
+    }
+
+    /**
+     * Keeps a local write back while the sends already waiting outweigh the state (#4452), joined to
+     * the ones held before it where they fit one frame together.
+     *
+     * It gets no seq, so no message can name it: a [QuiltMessage.FullState] or a digest sent
+     * meanwhile carries [nextSeq], below the seq it will have, though the state in it has the write.
+     * Naming a higher one would make the recipient drop the delta as a duplicate when it comes.
+     * Under [lock].
+     */
+    private fun hold(delta: S) {
+        keep(HeldDelta(delta, encodeDelta(nextSeq + 1, delta).size.toLong()))
+    }
+
+    /** Adds [write] to [held], in the last delta there if it fits. Under [lock]. */
+    private fun keep(write: HeldDelta<S>) {
+        val last = held.lastOrNull()
+        if (last != null && fitTogether(last, write)) last.join(write) else held.addLast(write)
+    }
+
+    /**
+     * Sends what is held, oldest first, until the sends waiting outweigh the state again. Called as
+     * each of them ends, and with none left waiting it always sends one, so nothing stays held for
+     * want of a further write. Under [lock].
+     */
+    private fun releaseHeld() {
+        if (held.isEmpty()) return
+        while (held.isNotEmpty() && !outweighsState(waitingBytes)) {
+            lastLocalWriteAt = clock.now()
+            sendDelta(held.removeFirst().delta)
+        }
+        // Last, for the reason [applyIfOpen] gives. Unlike there, no caller would get what the
+        // consumer's selector throws: it would end the process on Kotlin/Native. The deltas then
+        // stay buffered until the next write asks again.
+        try {
+            collectIfUntargeted(deltaTargets(knownPeers))
+        } catch (failure: Throwable) {
+            logger.warn(failure) { "deltaTargets threw after held writes were sent" }
+        }
+    }
+
+    /**
+     * Whether [a] and [b] joined are sure to fit one frame. `false` before the limit was ever read
+     * ([notePayloadLimit]).
+     *
+     * The weights added are an upper bound that overwrites leave far too high, so [a] is encoded and
+     * weighed afresh before the answer is no. Under [lock].
+     */
+    private fun fitTogether(a: HeldDelta<S>, b: HeldDelta<S>): Boolean {
+        val limit = (payloadLimit.value ?: return false).bytes ?: return true
+        if (a.weight + b.weight <= limit) return true
+        a.weight = encodeDelta(nextSeq + 1, a.delta).size.toLong()
+        return a.weight + b.weight <= limit
+    }
+
+    /**
+     * The seq our newest write has, or will have at the least. Higher than [nextSeq] while writes
+     * are held. For judging whether a peer is behind us, and never for the wire. Under [lock].
+     */
+    private fun newestWriteSeq(): Long = if (held.isEmpty()) nextSeq else nextSeq + 1
+
     private fun encodeDelta(seq: Long, delta: S): ByteArray =
         encode(QuiltMessage.Delta(sender = replica, seq = seq, delta = delta))
 
-    /**
-     * Launches the send of one encoded delta under [parent]. Required rather than defaulted because it is the
-     * line between a send [drainAndClose] waits for ([writeSends], a local write) and one it does not
-     * ([ownJob], a retransmission a peer asked for).
-     */
-    private fun broadcastFrame(frame: ByteArray, parent: Job) {
-        launchAfterRelease(parent) {
-            runCatchingCancellable { seam.broadcast(frame) }
-                .onFailure { logger.debug { "delta broadcast failed: ${it.message}" } }
-        }
+    private suspend fun broadcastOrLog(frame: ByteArray) {
+        runCatchingCancellable { seam.broadcast(frame) }
+            .onFailure { logger.debug { "delta broadcast failed: ${it.message}" } }
     }
 
     private fun onPeersChanged(currentPeers: Set<PeerId>) {
@@ -2029,7 +2147,8 @@ public class Quilter<S : Quilted<S>>(
             }
             return
         }
-        val ours = seenVector()
+        // Our held writes count as seen: a peer that lacks them is behind us, and has nothing for us.
+        val ours = seenVector(own = newestWriteSeq())
         when {
             ours.dominates(seen) && ours != seen -> {
                 if (msg.root in recentRoots) {
@@ -2093,7 +2212,7 @@ public class Quilter<S : Quilted<S>>(
             return false
         }
         val skips = staleDigestSkips[sender] ?: 0
-        val ourWriteInFlight = (ackedThrough[sender] ?: 0L) < nextSeq &&
+        val ourWriteInFlight = (ackedThrough[sender] ?: 0L) < newestWriteSeq() &&
             clock.now() - lastLocalWriteAt < config.antiEntropyInterval.inWholeMilliseconds &&
             sender in deltaTargets(knownPeers)
         if (ourWriteInFlight && skips < config.staleDigestSkipLimit) {
@@ -2288,7 +2407,9 @@ public class Quilter<S : Quilted<S>>(
     private fun replay(range: LongRange) {
         for (seq in range) {
             val pending = pendingDeltas[seq] ?: continue
-            broadcastFrame(encodeDelta(seq, pending.delta), parent = ownJob)
+            val frame = encodeDelta(seq, pending.delta)
+            // Not a child of [writeSends]: [drainAndClose] does not wait for what a peer asked for.
+            launchAfterRelease { broadcastOrLog(frame) }
         }
     }
 
@@ -2331,10 +2452,24 @@ internal fun contiguousFrontier(dots: Set<Dot>, floor: VersionVector): VersionVe
 
 /**
  * One of a [Quilter]'s own deltas, kept until every target has acked it. [encodedBytes] is the size
- * of the frame it was first broadcast in, which a replay reproduces exactly, so a range can be
+ * of the frame it was first broadcast in, and [delta] may be several writes joined, which a replay reproduces exactly, so a range can be
  * weighed without encoding it again (#4452).
  */
 internal class PendingDelta<S>(val delta: S, val encodedBytes: Int)
+
+/**
+ * Local writes a [Quilter] holds back, joined into one [delta] that has no seq yet (#4452). [weight]
+ * is at least what it encodes to as a frame. Mutated only under the owning [Quilter]'s lock.
+ */
+private class HeldDelta<S : Quilted<S>>(var delta: S, var weight: Long) {
+    fun join(later: HeldDelta<S>) {
+        delta = delta.piece(later.delta)
+        weight += later.weight
+    }
+}
+
+/** A [Seam.maxPayloadBytes] that was read: [bytes] is `null` for a seam that publishes none. */
+private class PayloadLimit(val bytes: Int?)
 
 /**
  * One peer's whole-state send slot in [Quilter]: present while its sender coroutine ([job]) is

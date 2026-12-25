@@ -36,7 +36,8 @@ import kotlin.time.Duration.Companion.hours
  * with room at once, and then waits for the stalled one. Two peers are linked, `reading` and `stalled`.
  *
  * The limit asserted is **twice the encoded state**, from the ruling on #4452 that a backlog heavier
- * than the snapshot is not worth sending: sends that weigh up to one state, and one more. Each test
+ * than the snapshot is not worth sending: sends that weigh up to one state, and one more. What is held
+ * back is one joined delta, which weighs no more than the state. Each test
  * first asserts that sends did wait, so a seam that let them through cannot pass it.
  *
  * The anti-entropy tick is an hour away and first-contact retries are off, so nothing here is timed.
@@ -79,25 +80,40 @@ class QuilterWaitingWritesTest {
             )
         }
 
-    /**
-     * Passes today, and says what a limit must weigh: while one peer is stalled, the other has every
-     * write at once. Sends that are held back would reach neither.
-     */
+    /** Below the limit a stalled peer costs the others nothing. [QuilterHeldWritesTest] has what happens above it. */
     @Test
-    fun `a stalled peer holds up nothing for a peer that is reading`() =
+    fun `a stalled peer holds up nothing for a reading peer while what waits is lighter than the state`() =
+        runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+            var full = LWWMap.empty<String, String>()
+            repeat(KEYS) { full = full.piece(overwrite(full, it)) }
+            val rig = rig(full, MAP)
+            val writes = KEYS / 2
+            repeat(writes) { rig.quilter.apply(overwrite(rig.quilter.state.value, KEYS + it)) }
+            testScheduler.runCurrent()
+            val received = rig.seam.reachedReading.mapNotNull { rig.decode(it) as? QuiltMessage.Delta }
+            assertAll(
+                { assertEquals(writes, rig.waiting().size, "rig: every send is waiting for the stalled peer") },
+                { assertEquals((1L..writes).toList(), received.map { it.seq }, "the reading peer has every delta") },
+            )
+        }
+
+    /** Above it, the reading peer waits too: `broadcast` is one call for both. Ruled on #4452. */
+    @Test
+    fun `a reading peer gets no more writes once what waits outweighs the state`() =
         runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
             val rig = rig(LWWMap.empty(), MAP)
             repeat(WRITES) { rig.quilter.apply(overwrite(rig.quilter.state.value, it)) }
             testScheduler.runCurrent()
-            val received = rig.seam.reachedReading.mapNotNull { rig.decode(it) as? QuiltMessage.Delta }
+            val received = rig.seam.reachedReading.count { rig.decode(it) is QuiltMessage.Delta }
             assertAll(
-                { assertTrue(rig.waiting().isNotEmpty(), "rig: sends are waiting for the stalled peer") },
-                { assertEquals((1L..WRITES).toList(), received.map { it.seq }, "the reading peer has every delta") },
+                { assertEquals(rig.waiting().size, received, "it has what was sent") },
+                { assertTrue(received < WRITES, "and the rest is held") },
+                { assertEquals(1, rig.quilter.heldForTest.size, "as one delta") },
             )
         }
 
     /**
-     * Passes today: writes joined into one delta before they are numbered need no new message. The
+     * Writes joined into one delta before they are numbered need no new message. The
      * receiver takes them under one seq, acks it, and asks for nothing.
      */
     @Test
@@ -170,6 +186,7 @@ class QuilterWaitingWritesTest {
             assertAll(
                 { assertTrue(sends > 0, "rig: sends are waiting for the stalled peer") },
                 { assertTrue(bytes <= 2 * state, "$sends sends wait, $bytes bytes, for a state of $state bytes") },
+                { assertEquals(1, quilter.heldForTest.size, "the other writes are held as one delta") },
             )
         }
     }
