@@ -5,15 +5,20 @@
 
 Reads the Kotlin build reports (`*.txt`) that `-Pkotlin.build.report.output=file` writes, by default
 under `build/reports/kotlin-build`. Each compile task's section gives the lines it analysed and the
-rate. A healthy compile here analyses 10,000-50,000 lines/s. One file that sent type inference
-exponential took its module to 52-149 lines/s, and nothing in the build said so.
+rate. One file that sent type inference exponential took its module to 149 lines/s for over a minute,
+and nothing in the build said so.
 
-A task is listed when its rate is under `--min-rate` (1,000 lines/s) AND its analysis took at least
-`--min-seconds` (10 s). The second test is there because a small module on a cold compiler daemon
-reads as slow: 50 lines in one second is start-up, not inference. How many tasks it excused is printed.
+A task is listed when its rate is under `--min-rate` (400 lines/s) AND its analysis took at least
+`--min-seconds` (30 s). Both numbers come from CI, whose runner is several times slower than a
+laptop: on #4451's run the median rate was 2,191 lines/s. #4152 proposed 1,000, and on that run
+1,000 flagged a healthy compile (`:kuilt-identity`'s Android tests, 911 lines/s for 34 s). The time
+limit is there because a small module on a cold compiler daemon reads as slow; the same run had
+`:kuilt-crdt-test` at 481 lines/s for 9 s. The number of tasks it excused is printed, and so is the
+median, so a drift in either is visible.
 
 Kotlin/Native compiles are counted and not judged, because their sections carry no line count. The
-cause seen so far was in the frontend, so it slows the JVM compile of the same source too.
+cause seen so far was in the frontend, so it slows the JVM compile of the same source too. Wasm link
+tasks (`compile…Executable…`) are left out: they link klibs and analyse no source.
 
 It only warns: it always exits 0. It never passes in silence either. A missing report, a report in a
 shape it does not know, and a build that compiled nothing each get their own line in the summary.
@@ -23,6 +28,7 @@ import argparse
 import glob
 import os
 import re
+import statistics
 
 TASK = re.compile(r"^Task '([^']+)' (finished in|was skipped)")
 RATE = re.compile(r"^\s*Analysis lines per second: (\d+)\s*$")
@@ -66,7 +72,7 @@ def report(texts, min_rate, min_seconds):
     if not all(parsed):
         message = "A Kotlin build report has no task sections this script recognises; its format may have changed."
         return [message], [message]
-    compiles = [t for tasks in parsed for t in tasks if t["compiled"]]
+    compiles = [t for tasks in parsed for t in tasks if t["compiled"] and "Executable" not in t["task"]]
     if not compiles:
         return ["No Kotlin compile ran (every one was up to date, cached or skipped), so none was judged."], []
 
@@ -76,6 +82,8 @@ def report(texts, min_rate, min_seconds):
     under = sorted((t for t in rated if t["rate"] < min_rate), key=lambda t: t["rate"])
     slow = [t for t in under if t["seconds"] >= min_seconds]
 
+    median = round(statistics.median(t["rate"] for t in rated)) if rated else 0
+
     out, warnings = [], []
     if slow:
         out += [f"**{len(slow)} compile task(s) analysed under {min_rate:,} lines/s for {min_seconds:g} s or more.** "
@@ -84,11 +92,13 @@ def report(texts, min_rate, min_seconds):
         out += [f"| {t['task']} | {t['rate']:,} | {t['lines']:,} | {t['seconds']:.1f} s |" for t in slow]
         out.append("")
         warnings += [f"{t['task']} analysed {t['rate']:,} lines/s for {t['seconds']:.0f} s; "
-                     "a healthy compile analyses over 10,000 (#4152)." for t in slow]
+                     f"this build's median is {median:,} (#4152)." for t in slow]
     elif rated:
         slowest = min(rated, key=lambda t: t["rate"])
         out.append(f"No slow compile. The lowest rate was {slowest['rate']:,} lines/s, "
                    f"{slowest['task']} ({slowest['lines']:,} lines in {slowest['seconds']:.1f} s).")
+    if rated:
+        out.append(f"The median rate was {median:,} lines/s.")
     out.append(f"Judged {len(rated)} compile task(s); {len(under) - len(slow)} read under {min_rate:,} lines/s "
                f"but took under {min_seconds:g} s. Not judged: {len(native)} Kotlin/Native, which report no line count.")
     if unread:
@@ -110,8 +120,8 @@ def read_all(directory):
 def main(argv=None):
     parser = argparse.ArgumentParser()
     parser.add_argument("directory", nargs="?", default="build/reports/kotlin-build")
-    parser.add_argument("--min-rate", type=int, default=1000)
-    parser.add_argument("--min-seconds", type=float, default=10.0)
+    parser.add_argument("--min-rate", type=int, default=400)
+    parser.add_argument("--min-seconds", type=float, default=30.0)
     parser.add_argument("--summary", help="file to append the Markdown to")
     args = parser.parse_args(argv)
     try:

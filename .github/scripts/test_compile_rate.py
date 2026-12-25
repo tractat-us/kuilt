@@ -1,7 +1,8 @@
 """Controls for compile-rate.py: a slow report warns, a normal one does not, and nothing passes in silence.
 
 The task sections are cut from real Kotlin 2.4.21 reports of `:kuilt-crdt-test`. SLOW is a compile
-with a six-op binding in the exponential shape of #4152 added; the others are the module as committed.
+with a six-op binding in the exponential shape of #4152 added. The CI_* sections carry the figures of
+the two healthy compiles that came nearest the limits on #4451's build-jvm run.
 """
 import contextlib
 import importlib.util
@@ -45,7 +46,14 @@ Size metrics:
 
 SLOW = rated(':kuilt-crdt-test:compileTestKotlinJvm', 84.592, 52, 4411)
 NORMAL = rated(':kuilt-crdt-test:compileTestKotlinJvm', 0.215, 20128, 4330)
+CI_BRIEF = rated(':kuilt-crdt-test:compileTestKotlinJvm', 9.081, 481, 4369)
+CI_LONG = rated(':kuilt-identity:compileDebugUnitTestKotlinAndroid', 34.291, 911, 31269)
 SMALL = rated(':kuilt-base:compileKotlinJvm', 1.9, 26, 50)
+WASM_LINK = """Task ':demo-web:compileProductionExecutableKotlinWasmJs' finished in 40.1 s
+Time metrics:
+  Run compilation in Gradle worker: 40.0 s
+
+"""
 NATIVE = """Task ':kuilt-crdt-test:compileTestKotlinMacosArm64' finished in 0.725 s
 Time metrics:
   Total Gradle task time: 0.725 s
@@ -85,7 +93,17 @@ class CompileRateTest(unittest.TestCase):
 
     def test_a_small_cold_compile_is_excused_and_counted(self):
         summary, stdout = self.run_main(HEADER + SMALL + NORMAL)
-        self.assertIn('1 read under 1,000 lines/s but took under 10 s', summary)
+        self.assertIn('1 read under 400 lines/s but took under 30 s', summary)
+        self.assertNotIn('::warning', stdout)
+
+    def test_healthy_compiles_on_a_slow_runner_are_not_warned(self):
+        summary, stdout = self.run_main(HEADER + CI_BRIEF + CI_LONG + SLOW.replace('52', '399').replace('84.592', '29.9'))
+        self.assertIn('Judged 3 compile task(s)', summary)
+        self.assertNotIn('::warning', stdout)
+
+    def test_a_wasm_link_is_not_read_as_a_compile(self):
+        summary, stdout = self.run_main(HEADER + NORMAL + WASM_LINK)
+        self.assertIn('Judged 1 compile task(s)', summary)
         self.assertNotIn('::warning', stdout)
 
     def test_a_missing_report_says_so(self):
