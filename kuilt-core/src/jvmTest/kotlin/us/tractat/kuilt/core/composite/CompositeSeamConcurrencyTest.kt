@@ -139,8 +139,7 @@ class CompositeSeamConcurrencyTest {
 
     /**
      * Calls that overlap on real threads, `broadcast` and `sendTo` mixed, take one order, and every link carries it
-     * (#4518). If a frame took its number and its places in the queues in two steps, two calls could swap on one link,
-     * and the peer would hear them swapped or skip one.
+     * (#4518). If a frame took its number and its places in the queues in two steps, two calls could swap on one link.
      */
     @Test
     fun overlappingCallsGoOutInOneOrderOnEveryLink() = runConcurrencyStress { stage ->
@@ -169,6 +168,7 @@ class CompositeSeamConcurrencyTest {
                 assertEquals((0L until calls).toList(), numbers[1], "iter=$iter ply 1")
                 val frames = heard.await()
                 assertEquals(calls, frames.toSet().size, "iter=$iter every frame once")
+                // The joiner's two readers can swap frames that both links carried in order (#4533). CI has shown it here.
                 for ((sender, own) in frames.groupBy({ it[0] }, { it[1].toInt() })) {
                     assertEquals((0 until 25).toList(), own, "iter=$iter caller $sender, broadcasts and sendTos in one order")
                 }
