@@ -87,12 +87,17 @@ import kotlinx.coroutines.withContext
  *
  * So a caller that leaves and joins again waits until `close` has been called on the old handle. A
  * session layer may do other work first: `Room.leave` says goodbye to the host before it closes, so
- * wait for `leave` to **return**. Nothing further is needed, and in particular no word from the far side.
+ * wait for `leave` to **return**. While the base stays up nothing further is needed, and in particular
+ * no word from the far side.
  *
  * **The far side does not see a channel close.** Nothing on the wire says it, and a [MuxServerLoom]
  * room goes on listing this peer while the link lives. The new channel is a new membership to whatever
  * session runs over it, which must say its own goodbye before the close and its own hello after. On one
- * link the frames arrive in the order they were sent, so the goodbye is read first. Frames the room sent
+ * link the frames arrive in the order they were sent, so the goodbye is read first. **On two links
+ * nothing orders them.** A chosen identity's base closes with its last channel, so its rejoin dials a
+ * second link, and a goodbye the far side reads late, off the first, can end the new membership. A
+ * caller in that position waits until the far side has seen it leave, or keeps another channel of that
+ * identity open across the rejoin. Frames the room sent
  * the old channel and this end had not yet received reach the new one, as they would a room joined afresh.
  *
  * A [weave] whose coroutine was cancelled opens nothing in place of a closed handle: a session that is

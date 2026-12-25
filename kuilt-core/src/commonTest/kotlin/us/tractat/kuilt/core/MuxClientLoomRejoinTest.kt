@@ -5,7 +5,10 @@ package us.tractat.kuilt.core
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -289,6 +292,41 @@ class MuxClientLoomRejoinTest {
         )
     }
 
+    /**
+     * The handle is closed while it is being healed: the fresh base's first reading of its own state, which
+     * the view opened for the heal makes, closes it. That view is then nobody's. Left open it would fill
+     * with frames nobody reads and stall the link, so the seam that takes the name hears every one.
+     */
+    @Test
+    fun aHandleClosedAsItIsHealedLeavesNoUnreadChannelBehind() = hubTest {
+        lateinit var first: Seam
+        val gen1 = ScriptedBase {}
+        val gen2 = ScriptedBase {
+            backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { first.close() }
+        }
+        val bases = ArrayDeque(listOf(gen1, gen2))
+        val scripted = object : Loom {
+            override suspend fun weave(rendezvous: Rendezvous): Seam = bases.removeFirst()
+        }
+        val client = MuxClientLoom(scripted, Rendezvous.New(Pattern("base")), backgroundScope) { TABLE }
+        first = client.join(InMemoryTag(TABLE))
+        gen1.close()
+
+        val second = client.join(InMemoryTag(TABLE))
+        var heard = 0
+        backgroundScope.launch { second.incoming.collect { heard++ } }
+        val sending = launch { repeat(FLOOD) { gen2.frames.emit(Swatch(NamedFrame.encode(TABLE.encodeToByteArray(), byteArrayOf(1)), HUB)) } }
+        runCurrent()
+
+        assertAll(
+            { assertNotSame(first, second, "rig: the handle was closed before it was healed") },
+            { assertIs<SeamState.Torn>(first.state.value, "the closed handle stays torn") },
+            { assertTrue(sending.isCompleted, "the link is not stalled") },
+            { assertEquals(FLOOD, heard, "and the new seam hears every frame") },
+        )
+        sending.cancel()
+    }
+
     // ── A room hosted as a chosen id ────────────────────────────────────────────
 
     /**
@@ -338,6 +376,29 @@ class MuxClientLoomRejoinTest {
     }
 
     // ── Rig ─────────────────────────────────────────────────────────────────────
+
+    /** A base that runs [onFirstStateRead] when its [state] is first read, which a view of it does as it opens. */
+    private class ScriptedBase(private val onFirstStateRead: () -> Unit) : Seam {
+        val frames = MutableSharedFlow<Swatch>()
+        private val lifecycle = MutableStateFlow<SeamState>(SeamState.Woven)
+        private var read = false
+        override val selfId: PeerId = ADA
+        override val peers: StateFlow<Set<PeerId>> = MutableStateFlow(setOf(ADA, HUB))
+        override val state: StateFlow<SeamState>
+            get() {
+                if (!read) {
+                    read = true
+                    onFirstStateRead()
+                }
+                return lifecycle
+            }
+        override val incoming: Flow<Swatch> get() = frames
+        override suspend fun broadcast(payload: ByteArray) = Unit
+        override suspend fun sendTo(peer: PeerId, payload: ByteArray) = Unit
+        override suspend fun close(reason: CloseReason) {
+            lifecycle.value = SeamState.Torn(reason)
+        }
+    }
 
     /** One room at the hub, and every payload it has heard. */
     private class HubRoom(val seam: Seam) {
@@ -427,5 +488,8 @@ class MuxClientLoomRejoinTest {
         val KP_BOB = PeerId("kp-bob")
         const val TABLE = "table-7"
         const val LOBBY = "lobby"
+
+        /** More frames than one unread channel and the link's shared buffer hold between them. */
+        const val FLOOD = 2_000
     }
 }

@@ -79,7 +79,8 @@ by whether `close` was called, never by the seam reading `Torn`, which both do.
 
 A hub does not see a channel close. It goes on listing the device in the room's seam while the link lives, so
 the room's `Goodbye` and the next room's `Hello` are what end one membership and start the next, in that
-order on one link. The channel closes after the `Goodbye`, so a join waits for `leave()` to return.
+order on one link. Two links order nothing: a persona's link closes with its last room, so its rejoin dials
+another, and a `Goodbye` read late off the first can remove the new member. The channel closes after the `Goodbye`, so a join waits for `leave()` to return.
 Enforcer: tests, `MuxClientLoomRejoinTest` and `RejoinedRoomOverClientMuxTest`.
 
 ### A resume

@@ -98,6 +98,12 @@ internal class MuxBase<K>(
      * open with. The far side says it once per link, as it admits the link to the channel's room, and
      * cannot see a view close. So a view opened after another closed would otherwise never learn it
      * (#3046). Guarded by [lock], and holds only names in [channels].
+     *
+     * **Not cleared when the far side leaves a base that stays woven.** While it is gone a view opened
+     * then lists nobody by the word, and drops it if another far side shows ([ChannelView.livePresented]).
+     * If the same far side returns, a view opened next starts with its old word, right or wrong, until it
+     * says the next one, which it does as it admits this end again. A hub link's base tears when its hub
+     * goes, so there the word goes with the base.
      */
     private val heard = mutableMapOf<K, Presented>()
 
