@@ -126,6 +126,21 @@ class GossipHungRelayTest {
             )
         }
 
+    @Test
+    fun aNeighbourThatReadsAgainHearsTheNewestFromEachAuthor() =
+        hungRelayTest {
+            val gate = CompletableDeferred<Unit>()
+            val rig = rig(NEWEST) { gate.await() }
+            for (counter in 1..4) {
+                rig.deliver(a, author = 1, counter)
+                rig.seam.broadcast(entry(7, counter))
+                runCurrent()
+            }
+            gate.complete(Unit)
+            runCurrent()
+            assertEquals(listOf("7:1", "1:4", "7:4"), rig.sentTo(b), "7:1 was already on its way")
+        }
+
     /** B takes a second for each frame. The direct one is sent last, so it must arrive last. */
     @Test
     fun aSlowNeighbourGetsEverythingInTheOrderItWasSent() =

@@ -1,5 +1,6 @@
 package us.tractat.kuilt.gossip
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
@@ -154,6 +155,24 @@ class OutgoingLinksTest {
                 { assertEquals(1, rig.cancelled) },
                 { assertFalse(allSent) },
             )
+        }
+
+    /** A fabric can throw a cancellation though nobody cancelled us. What waits behind that frame still goes. */
+    @Test
+    fun aCancellationOfTheFabricsOwnLosesOneFrame() =
+        linksTest {
+            val gate = CompletableDeferred<Unit>()
+            val sent = mutableListOf<Int>()
+            val links = OutgoingLinks { _, bytes ->
+                gate.await()
+                if (bytes[0].toInt() == 0) throw CancellationException("the fabric's own")
+                sent += bytes[0].toInt()
+            }
+            links.open(backgroundScope)
+            for (i in 0..2) links.offer(b, frame(i))
+            gate.complete(Unit)
+            runCurrent()
+            assertEquals(listOf(1, 2), sent)
         }
 
     /** Here each send makes another broadcast. The caller sends one and is let go. */
