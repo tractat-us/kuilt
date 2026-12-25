@@ -187,12 +187,15 @@ two orders above are where the first kind meets the second.
 | I4b | 5, in `decideClaim`'s first rule |
 | I5 | 3, 6, 7, 8, and `issueGrant` signing the seat's basis |
 | I6 | 9, and `pinPerson` |
-| I7 | 9 |
+| I7 | 9, and `SeatStep.WrongPersona`, which pins nobody |
 
 ## What it does not cover
 
 - **Another key.** One key and one agent persona, so nothing here is about a stranger claiming the
-  agent's id (`KeyConflict`, Decided 18) or a seat restored as another persona (`refusedForPersona`).
+  agent's id (`KeyConflict`, Decided 18) or a seat asked for as another persona (`SeatStep.WrongPersona`). So it
+  could not see #4474: a key seated as its device, back as a persona, had its person pinned before it was
+  refused, which breaks I7. `aKeyRefusedForItsPersonaPinsNobody` holds that. The fix moves no decision
+  the model has, so the model and `expected.txt` stand.
 - **The host revoking the agent's key or persona** (the cutoff, Decided 14). Only delegations change.
 - **A person who delegates the same scopes again after revoking them.** A revocation is final here.
 - **The pin running out.** The code drops it when the delegation ends; here it lasts until a restart.
