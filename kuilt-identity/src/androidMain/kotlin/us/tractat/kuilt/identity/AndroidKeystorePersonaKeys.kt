@@ -1,5 +1,6 @@
 package us.tractat.kuilt.identity
 
+import android.os.Build
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -83,6 +84,9 @@ private val logger = KotlinLogging.logger("us.tractat.kuilt.identity.AndroidKeys
  * has a lock file and a marker as a persona key has: probes in two stores or processes take turns, and one
  * a crash left is deleted by the next store's first listing.
  *
+ * **On Android 12 and 12L the sealing key is not self-tested**, when it is made, opened or tried on a
+ * throwaway key: [agreementMayKeepASlot] says why, and what that leaves unnoticed.
+ *
  * **The rename is the commit point.** A failure up to and including it leaves the old head, and
  * [PersonaDeviceKey.signNext] throws with nothing kept. Once the new file is renamed into place the
  * head has moved, so a failure after it (forcing the directory) is logged and the statement is
@@ -151,7 +155,8 @@ internal class AndroidKeystorePersonaKeys(
     /**
      * The key kept under [handle], read back from the Keystore: the signing key signs for the name its
      * certificate gives, and the sealing key agrees the same secret with a fresh key as its
-     * certificate's public half does.
+     * certificate's public half does. The sealing half is not tested on Android 12 and 12L
+     * ([agreementMayKeepASlot]).
      *
      * @throws IllegalStateException when the head file is there and the record fails its read-back:
      *   a head file that is not one or cannot be read, a key missing from the Keystore, a key that fails its
@@ -207,9 +212,11 @@ internal class AndroidKeystorePersonaKeys(
      * [PROBE_LOCK]. A delete that fails is a Keystore that does not work, like any other step: the marker
      * then stays, and the next listing deletes the key.
      *
+     * The device key asks the same before it is replaced (#4478).
+     *
      * @throws PersonaKeyStoreUnavailableException when the lock file or the marker cannot be written.
      */
-    private suspend fun probe(): Boolean = locked(PROBE, File(directory, PROBE_LOCK)) {
+    suspend fun probe(): Boolean = locked(PROBE, File(directory, PROBE_LOCK)) {
         mark(PROBE, File(directory, PROBE_MARKER))
         var used = false
         var deleted = false
@@ -221,7 +228,7 @@ internal class AndroidKeystorePersonaKeys(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            logger.warn(e) { "kuilt-identity: the Android Keystore could not make and use $PROBE; no persona is blamed for it" }
+            logger.warn(e) { "kuilt-identity: the Android Keystore could not make and use $PROBE; no key is blamed for it" }
         } finally {
             deleted = deleteProbe()
         }
@@ -428,7 +435,8 @@ internal class AndroidKeystorePersonaKeys(
     private class Halves(val signing: DeviceKey, val sealing: PersonaSealingKey)
 
     /**
-     * The keys under [signing] and [sealing], self-tested, for [who].
+     * The keys under [signing] and [sealing], self-tested, for [who]; the sealing key only where
+     * [agreementMayKeepASlot] is false, and elsewhere named from its certificate alone.
      *
      * @throws KeyReadFault when the Keystore or the provider failed, which [judged] weighs. A certificate
      *   that did not come back is one: the Keystore answers so when it fails as well as when there is none.
@@ -450,6 +458,7 @@ internal class AndroidKeystorePersonaKeys(
         val sealingPublic = reading("read $who's sealing certificate") { backend.getCertificatePublicKey(sealing) }
             ?: throw KeyReadFault(KeystoreFailure.NoCertificate, "$who cannot be read: its sealing key has no certificate in the Keystore")
         val sealingName = nameOf(sealingPublic) ?: refuse(who, "its sealing key is not a P-256 key (${sealingPublic.algorithm})")
+        if (agreementMayKeepASlot(sdkInt)) return Halves(key, PersonaSealingKey(sealingName.compressedPoint()))
         val peer = reading("make a software key for $who's sealing self-test") { newProbe() }
         val throughCertificate = reading("agree a secret with $who's sealing certificate") {
             agreeInSoftware(peer.private, sealingPublic)
@@ -859,6 +868,24 @@ private fun refuse(who: String, reason: String): Nothing = throw IllegalStateExc
     "kuilt-identity: $who cannot be used: $reason. It is left as it is, and nothing replaces it: " +
         "a new key would not be this persona's.",
 )
+
+/**
+ * Whether a key agreement can keep a Keystore operation slot for good on Android version [sdkInt]: Android 12
+ * and 12L, API 31 and 32 (#4494).
+ *
+ * There, over a Keymaster 4 HAL, the platform takes one of the Keystore's 15 slots for each agreement and never
+ * gives it back, finished or not. With none left, every Keystore call that needs the hardware waits for ever,
+ * in every app, until keystore2 restarts. Measured on the Android 12 emulator; Android 13 takes no slot for an
+ * agreement. No public API tells which HAL a phone has, so the whole of both versions is answered.
+ *
+ * So a persona key's sealing half is not self-tested on those versions, which has two consequences:
+ *
+ * - **A broken sealing key is not noticed until it is used.** One the Keystore will not use, or whose private
+ *   half does not belong to its certificate, is made or opened as if it were sound.
+ * - **Each later agreement still costs a slot.** Whatever comes to use a sealing key on those versions must
+ *   count its agreements, and this function does nothing for it.
+ */
+internal fun agreementMayKeepASlot(sdkInt: Int): Boolean = sdkInt in Build.VERSION_CODES.S..Build.VERSION_CODES.S_V2
 
 /** A software P-256 key pair for the sealing self-test, from the platform's default provider. */
 private fun newProbe() = KeyPairGenerator.getInstance(EC_ALGORITHM).run {

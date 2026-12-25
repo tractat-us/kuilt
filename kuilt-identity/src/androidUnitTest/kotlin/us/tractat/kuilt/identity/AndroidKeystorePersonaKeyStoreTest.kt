@@ -570,6 +570,56 @@ class AndroidKeystorePersonaKeyStoreTest {
         (thread.state == Thread.State.WAITING || thread.state == Thread.State.TIMED_WAITING) &&
             thread.stackTrace.any { it.className.endsWith("BlockingCoroutine") && it.methodName == "joinBlocking" }
 
+    /**
+     * On Android 12 and 12L, and on neither side of them, no key agreement is asked of the Keystore while a
+     * persona key is made or opened, nor by the throwaway key that settles whose fault a failed read is: the
+     * platform there can keep an agreement's operation slot for good (#4494). What it costs is a sealing key
+     * whose halves do not match, which those two versions open. The signing key's self-test runs on all four.
+     */
+    @Test
+    fun android12AsksForNoAgreementAndItsNeighboursStillSelfTestTheSealingKey(): TestResult = runTest(timeout = TEST_WEDGE_BACKSTOP) {
+        val outcomes = listOf(30, 31, 32, 33).associateWith { sdk ->
+            val rig = Rig(sdk = sdk)
+            val store = rig.open()
+            val (sound, badSealing, badSigning, unread) = List(4) { store.newPersonaKey() }
+            val making = rig.keystore.agreementsAsked
+            val opened = store.personaKey(sound.handle)
+            val opening = rig.keystore.agreementsAsked - making
+
+            val sealing = rig.sealingAlias(badSealing.handle)
+            rig.keystore.plantSealing(sealing, rig.keystore.getCertificatePublicKey(sealing), FakeKeystore.newPair().private)
+            val signing = rig.signingAlias(badSigning.handle)
+            rig.keystore.plant(signing, rig.keystore.getCertificatePublicKey(signing), FakeKeystore.newPair().private)
+            val mismatchedSealing = thrownBy { store.personaKey(badSealing.handle) }
+            val mismatchedSigning = thrownBy { store.personaKey(badSigning.handle) }
+
+            rig.keystore.damage(rig.signingAlias(unread.handle)) { NullPointerException() }
+            val beforeThrowaway = rig.keystore.agreementsAsked to rig.keystore.generatedAliases.size
+            val blamed = thrownBy { store.personaKey(unread.handle) }
+            SealingSelfTest(
+                making = making,
+                opening = opening,
+                throwaway = rig.keystore.agreementsAsked - beforeThrowaway.first,
+                mismatchedSealingRefused = mismatchedSealing is IllegalStateException,
+                soundKeyAndTheRestOfTheChecks = opened?.sealingKey == sound.sealingKey && mismatchedSigning is IllegalStateException &&
+                    blamed is IllegalStateException && rig.keystore.generatedAliases.size == beforeThrowaway.second + 2,
+            )
+        }
+        val tested = SealingSelfTest(making = 4, opening = 1, throwaway = 1, mismatchedSealingRefused = true)
+        val skipped = SealingSelfTest(making = 0, opening = 0, throwaway = 0, mismatchedSealingRefused = false)
+
+        assertEquals(mapOf(30 to tested, 31 to skipped, 32 to skipped, 33 to tested), outcomes)
+    }
+
+    /** What one Android version did, for [android12AsksForNoAgreementAndItsNeighboursStillSelfTestTheSealingKey]: agreements asked, and refusals. */
+    private data class SealingSelfTest(
+        val making: Int,
+        val opening: Int,
+        val throwaway: Int,
+        val mismatchedSealingRefused: Boolean,
+        val soundKeyAndTheRestOfTheChecks: Boolean = true,
+    )
+
     /** One store's world: a fake Keystore, an alias, a directory, and the store's test hooks. */
     internal class Rig(
         private val afterHeadRead: suspend () -> Unit = {},

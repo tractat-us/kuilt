@@ -71,6 +71,9 @@ internal interface KeystoreBackend {
      *
      * It answers a yes or no, never the secret, so that no member of this seam returns bytes a key
      * produced other than a signature.
+     *
+     * On Android 12 and 12L each call can cost the phone a Keystore operation slot for good, whatever it
+     * answers; see [agreementMayKeepASlot].
      */
     fun agreesWith(alias: String, peer: PublicKey, expected: ByteArray): Boolean?
 

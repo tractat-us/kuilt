@@ -1448,8 +1448,10 @@ and a bootstrap `Welcome` carry a signed `HostRosterEntry`, and `WelcomeSignedFi
 entry, which every member can check, or listed unsigned there with its reason.*
 
 *Built so far (#4261): the `Proof` fields, the host's check, `AdmissionRequest.delegation` and
-`Member.actingFor` on the host's own roster. No `Welcome` carries `actingFor` yet: the roster entry
-will sign it, in the wire change for #4425 and #4426 (ruled 2026-12-24). A delegation that does not hold refuses nobody (my call): the joiner is
+`Member.actingFor` on the host's own roster. No `Welcome` carries `actingFor` yet: version 2 of the
+roster entry will sign it, in the wire change for #4425 and #4426 (ruled 2026-12-24), designed in
+[`host-statements.md`](../../architecture/host-statements.md). So the new field is on the signed list,
+not the unsigned one this section first chose. A delegation that does not hold refuses nobody (my call): the joiner is
 admitted or vetted as a plain persona, which is what stripping it gives anyway.*
 
 *Coming back (ruled 2026-12-24, #4261): an agent let in on a delegation comes back on its pass only
@@ -1497,6 +1499,9 @@ so the numbers below are one higher than this section first said.*
   published list and the approval hook put no byte on any message kuilt sends. Until the carriage
   slice, an app moves the bytes itself, as it does phase 1's `endorse` and `revoke`. A later slice
   that carries a delegation on a hub link changes the hub's wire, and bumps again.
+- *Overruled 2026-12-24 (#4425): protocol 20 raises `MIN_SUPPORTED` to 20, since an older entry strips
+  `actingFor` and brings back a member that left. The reasoning below held for 19 alone, and `actingFor`
+  reaches the other members at 20, not 19 ([`host-statements.md`](../../architecture/host-statements.md)).*
 - **`MIN_SUPPORTED` stays 18 through phase 3** (*my call*, Decided 30's reasoning). The new
   `Proof` fields and the new `Welcome` field are optional CBOR keys. A v18 joiner sends none, so a
   v19 host admits it as a plain persona, and as a member it reads `actingFor` on a roster copy as

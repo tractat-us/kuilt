@@ -17,6 +17,7 @@ import java.security.PublicKey
 import java.security.interfaces.ECPublicKey
 import java.security.spec.ECPoint
 import java.util.concurrent.ConcurrentHashMap
+import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 
 private val logger = KotlinLogging.logger("us.tractat.kuilt.identity.AndroidKeystoreDeviceKeyStore")
@@ -56,9 +57,16 @@ private val logger = KotlinLogging.logger("us.tractat.kuilt.identity.AndroidKeys
  *   verifies the self-test, which is not the Keystore at all.
  * - **Thrown, key kept for an hour:** a failure of unknown cause — every other failure, a system error
  *   included, which below Android 13 is all of them. The store keeps one timestamp beside the grants,
- *   the start of the current run of failures; any successful read clears it. A failure of unknown cause
- *   once that run is an hour old replaces the key. Which process failed, and how often, does not matter.
-
+ *   the start of the current run of failures; any successful read clears it. Which process failed, and how
+ *   often, does not matter. A failure of unknown cause once that run is an hour old replaces the key **only
+ *   when the Keystore works** (#4478): the store makes, uses and deletes a throwaway key, the same one that
+ *   settles whose fault a persona key's failed read is. If that works, the store reads the device key once
+ *   more, since the outage may just have ended: a key that reads is returned, and one that fails again is
+ *   damaged and is replaced, unless the Keystore calls that failure temporary. If any step
+ *   fails, the Keystore is unwell: the key is kept, the call throws as it does within the hour,
+ *   and the next call tries again. A Keystore that never recovers therefore fails every launch until the
+ *   app's data is cleared; a new key would not work in it either.
+ *
  * Unlike the desktop file store, a replaced key cannot be kept aside: the Keystore will not copy a key.
  *
  * ## No key is a first launch
@@ -110,7 +118,10 @@ private val logger = KotlinLogging.logger("us.tractat.kuilt.identity.AndroidKeys
  *
  * [personaKey] reads a key back with a self-test of both halves: the signing key signs for the name
  * its certificate gives, as the device key does, and the sealing key agrees the same secret with a
- * fresh key in the Keystore as its certificate's public half does in software. A key that fails
+ * fresh key in the Keystore as its certificate's public half does in software. **On Android 12 and 12L
+ * the sealing key is not tested (#4494)**: a broken one is not noticed until it is used, and each key
+ * agreement made there later still costs one of the Keystore's few operation slots, which
+ * [agreementMayKeepASlot] explains. A key that fails
  * either, a key missing from the Keystore, or a head file that is not one is refused with
  * [IllegalStateException] and left where it is. Unlike the device key it is never replaced, because a
  * new key would not be the persona's; there is no waiting out an hour either.
@@ -278,41 +289,78 @@ internal class AndroidKeystoreDeviceKeyStore(
         }
     }
 
-    private suspend fun readOrMake(): DeviceKey {
-        val signer = try {
-            backend.getKey(alias)
-        } catch (e: Exception) {
-            currentCoroutineContext().ensureActive()
-            return afterFailure(KeystoreFailure.Thrown("loading the key", e))
-        } ?: return make()
-        val publicKey = backend.getCertificatePublicKey(alias) ?: return afterFailure(KeystoreFailure.NoCertificate)
-        return when (val read = readBack(publicKey, signer, selfTestVerifier)) {
-            is KeystoreRead.Usable -> {
-                forgetFailingSince()
-                read.key
-            }
-            is KeystoreRead.Refused -> replace(read.reason, cause = null)
-            is KeystoreRead.Failed -> afterFailure(read.failure)
-        }
+    private suspend fun readOrMake(): DeviceKey = when (val read = readKey()) {
+        null -> make()
+        is KeystoreRead.Usable -> read.also { forgetFailingSince() }.key
+        is KeystoreRead.Refused -> replace(read.reason, cause = null)
+        is KeystoreRead.Failed -> afterFailure(read.failure)
     }
 
-    /** Decided 29: replace, keep, or wait — see [judge]. Returns only by replacing; otherwise throws. */
+    /** The key read from the Keystore and self-tested, or `null` when it holds none. */
+    private suspend fun readKey(): KeystoreRead? {
+        var doing = "loading the key"
+        val (signer, publicKey) = try {
+            val signer = backend.getKey(alias) ?: return null
+            doing = "reading its certificate"
+            signer to backend.getCertificatePublicKey(alias)
+        } catch (e: Exception) {
+            currentCoroutineContext().ensureActive()
+            return KeystoreRead.Failed(KeystoreFailure.Thrown(doing, e))
+        }
+        return if (publicKey == null) KeystoreRead.Failed(KeystoreFailure.NoCertificate) else readBack(publicKey, signer, selfTestVerifier)
+    }
+
+    /** Decided 29: replace, keep, or wait — see [judge]. Returns a key only when it was replaced or read after all; otherwise throws. */
     private suspend fun afterFailure(failure: KeystoreFailure): DeviceKey {
         when (val verdict = judge(failure, sdkInt)) {
             is FailureVerdict.Replace -> return replace("${verdict.why} (${failure.description})", failure.cause)
             FailureVerdict.Keep -> Unit
             FailureVerdict.Unknown -> {
                 val failingFor = (now() - failingSince()).milliseconds
-                if (failingFor >= UNKNOWN_CAUSE_PATIENCE) {
-                    return replace("the Keystore has failed for $failingFor with no good read; the last: ${failure.description}", failure.cause)
-                }
+                if (failingFor >= UNKNOWN_CAUSE_PATIENCE && keystoreWorks()) return readAgain(failingFor)
             }
         }
+        throw kept(failure)
+    }
+
+    /**
+     * The second read, [failingFor] into a run of failures, once a throwaway key has worked: the outage may have
+     * ended after the first read failed, or by it, as when a call on a dead keystore2 connection fails and the
+     * next one reconnects. A key that reads is returned. One that fails again is replaced, unless the platform
+     * calls that failure temporary ([Blame.KEYSTORE]): then it is kept, and this throws.
+     */
+    private suspend fun readAgain(failingFor: Duration): DeviceKey = when (val read = readKey()) {
+        null -> make()
+        is KeystoreRead.Usable -> read.also { forgetFailingSince() }.key
+        is KeystoreRead.Refused -> replace(read.reason, cause = null)
+        is KeystoreRead.Failed -> when (blame(read.failure, sdkInt)) {
+            Blame.KEYSTORE -> throw kept(read.failure)
+            Blame.KEY, Blame.UNSAID -> replace(
+                "it has failed for $failingFor with no good read, and again after a throwaway key worked; the last: ${read.failure.description}",
+                read.failure.cause,
+            )
+        }
+    }
+
+    /** Logs that the key is kept through [failure], and answers what the call throws. */
+    private fun kept(failure: KeystoreFailure): IllegalStateException {
         logger.warn(failure.cause) {
             "kuilt-identity: the device key under Android Keystore alias \"$alias\" could not be read " +
                 "(${failure.description}); it is kept, and this call fails."
         }
-        throw keystoreFailed(failure)
+        return keystoreFailed(failure)
+    }
+
+    /**
+     * Whether a throwaway key can be made, used and deleted ([AndroidKeystorePersonaKeys.probe]). Not when it
+     * cannot be noted on disk first: then nothing is known, and a key is never replaced on that. Called under
+     * this store's locks; the throwaway key's own are only ever taken after them.
+     */
+    private suspend fun keystoreWorks(): Boolean = try {
+        personaKeys.probe()
+    } catch (e: PersonaKeyStoreUnavailableException) {
+        logger.warn(e) { "kuilt-identity: could not try a throwaway key, so the device key under \"$alias\" is not blamed" }
+        false
     }
 
     /** Replacing a key is the most destructive thing the store does, so its warning carries the [cause]. */
@@ -322,7 +370,12 @@ internal class AndroidKeystoreDeviceKeyStore(
                 "It is deleted and replaced with a new key, so this device is a new device to every room it " +
                 "returns to."
         }
-        backend.delete(alias)
+        try {
+            backend.delete(alias)
+        } catch (e: Exception) {
+            currentCoroutineContext().ensureActive()
+            throw IllegalStateException("kuilt-identity: the Android Keystore would not delete the unusable device key under \"$alias\"; it is kept", e)
+        }
         forgetFailingSince()
         return make()
     }
@@ -501,8 +554,15 @@ internal class KeystoreDeviceKey(override val id: DidKey, private val signer: Ke
  * A damaged key is replaced with a warning and the app carries on as a new device. A failure the
  * Keystore says will pass — transient, or a wait for the user — makes [DeviceKeyStore.deviceKey] throw
  * and keeps the key. Any other failure, a system error included and every failure below Android 13,
- * throws and keeps it until the Keystore has been failing for an hour with no good read in between;
- * then the key is replaced.
+ * throws and keeps it until the Keystore has been failing for an hour with no good read in between. Then
+ * the store tries a throwaway key: if that works and the device key fails once more, it is damaged and is
+ * replaced; if the throwaway key does not work, the Keystore is what is unwell, and the call goes
+ * on throwing and keeping the key.
+ *
+ * **On Android 12 and 12L a persona's sealing key is not checked** when it is made or opened, because each key
+ * agreement there can cost the phone one of its few Keystore operation slots until it restarts. A sealing key
+ * that is broken is not noticed until it is used, and each later agreement with it still costs a slot. The
+ * device key and each persona's signing key are checked on every version.
  *
  * No Keystore call is made until the first [DeviceKeyStore.deviceKey]; that call, and every grant
  * call, does disk and Keystore work on the caller's dispatcher.

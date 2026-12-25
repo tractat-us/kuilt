@@ -1,0 +1,292 @@
+(*
+  host-statements.pv — what a host says to its members about each other, and about itself (#4425,
+  #4426): the roster entry, the notices (Farewell, Paused, Unpaused), the refusal that says a member was
+  replaced, and the direct Welcome's list of live admissions and host's name. And the one thing a member
+  says that the host passes on: its Goodbye.
+
+  WHY A FILE OF ITS OWN. admission-v2.pv proves the exchange, and ends with a member that holds its
+  host's key and room (B3, B8) and a signed Welcome (B4, B6). This model starts there. Kept in one file,
+  the two do not finish: with WELCOME_SIGNED, ROSTER_SIGNED and RE_HELLO on, admission-v2.pv already
+  runs past eight minutes, and every statement here needs the signed Welcome. So the member below is
+  handed a host key and a room, which is what admission-v2.pv proves it has, and the Welcome is always
+  signed over the exchange, as it is since protocol 13.
+
+  WHAT IT PROVES is who said a statement, and what the statement is about. It does not prove when: "an
+  old Paused shown after the Unpaused" and "an entry shown after the Farewell" are true statements in
+  the wrong order. host-statements/HostStatements.tla has those. The two meet at the numbers: this model
+  proves an admission's identity, and a notice's number, cannot be moved from one statement to another,
+  and the TLA+ model proves what a member may conclude from them.
+
+  ATTACKER, ABSTRACTIONS and ASSUMPTIONS are admission-v2.pv's: it owns the one channel, writes any
+  sender, may steal any device key (a lemma excuses only the host's own), and picks every parameter. Also:
+  - An admission's number is a fresh name, and a run's id is one. Numbers have an order, and names do
+    not; the order is the TLA+ model's.
+  - The Welcome's list holds one admission besides the member's own. A list of any length is that many
+    of these.
+  - A seat may be given again to the same member, in a new exchange, as a restored one is. The host takes
+    a Goodbye only for the exchange that last gave the seat, so each exchange here has its own check.
+  - Any other refusal is unsigned by design (ruled 2026-12-25), and is not modelled: it ends a join or a
+    reconnect, never a seat. Nor is the Hello's nonce that rides beside the signed refusal.
+  - A host may still be running, or have run, protocol 19 under the same key and in the same room
+    (OldHost): its version-1 entries name no run, admission or person.
+
+  The defaults are protocol 19, as the holes were found. Every switch but READS_OLD_ENTRY true is the
+  design.
+*)
+
+(* ---------------- switches ---------------- *)
+letfun NOTICE_SIGNED          = false.  (* #4426: the host signs Farewell, Paused and Unpaused *)
+letfun NOTICE_SIGNS_ROOM      = true.   (* the NOTICE_SIGNS_* act only under NOTICE_SIGNED *)
+letfun NOTICE_SIGNS_PEER      = true.
+letfun NOTICE_SIGNS_ADMISSION = true.   (* the run and the admission's number *)
+letfun NOTICE_SIGNS_NUMBER    = true.   (* which notice of that admission it is *)
+letfun NOTICE_SIGNS_KIND      = true.   (* left, paused or unpaused, and what goes with it *)
+letfun ENTRY_SIGNS_ADMISSION  = false.  (* #4425: the entry names its run and admission *)
+letfun ENTRY_SIGNS_ACTING     = false.  (* the entry names the person the member acts for *)
+letfun READS_OLD_ENTRY        = true.   (* a member still takes a version-1 entry *)
+letfun REFUSAL_SIGNED         = false.  (* the refusal saying "you were replaced" carries the notice of it *)
+letfun GOODBYE_SIGNED         = false.  (* a member signs its Goodbye *)
+letfun GOODBYE_SIGNS_EXCHANGE = true.   (* the GOODBYE_SIGNS_* act only under GOODBYE_SIGNED: its latest Hello's nonce *)
+letfun GOODBYE_SIGNS_ADMISSION = true.  (* the run and the admission's number *)
+letfun WELCOME_SIGNS_NAME     = false.  (* #4426: the signed Welcome names the host *)
+letfun WELCOME_SIGNS_LIST     = false.  (* #4425: the signed Welcome lists the live admissions *)
+
+(* ---------------- primitives ---------------- *)
+set preciseActions = true.
+
+free c: channel.
+
+type skey.
+type pkey.
+type nonce.
+type peer.
+type room.
+type persona.
+type runid.
+type seat.
+
+fun pk(skey): pkey [private].
+fun sign(bitstring, skey): bitstring.
+fun altpk(bitstring): pkey.
+reduc forall m: bitstring, k: skey; verify(sign(m, k), m, pk(k)) = true;
+      forall m: bitstring, k: skey; verify(sign(m, k), m, altpk(sign(m, k))) = true.
+
+(* A verify that does not match fails, and a failure on the left of || fails the whole test, so a check
+   beside another one answers false instead. *)
+letfun signs(s: bitstring, m: bitstring, k: pkey) = let ok = verify(s, m, k) in ok else false.
+
+const noRoom: room.
+const noPeer: peer.
+const noRun: runid.
+const noSeat: seat.
+const noText: bitstring.
+const noPerson: persona.
+const noNonce: nonce.
+(* The kind of a notice that its member was replaced, naming the peer that took the seat. *)
+fun superseded(peer): bitstring [data].
+
+(* The signed layouts, one constructor for each domain tag and version. *)
+(* room, host key, peer id, member key: version 1, protocols 18 and 19 *)
+fun entry1(room, pkey, peer, pkey): bitstring [data].
+(* room, host key, run, admission, peer id, member key, person acted for *)
+fun entry2(room, pkey, runid, seat, peer, pkey, persona): bitstring [data].
+(* room, host key, run, admission, peer id, notice number, kind *)
+fun notice(room, pkey, runid, seat, peer, bitstring, bitstring): bitstring [data].
+(* room, host key, member key, member nonce, run, the member's own admission, the list, the host's name *)
+fun welcome(room, pkey, pkey, nonce, runid, seat, seat, bitstring): bitstring [data].
+(* room, host key, member key, member nonce, run, admission: the only one a member signs *)
+fun goodbye(room, pkey, pkey, nonce, runid, seat): bitstring [data].
+
+(* ---------------- events ---------------- *)
+event Compromised(pkey).
+(* host key, room, run, admission, peer id, member key *)
+event HostSeats(pkey, room, runid, seat, peer, pkey).
+(* host key, room, peer id, member key, person: the host's word on whom the member acts for *)
+event HostSaysActing(pkey, room, peer, pkey, persona).
+(* host key, room, run, admission, peer id, number, kind *)
+event HostNotices(pkey, room, runid, seat, peer, bitstring, bitstring).
+(* host key, room, member key, member nonce, run, admission: listed as live in answer to that Hello *)
+event HostVouches(pkey, room, pkey, nonce, runid, seat).
+(* host key, room, member key, member nonce, name *)
+event HostNames(pkey, room, pkey, nonce, bitstring).
+(* The same, as the member takes them, its own key first. *)
+event MemberHears(pkey, pkey, room, runid, seat, peer, bitstring, bitstring).
+event MemberShowsActing(pkey, pkey, room, peer, pkey, persona).
+event MemberTakesFromList(pkey, pkey, room, nonce, runid, seat, peer, pkey).
+event MemberNamesHost(pkey, pkey, room, nonce, bitstring).
+event MemberEnded(pkey, pkey, room, runid, seat, peer).
+event MemberRefused(pkey, pkey, room, runid, seat, peer).
+(* member key, host key, room, and the nonce of the Hello the member last said *)
+event MemberLeaves(pkey, pkey, room, nonce).
+(* host key, member key, room, and the nonce of the exchange that last gave the seat *)
+event HostEnds(pkey, pkey, room, nonce).
+
+(* ---------------- lemmas ---------------- *)
+
+(* N1 a notice a member takes about another member is one its host made, about that admission, in that
+   room and run, with that number and kind. *)
+query mk: pkey, hk: pkey, r: room, u: runid, a: seat, p: peer, n: bitstring, k: bitstring;
+  event(MemberHears(mk, hk, r, u, a, p, n, k)) ==>
+    event(HostNotices(hk, r, u, a, p, n, k)) || event(Compromised(hk)).
+
+(* N2 a member's own seat ends as superseded only on its host's notice about that very admission. *)
+query mk: pkey, hk: pkey, r: room, u: runid, a: seat, p: peer, n: bitstring, by: peer;
+  event(MemberEnded(mk, hk, r, u, a, by)) ==>
+    event(HostNotices(hk, r, u, a, p, n, superseded(by))) || event(Compromised(hk)).
+
+(* N3 the name a member shows for its host is the one the host gave, answering this Hello. *)
+query mk: pkey, hk: pkey, r: room, nJ: nonce, name: bitstring;
+  event(MemberNamesHost(mk, hk, r, nJ, name)) ==>
+    event(HostNames(hk, r, mk, nJ, name)) || event(Compromised(hk)).
+
+(* N4 a member that takes an entry for somebody seated before it, takes one its host listed as live in
+   answer to this very Hello, and seated as the entry says. So a newcomer, who saw nobody leave, takes no
+   entry of somebody who had left. *)
+query mk: pkey, hk: pkey, r: room, nJ: nonce, u: runid, a: seat, p: peer, k: pkey;
+  event(MemberTakesFromList(mk, hk, r, nJ, u, a, p, k)) ==>
+    (event(HostVouches(hk, r, mk, nJ, u, a)) && event(HostSeats(hk, r, u, a, p, k))) || event(Compromised(hk)).
+
+(* N5 the person a member is shown to act for is the one the host found. *)
+query mk: pkey, hk: pkey, r: room, p: peer, k: pkey, act: persona;
+  event(MemberShowsActing(mk, hk, r, p, k, act)) ==>
+    event(HostSaysActing(hk, r, p, k, act)) || event(Compromised(hk)).
+
+(* N6 the same when it hears so in a refusal, on saying Hello again: a refusal ends a seat only if the
+   host said that very admission was replaced, by that peer. *)
+query mk: pkey, hk: pkey, r: room, u: runid, a: seat, p: peer, n: bitstring, by: peer;
+  event(MemberRefused(mk, hk, r, u, a, by)) ==>
+    event(HostNotices(hk, r, u, a, p, n, superseded(by))) || event(Compromised(hk)).
+
+(* N7 the host ends a seat as left only when its member said so, after the exchange that last gave it
+   that seat. So a Goodbye kept back, and shown once the member is seated again, ends nothing. *)
+query hk: pkey, mk: pkey, r: room, nJ: nonce;
+  event(HostEnds(hk, mk, r, nJ)) ==> event(MemberLeaves(mk, hk, r, nJ)) || event(Compromised(mk)).
+
+(* T1-T7 each lemma's rig fires with the signer's key NOT stolen, so none holds for want of an honest run.
+   The wanted verdict is false. *)
+query mk: pkey, hk: pkey, r: room, u: runid, a: seat, p: peer, n: bitstring, k: bitstring;
+  event(MemberHears(mk, hk, r, u, a, p, n, k)) ==> event(Compromised(hk)).
+query mk: pkey, hk: pkey, r: room, u: runid, a: seat, by: peer;
+  event(MemberEnded(mk, hk, r, u, a, by)) ==> event(Compromised(hk)).
+query mk: pkey, hk: pkey, r: room, nJ: nonce, name: bitstring;
+  event(MemberNamesHost(mk, hk, r, nJ, name)) ==> event(Compromised(hk)).
+query mk: pkey, hk: pkey, r: room, nJ: nonce, u: runid, a: seat, p: peer, k: pkey;
+  event(MemberTakesFromList(mk, hk, r, nJ, u, a, p, k)) ==> event(Compromised(hk)).
+query mk: pkey, hk: pkey, r: room, p: peer, k: pkey, act: persona;
+  event(MemberShowsActing(mk, hk, r, p, k, act)) ==> event(Compromised(hk)).
+query mk: pkey, hk: pkey, r: room, u: runid, a: seat, by: peer;
+  event(MemberRefused(mk, hk, r, u, a, by)) ==> event(Compromised(hk)).
+query hk: pkey, mk: pkey, r: room, nJ: nonce;
+  event(HostEnds(hk, mk, r, nJ)) ==> event(Compromised(mk)).
+
+(* ---------------- processes ---------------- *)
+
+(* What is signed for a notice, with the fields a switch leaves out blanked. *)
+letfun signedNotice(r: room, hk: pkey, u: runid, a: seat, p: peer, n: bitstring, k: bitstring) =
+  notice(if NOTICE_SIGNS_ROOM then r else noRoom, hk,
+         if NOTICE_SIGNS_ADMISSION then u else noRun,
+         if NOTICE_SIGNS_ADMISSION then a else noSeat,
+         if NOTICE_SIGNS_PEER then p else noPeer,
+         if NOTICE_SIGNS_NUMBER then n else noText,
+         if NOTICE_SIGNS_KIND then k else noText).
+
+letfun signedEntry(r: room, hk: pkey, u: runid, a: seat, p: peer, k: pkey, act: persona) =
+  entry2(r, hk,
+         if ENTRY_SIGNS_ADMISSION then u else noRun,
+         if ENTRY_SIGNS_ADMISSION then a else noSeat,
+         p, k,
+         if ENTRY_SIGNS_ACTING then act else noPerson).
+
+letfun signedWelcome(r: room, hk: pkey, mk: pkey, nJ: nonce, u: runid, own: seat, live: seat, name: bitstring) =
+  welcome(r, hk, mk, nJ, u, own,
+          if WELCOME_SIGNS_LIST then live else noSeat,
+          if WELCOME_SIGNS_NAME then name else noText).
+
+letfun signedGoodbye(r: room, hk: pkey, mk: pkey, nJ: nonce, u: runid, a: seat) =
+  goodbye(r, hk, mk,
+          if GOODBYE_SIGNS_EXCHANGE then nJ else noNonce,
+          if GOODBYE_SIGNS_ADMISSION then u else noRun,
+          if GOODBYE_SIGNS_ADMISSION then a else noSeat).
+
+(* A Goodbye for the seat the exchange nJ gave. A member that left before its Welcome came names no
+   admission. *)
+let HearGoodbye(hk: pkey, r: room, k: pkey, nJ: nonce, u: runid, a: seat) =
+  in(c, gsig: bitstring);
+  if GOODBYE_SIGNED = false || signs(gsig, signedGoodbye(r, hk, k, nJ, u, a), k)
+     || signs(gsig, signedGoodbye(r, hk, k, nJ, noRun, noSeat), k) then
+  event HostEnds(hk, k, r, nJ).
+
+(* One run of a host in one room. It seats anyone, says anything about each admission, and answers each
+   Hello with a Welcome that lists an admission of this run (table seated). *)
+table seated(pkey, runid, seat).
+
+let Host(skH: skey, r: room, name: bitstring) =
+  new u: runid;
+  ! in(c, (p: peer, k: pkey, nJ: nonce, act: persona));
+    new a: seat;
+    let hk = pk(skH) in
+    insert seated(hk, u, a);
+    event HostSeats(hk, r, u, a, p, k);
+    event HostSaysActing(hk, r, p, k, act);
+    out(c, (p, k, u, a, act, sign(signedEntry(r, hk, u, a, p, k, act), skH)));
+    ( HearGoodbye(hk, r, k, nJ, u, a)
+    | ( (* the same seat given back, in a later exchange *)
+        ! in(c, nJ2: nonce); HearGoodbye(hk, r, k, nJ2, u, a) )
+    | ( ! in(c, (n: bitstring, kind: bitstring));
+          event HostNotices(hk, r, u, a, p, n, kind);
+          out(c, (p, u, a, n, kind, sign(signedNotice(r, hk, u, a, p, n, kind), skH))) )
+    | ( get seated(=hk, =u, live) in
+          event HostVouches(hk, r, k, nJ, u, live);
+          event HostNames(hk, r, k, nJ, name);
+          out(c, (u, a, live, name, sign(signedWelcome(r, hk, k, nJ, u, a, live, name), skH))) ) ).
+
+(* The same key hosting the same room on protocol 19. *)
+let OldHost(skH: skey, r: room) =
+  ! in(c, (p: peer, k: pkey, act: persona));
+    event HostSaysActing(pk(skH), r, p, k, act);
+    out(c, (p, k, act, sign(entry1(r, pk(skH), p, k), skH))).
+
+(* A member, holding the host key and room its exchange proved. *)
+let Member(skM: skey, me: peer, hk: pkey, r: room) =
+  new nJ: nonce;
+  out(c, (me, pk(skM), nJ));
+  ( ( (* it leaves before its Welcome comes *)
+      in(c, =nJ);
+      event MemberLeaves(pk(skM), hk, r, nJ);
+      out(c, sign(signedGoodbye(r, hk, pk(skM), nJ, noRun, noSeat), skM)) )
+  | (
+  in(c, (u: runid, own: seat, live: seat, name: bitstring, wsig: bitstring));
+  if verify(wsig, signedWelcome(r, hk, pk(skM), nJ, u, own, live, name), hk) = true then
+  event MemberNamesHost(pk(skM), hk, r, nJ, name);
+  ( (* the host tells it, directly, that its own seat was taken over *)
+    ( ! in(c, (by: peer, n: bitstring, nsig: bitstring));
+        if NOTICE_SIGNED = false || signs(nsig, signedNotice(r, hk, u, own, me, n, superseded(by)), hk) then
+        event MemberEnded(pk(skM), hk, r, u, own, by) )
+  | ( (* or its link dropped, and the answer to its next Hello is a refusal that says so *)
+      ! in(c, (by: peer, n: bitstring, nsig: bitstring));
+        if REFUSAL_SIGNED = false || signs(nsig, signedNotice(r, hk, u, own, me, n, superseded(by)), hk) then
+        event MemberRefused(pk(skM), hk, r, u, own, by) )
+  | ( (* it leaves *)
+      in(c, =own);
+      event MemberLeaves(pk(skM), hk, r, nJ);
+      out(c, sign(signedGoodbye(r, hk, pk(skM), nJ, u, own), skM)) )
+  | ( ! in(c, (p: peer, k: pkey, a: seat, act: persona, esig: bitstring));
+        if signs(esig, signedEntry(r, hk, u, a, p, k, act), hk) ||
+           (READS_OLD_ENTRY && signs(esig, entry1(r, hk, p, k), hk)) then
+        event MemberShowsActing(pk(skM), hk, r, p, k, act);
+        ( (* seated before this member: the list has it. With no list every entry is taken. *)
+          ( if WELCOME_SIGNS_LIST = false || a = live then
+            event MemberTakesFromList(pk(skM), hk, r, nJ, u, a, p, k) )
+        | ( ! in(c, (n: bitstring, kind: bitstring, nsig: bitstring));
+              if NOTICE_SIGNED = false || signs(nsig, signedNotice(r, hk, u, a, p, n, kind), hk) then
+              event MemberHears(pk(skM), hk, r, u, a, p, n, kind) ) ) ) ) ) ).
+
+let Device =
+  new skD: skey;
+  out(c, pk(skD));
+  ( ( ! in(c, (r: room, name: bitstring)); Host(skD, r, name) )
+  | ( ! in(c, r: room); OldHost(skD, r) )
+  | ( ! in(c, (me: peer, hk: pkey, r: room)); Member(skD, me, hk, r) )
+  | ( event Compromised(pk(skD)); out(c, skD) ) ).
+
+process ! Device

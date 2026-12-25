@@ -1,0 +1,36 @@
+# <variant> <scope> <property> <verdict>, checked by run-tlc.sh --matrix. TLC 2.19, tla2tools v1.7.4.
+# Protocol 19: every hole on record, and the attacker's network finds each.
+v19 attacker NoReturn VIOLATED
+v19 attacker NoGhost VIOLATED
+v19 attacker NoFalseLeave VIOLATED
+v19 attacker NoStaleNotice VIOLATED
+v19 attacker NoForgery VIOLATED
+# A signature alone, over the room, the peer id and the kind: replay is untouched.
+signedOnly attacker NoReturn VIOLATED
+signedOnly attacker NoFalseLeave VIOLATED
+signedOnly attacker NoStaleNotice VIOLATED
+# The ruling as worded: a member remembers each admission it saw leave. The newcomer saw none.
+ruling2 attacker NoReturn holds
+ruling2 attacker NoGhost VIOLATED
+# The design.
+design attacker Safe holds
+design attackerTwo Safe holds
+design attackerRestart Safe holds
+design fifo Safe holds
+design fifo AtRest holds
+design fifoTwo AtRest holds
+design fifoChurn AtRest holds
+design fifoRestart AtRest holds
+# The design with one part taken out.
+noNoticeNumbers attacker NoStaleNotice VIOLATED
+noRun attackerRestart NoGhost VIOLATED
+noRun attackerRestart NoFalseLeave VIOLATED
+noRun attackerRestart NoStaleNotice VIOLATED
+noHold attacker NoReturn VIOLATED
+noHold fifo AtRest holds
+noResend fifo AtRest VIOLATED
+# Controls: each scenario is reached, so VIOLATED is the wanted verdict.
+design attacker NeverCameBack VIOLATED
+design attacker NeverFromList VIOLATED
+design attacker NeverUnpaused VIOLATED
+design attackerRestart NeverNewRun VIOLATED

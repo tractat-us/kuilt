@@ -1,5 +1,6 @@
 package us.tractat.kuilt.identity
 
+import android.security.keystore.BackendBusyException
 import android.security.keystore.KeyPermanentlyInvalidatedException
 import ch.qos.logback.classic.Level
 import ch.qos.logback.classic.Logger
@@ -13,9 +14,11 @@ import org.slf4j.LoggerFactory
 import us.tractat.kuilt.store.FileChannelDurableStore
 import us.tractat.kuilt.test.assertAll
 import java.io.File
+import java.io.IOException
 import java.nio.ByteBuffer
 import java.nio.file.Files
 import java.security.ProviderException
+import java.security.PublicKey
 import java.security.Signature
 import java.security.UnrecoverableKeyException
 import java.util.UUID
@@ -258,20 +261,218 @@ class AndroidKeystoreDeviceKeyStoreTest {
         )
     }
 
-    /** A failure of unknown cause once the run is an hour old replaces the key. */
+    /**
+     * A failure of unknown cause once the run is an hour old replaces the key, when a throwaway key shows that
+     * the Keystore works and so the key is what is damaged (#4478). Nothing is left of the throwaway key.
+     */
     @Test
-    fun aRunAnHourOldReplacesTheKey() = runTest {
+    fun aRunAnHourOldReplacesAKeyThatIsDamagedInAWorkingKeystore() = runTest {
         val rig = Rig(sdk = 31)
         val held = rig.launch().deviceKey().id
-        rig.keystore.loadFault = { AospKeystore.loadFailure(AospKeystore.SYSTEM_ERROR) }
+        rig.keystore.damage(rig.alias) { AospKeystore.signFailure(AospKeystore.SYSTEM_ERROR) }
         failureOf { rig.launch().deviceKey() }
+        val madeWithinTheHour = rig.keystore.generatedAliases.size
         rig.clock += HOUR
-        val replaced = rig.launch(clearFaultAfterJudging = true).deviceKey().id
+        val replaced = rig.launch().deviceKey().id
         val since = rig.failingSince()
         assertAll(
+            { assertEquals(1, madeWithinTheHour, "within the hour no key is made, a throwaway one included") },
             { assertNotEquals(held, replaced, "an hour of failures replaces the key") },
-            { assertEquals(2, rig.keystore.generated, "with one new key") },
+            { assertEquals(listOf(rig.alias) + rig.throwaway + rig.alias, rig.keystore.generatedAliases, "a throwaway key first, then one new key") },
+            { assertEquals(listOf(rig.alias), rig.keystore.aliases(), "and only the new key is left") },
             { assertNull(since, "and the run is cleared") },
+        )
+    }
+
+    /**
+     * An hour of failures in which the Keystore as a whole is unwell keeps the key, on each side of Android 13:
+     * the throwaway key fails too, so nothing says the key is damaged (#4478). The launch throws as it does
+     * within the hour, and the key reads back once the Keystore is well.
+     */
+    @Test
+    fun anUnwellKeystoreKeepsTheKeyPastTheHour() = runTest {
+        val unwell = mapOf<String, FakeKeystore.() -> Unit>(
+            "it loads no key" to { loadFault = { AospKeystore.loadFailure(AospKeystore.SYSTEM_ERROR) } },
+            "it signs with no key, though it makes and deletes them" to { signFault = { AospKeystore.signFailure(AospKeystore.SYSTEM_ERROR) } },
+            "it gives no certificate" to { certificateLost = true },
+        )
+        val outcomes = listOf(32, 35).flatMap { sdk ->
+            unwell.map { (name, fault) ->
+                val rig = Rig(sdk)
+                val held = rig.launch().deviceKey().id
+                rig.keystore.fault()
+                failureOf { rig.launch().deviceKey() }
+                rig.clock += HOUR * 2
+                val late = failureOf { rig.launch().deviceKey() }
+                val tried = rig.keystore.generatedAliases.drop(1)
+                rig.keystore.recover()
+                "$name, API $sdk" to listOf(late is IllegalStateException, tried == rig.throwaway, rig.launch().deviceKey().id == held, rig.failingSince() == null)
+            }
+        }
+        assertAll(
+            *outcomes.map { (name, outcome) ->
+                { assertEquals(List(4) { true }, outcome, "$name: throws IllegalStateException, tried a throwaway key, kept the key, and the run is cleared") }
+            }.toTypedArray(),
+        )
+    }
+
+    /**
+     * Past the hour, an outage that ends with the failed read costs no key (#4478): the throwaway key works, and
+     * so does the key itself on a second read, so it is handed out and the run is over. That is what a restarted
+     * keystore2 may answer: the first call fails on the connection that died, and the next one reconnects.
+     */
+    @Test
+    fun anOutageThatEndsWithTheFailedReadKeepsTheKey() = runTest {
+        val ends = mapOf<String, FakeKeystore.() -> Unit>(
+            "loading, a dead connection" to { loadFault = { loadFault = null; NullPointerException("rig") } },
+            "signing, a system error" to { signFault = { signFault = null; AospKeystore.signFailure(AospKeystore.SYSTEM_ERROR) } },
+        )
+        val outcomes = listOf(32, 35).flatMap { sdk ->
+            ends.map { (name, faultOnce) ->
+                val rig = Rig(sdk)
+                val held = rig.launch().deviceKey().id
+                rig.keystore.faultOnce()
+                val early = failureOf { rig.launch().deviceKey() }
+                rig.clock += HOUR
+                rig.keystore.faultOnce()
+                val late = rig.launch().deviceKey().id
+                val made = rig.keystore.generatedAliases.toList()
+                "$name, API $sdk" to listOf(
+                    early is IllegalStateException,
+                    made == listOf(rig.alias) + rig.throwaway,
+                    late == held,
+                    rig.failingSince() == null,
+                )
+            }
+        }
+        assertAll(
+            *outcomes.map { (name, outcome) ->
+                { assertEquals(List(4) { true }, outcome, "$name: the first failure throws; an hour on only a throwaway key is made, the same key returned, and the run cleared") }
+            }.toTypedArray(),
+        )
+    }
+
+    /**
+     * Past the hour, with a throwaway key that works, a second read that fails in a way the platform calls
+     * temporary keeps the key: only a failure that says nothing of passing allows replacing it (#4478).
+     */
+    @Test
+    fun aSecondReadThatFailsForNowKeepsTheKey() = runTest {
+        val temporary = mapOf<String, Pair<Int, () -> Exception>>(
+            "SECURE_HW_BUSY, API 33" to (33 to { AospKeystore.signFailure(AospKeystore.SECURE_HW_BUSY) }),
+            "LOCKED, API 33" to (33 to { AospKeystore.signFailure(AospKeystore.LOCKED) }),
+            "BackendBusyException, API 31" to (31 to { BackendBusyException(100) }),
+        )
+        val outcomes = temporary.map { (name, fault) ->
+            val rig = Rig(fault.first)
+            val held = rig.launch().deviceKey().id
+            val well = rig.keystore.snapshot()
+            rig.keystore.damage(rig.alias) { ProviderException("rig") }
+            failureOf { rig.launch().deviceKey() }
+            rig.clock += HOUR
+            var reads = 0
+            rig.keystore.damage(rig.alias) { if (reads++ == 0) ProviderException("rig") else fault.second() }
+            val late = failureOf { rig.launch().deviceKey() }
+            val made = rig.keystore.generatedAliases.toList()
+            well()
+            name to listOf(late is IllegalStateException, reads == 2, made == listOf(rig.alias) + rig.throwaway, rig.launch().deviceKey().id == held)
+        }
+        assertAll(
+            *outcomes.map { (name, outcome) ->
+                { assertEquals(List(4) { true }, outcome, "$name: throws, on the second read, making only a throwaway key, and keeps the key") }
+            }.toTypedArray(),
+        )
+    }
+
+    /**
+     * A key both damaged and in an unwell Keystore is kept past the hour, whichever step the throwaway key fails
+     * at, and replaced at the first launch once the Keystore is well: the run is not started again.
+     */
+    @Test
+    fun aDamagedKeyWaitsForTheKeystoreToWorkAndIsThenReplaced() = runTest {
+        val steps = mapOf<String, FakeKeystore.() -> Unit>(
+            "makes no key" to { generateFault = { ProviderException("rig") } },
+            "deletes no key" to { deleteFault = { ProviderException("rig") } },
+        )
+        val outcomes = steps.map { (name, fault) ->
+            val rig = Rig(sdk = 33)
+            val held = rig.launch().deviceKey().id
+            rig.keystore.damage(rig.alias) { AospKeystore.signFailure(AospKeystore.INVALID_KEY_BLOB) }
+            failureOf { rig.launch().deviceKey() }
+            rig.clock += HOUR
+            rig.keystore.fault()
+            val late = failureOf { rig.launch().deviceKey() }
+            val madeLate = rig.keystore.generatedAliases.count { it == rig.alias }
+            rig.keystore.recover()
+            val next = rig.launch().deviceKey().id
+            name to listOf(late is IllegalStateException, madeLate == 1, next != held)
+        }
+        assertAll(*outcomes.map { (name, outcome) -> { assertEquals(List(3) { true }, outcome, "$name: throws, keeps the key, then replaces it") } }.toTypedArray())
+    }
+
+    /** A Keystore that stops between the key and its certificate throws `IllegalStateException`, not its own exception, and keeps the key. */
+    @Test
+    fun aCertificateReadThatThrowsIsAFailedRead() = runTest {
+        val rig = Rig(sdk = 31)
+        val held = rig.launch().deviceKey().id
+        val stopsHalfway = object : KeystoreBackend by rig.keystore {
+            override fun getCertificatePublicKey(alias: String): PublicKey? = throw NullPointerException("rig")
+        }
+        val failure = failureOf { AndroidKeystoreDeviceKeyStore(rig.alias, rig.directory, stopsHalfway, rig.sdk, { rig.clock }) {}.deviceKey() }
+        val after = rig.launch().deviceKey().id
+        assertAll(
+            { assertIs<NullPointerException>(assertIs<IllegalStateException>(failure, "throws: $failure").cause, "its cause") },
+            { assertEquals(held, after, "and the key is kept") },
+        )
+    }
+
+    /** With nowhere to note the throwaway key none is made, so the key is kept, and the call throws as it does within the hour. */
+    @Test
+    fun aThrowawayKeyThatCannotBeNotedKeepsTheKey() = runTest {
+        val rig = Rig(sdk = 31)
+        rig.launch().deviceKey()
+        rig.keystore.damage(rig.alias) { NullPointerException("rig") }
+        failureOf { rig.launch().deviceKey() }
+        rig.clock += HOUR
+        val late = failureOf { rig.launch(beforeMarker = { throw IOException("rig: the disk is full") }).deviceKey() }
+        assertAll(
+            { assertIs<NullPointerException>(assertIs<IllegalStateException>(late, "throws: $late").cause, "with the Keystore's failure as its cause") },
+            { assertEquals(listOf(rig.alias), rig.keystore.generatedAliases, "and makes no key") },
+        )
+    }
+
+    /** A cancellation met while the throwaway key is used is thrown on: it says nothing of the key, which is kept. */
+    @Test
+    fun aCancelledThrowawayKeyKeepsTheKey() = runTest {
+        val rig = Rig(sdk = 31)
+        rig.launch().deviceKey()
+        rig.keystore.damage(rig.alias) { NullPointerException("rig") }
+        failureOf { rig.launch().deviceKey() }
+        rig.clock += HOUR
+        rig.keystore.onChange = { if (rig.keystore.holds(rig.throwaway.last())) rig.keystore.signFault = { CancellationException("rig") } }
+        val thrown = try {
+            rig.launch().deviceKey()
+            null
+        } catch (e: CancellationException) {
+            e
+        }
+        assertAll(
+            { assertEquals("rig", thrown?.message, "thrown on") },
+            { assertEquals(listOf(rig.alias), rig.keystore.aliases(), "with the key kept and the throwaway key gone") },
+        )
+    }
+
+    /** A Keystore that will not delete a key it calls damaged throws `IllegalStateException` with its own as the cause, and the key stays. */
+    @Test
+    fun aDamagedKeyThatCannotBeDeletedIsAnIllegalState() = runTest {
+        val rig = Rig(sdk = 33)
+        rig.launch().deviceKey()
+        rig.keystore.damage(rig.alias) { AospKeystore.signFailure(AospKeystore.VALUE_CORRUPTED) }
+        rig.keystore.deleteFault = { java.security.KeyStoreException("rig: keystore2 answered SYSTEM_ERROR") }
+        val refused = failureOf { rig.launch().deviceKey() }
+        assertAll(
+            { assertIs<java.security.KeyStoreException>(assertIs<IllegalStateException>(refused, "throws: $refused").cause, "its cause") },
+            { assertEquals(listOf(rig.alias), rig.keystore.generatedAliases, "and no key is made") },
         )
     }
 
@@ -308,7 +509,7 @@ class AndroidKeystoreDeviceKeyStoreTest {
     fun failuresFromDifferentProcessesShareOneRun() = runTest {
         val rig = Rig(sdk = 31)
         val held = rig.launch().deviceKey().id
-        rig.keystore.loadFault = { AospKeystore.loadFailure(AospKeystore.SYSTEM_ERROR) }
+        rig.keystore.damage(rig.alias) { AospKeystore.signFailure(AospKeystore.SYSTEM_ERROR) }
         val ui = rig.launch()
         val sync = rig.launch()
         failureOf { ui.deviceKey() }
@@ -318,7 +519,7 @@ class AndroidKeystoreDeviceKeyStoreTest {
         failureOf { ui.deviceKey() }
         val since = rig.failingSince()
         rig.clock += MINUTE * 20
-        val replaced = rig.launch(clearFaultAfterJudging = true).deviceKey().id
+        val replaced = rig.launch().deviceKey().id
         assertAll(
             { assertEquals(T, since, "three failures from two processes, one run, started by the first") },
             { assertNotEquals(held, replaced, "and an hour after it began the key is replaced") },
@@ -375,27 +576,27 @@ class AndroidKeystoreDeviceKeyStoreTest {
     fun onAndroid13ASystemErrorWaitsTheHourThenReplaces() = runTest {
         val rig = Rig(sdk = 33)
         val held = rig.launch().deviceKey().id
-        rig.keystore.signFault = { AospKeystore.signFailure(AospKeystore.SYSTEM_ERROR) }
+        rig.keystore.damage(rig.alias) { AospKeystore.signFailure(AospKeystore.SYSTEM_ERROR) }
         val early = failureOf { rig.launch().deviceKey() }
         val since = rig.failingSince()
         rig.clock += MINUTE * 59
         val later = failureOf { rig.launch().deviceKey() }
         val madeWithinTheHour = rig.keystore.generated
         rig.clock += MINUTE
-        val replaced = rig.launch(clearSignFaultAfterJudging = true).deviceKey().id
+        val replaced = rig.launch().deviceKey().id
         assertAll(
             { assertTrue(early is IllegalStateException && later is IllegalStateException, "within the hour both throw: $early, $later") },
             { assertEquals(T, since, "the first failure starts a run") },
             { assertEquals(1, madeWithinTheHour, "no key is made in 59 minutes") },
             { assertNotEquals(held, replaced, "an hour on the key is replaced") },
-            { assertEquals(2, rig.keystore.generated, "with one new key") },
+            { assertEquals(2, rig.keystore.generatedAliases.count { it == rig.alias }, "with one new key") },
         )
     }
 
     /**
-     * A stopped Keystore costs no device key, however long it lasts: past the hour the store decides to
-     * replace the key, and the first step, deleting it, is refused as well (#4462). What that second launch
-     * throws is the Keystore's own exception, not an `IllegalStateException`, so only a throw is asserted.
+     * A stopped Keystore costs no device key, however long it lasts, and past the hour it throws what it threw
+     * before it: `IllegalStateException`, with the bare `NullPointerException` a stopped keystore2 answers as
+     * its cause, never that exception itself (#4478).
      */
     @Test
     fun aStoppedKeystoreNeverReplacesTheDeviceKey() = runTest {
@@ -407,10 +608,11 @@ class AndroidKeystoreDeviceKeyStoreTest {
             rig.clock += HOUR * 2
             val later = failureOf { rig.launch().deviceKey() }
             rig.keystore.down = null
-            listOf(first is IllegalStateException, later != null, rig.launch().deviceKey().id == held, rig.keystore.generated)
+            val threw = listOf(first, later).map { it is IllegalStateException && it.cause is NullPointerException }
+            Triple(threw, rig.launch().deviceKey().id == held, rig.keystore.generated)
         }
 
-        assertEquals(List(2) { listOf(true, true, true, 1) }, outcomes, "both launches throw, and the same key reads back")
+        assertEquals(List(2) { Triple(listOf(true, true), true, 1) }, outcomes, "both launches throw, and the same key reads back")
     }
 
     /** On Android 13 and later code 10 with no flag — a bad blob or a passing TEE fault — waits the hour. */
@@ -418,10 +620,10 @@ class AndroidKeystoreDeviceKeyStoreTest {
     fun onAndroid13AnUnflaggedKeyMintFailureWaitsTheHour() = runTest {
         val rig = Rig(sdk = 33)
         val held = rig.launch().deviceKey().id
-        rig.keystore.signFault = { AospKeystore.signFailure(AospKeystore.INVALID_KEY_BLOB) }
+        rig.keystore.damage(rig.alias) { AospKeystore.signFailure(AospKeystore.INVALID_KEY_BLOB) }
         val early = failureOf { rig.launch().deviceKey() }
         rig.clock += HOUR
-        val replaced = rig.launch(clearSignFaultAfterJudging = true).deviceKey().id
+        val replaced = rig.launch().deviceKey().id
         assertAll(
             { assertTrue(early is IllegalStateException, "the first failure throws: $early") },
             { assertNotEquals(held, replaced, "an hour later the key is replaced") },
@@ -460,7 +662,7 @@ class AndroidKeystoreDeviceKeyStoreTest {
         assertAll(
             { assertTrue(early is IllegalStateException, "the first launch throws: $early") },
             { assertEquals(0, madeEarly, "and makes no key") },
-            { assertEquals(1, rig.keystore.generated, "an hour later one is made") },
+            { assertEquals(1, rig.keystore.generatedAliases.count { it == rig.alias }, "an hour later one is made") },
             { assertEquals(made, again, "and kept") },
         )
     }
@@ -778,19 +980,12 @@ class AndroidKeystoreDeviceKeyStoreTest {
         val directory: File = Files.createTempDirectory("kuilt-keystore-test").toFile()
         var clock: Long = T
 
-        /**
-         * A new store. Each `clear…` flag lifts that fault inside `beforeKeyIsMade` — once the store has
-         * decided to make a key, before it makes one — so a replacement is not itself refused by the fault.
-         */
-        fun launch(
-            clearFaultAfterJudging: Boolean = false,
-            clearSignFaultAfterJudging: Boolean = false,
-            verifier: SelfTestVerifier = SelfTestVerifier.Provider,
-        ): DeviceKeyStore =
-            AndroidKeystoreDeviceKeyStore(alias, directory, keystore, sdk, { clock }, verifier) {
-                if (clearFaultAfterJudging) keystore.loadFault = null
-                if (clearSignFaultAfterJudging) keystore.signFault = null
-            }
+        /** The aliases of the throwaway key's two halves, in the order they are made. */
+        val throwaway = listOf("$alias:probe-signing", "$alias:probe-sealing")
+
+        /** A new store. */
+        fun launch(verifier: SelfTestVerifier = SelfTestVerifier.Provider, beforeMarker: () -> Unit = {}): DeviceKeyStore =
+            AndroidKeystoreDeviceKeyStore(alias, directory, keystore, sdk, { clock }, verifier, beforePersonaMarker = beforeMarker) {}
 
         /** Whether the marker an earlier kuilt wrote is beside the grants. */
         suspend fun legacyMarked(): Boolean =
@@ -811,6 +1006,15 @@ class AndroidKeystoreDeviceKeyStoreTest {
                 ByteBuffer.allocate(Long.SIZE_BYTES).putLong(at).array(),
             )
         }
+    }
+
+    /** Takes every fault off the Keystore but a [FakeKeystore.damage]. */
+    private fun FakeKeystore.recover() {
+        loadFault = null
+        signFault = null
+        generateFault = null
+        deleteFault = null
+        certificateLost = false
     }
 
     private fun thrown(error: Throwable) = KeystoreFailure.Thrown("testing", error)

@@ -12,6 +12,11 @@
   and admission-v1.pv beside this file, which models the shipped v1 from source and is this
   model's positive control. Everything v1 had, v2 keeps; the spec adds only what is below.
 
+  What the host says to a member after this exchange is in host-statements.pv beside this file: roster
+  entries bound to one admission, Farewell, Paused and Unpaused, the host's name, and the list of live
+  admissions its Welcome signs (#4425, #4426). That model takes from this one that a member holds its
+  host's key and room (B3, B8). B7 and B8 here are about protocol 18's entry, which names no admission.
+
   The exchange, as the spec gives it:
     joiner -> host : Hello(key, persona id, joinerNonce, targetRoom, deviceId)     unsigned
     host -> joiner : Challenge v2 = sign_host(hostKey, hostPersona, room, hostPeer, joinerPeer,
