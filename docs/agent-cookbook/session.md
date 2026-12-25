@@ -91,7 +91,9 @@ from the host's answer, so a peer who left while it was away leaves its roster t
 a lobby and its tables on one link, `leave()` closes the room's channel and the next `join` of that name
 opens a fresh one. The host lists the device as a new member. Wait for `leave()` to return before you
 join: it says goodbye before it closes the channel, and a join made in between can be handed the channel
-that is about to close. Do not cancel that `leave()`, and do not wait on a second one, which returns at once.
+that is about to close. Any `leave()` will do: a second call waits for the first, and one that was
+cancelled still ends the room before it throws. To rejoin after a cancelled one, call `leave()` again and
+wait for that.
 On a link that stays up, as the lobby's does here, there is no need to wait for the host: it reads the
 goodbye first. A persona's link closes with its last room, so with no other room open its next join dials
 a new link, and nothing orders the old goodbye before the new `Hello`. A goodbye read late removes the new

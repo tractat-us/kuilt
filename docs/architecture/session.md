@@ -83,6 +83,12 @@ order on one link. Two links order nothing: a persona's link closes with its las
 another, and a `Goodbye` read late off the first can remove the new member. The channel closes after the `Goodbye`, so a join waits for `leave()` to return.
 Enforcer: tests, `MuxClientLoomRejoinTest` and `RejoinedRoomOverClientMuxTest`.
 
+**A leave that has started always finishes, and no `leave()` returns before it has** (#3043). The first call
+ends the room, shielded from cancellation, and passes a cancellation on once the room has ended. Every other
+call waits for it. The `Goodbye` is the one step that waits on a peer, so it gets one heartbeat interval: a
+peer that has stopped reading takes no frame, and only closing the seam frees a send stuck behind it.
+Enforcer: tests, `LeaveAlwaysFinishesTest`.
+
 ### A resume
 
 **The reader goes on with the stream it has, and then looks for another.** A link that healed in place

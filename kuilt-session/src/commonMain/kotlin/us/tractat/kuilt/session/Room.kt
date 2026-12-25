@@ -428,9 +428,14 @@ public interface Room {
      * same identity still rides, nothing else has to be waited for: the host reads the goodbye before the
      * new room's `Hello`, and seats a new member. A persona's link closes with its last room, so its next
      * join dials a new one, and nothing orders the old link's goodbye before the new link's `Hello`. Read
-     * late, that goodbye removes the new member, so there wait until the host no longer lists it. It has to be the call that
-     * ends the room, run to its end. A second [leave] returns at once while the first is still at work,
-     * and one cancelled during the goodbye leaves the channel open.
+     * late, that goodbye removes the new member, so there wait until the host no longer lists it.
+     *
+     * **A leave that has started always finishes, and no call returns before it has** (#3043). The first
+     * call ends the room. Any other waits for it, unless it is made from inside the room's own close, where
+     * it returns at once. Cancelling the first call does not stop it: the room still ends, and then the
+     * call throws the cancellation. A caller that was cancelled before it called gets the whole leave and a
+     * normal return. The goodbye is given one heartbeat interval, so a peer that has stopped reading holds a
+     * leave up for that long and no longer. What is left unbounded is the transport's own close.
      */
     public suspend fun leave(reason: LeaveReason = LeaveReason.Normal)
 
