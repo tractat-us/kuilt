@@ -85,6 +85,11 @@ private val logger = KotlinLogging.logger("us.tractat.kuilt.gossip.GossipSeam")
  * [answerUnwatchedPing]) — otherwise the watcher's detector would starve and tear
  * every asymmetric edge down, collapsing the overlay to mutual-only edges.
  *
+ * **A neighbour that goes quiet.** A neighbour silent for [HeartbeatConfig.timeout] is not
+ * broadcast to, though its link is up. It is still pinged once an interval while it stays linked,
+ * and is broadcast to again within two intervals of answering. What it missed in between is not
+ * resent here: anti-entropy repairs that. [HeartbeatConfig.reconnectWindow] has no effect.
+ *
  * **Lifecycle.** Call [start] once with a scope you own; it launches the inbound
  * loop and the [GossipView] under a seam-owned child coroutine. Closing this seam or
  * completing the base's inbound flow cancels that coroutine, including view workers
@@ -363,10 +368,11 @@ public class GossipSeam(
      * makes an existing directed edge observable from the watcher's side.
      *
      * Pings from an **active** neighbour are answered by that neighbour's own
-     * detector (ping → pong inside [HeartbeatPartitionDetector]), so this covers
-     * only the asymmetric case. The active-view check races benignly with view
+     * detector (ping → pong inside [HeartbeatPartitionDetector]), so this is for
+     * the asymmetric case. The active-view check races benignly with view
      * churn: a double pong is harmless, and a missed pong is retried by the
-     * watcher's next ping one interval later.
+     * watcher's next ping one interval later. A neighbour that went quiet also gets a
+     * double pong, from here and from the detector still probing it, until it is active again.
      */
     private suspend fun answerUnwatchedPing(swatch: Swatch) {
         if (!swatch.startsWithBytes(PING_PREFIX_BYTES)) return
