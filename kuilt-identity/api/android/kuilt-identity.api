@@ -1389,6 +1389,23 @@ public final class us/tractat/kuilt/identity/PersonaWritesKt {
 	public static synthetic fun revokeAsRecovery-CjZOU3Y$default (Lus/tractat/kuilt/identity/PersonaGraph;Lus/tractat/kuilt/identity/StatementSigner;Ljava/lang/String;Ljava/util/Set;Lkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
 }
 
+public final class us/tractat/kuilt/identity/PresenceStatement {
+	public static final field Companion Lus/tractat/kuilt/identity/PresenceStatement$Companion;
+	public final fun getAuthor-UjzFoJQ ()Ljava/lang/String;
+	public final fun getCounter ()J
+	public final fun getLeaseMillis ()I
+	public final fun getScope ()Ljava/lang/String;
+	public final fun getValue ()[B
+	public final fun getWire ()[B
+	public final fun isSignedByAuthor (Lus/tractat/kuilt/identity/KeyScheme;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/identity/PresenceStatement$Companion {
+	public final fun decode ([B)Lus/tractat/kuilt/identity/PresenceStatement;
+	public final fun sign (Lus/tractat/kuilt/identity/DeviceKey;Ljava/lang/String;JI[BLkotlin/coroutines/Continuation;)Ljava/lang/Object;
+}
+
 public final class us/tractat/kuilt/identity/ProofNonces {
 	public static final field Companion Lus/tractat/kuilt/identity/ProofNonces$Companion;
 	public static final field DEFAULT_CAPACITY I

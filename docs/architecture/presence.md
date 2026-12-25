@@ -12,9 +12,9 @@ seconds, on every phone, even though most phones only heard about them from anot
    real lobby's pace, and that was accepted. Android is unmeasured.
 4. **`GossipSeam` carries them, in a new relay mode** with a check the app supplies. Presence has no
    relay of its own.
-5. **#3685 is fixed first**, by pinging a quiet neighbour until it is heard again.
+5. **#3685 is fixed first**, by pinging a quiet neighbour until it is heard again. That is done.
 
-Nothing here is built yet. The design is [§ Future](#leased-presence).
+No presence is built yet. The design is [§ Future](#leased-presence).
 
 ## What this gives, and what it does not
 
@@ -185,13 +185,13 @@ payloads to check, and run both kinds of relay at once.
 
 #### A neighbour that went quiet
 
-**Presence can't ship until #3685 is fixed**, and this relay doesn't fix it. A neighbour silent for 15 s is
-no longer sent to until its link drops and returns. `Quilter` repairs that gap for data, and nothing does
-for presence. So a phone that slept 20 s with its links up can wake to a lobby that empties and stays empty.
+**Presence needs this, and `GossipSeam` now does it (#3685).** A neighbour silent for 15 s is no longer
+sent to, though its link is up. `Quilter` repairs that gap for data, and nothing does for presence. So
+without the fix, a phone that slept 20 s with its links up could wake to a lobby that empties and stays empty.
 
 **Ruled there (2026-12-24): keep pinging the quiet neighbour while it is linked, and send to it again once it is
 heard.** Only listening is not enough. When a phone wakes, both sides may have given up on each other, and
-then neither one sends. Today's detector stops for good after its 60 s window, so it needs starting again.
+then neither one sends. Recovery takes at most two ping intervals, so 10 s, after the phone wakes.
 
 #### How long a departed device can read as present
 
@@ -286,8 +286,7 @@ release, or accepts that old and new builds don't see each other.
    20 devices at a 15 s lease cost each phone one signature every 5 s and about 4 checks a second.
 2. **The relay**: `RelayPolicy` in `:kuilt-gossip`, with no presence in it.
 3. **`LeasedPresence`**: the board, as a plain class with the clocks and rows, then heartbeats and `leave`.
-   Tested on `inMemoryGossipMeshOf` as a line, as two joined groups and with a relay that lies. Needs
-   #3685, which can be fixed at any time.
+   Tested on `inMemoryGossipMeshOf` as a line, as two joined groups and with a relay that lies.
 4. **Docs**: the topic page, the cookbook entry and the `kuilt-primitives` row, and a pointer from
    `EphemeralMapTracker.relayed`.
 
