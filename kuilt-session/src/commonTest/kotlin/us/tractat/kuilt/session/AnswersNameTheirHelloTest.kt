@@ -38,13 +38,12 @@ class AnswersNameTheirHelloTest {
     private fun nonce(byte: Byte) = ByteArray(AdmitMessage.Hello.JOINER_NONCE_SIZE) { byte }
 
     /**
-     * The direct Welcome names the Hello it answers and a membership; the roster copy another member
-     * receives names neither. The rest of the joiner's own burst names its Hello and no membership,
-     * so a joiner can drop a late frame from a burst answering an older Hello (#3615). Two
-     * admissions are two memberships.
+     * The direct Welcome names the Hello it answers and an admission; a roster entry names neither, whether
+     * it is another member's copy or in the joiner's own burst: the two are the same frame, byte for byte
+     * (#4425). Two admissions are two numbers.
      */
     @Test
-    fun theDirectWelcomeNamesItsHelloAndAMembership() = runTest {
+    fun theDirectWelcomeNamesItsHelloAndAnAdmission() = runTest {
         val host = rawHost(joiners = setOf(bob, carol))
         host.admit(bob, bobKey, nonce = 1)
         host.admit(carol, carolKey, nonce = 2)
@@ -56,12 +55,12 @@ class AnswersNameTheirHelloTest {
         assertAll(
             { assertTrue(nonce(1).contentEquals(toBob.answers), "Bob's Welcome names his Hello") },
             { assertTrue(nonce(2).contentEquals(toCarol.answers), "Carol's Welcome names hers") },
-            { assertNotNull(toBob.seat, "Bob's Welcome names his membership") },
-            { assertNotEquals(toBob.seat, toCarol.seat, "two admissions, two memberships") },
+            { assertNotNull(toBob.seat, "Bob's Welcome names his admission") },
+            { assertNotEquals(toBob.seat, toCarol.seat, "two admissions, two numbers") },
             { assertNull(carolAsBobHeardIt.answers, "the roster copy names no Hello") },
-            { assertNull(carolAsBobHeardIt.seat, "the roster copy names no membership") },
-            { assertTrue(nonce(2).contentEquals(bobInCarolsBurst.answers), "Carol's burst names her Hello on its Welcome for Bob") },
-            { assertNull(bobInCarolsBurst.seat, "and names no membership there") },
+            { assertNull(carolAsBobHeardIt.seat, "the roster copy names no admission") },
+            { assertNull(bobInCarolsBurst.answers, "nor does her burst's entry for Bob") },
+            { assertNull(bobInCarolsBurst.seat) },
         )
         host.room.leave()
     }

@@ -126,9 +126,8 @@ class PersonaHostTest {
             { assertTrue(signedByHost, "signed by the challenge key") },
             { assertTrue(proven, "the statements beside it hold that key valid for the persona") },
             { assertTrue(burst.filter { it !== direct }.all { it.hostWelcome == null && it.hostPersonaStatements.isEmpty() }, "the rest of the burst carries neither") },
-            { assertTrue(burst.size >= 3, "rig: the burst also held Carol's Welcome and the host's intro") },
+            { assertEquals(2, burst.size, "rig: the burst also held Carol's Welcome") },
             { assertTrue(personas.graph(stored.id) != null, "rig: the host's store holds its persona") },
-            { assertEquals(stored.id.value, burst.single { it.assignedPeerId == KEY_SEAT_HOST.value }.persona, "the host's intro names its persona") },
         )
         host.room.leave()
     }

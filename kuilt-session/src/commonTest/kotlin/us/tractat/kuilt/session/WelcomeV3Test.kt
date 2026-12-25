@@ -158,7 +158,7 @@ class WelcomeV3Test {
         val taken = refusal(current, current.welcome)
         assertAll(
             { assertTrue(signedByTheChallengeKey, "rig: the challenge key signed the version-1 layout") },
-            { assertEquals("its signed welcome does not decode", refused) },
+            { assertEquals("the welcome does not decode", refused) },
             { assertNull(taken, "control: version 3 is taken") },
         )
     }
@@ -198,10 +198,10 @@ class WelcomeV3Test {
         fun u16(at: Int) = ((current[at].toInt() and 0xFF) shl 8) or (current[at + 1].toInt() and 0xFF)
         val versionAt = 2 + u16(0)
         fun endOfFields(count: Int) = (0 until count).fold(versionAt + 1) { at, _ -> at + 2 + u16(at) }
-        assertEquals(2, current[versionAt].toInt(), "rig: the version byte is where the layout puts it")
+        assertEquals(3, current[versionAt].toInt(), "rig: the version byte is where the layout puts it")
         val layout = current.copyOfRange(0, versionAt) + byteArrayOf(1) + current.copyOfRange(versionAt + 1, endOfFields(7))
         val signature = fakeDeviceKey(HOST_DEVICE).sign(layout)
-        val signerList = current.copyOfRange(endOfFields(11), current.size)
+        val signerList = current.copyOfRange(endOfFields(16), current.size)
         return VersionOne(layout, signature, layout + signerList.copyOfRange(0, signerList.size - signature.size) + signature)
     }
 

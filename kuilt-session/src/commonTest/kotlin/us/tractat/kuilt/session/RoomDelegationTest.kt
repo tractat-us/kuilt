@@ -1375,6 +1375,7 @@ class RoomDelegationTest {
         assertEquals(before + 1, challengesTo(from).size, "rig: ${from.value}'s Hello drew a challenge")
         val c = challengesTo(from).last()
         val proof = AdmissionProof.signV2(signing.key, who.id, c.roomId, c.hostKey, c.hostPersona, KEY_SEAT_HOST.value, from.value, null, c.hostNonce)
+        answering(from, c, signing.key)
         say(from, AdmitMessage.Proof(proof.wire, grants.map { it.wire }, own, shown.delegation, shown.statements, shown.revocations))
     }
 }

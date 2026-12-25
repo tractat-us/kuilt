@@ -30,15 +30,19 @@ import kotlin.time.Instant
  * version 1 of the challenge, the proof and the device proof was dropped (personas Task 10.1), which
  * changes none of these frames but that byte, and `12` since a host signs every roster entry (#4123),
  * which these frames, one joiner and its host, carry none of, and `13` since an agent can show a
- * delegation beside its proof (#4261), which a device never does. Version 11 also challenges a current joiner
+ * delegation beside its proof (#4261), which a device never does, and `14` since a host signs every
+ * statement it makes about a member (#4425). Version 11 also challenges a current joiner
  * with a version-2 challenge, and has it answer with a version-2 proof: each frame's version byte is `02`, and each ends with the fields
  * version 2 adds, absent here, since this host and joiner act as devices and the joiner's Hello named no
  * room. Version 12 signs the direct Welcome: it ends with `hostWelcome`, a `kuilt/welcome` statement
  * whose two personas are empty and whose signer list holds the host's one signature. Version 13 signs
  * that statement as its version 2, which adds the membership id, an empty return kind and previous
- * peer id, and the SHA-256 of the pass beside it, all drawn from random bytes but the two empties. It carries no
- * persona statements, since this host acts as its device. The host's intro is unchanged, byte for byte
- * outside the random bytes. The joiner's frames of the version-10 build are kept as
+ * peer id, and the SHA-256 of the pass beside it, all drawn from random bytes but the two empties. Version 20
+ * signs it as its version 3: the membership id gives way to an admission, the host session's random id
+ * and the number `1`, and the count of admissions, the list of live members and the host's display name
+ * and session id follow the pass. The frame's own `membership` field is gone, and so is the fifth frame,
+ * the host's intro, which that signed Welcome replaces. It carries no persona statements, since this host
+ * acts as its device. The joiner's frames of the version-10 build are kept as
  * `PersonaAdmissionTest`'s recording, which a current host refuses.
  */
 class ActAsDeviceWireTest {
@@ -68,7 +72,7 @@ class ActAsDeviceWireTest {
         val MAINS_FRAMES: List<String> = listOf(
             "joiner " +
                 "619f6568656c6c6fbf6b646973706c61794e616d6563426f626973657373696f6e496466706565722d32686465766963" +
-                "6549646870686f6e652d34316f70726f746f636f6c56657273696f6e13636b657978396469643a6b65793a7a446e6165" +
+                "6549646870686f6e652d34316f70726f746f636f6c56657273696f6e14636b657978396469643a6b65793a7a446e6165" +
                 "5478666e44345646594c4d634359695a413338784452316b4859336d457474376b6f6b3946525568433937586b6a6f69" +
                 "6e65724e6f6e636550................................ffff",
             "host>peer-2 " +
@@ -87,25 +91,19 @@ class ActAsDeviceWireTest {
                 "619f6777656c636f6d65bf6e61737369676e656450656572496466706565722d326b646973706c61794e616d6563426f" +
                 "626973657373696f6e496466706565722d32636b657978396469643a6b65793a7a446e61655478666e44345646594c4d" +
                 "634359695a413338784452316b4859336d457474376b6f6b3946525568433937586864657669636549646870686f6e65" +
-                "2d343166726f6f6d496469726f6f6d2d7769726567616e737765727350................................6a6d65" +
-                "6d626572736869707820................................................................656772616e74" +
-                "58c8000b6b75696c742f6772616e7401002102f50d04496125a058f536333a4afebdc461a766e617d3e11b133bb7a12e" +
-                "1977ec00210234708b10c111dc3e7c56b72e0fbfe0791d29db1d89a6d80a00521cc86504fbb2000a01726f6f6d2d7769" +
-                "7265000800000000000003e8000800000000005269a80010................................0000............" +
+                "2d343166726f6f6d496469726f6f6d2d7769726567616e737765727350................................656772" +
+                "616e7458c8000b6b75696c742f6772616e7401002102f50d04496125a058f536333a4afebdc461a766e617d3e11b133b" +
+                "b7a12e1977ec00210234708b10c111dc3e7c56b72e0fbfe0791d29db1d89a6d80a00521cc86504fbb2000a01726f6f6d" +
+                "2d77697265000800000000000003e8000800000000005269a80010................................0000......" +
                 "................................................................................................" +
-                "....................6b686f737457656c636f6d65590137000d6b75696c742f77656c636f6d65020009726f6f6d2d" +
-                "77697265002102f50d04496125a058f536333a4afebdc461a766e617d3e11b133bb7a12e1977ec00210234708b10c111" +
-                "dc3e7c56b72e0fbfe0791d29db1d89a6d80a00521cc86504fbb2000000000010................................" +
-                "0010................................0020........................................................" +
-                "........000000000020................................................................000102f50d04" +
-                "496125a058f536333a4afebdc461a766e617d3e11b133bb7a12e1977ec010040................................" +
-                "................................................................................................" +
-                "ffff",
-            "host>peer-2 " +
-                "619f6777656c636f6d65bf6e61737369676e656450656572496466706565722d316b646973706c61794e616d6565416c" +
-                "6963656973657373696f6e496466706565722d31636b657978396469643a6b65793a7a446e6165677659536961353356" +
-                "506a61796477487067614c6464736255676e5a6a463252774c6e726162706d3739794467616e737765727350........" +
-                "........................ffff",
+                "..........................6b686f737457656c636f6d6559014c000d6b75696c742f77656c636f6d65030009726f" +
+                "6f6d2d77697265002102f50d04496125a058f536333a4afebdc461a766e617d3e11b133bb7a12e1977ec00210234708b" +
+                "10c111dc3e7c56b72e0fbfe0791d29db1d89a6d80a00521cc86504fbb2000000000010.........................." +
+                "......0010................................0010................................000800000000000000" +
+                "01000000000020................................................................000800000000000000" +
+                "0100000005416c6963650006706565722d31000102f50d04496125a058f536333a4afebdc461a766e617d3e11b133bb7" +
+                "a12e1977ec010040................................................................................" +
+                "................................................ffff",
         )
     }
 }

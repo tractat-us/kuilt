@@ -314,6 +314,7 @@ class DelegatedSeatTableTest {
             val c = host.challengesTo(from).last()
             val proof = AdmissionProof.signV2(who.stored.key, who.stored.id, c.roomId, c.hostKey, c.hostPersona, KEY_SEAT_HOST.value, from.value, null, c.hostNonce)
             val beside = person?.statements().orEmpty().map { it.wire }
+            host.answering(from, c, who.stored.key)
             host.say(from, AdmitMessage.Proof(proof.wire, passes.map { it.wire }, who.statements().map { it.wire }, delegation?.wire, beside, list))
         }
 

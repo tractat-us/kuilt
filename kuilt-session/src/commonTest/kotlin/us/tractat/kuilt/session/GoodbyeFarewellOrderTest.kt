@@ -84,13 +84,7 @@ class GoodbyeFarewellOrderTest {
             { assertEquals(listOf<ResumeResult.HostVerdict>(ResumeResult.Success), askedBeforeGoodbye, "rig: bob's window was spent before his Goodbye") },
             { assertEquals(1, gapRuns, "rig: the inbox consumer ran once, in the Goodbye handler") },
             { assertTrue(bobGoneInGap, "rig: the host had removed bob when the inbox consumer ran") },
-            {
-                assertEquals(
-                    1,
-                    expiredInGap,
-                    "rig: the spent window's expired Farewell reached carol after the Goodbye's section, which is where the gap was: $heard",
-                )
-            },
+            { assertEquals(0, expiredInGap, "nothing more is said of him once his Goodbye is settled: $heard") },
             { assertEquals(null, host.member(bob), "rig: the host no longer holds bob") },
             {
                 assertEquals(
@@ -100,11 +94,10 @@ class GoodbyeFarewellOrderTest {
                 )
             },
             {
-                // A joiner applies the first Farewell for a member and drops any later one as a repeat.
                 assertEquals(
-                    News.Left,
-                    farewells.firstOrNull(),
-                    "#3628: carol must hear bob's clean Farewell first; the expired one first reads as Left(bob, PartitionExpired). " +
+                    listOf<News>(News.Left),
+                    farewells,
+                    "#3628: carol must hear that bob left, once, and never that he expired. " +
                         "Frames naming bob, in wire order: $heard",
                 )
             },

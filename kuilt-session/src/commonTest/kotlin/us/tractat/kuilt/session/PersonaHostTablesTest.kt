@@ -473,6 +473,7 @@ class PersonaHostTablesTest {
         say(from, hello(from.value, device.id, nonce))
         val challenge = assertNotNull(challengesTo(from).lastOrNull(), "rig: ${from.value}'s Hello drew a challenge")
         val proof = AdmissionProof.signV2(device, claimed, challenge.roomId, challenge.hostKey, challenge.hostPersona, KEY_SEAT_HOST.value, from.value, null, challenge.hostNonce)
+        answering(from, challenge, device)
         say(from, AdmitMessage.Proof(proof.wire, grants.map { it.wire }, statements))
     }
 

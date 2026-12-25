@@ -99,7 +99,7 @@ class ProvenRestoreTest {
             { assertEquals(Liveness.Connected, host.member(bob)?.liveness, "the restored seat is connected again") },
             { assertEquals(listOf(ReturnKind.Restored), burst.welcomesFor(bob).map { it.returnKind }, "the direct Welcome marks the restore") },
             { assertEquals(1, burst.welcomesFor(carol).size, "the burst re-sends each existing member") },
-            { assertEquals(1, burst.welcomesFor(KEY_SEAT_HOST).size, "and the host's own intro") },
+            { assertEquals(0, burst.welcomesFor(KEY_SEAT_HOST).size, "the host names itself in the direct Welcome, not in a frame of its own") },
             {
                 assertEquals(
                     listOf<Pair<String?, News?>>(bob.value to News.Unpaused),
@@ -915,8 +915,8 @@ class ProvenRestoreTest {
             },
             {
                 assertEquals(
-                    listOf("Farewell", "Welcome"),
-                    toCarolSince.map { it::class.simpleName },
+                    listOf("Expired", "Welcome"),
+                    toCarolSince.map { it.kind },
                     "the bystander hears the departure, then the arrival: $toCarolSince",
                 )
             },

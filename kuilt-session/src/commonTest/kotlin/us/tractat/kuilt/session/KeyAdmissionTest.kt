@@ -703,37 +703,41 @@ class KeyAdmissionTest {
         room.leave()
     }
 
+    /**
+     * A joiner's entry for its host is what the host's signed `Welcome` says of itself. An unsigned one
+     * under the host's peer id, as hosts sent before protocol 20, is ignored before the challenge, after it,
+     * and after the `Welcome`, whichever key it names (#4429).
+     */
     @Test
-    fun joinerAcceptsOnlyAHostIntroCarryingTheProvenKey() = runTest {
+    fun aHostEntryComesFromItsSignedWelcomeAlone() = runTest {
         val (seam, room, hello) = joinerRoom()
         val hostKey = fakeDeviceKey(204)
 
-        // Before any challenge: a Welcome from the host's peer id is not from a proven host.
-        say(seam, hostId, hostIntro(fakeDidKey(204)))
-        assertTrue(room.roster.value.isEmpty(), "an unproven sender's Welcome is ignored")
+        say(seam, hostId, unsignedHostEntry(fakeDidKey(204)))
+        assertTrue(room.roster.value.isEmpty(), "ignored before any challenge")
 
         say(seam, hostId, challengeFor(hello, hostKey))
         assertEquals(1, seam.proofsTo(hostId).size, "rig: the joiner answered the challenge")
+        say(seam, hostId, unsignedHostEntry(hostKey.id))
+        assertTrue(room.roster.value.isEmpty(), "ignored ahead of the host's Welcome: a challenge alone is anyone's to sign")
 
-        // A challenge alone is anyone's to sign, so an intro before the Welcome is ignored (#4429).
-        say(seam, hostId, hostIntro(hostKey.id))
-        assertTrue(room.roster.value.isEmpty(), "an intro ahead of the host's Welcome is ignored")
         val direct = AdmitMessage.Welcome(
             assignedPeerId = bob.value, displayName = "Bob", sessionId = bob.value, key = fakeDidKey(1),
             roomId = ROOM.value, answers = hello.joinerNonce,
-        ).signedBy(hostKey, ROOM.value, ByteArray(Challenge.NONCE_SIZE) { 7 })
+        ).signedBy(hostKey, ROOM.value, ByteArray(Challenge.NONCE_SIZE) { 7 }, hostDisplayName = "The host")
         say(seam, hostId, direct)
+        val named = room.roster.value.map { it.key to it.identity.displayName }
+        say(seam, hostId, unsignedHostEntry(fakeDidKey(205)))
+        say(seam, hostId, unsignedHostEntry(hostKey.id))
 
-        // An intro naming another key than the exchange proved is ignored; the proven one is accepted.
-        say(seam, hostId, hostIntro(fakeDidKey(205)))
-        assertTrue(room.roster.value.isEmpty(), "an intro naming another key is ignored")
-        say(seam, hostId, hostIntro(hostKey.id))
-
-        assertEquals(listOf(hostKey.id), room.roster.value.map { it.key })
+        assertAll(
+            { assertEquals(listOf(hostKey.id to "The host"), named, "the host is the one its Welcome names") },
+            { assertEquals(named, room.roster.value.map { it.key to it.identity.displayName }, "and stays so") },
+        )
         room.leave()
     }
 
-    private fun hostIntro(key: DidKey) = AdmitMessage.Welcome(
+    private fun unsignedHostEntry(key: DidKey) = AdmitMessage.Welcome(
         assignedPeerId = hostId.value,
         displayName = "Host",
         sessionId = hostId.value,

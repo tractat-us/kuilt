@@ -376,10 +376,10 @@ class ResumeAckAfterHostLostTest {
         }
 
     /**
-     * Outside a reconnect episode the flight is the only scope the latest Hello has. A caller's own
-     * `resume()` waits for its host to be addressable, and the `Welcome` that admitted the joiner in
-     * the first place arrives again: it answers the first Hello, not this one, so it settles nothing,
-     * and the caller's Hello goes out once the host is back.
+     * A caller's own `resume()` joins the flight of the episode the host's drop opened, which waits for
+     * the host to be addressable, and the `Welcome` that admitted the joiner in the first place arrives
+     * again: it answers the first Hello, not this one, so it settles nothing, and the one Hello goes out
+     * once the host is back.
      */
     @Test
     fun `a stale Welcome while a caller's resume waits for its host settles nothing`() =
@@ -387,11 +387,12 @@ class ResumeAckAfterHostLostTest {
             val seam = ScriptedSeam(joinerId, hostId)
             val room = admittedJoiner(seam)
             val events = recordEvents(room)
+            seam.healListsHost = false
             seam.dropHost()
             runCurrent()
             val call = async { room.sayHelloAgain() }
             runCurrent()
-            val waiting = room.hasPendingResume() && !room.hasReconnectInFlight() && seam.hellosToHost == 0
+            val waiting = room.hasPendingResume() && seam.hellosToHost == 0
             seam.deliver(restoredWelcome(seam))
             runCurrent()
             val settledByStale = call.isCompleted
@@ -399,7 +400,7 @@ class ResumeAckAfterHostLostTest {
             runCurrent()
 
             assertAll(
-                { assertTrue(waiting, "precondition: the caller's flight waits to send its Hello, outside any episode") },
+                { assertTrue(waiting, "precondition: the caller's flight waits to send its Hello") },
                 { assertFalse(settledByStale, "the stale Welcome settled nothing") },
                 { assertFalse(events.any { it is MembershipEvent.Resumed }, "nothing was resumed (events: $events)") },
                 { assertEquals(1, seam.hellosToHost, "the caller's Hello went out once its host was back") },

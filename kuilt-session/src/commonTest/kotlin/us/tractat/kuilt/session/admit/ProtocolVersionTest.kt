@@ -61,24 +61,27 @@ import kotlin.test.assertTrue
  * v19 (#4261) reads a delegation, the person's statements and a published list beside a persona's proof.
  * A v18 joiner shows none and a v18 host ignores them, so v18 stays admitted.
  *
+ * v20 (#4425, #4426) has the host number and sign what it says of its members, and a member sign its own
+ * `Goodbye`. A v19 peer would take an unsigned departure, and could not read a signed one, so it is refused.
+ *
  * A version-less peer predates #1569 and stays locked out, as it has been since v2 (#1994).
  */
 class ProtocolVersionTest {
 
     @Test
-    fun `the version line is 19 and admits 18 and 19`() {
+    fun `the version line is 20 and admits 20 alone`() {
         assertAll(
-            { assertEquals(19, ProtocolVersion.CURRENT) },
-            { assertEquals(18, ProtocolVersion.MIN_SUPPORTED) },
-            { assertEquals(19, ProtocolVersion.MAX_SUPPORTED) },
+            { assertEquals(20, ProtocolVersion.CURRENT) },
+            { assertEquals(20, ProtocolVersion.MIN_SUPPORTED) },
+            { assertEquals(20, ProtocolVersion.MAX_SUPPORTED) },
         )
     }
 
     @Test
-    fun `only versions 18 and 19 are admitted`() {
+    fun `only version 20 is admitted`() {
         assertAll(
             // Positive control: a gate that refused everything would satisfy the negatives.
-            { assertTrue(ProtocolVersion.isSupported(18)) },
+            { assertTrue(ProtocolVersion.isSupported(20)) },
             { assertFalse(ProtocolVersion.isSupported(null)) },
             { assertFalse(ProtocolVersion.isSupported(1)) },
             { assertFalse(ProtocolVersion.isSupported(2), "a v2 peer sends no device key") },
@@ -97,8 +100,9 @@ class ProtocolVersionTest {
             { assertFalse(ProtocolVersion.isSupported(15)) },
             { assertFalse(ProtocolVersion.isSupported(16), "a v16 peer still answers a version-1 challenge") },
             { assertFalse(ProtocolVersion.isSupported(17), "a v17 peer checks no roster entry") },
-            { assertTrue(ProtocolVersion.isSupported(19)) },
-            { assertFalse(ProtocolVersion.isSupported(20)) },
+            { assertFalse(ProtocolVersion.isSupported(18), "a v18 peer takes an unsigned departure") },
+            { assertFalse(ProtocolVersion.isSupported(19), "and so does a v19 peer") },
+            { assertFalse(ProtocolVersion.isSupported(21)) },
         )
     }
 }

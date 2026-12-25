@@ -260,6 +260,11 @@ internal class RawHost(
         test.testScheduler.runCurrent()
     }
 
+    /** The joiner at [from] answers [challenge] with a proof [device] signs, for a test that builds its own. */
+    fun answering(from: PeerId, challenge: Challenge, device: DeviceKey) {
+        answered[from] = challenge to device
+    }
+
     /** The `Goodbye` the joiner at [from] signs once it has answered a challenge, as a real one does on its way out. */
     suspend fun goodbyeOf(from: PeerId): AdmitMessage.Goodbye {
         val (challenge, device) = checkNotNull(answered[from]) { "${from.value} has answered no challenge, so it has no host to say Goodbye to" }
@@ -279,13 +284,13 @@ internal class RawHost(
     fun rejectsTo(peer: PeerId): List<AdmitMessage.Reject> = sentTo(peer).filterIsInstance<AdmitMessage.Reject>()
 
     /**
-     * The roster a joiner at [peer] would hold from what the host sent it: every `Welcome` adds the
-     * member it names, every notice that one's seat ended removes it. A star bystander has no other source, so a
+     * The roster a joiner at [peer] would hold from what the host sent it: its own `Welcome` seats it
+     * beside the host, every other adds the member it names, and every notice that one's seat ended removes it. A star bystander has no other source, so a
      * member still here after its seat is gone is a ghost on that bystander (#1557).
      */
     fun rosterHeardBy(peer: PeerId): Set<PeerId> = sentTo(peer).fold(emptySet()) { roster, message ->
         when (message) {
-            is AdmitMessage.Welcome -> roster + PeerId(message.assignedPeerId)
+            is AdmitMessage.Welcome -> (roster + PeerId(message.assignedPeerId)).let { if (message.assignedPeerId == peer.value) it + KEY_SEAT_HOST else it }
             is AdmitMessage.Notice -> message.said()?.takeIf { it.isDeparture }?.let { roster - PeerId(it.peerId) } ?: roster
             else -> roster
         }
@@ -310,7 +315,7 @@ internal class RawHost(
      * the challenge's own version, as a joiner admitted as its device (personas Task 5.2).
      */
     suspend fun proof(challenge: Challenge, device: DeviceKey, from: PeerId, grants: List<Grant> = emptyList()): AdmitMessage.Proof {
-        answered[from] = challenge to device
+        answering(from, challenge, device)
         return AdmitMessage.Proof(signAnswer(challenge, device, KEY_SEAT_HOST, deviceId = null).wire, grants.map { it.wire })
     }
 

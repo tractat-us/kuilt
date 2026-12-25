@@ -288,7 +288,7 @@ class AdmitFanOutOrderingTest {
             assertAll(
                 {
                     assertEquals(
-                        listOf("Paused", "Farewell"),
+                        listOf("Paused", "Expired"),
                         star.hostSeam.presenceFrames,
                         "the seat's pause must reach the wire before its expiry",
                     )
@@ -449,7 +449,7 @@ class AdmitFanOutOrderingTest {
         private var stalled = false
 
         /** Presence frames in the order they reached the fabric, by [AdmitMessage] subclass name. */
-        val presenceFrames: List<String> get() = recorded.map { it::class.simpleName ?: "?" }
+        val presenceFrames: List<String> get() = recorded.map { it.kind }
 
         /** `expiresAt` of every notice of a pause that reached the fabric, in wire order. */
         val pausedExpiries: List<Long>
@@ -543,7 +543,7 @@ class AdmitFanOutOrderingTest {
 
         /** Presence frames that reached the fabric for [peer], in wire order, by subclass name. */
         fun presenceFramesTo(peer: PeerId): List<String> =
-            recorded.filter { it.first == peer }.map { it.second::class.simpleName ?: "?" }
+            recorded.filter { it.first == peer }.map { it.second.kind }
 
         override val selfId: PeerId get() = delegate.selfId
         override val peers: StateFlow<Set<PeerId>> get() = delegate.peers

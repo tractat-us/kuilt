@@ -223,6 +223,20 @@ internal val HostMemberNotice.isDeparture: Boolean
 internal fun AdmitMessage.saysGone(peer: PeerId? = null, by: PeerId? = null): Boolean =
     said()?.takeIf { it.isDeparture && it.about(peer) && (by == null || it.news == News.Superseded(by.value)) } != null
 
+/** The kind of news a notice brings, by name, and any other frame's own kind: for reading what was sent, in order. */
+internal val AdmitMessage.kind: String
+    get() = if (this is AdmitMessage.Notice) said()?.news.kind else checkNotNull(this::class.simpleName)
+
+private val News?.kind: String
+    get() = when (this) {
+        News.Left -> "Left"
+        News.Expired -> "Expired"
+        is News.Superseded -> "Superseded"
+        is News.Paused -> "Paused"
+        News.Unpaused -> "Unpaused"
+        null -> "unreadable"
+    }
+
 /** Whether this frame says a member, [peer] when given, is away and its seat held. */
 internal fun AdmitMessage.saysAway(peer: PeerId? = null): Boolean = said()?.takeIf { it.news is News.Paused && it.about(peer) } != null
 

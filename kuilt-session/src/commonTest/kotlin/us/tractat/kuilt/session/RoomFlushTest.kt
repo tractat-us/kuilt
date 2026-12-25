@@ -231,14 +231,14 @@ class RoomFlushTest {
         val star = drainingStar()
         val wire = star.joinerA.wire
         wire.answerFlushWith { FlushOutcome.Drained }
-        wire.holdBroadcasts()
+        wire.hold(star.host.room.selfId)
         val leaving = launch { star.joinerA.room.leave() }
         testScheduler.runCurrent()
         assertIs<SeamState.Woven>(wire.state.value, "rig: the goodbye is stuck, so the fabric is still up")
 
         assertIs<FlushOutcome.Failed>(star.joinerA.room.flush(Duration.INFINITE))
         assertEquals(0, wire.flushesAsked)
-        wire.releaseBroadcasts()
+        wire.release(star.host.room.selfId)
         leaving.join()
     }
 

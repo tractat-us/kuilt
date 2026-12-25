@@ -104,7 +104,7 @@ class RosterWelcomeOrderTest {
             {
                 assertEquals(
                     listOf("Welcome", "Paused"),
-                    heard.map { it::class.simpleName },
+                    heard.map { it.kind },
                     "#3630: carol must hear bob's Welcome before his Paused; the other way round she holds him connected " +
                         "while the host holds him partitioned. Frames naming bob, in wire order: $heard",
                 )
@@ -149,8 +149,8 @@ class RosterWelcomeOrderTest {
             },
             {
                 assertEquals(
-                    listOf("Farewell", "Welcome", "Farewell"),
-                    heard.map { it::class.simpleName },
+                    listOf("Superseded", "Welcome", "Left"),
+                    heard.map { it.kind },
                     "#3630: carol must hear Farewell(bob), Welcome(bob-2), Farewell(bob-2), in that order. " +
                         "Frames naming either, in wire order: $heard",
                 )

@@ -172,17 +172,18 @@ class ReHelloReconnectTest {
          * The self Welcome, listing each of [others], and then their entries: the shape of an admission burst
          * answering [hello], giving Bob admission [admission] and marked [returnKind].
          */
-        suspend fun welcome(hello: AdmitMessage.Hello, admission: Long, returnKind: ReturnKind? = null, others: List<PeerId> = emptyList()) {
-            selfWelcome(hello, admission, returnKind, others)
+        suspend fun welcome(hello: AdmitMessage.Hello, admission: Long, returnKind: ReturnKind? = null, others: List<PeerId> = emptyList(), admitted: Long = admission) {
+            selfWelcome(hello, admission, returnKind, others, admitted)
             others.forEach { rosterWelcome(it) }
         }
 
-        /** The self Welcome alone, the head of an admission burst answering [hello]: it lists [others] as here. */
+        /** The self Welcome alone, the head of an admission burst answering [hello]: it lists [others] as here, of [admitted] so far. */
         suspend fun selfWelcome(
             hello: AdmitMessage.Hello,
             admission: Long,
             returnKind: ReturnKind? = null,
             others: List<PeerId> = emptyList(),
+            admitted: Long = admission,
             signer: DeviceKey = hostDevice,
             room: RoomId = roomId,
         ) {
@@ -199,7 +200,7 @@ class ReHelloReconnectTest {
                 ).signedBy(
                     signer, room.value, HOST_NONCE,
                     admission = handAdmission(admission),
-                    admitted = (here + admission).max(),
+                    admitted = (here + admitted).max(),
                     live = here.map { LiveAdmission(it, lastNotice = 0) },
                 ),
             )
@@ -630,7 +631,7 @@ class ReHelloReconnectTest {
         val mark = s.log.mark()
         val reHello = assertNotNull(s.dropAndHeal(), "the reconnect says Hello again")
         s.challenge(reHello)
-        s.welcome(reHello, FIRST_ADMISSION, ReturnKind.Restored)
+        s.welcome(reHello, FIRST_ADMISSION, ReturnKind.Restored, admitted = ADMITTED_AS.getValue(eve))
         s.advance(TICK)
 
         val since = s.log.since(mark)
