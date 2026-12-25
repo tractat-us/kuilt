@@ -164,6 +164,23 @@ internal fun denyReads(file: Path) {
  * force that fails after the commit, and a forget that sweeps what a crash left.
  */
 class FilePersonaKeyStoreTest {
+    /** A write that fails is reported with the file system's own exception as its cause, which says why (#4486). */
+    @Test
+    fun aFailedWriteCarriesItsIOException(): TestResult = runTest(timeout = TEST_WEDGE_BACKSTOP) {
+        val fixture = filePersonaKeyFixture()
+        val store = fixture.newStore()
+        val key = store.newPersonaKey()
+        fixture.failNextWrite()
+        val made = thrownBy { store.newPersonaKey() }
+        fixture.failNextWrite()
+        val signed = thrownBy { key.signNext({ seq, prev -> layoutAt(seq, prev) }, ::wireOf) }
+
+        assertAll(
+            { assertIs<IOException>(assertIs<IllegalStateException>(made, "newPersonaKey: $made").cause, "newPersonaKey's cause") },
+            { assertIs<IOException>(assertIs<IllegalStateException>(signed, "signNext: $signed").cause, "signNext's cause") },
+        )
+    }
+
     /** A temporary file a crash left that cannot be deleted is that key's failure, and the key file stays (#4463). */
     @Test
     fun aForgetThatCannotDeleteATemporaryFileDeletesNothing(): TestResult = runTest(timeout = TEST_WEDGE_BACKSTOP) {
