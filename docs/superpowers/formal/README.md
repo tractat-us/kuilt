@@ -404,11 +404,13 @@ statement shown again is [`host-statements/`](host-statements/README.md)'s, in T
 | N3 | the host's name is the one it gave, answering this Hello |
 | N4 | an entry for somebody seated earlier is taken only if the host listed that admission as live, answering this Hello, and seated it as the entry says. This is the newcomer's protection |
 | N5 | the person a member is shown to act for is the one the host found |
-| T1–T5 | each lemma's event is reached with the host's key intact; `false` is the wanted verdict |
+| N6 | nor does a refusal end it, unless it carries that notice |
+| N7 | the host ends a seat as left only when its member said `Goodbye` after the exchange that last gave it that seat |
+| T1–T7 | each lemma's event is reached with the signer's key intact; `false` is the wanted verdict |
 
-| Switches (2026-12-24, ProVerif 2.05) | Result | Meaning |
+| Switches (2026-12-25, ProVerif 2.05) | Result | Meaning |
 |---|---|---|
-| the defaults, protocol 19 | N1–N5 false | the positive control. No frame carries `actingFor` yet, so N5 is what adding it unsigned would give |
+| the defaults, protocol 19 | N1–N7 false | the positive control. No frame carries `actingFor` yet, so N5 is what adding it unsigned would give |
 | `NOTICE_SIGNED=true` | N1, N2 true | the signature stops a forged notice, and nothing else |
 | the design: every switch true but `READS_OLD_ENTRY` | all true | |
 | the design, `WELCOME_SIGNS_LIST=false` | N4 false | the ruling on #4425 as worded leaves a newcomer open |
@@ -416,12 +418,17 @@ statement shown again is [`host-statements/`](host-statements/README.md)'s, in T
 | the design, `ENTRY_SIGNS_ADMISSION=false` | N4 false | an entry of somebody gone is moved to a live admission |
 | the design, `ENTRY_SIGNS_ACTING=false` | N5 false | |
 | the design, `READS_OLD_ENTRY=true` | N4, N5 false | why the minimum version rises: one version-1 entry strips the person, and the admission too |
-| the design, `NOTICE_SIGNS_ADMISSION=false`, or `NOTICE_SIGNS_KIND=false` | N1, N2 false | each is load-bearing |
+| the design, `NOTICE_SIGNS_ADMISSION=false`, or `NOTICE_SIGNS_KIND=false` | N1, N2, N6 false | each is load-bearing |
 | the design, `NOTICE_SIGNS_NUMBER=false` | N1 false | the TLA+ model's ordering rests on it |
+| the design, `REFUSAL_SIGNED=false` | N6 false | anyone who saw the `Hello` ends the room |
+| the design, `GOODBYE_SIGNED=false` | N7 false | |
+| the design, `GOODBYE_SIGNS_EXCHANGE=false` | N7 false | a `Goodbye` kept back drops a member that has come back to its seat |
+| the design, `GOODBYE_SIGNS_ADMISSION=false` | all true | the nonce already implies it. Both are signed |
 | the design, `NOTICE_SIGNS_ROOM=false`, or `NOTICE_SIGNS_PEER=false` | all true | the run and admission already imply both, while run ids do not repeat. Both are signed as ruled |
 
-Known gaps: the pin and the exchange are assumed here, and proved in `admission-v2.pv`. A `Reject`, a
-member's `Goodbye` to its host, relayed app frames and heartbeats are unsigned and not modelled.
+Known gaps: the pin and the exchange are assumed here, and proved in `admission-v2.pv`. Every
+other `Reject` stays unsigned by ruling, and relayed app frames and heartbeats are unsigned too. None is
+modelled.
 
 ## A passkey signing recovery statements (ProVerif)
 

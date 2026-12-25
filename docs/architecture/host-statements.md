@@ -8,8 +8,8 @@ can't answer the second: "Ann is here" was true when the host signed it, and Ann
 This doc is the truth for what a host says to its members about the room, and for how a member judges it.
 How a member proves who its host is, is in the [personas spec](../superpowers/specs/2026-12-01-personas-design.md).
 
-> **Status.** The design under [§ Future](#future) is not built. It is protocol 20, for #4425 and #4426.
-> Two parts go past the rulings and wait on Iain: see [§ Open](#open).
+> **Status.** The design under [§ Future](#future) is ruled, and not built. It is protocol 20, for #4425
+> and #4426.
 
 ## Invariants
 
@@ -19,7 +19,9 @@ How a member proves who its host is, is in the [personas spec](../superpowers/sp
 2. **A member acts on a host's statement about somebody only when the host signed it, about that very
    admission.** Not built: [§ Future](#future). Enforcer, once built: a type. The handlers take a checked
    statement, which only the check makes, and never the frame.
-3. **A true statement shown again changes nothing.** Not built: [§ Future](#future). Enforcer, once built:
+3. **A host ends a seat as left only when its member signed so, after the exchange that last gave it that
+   seat.** Not built: [§ Future](#future). Enforcer, once built: the same type rule, on the host's side.
+4. **A true statement shown again changes nothing.** Not built: [§ Future](#future). Enforcer, once built:
    tests, one per row of [the model](../superpowers/formal/host-statements/README.md) that fails today.
 
 ## Current design
@@ -38,8 +40,9 @@ on the path. "Forged" below means sent by someone who can write the host's peer 
 | `Paused` | shows a member as away until a deadline | **no** | nothing | **shows anyone as away, until any time**. An old one replayed does the same |
 | `Unpaused` | shows a member as back | **no** | nothing | **hides a real absence** |
 | `GrantRenewal` | keeps the pass | yes, the pass | issuer, subject, room, dates | harmless: the store keeps the newest |
-| `Reject` | ends a join or a reconnect; as superseded, ends the room | **no** | the `Hello`'s nonce, which travels in the clear | **ends any join or reconnect** ([§ Open](#open)) |
+| `Reject` | ends a join or a reconnect; as superseded, ends the room | **no** | the `Hello`'s nonce, which travels in the clear | **ends any join or reconnect, and as superseded, the room for good** |
 | relayed app frame | delivers it as its origin's | **no** | nothing | **an app frame in any member's name**. Out of scope: this is app data, not the host's word about a member |
+| `Goodbye`, member to host | the host drops the member, and tells the others | **no** | nothing | **drops anyone, by the host's own true-looking word** |
 | heartbeat | counts the host as alive | **no** | nothing | keeps a dead host alive. Out of scope |
 
 `Farewell`, `Paused`, `Unpaused` and `GrantRenewal` are read in `SeamRoom.dispatchIncoming`. The first three
@@ -57,20 +60,24 @@ one. It draws a random id for itself when its room starts, the *run*, so that a 
 not the old host's 1. "That particular admission" is then `(run, admission)`, and "is this still true" is
 mostly a comparison of two numbers.
 
+**A member signs one thing, its `Goodbye`.** The host passes that on to everybody, so the host's
+signature is only as good as what the host was told.
+
 **The Welcome carries the list.** The direct `Welcome` is the one frame that is certainly fresh, since it
 signs the nonce of the joiner's own `Hello`. So it also signs which admissions are live. A newcomer that saw
-nobody leave can then tell a member from a ghost. (*This is past the ruling*: [§ Open](#open), question 1.)
+nobody leave can then tell a member from a ghost.
 
 #### What is signed
 
 Each is a `Layout` with a signer list, as `HostRosterEntry` is today, and each has its own tag or version.
-Numbers are 8 bytes, big-endian, from 1. A run id is 16 random bytes.
+An admission's number is 8 bytes and a notice's is 4, both big-endian, from 1. A run id is 16 random bytes.
 
 | Statement | Tag, version | Fields, in order |
 |---|---|---|
 | Roster entry | `kuilt/roster-entry`, 2 | the ten of version 1, then run, admission, person acted for (empty, or a persona's 32 bytes) |
 | Notice | `kuilt/member-notice`, 1 | room, host key, run, admission, peer id, notice number, kind (1 byte), detail |
 | Welcome | `kuilt/welcome`, 3 | the eleven of version 2 with *membership* replaced by run and the joiner's own admission, then the count of admissions so far, the live list, the host's display name and session id |
+| Goodbye, by the member's key | `kuilt/goodbye`, 1 | room, host key, member key, the nonce of its latest `Hello`, run, admission (both empty if it leaves before its `Welcome`) |
 
 - **Kinds of notice**, and each one's detail: `1` left (empty), `2` left because its window ran out (empty),
   `3` superseded (the successor's peer id), `4` paused (the deadline, 8 bytes), `5` unpaused (empty). A new
@@ -79,6 +86,9 @@ Numbers are 8 bytes, big-endian, from 1. A run id is 16 random bytes.
   in 4 bytes, 0 for none. The joiner is not on it. A layout field holds 5,461 of them.
 - **One frame, `AdmitMessage.Notice`, replaces `Farewell`, `Paused` and `Unpaused`.** It carries the signed
   bytes and nothing beside them, so there is no unsigned copy of a field to compare, or to forget to.
+- **The superseded refusal is that notice too.** A `Reject` that says "another process of your device has
+  this seat" carries the signed notice, of kind 3, about the seat that was replaced. The `Hello`'s nonce
+  stays beside it, unsigned, as in every `Reject`. No other refusal is signed.
 - **The intro and `Welcome.membership` go.** The direct `Welcome` names the host, and the same run and
   admission mean the same seat. The list, not the intro, says who is missing.
 - **`answers` stays on the direct `Welcome` alone.** An admission on the list is one seated before the
@@ -87,6 +97,12 @@ Numbers are 8 bytes, big-endian, from 1. A run id is 16 random bytes.
 
 The room and peer id are signed in a notice as ruled. The model shows that the run and admission already
 imply both (`NOTICE_SIGNS_ROOM`, `NOTICE_SIGNS_PEER`), as long as run ids do not repeat.
+
+**Why a `Goodbye` names a `Hello`.** Its run and admission are not enough. A device keeps its peer id in a
+room, so one that leaves and comes back before the host has heard is given the same seat, the same
+admission. A `Goodbye` held back on the way would then drop it, though it is here. The nonce says after
+which exchange it was said (`GOODBYE_SIGNS_EXCHANGE`), and also names the seat of a member that leaves
+before its `Welcome` has told it which one it has.
 
 #### How a member judges
 
@@ -101,11 +117,17 @@ the last notice it took, and the last one its `Welcome` listed.
 3. **A notice** is taken when it names the admission on the roster, and its number is above the last taken
    and no lower than the listed one. One about an expected admission waits for its entry. A departure
    stops the admission being expected instead.
-4. **A notice about the member itself** counts only as superseded, and only for its own admission.
+4. **A notice about the member itself** counts only as superseded, and only for its own admission. That
+   holds in a `Notice` and in a `Reject` alike. A process that holds no admission takes the `Reject` as an
+   ordinary refusal of this join, since it has no proven host whose word could end it.
 5. **A Welcome that answers the latest `Hello`** drops each member at or below its count that is not on its
    list, as `Unobserved`, and sets *high* and *expected* again. A new run drops everyone from the old one.
 6. **Between a `Hello` and the `Welcome` that answers it, statements are held**, in order, and judged after.
    So nothing is judged under a key no `Welcome` has proved, and `provisionalEntries` and its refuting go.
+
+**The host judges a `Goodbye`** by the key it seated. It takes one that names the exchange that last gave
+that seat, or the one now open with that member, and whose run and admission, if given, are the seat's.
+Any other it drops, and the seat ends with the link, as when a `Goodbye` is lost.
 
 **What it must remember is bounded by the room, not by its history.** Nothing is kept for a member that
 left: *high* already covers it, because the host's lane to each member delivers admissions in order. The
@@ -113,8 +135,8 @@ held statements last at most as long as the join or reconnect, up to 256 of them
 member drops them and says `Hello` again, since the next list makes them unnecessary.
 
 **The burst sends each listed member's entry, then its last notice, if it has one.** Both are already
-signed. Without the notice a newcomer shows a paused member as connected, which is so today, with no
-attacker (question 2).
+signed. So a newcomer is told who is paused. Today it is not, and shows them as connected, with no
+attacker (`noResend` in the model).
 
 #### What happens when
 
@@ -127,6 +149,8 @@ attacker (question 2).
 | The host restarts, same key and room | a new run. Each member is `Readmitted`, and drops what the old run said. With another key or room it is refused, as now (#4427) |
 | An election moves the host | another key, so another room object with nothing carried over. A device elected again starts a new run |
 | A seat is taken over under a new peer id | a new admission, and a superseded notice about the old one, to the others and to the old process |
+| It was replaced, never heard, and says `Hello` again | a signed superseded refusal about its own admission: its room ends |
+| A member leaves, its `Goodbye` is kept back, and it returns to its held seat | the old `Goodbye` names the earlier `Hello`, and is dropped |
 | A statement can't be signed | it is not sent, and logged, as for an entry today. The next `Welcome`'s list repairs it |
 
 #### Cost
@@ -136,6 +160,9 @@ attacker (question 2).
 | A join: challenge, pass, entry, `Welcome` | 4 | 4 |
 | A restored seat: challenge, pass, `Welcome` | 3 | 3 |
 | A pause, an unpause, a departure | 0 | 1, whatever the room's size |
+| A superseded refusal | 0 | 0 the first time, as the takeover's notice serves; 1 more each time that seat has passed on to another peer id since |
+
+A member signs once when it leaves, and the host checks it once.
 
 So a room that fills to N costs the host 4N signatures, as now, and nothing is signed per recipient. The list
 adds 12 bytes per member to one frame. A joiner checks N − 1 entries, as now, and at most as many notices.
@@ -159,13 +186,14 @@ would bring back a ghost or strip `actingFor` (`READS_OLD_ENTRY` in the model).
 
 One wire change, so slices 1 and 2 add types nothing sends, and slice 3 moves the wire in one PR.
 
-1. **The layouts**, in `:kuilt-identity`: entry v2, `HostMemberNotice`, `HostWelcome` v3. Tests: golden
+1. **The layouts**, in `:kuilt-identity`: entry v2, `HostMemberNotice`, `HostWelcome` v3,
+   `MemberGoodbye`. They stand beside the versions protocol 19 sends, which slice 3 removes. Tests: golden
    bytes, each field changed on its own, another tag or version refused, an unsorted list refused.
 2. **The judge**, a class in `:kuilt-session` with no coroutines, holding rules 1 to 6. Tests: one per
    `VIOLATED` row of the model's `expected.txt`, by name, and a random walk against a plain reference.
-3. **The wire.** The host numbers, signs and lists; the member asks the judge. `ProtocolVersion` 20. The
-   old frames, the intro, `membership` and `provisionalEntries` go. Tests: each bold cell of the inventory
-   as a forged or replayed frame at a real room; `WelcomeSignedFieldsTest` with `answers` and `actingFor`
+3. **The wire.** The host numbers, signs and lists; the member asks the judge, and signs its
+   `Goodbye`. `ProtocolVersion` 20. The old frames, the intro, `membership` and `provisionalEntries` go.
+   Tests: each bold cell of the inventory as a forged or replayed frame at a real room; `WelcomeSignedFieldsTest` with `answers` and `actingFor`
    on the signed side; a pause storm, measured on a phone; `:examples:test`.
 4. **`actingFor` on every member's roster**, and the docs: the personas spec and `identity-security.md`.
 
@@ -180,31 +208,17 @@ Slice 3 is the large one. It can't be halved without a second wire change.
   remember every departure for the life of the room. (#4469)
 - **A time in each statement.** It needs clocks that agree, and a window in which a replay works. (#4469)
 - **The entry signed again for each joiner.** N signatures a join, for what one list says. (#4469)
+- **A newcomer protected by what it has seen leave, and no more.** It has seen nothing, and one replay
+  gives it a ghost (`ruling2`, `NoGhost` in the model). So the signed `Welcome` lists who is present.
+  (Ruled 2026-12-25, #4469)
+- **A newcomer left to show a paused member as connected.** The burst repeats each member's last notice.
+  (Ruled 2026-12-25, #4469)
+- **Every refusal signed.** A stranger's `Hello` could ask for signatures, and whoever is on the path can
+  end a join by dropping frames. Nor none: a forged superseded refusal ends a room for good. Only that one
+  is signed. (Ruled 2026-12-25, #4469)
+- **A member's `Goodbye` signed later, in a wire change of its own.** It goes in this one. (Ruled
+  2026-12-25, #4469)
 
 ## Open
 
-Each of these is Iain's. The design above assumes the recommendation in 1 and 2.
-
-1. **What protects a newcomer? The ruling does not.** "Refuse an entry for an admission it has seen leave"
-   can't help a member that saw nothing: the model finds the ghost in one replay (`ruling2`, `NoGhost`).
-   - **(a) The signed `Welcome` lists who is live.** No extra signature or round trip, 12 bytes a member.
-     **Recommended.** It also replaces the unsigned intro as the thing that ends a burst.
-   - (b) Accept it. A replay works only during a join, but a ghost on a star stays until the next `Hello`.
-     The intro then needs a signature of its own, and members must remember departures.
-   - (c) The host signs each entry again for each joiner: N signatures a join.
-2. **Should a newcomer be told who is paused?** Today it is not, and shows them as connected. Sending each
-   member's last notice in the burst fixes it with no new signature. **Recommended**, in slice 3. The
-   alternative is to leave today's behaviour and file it.
-3. **`Reject` is unsigned, and is not on the ruled list.** Whoever forges one ends a join or a reconnect,
-   and a superseded one ends the room for good, which is what a forged `Farewell` does.
-   - **(a) Sign the superseded refusal only**, as the notice about the old admission, with the `Hello`'s
-     nonce beside it. A member that holds an admission needs it; a new process that holds none, and has no
-     proven host yet, treats it as an ordinary refusal of this join. **Recommended.**
-   - (b) Sign every refusal after the first `Welcome`. More signatures, and a stranger's `Hello` can ask for
-     them. Someone on the path can end a reconnect anyway, by dropping frames.
-   - (c) Leave it, and say so.
-4. **A member's `Goodbye` to its host is unsigned too.** Forge one, and the host drops the member and signs
-   a true-looking `Farewell`. So the host's signature is only as good as what the host was told.
-   - **(a) Sign it in this same wire change**, by the member's key, over the room, host key, run and
-     admission. One signature a departure. **Recommended**: it is small here, and a wire change later.
-   - (b) A separate issue and version.
+Nothing.

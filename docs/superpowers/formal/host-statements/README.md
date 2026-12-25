@@ -72,5 +72,7 @@ runs it. A `VIOLATED` run leaves its trace in the log under `OUT`.
 - **A pause's deadline.** A refined deadline is one more numbered notice, so it is ordered as any other.
 - **Clocks, budgets and a signer that fails.** A statement the host could not sign is one never sent.
 - **The overflow of the held statements,** which costs a new Hello ([the design](../../../architecture/host-statements.md#future)).
-- **What the member itself says to the host.** A forged `Goodbye` makes the host sign a `Farewell` it
-  believes. The model's host says only true things.
+- **What the member itself says to the host.** The model's host says only true things. A forged or late
+  `Goodbye` would make it say a false one, and `host-statements.pv` covers both (N7).
+- **That a member was replaced,** in a notice or a refusal. A replaced admission never comes back, so that
+  is true for good, and only whom it is about matters (N2, N6).

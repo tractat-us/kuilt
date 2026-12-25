@@ -17,6 +17,11 @@
                  a burst that answers its Hello. Lane and burst interleave. A dropped link loses what
                  was on both. This network checks that the rules refuse nothing an honest host says.
 
+   LEFT OUT, since order cannot change them: that a member was replaced, and a member's own Goodbye.
+   An admission that was replaced never comes back, so the host's word for it is true for good, and
+   ProVerif's N2 and N6 bind it to that admission. A Goodbye can be out of date, when the member is
+   given the same seat again; it names the exchange it was said after, and N7 is that.
+
    Each fix is a switch, so a run without it shows what it is for. *)
 EXTENDS Naturals, Sequences, FiniteSets, TLC
 
