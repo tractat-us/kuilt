@@ -389,9 +389,9 @@ class PersonaHostTest {
         val elsewhere = verdict(answers = other, signed = signedOver(other))
         val honest = verdict(answers = nonce, signed = signedOver(nonce))
         assertAll(
-            { assertEquals("it answers another Hello than it signs", (swapped as? KeyAdmission.WelcomeVerdict.Refused)?.reason, "a swapped answer is refused") },
-            { assertEquals("it answers another Hello", (elsewhere as? KeyAdmission.WelcomeVerdict.Refused)?.reason, "and one signed over another Hello") },
-            { assertIs<KeyAdmission.WelcomeVerdict.Accepted>(honest, "control: the exchange as it was") },
+            { assertEquals("it answers another Hello than it signs", (swapped as? StatementCheck.Refused)?.reason, "a swapped answer is refused") },
+            { assertEquals("it answers another Hello", (elsewhere as? StatementCheck.Refused)?.reason, "and one signed over another Hello") },
+            { assertIs<StatementCheck.Passed>(honest, "control: the exchange as it was") },
         )
     }
 
@@ -416,8 +416,8 @@ class PersonaHostTest {
         val forged = KeyAdmission.checkWelcome(welcome(tampered), challenge, joiner, null, store.keyScheme)
         val honest = KeyAdmission.checkWelcome(welcome(sound), challenge, joiner, null, store.keyScheme)
         assertAll(
-            { assertEquals("the challenge key did not sign it", assertIs<KeyAdmission.WelcomeVerdict.Refused>(forged).reason, "the forgery is refused for its signature") },
-            { assertTrue(assertIs<KeyAdmission.WelcomeVerdict.Refused>(honest).reason.contains("bytes"), "control: under a sound signature the same statements are refused for their size") },
+            { assertEquals("the challenge key did not sign it", assertIs<StatementCheck.Refused>(forged).reason, "the forgery is refused for its signature") },
+            { assertTrue(assertIs<StatementCheck.Refused>(honest).reason.contains("bytes"), "control: under a sound signature the same statements are refused for their size") },
         )
     }
 

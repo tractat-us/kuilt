@@ -22,6 +22,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
+import us.tractat.kuilt.identity.HostMemberNotice.News
 
 /**
  * A new member's roster `Welcome` reaches every bystander ahead of anything the host decides about
@@ -58,8 +59,8 @@ class RosterWelcomeOrderTest {
         host.admit(bob, bobKey, nonce = 2)
         val admittedWhileParked = host.member(bob) != null
 
-        host.say(bob, AdmitMessage.Goodbye)
-        val farewellWhileParked = host.sentTo(carol).farewellsFor(bob).size
+        host.sayGoodbye(bob)
+        val farewellWhileParked = host.sentTo(carol).departuresOf(bob).size
         park.release()
         testScheduler.runCurrent()
 
@@ -91,7 +92,7 @@ class RosterWelcomeOrderTest {
         host.admit(bob, bobKey, nonce = 2)
 
         host.advanceKeeping(alive = setOf(carol), PARTITION_DETECTED)
-        val pausedWhileParked = host.sentTo(carol).count { it is AdmitMessage.Paused && it.peerId == bob.value }
+        val pausedWhileParked = host.sentTo(carol).count { it.saysAway(bob) }
         park.release()
         testScheduler.runCurrent()
 
@@ -128,8 +129,8 @@ class RosterWelcomeOrderTest {
         host.admit(bobAgain, bobKey, nonce = 3)
         val supersededWhileParked = host.member(bob) == null && host.member(bobAgain) != null
 
-        host.say(bobAgain, AdmitMessage.Goodbye)
-        val farewellWhileParked = host.sentTo(carol).drop(toCarol).farewellsFor(bobAgain).size
+        host.sayGoodbye(bobAgain)
+        val farewellWhileParked = host.sentTo(carol).drop(toCarol).departuresOf(bobAgain).size
         park.release()
         testScheduler.runCurrent()
 
@@ -141,11 +142,8 @@ class RosterWelcomeOrderTest {
             { assertEquals(null, host.member(bobAgain), "rig: the host no longer holds bob-2") },
             {
                 assertEquals(
-                    listOf(
-                        AdmitMessage.Farewell(bob.value, supersededBy = bobAgain.value) as AdmitMessage,
-                        AdmitMessage.Farewell(bobAgain.value),
-                    ),
-                    heard.filterIsInstance<AdmitMessage.Farewell>(),
+                    listOf(bob.value to News.Superseded(bobAgain.value), bobAgain.value to News.Left),
+                    heard.mapNotNull { it.said() }.map { it.peerId to it.news },
                     "rig: carol was sent both Farewells: $heard",
                 )
             },
@@ -189,7 +187,7 @@ class RosterWelcomeOrderTest {
         suspend fun maybePark(peer: PeerId, payload: ByteArray) {
             if (peer != target || fired > 0) return
             val welcome = AdmitMessage.decode(payload) as? AdmitMessage.Welcome ?: return
-            if (welcome.assignedPeerId != peer.value || welcome.membership == null) return
+            if (welcome.assignedPeerId != peer.value || welcome.seat == null) return
             fired++
             gate.await()
         }

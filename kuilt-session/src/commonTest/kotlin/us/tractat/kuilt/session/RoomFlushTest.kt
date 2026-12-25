@@ -61,8 +61,8 @@ class RoomFlushTest {
 
     private fun RelayStar.farewellsTo(member: StarMember): List<String> = wireFramesTo(member.id)
         .mapNotNull { AdmitMessage.decode(it) }
-        .filterIsInstance<AdmitMessage.Farewell>()
-        .map { it.peerId }
+        .filter { it.saysGone() }
+        .mapNotNull { it.said()?.peerId }
 
     /** An announcement queued before the flush goes before the flush returns. */
     @Test

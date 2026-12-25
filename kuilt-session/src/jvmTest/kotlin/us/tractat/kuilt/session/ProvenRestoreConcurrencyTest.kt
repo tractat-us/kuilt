@@ -69,6 +69,7 @@ import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 import kotlin.random.Random
 import kotlin.time.Instant
+import us.tractat.kuilt.identity.HostMemberNotice.News
 
 /**
  * The races a proven resume (#3212) runs on real threads, where a single-threaded test cannot put
@@ -147,7 +148,7 @@ class ProvenRestoreConcurrencyTest {
 
                         val released = rig.controller.recovered.get() > recoveredBefore
                         val toCarol = rig.framesToCarolNaming(bob)
-                        val farewells = toCarol.count { it is AdmitMessage.Farewell }
+                        val farewells = toCarol.count { it.saysGone() }
                         when {
                             !released -> expiryFirst++
                             farewells >= 2 -> expiryBetweenProofSections++
@@ -448,7 +449,7 @@ class ProvenRestoreConcurrencyTest {
                             rig.edgesOf(old) == listOf("Left") && rig.edgesOf(new) == listOf("Joined")
                         val rosterGood = rig.room.isAdmitted(new) && !rig.room.isAdmitted(old)
                         val watched = rig.room.hasDetector(new)
-                        val carolGood = rig.framesToCarolNaming(old).lastOrNull() is AdmitMessage.Farewell &&
+                        val carolGood = rig.framesToCarolNaming(old).lastOrNull()?.saysGone() == true &&
                             rig.framesToCarolNaming(new).lastOrNull() is AdmitMessage.Welcome
                         if (!edgesGood) wrongEdges++
                         if (!rosterGood) wrongRoster++
@@ -535,9 +536,9 @@ class ProvenRestoreConcurrencyTest {
                         val oldLeft = rig.events.value.filterIsInstance<MembershipEvent.Left>().filter { it.peerId == old }
                         val newEdges = rig.edgesOf(new)
                         val toCarol = rig.sent.value.filter { (to, m) -> to == carol && (m.names(old) || m.names(new)) }.map { it.second }
-                        val farewellAt = toCarol.indexOfFirst { it is AdmitMessage.Farewell && it.peerId == old.value }
+                        val farewellAt = toCarol.indexOfFirst { it.saysGone(old) }
                         val welcomeAt = toCarol.indexOfFirst { it is AdmitMessage.Welcome && it.assignedPeerId == new.value }
-                        val unpausedAt = toCarol.indexOfFirst { it is AdmitMessage.Unpaused && it.peerId == old.value }
+                        val unpausedAt = toCarol.indexOfFirst { it.saysBack(old) }
                         val kept = oldEdges == listOf("Recovered") && newEdges == listOf("Joined")
                         val moved = oldEdges == listOf("Left") && newEdges == listOf("Joined") &&
                             oldLeft.single().reason == LeaveReason.Superseded(by = new)
@@ -550,7 +551,7 @@ class ProvenRestoreConcurrencyTest {
                         val carolGood = when {
                             kept -> farewellAt < 0 && unpausedAt >= 0 && welcomeAt >= 0
                             moved -> farewellAt >= 0 && welcomeAt > farewellAt &&
-                                (toCarol[farewellAt] as AdmitMessage.Farewell).supersededBy == new.value &&
+                                toCarol[farewellAt].saysGone(by = new) &&
                                 unpausedAt < 0
                             else -> false
                         }
@@ -669,9 +670,9 @@ class ProvenRestoreConcurrencyTest {
                         val rosterGood = !rig.room.isAdmitted(old) && rig.room.isAdmitted(low) && rig.room.isAdmitted(high) &&
                             rig.room.hasDetector(low) && rig.room.hasDetector(high)
                         val stray = rig.events.value.any { it is MembershipEvent.Resumed || it is MembershipEvent.Recovered } ||
-                            rig.sent.value.any { (_, m) -> m is AdmitMessage.Unpaused }
+                            rig.sent.value.any { (_, m) -> m.saysBack() }
                         val lastAboutOld = rig.framesToCarolNaming(old).lastOrNull()
-                        val carolGood = lastAboutOld is AdmitMessage.Farewell && lastAboutOld.supersededBy == winner?.value &&
+                        val carolGood = winner != null && lastAboutOld?.saysGone(by = winner) == true &&
                             rig.framesToCarolNaming(low).lastOrNull() is AdmitMessage.Welcome &&
                             rig.framesToCarolNaming(high).lastOrNull() is AdmitMessage.Welcome
                         when (winner) {
@@ -1196,7 +1197,6 @@ class ProvenRestoreConcurrencyTest {
             roomId = "room-1",
             returnKind = returnKind,
             answers = hello.joinerNonce,
-            membership = "membership-1",
         ).signedBy(TEST_DEVICE_B, "room-1", ByteArray(Challenge.NONCE_SIZE) { 7 })
 
         /** The host challenges the joiner's broadcast Hello and admits it. */
@@ -1303,12 +1303,8 @@ class ProvenRestoreConcurrencyTest {
          * `Farewell` (Decided 19) and every superseded `Reject` of its Hellos (Decided 32).
          */
         fun toldSupersededTo(peer: PeerId, by: PeerId? = null): Int = sent.value.count { (to, m) ->
-            val successor = when (m) {
-                is AdmitMessage.Farewell -> m.supersededBy.takeIf { m.peerId == peer.value }
-                is AdmitMessage.Reject -> m.supersededBy
-                else -> null
-            }
-            to == peer && successor != null && (by == null || successor == by.value)
+            val successor = m.takenBy() ?: m.said()?.takeIf { it.peerId == peer.value }?.let { it.news as? News.Superseded }?.let { PeerId(it.by) }
+            to == peer && successor != null && (by == null || successor == by)
         }
 
         fun supersededRejectsTo(peer: PeerId): Int =
@@ -1502,7 +1498,7 @@ class ProvenRestoreConcurrencyTest {
             pendingExpiry = null
             controller.flow.emit(JoinerReconnectEvent.Resumed(sentinel, 0))
             controller.flow.emit(JoinerReconnectEvent.WindowExpired(sentinel, 0, 0))
-            sent.first { frames -> frames.any { (to, m) -> to == carol && m is AdmitMessage.Farewell && m.peerId == sentinel.value } }
+            sent.first { frames -> frames.any { (to, m) -> to == carol && m.saysGone(sentinel) } }
         }
 
         fun framesToCarolNaming(peer: PeerId): List<AdmitMessage> =

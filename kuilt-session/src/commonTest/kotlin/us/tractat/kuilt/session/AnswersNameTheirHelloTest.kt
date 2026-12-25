@@ -56,12 +56,12 @@ class AnswersNameTheirHelloTest {
         assertAll(
             { assertTrue(nonce(1).contentEquals(toBob.answers), "Bob's Welcome names his Hello") },
             { assertTrue(nonce(2).contentEquals(toCarol.answers), "Carol's Welcome names hers") },
-            { assertNotNull(toBob.membership, "Bob's Welcome names his membership") },
-            { assertNotEquals(toBob.membership, toCarol.membership, "two admissions, two memberships") },
+            { assertNotNull(toBob.seat, "Bob's Welcome names his membership") },
+            { assertNotEquals(toBob.seat, toCarol.seat, "two admissions, two memberships") },
             { assertNull(carolAsBobHeardIt.answers, "the roster copy names no Hello") },
-            { assertNull(carolAsBobHeardIt.membership, "the roster copy names no membership") },
+            { assertNull(carolAsBobHeardIt.seat, "the roster copy names no membership") },
             { assertTrue(nonce(2).contentEquals(bobInCarolsBurst.answers), "Carol's burst names her Hello on its Welcome for Bob") },
-            { assertNull(bobInCarolsBurst.membership, "and names no membership there") },
+            { assertNull(bobInCarolsBurst.seat, "and names no membership there") },
         )
         host.room.leave()
     }
@@ -79,7 +79,7 @@ class AnswersNameTheirHelloTest {
         host.admit(carol, carolKey, nonce = 13)
         val room = host.room as SeamRoom
         val whileBothAdmitted = room.heldMembershipCount()
-        host.say(bob, AdmitMessage.Goodbye)
+        host.sayGoodbye(bob)
         val afterGoodbye = room.heldMembershipCount()
         val bobAfterGoodbye = host.member(bob)
         host.room.leave()
@@ -159,7 +159,7 @@ class AnswersNameTheirHelloTest {
         val host = rawHost(joiners = setOf(bob, bobAgain, carol))
         host.admit(bob, bobKey, nonce = 9)
         host.admit(carol, carolKey, nonce = 10)
-        val held = host.sentTo(bob).welcomesFor(bob).single().membership
+        val held = host.sentTo(bob).welcomesFor(bob).single().seat
         host.partition(bob, alive = setOf(carol))
 
         host.admit(bobAgain, bobKey, nonce = 11)
@@ -169,8 +169,8 @@ class AnswersNameTheirHelloTest {
             { assertNull(host.member(bob), "rig: the old seat was taken over") },
             { assertEquals(bobKey.id, host.member(bobAgain)?.key, "rig: by the same key under the new id") },
             { assertTrue(nonce(11).contentEquals(taken.answers), "the Welcome names the new id's Hello") },
-            { assertNotNull(taken.membership) },
-            { assertNotEquals(held, taken.membership, "a takeover is a new membership") },
+            { assertNotNull(taken.seat) },
+            { assertNotEquals(held, taken.seat, "a takeover is a new membership") },
         )
         host.room.leave()
     }

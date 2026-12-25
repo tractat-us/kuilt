@@ -213,10 +213,10 @@ class PersonaCacheRoomTest {
 
         host.knock(erin, f.laptop, f.phone.id, laptopShows, nonce = 1)
         val pass = host.passesTo(erin).last()
-        host.say(erin, AdmitMessage.Goodbye)
+        host.sayGoodbye(erin)
         host.knock(back, f.laptop, f.phone.id, laptopShows, nonce = 2, grants = listOf(pass))
         val backBefore = host.member(back)?.persona
-        host.say(back, AdmitMessage.Goodbye)
+        host.sayGoodbye(back)
         f.revokeLaptop()
         host.knock(bob, f.phone.key, f.phone.id, f.proof(f.phone.key), nonce = 3)
         host.knock(dave, f.laptop, f.phone.id, laptopShows, nonce = 4, grants = listOf(pass))
@@ -274,7 +274,7 @@ class PersonaCacheRoomTest {
             { assertEquals(Liveness.Connected, host.member(erin)?.liveness, "the seat is restored") },
             { assertEquals(f.phone.id, host.member(erin)?.persona, "as the persona") },
             { assertEquals(emptyList(), seen.filter { it is MembershipEvent.Left || it is MembershipEvent.Joined }, "never released, nor readmitted: $seen") },
-            { assertEquals(emptyList(), host.sentTo(carol).drop(toCarol).farewellsFor(erin), "and the bystander hears no farewell") },
+            { assertEquals(emptyList(), host.sentTo(carol).drop(toCarol).departuresOf(erin), "and the bystander hears no farewell") },
         )
         host.room.leave()
     }

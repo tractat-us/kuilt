@@ -663,7 +663,6 @@ class ResumeAckAfterHostLostTest {
         roomId = ROOM,
         returnKind = returnKind,
         answers = latestNonce(seam),
-        membership = MEMBERSHIP,
     ).signedBy(TEST_DEVICE_B, ROOM, ByteArray(Challenge.NONCE_SIZE) { 7 })
 
     private companion object {

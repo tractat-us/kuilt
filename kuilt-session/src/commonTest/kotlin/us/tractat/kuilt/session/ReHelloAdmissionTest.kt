@@ -115,7 +115,7 @@ class ReHelloAdmissionTest {
         h.say(bob1, h.hello("bob-1", fakeDidKey(2), nonce = 4))
 
         assertAll(
-            { assertEquals(listOf<AdmitMessage>(AdmitMessage.Reject.superseded(bob2.value, nonce(3))), answer, "the superseded process is told, not challenged") },
+            { assertEquals(listOf<PeerId?>(bob2), answer.map { it.takenBy() }, "the superseded process is told, not challenged") },
             { assertEquals(challengesToBob1 + 1, h.challengesTo(bob1).size, "another device under that id is challenged as usual") },
             { assertEquals(listOf(bob2), h.room.roster.value.map { it.id }, "one membership, bob-2's") },
         )
@@ -146,7 +146,7 @@ class ReHelloAdmissionTest {
         h.say(bob1, h.proof(early, bobDevice, bob1))
 
         assertAll(
-            { assertEquals(listOf<AdmitMessage>(AdmitMessage.Reject.superseded(bob2.value, nonce(3))), h.sentTo(bob1).drop(sentToBob1)) },
+            { assertEquals(listOf<PeerId?>(bob2), h.sentTo(bob1).drop(sentToBob1).map { it.takenBy() }) },
             { assertEquals(listOf(bob2), h.room.roster.value.map { it.id }, "the superseded process is not seated") },
             { assertTrue(h.events.since(mark).none { it is MembershipEvent.Joined && it.member.id == bob1 }) },
         )
@@ -166,7 +166,7 @@ class ReHelloAdmissionTest {
         h.partition(bob1, alive = emptySet())
         h.admit(bob2, bobDevice, nonce = 2)
         assertEquals(listOf(bob2), h.room.roster.value.map { it.id }, "rig: bob-2 took bob-1's seat over")
-        h.say(bob2, AdmitMessage.Goodbye)
+        h.sayGoodbye(bob2)
         assertEquals(emptyList(), h.room.roster.value.map { it.id }, "rig: bob-2 left")
         val challengesToBob1 = h.challengesTo(bob1).size
         val sentToBob1 = h.sentTo(bob1).size
@@ -177,7 +177,7 @@ class ReHelloAdmissionTest {
             { assertEquals(challengesToBob1 + 1, h.challengesTo(bob1).size, "bob-1 is challenged") },
             {
                 assertTrue(
-                    h.sentTo(bob1).drop(sentToBob1).none { it is AdmitMessage.Farewell || it is AdmitMessage.Reject },
+                    h.sentTo(bob1).drop(sentToBob1).none { it.saysGone() || it is AdmitMessage.Reject },
                     "bob-1 is not told it was superseded by an id that has gone: ${h.sentTo(bob1).drop(sentToBob1)}",
                 )
             },
@@ -198,14 +198,14 @@ class ReHelloAdmissionTest {
         val early = h.challengesTo(bob1).last()
         h.admit(bob2, bobDevice, nonce = 2)
         assertEquals(listOf(bob2), h.room.roster.value.map { it.id }, "rig: bob-2 took bob-1's seat over while bob-1's challenge was open")
-        h.say(bob2, AdmitMessage.Goodbye)
+        h.sayGoodbye(bob2)
         assertEquals(emptyList(), h.room.roster.value.map { it.id }, "rig: bob-2 left")
         val sentToBob1 = h.sentTo(bob1).size
 
         h.say(bob1, h.proof(early, bobDevice, bob1))
 
         assertAll(
-            { assertTrue(h.sentTo(bob1).drop(sentToBob1).none { it is AdmitMessage.Farewell || it is AdmitMessage.Reject }, "bob-1 is not told: ${h.sentTo(bob1).drop(sentToBob1)}") },
+            { assertTrue(h.sentTo(bob1).drop(sentToBob1).none { it.saysGone() || it is AdmitMessage.Reject }, "bob-1 is not told: ${h.sentTo(bob1).drop(sentToBob1)}") },
             { assertEquals(listOf(bob1), h.room.roster.value.map { it.id }, "bob-1 is seated") },
         )
         h.room.leave()

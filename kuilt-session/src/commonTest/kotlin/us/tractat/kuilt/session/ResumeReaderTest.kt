@@ -182,7 +182,7 @@ class ResumeReaderTest {
         rig.fromHost(
             AdmitMessage.encode(
                 AdmitMessage.Welcome(
-                    JOINER.value, "Joiner", "s", fakeDidKey(1), roomId = ROOM, answers = hello.joinerNonce, membership = "membership-1",
+                    JOINER.value, "Joiner", "s", fakeDidKey(1), roomId = ROOM, answers = hello.joinerNonce,
                 ).signedBy(fakeDeviceKey(0), ROOM, nonce),
             ),
         )

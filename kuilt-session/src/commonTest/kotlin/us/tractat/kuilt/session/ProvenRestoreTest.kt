@@ -35,6 +35,7 @@ import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.hours
+import us.tractat.kuilt.identity.HostMemberNotice.News
 
 /**
  * A joiner that proves the key a held seat was admitted under gets that seat back (#3159, Task 1.5).
@@ -101,8 +102,8 @@ class ProvenRestoreTest {
             { assertEquals(1, burst.welcomesFor(KEY_SEAT_HOST).size, "and the host's own intro") },
             {
                 assertEquals(
-                    listOf<AdmitMessage>(AdmitMessage.Unpaused(bob.value)),
-                    toCarolSince,
+                    listOf<Pair<String?, News?>>(bob.value to News.Unpaused),
+                    toCarolSince.map { it.said()?.peerId to it.said()?.news },
                     "a bystander hears only the Unpaused that ends the hold (Amendment A § 1.5), never a Welcome or Farewell",
                 )
             },
@@ -184,7 +185,7 @@ class ProvenRestoreTest {
         host.admit(bob, bobKey, nonce = 1)
         host.admit(carol, carolKey, nonce = 2)
         assertEquals(Liveness.Connected, host.member(bob)?.liveness, "rig: Bob's seat is connected when he says Hello again")
-        val admittedAs = host.sentTo(bob).welcomesFor(bob).single().membership
+        val admittedAs = host.sentTo(bob).welcomesFor(bob).single().seat
 
         val mark = host.events.mark()
         val toBob = host.sentTo(bob).size
@@ -198,7 +199,7 @@ class ProvenRestoreTest {
             { assertEquals(emptyList(), edges, "a connected seat's restore is silent: ${edges.render()}") },
             { assertEquals(listOf(ReturnKind.Restored), restored.map { it.returnKind }) },
             { assertNotNull(admittedAs, "rig: the admission named a membership") },
-            { assertEquals(listOf(admittedAs), restored.map { it.membership }, "the restore names the same membership") },
+            { assertEquals(listOf(admittedAs), restored.map { it.seat }, "the restore names the same membership") },
             { assertTrue(host.sentTo(carol).drop(toCarol).none { it.names(bob) }, "nothing at all reaches a bystander") },
             { assertEquals(bobKey.id, host.member(bob)?.key) },
             { assertEquals(2, host.room.roster.value.size, "still one seat for Bob") },
@@ -321,13 +322,13 @@ class ProvenRestoreTest {
 
         val mark = host.events.mark()
         host.admit(bob, bobKey, nonce = 3)
-        host.say(bob, AdmitMessage.Goodbye)
+        host.sayGoodbye(bob)
         assertEquals(null, host.member(bob), "rig: Bob's Goodbye ended his membership")
         host.admit(bob, bobKey, nonce = 4)
         host.admit(bob, bobKey, nonce = 5)
 
         val edges = host.events.edgesSince(mark).map { it.describe() }
-        val memberships = host.sentTo(bob).welcomesFor(bob).map { it.membership }
+        val memberships = host.sentTo(bob).welcomesFor(bob).map { it.seat }
         assertAll(
             { assertEquals(listOf("Left(bob, ${LeaveReason.Normal})", "Joined(bob)"), edges, "no Resumed for a connected seat") },
             { assertEquals(4, memberships.size, "rig: four Welcomes to Bob: $memberships") },
@@ -440,7 +441,7 @@ class ProvenRestoreTest {
             { assertEquals(bobReinstalled.id, (edges.getOrNull(joinedAt) as? MembershipEvent.Joined)?.member?.key) },
             { assertTrue(edges.none { it is MembershipEvent.Resumed }) },
             {
-                val farewell = aboutBob.indexOfFirst { it is AdmitMessage.Farewell }
+                val farewell = aboutBob.indexOfFirst { it.saysGone() }
                 val welcome = aboutBob.indexOfFirst { it is AdmitMessage.Welcome }
                 assertTrue(farewell >= 0 && welcome > farewell, "a bystander hears Farewell(bob) before Welcome(bob): $aboutBob")
             },
@@ -652,8 +653,8 @@ class ProvenRestoreTest {
             { assertEquals(Liveness.Connected, host.member(bob)?.liveness) },
             {
                 assertEquals(
-                    listOf<AdmitMessage>(AdmitMessage.Unpaused(bob.value)),
-                    host.sentTo(carol).drop(toCarol).filter { it.names(bob) },
+                    listOf<Pair<String?, News?>>(bob.value to News.Unpaused),
+                    host.sentTo(carol).drop(toCarol).filter { it.names(bob) }.map { it.said()?.peerId to it.said()?.news },
                     "a bystander hears the hold end, and nothing else",
                 )
             },
@@ -713,7 +714,7 @@ class ProvenRestoreTest {
         assertEquals(listOf(bob), host.hold.calls.map { it.peerId }, "rig: the host is mid-ask")
         assertTrue(host.hold.verdicts.isEmpty(), "rig: and the controller has not answered")
 
-        host.say(bob, AdmitMessage.Goodbye)
+        host.sayGoodbye(bob)
         val mark = host.events.mark()
         gate.complete(Unit)
         testScheduler.runCurrent()
@@ -808,7 +809,7 @@ class ProvenRestoreTest {
             { assertEquals(listOf(ReturnKind.Restored), host.sentTo(bob).drop(toBob).welcomesFor(bob).map { it.returnKind }) },
             {
                 assertTrue(
-                    host.sentTo(carol).drop(toCarol).none { it is AdmitMessage.Farewell || it is AdmitMessage.Welcome },
+                    host.sentTo(carol).drop(toCarol).none { it.saysGone() || it is AdmitMessage.Welcome },
                     "a bystander is told of no departure and no arrival",
                 )
             },

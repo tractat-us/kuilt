@@ -125,7 +125,7 @@ class GrantIssueTest {
 
         host.admit(bob, bobKey, nonce = 1)
 
-        val direct = host.sentTo(bob).filterIsInstance<AdmitMessage.Welcome>().single { it.membership != null }
+        val direct = host.sentTo(bob).filterIsInstance<AdmitMessage.Welcome>().single { it.seat != null }
         val pass = assertNotNull(direct.grant?.let(Grant::decode), "the direct Welcome carries a pass")
         val trust = trust()
         val validNow = trust.verify(pass, bobKey.id, KEY_SEAT_ROOM.value, now())
@@ -139,7 +139,7 @@ class GrantIssueTest {
             { assertEquals<GrantVerdict>(GrantVerdict.Valid, validNow) },
             { assertEquals<GrantVerdict>(GrantVerdict.Expired, atItsEnd) },
             {
-                val bystanderCopies = host.sentToAnyone().filterIsInstance<AdmitMessage.Welcome>().filter { it.membership == null }
+                val bystanderCopies = host.sentToAnyone().filterIsInstance<AdmitMessage.Welcome>().filter { it.seat == null }
                 assertTrue(bystanderCopies.none { it.grant != null }, "no other Welcome carries a pass")
             },
         )
@@ -328,7 +328,7 @@ class GrantIssueTest {
 
         override suspend fun sendTo(peer: PeerId, payload: ByteArray) {
             val message = AdmitMessage.decode(payload)
-            if (message is AdmitMessage.Welcome && message.membership != null) {
+            if (message is AdmitMessage.Welcome && message.seat != null) {
                 slowed++
                 delay(sending)
             }
@@ -424,7 +424,7 @@ class GrantIssueTest {
         val store = FailsFirstPass(fakeKeyStore(HOST_DEVICE))
         val host = rawHost(joiners = setOf(bob), store = store, admission = admitting(GrantTerms(term)))
         host.admit(bob, bobKey, nonce = 1)
-        val direct = host.sentTo(bob).filterIsInstance<AdmitMessage.Welcome>().single { it.membership != null }
+        val direct = host.sentTo(bob).filterIsInstance<AdmitMessage.Welcome>().single { it.seat != null }
 
         host.advanceKeeping(setOf(bob), period)
 

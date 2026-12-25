@@ -120,7 +120,7 @@ class RoomDelegationTest {
         val seen = shown.mapIndexed { i, (what, s) ->
             w.host.knock(agentPeer, w.agent, nonce = (i + 1).toByte(), shown = s)
             val member = w.host.member(agentPeer)
-            w.host.say(agentPeer, AdmitMessage.Goodbye)
+            w.host.sayGoodbye(agentPeer)
             what to (member?.persona to member?.actingFor)
         }
         assertAll(
@@ -139,7 +139,7 @@ class RoomDelegationTest {
         val short = w.delegate(notAfter = 2_000)
         w.knock(agentPeer, w.agent, nonce = 1, delegation = short)
         val before = w.host.member(agentPeer)?.actingFor
-        w.host.say(agentPeer, AdmitMessage.Goodbye)
+        w.host.sayGoodbye(agentPeer)
         testScheduler.advanceTimeBy(2.seconds)
         testScheduler.runCurrent()
         w.knock(agentPeer, w.agent, nonce = 2, delegation = short)
@@ -243,7 +243,7 @@ class RoomDelegationTest {
         val longLived = w.delegateUntilRevoked()
         suspend fun actingFor(nonce: Byte, revocations: ByteArray? = null): Any? {
             w.host.knock(agentPeer, w.agent, nonce, Shown(longLived.wire, w.person.statements(), revocations))
-            return w.host.member(agentPeer)?.actingFor.also { w.host.say(agentPeer, AdmitMessage.Goodbye) }
+            return w.host.member(agentPeer)?.actingFor.also { w.host.sayGoodbye(agentPeer) }
         }
         val unheard = actingFor(1)
         val agentsCopy = actingFor(2, w.list())
@@ -537,7 +537,7 @@ class RoomDelegationTest {
             val w = world(refusing = { it.delegation?.person == bob.id })
             w.knock(agentPeer, w.agent, nonce = 1, delegation = w.delegate())
             val pass = w.host.passesTo(agentPeer).last()
-            w.host.say(agentPeer, AdmitMessage.Goodbye)
+            w.host.sayGoodbye(agentPeer)
             assertNull(w.host.member(agentPeer), "rig: it left")
             w.asked.clear()
             val from = signedBy ?: w.person
@@ -575,7 +575,7 @@ class RoomDelegationTest {
             }
             w.asked.clear()
             val seated = (2..5).map { nonce ->
-                w.host.say(agentPeer, AdmitMessage.Goodbye)
+                w.host.sayGoodbye(agentPeer)
                 testScheduler.advanceTimeBy(40.minutes)
                 testScheduler.runCurrent()
                 w.knock(agentPeer, w.agent, nonce.toByte(), delegation, grants = listOf(w.host.passesTo(agentPeer).last()))
@@ -635,7 +635,7 @@ class RoomDelegationTest {
         suspend fun TestScope.asked(shows: suspend World.() -> Delegation?): List<PersonaId?> {
             val w = world()
             w.knock(agentPeer, w.agent, nonce = 1, delegation = w.delegate())
-            w.host.say(agentPeer, AdmitMessage.Goodbye)
+            w.host.sayGoodbye(agentPeer)
             w.asked.clear()
             w.knock(agentPeer, w.agent, nonce = 2, delegation = w.shows())
             w.host.room.leave()
@@ -657,7 +657,7 @@ class RoomDelegationTest {
             val delegation = w.delegate()
             w.knock(agentPeer, w.agent, nonce = 1, delegation = delegation)
             val pass = w.host.passesTo(agentPeer).last()
-            w.host.say(agentPeer, AdmitMessage.Goodbye)
+            w.host.sayGoodbye(agentPeer)
             w.asked.clear()
             var pins = 0
             assertIs<SeamRoom>(w.host.room).seatSettledForTest = { outcome ->

@@ -715,7 +715,7 @@ class KeyAdmissionTest {
         assertTrue(room.roster.value.isEmpty(), "an intro ahead of the host's Welcome is ignored")
         val direct = AdmitMessage.Welcome(
             assignedPeerId = bob.value, displayName = "Bob", sessionId = bob.value, key = fakeDidKey(1),
-            roomId = ROOM.value, answers = hello.joinerNonce, membership = "membership-1",
+            roomId = ROOM.value, answers = hello.joinerNonce,
         ).signedBy(hostKey, ROOM.value, ByteArray(Challenge.NONCE_SIZE) { 7 })
         say(seam, hostId, direct)
 

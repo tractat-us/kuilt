@@ -59,7 +59,7 @@ class SeamRoomMuxSubscriptionTest {
                     proofs++
                     val direct = AdmitMessage.Welcome(
                         assignedPeerId = joiner.value, displayName = "Joiner", sessionId = joiner.value,
-                        key = fakeDidKey(0), roomId = ROOM, answers = joinerNonce, membership = "membership-1",
+                        key = fakeDidKey(0), roomId = ROOM, answers = joinerNonce,
                     ).signedBy(TEST_DEVICE_B, ROOM, ByteArray(Challenge.NONCE_SIZE) { 7 })
                     buffered.deliver(host, payload.copyOfRange(0, headerSize) + AdmitMessage.encode(direct))
                     val welcome = AdmitMessage.encode(

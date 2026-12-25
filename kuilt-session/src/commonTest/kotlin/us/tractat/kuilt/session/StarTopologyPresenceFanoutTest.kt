@@ -449,7 +449,7 @@ class StarTopologyPresenceFanoutTest {
     }
 
     private fun Star.unpausedSeenByBystander(): Int =
-        bystanderWire.frames.count { it is AdmitMessage.Unpaused && it.peerId == droppedId.value }
+        bystanderWire.frames.count { it.saysBack(droppedId) }
 
     /**
      * The whole contract, stated once for every arm. The wire count is what tells a missed or doubled

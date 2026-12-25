@@ -46,6 +46,7 @@ import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
+import us.tractat.kuilt.identity.HostMemberNotice.News
 
 /**
  * Host-authoritative admit fan-outs reach the wire in the order the host raised them (#1781).
@@ -450,9 +451,9 @@ class AdmitFanOutOrderingTest {
         /** Presence frames in the order they reached the fabric, by [AdmitMessage] subclass name. */
         val presenceFrames: List<String> get() = recorded.map { it::class.simpleName ?: "?" }
 
-        /** `expiresAt` of every [AdmitMessage.Paused] that reached the fabric, in wire order. */
+        /** `expiresAt` of every notice of a pause that reached the fabric, in wire order. */
         val pausedExpiries: List<Long>
-            get() = recorded.filterIsInstance<AdmitMessage.Paused>().map { it.expiresAt }
+            get() = recorded.mapNotNull { (it.said()?.news as? News.Paused)?.untilEpochMillis }
 
         override val selfId: PeerId get() = delegate.selfId
         override val peers: StateFlow<Set<PeerId>> get() = delegate.peers
@@ -483,7 +484,7 @@ class AdmitFanOutOrderingTest {
         override suspend fun close(reason: CloseReason): Unit = delegate.close(reason)
 
         private fun AdmitMessage.isPresence(): Boolean =
-            this is AdmitMessage.Paused || this is AdmitMessage.Unpaused || this is AdmitMessage.Farewell
+            this is AdmitMessage.Notice
     }
 
     /**
@@ -572,7 +573,7 @@ class AdmitFanOutOrderingTest {
         override suspend fun close(reason: CloseReason): Unit = delegate.close(reason)
 
         private fun AdmitMessage.isPresence(): Boolean =
-            this is AdmitMessage.Paused || this is AdmitMessage.Unpaused || this is AdmitMessage.Farewell
+            this is AdmitMessage.Notice
     }
 
     /** A four-peer star: one subject to drop, one recipient that throws, one that must still be served. */

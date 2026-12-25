@@ -146,7 +146,7 @@ class StaleDetectorEventTest {
         val room = host.room as SeamRoom
         host.admit(bob, bobKey, nonce = 1)
         val old = assertNotNull(room.detectorJobForTest(bob), "rig: bob's first membership is watched")
-        host.say(bob, AdmitMessage.Goodbye)
+        host.sayGoodbye(bob)
         assertEquals(null, host.member(bob), "rig: bob's Goodbye ended his membership")
         host.admit(bob, bobKey, nonce = 2)
         val current = assertNotNull(room.detectorJobForTest(bob), "rig: bob's second membership is watched")

@@ -218,7 +218,7 @@ class PersonaHostTablesTest {
         val host = rawHost(joiners = setOf(erin, dave, carol), admission = HostAdmission(policy, RevocationList.inMemory(), fakePersonaCache()))
         host.knockAs(erin, g.laptop, g.id, g.proof(g.laptop), nonce = 1)
         val laptopSeated = host.member(erin)
-        host.say(erin, AdmitMessage.Goodbye)
+        host.sayGoodbye(erin)
         host.knockAs(dave, g.phone.key, g.id, g.proof(g.phone.key), nonce = 2)
         host.knockAs(carol, other.phone.key, other.id, other.proof(other.phone.key), nonce = 3)
         val direct = host.sentTo(dave).filterIsInstance<AdmitMessage.Welcome>().lastOrNull { it.assignedPeerId == dave.value }
@@ -277,10 +277,10 @@ class PersonaHostTablesTest {
         host.knockAs(erin, g.laptop, g.id, g.proof(g.laptop), nonce = 1)
         val pass = host.passesTo(erin).last()
         val first = host.member(erin)
-        host.say(erin, AdmitMessage.Goodbye)
+        host.sayGoodbye(erin)
         host.knockAs(before, g.laptop, g.id, g.proof(g.laptop), nonce = 2, grants = listOf(pass))
         val backBefore = host.member(before)
-        host.say(before, AdmitMessage.Goodbye)
+        host.sayGoodbye(before)
         testScheduler.advanceTimeBy(1_000)
         revocations.revoke(GrantSubject.Persona(g.id), notBefore = testScheduler.currentTime + 1)
         host.knockAs(after, g.laptop, g.id, g.proof(g.laptop), nonce = 3, grants = listOf(pass))
@@ -310,7 +310,7 @@ class PersonaHostTablesTest {
             AdmissionDecision.Admit(GrantTerms(1.hours))
         }
         val host = rawHost(joiners = setOf(erin), admission = HostAdmission(policy, revocations, fakePersonaCache()))
-        fun memberships() = host.sentTo(erin).filterIsInstance<AdmitMessage.Welcome>().filter { it.assignedPeerId == erin.value }.map { it.membership }
+        fun memberships() = host.sentTo(erin).filterIsInstance<AdmitMessage.Welcome>().filter { it.assignedPeerId == erin.value }.map { it.seat }
         host.knockAs(erin, g.laptop, g.id, g.proof(g.laptop), nonce = 1)
         val first = memberships().last()
         host.advanceKeeping(alive = setOf(erin), duration = 100.milliseconds)

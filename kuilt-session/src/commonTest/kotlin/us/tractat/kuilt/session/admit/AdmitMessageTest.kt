@@ -124,7 +124,7 @@ class AdmitMessageTest {
         val nonce = ByteArray(AdmitMessage.Hello.JOINER_NONCE_SIZE) { it.toByte() }
         val welcome = AdmitMessage.Welcome(
             "peer-1", "Bob", "s-1", DidKey.parse(KEY_A), roomId = "room-9",
-            returnKind = ReturnKind.Restored, answers = nonce, membership = "membership-1",
+            returnKind = ReturnKind.Restored, answers = nonce,
         )
         val decoded = AdmitMessage.decode(AdmitMessage.encode(welcome))
         val rosterCopy = AdmitMessage.encode(welcome.copy(returnKind = null, answers = null, membership = null)).decodeToString()
@@ -202,7 +202,7 @@ class AdmitMessageTest {
     @Test
     fun `Welcome and GrantRenewal round-trip a pass by content`() = runTest {
         val pass = byteArrayOf(9, 8, 7, 6)
-        val welcome = AdmitMessage.Welcome("peer-1", "Bob", "s-1", DidKey.parse(KEY_A), membership = "membership-1", grant = pass)
+        val welcome = AdmitMessage.Welcome("peer-1", "Bob", "s-1", DidKey.parse(KEY_A), grant = pass)
         val renewal = AdmitMessage.GrantRenewal(pass)
         val rosterCopy = AdmitMessage.encode(welcome.copy(membership = null, grant = null)).decodeToString()
         assertAll(

@@ -205,7 +205,6 @@ class ReHelloReconnectTest {
                     roomId = room.value,
                     returnKind = returnKind,
                     answers = hello.joinerNonce,
-                    membership = membership,
                 ).signedBy(signer, room.value, HOST_NONCE),
             )
         }

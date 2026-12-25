@@ -8,12 +8,18 @@ package us.tractat.kuilt.session
 import kotlinx.coroutines.flow.first
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Seam
+import us.tractat.kuilt.identity.AdmissionId
 import us.tractat.kuilt.identity.AdmissionProof
 import us.tractat.kuilt.identity.Challenge
 import us.tractat.kuilt.identity.DeviceKey
 import us.tractat.kuilt.identity.DidKey
-import us.tractat.kuilt.identity.HostRosterEntry
-import us.tractat.kuilt.identity.HostWelcome
+import us.tractat.kuilt.identity.HostMemberNotice
+import us.tractat.kuilt.identity.HostMemberNotice.News
+import us.tractat.kuilt.identity.HostRosterEntryV2
+import us.tractat.kuilt.identity.HostRun
+import us.tractat.kuilt.identity.HostWelcomeV3
+import us.tractat.kuilt.identity.LiveAdmission
+import us.tractat.kuilt.identity.MemberGoodbye
 import us.tractat.kuilt.identity.PersonaId
 import us.tractat.kuilt.identity.test.fakeDeviceKey
 import us.tractat.kuilt.identity.test.fakeDidKey
@@ -77,9 +83,8 @@ internal fun currentHello(
 
 /**
  * The challenge a hand-built host at [hostPeerId] answers [hello] with, signed by [host]: what a
- * hand-built host sends a joiner room before any `Welcome`, since since v4 (#3211) a joiner accepts a
- * `Welcome` only from a sender whose challenge it verified, and a host intro only when it names
- * [host]'s key. [joiner] is the joiner room's peer id as the host sees it.
+ * hand-built host sends a joiner room before any `Welcome`, since v4 (#3211) a joiner accepts a
+ * `Welcome` only from a sender whose challenge it verified. [joiner] is the joiner room's peer id as the host sees it.
  */
 internal suspend fun handChallenge(
     hello: AdmitMessage.Hello,
@@ -124,16 +129,32 @@ internal suspend fun signAnswer(challenge: Challenge, device: DeviceKey, hostPee
         device, null, challenge.roomId, challenge.hostKey, challenge.hostPersona, hostPeerId.value, challenge.joinerPeerId, deviceId, challenge.hostNonce,
     )
 
+/** The run of every hand-built host here. */
+internal val TEST_RUN: HostRun = HostRun(ByteArray(HostRun.SIZE) { 9 })
+
+/** Admission [number] of [TEST_RUN]. */
+internal fun handAdmission(number: Long): AdmissionId = AdmissionId(TEST_RUN, number)
+
 /**
- * This direct Welcome with the version-2 signed welcome [host] signs beside it, as a hand-built host
- * must send it: since protocol 17 a joiner answers only a version-2 challenge, and after one takes no
- * unsigned Welcome (personas Task 10.1). Signed over the exchange of the challenge [host] signed:
- * [roomId] as that challenge named it, the Hello nonce this Welcome [answers][AdmitMessage.Welcome.answers]
- * and the challenge's [hostNonce]; and over what this Welcome carries beside it, so the joiner finds
- * each field the one signed.
+ * This direct Welcome with what [host] signs beside it, as a hand-built host must send it: a joiner takes no
+ * unsigned Welcome (personas Task 10.1). Signed over the exchange of the challenge [host] signed: [roomId] as
+ * that challenge named it, the Hello nonce this Welcome [answers][AdmitMessage.Welcome.answers] and the
+ * challenge's [hostNonce]; and over what this Welcome carries beside it, so the joiner finds each field the
+ * one signed.
+ *
+ * It says the joiner is [admission] of the [admitted] so far, with [live] the others here: by default the
+ * first member of the room.
  */
-internal suspend fun AdmitMessage.Welcome.signedBy(host: DeviceKey, roomId: String, hostNonce: ByteArray): AdmitMessage.Welcome = copy(
-    hostWelcome = HostWelcome.sign(
+internal suspend fun AdmitMessage.Welcome.signedBy(
+    host: DeviceKey,
+    roomId: String,
+    hostNonce: ByteArray,
+    admission: AdmissionId = handAdmission(1),
+    admitted: Long = admission.number,
+    live: List<LiveAdmission> = emptyList(),
+    hostDisplayName: String = "hand-host",
+): AdmitMessage.Welcome = copy(
+    hostWelcome = HostWelcomeV3.sign(
         host = host,
         roomId = roomId,
         joinerKey = key,
@@ -141,21 +162,25 @@ internal suspend fun AdmitMessage.Welcome.signedBy(host: DeviceKey, roomId: Stri
         joinerPersona = null,
         joinerNonce = checkNotNull(answers) { "a direct Welcome names the Hello it answers" },
         hostNonce = hostNonce,
-        membership = membership,
+        admission = admission,
         returnKind = KeyAdmission.signedByte(returnKind),
         previousPeerId = previousPeerId,
         grant = grant,
+        admitted = admitted,
+        live = live,
+        hostDisplayName = hostDisplayName,
+        hostSessionId = "session-$hostDisplayName",
     ).wire,
 )
 
 /**
- * This `Welcome` naming another member with the roster entry [host] signs beside it, as a hand-built
- * host must send a roster copy or a burst's member `Welcome`: since protocol 18 a member takes neither
- * unsigned (#4123). Signed for [roomId], the room the challenge [host] signed named, and over every
- * field of this `Welcome` a member writes into its roster, so the member finds each one the one signed.
+ * This `Welcome` naming another member with the roster entry [host] signs beside it, as a hand-built host
+ * must send it: a member takes none unsigned (#4123). Signed for [roomId], the room the challenge [host]
+ * signed named, and over every field of this `Welcome` a member writes into its roster, so the member finds
+ * each one the one signed. The member is [admission]: by default the one after the first.
  */
-internal suspend fun AdmitMessage.Welcome.rosteredBy(host: DeviceKey, roomId: String): AdmitMessage.Welcome = copy(
-    rosterEntry = HostRosterEntry.sign(
+internal suspend fun AdmitMessage.Welcome.rosteredBy(host: DeviceKey, roomId: String, admission: Long = 2): AdmitMessage.Welcome = copy(
+    rosterEntry = HostRosterEntryV2.sign(
         host = host,
         roomId = roomId,
         peerId = assignedPeerId,
@@ -166,8 +191,49 @@ internal suspend fun AdmitMessage.Welcome.rosteredBy(host: DeviceKey, roomId: St
         deviceId = deviceId,
         returning = returnKind == ReturnKind.Returning,
         previousPeerId = previousPeerId,
+        admission = handAdmission(admission),
+        actingFor = null,
     ).wire,
 )
+
+/** What [host] says of admission [admission], seated as [peerId]: its [number]th notice, [news]. */
+internal suspend fun handNotice(host: DeviceKey, roomId: String, peerId: PeerId, news: News, admission: Long = 2, number: Int = 1): AdmitMessage.Notice =
+    AdmitMessage.Notice(HostMemberNotice.sign(host, roomId, handAdmission(admission), peerId.value, number, news).wire)
+
+/**
+ * The `Goodbye` a hand-built joiner signs with [device], to the host whose [challenge] it answered, naming
+ * [admission] if its `Welcome` has told it one.
+ */
+internal suspend fun handGoodbye(challenge: AdmitMessage.Challenge, device: DeviceKey = TEST_DEVICE_A, admission: AdmissionId? = null): AdmitMessage.Goodbye {
+    val answered = checkNotNull(Challenge.decode(challenge.statement)) { "not a challenge" }
+    return AdmitMessage.Goodbye(MemberGoodbye.sign(device, answered.roomId, answered.hostKey, answered.joinerNonce, admission).wire)
+}
+
+/** The admission a direct `Welcome` gives its joiner; `null` for one that names another member. */
+internal val AdmitMessage.Welcome.seat: AdmissionId? get() = hostWelcome?.let(HostWelcomeV3::decode)?.admission
+
+/** What a [HostMemberNotice] in this frame says, or `null` for any other frame. */
+internal fun AdmitMessage.said(): HostMemberNotice? = (this as? AdmitMessage.Notice)?.let { HostMemberNotice.decode(it.statement) }
+
+/** Whether this says the member is gone, rather than away or back. */
+internal val HostMemberNotice.isDeparture: Boolean
+    get() = news != News.Unpaused && news !is News.Paused
+
+/** Whether this frame says a member, [peer] when given, has gone; superseded by [by], when given. */
+internal fun AdmitMessage.saysGone(peer: PeerId? = null, by: PeerId? = null): Boolean =
+    said()?.takeIf { it.isDeparture && it.about(peer) && (by == null || it.news == News.Superseded(by.value)) } != null
+
+/** Whether this frame says a member, [peer] when given, is away and its seat held. */
+internal fun AdmitMessage.saysAway(peer: PeerId? = null): Boolean = said()?.takeIf { it.news is News.Paused && it.about(peer) } != null
+
+/** Whether this frame says a member, [peer] when given, is back. */
+internal fun AdmitMessage.saysBack(peer: PeerId? = null): Boolean = said()?.takeIf { it.news == News.Unpaused && it.about(peer) } != null
+
+private fun HostMemberNotice.about(peer: PeerId?): Boolean = peer == null || peerId == peer.value
+
+/** Who a superseded refusal's notice says has the seat now; `null` for any other frame. */
+internal fun AdmitMessage.takenBy(): PeerId? =
+    (this as? AdmitMessage.Reject)?.notice?.let(HostMemberNotice::decode)?.let { it.news as? News.Superseded }?.let { PeerId(it.by) }
 
 /**
  * The version-1 challenge [host] signs, as builds before protocol 17 wrote it, built here byte by
@@ -224,12 +290,14 @@ private suspend fun legacyV1Signed(signer: DeviceKey, tag: String, fields: List<
  * it takes to be admitted since v4 (#3211). [device] signs, so its key must be the one [hello] names
  * (by default [TEST_DEVICE_A], whose key is [currentHello]'s default). **Collects [incoming] up to the
  * challenge**, so a caller that collects [incoming] itself afterwards must be on a seam that allows it.
+ * Returns that challenge, which [handGoodbye] answers to.
  */
-internal suspend fun Seam.helloAndProve(hello: AdmitMessage.Hello, device: DeviceKey = TEST_DEVICE_A) {
+internal suspend fun Seam.helloAndProve(hello: AdmitMessage.Hello, device: DeviceKey = TEST_DEVICE_A): AdmitMessage.Challenge {
     check(hello.key == device.id) { "the Hello names ${hello.key}, but ${device.id} would sign" }
     broadcast(AdmitMessage.encode(hello))
     val swatch = incoming.first { AdmitMessage.decode(it.toByteArray()) is AdmitMessage.Challenge }
     val host = checkNotNull(swatch.sender) { "a challenge arrives from its host" }
     val challenge = AdmitMessage.decode(swatch.toByteArray()) as AdmitMessage.Challenge
     sendTo(host, AdmitMessage.encode(handProof(challenge, host, device, hello.deviceId)))
+    return challenge
 }

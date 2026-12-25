@@ -2,19 +2,20 @@
 
 package us.tractat.kuilt.session
 
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.identity.DeviceKey
+import us.tractat.kuilt.identity.HostMemberNotice.News
 import us.tractat.kuilt.identity.test.fakeDeviceKey
 import us.tractat.kuilt.session.admit.AdmitMessage
 import us.tractat.kuilt.session.partition.ResumeResult
 import us.tractat.kuilt.test.assertAll
-import kotlin.test.Test
-import kotlin.test.assertEquals
-import kotlin.test.assertTrue
 
 /**
  * A member's clean leave reaches every bystander as a clean leave, even when a spent reconnect
@@ -63,7 +64,7 @@ class GoodbyeFarewellOrderTest {
             bobGoneInGap = host.member(bob) == null
             answer.complete(Unit)
             testScheduler.runCurrent()
-            expiredInGap = host.sentTo(carol).drop(toCarol).farewellsFor(bob).count { it.expired }
+            expiredInGap = host.sentTo(carol).drop(toCarol).departuresOf(bob).count { it == News.Expired }
         }
         testScheduler.runCurrent()
 
@@ -74,11 +75,11 @@ class GoodbyeFarewellOrderTest {
         val askedBeforeGoodbye = host.hold.verdicts.toList()
 
         val mark = host.events.mark()
-        host.say(bob, AdmitMessage.Goodbye)
+        host.sayGoodbye(bob)
         testScheduler.runCurrent()
 
         val heard = host.sentTo(carol).drop(toCarol).filter { it.names(bob) }
-        val farewells = heard.filterIsInstance<AdmitMessage.Farewell>()
+        val farewells = heard.departuresOf(bob)
         assertAll(
             { assertEquals(listOf<ResumeResult.HostVerdict>(ResumeResult.Success), askedBeforeGoodbye, "rig: bob's window was spent before his Goodbye") },
             { assertEquals(1, gapRuns, "rig: the inbox consumer ran once, in the Goodbye handler") },
@@ -101,8 +102,8 @@ class GoodbyeFarewellOrderTest {
             {
                 // A joiner applies the first Farewell for a member and drops any later one as a repeat.
                 assertEquals(
-                    false,
-                    farewells.firstOrNull()?.expired,
+                    News.Left,
+                    farewells.firstOrNull(),
                     "#3628: carol must hear bob's clean Farewell first; the expired one first reads as Left(bob, PartitionExpired). " +
                         "Frames naming bob, in wire order: $heard",
                 )
