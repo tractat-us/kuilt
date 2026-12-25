@@ -162,16 +162,18 @@ internal class WebCryptoDeviceKeyStore(
      * already gone is deleted again without complaint, so a second forget passes. Which passes name the
      * device key is read from the database afresh: a pair that fails its read-back keeps no pass.
      */
-    override suspend fun forget(keep: Set<KeptPersona>): Unit = exclusively {
-        grantMedium.use { grants ->
-            val kept = if (keep.isEmpty()) StoredGrants.EMPTY else readGrants(grants).keptThrough(keep, erasedKey())
-            if (kept.isEmpty) grants.delete(GRANTS) else grants.write(GRANTS, kept.encode())
+    override suspend fun forget(keep: Set<KeptPersona>): Unit = forgettingDevice {
+        exclusively {
+            grantMedium.use { grants ->
+                val kept = if (keep.isEmpty()) StoredGrants.EMPTY else readGrants(grants).keptThrough(keep, erasedKey())
+                if (kept.isEmpty) grants.delete(GRANTS) else grants.write(GRANTS, kept.encode())
+            }
+            forgetEveryPersonaKey(keep.flatMap { it.handles }.toSet())
+            idbCall<Unit>("deleting the device key") { onSuccess, onError ->
+                idbPutValue(database, DEVICE_KEY, null, { onSuccess(Unit) }, onError)
+            }
+            key = null
         }
-        forgetEveryPersonaKey(keep.flatMap { it.handles }.toSet())
-        idbCall<Unit>("deleting the device key") { onSuccess, onError ->
-            idbPutValue(database, DEVICE_KEY, null, { onSuccess(Unit) }, onError)
-        }
-        key = null
     }
 
     override suspend fun keepGrant(grant: Grant): Unit = keep(grant, fresh = false)

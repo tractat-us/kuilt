@@ -564,6 +564,7 @@ public abstract interface class us/tractat/kuilt/conformance/PersonaKeyStoreBack
 }
 
 public abstract class us/tractat/kuilt/conformance/PersonaKeyStoreConformanceSuite {
+	public final fun aDeviceForgetThatCannotStartThrowsADocumentedFailure ()V
 	public final fun aForgetThatCannotStartKeepsNoOtherPersonaFromOpening ()V
 	public final fun aKeyThatCannotBeErasedIsThatKeysFailure ()V
 	public final fun aLockThatCannotBeTakenIsTheStoresFailureNotTheRecords ()V

@@ -1131,6 +1131,9 @@ abstract class us.tractat.kuilt.conformance/PersonaKeyStoreConformanceSuite { //
     abstract suspend fun newPersonaFixture(): us.tractat.kuilt.conformance/PersonaKeyStoreFixture // us.tractat.kuilt.conformance/PersonaKeyStoreConformanceSuite.newPersonaFixture|newPersonaFixture(){}[0]
 
     // Targets: [apple]
+    final fun aDeviceForgetThatCannotStartThrowsADocumentedFailure() // us.tractat.kuilt.conformance/PersonaKeyStoreConformanceSuite.aDeviceForgetThatCannotStartThrowsADocumentedFailure|aDeviceForgetThatCannotStartThrowsADocumentedFailure(){}[0]
+
+    // Targets: [apple]
     final fun aForgetThatCannotStartKeepsNoOtherPersonaFromOpening() // us.tractat.kuilt.conformance/PersonaKeyStoreConformanceSuite.aForgetThatCannotStartKeepsNoOtherPersonaFromOpening|aForgetThatCannotStartKeepsNoOtherPersonaFromOpening(){}[0]
 
     // Targets: [apple]
@@ -1192,6 +1195,9 @@ abstract class us.tractat.kuilt.conformance/PersonaKeyStoreConformanceSuite { //
 
     // Targets: [apple]
     final fun unreadableKeyRecordIsRefusedWithIllegalStateListedAndForgettable() // us.tractat.kuilt.conformance/PersonaKeyStoreConformanceSuite.unreadableKeyRecordIsRefusedWithIllegalStateListedAndForgettable|unreadableKeyRecordIsRefusedWithIllegalStateListedAndForgettable(){}[0]
+
+    // Targets: [wasmJs]
+    final fun aDeviceForgetThatCannotStartThrowsADocumentedFailure(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/PersonaKeyStoreConformanceSuite.aDeviceForgetThatCannotStartThrowsADocumentedFailure|aDeviceForgetThatCannotStartThrowsADocumentedFailure(){}[0]
 
     // Targets: [wasmJs]
     final fun aForgetThatCannotStartKeepsNoOtherPersonaFromOpening(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/PersonaKeyStoreConformanceSuite.aForgetThatCannotStartKeepsNoOtherPersonaFromOpening|aForgetThatCannotStartKeepsNoOtherPersonaFromOpening(){}[0]
