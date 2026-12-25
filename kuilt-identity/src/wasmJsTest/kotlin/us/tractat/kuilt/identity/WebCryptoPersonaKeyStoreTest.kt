@@ -156,19 +156,21 @@ class WebCryptoPersonaKeyStoreTest {
         val fixture = Fixture(database)
         val store = fixture.newStore()
         val key = store.newPersonaKey()
-        val outcomes = listOf(true, false).map { dropped ->
-            val undo = failReads(database, WebCryptoDeviceKeyStore.PERSONA_KEY_PREFIX + key.handle.value, dropped)
+        val outcomes = listOf("dropped", "aborted", "well").map { connection ->
+            val undo = failReads(database, WebCryptoDeviceKeyStore.PERSONA_KEY_PREFIX + key.handle.value, connection)
             val read = thrownBy { store.personaKey(key.handle) }
             val head = thrownBy { key.lastSigned() }
             undoRig(undo)
             read to head
         }
         val back = fixture.reopen().personaKey(key.handle)?.id
-        val (dropped, well) = outcomes
+        val (dropped, aborted, well) = outcomes
 
         assertAll(
             { assertIs<PersonaKeyStoreUnavailableException>(dropped.first, "personaKey on a lost connection: ${dropped.first}") },
             { assertIs<PersonaKeyStoreUnavailableException>(dropped.second, "lastSigned on a lost connection: ${dropped.second}") },
+            { assertIs<PersonaKeyStoreUnavailableException>(aborted.first, "personaKey in an aborted transaction: ${aborted.first}") },
+            { assertIs<PersonaKeyStoreUnavailableException>(aborted.second, "lastSigned in an aborted transaction: ${aborted.second}") },
             { assertIs<IllegalStateException>(well.first, "personaKey on a working one: ${well.first}") },
             { assertIs<IllegalStateException>(well.second, "lastSigned on a working one: ${well.second}") },
             { assertEquals(key.id, back, "and the key is as it was") },
@@ -429,20 +431,26 @@ private external fun refuseDatabase(dbName: String): JsAny
 private external fun dropConnectionDuring(dbName: String, method: String): JsAny
 
 /**
- * Makes a read of [key] in [dbName] fail with an `UnknownError` until the answer is run by [undoRig]: with
- * [dropped], on a connection that has closed, as WebKit answers when it loses its database process; without,
- * on one that is well, as a browser answers for one value it cannot read from disk.
+ * Makes a read of [key] in [dbName] fail until the answer is run by [undoRig]. [connection] says how:
+ * `dropped`, with an `UnknownError` on a connection that has closed, as WebKit answers when it loses its
+ * database process; `aborted`, with its transaction aborted and the connection still open; `well`, with the
+ * same `UnknownError` on an open connection, as a browser answers for one value it cannot read from disk.
  */
 @JsFun(
     """
-    (dbName, key, dropped) => {
+    (dbName, key, connection) => {
         const proto = IDBObjectStore.prototype;
         const real = proto.get;
         proto.get = function (asked) {
             const db = this.transaction.db;
             if (db.name !== dbName || asked !== key) return real.apply(this, arguments);
+            if (connection === 'aborted') {
+                const aborted = real.apply(this, arguments);
+                this.transaction.abort();
+                return aborted;
+            }
             const request = {};
-            if (dropped) db.close();
+            if (connection === 'dropped') db.close();
             setTimeout(() => request.onerror({ target: { error: new DOMException('rigged: the read failed', 'UnknownError') } }), 0);
             return request;
         };
@@ -450,7 +458,7 @@ private external fun dropConnectionDuring(dbName: String, method: String): JsAny
     }
     """,
 )
-private external fun failReads(dbName: String, key: String, dropped: Boolean): JsAny
+private external fun failReads(dbName: String, key: String, connection: String): JsAny
 
 /** Aborts each transaction of [dbName] that deletes [key], until the answer is run by [undoRig]. */
 @JsFun(

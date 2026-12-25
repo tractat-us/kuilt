@@ -150,6 +150,22 @@ internal fun denyReads(file: Path) {
  * force that fails after the commit, and a forget that sweeps what a crash left.
  */
 class FilePersonaKeyStoreTest {
+    /** A temporary file a crash left that cannot be deleted is that key's failure, and the key file stays (#4463). */
+    @Test
+    fun aForgetThatCannotDeleteATemporaryFileDeletesNothing(): TestResult = runTest(timeout = TEST_WEDGE_BACKSTOP) {
+        val directory = createTempDirectory("kuilt-persona-leftover")
+        val store = FileDeviceKeyStore(directory)
+        val key = store.newPersonaKey()
+        val temp = Files.createDirectory(directory.resolve("${keyFile(directory, key.handle).fileName}.1.tmp"))
+        Files.createFile(temp.resolve("in-the-way"))
+        val failed = thrownBy { store.forgetPersonaKey(key.handle) }
+
+        assertAll(
+            { assertIs<IllegalStateException>(failed, "forgetPersonaKey: $failed") },
+            { assertTrue(Files.exists(keyFile(directory, key.handle)), "the key file stays") },
+        )
+    }
+
     /**
      * A failure of the lock file or of the key directory is [PersonaKeyStoreUnavailableException] with
      * the `IOException` that says why as its cause, from every call that meets it. The conformance suite
