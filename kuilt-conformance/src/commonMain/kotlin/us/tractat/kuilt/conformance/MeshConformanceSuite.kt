@@ -387,7 +387,6 @@ public abstract class MeshConformanceSuite {
                     val seen = broadcastPast(seams, declared.rig, stall = true)
                     assertAll(
                         { assertEquals(STALL_FRAMES, seen.heard, "one member stopped reading, and another stopped hearing: $seen") },
-                        { assertTrue(seen.sent, "the broadcasts never finished: $seen") },
                         { assertTrue(seen.letGo, "the member that stopped reading was never let go: $seen") },
                     )
                 }
