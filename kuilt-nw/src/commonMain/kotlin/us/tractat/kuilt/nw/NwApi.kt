@@ -127,8 +127,7 @@ public interface NwApi {
      * connection closes first. `NwSeam` treats a throw as its cue to evict that connection, and a frame lost in
      * silence is what made the #2425 wedge undiagnosable (#2455).
      *
-     * Cancelling the caller ends the wait. It does not take the bytes back, unless the binding closes the
-     * connection for it, as the socket binding does.
+     * Cancelling the caller ends the wait. It does not take the bytes back: they may still go out, all of them.
      *
      * @throws NwSendFailedException if the transport did not take the bytes.
      */

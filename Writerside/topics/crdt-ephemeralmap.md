@@ -18,6 +18,8 @@ Leaving is meant to stick. A message that was sent *before* the departure can st
 
 Expiry answers "have we heard from this device lately?", so it only means something if the update really did come *from* that device. A copy passed along by somebody else, or a bulk re-sync of everything a peer knows, tells you nothing about whether the original device is still switched on. `EphemeralMapTracker` keeps the two apart: hand it a device's own update with `received`, and anything second-hand with `relayed` — the second one merges the data without restarting anybody's countdown unless it genuinely carries something newer.
 
+If devices pass each other's entries on, as in a lobby where not every phone has a link to every other, use [`LeasedPresence`](presence.md) instead. Each device signs how long it may be shown, and passing an entry on can't restart that time.
+
 ## Expiry: caller-supplied receive times and TTL
 
 `EphemeralMap` holds no clock of its own. To compute the live view, the caller passes a map of per-replica *receive* times, the current `now`, and a `ttlMs`; `live(...)` returns only the slots seen within the window (and never a departed/null slot). Expiry is therefore a function of local receive time, not of any cross-peer wall clock — see `EphemeralMapTracker` for tracking those receive times.

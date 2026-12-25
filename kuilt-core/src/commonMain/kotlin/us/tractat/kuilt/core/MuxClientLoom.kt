@@ -20,6 +20,7 @@ import kotlinx.coroutines.flow.getAndUpdate
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlin.time.Duration
 
 /**
  * A client [Loom] that weaves **one** base fabric and serves many logical sessions as
@@ -402,6 +403,9 @@ public class MuxClientLoom(
             require(peer != selfId) { "Cannot send to self — use broadcast if you intend to loop back" }
             current().sendTo(peer, payload)
         }
+
+        /** The current generation's answer. What an earlier one still held went down with its base. */
+        override suspend fun flush(timeout: Duration): FlushOutcome = current().flush(timeout)
 
         override suspend fun close(reason: CloseReason) {
             // Before anything else, so a weave from here on is given another seam (#3046).

@@ -55,5 +55,20 @@ internal fun keychainPersonaKeyFixture(): PersonaKeyStoreFixture {
             keychain.refusingToList = errSecInteractionNotAllowed
             return PersonaKeyStoreRepair { keychain.refusingToList = null }
         }
+
+        /** Deleting the item answers `errSecIO`, and it stays. */
+        override suspend fun breakErase(handle: PersonaKeyHandle): PersonaKeyStoreRepair {
+            keychain.undeletable = service to handle.value
+            return PersonaKeyStoreRepair { keychain.undeletable = null }
+        }
+
+        /** A Keychain that reads and refuses every change is no state it is known to have; [breakErase] refuses one. */
+        override suspend fun refuseChanges(): PersonaKeyStoreRepair? = null
+
+        /** Every call answers `errSecInteractionNotAllowed`, as before the first unlock after a restart. */
+        override suspend fun refuseEveryKey(): PersonaKeyStoreRepair {
+            keychain.refusing = errSecInteractionNotAllowed
+            return PersonaKeyStoreRepair { keychain.refusing = null }
+        }
     }
 }

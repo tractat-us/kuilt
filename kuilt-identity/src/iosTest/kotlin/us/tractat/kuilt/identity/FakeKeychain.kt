@@ -39,6 +39,9 @@ internal class FakeKeychain : KeychainBackend {
      */
     var refusingToCopy: Int? = null
 
+    /** While set, deleting the item under this service and account answers `errSecIO`, and it stays. */
+    var undeletable: Pair<String, String>? = null
+
     /** Runs once, inside the next [add], before it looks: how another process gets there first. */
     var beforeNextAdd: (() -> Unit)? = null
 
@@ -89,6 +92,7 @@ internal class FakeKeychain : KeychainBackend {
 
     override fun delete(service: String, account: String): Int = lock.withLock {
         refusing?.let { return it }
+        if (service to account == undeletable) return errSecIO
         if (items.remove(service to account) == null) return errSecItemNotFound
         unreadable -= service to account
         deletes++

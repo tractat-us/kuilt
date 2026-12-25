@@ -680,9 +680,47 @@ walked in is running the default interval. Keep the interval well above `GossipS
 - The first relayed frame from a writer a device has never heard waits up to `GossipSeam`'s
   `reorderGrace`, two seconds by default, in case earlier frames are still on the way.
 
-Test a topology of your own with `inMemoryGossipMeshOf(MeshShape, random, topology)` from
+Test a topology of your own with `inMemoryGossipMeshOf(MeshShape, random, topology, relay)` from
 `:kuilt-gossip-test`, which builds one `GossipSeam` per device over only the links you name, and can
 add one later with `GossipMesh.link(i, j)`.
+
+### Relaying signed entries where only the newest counts
+
+**Intent:** every device keeps restating something about itself, such as "I am here", and signs it. The
+newest one is all that matters, and a device in the middle must not be able to forge or mute anyone.
+"Presence across a hostless lobby", "a restarted phone's first messages are ignored", "one bad frame
+silenced a player".
+**Primitive:** `GossipSeam(relay = RelayPolicy.NewestPerAuthor(read, verify))`. `read` finds the author
+and the counter in a payload; `verify` checks that the author really made it. A payload is delivered
+and passed on only if it passes both, with a higher counter than any seen from its author.
+For a list of who is here, don't build on this: [`LeasedPresence`](session.md#who-is-nearby-before-any-room) already does.
+
+<!-- verbatim from kuilt-gossip/src/commonSamples/kotlin/us/tractat/kuilt/gossip/RelayPolicySamples.kt#relayNewestPerAuthorSample -->
+```kotlin
+val gossip = GossipSeam(
+    base = lobby,
+    random = random,
+    clock = clock,
+    relay = RelayPolicy.NewestPerAuthor(
+        // Every copy comes through here: parse, and check nothing costly.
+        read = { entry -> parse(entry)?.let { (key, counter) -> RelayEntry(RelayAuthor(key), counter) } },
+        // Once for each new entry.
+        verify = { entry -> signatureHolds(entry) },
+    ),
+)
+gossip.start(scope)
+```
+
+The two halves keep it cheap: among 20 devices that all link to each other, each hears 19 copies of an
+entry and runs `verify` once.
+
+- **Not for `Quilter`.** It needs every delta, in order, which is what the default `RelayPolicy.InOrder`
+  gives. Here older entries are skipped, and `sendTo` throws.
+- **Take the author from the payload.** A frame's `sender` is only the neighbour it arrived from.
+- **A counter must rise across restarts.** The larger of the last one plus 1 and the wall clock in
+  milliseconds does it with nothing stored.
+- **A recording can be replayed to a device that never heard the author**, or that forgot it after
+  `forgetAfter`. Treat what arrives as a hint, never as permission.
 
 ## Dealing cards nobody can peek at
 

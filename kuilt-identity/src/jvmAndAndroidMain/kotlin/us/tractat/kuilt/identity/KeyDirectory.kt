@@ -54,10 +54,28 @@ internal class KeyDirectory(private val path: Path) {
     }
 
     /**
+     * Deletes [file], which holds [what], if it is there.
+     *
+     * @throws IllegalStateException when it is there and cannot be deleted: a file another program holds
+     *   open, or a directory in its place. It carries the [IOException].
+     * @throws PersonaKeyStoreUnavailableException when the directory cannot be searched or is not there.
+     */
+    fun deleteIfThere(file: Path, what: String) {
+        try {
+            Files.deleteIfExists(file)
+        } catch (e: IOException) {
+            requireSearchable(e)
+            throw IllegalStateException("kuilt-identity: $what in $path cannot be deleted (${e::class.simpleName}); forget it again to finish", e)
+        }
+    }
+
+    /**
      * Looks up `.` in the directory, which needs the search permission a file in it needs, and no
      * file's own. [met] is the failure that asked, and the cause when the directory is to blame.
+     *
+     * @throws PersonaKeyStoreUnavailableException when the directory cannot be searched or is not there.
      */
-    private fun requireSearchable(met: IOException) {
+    fun requireSearchable(met: IOException) {
         try {
             Files.readAttributes(path.resolve("."), BasicFileAttributes::class.java)
         } catch (probe: IOException) {
@@ -82,16 +100,19 @@ internal class KeyDirectory(private val path: Path) {
  * `OverlappingFileLockException` is an [IllegalStateException], so left alone it would hide a persona:
  * the JVM throws it when something else in this process, another class loader's kuilt say, holds the lock.
  */
-internal suspend fun <T> takingLock(handle: PersonaKeyHandle, take: () -> T): T = try {
+internal suspend fun <T> takingLock(handle: PersonaKeyHandle, take: () -> T): T = takingLock("persona key $handle", take)
+
+/** [takingLock] for the lock file of [what], as its failure names it. */
+internal suspend fun <T> takingLock(what: String, take: () -> T): T = try {
     take()
 } catch (e: IOException) {
     currentCoroutineContext().ensureActive()
-    throw lockFailed(handle, e)
+    throw lockFailed(what, e)
 } catch (e: OverlappingFileLockException) {
-    throw lockFailed(handle, e)
+    throw lockFailed(what, e)
 }
 
-private fun lockFailed(handle: PersonaKeyHandle, cause: Exception) = PersonaKeyStoreUnavailableException(
-    "kuilt-identity: the lock file of persona key $handle cannot be locked (${cause::class.simpleName})",
+private fun lockFailed(what: String, cause: Exception) = PersonaKeyStoreUnavailableException(
+    "kuilt-identity: the lock file of $what cannot be locked (${cause::class.simpleName})",
     cause,
 )

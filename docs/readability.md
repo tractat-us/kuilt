@@ -12,7 +12,7 @@ Vale gates the README, all `Writerside/topics/*.md` and every module's
 | Level | Pages | Maximum grade | Words per sentence |
 | --- | --- | ---: | ---: |
 | Entry | Overview, Warp, Heddle | 7 | 25 |
-| Practical | Install, getting started, quick start, connections, fabrics, shared data, consensus, recognising devices, observability, testing | 11 | 40 |
+| Practical | Install, getting started, quick start, connections, fabrics, shared data, consensus, recognising devices, who is nearby, observability, testing | 11 | 40 |
 | Technical | Other guide topics, new topics by default, README body, module pages | 13 | 60 |
 
 README and practical-guide **opening body paragraphs** also have grade-7 and

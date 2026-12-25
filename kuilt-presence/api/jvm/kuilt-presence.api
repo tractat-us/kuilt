@@ -1,0 +1,40 @@
+public final class us/tractat/kuilt/presence/LeasedPresence {
+	public static final field Companion Lus/tractat/kuilt/presence/LeasedPresence$Companion;
+	public final fun close (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public final fun getLive ()Lkotlinx/coroutines/flow/StateFlow;
+	public final fun leave (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public final fun publish ([BLkotlin/coroutines/Continuation;)Ljava/lang/Object;
+}
+
+public final class us/tractat/kuilt/presence/LeasedPresence$Companion {
+	public final fun open (Lus/tractat/kuilt/core/Seam;Lus/tractat/kuilt/identity/DeviceKey;Ljava/lang/String;Lkotlinx/coroutines/CoroutineScope;Lkotlin/random/Random;Lkotlin/time/Clock;Lkotlin/time/TimeSource;Lus/tractat/kuilt/presence/PresenceConfig;Lus/tractat/kuilt/gossip/TopologyPolicy;)Lus/tractat/kuilt/presence/LeasedPresence;
+	public final fun open (Lus/tractat/kuilt/core/Seam;Lus/tractat/kuilt/identity/DeviceKey;Lus/tractat/kuilt/identity/KeyScheme;Ljava/lang/String;Lkotlinx/coroutines/CoroutineScope;Lkotlin/random/Random;Lkotlin/time/Clock;Lkotlin/time/TimeSource;Lus/tractat/kuilt/presence/PresenceConfig;Lus/tractat/kuilt/gossip/TopologyPolicy;)Lus/tractat/kuilt/presence/LeasedPresence;
+	public static synthetic fun open$default (Lus/tractat/kuilt/presence/LeasedPresence$Companion;Lus/tractat/kuilt/core/Seam;Lus/tractat/kuilt/identity/DeviceKey;Ljava/lang/String;Lkotlinx/coroutines/CoroutineScope;Lkotlin/random/Random;Lkotlin/time/Clock;Lkotlin/time/TimeSource;Lus/tractat/kuilt/presence/PresenceConfig;Lus/tractat/kuilt/gossip/TopologyPolicy;ILjava/lang/Object;)Lus/tractat/kuilt/presence/LeasedPresence;
+	public static synthetic fun open$default (Lus/tractat/kuilt/presence/LeasedPresence$Companion;Lus/tractat/kuilt/core/Seam;Lus/tractat/kuilt/identity/DeviceKey;Lus/tractat/kuilt/identity/KeyScheme;Ljava/lang/String;Lkotlinx/coroutines/CoroutineScope;Lkotlin/random/Random;Lkotlin/time/Clock;Lkotlin/time/TimeSource;Lus/tractat/kuilt/presence/PresenceConfig;Lus/tractat/kuilt/gossip/TopologyPolicy;ILjava/lang/Object;)Lus/tractat/kuilt/presence/LeasedPresence;
+}
+
+public final class us/tractat/kuilt/presence/PresenceConfig {
+	public static final field Companion Lus/tractat/kuilt/presence/PresenceConfig$Companion;
+	public static final field DEFAULT_MAX_VALUE_BYTES I
+	public fun <init> ()V
+	public synthetic fun <init> (JJIJIILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public synthetic fun <init> (JJIJILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun getForgetAfter-UwyO8pc ()J
+	public final fun getLease-UwyO8pc ()J
+	public final fun getMaxAuthors ()I
+	public final fun getMaxLease-UwyO8pc ()J
+	public final fun getMaxValueBytes ()I
+}
+
+public final class us/tractat/kuilt/presence/PresenceConfig$Companion {
+}
+
+public final class us/tractat/kuilt/presence/PresentDevice {
+	public synthetic fun <init> (Ljava/lang/String;[BLkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getAuthor-UjzFoJQ ()Ljava/lang/String;
+	public final fun getValue ()[B
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+

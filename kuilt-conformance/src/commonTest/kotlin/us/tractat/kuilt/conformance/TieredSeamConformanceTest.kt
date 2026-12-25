@@ -56,8 +56,8 @@ class TieredSeamConformanceTest : SeamConformanceSuite() {
         ObligationDeclaration.Gap(CapabilityGaps.BLANK_PEER_ID)
 
 
-    /** The host is the tiered union, which does not ask its tiers yet; the joiner is a plain in-memory member. */
-    override fun flushFixture(): FlushFixture = FlushFixture.HostUnsupported(CapabilityGaps.FLUSH)
+    /** Over an [InMemoryLoom], which confirms a drain, so a tiered union that forgets to ask it reds here. */
+    override fun flushFixture(): FlushFixture = FlushFixture.CannotHold("InMemoryLoom has no queue to hold a send in")
 
     override fun newLoomPair(): Pair<Loom, Loom> =
         TieredLoomPair(testScope = null).let { it.hostLoom to it.joinerLoom }

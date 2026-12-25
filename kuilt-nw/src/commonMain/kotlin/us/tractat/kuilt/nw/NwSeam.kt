@@ -1,7 +1,6 @@
 package us.tractat.kuilt.nw
 
 import io.github.oshai.kotlinlogging.KotlinLogging
-import kotlinx.atomicfu.AtomicBoolean
 import kotlinx.atomicfu.atomic
 import kotlinx.atomicfu.locks.reentrantLock
 import kotlinx.atomicfu.locks.withLock
@@ -15,6 +14,7 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
@@ -22,13 +22,15 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock as withMutex
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeoutOrNull
 import us.tractat.kuilt.core.CloseReason
 import us.tractat.kuilt.core.DeliveryPolicy
 import us.tractat.kuilt.core.FabricAvailability
@@ -50,6 +52,7 @@ import us.tractat.kuilt.core.runCatchingCancellable
 import us.tractat.kuilt.stream.DEFAULT_MAX_FRAME_SIZE
 import kotlin.random.Random
 import kotlin.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 
@@ -125,7 +128,7 @@ private val seamMonotonicMillis: () -> Long = kotlin.time.TimeSource.Monotonic.m
  * Whichever of collectors 1 and 2 reaches the link first starts it, and the hello is its first write. A link is
  * published only once our hello is on it, so no data can overtake the hello. A frame is counted on the link in the
  * critical section that takes it from the queue, so a link retired meanwhile gets its goodbye behind that frame.
- * A collector waits for no write but the hello, and for that no longer than [stallBound].
+ * A collector waits for no write but the hello, and for that no longer than [stallBound], not counting outages.
  *
  * ## A queue for each link, and a peer that stops reading (#4368)
  * [broadcast] and [sendTo] put a frame on the queue of each peer's link, an [NwOutbox], and the writer hands it to
@@ -133,8 +136,9 @@ private val seamMonotonicMillis: () -> Long = kotlin.time.TimeSource.Monotonic.m
  * that does not read holds up nobody's queue but its own.
  *
  *  - **A link that takes nothing for [stallBound] is let go** ([letGoStalled]): disconnected, then evicted. What is
- *    timed is one hand-over, never the depth of the queue, so a slow link that moves is kept.
- *  - **Its peer is then refused for a while** ([refuseLocked]), or it would be back within a redial, to stall again.
+ *    timed is one hand-over, never the depth of the queue, so a slow link that moves is kept. The clock stands still
+ *    while the path is out ([unlessStalled]).
+ *  - **Its peer is then refused for a while** ([recordStallLocked]), or it would be back within a redial, to stall again.
  *  - **When the dedup replaces a link, its queue goes to the front of the winner's** ([NwOutbox.moveTo]). Only the
  *    frame its writer has started on stays, and the winner writes nothing until that is out or the link is gone.
  *    That is at most [replacementBound] ([limitHoldBack]), after which the winner sends the frame itself.
@@ -192,8 +196,11 @@ private val seamMonotonicMillis: () -> Long = kotlin.time.TimeSource.Monotonic.m
  * per-peer hold ([orderingHolds]) is armed at the dedup and released once every draining link to that peer
  * has had its tail: the remote's `GOODBYE`, or the end of the drain if none comes. While it is armed, a frame
  * is buffered if a link the peer wrote on earlier is still to have its tail. So the WINNER's frames wait for every
- * DRAINING link, and with two of those the newer one's wait for the older (#4368). Our own unfinished send keeps
- * the link open, never the hold (#4369).
+ * DRAINING link, whatever its nonce, and with two of those the newer one's wait for the older ([OrderingHold.replace],
+ * #4368). Our own unfinished send keeps the link open, never the hold (#4369).
+ *
+ * Two orders are still wrong, and a receiver cannot see either from here: only the sender has evicted, or a link's
+ * hello comes after frames from the link that replaced it. `docs/architecture/nw-send.md` lists both.
  *
  * **The hold buffers and continues; it can never suspend the demux loop.** Both links' bytes arrive
  * through the single [bytesReceivedLoop], so a hold that suspended that loop on a winner frame could
@@ -273,8 +280,8 @@ private val seamMonotonicMillis: () -> Long = kotlin.time.TimeSource.Monotonic.m
  * @param drainBound how long a deduplicated loser is drained before the seam gives up on the remote's
  *   `GOODBYE` and disconnects it anyway (#2425). A **zombie-link backstop**, never the mechanism: on
  *   a healthy link the remote's frames are released by its goodbye, milliseconds after the swap, with no
- *   timer involved. It times only the wait for a goodbye. A frame in progress, either way, is moving or not by
- *   [stallBound]'s measure ([awaitDrainBound]). It also disposes of the link where a binding is slow to report the remote's close (#4363).
+ *   timer involved. It times only the wait for a goodbye. What this seam still has to write,
+ *   and the one frame the far end may be part-way through, are given longer ([awaitDrainBound]). It also disposes of the link where a binding is slow to report the remote's close (#4363).
  *   Production default [DEFAULT_DRAIN_BOUND]; tests inject a small value and drive it with `advanceTimeBy`.
  *   Injected via [scope]'s (test) dispatcher, so it advances under virtual time.
  * @param orderingHoldCapacity how many winner-link frames the per-peer ordering hold will buffer for a
@@ -282,9 +289,9 @@ private val seamMonotonicMillis: () -> Long = kotlin.time.TimeSource.Monotonic.m
  *   Bounded, never unbounded; backpressuring instead would put the demux loop back in the deadlock the
  *   hold exists to avoid. Production default [DEFAULT_ORDERING_HOLD_CAPACITY] — the same shape as
  *   [DELIVERY_STAGING_CAPACITY], since it absorbs the same kind of transient.
- * @param nowMillis monotonic-milliseconds provider, injected because time is a dependency. Read only by
+ * @param nowMillis monotonic-milliseconds provider, injected because time is a dependency. Read by
  *   the `nw.seam.publish-swap` diagnostic, to measure how long a peer was published on a link before the
- *   seam moved it (#2420); production default [seamMonotonicMillis], tests pass a controlled counter.
+ *   seam moved it (#2420), and by the stall clock, for how long a path was up before it went out (#4368); production default [seamMonotonicMillis], tests pass a controlled counter.
  * @param maxFrameBytes the largest FRAME this seam's framing will carry, enforced by both edges of the
  *   wire — [encodeFrame] on send and each connection's [NwFramer] on receive. One number, threaded to
  *   both, so the ceiling this seam *publishes* is by construction the ceiling it *enforces* (#2069);
@@ -296,7 +303,7 @@ private val seamMonotonicMillis: () -> Long = kotlin.time.TimeSource.Monotonic.m
  * @param maxQueuedBytes how much may wait on one link before a sender waits for room (#4368). A frame larger than
  *   this goes onto an empty queue only, alone. Production default [DEFAULT_MAX_QUEUED_BYTES].
  * @param stallBound how long a link may take nothing it is offered before it is let go, and how long its peer is
- *   first refused for (#4368). Production default [DEFAULT_STALL_BOUND]. Runs on [scope]'s dispatcher, so it
+ *   first refused for (#4368). Time with the path out does not count. Production default [DEFAULT_STALL_BOUND]. Runs on [scope]'s dispatcher, so it
  *   advances under virtual time.
  * @param replacementBound how long a link the dedup has replaced may hold back the one that replaced it, in all,
  *   while it finishes the frame it is on (#4368). Production default [DEFAULT_REPLACEMENT_BOUND]. On [scope]'s
@@ -338,18 +345,18 @@ internal class NwSeam(
         /** What waits to be written here, taken in order by the link's one writer, [writeLoop] (#4368). */
         val outbox: NwOutbox = NwOutbox(maxQueuedBytes)
 
-        /** Signalled when the transport takes bytes for this link, or brings some. Thread-safe by itself. */
-        val moved: Channel<Unit> = Channel(Channel.CONFLATED)
+        /** What has arrived, for [awaitDrainBound]. Written by the one reader, [demuxChunk]. */
+        val heard: MutableStateFlow<Heard> = MutableStateFlow(Heard(chunks = 0, frames = 0, midFrame = false))
 
-        /** Whether the far end is part-way through a frame, as of the last bytes from it. Thread-safe by itself. */
-        val hearingFrame: AtomicBoolean = atomic(false)
+        /** Completed when the link's writer ends: its goodbye is out, or the link is gone. */
+        val written: CompletableDeferred<Unit> = CompletableDeferred()
 
         var resolvedPeerId: PeerId? = null
 
         /** Running while a link that replaced this one waits for it ([limitHoldBack]). Guarded by [lock]. */
         var holdBackTimer: Job? = null
 
-        /** The nonce both ends know this link by, once it has resolved. Written once, before any data is read. */
+        /** The nonce both ends agreed on for this link. Written once, as it resolves, before any data is read. */
         var canonicalNonce: String = ""
 
         /**
@@ -386,6 +393,9 @@ internal class NwSeam(
         var outboundFrames: Long = 0
     }
 
+    /** How many chunks and whole frames a link has brought, and whether another frame has begun to arrive. */
+    private data class Heard(val chunks: Long, val frames: Long, val midFrame: Boolean)
+
     /**
      * The live connection carrying a resolved peer, its state, the canonical nonce both ends agreed on, and WHEN the
      * peer was published on this connection ([nowMillis]) — the start of the publish-then-swap window that
@@ -399,6 +409,16 @@ internal class NwSeam(
     )
 
     private val lock = reentrantLock()
+
+    /**
+     * The peers this seam has lost. A link that was already open when a peer was lost, and turns out to be that peer's, is
+     * refused ([resolveIdentity]). The live links a peer has lost are for its [OrderingHold] to put in their place.
+     * Guarded by [lock].
+     */
+    private val losses = NwLossRecord(cap = TOMBSTONE_CAP)
+
+    /** Test-only window onto what [losses] holds. */
+    internal val lostPeersWithOpenLinks: Int get() = lock.withLock { losses.peersWithOpenLinks }
 
     /** Resolved remote identity → the live connection carrying it (+ its canonical link nonce). */
     private val registry = mutableMapOf<PeerId, Winner>()
@@ -416,12 +436,15 @@ internal class NwSeam(
 
     /** A peer this seam let go because it had stopped reading (#4368). */
     private class Stall(
-        /** How long it is refused for. Doubles if it stalls again before [timer] has run out. */
+        /**
+         * How long it is refused for. Doubles if it stalls again before [timer] has run out. Zero if its path was out for
+         * part of the time, and it had not stalled lately: that may be no fault of its own, but the next one counts.
+         */
         val backOff: Duration,
         /** Ends [refusing] after [backOff], and forgets the stall [MAX_STALL_BACK_OFF] after that. */
         val timer: Job,
     ) {
-        var refusing: Boolean = true
+        var refusing: Boolean = backOff > Duration.ZERO
     }
 
     /** Peers let go for a stall and not yet forgotten. Guarded by [lock]. */
@@ -653,26 +676,53 @@ internal class NwSeam(
     private val orderingHolds = mutableMapOf<PeerId, OrderingHold>()
 
     /**
-     * The frames held for one peer, in arrival order, and the draining links whose tails they wait for.
+     * The frames held for one peer, in arrival order, and the replaced links they may have to wait for.
      *
-     * The links are named, not counted, because a drain reports its tail more than once: when the goodbye
-     * comes and again when the drain ends. Redial churn can leave two drains to one peer running, and a late
-     * second report from the older must not release what the newer is still holding (#4369).
+     * The links whose tail is awaited are named, not counted, because a drain reports its tail more than once: when
+     * the goodbye comes and again when the drain ends. Redial churn can leave two drains to one peer running, and a
+     * late second report from the older must not release what the newer is still holding (#4369).
      */
     private class OrderingHold {
-        /** Each link's canonical nonce, by which [mustWait] knows its place. */
-        val awaiting = mutableMapOf<NwConnectionId, String>()
-        val frames = mutableListOf<HeldFrame>()
+        /** Links the peer has done with, in the order it wrote on them. The live link comes after them all. */
+        private val replaced = mutableListOf<ReplacedLink>()
+        private val awaiting = mutableSetOf<NwConnectionId>()
+        private val frames = mutableListOf<HeldFrame>()
+
+        val isOver: Boolean get() = awaiting.isEmpty()
+        val size: Int get() = frames.size
 
         /**
-         * A peer moves only to a link with a smaller nonce, so it wrote everything on a link with a larger one
-         * first. That covers a link that is itself being drained: its frames wait for an older link's tail too.
+         * [link] has been replaced, and its tail is still to come if [awaitTail]. [lost] names the live links
+         * that have gone since the last call, oldest first.
+         *
+         * Its nonce says where it belongs. A peer moves only to a link with a smaller one, so it wrote on this link
+         * before any with a smaller nonce. A link that was live until now so comes last, and its frames, which were
+         * waiting for every link already here, go on waiting.
+         *
+         * A lost link, and all before it, are older than any link still to come, because one opened before the peer
+         * was dropped is refused ([NwLossRecord.wasOpen]). So it goes in too, even if it brought nothing.
          */
-        fun mustWait(nonce: String): Boolean = awaiting.values.any { it > nonce }
+        fun replace(link: NwConnectionId, nonce: String, lost: List<NwConnectionId>, awaitTail: Boolean) {
+            lost.forEach { replaced += ReplacedLink(it, nonce = null) }
+            val place = replaced.indexOfLast { it.nonce == null || it.nonce > nonce } + 1
+            replaced.add(place, ReplacedLink(link, nonce))
+            if (awaitTail) awaiting += link
+        }
+
+        fun tailIsIn(link: NwConnectionId) {
+            awaiting -= link
+        }
+
+        /** Whether a link the peer wrote on before [link] has its tail still to come. */
+        fun mustWait(link: NwConnectionId): Boolean = replaced.take(placeOf(link)).any { it.connId in awaiting }
+
+        fun hold(link: NwConnectionId, bytes: ByteArray) {
+            frames += HeldFrame(link, bytes)
+        }
 
         /** Take out every frame that need wait no longer, in the order the peer wrote them. */
         fun takeReady(): List<ByteArray> {
-            val (held, ready) = frames.partition { mustWait(it.nonce) }
+            val (held, ready) = frames.partition { mustWait(it.connId) }
             frames.clear()
             frames += held
             return inWritingOrder(ready)
@@ -680,11 +730,17 @@ internal class NwSeam(
 
         fun takeAll(): List<ByteArray> = inWritingOrder(frames.toList()).also { frames.clear() }
 
-        private fun inWritingOrder(some: List<HeldFrame>) = some.sortedByDescending { it.nonce }.map { it.bytes }
+        private fun inWritingOrder(some: List<HeldFrame>) = some.sortedBy { placeOf(it.connId) }.map { it.bytes }
+
+        private fun placeOf(link: NwConnectionId): Int =
+            replaced.indexOfFirst { it.connId == link }.let { if (it < 0) replaced.size else it }
     }
 
-    /** A frame waiting in an [OrderingHold], and the nonce of the link it came on. */
-    private class HeldFrame(val nonce: String, val bytes: ByteArray)
+    /** A link in an [OrderingHold]. [nonce] is `null` for one that was lost, which no later link goes ahead of. */
+    private class ReplacedLink(val connId: NwConnectionId, val nonce: String?)
+
+    /** A frame waiting in an [OrderingHold], and the link it came on. */
+    private class HeldFrame(val connId: NwConnectionId, val bytes: ByteArray)
 
     // Single latch flag, read/written across every path (receive/close/send).
     private val closed = atomic(false)
@@ -756,7 +812,13 @@ internal class NwSeam(
      */
     private suspend fun writeHello(connId: NwConnectionId, cs: ConnState) {
         val settled = CompletableDeferred<Unit>()
-        scope.launch(start = CoroutineStart.UNDISPATCHED) { writeLoop(connId, cs, settled) }
+        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            try {
+                writeLoop(connId, cs, settled)
+            } finally {
+                cs.written.complete(Unit)
+            }
+        }
         settled.await()
     }
 
@@ -828,14 +890,15 @@ internal class NwSeam(
 
     /**
      * Hand [bytes] to the transport and wait until it has taken them. `false` if it refused them, or took nothing
-     * for [stallBound]. Either way the link has then been let go, unless [evictIfRefused] says otherwise.
+     * for [stallBound] ([unlessStalled]). Either way the link has then been let go, unless [evictIfRefused] says otherwise.
      *
      * `ensureActive`, not a rethrow by type: a cancellation the binding minted is one refused write, and
      * rethrowing it would end this writer and leave the link up with nobody to write on it.
      */
     private suspend fun handOver(connId: NwConnectionId, cs: ConnState, bytes: ByteArray, evictIfRefused: Boolean = true): Boolean {
+        var unbroken = false
         val taken = try {
-            withTimeoutOrNull(stallBound) {
+            unlessStalled(connId, onStall = { unbroken = it }) {
                 api.send(connId, bytes)
                 true
             }
@@ -845,28 +908,80 @@ internal class NwSeam(
             if (evictIfRefused) hangUpAndEvict(connId)
             return false
         }
-        if (taken == null) letGoStalled(connId, cs) else cs.moved.trySend(Unit)
+        if (taken == null) letGoStalled(connId, cs, unbroken)
         return taken != null
     }
 
     /**
+     * What [progress] returns, or `null` if [connId] has stalled first: it has had a working path for [stallBound] in
+     * all, and nothing came of it.
+     *
+     * While the path is lost the clock stands still, and goes on from there when it is back. A link on a lost path has
+     * its own timer, [wovenPathGrace], which may be longer. But that one starts again at each recovery, so if this one
+     * did too, a path that goes in and out would keep a dead link for ever.
+     *
+     * [onStall] hears whether the path was up for all of that time, without a break. If not, the peer may be reading
+     * well enough: an outage is often noticed late, and a transport takes a while to get going again after one.
+     */
+    private suspend fun <T : Any> unlessStalled(
+        connId: NwConnectionId,
+        onStall: (unbroken: Boolean) -> Unit = {},
+        progress: suspend () -> T,
+    ): T? = coroutineScope {
+        val stalled = CompletableDeferred<Unit>()
+        val moving = async(start = CoroutineStart.UNDISPATCHED) { progress() }
+        if (moving.isCompleted) return@coroutineScope moving.await()
+        val watch = launch {
+            var left = stallBound
+            api.connectionStates.map { it[connId] == NwConnState.PathLost }.distinctUntilChanged().collectLatest { lost ->
+                if (lost) return@collectLatest
+                val unbroken = left == stallBound
+                val since = nowMillis()
+                try {
+                    delay(left)
+                } finally {
+                    left = (left - (nowMillis() - since).milliseconds).coerceAtLeast(Duration.ZERO)
+                }
+                onStall(unbroken)
+                stalled.complete(Unit)
+                moving.cancel()
+            }
+        }
+        try {
+            moving.await()
+        } catch (ended: CancellationException) {
+            if (!stalled.isCompleted) throw ended
+            currentCoroutineContext().ensureActive()
+            null
+        } finally {
+            watch.cancel()
+        }
+    }
+
+    /**
      * [connId]'s far end has taken nothing for [stallBound], so let the link go. If it is the peer's live link,
-     * the peer is refused for a while too, or it would be back within a redial, to stall again.
+     * the peer is refused for a while too, or it would be back within a redial, to stall again. The exception is a
+     * first stall whose path was not [unbroken].
      *
      * The refusal is in place before the disconnect, because the close that causes can evict the peer first. The
      * disconnect comes before the eviction because the link is still up in the binding: cancelling the write alone
      * leaves its bytes in Network.framework, and the socket open.
      */
-    private suspend fun letGoStalled(connId: NwConnectionId, cs: ConnState) {
+    private suspend fun letGoStalled(connId: NwConnectionId, cs: ConnState, unbroken: Boolean) {
         val refusedFor = lockedThenWake { wakes ->
-            cs.resolvedPeerId?.takeIf { registry[it]?.connId == connId }?.let { refuseLocked(it, wakes) }
+            cs.resolvedPeerId?.takeIf { registry[it]?.connId == connId }?.let { recordStallLocked(it, unbroken, wakes) }
         }
         val queued = lock.withLock { cs.outbox.queuedBytes }
         log.warn {
             "nw.seam.stalled connId=${connId.value} self=${selfId.value} peer=${cs.resolvedPeerId?.value} " +
                 "dialled=${cs.endpoint?.id ?: INBOUND_LINK} queued=${queued}B " +
                 "state=${state.value} peers=${peers.value.map { it.value }} " +
-                "→ it took nothing for $stallBound: disconnect + evict, and refuse the peer for ${refusedFor ?: "no time (not its live link)"} (#4368)"
+                "→ it took nothing for $stallBound with a working path: disconnect + evict, and refuse the peer for " +
+                "${when (refusedFor) {
+                    null -> "no time (not its live link)"
+                    Duration.ZERO -> "no time (its path was out for part of that, and this is the first)"
+                    else -> refusedFor
+                }} (#4368)"
         }
         hangUpAndEvict(connId)
     }
@@ -919,17 +1034,20 @@ internal class NwSeam(
         removeByConn(connId)
     }
 
-    /** Refuse every link to [peer] for a back-off, and return how long that is. **Called under [lock].** */
-    private fun refuseLocked(peer: PeerId, wakes: Wakeups): Duration {
+    /** Refuse every link to [peer] for a back-off, and return how long that is ([Stall.backOff]). **Called under [lock].** */
+    private fun recordStallLocked(peer: PeerId, unbroken: Boolean, wakes: Wakeups): Duration {
         val before = stalls.remove(peer)
-        val backOff = before?.let { minOf(it.backOff * 2, maxOf(MAX_STALL_BACK_OFF, stallBound)) } ?: stallBound
+        val backOff = when {
+            before == null -> if (unbroken) stallBound else Duration.ZERO
+            else -> (before.backOff * 2).coerceIn(stallBound, maxOf(MAX_STALL_BACK_OFF, stallBound))
+        }
         val timer = scope.launch(start = CoroutineStart.LAZY) {
             delay(backOff)
             lock.withLock {
                 stalls[peer]?.refusing = false
                 refreshSettledLocked()
             }
-            log.info { "nw.seam.stall.over peer=${peer.value} self=${selfId.value} → it may come back" }
+            if (backOff > Duration.ZERO) log.info { "nw.seam.stall.over peer=${peer.value} self=${selfId.value} → it may come back" }
             delay(MAX_STALL_BACK_OFF)
             lock.withLock { stalls.remove(peer) }
         }
@@ -949,11 +1067,24 @@ internal class NwSeam(
         return result
     }
 
-    /** [connId] is dead: take it out of [conns], end its queue, and drop whatever still arrives on it (#1528). */
+    /**
+     * [connId] is dead: take it out of [conns], end its queue, and drop whatever still arrives on it (#1528).
+     * A frame that a replaced link takes down with it is reported, unless this seam is closing.
+     */
     private fun forgetConnLocked(connId: NwConnectionId, wakes: Wakeups, reached: PeerId? = null): ConnState? {
         val cs = conns.remove(connId)
+        losses.settled(connId)
         tombstoneLocked(connId, reached = reached ?: cs?.resolvedPeerId)
-        cs?.outbox?.end(wakes)
+        cs?.outbox?.end(wakes)?.takeUnless { closed.value }?.let { dropped ->
+            wakes += {
+                log.warn {
+                    "nw.seam.frame-dropped connId=${connId.value} self=${selfId.value} peer=${cs.resolvedPeerId?.value} " +
+                        "frames=1 bytes=${dropped.bytes} may-have-arrived=${dropped.mayHaveArrived} " +
+                        "→ this link had been replaced, and went before the frame was known to be out. It is not sent " +
+                        "again: ${if (dropped.mayHaveArrived) "all of it may have arrived" else "the link that replaced this one has gone too"} (#4368)"
+                }
+            }
+        }
         cs?.holdBackTimer?.let { timer -> wakes += { timer.cancel() } }
         return cs
     }
@@ -1058,8 +1189,7 @@ internal class NwSeam(
             evictCorruptConn(connId, "framer decode failed: ${e.message}")
             return
         }
-        cs.hearingFrame.value = cs.framer.isMidFrame
-        cs.moved.trySend(Unit)
+        cs.heard.value = cs.heard.value.let { Heard(it.chunks + 1, it.frames + frames.size, cs.framer.isMidFrame) }
         for (frame in frames) {
             processFrame(connId, cs, frame)
         }
@@ -1132,8 +1262,16 @@ internal class NwSeam(
          */
         data class Disconnect(val connId: NwConnectionId) : ResolveAction
 
-        /** [connId] lost the dedup and is now DRAINING toward [peer] (#2425): send its `GOODBYE`, arm its bound. */
-        data class Drain(val connId: NwConnectionId, val peer: PeerId, val link: ConnState) : ResolveAction
+        /**
+         * [connId] lost the dedup and is now DRAINING toward [peer] (#2425): send its `GOODBYE`, arm its bound.
+         * [lost] is for [OrderingHold.replace].
+         */
+        data class Drain(
+            val connId: NwConnectionId,
+            val peer: PeerId,
+            val link: ConnState,
+            val lost: List<NwConnectionId>,
+        ) : ResolveAction
     }
 
     /** Outcome of classifying one frame under [lock]; the suspend action runs OUTSIDE the lock. */
@@ -1141,10 +1279,9 @@ internal class NwSeam(
         /**
          * A [NwFrameType.Data] frame on an already-resolved connection, attributed to [sender].
          *
-         * [linkNonce] decides whether the ordering hold applies: the frame waits for the tail of every link
-         * with a larger one (#2425).
+         * The ordering hold may keep it back, for the tail of a link the sender used earlier (#2425).
          */
-        data class Data(val sender: PeerId, val linkNonce: String) : FrameOutcome
+        data class Data(val sender: PeerId) : FrameOutcome
 
         /** Just-resolved identity: [action] (if any) is what the caller must do outside [lock]. */
         data class Resolved(val action: ResolveAction?) : FrameOutcome
@@ -1288,7 +1425,7 @@ internal class NwSeam(
                         // #2425: count what the drain actually SAVED, so the report is a quantity rather
                         // than a claim that a mechanism ran.
                         draining[connId]?.let { it.drainedFrames += 1 }
-                        FrameOutcome.Data(resolved, cs.canonicalNonce)
+                        FrameOutcome.Data(resolved)
                     }
 
                     NwWireFrame.Goodbye -> FrameOutcome.Goodbye(resolved, draining = connId in draining)
@@ -1305,7 +1442,7 @@ internal class NwSeam(
             // `dropFirst` strips the type byte as a ZERO-COPY view (the pattern `Swatch` documents for
             // framing layers) — the alternative, materialising the body in NwWire.decode, would copy every
             // received payload a second time on this loop.
-            is FrameOutcome.Data -> stageInboundData(outcome.sender, frame, outcome.linkNonce)
+            is FrameOutcome.Data -> stageInboundData(outcome.sender, frame, connId)
             // Whatever the resolution decided, acted on OUTSIDE the lock.
             is FrameOutcome.Resolved -> when (val action = outcome.action) {
                 null -> Unit
@@ -1452,13 +1589,24 @@ internal class NwSeam(
             log.info { "nw.seam.stall.refused connId=${connId.value} self=${selfId.value} peer=${remoteId.value} → dropped: its back-off is not over" }
             return ResolveAction.Disconnect(connId)
         }
+        // This link was opened before we last dropped the peer (#4368). The far end may have retired it before that, and
+        // still be waiting for its tail with frames of ours in hand, which are older than any we would now put on it.
+        // So the peer is met on a new link. Nothing settles its endpoint here, and the disconnect tells the far end if
+        // it lives on this link, so whichever of us can dial goes on dialling.
+        if (losses.wasOpen(remoteId, connId)) {
+            cs.endpoint?.let { learnEndpointLocked(connId, remoteId, it) }
+            forgetConnLocked(connId, wakes, reached = remoteId)
+            log.info { "nw.seam.stale.refused connId=${connId.value} self=${selfId.value} peer=${remoteId.value} → dropped: opened before the peer was last evicted" }
+            return ResolveAction.Disconnect(connId)
+        }
         cs.resolvedPeerId = remoteId
+        losses.settled(connId)
         // Learn this peer's endpoint from ANY connection that carried one (winner OR dedup-loser), so the
         // peer's endpoint is known even when the surviving link is inbound (endpoint == null) — #1513.
         cs.endpoint?.let { learnEndpointLocked(connId, remoteId, it) }
         val canonical = canonicalLinkNonce(cs.nonce, remoteNonce)
-        cs.canonicalNonce = canonical
         val existing = registry[remoteId]
+        cs.canonicalNonce = canonical
         if (existing == null) {
             registry[remoteId] = Winner(connId, cs, canonical, nowMillis())
             addRemotePeer(remoteId) // refreshes settledEndpoints
@@ -1530,7 +1678,7 @@ internal class NwSeam(
                     "winner=${connId.value}(nonce=$canonical, dialled=${cs.endpoint?.id ?: INBOUND_LINK}) " +
                     "loser=${existing.connId.value}(nonce=${existing.canonicalNonce}) → drain loser"
             }
-            ResolveAction.Drain(existing.connId, remoteId, displaced)
+            ResolveAction.Drain(existing.connId, remoteId, displaced, losses.takeLostLinks(remoteId))
         } else {
             // The KEEP arm drains too (#2425). It looks like the harmless half — the peer was never
             // published on this link locally, so there is no local window — but both ends dedup onto the
@@ -1554,7 +1702,7 @@ internal class NwSeam(
                     "dialled=${existing.cs.endpoint?.id ?: INBOUND_LINK}) " +
                     "loser=${connId.value}(nonce=$canonical) → drain loser"
             }
-            ResolveAction.Drain(connId, remoteId, cs)
+            ResolveAction.Drain(connId, remoteId, cs, losses.takeLostLinks(remoteId))
         }
     }
 
@@ -1641,10 +1789,9 @@ internal class NwSeam(
      */
     private suspend fun startDrain(action: ResolveAction.Drain) {
         val (connId, peer, link) = action
-        // No tail to wait for if the remote retired this link first: its goodbye has been read already (#4369).
-        if (!link.order.theirTailIsIn) armOrderingHold(peer, draining = connId, link.canonicalNonce)
+        armOrderingHold(action)
         val bound = scope.launch(start = CoroutineStart.LAZY) {
-            awaitDrainBound(link)
+            awaitDrainBound(connId, link)
             endDrain(connId, DrainOutcome.Bound)
         }
         val drain = lock.withLock { draining[connId]?.also { it.boundJob = bound } }
@@ -1668,17 +1815,25 @@ internal class NwSeam(
     }
 
     /**
-     * Return once [link] has nothing left to wait for but a goodbye, and none has come for [drainBound].
+     * Return once [link], which has been retired, need be kept no longer for a goodbye that has not come.
      *
-     * A frame in progress is a different question, whether the link is moving, and that has one answer
-     * everywhere: it is, unless nothing has moved for [stallBound]. So while our writer is at work this leaves
-     * the link to the stall timer, and while the far end is part-way through a frame it waits that long.
+     * Our own writer goes first: until it ends, the link is the stall timer's and [limitHoldBack]'s. Then the far
+     * end has [drainBound]. A far end that has retired the link as well may then be part-way through the one frame it
+     * was on, and it gets the time to finish that, for as long as the link does not stall, and [drainBound] again
+     * for the goodbye behind it. It writes nothing else on a link it has retired. So whole frames say only that it has
+     * *not* retired this one, and they do not extend anything: it has lost the link we kept, and until this one is
+     * closed it thinks all is well, and does not dial.
      */
-    private suspend fun awaitDrainBound(link: ConnState) {
-        do {
-            val bound = if (link.hearingFrame.value) maxOf(drainBound, stallBound) else drainBound
-            val moved = withTimeoutOrNull(bound) { link.moved.receive() }
-        } while (moved != null || lock.withLock { link.outbox.isWriting })
+    private suspend fun awaitDrainBound(connId: NwConnectionId, link: ConnState) {
+        link.written.await()
+        delay(drainBound)
+        val atTheBound = link.heard.value
+        if (!atTheBound.midFrame) return
+        var latest = atTheBound
+        while (latest.frames == atTheBound.frames) {
+            latest = unlessStalled(connId) { link.heard.first { it != latest } } ?: return
+        }
+        delay(drainBound)
     }
 
     /**
@@ -1768,20 +1923,31 @@ internal class NwSeam(
                 "visible-for=${drain.visibleForMillis}ms frames-written-to-published-link=${drain.framesWritten} " +
                 "drained=${drain.drainedFrames} via=${ended.outcome.label} " +
                 "state=${state.value} peers=${peers.value.map { it.value }} " +
-                "→ the peer was moved off a link it was reachable on; that link was DRAINED rather than " +
-                "cancelled, so what was written into the window was carried across (#2425)"
+                "→ the peer was moved off a link it was reachable on; that link was DRAINED rather than cancelled, " +
+                when (ended.outcome) {
+                    DrainOutcome.Goodbye -> "so what was written into the window was carried across (#2425)"
+                    else -> "but the drain did not end with the goodbyes, so the last of what was written may be missing (#2425)"
+                }
         }
     }
 
     // ── the receiver ordering hold (#2425) ──────────────────────────────────────
 
     /**
-     * Arm [peer]'s ordering hold: from now until the tail of [draining] is in, frames arriving on the peer's
+     * Arm the peer's ordering hold: from now until the tail of the drained link is in, frames arriving on the peer's
      * LIVE link are buffered instead of delivered. A second concurrent drain to one peer joins the first
      * hold and its contents rather than starting a fresh, empty one.
+     *
+     * If the remote retired the link first, its goodbye has been read already and there is no tail to wait for
+     * (#4369). A hold that is armed still has to know the link, whose own frames may be in it.
      */
-    private suspend fun armOrderingHold(peer: PeerId, draining: NwConnectionId, nonce: String) {
-        stageMutex.withMutex { orderingHolds.getOrPut(peer) { OrderingHold() }.awaiting[draining] = nonce }
+    private suspend fun armOrderingHold(action: ResolveAction.Drain) {
+        val (connId, peer, link, lost) = action
+        val awaitTail = !link.order.theirTailIsIn
+        stageMutex.withMutex {
+            val hold = if (awaitTail) orderingHolds.getOrPut(peer) { OrderingHold() } else orderingHolds[peer]
+            hold?.replace(connId, link.canonicalNonce, lost, awaitTail)
+        }
     }
 
     /**
@@ -1794,8 +1960,8 @@ internal class NwSeam(
      */
     private suspend fun releaseOrderingHold(peer: PeerId, drained: NwConnectionId): Int? = stageMutex.withMutex {
         val hold = orderingHolds[peer] ?: return@withMutex 0
-        hold.awaiting -= drained
-        val released = hold.awaiting.isEmpty()
+        hold.tailIsIn(drained)
+        val released = hold.isOver
         if (released) orderingHolds.remove(peer)
         val ready = hold.takeReady()
         for (frame in ready) sendStagedLocked(peer, frame)
@@ -1826,16 +1992,16 @@ internal class NwSeam(
      * order is delivery order for held and unheld frames alike. Stamping at classify time (as this used to)
      * would have numbered a held frame ahead of the winner frames delivered while it waited.
      */
-    private suspend fun stageInboundData(sender: PeerId, frame: ByteArray, linkNonce: String) {
+    private suspend fun stageInboundData(sender: PeerId, frame: ByteArray, link: NwConnectionId) {
         var overflowed = 0
         stageMutex.withMutex {
-            val hold = orderingHolds[sender]?.takeIf { it.mustWait(linkNonce) }
+            val hold = orderingHolds[sender]?.takeIf { it.mustWait(link) }
             if (hold != null) {
-                if (hold.frames.size < orderingHoldCapacity) {
-                    hold.frames += HeldFrame(linkNonce, frame)
+                if (hold.size < orderingHoldCapacity) {
+                    hold.hold(link, frame)
                     return@withMutex
                 }
-                overflowed = hold.frames.size
+                overflowed = hold.size
                 orderingHolds.remove(sender)
                 for (buffered in hold.takeAll()) sendStagedLocked(sender, buffered)
             }
@@ -1971,10 +2137,20 @@ internal class NwSeam(
      * stays open; the seam only completes it on a true [close]/weave-timeout tear.
      */
     private fun evictPeerLocked(peer: PeerId) {
-        registry.remove(peer)
+        losses.lost(peer, live = registry.remove(peer)?.connId, unsettled = unsettledLinksLocked())
         // The re-form is the same write: a roster with no remote left IS a Weaving one (#4395).
         publishLiveLocked { it - peer }
         refreshSettledLocked()
+    }
+
+    /**
+     * The open links that have not said whose they are. They take in the links that only the binding knows of so far:
+     * their opened event and their bytes come on flows of their own, so the seam may read of a loss first (#4492).
+     */
+    private fun unsettledLinksLocked(): Set<NwConnectionId> {
+        val heardOf = conns.filterValues { it.resolvedPeerId == null }.keys
+        val unheardOf = api.connectionStates.value.filter { (id, state) -> state !is NwConnState.Closed && id !in conns && id !in tombstones }.keys
+        return heardOf + unheardOf
     }
 
     /** Log line for a completed [evictPeerLocked]; reads post-eviction [peers]/[state] under [lock]. */
@@ -2772,6 +2948,7 @@ internal class NwSeam(
             // release them to.
             val snapshot = registry.values.map { it.connId }.toSet() + draining.keys + conns.keys
             registry.clear()
+            losses.clear()
             draining.clear()
             conns.keys.toList().forEach { forgetConnLocked(it, wakes) } // also lets go every sender waiting for room
             stalls.clear()

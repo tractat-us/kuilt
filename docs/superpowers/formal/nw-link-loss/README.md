@@ -6,7 +6,8 @@ notices and dials again. The other has not noticed yet.
 
 Which link is the live one now, and in what order do the frames on three links belong? The code answers
 with a queue for each link, a hand-over of the queue, a hold at the receiver and four timers (#4368). A
-review found three orders of events that the answers get wrong. This model tries every order.
+review of the first version found three orders of events that it got wrong. This model tries every order. It
+was used to choose the fixes, and it now has the merged code as a variant.
 
 `NwLinkLoss.tla` is a TLA+ model checked by TLC. Gradle never builds it and CI never runs it. It
 searches everything within the limits below and proves nothing beyond them. The gates stay
@@ -17,9 +18,35 @@ hello and the goodbye, and two links with no failure already cost it three milli
 takes the hello and the writer's turn as given, and spends its states on failure, redial and three
 links.
 
-## What it found (2026-12-24, TLC 2.19 from tla2tools v1.7.4)
+## The merged code
 
-- **Each of the review's three findings turns a check red as built.** H1, a retired link that hears
+`main` has this since #4456 (2026-12-25). The variants are `mergedTwo`, `mergedLateTwo` and `mergedBoth`. It is
+`liveWaits` with F1, the 30 s limit and `RefuseStale`:
+
+- the live link's frames wait for every link that is draining, and the nonce orders only the draining links;
+- only our own writer, or a frame in progress, extends the drain bound;
+- an end refuses a link that was open when it last evicted the peer.
+
+**What holds, at two links:** the two ends agree on one live link, every drain ends, every frame is delivered or
+excused, none comes twice, and none is lost without an excuse.
+
+**What fails:** two orders. `main` had both before #4368, and #4481 would end them with a number on every frame.
+
+- **An eviction only the sender made** (`mergedTwo NoReorder`, 23 steps). It is the sequence under F2, below.
+- **A hello read late** (`mergedLateTwo NoReorder`, 20 steps). No link has to fail for it.
+
+With both left out, the order holds at two links and at three (`mergedBothTwo`, `mergedBoth`).
+
+**The code and the model differ in two places.** The code keeps the place in the order of a live link it has lost,
+which matters only once there is a fourth link. And after a first stall whose path broke, the code lets the peer back
+at once, where the model refuses it after every stall. `NwReplacedLinkTest` has tests for both.
+
+## What it found on the way (2026-12-24, TLC 2.19 from tla2tools v1.7.4)
+
+"As first reviewed" is the code before the review's findings were fixed. The variants are `reviewed`, `reviewedTwo` and
+`reviewedCapTwo`. F1 and F2 are the two fixes proposed then: F1 for the drain bound, F2 for the order.
+
+- **Each of the review's three findings turns a check red in the code as first reviewed.** H1, a retired link that hears
   heartbeats is never closed: `Agree` and `DrainsEnd`, 12 steps. H2, the nonce order is false after an
   eviction: `NoReorder`, 24 steps with three links. H3, a mutant that does not re-point the hand-over
   chain: `NothingLost`, 12 steps.
@@ -41,7 +68,7 @@ links.
   Both ends see both numbers, so they agree. An end refuses a link whose own hello it wrote before it last
   evicted the peer. `f1wire` holds at two links, and at three for `NoReorder` and `NothingLost`. Without the refusal it does not
   (`f1wireNoRefuse`). It changes the hello, so it costs a `ProtocolVersion`.
-- **A reorder with no failure at all, as built.** The receiver arms its hold when *it* deduplicates. The
+- **A reorder with no failure at all.** The code as first reviewed has it, and so does the merged code. The receiver arms its hold when *it* deduplicates. The
   sender may have moved on before that (`lateHello`, 20 steps):
   1. `a` reads `b`'s hello on link 2 first, publishes `b` there, and starts `m1` on it.
   2. `a` reads the hello on link 1, moves to it, finishes `m1` on link 2 and sends `m2` on link 1.
@@ -54,25 +81,25 @@ links.
   link to go (`WaitBye`). The drain bound can cut the old link first, and `b` still reads what it had
   buffered. Nothing tried here closes it. It is in the model only where `LateHello` is on, so that the
   other rows are not all red for this one reason.
-- **F1 turns a frame held for ever into a reorder.** As built with two links, the F2 sequence above ends
-  with `m1` held behind a drain that never ends (`asBuiltCapTwo Accounted`). F1 ends the drain, and the
+- **F1 turns a frame held for ever into a reorder.** As first reviewed, with two links, the F2 sequence above ends
+  with `m1` held behind a drain that never ends (`reviewedCapTwo Accounted`). F1 ends the drain, and the
   hold lets `m1` go, behind `m2` (`f1Two NoReorder`).
 
-## Two more candidates (2026-12-25)
+## The last two candidates (2026-12-25)
 
-Both were run with F1 and the 30 s limit on.
+Both were run with F1 and the 30 s limit on. The first was merged. The second is the proposal in #4481.
 
-### `liveWaits`: no wire change
+### `liveWaits`: no wire change (merged)
 
 The live link's frames wait for every draining link, as before #4368, and the nonce orders only the
 draining links among themselves.
 
 - **It removes H2 only together with one local rule: an end refuses a link it created before it last
   evicted the peer** (`RefuseStale`). With both, and no eviction that only one end has made, `NoReorder`
-  holds at three links (`liveWaitsBothRefuse`). The nonce order with the same rule does not
+  holds at three links (`mergedBoth`). The nonce order with the same rule does not
   (`nonceBothRefuse`, 25 steps), so the change of hold is needed too.
-- **Without the refusal a third order stays** (`liveWaitsBothTwo`, 24 steps), and the order on main has
-  it too (`mainBothTwo`):
+- **Without the refusal a third order stays** (`liveWaitsBothTwo`, 24 steps), and the order before
+  #4368 has it too (`mainBothTwo`):
   1. Links 1 and 2 are open. `b` reads `a`'s hello on both, keeps link 1, drains link 2 and says goodbye
      on it. `a` has read `b`'s hello on link 1 only, and sent `m1` there.
   2. Link 1 dies. Both ends notice and evict. `b` still holds `m1` behind link 2's tail.
@@ -80,15 +107,15 @@ draining links among themselves.
   4. To `b`, link 2 is a draining link, so `m2` is delivered at once. `b` delivers `[m2, m1]`.
 - **Cutting the draining links at an eviction is not a substitute** (`liveWaitsBothCuts`, `nonceBothCuts`).
 - **It adds nothing new.** `DrainsEnd`, `Agree`, `Accounted`, `NoDup` and `NothingLost` hold at two links
-  (`liveWaitsLocalTwo`). The case the nonce rule was made for, a winner replaced while an older link
-  drains, stays right: `main` alone gets it wrong (`mainBoth`, 22 steps, no failure).
-- **It leaves the two orders that main also gets wrong**: an eviction only the sender has made
-  (`liveWaitsLocalTwo NoReorder`, 23 steps), and a hello read late.
+  (`mergedTwo`). The case the nonce rule was made for, a winner replaced while an older link
+  drains, stays right. The order before #4368 (`main`) gets it wrong (`mainBoth`, 22 steps, no failure).
+- **It leaves the two orders that `main` got wrong before #4368 as well**: an eviction only the sender has made
+  (`mergedTwo NoReorder`, 23 steps), and a hello read late (`mergedLateTwo NoReorder`).
 
 The `…Both…` rows leave out every state where one end has evicted more often than the other. That
 filter can block a redial for ever, so those rows are safety checks only.
 
-### `numbered`: a number on every frame
+### `numbered`: a number on every frame (proposed in #4481)
 
 `a` numbers each frame for this peer, and keeps counting across links and evictions. A frame sent again
 keeps its number. `b` delivers in number order and drops a number at or below the last one delivered.
@@ -120,12 +147,12 @@ A frame above a gap is held while some link might still bring the gap.
 
 ### The two beside each other
 
-| | `liveWaits` + `RefuseStale` | `f1wire` (counts in the hello) | `numbered` + `StartMark` |
+| | `liveWaits` + `RefuseStale` (merged) | `f1wire` (counts in the hello) | `numbered` + `StartMark` |
 |---|---|---|---|
 | H2, both ends evicted | closed | closed | closed |
 | A link one end retired, taken up by the other after an eviction | closed | closed | closed |
-| An eviction only the sender made | open, as on main | closed | closed |
-| A hello read late | open, as on main | open | closed |
+| An eviction only the sender made | open, as before #4368 | closed | closed |
+| A hello read late | open, as before #4368 | open | closed |
 | `lastPiece` | stays | stays | goes, with `ResendLast` |
 | On the wire | nothing | a count in each hello | an id in each hello, a number on each data frame, one small frame as a link goes live |
 
@@ -168,14 +195,14 @@ shasum -a 256 "$SCRATCH/tla2tools.jar"
 # 936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88
 
 export TLA2TOOLS=$SCRATCH/tla2tools.jar OUT=$SCRATCH/tlc JAVA_HOME=<a JDK 11 or later>
-docs/superpowers/formal/nw-link-loss/run-tlc.sh asBuiltTwo Agree   # one check of one variant
+docs/superpowers/formal/nw-link-loss/run-tlc.sh mergedTwo Agree    # one check of one variant
 docs/superpowers/formal/nw-link-loss/run-tlc.sh --matrix           # every row of expected.txt
 ```
 
 The matrix compares each verdict with `expected.txt`, and exits 1 if one differs. A failure that stops
-failing is a difference too. `VARIANTS="asBuiltTwo f1wireTwo"` limits it to those variants. Each run has
-two workers, and its log, with any counterexample, is in `$OUT/<variant>-<check>/log`. The 83 two-link
-rows and H3 took about 8 minutes, two at a time, on a loaded 16-core laptop. A three-link row that
+failing is a difference too. `VARIANTS="mergedTwo f1wireTwo"` limits it to those variants. Each run has
+two workers, and its log, with any counterexample, is in `$OUT/<variant>-<check>/log`. The 103 two-link
+rows, H2 and H3 took about 4 minutes with `JOBS=3` on a loaded 16-core laptop. A three-link row that
 holds takes several minutes: see `expected.txt`.
 
 ## The scene
@@ -207,15 +234,15 @@ holds takes several minutes: see `expected.txt`.
 
 | Constant | Values |
 |---|---|
-| `Drain` | `asBuilt`: anything heard restarts the drain bound. `f1`: only our writer, or a frame in progress |
-| `Hold` | `nonce`: as built. `genLocal`: F2, each end's own eviction count, then the nonce. `genWire`: both ends' counts from the hellos |
-| | `liveWaits`, `main`, `numbered`: see *Two more candidates* |
+| `Drain` | `anyHeard`, as first reviewed: anything heard restarts the drain bound. `f1`, merged: only our writer, or a frame in progress |
+| `Hold` | `nonce`: as first reviewed. `genLocal`: F2, each end's own eviction count, then the nonce. `genWire`: both ends' counts from the hellos |
+| | `liveWaits`: merged. `main`: before #4368. `numbered`: #4481. See *The last two candidates* |
 | `StartMark`, `GapBound`, `ResendLast` | options of `numbered` |
 | `OneSided` | `FALSE` leaves out states where one end has evicted more often than the other |
-| `Cap` | the 30 s limit on a replaced link. `asBuilt` is a38d9adab9, without it; `asBuiltCapTwo` is 8d49f2c36e |
+| `Cap` | the 30 s limit on a replaced link. `reviewed` is a38d9adab9, without it; `reviewedCapTwo` is 8d49f2c36e |
 | `Mutant` | `dropChain`: H3 |
-| `RefuseStale` | refuse a link whose own hello predates the eviction |
-| `EvictCuts` | an end that evicts the peer cuts its draining links before it takes a new one |
+| `RefuseStale` | merged: refuse a link whose own hello predates the eviction |
+| `EvictCuts` | not merged: an end that evicts the peer cuts its draining links before it takes a new one |
 | `LateHello` | `b` may read data on one link before the hello on another that `a` has used |
 | `WaitBye` | a link's writer waits for the far end's goodbye on each link it replaced |
 | `Stalls` | a dead live link may be found by the stall timer, with its back-off |

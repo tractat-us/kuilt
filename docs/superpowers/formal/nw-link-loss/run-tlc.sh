@@ -5,7 +5,7 @@
 #       checks one property of one variant, NwLinkLoss-<variant>.cfg. <check> is an invariant
 #       (NoReorder, NoDup, NothingLost), a liveness property (DrainsEnd, Agree, Accounted), or
 #       lost:<tag>, which is checked as "no frame is ever lost with this excuse".
-#       For example: run-tlc.sh asBuilt Agree
+#       For example: run-tlc.sh mergedTwo Agree
 #   TLA2TOOLS=... OUT=... run-tlc.sh --matrix
 #       checks every row of expected.txt, prints the verdicts, and fails if any differs.
 #

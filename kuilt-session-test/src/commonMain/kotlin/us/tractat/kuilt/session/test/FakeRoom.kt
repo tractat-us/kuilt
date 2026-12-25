@@ -675,6 +675,9 @@ public class FakeRoom(
             recordSendTo(peer, payload)
         }
 
+        /** The room's answer ([FakeRoom.flushOutcome]), as with a real room's channel. */
+        override suspend fun flush(timeout: Duration): FlushOutcome = this@FakeRoom.flush(timeout)
+
         /** No-op — [FakeRoom] owns the lifecycle. */
         override suspend fun close(reason: CloseReason): Unit = Unit
 

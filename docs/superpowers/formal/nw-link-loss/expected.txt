@@ -2,20 +2,44 @@
 # run-tlc.sh --matrix. VIOLATED prints a counterexample; for a lost:... check it means that loss is
 # reached, which is the wanted result. A ...Two variant has two links and takes seconds.
 
-# The controls: each review finding is seen as built. If one of these holds, the model has gone blind.
+# The merged code (#4456). Its two orders that fail are #4481: an eviction only the sender made, and a late hello.
+mergedTwo Agree holds
+mergedTwo DrainsEnd holds
+mergedTwo Accounted holds
+mergedTwo NoDup holds
+mergedTwo NothingLost holds
+mergedTwo NoReorder VIOLATED
+mergedBothTwo NoReorder holds
+mergedLateTwo Agree holds
+mergedLateTwo DrainsEnd holds
+mergedLateTwo Accounted holds
+mergedLateTwo NoDup holds
+mergedLateTwo NothingLost holds
+mergedLateTwo NoReorder VIOLATED
+# The losses it admits are reached.
+mergedTwo lost:lastLink VIOLATED
+mergedTwo lost:lastPiece VIOLATED
+mergedTwo lost:linkDied VIOLATED
+mergedTwo lost:byeClose VIOLATED
+mergedTwo lost:drainBound VIOLATED
+mergedTwo lost:cap VIOLATED
+# Not reached with two links.
+mergedTwo lost:orphanDrain holds
+
+# The controls: each review finding is seen in the code as first reviewed. If one of these holds, the model has gone blind.
 # H1: a retired link that hears heartbeats is never closed.
-asBuiltTwo Agree VIOLATED
-asBuiltTwo DrainsEnd VIOLATED
-asBuiltCapTwo Agree VIOLATED
-asBuiltCapTwo DrainsEnd VIOLATED
-asBuiltCapTwo Accounted VIOLATED
+reviewedTwo Agree VIOLATED
+reviewedTwo DrainsEnd VIOLATED
+reviewedCapTwo Agree VIOLATED
+reviewedCapTwo DrainsEnd VIOLATED
+reviewedCapTwo Accounted VIOLATED
 # H2: the nonce order is false after an eviction. Three links, about half a minute.
-asBuilt NoReorder VIOLATED
+reviewed NoReorder VIOLATED
 # H3: the mutant loses a frame. Three links, seconds.
 dropChain NothingLost VIOLATED
 
 # F1 alone ends every drain. With two links it also turns a frame held for ever into a reorder.
-asBuiltCapTwo NoReorder holds
+reviewedCapTwo NoReorder holds
 f1Two Agree holds
 f1Two DrainsEnd holds
 f1Two NoReorder VIOLATED
@@ -59,7 +83,7 @@ f1wireTwo lost:cap VIOLATED
 # Not reached with two links.
 f1wireTwo lost:orphanDrain holds
 
-# A hello read late reorders with no failure at all, as built, and under every fix tried.
+# A hello read late reorders with no failure at all, as first reviewed, and under every fix tried.
 lateHelloTwo NoReorder VIOLATED
 lateHelloNoFailTwo NoReorder VIOLATED
 waitByeNoFailTwo NoReorder VIOLATED
@@ -86,7 +110,7 @@ liveWaitsLocalTwo Accounted holds
 nonceBoth NoReorder VIOLATED
 mainBoth NoReorder VIOLATED
 liveWaitsBoth NoReorder VIOLATED
-liveWaitsBothRefuse NoReorder holds
+mergedBoth NoReorder holds
 nonceBothRefuse NoReorder VIOLATED
 liveWaitsBothCuts NoReorder VIOLATED
 nonceBothCuts NoReorder VIOLATED

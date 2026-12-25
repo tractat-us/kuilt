@@ -72,6 +72,12 @@ scope.launch { seam.peers.collect { current -> render(current) } }
 seam.close()
 ```
 
+> **Flush before you close.** A send that has returned may still be queued on this device, and `close`
+> throws the queue away. Call `seam.flush(timeout)` between a last `sendTo` and `close`.
+
+> **Keep collecting `incoming`.** To the other peers, an app that stops looks like one that has gone
+> away. On `:kuilt-nw` they drop it after about 10 seconds.
+
 > **Collect `incoming` once.** It is a single-collection flow — all peers' frames
 > arrive on it in order, delivered to one collector. A second concurrent collector
 > races. If several parts of your app need the frames, do
@@ -465,7 +471,8 @@ subtree — [#2469](https://github.com/tractat-us/kuilt/issues/2469) tracks a
 path-addressed edit.
 
 For live presence and awareness (cursors, typing indicators, per-peer ephemeral
-state), use `EphemeralMap` with `EphemeralMapTracker`:
+state), use `EphemeralMap` with `EphemeralMapTracker`. For who is nearby in a lobby, where
+devices relay each other, use `LeasedPresence` from `:kuilt-presence` instead.
 
 ```kotlin
 val tracker = EphemeralMapTracker<String>(ttlMs = 5_000)

@@ -1,0 +1,54 @@
+// Klib ABI Dump
+// Targets: [iosArm64, iosSimulatorArm64, macosArm64, wasmJs]
+// Rendering settings:
+// - Signature version: 2
+// - Show manifest properties: true
+// - Show declarations: true
+
+// Library unique name: <us.tractat.kuilt:kuilt-presence>
+final class us.tractat.kuilt.presence/LeasedPresence { // us.tractat.kuilt.presence/LeasedPresence|null[0]
+    final val live // us.tractat.kuilt.presence/LeasedPresence.live|{}live[0]
+        final fun <get-live>(): kotlinx.coroutines.flow/StateFlow<kotlin.collections/Map<us.tractat.kuilt.identity/DidKey, us.tractat.kuilt.presence/PresentDevice>> // us.tractat.kuilt.presence/LeasedPresence.live.<get-live>|<get-live>(){}[0]
+
+    final suspend fun close() // us.tractat.kuilt.presence/LeasedPresence.close|close(){}[0]
+    final suspend fun leave() // us.tractat.kuilt.presence/LeasedPresence.leave|leave(){}[0]
+    final suspend fun publish(kotlin/ByteArray) // us.tractat.kuilt.presence/LeasedPresence.publish|publish(kotlin.ByteArray){}[0]
+
+    final object Companion { // us.tractat.kuilt.presence/LeasedPresence.Companion|null[0]
+        final fun open(us.tractat.kuilt.core/Seam, us.tractat.kuilt.identity/DeviceKey, kotlin/String, kotlinx.coroutines/CoroutineScope, kotlin.random/Random, kotlin.time/Clock, kotlin.time/TimeSource, us.tractat.kuilt.presence/PresenceConfig = ..., us.tractat.kuilt.gossip/TopologyPolicy = ...): us.tractat.kuilt.presence/LeasedPresence // us.tractat.kuilt.presence/LeasedPresence.Companion.open|open(us.tractat.kuilt.core.Seam;us.tractat.kuilt.identity.DeviceKey;kotlin.String;kotlinx.coroutines.CoroutineScope;kotlin.random.Random;kotlin.time.Clock;kotlin.time.TimeSource;us.tractat.kuilt.presence.PresenceConfig;us.tractat.kuilt.gossip.TopologyPolicy){}[0]
+        final fun open(us.tractat.kuilt.core/Seam, us.tractat.kuilt.identity/DeviceKey, us.tractat.kuilt.identity/KeyScheme, kotlin/String, kotlinx.coroutines/CoroutineScope, kotlin.random/Random, kotlin.time/Clock, kotlin.time/TimeSource, us.tractat.kuilt.presence/PresenceConfig = ..., us.tractat.kuilt.gossip/TopologyPolicy = ...): us.tractat.kuilt.presence/LeasedPresence // us.tractat.kuilt.presence/LeasedPresence.Companion.open|open(us.tractat.kuilt.core.Seam;us.tractat.kuilt.identity.DeviceKey;us.tractat.kuilt.identity.KeyScheme;kotlin.String;kotlinx.coroutines.CoroutineScope;kotlin.random.Random;kotlin.time.Clock;kotlin.time.TimeSource;us.tractat.kuilt.presence.PresenceConfig;us.tractat.kuilt.gossip.TopologyPolicy){}[0]
+    }
+}
+
+final class us.tractat.kuilt.presence/PresenceConfig { // us.tractat.kuilt.presence/PresenceConfig|null[0]
+    constructor <init>(kotlin.time/Duration = ..., kotlin.time/Duration = ..., kotlin/Int = ..., kotlin.time/Duration = ..., kotlin/Int = ...) // us.tractat.kuilt.presence/PresenceConfig.<init>|<init>(kotlin.time.Duration;kotlin.time.Duration;kotlin.Int;kotlin.time.Duration;kotlin.Int){}[0]
+
+    final val forgetAfter // us.tractat.kuilt.presence/PresenceConfig.forgetAfter|{}forgetAfter[0]
+        final fun <get-forgetAfter>(): kotlin.time/Duration // us.tractat.kuilt.presence/PresenceConfig.forgetAfter.<get-forgetAfter>|<get-forgetAfter>(){}[0]
+    final val lease // us.tractat.kuilt.presence/PresenceConfig.lease|{}lease[0]
+        final fun <get-lease>(): kotlin.time/Duration // us.tractat.kuilt.presence/PresenceConfig.lease.<get-lease>|<get-lease>(){}[0]
+    final val maxAuthors // us.tractat.kuilt.presence/PresenceConfig.maxAuthors|{}maxAuthors[0]
+        final fun <get-maxAuthors>(): kotlin/Int // us.tractat.kuilt.presence/PresenceConfig.maxAuthors.<get-maxAuthors>|<get-maxAuthors>(){}[0]
+    final val maxLease // us.tractat.kuilt.presence/PresenceConfig.maxLease|{}maxLease[0]
+        final fun <get-maxLease>(): kotlin.time/Duration // us.tractat.kuilt.presence/PresenceConfig.maxLease.<get-maxLease>|<get-maxLease>(){}[0]
+    final val maxValueBytes // us.tractat.kuilt.presence/PresenceConfig.maxValueBytes|{}maxValueBytes[0]
+        final fun <get-maxValueBytes>(): kotlin/Int // us.tractat.kuilt.presence/PresenceConfig.maxValueBytes.<get-maxValueBytes>|<get-maxValueBytes>(){}[0]
+
+    final object Companion { // us.tractat.kuilt.presence/PresenceConfig.Companion|null[0]
+        final const val DEFAULT_MAX_VALUE_BYTES // us.tractat.kuilt.presence/PresenceConfig.Companion.DEFAULT_MAX_VALUE_BYTES|{}DEFAULT_MAX_VALUE_BYTES[0]
+            final fun <get-DEFAULT_MAX_VALUE_BYTES>(): kotlin/Int // us.tractat.kuilt.presence/PresenceConfig.Companion.DEFAULT_MAX_VALUE_BYTES.<get-DEFAULT_MAX_VALUE_BYTES>|<get-DEFAULT_MAX_VALUE_BYTES>(){}[0]
+    }
+}
+
+final class us.tractat.kuilt.presence/PresentDevice { // us.tractat.kuilt.presence/PresentDevice|null[0]
+    constructor <init>(us.tractat.kuilt.identity/DidKey, kotlin/ByteArray) // us.tractat.kuilt.presence/PresentDevice.<init>|<init>(us.tractat.kuilt.identity.DidKey;kotlin.ByteArray){}[0]
+
+    final val author // us.tractat.kuilt.presence/PresentDevice.author|{}author[0]
+        final fun <get-author>(): us.tractat.kuilt.identity/DidKey // us.tractat.kuilt.presence/PresentDevice.author.<get-author>|<get-author>(){}[0]
+    final val value // us.tractat.kuilt.presence/PresentDevice.value|{}value[0]
+        final fun <get-value>(): kotlin/ByteArray // us.tractat.kuilt.presence/PresentDevice.value.<get-value>|<get-value>(){}[0]
+
+    final fun equals(kotlin/Any?): kotlin/Boolean // us.tractat.kuilt.presence/PresentDevice.equals|equals(kotlin.Any?){}[0]
+    final fun hashCode(): kotlin/Int // us.tractat.kuilt.presence/PresentDevice.hashCode|hashCode(){}[0]
+    final fun toString(): kotlin/String // us.tractat.kuilt.presence/PresentDevice.toString|toString(){}[0]
+}

@@ -163,6 +163,16 @@ class RoomFlushTest {
         assertEquals(1, star.host.wire.flushesAsked, "rig: the answer came from the fabric, not a shortcut")
     }
 
+    /** A room's channel is a seam too, and its frames wait in the room's queues, so the room answers for it. */
+    @Test
+    fun `a channel of the room is flushed by the room`() = runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+        val star = drainingStar()
+        val channel = star.host.room.channel("chat")
+        assertEquals(FlushOutcome.Drained, channel.flush(Duration.INFINITE))
+        star.host.room.leave()
+        assertIs<FlushOutcome.Failed>(channel.flush(Duration.INFINITE), "after the room left")
+    }
+
     /** A member leaving the roster takes its queue with it. A flush waiting on that queue moves on. */
     @Test
     fun `a member leaving releases a flush waiting on its lanes`() = runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {

@@ -37,6 +37,7 @@ import platform.posix.O_RDWR
 import platform.posix.chmod
 import platform.posix.close
 import platform.posix.S_IRUSR
+import platform.posix.S_IXUSR
 import platform.posix.S_IRWXU
 import platform.posix.errno
 import platform.posix.flock
@@ -48,9 +49,11 @@ import platform.posix.unlink
 import us.tractat.kuilt.conformance.PersonaKeyStoreBackup
 import us.tractat.kuilt.conformance.PersonaKeyStoreFixture
 import us.tractat.kuilt.conformance.PersonaKeyStoreRepair
+import us.tractat.kuilt.store.InMemoryDurableStore
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import us.tractat.kuilt.test.assertAll
 import kotlin.coroutines.cancellation.CancellationException
+import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
@@ -74,7 +77,8 @@ import kotlin.time.Duration.Companion.seconds
  * - **damaged key:** the key file cut to half its length, so it no longer parses;
  * - **unreadable key:** the key file's mode set to `000`, so opening it is refused (`EACCES`);
  * - **broken lock:** a directory where the handle's lock file was, so opening it is refused (`EISDIR`);
- * - **broken listing:** the store's directory moved away, and moved back by the repair.
+ * - **broken listing:** the store's directory moved away, and moved back by the repair;
+ * - **changes refused:** the store's directory without its write permission.
  */
 internal fun macosFilePersonaKeyFixture(): PersonaKeyStoreFixture {
     val directory = FileKeyMedium(freshDirectory("kuilt-persona-key")).directory
@@ -133,6 +137,29 @@ internal fun macosFilePersonaKeyFixture(): PersonaKeyStoreFixture {
             check(rename(directory, "$directory-away") == 0) { "rig: could not move $directory away (errno=$errno)" }
             return PersonaKeyStoreRepair { check(rename("$directory-away", directory) == 0) { "rig: could not move $directory back (errno=$errno)" } }
         }
+
+        /** A directory where the key file was, which `unlink` refuses, to a superuser too on APFS. */
+        override suspend fun breakErase(handle: PersonaKeyHandle): PersonaKeyStoreRepair {
+            val file = keyFile(directory, handle)
+            val away = "$directory-${handle.value}"
+            check(rename(file, away) == 0) { "rig: could not move $file away (errno=$errno)" }
+            check(mkdir(file, OWNER_ALL) == 0) { "rig: could not put a directory at $file (errno=$errno)" }
+            return PersonaKeyStoreRepair {
+                check(rmdir(file) == 0) { "rig: could not remove $file (errno=$errno)" }
+                check(rename(away, file) == 0) { "rig: could not move $file back (errno=$errno)" }
+            }
+        }
+
+        override suspend fun refuseChanges(): PersonaKeyStoreRepair {
+            check(chmod(directory, (S_IRUSR or S_IXUSR).convert()) == 0) { "rig: could not chmod $directory (errno=$errno)" }
+            val made = mkdir("$directory/rig", OWNER_ALL) == 0
+            val code = errno
+            check(!made && code == EACCES) { "rig: $directory still takes a new entry, as it does from a superuser; this test cannot run as root" }
+            return PersonaKeyStoreRepair { check(chmod(directory, OWNER_ALL) == 0) { "rig: could not chmod $directory back (errno=$errno)" } }
+        }
+
+        /** Each key is a file of its own, and nothing between them and this store can refuse them all. */
+        override suspend fun refuseEveryKey(): PersonaKeyStoreRepair? = null
     }
 }
 
@@ -166,6 +193,34 @@ class MacosFilePersonaKeyStoreTest {
             { assertIs<PersonaKeyStoreUnavailableException>(read, "personaKey: $read") },
             { assertIs<PersonaKeyStoreUnavailableException>(head, "lastSigned: $head") },
             { assertEquals(key.id, back, "the key is as it was") },
+        )
+    }
+
+    /**
+     * A key directory that is gone for two launches, as an unmounted volume is, opens empty and makes the
+     * directory again (#4461). The keys are in its files, so putting it back brings back every persona and
+     * the device key: nothing the launches between did reaches them.
+     */
+    @Test
+    fun aKeyDirectoryThatComesBackBringsBackEveryKey(): TestResult = runTest(timeout = TEST_WEDGE_BACKSTOP) {
+        val directory = FileKeyMedium(freshDirectory("kuilt-persona-key")).directory
+        val durable = InMemoryDurableStore()
+        val store = fileDeviceKeyStore(directory, {})
+        val minted = PersonaStore.open(durable, store).let { listOf(it.mint(Random(1)).id, it.mint(Random(2)).id) }.toSet()
+        val device = store.deviceKey().id
+        check(rename(directory, "$directory-away") == 0) { "rig: could not move $directory away (errno=$errno)" }
+        val between = List(2) { fileDeviceKeyStore(directory, {}).let { it.deviceKey().id to PersonaStore.open(durable, it).personas().size } }
+        check(rename(directory, "$directory-between") == 0) { "rig: could not move the new directory aside (errno=$errno)" }
+        check(rename("$directory-away", directory) == 0) { "rig: could not move $directory back (errno=$errno)" }
+        val back = fileDeviceKeyStore(directory, {})
+        val deviceAfter = back.deviceKey().id
+        val after = PersonaStore.open(durable, back).personas().map { it.id }.toSet()
+
+        assertAll(
+            { assertEquals(listOf(0, 0), between.map { it.second }, "with the directory gone no persona opens") },
+            { assertEquals(false, device in between.map { it.first }, "and the device is a new one meanwhile") },
+            { assertEquals(minted, after, "every persona is back") },
+            { assertEquals(device, deviceAfter, "so is the device key") },
         )
     }
 

@@ -13,12 +13,13 @@ public final class us/tractat/kuilt/test/fabric/MeshShape {
 
 public final class us/tractat/kuilt/test/fabric/MeshShape$Companion {
 	public final fun bridgedClusters (I)Lus/tractat/kuilt/test/fabric/MeshShape;
+	public final fun full (I)Lus/tractat/kuilt/test/fabric/MeshShape;
 	public final fun line (I)Lus/tractat/kuilt/test/fabric/MeshShape;
 }
 
 public final class us/tractat/kuilt/test/fabric/PartialMeshHarnessKt {
-	public static final fun inMemoryGossipMeshOf (Lkotlinx/coroutines/CoroutineScope;Lus/tractat/kuilt/test/fabric/MeshShape;Lkotlin/random/Random;Lkotlin/jvm/functions/Function1;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
-	public static synthetic fun inMemoryGossipMeshOf$default (Lkotlinx/coroutines/CoroutineScope;Lus/tractat/kuilt/test/fabric/MeshShape;Lkotlin/random/Random;Lkotlin/jvm/functions/Function1;Lkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
+	public static final fun inMemoryGossipMeshOf (Lkotlinx/coroutines/CoroutineScope;Lus/tractat/kuilt/test/fabric/MeshShape;Lkotlin/random/Random;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public static synthetic fun inMemoryGossipMeshOf$default (Lkotlinx/coroutines/CoroutineScope;Lus/tractat/kuilt/test/fabric/MeshShape;Lkotlin/random/Random;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
 }
 
 public final class us/tractat/kuilt/test/fabric/Star {

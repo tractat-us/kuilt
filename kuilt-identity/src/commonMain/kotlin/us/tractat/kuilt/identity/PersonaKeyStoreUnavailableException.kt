@@ -3,7 +3,8 @@ package us.tractat.kuilt.identity
 /**
  * A [PersonaKeyStore] failed as a whole: it could not take a lock it needs, or could not reach or
  * list the place it keeps its keys. A disk remounted read-only, a lock file or key directory the
- * process may not open, and an IndexedDB database that will not open are three.
+ * process may not open, an IndexedDB database that will not open or drops its connection, and an Android
+ * Keystore that cannot use a key made a moment ago are four.
  *
  * It says nothing about any one key. No key was found damaged, none is known to be missing, and
  * nothing was erased or replaced. So [PersonaStore.open] throws it rather than open with personas

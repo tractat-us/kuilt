@@ -10,9 +10,9 @@ CONSTANTS
   Links,        \* the nonces, e.g. {1, 2, 3}
   M,            \* how many frames a sends
   MaxFail,      \* how many links may fail by themselves
-  Drain,        \* "asBuilt": anything heard restarts the drain bound | "f1": only a frame in progress extends it
-  Hold,         \* "nonce" (as built) | "genLocal" (F2: each end's own eviction count, then nonce)
-                \* | "liveWaits" (the live link waits for every draining link; the nonce orders those)
+  Drain,        \* "anyHeard": anything heard restarts the drain bound | "f1": only a frame in progress extends it
+  Hold,         \* "nonce" (as first reviewed) | "genLocal" (F2: each end's own eviction count, then nonce)
+                \* | "liveWaits" (the merged code: the live link waits for every draining link; the nonce orders those)
                 \* | "main" (the live link waits for every draining link; a draining link never waits)
                 \* | "numbered" (every frame carries its number, and b delivers in number order)
                 \* | "genWire" (both ends' counts, carried in the hellos, then nonce)
@@ -269,7 +269,7 @@ DrainExpire(p, l) ==
       hearingFrame == p = "b" /\ partial[l] # 0 /\ l \in alive /\ Writes(l) /\ started[l] # 0
       heartbeats == l \in alive /\ win[Other(p)] = l
   IN
-  /\ l \in drn[p] /\ ~busy /\ ~hearingFrame /\ (Drain = "asBuilt" => ~heartbeats)
+  /\ l \in drn[p] /\ ~busy /\ ~hearingFrame /\ (Drain = "anyHeard" => ~heartbeats)
   /\ Disconnect(p, l, "drainBound") /\ UNCHANGED ov
 
 PerLink(l) == Open(l) \/ LinkDie(l) \/ Take(l) \/ Piece(l) \/ Finish(l) \/ CapCut(l) \/ ByeA(l) \/ ByeB(l)

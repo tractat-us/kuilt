@@ -75,14 +75,44 @@ turn the device into a stranger.
 damaged one is never replaced: its persona is hidden, and the others open. But
 when the store itself fails, no persona is to blame. A disk that turned
 read-only, a lock file or key folder the app may not open, an iPhone not yet
-unlocked since it restarted, and a browser database that will not open are all
-of this kind. Then `PersonaStore.open`
+unlocked since it restarted, a browser database that will not open, and an
+Android Keystore that has stopped are all of this kind. Then `PersonaStore.open`
 throws `PersonaKeyStoreUnavailableException`, and no persona is hidden. Do not
 count that launch as one with a hidden persona, and do not make a new persona
 because of it. Try again later, or tell the person their storage is not
 working.
 
-The passes follow the same rule. Damaged ones are dropped, never fatal, and
+**A key that cannot be erased holds up only its own persona.** Say the system
+will not delete a key's file. Then `forget` throws, most often an
+`IllegalStateException`, and the persona stays marked as being forgotten. The
+other personas still open, and each later `PersonaStore.open` tries the forget
+again.
+
+**On Android, kuilt tests the Keystore before it blames a key.** Sometimes the
+Keystore says whose fault a failed read is. A key it calls missing, corrupt or
+invalid hides its persona. A fault it calls temporary fails the open. Often it
+does not say. Then kuilt makes a throwaway key, uses it and deletes it. If that
+works, the Keystore is well and the key that failed is hidden. If any step
+fails, no persona is hidden and the open fails. This happens at most once each
+time `PersonaStore.open` runs, and never when every key can be read. It also means a phone too
+full to make a new key cannot tell the two apart, so there one damaged key
+fails the open until there is room.
+
+**On Android, a lost file does not lose the key.** A persona's keys are in the
+Keystore, and a small file beside the passes says which persona key they are.
+If that file or its folder goes missing, the persona does not open, but kuilt
+keeps the keys. Put the file back and the persona opens again, however many
+times the app was launched in between. If the file never comes back, the persona
+stays closed and its keys stay in the Keystore, unused.
+
+A crash can also leave keys with no file, while a persona key is being made or
+forgotten. kuilt writes an "unfinished" file before it starts and removes it
+when it is done. At the next launch it deletes a key only when the unfinished
+file is there and the key's own file is not. Keys that a crash left before kuilt
+wrote unfinished files stay in the Keystore, unused. `forget()` on the store
+deletes them, along with everything else the device holds.
+
+The passes follow the same rule as the device key. Damaged ones are dropped, never fatal, and
 ones the store cannot read right now are refused rather than rewritten. A
 device that lost its pass is still the same device. It just goes back through
 the host's policy.
@@ -147,10 +177,16 @@ class InMemoryDeviceKeyStoreConformanceTest : DeviceKeyStoreConformanceSuite() {
 
         override suspend fun makeUnreadable(handle: PersonaKeyHandle) = medium.damage(handle)
 
-        // A map and a mutex in this process: neither the lock nor the listing can fail.
+        // A map and a mutex in this process: none of these can fail.
         override suspend fun breakLock(handle: PersonaKeyHandle): PersonaKeyStoreRepair? = null
 
         override suspend fun breakListing(): PersonaKeyStoreRepair? = null
+
+        override suspend fun refuseEveryKey(): PersonaKeyStoreRepair? = null
+
+        override suspend fun breakErase(handle: PersonaKeyHandle): PersonaKeyStoreRepair? = null
+
+        override suspend fun refuseChanges(): PersonaKeyStoreRepair? = null
     }
 }
 ```
@@ -169,9 +205,10 @@ suite moves that clock to check it.
 A store also keeps the device's persona keys, so it has a second fixture.
 That one always reopens over the same storage, even for a store that keeps
 nothing across a restart, because a persona key's last statement must survive
-one. Its hooks back the storage up, fail one write, and damage one key. Two
-more break the store itself: its lock, and the listing of its keys. Answer
-`null` from either only when your store has nothing there that can fail.
+one. Its hooks back the storage up, fail one write, damage one key, and make one
+key impossible to erase. Three more break the store itself: its lock, the
+listing of its keys, and the reading of every key at once. Answer `null` from
+one only when your store has nothing there that can fail.
 
 A key held outside kuilt still implements `DeviceKey.sign`. Mark that override
 `@IdentityInternalApi`, as the built-in keys do. An `@OptIn` there would

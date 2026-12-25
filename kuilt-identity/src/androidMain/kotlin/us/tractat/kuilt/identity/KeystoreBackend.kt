@@ -39,6 +39,10 @@ import javax.crypto.KeyAgreement
  *   `android.security.KeyStoreException` and returns `null`. So a `null` here never proves the
  *   certificate is gone. Anything else it throws escapes — measured on Android 14, a stopped keystore2
  *   throws the same `NullPointerException` here — which the store reads as a failure and so keeps the key.
+ * - [aliases] is `KeyStore.aliases()`, which hides a failure too: when keystore2 answers a listing with an
+ *   error the list ends there, empty if that was its first answer, and nothing is thrown. Measured on Android
+ *   12, and read from AOSP for 15 to 17. So an alias that is not in it may still be held. A stopped keystore2
+ *   throws the same `NullPointerException` here.
  *
  * Deliberately without any member that returns a private key or its bytes: the store reaches the key
  * only as a [KeystoreSigner], so nothing it holds can export the key.
@@ -73,7 +77,7 @@ internal interface KeystoreBackend {
     /** `KeyStore.deleteEntry(alias)`. */
     fun delete(alias: String)
 
-    /** `KeyStore.aliases()`: every alias the Keystore holds an entry under for this app. */
+    /** `KeyStore.aliases()`: the aliases the Keystore holds an entry under for this app, or fewer when it failed; see [KeystoreBackend]. */
     fun aliases(): List<String>
 }
 

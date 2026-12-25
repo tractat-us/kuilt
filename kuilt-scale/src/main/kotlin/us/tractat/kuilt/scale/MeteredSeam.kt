@@ -5,11 +5,13 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.onEach
 import us.tractat.kuilt.core.CloseReason
+import us.tractat.kuilt.core.FlushOutcome
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.PlyId
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.SeamState
 import us.tractat.kuilt.core.Swatch
+import kotlin.time.Duration
 
 /**
  * A [Seam] wrapper that counts broadcasts, sendTos, and bytes in/out.
@@ -49,6 +51,8 @@ public class MeteredSeam(private val delegate: Seam) : Seam {
         _bytesOut.addAndGet(payload.size.toLong())
         delegate.sendTo(peer, payload)
     }
+
+    override suspend fun flush(timeout: Duration): FlushOutcome = delegate.flush(timeout)
 
     override suspend fun close(reason: CloseReason): Unit = delegate.close(reason)
 

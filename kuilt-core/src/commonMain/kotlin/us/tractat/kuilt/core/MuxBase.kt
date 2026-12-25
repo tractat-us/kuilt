@@ -16,6 +16,7 @@ import kotlinx.coroutines.flow.shareIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlin.time.Duration
 
 /**
  * The per-channel framing strategy: how one channel view wraps outbound payloads and
@@ -590,6 +591,9 @@ internal class MuxBase<K>(
                 latchIfBaseTorn()
             }
         }
+
+        /** The base's answer, for everything sent on the base: this view has no queue of its own. */
+        override suspend fun flush(timeout: Duration): FlushOutcome = flushBelow(timeout) { delegate.flush(Duration.INFINITE) }
 
         /**
          * Closes **this view** — its [incoming] completes, its [state] latches `Torn(reason)` and its

@@ -186,7 +186,15 @@ public class NwUnreachableException(message: String) : Exception(message)
  * that takes nothing at all for [stallBound] has stopped reading, as a suspended app does, and so has one whose
  * app does not collect `incoming`. It is dropped from [Seam.peers], and refused if it comes back, for [stallBound]
  * the first time and twice as long each time it does it again, up to two minutes. So a broadcast is held up by it
- * for [stallBound] at most (#4368).
+ * for [stallBound] at most, while its network path is up (#4368). Time with the path out does not count, and
+ * [wovenPathGrace] limits each outage. So on a path that keeps going out and coming back it can take longer. The
+ * outages may be all that is wrong with a peer dropped after that, so it may come back at once, the first time. If the
+ * same happens again within two minutes, it is refused.
+ *
+ * **One frame can go missing while its peer stays.** Two phones may have two links for a moment, and give one up. If
+ * the last part of a frame is on that one when it fails, the frame may or may not have arrived. It is not sent again,
+ * later frames do arrive, and only a warning in the log, `nw.seam.frame-dropped`, says so. An app that must have
+ * every frame needs a way to notice a gap, as a replicated structure has.
  *
  * A send that has returned may still be queued here, and closing the seam loses what is. Call [Seam.flush] first.
  *
@@ -215,7 +223,7 @@ public class NwUnreachableException(message: String) : Exception(message)
  * @param maxQueuedBytes how many bytes may wait to be sent to one peer. A send to a peer with more than that
  *   waiting waits for room (default [DEFAULT_MAX_QUEUED_BYTES], 4 MiB).
  * @param stallBound how long a peer may take none of what it is sent before the seam drops it, and then refuses
- *   it for a while (default [DEFAULT_STALL_BOUND], 10s): see *A peer that stops reading* above.
+ *   it for a while. Time with its network path out does not count (default [DEFAULT_STALL_BOUND], 10s): see *A peer that stops reading* above.
  * @param replacementBound how long, in all, a duplicate link to a peer may take to finish the message it is on once
  *   another link has replaced it (default [DEFAULT_REPLACEMENT_BOUND], 30s). Then it is closed, and the message is
  *   sent again on the other.

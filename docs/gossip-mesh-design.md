@@ -324,6 +324,11 @@ failure detector; Erdős–Rényi connectivity):
   `:kuilt-liveness`, composed per-neighbour. SWIM-style indirect probing / phi-
   accrual are deliberately *not* adopted now — revisit only for lossy/high-jitter
   WAN topologies.
+- **A neighbour that went quiet is probed (#3685).** Its detector keeps running for as
+  long as the peer stays in the roster: one ping per interval, no broadcasts. Any
+  frame from it makes it eligible again. Listening alone would not do, because after a
+  sleep both sides may have given up, and then neither sends. It returns as a spare, or
+  to a free place, and never pushes out its replacement.
 - **Reverse-edge liveness (#1265).** The k-out views are independent per-peer
   samples, so edges are *directed*: a peer may watch a neighbour that does not
   watch it back. Detectors answer pings only for their own active neighbours, so
@@ -401,6 +406,38 @@ hold silently drops un-replicated one-shots, which have no anti-entropy
 backstop. And a `broadcast()` whose active view is empty (not yet reconciled, or
 alone) is a no-op that must **not** consume a per-origin seq — a seq flooded to
 nobody is a permanent phantom gap every future receiver reorder-holds behind.
+
+## A second relay mode: the app says what is new
+
+`(origin, seq)` comes from an unsigned header. So one forged frame can silence an origin (#4466), a
+device that restarts under its old id is ignored (#2906), and a newcomer waits out the reorder grace
+(#2916). `RelayPolicy.InOrder`, the default, still works that way. `RelayPolicy.NewestPerAuthor`
+(#4390) takes the decision from the payload instead, through two functions the app supplies. The design
+and its reasons are in [presence.md](architecture/presence.md#how-a-heartbeat-travels). The code is
+`NewestPerAuthorRelay`, and `InOrder` does not touch it.
+
+- **Same wire.** The frame layout is unchanged. The new mode writes its header and never reads it.
+- **One worker checks, relays and delivers.** That is what keeps an author's entries in rising order.
+  The inbound loop only reads and queues, so no check or slow app can delay a ping. Nor can a
+  neighbour that stops reading: each ping and pong is sent in a coroutine of its own.
+- **A slow check delays every link by that one check**, because there is one worker. A link then waits
+  for at most one frame from each other link that has some waiting.
+
+## A queue for each outgoing link
+
+In both modes a relay frame, passed on or this device's own, goes into a queue for each neighbour, with a
+sender for each (`OutgoingLinks`, #4482). A neighbour that stops reading holds up only itself.
+
+- **`broadcast` waits for nobody, so it puts no brake on a sender.** At 1024 frames or 8 MiB a queue drops its
+  oldest. Under `NewestPerAuthor` a newer entry first takes the place of the same author's older one.
+- **Under `InOrder` a dropped frame is a gap like any other.** The receiver's reorder grace passes it. A
+  `Quilter` above asks the author to resend or, with no link to the author, waits for its next anti-entropy
+  round. A broadcast that is said once, with no replica behind it, is not repaired.
+- **`sendTo` waits for the broadcasts queued ahead of it,** so one link still sees the order of sending.
+- **`flush` waits for the queues, and `close` does not.** An idle link has the frame before `broadcast`
+  returns, so only a link that is behind can lose one to a close.
+- **A queue ends with its link:** when the neighbour leaves the roster, or the seam closes, the send in
+  progress is cancelled too.
 
 ## Phase 4 as shipped: GossipSeam through the TCK + the O(k) broadcast measurement
 

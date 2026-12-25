@@ -24,6 +24,7 @@ import kotlinx.coroutines.withContext
 import us.tractat.kuilt.core.CloseReason
 import us.tractat.kuilt.core.DeliveryPolicy
 import us.tractat.kuilt.core.FabricAvailability
+import us.tractat.kuilt.core.FlushOutcome
 import us.tractat.kuilt.core.Loom
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.PeerNotConnected
@@ -38,9 +39,12 @@ import us.tractat.kuilt.core.Spool
 import us.tractat.kuilt.core.Swatch
 import us.tractat.kuilt.core.TransportCapability
 import us.tractat.kuilt.core.TransportRole
+import us.tractat.kuilt.core.flushAll
+import us.tractat.kuilt.core.flushBelow
 import us.tractat.kuilt.core.pumpIn
 import us.tractat.kuilt.core.runCatchingCancellable
 import kotlin.coroutines.CoroutineContext
+import kotlin.time.Duration
 
 /**
  * One ply woven by [CompositeLoom] before `weave()` returns: its [id], the woven [seam], and the
@@ -1299,6 +1303,11 @@ internal class CompositeSeam(
             if (sent) return
         }
         throw PeerNotConnected(peer)
+    }
+
+    // No queue of its own: a send returns once its plies have taken the frame.
+    override suspend fun flush(timeout: Duration): FlushOutcome = flushBelow(timeout) {
+        lock.withLock { live.values.map { it.seam } }.filter { it.state.value !is SeamState.Torn }.flushAll()
     }
 
     /**

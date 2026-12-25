@@ -12,6 +12,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import us.tractat.kuilt.core.CloseReason
+import us.tractat.kuilt.core.FlushOutcome
 import us.tractat.kuilt.core.Loom
 import us.tractat.kuilt.core.Pattern
 import us.tractat.kuilt.core.PeerId
@@ -145,6 +146,10 @@ public class FlakyLifecycleSeam(
         if (peer !in _peers.value) throw PeerNotConnected(peer)
         delegate.sendTo(peer, payload)
     }
+
+    /** The wrapped seam's answer. This one queues nothing: a frame it cannot pass on is dropped or refused. */
+    override suspend fun flush(timeout: Duration): FlushOutcome =
+        if (isTorn) FlushOutcome.Failed(IllegalStateException("Seam for $selfId is torn")) else delegate.flush(timeout)
 
     override suspend fun close(reason: CloseReason) {
         tear(reason)

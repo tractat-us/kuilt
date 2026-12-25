@@ -69,6 +69,9 @@ internal class NwOutbox(private val maxQueuedBytes: Int) {
     private var goodbyeDue = false
     private var ended = false
 
+    /** Another link has taken over from this one ([moveTo]). */
+    private var replaced = false
+
     /** Set by [barLastPiece]. */
     private var lastPieceBarred = false
 
@@ -77,9 +80,6 @@ internal class NwOutbox(private val maxQueuedBytes: Int) {
     private var follower: NwOutbox? = null
 
     private val work = Channel<Unit>(Channel.CONFLATED)
-
-    /** Whether the writer has something part-written, or a goodbye still to write. */
-    val isWriting: Boolean get() = started != null || (goodbyeDue && !ended)
 
     /** Bytes held here, the frame being written included and waiting senders' frames not. */
     var queuedBytes: Int = 0
@@ -202,6 +202,7 @@ internal class NwOutbox(private val maxQueuedBytes: Int) {
      * waiting for, that wait began earlier and goes on.
      */
     fun moveTo(winner: NwOutbox, wakes: Wakeups): Boolean {
+        replaced = true
         val moved = queuedBytes - (started?.size ?: 0)
         winner.queue.addAll(0, queue)
         winner.queuedBytes += moved
@@ -223,10 +224,17 @@ internal class NwOutbox(private val maxQueuedBytes: Int) {
      * The link is gone, and what is queued with it. If another link has replaced it, the frame it was part-way
      * through goes out again there, first, unless its last piece had been handed over: then the far end may have
      * all of it, and sending it again could deliver it twice.
+     *
+     * Returns the frame a replaced link took down with it: one that may have arrived, or that has no link left to go
+     * out on again. In the first case its peer may still be there, on the link that replaced this one, so nobody else
+     * would say that it is missing. In the second that link has gone too, and the peer may have gone with it.
      */
-    fun end(wakes: Wakeups) {
-        if (ended) return
+    fun end(wakes: Wakeups): Dropped? {
+        if (ended) return null
         ended = true
+        val dropped = (started as? Work.Frame)
+            ?.takeIf { replaced && (lastPieceOut || follower?.ended != false) }
+            ?.let { Dropped(it.bytes.size, mayHaveArrived = lastPieceOut) }
         val unfinished = (started as? Work.Frame)?.takeUnless { lastPieceOut }
         started = null
         queuedBytes = 0
@@ -241,7 +249,11 @@ internal class NwOutbox(private val maxQueuedBytes: Int) {
         }
         signal(wakes)
         letFollowerGo(wakes, resend = unfinished)
+        return dropped
     }
+
+    /** See [end]. */
+    class Dropped(val bytes: Int, val mayHaveArrived: Boolean)
 
     // ── a replaced link that takes too long ───────────────────────────────────
 

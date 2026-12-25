@@ -12,15 +12,19 @@ import us.tractat.kuilt.identity.DeviceKeyStore
 import us.tractat.kuilt.identity.Grant
 import us.tractat.kuilt.identity.GrantScope
 import us.tractat.kuilt.identity.PersonaDeviceKey
+import us.tractat.kuilt.identity.PersonaId
 import us.tractat.kuilt.identity.PersonaKeyHandle
 import us.tractat.kuilt.identity.PersonaKeyStore
 import us.tractat.kuilt.identity.PersonaKeyStoreUnavailableException
+import us.tractat.kuilt.identity.PersonaStore
 import us.tractat.kuilt.identity.SignedNext
 import us.tractat.kuilt.identity.StatementHash
 import us.tractat.kuilt.identity.StatementSignature
+import us.tractat.kuilt.store.InMemoryDurableStore
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import us.tractat.kuilt.test.assertAll
 import kotlin.coroutines.cancellation.CancellationException
+import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
@@ -323,6 +327,243 @@ public abstract class PersonaKeyStoreConformanceSuite internal constructor() {
         )
     }
 
+    /**
+     * When what holds the keys refuses every one of them, no key is to blame: each read answers its key or
+     * throws [PersonaKeyStoreUnavailableException]. It does not throw [IllegalStateException], which would
+     * hide every persona, or answer `null`. Once the keys are answered for again, each is as it was.
+     *
+     * Checks nothing on a store whose [PersonaKeyStoreFixture.refuseEveryKey] answers `null`.
+     */
+    @Test
+    public fun aStoreThatRefusesEveryKeyBlamesNone(): TestResult = runTest(timeout = TEST_WEDGE_BACKSTOP) {
+        val fixture = newPersonaFixture()
+        val first = fixture.newStore()
+        val made = List(2) { first.newPersonaKey() }
+        val readBefore = fixture.reopen().let { store -> made.map { store.personaKey(it.handle)?.id } }
+
+        val repair = fixture.refuseEveryKey() ?: return@runTest
+        val refused = fixture.reopen()
+        val during = made.map { key ->
+            var read: DeviceKey? = null
+            val failure = thrownBy { read = refused.personaKey(key.handle) }
+            Triple(key, failure, read)
+        }
+        repair.repair()
+        val readAfter = fixture.reopen().let { store -> made.map { store.personaKey(it.handle)?.id } }
+
+        assertAll(
+            { assertEquals(made.map { it.id }, readBefore, "precondition: before the rig both keys read back") },
+            *during.map { (key, failure, read) -> { assertStoreFailureOr(failure, "personaKey") { read?.id == key.id } } }.toTypedArray(),
+            { assertEquals(made.map { it.id }, readAfter, "once the store answers again both keys are as they were") },
+        )
+    }
+
+    /**
+     * A store whose keys go out of reach between the read of a head and its write says so with
+     * [PersonaKeyStoreUnavailableException] from [PersonaDeviceKey.signNext], and has kept nothing: once
+     * they are in reach the head is the old one, and the next statement takes the seq the failed one had.
+     * A store that can still write answers the statement it kept.
+     *
+     * Checks nothing on a store whose [PersonaKeyStoreFixture.breakListing] answers `null`.
+     */
+    @Test
+    public fun aStoreThatGoesOutOfReachWhileAKeySignsKeepsNothing(): TestResult = runTest(timeout = TEST_WEDGE_BACKSTOP) {
+        val fixture = newPersonaFixture()
+        val made = fixture.newStore().newPersonaKey()
+        val first = made.signNext(composer(), ::wireOf)
+        val held = assertNotNull(fixture.reopen().personaKey(made.handle), "precondition: before the rig the record read back")
+        val composed = mutableListOf<Composed>()
+        var repair: PersonaKeyStoreRepair? = null
+
+        var signed: SignedNext? = null
+        val failure = thrownBy {
+            signed = held.signNext({ seq, prev -> composer(composed)(seq, prev).also { repair = fixture.breakListing() } }, ::wireOf)
+        }
+        val rigged = repair ?: return@runTest
+        rigged.repair()
+        val back = assertNotNull(fixture.reopen().personaKey(made.handle), "once the keys are in reach the key is there")
+        val headBack = back.lastSigned()
+        val kept = signed
+        back.signNext(composer(composed), ::wireOf)
+
+        assertAll(
+            { assertEquals(2, composed.size, "precondition: the failed call composed, so the rig fell between its read and its write") },
+            { assertStoreFailureOr(failure, "signNext") { kept != null } },
+            { assertContentEquals(wireOf(kept ?: first), headBack, "the head is the last statement a caller was given") },
+            { assertEquals(if (kept == null) 2L else 3L, composed.last().seq, "and the next statement follows it") },
+        )
+    }
+
+    /**
+     * A key whose record cannot be erased is that key's failure, and no other's: a forget throws
+     * [IllegalStateException], as an unreadable record does, never a platform's own type and never
+     * [PersonaKeyStoreUnavailableException], which would fail every persona's open for one key. The other
+     * keys still read. Once it can be erased, the key is as it was, and a forget erases it.
+     *
+     * Checks nothing on a store whose [PersonaKeyStoreFixture.breakErase] answers `null`.
+     */
+    @Test
+    public fun aKeyThatCannotBeErasedIsThatKeysFailure(): TestResult = runTest(timeout = TEST_WEDGE_BACKSTOP) {
+        val fixture = newPersonaFixture()
+        val store = fixture.newStore()
+        val stuck = store.newPersonaKey()
+        val other = store.newPersonaKey()
+
+        val repair = fixture.breakErase(stuck.handle) ?: return@runTest
+        val failure = thrownBy { store.forgetPersonaKey(stuck.handle) }
+        val wipeFailure = thrownBy { fixture.reopen().forget() }
+        val listedDuring = fixture.reopen().personaKeyHandles()
+        repair.repair()
+        val back = fixture.reopen().personaKey(stuck.handle)?.id
+        fixture.reopen().forgetPersonaKey(stuck.handle)
+        val gone = fixture.reopen().personaKey(stuck.handle)
+
+        assertAll(
+            { assertIs<IllegalStateException>(failure, "forgetPersonaKey: $failure") },
+            { assertIs<IllegalStateException>(wipeFailure, "forget: $wipeFailure") },
+            { assertTrue(stuck.handle in listedDuring, "the key is still listed") },
+            { assertEquals(stuck.id, back, "a forget that threw erased nothing") },
+            { assertNull(gone, "and one that can erase it does") },
+            { assertNotEquals(stuck.id, other.id, "precondition: two keys") },
+        )
+    }
+
+    /**
+     * A persona whose forget cannot finish, because its key cannot be erased, keeps no other persona from
+     * opening, and its forget is finished by the first [PersonaStore.open] that can.
+     *
+     * Checks nothing on a store whose [PersonaKeyStoreFixture.breakErase] answers `null`.
+     */
+    @Test
+    public fun aPersonaWhoseKeyCannotBeErasedKeepsNoOtherFromOpening(): TestResult = runTest(timeout = TEST_WEDGE_BACKSTOP) {
+        val fixture = newPersonaFixture()
+        val durable = InMemoryDurableStore()
+        val store = PersonaStore.open(durable, fixture.newStore())
+        val stuck = store.mint(Random(1))
+        val other = store.mint(Random(2))
+
+        val repair = fixture.breakErase(stuck.key.handle) ?: return@runTest
+        val forgetFailure = thrownBy { store.forget(stuck.id) }
+        var during: List<PersonaId>? = null
+        val openFailure = thrownBy { during = PersonaStore.open(durable, fixture.reopen()).personas().map { it.id } }
+        repair.repair()
+        val after = PersonaStore.open(durable, fixture.reopen()).personas().map { it.id }
+        val listed = fixture.reopen().personaKeyHandles()
+
+        assertAll(
+            { assertNotNull(forgetFailure, "precondition: the forget could not finish") },
+            { assertNull(openFailure, "the store opens: $openFailure") },
+            { assertEquals(listOf(other.id), during, "with the other persona") },
+            { assertEquals(listOf(other.id), after, "as it does once the key can be erased") },
+            { assertEquals(listOf(other.key.handle), listed, "which that open finishes") },
+        )
+    }
+
+    /**
+     * A store that can read every record and change none, such as a key directory that has lost its write
+     * permission, keeps no persona from opening but the one being forgotten. The forget cannot start, which
+     * is that key's failure: [IllegalStateException], with the key as it was. The first [PersonaStore.open]
+     * that can change the records finishes it.
+     *
+     * Checks nothing on a store whose [PersonaKeyStoreFixture.refuseChanges] answers `null`.
+     */
+    @Test
+    public fun aForgetThatCannotStartKeepsNoOtherPersonaFromOpening(): TestResult = runTest(timeout = TEST_WEDGE_BACKSTOP) {
+        val fixture = newPersonaFixture()
+        val durable = InMemoryDurableStore()
+        val keys = fixture.newStore()
+        // Its lock is there from now on, so the device forget below reaches the persona keys.
+        keys.deviceKey()
+        val store = PersonaStore.open(durable, keys)
+        val stuck = store.mint(Random(1))
+        val other = store.mint(Random(2))
+
+        val repair = fixture.refuseChanges() ?: return@runTest
+        val forgetFailure = thrownBy { store.forget(stuck.id) }
+        val keyFailure = thrownBy { fixture.reopen().forgetPersonaKey(stuck.key.handle) }
+        val wipeFailure = thrownBy { fixture.reopen().forget() }
+        val makeFailure = thrownBy { fixture.reopen().newPersonaKey() }
+        var during: List<PersonaId>? = null
+        val openFailure = thrownBy { during = PersonaStore.open(durable, fixture.reopen()).personas().map { it.id } }
+        repair.repair()
+        val back = fixture.reopen().personaKey(stuck.key.handle)?.id
+        val after = PersonaStore.open(durable, fixture.reopen()).personas().map { it.id }
+        val listed = fixture.reopen().personaKeyHandles()
+
+        assertAll(
+            { assertNotNull(forgetFailure, "precondition: the forget could not start") },
+            { assertIs<IllegalStateException>(keyFailure, "forgetPersonaKey: $keyFailure") },
+            { assertIs<IllegalStateException>(wipeFailure, "forget: $wipeFailure") },
+            {
+                assertTrue(
+                    makeFailure is IllegalStateException || makeFailure is PersonaKeyStoreUnavailableException,
+                    "newPersonaKey: $makeFailure",
+                )
+            },
+            { assertNull(openFailure, "the store opens: $openFailure") },
+            { assertEquals(listOf(other.id), during, "with the other persona") },
+            { assertEquals(stuck.key.id, back, "the forgets that threw erased nothing") },
+            { assertEquals(listOf(other.id), after, "and the other persona still opens once they can") },
+            { assertEquals(listOf(other.key.handle), listed, "when that open finishes the forget") },
+        )
+    }
+
+    /**
+     * A forget of the whole device that cannot start throws a documented failure, whether or not the device
+     * ever made a key: [IllegalStateException] where the store reads and changes nothing, and that or
+     * [PersonaKeyStoreUnavailableException] where its keys cannot be reached. Never a platform's own type. A
+     * store that never kept anything may return instead, with nothing to erase. Forgetting again once the
+     * store is well erases the device key and its grants.
+     *
+     * Checks only what [PersonaKeyStoreFixture.refuseChanges] and [PersonaKeyStoreFixture.breakListing] can
+     * rig: nothing on a store where both answer `null`.
+     */
+    @Test
+    public fun aDeviceForgetThatCannotStartThrowsADocumentedFailure(): TestResult = runTest(timeout = TEST_WEDGE_BACKSTOP) {
+        val rigs = listOf<Pair<String, suspend PersonaKeyStoreFixture.() -> PersonaKeyStoreRepair?>>(
+            "no change taken" to { refuseChanges() },
+            "keys out of reach" to { breakListing() },
+        )
+        val checks = rigs.flatMap { (rigName, rig) ->
+            listOf(false, true).flatMap { hadKey -> deviceForgetChecks("$rigName, ${if (hadKey) "a device key" else "nothing"} made", hadKey, rig) }
+        }
+
+        assertAll(*checks.toTypedArray())
+    }
+
+    /** One arm of [aDeviceForgetThatCannotStartThrowsADocumentedFailure]; no checks where [rig] answers `null`. */
+    private suspend fun deviceForgetChecks(
+        arm: String,
+        hadKey: Boolean,
+        rig: suspend PersonaKeyStoreFixture.() -> PersonaKeyStoreRepair?,
+    ): List<() -> Unit> {
+        val fixture = newPersonaFixture()
+        val store = fixture.newStore()
+        val made = if (hadKey) store.deviceKey().id else null
+        if (made != null) store.keepGrant(Grant.issue(DeviceKey.generate(), made, GrantScope.Room("A"), T, T + HOUR))
+        // Read only where there is a grant: reading takes the store's lock, and a store never used has none yet.
+        val held = if (hadKey) store.grants().size else 0
+
+        val repair = fixture.rig() ?: return emptyList()
+        val failure = thrownBy { store.forget() }
+        repair.repair()
+        val again = thrownBy { fixture.reopen().forget() }
+        val left = fixture.reopen().grants()
+        val next = fixture.reopen().deviceKey().id
+
+        return listOf(
+            { assertEquals(if (hadKey) 1 else 0, held, "$arm: precondition: the grants held") },
+            {
+                val documented = failure is IllegalStateException || failure is PersonaKeyStoreUnavailableException ||
+                    (failure == null && !hadKey)
+                assertTrue(documented, "$arm: forget threw $failure")
+            },
+            { assertNull(again, "$arm: forgetting again does not throw") },
+            { assertEquals(emptyList(), left, "$arm: and erases the grants") },
+            { assertNotEquals(made, next, "$arm: and the device key") },
+        )
+    }
+
     /** [call] threw the store's failure, or threw nothing and [answered] what it should have. */
     private fun assertStoreFailureOr(failure: Throwable?, call: String, answered: () -> Boolean) {
         if (failure == null) {
@@ -427,6 +668,29 @@ public abstract class PersonaKeyStoreConformanceSuite internal constructor() {
             { assertContentEquals(wireOf(kept), headAfterRestart, "and so after a restart") },
             { assertEquals(2L, calls.last().seq, "the next statement takes the seq the failed one did not keep") },
             { assertEquals(hashOf(kept.layout), calls.last().prev, "and names the last kept statement") },
+        )
+    }
+
+    /**
+     * A new key whose record cannot be written is not kept: [PersonaKeyStore.newPersonaKey] throws
+     * [IllegalStateException], never a platform's own type, and the next one is made.
+     */
+    @Test
+    public fun aNewKeyThatCannotBeWrittenIsNotKept(): TestResult = runTest(timeout = TEST_WEDGE_BACKSTOP) {
+        val fixture = newPersonaFixture()
+        val store = fixture.newStore()
+        val before = store.newPersonaKey()
+
+        fixture.failNextWrite()
+        val failure = thrownBy { store.newPersonaKey() }
+        val listed = fixture.reopen().personaKeyHandles()
+        val next = store.newPersonaKey()
+        val listedNext = fixture.reopen().personaKeyHandles().toSet()
+
+        assertAll(
+            { assertIs<IllegalStateException>(failure, "newPersonaKey: $failure") },
+            { assertEquals(listOf(before.handle), listed, "no key is kept") },
+            { assertEquals(setOf(before.handle, next.handle), listedNext, "the next one is") },
         )
     }
 
@@ -695,9 +959,45 @@ public interface PersonaKeyStoreFixture {
      * The property then checks nothing.
      */
     public suspend fun breakListing(): PersonaKeyStoreRepair?
+
+    /**
+     * Makes whatever holds the keys refuse to read every one of them, on every store over the medium, until
+     * the answer is repaired: a Keychain not yet unlocked, an Android Keystore that has stopped, a database
+     * that will not open. No key is damaged. This is the store's failure, where [makeUnreadable] is one
+     * key's.
+     *
+     * Answers `null` only where one thing does not answer for every key, such as a map in memory or a file
+     * for each, and the override says why. The property then checks nothing.
+     */
+    public suspend fun refuseEveryKey(): PersonaKeyStoreRepair?
+
+    /**
+     * Makes the record kept under [handle] impossible to erase, on every store over the medium, until the
+     * answer is repaired: a key file the file system will not delete, a Keychain that refuses to delete the
+     * item. The record is still there and still listed, though it may not read meanwhile; every other record
+     * can be erased. The store must then throw [IllegalStateException] from
+     * [PersonaKeyStore.forgetPersonaKey] and [DeviceKeyStore.forget].
+     *
+     * Answers `null` only where an erase cannot fail, such as from a map in memory, and the override says
+     * why. The properties then check nothing.
+     */
+    public suspend fun breakErase(handle: PersonaKeyHandle): PersonaKeyStoreRepair?
+
+    /**
+     * Makes the place the store keeps its keys take no new record and give none up, on every store over the
+     * medium, until the answer is repaired: a key directory that has lost its write permission. Every record
+     * still reads, and a lock taken before can still be taken. The store must then throw
+     * [IllegalStateException] from [PersonaKeyStore.forgetPersonaKey] and [DeviceKeyStore.forget].
+     *
+     * The hook checks that its rig took, as [makeUnreadable] does: a superuser writes to such a directory.
+     *
+     * Answers `null` only where nothing refuses changes and still answers reads, such as a map in memory, and
+     * the override says why. The property then checks nothing.
+     */
+    public suspend fun refuseChanges(): PersonaKeyStoreRepair?
 }
 
-/** Undoes a rig of [PersonaKeyStoreFixture.breakLock] or [PersonaKeyStoreFixture.breakListing]. */
+/** Undoes a rig of one of [PersonaKeyStoreFixture]'s hooks that break the store until they are repaired. */
 public fun interface PersonaKeyStoreRepair {
     /** Puts back what the rig took away. */
     public suspend fun repair()
