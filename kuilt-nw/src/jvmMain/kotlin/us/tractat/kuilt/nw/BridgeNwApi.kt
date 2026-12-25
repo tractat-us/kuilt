@@ -2,6 +2,7 @@ package us.tractat.kuilt.nw
 
 import com.sun.jna.Pointer
 import io.github.oshai.kotlinlogging.KotlinLogging
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -21,6 +22,8 @@ import kotlinx.coroutines.withContext
 import us.tractat.kuilt.core.FabricAvailability
 import java.lang.ref.Cleaner
 import java.lang.ref.WeakReference
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.coroutines.CoroutineContext
 
 private val log = KotlinLogging.logger("us.tractat.kuilt.nw.BridgeNwApi")
@@ -33,7 +36,7 @@ private val log = KotlinLogging.logger("us.tractat.kuilt.nw.BridgeNwApi")
  * STATE signal — exactly as `NwLoom`/`NwSeam` consume `RealNwApi`.
  *
  * ## JNA-callback → coroutine-flow bridge (the crown jewel)
- * The six native callbacks fire on JNA threads and must not suspend. Each one
+ * The native callbacks fire on JNA threads and must not suspend. Each of the four event callbacks
  * therefore does the minimum synchronous work — copy the payload out of the raw
  * pointer, wrap it in the event type — then deposits it into a bounded staging
  * [Channel] via [Channel.trySend] (never blocks). A single per-flow drain
@@ -71,7 +74,7 @@ private val log = KotlinLogging.logger("us.tractat.kuilt.nw.BridgeNwApi")
  *
  * ## The callbacks live exactly as long as the runtime (#4192)
  * JNA holds a callback weakly and frees its trampoline once the callback is collected, and the dylib
- * may call any of the six until `nw_runtime_destroy` returns. Holding them as fields of this bridge was
+ * may call any of the seven until `nw_runtime_destroy` returns. Holding them as fields of this bridge was
  * not enough: a bridge dropped without [close] takes its fields with it, and its [Cleaner] runs the
  * destroy only afterwards, so a native callback in between landed on a freed trampoline. They are held
  * by [runtime] instead, from before the dylib sees them until the destroy has returned.
@@ -112,7 +115,7 @@ public class BridgeNwApi internal constructor(
 
     private val scope = CoroutineScope(SupervisorJob() + dispatcher)
 
-    // The handle, the six callbacks and the exactly-once destroy, owned together (see class KDoc).
+    // The handle, the seven callbacks and the exactly-once destroy, owned together (see class KDoc).
     private val runtime = NwNativeRuntime(nativeLib, handle)
 
     // GC-parity finalizer: releases the runtime when this bridge is unreachable, so a discarded Seam
@@ -132,6 +135,11 @@ public class BridgeNwApi internal constructor(
     // the `connectionClosedState` callback latches Closed (monotone, drop-tolerant) via [markClosedFromCallback].
     private val _connectionStates = MutableStateFlow<Map<NwConnectionId, NwConnState>>(emptyMap())
     private val closedOrderLock = Any()
+
+    // Every [send] the dylib has not reported on, by the id it was given. Held here and not by [runtime]: a waiting
+    // caller leads back to this bridge, and the runtime must not (see class KDoc).
+    private val sendsInFlight = ConcurrentHashMap<Long, CompletableDeferred<Int>>()
+    private val sendCounter = AtomicLong(0)
     private val closedOrder = ArrayDeque<NwConnectionId>()
 
     override val endpointFound: Flow<NwEndpoint> = _endpointFound.asSharedFlow()
@@ -202,7 +210,7 @@ public class BridgeNwApi internal constructor(
     // …except the byte stream, which SUSPENDS rather than drops (#2134). See [stageBytesReceived].
     private val bytesReceivedStaging = Channel<NwBytesReceived>(BYTES_BUFFER)
 
-    // The six native callbacks land in the `on…`/`…FromCallback` functions below, through the weak sinks
+    // The seven native callbacks land in the `on…`/`…FromCallback` functions below, through the weak sinks
     // [installCallbacks] builds in the companion object (see class KDoc).
 
     private fun onEndpointFound(endpointId: String, serviceName: String) {
@@ -273,7 +281,7 @@ public class BridgeNwApi internal constructor(
     }
 
     init {
-        // Register all six callbacks BEFORE any start op (subscribe-before-start): the K/N side
+        // Register all seven callbacks BEFORE any start op (subscribe-before-start): the K/N side
         // subscribes its forwarding collectors here, so no hot no-replay event is missed.
         installCallbacks(runtime, WeakReference(this))
 
@@ -328,21 +336,44 @@ public class BridgeNwApi internal constructor(
         withContext(dispatcher) { runtime.call({ ALREADY_STOPPED }) { nw_disconnect(it, connectionId.value) } }
     }
 
+    /**
+     * Gives [bytes] to the dylib and suspends until its completion callback says the transport has them (#4368).
+     * No thread waits: a room with as many stalled links as [Dispatchers.Default] has threads would otherwise stop
+     * everything on it.
+     *
+     * A cancelled caller stops waiting. The transport keeps the bytes and may deliver them, and the completion
+     * that comes for them later finds nobody.
+     */
     override suspend fun send(connectionId: NwConnectionId, bytes: ByteArray) {
-        val result = withContext(dispatcher) {
-            runtime.call({ throw NwSendFailedException("nw_send for ${connectionId.value}: $RELEASED") }) {
-                nw_send(it, connectionId.value, bytes, bytes.size)
+        val sendId = sendCounter.incrementAndGet()
+        val completed = CompletableDeferred<Int>()
+        // Before the native call, because the callback may come before it returns, and because a [close] that this
+        // call gets in ahead of must find it here to fail it.
+        sendsInFlight[sendId] = completed
+        val result = try {
+            withContext(dispatcher) {
+                val started = runtime.call({ throw NwSendFailedException("send for ${connectionId.value}: $RELEASED") }) {
+                    nw_send_async(it, connectionId.value, bytes, bytes.size, sendId)
+                }
+                if (started < 0) started else completed.await()
             }
+        } finally {
+            sendsInFlight.remove(sendId)
         }
-        // A negative result is the dylib's report that `RealNwApi.send` behind it threw — an
-        // immediately-known failure, and NwSeam's cue to evict the connection. Typed as
-        // [NwSendFailedException] so all three bindings speak one failure vocabulary (#2455); most real
-        // failures still arrive asynchronously via connectionClosed, and a non-throwing send here means
-        // handed off, not delivered. A send after [close] fails the same way, for the same reason.
+        // Negative means that `RealNwApi.send` behind it failed: at once, or while the bytes waited, or because
+        // this bridge closed. It is NwSeam's cue to evict the connection. Typed as [NwSendFailedException] so all
+        // three bindings speak one failure vocabulary (#2455).
         if (result < 0) {
-            throw NwSendFailedException("nw_send failed for ${connectionId.value} (result=$result)")
+            throw NwSendFailedException("send failed for ${connectionId.value} (result=$result)")
         }
     }
+
+    private fun onSendCompleted(sendId: Long, result: Int) {
+        sendsInFlight[sendId]?.complete(result)
+    }
+
+    /** Test-only: how many sends are waiting for the transport. */
+    internal fun sendsInFlightForTest(): Int = sendsInFlight.size
 
     /**
      * Releases the native runtime deterministically and cancels the drain [scope] (#4192).
@@ -352,7 +383,7 @@ public class BridgeNwApi internal constructor(
      * Idempotent, and safe to interleave with the Cleaner: [runtime] destroys exactly once.
      *
      * After it, no operation reaches the handle: a start or a connect throws [IllegalStateException], a
-     * send throws [NwSendFailedException], and a stop or a disconnect returns, since the destroy already
+     * send throws [NwSendFailedException], as does one still waiting for the transport, and a stop or a disconnect returns, since the destroy already
      * did what it asks. An operation already in the dylib when this runs is not raced: the destroy waits
      * for it to return, without this call waiting too.
      */
@@ -366,6 +397,9 @@ public class BridgeNwApi internal constructor(
         // and a callback parked here would never finish.
         bytesReceivedStaging.cancel()
         cleanable.clean()
+        // After the release, which admits no new send, so none can be missed. The destroy ends the callbacks, so
+        // nothing else would end these.
+        sendsInFlight.values.forEach { it.complete(RELEASED_DURING_SEND) }
     }
 
     /**
@@ -394,10 +428,13 @@ public class BridgeNwApi internal constructor(
         /** What a stop or a disconnect returns after release: the destroy already did it. */
         private const val ALREADY_STOPPED = 0
 
+        /** The result a [send] gets if [close] comes while it waits. Negative, as every failure is. */
+        private const val RELEASED_DURING_SEND = -2
+
         private fun refuseReleased(): Nothing = throw IllegalStateException("nw bridge: $RELEASED")
 
         /**
-         * Build the six callbacks over [sink] and install them on [runtime], which holds them until its
+         * Build the seven callbacks over [sink] and install them on [runtime], which holds them until its
          * destroy has returned (#4192).
          *
          * Here rather than in the class body so that no callback can capture the bridge: there is no `this`
@@ -450,6 +487,10 @@ public class BridgeNwApi internal constructor(
                     sink.get()?.setViabilityFromCallback(NwConnectionId(connectionId), viable != 0)
                 },
                 NwNativeLib::nw_set_connection_viability_callback,
+            )
+            runtime.install(
+                NwNativeLib.SendCompletedCallback { sendId, result -> sink.get()?.onSendCompleted(sendId, result) },
+                NwNativeLib::nw_set_send_completed_callback,
             )
         }
     }

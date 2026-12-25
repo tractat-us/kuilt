@@ -64,10 +64,28 @@ class NwSendFailurePathTest {
         assertFailsWith<NwSendFailedException> { api.send(id, FRAME) }
     }
 
+    /**
+     * A close ends a send in flight by itself (#4368). Over a real link Network.framework also fails the
+     * completion of a send it drops, which hides this half, so here the connection is never started and its
+     * completion does not come.
+     */
+    @Test
+    fun aCloseFailsASendWhoseCompletionHasNotCome() = runTest {
+        val api = RealNwApi(NwPsk.derive(ROOM_KEY, SERVICE_TYPE))
+        val id = api.registerInertConnectionForTest(endpoint = null)
+        val sending = api.startSend(id, FRAME)
+        val inFlight = api.sendsInFlight()
+
+        api.driveCloseForTest(id, failed = false)
+
+        assertFailsWith<NwSendFailedException> { sending.await() }
+        assertEquals(1, inFlight, "rig: the send must have been waiting when the connection closed")
+    }
+
     @Test
     fun anErroredSendCompletionEscalatesToAFailedCloseCarryingTheSendReason() = runTest {
-        // The ASYNCHRONOUS half. `nw_connection_send`'s completion fires long after `send` returned, so a
-        // throw would have nobody to catch it; the error is escalated into the close path instead, which is
+        // The ASYNCHRONOUS half. An errored `nw_connection_send` completion fails the `send` waiting on it, but
+        // that caller may have been cancelled, so the error is also escalated into the close path, which is
         // what `NwSeam` already treats as authoritative. Before the fix this was a single `log.debug` and
         // the connection stayed in the registry, so the seam kept writing to a link the transport had
         // already given up on.

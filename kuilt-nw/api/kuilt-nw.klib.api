@@ -466,6 +466,9 @@ final fun us.tractat.kuilt.nw.bridge/nw_runtime_destroy(kotlinx.cinterop/CPointe
 final fun us.tractat.kuilt.nw.bridge/nw_send(kotlinx.cinterop/CPointer<out kotlinx.cinterop/CPointed>?, kotlinx.cinterop/CPointer<kotlinx.cinterop/ByteVarOf<kotlin/Byte>>?, kotlinx.cinterop/CPointer<kotlinx.cinterop/ByteVarOf<kotlin/Byte>>?, kotlin/Int): kotlin/Int // us.tractat.kuilt.nw.bridge/nw_send|nw_send(kotlinx.cinterop.CPointer<out|kotlinx.cinterop.CPointed>?;kotlinx.cinterop.CPointer<kotlinx.cinterop.ByteVarOf<kotlin.Byte>>?;kotlinx.cinterop.CPointer<kotlinx.cinterop.ByteVarOf<kotlin.Byte>>?;kotlin.Int){}[0]
 
 // Targets: [macosArm64]
+final fun us.tractat.kuilt.nw.bridge/nw_send_async(kotlinx.cinterop/CPointer<out kotlinx.cinterop/CPointed>?, kotlinx.cinterop/CPointer<kotlinx.cinterop/ByteVarOf<kotlin/Byte>>?, kotlinx.cinterop/CPointer<kotlinx.cinterop/ByteVarOf<kotlin/Byte>>?, kotlin/Int, kotlin/Long): kotlin/Int // us.tractat.kuilt.nw.bridge/nw_send_async|nw_send_async(kotlinx.cinterop.CPointer<out|kotlinx.cinterop.CPointed>?;kotlinx.cinterop.CPointer<kotlinx.cinterop.ByteVarOf<kotlin.Byte>>?;kotlinx.cinterop.CPointer<kotlinx.cinterop.ByteVarOf<kotlin.Byte>>?;kotlin.Int;kotlin.Long){}[0]
+
+// Targets: [macosArm64]
 final fun us.tractat.kuilt.nw.bridge/nw_set_bytes_received_callback(kotlinx.cinterop/CPointer<out kotlinx.cinterop/CPointed>?, kotlinx.cinterop/CPointer<kotlinx.cinterop/CFunction<kotlin/Function3<kotlinx.cinterop/CPointer<kotlinx.cinterop/ByteVarOf<kotlin/Byte>>?, kotlinx.cinterop/CPointer<kotlinx.cinterop/ByteVarOf<kotlin/Byte>>?, kotlin/Int, kotlin/Unit>>>?) // us.tractat.kuilt.nw.bridge/nw_set_bytes_received_callback|nw_set_bytes_received_callback(kotlinx.cinterop.CPointer<out|kotlinx.cinterop.CPointed>?;kotlinx.cinterop.CPointer<kotlinx.cinterop.CFunction<kotlin.Function3<kotlinx.cinterop.CPointer<kotlinx.cinterop.ByteVarOf<kotlin.Byte>>?,kotlinx.cinterop.CPointer<kotlinx.cinterop.ByteVarOf<kotlin.Byte>>?,kotlin.Int,kotlin.Unit>>>?){}[0]
 
 // Targets: [macosArm64]
@@ -482,6 +485,9 @@ final fun us.tractat.kuilt.nw.bridge/nw_set_connection_viability_callback(kotlin
 
 // Targets: [macosArm64]
 final fun us.tractat.kuilt.nw.bridge/nw_set_endpoint_found_callback(kotlinx.cinterop/CPointer<out kotlinx.cinterop/CPointed>?, kotlinx.cinterop/CPointer<kotlinx.cinterop/CFunction<kotlin/Function2<kotlinx.cinterop/CPointer<kotlinx.cinterop/ByteVarOf<kotlin/Byte>>?, kotlinx.cinterop/CPointer<kotlinx.cinterop/ByteVarOf<kotlin/Byte>>?, kotlin/Unit>>>?) // us.tractat.kuilt.nw.bridge/nw_set_endpoint_found_callback|nw_set_endpoint_found_callback(kotlinx.cinterop.CPointer<out|kotlinx.cinterop.CPointed>?;kotlinx.cinterop.CPointer<kotlinx.cinterop.CFunction<kotlin.Function2<kotlinx.cinterop.CPointer<kotlinx.cinterop.ByteVarOf<kotlin.Byte>>?,kotlinx.cinterop.CPointer<kotlinx.cinterop.ByteVarOf<kotlin.Byte>>?,kotlin.Unit>>>?){}[0]
+
+// Targets: [macosArm64]
+final fun us.tractat.kuilt.nw.bridge/nw_set_send_completed_callback(kotlinx.cinterop/CPointer<out kotlinx.cinterop/CPointed>?, kotlinx.cinterop/CPointer<kotlinx.cinterop/CFunction<kotlin/Function2<kotlin/Long, kotlin/Int, kotlin/Unit>>>?) // us.tractat.kuilt.nw.bridge/nw_set_send_completed_callback|nw_set_send_completed_callback(kotlinx.cinterop.CPointer<out|kotlinx.cinterop.CPointed>?;kotlinx.cinterop.CPointer<kotlinx.cinterop.CFunction<kotlin.Function2<kotlin.Long,kotlin.Int,kotlin.Unit>>>?){}[0]
 
 // Targets: [macosArm64]
 final fun us.tractat.kuilt.nw.bridge/nw_start_browsing(kotlinx.cinterop/CPointer<out kotlinx.cinterop/CPointed>?, kotlinx.cinterop/CPointer<kotlinx.cinterop/ByteVarOf<kotlin/Byte>>?): kotlin/Int // us.tractat.kuilt.nw.bridge/nw_start_browsing|nw_start_browsing(kotlinx.cinterop.CPointer<out|kotlinx.cinterop.CPointed>?;kotlinx.cinterop.CPointer<kotlinx.cinterop.ByteVarOf<kotlin.Byte>>?){}[0]

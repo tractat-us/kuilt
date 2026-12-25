@@ -139,7 +139,7 @@ class NwNativeRuntimeTest {
 
         override fun nw_disconnect(handle: Pointer?, connectionId: String): Int = touched()
 
-        override fun nw_send(handle: Pointer?, connectionId: String, data: ByteArray, len: Int): Int = touched()
+        override fun nw_send_async(handle: Pointer?, connectionId: String, data: ByteArray, len: Int, sendId: Long): Int = touched()
     }
 
     private companion object {

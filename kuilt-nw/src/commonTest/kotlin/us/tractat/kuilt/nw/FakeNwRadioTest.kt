@@ -493,12 +493,11 @@ class FakeNwRadioTest {
      * `NwApi.send`'s contract splits "there is no link" by *when it is discovered*, and both halves are
      * mandated:
      *
-     *  - A **fresh** `send` is an immediately-known failure with its caller on the stack. It MUST throw
+     *  - A **fresh** `send` is a failure with its caller still on the stack. It MUST throw
      *    — that throw is what drives `NwSeam.removeByConn`, and returning silently instead is precisely
      *    the #2455 defect the reference itself used to carry.
-     *  - A frame already **handed off** and released later has no caller left. The contract routes such
-     *    a loss through the teardown signals "rather than inventing a late throw nobody is waiting to
-     *    catch", so [FakeNwRadio.releaseSends] must NOT throw; the loss is recorded as
+     *  - A frame the transport has already **taken**, released later, has no caller left. The contract has
+     *    such a loss surface through the teardown signals, so [FakeNwRadio.releaseSends] must NOT throw; the loss is recorded as
      *    [SendFate.DroppedLinkGone].
      *
      * The two arms share one rig — the same link, gone the same way — so the only variable is which
@@ -521,8 +520,8 @@ class FakeNwRadioTest {
         val link = radio.injectDoubleDial("A", "B").outbound
         testScheduler.runCurrent()
 
-        // A frame handed off while the link was still LIVE: `send` returns normally, as the contract
-        // says it may — "handed off" is not "delivered".
+        // A frame taken while the link was still LIVE: `send` returns normally, as the contract says it
+        // may — "taken" is not "delivered".
         radio.holdSends(link.dialerConnectionId)
         a.send(link.dialerConnectionId, "already-handed-off".encodeToByteArray())
         testScheduler.runCurrent()
@@ -560,7 +559,7 @@ class FakeNwRadioTest {
             // did go away. Without both, "dropped" would be indistinguishable from "never sent".
             { assertTrue(queuedWhileLive, "rig: the frame must be queued on a LIVE link, not a dead one") },
             { assertTrue(severed, "rig: severLinksSilently must actually have destroyed the link") },
-            // ARM 1: reported, and nothing was handed to the transport.
+            // ARM 1: reported, and the transport took nothing.
             { assertEquals(SendFate.Refused, refused.fate, "the refused frame is recorded as refused") },
             // ARM 2: silent, and the frame is gone.
             {

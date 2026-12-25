@@ -45,15 +45,15 @@ private val EMPTY_ADVERTISED_NAME: StateFlow<String?> =
     MutableStateFlow<String?>(null).asStateFlow()
 
 /**
- * Thrown by [NwApi.send] for an **immediately-known** send failure — the addressed [NwConnectionId] is
- * unknown to this binding or already closed (#2455).
+ * Thrown by [NwApi.send] when the transport did not take the bytes: the addressed [NwConnectionId] is unknown to
+ * this binding or already closed (#2455), or the connection failed or closed while the send waited (#4368).
  *
  * A plain [Exception], deliberately **not** a [kotlin.coroutines.cancellation.CancellationException], so a
  * caller guarding the send with `runCatchingCancellable` sees a fabric failure rather than its own
  * structured cancellation (the same reasoning as [NwUnreachableException]).
  *
- * It says the frame was **never handed to the transport**, which is strictly narrower than "not delivered":
- * a `send` that returns normally has only been handed off, and may still be lost. See [NwApi.send].
+ * It does not say that nothing arrived. A send that waited may have had part of its bytes delivered before the
+ * link went. Nor does a `send` that returns normally say that everything did. See [NwApi.send].
  */
 public class NwSendFailedException(message: String) : Exception(message)
 
@@ -110,26 +110,27 @@ public interface NwApi {
     // ── data ─────────────────────────────────────────────────────────────────
 
     /**
-     * Send raw [bytes] over [connectionId]. Framing is the caller's responsibility.
+     * Send raw [bytes] over [connectionId], and wait until the transport has taken them. Framing is the caller's
+     * responsibility.
      *
-     * **An immediately-known failure MUST throw [NwSendFailedException]** — an implementation that
-     * knows, before handing anything to the transport, that [connectionId] is unknown or already
-     * closed reports that by throwing, not by returning. `NwSeam` treats a throw as its cue to evict
-     * that connection. This used to read "MAY throw", and `RealNwApi` took the option: it logged the
-     * dead id at debug and returned normally, which made its half of `NwSeam`'s send-failure eviction
-     * dead code and turned a frame written onto a destroyed connection into a silent discard with no
-     * warn, no error and no retry (#2455 — the loss that made the #2425 wedge undiagnosable). "MAY"
-     * is not a contract a caller can build on; the eviction is, so this direction is now required.
+     * **Taken is not delivered.** The transport has the bytes in its own buffers, and they are lost if the link
+     * breaks before they arrive. So a normal return must not be read as an acknowledgement. Such a loss surfaces
+     * via [connectionClosed] (the fast reason-carrying path), backstopped by the drop-tolerant [connectionStates]
+     * `Closed` STATE; together they remain the authoritative teardown signal.
      *
-     * **A non-throwing `send` still means "handed off", NOT "delivered".** A real transport reports
-     * *most* send failures asynchronously — the link breaks after the call returns — and this method
-     * does not wait for the transport's completion, so it cannot and must not be read as an
-     * acknowledgement. Those failures surface via [connectionClosed] (the fast reason-carrying path),
-     * backstopped by the drop-tolerant [connectionStates] `Closed` STATE; together they remain the
-     * authoritative teardown signal, and an implementation that learns of an asynchronous send failure
-     * routes it there rather than inventing a late throw nobody is waiting to catch.
+     * **The wait has no bound of its own (#4368).** A transport stops taking bytes when a peer stops reading, so a
+     * send toward a stalled peer lasts until that peer reads or the connection closes. This is what lets a caller
+     * pace itself; without it, unread bytes pile up in memory. [disconnect] ends a send in flight.
      *
-     * @throws NwSendFailedException if [connectionId] is unknown to this binding or already closed.
+     * **A failure MUST throw [NwSendFailedException]**, whether it is known at once, because [connectionId] is
+     * unknown or already closed, or comes while the send waits, because the transport reports an error or the
+     * connection closes first. `NwSeam` treats a throw as its cue to evict that connection, and a frame lost in
+     * silence is what made the #2425 wedge undiagnosable (#2455).
+     *
+     * Cancelling the caller ends the wait. It does not take the bytes back, unless the binding closes the
+     * connection for it, as the socket binding does.
+     *
+     * @throws NwSendFailedException if the transport did not take the bytes.
      */
     public suspend fun send(connectionId: NwConnectionId, bytes: ByteArray)
 
