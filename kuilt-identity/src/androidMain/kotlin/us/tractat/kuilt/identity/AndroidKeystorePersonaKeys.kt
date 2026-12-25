@@ -207,9 +207,11 @@ internal class AndroidKeystorePersonaKeys(
      * [PROBE_LOCK]. A delete that fails is a Keystore that does not work, like any other step: the marker
      * then stays, and the next listing deletes the key.
      *
+     * The device key asks the same before it is replaced (#4478).
+     *
      * @throws PersonaKeyStoreUnavailableException when the lock file or the marker cannot be written.
      */
-    private suspend fun probe(): Boolean = locked(PROBE, File(directory, PROBE_LOCK)) {
+    suspend fun probe(): Boolean = locked(PROBE, File(directory, PROBE_LOCK)) {
         mark(PROBE, File(directory, PROBE_MARKER))
         var used = false
         var deleted = false
@@ -221,7 +223,7 @@ internal class AndroidKeystorePersonaKeys(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            logger.warn(e) { "kuilt-identity: the Android Keystore could not make and use $PROBE; no persona is blamed for it" }
+            logger.warn(e) { "kuilt-identity: the Android Keystore could not make and use $PROBE; no key is blamed for it" }
         } finally {
             deleted = deleteProbe()
         }

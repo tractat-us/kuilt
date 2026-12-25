@@ -109,8 +109,9 @@ class KeystoreFaultDeviceTest {
 
     /**
      * The Keystore daemon stopped. `getKey` throws rather than answering "no key" ([KeystoreBackend]'s
-     * claim, read from AOSP), so the store throws, makes no key, and the key is still held. Once the daemon
-     * is back the process reconnects and the same key reads again.
+     * claim, read from AOSP), so the store throws, makes no key, and the key is still held. An hour on it is
+     * the same, because the throwaway key fails too (#4478). Once the daemon is back the process reconnects and
+     * the same key reads again.
      */
     @Test
     fun aStoppedKeystoreIsRefusedNotReplaced() = runTest {
@@ -120,17 +121,20 @@ class KeystoreFaultDeviceTest {
         val getCertificate = KeystoreFaults.bounded { AndroidKeystoreBackend.getCertificatePublicKey(alias) }
         var made = 0
         val during = outcomeOf { store { made++ }.deviceKey().id }
+        clock += 61.minutes.inWholeMilliseconds
+        val anHourOn = outcomeOf { store { made++ }.deviceKey().id }
         KeystoreFaults.startKeystore()
         val after = outcomeOf { store().deviceKey().id }
         val onDisk = KeystoreFaults.keyBlobExists(alias)
         record(
             "stopped keystore",
             "getKey=${getKey.describe()} getCertificate=${getCertificate.describe()} store=${during.describe()} " +
-                "after=${after.describe()} blobOnDisk=$onDisk",
+                "anHourOn=${anHourOn.describe()} after=${after.describe()} blobOnDisk=$onDisk",
         )
         assertAll(
             { assertIs<Outcome.Threw>(getKey, "getKey throws rather than answering no key") },
             { assertIs<Outcome.Threw>(during, "the store throws while the Keystore is down") },
+            { assertIs<IllegalStateException>((anHourOn as? Outcome.Threw)?.error, "an hour on it throws the same: ${anHourOn.describe()}") },
             { assertEquals(0, made, "and makes no key") },
             { assertTrue(onDisk, "the key is still held") },
             { assertEquals(Outcome.Returned(original), after, "and reads again once the Keystore is back") },

@@ -56,9 +56,14 @@ private val logger = KotlinLogging.logger("us.tractat.kuilt.identity.AndroidKeys
  *   verifies the self-test, which is not the Keystore at all.
  * - **Thrown, key kept for an hour:** a failure of unknown cause — every other failure, a system error
  *   included, which below Android 13 is all of them. The store keeps one timestamp beside the grants,
- *   the start of the current run of failures; any successful read clears it. A failure of unknown cause
- *   once that run is an hour old replaces the key. Which process failed, and how often, does not matter.
-
+ *   the start of the current run of failures; any successful read clears it. Which process failed, and how
+ *   often, does not matter. A failure of unknown cause once that run is an hour old replaces the key **only
+ *   when the Keystore works** (#4478): the store makes, uses and deletes a throwaway key, the same one that
+ *   settles whose fault a persona key's failed read is. If that works, the key is damaged and is replaced.
+ *   If any step fails, the Keystore is unwell: the key is kept, the call throws as it does within the hour,
+ *   and the next call tries again. A Keystore that never recovers therefore fails every launch until the
+ *   app's data is cleared; a new key would not work in it either.
+ *
  * Unlike the desktop file store, a replaced key cannot be kept aside: the Keystore will not copy a key.
  *
  * ## No key is a first launch
@@ -303,8 +308,8 @@ internal class AndroidKeystoreDeviceKeyStore(
             FailureVerdict.Keep -> Unit
             FailureVerdict.Unknown -> {
                 val failingFor = (now() - failingSince()).milliseconds
-                if (failingFor >= UNKNOWN_CAUSE_PATIENCE) {
-                    return replace("the Keystore has failed for $failingFor with no good read; the last: ${failure.description}", failure.cause)
+                if (failingFor >= UNKNOWN_CAUSE_PATIENCE && keystoreWorks()) {
+                    return replace("it has failed for $failingFor with no good read, in a Keystore that works; the last: ${failure.description}", failure.cause)
                 }
             }
         }
@@ -315,6 +320,18 @@ internal class AndroidKeystoreDeviceKeyStore(
         throw keystoreFailed(failure)
     }
 
+    /**
+     * Whether a throwaway key can be made, used and deleted ([AndroidKeystorePersonaKeys.probe]). Not when it
+     * cannot be noted on disk first: then nothing is known, and a key is never replaced on that. Called under
+     * this store's locks; the throwaway key's own are only ever taken after them.
+     */
+    private suspend fun keystoreWorks(): Boolean = try {
+        personaKeys.probe()
+    } catch (e: PersonaKeyStoreUnavailableException) {
+        logger.warn(e) { "kuilt-identity: could not try a throwaway key, so the device key under \"$alias\" is not blamed" }
+        false
+    }
+
     /** Replacing a key is the most destructive thing the store does, so its warning carries the [cause]. */
     private suspend fun replace(reason: String, cause: Throwable?): DeviceKey {
         logger.warn(cause) {
@@ -322,7 +339,12 @@ internal class AndroidKeystoreDeviceKeyStore(
                 "It is deleted and replaced with a new key, so this device is a new device to every room it " +
                 "returns to."
         }
-        backend.delete(alias)
+        try {
+            backend.delete(alias)
+        } catch (e: Exception) {
+            currentCoroutineContext().ensureActive()
+            throw IllegalStateException("kuilt-identity: the Android Keystore would not delete the unusable device key under \"$alias\"; it is kept", e)
+        }
         forgetFailingSince()
         return make()
     }
@@ -501,8 +523,9 @@ internal class KeystoreDeviceKey(override val id: DidKey, private val signer: Ke
  * A damaged key is replaced with a warning and the app carries on as a new device. A failure the
  * Keystore says will pass — transient, or a wait for the user — makes [DeviceKeyStore.deviceKey] throw
  * and keeps the key. Any other failure, a system error included and every failure below Android 13,
- * throws and keeps it until the Keystore has been failing for an hour with no good read in between;
- * then the key is replaced.
+ * throws and keeps it until the Keystore has been failing for an hour with no good read in between. Then
+ * the store tries a throwaway key: if that works, the device key is damaged and is replaced; if it does
+ * not, the Keystore is what is unwell, and the call goes on throwing and keeping the key.
  *
  * No Keystore call is made until the first [DeviceKeyStore.deviceKey]; that call, and every grant
  * call, does disk and Keystore work on the caller's dispatcher.
