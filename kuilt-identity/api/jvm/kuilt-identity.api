@@ -578,6 +578,7 @@ public final class us/tractat/kuilt/identity/Grant {
 	public static final field ID_SIZE I
 	public static final field NO_EXPIRY J
 	public fun equals (Ljava/lang/Object;)Z
+	public final fun getBasis ()Lus/tractat/kuilt/identity/GrantBasis;
 	public final fun getId ()[B
 	public final fun getIssuedAt ()J
 	public final fun getIssuer ()Lus/tractat/kuilt/identity/GrantAuthority;
@@ -594,7 +595,8 @@ public final class us/tractat/kuilt/identity/Grant {
 public final class us/tractat/kuilt/identity/Grant$Companion {
 	public final fun decode ([B)Lus/tractat/kuilt/identity/Grant;
 	public final fun issue (Lus/tractat/kuilt/identity/DeviceKey;Lus/tractat/kuilt/identity/GrantAuthority;Lus/tractat/kuilt/identity/GrantSubject;Lus/tractat/kuilt/identity/GrantScope;JJLkotlin/coroutines/Continuation;)Ljava/lang/Object;
-	public final fun issue (Lus/tractat/kuilt/identity/DeviceKey;Lus/tractat/kuilt/identity/GrantAuthority;Lus/tractat/kuilt/identity/GrantSubject;Lus/tractat/kuilt/identity/GrantScope;JJ[BLkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public final fun issue (Lus/tractat/kuilt/identity/DeviceKey;Lus/tractat/kuilt/identity/GrantAuthority;Lus/tractat/kuilt/identity/GrantSubject;Lus/tractat/kuilt/identity/GrantScope;JJ[BLus/tractat/kuilt/identity/GrantBasis;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public static synthetic fun issue$default (Lus/tractat/kuilt/identity/Grant$Companion;Lus/tractat/kuilt/identity/DeviceKey;Lus/tractat/kuilt/identity/GrantAuthority;Lus/tractat/kuilt/identity/GrantSubject;Lus/tractat/kuilt/identity/GrantScope;JJ[BLus/tractat/kuilt/identity/GrantBasis;Lkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
 	public final fun issue-Q3QKj_8 (Lus/tractat/kuilt/identity/DeviceKey;Ljava/lang/String;Lus/tractat/kuilt/identity/GrantScope;JJLkotlin/coroutines/Continuation;)Ljava/lang/Object;
 }
 
@@ -622,6 +624,15 @@ public final class us/tractat/kuilt/identity/GrantAuthority$Persona : us/tractat
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getPersona ()Lus/tractat/kuilt/identity/PersonaId;
 	public fun getSigner-UjzFoJQ ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/identity/GrantBasis {
+	public fun <init> (Lus/tractat/kuilt/identity/DelegationVerdict$Valid;)V
+	public fun <init> (Lus/tractat/kuilt/identity/PersonaId;Ljava/util/Set;)V
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getPerson ()Lus/tractat/kuilt/identity/PersonaId;
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
 }
@@ -737,6 +748,7 @@ public final class us/tractat/kuilt/identity/GrantTrust {
 	public final fun getRevocations ()Lus/tractat/kuilt/identity/RevocationList;
 	public fun toString ()Ljava/lang/String;
 	public final fun verify (Lus/tractat/kuilt/identity/Grant;Lus/tractat/kuilt/identity/GrantPresenter;Ljava/lang/String;JLkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public final fun verify (Lus/tractat/kuilt/identity/Grant;Lus/tractat/kuilt/identity/GrantPresenter;Ljava/lang/String;JLus/tractat/kuilt/identity/GrantBasis;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public final fun verify-EJOZgSw (Lus/tractat/kuilt/identity/Grant;Ljava/lang/String;Ljava/lang/String;JLkotlin/coroutines/Continuation;)Ljava/lang/Object;
 }
 
@@ -748,6 +760,13 @@ public abstract interface class us/tractat/kuilt/identity/GrantVerdict {
 
 public final class us/tractat/kuilt/identity/GrantVerdict$BadSignature : us/tractat/kuilt/identity/GrantVerdict {
 	public static final field INSTANCE Lus/tractat/kuilt/identity/GrantVerdict$BadSignature;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/identity/GrantVerdict$DelegationNotShown : us/tractat/kuilt/identity/GrantVerdict {
+	public static final field INSTANCE Lus/tractat/kuilt/identity/GrantVerdict$DelegationNotShown;
 	public fun equals (Ljava/lang/Object;)Z
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;

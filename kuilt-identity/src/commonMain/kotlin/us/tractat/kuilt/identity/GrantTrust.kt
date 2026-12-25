@@ -161,7 +161,7 @@ public class GrantTrust @IdentityInternalApi constructor(
      * Never throws on a bad grant: every defect is a verdict. It throws [IllegalStateException] only
      * when this platform's cryptographic provider cannot run at all.
      */
-    public suspend fun verify(grant: Grant, presenter: GrantPresenter, roomId: String, now: Long, basis: GrantBasis? = null): GrantVerdict = when {
+    public suspend fun verify(grant: Grant, presenter: GrantPresenter, roomId: String, now: Long, basis: GrantBasis?): GrantVerdict = when {
         !trustsIssuer(grant.issuer) -> GrantVerdict.UntrustedIssuer
         !grant.isSignedByIssuer(scheme) -> GrantVerdict.BadSignature
         !grant.subject.names(presenter) -> GrantVerdict.WrongSubject
@@ -172,6 +172,13 @@ public class GrantTrust @IdentityInternalApi constructor(
         grant.basis != null && grant.basis != basis -> GrantVerdict.DelegationNotShown
         else -> GrantVerdict.Valid
     }
+
+    /**
+     * [verify] told of no delegation: a grant given on one ([Grant.basis]) is
+     * [GrantVerdict.DelegationNotShown].
+     */
+    public suspend fun verify(grant: Grant, presenter: GrantPresenter, roomId: String, now: Long): GrantVerdict =
+        verify(grant, presenter, roomId, now, basis = null)
 
     /** [verify] for a device presenting as itself, with the key [subject] it proved it holds: [GrantPresenter.Key]. */
     public suspend fun verify(grant: Grant, subject: DidKey, roomId: String, now: Long): GrantVerdict =
