@@ -367,8 +367,10 @@ Known gaps:
   unsigned too: a path that rewrites the person's frames can strip it or swap in an older signed one,
   so the host misses the newest revocations from that join. It loses none it already heard.
   A list heard before the host holds the person is kept only while the host decides about an agent of
-  theirs in that room, and only from the person's own device (#4458). Heard earlier, carried by someone
-  else, or handed to `PersonaCache.hear` by an app that ignores `NotCached`, it is lost.
+  theirs in that room, and only from the person's own device (#4458). The person's retirement, or the
+  revocation of a device of theirs, is kept for as long, whoever shows it (#4489). Heard earlier, either is
+  lost, and so is a list carried by someone else, or one handed to `PersonaCache.hear` by an app that
+  ignores `NotCached`.
 - The rule that a pass given on a delegation is good only beside a matching one (`Grant.basis`, #4261)
   is not modelled, since passes are opaque here. `RoomDelegationTest` covers it.
 - An endorsement by a stolen trusted device is the graph rules' problem, and out of scope here.

@@ -194,7 +194,9 @@ two orders above are where the first kind meets the second.
 
 - **A list kept while the policy decides** (#4458, built after this model). `Hear` here drops any news of a
   person the host has not pinned. The code now keeps a list the person's own device shows the room while
-  the host decides about their agent, and `pinPerson` replays it before the seat. So the model loses more
+  the host decides about their agent, and `pinPerson` replays it before the seat. It keeps the person's
+  retirement and the revocation of their devices too (#4489), which the model never had: a delegation is
+  revoked here only by the list. So the model loses more
   than the code does, and its `SeatedThoughToldAfterYes` and `SeatedThoughToldCold` rows overstate the
   hole. Both stay violated, and `expected.txt` stands: a list told before the agent knocks, or carried by
   someone else, is still lost. No seat decision moved. `RoomDelegationTest` and `EarlyRevocationsTest` hold
