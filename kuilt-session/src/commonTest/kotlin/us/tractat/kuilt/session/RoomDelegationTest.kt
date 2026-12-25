@@ -6,9 +6,13 @@
 
 package us.tractat.kuilt.session
 
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import us.tractat.kuilt.core.InMemoryLoom
 import us.tractat.kuilt.core.InMemoryTag
 import us.tractat.kuilt.core.Pattern
@@ -19,7 +23,9 @@ import us.tractat.kuilt.identity.Delegation
 import us.tractat.kuilt.identity.DelegationAnswer
 import us.tractat.kuilt.identity.DelegationOutcome
 import us.tractat.kuilt.identity.DelegationRequest
+import us.tractat.kuilt.identity.DeviceKeyStore
 import us.tractat.kuilt.identity.Grant
+import us.tractat.kuilt.identity.HearOutcome
 import us.tractat.kuilt.identity.PersonaCache
 import us.tractat.kuilt.identity.PersonaStatement
 import us.tractat.kuilt.identity.PersonaStore
@@ -30,6 +36,8 @@ import us.tractat.kuilt.identity.RevocationList
 import us.tractat.kuilt.identity.StoredPersona
 import us.tractat.kuilt.identity.proofFor
 import us.tractat.kuilt.identity.retire
+import us.tractat.kuilt.identity.test.FakeKeyOperation
+import us.tractat.kuilt.identity.test.FakeKeyScheme
 import us.tractat.kuilt.identity.test.fakeKeyStore
 import us.tractat.kuilt.identity.test.fakePersonaCache
 import us.tractat.kuilt.session.admit.AdmissionDecision
@@ -39,7 +47,9 @@ import us.tractat.kuilt.session.admit.AdmitMessage
 import us.tractat.kuilt.session.admit.GrantTerms
 import us.tractat.kuilt.session.admit.HostAdmission
 import us.tractat.kuilt.session.admit.RejectCode
+import us.tractat.kuilt.store.DurableStore
 import us.tractat.kuilt.store.InMemoryDurableStore
+import us.tractat.kuilt.store.StoreKey
 import us.tractat.kuilt.test.assertAll
 import kotlin.random.Random
 import kotlin.test.Test
@@ -50,6 +60,7 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Clock
 import kotlin.time.Duration.Companion.hours
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
 
@@ -64,6 +75,7 @@ class RoomDelegationTest {
     private val agentAgain = PeerId("agent-again")
     private val ada = PeerId("ada")
     private val write = DelegatedScope("board:write")
+    private val read = DelegatedScope("board:read")
 
     // ── What the policy and the roster are told ───────────────────────────────
 
@@ -291,7 +303,240 @@ class RoomDelegationTest {
         listOf(same, renewed, without).forEach { it.host.room.leave() }
     }
 
+    /**
+     * The same proven key comes back without what its seat was admitted on, and the policy refuses it.
+     * The seat goes all the same: kept, it would heal on the next heartbeat, still naming Ada. The
+     * control is a stranger under the same id, refused by the same policy, who evicts nobody.
+     */
+    @Test
+    fun aRefusedAgentWithoutItsDelegationDoesNotKeepItsSeat() = runTest {
+        suspend fun TestScope.after(knock: suspend World.() -> Unit): World {
+            val w = world(refusing = { it.delegation == null && it.displayName == "agent" })
+            w.host.admit(ada, fakeKeyStore(71).deviceKey(), nonce = 1)
+            w.knock(agentPeer, w.agent, nonce = 2, delegation = w.delegate())
+            assertEquals(w.person.id, w.host.member(agentPeer)?.actingFor, "rig: seated as Ada's agent")
+            w.host.partition(agentPeer, alive = setOf(ada))
+            w.knock()
+            assertEquals(1, w.host.rejectsTo(agentPeer).size, "rig: the policy refused the knock")
+            w.host.ping(agentPeer)
+            testScheduler.runCurrent()
+            return w
+        }
+        val itself = after { knock(agentPeer, agent, nonce = 3, delegation = null) }
+        val stranger = after { host.knock(agentPeer, persona(51, seed = 5), nonce = 3) }
+        assertAll(
+            { assertNull(itself.host.member(agentPeer), "the seat is gone, and no heartbeat heals it") },
+            { assertEquals(stranger.person.id, stranger.host.member(agentPeer)?.actingFor, "control: a stranger evicts nobody") },
+        )
+        listOf(itself, stranger).forEach { it.host.room.leave() }
+    }
+
+    /** What the policy vetted is the person and the scopes: other scopes from the same person are asked about. */
+    @Test
+    fun aHeldSeatShownOtherScopesIsAskedAboutAgain() = runTest {
+        val w = world()
+        w.host.admit(ada, fakeKeyStore(71).deviceKey(), nonce = 1)
+        w.knock(agentPeer, w.agent, nonce = 2, delegation = w.delegate(scopes = setOf(read, write)))
+        w.host.partition(agentPeer, alive = setOf(ada))
+        w.asked.clear()
+        w.knock(agentPeer, w.agent, nonce = 3, delegation = w.delegate(scopes = setOf(read)))
+        assertAll(
+            { assertEquals(listOf<Set<DelegatedScope>?>(setOf(read)), w.asked.map { it.delegation?.scopes }, "asked once, about the narrower one") },
+            { assertEquals(w.person.id, w.host.member(agentPeer)?.actingFor) },
+        )
+        w.host.room.leave()
+    }
+
+    /**
+     * Seated plain, since its source failed at the first join, an agent that comes back showing a good
+     * delegation is asked about, and gains its person. Refused, it keeps the plain seat it was vetted for.
+     */
+    @Test
+    fun aPlainSeatGainsItsPersonOnlyThroughThePolicy() = runTest {
+        suspend fun TestScope.gain(refused: Boolean): World {
+            val w = world(refusing = { refused && it.delegation != null })
+            w.host.admit(ada, fakeKeyStore(71).deviceKey(), nonce = 1)
+            w.knock(agentPeer, w.agent, nonce = 2, delegation = null)
+            assertEquals(w.agent.id, w.host.member(agentPeer)?.persona, "rig: seated as itself")
+            w.host.partition(agentPeer, alive = setOf(ada))
+            w.asked.clear()
+            w.knock(agentPeer, w.agent, nonce = 3, delegation = w.delegate())
+            return w
+        }
+        val admitted = gain(refused = false)
+        val refused = gain(refused = true)
+        assertAll(
+            { assertEquals(listOf(admitted.person.id), admitted.asked.map { it.delegation?.person }, "the policy is told") },
+            { assertEquals(admitted.person.id, admitted.host.member(agentPeer)?.actingFor) },
+            { assertEquals(1, refused.host.rejectsTo(agentPeer).size, "refused as that person's agent") },
+            { assertEquals(refused.agent.id, refused.host.member(agentPeer)?.persona, "the seat it was vetted for is untouched") },
+            { assertNull(refused.host.member(agentPeer)?.actingFor) },
+        )
+        listOf(admitted, refused).forEach { it.host.room.leave() }
+    }
+
+    // ── A return on a pass ────────────────────────────────────────────────────
+
+    /**
+     * A pass lets an agent back unasked only as whom the policy vetted. Bob, whom the policy refuses,
+     * never reaches the roster on a pass given to Ada's agent, and nor do other scopes from Ada go
+     * unasked. The control is the same delegation, let back unasked.
+     */
+    @Test
+    fun aPassSeatsAnAgentOnlyAsThePersonThePolicyVetted() = runTest {
+        val bob = persona(43, seed = 3)
+        suspend fun TestScope.comeBack(signedBy: Holder?, scopes: Set<DelegatedScope>): World {
+            val w = world(refusing = { it.delegation?.person == bob.id })
+            w.knock(agentPeer, w.agent, nonce = 1, delegation = w.delegate())
+            val pass = w.host.passesTo(agentPeer).last()
+            w.host.say(agentPeer, AdmitMessage.Goodbye)
+            assertNull(w.host.member(agentPeer), "rig: it left")
+            w.asked.clear()
+            val from = signedBy ?: w.person
+            w.knock(agentPeer, w.agent, nonce = 2, delegation(from, w.agent, 3_600_000, w.clock, scopes), from, listOf(pass))
+            return w
+        }
+        val same = comeBack(null, setOf(write))
+        val bobs = comeBack(bob, setOf(write))
+        val wider = comeBack(null, setOf(read, write))
+        assertAll(
+            { assertEquals(emptyList(), same.asked, "control: the pass answers for what was vetted") },
+            { assertEquals(same.person.id, same.host.member(agentPeer)?.actingFor, "control") },
+            { assertEquals(listOf(bob.id), bobs.asked.map { it.delegation?.person }, "the policy is asked about Bob") },
+            { assertNull(bobs.host.member(agentPeer), "and its refusal stands") },
+            { assertEquals(listOf<Set<DelegatedScope>?>(setOf(read, write)), wider.asked.map { it.delegation?.scopes }) },
+        )
+        listOf(same, bobs, wider).forEach { it.host.room.leave() }
+    }
+
+    /** A host that forgot the agent, by a restart, cannot tell whom its pass was given for, so it asks. */
+    @Test
+    fun aRestartedHostAsksAboutTheAgentOnAPass() = runTest {
+        val before = world()
+        before.knock(agentPeer, before.agent, nonce = 1, delegation = before.delegate())
+        val pass = before.host.passesTo(agentPeer).last()
+        before.host.room.leave()
+        val after = world()
+        after.knock(agentPeer, after.agent, nonce = 1, delegation = after.delegate(), grants = listOf(pass))
+        after.host.say(agentPeer, AdmitMessage.Goodbye)
+        val asked = after.asked.map { it.delegation?.person }
+        after.knock(agentAgain, after.agent, nonce = 2, delegation = null, grants = listOf(pass))
+        assertAll(
+            { assertEquals(listOf(after.person.id), asked, "asked about Ada's agent") },
+            { assertEquals(1, after.asked.size, "control: the same pass is good there for the agent as itself") },
+            { assertEquals(after.agent.id, after.host.member(agentAgain)?.persona, "control") },
+        )
+        after.host.room.leave()
+    }
+
+    // ── The pin, and a host that fails ────────────────────────────────────────
+
+    /** The person is pinned before the seat, so a revocation heard while the Welcomes go out is kept. */
+    @Test
+    fun aRevocationHeardAsTheAgentIsSeatedIsKept() = runTest {
+        val w = world()
+        val delegation = w.delegate()
+        var heard: HearOutcome? = null
+        assertIs<SeamRoom>(w.host.room).seatSettledForTest = { outcome ->
+            if (outcome == "Admitted" && heard == null) {
+                w.person.store.revokeAgent(w.person.id, w.agent.id, w.clock)
+                heard = w.personas.hear(w.list(), null, w.person.proof())
+            }
+        }
+        w.knock(agentPeer, w.agent, nonce = 1, delegation = delegation)
+        w.knock(agentAgain, w.agent, nonce = 2, delegation = delegation)
+        assertAll(
+            { assertEquals(HearOutcome.Merged, heard, "heard in the gap, and kept") },
+            { assertEquals(w.agent.id, w.host.member(agentAgain)?.persona) },
+            { assertNull(w.host.member(agentAgain)?.actingFor, "so it counts from then on") },
+        )
+        w.host.room.leave()
+    }
+
+    /** A host that cannot pin the person would miss her revocation, so it seats no agent of hers, for now. */
+    @Test
+    fun aPinThatFailsRefusesRetryably() = runTest {
+        val durable = FailingWrites()
+        val w = world(personas = PersonaCache.open(durable, 64, FakeKeyScheme(Random(0))))
+        durable.failing = true
+        w.knock(agentPeer, w.agent, nonce = 1, delegation = w.delegate())
+        val refused = w.host.rejectsTo(agentPeer)
+        val seated = w.host.member(agentPeer)
+        w.knock(agentAgain, w.agent, nonce = 2, delegation = null)
+        durable.failing = false
+        w.knock(agentPeer, w.agent, nonce = 3, delegation = w.delegate())
+        assertAll(
+            { assertTrue(durable.failed > 0, "rig: a write failed") },
+            { assertEquals(listOf<RejectCode>(RejectCode.HostFailed), refused.map { it.code }) },
+            { assertNull(seated) },
+            { assertEquals(w.agent.id, w.host.member(agentAgain)?.persona, "the room keeps serving, and needs no pin for a plain persona") },
+            { assertEquals(w.person.id, w.host.member(agentPeer)?.actingFor, "the retry, once the store writes") },
+        )
+        w.host.room.leave()
+    }
+
+    /** A host whose provider cannot check a delegation says so, retryably, and keeps serving. */
+    @Test
+    fun aCheckThatThrowsIsTheHostsFailure() = runTest {
+        val ada = persona(41, seed = 1)
+        var failing = false
+        var failed = 0
+        val scheme = FakeKeyScheme(Random(HOST_DEVICE)) { operation ->
+            if (failing && operation is FakeKeyOperation.Verify && operation.key == ada.key.id) {
+                failed++
+                error("the provider cannot run")
+            }
+        }
+        val w = world(store = fakeKeyStore(HOST_DEVICE, scheme))
+        failing = true
+        w.knock(agentPeer, w.agent, nonce = 1, delegation = w.delegate())
+        val refused = w.host.rejectsTo(agentPeer)
+        w.knock(agentAgain, w.agent, nonce = 2, delegation = null)
+        failing = false
+        w.knock(agentPeer, w.agent, nonce = 3, delegation = w.delegate())
+        assertAll(
+            { assertTrue(failed > 0, "rig: the check threw") },
+            { assertEquals(listOf<RejectCode>(RejectCode.HostFailed), refused.map { it.code }) },
+            { assertTrue(refused.all { it.code.retryable }) },
+            { assertEquals(w.agent.id, w.host.member(agentAgain)?.persona, "the room keeps serving") },
+            { assertEquals(w.person.id, w.host.member(agentPeer)?.actingFor, "the retry, once the provider runs") },
+        )
+        w.host.room.leave()
+    }
+
     // ── What a joiner shows ───────────────────────────────────────────────────
+
+    /**
+     * A source that never answers, and one whose own timeout throws, each cost the join its delegation
+     * and not the join. One still being asked when its room dies sends nothing.
+     */
+    @Test
+    fun aSourceThatNeverAnswersDoesNotHoldTheJoin() = runTest {
+        val agent = persona(42, seed = 2)
+        suspend fun TestScope.seatedWith(leaving: Boolean = false, source: DelegationSource): Member? {
+            val loom = InMemoryLoom()
+            val process = processScope()
+            val host = SeamHostRoomFactory(loom, backgroundScope, virtualClock(), fakeKeyStore(30), actAs = { ActAs.Device })
+                .host(Pattern("p"), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), fakePersonaCache()))
+            SeamRoomFactory(loom, process, virtualClock(), fakeKeyStore(42), actAs = { ActAs.Persona(agent.stored, agent.store, source) }, deviceId = { "d" })
+                .join(InMemoryTag("p"), memberName = "agent")
+            testScheduler.runCurrent()
+            if (leaving) process.cancel()
+            // Half the admit timeout: well inside it, so the host still holds the challenge.
+            val seated = withTimeoutOrNull(SeamRoomFactory.DEFAULT_ADMIT_TIMEOUT / 2) { host.roster.first { it.size == 1 }.single() }
+            process.cancel()
+            host.leave()
+            return seated
+        }
+        val silent = seatedWith { awaitCancellation() }
+        val ownTimeout = seatedWith { withTimeout(1.milliseconds) { awaitCancellation() } }
+        val dead = seatedWith(leaving = true) { awaitCancellation() }
+        assertAll(
+            { assertEquals(agent.id to null, silent?.persona to silent?.actingFor, "one that never answers") },
+            { assertEquals(agent.id to null, ownTimeout?.persona to ownTimeout?.actingFor, "one whose own timeout ran out") },
+            { assertNull(dead, "a dead room sends no proof") },
+        )
+    }
 
     /** Real rooms at both ends: the agent's room shows what its source answers, and the person's her list. */
     @Test
@@ -356,6 +601,20 @@ class RoomDelegationTest {
 
     // ── Rigs ──────────────────────────────────────────────────────────────────
 
+    /** A durable store whose writes throw while [failing]. */
+    private class FailingWrites(private val inner: DurableStore = InMemoryDurableStore()) : DurableStore by inner {
+        var failing = false
+        var failed = 0
+
+        override suspend fun write(key: StoreKey, bytes: ByteArray) {
+            if (failing) {
+                failed++
+                error("the disk is full")
+            }
+            inner.write(key, bytes)
+        }
+    }
+
     /** What stands beside a proof. */
     private class Shown(val delegation: ByteArray? = null, val statements: List<ByteArray> = emptyList(), val revocations: ByteArray? = null)
 
@@ -375,11 +634,11 @@ class RoomDelegationTest {
         return Holder(store, store.mint(Random(seed)))
     }
 
-    private suspend fun delegation(from: Holder, to: Holder, notAfter: Long, clock: Clock): Delegation {
+    private suspend fun delegation(from: Holder, to: Holder, notAfter: Long, clock: Clock, scopes: Set<DelegatedScope> = setOf(write)): Delegation {
         val origin = object : RequestOrigin {
             override val description = "a test"
         }
-        val request = DelegationRequest(from.id, to.id, setOf(write), notAfter, origin)
+        val request = DelegationRequest(from.id, to.id, scopes, notAfter, origin)
         val outcome = if (notAfter == Grant.NO_EXPIRY) {
             from.store.delegateUntilRevoked(from.key, request, clock) { DelegationAnswer(it.scopes, it.notAfter) }
         } else {
@@ -397,7 +656,8 @@ class RoomDelegationTest {
         val asked: MutableList<AdmissionRequest>,
         val clock: Clock,
     ) {
-        suspend fun delegate(to: Holder = agent, notAfter: Long = 3_600_000): Delegation = delegation(person, to, notAfter, clock)
+        suspend fun delegate(to: Holder = agent, notAfter: Long = 3_600_000, scopes: Set<DelegatedScope> = setOf(write)): Delegation =
+            delegation(person, to, notAfter, clock, scopes)
 
         suspend fun delegateUntilRevoked(): Delegation = delegation(person, agent, Grant.NO_EXPIRY, clock)
 
@@ -405,14 +665,34 @@ class RoomDelegationTest {
         suspend fun list(): ByteArray = person.store.publishRevocations(person.id, person.key, clock).wire
     }
 
-    private suspend fun World.knock(from: PeerId, who: Holder, nonce: Byte, delegation: Delegation?) =
-        host.knock(from, who, nonce, if (delegation == null) Shown() else Shown(delegation.wire, person.statements()))
+    private suspend fun World.knock(
+        from: PeerId,
+        who: Holder,
+        nonce: Byte,
+        delegation: Delegation?,
+        signedBy: Holder = person,
+        grants: List<Grant> = emptyList(),
+    ) = host.knock(from, who, nonce, if (delegation == null) Shown() else Shown(delegation.wire, signedBy.statements()), grants)
 
-    private suspend fun TestScope.world(clock: () -> Instant = virtualClock(), deciding: suspend (AdmissionRequest) -> Unit = {}): World {
+    private suspend fun TestScope.world(
+        clock: () -> Instant = virtualClock(),
+        personas: PersonaCache = fakePersonaCache(64),
+        store: DeviceKeyStore = fakeKeyStore(HOST_DEVICE),
+        refusing: (AdmissionRequest) -> Boolean = { false },
+        deciding: suspend (AdmissionRequest) -> Unit = {},
+    ): World {
         val asked = mutableListOf<AdmissionRequest>()
-        val policy = AdmissionPolicy { asked += it; deciding(it); AdmissionDecision.Admit(GrantTerms(1.hours)) }
-        val personas = fakePersonaCache(64)
-        val host = rawHost(joiners = setOf(agentPeer, agentAgain, ada), clock = clock, admission = HostAdmission(policy, RevocationList.inMemory(), personas))
+        val policy = AdmissionPolicy {
+            asked += it
+            deciding(it)
+            if (refusing(it)) AdmissionDecision.Reject(RejectCode.Unspecified) else AdmissionDecision.Admit(GrantTerms(1.hours))
+        }
+        val host = rawHost(
+            joiners = setOf(agentPeer, agentAgain, ada),
+            store = store,
+            clock = clock,
+            admission = HostAdmission(policy, RevocationList.inMemory(), personas),
+        )
         val hostClock = object : Clock {
             override fun now() = clock()
         }
@@ -420,12 +700,12 @@ class RoomDelegationTest {
     }
 
     /** One whole exchange: [who] proves its persona from [from], with [shown] beside the proof. */
-    private suspend fun RawHost.knock(from: PeerId, who: Holder, nonce: Byte, shown: Shown = Shown()) {
+    private suspend fun RawHost.knock(from: PeerId, who: Holder, nonce: Byte, shown: Shown = Shown(), grants: List<Grant> = emptyList()) {
         val before = challengesTo(from).size
         say(from, hello(from.value, who.key.id, nonce))
         assertEquals(before + 1, challengesTo(from).size, "rig: ${from.value}'s Hello drew a challenge")
         val c = challengesTo(from).last()
         val proof = AdmissionProof.signV2(who.key, who.id, c.roomId, c.hostKey, c.hostPersona, KEY_SEAT_HOST.value, from.value, null, c.hostNonce)
-        say(from, AdmitMessage.Proof(proof.wire, emptyList(), who.statements(), shown.delegation, shown.statements, shown.revocations))
+        say(from, AdmitMessage.Proof(proof.wire, grants.map { it.wire }, who.statements(), shown.delegation, shown.statements, shown.revocations))
     }
 }
