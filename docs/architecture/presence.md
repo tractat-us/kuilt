@@ -8,8 +8,11 @@ seconds, on every phone, even though most phones only heard about them from anot
 1. **No ages.** Devices pass live heartbeats on as they arrive, and never hand a newcomer a stored
    list. A newcomer's lobby fills over about a third of a lease.
 2. **Replaying a recording to a newcomer is accepted for now**, and stays documented here.
-3. **Every heartbeat is signed.** Slice 1 times signing and checking on a real phone before slice 2
-   starts. If that is too slow, the fallback is a hash chain.
+3. **Every heartbeat is signed.** On an iPhone XS, a 20-device lobby costs about 1% of one core at a
+   real lobby's pace, and that was accepted. Android is unmeasured.
+4. **`GossipSeam` carries them, in a new relay mode** with a check the app supplies. Presence has no
+   relay of its own.
+5. **#3685 is fixed first**, by pinging a quiet neighbour until it is heard again.
 
 Nothing here is built yet. The design is [§ Future](#leased-presence).
 
@@ -186,7 +189,7 @@ payloads to check, and run both kinds of relay at once.
 no longer sent to until its link drops and returns. `Quilter` repairs that gap for data, and nothing does
 for presence. So a phone that slept 20 s with its links up can wake to a lobby that empties and stays empty.
 
-**Recommended there: keep pinging the quiet neighbour while it is linked, and send to it again once it is
+**Ruled there (2026-12-24): keep pinging the quiet neighbour while it is linked, and send to it again once it is
 heard.** Only listening is not enough. When a phone wakes, both sides may have given up on each other, and
 then neither one sends. Today's detector stops for good after its 60 s window, so it needs starting again.
 
@@ -279,11 +282,8 @@ release, or accepts that old and new builds don't see each other.
 
 #### Slices
 
-1. **The statement**: codec, limits and golden vectors in `:kuilt-identity`. **Before it merges**, time
-   signing and checking on a real phone, and post the numbers on #4390. The format freezes at that merge,
-   and a hash chain would sign other fields: the chain's end once, then one link revealed per heartbeat.
-   For scale, 20 devices at a 15 s lease cost each phone one signature every 5 s and about 4 checks a
-   second.
+1. **The statement**: codec, limits and golden vectors in `:kuilt-identity`, timed on a real phone (#4467).
+   20 devices at a 15 s lease cost each phone one signature every 5 s and about 4 checks a second.
 2. **The relay**: `RelayPolicy` in `:kuilt-gossip`, with no presence in it.
 3. **`LeasedPresence`**: the board, as a plain class with the clocks and rows, then heartbeats and `leave`.
    Tested on `inMemoryGossipMeshOf` as a line, as two joined groups and with a relay that lies. Needs
@@ -313,10 +313,11 @@ Ruled on #4390, or proposed here and settled when this merges (#4460).
   brings keys into gossip and changes its wire for everyone. The payload is already signed.
 - **`LeasedPresence` doing its own flood.** It meets the same needs, but copies what `GossipSeam` has:
   choosing neighbours, `RandomKRegular` for a big room, and lifecycle. So would a separate gossip type.
+- **Signing the end of a hash chain once, and revealing a link per heartbeat.** It was the fallback if
+  signing cost too much, and it doesn't.
+- **Trying a quiet neighbour again after a back-off** (#3685). Simpler, but it keeps adding dead
+  neighbours back.
 
 ## Open
 
-1. **Is the relay above the one to build, with #3685's fix as proposed?** (#4390) It gives `GossipSeam` a
-   `relay` parameter, and gives up `sendTo` in the new mode. #3685 is marked as needing a decision, and the
-   other choice there is to try the neighbour again after a back-off. That is simpler, but it keeps adding
-   dead neighbours back. **Recommended: yes to both.** Slice 1 can start now.
+Nothing.
