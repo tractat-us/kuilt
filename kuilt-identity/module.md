@@ -78,8 +78,9 @@ folder, so neither moves to another phone with a backup. A key that no longer si
 that the Keystore blames, is replaced with a warning. A failure the Keystore says will pass, such as
 a busy chip or a locked phone, throws and keeps the key. Any other failure, a system error included
 and every failure on a phone older than Android 13, throws and keeps the key until the Keystore has
-been failing for an hour. Then it tries a throwaway key: if that works, the device key is damaged and
-is replaced, and if it does not, the Keystore is unwell and the key is kept.
+been failing for an hour. Then it tries a throwaway key: if that works and the device key
+fails once more, the device key is damaged and is replaced. If the throwaway key fails, the Keystore
+is unwell and the key is kept.
 
 In a browser, `DeviceKeyStore.platform("my-app")` makes a WebCrypto key the page can sign with but
 never read out, and keeps it in the IndexedDB database `kuilt-identity-my-app` with the grants.

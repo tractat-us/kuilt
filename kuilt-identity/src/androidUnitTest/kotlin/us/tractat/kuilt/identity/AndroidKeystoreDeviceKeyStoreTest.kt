@@ -1,5 +1,6 @@
 package us.tractat.kuilt.identity
 
+import android.security.keystore.BackendBusyException
 import android.security.keystore.KeyPermanentlyInvalidatedException
 import ch.qos.logback.classic.Level
 import ch.qos.logback.classic.Logger
@@ -17,6 +18,7 @@ import java.io.IOException
 import java.nio.ByteBuffer
 import java.nio.file.Files
 import java.security.ProviderException
+import java.security.PublicKey
 import java.security.Signature
 import java.security.UnrecoverableKeyException
 import java.util.UUID
@@ -315,6 +317,74 @@ class AndroidKeystoreDeviceKeyStoreTest {
     }
 
     /**
+     * Past the hour, an outage that ends with the failed read costs no key (#4478): the throwaway key works, and
+     * so does the key itself on a second read, so it is handed out and the run is over. That is what a restarted
+     * keystore2 may answer: the first call fails on the connection that died, and the next one reconnects.
+     */
+    @Test
+    fun anOutageThatEndsWithTheFailedReadKeepsTheKey() = runTest {
+        val ends = mapOf<String, FakeKeystore.() -> Unit>(
+            "loading, a dead connection" to { loadFault = { loadFault = null; NullPointerException("rig") } },
+            "signing, a system error" to { signFault = { signFault = null; AospKeystore.signFailure(AospKeystore.SYSTEM_ERROR) } },
+        )
+        val outcomes = listOf(32, 35).flatMap { sdk ->
+            ends.map { (name, faultOnce) ->
+                val rig = Rig(sdk)
+                val held = rig.launch().deviceKey().id
+                rig.keystore.faultOnce()
+                val early = failureOf { rig.launch().deviceKey() }
+                rig.clock += HOUR
+                rig.keystore.faultOnce()
+                val late = rig.launch().deviceKey().id
+                val made = rig.keystore.generatedAliases.toList()
+                "$name, API $sdk" to listOf(
+                    early is IllegalStateException,
+                    made == listOf(rig.alias) + rig.throwaway,
+                    late == held,
+                    rig.failingSince() == null,
+                )
+            }
+        }
+        assertAll(
+            *outcomes.map { (name, outcome) ->
+                { assertEquals(List(4) { true }, outcome, "$name: the first failure throws; an hour on only a throwaway key is made, the same key returned, and the run cleared") }
+            }.toTypedArray(),
+        )
+    }
+
+    /**
+     * Past the hour, with a throwaway key that works, a second read that fails in a way the platform calls
+     * temporary keeps the key: only a failure that says nothing of passing allows replacing it (#4478).
+     */
+    @Test
+    fun aSecondReadThatFailsForNowKeepsTheKey() = runTest {
+        val temporary = mapOf<String, Pair<Int, () -> Exception>>(
+            "SECURE_HW_BUSY, API 33" to (33 to { AospKeystore.signFailure(AospKeystore.SECURE_HW_BUSY) }),
+            "LOCKED, API 33" to (33 to { AospKeystore.signFailure(AospKeystore.LOCKED) }),
+            "BackendBusyException, API 31" to (31 to { BackendBusyException(100) }),
+        )
+        val outcomes = temporary.map { (name, fault) ->
+            val rig = Rig(fault.first)
+            val held = rig.launch().deviceKey().id
+            val well = rig.keystore.snapshot()
+            rig.keystore.damage(rig.alias) { ProviderException("rig") }
+            failureOf { rig.launch().deviceKey() }
+            rig.clock += HOUR
+            var reads = 0
+            rig.keystore.damage(rig.alias) { if (reads++ == 0) ProviderException("rig") else fault.second() }
+            val late = failureOf { rig.launch().deviceKey() }
+            val made = rig.keystore.generatedAliases.toList()
+            well()
+            name to listOf(late is IllegalStateException, reads == 2, made == listOf(rig.alias) + rig.throwaway, rig.launch().deviceKey().id == held)
+        }
+        assertAll(
+            *outcomes.map { (name, outcome) ->
+                { assertEquals(List(4) { true }, outcome, "$name: throws, on the second read, making only a throwaway key, and keeps the key") }
+            }.toTypedArray(),
+        )
+    }
+
+    /**
      * A key both damaged and in an unwell Keystore is kept past the hour, whichever step the throwaway key fails
      * at, and replaced at the first launch once the Keystore is well: the run is not started again.
      */
@@ -338,6 +408,22 @@ class AndroidKeystoreDeviceKeyStoreTest {
             name to listOf(late is IllegalStateException, madeLate == 1, next != held)
         }
         assertAll(*outcomes.map { (name, outcome) -> { assertEquals(List(3) { true }, outcome, "$name: throws, keeps the key, then replaces it") } }.toTypedArray())
+    }
+
+    /** A Keystore that stops between the key and its certificate throws `IllegalStateException`, not its own exception, and keeps the key. */
+    @Test
+    fun aCertificateReadThatThrowsIsAFailedRead() = runTest {
+        val rig = Rig(sdk = 31)
+        val held = rig.launch().deviceKey().id
+        val stopsHalfway = object : KeystoreBackend by rig.keystore {
+            override fun getCertificatePublicKey(alias: String): PublicKey? = throw NullPointerException("rig")
+        }
+        val failure = failureOf { AndroidKeystoreDeviceKeyStore(rig.alias, rig.directory, stopsHalfway, rig.sdk, { rig.clock }) {}.deviceKey() }
+        val after = rig.launch().deviceKey().id
+        assertAll(
+            { assertIs<NullPointerException>(assertIs<IllegalStateException>(failure, "throws: $failure").cause, "its cause") },
+            { assertEquals(held, after, "and the key is kept") },
+        )
     }
 
     /** With nowhere to note the throwaway key none is made, so the key is kept, and the call throws as it does within the hour. */

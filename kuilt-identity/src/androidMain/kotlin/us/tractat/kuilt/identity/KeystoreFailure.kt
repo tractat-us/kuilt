@@ -49,8 +49,8 @@ internal sealed interface FailureVerdict {
     /**
      * Nothing says the failure will pass, or whose it is — a system error included, since corrupt blob
      * metadata answers one too: throw and keep the key, unless the Keystore has been failing for
-     * [UNKNOWN_CAUSE_PATIENCE] with no successful read in between — then replace it if a throwaway key works,
-     * and keep it if that fails too (Decided 29, amended by #4478).
+     * [UNKNOWN_CAUSE_PATIENCE] with no successful read in between — then replace it if a throwaway key works
+     * and the key then fails again, and keep it otherwise (Decided 29, amended by #4478).
      */
     object Unknown : FailureVerdict
 }
@@ -80,8 +80,9 @@ private val KEY_SPECIFIC_CODES = setOf(6, 7)
  * metadata should be replaced rather than kept (#3761).
  *
  * **Amended (#4478): the hour alone does not replace a key.** Time says a failure lasts, not whose it is. So
- * once the hour is up the store tries a throwaway key. A Keystore that makes, uses and deletes one works, and
- * the key is damaged: it is replaced. One that does not is itself unwell: the key is kept for as long as that
+ * once the hour is up the store tries a throwaway key. A Keystore that makes, uses and deletes one works, so
+ * the key is read once more: if that fails too, and not in a way [blame] calls the Keystore's own, the key is
+ * damaged and is replaced. A Keystore that does not is itself unwell: the key is kept for as long as that
  * lasts. Decided 29 is the identity design's; the personas design has another of that number.
  *
  * - **`KeyPermanentlyInvalidatedException`, on any version:** the Keystore's verdict that the key will
@@ -103,8 +104,9 @@ private val KEY_SPECIFIC_CODES = setOf(6, 7)
  * The bound this leaves: [FailureVerdict.Keep] never replaces, so a key that fails forever with a
  * transient code, or waits forever for a user, throws on every launch until the app's data is cleared.
  * An outage over an hour long that answers a system error or a code with no flag (`SYSTEM_ERROR`,
- * `BACKEND_BUSY`, a dead keystore2 binder) keeps the key too, unless it ends between the failed read and the
- * throwaway key, which then works.
+ * `BACKEND_BUSY`, a dead keystore2 binder) keeps the key too. An outage that ends just after the failed read
+ * costs nothing, because the second read then succeeds. What is left is a Keystore that fails the key, works
+ * for the throwaway key, and fails the key again, twice without saying it will pass: that is taken for damage.
  */
 @SuppressLint("NewApi") // Every KeyStoreException call is behind sdkInt >= KEYSTORE_EXCEPTION_API, which lint cannot see.
 internal fun judge(failure: KeystoreFailure, sdkInt: Int): FailureVerdict {

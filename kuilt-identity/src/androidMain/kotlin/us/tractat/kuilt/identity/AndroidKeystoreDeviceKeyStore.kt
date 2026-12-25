@@ -17,6 +17,7 @@ import java.security.PublicKey
 import java.security.interfaces.ECPublicKey
 import java.security.spec.ECPoint
 import java.util.concurrent.ConcurrentHashMap
+import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 
 private val logger = KotlinLogging.logger("us.tractat.kuilt.identity.AndroidKeystoreDeviceKeyStore")
@@ -59,8 +60,10 @@ private val logger = KotlinLogging.logger("us.tractat.kuilt.identity.AndroidKeys
  *   the start of the current run of failures; any successful read clears it. Which process failed, and how
  *   often, does not matter. A failure of unknown cause once that run is an hour old replaces the key **only
  *   when the Keystore works** (#4478): the store makes, uses and deletes a throwaway key, the same one that
- *   settles whose fault a persona key's failed read is. If that works, the key is damaged and is replaced.
- *   If any step fails, the Keystore is unwell: the key is kept, the call throws as it does within the hour,
+ *   settles whose fault a persona key's failed read is. If that works, the store reads the device key once
+ *   more, since the outage may just have ended: a key that reads is returned, and one that fails again is
+ *   damaged and is replaced, unless the Keystore calls that failure temporary. If any step
+ *   fails, the Keystore is unwell: the key is kept, the call throws as it does within the hour,
  *   and the next call tries again. A Keystore that never recovers therefore fails every launch until the
  *   app's data is cleared; a new key would not work in it either.
  *
@@ -283,41 +286,66 @@ internal class AndroidKeystoreDeviceKeyStore(
         }
     }
 
-    private suspend fun readOrMake(): DeviceKey {
-        val signer = try {
-            backend.getKey(alias)
-        } catch (e: Exception) {
-            currentCoroutineContext().ensureActive()
-            return afterFailure(KeystoreFailure.Thrown("loading the key", e))
-        } ?: return make()
-        val publicKey = backend.getCertificatePublicKey(alias) ?: return afterFailure(KeystoreFailure.NoCertificate)
-        return when (val read = readBack(publicKey, signer, selfTestVerifier)) {
-            is KeystoreRead.Usable -> {
-                forgetFailingSince()
-                read.key
-            }
-            is KeystoreRead.Refused -> replace(read.reason, cause = null)
-            is KeystoreRead.Failed -> afterFailure(read.failure)
-        }
+    private suspend fun readOrMake(): DeviceKey = when (val read = readKey()) {
+        null -> make()
+        is KeystoreRead.Usable -> read.also { forgetFailingSince() }.key
+        is KeystoreRead.Refused -> replace(read.reason, cause = null)
+        is KeystoreRead.Failed -> afterFailure(read.failure)
     }
 
-    /** Decided 29: replace, keep, or wait — see [judge]. Returns only by replacing; otherwise throws. */
+    /** The key read from the Keystore and self-tested, or `null` when it holds none. */
+    private suspend fun readKey(): KeystoreRead? {
+        var doing = "loading the key"
+        val (signer, publicKey) = try {
+            val signer = backend.getKey(alias) ?: return null
+            doing = "reading its certificate"
+            signer to backend.getCertificatePublicKey(alias)
+        } catch (e: Exception) {
+            currentCoroutineContext().ensureActive()
+            return KeystoreRead.Failed(KeystoreFailure.Thrown(doing, e))
+        }
+        return if (publicKey == null) KeystoreRead.Failed(KeystoreFailure.NoCertificate) else readBack(publicKey, signer, selfTestVerifier)
+    }
+
+    /** Decided 29: replace, keep, or wait — see [judge]. Returns a key only when it was replaced or read after all; otherwise throws. */
     private suspend fun afterFailure(failure: KeystoreFailure): DeviceKey {
         when (val verdict = judge(failure, sdkInt)) {
             is FailureVerdict.Replace -> return replace("${verdict.why} (${failure.description})", failure.cause)
             FailureVerdict.Keep -> Unit
             FailureVerdict.Unknown -> {
                 val failingFor = (now() - failingSince()).milliseconds
-                if (failingFor >= UNKNOWN_CAUSE_PATIENCE && keystoreWorks()) {
-                    return replace("it has failed for $failingFor with no good read, in a Keystore that works; the last: ${failure.description}", failure.cause)
-                }
+                if (failingFor >= UNKNOWN_CAUSE_PATIENCE && keystoreWorks()) return readAgain(failingFor)
             }
         }
+        throw kept(failure)
+    }
+
+    /**
+     * The second read, [failingFor] into a run of failures, once a throwaway key has worked: the outage may have
+     * ended after the first read failed, or by it, as when a call on a dead keystore2 connection fails and the
+     * next one reconnects. A key that reads is returned. One that fails again is replaced, unless the platform
+     * calls that failure temporary ([Blame.KEYSTORE]): then it is kept, and this throws.
+     */
+    private suspend fun readAgain(failingFor: Duration): DeviceKey = when (val read = readKey()) {
+        null -> make()
+        is KeystoreRead.Usable -> read.also { forgetFailingSince() }.key
+        is KeystoreRead.Refused -> replace(read.reason, cause = null)
+        is KeystoreRead.Failed -> when (blame(read.failure, sdkInt)) {
+            Blame.KEYSTORE -> throw kept(read.failure)
+            Blame.KEY, Blame.UNSAID -> replace(
+                "it has failed for $failingFor with no good read, and again after a throwaway key worked; the last: ${read.failure.description}",
+                read.failure.cause,
+            )
+        }
+    }
+
+    /** Logs that the key is kept through [failure], and answers what the call throws. */
+    private fun kept(failure: KeystoreFailure): IllegalStateException {
         logger.warn(failure.cause) {
             "kuilt-identity: the device key under Android Keystore alias \"$alias\" could not be read " +
                 "(${failure.description}); it is kept, and this call fails."
         }
-        throw keystoreFailed(failure)
+        return keystoreFailed(failure)
     }
 
     /**
@@ -524,8 +552,9 @@ internal class KeystoreDeviceKey(override val id: DidKey, private val signer: Ke
  * Keystore says will pass — transient, or a wait for the user — makes [DeviceKeyStore.deviceKey] throw
  * and keeps the key. Any other failure, a system error included and every failure below Android 13,
  * throws and keeps it until the Keystore has been failing for an hour with no good read in between. Then
- * the store tries a throwaway key: if that works, the device key is damaged and is replaced; if it does
- * not, the Keystore is what is unwell, and the call goes on throwing and keeping the key.
+ * the store tries a throwaway key: if that works and the device key fails once more, it is damaged and is
+ * replaced; if the throwaway key does not work, the Keystore is what is unwell, and the call goes
+ * on throwing and keeping the key.
  *
  * No Keystore call is made until the first [DeviceKeyStore.deviceKey]; that call, and every grant
  * call, does disk and Keystore work on the caller's dispatcher.

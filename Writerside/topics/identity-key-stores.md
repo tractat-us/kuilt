@@ -68,7 +68,7 @@ turn the device into a stranger.
 | Desktop JVM | Moved aside to `device-key.jwk.refused-<n>` and replaced, with a warning | `IOException`: no permission, a link loop, an I/O error |
 | iPhone and iPad | Replaced, with a warning | `IllegalStateException`: the Keychain before the first unlock after a restart |
 | Mac | Replaced, with a warning | `IllegalStateException`: a key file that cannot be read |
-| Android | A key that fails its check, or that the Keystore reports invalid, missing or corrupt: replaced, with a warning | `IllegalStateException` while the Keystore says the fault will pass. Any other failure, and every failure below Android 13, also throws and keeps the key, until the Keystore has failed for an hour. Then kuilt tries a throwaway key: if that works, the device key is damaged and is replaced; if not, the throw goes on and the key is kept |
+| Android | A key that fails its check, or that the Keystore reports invalid, missing or corrupt: replaced, with a warning | `IllegalStateException` while the Keystore says the fault will pass. Any other failure, and every failure below Android 13, also throws and keeps the key, until the Keystore has failed for an hour. Then kuilt tries a throwaway key: if that works but the device key fails once more, the device key is damaged and is replaced; if the throwaway key fails, the throw goes on and the key is kept |
 | Browser | A record that is not a non-extractable P-256 pair, or fails its check: replaced, with a warning | `IllegalStateException`: a database upgraded by a newer page, a closing connection, a full disk, a key the browser cannot decrypt while the key that wraps it is out of reach |
 
 **A persona key has a third answer.** A persona key cannot be made again, so a
