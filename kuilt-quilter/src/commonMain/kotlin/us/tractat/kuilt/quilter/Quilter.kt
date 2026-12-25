@@ -946,7 +946,8 @@ public class Quilter<S : Quilted<S>>(
      * [Seam.broadcast] call *finish*. It does **not** promise delivery, for three reasons, and this
      * method reports none of them:
      * - A returning `broadcast` means the seam accepted the frame. Whether the seam then delivers it
-     *   before its own close is the seam's business, not this replica's.
+     *   before its own close is the seam's business, not this replica's. Ask it with [Seam.flush] after
+     *   this returns and before closing the seam: a `GossipSeam` queues for a neighbour that is behind.
      * - A `broadcast` that throws is logged and counted as finished, exactly as it is on the live path.
      * - A send cancelled by something else counts too: a plain [close] from elsewhere, the parent scope
      *   being cancelled, or the [Seam] tearing, which closes this replica by itself. Each of those ends
