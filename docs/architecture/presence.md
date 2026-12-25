@@ -89,14 +89,13 @@ The print is the signed part. The note is the age.
 - It is already on the wire for games, heddle and warp. A new field breaks them for a problem they don't
   have.
 
-An app opens it on a channel of its own:
+An app opens one over a channel of its own, with its `DeviceKey` and a scope name such as `chess/lobby`:
 
-```kotlin
-val presence = LeasedPresence(seam = channel, key = deviceKey, scope = "chess/lobby", …)
-presence.publish(row)          // signs a new entry now, and again every lease / 3
-presence.live                  // StateFlow<Map<DidKey, ByteArray>>
-presence.leave()               // signs a departure
-```
+| Member | What it does |
+|---|---|
+| `publish(value)` | signs a new entry now, and again every third of the lease |
+| `live` | a `StateFlow` of who is present, by author key |
+| `leave()` | signs a departure |
 
 The clock and the dispatcher are parameters, as elsewhere in kuilt.
 
