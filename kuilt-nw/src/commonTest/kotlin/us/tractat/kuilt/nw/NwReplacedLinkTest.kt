@@ -7,6 +7,7 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
@@ -17,9 +18,7 @@ import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import us.tractat.kuilt.test.assertAll
 import kotlin.random.Random
 import kotlin.test.Test
-import kotlin.test.assertContains
 import kotlin.test.assertEquals
-import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 import kotlin.time.Duration
@@ -179,21 +178,14 @@ class NwReplacedLinkTest {
 
     // ── the link that won is lost while an older one is still draining ────────
 
-    /**
-     * KNOWN DEFECT (#4368): the order is wrong here, and this pins that it is. The next link's nonce says nothing about
-     * the older one's, because the peer was gone in between, and the hold goes by the nonce. When a fix lands this
-     * goes red: drop the `assertFailsWith` and keep what is inside it.
-     */
+    /** The next link's nonce says nothing about the older one's, because the peer was gone in between. */
     @Test
-    fun aLinkOpenedAfterThePeerWasLostWaitsForAnOlderOneWhateverItsNonce() = theWinnerIsLost(third = 60) { check ->
-        val failure = assertFailsWith<AssertionError>("this order is right now: see the KDoc") { check() }
-        assertContains(failure.message.orEmpty(), "[m1, m0]", message = "wrong in the known way, and both came")
-    }
+    fun aLinkOpenedAfterThePeerWasLostWaitsForAnOlderOneWhateverItsNonce() = theWinnerIsLost(third = 60)
 
     @Test
     fun aLinkOpenedAfterThePeerWasLostWaitsForAnOlderOneWithALargerNonce() = theWinnerIsLost(third = 30)
 
-    private fun theWinnerIsLost(third: Int, judge: (check: () -> Unit) -> Unit = { it() }) = runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+    private fun theWinnerIsLost(third: Int) = runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
         val radio = FakeNwRadio()
         val (a, c) = pair(radio, 50, 40, third)
         val oldest = link(radio, a, c)
@@ -213,13 +205,84 @@ class NwReplacedLinkTest {
         pump()
 
         assertEquals(setOf(c.id), lost, "rig")
-        judge {
+        assertAll(
+            { assertEquals(emptyList(), early, "m0 is still on its way on the oldest link") },
+            { assertEquals(listOf("m0", "m1"), c.saw()) },
+        )
+    }
+
+    /** What came on the new link goes on waiting for the oldest when the new link is replaced in its turn. */
+    @Test
+    fun aLinkOpenedAfterThePeerWasLostStillWaitsForAnOlderOneOnceItIsReplaced() =
+        runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+            val radio = FakeNwRadio()
+            val (a, c) = pair(radio, 50, 40, 60, 30)
+            val oldest = link(radio, a, c)
+            radio.holdSends(oldest.dialerConnectionId)
+            radio.holdSends(oldest.accepterConnectionId)
+            a.seam.sendTo(c.id, message("m0"))
+            pump()
+            val winner = link(radio, a, c)
+            radio.disconnect(a.name, winner.dialerConnectionId)
+            pump()
+            val next = link(radio, a, c)
+            radio.holdSends(next.accepterConnectionId) // or C's goodbye would have A close it
+            a.seam.sendTo(c.id, message("m1"))
+            pump()
+            radio.holdSends(next.dialerConnectionId)
+            a.seam.sendTo(c.id, message("m2")) // on its way on the new link as that is replaced
+            pump()
+            link(radio, a, c)
+            a.seam.sendTo(c.id, message("m3"))
+            pump()
+            radio.releaseSends(next.dialerConnectionId)
+            pump()
+            val early = c.saw()
+            radio.releaseSends(oldest.dialerConnectionId)
+            pump()
+
             assertAll(
                 { assertEquals(emptyList(), early, "m0 is still on its way on the oldest link") },
-                { assertEquals(listOf("m0", "m1"), c.saw()) },
+                { assertEquals(listOf("m0", "m1", "m2", "m3"), c.saw()) },
             )
         }
-    }
+
+    /**
+     * C has retired a link that A has not heard from yet. The link they kept is lost, both drop the peer, and only
+     * then does A read C's hello on the retired one. C still holds m1 for that link's tail, so if A took the link up
+     * and sent m2 on it, C would deliver m2 first. A opened it before it dropped C, so A refuses it.
+     */
+    @Test
+    fun aLinkOpenedBeforeThePeerWasLostIsNotTakenUpAfterwards() =
+        runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+            val radio = FakeNwRadio()
+            val (a, c) = pair(radio, 40, 50, 30)
+            val kept = radio.connect(a.name, NwEndpoint(id = "ep-c", serviceName = "svc-c"))
+            val retired = radio.connect(a.name, NwEndpoint(id = "ep-c", serviceName = "svc-c"))
+            radio.holdSends(retired.accepterConnectionId)
+            pump()
+            a.seam.sendTo(c.id, message("m1"))
+            pump()
+            val held = c.saw()
+            radio.disconnect(a.name, kept.dialerConnectionId)
+            pump()
+            val lost = a.seam.peers.value to c.seam.peers.value
+            backgroundScope.launch {
+                a.seam.peers.first { c.id in it }
+                a.seam.sendTo(c.id, message("m2"))
+            }
+            radio.releaseSends(retired.accepterConnectionId)
+            pump()
+            val refused = !radio.isLive(retired.dialerConnectionId)
+            link(radio, a, c)
+
+            assertAll(
+                { assertEquals(emptyList(), held, "rig: m1 waits for the retired link's tail") },
+                { assertEquals(setOf(a.id) to setOf(c.id), lost, "rig: both have dropped the other") },
+                { assertTrue(refused) },
+                { assertEquals(listOf("m1", "m2"), c.saw()) },
+            )
+        }
 
     /** Held frames of two links are delivered in the order they were written, and they arrived in the other. */
     @Test
