@@ -1,11 +1,13 @@
 package us.tractat.kuilt.webrtc
 
+import kotlinx.coroutines.flow.first
 import us.tractat.kuilt.conformance.CapabilityGaps
 import us.tractat.kuilt.conformance.JoinerRosterOrigin
 import us.tractat.kuilt.conformance.ObligationDeclaration
 import us.tractat.kuilt.conformance.SeamCapabilities
 import us.tractat.kuilt.conformance.SeamConformanceSuite
 import us.tractat.kuilt.core.Loom
+import us.tractat.kuilt.core.Rendezvous
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.SeamState
 import us.tractat.kuilt.core.Tag
@@ -83,7 +85,7 @@ class WebRTCConformanceTest : SeamConformanceSuite() {
             iceConfig = IceConfig.NoServers,
             facadeFactory = joinerFacFactory,
         )
-        return host to joiner
+        return meeting(host) to meeting(joiner)
     }
 
     /**
@@ -155,26 +157,17 @@ class WebRTCConformanceTest : SeamConformanceSuite() {
     /** Proven: this harness closes both data channels under a live session, so no gap (#1442). */
     override fun midSessionDeathDeclaration(): ObligationDeclaration = ObligationDeclaration.Proven
 
-    /**
-     * #2591/#2605: the joiner's roster holds two entries before a byte moves, so the joiner arm
-     * cannot fail here — and #2605 triaged whether a real join-path fixture is constructible. It is
-     * not, and the reason is worth reading, because this fabric is the one where "the fixture hands
-     * the joiner its counterparty" is **false** and the arm is unfalsifiable anyway.
-     */
+    /** #2618: each end starts alone, and only the other's id frame adds it. */
     override fun joinerRosterOrigin(): JoinerRosterOrigin =
-        JoinerRosterOrigin.FilledByConstruction(
-            "a seeded roster, seeded with a FICTION rather than with the counterparty: " +
-            "WebRTCPeerLinkFactory.buildLink mints guessedRemoteId = PeerId(randomToken(\"peer\")) on BOTH " +
-            "roles and WebRTCPeerLink opens at MutableStateFlow(setOf(selfId, guessedRemoteId)), so the " +
-            "joiner's roster has two entries from birth and the second one names nobody. Nothing in this " +
-            "harness is handed to the joiner - both ids are local mints - which is exactly why no fixture " +
-            "change reaches the arm: even a totally dead ID exchange leaves peers.size == 2. The real id " +
-            "DOES arrive through the join path (the first data-channel frame resolves senderIdDeferred and " +
-            "the background reconcile swaps it into the roster), but this obligation is a snapshot of " +
-            "size, so it cannot see the difference. Converting it needs WebRTCPeerLink itself to open at " +
-            "{ selfId } and grow on that reconcile - a fabric change with knock-on effects on sendTo's " +
-            "resolvedRoster() await and on survivorStopsAdvertisingADepartedPeer (#2304), tracked at " +
-            "https://github.com/tractat-us/kuilt/issues/2618. Triage recorded at " +
-            "https://github.com/tractat-us/kuilt/issues/2605.",
+        JoinerRosterOrigin.TheJoinPath(
+            "WebRTCPeerLink opens at { selfId } and Weaving. The far end's first data-channel frame carries its id, " +
+                "and resolving that is the only thing that lists it. This harness waits for Woven, so a dead id " +
+                "exchange shows as a hang and not as a named failure.",
         )
+
+    /** The suite expects a pair that has met. A weave here returns as soon as the channel is open, a frame earlier. */
+    private fun meeting(factory: WebRTCPeerLinkFactory): Loom = object : Loom by factory {
+        override suspend fun weave(rendezvous: Rendezvous): Seam =
+            factory.weave(rendezvous).also { seam -> seam.state.first { it is SeamState.Woven } }
+    }
 }

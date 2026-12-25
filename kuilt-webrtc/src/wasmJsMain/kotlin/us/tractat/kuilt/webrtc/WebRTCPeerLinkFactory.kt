@@ -172,14 +172,13 @@ public class WebRTCPeerLinkFactory
             facade: RtcPeerConnectionFacade,
             policy: DeliveryPolicy = DeliveryPolicy.Reliable,
         ): WebRTCPeerLink {
-            val guessedRemoteId = PeerId(randomToken("peer"))
             facade.sendBytes(selfId.value.encodeToByteArray())
 
             val senderIdDeferred = CompletableDeferred<PeerId>()
             val userSpool = Spool<ByteArray>(policy)
             // Construct the link first so its scope exists, then launch the demux on
             // that scope — no orphan CoroutineScope; the demux dies when the link closes.
-            val link = WebRTCPeerLink(selfId, guessedRemoteId, facade, userSpool.incoming, senderIdDeferred)
+            val link = WebRTCPeerLink(selfId, senderIdDeferred, facade, userSpool.incoming)
             link.scope.launch {
                 var idReceived = false
                 facade.incomingBytes.collect { bytes ->
@@ -193,7 +192,7 @@ public class WebRTCPeerLinkFactory
                 userSpool.close()
             }
             // Return immediately — senderIdDeferred resolves in the background when the
-            // remote's ID frame arrives. Seam.incoming awaits it lazily per frame.
+            // remote's ID frame arrives, and the link is Weaving until it does.
             return link
         }
 

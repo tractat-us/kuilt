@@ -2,6 +2,7 @@
 
 package us.tractat.kuilt.webrtc
 
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -49,7 +50,7 @@ class WebRTCPeerLinkCapabilityTest {
         val (factory, _) = PairedFacadeFactory.pair()
         val seam = WebRTCPeerLink(
             selfId = PeerId("self"),
-            remoteId = PeerId("remote"),
+            remoteId = CompletableDeferred(PeerId("remote")),
             facade = factory.create(IceConfig.NoServers, hostInitiated = true),
             dispatcher = StandardTestDispatcher(testScheduler),
         )
