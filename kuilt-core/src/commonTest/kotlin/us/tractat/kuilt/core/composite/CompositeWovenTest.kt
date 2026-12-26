@@ -1,6 +1,8 @@
 package us.tractat.kuilt.core.composite
 
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Runnable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.FlowCollector
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -19,6 +21,7 @@ import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.SeamState
 import us.tractat.kuilt.test.FakeSeam
 import us.tractat.kuilt.test.assertAll
+import kotlin.coroutines.CoroutineContext
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.time.Duration.Companion.seconds
@@ -54,6 +57,18 @@ class CompositeWovenTest {
             { assertEquals(setOf(rig.seam.selfId, FAR), peers) },
             { assertEquals(1, rig.seams[0].directed.count { PlyFrame.decode(it.second) is PlyFrame.Data }) },
         )
+    }
+
+    /** Whoever is told of `Woven` in the very step that brings it finds the peer in `peers`. */
+    @Test
+    fun peersNamesWhoeverIsThereBeforeWovenIsSaid(): TestResult = test {
+        val rig = Rig(this, ply(A, FAR), dispatcher = AtOnce).open()
+        val seen = mutableListOf<Set<PeerId>>()
+        val watching = launch(AtOnce) { rig.seam.state.collect { if (it == SeamState.Woven) seen += rig.seam.peers.value } }
+        rig.seams[0].greet(FAR, FAR)
+        runCurrent()
+        watching.cancel()
+        assertEquals(listOf(setOf(rig.seam.selfId, FAR)), seen)
     }
 
     /** Whoever comes later is in `peers` once it has answered, and `Woven` does not wait for it. */
@@ -128,17 +143,25 @@ class CompositeWovenTest {
         assertEquals(listOf(SeamState.Weaving, SeamState.Woven), rig.states)
     }
 
-    private class Rig(private val test: TestScope, vararg given: Pair<PlyId, FakeSeam>, slowRoster: Boolean = false) {
+    private class Rig(private val test: TestScope, vararg given: Pair<PlyId, FakeSeam>, slowRoster: Boolean = false, private val dispatcher: CoroutineDispatcher? = null) {
         val seams = given.map { it.second }
         val plies = MutableStateFlow(given.map { (id, ply) -> id to OneSeamLoom(if (slowRoster) SlowRoster(ply) else ply) as Loom })
         val states = mutableListOf<SeamState>()
         lateinit var seam: Seam
 
         suspend fun open() = apply {
-            seam = CompositeLoom(plies, StandardTestDispatcher(test.testScheduler)).host(Pattern("us"))
+            seam = CompositeLoom(plies, dispatcher ?: StandardTestDispatcher(test.testScheduler)).host(Pattern("us"))
             test.backgroundScope.launch { seam.state.collect { states += it } }
             test.runCurrent()
         }
+    }
+
+    /**
+     * Whoever is woken runs there and then, inside the step that woke it. An unconfined one waits for the end of that step if
+     * the step is unconfined too, and so sees less.
+     */
+    private object AtOnce : CoroutineDispatcher() {
+        override fun dispatch(context: CoroutineContext, block: Runnable) = block.run()
     }
 
     /** Each change of `peers` takes a second to reach whoever collects it. */
