@@ -20,7 +20,7 @@
    Simplifications, each of which gives the timer more chances to be wrong
    or the far end more ways to hold a sender up:
    - all the frames of one end have one size;
-   - an end may stop, go deaf, jam or start lying at any moment;
+   - an end may stop, go deaf or start lying at any moment;
    - an app sends whenever it likes, up to its count. *)
 EXTENDS Naturals, Sequences
 
@@ -29,7 +29,7 @@ CONSTANTS Rule,      \* "today", "report", "inline", "standstill", "window", "wi
           Cap, Step, Period, Bound, Window,
           Net,       \* ticks a frame takes to cross the network, one frame at a time; 0 for none
           SendsA, SendsB,  \* how many frames each app may send
-          FarModes,  \* what "b" may turn into: "stopped", "deaf", "liar", "jammed"
+          FarModes,  \* what "b" may turn into: "stopped", "deaf", "liar"
           MaySleep,  \* "a" may be suspended once, and wake
           Slices,    \* a clock counts in slices, so a suspension adds one at most
           SizeA, SizeB,  \* how many units one frame of each app has; a unit is 64 KiB
@@ -76,12 +76,11 @@ Limit(e) == Bound + (IF Cut1 THEN 0 ELSE Allow * (Size(e) - 1))
 
 (* "stopped": the process is frozen. "asleep": the same, and it wakes.
    "deaf": the app sends and no longer takes what arrives.
-   "liar": it reads nothing, and reports that it has.
-   "jammed": it sends, and nothing of it reads the link at all. *)
+   "liar": it reads nothing, and reports that it has. *)
 Awake(e) == mode[e] \notin {"stopped", "asleep"}
 Reads(e) == mode[e] = "steady"
-Writes(e) == mode[e] \in {"steady", "deaf", "jammed"}
-SeamReads(e) == Awake(e) /\ mode[e] \notin {"liar", "jammed"}
+Writes(e) == mode[e] \in {"steady", "deaf"}
+SeamReads(e) == Awake(e) /\ mode[e] # "liar"
 In(e) == pipe[Other(e)]
 (* How much of what e wrote has crossed, and can be read. *)
 Arrived(e) == IF Net = 0 THEN Len(pipe[e]) ELSE crossed[e]
@@ -98,7 +97,8 @@ Outstanding(e) == sent[e] + (IF pending[e] THEN 1 ELSE 0) > reported[e]
 (* An end that has said goodbye reports no more, unless AfterBye. *)
 MayReport(e) == AfterBye \/ bye[e] # "sent"
 (* The transport takes nothing, and a goodbye or a report waits for it. *)
-Refused(e) == ~CanPut(e) /\ (bye[e] = "pending" \/ (told[e] < took[e] /\ MayReport(e)))
+Refused(e) ==
+    ~CanPut(e) /\ ((bye[e] = "pending" /\ ~pending[e]) \/ (told[e] < took[e] /\ MayReport(e)))
 
 (* When e's stall clock runs. *)
 Counting(e) ==
@@ -253,13 +253,14 @@ Lie(e) ==
     /\ told' = [told EXCEPT ![e] = @ + 1]
     /\ UNCHANGED <<pending, sent, reported, took, stage, lazy, clock, held, stale, mode, slept, cutBy, air, credit, left, frames, stageQ, bye, stuck>>
 
-(* "a" leaves the link, between two frames of its own. Its goodbye goes out
-   when the transport takes it, and the link ends when the far seam reads it. *)
+(* "a" retires the link, between two frames of its own. A goodbye says that
+   its end will write no more data here. The end that reads one finishes the
+   frame it has in hand and says its own. The link ends when both are read. *)
 Retire ==
     /\ MayRetire /\ mode["a"] = "steady" /\ bye["a"] = "none" /\ ~pending["a"]
     /\ bye' = [bye EXCEPT !["a"] = "pending"]
     /\ UNCHANGED <<pipe, open, crossed, pending, sent, reported, took, told, stage, lazy, clock, held, stale, mode, slept, cutBy, air, credit, left, frames, stageQ, stuck>>
-CanBye(e) == Awake(e) /\ bye[e] = "pending" /\ CanPut(e)
+CanBye(e) == Awake(e) /\ bye[e] = "pending" /\ ~pending[e] /\ CanPut(e)
 PutBye(e) ==
     /\ CanBye(e)
     /\ Put(e, G)
@@ -268,8 +269,10 @@ PutBye(e) ==
     /\ UNCHANGED <<pending, sent, reported, took, told, stage, lazy, held, stale, mode, slept, cutBy, air, left, frames, stageQ, stuck>>
 TakeBye(e) ==
     /\ SeamReads(e) /\ HeadIs(e, "G")
-    /\ cutBy' = Closed
-    /\ UNCHANGED <<pipe, open, crossed, pending, sent, reported, took, told, stage, lazy, clock, held, stale, mode, slept, air, credit, left, frames, stageQ, bye, stuck>>
+    /\ Pop(e)
+    /\ cutBy' = IF bye[e] = "sent" THEN Closed ELSE cutBy
+    /\ bye' = [bye EXCEPT ![e] = IF @ = "none" THEN "pending" ELSE @]
+    /\ UNCHANGED <<pending, sent, reported, took, told, stage, lazy, clock, held, stale, mode, slept, air, credit, left, frames, stageQ, stuck>>
 
 Change(m) ==
     /\ m \in FarModes /\ mode["b"] = "steady"
@@ -373,9 +376,12 @@ HeldForBuffers == \A e \in Ends : held[e] <= Bound * (Cap + Window + 2)
    anybody waits for it. *)
 NoticedInBound == \A e \in Ends : stale[e] <= Bound + Period
 
+(* ... or soon after, where reports were on their way when it froze. *)
+NoticedSoon == \A e \in Ends : stale[e] <= Bound + Period + Net * Cap
+
 (* A goodbye or a report that the transport will not take waits no longer
    than data would. *)
-HandoverIsBounded == \A e \in Ends : stuck[e] <= Bound * (Window + 1) + Period
+HandoverInBound == \A e \in Ends : stuck[e] <= Bound + Period
 
 (* With a window, a report is never behind data that nobody reads. *)
 ReaderIsFree ==

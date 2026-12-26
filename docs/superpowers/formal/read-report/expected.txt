@@ -66,3 +66,45 @@ window stops NeverCut VIOLATED
 window oneWay NeverCut holds
 window sleeps NeverWoke VIOLATED
 windowCredit slowNet NeverAllHeard VIOLATED
+# The third pass: frames have sizes. A whole frame under the accepted rule, windowCredit.
+windowCredit bigFrame SlowIsKept holds
+windowCredit bigBoth SlowIsKept holds
+windowCredit bigBothWays SlowIsKept VIOLATED
+windowCredit bigSlow SlowIsKept VIOLATED
+windowCredit bigStops HeldForBound VIOLATED
+# Pieces, counted as the far seam joins them, with reports after a goodbye and a clock on what is refused.
+pieces bigFrame SlowIsKept holds
+pieces bigFrame ReaderIsFree holds
+pieces bigFrame NeverAllHeard VIOLATED
+pieces bigBoth SlowIsKept holds
+pieces bigBothWays SlowIsKept holds
+pieces bigSlow SlowIsKept holds
+pieces bigStops HeldForBound holds
+pieces bigStops NoticedInBound VIOLATED
+pieces bigStops NoticedSoon holds
+pieces bigDeaf HeldForWindow holds
+pieces bigDeaf NeverCut VIOLATED
+piecesAtInbox bigFrame SlowIsKept VIOLATED
+# A goodbye, and what the transport refuses.
+piecesByeEnds goodbye SlowIsKept VIOLATED
+piecesByeEnds bigGoodbye SlowIsKept VIOLATED
+pieces goodbye SlowIsKept holds
+pieces bigGoodbye SlowIsKept holds
+pieces goodbye NeverClosed VIOLATED
+pieces bigGoodbye NeverClosed VIOLATED
+piecesNoHandClock refused HandoverInBound VIOLATED
+pieces refused HandoverInBound holds
+pieces refused NeverStuck VIOLATED
+# The whole rule in the scopes of the earlier passes.
+pieces oneWay SlowIsKept holds
+pieces bothWays SlowIsKept holds
+pieces bothWays ReaderIsFree holds
+pieces stops HeldForBound holds
+pieces stops NoticedInBound holds
+pieces deaf HeldForWindow holds
+pieces liar HeldForBuffers holds
+pieces sleeps SlowIsKept holds
+pieces slowNet SlowIsKept holds
+pieces slowBothWays SlowIsKept holds
+pieces slowStops HeldForWindow holds
+pieces slowDeaf HeldForWindow holds

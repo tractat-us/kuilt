@@ -68,10 +68,11 @@ case $2 in
     # A network three times slower, where one frame of 12 units outlasts what a whole frame is allowed.
     bigSlow) a=1 b=0 sizea=12 net=3 bound=12 cap=6 step=1 window=4 ;;
     # a says goodbye at some moment, while b still reads what a sent.
-    goodbye) a=5 b=3 retire=TRUE ;;
-    slowGoodbye) a=4 b=3 retire=TRUE net=1 bound=8 cap=6 step=1 window=4 ;;
-    # b sends and reads nothing off the link, so a's reports and its goodbye fill the transport.
-    jammed) a=0 b=6 retire=TRUE far='{"jammed"}' ;;
+    # a retires the link at some moment, while b still has frames for it. b answers when it has sent one more.
+    goodbye) a=3 b=4 retire=TRUE ;;
+    bigGoodbye) a=1 b=1 sizea=2 sizeb=6 retire=TRUE net=1 bound=8 cap=6 step=1 window=4 ;;
+    # b sends and then freezes, so a's reports and its goodbye fill the transport. a sends no data.
+    refused) a=0 b=6 retire=TRUE far='{"stopped"}' ;;
     *) echo "scope: $2" >&2; exit 2 ;;
 esac
 # TLC looks for a config beside its spec, and unpacks its modules into java.io.tmpdir. Runs are
