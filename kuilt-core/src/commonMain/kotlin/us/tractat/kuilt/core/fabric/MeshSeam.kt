@@ -444,8 +444,13 @@ public const val DEFAULT_MESH_ORDERING_HOLD_CAPACITY: Int = DeliveryPolicy.DEFAU
  *
  * [Connection.send] shows no progress, so a large frame on a slow link looks the same as a stall. A frame over
  * 64 KiB therefore gets one second more for each further 32 KiB: 40 s for 1 MiB, and under 9 minutes for
- * 16 MiB. So a link that carries 32 KiB a second, about what a poor mobile connection does, is never dropped
- * for a frame's size alone. The price is that a peer that stalls on a large frame is noticed later.
+ * 16 MiB. A poor mobile connection carries about 32 KiB a second. The price is that a peer that stalls on a large
+ * frame is noticed later.
+ *
+ * **A peer that reads slowly but steadily can be dropped too (#4546).** The limit times what this end's transport
+ * accepts, and over TCP that can be nothing for longer than 10 seconds while the peer goes on reading. It takes a
+ * sender that outruns the reader for long enough to fill the buffers between them. Over loopback TCP, with 1 KiB
+ * frames sent as fast as the mesh took them, a peer that read 100 a second was dropped after 12 and 21 seconds.
  */
 public val DEFAULT_MESH_STALL_BOUND: Duration = 10.seconds
 
