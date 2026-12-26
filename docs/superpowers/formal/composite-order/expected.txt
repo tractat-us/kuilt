@@ -18,6 +18,9 @@ design othersARestart Safe holds
 design othersBRestart Safe holds
 design restartsForgets Safe holds
 design lostHello Safe holds
+design refusedSlowly Safe holds
+design refusedAsks Safe holds
+design refusedRedial Safe holds
 design wide Safe holds
 design lossBRestart Safe holds
 # Where the design fails, as composite-order.md admits: a peer leaves a ply, comes back and leaves again, or restarts, unheard of (#4545).
@@ -33,10 +36,6 @@ design lossARestart SafeButForLoss holds
 noEcho redial NothingDropped VIOLATED
 nameIsPly redial NothingStuck VIOLATED
 nameIsPly redial LinksComeUp VIOLATED
-design refusedSlowly Safe holds
-design refusedAsks Safe holds
-design refusedRedial Safe holds
-design refusedSlowly NeverAskedWhileRefusing VIOLATED
 retryLost refusedSlowly LinksComeUp VIOLATED
 retryLost refusedRedial LinksComeUp VIOLATED
 noRetry small LinksComeUp VIOLATED
@@ -95,6 +94,7 @@ onlyNamed senderRestarts Safe holds
 design redial NeverAllHeard VIOLATED
 design redial NeverGivenUp VIOLATED
 design redial NeverRedialled VIOLATED
+design refusedSlowly NeverAskedWhileRefusing VIOLATED
 design forgets NeverForgot VIOLATED
 design senderRestarts NeverTwoRunsOfA VIOLATED
 design receiverRestarts NeverTwoRunsOfB VIOLATED
