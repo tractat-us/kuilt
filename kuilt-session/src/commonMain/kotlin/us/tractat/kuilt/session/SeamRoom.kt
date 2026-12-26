@@ -269,8 +269,8 @@ public typealias JoinerReconnectControllerFactory =
  * [heartbeatConfig] controls partition-detection timing.
  *
  * [admitTimeout] bounds the joiner's admit handshake: if no
- * [AdmitMessage.Welcome] arrives within this window after the joiner's `Hello`,
- * the room surfaces a terminal [MembershipEvent.AdmissionFailed] with
+ * [AdmitMessage.Welcome] arrives within this window of the room's start, the time the
+ * connection takes to come up included, the room surfaces a terminal [MembershipEvent.AdmissionFailed] with
  * [AdmissionFailure.TimedOut] instead of waiting forever (#1178). A host uses it too, as how long
  * a challenge it sent stays open for the joiner's proof (#3211).
  *
@@ -2241,6 +2241,10 @@ internal class SeamRoom(
      */
     private suspend fun runMainLoop() {
         if (_role.value == SessionRole.Joiner) {
+            // Arm the admit deadline (#1178): a dropped/refused Hello must fail loudly, not hang. Before the wait
+            // below, because a fabric whose far end never answers may never be Woven: a composite of protocol 21
+            // that meets one of 20 is not (#4518).
+            lock.withLock { admitDeadlineJob = scope.launch { watchAdmitDeadline() } }
             // Wait for the fabric to reach Woven before sending Hello.
             // Some transports (WebRTC, for one) hand back a Seam
             // before the underlying connection is established. Broadcasting Hello
@@ -2250,8 +2254,6 @@ internal class SeamRoom(
             seam.state.first { it is SeamState.Woven }
             val listed = seam.peers.value
             val hello = sendHello()
-            // Arm the admit deadline (#1178): a dropped/refused Hello must fail loudly, not hang.
-            lock.withLock { admitDeadlineJob = scope.launch { watchAdmitDeadline() } }
             sayHelloToNewcomers(hello, listed)
         }
     }
