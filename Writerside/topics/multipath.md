@@ -62,6 +62,18 @@ then fails.
 once every path has refused the frame. So a message to one friend on two paths is sent
 twice, and heard once.
 
+## When you can start talking
+
+You join a friend's game and want to say hello straight away. Wait for `state` to be `Woven`. By then either somebody
+is there and can hear you, or nobody is.
+
+Friends who turn up later don't change that. The seam stays `Woven`, and each friend appears in `peers` once the two of
+you have met on a path, a round trip after the path finds them. What you broadcast before that, they miss. So if you
+have something for every newcomer, watch `peers` and send it to each one as they appear.
+
+A device can be on the path and never answer, because its app is too old. Then the seam may never be `Woven`, so give
+up after a while. A `Room` does that for you.
+
 ## Exactly-once delivery across plies
 
 A frame goes out over every ply, so it arrives over both. The
