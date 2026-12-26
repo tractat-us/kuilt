@@ -45,9 +45,9 @@ The design is [`composite-order.md`](../../../architecture/composite-order.md).
 | `receiverRestarts` | 2 | 0, 3 | 0 | receiver | 147,091 |
 | `bothRestart` | 2 | 0, 3 | 0 | both | 942,508 |
 | `others` | 2 | 0, 2 | 0 | none, and 2 frames to others | 17,805 |
-| `asks` | 2 | 0, 3 | 0 | none, and 2 extra questions | 21,307 |
+| `asks` | 2 | 0, 3 | 0 | none, and 2 extra questions, from either end | 116,854 |
 | `forgets` | 2 | 1, 3 | 0 | none, 1 frame to others, 1 link forgotten | 1,487,505 |
-| `wide`, not in the matrix | 3 | 1, 3 | 2 | none | 4,061,445 |
+| `wide`, not in the matrix | 3 | 1, 3 | 2 | none | 4,074,653 |
 
 Each variant takes out one rule, or lets a ply do worse. Each breaks something:
 
@@ -63,6 +63,7 @@ Each variant takes out one rule, or lets a ply do worse. Each breaks something:
 | `noHighWater` | `NothingDropped` | the sender forgot the count and begins at 1 again, and the receiver takes new frames for old |
 | `noFirst` | `NoWaitForTheSlow` | the count begins above 1, and the receiver waits on a link that has only said hello |
 | `alwaysFirst` | `NothingDropped` | the sender forgot that it had sent before, and says that it had not |
+| `askDrops` | `LinksComeUp` | a question from the far end takes the link out of use, and nothing brings it back |
 | `firstForAnyone` | `NothingDropped` | a `Start` for the old run is read by the new one |
 | `noLock` | `NothingDropped` | two calls reach two links in opposite orders |
 | `onePly` | `NothingStuck` | today's `sendTo`: a frame on one ply only holds up what follows |

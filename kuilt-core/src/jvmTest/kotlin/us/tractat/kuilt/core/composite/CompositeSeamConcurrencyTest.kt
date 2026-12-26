@@ -42,7 +42,7 @@ import java.util.concurrent.ConcurrentLinkedQueue
  * pumps (`onPlyFrame`, `reconcile`/`attachPly`/`detachPly`, `recomputePeers`):
  *  - `live` (a `LinkedHashMap<PlyId, PlyHandle>`) — iterated by `broadcast`/`sendTo`
  *    while `attachPly`/`detachPly` mutate it on a reconcile coroutine.
- *  - `idMap` (a `mutableMapOf`) — written by `onPlyFrame` (Announce) on each ply's
+ *  - `idMap` (a `mutableMapOf`) — written by `onPlyFrame` (hello) on each ply's
  *    inbound pump and purged by `detachPly`, while `sendTo`/`recomputePeers` read it.
  *  - the per-origin inbound gate ([PlyInboundGate], documented "not thread-safe — the
  *    composite calls it from a single inbound coroutine") — `accept`ed from every ply's

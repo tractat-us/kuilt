@@ -35,7 +35,7 @@ import us.tractat.kuilt.core.PlyId
  *    path and so is pre-existing in kind, but this is a cheaper way to drive it.
  *  - It does **not** check that an origin is an admitted member. Gating on composite roster
  *    state is the stronger property and is deliberately not done here: this gate knows
- *    nothing of the roster, and a `Data` frame can legitimately arrive before the `Announce`
+ *    nothing of the roster, and a `Data` frame can legitimately arrive before the hello
  *    that registers its origin. See #1874 for that follow-on, which also covers the pruning
  *    a membership gate would need.
  *

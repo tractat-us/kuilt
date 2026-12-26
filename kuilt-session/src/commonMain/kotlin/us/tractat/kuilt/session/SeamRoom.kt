@@ -2248,9 +2248,11 @@ internal class SeamRoom(
             // handshake permanently stuck. SeamState.Woven is the fabric-agnostic
             // signal that the link is live and the broadcast will be carried.
             seam.state.first { it is SeamState.Woven }
-            sendHello()
+            val listed = seam.peers.value
+            val hello = sendHello()
             // Arm the admit deadline (#1178): a dropped/refused Hello must fail loudly, not hang.
             lock.withLock { admitDeadlineJob = scope.launch { watchAdmitDeadline() } }
+            sayHelloToNewcomers(hello, listed)
         }
     }
 
@@ -4175,10 +4177,32 @@ internal class SeamRoom(
     private fun retryWait(retry: Int, membership: Membership, periodMs: Long): Long =
         GrantIssuer.retryDelayMillis(retry, clock().toEpochMilliseconds(), lock.withLock { membership.lastSentNotAfter }, periodMs)
 
-    /** The first admission's Hello, broadcast: this joiner does not know its host yet. */
-    private suspend fun sendHello() {
-        val hello = lock.withLock { newHello() }
-        runCatchingCancellable { seam.broadcast(AdmitMessage.encode(hello)) }
+    /** The first admission's Hello, broadcast: this joiner does not know its host yet. Returns the frame. */
+    private suspend fun sendHello(): ByteArray {
+        val hello = AdmitMessage.encode(lock.withLock { newHello() })
+        runCatchingCancellable { seam.broadcast(hello) }
+        return hello
+    }
+
+    /**
+     * Send [hello] to every peer that the seam lists from now on, beyond [listed], until this joiner is admitted. A
+     * broadcast reaches only the peers listed when it is made, and the host may not be one yet. A `CompositeSeam` is
+     * Woven once a path is, and lists a peer only once the two have greeted on a path (#4518).
+     *
+     * It is the same Hello, with the same nonce, so whichever copy the host answers is the latest. A peer that leaves and
+     * comes back is told again: what it had of this joiner went with its link.
+     */
+    private suspend fun sayHelloToNewcomers(hello: ByteArray, listed: Set<PeerId>) = coroutineScope {
+        val telling = launch {
+            var before = listed
+            seam.peers.collect { now ->
+                // Each on its own, so that a stalled peer does not keep the host from hearing.
+                for (peer in now - before - selfId) launch { runCatchingCancellable { seam.sendTo(peer, hello) } }
+                before = now
+            }
+        }
+        admitted.await()
+        telling.cancel()
     }
 
     /**

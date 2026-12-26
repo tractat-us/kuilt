@@ -18,7 +18,7 @@ import us.tractat.kuilt.core.composite.CompositeLoom
  * same factory serves all peers.
  *
  * [UnconfinedTestDispatcher] is injected so the composite's internal reconciliation
- * coroutines (Announce round-trip, peer rollup) run eagerly. This lets the
+ * coroutines (hello round-trip, peer rollup) run eagerly. This lets the
  * conformance suite's synchronous [peers.value] assertions see the completed state
  * without waiting. Production code uses the confined single-thread default, which
  * is race-free but lazy relative to the test's `.value` reads.
@@ -64,8 +64,8 @@ class CompositeConformanceTest : SeamConformanceSuite() {
     override fun joinerRosterOrigin(): JoinerRosterOrigin =
         JoinerRosterOrigin.TheJoinPath(
             "CompositeSeam._peers opens at { selfId } and the reachability fold publishes a peer only once " +
-            "an Announce has mapped (plyId, transportPeer) to a composite PeerId, so the joiner's roster is " +
-            "the Announce round-trip's output. Honest weakness: the ply underneath is one shared InMemoryLoom, " +
+            "a hello has mapped (plyId, transportPeer) to a composite PeerId, so the joiner's roster is " +
+            "the hello round-trip's output. Honest weakness: the ply underneath is one shared InMemoryLoom, " +
             "so transport reachability IS shared construction — only the composite layer is proven here.",
         )
 

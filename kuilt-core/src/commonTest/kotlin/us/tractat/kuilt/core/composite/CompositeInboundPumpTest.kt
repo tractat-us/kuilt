@@ -133,10 +133,10 @@ class CompositeInboundPumpTest {
         listOf(
             byteArrayOf(),
             byteArrayOf(99),
-            PlyFrame.encode(PlyFrame.Announce(REMOTE_COMPOSITE)).copyOf(3),
+            PlyFrame.encode(PlyFrame.Hello(REMOTE_COMPOSITE, 1, 1, 1)).copyOf(3),
             headerDeclaring(DATA_TAG, -1),
             headerDeclaring(DATA_TAG, Int.MAX_VALUE),
-            headerDeclaring(ANNOUNCE_TAG, Int.MAX_VALUE),
+            ByteArray(PlyFrame.encode(PlyFrame.Hello(REMOTE_COMPOSITE, 1, 1, 1)).size).also { it[0] = HELLO_TAG },
         ).forEach { malformed ->
             ply.deliver(REMOTE_TRANSPORT, malformed)
             runCurrent()
@@ -294,7 +294,7 @@ class CompositeInboundPumpTest {
         val REMOTE_COMPOSITE = PeerId("remote-composite")
 
         /** Read off the encoder rather than duplicated, so a tag renumbering cannot silently pass. */
-        val ANNOUNCE_TAG: Byte = PlyFrame.encode(PlyFrame.Announce(PeerId("t")))[0]
+        val HELLO_TAG: Byte = PlyFrame.encode(PlyFrame.Hello(PeerId("t"), 1, 1, 1))[0]
         val DATA_TAG: Byte = PlyFrame.encode(PlyFrame.Data(PeerId("t"), 0L, byteArrayOf()))[0]
     }
 }

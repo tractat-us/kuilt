@@ -14,9 +14,9 @@ import kotlin.test.assertTrue
 /** Which links a frame may go on, and what is said of a ply that refuses one (#4518). */
 @OptIn(ExperimentalCoroutinesApi::class)
 class CompositeRefusalTest {
-    /** The frame would be private, and the link could be anyone's. A broadcast is for whoever is there. */
+    /** The link could be anyone's, and nobody may be listening. */
     @Test
-    fun aSendToIsNeverGivenToAPeerThatHasNotSaidWhoItIs(): TestResult = test {
+    fun nothingIsGivenToAPeerThatHasNotSaidWhoItIs(): TestResult = test {
         val rig = rig()
         val member = rig.join(listOf(A, B))
         val stranger = rig.joinWithoutAWord(A)
@@ -28,7 +28,7 @@ class CompositeRefusalTest {
         fun givenTo(whom: (PeerId) -> Boolean) = rig.ply(A).sent
             .mapNotNull { (peer, frame) -> (frame as? PlyFrame.Data)?.payload?.last()?.toInt()?.takeIf { whom(peer) } }
         assertAll(
-            { assertEquals(listOf(2), givenTo { it == stranger.selfId }, "the stranger") },
+            { assertEquals(emptyList(), givenTo { it == stranger.selfId }, "the stranger") },
             { assertEquals(listOf(1, 2), givenTo { it != stranger.selfId }, "the member") },
         )
     }

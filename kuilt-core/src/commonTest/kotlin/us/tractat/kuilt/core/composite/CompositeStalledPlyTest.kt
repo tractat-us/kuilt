@@ -403,8 +403,8 @@ class CompositeStalledPlyTest {
         assertAll(
             { assertEquals(6, whileStalled.toSet().size, "one for each link") },
             { assertEquals(whileStalled.toSet().size, whileStalled.size, "and only one begun on each") },
-            { assertIs<PlyFrame.Announce>(toFirstPeer.first(), "who we are, before what we say") },
-            { assertEquals(2, toFirstPeer.count { it is PlyFrame.Announce }, "the later five are one") },
+            { assertIs<PlyFrame.Hello>(toFirstPeer.first(), "who we are, before what we say") },
+            { assertEquals(2, toFirstPeer.count { it is PlyFrame.Hello }, "the later five are one") },
         )
     }
 

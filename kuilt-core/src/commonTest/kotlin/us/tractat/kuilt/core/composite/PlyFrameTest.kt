@@ -10,11 +10,25 @@ import kotlin.test.assertTrue
 
 class PlyFrameTest {
     @Test
-    fun announceRoundTrips() {
-        val bytes = PlyFrame.encode(PlyFrame.Announce(PeerId("composite-7")))
-        val decoded = PlyFrame.decode(bytes)
-        assertIs<PlyFrame.Announce>(decoded)
-        assertEquals(PeerId("composite-7"), decoded.compositeId)
+    fun helloRoundTrips() {
+        val hello = PlyFrame.Hello(PeerId("composite-7"), run = -5, name = Long.MIN_VALUE, echo = 9)
+        assertEquals(hello, PlyFrame.decode(PlyFrame.encode(hello)))
+    }
+
+    @Test
+    fun aHelloIsRejectedIfItNamesNoLinkOrItsIdIsTooLong() {
+        val longest = PlyFrame.Hello(PeerId("x".repeat(PlyFrame.MAX_ID_BYTES)), 1, 1, PlyFrame.NO_NAME)
+        assertAll(
+            { assertEquals(longest, PlyFrame.decode(PlyFrame.encode(longest))) },
+            { assertFailsWith<IllegalArgumentException> { PlyFrame.decode(PlyFrame.encode(longest) + 0) } },
+            { assertFailsWith<IllegalArgumentException> { PlyFrame.decode(PlyFrame.encode(longest.copy(name = PlyFrame.NO_NAME))) } },
+        )
+    }
+
+    /** 1 was the announcement of protocol 20. */
+    @Test
+    fun theOldAnnouncementIsAnUnknownFrame() {
+        assertFailsWith<IllegalArgumentException> { PlyFrame.decode(byteArrayOf(1, 0, 0, 0, 1, 65)) }
     }
 
     @Test
@@ -85,10 +99,9 @@ class PlyFrameTest {
     }
 
     @Test
-    fun truncatedAnnounceFrameThrowsIllegalArgumentException() {
-        val valid = PlyFrame.encode(PlyFrame.Announce(PeerId("bob")))
-        val truncated = valid.copyOf(valid.size - 2)
-        assertFailsWith<IllegalArgumentException> { PlyFrame.decode(truncated) }
+    fun aHelloCutShortBeforeItsIdIsRejected() {
+        val valid = PlyFrame.encode(PlyFrame.Hello(PeerId(""), 1, 1, 1))
+        for (size in 1 until valid.size) assertFailsWith<IllegalArgumentException>("$size") { PlyFrame.decode(valid.copyOf(size)) }
     }
 
     // --- malformed input a PEER can send (#1788) ---
@@ -115,12 +128,8 @@ class PlyFrameTest {
     fun aTwoByteFrameIsRejectedRatherThanIndexFaulting() {
         // THE crash frame: a valid tag and one byte, so `readInt(bytes, 1)` reads bytes[1..4] — three of
         // which do not exist. The bounds check has to precede the read, not follow it.
-        val announceTag = PlyFrame.encode(PlyFrame.Announce(PeerId("a"))).copyOf(2)
         val dataTag = PlyFrame.encode(PlyFrame.Data(PeerId("a"), 0L, byteArrayOf())).copyOf(2)
-        assertAll(
-            { assertFailsWith<IllegalArgumentException> { PlyFrame.decode(announceTag) } },
-            { assertFailsWith<IllegalArgumentException> { PlyFrame.decode(dataTag) } },
-        )
+        assertFailsWith<IllegalArgumentException> { PlyFrame.decode(dataTag) }
     }
 
     @Test
@@ -139,7 +148,6 @@ class PlyFrameTest {
         // The 4-byte length is read as a SIGNED Int, so a peer only has to set its high bit. Then
         // `bytes.size >= 5 + len` compares against something SMALLER than the header and passes.
         assertAll(
-            { assertFailsWith<IllegalArgumentException> { PlyFrame.decode(frameWithDeclaredLength(ANNOUNCE_TAG, -1)) } },
             { assertFailsWith<IllegalArgumentException> { PlyFrame.decode(frameWithDeclaredLength(DATA_TAG, -1)) } },
             {
                 assertFailsWith<IllegalArgumentException> {
@@ -154,11 +162,6 @@ class PlyFrameTest {
         // `5 + Int.MAX_VALUE` wraps NEGATIVE, so an ADDITIVE bounds check passes for a length no buffer
         // could ever satisfy. The check must subtract from the buffer size instead.
         assertAll(
-            {
-                assertFailsWith<IllegalArgumentException> {
-                    PlyFrame.decode(frameWithDeclaredLength(ANNOUNCE_TAG, Int.MAX_VALUE))
-                }
-            },
             {
                 assertFailsWith<IllegalArgumentException> {
                     PlyFrame.decode(frameWithDeclaredLength(DATA_TAG, Int.MAX_VALUE))
@@ -186,7 +189,6 @@ class PlyFrameTest {
 
     private companion object {
         /** Read off the encoder rather than duplicated, so a tag renumbering cannot silently pass. */
-        val ANNOUNCE_TAG: Byte = PlyFrame.encode(PlyFrame.Announce(PeerId("t")))[0]
         val DATA_TAG: Byte = PlyFrame.encode(PlyFrame.Data(PeerId("t"), 0L, byteArrayOf()))[0]
     }
 }
