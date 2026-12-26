@@ -16,6 +16,8 @@ The design is [`composite-order.md`](../../../architecture/composite-order.md).
 - **A call may be withdrawn from some of its links,** by a cancelled caller or a ply that refused it.
 - **Either device may restart** under the same id, on the same ply, while frames from before are still about.
 - **A ply may take a `Hello` and lose it,** when nobody is listening at the far end yet.
+- **A ply may refuse the sender's `Hello` or `Start`, and the sender may hear of that late.** Whatever it queues in between waits
+  behind the refused frame, and asks for another try (#4557). Until something asks, the link waits, and the model calls that no fault.
 - **Traffic to somebody else** raises the number that a new count begins at, and the sender may forget a link that has gone.
 - **Overlapping calls** are calls in turn, because each takes its number and its place on every link under one
   lock. `noLock` takes that away.
@@ -57,6 +59,9 @@ The design is [`composite-order.md`](../../../architecture/composite-order.md).
 | `restartsForgets` | 2 | 0, 3 | 0 | receiver, 1 frame to others, 1 link forgotten | 752,218 |
 | `lostHello` | 2 | 0, 2 | 0 | none, 1 `Hello` lost, 2 extra questions | 634,623 |
 | `lossBRestart` | 2 | 1, 3 | 0 | receiver | 3,169,210 |
+| `refusedSlowly` | 2 | 0, 2 | 1 | none, 1 slow refusal | 39,529 |
+| `refusedAsks` | 2 | 0, 2 | 0 | none, 2 slow refusals, 2 extra questions | 4,775,330 |
+| `refusedRedial` | 2 | 1, 3 | 0 | none, 1 slow refusal | 1,800,244 |
 | `wide` | 3 | 1, 3 | 2 | none | 4,074,653 |
 
 **Two links lost in one run, or one and a restart of the sender, are too many (#4545).** `NothingDropped` and `NothingStuck` fail:
@@ -79,6 +84,7 @@ Each variant takes out one rule, or lets a ply do worse. Each breaks something:
 | `noEcho` | `NothingDropped` | a link is used before the receiver has heard of it |
 | `nameIsPly` | `NothingStuck`, `LinksComeUp` | a redialled link has its old name, and an old answer passes for a new one |
 | `noRetry` | `LinksComeUp`, `NothingStuck` | the ply refuses one control frame, and nothing sends it again |
+| `retryLost` | `LinksComeUp` | something asks for another try while the ply is still refusing, and that is forgotten (#4557) |
 | `waitFromStart` | `NothingDropped` | the receiver has answered a link and does not yet wait for it |
 | `noStart` | `NothingStuck` | the receiver waits for numbers that a new link will never carry |
 | `startOnce` | `NothingStuck` | only the receiver saw the link replaced, and the sender does not start it again |
@@ -140,6 +146,10 @@ The matrix takes about six minutes with four runs at once (`JOBS=4 LIMIT=2400`).
 
 ## What it leaves out
 
+- **A slow refusal at the receiver,** and one of a payload. The code is the same at both ends. A refused payload leaves its mark, as a
+  withdrawn one does.
+- **Another try for a link whose question already waits.** The code then queues nothing and only tries again. The model
+  queues the question a second time. `PlyLinkTest` has both.
 - **More than two lost links in one run,** and two with a restart.
 - **An old link's frames late, together with a lost link and a restart.** They were run with a restart alone (#4544).
 - **The limit of 16 held frames,** and the limits on links and lengths.
