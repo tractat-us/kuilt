@@ -378,7 +378,7 @@ public object ProtocolVersion {
     public const val MIN_SUPPORTED: Int = 22
 
     /** Newest declared version this build will admit. */
-    public const val MAX_SUPPORTED: Int = 21
+    public const val MAX_SUPPORTED: Int = 22
 
     /**
      * Whether a joiner's declared [version] is one this host can admit.

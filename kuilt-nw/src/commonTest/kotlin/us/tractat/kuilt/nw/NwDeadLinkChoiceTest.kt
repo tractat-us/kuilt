@@ -213,6 +213,7 @@ class NwDeadLinkChoiceTest {
             val dial = radio.injectDoubleDial("a", "c")
             pump()
             assertSettled(a, c)
+            assertEquals(listOf(NwDropCount.ZERO, NwDropCount.ZERO), listOf(a, c).map { it.seam.dropsSoFar }, "retiring a link drops nobody")
             listOf(dial.outbound, dial.inbound).map { radio.isLive(it.dialerConnectionId) }
         }
         assertEquals(listOf(listOf(true, false), listOf(false, true)), kept, "the link with the smaller nonce")
