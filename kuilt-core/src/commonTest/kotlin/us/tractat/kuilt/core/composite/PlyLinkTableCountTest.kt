@@ -139,14 +139,18 @@ class PlyLinkTableCountTest {
     @Test
     fun aNewNameForALinkBeginsItAgain() {
         connect()
-        bring(A, data(1), data(2))
-        bring(B, data(5))
+        bring(A, data(1), data(2), data(5))
         greet(A, name = 50)
+        bring(B, start(6))
         val before = heard()
         bring(A, data(3))
-        assertAll({ assertEquals(listOf(1, 2), before, "A may bring 3 and 4 again") }, { assertEquals(listOf(3), heard()) })
+        val afterThree = heard()
         bring(A, start(5))
-        assertEquals(listOf(5), heard())
+        assertAll(
+            { assertEquals(listOf(1, 2), before, "A may bring 3 and 4 after all") },
+            { assertEquals(listOf(3), afterThree) },
+            { assertEquals(listOf(5), heard()) },
+        )
     }
 
     @Test
@@ -225,6 +229,16 @@ class PlyLinkTableCountTest {
         givenTo(A, FAR)
         table.hear(A, FAR, PlyFrame.Hello(ID, THEM, name = 50, echo = nameOf(A, FAR)), Wakeups())
         assertEquals(listOf("start 2 first 1"), givenTo(A, FAR))
+    }
+
+    /** The far end may not have been listening when the first hello went out. */
+    @Test
+    fun aSendAsksALinkThatHasHadNoAnswer() {
+        list(A)
+        fun hellos() = generateSequence { link(A, FAR).next(Wakeups())?.also { link(A, FAR).finished(takenByPly = true, Wakeups()) } }.count()
+        val first = hellos()
+        send()
+        assertAll({ assertEquals(1, first) }, { assertEquals(1, hellos()) })
     }
 
     /** `noMark` */
