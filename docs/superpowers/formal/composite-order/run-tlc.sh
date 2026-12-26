@@ -29,7 +29,7 @@ fi
 
 [ $# -eq 3 ] || { echo "usage: run-tlc.sh <variant> <scope> <property> | --matrix" >&2; exit 2; }
 echo=TRUE fresh=TRUE retry=TRUE countHello=TRUE start=TRUE high=TRUE lock=TRUE every=TRUE
-overlap=TRUE keep=TRUE live=TRUE again=TRUE mark=TRUE allRuns=TRUE nameLink=FALSE readsFirst=TRUE seen=TRUE order=TRUE
+overlap=TRUE keep=TRUE live=TRUE again=TRUE mark=TRUE allRuns=TRUE nameLink=FALSE first=TRUE ownUp=TRUE nameRun=TRUE readsFirst=TRUE seen=TRUE order=TRUE
 case $1 in
     design) ;;
     noEcho) echo=FALSE ;;
@@ -38,6 +38,9 @@ case $1 in
     waitFromStart) countHello=FALSE ;;
     noStart) start=FALSE ;;
     noHighWater) high=FALSE ;;
+    noFirst) first=FALSE ;;
+    alwaysFirst) ownUp=FALSE ;;
+    firstForAnyone) nameRun=FALSE ;;
     noLock) lock=FALSE ;;
     onePly) every=FALSE ;;
     newRunEndsOld) overlap=FALSE ;;
@@ -52,7 +55,7 @@ case $1 in
     swapOutOfOrderNamed) order=FALSE nameLink=TRUE ;;
     *) echo "variant: $1" >&2; exit 2 ;;
 esac
-calls=2 downs=1 ups=3 cancels=1 refusals=1 aRuns=1 bRuns=1
+calls=2 downs=1 ups=3 cancels=1 refusals=1 aRuns=1 bRuns=1 others=0 forgets=0 asks=0
 case $2 in
     small) downs=0 ups=2 ;;
     redial) ;;
@@ -61,6 +64,10 @@ case $2 in
     senderRestarts) downs=0 aRuns=2 cancels=0 ;;
     receiverRestarts) downs=0 bRuns=2 cancels=0 ;;
     bothRestart) downs=0 aRuns=2 bRuns=2 cancels=0 ;;
+    others) downs=0 ups=2 cancels=0 others=2 ;;
+    forgets) cancels=0 others=1 forgets=1 ;;
+    asks) downs=0 cancels=0 asks=2 ;;
+    restartsForgets) downs=0 aRuns=1 bRuns=2 cancels=0 others=1 forgets=1 ;;
     wide) calls=3 cancels=2 ;;
     *) echo "scope: $2" >&2; exit 2 ;;
 esac
@@ -82,6 +89,9 @@ CONSTANTS
     MaxRefusals = $refusals
     MaxARuns = $aRuns
     MaxBRuns = $bRuns
+    MaxOthers = $others
+    MaxForgets = $forgets
+    MaxAsks = $asks
     Echo = $echo
     FreshNames = $fresh
     Retry = $retry
@@ -91,6 +101,9 @@ CONSTANTS
     SendStart = $start
     LeaveMark = $mark
     HighWater = $high
+    SayFirst = $first
+    OwnUp = $ownUp
+    NameRun = $nameRun
     OneLock = $lock
     EveryPly = $every
     RunsOverlap = $overlap

@@ -16,6 +16,7 @@ The design is [`composite-order.md`](../../../architecture/composite-order.md).
 - **A call may be withdrawn from some of its links,** by a cancelled caller or a ply that refused it.
 - **Either device may restart** under the same id, on the same ply, while frames from before are still about.
 - **No data frame says which run it is for.** The model keeps that beside the frame, only to judge what was lost.
+- **Traffic to somebody else** raises the number that a new count begins at, and the sender may forget a link that has gone.
 - **Overlapping calls** are calls in turn, because each takes its number and its place on every link under one
   lock. `noLock` takes that away.
 
@@ -30,19 +31,22 @@ The design is [`composite-order.md`](../../../architecture/composite-order.md).
 | `LiveRunAddressed` | a send reaches the run that is alive, if there is a usable link to it |
 | `Safe` | all seven |
 
-## Results (2026-12-25, TLC 2.19 from tla2tools v1.7.4)
+## Results (2026-12-26, TLC 2.19 from tla2tools v1.7.4)
 
 `design` holds in every scope. `expected.txt` has every verdict.
 
 | Scope | Calls | Links lost, links made | Withdrawn | Restarts | States |
 |---|---|---|---|---|---|
 | `small` | 2 | 0, 2 | 1 | none | 5,581 |
-| `redial` | 2 | 1, 3 | 1 | none | 612,149 |
+| `redial` | 2 | 1, 3 | 1 | none | 613,357 |
 | `threeCalls` | 3 | 0, 2 | 1 | none | 16,911 |
 | `twoCancels` | 2 | 0, 2 | 2 | none | 7,847 |
 | `senderRestarts` | 2 | 0, 3 | 0 | sender | 163,274 |
-| `receiverRestarts` | 2 | 0, 3 | 0 | receiver | 136,018 |
-| `bothRestart` | 2 | 0, 3 | 0 | both | 874,251 |
+| `receiverRestarts` | 2 | 0, 3 | 0 | receiver | 147,091 |
+| `bothRestart` | 2 | 0, 3 | 0 | both | 942,508 |
+| `others` | 2 | 0, 2 | 0 | none, and 2 frames to others | 17,805 |
+| `asks` | 2 | 0, 3 | 0 | none, and 2 extra questions | 21,307 |
+| `forgets` | 2 | 1, 3 | 0 | none, 1 frame to others, 1 link forgotten | 1,487,505 |
 | `wide`, not in the matrix | 3 | 1, 3 | 2 | none | 4,061,445 |
 
 Each variant takes out one rule, or lets a ply do worse. Each breaks something:
@@ -56,7 +60,10 @@ Each variant takes out one rule, or lets a ply do worse. Each breaks something:
 | `noStart` | `NothingStuck` | the receiver waits for numbers that a new link will never carry |
 | `startOnce` | `NothingStuck` | only the receiver saw the link replaced, and the sender does not start it again |
 | `noMark` | `NothingStuck` | a frame is withdrawn from one link, and the receiver waits for it there |
-| `noHighWater` | `NothingDropped` | the count begins at 1 again, and the receiver takes new frames for old |
+| `noHighWater` | `NothingDropped` | the sender forgot the count and begins at 1 again, and the receiver takes new frames for old |
+| `noFirst` | `NoWaitForTheSlow` | the count begins above 1, and the receiver waits on a link that has only said hello |
+| `alwaysFirst` | `NothingDropped` | the sender forgot that it had sent before, and says that it had not |
+| `firstForAnyone` | `NothingDropped` | a `Start` for the old run is read by the new one |
 | `noLock` | `NothingDropped` | two calls reach two links in opposite orders |
 | `onePly` | `NothingStuck` | today's `sendTo`: a frame on one ply only holds up what follows |
 | `newRunEndsOld` | `NothingDropped` | a new run on one link throws away what the old one left on another |
@@ -89,7 +96,7 @@ The matrix takes about two minutes with three runs at once (`JOBS=3`). Neither G
 
 - **The limit of 16 held frames,** and the limits on links and lengths.
 - **A hostile peer.**
-- **Other peers.** Their traffic only raises the number that a new count begins at.
+- **Other peers,** but for their traffic.
 - **A ply that never ends a dead link.** The model lets a frame wait there for ever, and calls that no fault.
 - **When a call returns.** The rules here do not depend on it.
 - **Today's counting.** That is measured on the code itself.

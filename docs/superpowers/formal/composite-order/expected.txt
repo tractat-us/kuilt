@@ -7,6 +7,9 @@ design twoCancels Safe holds
 design senderRestarts Safe holds
 design receiverRestarts Safe holds
 design bothRestart Safe holds
+design others Safe holds
+design asks Safe holds
+design forgets Safe holds
 # The design with one rule taken out.
 noEcho redial NothingDropped VIOLATED
 nameIsPly redial NothingStuck VIOLATED
@@ -17,7 +20,10 @@ waitFromStart redial NothingDropped VIOLATED
 noStart redial NothingStuck VIOLATED
 startOnce redial NothingStuck VIOLATED
 noMark twoCancels NothingStuck VIOLATED
-noHighWater redial NothingDropped VIOLATED
+noHighWater forgets NothingDropped VIOLATED
+noFirst others NoWaitForTheSlow VIOLATED
+alwaysFirst forgets NothingDropped VIOLATED
+firstForAnyone receiverRestarts NothingDropped VIOLATED
 noLock small NothingDropped VIOLATED
 onePly small NothingStuck VIOLATED
 newRunEndsOld senderRestarts NothingDropped VIOLATED
@@ -39,5 +45,6 @@ swapOutOfOrderNamed redial NothingDropped VIOLATED
 design redial NeverAllHeard VIOLATED
 design redial NeverGivenUp VIOLATED
 design redial NeverRedialled VIOLATED
+design forgets NeverForgot VIOLATED
 design senderRestarts NeverTwoRunsOfA VIOLATED
 design receiverRestarts NeverTwoRunsOfB VIOLATED
