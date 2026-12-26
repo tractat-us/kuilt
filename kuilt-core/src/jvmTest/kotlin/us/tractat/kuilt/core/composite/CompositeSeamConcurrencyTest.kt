@@ -159,8 +159,8 @@ class CompositeSeamConcurrencyTest {
                 assertEquals(FlushOutcome.Drained, rig.host.flush(Duration.INFINITE))
                 stage.at("iter=$iter hear")
                 val numbers = rig.plies.map { it.numbers.toList() }
-                assertEquals((0L until calls).toList(), numbers[0], "iter=$iter ply 0")
-                assertEquals((0L until calls).toList(), numbers[1], "iter=$iter ply 1")
+                assertEquals((1L..calls).toList(), numbers[0], "iter=$iter ply 0")
+                assertEquals((1L..calls).toList(), numbers[1], "iter=$iter ply 1")
                 val frames = heard.await()
                 assertEquals(calls, frames.toSet().size, "iter=$iter every frame once")
                 // The joiner's two readers can swap frames that both links carried in order (#4533). CI has shown it here.

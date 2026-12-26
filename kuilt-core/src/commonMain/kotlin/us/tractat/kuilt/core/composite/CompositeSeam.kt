@@ -978,8 +978,11 @@ internal class CompositeSeam(
                 handover?.done?.await()
             }
             is PlyFrame.Numbered -> {
-                val (taken, handover) = receiving(plyId, awaited = true) { swatch.sender?.let { links.take(plyId, it, frame) } }
-                check(taken == true) { "a frame from '${swatch.sender?.value}', which has not said who it is on this ply" }
+                val (taken, handover) = receiving(plyId, awaited = true) {
+                    // A ply that is being detached may still read a frame before this pump is stopped. That is nobody's fault.
+                    plyId !in live || swatch.sender?.let { links.take(plyId, it, frame) } == true
+                }
+                check(taken) { "a frame from '${swatch.sender?.value}', which has not said who it is on this ply" }
                 handover?.done?.await()
             }
         }
