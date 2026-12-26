@@ -22,7 +22,9 @@ without it, and after ten seconds the room sees that it is gone. This page says 
 5. **A peer that stops reading holds up a broadcast for at most `stallBound` of working path, and is then let
    go.** Outages come on top, each no longer than `wovenPathGrace`, and nothing limits how many. Enforcer: tests,
    `NwStalledPeerTest` and `NwReplacedLinkTest` on virtual time, `StalledReaderBroadcastTest` over real sockets.
-6. **A peer that keeps taking bytes is never let go for being slow.** Enforcer: `NwStalledPeerTest`.
+6. **A link whose transport takes each hand-over within `stallBound` is not let go for a stall,** however much is
+   queued. Enforcer: `NwStalledPeerTest`. This is about our transport and not about the peer: one that reads
+   slowly but steadily can be let go (#4546, and *What it does not promise*).
 7. **A frame that has been queued reaches the transport once, in the order it was queued, while its peer has a
    link.** The dedup may replace that link any number of times. Enforcer: `NwStalledPeerTest`, and
    `NwOutboxConcurrencyTest` on real threads. The exceptions are under *What it does not promise*.
@@ -41,9 +43,10 @@ have it at once. A caller that gives up leaves its frame either queued or never 
 
 **A link that takes nothing for `stallBound` is let go.** That is 10 s by default. The writer hands over at
 most 64 KiB at a time, so even one large frame shows progress as it goes. What is timed is one hand-over.
-The depth of the queue is never judged. A link is kept if it takes 64 KiB in each `stallBound`, about
-6.5 KB/s. Letting go is `api.disconnect` first and the eviction second. Cancelling the write alone would leave
-its bytes in Network.framework, and the socket open.
+The depth of the queue is never judged. No reading speed is known to be enough to be kept. The transport can
+take nothing for 10 s while the peer goes on reading, and then a healthy link is let go
+([measured](#a-slow-reader-measured-4546)). Letting go is `api.disconnect` first and the eviction second.
+Cancelling the write alone would leave its bytes in Network.framework, and the socket open.
 
 **A peer dropped for a stall is refused for a while.** `NwLoom` redials after 250 ms, and a peer that is not
 reading still says hello, so without this `peers` would flap for ever. While the peer is refused, any link
@@ -160,6 +163,9 @@ suspends under it, and no coroutine is woken under it.
   Both of these were so before the queues. #4481 would end them, with a number on every data frame.
 - **A silent pause can cut a retired link.** If nothing at all moves for `drainBound`, and the last thing heard
   ended a whole frame, a small frame still on its way is lost.
+- **A peer that reads slowly but steadily can be let go.** It happens when the sender outruns the reader for long
+  enough to fill the buffers between them. The seam sees only what its own transport takes, and that can stop for
+  10 s while the peer reads. What to do about it is open (#4546).
 - **A peer that does not collect `incoming` looks like one that has stopped reading**, because it has. After
   10 s with full buffers it is dropped.
 - **A stalled peer does not see itself refused.** Its own seam publishes us at each redial and drops us
@@ -201,6 +207,26 @@ duplicate-link rule kept that one (#4372).
 
 No run was made over AWDL, or with a phone carried out of range.
 
+### A slow reader, measured (#4546)
+
+Two looms over `RealNwApi` on one Mac, on loopback, with the default settings, 2026-12-26. One sends 1 KiB frames
+as fast as the seam accepts them. The other app takes one frame after another at a steady rate, and never paused
+for more than 0.2 s. Each run stopped at 150 s, and there were two of each.
+
+| The reader takes | Let go after |
+|---|---|
+| 10 frames/s | 32 s, 29 s |
+| 25 frames/s | 36 s, 38 s |
+| 50 frames/s | 58 s, 27 s |
+| 100 frames/s | 132 s, 59 s |
+| 200 frames/s | 81 s, 137 s |
+| 25 frames/s, offered 20 | not in 150 s |
+| 100 frames/s, offered 50 | not in 150 s |
+
+Each time, one hand-over of 1,029 bytes had not been taken for 10 s. So smaller pieces would not help. When the
+sender offered less than the reader takes, no hand-over took more than 0.1 s. A real network has not been
+measured, and may give other times.
+
 ## Future
 
 ### #4513: the in-memory fabric, and what the other meshes do
@@ -221,8 +247,8 @@ short says in which way, and the test checks that claim. What was measured on 20
 - **`MeshSeam` sends to every link at once, with a time limit for each** (#4402). `broadcast` still ends once every
   link has taken the frame or been dropped, so it has no queue, and a stalled peer delays the next frame by one
   limit at most. The limit is `stallBound` on `peerMesh` and `hubMesh`, 10 s, and longer for a frame over 64 KiB:
-  `DEFAULT_MESH_STALL_BOUND` has the numbers. A `sendTo` whose link is dropped or fails throws
-  `PeerNotConnected` (#4519). Rejected: a queue for each link as here, since `broadcast` would
+  `DEFAULT_MESH_STALL_BOUND` has the numbers. It too can drop a peer that reads slowly but steadily (#4546). A `sendTo`
+  whose link is dropped or fails throws `PeerNotConnected` (#4519). Rejected: a queue for each link as here, since `broadcast` would
   then mean "queued" and need a real `flush`, a back-off and a rule for replaced links.
 - **Over WebSocket a send never waits.** Ktor's outgoing queue has no limit by default, so the frames for a
   stalled peer pile up in memory until something ends its session. That is a Netty server's write timeout
@@ -280,4 +306,5 @@ Also rejected:
 
 ## Open
 
-Nothing.
+- **What shows that a link is moving?** Today it is what our own transport takes, and that cuts healthy slow readers.
+  `MeshSeam` has the same question (#4546).
