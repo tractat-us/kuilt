@@ -37,7 +37,7 @@ These are the accepted design's. None has an enforcer yet: each names the one it
    `handshaking` wraps its link when both Hellos carry the flag. `identified` stays as it is.
 6. **A frame of any size is cut into pieces before it is sent, and a report can go between two of them**
    (revised). So no link is judged by how long one frame takes. Enforcer: the same type, which owns the
-   only writer.
+   only writer, and the conformance test `aLargeFrameOnASlowPathKeepsEverybody` (#4562), in both suites.
 
 ## Current design
 
@@ -436,11 +436,32 @@ in this list.
 rig. One member takes a frame every twentieth of `StallRig.patience` and never stops. The sender
 broadcasts 1 KiB frames as fast as the seam takes them, until a broadcast has had to wait, and then for
 three times `patience` more. The slow member must still be in `peers`, and must have heard every frame it
-was sent, in order. A second case floods in both directions, and neither member may be let go. A third
-sends one frame of several windows while the far end sends small ones, over a link slow enough that the
-frame takes more than `patience` to cross (revised). `SeamConformanceSuite` gets the same cases for a seam
-of two. `aMemberThatStopsReading` gains a case in which the app has stopped collecting, and the peer must
-still leave `peers`.
+was sent, in order. A second case floods in both directions, and neither member may be let go.
+`SeamConformanceSuite` gets the same cases for a seam of two. `aMemberThatStopsReading` gains a case in
+which the app has stopped collecting, and the peer must still leave `peers`.
+
+**The large frame has a test of its own, for anyone who writes a transport** (#4562):
+`aLargeFrameOnASlowPathKeepsEverybody`, in both suites. One member sends a frame that takes three times
+`patience` to cross, while the far end sends small ones. Nobody leaves `peers`, and every frame arrives
+once, whole and in order. A second case sends a large frame each way. The model says what the test must
+get right:
+
+- **The small frames the other way are the test.** A large frame alone, one way, passes under the
+  accepted design too (`windowCredit bigFrame`). It is the far end, waiting for a report, that gives up
+  (`bigBothWays`).
+- **The path must stay above the floor.** A path that cannot carry 64 KiB in each `patience` is rightly
+  let go. So the path carries at least two pieces in each `patience`, and the frame is six pieces or more.
+- **"A member that stops part-way is let go" has two cases.** One that stops *reading* a large frame is
+  let go within `patience` of the last report that was already on its way, not of the moment it stopped
+  (`pieces bigStops`: `NoticedInBound` fails and `NoticedSoon` holds). One that stops *sending* a large
+  frame is let go by this rule only if it also owes a report. With nothing owed no clock runs, and
+  presence finds it. Either way no part of the frame is delivered.
+- **Bad pieces belong to the type that joins them.** On a paced link a piece has no number, so one that
+  is missing or repeated cannot be told from data. The cases that exist are a run that never ends, a piece
+  that is too large, an empty one with more to follow, more than the window, and a report of more than
+  was sent. Each costs that link and nothing else, and memory stays within one window and one frame of
+  `maxFrameBytes` for the link. That is a property test on the joining type. A seam suite has no way to
+  put bad bytes on a link.
 
 **Its in-memory harness needs a link that reports room in steps,** or the test is green today for the
 wrong reason: `ConnectionPair` frees room one frame at a time. A test `Connection` that holds a fixed
