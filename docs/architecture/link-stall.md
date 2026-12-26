@@ -5,9 +5,9 @@ each message a little late, but it takes every one. It should stay in the room. 
 frozen takes nothing, and the others should carry on without it after a few seconds. This page says how
 a link tells the two apart (#4546).
 
-> **Status: proposed.** Nothing on this page is built except what *Current design* describes. The
-> proposal is under *Future*, and the questions that need a ruling are under *Open*. The page becomes
-> the living doc for this rule when the proposal is accepted.
+> **Status: accepted 2026-12-26, not built.** Only what *Current design* describes is in the code. The
+> accepted design is under *Future*, and what was ruled is under *Settled*. It is built after #4372
+> ([`nw-rejoin.md`](nw-rejoin.md)).
 
 ## What a person sees today
 
@@ -21,7 +21,7 @@ kept to the reader's pace were never cut. The numbers are on #4546. No real netw
 
 ## Invariants
 
-These are the proposal's. None has an enforcer yet: each names the one it would get, under *Future*.
+These are the accepted design's. None has an enforcer yet: each names the one it would get, under *Future*.
 
 1. **A peer whose end keeps taking frames is never let go for being slow.** Enforcer: the conformance test
    `aMemberThatReadsSlowlyIsKept`, and the model.
@@ -56,7 +56,7 @@ waits, so frames for a stopped peer pile up in memory until a ping ends the sess
 
 ### #4546: the far end says what it has taken
 
-The whole proposal, top down. Folds into `docs/usage.md` where that page speaks of slow peers.
+The whole design, top down. Folds into `docs/usage.md` where that page speaks of slow peers.
 
 **The idea.** Each end counts the frames it has taken from a link, and tells the other end the count now
 and then. A sender then knows two things that its buffer never told it: that the far end is alive, and
@@ -206,8 +206,8 @@ frames. What is said here of WebRTC and Nearby was read, not run.
 build's first frame begins.
 
 **On `:kuilt-nw`,** the seam has its own frames already. `NwHello` gains the window,
-`Report` is frame type `0x04` with the same count, and `NW_WIRE_VERSION` becomes 2. A data frame is no
-longer.
+`Report` is frame type `0x04` with the same count, and `NW_WIRE_VERSION` goes up by one, to 3 after
+#4372. A data frame is no longer.
 
 **Old and new builds do not mix.** An older mesh refuses a newer peer's first frame as an unknown type,
 and a newer one refuses an older peer's as "not paced". Neither lists the other in `peers`, so a join
@@ -215,10 +215,9 @@ times out, as between protocols 20 and 21. An older two-peer link over TCP would
 a peer id, so `ProtocolVersion` goes up by one with this change, and a session between the two is
 refused there.
 
-**It can share one change with #4372 and #4481.** Those change the same hello and the same data frames on
-`:kuilt-nw`. One `NW_WIRE_VERSION` and one `ProtocolVersion` step can carry all three if they land
-together. If #4481 numbers every data frame, the report should name the highest number taken in place of
-a count for the link. A sender then knows which frames a dead link never delivered, at most one window
+**It is a change of its own, after #4372** and with its own `ProtocolVersion` step, 23. The hello's fields
+are laid out in [`nw-rejoin.md`](nw-rejoin.md). #4481 is put off. If it ever numbers every data frame,
+the report should name the highest number taken in place of a count for the link. A sender then knows which frames a dead link never delivered, at most one window
 of them, and can send them again on the next link. That is the frame that `nw-send.md` says can go
 missing while its peer stays in `peers`.
 
@@ -254,15 +253,25 @@ today, on virtual time. Over real TCP it is red today in real time, with `stallB
 [A TLA+ model](../superpowers/formal/read-report/README.md) has two ends, a link that reports room in
 steps, and a reader that takes a frame at least every two ticks. It shows today's rule cutting that
 reader, and the same rule keeping it once room is reported frame by frame. It then tries a report alone,
-a report from a reader that writes, a report with a clock that stands still, a report with a window, and the proposal, which adds part 4.
-Only the proposal keeps a slow reader on a fast network and a fast reader on a slow one, lets a frozen
+a report from a reader that writes, a report with a clock that stands still, a report with a window, and the accepted design, which adds part 4.
+Only the last keeps a slow reader on a fast network and a fast reader on a slow one, lets a frozen
 peer go in one bound, and does so when the two ends flood each other.
 
 No Kotlin was written or run for this page.
 
 ## Settled — don't reopen
 
-Nothing yet. If the proposal is accepted, these go here:
+Ruled by @keddie on 2026-12-26:
+
+- **A report and a window,** not a report alone.
+- **A frame counts when the seam passes it to the app's inbox.**
+- **Arriving data counts, up to a window.** So a far app that sends and never reads stays for up to 50 s.
+- **The numbers:** a window of 256 KiB with no limit in frames, a report each quarter window or 100 ms, and
+  `stallBound` still 10 s. They are starting values.
+- **WebRTC and Nearby are not in the first build.** They stay on #4526.
+- **A wire change of its own,** after #4372.
+
+Rejected:
 
 - **A report with no window.** Two ends that flood each other cut each other.
 - **A report and a window, and only a report restarts the clock.** On a slow network a report waits behind
@@ -291,16 +300,6 @@ Nothing yet. If the proposal is accepted, these go here:
 
 ## Open
 
-For @keddie, on #4546:
-
-- **Report and window, or the report alone?** Proposed: both.
-- **Does a frame count when the seam passes it on, or when the app collects it?** Proposed: when the seam
-  passes it on.
-- **Does arriving data count, up to a window?** Proposed: yes. It keeps a healthy peer on a poor
-  connection, and a far app that sends and never reads stays for up to 50 s in place of 10.
-- **The numbers:** a window of 256 KiB with no limit in frames, a report each quarter window or 100 ms,
-  `stallBound` still 10 s. All are starting values.
-- **One wire change for this, #4372 and #4481, or one each?**
 - **WebRTC and Nearby:** take `LinkPace` as they are, or move onto `Connection` first (#4526)?
-- **Should a report count bytes inside a large frame on `:kuilt-nw`?** That would end the floor of 6.5 KB a
-  second there. Not proposed: `Connection` could not do the same.
+- **Bytes inside a large frame on `:kuilt-nw`:** counting them would end the floor of 6.5 KB a second there.
+  Not in this design, since `Connection` could not do the same.
