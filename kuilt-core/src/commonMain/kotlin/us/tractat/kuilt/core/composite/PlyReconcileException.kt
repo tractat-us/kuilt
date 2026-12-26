@@ -64,7 +64,7 @@ public class PlyReconcileException(
         INBOUND,
 
         /**
-         * One of the ply's mirror/announce pumps failed on a single delivery. **That pump survives** and
+         * One of the ply's mirror pumps failed on a single delivery. **That pump survives** and
          * keeps collecting; only this delivery's work was lost.
          *
          * Distinct from [PUMP_ENDED] because the two are not degrees of the same event: this one is a
@@ -74,7 +74,7 @@ public class PlyReconcileException(
         PUMP,
 
         /**
-         * One of the ply's mirror/announce pumps is **over**: the ply `Seam`'s own `state`, `capability`
+         * One of the ply's mirror pumps is **over**: the ply `Seam`'s own `state`, `capability`
          * or `peers` flow failed, which *ends* it, so that strand of this ply will never update again —
          * the composite may go on folding a stale mirrored value into `capability`/`peers` while the ply
          * stays `Woven`.

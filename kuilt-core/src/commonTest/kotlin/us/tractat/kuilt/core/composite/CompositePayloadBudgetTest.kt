@@ -55,7 +55,7 @@ class CompositePayloadBudgetTest {
         )
         seam.state.first { it is SeamState.Woven }
 
-        val envelope = envelopeBytesFor(seam.selfId)
+        val envelope = envelopeBytes()
         assertAll(
             {
                 assertEquals(
@@ -93,7 +93,7 @@ class CompositePayloadBudgetTest {
         seam.state.first { it is SeamState.Woven }
 
         assertEquals(
-            WIDE_BUDGET - envelopeBytesFor(seam.selfId),
+            WIDE_BUDGET - envelopeBytes(),
             seam.maxPayloadBytes,
             "an unknown ply contributes no bound; the bounded ply's is still the composite's",
         )
@@ -132,7 +132,7 @@ class CompositePayloadBudgetTest {
         ).host(Pattern("host"))
         seam.state.first { it is SeamState.Woven }
 
-        val envelope = envelopeBytesFor(seam.selfId)
+        val envelope = envelopeBytes()
         val whileCramped = seam.maxPayloadBytes
 
         desired.value = listOf(roomy)
@@ -181,7 +181,7 @@ class CompositePayloadBudgetTest {
         ).host(Pattern("host"))
         seam.state.first { it is SeamState.Woven }
 
-        val envelope = envelopeBytesFor(seam.selfId)
+        val envelope = envelopeBytes()
         val whileCarrying = seam.maxPayloadBytes
 
         cramped.wovenSeam().close()
@@ -225,7 +225,7 @@ class CompositePayloadBudgetTest {
         assertAll(
             {
                 assertTrue(
-                    STARVED_BUDGET - envelopeBytesFor(seam.selfId) < 0,
+                    STARVED_BUDGET - envelopeBytes() < 0,
                     "rig: the unfloored arithmetic must actually go negative, or the floor is never exercised",
                 )
             },
@@ -250,12 +250,12 @@ class CompositePayloadBudgetTest {
     ).host(Pattern("host"))
 
     /**
-     * The `PlyFrame.Data` envelope's cost for a composite whose own id is [selfId] — computed by
+     * The `PlyFrame.Data` envelope's cost — computed by
      * encoding an empty payload rather than restating the layout, so a wire change moves the
      * expectation with it instead of leaving this test asserting yesterday's arithmetic.
      */
-    private fun envelopeBytesFor(selfId: PeerId): Int =
-        PlyFrame.encode(PlyFrame.Data(originId = selfId, originSeq = 0L, payload = ByteArray(0))).size
+    private fun envelopeBytes(): Int =
+        PlyFrame.encode(PlyFrame.Data(1, 1, ByteArray(0))).size
 
     private companion object {
         const val WIDE_BUDGET = 4096

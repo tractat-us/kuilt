@@ -90,7 +90,8 @@ public class CompositeLoom(
      * them with. So a failure closes them on the way out before rethrowing. The composite is precisely the
      * type that must not leak a transport across a failed attach.
      *
-     * @throws IllegalArgumentException if the ply set is empty or names one ply twice, or if a ply
+     * @throws IllegalArgumentException if the ply set is empty or names one ply twice, if the rendezvous names an id
+     *   longer than 256 bytes of UTF-8, or if a ply
      *   [relays broadcasts][Seam.relaysBroadcasts]. A relaying ply added later is reported through `onPlyFailure`
      *   instead, as [PlyReconcileException.Phase.ATTACH].
      */

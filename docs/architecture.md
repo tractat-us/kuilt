@@ -79,19 +79,18 @@ unchanged. What it does underneath:
 
 - **One stable `selfId`.** Minted once and kept across plies attaching and
   detaching, so a path change is *not* an identity change.
-- **Remote-peer collapse.** The peer says a `PlyFrame.Announce(compositeId)` to each
-  peer of each ply, first on every new link and again when the ply reaches `Woven`; the far side maps every `(plyId, transportId)`
-  back to one composite id. A remote peer that is itself multi-homed therefore
-  appears **once** in `peers`, not once per path.
+- **Remote-peer collapse.** Each end says a `PlyFrame.Hello` with its composite id on every new link, and again when a ply
+  reaches `Woven`. Once a peer has answered on a link, `(plyId, transportId)` maps to its composite id. A remote peer that is itself
+  multi-homed therefore appears **once** in `peers`, not once per path.
 - **Send over all live plies; dedup + reorder on receive.** `broadcast` queues a copy
-  for each peer of every non-torn ply, and `sendTo` does so for its one peer. Either returns once
-  one ply has taken the frame for each peer. A stalled ply holds up only its own queue, and `flush` waits for them all. An inbound gate keyed on `(originId, originSeq)`
-  drops the duplicate copy that arrives over the second path and restores
-  per-origin order.
+  for each peer on every link that reaches it, and `sendTo` does so for its one peer. Either returns once
+  one ply has taken the frame for each peer. A stalled ply holds up only its own queue, and `flush` waits for them all. The
+  sender numbers the frames for each recipient apart. The receiver drops second copies, restores the order, and stops waiting for a
+  number once no link can bring it. The rules are in [`composite-order.md`](architecture/composite-order.md).
 - **Failover with no membership event.** Tear one ply and the aggregate stays
   `Woven` while a survivor carries the peer. If every ply goes down, the
   aggregate degrades to `Weaving` — recoverable, not terminal — and a ply
-  coming back re-announces to restore routing. `Torn` is reserved for the
+  coming back says hello again to restore routing. `Torn` is reserved for the
   close *decision*; a transient all-plies-down moment never tears the
   session on its own.
 

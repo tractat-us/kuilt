@@ -64,7 +64,7 @@ class CompositeMultiPlyTest {
         plyA.wovenSeams.forEach { it.markWoven() }
         plyB.wovenSeams.forEach { it.markWoven() }
 
-        // Wait for peers to be reconciled (Announce exchange must complete).
+        // Wait for peers to be reconciled (hello exchange must complete).
         host.peers.first { it.size == 2 }
 
         host.broadcast(byteArrayOf(5))

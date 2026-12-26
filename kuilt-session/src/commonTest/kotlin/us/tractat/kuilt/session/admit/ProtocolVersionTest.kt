@@ -64,24 +64,26 @@ import kotlin.test.assertTrue
  * v20 (#4425, #4426) has the host number and sign what it says of its members, and a member sign its own
  * `Goodbye`. A v19 peer would take an unsigned departure, and could not read a signed one, so it is refused.
  *
+ * v21 (#4518) changes how bonded paths greet and number their frames. The two cannot read each other there.
+ *
  * A version-less peer predates #1569 and stays locked out, as it has been since v2 (#1994).
  */
 class ProtocolVersionTest {
 
     @Test
-    fun `the version line is 20 and admits 20 alone`() {
+    fun `the version line is 21 and admits 21 alone`() {
         assertAll(
-            { assertEquals(20, ProtocolVersion.CURRENT) },
-            { assertEquals(20, ProtocolVersion.MIN_SUPPORTED) },
-            { assertEquals(20, ProtocolVersion.MAX_SUPPORTED) },
+            { assertEquals(21, ProtocolVersion.CURRENT) },
+            { assertEquals(21, ProtocolVersion.MIN_SUPPORTED) },
+            { assertEquals(21, ProtocolVersion.MAX_SUPPORTED) },
         )
     }
 
     @Test
-    fun `only version 20 is admitted`() {
+    fun `only version 21 is admitted`() {
         assertAll(
             // Positive control: a gate that refused everything would satisfy the negatives.
-            { assertTrue(ProtocolVersion.isSupported(20)) },
+            { assertTrue(ProtocolVersion.isSupported(21)) },
             { assertFalse(ProtocolVersion.isSupported(null)) },
             { assertFalse(ProtocolVersion.isSupported(1)) },
             { assertFalse(ProtocolVersion.isSupported(2), "a v2 peer sends no device key") },
@@ -102,7 +104,8 @@ class ProtocolVersionTest {
             { assertFalse(ProtocolVersion.isSupported(17), "a v17 peer checks no roster entry") },
             { assertFalse(ProtocolVersion.isSupported(18), "a v18 peer takes an unsigned departure") },
             { assertFalse(ProtocolVersion.isSupported(19), "and so does a v19 peer") },
-            { assertFalse(ProtocolVersion.isSupported(21)) },
+            { assertFalse(ProtocolVersion.isSupported(20), "a v20 peer cannot read a v21 peer's bonded paths") },
+            { assertFalse(ProtocolVersion.isSupported(22)) },
         )
     }
 }
