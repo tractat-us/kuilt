@@ -292,8 +292,7 @@ class PlyLinkTableScheduleTest {
         const val SEEDS = 12000
         const val STEPS = 300
 
-        /** Fewer than [PlyLinkTable.MAX_HELD], past which a frame is dropped by design. */
-        const val MOST_CALLS = PlyLinkTable.MAX_HELD - 1
+        const val MOST_CALLS = 15
         const val MOST_ROUNDS = 8
     }
 }

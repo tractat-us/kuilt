@@ -298,7 +298,6 @@ class CompositeStalledPlyTest {
         }
     }
 
-    /** The receiver waits for a missing frame only until it holds 16 later ones. */
     @Test
     fun aSendToThatAStalledPlyHoldsIsNotLostBehind28Broadcasts(): TestResult = test {
         for (stalled in listOf(A, B)) {

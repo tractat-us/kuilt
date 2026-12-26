@@ -24,8 +24,8 @@ internal class FarRun(val id: PeerId, val run: Long) {
     /** The last number that the app was given, or that we gave up. */
     var lastHeard = 0L
 
-    /** Later frames that wait for an earlier one, by number. */
-    val held = LinkedHashMap<Long, ByteArray>()
+    /** Later frames that wait for an earlier one. */
+    val held = HeldFrames()
 }
 
 /** What the far end of a link last said of itself: which run it is, and its own name for the link. */
@@ -44,7 +44,12 @@ internal class Far(val run: FarRun, val name: Long) {
  *
  * **Sending.** Each [FarRun] has its own count, and every link to it carries every number: as the frame, or passed over by
  * a [PlyFrame.Start]. **Hearing.** Frames are given to the app in order of number. A missing one is given up once every
- * link that could still bring it has gone past it or has ended, or once [MAX_HELD] later ones wait.
+ * link that could still bring it has gone past it or has ended, or once the later ones are too many.
+ *
+ * **How many may wait** is a limit in bytes: [maxHeldBytes] for each run, and [maxHeldInAll] for all of them. A run past its
+ * own limit stops waiting for its lowest missing number, and goes on from there. Past the limit for all, the run that holds
+ * the most does. So one that holds no more than its share, which is the limit divided by the runs that hold anything, never
+ * pays for another. A frame that is over a limit alone is still held.
  *
  * What a link's far end said is kept after the link has gone, until it says something new or the ply is detached. Its last
  * frames may still be unread, and a peer that never saw the link go says no new [PlyFrame.Hello]. At most [maxHeard]
@@ -63,6 +68,8 @@ internal class PlyLinkTable(
     private val newName: () -> Long,
     private val lists: (PlyId, PeerId) -> Boolean,
     private val maxHeard: Int = MAX_HEARD,
+    private val maxHeldBytes: Long = MAX_HELD_BYTES,
+    private val maxHeldInAll: Long = MAX_HELD_IN_ALL,
 ) {
     private class Entry(val ply: PlyId, val transportId: PeerId) {
         /** `null` once the ply has stopped listing the peer. */
@@ -117,6 +124,9 @@ internal class PlyLinkTable(
     /** How many frames wait for an earlier one. */
     val heldCount: Int get() = runs.values.sumOf { it.held.size }
 
+    /** What those count for. */
+    val heldBytes: Long get() = runs.values.sumOf { it.held.bytes }
+
     /** How many of [heldCount] are from the run [run]. */
     fun heldFrom(run: Long): Int = runs.values.filter { it.run == run }.sumOf { it.held.size }
 
@@ -129,7 +139,7 @@ internal class PlyLinkTable(
             appendLine("  ${entry.ply.value}/${entry.transportId.value}: far end [$far], passed ${entry.passed}, $link")
         }
         for (far in runs.values) {
-            appendLine("  ${far.id.value} run ${far.run}: sent ${far.firstSent}..${far.lastSent}, heard ${far.lastHeard}, holds ${far.held.keys}")
+            appendLine("  ${far.id.value} run ${far.run}: sent ${far.firstSent}..${far.lastSent}, heard ${far.lastHeard}, holds ${far.held.numbers()}, ${far.held.bytes} bytes")
         }
     }
 
@@ -302,34 +312,54 @@ internal class PlyLinkTable(
             }
             is PlyFrame.Data -> {
                 entry.passed = maxOf(entry.passed, frame.number)
-                from.held[frame.number] = frame.payload
+                from.held.add(frame.number, frame.payload)
             }
         }
         settle(from)
+        makeRoomForAll()
         return true
     }
 
-    /** Let go of what is next, and of what no link can now bring anything ahead of. */
+    /** Let go of what is next, of what no link can now bring anything ahead of, and of what is too much. */
     private fun settle(from: FarRun) {
-        while (from.held.isNotEmpty()) {
-            val next = from.held.keys.min()
-            val due = next <= from.lastHeard + 1 || from.held.size >= MAX_HELD || all().none { mayBringBefore(next, it, from) }
+        val held = from.held
+        var behind: Long? = null
+        while (true) {
+            val next = held.next ?: return
+            val due = next <= from.lastHeard + 1 || (held.bytes > maxHeldBytes && held.size > 1) ||
+                next <= (behind ?: furthestBehind(from).also { behind = it })
             if (!due) return
-            val payload = from.held.remove(next) ?: return
-            // A second copy, or one that comes too late.
-            if (next <= from.lastHeard) continue
-            from.lastHeard = next
-            released += Released(from.id, payload)
+            letGoOfNext(from)
+        }
+    }
+
+    private fun letGoOfNext(from: FarRun) {
+        val number = from.held.next ?: return
+        val payload = from.held.removeFirst()
+        // A second copy, or one that comes too late.
+        if (number <= from.lastHeard) return
+        from.lastHeard = number
+        released += Released(from.id, payload)
+    }
+
+    /** While all runs together hold too much, the one that holds the most stops waiting for its lowest missing number. */
+    private fun makeRoomForAll() {
+        while (heldBytes > maxHeldInAll && heldCount > 1) {
+            val most = runs.values.maxBy { it.held.bytes }
+            letGoOfNext(most)
+            settle(most)
         }
     }
 
     /**
-     * Whether [entry]'s link may still bring a frame of [from] with a number below [number]. It may from the moment its
-     * hello is read, since the far end uses it from our answer on.
+     * The highest number that nothing can now come ahead of: the one after what the link that is furthest behind has
+     * brought. A link may bring something from the moment its hello is read, since the far end uses it from our answer on.
      */
-    private fun mayBringBefore(number: Long, entry: Entry, from: FarRun): Boolean =
-        entry.far?.run === from && entry.passed + 1 < number && entry.ply !in readOut &&
-            (entry.link != null || lists(entry.ply, entry.transportId))
+    private fun furthestBehind(from: FarRun): Long =
+        all().filter { it.far?.run === from && mayStillBring(it) }.minOfOrNull { it.passed + 1 } ?: Long.MAX_VALUE
+
+    private fun mayStillBring(entry: Entry): Boolean =
+        entry.ply !in readOut && (entry.link != null || lists(entry.ply, entry.transportId))
 
     /** A link has let go of [far]. If it was the last, [far] is forgotten. */
     private fun tidy(far: FarRun) {
@@ -351,7 +381,9 @@ internal class PlyLinkTable(
         /** How many runs whose count was dropped are remembered, by id and run alone. */
         const val MAX_DROPPED: Int = 1024
 
-        /** How many later frames of one run make it give up the one they wait for. */
-        const val MAX_HELD: Int = 16
+        /** A link's queue ([PlyLink.MAX_QUEUED_BYTES]) and as much again that a ply such as `:kuilt-nw` queues itself. */
+        const val MAX_HELD_BYTES: Long = 8L * 1024 * 1024
+
+        const val MAX_HELD_IN_ALL: Long = 8 * MAX_HELD_BYTES
     }
 }

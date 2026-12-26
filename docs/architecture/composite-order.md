@@ -8,7 +8,7 @@ message. This page says how messages are numbered, and when the far end stops wa
 The seam that joins the paths is `CompositeSeam`, in `:kuilt-core`. Each path is a *ply*.
 
 > **Status.** Built, on #4518: queues for each link (#4529), readers that keep the order (#4535), the handshake (#4536),
-> and a count for each recipient with the limits (#4537).
+> a count for each recipient (#4537), and limits in bytes for what waits.
 
 ## Invariants
 
@@ -21,8 +21,8 @@ The seam that joins the paths is `CompositeSeam`, in `:kuilt-core`. Each path is
    the rules.
 4. **No peer waits for a frame that was not meant for it.** Enforcer: tests, `CompositeSequenceTest` and
    `PlyLinkTableCountTest`.
-5. **What a peer can make a composite remember is bounded.** Enforcer: tests, `PlyLinkTableTest` and
-   `PlyLinkTableCountTest`.
+5. **What a peer can make a composite remember is bounded, and no peer pays for another.** Enforcer: tests,
+   `PlyLinkTableTest`, `PlyLinkTableCountTest` and `PlyLinkTableLimitTest`.
 6. **A stalled ply holds up nobody that another ply reaches,** until its queue is full. Enforcer: tests,
    `CompositeStalledPlyTest`.
 7. **No ply relays broadcasts.** Enforcer: `CompositeLoom` and `CompositeSeam` refuse one that says it does, and the root
@@ -106,8 +106,8 @@ stand together become one.
 could still bring it has gone past it or has ended**. A link counts from the moment its `Hello` is read, since the
 sender may be using it from the answer on. It stops counting when the ply no longer lists the peer. The receiver asks
 the ply for that, because its own copy of `peers` can be late. A ply that has torn counts until its `incoming` ends. The
-receiver jumps to the lowest number it holds, and never steps through a gap. When it holds 16 for one run, it skips
-ahead whatever may still come.
+receiver jumps to the lowest number it holds, and never steps through a gap. When it holds too much, it skips ahead whatever
+may still come. *Limits* says how much, and for whom.
 
 **A run ends when its last link ends,** and not because another run appeared. Until then an old run's last frames are
 still heard. Each run's frames stay in order, but an old run's may arrive among the new one's.
@@ -128,7 +128,15 @@ until another `Hello` comes on the same ply from the same transport id, or the p
 - The id and the run are fixed for as long as a link has one name. A transport id cannot change its composite id at all.
 - An id is at most 256 bytes. `weave` refuses a longer one, and a composite whose first ply has a longer one makes up its
   own. A number below 1, or one with no next number, is refused.
-- 16 frames are held for each run.
+- **8 MiB are held for each run.** Each frame counts for its payload and 64 bytes more. That is a link's queue of 4 MiB, and as
+  much again that a ply such as `:kuilt-nw` queues itself. A run that holds more stops waiting for its lowest missing number,
+  is heard up to the next one that is missing, and waits again there.
+- **64 MiB are held for all runs together.** Past that, the run that holds the most stops waiting, and not the one whose frame came
+  last. So a run that holds no more than its share, 64 MiB divided by the runs that hold anything, never loses a frame to
+  another. With up to eight such runs that is all it may hold anyway. Its share is smallest when there are 128, and is then 512 KiB: a
+  run needs two links to hold anything, and there are 256.
+- **One frame that is over a limit alone is held.** It gives way to the next.
+- What is let go of waits for the app, outside these limits. The reader that let go of it takes nothing more until the app has it.
 - The runs of 1,024 dropped counts are remembered.
 
 ### What it still loses
@@ -141,10 +149,8 @@ until another `Hello` comes on the same ply from the same transport id, or the p
   to its own limit.
 - **What was queued on a link when it broke,** also if the sender never saw it break and sends it on the new one. The
   receiver may have stopped waiting in between.
-- **Whatever is missing when 16 later frames are held.** This does not take a fault, and one missing frame is enough: if a link
-  is one frame behind and 16 more come quickly on the other, that frame is lost. Or a phone has 30 frames on their way over
-  a slow radio, and Wi-Fi comes up. Wi-Fi starts at the 31st. After 16 more, the receiver skips the 30, and throws them away as the
-  radio brings them. It was so before #4518 too.
+- **Whatever is missing when too much is held.** Say a slow radio has 30 frames on their way when Wi-Fi comes up. Wi-Fi starts
+  at the 31st. The 30 are lost only if 8 MiB more come over Wi-Fi before the radio has brought them.
 
 Two more cases wait, and lose nothing. What they lost holds later frames back until the next frame or `Hello` from that run:
 
@@ -161,7 +167,8 @@ neither appears in the other's `peers`. So a join times out, and `:kuilt-session
 ### What a ply must do
 
 - **End a link it cannot write to, in bounded time.** The composite has no timer. A frame that is on a stalled link
-  alone holds later ones back until that link ends. `MeshSeam` and `:kuilt-nw` do this in about 10 s. These do not, or it
+  alone holds later ones back until that link ends, or until 8 MiB wait. At ten messages of 100 bytes a second, that is an hour
+  and a half. It happens when a path stalls with a frame on it and another comes up. `MeshSeam` and `:kuilt-nw` do this in about 10 s. These do not, or it
   is not known: `LinkSeam`, `:kuilt-webrtc`, `:kuilt-nearby` (#4526), `InMemoryLoom` (#4513), `:kuilt-websocket` (#4509,
   #4092).
 - **Say so when it refuses a frame.** `RoomHubSeam.sendTo` does not (#4523). When a ply refuses a frame for a peer that
@@ -234,7 +241,8 @@ it. It is the first two rows that need the two kinds ordered together. **So the 
 links lost and redialled, frames withdrawn, either device restarted, and either end late to see any of it. It has 19 scopes, up to
 4,074,653 states, and the design holds in each. Each rule above has a variant without it that fails in at least one.
 
-The model leaves out the limits and a hostile sender. `PlyLinkTableScheduleTest` drives the real tables through the same
+The model leaves out the limits and a hostile sender. `PlyLinkTableLimitTest` plays up to six greedy peers against an honest one,
+at random. `PlyLinkTableScheduleTest` drives the real tables through the same
 moves at random, and checks the same properties.
 
 ## Settled — don't reopen
@@ -261,6 +269,10 @@ Settled 2026-12-25, on #4518. @keddie ruled the first four. The rest were decide
   redialled, and when a ply refused one list.
 - **No table of past numbers.** Rejected: the next number of the last 256 runs. A count that begins at the seam's highest
   number does the same job.
+- **What waits is limited in bytes, and the run that holds the most gives way** (#4518). Rejected:
+  - 16 frames for each run: a slow path lost whatever it was behind by as soon as a fast one came up;
+  - the run whose frame came last gives way: a greedy peer fills the room, and an honest one pays;
+  - the oldest gives way: a greedy peer comes last, and an honest one pays.
 - **No timer in the composite.** Rejected: giving up after a time. The ply knows its link, and the composite would guess.
 - **One line to the app, and one coroutine that empties it** (#4533, #4518). Rejected:
   - a line for each sender: it waits in the same cases, and would need a table that a hostile peer can fill;
@@ -273,5 +285,6 @@ Settled 2026-12-25, on #4518. @keddie ruled the first four. The rest were decide
 
 ## Open
 
-- **Is 16 the right limit for held frames?** It loses frames when a fast path joins a slow one, as *What it still loses* says. A limit
-  in bytes, as large as a link's queue, would lose them only when a sender is that far ahead (#4518).
+- **How long may a stalled path hold up a healthy one?** With 16 frames it was 16 messages. With bytes it is until the ply ends the
+  link, and some plies never do (*What a ply must do*). Enforcer of the present answer: test,
+  `CompositeSequenceTest.whatAStalledPathOwesHoldsBackTheRestUntilItsLinkEnds` (#4518).

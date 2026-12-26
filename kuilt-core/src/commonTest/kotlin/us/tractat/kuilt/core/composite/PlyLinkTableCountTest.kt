@@ -212,22 +212,6 @@ class PlyLinkTableCountTest {
         assertEquals(listOf(1, 2), heard())
     }
 
-    /** One link stalls for ever. What waits for it is bounded. */
-    @Test
-    fun aStalledLinkIsWaitedForNoLongerThanSixteenFrames() {
-        connect()
-        for (n in 2..PlyLinkTable.MAX_HELD) bring(A, data(n))
-        val before = heard()
-        bring(A, data(PlyLinkTable.MAX_HELD + 1))
-        val atTheLimit = heard()
-        bring(B, data(1), data(2))
-        assertAll(
-            { assertEquals(emptyList(), before) },
-            { assertEquals((2..PlyLinkTable.MAX_HELD + 1).toList(), atTheLimit) },
-            { assertEquals(emptyList(), heard(), "too late") },
-        )
-    }
-
     @Test
     fun aFrameFromWhoeverHasNotSaidWhoTheyAreIsRefused() {
         list(A)

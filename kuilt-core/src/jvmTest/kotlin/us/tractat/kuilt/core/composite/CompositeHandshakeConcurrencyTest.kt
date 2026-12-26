@@ -32,9 +32,6 @@ class CompositeHandshakeConcurrencyTest {
     /**
      * One ply is steady, and the other is detached and redialled under the same transport id all the time. Whatever that
      * does, the steady one carries every frame, so every frame is heard, once and in order, at both ends.
-     *
-     * The senders keep the steady ply less than [PlyLinkTable.MAX_HELD] frames behind. Past that the receiver may give up
-     * what it would still have brought.
      */
     @Test
     fun aLinkThatComesAndGoesTakesNothingFromASteadyOne() = runConcurrencyStress { stage ->
@@ -58,10 +55,9 @@ class CompositeHandshakeConcurrencyTest {
                 val counts = listOf(AtomicInteger(), AtomicInteger())
                 val heard = listOf(host, phone).zip(counts) { end, count -> async(Dispatchers.Default) { end.hears(until = LAST, count) } }
                 stage.at("iter=$iter send")
-                for ((from, to, heardThere) in listOf(Triple(host, phone, counts[1]), Triple(phone, host, counts[0]))) {
+                for ((from, to) in listOf(host to phone, phone to host)) {
                     launch(Dispatchers.Default) {
                         repeat(FRAMES) { n ->
-                            while (n - heardThere.get() >= PlyLinkTable.MAX_HELD - 1) yield()
                             if (n % 3 == 0) from.sendTo(to.selfId, number(n)) else from.broadcast(number(n))
                         }
                         from.broadcast(number(LAST))

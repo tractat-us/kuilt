@@ -103,6 +103,40 @@ class CompositeSequenceTest {
         assertEquals(listOf(1, 2), x.heard)
     }
 
+    /** A slow radio is 30 frames behind when Wi-Fi comes up. With a limit of 16 frames the 30 were lost. */
+    @Test
+    fun aFastPathThatJoinsASlowOneLosesNothing(): TestResult = test {
+        val rig = rig(start = listOf(A))
+        val x = rig.join(listOf(A, B))
+        val transit = CompletableDeferred<Unit>()
+        rig.ply(A).inTransit = transit
+        for (n in 1..30) rig.host.broadcast(frame(n))
+        rig.plies.value = listOf(A, B)
+        runCurrent()
+        for (n in 31..120) rig.host.broadcast(frame(n))
+        runCurrent()
+        transit.complete(Unit)
+        runCurrent()
+        assertEquals((1..120).toList(), x.heard)
+    }
+
+    /** What that costs: if the slow path never delivers, everything waits until its link ends. */
+    @Test
+    fun whatAStalledPathOwesHoldsBackTheRestUntilItsLinkEnds(): TestResult = test {
+        val rig = rig(start = listOf(A))
+        val x = rig.join(listOf(A, B))
+        rig.ply(A).inTransit = NEVER
+        rig.host.broadcast(frame(1))
+        rig.plies.value = listOf(A, B)
+        runCurrent()
+        for (n in 2..120) rig.host.broadcast(frame(n))
+        runCurrent()
+        val whileItStalls = x.heard.toList()
+        rig.plies.value = listOf(B)
+        runCurrent()
+        assertAll({ assertEquals(emptyList(), whileItStalls) }, { assertEquals((2..120).toList(), x.heard) })
+    }
+
     /**
      * The peer is on B, and has not said who it is there. Broadcasts used to go on B all the same, and a `sendTo` could
      * not, so 17 of them overtook it and it was lost.
