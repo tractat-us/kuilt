@@ -194,12 +194,19 @@ internal class LinkSeam(
         enqueue(payload)
     }
 
-    // `outbox.send()` stays outside any guard (it suspends), so a concurrent teardown can close
-    // the channel between the pre-check and the send. Convert that into the same clean closed-seam
-    // error the pre-check produces; never leak a raw ClosedSendChannelException.
+    // Outside any guard, since it suspends. So a teardown can close the channel between the pre-check and the send, or
+    // while the send waits for room. Either way the caller gets the same closed-seam error as from the pre-check. The
+    // second needs `torn`: `Channel.close` wakes no waiting sender (#3101).
     private suspend fun enqueue(payload: ByteArray) {
-        runCatchingCancellable { outbox.send(Outbound.Frame(payload)) }
-            .onFailure { if (it is ClosedSendChannelException) throw IllegalStateException(closedMessage) else throw it }
+        val queued = try {
+            select {
+                outbox.onSend(Outbound.Frame(payload)) { true }
+                torn.onAwait { false }
+            }
+        } catch (_: ClosedSendChannelException) {
+            false
+        }
+        check(queued) { closedMessage }
     }
 
     /**
@@ -249,9 +256,8 @@ internal class LinkSeam(
      *
      * **Both selects watch [torn], so that a tear ends the wait.** The first cannot wait on the channel
      * alone. `Channel.close` wakes no suspended sender, so a marker parked behind a full outbox would stay
-     * parked on a torn seam, with the writer that would have made room already gone. Sends parked ahead
-     * of it stay parked (a defect of their own, tracked separately); this one does not join them. The
-     * second covers a writer stuck in [Connection.send] that a close has not yet unstuck.
+     * parked on a torn seam, with the writer that would have made room already gone. [enqueue] watches it for
+     * the same reason. The second covers a writer stuck in [Connection.send] that a close has not yet unstuck.
      */
     private suspend fun outboxDrained(): Boolean {
         val reached = CompletableDeferred<Unit>()

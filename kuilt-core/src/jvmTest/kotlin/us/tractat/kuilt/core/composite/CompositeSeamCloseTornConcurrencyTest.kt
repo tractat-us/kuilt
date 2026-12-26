@@ -270,7 +270,7 @@ class CompositeSeamCloseTornConcurrencyTest {
                 "peers matches what the fold would publish — publishing is NOT the fault. If peers is " +
                     "nonetheless short of what the stage expected, the fold's INPUTS are: a ply mirror " +
                     "that never advanced (PlyHandle.transportPeers), a missing (plyId, transportId) idMap " +
-                    "entry (both announce sends are best-effort and swallowed), or a ply absent from " +
+                    "entry (a link is listed once its far end has said our name back), or a ply absent from " +
                     "livePlies — compare wouldPublish against the plies' live mesh membership above"
         }
         return "idMap=$entries livePlies=${strand.livePlies.map { it.value }} " +

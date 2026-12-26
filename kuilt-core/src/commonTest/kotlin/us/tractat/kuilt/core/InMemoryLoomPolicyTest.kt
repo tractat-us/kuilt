@@ -33,4 +33,20 @@ class InMemoryLoomPolicyTest {
         assertTrue(sentBoth, "second broadcast completes once the receiver drains")
         job.cancel()
     }
+
+    /** The one who leaves never read, so nobody will make room (#3101). */
+    @Test
+    fun aBroadcastThatWaitsForSomebodyIsLetGoWhenTheyLeave() = runTest {
+        val loom = InMemoryLoom()
+        val a = loom.host(Pattern("a"))
+        val b = loom.join(InMemoryTag("a"))
+        val sending = launch { repeat(DeliveryPolicy.DEFAULT_CAPACITY + 1) { a.broadcast(byteArrayOf(1)) } }
+        runCurrent()
+        val waited = sending.isActive
+        b.close()
+        runCurrent()
+        val stillWaits = sending.isActive
+        sending.cancel()
+        assertEquals(true to false, waited to stillWaits)
+    }
 }
