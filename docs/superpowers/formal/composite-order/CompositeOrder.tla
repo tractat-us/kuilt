@@ -469,6 +469,8 @@ LinksComeUp == AtRest => \A p \in Plies : net.aUp[p] => a.usable[p]
 (* A send reaches the run of B that is alive, if A has a link to it. *)
 LiveRunAddressed == "passedOver" \notin ghost.bad
 Safe == Once /\ InOrder /\ NothingDropped /\ NothingStuck /\ NoWaitForTheSlow /\ LinksComeUp /\ LiveRunAddressed
+(* All of it but the two that a second loss breaks. *)
+SafeButForLoss == Once /\ InOrder /\ NoWaitForTheSlow /\ LinksComeUp /\ LiveRunAddressed
 
 (* As NothingStuck and LinksComeUp, with a link replaced unseen and nothing sent since. *)
 NothingStuckEver == Quiet => \A r \in Runs : b.held[r] = {}

@@ -152,10 +152,12 @@ Two more cases make later frames wait, until the next frame or `Hello` from that
 - **A peer that left a ply, came back and left again before the composite heard of any of it.** What it sent in between is lost,
   like the last frames of a peer that leaves. If it has restarted since, under other transport ids, no next frame comes from
   that run. What waits is then heard when the run's last link ends, so it can come after frames of the new run. Nothing of
-  the new run waits for it: each run has a count of its own. The model has no scope for this case yet (#4545).
+  the new run waits for it: each run has a count of its own. The model shows it, in `twoLosses` and `lossARestart` (#4545).
 
-**One thing can be heard twice.** It takes a device that restarted, and a ply that delivers an old link's `Hello` after the new
-link's. Each call is then heard on both paths until the sender has read the next `Hello` (#4544). No fabric is known to do that.
+**A call can also be heard twice, out of order, or held back until the next frame** (#4544). It takes a device that restarts, and a ply
+that then delivers a frame from the old link. After a late `Hello` the link counts as the dead life's, until the sender has read the
+next `Hello`, and each call is heard on both paths. After a late `Data` the old number is taken for one of the new life's. No fabric
+is known to do that. What to do about it is under *Open*.
 
 ### Old and new builds
 
@@ -235,10 +237,11 @@ it. It is the first two rows that need the two kinds ordered together. **So the 
 ## What was checked
 
 [A TLA+ model](../superpowers/formal/composite-order/README.md) tries every order of two or three sends over two plies, with
-links lost and redialled, frames withdrawn, either device restarted, and either end late to see any of it. It has 19 scopes, up to
-4,074,653 states, and the design holds in each. Each rule above has a variant without it that fails in at least one.
+links lost and redialled, frames withdrawn, either device restarted, and either end late to see any of it. The design holds in
+20 scopes, up to 4,074,653 states. In two more, with a second lost link or a lost link and a restart of the sender, it loses frames
+or holds them back, as *What it still loses* says (#4545). Each rule above has a variant without it that fails in at least one scope.
 
-The model leaves out the limits, a hostile sender, and two lost links in one run (#4545). `PlyLinkTableScheduleTest` drives the real tables through the same
+The model leaves out the limits, a hostile sender, and more than two lost links in one run. `PlyLinkTableScheduleTest` drives the real tables through the same
 moves at random, and checks the same properties.
 
 ## Settled — don't reopen
@@ -279,3 +282,7 @@ Settled 2026-12-25, on #4518. @keddie ruled the first four. The rest were decide
 
 - **Is 16 the right limit for held frames?** It loses frames when a fast path joins a slow one, as *What it still loses* says. A limit
   in bytes, as large as a link's queue, would lose them only when a sender is that far ahead (#4518).
+- **What to do about an old link's frame that comes after a restart (#4544)?** Proposed and not chosen: `Start` and `Data` name the
+  link they were sent on, and any other link's are ignored. That is a wire change, of 8 bytes on each frame. In the model no call is
+  then heard twice, out of order or held back. A new challenge in the handshake helps only against a late `Hello`. Refusing a run that a
+  link has seen replaced is worse than the fault, since it can shut out the living one.

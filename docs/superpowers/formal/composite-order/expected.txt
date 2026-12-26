@@ -19,6 +19,16 @@ design othersBRestart Safe holds
 design restartsForgets Safe holds
 design lostHello Safe holds
 design wide Safe holds
+design lossBRestart Safe holds
+# Where the design fails, as composite-order.md admits: a peer leaves a ply, comes back and leaves again, or restarts, unheard of (#4545).
+design twoLosses Safe VIOLATED
+design twoLosses NothingDropped VIOLATED
+design twoLosses NothingStuck VIOLATED
+design twoLosses SafeButForLoss holds
+design lossARestart Safe VIOLATED
+design lossARestart NothingDropped VIOLATED
+design lossARestart NothingStuck VIOLATED
+design lossARestart SafeButForLoss holds
 # The design with one rule taken out.
 noEcho redial NothingDropped VIOLATED
 nameIsPly redial NothingStuck VIOLATED

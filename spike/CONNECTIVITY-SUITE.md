@@ -647,6 +647,13 @@ that device — keep at least one on USB if you want live console (see `PAINPOIN
 Mode, and the phone doing the flipping goes dark on a network-attached console for the whole outage. Put
 the offline phone on USB, or just read the report off the phone.
 
+### Two runs that need no hands
+
+- `storm-cost` as the launch argument times what a host signs when its link drops and comes back. One phone.
+- `spike/stalled-reader.sh` stops one of two phones in the middle of a broadcast, with the Mac as a third peer. Its header
+  says how to call it. Keep both phones unlocked with the app in front: a run whose sender stops logging after
+  `sent 0` shows nothing, because that phone was itself stopped.
+
 ## What's real vs. control
 
 - **Scenarios 2–7 drive the shipping API** — `appleNwLoom`, `SeamRoomFactory.electLobby`,

@@ -95,6 +95,9 @@ case $2 in
     othersBRestart) downs=0 bRuns=2 cancels=0 others=1 ;;
     restartsForgets) downs=0 bRuns=2 cancels=0 others=1 forgets=1 ;;
     lostHello) downs=0 ups=2 cancels=0 asks=2 losses=1 ;;
+    twoLosses) downs=2 cancels=0 ;;
+    lossARestart) aRuns=2 cancels=0 ;;
+    lossBRestart) bRuns=2 cancels=0 ;;
     wide) calls=3 cancels=2 ;;
     *) echo "scope: $2" >&2; exit 2 ;;
 esac

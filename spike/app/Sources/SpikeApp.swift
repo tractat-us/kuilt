@@ -47,6 +47,8 @@ final class Model: ObservableObject {
     private let suite = ConnectivitySuite()
     private let otelProbe = OtelStallProbe()
     private let presenceProbe = PresenceCostProbe()
+    private let stormProbe = StormCostProbe()
+    private let stalledProbe = StalledPeerProbe()
 
     /// #1860 measurement. Unlike the connectivity scenarios this needs no second phone and no
     /// human — it times `Rga.insertAfter` against the whole exporter write turn and prints the
@@ -85,6 +87,35 @@ final class Model: ObservableObject {
                 if line.hasPrefix("===PROBE-END===") { self.running = false }
             }
         })
+    }
+
+    /// #4530 measurement: what a host signs when its own link drops and comes back. One phone, no partner.
+    func startStormCost() {
+        guard !running else { return }
+        begin("storm-cost")
+        stormProbe.start(onLine: sink)
+    }
+
+    /// #4368 measurement: `stall-send` broadcasts, `stall-read` is stopped from outside by `stalled-reader.sh`.
+    func startStalled(role: String, frame: Int32, gap: Int32, seconds: Int32) {
+        guard !running else { return }
+        begin("stall-" + role)
+        stalledProbe.start(role: role, frameBytes: frame, gapMs: gap, seconds: seconds, onLine: sink)
+    }
+
+    private func begin(_ role: String) {
+        self.role = role
+        self.running = true
+        self.log = "starting \(role)…"
+    }
+
+    private func sink(_ line: String) {
+        print("[probe] " + line)
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.log = line + "\n" + String(self.log.prefix(4_000))
+            if line.hasPrefix("===PROBE-END===") { self.running = false }
+        }
     }
 
     func startOtelProbe(recover: Bool = false) {
@@ -271,7 +302,18 @@ struct ContentView: View {
             // per element, but the recover launch passes both-looking args nowhere near each
             // other only by convention, and ordering the specific case first is the same
             // discipline the `-s4`/`-s6` variants above already needed.
-            if args.contains("presence-cost") { model.startPresenceCost() }
+            // Numbers for the stalled-reader roles, e.g. `stall-send frame=65536 gap=100 seconds=120`.
+            func number(_ name: String, _ standard: Int32) -> Int32 {
+                args.first { $0.hasPrefix(name + "=") }.flatMap { Int32($0.dropFirst(name.count + 1)) } ?? standard
+            }
+            if let stall = args.first(where: { $0 == "stall-send" || $0 == "stall-read" }) {
+                model.startStalled(
+                    role: String(stall.dropFirst("stall-".count)),
+                    frame: number("frame", stall == "stall-send" ? 65_536 : 0), gap: number("gap", 100), seconds: number("seconds", 120)
+                )
+            }
+            else if args.contains("storm-cost") { model.startStormCost() }
+            else if args.contains("presence-cost") { model.startPresenceCost() }
             else if args.contains("otel-residual") { model.startOtelResidual() }
             else if args.contains("otel-probe-recover") { model.startOtelProbe(recover: true) }
             else if args.contains("otel-probe") { model.startOtelProbe() }
