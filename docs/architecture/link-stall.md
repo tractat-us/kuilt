@@ -7,7 +7,7 @@ a link tells the two apart (#4546).
 
 > **Status: accepted 2026-12-26, not built.** Only what *Current design* describes is in the code. The
 > accepted design is under *Future*, and what was ruled is under *Settled*. It is built after #4372
-> ([`nw-rejoin.md`](nw-rejoin.md)).
+> (`nw-rejoin.md`, in #4549).
 
 ## What a person sees today
 
@@ -216,7 +216,7 @@ a peer id, so `ProtocolVersion` goes up by one with this change, and a session b
 refused there.
 
 **It is a change of its own, after #4372** and with its own `ProtocolVersion` step, 23. The hello's fields
-are laid out in [`nw-rejoin.md`](nw-rejoin.md). #4481 is put off. If it ever numbers every data frame,
+are laid out in `nw-rejoin.md` (#4549). #4481 is put off. If it ever numbers every data frame,
 the report should name the highest number taken in place of a count for the link. A sender then knows which frames a dead link never delivered, at most one window
 of them, and can send them again on the next link. That is the frame that `nw-send.md` says can go
 missing while its peer stays in `peers`.
