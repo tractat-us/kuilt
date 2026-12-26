@@ -28,15 +28,26 @@ if [ "${1:-}" = "--matrix" ]; then
 fi
 
 [ $# -eq 3 ] || { echo "usage: run-tlc.sh <rule> <scope> <property> | --matrix" >&2; exit 2; }
+pieces='"none"' afterbye=FALSE handclock=FALSE openrule='"handshake"' closeonbye=FALSE
 case $1 in
     today|report|inline|standstill|window|windowWaits|windowCredit|windowAnyData) rule=$1 slices=TRUE ;;
     # The rule, with its clock read off the wall.
     reportWall) rule=report slices=FALSE ;;
     standstillWall) rule=standstill slices=FALSE ;;
     windowWall) rule=window slices=FALSE ;;
+    # windowCredit, with frames cut into pieces, reports after a goodbye, and a clock on what is refused.
+    pieces) rule=windowCredit slices=TRUE pieces='"join"' afterbye=TRUE handclock=TRUE ;;
+    # The same, less one part.
+    piecesAtInbox) rule=windowCredit slices=TRUE pieces='"inbox"' afterbye=TRUE handclock=TRUE ;;
+    piecesByeEnds) rule=windowCredit slices=TRUE pieces='"join"' afterbye=FALSE handclock=TRUE ;;
+    piecesNoHandClock) rule=windowCredit slices=TRUE pieces='"join"' afterbye=TRUE handclock=FALSE ;;
+    piecesCloseOnBye) rule=windowCredit slices=TRUE pieces='"join"' afterbye=TRUE handclock=TRUE closeonbye=TRUE ;;
+    # pieces, with a peer that is listed at its hello, before it has said that its end is open.
+    piecesOpenWaits) rule=windowCredit slices=TRUE pieces='"join"' afterbye=TRUE handclock=TRUE openrule='"waits"' ;;
+    piecesOpenClock) rule=windowCredit slices=TRUE pieces='"join"' afterbye=TRUE handclock=TRUE openrule='"clock"' ;;
     *) echo "rule: $1" >&2; exit 2 ;;
 esac
-step=3 a=6 b=0 far='{}' sleep=FALSE net=0 window=2 cap=3 bound=5
+step=3 a=6 b=0 far='{}' sleep=FALSE net=0 window=2 cap=3 bound=5 sizea=1 sizeb=1 retire=FALSE late=FALSE
 case $2 in
     oneWay) ;;                                # a sends, b only reads
     fineSteps) step=1 ;;                      # the same, and room is reported one frame at a time
@@ -52,6 +63,23 @@ case $2 in
     slowBothWays) a=4 b=4 net=1 bound=8 cap=6 step=1 window=4 ;;
     slowStops) a=2 b=5 net=1 bound=8 cap=6 step=1 window=4 far='{"stopped"}' ;;
     slowDeaf) a=3 b=6 net=1 bound=8 cap=6 step=1 window=4 far='{"deaf"}' ;;
+    # Large frames on the same network. A whole frame of 6 units has 2 ticks more for each unit over one.
+    bigFrame) a=2 b=0 sizea=6 net=1 bound=8 cap=6 step=1 window=4 ;;        # a sends two, b only reads
+    bigBothWays) a=1 b=3 sizea=6 net=1 bound=8 cap=6 step=1 window=4 ;;     # and b sends small ones
+    bigBoth) a=1 b=1 sizea=6 sizeb=6 net=1 bound=8 cap=6 step=1 window=4 ;; # each sends one large frame
+    bigStops) a=2 b=0 sizea=6 net=1 bound=8 cap=6 step=1 window=4 far='{"stopped"}' ;;
+    bigDeaf) a=2 b=2 sizea=3 sizeb=3 net=1 bound=8 cap=6 step=1 window=4 far='{"deaf"}' ;;
+    # A network three times slower, where one frame of 12 units outlasts what a whole frame is allowed.
+    bigSlow) a=1 b=0 sizea=12 net=3 bound=12 cap=6 step=1 window=4 ;;
+    # a says goodbye at some moment, while b still reads what a sent.
+    # a retires the link at some moment, while b still has frames for it. b answers when it has sent one more.
+    goodbye) a=3 b=4 retire=TRUE ;;
+    bigGoodbye) a=1 b=1 sizea=2 sizeb=6 retire=TRUE net=1 bound=8 cap=6 step=1 window=4 ;;
+    # b sends and then freezes, so a's reports and its goodbye fill the transport. a sends no data.
+    refused) a=0 b=6 retire=TRUE far='{"stopped"}' ;;
+    # b says that its end is open when it likes. In openNever it may also freeze, before or after.
+    openLate) a=3 b=2 late=TRUE ;;
+    openNever) a=3 b=2 late=TRUE far='{"stopped"}' ;;
     *) echo "scope: $2" >&2; exit 2 ;;
 esac
 # TLC looks for a config beside its spec, and unpacks its modules into java.io.tmpdir. Runs are
@@ -74,6 +102,16 @@ CONSTANTS
     FarModes = $far
     MaySleep = $sleep
     Slices = $slices
+    SizeA = $sizea
+    SizeB = $sizeb
+    Pieces = $pieces
+    Allow = 2
+    MayRetire = $retire
+    AfterBye = $afterbye
+    HandClock = $handclock
+    LateOpen = $late
+    OpenRule = $openrule
+    CloseOnBye = $closeonbye
 INVARIANT $3
 CHECK_DEADLOCK FALSE
 CFG
