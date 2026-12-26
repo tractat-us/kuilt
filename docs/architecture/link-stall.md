@@ -103,6 +103,44 @@ With pieces, a report comes back for each one, and each piece that arrives buys 
 is then judged like any other traffic: 64 KiB in each bound. The allowance goes, and so does "a frame that
 fits no window goes alone" (`pieces bigFrame`, `bigBoth`, `bigBothWays`, `bigSlow`, `bigStops`).
 
+**Where a frame shows before it is whole, today.** The fault above needs a frame that shows nothing
+until its last byte is in. That is true of some fabrics and not of others.
+
+| Fabric | Can the receiver see part of a frame? | Can a report pass a frame that is under way? |
+|---|---|---|
+| anything on `Connection`: a mesh, `LinkSeam` | No. `incoming` gives whole frames. Under TCP, `framed()` in `:kuilt-stream` waits for the whole body before it emits. Under WebSocket, Ktor gives whole messages. | No |
+| `:kuilt-nw` | Yes. The transport hands `NwFramer` raw bytes as they come, and the seam already notes that a frame has begun (`Heard.midFrame`). | No. A frame is written 64 KiB at a time, but nothing on the wire marks those writes, so nothing can go between them. |
+| `:kuilt-nearby` | Its own pieces, see below | Not paced in this build |
+
+So on `:kuilt-nw` a receiver could count arriving bytes with no change to the wire, and on `Connection` it
+cannot without a new member that WebSocket could not supply. On neither can a report pass. And a report
+must: arriving data buys a window's worth of time and no more, so an end that is 16 s into its own large
+frame has to get its report out. That needs a boundary on the wire, on every fabric. On `:kuilt-nw` the
+64 KiB write that exists becomes the piece.
+
+**Why a code and not a header.** `:kuilt-nearby` already cuts messages up. Its `ChunkCodec` gives each
+piece a message id, an index and a count, 8 bytes, because Nearby has no single writer and two messages'
+pieces can mix. That header is also where #1819 came from: the count in the first piece sized an array,
+a later piece named a different count, and 16 bytes from a peer left the seam deaf for good. It now needs
+a cap on unfinished messages and a list of dropped ids.
+
+A paced link has one writer and keeps order. So a piece needs no id, no index and no count, only "more
+follows" or "this ends it". The receiver holds one frame being rebuilt, and nothing in a piece says how
+large that frame will be. There is no field for a peer to lie in. The limits that remain are checked as
+each piece is joined:
+
+- the frame so far, with this piece, is within `maxFrameBytes`, or the link ends;
+- a piece is at most 64 KiB, and one with more to follow is not empty, or the link ends;
+- a bad piece ends the link with a reason. It never throws into the reading loop, which is how #1819
+  made a seam deaf.
+
+**One shared type does the joining:** a small one in `:kuilt-core` beside `LinkPace`, with no IO, used by
+`PacedConnection` and by `NwSeam`. A sender cuts to 64 KiB, or to what the link below carries if that is
+less. Nearby keeps `ChunkCodec` and its wire for now. If it moves onto `Connection` (#4526) it gets these
+pieces with the rest, at the 32 KiB that Nearby carries, and `ChunkCodec` can go. Lifting `ChunkCodec`
+itself into `:kuilt-core` was rejected: it solves mixing, which a paced link does not have, at the price
+of the header.
+
 **Where a piece is counted** (revised).
 
 | Piece | Counted when |
@@ -280,7 +318,7 @@ has read the far end's. This settles three things at once.
   that reads every link, and a goodbye that it never takes keeps a drain for ever. So the same clock runs
   while any hand-over is out. It is one clock and one rule. It is safe now because of the window: a
   sender never has more than a window on its way, so a hand-over that the transport has not taken in
-  10 s is no longer a slow reader (`pieces refused`, and the rows without it).
+  10 s is no longer a slow reader (`pieces refused`; every other `pieces` row has this clock on).
 - **A goodbye means "no more data from this end", and reports follow it.** Today a link's writer ends
   with its goodbye. But the far end may be part-way through a frame, and it needs reports to finish.
   Without them it waits for a window that never opens, and lets a healthy link go
@@ -329,7 +367,9 @@ slow app stands for an inbox that is full and an app that frees one place at a t
 | `More` | `0x14`, then up to 64 KiB of payload | a piece with more of the same frame to follow (revised) |
 
 The pieces of one frame follow each other on a link, with nothing between them but reports.
-`Connection.maxFrameBytes` does not change for a caller: a frame is rebuilt before anybody sees it.
+`Connection.maxFrameBytes` does not change for a caller: a frame is rebuilt before anybody sees it. On
+`:kuilt-nw`, a retired link's far end is "part-way through a frame" (`awaitDrainBound`) when a `More` has
+come and its `Data` has not.
 
 **A mesh has kuilt at both ends, and moves with `ProtocolVersion`.** Old and new builds do not mix. The
 mesh's hello carries `MESH_WIRE_VERSION`, which goes from 1 to 2. So each refuses the other at the hello,
@@ -507,5 +547,7 @@ rest.
 **Still open from before.**
 
 - **WebRTC and Nearby:** take `LinkPace` as they are, or move onto `Connection` first (#4526)?
+- **Counting bytes as they arrive on `:kuilt-nw`.** It can, since it sees them. With pieces it has no
+  need to. It would make the time that arriving data buys a little finer there.
 - **The size of a piece.** 64 KiB keeps today's stated floor of 6.5 KB a second. A smaller piece would
   keep a slower network, at one byte for each piece. Nothing asks for it yet.
