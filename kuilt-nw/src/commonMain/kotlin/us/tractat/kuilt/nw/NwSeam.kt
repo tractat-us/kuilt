@@ -136,8 +136,9 @@ private val seamMonotonicMillis: () -> Long = kotlin.time.TimeSource.Monotonic.m
  * that does not read holds up nobody's queue but its own.
  *
  *  - **A link that takes nothing for [stallBound] is let go** ([letGoStalled]): disconnected, then evicted. What is
- *    timed is one hand-over, never the depth of the queue, so a slow link that moves is kept. The clock stands still
- *    while the path is out ([unlessStalled]).
+ *    timed is one hand-over, never the depth of the queue. That is what our transport takes, not what the peer reads,
+ *    so a peer that reads slowly but steadily can be let go too (#4546). The clock stands still while the path is
+ *    out ([unlessStalled]).
  *  - **Its peer is then refused for a while** ([recordStallLocked]), or it would be back within a redial, to stall again.
  *  - **When the dedup replaces a link, its queue goes to the front of the winner's** ([NwOutbox.moveTo]). Only the
  *    frame its writer has started on stays, and the winner writes nothing until that is out or the link is gone.
@@ -3108,8 +3109,7 @@ internal class NwSeam(
 
         /**
          * Default time a link may take none of what it is offered before its peer counts as stalled (#4368). A
-         * starting value to tune, not a derived one. With [MAX_WRITE_BYTES] it makes about 6.5 KB/s the slowest
-         * link that is kept.
+         * starting value to tune, not a derived one. No reading speed is known to be enough to be kept (#4546).
          */
         val DEFAULT_STALL_BOUND: Duration = 10.seconds
 

@@ -228,8 +228,8 @@ public abstract class MeshConformanceSuite {
     // |---|----------|------|---------------|--------------------|
     // | 1 | `MeshSeam.broadcast` sends every frame twice per link | real (fabric) | **RED — `MeshConformanceTest`, 1 of 6** | **green — all 5 mesh obligations**; 2 of 637 elsewhere in `:kuilt-conformance`, both `SeamConformanceSuite.incomingPreservesSendOrderToSingleCollector` |
     // | 2 | `NwSeam.broadcast` sends every frame twice per link | real (fabric) | **RED — `NwMeshConformanceTest`, 1 of 6** | green — all 5 mesh obligations (6 of 186 elsewhere in `:kuilt-nw`) |
-    // | 3 | `InMemoryLoom.dispatch` delivers every frame twice | real (reference) | RED — in-memory mesh; **green — composite mesh (correct: `PlyInboundGate` absorbs it)** | RED — 6, blast radius |
-    // | 3b | row 3 **plus** `PlyInboundGate` stops dropping duplicates | real (fabric) | RED — composite mesh too | RED — 8, blast radius |
+    // | 3 | `InMemoryLoom.dispatch` delivers every frame twice | real (reference) | RED — in-memory mesh; **green — composite mesh (correct: `PlyLinkTable` absorbs it)** | RED — 6, blast radius |
+    // | 3b | row 3 **plus** `PlyLinkTable` stops dropping duplicates | real (fabric) | RED — composite mesh too | RED — 8, blast radius |
     // | 4 | `NwSeam.resolveIdentity` does no dedup — BOTH links survive, neither is disconnected | real (fabric) | **green** | **green — all 186** |
     // | 5 | duplication starts at the 2nd frame; `PAYLOADS` = 3 | rig | RED | green |
     // | 6 | same defect as row 5; `PAYLOADS` = **1** | rig | **green** | green |

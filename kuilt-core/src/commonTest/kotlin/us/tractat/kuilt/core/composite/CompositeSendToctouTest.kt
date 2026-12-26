@@ -77,10 +77,8 @@ class CompositeSendToctouTest {
             dispatcher = UnconfinedTestDispatcher(testScheduler),
         )
         val host = loom.host(Pattern("host"))
-        // Announce AFTER weave() returns, so each ply is already registered in the composite's
-        // live map when its mapping lands (a real fabric delivers Announce asynchronously).
-        preferred.seam.announce()
-        backup.seam.announce()
+        preferred.seam.greetBack()
+        backup.seam.greetBack()
         host.peers.first { target in it } // both plies now map `target`
 
         // The first ply tears on send. The backup ply still carries the frame, and the caller hears of no failure (#542).
@@ -106,7 +104,7 @@ class CompositeSendToctouTest {
         val host = CompositeLoom(listOf(PlyId("only") to loom), dispatcher = UnconfinedTestDispatcher(testScheduler)).host(Pattern("host"))
         for (link in listOf(old, new)) {
             ply.addPeer(link)
-            ply.deliver(link, PlyFrame.encode(PlyFrame.Announce(target)))
+            ply.greet(link, target)
         }
         host.peers.first { target in it }
         host.sendTo(target, byteArrayOf(1))
@@ -124,7 +122,7 @@ class CompositeSendToctouTest {
             dispatcher = UnconfinedTestDispatcher(testScheduler),
         )
         val host = loom.host(Pattern("host"))
-        only.seam.announce()
+        only.seam.greetBack()
         host.peers.first { target in it } // the ply maps `target`, but not `stranger`
 
         // No ply maps `stranger`, so resolution finds no candidate — the contract is to throw.
@@ -158,15 +156,13 @@ class CompositeSendToctouTest {
 
     /**
      * A [Seam] that reports [SeamState.Woven] and lists [transportPeer] among its `peers`. Calling
-     * [announce] emits a [PlyFrame.Announce] mapping `transportPeer → advertises` so the composite's
-     * idMap resolves [advertises] to this ply; the test calls it after `weave()` returns so the ply is
-     * already registered in the composite's live map (mirroring async Announce delivery). When
-     * [failOnSend] it throws on `sendTo` (the `Torn`-send contract); otherwise it records [label] for a data frame.
+     * [greetBack] answers the composite's hello, so that it finds [advertises] at [transportPeer]. When [failOnSend] it
+     * throws for a data frame, and otherwise it records [label] for one.
      */
     private class ReachablePlySeam(
         private val label: String,
         private val transportPeer: PeerId,
-        advertises: PeerId,
+        private val advertises: PeerId,
         private val failOnSend: Boolean,
         private val recorder: SendRecorder,
     ) : Seam {
@@ -177,19 +173,24 @@ class CompositeSendToctouTest {
             MutableStateFlow<SeamState>(SeamState.Woven).asStateFlow()
         private val inbound = MutableSharedFlow<Swatch>(extraBufferCapacity = 4)
         override val incoming: Flow<Swatch> = inbound
-        private val announceFrame =
-            Swatch(payload = PlyFrame.encode(PlyFrame.Announce(advertises)), sender = transportPeer)
+        private var heard: PlyFrame.Hello? = null
 
-        /** Deliver the Announce frame to the composite. */
-        fun announce() {
-            check(inbound.tryEmit(announceFrame)) { "announce buffer full" }
+        fun greetBack() {
+            val hello = PlyFrame.Hello(advertises, run = 1, name = 1, echo = checkNotNull(heard) { "no hello yet" }.name)
+            check(inbound.tryEmit(Swatch(PlyFrame.encode(hello), transportPeer))) { "buffer full" }
         }
 
         override suspend fun broadcast(payload: ByteArray) = Unit
 
         override suspend fun sendTo(peer: PeerId, payload: ByteArray) {
-            if (failOnSend) throw IllegalStateException("Seam for $selfId is closed")
-            if (PlyFrame.decode(payload) is PlyFrame.Data) recorder.successes += label
+            when (val frame = PlyFrame.decode(payload)) {
+                is PlyFrame.Hello -> heard = frame
+                is PlyFrame.Start -> Unit
+                is PlyFrame.Data -> {
+                    check(!failOnSend) { "Seam for $selfId is closed" }
+                    recorder.successes += label
+                }
+            }
         }
 
         override suspend fun close(reason: CloseReason) = Unit

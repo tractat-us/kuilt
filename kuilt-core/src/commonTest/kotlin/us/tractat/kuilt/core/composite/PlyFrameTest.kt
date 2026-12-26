@@ -5,188 +5,76 @@ import us.tractat.kuilt.test.assertAll
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
-import kotlin.test.assertIs
-import kotlin.test.assertTrue
 
 class PlyFrameTest {
     @Test
-    fun announceRoundTrips() {
-        val bytes = PlyFrame.encode(PlyFrame.Announce(PeerId("composite-7")))
-        val decoded = PlyFrame.decode(bytes)
-        assertIs<PlyFrame.Announce>(decoded)
-        assertEquals(PeerId("composite-7"), decoded.compositeId)
+    fun helloRoundTrips() {
+        val hello = PlyFrame.Hello(PeerId("composite-7"), run = -5, name = Long.MIN_VALUE, echo = 9)
+        assertEquals(hello, PlyFrame.decode(PlyFrame.encode(hello)))
     }
 
     @Test
-    fun dataRoundTripsPreservingPayload() {
-        val payload = byteArrayOf(1, 2, 3, 4)
-        val bytes = PlyFrame.encode(PlyFrame.Data(PeerId("c"), originSeq = 42L, payload = payload))
-        val decoded = PlyFrame.decode(bytes)
-        assertIs<PlyFrame.Data>(decoded)
-        assertEquals(PeerId("c"), decoded.originId)
-        assertEquals(42L, decoded.originSeq)
-        assertTrue(payload.contentEquals(decoded.payload))
+    fun aHelloIsRejectedIfItNamesNoLinkOrItsIdIsTooLong() {
+        val longest = PlyFrame.Hello(PeerId("x".repeat(PlyFrame.MAX_ID_BYTES)), 1, 1, PlyFrame.NO_NAME)
+        assertAll(
+            { assertEquals(longest, PlyFrame.decode(PlyFrame.encode(longest))) },
+            { assertFailsWith<IllegalArgumentException> { PlyFrame.decode(PlyFrame.encode(longest) + 0) } },
+            { assertFailsWith<IllegalArgumentException> { PlyFrame.decode(PlyFrame.encode(longest.copy(name = PlyFrame.NO_NAME))) } },
+        )
+    }
+
+    @Test
+    fun startAndDataRoundTrip() {
+        val start = PlyFrame.Start(from = Long.MAX_VALUE - 1, first = 0x0102030405060708L, to = -1)
+        val data = PlyFrame.decode(PlyFrame.encode(PlyFrame.Data(0x0102030405060708L, 0x1112131415161718L, byteArrayOf(1, 2, 3)))) as PlyFrame.Data
+        assertAll(
+            { assertEquals(start, PlyFrame.decode(PlyFrame.encode(start))) },
+            { assertEquals(0x0102030405060708L, data.number) },
+            { assertEquals(0x1112131415161718L, data.to) },
+            { assertEquals(listOf<Byte>(1, 2, 3), data.payload.toList()) },
+        )
     }
 
     @Test
     fun emptyPayloadRoundTrips() {
-        val bytes = PlyFrame.encode(PlyFrame.Data(PeerId("c"), 0L, ByteArray(0)))
-        val decoded = PlyFrame.decode(bytes)
-        assertIs<PlyFrame.Data>(decoded)
-        assertEquals(0, decoded.payload.size)
+        val bytes = PlyFrame.encode(PlyFrame.Data(1, 1, ByteArray(0)))
+        assertAll(
+            { assertEquals(0, (PlyFrame.decode(bytes) as PlyFrame.Data).payload.size) },
+            { assertEquals(PlyFrame.DATA_HEADER_BYTES, bytes.size) },
+        )
     }
 
     @Test
     fun unknownTagThrows() {
-        assertFailsWith<IllegalArgumentException> { PlyFrame.decode(byteArrayOf(99)) }
+        for (tag in listOf(0, 1, 2, 6, 99, -1)) {
+            assertFailsWith<IllegalArgumentException>("$tag") { PlyFrame.decode(ByteArray(64).also { it[0] = tag.toByte() }) }
+        }
     }
 
-    // --- originSeq edge values ---
+    // ── what any peer can send (#1788): an escape from the inbound pump once ended the process ──
 
     @Test
-    fun dataRoundTripsOriginSeqMaxValue() {
-        val frame = PlyFrame.Data(PeerId("p"), originSeq = Long.MAX_VALUE, payload = byteArrayOf())
-        val decoded = PlyFrame.decode(PlyFrame.encode(frame)) as PlyFrame.Data
-        assertEquals(Long.MAX_VALUE, decoded.originSeq)
+    fun aFrameCutShortBeforeItsPayloadIsRejected() {
+        for (whole in listOf(PlyFrame.Hello(PeerId(""), 1, 1, 1), PlyFrame.Start(1, 1, 1), PlyFrame.Data(1, 1, ByteArray(0))).map(PlyFrame::encode)) {
+            for (size in 0 until whole.size) assertFailsWith<IllegalArgumentException>("$size") { PlyFrame.decode(whole.copyOf(size)) }
+        }
     }
 
+    /** Counts begin at 1, and one more must always be a number too. */
     @Test
-    fun dataRoundTripsOriginSeqMinValue() {
-        val frame = PlyFrame.Data(PeerId("p"), originSeq = Long.MIN_VALUE, payload = byteArrayOf())
-        val decoded = PlyFrame.decode(PlyFrame.encode(frame)) as PlyFrame.Data
-        assertEquals(Long.MIN_VALUE, decoded.originSeq)
-    }
-
-    @Test
-    fun dataRoundTripsOriginSeqNegativeOne() {
-        val frame = PlyFrame.Data(PeerId("p"), originSeq = -1L, payload = byteArrayOf())
-        val decoded = PlyFrame.decode(PlyFrame.encode(frame)) as PlyFrame.Data
-        assertEquals(-1L, decoded.originSeq)
-    }
-
-    @Test
-    fun dataRoundTripsOriginSeqHighBytesSet() {
-        // 0x0102030405060708 — exercises all 8 bytes of big-endian encoding
-        val seq = 0x0102030405060708L
-        val frame = PlyFrame.Data(PeerId("p"), originSeq = seq, payload = byteArrayOf())
-        val decoded = PlyFrame.decode(PlyFrame.encode(frame)) as PlyFrame.Data
-        assertEquals(seq, decoded.originSeq)
-    }
-
-    // --- truncated input ---
-
-    @Test
-    fun truncatedDataFrameThrowsIllegalArgumentException() {
-        // Build a valid Data frame then truncate it so idLen > remaining bytes
-        val valid = PlyFrame.encode(PlyFrame.Data(PeerId("alice"), 1L, byteArrayOf(0, 0)))
-        // Lop off the last 4 bytes so the buffer is too short for the declared idLen
-        val truncated = valid.copyOf(valid.size - 4)
-        assertFailsWith<IllegalArgumentException> { PlyFrame.decode(truncated) }
-    }
-
-    @Test
-    fun truncatedAnnounceFrameThrowsIllegalArgumentException() {
-        val valid = PlyFrame.encode(PlyFrame.Announce(PeerId("bob")))
-        val truncated = valid.copyOf(valid.size - 2)
-        assertFailsWith<IllegalArgumentException> { PlyFrame.decode(truncated) }
-    }
-
-    // --- malformed input a PEER can send (#1788) ---
-    //
-    // These bytes are reachable from any peer in the session, so each of the three shapes below is a
-    // remote input and not a local programming error. All three defeated the old `require`s, and all
-    // three threw out of the composite's per-ply inbound pump — which on Kotlin/Native aborts the
-    // process (see `CompositeMalformedFrameProcessSurvivalTest`). They differed in HOW, which is worth
-    // recording because only two of them go red as *decoder* tests:
-    //  - short buffer: `readInt` index-faulted BEFORE the check meant to reject it →
-    //    `ArrayIndexOutOfBoundsException`, red below;
-    //  - overflowing length: `bytes.size >= 5 + len + 8` passed on the wrap, and the read then blew up →
-    //    `IndexOutOfBoundsException: startIndex: 5, endIndex: 2147483644, size: 37`, red below;
-    //  - negative length: `bytes.size >= 5 + len` also passed, but `decodeToString(5, 4)` then rejected
-    //    `startIndex > endIndex` with an `IllegalArgumentException` of its own — so the test below was
-    //    incidentally GREEN pre-fix. Note what that does and does not mean: the negative length was never
-    //    reachable as an *index fault*, but it was fully reachable as a **process abort**, because an
-    //    `IllegalArgumentException` escaping an unguarded pump aborts exactly as an AIOOBE does. So the
-    //    test below is a regression guard for a hole the `require` genuinely had — kept because nothing
-    //    but `decodeToString`'s internals was closing it — while the crash it led to is pinned by
-    //    `CompositeInboundPumpTest`, where this input does go red.
-
-    @Test
-    fun aTwoByteFrameIsRejectedRatherThanIndexFaulting() {
-        // THE crash frame: a valid tag and one byte, so `readInt(bytes, 1)` reads bytes[1..4] — three of
-        // which do not exist. The bounds check has to precede the read, not follow it.
-        val announceTag = PlyFrame.encode(PlyFrame.Announce(PeerId("a"))).copyOf(2)
-        val dataTag = PlyFrame.encode(PlyFrame.Data(PeerId("a"), 0L, byteArrayOf())).copyOf(2)
-        assertAll(
-            { assertFailsWith<IllegalArgumentException> { PlyFrame.decode(announceTag) } },
-            { assertFailsWith<IllegalArgumentException> { PlyFrame.decode(dataTag) } },
-        )
-    }
-
-    @Test
-    fun aFrameTruncatedInsideTheLengthPrefixIsRejected() {
-        val valid = PlyFrame.encode(PlyFrame.Data(PeerId("alice"), 1L, byteArrayOf(9)))
-        // Every buffer that stops short of the 5-byte header, including the tag-only case.
-        (1 until 5).forEach { size ->
-            assertFailsWith<IllegalArgumentException>("a $size-byte frame must be rejected, not index-fault") {
-                PlyFrame.decode(valid.copyOf(size))
-            }
+    fun aNumberThatNoFrameCanHaveIsRejected() {
+        for (n in listOf(0, -1, Long.MIN_VALUE, Long.MAX_VALUE)) {
+            assertAll(
+                { assertFailsWith<IllegalArgumentException>("$n") { PlyFrame.decode(PlyFrame.encode(PlyFrame.Data(n, 1, ByteArray(0)))) } },
+                { assertFailsWith<IllegalArgumentException>("$n") { PlyFrame.decode(PlyFrame.encode(PlyFrame.Start(n, 0, 1))) } },
+            )
         }
     }
 
     @Test
-    fun aNegativeDeclaredIdLengthIsRejected() {
-        // The 4-byte length is read as a SIGNED Int, so a peer only has to set its high bit. Then
-        // `bytes.size >= 5 + len` compares against something SMALLER than the header and passes.
-        assertAll(
-            { assertFailsWith<IllegalArgumentException> { PlyFrame.decode(frameWithDeclaredLength(ANNOUNCE_TAG, -1)) } },
-            { assertFailsWith<IllegalArgumentException> { PlyFrame.decode(frameWithDeclaredLength(DATA_TAG, -1)) } },
-            {
-                assertFailsWith<IllegalArgumentException> {
-                    PlyFrame.decode(frameWithDeclaredLength(DATA_TAG, Int.MIN_VALUE))
-                }
-            },
-        )
-    }
-
-    @Test
-    fun aDeclaredIdLengthThatOverflowsTheOffsetIsRejected() {
-        // `5 + Int.MAX_VALUE` wraps NEGATIVE, so an ADDITIVE bounds check passes for a length no buffer
-        // could ever satisfy. The check must subtract from the buffer size instead.
-        assertAll(
-            {
-                assertFailsWith<IllegalArgumentException> {
-                    PlyFrame.decode(frameWithDeclaredLength(ANNOUNCE_TAG, Int.MAX_VALUE))
-                }
-            },
-            {
-                assertFailsWith<IllegalArgumentException> {
-                    PlyFrame.decode(frameWithDeclaredLength(DATA_TAG, Int.MAX_VALUE))
-                }
-            },
-            // `5 + len + 8` overflows for this one while `5 + len` alone does not — the Data frame's
-            // 8-byte sequence widens the hole, so the trailing bytes must be part of the check.
-            {
-                assertFailsWith<IllegalArgumentException> {
-                    PlyFrame.decode(frameWithDeclaredLength(DATA_TAG, Int.MAX_VALUE - 8))
-                }
-            },
-        )
-    }
-
-    /** A syntactically well-formed header for [tag] declaring [declaredIdLength], and 32 bytes of body. */
-    private fun frameWithDeclaredLength(tag: Byte, declaredIdLength: Int): ByteArray =
-        ByteArray(5 + 32).also { frame ->
-            frame[0] = tag
-            frame[1] = (declaredIdLength ushr 24).toByte()
-            frame[2] = (declaredIdLength ushr 16).toByte()
-            frame[3] = (declaredIdLength ushr 8).toByte()
-            frame[4] = declaredIdLength.toByte()
+    fun aStartCannotGoOnFromBeforeItsCountBegan() {
+        for (first in listOf(-1L, 6L)) {
+            assertFailsWith<IllegalArgumentException>("$first") { PlyFrame.decode(PlyFrame.encode(PlyFrame.Start(5, first, 1))) }
         }
-
-    private companion object {
-        /** Read off the encoder rather than duplicated, so a tag renumbering cannot silently pass. */
-        val ANNOUNCE_TAG: Byte = PlyFrame.encode(PlyFrame.Announce(PeerId("t")))[0]
-        val DATA_TAG: Byte = PlyFrame.encode(PlyFrame.Data(PeerId("t"), 0L, byteArrayOf()))[0]
     }
 }

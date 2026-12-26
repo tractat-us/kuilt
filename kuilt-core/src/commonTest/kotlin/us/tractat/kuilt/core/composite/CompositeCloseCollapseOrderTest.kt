@@ -30,7 +30,7 @@ import kotlin.test.assertTrue
  * *delivered* — and that mirror advances only on a `peers` emission, never on a `state` one (the ply state
  * pump requests a *capability* recompute, never a peers one). So for every instant between a member's `Torn`
  * publish and its collapse, the outer fold's input still names the pre-close roster, and any other trigger
- * that runs a fold in that window — a sibling ply's peers edge, an `Announce` on any inbound pump, a detach —
+ * that runs a fold in that window — a sibling ply's peers edge, a hello on any inbound pump, a detach —
  * publishes a composite `peers` advertising a peer reachable only through a dead member. That is #1816's
  * defect in miniature. `CompositeSeam.collapseAndTear` closes the window rather than narrowing it.
  *

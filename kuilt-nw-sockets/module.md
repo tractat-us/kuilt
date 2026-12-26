@@ -99,8 +99,9 @@ Everything else is `internal`.
 - **Strangers are limited.** Until its handshake is done, a connection has proved nothing. At most 64 such
   connections are held at once, and 8 from one address. More are closed on arrival. One device with many
   addresses, which IPv6 allows, can still take all 64 and keep new peers out while it goes on.
-- **One stalled peer can hold up a broadcast.** `NwLoom` sends to its peers in turn, and a send waits for a
-  peer that has stopped reading.
+- **A stalled peer is let go.** Each peer has a queue of its own, so it holds up a broadcast only once its queue
+  is full, and for about 10 seconds. A peer that reads slowly but steadily can be let go as well, if the sender
+  outruns it for long enough.
 - **Leaving is noticed at different speeds.** This side sees a peer leave within milliseconds.
   Network.framework takes about 2.9 seconds, whichever kind of peer left.
 

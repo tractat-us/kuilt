@@ -50,6 +50,8 @@ internal class CompositeRig(private val test: TestScope, start: List<PlyId> = li
 
     /** What the host reported through `onPlyFailure`. */
     val failures = mutableListOf<PlyReconcileException>()
+
+    val heardByHost = mutableListOf<Int>()
     lateinit var host: Seam
         private set
 
@@ -59,10 +61,11 @@ internal class CompositeRig(private val test: TestScope, start: List<PlyId> = li
         val desired = MutableStateFlow(plies.value.map { it to ply(it) })
         test.backgroundScope.launch { plies.collect { ids -> desired.value = ids.map { it to ply(it) } } }
         host = CompositeLoom(desired, dispatcher = dispatcher, onPlyFailure = { failures += it }).host(Pattern("host"))
+        test.backgroundScope.launch { host.incoming.collect { heardByHost += it.toByteArray().last().toInt() } }
         test.runCurrent()
     }
 
-    suspend fun join(on: List<PlyId>): Member = joinUnseen(on).also {
+    suspend fun join(on: List<PlyId>, id: PeerId? = null): Member = joinUnseen(on, id).also {
         check(it.id in host.peers.value) { "rig: the host never saw the joiner" }
     }
 
@@ -70,8 +73,8 @@ internal class CompositeRig(private val test: TestScope, start: List<PlyId> = li
     suspend fun joinWithoutAWord(on: PlyId): Seam =
         fabrics.getValue(on).join(InMemoryTag("stranger")).also { test.runCurrent() }
 
-    suspend fun joinUnseen(on: List<PlyId>): Member {
-        val seam = CompositeLoom(on.map { it to fabrics.getValue(it) }, dispatcher = dispatcher).join(InMemoryTag("join"))
+    suspend fun joinUnseen(on: List<PlyId>, id: PeerId? = null): Member {
+        val seam = CompositeLoom(on.map { it to fabrics.getValue(it) }, dispatcher = dispatcher).weave(Rendezvous.Existing(InMemoryTag("join"), id))
         val member = Member(seam)
         test.backgroundScope.launch { seam.incoming.collect { member.heard += it.toByteArray().last().toInt() } }
         test.runCurrent()
@@ -81,14 +84,14 @@ internal class CompositeRig(private val test: TestScope, start: List<PlyId> = li
 
 internal class HostPly(private val loom: InMemoryLoom, private val test: TestScope) : Loom by loom {
     var beforeSend: suspend (PeerId) -> Unit = {}
-    var beforeAnnouncement: suspend () -> Unit = {}
+    var beforeControl: suspend () -> Unit = {}
     var inTransit: CompletableDeferred<Unit>? = null
 
     /** Every frame this ply took, and for whom. */
     val sent = mutableListOf<Pair<PeerId, PlyFrame>>()
 
-    /** Whom this ply was asked to give an announcement. */
-    val announced = mutableListOf<PeerId>()
+    /** Whom this ply was asked to give a hello or a start. */
+    val controls = mutableListOf<PeerId>()
 
     /** The data frames this ply took, by their last byte. */
     val taken: List<Int> get() = sent.mapNotNull { (_, frame) -> (frame as? PlyFrame.Data)?.payload?.last()?.toInt() }
@@ -101,8 +104,8 @@ internal class HostPly(private val loom: InMemoryLoom, private val test: TestSco
                 if (frame is PlyFrame.Data) {
                     beforeSend(peer)
                 } else {
-                    announced += peer
-                    beforeAnnouncement()
+                    controls += peer
+                    beforeControl()
                 }
                 sent += peer to frame
                 val transit = inTransit.takeIf { frame is PlyFrame.Data } ?: return seam.sendTo(peer, payload)

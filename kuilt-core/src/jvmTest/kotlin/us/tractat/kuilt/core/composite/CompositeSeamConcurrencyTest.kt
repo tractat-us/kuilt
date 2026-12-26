@@ -3,7 +3,7 @@
 package us.tractat.kuilt.core.composite
 
 import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.Dispatchers // ALLOW-realDispatcher: real OS-thread concurrency stress harness — CompositeSeam's data races on `idMap`/`live`/`_plies`/the inbound gate only manifest under genuine cross-thread access.
+import kotlinx.coroutines.Dispatchers // ALLOW-realDispatcher: real OS-thread concurrency stress harness — CompositeSeam's data races on the link table/`live`/`_plies` only manifest under genuine cross-thread access.
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.cancelAndJoin
@@ -42,20 +42,16 @@ import java.util.concurrent.ConcurrentLinkedQueue
  * pumps (`onPlyFrame`, `reconcile`/`attachPly`/`detachPly`, `recomputePeers`):
  *  - `live` (a `LinkedHashMap<PlyId, PlyHandle>`) — iterated by `broadcast`/`sendTo`
  *    while `attachPly`/`detachPly` mutate it on a reconcile coroutine.
- *  - `idMap` (a `mutableMapOf`) — written by `onPlyFrame` (Announce) on each ply's
- *    inbound pump and purged by `detachPly`, while `sendTo`/`recomputePeers` read it.
- *  - the per-origin inbound gate ([PlyInboundGate], documented "not thread-safe — the
- *    composite calls it from a single inbound coroutine") — `accept`ed from every ply's
- *    inbound pump concurrently.
- *  - `nextSeq` and each link's queue — taken together by concurrent `broadcast`/`sendTo` callers.
+ *  - the link table ([PlyLinkTable], not thread-safe by itself) — written by every ply's
+ *    inbound and peers pumps, and by concurrent `broadcast`/`sendTo` callers, which take a
+ *    number and a place in each link's queue together.
  *  - the `_plies` read-modify-write (`_plies.value = _plies.value + (id to s)`).
  *
  * The fabric is a genuinely multi-threaded library. The previous implementation was
  * correct only via `withContext(limitedParallelism(1))` confinement; under a real
- * **multi-threaded** dispatcher that confinement is gone and the unguarded maps/gate race.
+ * **multi-threaded** dispatcher that confinement is gone and unguarded maps race.
  * The hazard the migration must remove is a [ConcurrentModificationException] (or corrupt
- * state) thrown out of `broadcast`/`sendTo` while a ply pump mutates `idMap`/`live`/`_plies`
- * or the gate.
+ * state) thrown out of `broadcast`/`sendTo` while a ply pump mutates the link table, `live` or `_plies`.
  *
  * **JVM-hosted on purpose.** The fix lives in `commonMain`, but the race only manifests
  * under real OS-thread parallelism. wasmJs is single-threaded; Kotlin/Native's pool is
@@ -66,8 +62,8 @@ class CompositeSeamConcurrencyTest {
     /**
      * Build a 2-peer composite over several InMemory plies on a **multi-threaded** dispatcher,
      * then hammer it: both peers broadcast hard (so each side's per-ply inbound pumps fire
-     * concurrent `onPlyFrame` → `idMap`/gate mutations) while the local side also broadcasts
-     * and churns its ply set (attach/detach mutating `live`/`idMap`/`_plies`). Repeated many
+     * concurrent `onPlyFrame` → link table mutations) while the local side also broadcasts
+     * and churns its ply set (attach/detach mutating `live`/`_plies`). Repeated many
      * times to surface the window.
      *
      * Post-migration invariants (asserted):
@@ -75,9 +71,8 @@ class CompositeSeamConcurrencyTest {
      *  - After close, the final state is a [SeamState.Torn].
      *
      * On the pre-migration confinement code run here against `Dispatchers.Default` (NOT
-     * `limitedParallelism(1)`), the unguarded `idMap`/`live`/`_plies` maps race and a
-     * `broadcast` iterating `live` while a ply pump mutates it (or `onPlyFrame` mutating
-     * `idMap` from two pumps at once) throws `ConcurrentModificationException`.
+     * `limitedParallelism(1)`), the unguarded maps race and a `broadcast` iterating `live`
+     * while a ply pump mutates it throws `ConcurrentModificationException`.
      */
     @Test
     fun broadcastIsRaceFreeAndTeardownIsCleanOnMultiThreadedDispatcher() = runConcurrencyStress { stage ->
@@ -103,7 +98,7 @@ class CompositeSeamConcurrencyTest {
             coroutineScope {
                 val ready = CompletableDeferred<Unit>()
 
-                // Local senders pound broadcast: iterate `live`, bump `nextSeq`.
+                // Local senders pound broadcast: take numbers.
                 val senders = (0 until broadcasters).map {
                     async(Dispatchers.Default) {
                         ready.await()
@@ -111,12 +106,12 @@ class CompositeSeamConcurrencyTest {
                     }
                 }
                 // The remote peer floods frames: each arrival fires the host's per-ply inbound
-                // pump (`onPlyFrame` → gate.accept / idMap), several pumps concurrently.
+                // pump (`onPlyFrame` → link table), several pumps concurrently.
                 val flooder = async(Dispatchers.Default) {
                     ready.await()
                     repeat(100) { runCatchingBroadcast { joiner.broadcast(byteArrayOf(2)) } }
                 }
-                // Ply churn: detach then re-attach a ply, mutating `live`/`idMap`/`_plies`
+                // Ply churn: detach then re-attach a ply, mutating `live`/`_plies`
                 // on the reconcile coroutine while the senders iterate `live`.
                 val churner = async(Dispatchers.Default) {
                     ready.await()
@@ -164,8 +159,8 @@ class CompositeSeamConcurrencyTest {
                 assertEquals(FlushOutcome.Drained, rig.host.flush(Duration.INFINITE))
                 stage.at("iter=$iter hear")
                 val numbers = rig.plies.map { it.numbers.toList() }
-                assertEquals((0L until calls).toList(), numbers[0], "iter=$iter ply 0")
-                assertEquals((0L until calls).toList(), numbers[1], "iter=$iter ply 1")
+                assertEquals((1L..calls).toList(), numbers[0], "iter=$iter ply 0")
+                assertEquals((1L..calls).toList(), numbers[1], "iter=$iter ply 1")
                 val frames = heard.await()
                 assertEquals(calls, frames.toSet().size, "iter=$iter every frame once")
                 // The joiner's two readers can swap frames that both links carried in order (#4533). CI has shown it here.
@@ -283,7 +278,7 @@ class CompositeSeamConcurrencyTest {
                 override suspend fun sendTo(peer: PeerId, payload: ByteArray) {
                     yield()
                     (PlyFrame.decode(payload) as? PlyFrame.Data)?.let {
-                        numbers += it.originSeq
+                        numbers += it.number
                         lastSize = it.payload.size
                     }
                     woven.sendTo(peer, payload)

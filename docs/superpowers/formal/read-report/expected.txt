@@ -1,0 +1,68 @@
+# <rule> <scope> <property> <verdict>, checked by run-tlc.sh --matrix. TLC 2.19, tla2tools v1.7.4.
+# Today's rule: the sender goes by its own buffer.
+today oneWay SlowIsKept VIOLATED
+today fineSteps SlowIsKept holds
+today stops HeldForBound holds
+today stops NoticedInBound VIOLATED
+# A report, and a clock that runs while anything is unreported.
+report oneWay SlowIsKept holds
+report bothWays SlowIsKept VIOLATED
+report stops HeldForBound VIOLATED
+report stops HeldForBacklog holds
+# The same, and the reader writes its own report.
+inline bothWays SlowIsKept VIOLATED
+# The same, and the clock stands still while the sender's own reader has something to read.
+standstill oneWay SlowIsKept holds
+standstill bothWays SlowIsKept holds
+standstill stops HeldForBound VIOLATED
+standstill stops HeldForBacklog holds
+standstill deaf HeldForBacklog VIOLATED
+standstill liar HeldForBuffers holds
+standstill sleeps SlowIsKept holds
+standstillWall sleeps SlowIsKept VIOLATED
+# A report, a limit on what is unreported, and a clock that runs while anything is.
+window oneWay SlowIsKept holds
+window bothWays SlowIsKept holds
+window bothWays ReaderIsFree holds
+window stops HeldForBound holds
+window stops NoticedInBound holds
+window deaf HeldForBound holds
+window deaf SlowIsKept holds
+window liar HeldForBound VIOLATED
+window liar HeldForBuffers holds
+window sleeps SlowIsKept holds
+windowWall sleeps SlowIsKept VIOLATED
+# The same on a slow network: the report waits behind the reporting end's own data.
+window slowNet SlowIsKept VIOLATED
+window slowNetSmall SlowIsKept holds
+window slowBothWays SlowIsKept holds
+# The proposal: the same, and data that arrives counts as a report would, a window's worth at most.
+windowCredit oneWay SlowIsKept holds
+windowCredit bothWays SlowIsKept holds
+windowCredit bothWays ReaderIsFree holds
+windowCredit slowNet SlowIsKept holds
+windowCredit slowBothWays SlowIsKept holds
+windowCredit stops HeldForBound holds
+windowCredit stops NoticedInBound holds
+windowCredit slowStops HeldForWindow holds
+windowCredit deaf HeldForBound VIOLATED
+windowCredit deaf HeldForWindow holds
+windowCredit slowDeaf HeldForWindow holds
+windowCredit liar HeldForBuffers holds
+windowCredit sleeps SlowIsKept holds
+# The same with no limit on what arriving data counts for.
+windowAnyData deaf HeldForWindow VIOLATED
+# The same, and the clock runs only while a sender waits.
+windowWaits bothWays SlowIsKept holds
+windowWaits stops HeldForBound holds
+windowWaits stops NoticedInBound VIOLATED
+windowWaits deaf HeldForBound holds
+# Controls: the search does reach each of these.
+today oneWay NeverFull VIOLATED
+report bothWays NeverBothFull VIOLATED
+standstill bothWays NeverAllHeard VIOLATED
+window bothWays NeverAllHeard VIOLATED
+window stops NeverCut VIOLATED
+window oneWay NeverCut holds
+window sleeps NeverWoke VIOLATED
+windowCredit slowNet NeverAllHeard VIOLATED

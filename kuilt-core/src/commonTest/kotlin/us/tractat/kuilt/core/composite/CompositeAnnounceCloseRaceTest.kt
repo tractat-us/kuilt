@@ -25,7 +25,7 @@ import kotlin.test.Test
  * Regression for #535. A ply that reaches [SeamState.Woven] and is then torn down
  * throws [IllegalStateException] from `sendTo` (the documented `Seam` contract:
  * "either call when Torn throws IllegalStateException"). The composite's per-ply
- * link writer must treat that announce as a best-effort fabric send and swallow
+ * link writer must treat that hello as a best-effort fabric send and swallow
  * the failure — otherwise it surfaces as an uncaught coroutine exception on the
  * composite's own (test-outliving) scope and `runTest` reports it as
  * `UncaughtExceptionsBeforeTest` against whatever test runs next.

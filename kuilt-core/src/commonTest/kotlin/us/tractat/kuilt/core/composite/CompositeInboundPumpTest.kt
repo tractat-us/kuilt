@@ -56,7 +56,7 @@ class CompositeInboundPumpTest {
 
     @Test
     fun aTwoByteFrameIsDroppedAndReportedAndThePumpKeepsDelivering() = runTest {
-        val ply = FakeSeam(selfId = PeerId("ply-$PLY_NAME"))
+        val ply = FakeSeam(selfId = PeerId("ply-$PLY_NAME"), initialPeers = setOf(PeerId("ply-$PLY_NAME"), REMOTE_TRANSPORT))
         val raised = mutableListOf<PlyReconcileException>()
         val composite = CompositeLoom(
             plies = listOf(PLY to OneSeamLoom(ply) as Loom),
@@ -66,13 +66,15 @@ class CompositeInboundPumpTest {
         val received = mutableListOf<Swatch>()
         backgroundScope.launch(start = CoroutineStart.UNDISPATCHED) { composite.incoming.collect { received += it } }
         runCurrent()
+        ply.greet(REMOTE_TRANSPORT, REMOTE_COMPOSITE)
+        runCurrent()
 
         // THE crash frame: a valid Data tag plus one byte, so `readInt(bytes, 1)` reaches for bytes[1..4].
-        ply.deliver(REMOTE_TRANSPORT, PlyFrame.encode(PlyFrame.Data(REMOTE_COMPOSITE, 0L, byteArrayOf())).copyOf(2))
+        ply.deliver(REMOTE_TRANSPORT, PlyFrame.encode(PlyFrame.Data(1, 1, byteArrayOf())).copyOf(2))
         runCurrent()
         // A good frame AFTER it. This is the assertion that matters: pre-fix the pump is already dead here
         // and this payload never arrives, no matter how long the test waits.
-        ply.deliver(REMOTE_TRANSPORT, PlyFrame.encode(PlyFrame.Data(REMOTE_COMPOSITE, 1L, GOOD.encodeToByteArray())))
+        ply.bring(REMOTE_TRANSPORT, 1, GOOD.encodeToByteArray())
         runCurrent()
 
         assertAll(
@@ -114,7 +116,7 @@ class CompositeInboundPumpTest {
 
     @Test
     fun everyMalformedShapeAPeerCanSendIsDroppedRatherThanFatal() = runTest {
-        val ply = FakeSeam(selfId = PeerId("ply-$PLY_NAME"))
+        val ply = FakeSeam(selfId = PeerId("ply-$PLY_NAME"), initialPeers = setOf(PeerId("ply-$PLY_NAME"), REMOTE_TRANSPORT))
         val raised = mutableListOf<PlyReconcileException>()
         val composite = CompositeLoom(
             plies = listOf(PLY to OneSeamLoom(ply) as Loom),
@@ -124,24 +126,27 @@ class CompositeInboundPumpTest {
         val received = mutableListOf<Swatch>()
         backgroundScope.launch(start = CoroutineStart.UNDISPATCHED) { composite.incoming.collect { received += it } }
         runCurrent()
+        ply.greet(REMOTE_TRANSPORT, REMOTE_COMPOSITE)
+        runCurrent()
 
-        // The empty frame, an unknown tag, a truncated header, a NEGATIVE declared id length, and two that
-        // OVERFLOW the offset arithmetic. The last three defeated the old additive `require` outright; what
-        // exception each then threw differed, which is exactly why the pump — not the decoder — is where
-        // "survives whatever a peer sends" has to be true. Pre-fix this list yields six dead pumps and zero
-        // reports.
+        // The empty frame, an unknown tag, a frame of protocol 20, a truncated one of each kind, numbers that no frame
+        // can have, a hello that names no link, and a good frame from somebody who never said hello.
         listOf(
             byteArrayOf(),
             byteArrayOf(99),
-            PlyFrame.encode(PlyFrame.Announce(REMOTE_COMPOSITE)).copyOf(3),
-            headerDeclaring(DATA_TAG, -1),
-            headerDeclaring(DATA_TAG, Int.MAX_VALUE),
-            headerDeclaring(ANNOUNCE_TAG, Int.MAX_VALUE),
+            byteArrayOf(2, 0, 0, 0, 1, 65, 0, 0, 0, 0, 0, 0, 0, 1, 7),
+            PlyFrame.encode(PlyFrame.Hello(REMOTE_COMPOSITE, 1, 1, 1)).copyOf(3),
+            PlyFrame.encode(PlyFrame.Start(1, 1, 1)).copyOf(9),
+            PlyFrame.encode(PlyFrame.Data(1, 1, byteArrayOf())).copyOf(16),
+            PlyFrame.encode(PlyFrame.Data(0, 1, byteArrayOf())),
+            PlyFrame.encode(PlyFrame.Start(Long.MAX_VALUE, 0, 1)),
+            PlyFrame.encode(PlyFrame.Hello(REMOTE_COMPOSITE, 1, PlyFrame.NO_NAME, 1)),
         ).forEach { malformed ->
             ply.deliver(REMOTE_TRANSPORT, malformed)
             runCurrent()
         }
-        ply.deliver(REMOTE_TRANSPORT, PlyFrame.encode(PlyFrame.Data(REMOTE_COMPOSITE, 0L, GOOD.encodeToByteArray())))
+        ply.deliver(PeerId("stranger"), PlyFrame.encode(PlyFrame.Data(1, ply.runToldTo(REMOTE_TRANSPORT), byteArrayOf())))
+        ply.bring(REMOTE_TRANSPORT, 1, GOOD.encodeToByteArray())
         runCurrent()
 
         assertAll(
@@ -224,7 +229,7 @@ class CompositeInboundPumpTest {
      */
     @Test
     fun anObserverThatThrowsCancellationDoesNotKillThePump() = runTest {
-        val ply = FakeSeam(selfId = PeerId("ply-$PLY_NAME"))
+        val ply = FakeSeam(selfId = PeerId("ply-$PLY_NAME"), initialPeers = setOf(PeerId("ply-$PLY_NAME"), REMOTE_TRANSPORT))
         var reports = 0
         val composite = CompositeLoom(
             plies = listOf(PLY to OneSeamLoom(ply) as Loom),
@@ -237,10 +242,12 @@ class CompositeInboundPumpTest {
         val received = mutableListOf<Swatch>()
         backgroundScope.launch(start = CoroutineStart.UNDISPATCHED) { composite.incoming.collect { received += it } }
         runCurrent()
-
-        ply.deliver(REMOTE_TRANSPORT, PlyFrame.encode(PlyFrame.Data(REMOTE_COMPOSITE, 0L, byteArrayOf())).copyOf(2))
+        ply.greet(REMOTE_TRANSPORT, REMOTE_COMPOSITE)
         runCurrent()
-        ply.deliver(REMOTE_TRANSPORT, PlyFrame.encode(PlyFrame.Data(REMOTE_COMPOSITE, 1L, GOOD.encodeToByteArray())))
+
+        ply.deliver(REMOTE_TRANSPORT, PlyFrame.encode(PlyFrame.Data(1, 1, byteArrayOf())).copyOf(2))
+        runCurrent()
+        ply.bring(REMOTE_TRANSPORT, 1, GOOD.encodeToByteArray())
         runCurrent()
 
         assertAll(
@@ -256,16 +263,6 @@ class CompositeInboundPumpTest {
 
         composite.close(CloseReason.Normal)
     }
-
-    /** A syntactically well-formed 5-byte header for [tag] declaring [declaredIdLength], plus a short body. */
-    private fun headerDeclaring(tag: Byte, declaredIdLength: Int): ByteArray =
-        ByteArray(5 + 16).also { frame ->
-            frame[0] = tag
-            frame[1] = (declaredIdLength ushr 24).toByte()
-            frame[2] = (declaredIdLength ushr 16).toByte()
-            frame[3] = (declaredIdLength ushr 8).toByte()
-            frame[4] = declaredIdLength.toByte()
-        }
 
     /** A [Loom] weaving one given ply seam. */
     private class OneSeamLoom(private val seam: Seam) : Loom {
@@ -288,13 +285,9 @@ class CompositeInboundPumpTest {
         const val PLY_NAME = "only"
         const val GOOD = "after-the-bad-frame"
         const val UPSTREAM_MESSAGE = "this consumer's incoming flow threw"
-        const val MALFORMED_SHAPES = 6
+        const val MALFORMED_SHAPES = 10
         val PLY = PlyId(PLY_NAME)
         val REMOTE_TRANSPORT = PeerId("remote-transport")
         val REMOTE_COMPOSITE = PeerId("remote-composite")
-
-        /** Read off the encoder rather than duplicated, so a tag renumbering cannot silently pass. */
-        val ANNOUNCE_TAG: Byte = PlyFrame.encode(PlyFrame.Announce(PeerId("t")))[0]
-        val DATA_TAG: Byte = PlyFrame.encode(PlyFrame.Data(PeerId("t"), 0L, byteArrayOf()))[0]
     }
 }

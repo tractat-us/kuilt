@@ -32,7 +32,7 @@ signing recovery statements, in
 [`delegated-seat/`](delegated-seat/README.md) is a TLA+ model of the seat a room holds for somebody's
 agent, and every way the agent can come back to it (#4261).
 
-Six models here are not about personas, and all are TLA+. [`publish/`](publish/README.md) is how a
+Seven models here are not about personas, and all are TLA+. [`publish/`](publish/README.md) is how a
 replicator publishes its state to collectors without holding a lock (#4128).
 [`nw-link-order/`](nw-link-order/README.md) is the order of what `NwSeam` writes on one link (#4369).
 [`nw-link-loss/`](nw-link-loss/README.md) is what `NwSeam` does when a link fails: redial, eviction, the
@@ -43,6 +43,8 @@ late or twice (#4425, #4426). [`host-statements.pv`](#the-hosts-statements-prove
 is in ProVerif, and is who said it.
 [`composite-order/`](composite-order/README.md) is how a composite numbers what it sends over two paths, and
 when its receiver stops waiting (#4518).
+[`read-report/`](read-report/README.md) is what tells a sender that the far end still reads, and why
+its own buffer does not (#4546).
 
 ## Running it
 

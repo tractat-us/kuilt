@@ -8,6 +8,7 @@ import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import us.tractat.kuilt.test.assertAll
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -59,6 +60,37 @@ class SpoolTest {
         val spool = Spool<Swatch>(DeliveryPolicy.Reliable)
         spool.close()
         spool.deliver(frame(1)) // must not throw ClosedSendChannelException
+    }
+
+    /** They wait for room that nobody will make. What was in the buffer can still be read (#3101). */
+    @Test
+    fun closeLetsGoOfWhoeverWaitsForRoomAndKeepsWhatWasDelivered() = runTest {
+        val spool = Spool<Swatch>(DeliveryPolicy(capacity = 2, overflow = Overflow.SUSPEND))
+        spool.deliver(frame(1)); spool.deliver(frame(2))
+        val waiting = List(3) { launch { spool.deliver(frame((3 + it).toByte())) } }
+        runCurrent()
+        val before = waiting.count { it.isActive }
+        spool.close()
+        runCurrent()
+        val after = waiting.count { it.isActive }
+        val kept = spool.incoming.toList().map { it.sequence }
+        waiting.forEach { it.cancel() }
+        assertAll(
+            { assertEquals(3, before, "rig: they wait") },
+            { assertEquals(0, after) },
+            { assertEquals(listOf(1L, 2L), kept) },
+        )
+    }
+
+    /** What waits for room is delivered in the order it came, also past the buffer. */
+    @Test
+    fun whoeverWaitsForRoomGetsItInTurn() = runTest {
+        val spool = Spool<Swatch>(DeliveryPolicy(capacity = 1, overflow = Overflow.SUSPEND))
+        val waiting = List(5) { launch { spool.deliver(frame((1 + it).toByte())) } }
+        runCurrent()
+        val got = spool.incoming.take(5).toList().map { it.sequence }
+        waiting.forEach { it.join() }
+        assertEquals(listOf(1L, 2L, 3L, 4L, 5L), got)
     }
 
     @Test
