@@ -111,6 +111,9 @@ internal class PlyLinkTable(
     val known: Int get() = all().count { it.far != null }
     val knownRuns: Int get() = runs.size
 
+    /** How many frames wait for an earlier one. */
+    val heldCount: Int get() = runs.values.sumOf { it.held.size }
+
     fun knows(ply: PlyId, transportId: PeerId): Boolean = entries[ply]?.contains(transportId) == true
 
     // ── links ─────────────────────────────────────────────────────────────────
