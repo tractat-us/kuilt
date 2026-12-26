@@ -5,11 +5,11 @@ each message a little late, but it takes every one. It should stay in the room. 
 frozen takes nothing, and the others should carry on without it after a few seconds. This page says how
 a link tells the two apart (#4546).
 
-> **Status: accepted 2026-12-26, then revised against the code, not built.** Only what *Current design*
-> describes is in the code. *Future* is the design to build from. What was ruled is under *Settled*. A
-> check against the code then found three places where the accepted design did not hold. What changed for
-> them is marked **revised**, and waits under *Open* for a ruling. #4372 is built
-> ([`nw-rejoin.md`](nw-rejoin.md)), so this is next.
+> **Status: accepted 2026-12-26, not built.** Only what *Current design* describes is in the code.
+> *Future* is the design to build from. It was accepted, then checked against the code, which found three
+> places where it did not hold, and the answers to those were ruled the same day. All of it is under
+> *Settled*. One question is under *Open*. #4372 is built ([`nw-rejoin.md`](nw-rejoin.md)), so this is
+> next.
 
 ## What a person sees today
 
@@ -32,11 +32,12 @@ These are the accepted design's. None has an enforcer yet: each names the one it
 3. **Nobody else waits longer than that for it.** Enforcer: the same test.
 4. **The loop that reads a link never waits for the app.** So a report is never stuck behind data that
    nobody takes. Enforcer: a type, `PacedConnection`, which owns the loop.
-5. **Every link of a mesh is paced. A link between two peers is paced when both ends asked for it as the
-   link opened** (revised). Enforcer: a type. `MeshSeam` takes a `PacedConnection` and nothing else.
-   `handshaking` wraps its link when both Hellos carry the flag. `identified` stays as it is.
+5. **Every link of a mesh is paced. A link between two peers, over TCP or WebSocket, is paced when both
+   Hellos carry the flag.** Enforcer: a type. `MeshSeam` takes a `PacedConnection` and nothing else.
+   `handshaking` wraps its link when both Hellos carry the flag, and is the only way a fabric in this
+   repository reaches `identified`.
 6. **A frame of any size is cut into pieces before it is sent, and a report can go between two of them**
-   (revised). So no link is judged by how long one frame takes. Enforcer: the same type, which owns the
+  . So no link is judged by how long one frame takes. Enforcer: the same type, which owns the
    only writer, and the conformance test `aLargeFrameOnASlowPathKeepsEverybody` (#4562), in both suites.
 
 ## Current design
@@ -68,8 +69,8 @@ The whole design, top down. Folds into `docs/usage.md` where that page speaks of
 then. A sender then knows two things that its buffer never told it: that the far end is alive, and how far
 behind it is.
 
-**The rule has five parts.** Parts 1 to 4 were accepted. Part 5 is new, and parts 1 and 4 changed in
-detail because of it.
+**The rule has five parts.** Parts 1 to 4 were accepted first. Part 5 came from the check against the
+code, and parts 1 and 4 changed in detail because of it.
 
 1. **A report.** An end counts each piece of data once it has passed it on. A report carries that count,
    for the link's whole life. It is sent when something new has been counted: at once when a quarter of
@@ -84,7 +85,7 @@ detail because of it.
 4. **Data that arrives counts too, up to a window.** What arrives from the far end buys time on the
    clock: 64 KiB buys one `stallBound`, and less buys its share. The clock is never set back past zero.
    Once a window's worth has arrived and no report with it, only a report does.
-5. **Pieces** (revised). A frame goes over the link in pieces. A full piece carries 65,472 bytes, so with
+5. **Pieces**. A frame goes over the link in pieces. A full piece carries 65,472 bytes, so with
    its 64 bytes it counts for exactly 64 KiB, and a window of 256 KiB holds four. A frame of that size or
    less is one piece, and looks as it did. Reports go between pieces, in both directions.
 
@@ -159,7 +160,7 @@ pieces with the rest, at the 32 KiB that Nearby carries, and `ChunkCodec` can go
 itself into `:kuilt-core` was rejected: it solves mixing, which a paced link does not have, at the price
 of the header.
 
-**Where a piece is counted** (revised).
+**Where a piece is counted**.
 
 | Piece | Counted when |
 |---|---|
@@ -197,7 +198,7 @@ model shows it (`window slowNet`). But Ann can see that Bob's link is moving: hi
 she knows how much can be ahead of his report, which is one window of his. So what arrives buys time on
 her clock, and no more than a window of it. Derived and modelled, not measured.
 
-**The slowest pace that is kept** (revised). Three numbers, one for each thing that can be slow.
+**The slowest pace that is kept**. Three numbers, one for each thing that can be slow.
 
 | What is slow | Kept down to | Why |
 |---|---|---|
@@ -253,7 +254,7 @@ wrote the report itself, two ends with full windows would each wait for the othe
 - It starts when a link goes from nothing unreported to something. A piece sent just now has its full
   10 s, however long the link was idle before.
 - It also runs while the transport has not taken something that is not data: a report, and on `:kuilt-nw`
-  a hello, a goodbye or an echo (revised). No report covers those. When the transport takes it and
+  a hello, a goodbye or an echo. No report covers those. When the transport takes it and
   nothing is unreported, the clock stops.
 - **It counts in ten slices.** A slice that took far longer than it should counts as one slice. So a
   device that was suspended wakes with one slice more on its clocks, reads the reports that came
@@ -262,7 +263,7 @@ wrote the report itself, two ends with full windows would each wait for the othe
 - A device that sleeps for more than `stallBound` has stopped, as far as its peers can tell. They let it
   go, and it joins again.
 - On `:kuilt-nw` the clock still stands while the path is out, as in `nw-send.md`.
-- **When it runs out, it tells the seam directly** (revised). If the app has stopped collecting, the loop
+- **When it runs out, it tells the seam directly**. If the app has stopped collecting, the loop
   that feeds the inbox is waiting there, and would never see its link end. So the clock calls the seam,
   which cuts the link and takes the peer out of `peers`. It does not wait for a loop to notice.
 
@@ -306,8 +307,8 @@ that pump's order at the end of a link: the frames already taken first, then the
 | Fabric | How it gets the rule | What it gains |
 |---|---|---|
 | a mesh, over TCP or WebSocket | `PacedConnection`, through `meshSeam` | A slow reader is kept. Over WebSocket, at most one window waits in Ktor's queue, and a stopped peer goes in 10 s, with or without a ping. |
-| TCP between two peers (`TcpLoom`) | `PacedConnection`, through `handshaking`, when both Hellos ask (revised) | The same, and `LinkSeam` gets a rule for the first time. With an older or foreign end, the link is as today. |
-| WebSocket between two peers (`WebSocketSeam`) | not in the first build (revised) | Nothing changes. It calls `identified` with no handshake, so there is nowhere to agree. See *Open*. |
+| TCP between two peers (`TcpLoom`) | `PacedConnection`, through `handshaking`, when both Hellos ask | The same, and `LinkSeam` gets a rule for the first time. With an older or foreign end, the link is as today. |
+| WebSocket between two peers (`WebSocketSeam`) | the same `Hello` as TCP and the same flag, through `handshaking` (#4565) | The same as TCP. A frozen peer's messages no longer pile up (#4509). Older kuilt builds, and clients that are not kuilt, can no longer open this link. |
 | `:kuilt-nw` | `NwSeam` uses `LinkPace` with its own frames | A slow reader is kept. See below for what else it needs. |
 | `:kuilt-webrtc`, `:kuilt-nearby` | not in the first build | Each is a seam straight over its SDK. Either can take `LinkPace`, or move onto `Connection` first (#4526). |
 | `InMemoryLoom` | not at all | It has no link. Whether it lets a member go is still #4513. |
@@ -319,7 +320,7 @@ app has turned pings on, and after 30 s by default. Network.framework reports th
 the bytes. A WebRTC data channel reports its own queue. None of them says that the far app is taking
 frames. What is said here of WebRTC and Nearby was read, not run.
 
-**A link is paced from its `Open`, and a peer is in `peers` from its `Open`** (revised). The hello goes
+**A link is paced from its `Open`, and a peer is in `peers` from its `Open`**. The hello goes
 as it does today, in the clear. Then:
 
 - **`Open` says "this end now reads this link, and counts what comes".** An end sends it when it has let
@@ -341,7 +342,7 @@ that takes, and nobody is cut (`pieces openLate`).
 
 **What an app sees differently.** Today a joiner's `join` returns at the hello, and the host may still
 turn it away after that. Now it returns when the host has let it in. `LinkAdmission.admit`'s KDoc has to
-say that the joiner waits outside while it runs. This is a question for @keddie, under *Open*.
+say that the joiner waits outside while it runs. This is the one question for @keddie, under *Open*.
 
 **`buildMesh` decides on its links one after another.** So its `Open`s go out together, when every link
 is decided and the seam reads. One slow decision delays them all. That delays the far ends' joins, and
@@ -353,7 +354,7 @@ This also settles two smaller things. `handshaking` reads the Hello with `first(
 collection: the Hello is not paced, so nothing has to be counted there. And the Hello of
 `docs/tcp-wire.md` stays exactly `9 + idLen` bytes, since the window travels in `Open`.
 
-**A link that is replaced, in a mesh and on `:kuilt-nw`** (revised). When two links join the same two
+**A link that is replaced, in a mesh and on `:kuilt-nw`**. When two links join the same two
 peers, one is kept and the other is drained: each end writes what it had begun, then a goodbye, and the
 link closes. Pacing changes two things about that.
 
@@ -372,7 +373,7 @@ link closes. Pacing changes two things about that.
 
 An earlier draft of this page said that a mesh link has no goodbye. It has: `MeshFrameType.Goodbye`.
 
-**What `:kuilt-nw` needs besides** (revised). Three things, each found by reading `NwSeam`.
+**What `:kuilt-nw` needs besides**. Three things, each found by reading `NwSeam`.
 
 - **The clock also covers what no report covers.** The hello, the goodbye and the echo are not data.
   Today's rule is their only limit: without one, a hello that the transport never takes blocks the loop
@@ -423,7 +424,7 @@ slow app stands for an inbox that is full and an app that frees one place at a t
 | `Open` | `0x11`, a version (1), the window in bytes (4 bytes, at least 65,536) | first after the hello, each way, when this end starts to read the link |
 | `Data` | `0x12`, then up to 65,472 bytes of payload | a whole frame, or the last piece of one |
 | `Report` | `0x13`, then the count of pieces (8 bytes) | as above |
-| `More` | `0x14`, then 1 to 65,472 bytes of payload | a piece with more of the same frame to follow (revised) |
+| `More` | `0x14`, then 1 to 65,472 bytes of payload | a piece with more of the same frame to follow |
 
 The pieces of one frame follow each other on a link, with nothing between them but reports.
 `Connection.maxFrameBytes` does not change for a caller: a frame is rebuilt before anybody sees it. On
@@ -434,7 +435,7 @@ come and its `Data` has not.
 mesh's hello carries `MESH_WIRE_VERSION`, which goes from 1 to 2. So each refuses the other at the hello,
 and neither lists the other in `peers`: a join times out, as between protocols 20 and 21.
 
-**A TCP link between two peers keeps wire version 1** (revised). [`docs/tcp-wire.md`](../tcp-wire.md)
+**A TCP link between two peers keeps wire version 1**. [`docs/tcp-wire.md`](../tcp-wire.md)
 has been in releases since v0.7.4, and lets a program in any language join. It says how a later build adds
 something optional: a flag bit in the Hello, on only when both Hellos carry it. So:
 
@@ -463,9 +464,69 @@ Three places in `docs/tcp-wire.md` need care, and step 3 edits them.
 The accepted page said that an older end would take `Open` for a peer id. It would not: it would refuse
 it as a bad Hello. With the flag, no older end is ever sent one.
 
-**A WebSocket link between two peers is not paced in the first build** (revised). `WebSocketSeam` calls
-`identified` with no hello and no version. Its bytes are whatever the app sent, and a test pins that, so
-that clients which are not kuilt keep working. See *Open*.
+**A WebSocket link between two peers opens with the same `Hello` as TCP, and is paced by the same flag**
+(#4565). Each WebSocket message is one frame of `docs/tcp-wire.md`, without the length prefix, which a
+WebSocket does not need. This breaks the link on purpose for an older kuilt build and for a client that
+is not kuilt: today `WebSocketSeam` calls `identified` with no hello, and its bytes are whatever the app
+sent. The test that pins that, in `WebSocketPeerLinkFactoryTest`, is replaced. There is no subprotocol.
+
+*Where the ids come from today.* Neither end learns the other's id from the link.
+
+| End | Its own id | The far end's id |
+|---|---|---|
+| client (`KtorClientLoom.weave`) | `Rendezvous.selfId`, or the loom's. It puts it in the URL as `?peer=`. | `WebSocketAdvertisement.serverPeerId`, which it was told beforehand |
+| server (`KtorServerLoom`) | `Rendezvous.selfId`, or the loom's, known only when the app weaves | the URL's `?peer=`. With none, it makes up `anon-` and a random id. |
+
+The server also takes a principal from the HTTP request (`principalExtractor`) and attaches it to the
+seam. It does not compare it with the id. Whoever lets peers in does that, by the seam's `remoteId`.
+
+So today the two ends can disagree and never know. The server weaves the next link to arrive "whatever id
+its client was told", and a client with no `?peer=` does not know the id the server made up for it.
+
+*Which id wins now.* The Hello repeats what the opening request said, and may not differ from it.
+
+- **Server.** The id is the URL's `?peer=`, as today. A Hello that names another id is refused by name.
+  Everything that looked at the request before the upgrade (the principal, a device proof, a proxy) saw
+  the URL's id, so a Hello cannot claim an id that the server would have refused there. With no `?peer=`
+  the Hello's id is taken. Nothing was checked against an id in that request, and whoever lets peers in
+  still compares the principal with the id that won. The made-up `anon-` id goes.
+- **Client.** The id is the advertisement's, as today. A Hello from the server that names another id is
+  refused by name: the client reached a server that is not the one it was told of.
+- **Both.** A Hello that names the end's own id is refused, as on TCP.
+
+*Who builds one, and whether it can wait for a Hello.* Only the two looms build a `WebSocketSeam`.
+
+| Caller | Reaches it through | Can it suspend? |
+|---|---|---|
+| any app, the browser (wasmJs) and Apple included | `KtorClientLoom.weave` | Yes. It suspends for the dial already. |
+| `KtorRoomHost` | `KtorServerLoom` | Yes, in `nextLink` |
+| `:kuilt-mdns`: `MDNSPeerLinkFactory`, `MDNSMultiAcceptHost` | both looms | Yes |
+
+The server needs care. Its KDoc promises that nothing suspends between taking an accepted connection and
+handing its seam to the handler, and its own id is known only at the weave. So the two halves of the
+handshake come apart there:
+
+- the connection's handler reads the client's Hello, with a time limit, before it queues the connection.
+  A client that sends none never reaches a weave, and holds up nobody else's;
+- the weave sends the server's Hello and its `Open`, and then waits for the client's `Open`, with the
+  same limit. A link that fails there is let go, and the weave takes the next one.
+
+A client therefore waits for the server's Hello until the server's app weaves. Today its `weave` returns
+as soon as the socket is up. A server whose app does not weave within the limit turns the client away,
+where today the client would hold a link that nobody reads.
+
+*A peer that sends no Hello.* It is refused by a time limit, on WebSocket and on TCP. Today `handshaking`
+waits for the first frame with no limit of its own, so a peer that connects to a `TcpLoom` and says
+nothing holds that `weave` until its caller gives up. Step 3 gives `handshaking` a `helloBound`, by
+default the same 10 s. When it passes with no Hello, or with no `Open` after a flagged one, the link is
+closed and `HelloAbsentException` is thrown, which is what the end of a stream before any Hello throws
+today. A first frame that is not a Hello is refused by name already, as bad magic.
+
+*What stays unpaced.* After this step no fabric in this repository calls `identified` except through
+`handshaking`. A link is unpaced only when the far Hello lacks the flag: a program written against
+version 1 of `docs/tcp-wire.md`. `identified` itself stays public and unpaced, for tests
+(`connectionPair`) and for a fabric outside this repository that calls it directly.
+`docs/extending-fabrics.md` sends such a fabric through `handshaking`.
 
 **On `:kuilt-nw`,** the seam has its own frames already. `NwHello` gains the window. `Report` is frame
 type `0x04`, which #4372 left free for it, with the same count. `More` is frame type `0x06`, and a data
@@ -489,21 +550,22 @@ Each step is one PR. Today `ProtocolVersion` is 22, `MESH_WIRE_VERSION` is 1 and
 |---|---|---|
 | 1 | `LinkPace` in `:kuilt-core`, with tests on virtual time that follow the model's rows. A test `Connection` whose room comes back in steps, in `:kuilt-test`. | none |
 | 2 | `PacedConnection`, and every mesh link through it: `Open` after the hello, a peer listed from its `Open`, and a drain that closes on both goodbyes. `aMemberThatReadsSlowlyIsKept` and its large-frame case in `MeshConformanceSuite`. The mesh's own timer on `Connection.send` goes. | `Open`, `Data`, `More`, `Report` on mesh links. `MESH_WIRE_VERSION` 2, `ProtocolVersion` 23. |
-| 3 | `handshaking` paces a link when both Hellos carry the flag. `SeamConformanceSuite` gets the same cases. `docs/tcp-wire.md` gets the flag, the frames and their vectors. | Hello flag `0x0001`. TCP wire version stays 1. `ProtocolVersion` goes up by one. |
-| 4 | `NwSeam` on `LinkPace`: room for each link, turns between links, the clock on every hand-over, reports after a goodbye. `nw-send.md` follows. | `NwHello` window, `Report` `0x04`, `More` `0x06`. `NW_WIRE_VERSION` 3. `ProtocolVersion` goes up by one. |
-| 5 | `docs/usage.md` says what a slow peer and a stopped one now see. | none |
+| 3 | `handshaking` paces a link when both Hellos carry the flag, and gets `helloBound`. `SeamConformanceSuite` gets the same cases. `docs/tcp-wire.md` gets the flag, the frames and their vectors. | Hello flag `0x0001`. TCP wire version stays 1. `ProtocolVersion` goes up by one. |
+| 4 | `WebSocketSeam` through `handshaking` (#4565): the Hello, the id rules above, the handler's time limit. The old wire test is replaced. | The Hello and the paced frames on a WebSocket link between two peers. `ProtocolVersion` goes up by one. |
+| 5 | `NwSeam` on `LinkPace`: room for each link, turns between links, the clock on every hand-over, reports after a goodbye. `nw-send.md` follows. | `NwHello` window, `Report` `0x04`, `More` `0x06`. `NW_WIRE_VERSION` 3. `ProtocolVersion` goes up by one. |
+| 6 | `docs/usage.md` says what a slow peer and a stopped one now see. | none |
 
-Steps 3 and 4 do not depend on each other. Each PR that changes what a peer sends takes one step of
-`ProtocolVersion`, so step 2 is 23, and steps 3 and 4 are 24 and 25 in the order they land. The flag
+Step 4 follows step 3. Step 5 depends on neither. Each PR that changes what a peer sends takes one step of
+`ProtocolVersion`, so step 2 is 23, step 3 is 24, step 4 is 25, and step 5 takes the next one when it lands. The flag
 keeps a TCP link open to an older end. Whether a session then runs over it is still `ProtocolVersion`'s
-to say. A WebSocket link between two peers, WebRTC and Nearby are not in this list.
+to say. WebRTC and Nearby are not in this list.
 
 ### What it does for the open issues
 
 | Issue | Effect |
 |---|---|
-| #4526, `LinkSeam`, WebRTC and Nearby never end a link | `LinkSeam` is done over TCP when both ends are new (revised). Over WebSocket between two peers, and with WebRTC and Nearby, it stays open. |
-| #4509, WebSocket frames pile up | Done for a mesh: at most one window waits for a peer. Open for the link between two peers (revised). |
+| #4526, `LinkSeam`, WebRTC and Nearby never end a link | `LinkSeam` is done, over TCP and over WebSocket, when both ends carry the flag. WebRTC and Nearby stay open. |
+| #4509, WebSocket frames pile up | Done: at most one window waits for a peer, in a mesh and between two peers (#4565). |
 | #4513, `InMemoryLoom` | No change. |
 | #4540, the composite's limit in bytes | The case that held it back goes away on paced plies. A path that stalls with one frame on it is ended 10 s after that frame was sent, since the frame is never reported. So the 8 MiB limit is reached only by a sender that is truly that far ahead. One link can lead another by a queue and a window, 4 MiB and 256 KiB, before its caller waits. 8 MiB covers that. |
 
@@ -570,6 +632,11 @@ that `WebSocketSeam` calls `identified`; that a mesh lets a link in after its he
 with no limit of its own, and decides on `buildMesh`'s links in turn; that `endDrain` closes on the far
 goodbye; that `:kuilt-nw` left frame type `0x04` free.
 
+Read for the WebSocket link between two peers, and not run: where `KtorClientLoom` and `KtorServerLoom`
+get their ids; that only those two build a `WebSocketSeam`; that `handshaking` waits for a Hello with no
+limit of its own. Splitting the server's handshake between its handler and its weave is a design from
+that reading. Nothing was tried on any engine.
+
 Not read: every path through `MeshSeam.admitOrReject`. "`Open` only on a link that was kept" is stated
 for the two arms its KDoc describes, and the worker on step 2 has to check it there.
 
@@ -577,17 +644,24 @@ No Kotlin was written or run for this page.
 
 ## Settled — don't reopen
 
-Ruled by @keddie on 2026-12-26. All of these still hold. Two are narrowed by what is under *Open*.
+Ruled by @keddie on 2026-12-26, when the design was accepted:
 
 - **A report and a window,** not a report alone.
-- **A frame counts when the seam passes it to the app's inbox.** Still so for every frame of 64 KiB or
-  less, and for the last piece of a larger one. *Open* asks about the pieces before the last.
+- **A frame counts when the seam passes it to the app's inbox.**
 - **Arriving data counts, up to a window.** So a far app that sends and never reads stays for up to 50 s.
-  *Open* changes how it is counted, not the limit.
 - **The numbers:** a window of 256 KiB with no limit in frames, a report each quarter window or 100 ms, and
   `stallBound` still 10 s. They are starting values.
 - **WebRTC and Nearby are not in the first build.** They stay on #4526.
 - **A wire change of its own,** after #4372.
+
+Ruled by @keddie later the same day, after the check against the code. The rulings are on #4546.
+
+- **Pieces of at most 64 KiB.** A piece before the last counts when it is joined. The last piece, and a
+  frame that is one piece, still count at the inbox.
+- **TCP between two peers is paced only when both Hellos carry the flag.** Its wire version stays 1.
+- **WebSocket between two peers is in this build,** as its own step straight after TCP's (#4565). It
+  opens with the same `Hello` and is paced by the same flag. It breaks older kuilt builds and clients that
+  are not kuilt, on purpose. This replaced a ruling of the same day that left the link alone.
 
 Rejected:
 
@@ -615,51 +689,38 @@ Rejected:
 - **A timer in the composite.** The ply knows its link, and the composite would guess. No reason was
   found to reopen that.
 - **A copy of the rule in each fabric.** Two already differ.
+- **A large frame sent whole, with its size said first.** It keeps the allowance, so a peer that freezes
+  during a large frame holds everybody for all of it, and a slow network still fails a large frame.
+- **TCP wire version 2.** It would turn away every program written against `docs/tcp-wire.md`.
+- **Leaving the two-peer WebSocket link unpaced,** and **a WebSocket subprotocol** to keep older clients
+  working. No such client is known.
+- **`ChunkCodec` lifted into `:kuilt-core`.** See *Why a code and not a header*.
 
 ## Open
 
-**Four decisions for @keddie.** Each is what the page above already assumes.
+**One decision for @keddie.** The page above assumes the first answer.
 
-1. **Large frames: pieces, or an announced size?** Pieces of at most 64 KiB, as above, are recommended.
-   The other way is to send a large frame whole and say its size first, so that the far end can allow for
-   it. That is less code, but it keeps the allowance, so a peer that freezes during a large frame holds
-   everybody for the whole allowance, and a slow network still fails a large frame. Pieces mean that a
-   piece before the last is counted when it is joined, not at the inbox. That narrows the ruling above.
-   For somebody using an app, pieces cost nothing they can see. A large photo sent to a friend on a poor
-   connection no longer drops either of them.
-2. **TCP between two peers: a flag, or wire version 2?** The flag is recommended. Nothing that speaks
-   version 1 breaks, and `docs/tcp-wire.md` keeps its promise that version 1 never changes. The cost is
-   that a link to an older or foreign program has no stall rule, as today. Version 2 would give every
-   link the rule, and would turn away every program written against the published page.
-3. **WebSocket between two peers: leave it, or break its wire?** Leaving it is recommended for the first
-   build. Nobody's client breaks. The cost falls on an app that uses this one link: if the far end
-   freezes, messages for it still pile up in memory until a ping ends the session (#4509), as today. It
-   never had the slow-reader fault, since it has no rule. Breaking the wire would pace it, and would turn
-   away any client that is not kuilt. A third way was read and not tried: the client offers a WebSocket
-   subprotocol as the link opens, and the link is paced when the server accepts it. `:kuilt-websocket`
-   uses no subprotocol today, and whether each engine it runs on reports the accepted one was not
-   checked. That is a later change, once somebody needs it.
+- **While a host decides on a joiner, where is the joiner?** Outside, until it is let in, is
+  recommended. Its `join` returns when the host has decided, and not at the hello as today. For somebody
+  using an app, joining shows as "connecting" for as long as the host takes, and nobody is dropped. The
+  other way keeps `join` as it is and puts a clock on the wait: then a host that takes more than 10 s
+  drops any joiner that has something to send.
 
-4. **While a host decides on a joiner, where is the joiner?** Outside, until it is let in, is
-   recommended. Its `join` returns when the host has decided, and not at the hello as today. For somebody
-   using an app, joining shows as "connecting" for as long as the host takes, and nobody is dropped. The
-   other way keeps `join` as it is and puts a clock on the wait: then a host that takes more than 10 s
-   drops any joiner that has something to send.
+**Changed after the rulings, with no choice to make.** These came from a review of the page against the
+code, and wait only to be accepted with the rest.
 
-**Revised without a choice to make.** These follow from the code, and wait only to be accepted with the
-rest.
-
-- **Time is bought by the byte.** Part 4 as worded kept less than it said.
-- **`Open` follows the hello,** and a window has a smallest value. A piece carries 65,472 bytes.
+- **A peer is listed from its `Open`,** if the decision above goes that way.
+- **A window is at least 64 KiB, and a full piece carries 65,472 bytes.**
+- **A replaced link** has reports after a goodbye, and closes on both goodbyes, in a mesh too.
+- **Time is bought by the byte.** Part 4 as first worded kept less than it said.
 - **On `:kuilt-nw`:** the clock on every hand-over, room for each link and turns between links.
-- **A replaced link,** in a mesh and on `:kuilt-nw`: reports after a goodbye, and a close on both.
 - **The clock tells the seam directly.**
-- **Invariant 5** now says which links, and invariant 6 is new.
+- **Invariant 5** says which links, and invariant 6 is new.
 
 **Still open from before.**
 
 - **WebRTC and Nearby:** take `LinkPace` as they are, or move onto `Connection` first (#4526)?
 - **Counting bytes as they arrive on `:kuilt-nw`.** It can, since it sees them. With pieces it has no
   need to. It would make the time that arriving data buys a little finer there.
-- **The size of a piece.** 64 KiB keeps today's stated floor of 6.5 KB a second. A smaller piece would
-  keep a slower network, at one byte for each piece. Nothing asks for it yet.
+- **The size of a piece.** A full piece that counts for 64 KiB keeps today's stated floor of 6.5 KB a
+  second. A smaller one would keep a slower network, at one byte for each piece. Nothing asks for it yet.
