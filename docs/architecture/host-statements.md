@@ -195,7 +195,7 @@ member is told what another is not.
 
 #### Older peers
 
-`CURRENT`, `MIN_SUPPORTED` and `MAX_SUPPORTED` are all 20. A v19 joiner is refused `ProtocolMismatch`
+Protocol 20 moved `MIN_SUPPORTED` up to 20 (it is 21 since #4518, for another reason). A v19 joiner is refused `ProtocolMismatch`
 before any challenge, and a v19 host refuses a v20 joiner the same way, so a room's devices upgrade
 together. No v20 member reads an entry of version 1 or a `Welcome` of version 2. That matters even with no
 v19 peer about: a host that upgraded signed version-1 entries for the same room and key, and one of those

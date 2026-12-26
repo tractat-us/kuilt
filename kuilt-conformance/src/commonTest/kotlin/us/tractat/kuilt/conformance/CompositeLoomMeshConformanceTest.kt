@@ -20,7 +20,7 @@ import kotlin.time.Duration.Companion.seconds
  * Each of the `n` peers gets its own [CompositeLoom] bonded over ONE shared [InMemoryLoom]
  * ply. Peer 0 hosts, the rest join — symmetric anyway, since a [CompositeLoom]'s peer set is
  * the union of its plies' peer sets. As each ply seam reaches `Woven` its composite broadcasts
- * a `PlyFrame.Announce`, so every peer learns every other peer's `(plyId, transportId) →
+ * a `PlyFrame.Hello`, so every peer learns every other peer's `(plyId, transportId) →
  * compositeId` mapping over the shared ply mesh; [newMeshOfSize] then waits for every composite
  * seam's roster to converge to all `n` composite identities before returning, satisfying the
  * suite's "all connections established" precondition.

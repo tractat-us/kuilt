@@ -40,7 +40,7 @@ import kotlin.test.assertTrue
  *
  *  1. **[aStalePeersSnapshotCannotLandAfterANewerOne]** — the publish must be serialised onto one writer, or
  *     a caller preempted between its lock release and its write lands an older snapshot **last**. There is no
- *     periodic backstop (the fold fires only on an `Announce`, a ply membership change, or a detach), so that
+ *     periodic backstop (the fold fires only on a hello, a ply membership change, or a detach), so that
  *     one inverted publish wedges `peers` for the life of the seam.
  *  2. **[aPlyReturningToItsLastDeliveredPeerSetStillLeavesPeersCorrect]** — the fold must read each ply's
  *     **mirrored** peer set, never a live `seam.peers.value`. A `StateFlow` conflates per collector against
@@ -103,11 +103,6 @@ class CompositePeersWriterTest {
 
         val plyA = DrivenPeersSeam(A_LOCAL, setOf(A_LOCAL))
         val plyB = DrivenPeersSeam(B_LOCAL, setOf(B_LOCAL))
-        // Preload each ply's Announce so the (plyId, transportId) → compositeId mapping is learned in ply
-        // order — A's entry first, which is the order the fold below depends on and asserts.
-        plyA.delegate.deliver(A_REMOTE, PlyFrame.encode(PlyFrame.Announce(VIA_A)))
-        plyB.delegate.deliver(B_REMOTE, PlyFrame.encode(PlyFrame.Announce(VIA_B)))
-
         val composite = CompositeLoom(
             plies = listOf(PlyId(PLY_A) to OnePlyLoom(plyA), PlyId(PLY_B) to OnePlyLoom(plyB)),
             dispatcher = UnconfinedTestDispatcher(testScheduler),
@@ -118,6 +113,8 @@ class CompositePeersWriterTest {
         plyA.runPump()
         plyB.set(instrumented(PLY_B, setOf(B_LOCAL, B_REMOTE)))
         plyB.runPump()
+        plyA.delegate.greet(A_REMOTE, VIA_A)
+        plyB.delegate.greet(B_REMOTE, VIA_B)
         val both = setOf(composite.selfId, VIA_A, VIA_B)
         assertEquals(
             both,
@@ -132,9 +129,8 @@ class CompositePeersWriterTest {
             plyA.set(instrumented(PLY_A, setOf(A_LOCAL)))
             assertTrue(plyA.runPump(), "the inner recompute must actually be driven, or nothing is interleaved")
         }
-        // A re-`Announce` is the surviving trigger — the composite re-announces on every Woven transition and
-        // to every newcomer, so an inbound Announce driving a recompute is the ordinary case.
-        plyB.delegate.deliver(B_REMOTE, PlyFrame.encode(PlyFrame.Announce(VIA_B)))
+        // Another hello is the surviving trigger.
+        plyB.delegate.greet(B_REMOTE, VIA_B)
         runCurrent()
 
         val reachable = setOf(composite.selfId, VIA_B)
@@ -179,15 +175,19 @@ class CompositePeersWriterTest {
     fun aPlyReturningToItsLastDeliveredPeerSetStillLeavesPeersCorrect() = runTest {
         val lagging = DrivenPeersSeam(A_LOCAL, setOf(A_LOCAL))
         val prompt = DrivenPeersSeam(B_LOCAL, setOf(B_LOCAL))
-        lagging.delegate.deliver(A_REMOTE, PlyFrame.encode(PlyFrame.Announce(VIA_A)))
-        prompt.delegate.deliver(B_REMOTE, PlyFrame.encode(PlyFrame.Announce(VIA_B)))
-
         val composite = CompositeLoom(
             plies = listOf(PlyId(PLY_A) to OnePlyLoom(lagging), PlyId(PLY_B) to OnePlyLoom(prompt)),
             dispatcher = UnconfinedTestDispatcher(testScheduler),
         ).host(Pattern("host"))
 
-        // Both mappings are learned, but neither remote is on its transport yet, so only self is reachable.
+        // The lagging ply's remote comes, says who it is, and goes. Neither remote is on its transport now.
+        lagging.set(setOf(A_LOCAL, A_REMOTE))
+        lagging.runPump()
+        lagging.delegate.greet(A_REMOTE, VIA_A)
+        val withA = setOf(composite.selfId, VIA_A)
+        assertEquals(withA, await(composite) { it == withA }, "precondition: the lagging ply's remote is known")
+        lagging.set(setOf(A_LOCAL))
+        lagging.runPump()
         val alone = setOf(composite.selfId)
         assertEquals(alone, await(composite) { it == alone }, "precondition: no remote is on its transport yet")
 
@@ -197,6 +197,7 @@ class CompositePeersWriterTest {
         // fold that re-reads the plies still sees the lagging ply's remote here: it has not left yet.
         prompt.set(setOf(B_LOCAL, B_REMOTE))
         prompt.runPump()
+        prompt.delegate.greet(B_REMOTE, VIA_B)
 
         // Now the lagging ply's remote leaves again. Its value is back to what its pump last delivered, so a
         // real StateFlow collector emits NOTHING — asserted, so this test cannot pass by delivering a trigger
@@ -220,12 +221,11 @@ class CompositePeersWriterTest {
     }
 
     /**
-     * A ply whose own re-announce `broadcast` never returns must not freeze the peers fold's only input.
+     * A ply whose own hello never returns must not freeze the peers fold's only input.
      *
      * `onEach` is sequential and [us.tractat.kuilt.core.Seam.broadcast] is contractually *"suspends until
      * accepted by the local transport"* — unbounded on a backpressured or black-holing transport, with no
-     * timeout at the call site. So if one collector both mirrors the peer set **and** does the best-effort
-     * re-announce, emission *N*'s parked send queues emission *N+1*'s **mirror write** behind it.
+     * timeout at the call site. So if one collector both mirrors the peer set **and** says hello, emission *N*'s parked send queues emission *N+1*'s **mirror write** behind it.
      *
      * That is only a wedge *because* the fold reads the mirror: before the mirror existed the fold live-read
      * `seam.peers.value`, so any sibling trigger corrected the composite immediately. Once the mirror is the
@@ -237,23 +237,22 @@ class CompositePeersWriterTest {
      * black-holing transport that never tears (#1655) it does not, which is the class this strand exists to
      * close.
      *
-     * So the announcement is only queued, and the link's own writer sends it (#4518).
+     * So the hello is only queued, and the link's own writer sends it (#4518).
      */
     @Test
-    fun aPlyWhoseReAnnounceNeverReturnsStillLetsTheMirrorAdvance() = runTest {
+    fun aPlyWhoseHelloNeverReturnsStillLetsTheMirrorAdvance() = runTest {
         val plyA = ParkingSeam(FakeSeam(selfId = A_LOCAL, initialPeers = setOf(A_LOCAL)))
         val plyB = FakeSeam(selfId = B_LOCAL, initialPeers = setOf(B_LOCAL, B_REMOTE))
-        plyA.delegate.deliver(A_REMOTE, PlyFrame.encode(PlyFrame.Announce(VIA_A)))
-        plyB.deliver(B_REMOTE, PlyFrame.encode(PlyFrame.Announce(VIA_B)))
-
         val composite = CompositeLoom(
             plies = listOf(PlyId(PLY_A) to OnePlyLoom(plyA), PlyId(PLY_B) to OnePlyLoom(plyB)),
             dispatcher = UnconfinedTestDispatcher(testScheduler),
         ).host(Pattern("host"))
 
-        // Ply A's remote joins. Its peers pump mirrors {A_LOCAL, A_REMOTE} and queues our announcement on the
+        // Ply A's remote joins. Its peers pump mirrors {A_LOCAL, A_REMOTE} and queues our hello on the
         // new link, whose send never returns.
         plyA.delegate.addPeer(A_REMOTE)
+        plyA.delegate.greet(A_REMOTE, VIA_A, echo = checkNotNull(plyA.lastHello).name)
+        plyB.greet(B_REMOTE, VIA_B)
         val both = setOf(composite.selfId, VIA_A, VIA_B)
         assertEquals(both, await(composite) { it == both }, "precondition: both composite peers are reachable")
 
@@ -261,7 +260,7 @@ class CompositePeersWriterTest {
         // and the mirror, the fold's only input, would be frozen holding a peer that is gone.
         plyA.delegate.removePeer(A_REMOTE)
         // A surviving trigger drives a fold.
-        plyB.deliver(B_REMOTE, PlyFrame.encode(PlyFrame.Announce(VIA_B)))
+        plyB.greet(B_REMOTE, VIA_B)
         runCurrent()
 
         val reachable = setOf(composite.selfId, VIA_B)
@@ -270,7 +269,7 @@ class CompositePeersWriterTest {
             {
                 assertTrue(
                     plyA.parkedSends >= 1,
-                    "precondition: ply A's re-announce must actually be parked, or nothing is being modelled",
+                    "precondition: ply A's hello must actually be parked, or nothing is being modelled",
                 )
             },
             {
@@ -284,9 +283,9 @@ class CompositePeersWriterTest {
                 assertEquals(
                     reachable,
                     observed,
-                    "the peers mirror froze behind this ply's own parked re-announce, so no trigger could " +
+                    "the peers mirror froze behind this ply's own parked hello, so no trigger could " +
                         "observe its true peer set and `peers` kept advertising a departed peer. Nothing in the " +
-                        "peers pump may suspend: queue the announcement for the link's writer.",
+                        "peers pump may suspend: queue the hello for the link's writer.",
                 )
             },
         )
@@ -311,9 +310,12 @@ class CompositePeersWriterTest {
     private class ParkingSeam(val delegate: FakeSeam) : Seam by delegate {
         var parkedSends: Int = 0
             private set
+        var lastHello: PlyFrame.Hello? = null
+            private set
 
         override suspend fun sendTo(peer: PeerId, payload: ByteArray): Nothing {
             parkedSends++
+            lastHello = PlyFrame.decode(payload) as? PlyFrame.Hello
             awaitCancellation()
         }
     }
@@ -343,8 +345,7 @@ class CompositePeersWriterTest {
         private var lastDelivered: Set<PeerId>? = null
 
         // `peers` is a StateFlow, so the composite may legitimately collect it more than once — it attaches a
-        // mirror pump and a separate re-announce pump. [runPump] drives every subscriber in lockstep, which
-        // models both pumps being dispatched together; conflation is still tracked against the last value
+        // mirror pump. [runPump] drives every subscriber in lockstep; conflation is still tracked against the last value
         // DELIVERED, which is the property these tests turn on.
         private val pumps = mutableListOf<FlowCollector<Set<PeerId>>>()
 
@@ -363,6 +364,10 @@ class CompositePeersWriterTest {
         /** Move the ply's transport peer set without delivering — models a pump that has not been dispatched. */
         fun set(peers: Set<PeerId>) {
             current = peers
+            // A copy, so that a hooked set is not asked anything here. The delegate sends only to a peer it lists.
+            val listed = peers.toList()
+            (delegate.peers.value - delegate.selfId).filter { it !in listed }.forEach(delegate::removePeer)
+            listed.forEach(delegate::addPeer)
         }
 
         /** Run one collect-loop iteration for every subscriber; returns whether a value was delivered. */

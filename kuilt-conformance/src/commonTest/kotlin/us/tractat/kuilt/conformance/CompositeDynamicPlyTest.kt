@@ -25,7 +25,7 @@ import kotlin.test.assertTrue
  *
  * Shared in-memory plies (one [InMemoryLoom] per [PlyId]) are referenced by both
  * host and joiner desired sets, so attaching a ply on both sides bonds them.
- * [UnconfinedTestDispatcher] makes reconciliation and the Announce round-trip
+ * [UnconfinedTestDispatcher] makes reconciliation and the hello round-trip
  * settle synchronously for `.value` assertions.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -123,7 +123,7 @@ class CompositeDynamicPlyTest {
         assertEquals(setOf(PlyId("relay")), host.plies.value.keys)
         hostDesired.update { it + (PlyId("overlay") to overlay as Loom) }
 
-        // Mapping rebuilt via a fresh Announce; delivery still works exactly once.
+        // Mapping rebuilt via a fresh hello; delivery still works exactly once.
         host.peers.first { it.size == 2 }
         host.broadcast(byteArrayOf(9))
         val received = joiner.incoming.first()

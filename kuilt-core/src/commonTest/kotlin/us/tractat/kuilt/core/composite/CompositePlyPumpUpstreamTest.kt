@@ -32,7 +32,7 @@ import kotlin.test.assertTrue
  * (#1788 item 2).
  *
  * ### The half a body guard structurally cannot see
- * `attachPly`'s five mirror/announce pumps collect flows a **consumer** wrote. A throw *in* the collector
+ * `attachPly`'s five mirror pumps collect flows a **consumer** wrote. A throw *in* the collector
  * body is one thing; a throw *by the flow* is another — it terminates the flow, so it never enters an
  * `onEach` body's `try` at all. It then escapes `collect`, escapes the `launch`, and on Kotlin/Native
  * reaches the global handler and **aborts the process**, exactly as a 2-byte frame did before #1809. That
@@ -85,6 +85,8 @@ class CompositePlyPumpUpstreamTest {
             { assertIs<SeamState.Woven>(composite.state.value) },
         )
 
+        ply.delegate.greet(PeerId("remote"), PeerId("remote-composite"))
+        runCurrent()
         composite.broadcast(byteArrayOf(1))
         val sent = ply.delegate.directed.map { (_, frame) -> PlyFrame.decode(frame) }
         assertTrue(sent.any { it is PlyFrame.Data }, "a dead peers pump must not deafen the ply's sends")

@@ -269,8 +269,8 @@ public typealias JoinerReconnectControllerFactory =
  * [heartbeatConfig] controls partition-detection timing.
  *
  * [admitTimeout] bounds the joiner's admit handshake: if no
- * [AdmitMessage.Welcome] arrives within this window after the joiner's `Hello`,
- * the room surfaces a terminal [MembershipEvent.AdmissionFailed] with
+ * [AdmitMessage.Welcome] arrives within this window of the room's start, the time the
+ * connection takes to come up included, the room surfaces a terminal [MembershipEvent.AdmissionFailed] with
  * [AdmissionFailure.TimedOut] instead of waiting forever (#1178). A host uses it too, as how long
  * a challenge it sent stays open for the joiner's proof (#3211).
  *
@@ -2241,6 +2241,10 @@ internal class SeamRoom(
      */
     private suspend fun runMainLoop() {
         if (_role.value == SessionRole.Joiner) {
+            // Arm the admit deadline (#1178): a dropped/refused Hello must fail loudly, not hang. Before the wait
+            // below, because a fabric whose far end never answers may never be Woven: a composite of protocol 21
+            // that meets one of 20 is not (#4518).
+            lock.withLock { admitDeadlineJob = scope.launch { watchAdmitDeadline() } }
             // Wait for the fabric to reach Woven before sending Hello.
             // Some transports (WebRTC, for one) hand back a Seam
             // before the underlying connection is established. Broadcasting Hello
@@ -2248,9 +2252,9 @@ internal class SeamRoom(
             // handshake permanently stuck. SeamState.Woven is the fabric-agnostic
             // signal that the link is live and the broadcast will be carried.
             seam.state.first { it is SeamState.Woven }
-            sendHello()
-            // Arm the admit deadline (#1178): a dropped/refused Hello must fail loudly, not hang.
-            lock.withLock { admitDeadlineJob = scope.launch { watchAdmitDeadline() } }
+            val listed = seam.peers.value
+            val hello = sendHello()
+            sayHelloToNewcomers(hello, listed)
         }
     }
 
@@ -4175,10 +4179,32 @@ internal class SeamRoom(
     private fun retryWait(retry: Int, membership: Membership, periodMs: Long): Long =
         GrantIssuer.retryDelayMillis(retry, clock().toEpochMilliseconds(), lock.withLock { membership.lastSentNotAfter }, periodMs)
 
-    /** The first admission's Hello, broadcast: this joiner does not know its host yet. */
-    private suspend fun sendHello() {
-        val hello = lock.withLock { newHello() }
-        runCatchingCancellable { seam.broadcast(AdmitMessage.encode(hello)) }
+    /** The first admission's Hello, broadcast: this joiner does not know its host yet. Returns the frame. */
+    private suspend fun sendHello(): ByteArray {
+        val hello = AdmitMessage.encode(lock.withLock { newHello() })
+        runCatchingCancellable { seam.broadcast(hello) }
+        return hello
+    }
+
+    /**
+     * Send [hello] to every peer that the seam lists from now on, beyond [listed], until this joiner is admitted. A
+     * broadcast reaches only the peers listed when it is made, and the host may not be one yet. A `CompositeSeam` is
+     * Woven once a path is, and lists a peer only once the two have greeted on a path (#4518).
+     *
+     * It is the same Hello, with the same nonce, so whichever copy the host answers is the latest. A peer that leaves and
+     * comes back is told again: what it had of this joiner went with its link.
+     */
+    private suspend fun sayHelloToNewcomers(hello: ByteArray, listed: Set<PeerId>) = coroutineScope {
+        val telling = launch {
+            var before = listed
+            seam.peers.collect { now ->
+                // Each on its own, so that a stalled peer does not keep the host from hearing.
+                for (peer in now - before - selfId) launch { runCatchingCancellable { seam.sendTo(peer, hello) } }
+                before = now
+            }
+        }
+        admitted.await()
+        telling.cancel()
     }
 
     /**

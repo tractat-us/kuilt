@@ -284,7 +284,7 @@ class CompositeReconcilePumpTest {
         desired.value = listOf(PlyId(INITIAL) to initial, PlyId(DOOMED) to doomed)
         runCurrent()
         // Learn a composite peer reachable ONLY through the doomed ply, and fold in its distinctive role.
-        doomed.fake.deliver(REMOTE_TRANSPORT, PlyFrame.encode(PlyFrame.Announce(REMOTE_COMPOSITE)))
+        doomed.fake.greet(REMOTE_TRANSPORT, REMOTE_COMPOSITE)
         runCurrent()
         assertAll(
             {
@@ -357,7 +357,7 @@ class CompositeReconcilePumpTest {
 
         desired.value = listOf(PlyId(INITIAL) to initial, PlyId(DOOMED) to doomed)
         runCurrent()
-        doomed.fake.deliver(REMOTE_TRANSPORT, PlyFrame.encode(PlyFrame.Announce(REMOTE_COMPOSITE)))
+        doomed.fake.greet(REMOTE_TRANSPORT, REMOTE_COMPOSITE)
         runCurrent()
         assertEquals(
             setOf(composite.selfId, REMOTE_COMPOSITE),

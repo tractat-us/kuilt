@@ -41,7 +41,7 @@ import kotlin.time.Duration.Companion.milliseconds
  *
  * All coroutines — both [FlakyLifecycleLoom] ply scopes and the [CompositeLoom]
  * internal dispatcher — share an [UnconfinedTestDispatcher] so that every
- * state update and Announce broadcast propagates eagerly (no real-thread waits,
+ * state update and hello propagates eagerly (no real-thread waits,
  * no [advanceUntilIdle] required). The ply scope is a standalone [CoroutineScope]
  * with [SupervisorJob] and is cancelled in each test's [finally] block to prevent
  * leaked coroutines after test completion.
@@ -65,7 +65,7 @@ class CompositeResilienceTest {
             host = loom.host(Pattern("session"))
             joiner = loom.join(InMemoryTag("join"))
 
-            // With UnconfinedTestDispatcher, announce exchange is already complete.
+            // With UnconfinedTestDispatcher, greeting is already complete.
             assertEquals(2, host.peers.value.size, "host must see 2 composite peers")
             assertEquals(2, joiner.peers.value.size, "joiner must see 2 composite peers")
 
@@ -92,11 +92,11 @@ class CompositeResilienceTest {
         }
     }
 
-    // ── Assertion 2: ply recovery re-sends Announce, restoring routing ────────
+    // ── Assertion 2: ply recovery re-sends hello, restoring routing ────────
 
     /**
      * When a ply blips ([SeamState.Weaving] → [SeamState.Woven]), the composite
-     * re-sends [Announce] on that ply so its membership and routing contribution
+     * re-sends hello on that ply so its membership and routing contribution
      * are restored. After recovery, frames flow over the recovered ply again.
      */
     @Test
@@ -300,7 +300,7 @@ class CompositeResilienceTest {
      * Creates two independent [FlakyLifecycleLoom]s and a [CompositeLoom] over
      * them. Both [FlakyLifecycleLoom] ply scopes and the [CompositeLoom]
      * dispatcher share an [UnconfinedTestDispatcher] so all state updates and
-     * Announce broadcasts propagate eagerly — peer exchange completes by the
+     * hellos propagate eagerly — peer exchange completes by the
      * time `weave()` returns. The caller must cancel [TwoFlakyPlySetup.plyScope]
      * in a [finally] block.
      */
