@@ -79,7 +79,16 @@ direct links, and under `RelayPolicy.NewestPerAuthor` it always throws. `Seam.re
 a `GossipSeam` over a composite works.
 
 **A peer that no ply lists yet hears nothing.** A ply that is still `Weaving` may have an open channel, but a composite
-does not send to a peer it cannot name. Wait for `Woven`.
+does not send to a peer it cannot name.
+
+**A composite is `Woven` once a broadcast reaches whoever is there.** That is when its first link comes into use, or when a
+ply is up and no ply lists anybody. So somebody who is alone does not wait, and a joiner may broadcast as soon as it is
+`Woven`. From then on it stays `Woven` when more peers come. Such a peer hears nothing until it has answered a hello, one
+round trip after its ply lists it. That is when it appears in `peers`, so a caller with something for every newcomer watches
+`peers`. Enforcer: tests, `CompositeWovenTest` and `CompositeWovenConcurrencyTest`.
+
+If a ply lists a peer that never answers, and nobody else does, the composite stays `Weaving`. An old build is one. So a
+caller that waits for `Woven` needs a deadline of its own, as `:kuilt-session` has for a joiner.
 
 ### What a slow ply costs
 

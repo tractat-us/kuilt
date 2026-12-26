@@ -1,7 +1,10 @@
 package us.tractat.kuilt.core.composite
 
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.FlowCollector
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestResult
@@ -18,6 +21,7 @@ import us.tractat.kuilt.test.FakeSeam
 import us.tractat.kuilt.test.assertAll
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.time.Duration.Companion.seconds
 
 /**
  * When a composite says [SeamState.Woven]: once a broadcast reaches whoever is there (#4518). A peer that a ply lists
@@ -84,6 +88,17 @@ class CompositeWovenTest {
         )
     }
 
+    /** The ply's `peers` names somebody, and the composite has not been given that yet. */
+    @Test
+    fun aRosterThatIsDeliveredLateIsStillLookedAt(): TestResult = test {
+        val ply = ply(A, state = SeamState.Weaving)
+        val rig = Rig(this, ply, slowRoster = true).open()
+        rig.seams[0].weave()
+        rig.seams[0].addPeer(FAR)
+        runCurrent()
+        assertEquals(listOf<SeamState>(SeamState.Weaving), rig.states)
+    }
+
     /** One ply is up and empty, and the other lists somebody who has not answered. */
     @Test
     fun everyPlyHasToBeEmpty(): TestResult = test {
@@ -113,9 +128,9 @@ class CompositeWovenTest {
         assertEquals(listOf(SeamState.Weaving, SeamState.Woven), rig.states)
     }
 
-    private class Rig(private val test: TestScope, vararg given: Pair<PlyId, FakeSeam>) {
+    private class Rig(private val test: TestScope, vararg given: Pair<PlyId, FakeSeam>, slowRoster: Boolean = false) {
         val seams = given.map { it.second }
-        val plies = MutableStateFlow(given.map { (id, ply) -> id to OneSeamLoom(ply) as Loom })
+        val plies = MutableStateFlow(given.map { (id, ply) -> id to OneSeamLoom(if (slowRoster) SlowRoster(ply) else ply) as Loom })
         val states = mutableListOf<SeamState>()
         lateinit var seam: Seam
 
@@ -123,6 +138,16 @@ class CompositeWovenTest {
             seam = CompositeLoom(plies, StandardTestDispatcher(test.testScheduler)).host(Pattern("us"))
             test.backgroundScope.launch { seam.state.collect { states += it } }
             test.runCurrent()
+        }
+    }
+
+    /** Each change of `peers` takes a second to reach whoever collects it. */
+    private class SlowRoster(ply: Seam) : Seam by ply {
+        override val peers: StateFlow<Set<PeerId>> = object : StateFlow<Set<PeerId>> by ply.peers {
+            override suspend fun collect(collector: FlowCollector<Set<PeerId>>): Nothing = ply.peers.collect {
+                delay(1.seconds)
+                collector.emit(it)
+            }
         }
     }
 
