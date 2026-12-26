@@ -150,3 +150,104 @@ numBoundTwo NoDup holds
 numBoundTwo NothingLost holds
 numBoundTwo Accounted holds
 numBoundTwo lost:gapLost VIOLATED
+
+# ---- #4372: a link that only one end knows is dead. Silent deaths, redials without limit, and Prompt.
+# ...One has one frame and is for the liveness checks. ...Two has two frames, for the order. No stall timer.
+# Rejoin: in the end both ends are on one link and stay there. NoDeadKept: no end retires the link the other
+# lives on to keep a dead link both once lived on. NoDeadFirst: the same, for a dead link only this end ever
+# read a hello on. NoSplit: the ends never choose differently between two open links.
+
+# The merged code. It never settles, and the phone case is reached in 9 steps. If Rejoin or NoDeadKept holds
+# here, the model has gone blind to #4372.
+silentMergedOne Rejoin VIOLATED
+silentMergedOne NoDeadKept VIOLATED
+silentMergedOne NoDeadFirst VIOLATED
+silentMergedOne NoSplit holds
+silentMergedOne DrainsEnd VIOLATED
+silentMergedOne Accounted VIOLATED
+silentMergedTwo NoReorder VIOLATED
+silentMergedTwo NoDup holds
+silentMergedTwo NothingLost holds
+
+# (a) The counts in the hello, with f1wire's hold. Settles, and the phone case is never reached.
+# NoDeadFirst is reached under every rule: equal counts, so the nonce may keep the dead link, for one round.
+silentF1wireOne Rejoin holds
+silentF1wireOne NoDeadKept holds
+silentF1wireOne NoDeadFirst VIOLATED
+silentF1wireOne NoSplit holds
+silentF1wireOne DrainsEnd holds
+silentF1wireOne Accounted holds
+silentF1wireTwo NoReorder holds
+silentF1wireTwo NoDup holds
+silentF1wireTwo NothingLost holds
+
+# The counts for the dedup only, with the merged hold. The same at two links.
+silentCountOne Rejoin holds
+silentCountOne NoDeadKept holds
+silentCountOne NoDeadFirst VIOLATED
+silentCountOne NoSplit holds
+silentCountOne DrainsEnd holds
+silentCountOne Accounted holds
+silentCountTwo NoReorder holds
+silentCountTwo NoDup holds
+silentCountTwo NothingLost holds
+
+# Each end counting every link it lets go, not only evictions. Settles too.
+silentLinksOne Rejoin holds
+silentLinksOne NoDeadKept holds
+silentLinksOne NoDeadFirst VIOLATED
+silentLinksOne NoSplit holds
+silentLinksOne DrainsEnd holds
+silentLinksOne Accounted holds
+silentLinksTwo NoReorder holds
+silentLinksTwo NoDup holds
+silentLinksTwo NothingLost holds
+
+# (b) #4481: a number on every frame, and the nonce for the dedup. The order holds and the pair never settles.
+silentNumMarkOne Rejoin VIOLATED
+silentNumMarkOne NoDeadKept VIOLATED
+silentNumMarkOne NoDeadFirst VIOLATED
+silentNumMarkOne NoSplit holds
+silentNumMarkOne DrainsEnd VIOLATED
+silentNumMarkOne Accounted VIOLATED
+silentNumMarkTwo NoReorder holds
+silentNumMarkTwo NoDup holds
+silentNumMarkTwo NothingLost holds
+
+# #4481 with the counts for the dedup, and the refusal of a stale link.
+silentNumCountOne Rejoin holds
+silentNumCountOne NoDeadKept holds
+silentNumCountOne NoDeadFirst VIOLATED
+silentNumCountOne NoSplit holds
+silentNumCountOne DrainsEnd holds
+silentNumCountOne Accounted holds
+silentNumCountTwo NoReorder holds
+silentNumCountTwo NoDup holds
+silentNumCountTwo NothingLost holds
+# Without the refusal an end takes a link whose hello has its old count, and the phone case is back, for one round.
+silentNumCountNoRefuseOne Rejoin holds
+silentNumCountNoRefuseOne NoDeadKept VIOLATED
+
+# (c) No wire change: the newer link if the older is silent. The ends can choose differently, for ever.
+silentQuietOne Rejoin VIOLATED
+silentQuietOne NoDeadKept VIOLATED
+silentQuietOne NoDeadFirst VIOLATED
+silentQuietOne NoSplit VIOLATED
+silentQuietOne DrainsEnd VIOLATED
+silentQuietOne Accounted VIOLATED
+silentQuietTwo NoReorder VIOLATED
+silentQuietTwo NoDup holds
+silentQuietTwo NothingLost holds
+
+# (c) No wire change: an end whose refused link ends with no goodbye lets the link it kept go too. Settles, after
+# the one round that NoDeadKept shows. lost:suspect: a frame unread on the kept link when it is let go.
+silentCutBothOne Rejoin holds
+silentCutBothOne NoDeadKept VIOLATED
+silentCutBothOne NoDeadFirst VIOLATED
+silentCutBothOne NoSplit holds
+silentCutBothOne DrainsEnd holds
+silentCutBothOne Accounted holds
+silentCutBothTwo NoReorder VIOLATED
+silentCutBothTwo NoDup holds
+silentCutBothTwo NothingLost holds
+silentCutBothTwo lost:suspect VIOLATED

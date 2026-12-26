@@ -50,10 +50,11 @@ VARIABLES
   partial, awaiting, held, got, seen,   \* b's framer, ordering hold, what it delivered, the highest number on each link
   excuse,                               \* ghost: why a frame may be lost
   kept, suspect,                        \* the links each end refused in favour of an older one; cutBoth's verdict
+  shared,                               \* ghost, with Redial: the links that both ends have had as their live one
   fgt, mfgt                             \* "links": how many links each end has let go, and that count in its hello on a link
 \* What forgetting a link changes.
 rv == <<conns, win, drn, gen, awaiting, held, got, seen, partial, wire, queue, started, out, follows, follower, ended, excuse>>
-nr == <<kept, suspect, mfgt>>
+nr == <<kept, suspect, mfgt, shared>>
 nv == <<nr, fgt>>
 ov == <<opened, fails, mgen, res, lgen, refusing, saidBye, heardBye, byeToA, next, nr>>
 vars == <<rv, ov, alive, cutBy, fgt>>
@@ -72,7 +73,7 @@ Init ==
   /\ partial = [l \in Links |-> 0] /\ seen = [l \in Links |-> 0] /\ awaiting = {} /\ held = <<>> /\ got = <<>>
   /\ excuse = [m \in Msgs |-> {}]
   /\ kept = [p \in Peers |-> {}] /\ suspect = [p \in Peers |-> 0]
-  /\ fgt = [p \in Peers |-> 0] /\ mfgt = [p \in Peers |-> [l \in Links |-> 0]]
+  /\ shared = {} /\ fgt = [p \in Peers |-> 0] /\ mfgt = [p \in Peers |-> [l \in Links |-> 0]]
 
 \* The two counts in a link's hellos, added: evictions of the peer, or under "links" every link to it let go.
 G(x) == IF Dedup = "links" THEN mfgt["a"][x] + mfgt["b"][x] ELSE mgen["a"][x] + mgen["b"][x]
@@ -149,7 +150,7 @@ Tidy(p, l, hb, bta) ==  \* hb and bta: heardBye and byeToA as the step leaves th
   /\ res' = [q \in Peers |-> Drop(p, l, res[q])] /\ saidBye' = [q \in Peers |-> Drop(p, l, saidBye[q])]
   /\ heardBye' = [q \in Peers |-> Drop(p, l, hb[q])] /\ byeToA' = Drop(p, l, bta)
   /\ kept' = [q \in Peers |-> Drop(p, l, kept[q])]
-ovr == <<opened, fails, mgen, lgen, refusing, next, suspect, mfgt>>  \* ov, less what Tidy sets
+ovr == <<opened, fails, mgen, lgen, refusing, next, suspect, mfgt, shared>>  \* ov, less what Tidy sets
 Disconnect(p, l, cause) ==
   /\ alive' = alive \ {l}
   /\ cutBy' = [cutBy EXCEPT ![l] = IF Last(p, l) THEN "none" ELSE IF l \in alive THEN cause ELSE @]
@@ -189,6 +190,7 @@ Open(l) ==  \* NwLoom dials while the peer is not settled
   \* the rest only matters for a link that opens again: nothing is left of its earlier life
   /\ res' = [p \in Peers |-> res[p] \ {l}]
   /\ saidBye' = [p \in Peers |-> saidBye[p] \ {l}] /\ heardBye' = [p \in Peers |-> heardBye[p] \ {l}]
+  /\ shared' = shared \ {l}
   /\ kept' = [p \in Peers |-> kept[p] \ {l}] /\ suspect' = [p \in Peers |-> IF suspect[p] = l THEN 0 ELSE suspect[p]]
   /\ byeToA' = byeToA \ {l} /\ wire' = [wire EXCEPT ![l] = <<>>]
   /\ queue' = [queue EXCEPT ![l] = <<>>] /\ started' = [started EXCEPT ![l] = 0] /\ out' = [out EXCEPT ![l] = 0]
@@ -206,7 +208,7 @@ Notice(p, l, stalled) ==
   /\ refusing' = [refusing EXCEPT ![p] = @ \/ stalled]
   /\ Remove(p, l, cutBy[l]) /\ Tidy(p, l, heardBye, byeToA)
   /\ cutBy' = IF Last(p, l) THEN [cutBy EXCEPT ![l] = "none"] ELSE cutBy
-  /\ UNCHANGED <<alive, opened, fails, mgen, lgen, next, suspect, mfgt>>
+  /\ UNCHANGED <<alive, opened, fails, mgen, lgen, next, suspect, mfgt, shared>>
 \* Silent: which deaths an end is sure to learn of. A link the far end cut says so. One that died by itself says
 \* nothing, so only the end that still has something to write on it finds out, from its stall timer.
 Hears(p, l) == ~Silent \/ cutBy[l] # "linkDied" \/ (p = "a" /\ (started[l] # 0 \/ queue[l] # <<>>))
@@ -250,6 +252,7 @@ ResolveOk(p, l) ==
              /\ UNCHANGED <<win, queue, follows, follower, wire>>
   /\ UNCHANGED <<alive, cutBy, opened, fails, mgen, conns, gen, refusing, saidBye, heardBye, byeToA,
                  started, out, ended, next, partial, held, got, seen, excuse, suspect, fgt, mfgt>>
+  /\ shared' = IF Redial /\ win'["a"] = l /\ win'["b"] = l THEN shared \cup {l} ELSE shared
 CutOrphan(p, l) ==
   /\ EvictCuts /\ win[p] = 0 /\ l \in drn[p]
   /\ Disconnect(p, l, "evictCut") /\ Tidy(p, l, heardBye, byeToA) /\ UNCHANGED ovr
@@ -356,12 +359,12 @@ DrainExpire(p, l) ==
   /\ Prompt => \A q \in Peers : conns[q] \subseteq res[q]
   /\ suspect' = [suspect EXCEPT ![p] = IF odd THEN win[p] ELSE @]
   /\ Disconnect(p, l, "drainBound") /\ Tidy(p, l, heardBye, byeToA)
-  /\ UNCHANGED <<opened, fails, mgen, lgen, refusing, next, mfgt>>
+  /\ UNCHANGED <<opened, fails, mgen, lgen, refusing, next, mfgt, shared>>
 LetGoSuspect(p) ==  \* cutBoth: the link p kept is let go, so that the next dial finds p with no link at all
   /\ suspect[p] # 0 /\ suspect[p] = win[p]
   /\ suspect' = [suspect EXCEPT ![p] = 0]
   /\ Disconnect(p, win[p], "suspect") /\ Tidy(p, win[p], heardBye, byeToA)
-  /\ UNCHANGED <<opened, fails, mgen, lgen, refusing, next, mfgt>>
+  /\ UNCHANGED <<opened, fails, mgen, lgen, refusing, next, mfgt, shared>>
 
 PerLink(l) == Open(l) \/ LinkDie(l) \/ Take(l) \/ Piece(l) \/ Finish(l) \/ CapCut(l) \/ ByeA(l) \/ ByeB(l)
                 \/ ReadByeA(l) \/ ReadData(l) \/ ReadBye(l)
@@ -402,8 +405,11 @@ Rejoin == <>[](win["a"] = win["b"] /\ win["a"] # 0)
 \* The two ends never choose differently between the same two open links: each retiring the one the other lives on.
 NoSplit == ~(/\ win["a"] # 0 /\ win["b"] # 0 /\ win["a"] # win["b"] /\ {win["a"], win["b"]} \subseteq alive
              /\ win["b"] \in drn["a"] /\ win["a"] \in drn["b"])
-\* No end is retiring the link the other end lives on, to keep a dead link that the other end has let go.
-NoDeadKept == ~\E p \in Peers : \E l \in drn[p] :
-                 /\ l \in alive /\ win[Other(p)] = l
-                 /\ win[p] # 0 /\ win[p] \notin alive /\ win[p] \notin conns[Other(p)]
+\* No end is retiring the link the other end lives on, to keep a dead link that both once lived on and the other
+\* has let go. NoDeadFirst is the same without "both once lived on": the dead link may be one that only this end
+\* ever read a hello on.
+DeadKept(p, l) == /\ l \in alive /\ win[Other(p)] = l
+                  /\ win[p] # 0 /\ win[p] \notin alive /\ win[p] \notin conns[Other(p)]
+NoDeadKept == ~\E p \in Peers : \E l \in drn[p] : DeadKept(p, l) /\ win[p] \in shared
+NoDeadFirst == ~\E p \in Peers : \E l \in drn[p] : DeadKept(p, l)
 =============================================================================

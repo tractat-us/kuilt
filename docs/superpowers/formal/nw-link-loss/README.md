@@ -41,6 +41,63 @@ With both left out, the order holds at two links and at three (`mergedBothTwo`, 
 which matters only once there is a fourth link. And after a first stall whose path broke, the code lets the peer back
 at once, where the model refuses it after every stall. `NwReplacedLinkTest` has tests for both.
 
+## A link that only one end knows is dead (#4372, 2026-12-26)
+
+Two iPhones did what the model could not show. One was frozen, the other let its link go and dialled again, and
+the woken phone kept the dead link and turned each new one away. Two things hid it here. Every end was sure to
+learn of a dead link, and each link opened once, so a pair that cut and redialled for ever ran out of links and
+read as agreement. The `silent…` variants take both away:
+
+- **`Silent`: an end may never learn of a link that died by itself.** It is sure to learn only if it still has
+  something to write there, as the stall timer would find. A link that the far end cut is still heard of.
+- **`Redial`: a link that both ends have forgotten may open again**, any number of times, with the same nonce.
+- **`Prompt`: no end loses a race for ever.** A hello is read before a drain bound or the 30 s limit runs out, a
+  close that the far end made is heard before the next dial, and a hello or a drain bound that is possible time
+  and again happens. Without these the checker finds pairs that redial for ever only because one end is always
+  a moment late. Those are not #4372, and no rule tried here ends them.
+
+**`Rejoin`, in plain words: in the end each end has the other on the same link, and neither changes it again.**
+A pair that cuts and redials for ever fails it. So does one end left on a link that the other has given up.
+
+**The merged code fails it** (`silentMergedOne Rejoin`). `NoDeadKept` shows the cause in 9 steps:
+
+1. Link 1 opens, and both ends take it as their live link. It dies. `a` notices, and drops `b`. `b` does not.
+2. Link 2 opens. `a` has no other link and takes it.
+3. `b` compares link 2 with link 1, keeps link 1 for its smaller nonce, and retires link 2.
+
+From there `b` says goodbye on link 2 and closes it when the drain bound runs out. `a` drops `b`, dials, and
+the pair is at step 2 again. The model tries every draw of nonces, so it shows that nothing bounds the rounds.
+It cannot say how likely each round is.
+
+**What each rule does:**
+
+| Rule | Variant | `Rejoin` | `NoDeadKept` | `NoSplit` | Order and losses, two frames |
+|---|---|---|---|---|---|
+| The merged code | `silentMerged` | **fails** | reached | holds | `NoReorder` fails, as in `mergedTwo` |
+| (a) Counts in the hello, `f1wire` | `silentF1wire` | holds | never | holds | all hold |
+| Counts for the dedup, merged hold | `silentCount` | holds | never | holds | all hold |
+| Counts of every link let go | `silentLinks` | holds | never | holds | all hold |
+| (b) #4481, nonce for the dedup | `silentNumMark` | **fails** | reached | holds | all hold |
+| #4481 with the counts | `silentNumCount` | holds | never | holds | all hold |
+| (c) The newer link if the older is silent | `silentQuiet` | **fails** | reached | **fails** | `NoReorder` fails |
+| (c) Let the kept link go too | `silentCutBoth` | holds | reached once | holds | `NoReorder` fails, as merged |
+
+- **The counts end it with no round at all.** `a`'s hello on link 2 has a count one higher, so `b` moves to
+  link 2. They also end the reorder after an eviction that only the sender made (`silentCountTwo NoReorder`),
+  which is that same choice of link.
+- **The counts need the refusal of a stale link.** Without it an end takes a link whose hello it wrote before
+  it dropped the peer, with the old count, and the dead link may win once more (`silentNumCountNoRefuseOne`).
+  #4481 as first modelled had dropped that refusal.
+- **One round stays under every rule** (`NoDeadFirst`). Two links open as the pair forms, and one dies when
+  only one end has read a hello on it. Nobody has dropped anybody, so the counts are equal and the nonce may
+  keep the dead link. The other end is turned away once, drops its peer, and its next hello has the higher count.
+- **#4481's numbers do not choose a link.** The order holds, and the pair still never settles.
+- **"Silent" cannot be agreed on.** Nothing keeps an idle link talking, so one end may judge a healthy link
+  silent while the other does not. Each then retires the link the other lives on (`NoSplit`, 7 steps).
+- **"Let the kept link go too" settles, after one round.** In a true double dial the far end retires the same
+  link and says goodbye on it. A refused link that ends with no goodbye means the far end is not on the link we
+  kept. It costs a frame unread on the kept link if the far end was only slow (`lost:suspect`).
+
 ## What it found on the way (2026-12-24, TLC 2.19 from tla2tools v1.7.4)
 
 "As first reviewed" is the code before the review's findings were fixed. The variants are `reviewed`, `reviewedTwo` and
@@ -167,6 +224,10 @@ A frame above a gap is held while some link might still bring the gap.
 | `DrainsEnd` | liveness | in the end no link is being drained |
 | `Agree` | liveness | in the end, if any link is up, both ends have it as their live link |
 | `Accounted` | liveness | in the end every frame `a` queued is delivered or excused: no sender waits for ever |
+| `Rejoin` | liveness | in the end each end has the other on the same link, and neither changes it again |
+| `NoDeadKept` | invariant | no end retires the link the other lives on, to keep a dead link both once lived on |
+| `NoDeadFirst` | invariant | the same, where the dead link is one that only this end ever read a hello on |
+| `NoSplit` | invariant | the ends never choose differently between the same two open links |
 
 The excuses are the losses `docs/architecture/nw-send.md` admits, one tag each:
 
@@ -180,10 +241,12 @@ The excuses are the losses `docs/architecture/nw-send.md` admits, one tag each:
 | `cap` | a finished frame unread on a link cut off at the 30 s limit |
 | `gapLost` | `numbered` with `GapBound` only: it arrived after `b` had given its number up. **Not in `nw-send.md`** |
 | `orphanDrain` | part-written on a draining link that outlived its peer's eviction, and then went. **Not in `nw-send.md`** |
+| `suspect` | `cutBoth` only: unread on the kept link when it was let go for the refused link's missing goodbye. **Not in `nw-send.md`** |
 
 **Fairness.** The liveness checks assume that every step but a link's failure happens if it stays
 possible. So each end does learn that a dead link is dead, timers that may run out do, and the loom
-redials while a peer is missing.
+redials while a peer is missing. The `silent…` variants take the first of those away, and add what `Prompt`
+says above.
 
 ## Running it
 
@@ -203,7 +266,8 @@ The matrix compares each verdict with `expected.txt`, and exits 1 if one differs
 failing is a difference too. `VARIANTS="mergedTwo f1wireTwo"` limits it to those variants. Each run has
 two workers, and its log, with any counterexample, is in `$OUT/<variant>-<check>/log`. The 103 two-link
 rows, H2 and H3 took about 4 minutes with `JOBS=3` on a loaded 16-core laptop. A three-link row that
-holds takes several minutes: see `expected.txt`.
+holds takes several minutes: see `expected.txt`. `TIMEOUT`, in seconds, fences one run, and a run that does
+not finish prints `ERROR`. The 75 `silent…` rows took about 20 minutes with `JOBS=2`.
 
 ## The scene
 
@@ -246,6 +310,8 @@ holds takes several minutes: see `expected.txt`.
 | `LateHello` | `b` may read data on one link before the hello on another that `a` has used |
 | `WaitBye` | a link's writer waits for the far end's goodbye on each link it replaced |
 | `Stalls` | a dead live link may be found by the stall timer, with its back-off |
+| `Silent`, `Redial`, `Prompt` | #4372: see *A link that only one end knows is dead* |
+| `Dedup` | which link the duplicate-dial rule keeps. `asHold`: the nonce, or the counts under `genWire`. `count`: the counts, whatever the hold. `links`: counts of every link let go. `quiet`, `cutBoth`: the two rules with no wire change |
 
 ## What it leaves out
 
@@ -262,5 +328,13 @@ holds takes several minutes: see `expected.txt`.
 - **Liveness at three links.** `Agree`, `DrainsEnd` and `Accounted` were run at two.
 - **`b` learning of a link late.** A link is known to both ends from the step it opens. With `numbered`,
   a frame on a link `b` has not heard of yet could be given up as a gap, and dropped when it comes.
-- **Whether a redial ever succeeds.** With every link spent the model stops, so a pair that cuts and
-  redials for ever would read as agreement.
+- **Whether a redial ever succeeds, outside the `silent…` variants.** There, with every link spent the model
+  stops, so a pair that cuts and redials for ever would read as agreement.
+- **In the `silent…` variants:** three links, the stall timer and its back-off, and any liveness check with two
+  frames. The 600 s fence did not allow them. A redial draws a nonce it has had before.
+- **Counts far apart.** With redials the counts would grow for ever, so a count more than two behind is
+  treated as two behind.
+- **A restart.** A seam that starts again counts from zero. The run id that would cover it is not modelled.
+- **A dead link that both ends hold and neither writes on.** `Rejoin` passes it: nobody is missing anybody.
+  Only a write finds it.
+- **How likely a round is.** The model tries every draw of nonces and has no odds.
