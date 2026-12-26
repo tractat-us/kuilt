@@ -76,7 +76,8 @@ So what bounds the sender's wait bounds theirs.
 
 ## Results (2026-12-26, TLC 2.19 from tla2tools v1.7.4)
 
-`expected.txt` has every verdict, 95 rows. COUNTS
+`expected.txt` has every verdict, 95 rows: the 57 of the earlier passes, run again on the model with sizes,
+and 38 new ones. All ran to the end inside the limit of 600 s, and all matched.
 
 | Rule | A slow reader, one way | Both ends flood | A slow network | The far end freezes | Its app goes deaf | It lies |
 |---|---|---|---|---|---|---|
@@ -143,7 +144,7 @@ What each failure is:
 - **`piecesNoHandClock refused`.** The near end has only reports and a goodbye to send, the queue is full
   of them, and nothing of its own is unreported. No clock runs, and it waits for ever.
 
-LARGEST
+The largest run is `windowCredit slowDeaf`, 37,173,723 states, and `pieces slowDeaf` is next with 34,847,332.
 `holds` means none within the scope, not a proof.
 
 ## Running it
@@ -158,7 +159,7 @@ docs/superpowers/formal/read-report/run-tlc.sh today oneWay SlowIsKept
 docs/superpowers/formal/read-report/run-tlc.sh --matrix
 ```
 
-The matrix takes about MINUTES minutes with two runs at once and two threads each. Neither Gradle nor CI runs
+The matrix takes about 30 minutes with two runs at once and two threads each. Neither Gradle nor CI runs
 it. A `VIOLATED` run leaves its trace in the log under `OUT`.
 
 ## What it leaves out
