@@ -9,7 +9,7 @@
 #   TLA2TOOLS=... OUT=... run-tlc.sh --matrix
 #       checks every row of expected.txt, prints the verdicts, and fails if any differs.
 #
-# Rejoin is a liveness property too, and NoDeadKept an invariant.
+# Rejoin is a liveness property too. NoDeadKept and NoSplit are invariants.
 # TIMEOUT, in seconds, fences one run and defaults to 900. A run that does not finish prints ERROR: no verdict.
 # JAVA defaults to $JAVA_HOME/bin/java. JOBS, how many runs the matrix makes at once, defaults to 2.
 # VARIANTS, a space-separated list, limits the matrix to those variants.
@@ -40,7 +40,7 @@ fi
 [ $# -eq 2 ] || { echo "usage: run-tlc.sh <variant> <check> | --matrix" >&2; exit 2; }
 watch='"none"'
 case $2 in
-    NoReorder | NoDup | NothingLost | NoDeadKept) check="INVARIANT $2" ;;
+    NoReorder | NoDup | NothingLost | NoDeadKept | NoSplit) check="INVARIANT $2" ;;
     DrainsEnd | Agree | Accounted | Rejoin) check="PROPERTY $2" ;;
     lost:*) check="INVARIANT NeverLostAs" watch="\"${2#lost:}\"" ;;
     *) echo "check: $2" >&2; exit 2 ;;
