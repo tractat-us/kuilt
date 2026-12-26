@@ -36,6 +36,7 @@ fi
 [ $# -eq 3 ] || { echo "usage: run-tlc.sh <variant> <scope> <property> | --matrix" >&2; exit 2; }
 echo=TRUE fresh=TRUE retry=TRUE countHello=TRUE start=TRUE high=TRUE lock=TRUE every=TRUE
 overlap=TRUE keep=TRUE live=TRUE again=TRUE mark=TRUE allRuns=TRUE nameLink=FALSE first=TRUE ownUp=TRUE nameRun=TRUE runInData=TRUE askAgain=TRUE askKeeps=TRUE readsFirst=TRUE seen=TRUE order=TRUE
+refuseGone=FALSE challenge=FALSE onlyNamed=FALSE lateHellos=FALSE
 case $1 in
     design) ;;
     noEcho) echo=FALSE ;;
@@ -62,6 +63,16 @@ case $1 in
     unseenSwap) seen=FALSE ;;
     swapOutOfOrder) order=FALSE ;;
     swapOutOfOrderNamed) order=FALSE nameLink=TRUE ;;
+    lateHello) order=FALSE lateHellos=TRUE ;;
+    lateHelloRefuseGone) order=FALSE lateHellos=TRUE refuseGone=TRUE ;;
+    lateHelloChallenge) order=FALSE lateHellos=TRUE challenge=TRUE ;;
+    lateHelloOnlyNamed) order=FALSE lateHellos=TRUE onlyNamed=TRUE ;;
+    refuseGone) refuseGone=TRUE ;;
+    challenge) challenge=TRUE ;;
+    onlyNamed) onlyNamed=TRUE ;;
+    swapOutOfOrderChallenge) order=FALSE challenge=TRUE ;;
+    swapOutOfOrderOnlyNamed) order=FALSE onlyNamed=TRUE ;;
+    swapOutOfOrderBoth) order=FALSE challenge=TRUE onlyNamed=TRUE ;;
     *) echo "variant: $1" >&2; exit 2 ;;
 esac
 calls=2 downs=1 ups=3 cancels=1 refusals=1 aRuns=1 bRuns=1 others=0 forgets=0 asks=0 losses=0
@@ -133,6 +144,10 @@ CONSTANTS
     KeepGone = $keep
     AllRuns = $allRuns
     NameLink = $nameLink
+    RefuseGone = $refuseGone
+    Challenge = $challenge
+    OnlyNamed = $onlyNamed
+    LateHellos = $lateHellos
     ReadsFirst = $readsFirst
     SeenSwap = $seen
     SwapInOrder = $order

@@ -101,6 +101,26 @@ Each variant takes out one rule, or lets a ply do worse. Each breaks something:
 | `swapOutOfOrder` | `NothingDropped` | the old link's last frames come after the new link's first |
 | `swapOutOfOrderNamed` | `NothingDropped` | the same, and naming the link in each frame does not help |
 
+### An old link's frames come late, and the sender has restarted (#4544)
+
+The design hears a call twice then (`swapOutOfOrder senderRestarts`). One late frame is enough, and it may be a `Hello` or a
+`Data` of the dead run. Three ways to hold it off, none of them in the design:
+
+| Variant | The rule | Only a `Hello` comes late | Any frame comes late |
+|---|---|---|---|
+| `RefuseGone` | a run that was replaced on a link may not come back on it | `Once` and `LinksComeUp` fail | not run |
+| `Challenge` | a link changes hands once the new run has said a name that we made after its first `Hello` | all four hold | `Once` fails |
+| `OnlyNamed` | `Start` and `Data` name the link they were sent on, and any other link's are ignored | not run | all four hold |
+
+The four are `Once`, `InOrder`, `NothingStuck` and `LinksComeUp`. `RefuseGone` is worse than the fault: if the dead run's
+`Hello` comes second and was never heard before, it replaces the living run, which is then refused for good.
+
+**What ran.** The table is `senderRestarts`, and the matrix has its rows. Run once and not in the matrix: `bothRestart`, for
+`Challenge` with a late `Hello` (`Once`, `NothingStuck` and `LinksComeUp` hold) and for `OnlyNamed` with any frame late (`Once` and
+`NothingStuck` hold). On a ply that keeps its order, `Safe` held for `Challenge` in nine scopes and for `OnlyNamed` in eight. **Not
+run:** the scopes marked so in the table, and late frames with a lost link and a restart. Under all three rules `NothingDropped` still
+fails on such a ply, since the late frame itself can come too late.
+
 `holds` means none within the scope, not a proof.
 
 ## Running it
@@ -121,7 +141,7 @@ The matrix takes about six minutes with four runs at once (`JOBS=4 LIMIT=2400`).
 ## What it leaves out
 
 - **More than two lost links in one run,** and two with a restart.
-- **A ply that delivers an old link's frames late, with a restart.** `Once`, `InOrder` and `NothingStuck` fail there (#4544).
+- **An old link's frames late, together with a lost link and a restart.** They were run with a restart alone (#4544).
 - **The limit of 16 held frames,** and the limits on links and lengths.
 - **A hostile peer.**
 - **Other peers,** but for their traffic.

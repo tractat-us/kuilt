@@ -65,6 +65,26 @@ swapOutOfOrder redial NothingDropped VIOLATED
 swapOutOfOrder redial Once holds
 swapOutOfOrder redial InOrder holds
 swapOutOfOrderNamed redial NothingDropped VIOLATED
+# An old link's frames come late, and the sender has restarted (#4544). The design hears a call twice.
+swapOutOfOrder senderRestarts Once VIOLATED
+swapOutOfOrder senderRestarts InOrder VIOLATED
+swapOutOfOrder senderRestarts NothingStuck VIOLATED
+swapOutOfOrder senderRestarts LinksComeUp holds
+lateHello senderRestarts Once VIOLATED
+# Three ways to hold it off. None is in the design.
+lateHelloRefuseGone senderRestarts Once VIOLATED
+lateHelloRefuseGone senderRestarts LinksComeUp VIOLATED
+lateHelloChallenge senderRestarts Once holds
+lateHelloChallenge senderRestarts InOrder holds
+lateHelloChallenge senderRestarts NothingStuck holds
+lateHelloChallenge senderRestarts LinksComeUp holds
+swapOutOfOrderChallenge senderRestarts Once VIOLATED
+swapOutOfOrderOnlyNamed senderRestarts Once holds
+swapOutOfOrderOnlyNamed senderRestarts InOrder holds
+swapOutOfOrderOnlyNamed senderRestarts NothingStuck holds
+swapOutOfOrderOnlyNamed senderRestarts LinksComeUp holds
+challenge senderRestarts Safe holds
+onlyNamed senderRestarts Safe holds
 # Controls: the search does reach each of these.
 design redial NeverAllHeard VIOLATED
 design redial NeverGivenUp VIOLATED
