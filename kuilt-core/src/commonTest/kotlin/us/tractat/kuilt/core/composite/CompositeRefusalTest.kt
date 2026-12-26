@@ -1,5 +1,6 @@
 package us.tractat.kuilt.core.composite
 
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestResult
@@ -68,6 +69,47 @@ class CompositeRefusalTest {
         val before = given()
         rig.joinWithoutAWord(A)
         assertAll({ assertEquals(0, before) }, { assertEquals(1, given()) })
+    }
+
+    /** The peer's own hello is all that comes, and it comes while the ply is still refusing ours (#4557). */
+    @Test
+    fun aPeerThatSaysHelloDuringARefusedSendIsAnswered(): TestResult = test {
+        val rig = rig()
+        val refused = rig.refuseTheNextHello()
+        val member = rig.joinUnseen(listOf(A))
+        val before = rig.host.peers.value
+        refused.complete(Unit)
+        runCurrent()
+        assertAll(
+            { assertEquals(setOf(rig.host.selfId), before, "the rig: our hello is not through") },
+            { assertTrue(member.id in rig.host.peers.value) },
+            { assertTrue(rig.host.selfId in member.seam.peers.value) },
+        )
+    }
+
+    /** As above, and nothing comes but a change of the ply's peers. */
+    @Test
+    fun aHelloIsGivenAgainWhenThePlysPeersChangeDuringItsRefusal(): TestResult = test {
+        val rig = rig()
+        val refused = rig.refuseTheNextHello()
+        val first = rig.joinWithoutAWord(A).selfId
+        rig.joinWithoutAWord(A)
+        fun given() = rig.ply(A).sent.count { (peer, _) -> peer == first }
+        val before = given()
+        refused.complete(Unit)
+        runCurrent()
+        assertAll({ assertEquals(0, before) }, { assertEquals(1, given()) })
+    }
+
+    /** Ply A holds the next hello until the result is completed, and then refuses it. It takes every later one. */
+    private fun CompositeRig.refuseTheNextHello(): CompletableDeferred<Unit> {
+        val refused = CompletableDeferred<Unit>()
+        ply(A).beforeControl = {
+            ply(A).beforeControl = {}
+            refused.await()
+            throw IllegalStateException("not today")
+        }
+        return refused
     }
 
     /** Losing a link is ordinary, and `peers` says it. */
