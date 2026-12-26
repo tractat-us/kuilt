@@ -31,7 +31,7 @@ class PlyLinkTableScheduleTest {
         )
     }
 
-    private data class Seen(var heard: Int = 0, var givenUp: Int = 0, var restarts: Int = 0, var unevenSwaps: Int = 0, var dropped: Int = 0)
+    private data class Seen(var heard: Int = 0, var givenUp: Int = 0, var restarts: Int = 0, var unevenSwaps: Int = 0, var dropped: Int = 0, var unseenReturns: Int = 0)
 
     /** One life of a composite. */
     private class End(val id: PeerId, val run: Long, listsNow: (PlyId) -> Boolean, maxHeard: Int) {
@@ -55,6 +55,7 @@ class PlyLinkTableScheduleTest {
         /** What is on its way or delivered, and not read yet. */
         val inbox = mapOf(A to ArrayDeque<ByteArray>(), B to ArrayDeque())
         lateinit var end: End
+        var lives = 0
         val transportId = PeerId("$name's radio")
 
         /** Every call, and the runs it was meant for. */
@@ -77,11 +78,16 @@ class PlyLinkTableScheduleTest {
         /** How many times each ply has joined the two. */
         private val joins = mutableMapOf(A to 0, B to 0)
 
-        /** Calls that came by a later link than they were queued on. */
+        /** Calls that may be given up: they came by a later link than they were queued on, or on one that was never seen. */
         private val late = mutableMapOf(left to mutableSetOf<Int>(), right to mutableSetOf())
 
-        /** Strangers come and go at the left end until it forgets the right one. Then the right one only listens. */
-        private val strangers = seed % 4 == 0
+        private val unseenReturn = mutableSetOf<Side>()
+
+        /** The left end also sends to others, which raises where its next count begins. Then the right one only listens. */
+        private val strangers = seed % 4 < 2
+
+        /** And so many of them come and go that it forgets the right one. */
+        private val forgetful = seed % 4 == 0
         private var stranger = 0
 
         init {
@@ -89,7 +95,8 @@ class PlyLinkTableScheduleTest {
         }
 
         private fun start(side: Side) {
-            side.end = End(PeerId(side.name), ++runs, { side.up.getValue(it) }, if (strangers && side === left) 3 else PlyLinkTable.MAX_HEARD)
+            side.lives++
+            side.end = End(PeerId(side.name), ++runs, { side.up.getValue(it) }, if (forgetful && side === left) 3 else PlyLinkTable.MAX_HEARD)
         }
 
         private fun other(side: Side) = if (side === left) right else left
@@ -102,10 +109,17 @@ class PlyLinkTableScheduleTest {
             for (ply in listOf(A, B)) if (random.nextInt(4) > 0) up(ply)
             repeat(STEPS) { step() }
             settle()
-            val stuck = listOf(left, right).associate { it.name to it.end.table.heldCount }
+            for (side in unseenReturn.filter { it.end.table.heldCount > 0 }) {
+                seen.unseenReturns++
+                send(other(side), last = true)
+                settle()
+            }
+            // From a life that has ended there is no next frame, nor from a peer that is gone for good.
+            val excused = unseenReturn.filter { other(it).lives > 1 || listOf(A, B).none(::joined) }
+            val stuck = (listOf(left, right) - excused).filter { it.end.table.heldCount > 0 }.map { it.name }
             val idle = listOf(left, right).flatMap { side -> listOf(A, B).filter { joined(it) && side.end.link(it, other(side).transportId)?.far == null } }
             assertAll(
-                { assertEquals(mapOf("left" to 0, "right" to 0), stuck, "seed $seed: held for ever") },
+                { assertEquals(emptyList(), stuck, "seed $seed: held for ever") },
                 { assertEquals(emptyList(), idle, "seed $seed: links that never came up") },
                 { check(left) },
                 { check(right) },
@@ -123,7 +137,7 @@ class PlyLinkTableScheduleTest {
                 89 -> down(side, ply)
                 in 90..93 -> up(ply)
                 in 94..95 -> withdraw(side)
-                96 -> if (random.nextInt(8) == 0) restart(side)
+                96 -> if (random.nextInt(if (forgetful) 8 else 2) == 0) restart(side)
                 97 -> side.end.link(ply, other(side).transportId)?.ask(Wakeups())
                 else -> if (strangers) strangerCalls()
             }
@@ -137,7 +151,15 @@ class PlyLinkTableScheduleTest {
             if (!side.up.getValue(ply)) return
             side.up[ply] = false
             for (it in listOf(left, right)) cut(it.inbox.getValue(ply))
+            // The peer came back and has left again, and this end had not heard of either. What came may be given up, and what
+            // it holds back for that link waits for the next frame.
+            if (!sees(side, ply)) {
+                late.getValue(side) += side.inbox.getValue(ply).mapNotNull(::callIn)
+                unseenReturn += side
+            }
         }
+
+        private fun callIn(bytes: ByteArray) = (PlyFrame.decode(bytes) as? PlyFrame.Data)?.payload?.last()?.toInt()
 
         /** A new link, also when one end has not noticed that the old one has gone. */
         private fun up(ply: PlyId) {
@@ -167,7 +189,7 @@ class PlyLinkTableScheduleTest {
             link.finished(taken, Wakeups())
             if (!taken || !there) return
             other(side).inbox.getValue(ply).addLast(bytes)
-            val call = (PlyFrame.decode(bytes) as? PlyFrame.Data)?.payload?.last()?.toInt() ?: return
+            val call = callIn(bytes) ?: return
             if (side.madeOn[call][ply] != joins[ply]) late.getValue(other(side)) += call
         }
 
@@ -189,8 +211,8 @@ class PlyLinkTableScheduleTest {
 
         // ── the ends ──────────────────────────────────────────────────────────
 
-        private fun send(side: Side) {
-            if (side.calls.size >= MOST_CALLS || (strangers && side === right)) return
+        private fun send(side: Side, last: Boolean = false) {
+            if (!last && (side.calls.size >= MOST_CALLS || (strangers && side === right))) return
             val copies = side.end.table.send(frame(side.calls.size), other(side).end.id, SendCall(), Wakeups()).ifEmpty { return }
             side.calls += copies.mapTo(mutableSetOf()) { it.second.far }
             side.madeBy += side.end.run
@@ -260,7 +282,7 @@ class PlyLinkTableScheduleTest {
 
     private companion object {
         val ELSEWHERE = PlyId("elsewhere")
-        const val SEEDS = 4000
+        const val SEEDS = 12000
         const val STEPS = 300
 
         /** Fewer than [PlyLinkTable.MAX_HELD], past which a frame is dropped by design. */

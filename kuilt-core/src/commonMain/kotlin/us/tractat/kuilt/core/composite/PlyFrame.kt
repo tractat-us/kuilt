@@ -10,20 +10,24 @@ internal sealed interface PlyFrame {
      */
     data class Hello(val id: PeerId, val run: Long, val name: Long, val echo: Long) : PlyFrame
 
-    /** A frame whose place is in the count of the run that the far end of its link said it is. */
-    sealed interface Numbered : PlyFrame
+    /**
+     * A frame with a place in the count that its sender keeps for the run [to]. Any other run ignores it. A device that
+     * restarts can read on its link what was meant for the life before it, and the numbers of two counts do not compare.
+     */
+    sealed interface Numbered : PlyFrame {
+        val to: Long
+    }
 
     /**
      * Control: no number below [from] is still to come on this link. Sent when a link comes into use, and in place of each
      * frame that was withdrawn or refused.
      *
-     * [first] is the number that the count began with, or 0 if the sender may have sent to this run before that. It is for
-     * the run [to] alone: a new run on the same link may read what was said to the old one.
+     * [first] is the number that the count began with, or 0 if the sender may have sent to this run before that.
      */
-    data class Start(val from: Long, val first: Long, val to: Long) : Numbered
+    data class Start(val from: Long, val first: Long, override val to: Long) : Numbered
 
     /** Application: [payload] is the frame called [number] in the count that its sender keeps for this peer. */
-    class Data(val number: Long, val payload: ByteArray) : Numbered
+    class Data(val number: Long, override val to: Long, val payload: ByteArray) : Numbered
 
     companion object {
         /** In [Hello.echo]: the far end has not been heard yet, or is asked to answer. */
@@ -40,7 +44,7 @@ internal sealed interface PlyFrame {
         private const val TAG_DATA: Byte = 5
 
         /** What a [Data] frame adds to its payload. A composite takes it off the budget it publishes (`Seam.maxPayloadBytes`, #2058). */
-        const val DATA_HEADER_BYTES: Int = 1 + Long.SIZE_BYTES
+        const val DATA_HEADER_BYTES: Int = 1 + 2 * Long.SIZE_BYTES
 
         fun encode(frame: PlyFrame): ByteArray =
             when (frame) {
@@ -73,6 +77,7 @@ internal sealed interface PlyFrame {
             val out = ByteArray(DATA_HEADER_BYTES + frame.payload.size)
             out[0] = TAG_DATA
             writeLong(out, 1, frame.number)
+            writeLong(out, 9, frame.to)
             frame.payload.copyInto(out, DATA_HEADER_BYTES)
             return out
         }
@@ -120,7 +125,7 @@ internal sealed interface PlyFrame {
 
         private fun decodeData(bytes: ByteArray): Data {
             require(bytes.size >= DATA_HEADER_BYTES) { "truncated data frame: ${bytes.size} bytes" }
-            return Data(number(readLong(bytes, 1)), bytes.copyOfRange(DATA_HEADER_BYTES, bytes.size))
+            return Data(number(readLong(bytes, 1)), readLong(bytes, 9), bytes.copyOfRange(DATA_HEADER_BYTES, bytes.size))
         }
 
         /** Counts begin at 1, and there is always a next number. */

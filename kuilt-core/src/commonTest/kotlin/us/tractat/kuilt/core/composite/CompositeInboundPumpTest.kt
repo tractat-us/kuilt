@@ -70,11 +70,11 @@ class CompositeInboundPumpTest {
         runCurrent()
 
         // THE crash frame: a valid Data tag plus one byte, so `readInt(bytes, 1)` reaches for bytes[1..4].
-        ply.deliver(REMOTE_TRANSPORT, PlyFrame.encode(PlyFrame.Data(1, byteArrayOf())).copyOf(2))
+        ply.deliver(REMOTE_TRANSPORT, PlyFrame.encode(PlyFrame.Data(1, 1, byteArrayOf())).copyOf(2))
         runCurrent()
         // A good frame AFTER it. This is the assertion that matters: pre-fix the pump is already dead here
         // and this payload never arrives, no matter how long the test waits.
-        ply.deliver(REMOTE_TRANSPORT, PlyFrame.encode(PlyFrame.Data(1, GOOD.encodeToByteArray())))
+        ply.bring(REMOTE_TRANSPORT, 1, GOOD.encodeToByteArray())
         runCurrent()
 
         assertAll(
@@ -137,16 +137,16 @@ class CompositeInboundPumpTest {
             byteArrayOf(2, 0, 0, 0, 1, 65, 0, 0, 0, 0, 0, 0, 0, 1, 7),
             PlyFrame.encode(PlyFrame.Hello(REMOTE_COMPOSITE, 1, 1, 1)).copyOf(3),
             PlyFrame.encode(PlyFrame.Start(1, 1, 1)).copyOf(9),
-            PlyFrame.encode(PlyFrame.Data(1, byteArrayOf())).copyOf(8),
-            PlyFrame.encode(PlyFrame.Data(0, byteArrayOf())),
+            PlyFrame.encode(PlyFrame.Data(1, 1, byteArrayOf())).copyOf(16),
+            PlyFrame.encode(PlyFrame.Data(0, 1, byteArrayOf())),
             PlyFrame.encode(PlyFrame.Start(Long.MAX_VALUE, 0, 1)),
             PlyFrame.encode(PlyFrame.Hello(REMOTE_COMPOSITE, 1, PlyFrame.NO_NAME, 1)),
         ).forEach { malformed ->
             ply.deliver(REMOTE_TRANSPORT, malformed)
             runCurrent()
         }
-        ply.deliver(PeerId("stranger"), PlyFrame.encode(PlyFrame.Data(1, byteArrayOf())))
-        ply.deliver(REMOTE_TRANSPORT, PlyFrame.encode(PlyFrame.Data(1, GOOD.encodeToByteArray())))
+        ply.deliver(PeerId("stranger"), PlyFrame.encode(PlyFrame.Data(1, ply.runToldTo(REMOTE_TRANSPORT), byteArrayOf())))
+        ply.bring(REMOTE_TRANSPORT, 1, GOOD.encodeToByteArray())
         runCurrent()
 
         assertAll(
@@ -245,9 +245,9 @@ class CompositeInboundPumpTest {
         ply.greet(REMOTE_TRANSPORT, REMOTE_COMPOSITE)
         runCurrent()
 
-        ply.deliver(REMOTE_TRANSPORT, PlyFrame.encode(PlyFrame.Data(1, byteArrayOf())).copyOf(2))
+        ply.deliver(REMOTE_TRANSPORT, PlyFrame.encode(PlyFrame.Data(1, 1, byteArrayOf())).copyOf(2))
         runCurrent()
-        ply.deliver(REMOTE_TRANSPORT, PlyFrame.encode(PlyFrame.Data(1, GOOD.encodeToByteArray())))
+        ply.bring(REMOTE_TRANSPORT, 1, GOOD.encodeToByteArray())
         runCurrent()
 
         assertAll(

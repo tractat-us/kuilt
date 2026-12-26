@@ -4,7 +4,8 @@
 #   TLA2TOOLS=<path to tla2tools.jar> OUT=<scratch dir> run-tlc.sh <variant> <scope> <property>
 #       checks one property of one variant in one scope, and prints its verdict and state count.
 #   TLA2TOOLS=... OUT=... run-tlc.sh --matrix
-#       checks every row of expected.txt, prints the verdicts, and fails if any differs.
+#       checks every row of expected.txt, prints the verdicts, and fails if any differs, or if a scope has
+#       no row for the design.
 #
 # A variant is the design, or the design with one rule taken out or one promise of a ply broken.
 # JAVA defaults to $JAVA_HOME/bin/java. JOBS, how many runs the matrix makes at once, defaults to 2, and
@@ -19,6 +20,11 @@ export TLA2TOOLS OUT JAVA
 mkdir -p "$OUT"
 
 if [ "${1:-}" = "--matrix" ]; then
+    # A scope that nobody has given a verdict was once left out of the matrix, and it had a failure in it.
+    sed -n '/^case $2 in/,/^esac/s/^    \([A-Za-z]*\)).*/\1/p' "$0" | while read -r scope; do
+        grep -q "^design $scope Safe " "$here/expected.txt" ||
+            { echo "expected.txt has no row 'design $scope Safe'" >&2; exit 1; }
+    done
     grep -v '^#' "$here/expected.txt" | cut -d' ' -f1-3 |
         xargs -P "${JOBS:-2}" -L 1 "$here/run-tlc.sh" > "$OUT/verdicts.txt"
     sort "$OUT/verdicts.txt"
@@ -29,7 +35,7 @@ fi
 
 [ $# -eq 3 ] || { echo "usage: run-tlc.sh <variant> <scope> <property> | --matrix" >&2; exit 2; }
 echo=TRUE fresh=TRUE retry=TRUE countHello=TRUE start=TRUE high=TRUE lock=TRUE every=TRUE
-overlap=TRUE keep=TRUE live=TRUE again=TRUE mark=TRUE allRuns=TRUE nameLink=FALSE first=TRUE ownUp=TRUE nameRun=TRUE askKeeps=TRUE readsFirst=TRUE seen=TRUE order=TRUE
+overlap=TRUE keep=TRUE live=TRUE again=TRUE mark=TRUE allRuns=TRUE nameLink=FALSE first=TRUE ownUp=TRUE nameRun=TRUE runInData=TRUE askAgain=TRUE askKeeps=TRUE readsFirst=TRUE seen=TRUE order=TRUE
 case $1 in
     design) ;;
     noEcho) echo=FALSE ;;
@@ -41,6 +47,8 @@ case $1 in
     noFirst) first=FALSE ;;
     alwaysFirst) ownUp=FALSE ;;
     firstForAnyone) nameRun=FALSE ;;
+    noRunInData) runInData=FALSE ;;
+    neverAsks) askAgain=FALSE ;;
     askDrops) askKeeps=FALSE ;;
     noLock) lock=FALSE ;;
     onePly) every=FALSE ;;
@@ -56,7 +64,7 @@ case $1 in
     swapOutOfOrderNamed) order=FALSE nameLink=TRUE ;;
     *) echo "variant: $1" >&2; exit 2 ;;
 esac
-calls=2 downs=1 ups=3 cancels=1 refusals=1 aRuns=1 bRuns=1 others=0 forgets=0 asks=0
+calls=2 downs=1 ups=3 cancels=1 refusals=1 aRuns=1 bRuns=1 others=0 forgets=0 asks=0 losses=0
 case $2 in
     small) downs=0 ups=2 ;;
     redial) ;;
@@ -68,7 +76,14 @@ case $2 in
     others) downs=0 ups=2 cancels=0 others=2 ;;
     forgets) cancels=0 others=1 forgets=1 ;;
     asks) downs=0 cancels=0 asks=2 ;;
-    restartsForgets) downs=0 aRuns=1 bRuns=2 cancels=0 others=1 forgets=1 ;;
+    asksRedial) cancels=0 asks=1 ;;
+    asksCancel) downs=0 asks=2 ;;
+    asksARestart) downs=0 aRuns=2 cancels=0 asks=1 ;;
+    asksBRestart) downs=0 bRuns=2 cancels=0 asks=1 ;;
+    othersARestart) downs=0 aRuns=2 cancels=0 others=1 ;;
+    othersBRestart) downs=0 bRuns=2 cancels=0 others=1 ;;
+    restartsForgets) downs=0 bRuns=2 cancels=0 others=1 forgets=1 ;;
+    lostHello) downs=0 ups=2 cancels=0 asks=2 losses=1 ;;
     wide) calls=3 cancels=2 ;;
     *) echo "scope: $2" >&2; exit 2 ;;
 esac
@@ -93,6 +108,7 @@ CONSTANTS
     MaxOthers = $others
     MaxForgets = $forgets
     MaxAsks = $asks
+    MaxLosses = $losses
     Echo = $echo
     FreshNames = $fresh
     Retry = $retry
@@ -105,6 +121,8 @@ CONSTANTS
     SayFirst = $first
     OwnUp = $ownUp
     NameRun = $nameRun
+    RunInData = $runInData
+    AskAgain = $askAgain
     OneLock = $lock
     EveryPly = $every
     RunsOverlap = $overlap

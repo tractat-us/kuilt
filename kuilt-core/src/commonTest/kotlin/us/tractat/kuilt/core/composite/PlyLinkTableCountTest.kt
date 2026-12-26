@@ -35,14 +35,22 @@ class PlyLinkTableCountTest {
         assertAll({ assertEquals(emptyList(), before) }, { assertEquals(listOf(4, 5), heard()) })
     }
 
-    /** `firstForAnyone`: a device that restarts reads what was said to it before. */
+    /** `noRunInData`, and `firstForAnyone`: a device that restarts reads what was sent to it before. */
     @Test
-    fun whereAnotherRunsCountBeganSaysNothing() {
-        greet(A)
-        greet(B)
-        bring(A, start(9, first = 9, to = ME - 1), data(9))
-        bring(B, data(3), data(9))
-        assertEquals(listOf(3, 9), heard())
+    fun whatIsForAnotherRunOfThisDeviceSaysNothing() {
+        connect()
+        bring(A, start(9, first = 9, to = ME - 1), data(1, payload = 101, to = ME - 1), data(9, to = ME - 1))
+        val before = heard()
+        bring(A, data(2))
+        bring(B, data(1), data(2))
+        assertAll({ assertEquals(emptyList(), before) }, { assertEquals(listOf(1, 2), heard()) })
+    }
+
+    /** It is no sign that the far end does not know who it is. It may have been sent before this end's first hello. */
+    @Test
+    fun whatIsForAnotherRunIsNotComplainedOf() {
+        list(A)
+        assertEquals(true, table.take(A, FAR, data(1, to = ME - 1)))
     }
 
     /** `waitFromStart`: the far end uses a link from our answer on, and its first frame there may already be on its way. */
@@ -208,6 +216,29 @@ class PlyLinkTableCountTest {
         assertEquals(listOf("start 4 first 0", "data 4"), givenTo(A, FAR))
     }
 
+    /** To have dropped one run's count says nothing of another's. The new one hears its first frame without a wait. */
+    @Test
+    fun aNewRunIsToldThatItsCountIsNewWhenAnotherWasDropped() {
+        use(A, FAR)
+        send()
+        lose(A)
+        use(A, FAR, run = THEM + 1)
+        send()
+        assertEquals(listOf("start 2 first 2", "data 2"), givenTo(A, FAR))
+    }
+
+    /** What was dropped is remembered for so many runs. After that nobody can be told that a count is new. */
+    @Test
+    fun noCountIsCalledNewOnceADroppedRunIsForgotten() {
+        for (run in 0L..PlyLinkTable.MAX_DROPPED) {
+            use(A, FAR, run = 100 + run)
+            table.remove(A, Wakeups())
+            listed.clear()
+        }
+        use(A, FAR, run = 100)
+        assertEquals(listOf("start 1 first 0"), givenTo(A, FAR))
+    }
+
     /** `noStart` */
     @Test
     fun aLinkThatJoinsLaterSaysWhereItStarts() {
@@ -239,6 +270,16 @@ class PlyLinkTableCountTest {
         val first = hellos()
         send()
         assertAll({ assertEquals(1, first) }, { assertEquals(1, hellos()) })
+    }
+
+    /** Whoever does not answer is not sent a question with each frame for the others. */
+    @Test
+    fun aLinkWithNoAnswerIsAskedLessAndLess() {
+        list(A)
+        fun asked() = link(A, FAR).next(Wakeups())?.also { link(A, FAR).finished(takenByPly = true, Wakeups()) } != null
+        val first = asked()
+        val sends = (1..200).filter { send(); asked() }
+        assertAll({ assertEquals(true, first) }, { assertEquals(listOf(1, 2, 4, 8, 16, 32, 64, 128, 192), sends) })
     }
 
     /** `noMark` */
@@ -308,17 +349,17 @@ class PlyLinkTableCountTest {
 
     private fun bring(ply: PlyId, vararg frames: PlyFrame.Numbered) = frames.forEach { table.take(ply, FAR, it) }
 
-    private fun data(n: Int, payload: Int = n) = PlyFrame.Data(n.toLong(), frame(payload))
+    private fun data(n: Int, payload: Int = n, to: Long = ME) = PlyFrame.Data(n.toLong(), to, frame(payload))
 
     private fun start(from: Long, first: Long = 0, to: Long = ME) = PlyFrame.Start(from, first, to)
 
     private fun heard() = table.takeReleased().map { it.payload.last().toInt() }
 
     /** Bring a link into use, and let its hellos go out. */
-    private fun use(ply: PlyId, peer: PeerId) {
+    private fun use(ply: PlyId, peer: PeerId, run: Long = THEM) {
         list(ply, peer)
         val id = if (peer == FAR) ID else PeerId("other")
-        table.hear(ply, peer, PlyFrame.Hello(id, THEM, name = 1, echo = nameOf(ply, peer)), Wakeups())
+        table.hear(ply, peer, PlyFrame.Hello(id, run, name = run, echo = nameOf(ply, peer)), Wakeups())
     }
 
     private fun send(to: PeerId? = null) = table.send(frame(1), to, SendCall(), Wakeups())

@@ -83,7 +83,10 @@ internal class PlyLinkTable(
     /** The highest number used for anyone. A new count begins above it, so nothing need be kept of a peer that has gone. */
     private var high = 0L
 
-    /** Whether a count has been dropped. From then on a new one may be for a run that was sent to before. */
+    /** The runs whose count was dropped, the latest [MAX_DROPPED] of them. A new count for one of these is not its first. */
+    private val dropped = LinkedHashSet<Pair<PeerId, Long>>()
+
+    /** Whether [dropped] has lost one. From then on nobody can be told that a count is their first. */
     private var forgot = false
 
     private var released = mutableListOf<Released>()
@@ -220,7 +223,7 @@ internal class PlyLinkTable(
         if (!far.counted) {
             far.counted = true
             far.lastSent = high
-            far.firstSent = if (forgot) 0 else high + 1
+            far.firstSent = if (forgot || dropped.remove(far.id to far.run)) 0 else high + 1
         }
         link.start(from = far.lastSent + 1, first = far.firstSent, far = far.run, wakes)
     }
@@ -246,16 +249,16 @@ internal class PlyLinkTable(
      */
     fun send(payload: ByteArray, to: PeerId?, call: SendCall, wakes: Wakeups): List<Pair<PlyLink, PlyLink.Copy>> {
         val numbers = HashMap<FarRun, Long>()
-        val frames = HashMap<Long, ByteArray>()
+        val frames = HashMap<FarRun, ByteArray>()
         val recipients = HashMap<PeerId, SendCall.Recipient>()
         return buildList {
             for (entry in all()) {
                 val link = entry.link ?: continue
-                link.ask(wakes)
+                link.askSometimes(wakes)
                 val far = link.far?.run?.takeIf { to == null || it.id == to } ?: continue
                 val number = numbers.getOrPut(far) { ++far.lastSent }
                 high = maxOf(high, number)
-                val bytes = frames.getOrPut(number) { PlyFrame.encode(PlyFrame.Data(number, payload)) }
+                val bytes = frames.getOrPut(far) { PlyFrame.encode(PlyFrame.Data(number, far.run, payload)) }
                 val copy = PlyLink.Copy(bytes, number, far.run, recipients.getOrPut(far.id) { call.Recipient() })
                 link.offer(copy, wakes)
                 add(link to copy)
@@ -266,19 +269,20 @@ internal class PlyLinkTable(
     // ── hearing ───────────────────────────────────────────────────────────────
 
     /**
-     * Take in [frame], which came on [ply] from [transportId]. What it lets go of is in [takeReleased].
+     * Take in [frame], which came on [ply] from [transportId]. What it lets go of is in [takeReleased]. One for another run
+     * is ignored, and so is what it says of the link: this end's count on it begins with a [PlyFrame.Start] of its own.
      *
      * @return `false`, and nothing done, if the far end has not said who it is. An honest one always has: it sends on a link
      *   only once we have said its name back.
      */
     fun take(ply: PlyId, transportId: PeerId, frame: PlyFrame.Numbered): Boolean {
+        if (frame.to != run) return true
         val entry = entries[ply]?.get(transportId) ?: return false
         val from = entry.far?.run ?: return false
         when (frame) {
             is PlyFrame.Start -> {
                 entry.passed = maxOf(entry.passed, frame.from - 1)
-                // A run that has taken over the link may still read one that was for the run before it.
-                if (frame.first > 0 && frame.to == run) from.lastHeard = maxOf(from.lastHeard, frame.first - 1)
+                if (frame.first > 0) from.lastHeard = maxOf(from.lastHeard, frame.first - 1)
             }
             is PlyFrame.Data -> {
                 entry.passed = maxOf(entry.passed, frame.number)
@@ -316,12 +320,20 @@ internal class PlyLinkTable(
         settle(far)
         if (all().any { it.far?.run === far }) return
         runs.remove(far.id to far.run)
-        if (far.counted) forgot = true
+        if (!far.counted) return
+        dropped += far.id to far.run
+        if (dropped.size > MAX_DROPPED) {
+            dropped.remove(dropped.first())
+            forgot = true
+        }
     }
 
     internal companion object {
         /** As many as the origins that a composite kept a count for before (#1814). */
         const val MAX_HEARD: Int = 256
+
+        /** How many runs whose count was dropped are remembered, by id and run alone. */
+        const val MAX_DROPPED: Int = 1024
 
         /** How many later frames of one run make it give up the one they wait for. */
         const val MAX_HELD: Int = 16

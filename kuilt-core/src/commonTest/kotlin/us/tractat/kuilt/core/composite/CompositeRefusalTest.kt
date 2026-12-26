@@ -57,6 +57,19 @@ class CompositeRefusalTest {
         )
     }
 
+    /** Nobody sends anything, and the peer it was for says nothing. */
+    @Test
+    fun aHelloThatWasRefusedIsGivenAgainWhenThePlysPeersChange(): TestResult = test {
+        val rig = rig()
+        rig.ply(A).beforeControl = { throw IllegalStateException("not today") }
+        val first = rig.joinWithoutAWord(A).selfId
+        rig.ply(A).beforeControl = {}
+        fun given() = rig.ply(A).sent.count { (peer, _) -> peer == first }
+        val before = given()
+        rig.joinWithoutAWord(A)
+        assertAll({ assertEquals(0, before) }, { assertEquals(1, given()) })
+    }
+
     /** Losing a link is ordinary, and `peers` says it. */
     @Test
     fun aPlyThatLosesItsPeerInASendIsNotReported(): TestResult = test {

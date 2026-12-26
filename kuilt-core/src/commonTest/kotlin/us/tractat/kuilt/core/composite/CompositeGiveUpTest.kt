@@ -30,7 +30,7 @@ class CompositeGiveUpTest {
         val b = rig.plies.value.last().seam
         rig.brings(rig.a, 2)
         // The composite reads this after it has seen the ply tear.
-        b.deliver(FAR, data(1))
+        b.bring(FAR, 1, frame(1))
         b.tear()
         rig.brings(rig.a, 3)
         assertEquals(listOf(1, 2, 3), rig.heard)
@@ -42,6 +42,17 @@ class CompositeGiveUpTest {
         rig.brings(rig.a, 2)
         val before = rig.heard.toList()
         rig.plies.value.last().seam.tear()
+        runCurrent()
+        assertAll({ assertEquals(emptyList(), before) }, { assertEquals(listOf(2), rig.heard) })
+    }
+
+    /** Nothing comes after it to let go of the frame, and the ply's own readers have been stopped. */
+    @Test
+    fun aPlyThatIsDetachedHoldsNothingUp(): TestResult = test {
+        val rig = Rig(this).open()
+        rig.brings(rig.a, 2)
+        val before = rig.heard.toList()
+        rig.plies.value = rig.plies.value.take(1)
         runCurrent()
         assertAll({ assertEquals(emptyList(), before) }, { assertEquals(listOf(2), rig.heard) })
     }
@@ -101,15 +112,13 @@ class CompositeGiveUpTest {
         }
 
         suspend fun brings(ply: FakeSeam, n: Int) {
-            ply.deliver(FAR, data(n))
+            ply.bring(FAR, n.toLong(), frame(n))
             test.runCurrent()
         }
     }
 
     private fun ply(id: PlyId) =
         PeerId("us-${id.value}").let { Ply(id, FakeSeam(it, setOf(it, FAR))) }
-
-    private fun data(n: Int) = PlyFrame.encode(PlyFrame.Data(n.toLong(), frame(n)))
 
     private class OneSeamLoom(private val seam: Seam) : Loom {
         override suspend fun weave(rendezvous: Rendezvous): Seam = seam

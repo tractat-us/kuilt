@@ -78,7 +78,7 @@ class PlyLinkTest {
 
     private fun PlyLink.queued(number: Long, far: Long = RUN): PlyLink.Copy {
         val call = SendCall()
-        val copy = PlyLink.Copy(PlyFrame.encode(PlyFrame.Data(number, frame(1))), number, far, call.Recipient())
+        val copy = PlyLink.Copy(PlyFrame.encode(PlyFrame.Data(number, far, frame(1))), number, far, call.Recipient())
         calls[copy] = call
         offer(copy, Wakeups())
         call.seal(Wakeups())

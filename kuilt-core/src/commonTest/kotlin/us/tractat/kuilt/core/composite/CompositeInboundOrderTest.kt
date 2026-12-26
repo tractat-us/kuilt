@@ -3,6 +3,7 @@ package us.tractat.kuilt.core.composite
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestResult
@@ -53,6 +54,21 @@ class CompositeInboundOrderTest {
         assertAll(
             { assertEquals(List(5) { "ann $it" }, heard.filter { it.startsWith("ann") }) },
             { assertEquals(List(5) { "bob $it" }, heard.filter { it.startsWith("bob") }) },
+        )
+        rig.seam.close()
+    }
+
+    /** The frames stay in the ply, whose own flow control can then slow the far end down. */
+    @Test
+    fun aPlyIsNotReadAheadOfTheApp(): TestResult = test {
+        val rig = SlowApp(this).open()
+        val before = rig.taken
+        for (n in 0..19) rig.brings(rig.a, ANN, n)
+        val unread = rig.taken - before
+        val heard = rig.read()
+        assertAll(
+            { assertEquals(2, unread, "one in the inbox, and one in the reader's hands") },
+            { assertEquals(List(20) { "ann $it" }, heard) },
         )
         rig.seam.close()
     }
@@ -121,6 +137,10 @@ class CompositeInboundOrderTest {
         val plies = MutableStateFlow(listOf(A to given(a), B to given(b)))
         lateinit var seam: CompositeSeam
 
+        /** How many frames the composite has taken from its plies. */
+        var taken = 0
+            private set
+
         suspend fun open() = apply {
             val policy = DeliveryPolicy(capacity = 1, overflow = Overflow.SUSPEND)
             seam = CompositeLoom(plies, StandardTestDispatcher(test.testScheduler), policy).host(Pattern("us")) as CompositeSeam
@@ -130,7 +150,7 @@ class CompositeInboundOrderTest {
         }
 
         suspend fun brings(ply: FakeSeam, sender: PeerId, n: Int) {
-            ply.deliver(sender, PlyFrame.encode(PlyFrame.Data(n + 1L, byteArrayOf(n.toByte()))))
+            ply.bring(sender, n + 1L, frame(n))
             test.runCurrent()
         }
 
@@ -145,7 +165,9 @@ class CompositeInboundOrderTest {
         }
 
         private fun given(seam: Seam): Loom = object : Loom {
-            override suspend fun weave(rendezvous: Rendezvous): Seam = seam
+            override suspend fun weave(rendezvous: Rendezvous): Seam = object : Seam by seam {
+                override val incoming = seam.incoming.onEach { taken++ }
+            }
         }
     }
 

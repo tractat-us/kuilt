@@ -255,7 +255,7 @@ class CompositePayloadBudgetTest {
      * expectation with it instead of leaving this test asserting yesterday's arithmetic.
      */
     private fun envelopeBytes(): Int =
-        PlyFrame.encode(PlyFrame.Data(1, ByteArray(0))).size
+        PlyFrame.encode(PlyFrame.Data(1, 1, ByteArray(0))).size
 
     private companion object {
         const val WIDE_BUDGET = 4096

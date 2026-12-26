@@ -20,6 +20,13 @@ internal suspend fun FakeSeam.greet(
     echo: Long = hellosTo(transportId).lastOrNull()?.name ?: PlyFrame.NO_NAME,
 ) = deliver(transportId, PlyFrame.encode(PlyFrame.Hello(id, run, name, echo)))
 
+/** The run of the composite on this ply, as it said it to [transportId]. */
+internal fun FakeSeam.runToldTo(transportId: PeerId): Long = hellosTo(transportId).last().run
+
+/** [transportId] sends the composite on this ply the frame called [number]. */
+internal suspend fun FakeSeam.bring(transportId: PeerId, number: Long, payload: ByteArray) =
+    deliver(transportId, PlyFrame.encode(PlyFrame.Data(number, runToldTo(transportId), payload)))
+
 /** A ply on which each of [ends], a composite's id by its transport id, answers our hello before the ply returns. */
 internal class AnsweringSeam(val delegate: FakeSeam, private val ends: Map<PeerId, PeerId>) : Seam by delegate {
     override suspend fun sendTo(peer: PeerId, payload: ByteArray) {

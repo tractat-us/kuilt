@@ -26,17 +26,18 @@ class PlyFrameTest {
     @Test
     fun startAndDataRoundTrip() {
         val start = PlyFrame.Start(from = Long.MAX_VALUE - 1, first = 0x0102030405060708L, to = -1)
-        val data = PlyFrame.decode(PlyFrame.encode(PlyFrame.Data(0x0102030405060708L, byteArrayOf(1, 2, 3)))) as PlyFrame.Data
+        val data = PlyFrame.decode(PlyFrame.encode(PlyFrame.Data(0x0102030405060708L, 0x1112131415161718L, byteArrayOf(1, 2, 3)))) as PlyFrame.Data
         assertAll(
             { assertEquals(start, PlyFrame.decode(PlyFrame.encode(start))) },
             { assertEquals(0x0102030405060708L, data.number) },
+            { assertEquals(0x1112131415161718L, data.to) },
             { assertEquals(listOf<Byte>(1, 2, 3), data.payload.toList()) },
         )
     }
 
     @Test
     fun emptyPayloadRoundTrips() {
-        val bytes = PlyFrame.encode(PlyFrame.Data(1, ByteArray(0)))
+        val bytes = PlyFrame.encode(PlyFrame.Data(1, 1, ByteArray(0)))
         assertAll(
             { assertEquals(0, (PlyFrame.decode(bytes) as PlyFrame.Data).payload.size) },
             { assertEquals(PlyFrame.DATA_HEADER_BYTES, bytes.size) },
@@ -54,7 +55,7 @@ class PlyFrameTest {
 
     @Test
     fun aFrameCutShortBeforeItsPayloadIsRejected() {
-        for (whole in listOf(PlyFrame.Hello(PeerId(""), 1, 1, 1), PlyFrame.Start(1, 1, 1), PlyFrame.Data(1, ByteArray(0))).map(PlyFrame::encode)) {
+        for (whole in listOf(PlyFrame.Hello(PeerId(""), 1, 1, 1), PlyFrame.Start(1, 1, 1), PlyFrame.Data(1, 1, ByteArray(0))).map(PlyFrame::encode)) {
             for (size in 0 until whole.size) assertFailsWith<IllegalArgumentException>("$size") { PlyFrame.decode(whole.copyOf(size)) }
         }
     }
@@ -64,7 +65,7 @@ class PlyFrameTest {
     fun aNumberThatNoFrameCanHaveIsRejected() {
         for (n in listOf(0, -1, Long.MIN_VALUE, Long.MAX_VALUE)) {
             assertAll(
-                { assertFailsWith<IllegalArgumentException>("$n") { PlyFrame.decode(PlyFrame.encode(PlyFrame.Data(n, ByteArray(0)))) } },
+                { assertFailsWith<IllegalArgumentException>("$n") { PlyFrame.decode(PlyFrame.encode(PlyFrame.Data(n, 1, ByteArray(0)))) } },
                 { assertFailsWith<IllegalArgumentException>("$n") { PlyFrame.decode(PlyFrame.encode(PlyFrame.Start(n, 0, 1))) } },
             )
         }

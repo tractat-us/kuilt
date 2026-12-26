@@ -102,6 +102,14 @@ internal class PlyLink(
 ) {
     /** Who is at the far end, once it has said [name] back. Until then the link carries no payload. */
     var far: Far? = null
+        set(value) {
+            field = value
+            sendsUntilAsked = 0
+            askEvery = 1
+        }
+
+    private var sendsUntilAsked = 0
+    private var askEvery = 1
 
     sealed class Entry(val size: Int)
 
@@ -160,6 +168,17 @@ internal class PlyLink(
      */
     fun ask(wakes: Wakeups) {
         if (far == null && introduced) greet(asking = true, wakes) else retry(wakes)
+    }
+
+    /**
+     * [ask], on the first send, then after 1 more, 2, 4 and so on, up to [MAX_SENDS_UNASKED]. A far end that is not listening
+     * would get a question with every frame for the others. One that comes up later says hello itself.
+     */
+    fun askSometimes(wakes: Wakeups) {
+        if (far != null || !introduced || sendsUntilAsked-- > 0) return retry(wakes)
+        sendsUntilAsked = askEvery - 1
+        askEvery = minOf(askEvery * 2, MAX_SENDS_UNASKED)
+        ask(wakes)
     }
 
     private fun greet(asking: Boolean, wakes: Wakeups) {
@@ -345,6 +364,8 @@ internal class PlyLink(
     internal companion object {
         /** As in `:kuilt-nw`: a few of the largest frames, and seconds of a slow radio. */
         const val MAX_QUEUED_BYTES: Int = 4 * 1024 * 1024
+
+        const val MAX_SENDS_UNASKED: Int = 64
 
         /** What a hello or a start counts for in the queue. */
         private const val CONTROL_BYTES = 64
