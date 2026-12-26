@@ -183,7 +183,7 @@ adds 12 bytes per member to one frame. A joiner checks N − 1 entries, as befor
 
 **No batching.** The worst case is the host's own link dropping: up to N pauses, N unpauses and the 3N
 signatures of N restores, 5N where it was 3N. An iPhone XS signs all of it, one after another, in about
-**50 ms for a room of 8 and 105 ms for a room of 32** (medians of 10 storms, a debug build, iOS 18.7). A single pause after an
+**50 ms for a room of 8 and 103 ms for a room of 32** (medians of 10 storms, a debug build, iOS 18.7). A single pause after an
 idle moment takes about 4 ms. The pauses fall inside the outage, so the last of 32 people coming back waits about
 94 ms for the rest. That is too short to notice, so a notice that names several members is not worth its wire change (#4530).
 
