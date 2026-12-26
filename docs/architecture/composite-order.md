@@ -78,7 +78,8 @@ Each rule was needed to keep the model clean:
 - When a peer says `Hello` with a new name, the sender says `Start` again, even if it saw no change itself. One end
   often misses a redial that the other sees.
 - A control frame that the ply refuses keeps its place at the head of the queue. The next send tries it again, and so does
-  any change of the ply's `peers`. The payloads behind it are refused, and leave a mark.
+  any change of the ply's `peers`, and the peer's own `Hello`. One of these that comes while the ply is still refusing counts too, and
+  brings one more try at once. The payloads behind it are refused, and leave a mark.
 - A send says `Hello` again on a link that has had no answer. So does a ply that becomes `Woven`. This one is a question: it
   leaves the other end's name out, so that it is always answered. The first send asks, then the 2nd, 4th, 8th and so on, and
   from the 64th on every 64th, so that a far end that never answers costs little. One that comes up late says `Hello` itself.

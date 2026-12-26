@@ -147,6 +147,12 @@ internal class PlyLink(
 
     /** The ply has refused what is first in line, and it can go nowhere until something [retry]s it. */
     private var blocked = false
+
+    /**
+     * Something asked for another try while the ply had a frame. If the ply then refuses that one, it is given it once more:
+     * whatever it was that asked, a peer that is back for one, may have come after the ply made up its mind (#4557).
+     */
+    private var askedMeanwhile = false
     private var ended = false
     private val work = Channel<Unit>(Channel.CONFLATED)
 
@@ -155,7 +161,7 @@ internal class PlyLink(
     fun offer(entry: Entry, wakes: Wakeups) {
         (entry as? Copy)?.recipient?.copyAdded()
         withoutRoom += entry
-        blocked = false
+        unblock()
         if (ended) endAll(wakes) else admit(wakes)
     }
 
@@ -201,15 +207,20 @@ internal class PlyLink(
     /** For [PlyLinkTable.describe]. */
     fun describe(): String =
         "link $name in use for run ${far?.run?.run}, queue ${queue.size} ($queuedBytes bytes), without room ${withoutRoom.size}, " +
-            "with the ply: ${started != null}, blocked $blocked, introduced $introduced"
+            "with the ply: ${started != null}, blocked $blocked, asked meanwhile $askedMeanwhile, introduced $introduced"
 
     private fun sizeOfQueue(): Long = queue.sumOf { it.size.toLong() } + (started?.size ?: 0)
 
     /** Give the ply another chance to take what it refused. */
     fun retry(wakes: Wakeups) {
-        if (!blocked) return
+        val wasBlocked = blocked
+        unblock()
+        if (wasBlocked) admit(wakes)
+    }
+
+    private fun unblock() {
         blocked = false
-        admit(wakes)
+        askedMeanwhile = started != null
     }
 
     /** Take back [entry], if the ply has not taken it. A [Copy] leaves a mark, or its peer would wait for its number. */
@@ -281,6 +292,7 @@ internal class PlyLink(
             }
             started = entry
             startedWithdrawn = false
+            askedMeanwhile = false
             return bytes
         }
         return null
@@ -318,7 +330,10 @@ internal class PlyLink(
         admit(wakes)
     }
 
-    /** A hello or a start that the ply refused keeps its place. No [Copy] can go before it, so those are refused too. */
+    /**
+     * A hello or a start that the ply refused keeps its place. No [Copy] can go before it, so those are refused too. The
+     * writer calls [next] after this, so a link that is not [blocked] has its next try at once.
+     */
     private fun blockOn(refused: Entry, wakes: Wakeups) {
         withoutRoom.forEach { (it as? Copy)?.recipient?.copyHasRoom(wakes) }
         val behind = queue + withoutRoom
@@ -337,7 +352,7 @@ internal class PlyLink(
             joinStarts(queue, queue.lastIndex - 1)
         }
         queuedBytes = sizeOfQueue()
-        blocked = true
+        blocked = !askedMeanwhile
     }
 
     /** The peer has left the ply, or the ply has left the composite. What is queued goes with it. */
