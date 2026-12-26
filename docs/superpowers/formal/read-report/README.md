@@ -3,6 +3,8 @@
 A sender lets a link go when the far end seems to have stopped reading. Today it judges that by its own
 buffer, and cuts a peer that reads slowly but steadily (#4546). This TLA+ model shows that fault, and
 then tries six ways of having the far end report what it has read, on a fast network and a slow one.
+Its frames have sizes, so it also shows what a large frame does to the accepted rule, and checks the
+answer: pieces.
 
 The proposal is [`link-stall.md`](../../../architecture/link-stall.md).
 
@@ -21,6 +23,17 @@ The proposal is [`link-stall.md`](../../../architecture/link-stall.md).
   the bound is 8 ticks and the window is 4. A bare round trip is then 4 ticks: one out, two for the reader,
   one back. Elsewhere a frame crosses at once.
 - **The near end may be suspended for longer than the bound, and wake** (`sleeps`).
+- **A frame has a size, in units.** A unit is the most that one piece carries, 64 KiB in the design. A
+  frame crosses whole, or one unit at a time. A whole frame takes its size in network time. In the `big`
+  scopes a frame is 6 units on the slow network, where a bound is 8 ticks. In `bigSlow` it is 12 units on
+  a network three times slower, with a bound of 12.
+- **A whole frame has an allowance:** 2 ticks more on its sender's clock for each unit over one. That is
+  the accepted design's second for each 32 KiB.
+- **The near end may retire the link** (`goodbye`, `bigGoodbye`). A goodbye says that an end writes no
+  more data. The end that reads one finishes the frame it has in hand and says its own. The link ends
+  when both are read.
+- **The transport may refuse what is not data** (`refused`). The far end sends, then freezes. The near
+  end sends no data, so its reports and its goodbye fill the queue and nothing of its own is unreported.
 
 | Rule | The clock runs while | And |
 |---|---|---|
@@ -33,8 +46,14 @@ The proposal is [`link-stall.md`](../../../architecture/link-stall.md).
 | `windowCredit` | anything is unreported | the same window, and a data frame that arrives starts the clock again, a window's worth at most between reports |
 | `windowAnyData` | anything is unreported | the same, with no such limit |
 
-`windowCredit` is the proposal. A rule with `Wall` on its name reads its clock off the wall, so a suspension
-counts in full.
+| `pieces` | anything is unreported, or the transport refuses a report or a goodbye | `windowCredit`, with frames cut into units, each counted as the far seam joins it and the last at the app; an end reports after its goodbye |
+| `piecesAtInbox` | the same | the same, and no unit is counted before the app has the frame |
+| `piecesByeEnds` | the same | `pieces`, and an end reports nothing after its goodbye |
+| `piecesNoHandClock` | anything is unreported | `pieces`, without the clock on what is refused |
+
+`windowCredit` is the design as accepted, and `pieces` is the design as revised. Every rule above `pieces`
+sends a frame whole. A rule with `Wall` on its name reads its clock off the wall, so a suspension counts
+in full.
 
 | Property | Says | Kind |
 |---|---|---|
@@ -44,6 +63,8 @@ counts in full.
 | `HeldForWindow` | one bound for each frame of a window, and one more: 17 ticks, and 42 in the slow scopes | safety, on a counted clock |
 | `HeldForBuffers` | one bound for each frame the queue and the window hold: 35 ticks | safety, on a counted clock |
 | `NoticedInBound` | a frozen end with something unreported is let go within 7 ticks, whether or not anybody waits | safety, on a counted clock |
+| `NoticedSoon` | the same, and one tick more for each report that was on its way when it froze | safety, on a counted clock |
+| `HandoverInBound` | a report or a goodbye that the transport refuses waits 7 ticks, and no longer | safety, on a counted clock |
 | `ReaderIsFree` | with a window, no frame waits on the link for want of room | safety |
 
 **"In bounded time" is a safety property here, and needs fairness outside the model.** The model counts
@@ -55,7 +76,7 @@ So what bounds the sender's wait bounds theirs.
 
 ## Results (2026-12-26, TLC 2.19 from tla2tools v1.7.4)
 
-`expected.txt` has every verdict, 57 rows. All ran to the end.
+`expected.txt` has every verdict, 95 rows. COUNTS
 
 | Rule | A slow reader, one way | Both ends flood | A slow network | The far end freezes | Its app goes deaf | It lies |
 |---|---|---|---|---|---|---|
@@ -94,7 +115,35 @@ What each failure is:
 - **`standstillWall`, `windowWall`.** A device wakes, its clock shows more than the bound, and it cuts a
   peer that was reading all along.
 
-The largest run is `windowCredit slowDeaf`, 37,168,262 states.
+**Large frames, a goodbye, and what is refused.**
+
+| Scope | `windowCredit`, whole frames | `pieces` |
+|---|---|---|
+| `bigFrame`: two large frames one way | kept | kept |
+| `bigBoth`: one large frame each way | kept | kept |
+| `bigBothWays`: one large frame, and small ones the other way | **cut** | kept |
+| `bigSlow`: a slower network | **cut** | kept |
+| `bigStops`: the far end freezes | **held past a bound** | held for a bound; noticed soon |
+| `bigDeaf`: the far app sends and never reads | – | held for a window of bounds |
+| `goodbye`, `bigGoodbye` | – | kept; **cut** if reports end with the goodbye |
+| `refused` | – | let go in a bound; **never** without the clock on it |
+
+- **`windowCredit bigBothWays`.** One end is writing a large frame. It takes a small frame from the far
+  end, and its report waits behind the rest of the large one. Nothing of the large frame has arrived
+  whole, so the far end's clock gets nothing, and runs out.
+- **`windowCredit bigSlow`.** The frame takes 36 ticks to cross, and its sender allows 34.
+- **`windowCredit bigStops` against `HeldForBound`.** The sender waits out the allowance for a peer that
+  froze.
+- **`piecesAtInbox bigFrame`.** A frame of 6 units and a window of 4. Nothing is counted until the app has
+  the frame, the window fills with its pieces, and the sender waits for ever.
+- **`pieces bigStops` against `NoticedInBound`.** Reports that were on their way when the far end froze
+  still arrive, one a tick, and each starts the clock again. `NoticedSoon` allows for them and holds.
+- **`piecesByeEnds goodbye`.** The near end says goodbye and reports no more. The far end has a frame in
+  hand and a full window, waits for a report that never comes, and cuts a link that was working.
+- **`piecesNoHandClock refused`.** The near end has only reports and a goodbye to send, the queue is full
+  of them, and nothing of its own is unreported. No clock runs, and it waits for ever.
+
+LARGEST
 `holds` means none within the scope, not a proof.
 
 ## Running it
@@ -109,20 +158,23 @@ docs/superpowers/formal/read-report/run-tlc.sh today oneWay SlowIsKept
 docs/superpowers/formal/read-report/run-tlc.sh --matrix
 ```
 
-The matrix takes about 30 minutes with two runs at once and two threads each. Neither Gradle nor CI runs
+The matrix takes about MINUTES minutes with two runs at once and two threads each. Neither Gradle nor CI runs
 it. A `VIOLATED` run leaves its trace in the log under `OUT`.
 
 ## What it leaves out
 
-- **Sizes.** A frame has none, so the allowance for a large frame, a window counted in bytes, and the
-  64 KiB that restart a clock are not here. One arriving frame stands for those 64 KiB. Nor is a link too
-  slow to carry one frame in a bound.
+- **Sizes smaller than a piece, and mixed sizes.** All the frames of one end have one size, in whole
+  units. So time bought by the byte, and the floor of 6.5 KB a second, are derived and not shown here. A
+  whole frame takes one place in the queue, whatever its size.
+- **The hello, the echo, and the agreement on a link.** The clock on what is refused is shown for a
+  report and a goodbye. A hello is the same case with nothing sent before it.
 - **A network whose pace changes.** It is fast or slow for a whole run.
 - **The inbox.** A frame counts as read when the app takes it. The proposal counts it when the seam passes
-  it to the inbox, which is earlier. So the model is the stricter of the two.
+  it to the inbox, which is earlier. So the model is the stricter of the two. Its slow app stands for an
+  inbox that is full, and an app that frees one place at a time.
 - **The pause before a report.** A report is written as soon as one is owed. The 100 ms, and the quarter
   window, are not modelled.
-- **More than one link, and a third peer.** Dedup, a replaced link and the composite are in
+- **More than one link, and a third peer.** So the turns between links on `:kuilt-nw` have no model. Dedup, a replaced link and the composite are in
   [`nw-link-loss`](../nw-link-loss/README.md) and [`composite-order`](../composite-order/README.md).
 - **A path that is out,** and `:kuilt-nw`'s clock that stands still for it.
 - **A far end that sends more than the window allows.** Its reader would wait, as every reader does today.
@@ -135,3 +187,5 @@ it. A `VIOLATED` run leaves its trace in the log under `OUT`.
 None of this is built, so no test pins a trace yet. Each failure above is a test to write with the code:
 the two `today` rows are the conformance test in `link-stall.md`, and `inline`, `report bothWays`,
 `window slowNet`, `windowAnyData deaf` and the two `Wall` rows are mutants that the new type must turn red.
+So are `piecesAtInbox`, `piecesByeEnds` and `piecesNoHandClock`. `link-stall.md` has a table of each value
+and event of the model, and where the code has it.

@@ -5,9 +5,11 @@ each message a little late, but it takes every one. It should stay in the room. 
 frozen takes nothing, and the others should carry on without it after a few seconds. This page says how
 a link tells the two apart (#4546).
 
-> **Status: accepted 2026-12-26, not built.** Only what *Current design* describes is in the code. The
-> accepted design is under *Future*, and what was ruled is under *Settled*. It is built after #4372
-> ([`nw-rejoin.md`](nw-rejoin.md)).
+> **Status: accepted 2026-12-26, then revised against the code, not built.** Only what *Current design*
+> describes is in the code. *Future* is the design to build from. What was ruled is under *Settled*. A
+> check against the code then found three places where the accepted design did not hold. What changed for
+> them is marked **revised**, and waits under *Open* for a ruling. #4372 is built
+> ([`nw-rejoin.md`](nw-rejoin.md)), so this is next.
 
 ## What a person sees today
 
@@ -30,8 +32,12 @@ These are the accepted design's. None has an enforcer yet: each names the one it
 3. **Nobody else waits longer than that for it.** Enforcer: the same test.
 4. **The loop that reads a link never waits for the app.** So a report is never stuck behind data that
    nobody takes. Enforcer: a type, `PacedConnection`, which owns the loop.
-5. **Every link of a seam is paced.** Enforcer: a type. `MeshSeam` and `LinkSeam` take a `PacedConnection`
-   and nothing else.
+5. **Every link of a mesh is paced. A link between two peers is paced when both ends asked for it as the
+   link opened** (revised). Enforcer: a type. `MeshSeam` takes a `PacedConnection` and nothing else.
+   `handshaking` wraps its link when both Hellos carry the flag. `identified` stays as it is.
+6. **A frame of any size is cut into pieces before it is sent, and a report can go between two of them**
+   (revised). So no link is judged by how long one frame takes. Enforcer: the same type, which owns the
+   only writer.
 
 ## Current design
 
@@ -58,26 +64,65 @@ waits, so frames for a stopped peer pile up in memory until a ping ends the sess
 
 The whole design, top down. Folds into `docs/usage.md` where that page speaks of slow peers.
 
-**The idea.** Each end counts the frames it has taken from a link, and tells the other end the count now
-and then. A sender then knows two things that its buffer never told it: that the far end is alive, and
-how far behind it is.
+**The idea.** Each end counts what it has taken from a link, and tells the other end the count now and
+then. A sender then knows two things that its buffer never told it: that the far end is alive, and how far
+behind it is.
 
-**The rule has four parts.**
+**The rule has five parts.** Parts 1 to 4 were accepted. Part 5 is new, and parts 1 and 4 changed in
+detail because of it.
 
-1. **A report.** An end counts each data frame once it has passed the frame on toward its app. A report
-   carries that count, for the link's whole life. It is sent when something new has been taken: at once
-   when a quarter of the window is unreported, and otherwise 100 ms after the first unreported frame. A
-   writer with data in hand sends an owed report before its next data frame. An idle link sends none.
-2. **A window.** A sender keeps at most a *window* unreported on one link: 256 KiB, where each frame
-   counts for its payload and 64 bytes. There is no separate limit in frames. A frame that fits no window
-   goes alone. A sender with a full window waits. Each end names its own window when the link opens, and
-   keeps that much room for the link.
+1. **A report.** An end counts each piece of data once it has passed it on. A report carries that count,
+   for the link's whole life. It is sent when something new has been counted: at once when a quarter of
+   the window is unreported, and otherwise 100 ms after the first unreported piece. A writer with data in
+   hand sends an owed report before its next piece. An idle link sends none.
+2. **A window.** A sender keeps at most a *window* unreported on one link: 256 KiB, where each piece
+   counts for its payload and 64 bytes. There is no separate limit in frames. A sender with a full window
+   waits. Each end names its own window when the link opens, and keeps that much room for the link.
 3. **A clock.** While anything is unreported, a clock runs. Each report that names a higher count starts
    it again. When it reaches `stallBound`, 10 s, the link is let go, as today: cut first, then the peer
    leaves `peers`.
-4. **Data that arrives counts too, up to a window.** Each 64 KiB that arrives from the far end starts the
-   clock again, as a report would. Once a window's worth has arrived and no report with it, only a report
-   does.
+4. **Data that arrives counts too, up to a window.** What arrives from the far end buys time on the
+   clock: 64 KiB buys one `stallBound`, and less buys its share. The clock is never set back past zero.
+   Once a window's worth has arrived and no report with it, only a report does.
+5. **Pieces** (revised). A frame goes over the link in pieces of at most 64 KiB. A frame of that size or
+   less is one piece, and looks as it did. Reports go between pieces, in both directions.
+
+**Why pieces.** The accepted design sent a frame whole and gave its clock more time for a large one: a
+second for each 32 KiB over 64 KiB. That fails in three ways, and the model now shows each.
+
+- *The far end has no such allowance.* Bob sends Ann a 1 MiB photo over a poor connection, 16 KiB a
+  second. Ann sends Bob one small message. Bob takes it at once, but his writer is busy with the photo for
+  64 s, and his report waits behind it. Nothing of the photo "arrives" at Ann until all of it has. Ann lets
+  a healthy Bob go after 10 s (`windowCredit bigBothWays`). Today she keeps him.
+- *The allowance is a guess at the network.* It is right at 32 KiB a second. On a slower link the sender
+  itself gives up on a frame that is moving (`windowCredit bigSlow`).
+- *The allowance is paid when the peer is dead.* A sender waits the whole allowance for a peer that froze:
+  over eight minutes for a frame of 16 MiB (`windowCredit bigStops`).
+
+With pieces, a report comes back for each one, and each piece that arrives buys time. A frame of any size
+is then judged like any other traffic: 64 KiB in each bound. The allowance goes, and so does "a frame that
+fits no window goes alone" (`pieces bigFrame`, `bigBoth`, `bigBothWays`, `bigSlow`, `bigStops`).
+
+**Where a piece is counted** (revised).
+
+| Piece | Counted when |
+|---|---|
+| one that ends its frame, or is the whole frame | the frame has gone into the inbox that the app collects from, as ruled |
+| one with more to follow | the reading loop has joined it to the frame being rebuilt |
+
+A piece with more to follow cannot wait for the inbox, since its frame is not whole yet. If it waited, a
+frame larger than a window could never cross: the window would fill with its pieces and nothing would be
+reported (`piecesAtInbox bigFrame`). So the reading loop counts it as it joins it. Joining never waits for
+the app. A frozen app is still noticed, because the last piece of each frame is counted at the inbox.
+
+**The memory for one link** at the receiver is then:
+
+- one window of pieces that are not yet counted, 256 KiB and 64 bytes for each piece; and
+- one frame being rebuilt, which `maxFrameBytes` limits. A link holds that much today while it reads a
+  frame.
+
+The reading loop joins no piece of the next frame while a whole frame waits for the inbox. So there is
+never a second frame being rebuilt. A far end that sends pieces past `maxFrameBytes` with no end is cut.
 
 **Why the window, when the ruling asked only for the report.** A report travels on the same link as
 data, in the other direction. Suppose both ends send more than the other reads. Then each end's report
@@ -93,30 +138,47 @@ is sending Ann a long history over a poor connection, 16 KiB a second, and has a
 Ann sends Bob one small message. Bob takes it at once, and his report goes out behind that window: 16 s at
 256 KiB, and 64 s if the window were 1 MiB. With the report alone, Ann would let a healthy Bob go. The
 model shows it (`window slowNet`). But Ann can see that Bob's link is moving: his history is arriving. And
-she knows how much can be ahead of his report, which is one window of his. So what arrives restarts her
-clock, and no more than a window of it. Derived and modelled, not measured.
+she knows how much can be ahead of his report, which is one window of his. So what arrives buys time on
+her clock, and no more than a window of it. Derived and modelled, not measured.
 
-**The slowest network that is kept** is then the same in every case: one that carries 64 KiB in each
-`stallBound`, about 6.5 KB a second, in each direction, with one busy or both. The model has frames and no
-sizes, so the number is derived, and what the model shows is the shape: one frame in each bound is enough.
+**The slowest pace that is kept** (revised). Three numbers, one for each thing that can be slow.
+
+| What is slow | Kept down to | Why |
+|---|---|---|
+| the far app, with frames of 64 KiB or less | one frame in each 10 s, on each link that has frames waiting | each frame that enters the inbox is reported |
+| the network under a sender's data | 64 KiB in each 10 s, about 6.5 KB a second, and a report's trip back | one piece must cross and be reported inside a bound |
+| the network under a far end's data, while this end waits for a report | the same 6.5 KB a second | each byte buys its share of a bound |
+
+The accepted wording of part 4 said "each 64 KiB that arrives starts the clock again". Counted in whole
+frames, that keeps less than it says. With frames just under 64 KiB, almost 128 KiB can arrive between
+two restarts, so the floor was up to 13 KB a second. Buying time by the byte makes it 6.5 KB a second for
+frames of any size. The model's pieces are all one size, so it shows the shape and not this number.
+
+**"One frame in 10 s" is for each link.** Suppose five peers flood one phone whose inbox is full. Each
+frame the app takes frees one place, and the links take turns for it. Each link then sees one report for
+every five frames the app takes. The app must take five frames in 10 s to keep all five. An app that
+takes one frame in 10 s keeps one flooding peer, not five.
 
 **What counts as read.** A frame counts when the seam has taken it off the link and put it in the inbox
-that the app collects from. It does not wait for the app to collect it.
+that the app collects from. It does not wait for the app to collect it. A frame that the seam is holding
+back to keep order, as `:kuilt-nw` does while a link is replaced, counts when the hold takes it. That
+hold has its own limit, `replacementBound`.
 
 | The far app | What happens |
 |---|---|
-| reads slowly but steadily | Reports keep coming. It is kept, at any pace down to one frame in 10 s. |
+| reads slowly but steadily | Reports keep coming. It is kept, at any pace down to one frame in 10 s for each link. |
 | pauses, with room in its inbox | Frames go into the inbox and are reported. Nothing happens. |
 | pauses for good, and the inbox fills (256 frames by default) | The next frame is not reported. 10 s later the peer is let go. |
-| is frozen with its whole process | The same, from the first frame it does not take. |
+| is frozen with its whole process | The same, from the first piece it does not take. |
 
 So an app that pauses for more than 10 s on a healthy device is kept for as long as its inbox has room.
 After that it is let go, as it is today. What changes is the measure: the inbox, which the app chose,
 and not the kernel's buffers.
 
 **The reader never writes.** The loop that reads a link notes that a report is owed. The link's one
-writer sends it, ahead of any data that is waiting. If the reader wrote the report itself, two ends with
-full windows would each wait for the other to read: the model's `inline` rule.
+writer sends it, ahead of any data that is waiting, and between two pieces of a frame. If the reader
+wrote the report itself, two ends with full windows would each wait for the other to read: the model's
+`inline` rule.
 
 **What a report costs.**
 
@@ -125,16 +187,18 @@ full windows would each wait for the other to read: the model's `inline` rule.
 | idle | Nothing. No report, no timer, no keep-alive. |
 | slow traffic | One report of 9 bytes for each 100 ms in which something arrived. |
 | fast traffic | One report for each quarter window, 64 KiB. |
+| a large frame | One byte more for each piece, so 256 bytes for a frame of 16 MiB. |
 | a phone's radio | A report follows data by 100 ms at most, while the radio is still awake for that data. Nothing wakes it. |
 | speed | At most one window for each round trip of a report. At 100 ms that is 256 KiB each time, about 2.5 MiB a second, for frames of any size. On a local network it is no limit. The window is a setting. |
-| memory | Up to one window for each link at the receiver. A mesh link already has that buffer. |
+| memory | One window for each link at the receiver, and the frame being rebuilt. |
 
 **The clock.**
 
-- It starts when a link goes from nothing unreported to something. A frame sent just now has its full
+- It starts when a link goes from nothing unreported to something. A piece sent just now has its full
   10 s, however long the link was idle before.
-- The frame that the clock is waiting for may be large. It gets the same allowance as today: one second
-  more for each 32 KiB over 64 KiB.
+- It also runs while the transport has not taken something that is not data: a report, and on `:kuilt-nw`
+  a hello, a goodbye or an echo (revised). No report covers those. When the transport takes it and
+  nothing is unreported, the clock stops.
 - **It counts in ten slices.** A slice that took far longer than it should counts as one slice. So a
   device that was suspended wakes with one slice more on its clocks, reads the reports that came
   meanwhile, and cuts nobody for its own sleep. A clock read off the wall would cut every link at
@@ -142,11 +206,14 @@ full windows would each wait for the other to read: the model's `inline` rule.
 - A device that sleeps for more than `stallBound` has stopped, as far as its peers can tell. They let it
   go, and it joins again.
 - On `:kuilt-nw` the clock still stands while the path is out, as in `nw-send.md`.
+- **When it runs out, it tells the seam directly** (revised). If the app has stopped collecting, the loop
+  that feeds the inbox is waiting there, and would never see its link end. So the clock calls the seam,
+  which cuts the link and takes the peer out of `peers`. It does not wait for a loop to notice.
 
 **A far app that sends and never reads** is the one that gains from part 4. It is let go after its
 window's worth has arrived and one bound more: at the slowest pace that counts, 50 s in place of 10. A
 frozen peer sends nothing, and goes in 10 s as before. Without the limit of a window it would never be let
-go while it kept sending (`windowAnyData`).
+go while it kept sending (`windowAnyData`). With large frames it is the same (`pieces bigDeaf`).
 
 **How the window is settled.** Two things pull on it. A larger window is faster on a path with a long
 delay. A smaller one bounds the 50 s above, and the memory for each link. The slowest network that is
@@ -154,34 +221,38 @@ kept does not pull on it, because of part 4. Without part 4 it would: the window
 the slowest network carries in one bound, 64 KiB, which is about 640 KB a second at 100 ms. 256 KiB is a
 starting value for traffic made of messages. An app that moves large files over a long path sets it higher.
 
-**A far end that lies.** A report that names more frames than were sent ends the link. A far end that
-reports frames it has not read gains only what a slow reader has by right: the sender waits for it. It
-can stretch that to one `stallBound` for each frame the window and the transport hold, and no further,
-because it cannot report what was never sent. An honest peer that takes one frame every nine seconds
-slows a mesh as much, for as long as it likes. Telling such a peer from a slow phone is a job for the
-room, not the link.
+**A far end that lies.** A report that names more than was sent ends the link. A far end that reports
+what it has not read gains only what a slow reader has by right: the sender waits for it. It can stretch
+that to one `stallBound` for each piece the window and the transport hold, and no further, because it
+cannot report what was never sent. An honest peer that takes one frame every nine seconds slows a mesh
+as much, for as long as it likes. Telling such a peer from a slow phone is a job for the room, not the
+link.
 
 **What it does not do.**
 
-- **It does not time a slow network apart from a stopped reader.** A report counts whole frames. A link
-  that cannot carry 64 KiB in each bound, about 6.5 KB a second, is still let go. That is today's stated
-  limit, in both directions.
+- **It does not time a slow network apart from a stopped reader.** A link that cannot carry 64 KiB in each
+  bound, about 6.5 KB a second, is still let go. That is today's stated limit, in both directions.
 - **It finds no peer on an idle link.** With nothing unreported, no clock runs. Presence and the session's
   heartbeats do that.
+- **A frozen peer that was reading a large frame is noticed a little late on a slow network.** Reports
+  that were already on their way still restart the clock as they arrive. The delay is what the network
+  was holding, and no more (`pieces bigStops`).
 
 ### Where it lives
 
-**One type counts, and one decorator applies it.** `LinkPace` in `:kuilt-core` holds both counts, the
+**One type counts, and one decorator applies it.** `LinkPace` in `:kuilt-core` holds the counts, the
 window and the clock. It does no IO and reads no clock of its own, so it runs on virtual time.
-`PacedConnection` wraps a `Connection` with it: it tags each frame, reads the link in its own loop into
-room of one window, answers reports, and makes `send` wait for the window. It takes the place of the
-pump that every mesh link has today (`singleCollection`).
+`PacedConnection` wraps a `Connection` with it. It cuts each frame into pieces and tags them, reads the
+link in its own loop into room of one window, rebuilds frames, answers reports, and makes `send` wait for
+the window. It takes the place of the pump that every mesh link has today (`singleCollection`), and keeps
+that pump's order at the end of a link: the frames already taken first, then the failure.
 
 | Fabric | How it gets the rule | What it gains |
 |---|---|---|
-| TCP, in a mesh or alone | `PacedConnection`, through `meshSeam` and `handshaking` | A slow reader is kept. `LinkSeam` gets a rule for the first time. |
-| WebSocket | the same | The same. Also a limit on what waits in Ktor's queue: one window, whoever installed the plugin. A stopped peer goes in 10 s, with or without a ping. |
-| `:kuilt-nw` | `NwSeam` uses `LinkPace` with its own frames | A slow reader is kept. It needs room for each link of its own where it has one stage for all links today, or a slow app would hold up every peer's reports. |
+| a mesh, over TCP or WebSocket | `PacedConnection`, through `meshSeam` | A slow reader is kept. Over WebSocket, at most one window waits in Ktor's queue, and a stopped peer goes in 10 s, with or without a ping. |
+| TCP between two peers (`TcpLoom`) | `PacedConnection`, through `handshaking`, when both Hellos ask (revised) | The same, and `LinkSeam` gets a rule for the first time. With an older or foreign end, the link is as today. |
+| WebSocket between two peers (`WebSocketSeam`) | not in the first build (revised) | Nothing changes. It calls `identified` with no handshake, so there is nowhere to agree. See *Open*. |
+| `:kuilt-nw` | `NwSeam` uses `LinkPace` with its own frames | A slow reader is kept. See below for what else it needs. |
 | `:kuilt-webrtc`, `:kuilt-nearby` | not in the first build | Each is a seam straight over its SDK. Either can take `LinkPace`, or move onto `Connection` first (#4526). |
 | `InMemoryLoom` | not at all | It has no link. Whether it lets a member go is still #4513. |
 | `CompositeSeam` | nothing to do | Its plies end their own links. "No timer in the composite" stands. |
@@ -192,45 +263,130 @@ app has turned pings on, and after 30 s by default. Network.framework reports th
 the bytes. A WebRTC data channel reports its own queue. None of them says that the far app is taking
 frames. What is said here of WebRTC and Nearby was read, not run.
 
+**A link is paced from its `Open`, and `Open` comes after the hello** (revised). The hello goes as it
+does today, in the clear. An end sends `Open` once it has let the link in, and sends no data before it
+has read the far end's. This settles three things at once.
+
+- A hub may take time to decide on a joiner (`LinkAdmission.admit` can suspend). Until it has, it sends
+  no `Open`, so the joiner sends no data and its clock does not run. The joiner waits, as it does today.
+- `handshaking` reads the Hello with `first()`, which ends the collection. Since the Hello is not paced,
+  nothing has to be counted there.
+- The Hello of `docs/tcp-wire.md` stays exactly `9 + idLen` bytes, and the window travels in `Open`.
+
+**What `:kuilt-nw` needs besides** (revised). Three things, each found by reading `NwSeam`.
+
+- **The clock also covers what no report covers.** The hello, the goodbye and the echo are not data.
+  Today's rule is their only limit: without one, a hello that the transport never takes blocks the loop
+  that reads every link, and a goodbye that it never takes keeps a drain for ever. So the same clock runs
+  while any hand-over is out. It is one clock and one rule. It is safe now because of the window: a
+  sender never has more than a window on its way, so a hand-over that the transport has not taken in
+  10 s is no longer a slow reader (`pieces refused`, and the rows without it).
+- **A goodbye means "no more data from this end", and reports follow it.** Today a link's writer ends
+  with its goodbye. But the far end may be part-way through a frame, and it needs reports to finish.
+  Without them it waits for a window that never opens, and lets a healthy link go
+  (`piecesByeEnds goodbye`, `bigGoodbye`). So the writer stays until the drain ends, and after its goodbye
+  it writes reports and nothing else. Invariant 1 of [`nw-send.md`](nw-send.md) becomes: hello, then data
+  and reports, then goodbye, then reports only. That page changes with the code, not before.
+- **Room for each link, and turns between them.** `NwSeam` has one loop and one stage of 256 frames for
+  all its links, in the order frames arrived. Each link needs room of its own, one window, so that the
+  loop never waits for the app. And the step that feeds the inbox must take one frame from each link in
+  turn. In arrival order, one peer's single frame could wait behind another peer's whole window, about
+  4,000 small frames, and a steady app would look stopped to the first peer. This part has no model: the
+  model has one link.
+
+`limitHoldBack` still uses `stallBound`, so the setting stays.
+
+**What the model has, and where the code has it.** The model gives each end these values and events. A
+worker building from this page puts each one where this table says.
+
+| In the model | In the code | When it changes |
+|---|---|---|
+| `pending`, `left`: a frame in hand, and its pieces still to go | local to `PacedConnection.send`, under the link's one-writer lock (`link.sending` in a mesh, the writer's current work on `:kuilt-nw`) | `send` is called; a piece is handed over |
+| `sent`: pieces the transport has taken | `LinkPace` | the raw `Connection.send`, or `handOver`, returns. The clock has run since before that call. |
+| `reported`: the far end's last count | `LinkPace` | the reading loop reads a `Report` |
+| `took`: pieces this end has counted | `LinkPace` | the reading loop joins a piece; or `Spool.deliver` returns for a frame (a mesh's `stageInbound`, the stage on `:kuilt-nw`) |
+| `told`: the count last sent | `LinkPace` | the writer's hand-over of a `Report` returns |
+| `stage`, `stageQ`: pieces read and not counted | the room in `PacedConnection`, one window in bytes; one for each link on `:kuilt-nw` | the reading loop reads the link; a piece is counted |
+| `pipe`, `open`, `Cap`, `Step`: the transport | both kernels' buffers and the network | `Connection.send` suspends while the model says the pipe has no room |
+| `clock`, `credit` | `LinkPace`, moved by one ticker for each link on the seam's scope, with the seam's own time source | each slice; a report; data arriving |
+| `bye` | `NwLinkOrder` on `:kuilt-nw`. A mesh link has none: its goodbye is a frame like any other. | a link is retired; a goodbye is written or read |
+| `cutBy` | the callback from the clock to the seam, then `Connection.abort` | the clock runs out |
+| `mode`, `slept`, `lazy` | the far app and the operating system | not the seam's |
+| `held`, `stale`, `stuck` | nothing: they only measure | |
+
+The model's "app takes a frame" is the code's "the inbox takes a frame". The model has no inbox, so its
+slow app stands for an inbox that is full and an app that frees one place at a time.
+
 ### The wire
 
-**On a `Connection`,** each frame gains one leading byte, below the mesh's own frame type.
+**On a `Connection`,** after the hello, each frame has one leading byte.
 
 | Frame | Bytes | Sent |
 |---|---|---|
-| `Open` | `0x11`, a version (1), the window in bytes (4 bytes) | first, each way |
-| `Data` | `0x12`, then the payload | |
-| `Report` | `0x13`, then the count (8 bytes) | as above |
+| `Open` | `0x11`, a version (1), the window in bytes (4 bytes) | first after the hello, each way, once the link is let in |
+| `Data` | `0x12`, then up to 64 KiB of payload | a whole frame, or the last piece of one |
+| `Report` | `0x13`, then the count of pieces (8 bytes) | as above |
+| `More` | `0x14`, then up to 64 KiB of payload | a piece with more of the same frame to follow (revised) |
 
-`Connection.maxFrameBytes` goes down by one. The codes avoid `0x00` to `0x03`, which are how an older
-build's first frame begins.
+The pieces of one frame follow each other on a link, with nothing between them but reports.
+`Connection.maxFrameBytes` does not change for a caller: a frame is rebuilt before anybody sees it.
 
-**On `:kuilt-nw`,** the seam has its own frames already. `NwHello` gains the window,
-`Report` is frame type `0x04` with the same count, and `NW_WIRE_VERSION` goes up by one, to 3: #4372
-took 2. A data frame is no longer.
+**A mesh has kuilt at both ends, and moves with `ProtocolVersion`.** Old and new builds do not mix. The
+mesh's hello carries `MESH_WIRE_VERSION`, which goes from 1 to 2. So each refuses the other at the hello,
+and neither lists the other in `peers`: a join times out, as between protocols 20 and 21.
 
-**Old and new builds do not mix.** An older mesh refuses a newer peer's first frame as an unknown type,
-and a newer one refuses an older peer's as "not paced". Neither lists the other in `peers`, so a join
-times out, as between protocols 20 and 21. An older two-peer link over TCP would take the `Open` frame for
-a peer id, so `ProtocolVersion` goes up by one with this change, and a session between the two is
-refused there.
+**A TCP link between two peers keeps wire version 1** (revised). [`docs/tcp-wire.md`](../tcp-wire.md)
+has been in releases since v0.7.4, and lets a program in any language join. It says how a later build adds
+something optional: a flag bit in the Hello, on only when both Hellos carry it. So:
 
-**It is a change of its own, after #4372** and with its own `ProtocolVersion` step, 23. The hello's fields
-are laid out in [`nw-rejoin.md`](nw-rejoin.md). #4481 is put off. If it ever numbers every data frame,
-the report should name the highest number taken in place of a count for the link. A sender then knows which frames a dead link never delivered, at most one window
-of them, and can send them again on the next link. That is the frame that `nw-send.md` says can go
-missing while its peer stays in `peers`.
+- The Hello gains flag `0x0001`, "paced". Its bytes are otherwise the same, and still `9 + idLen` long.
+- When both Hellos carry it, each end sends `Open` next, and the link is paced as above.
+- When either does not, the link is as it is today: each body is one message, and there is no stall
+  rule. A version 1 end ignores the flag and sends none, which the code does today.
+- Version 1's vectors do not change. The paced frames get a section of their own in that page, with
+  vectors of their own.
+
+The accepted page said that an older end would take `Open` for a peer id. It would not: it would refuse
+it as a bad Hello. With the flag, no older end is ever sent one.
+
+**A WebSocket link between two peers is not paced in the first build** (revised). `WebSocketSeam` calls
+`identified` with no hello and no version. Its bytes are whatever the app sent, and a test pins that, so
+that clients which are not kuilt keep working. See *Open*.
+
+**On `:kuilt-nw`,** the seam has its own frames already. `NwHello` gains the window. `Report` is frame
+type `0x04`, which #4372 left free for it, with the same count. `More` is frame type `0x06`, and a data
+frame carries at most 64 KiB. `NW_WIRE_VERSION` goes from 2 to 3.
+
+**#4481 is put off.** If it ever numbers every data frame, the report should name the highest number
+taken in place of a count for the link. A sender then knows which frames a dead link never delivered, at
+most one window of them, and can send them again on the next link. That is the frame that `nw-send.md`
+says can go missing while its peer stays in `peers`.
 
 **It helps #4372 a little.** There, one end keeps a dead link and the duplicate-link rule prefers it. With
 reports, the end that kept it finds out 10 s after its next send, where today it may not for minutes. The
 rule that picks the survivor is still needed.
 
+### The order to build it in
+
+Each step is one PR. Today `ProtocolVersion` is 22, `MESH_WIRE_VERSION` is 1 and `NW_WIRE_VERSION` is 2.
+
+| Step | What | Wire |
+|---|---|---|
+| 1 | `LinkPace` in `:kuilt-core`, with tests on virtual time that follow the model's rows. A test `Connection` whose room comes back in steps, in `:kuilt-test`. | none |
+| 2 | `PacedConnection`, and every mesh link through it. `aMemberThatReadsSlowlyIsKept` and its large-frame case in `MeshConformanceSuite`. The mesh's own timer on `Connection.send` goes. | `Open`, `Data`, `More`, `Report` on mesh links. `MESH_WIRE_VERSION` 2, `ProtocolVersion` 23. |
+| 3 | `handshaking` paces a link when both Hellos carry the flag. `SeamConformanceSuite` gets the same cases. `docs/tcp-wire.md` gets the flag, the frames and their vectors. | Hello flag `0x0001`. TCP wire version stays 1. No `ProtocolVersion` step: an end that lacks the flag is served as before. |
+| 4 | `NwSeam` on `LinkPace`: room for each link, turns between links, the clock on every hand-over, reports after a goodbye. `nw-send.md` follows. | `NwHello` window, `Report` `0x04`, `More` `0x06`. `NW_WIRE_VERSION` 3, `ProtocolVersion` 24. |
+| 5 | `docs/usage.md` says what a slow peer and a stopped one now see. | none |
+
+Steps 3 and 4 do not depend on each other. A WebSocket link between two peers, WebRTC and Nearby are not
+in this list.
+
 ### What it does for the open issues
 
 | Issue | Effect |
 |---|---|
-| #4526, `LinkSeam`, WebRTC and Nearby never end a link | `LinkSeam` is done by the decorator. WebRTC and Nearby have a type to use, and stay open. |
-| #4509, WebSocket frames pile up | Done: at most one window waits for a peer. |
+| #4526, `LinkSeam`, WebRTC and Nearby never end a link | `LinkSeam` is done over TCP when both ends are new (revised). Over WebSocket between two peers, and with WebRTC and Nearby, it stays open. |
+| #4509, WebSocket frames pile up | Done for a mesh: at most one window waits for a peer. Open for the link between two peers (revised). |
 | #4513, `InMemoryLoom` | No change. |
 | #4540, the composite's limit in bytes | The case that held it back goes away on paced plies. A path that stalls with one frame on it is ended 10 s after that frame was sent, since the frame is never reported. So the 8 MiB limit is reached only by a sender that is truly that far ahead. One link can lead another by a queue and a window, 4 MiB and 256 KiB, before its caller waits. 8 MiB covers that. |
 
@@ -240,8 +396,11 @@ rule that picks the survivor is still needed.
 rig. One member takes a frame every twentieth of `StallRig.patience` and never stops. The sender
 broadcasts 1 KiB frames as fast as the seam takes them, until a broadcast has had to wait, and then for
 three times `patience` more. The slow member must still be in `peers`, and must have heard every frame it
-was sent, in order. A second case floods in both directions, and neither member may be let go.
-`SeamConformanceSuite` gets the same two cases for a seam of two.
+was sent, in order. A second case floods in both directions, and neither member may be let go. A third
+sends one frame of several windows while the far end sends small ones, over a link slow enough that the
+frame takes more than `patience` to cross (revised). `SeamConformanceSuite` gets the same cases for a seam
+of two. `aMemberThatStopsReading` gains a case in which the app has stopped collecting, and the peer must
+still leave `peers`.
 
 **Its in-memory harness needs a link that reports room in steps,** or the test is green today for the
 wrong reason: `ConnectionPair` frees room one frame at a time. A test `Connection` that holds a fixed
@@ -253,19 +412,32 @@ today, on virtual time. Over real TCP it is red today in real time, with `stallB
 [A TLA+ model](../superpowers/formal/read-report/README.md) has two ends, a link that reports room in
 steps, and a reader that takes a frame at least every two ticks. It shows today's rule cutting that
 reader, and the same rule keeping it once room is reported frame by frame. It then tries a report alone,
-a report from a reader that writes, a report with a clock that stands still, a report with a window, and the accepted design, which adds part 4.
-Only the last keeps a slow reader on a fast network and a fast reader on a slow one, lets a frozen
-peer go in one bound, and does so when the two ends flood each other.
+a report from a reader that writes, a report with a clock that stands still, a report with a window, and
+the accepted design, which adds part 4.
+
+Its frames now have sizes. With whole frames, the accepted design lets a healthy end go in the three ways
+that *Why pieces* lists. With pieces it does not, in either direction, with a frozen peer and with a far
+app that sends and never reads. The model also has a goodbye that closes one direction, and a transport
+that refuses a report or a goodbye. The README has every row and its verdict.
+
+Not modelled: more than one link, so the turns between links; pieces of different sizes, so the 6.5 KB a
+second; the hello; and the agreement on a TCP link.
+
+Read in the code for this revision, and not run: that a Hello's flags are ignored by a version 1 end;
+that `WebSocketSeam` calls `identified`; that a mesh lets a link in after its hello; that `:kuilt-nw`
+left frame type `0x04` free.
 
 No Kotlin was written or run for this page.
 
 ## Settled — don't reopen
 
-Ruled by @keddie on 2026-12-26:
+Ruled by @keddie on 2026-12-26. All of these still hold. Two are narrowed by what is under *Open*.
 
 - **A report and a window,** not a report alone.
-- **A frame counts when the seam passes it to the app's inbox.**
+- **A frame counts when the seam passes it to the app's inbox.** Still so for every frame of 64 KiB or
+  less, and for the last piece of a larger one. *Open* asks about the pieces before the last.
 - **Arriving data counts, up to a window.** So a far app that sends and never reads stays for up to 50 s.
+  *Open* changes how it is counted, not the limit.
 - **The numbers:** a window of 256 KiB with no limit in frames, a report each quarter window or 100 ms, and
   `stallBound` still 10 s. They are starting values.
 - **WebRTC and Nearby are not in the first build.** They stay on #4526.
@@ -300,6 +472,40 @@ Rejected:
 
 ## Open
 
+**Three decisions for @keddie.** Each is what the page above already assumes.
+
+1. **Large frames: pieces, or an announced size?** Pieces of at most 64 KiB, as above, are recommended.
+   The other way is to send a large frame whole and say its size first, so that the far end can allow for
+   it. That is less code, but it keeps the allowance, so a peer that freezes during a large frame holds
+   everybody for the whole allowance, and a slow network still fails a large frame. Pieces mean that a
+   piece before the last is counted when it is joined, not at the inbox. That narrows the ruling above.
+   For somebody using an app, pieces cost nothing they can see. A large photo sent to a friend on a poor
+   connection no longer drops either of them.
+2. **TCP between two peers: a flag, or wire version 2?** The flag is recommended. Nothing that speaks
+   version 1 breaks, and `docs/tcp-wire.md` keeps its promise that version 1 never changes. The cost is
+   that a link to an older or foreign program has no stall rule, as today. Version 2 would give every
+   link the rule, and would turn away every program written against the published page.
+3. **WebSocket between two peers: leave it, or break its wire?** Leaving it is recommended for the first
+   build. Nobody's client breaks. The cost falls on an app that uses this one link: if the far end
+   freezes, messages for it still pile up in memory until a ping ends the session (#4509), as today. It
+   never had the slow-reader fault, since it has no rule. Breaking the wire would pace it, and would turn
+   away any client that is not kuilt. A third way was read and not tried: the client offers a WebSocket
+   subprotocol as the link opens, and the link is paced when the server accepts it. `:kuilt-websocket`
+   uses no subprotocol today, and whether each engine it runs on reports the accepted one was not
+   checked. That is a later change, once somebody needs it.
+
+**Revised without a choice to make.** These follow from the code, and wait only to be accepted with the
+rest.
+
+- **Time is bought by the byte.** Part 4 as worded kept less than it said.
+- **`Open` follows the hello.** It was the first frame.
+- **On `:kuilt-nw`:** the clock on every hand-over, reports after a goodbye, room for each link and turns
+  between links.
+- **The clock tells the seam directly.**
+- **Invariant 5** now says which links, and invariant 6 is new.
+
+**Still open from before.**
+
 - **WebRTC and Nearby:** take `LinkPace` as they are, or move onto `Connection` first (#4526)?
-- **Bytes inside a large frame on `:kuilt-nw`:** counting them would end the floor of 6.5 KB a second there.
-  Not in this design, since `Connection` could not do the same.
+- **The size of a piece.** 64 KiB keeps today's stated floor of 6.5 KB a second. A smaller piece would
+  keep a slower network, at one byte for each piece. Nothing asks for it yet.
