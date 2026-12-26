@@ -72,6 +72,7 @@ class SteppedConnectionTest {
         runCurrent()
         val waited = a.isSendWaiting
         a.abort()
-        assertAll({ assertTrue(waited) }, { assertIs<IllegalStateException>(sending.await().exceptionOrNull()) })
+        val failure = sending.await().exceptionOrNull()
+        assertAll({ assertTrue(waited) }, { assertIs<IllegalStateException>(failure) })
     }
 }
