@@ -41,6 +41,17 @@ CONSTANTS
                 \* higher | "fell": the new run's is the lower, as when its clock went backwards
   Echo,         \* TRUE: a's hello says the highest count it has read from b, and b moves its count past that
   Lie,          \* TRUE: a may put any number in that echo
+  Tell,         \* when an end's count on a link is written, and so whether its writer can know who reads it.
+                \* "open": both ends at the open, each knowing its reader: what the code cannot do
+                \* | "blind": at the open, but only the dialler knows its reader. The acceptor's hello has no count
+                \* | "dialFirst": the dialler at the open, the acceptor once it has read the dialler's hello
+                \* | "second": no count in the hello. Each end sends it in a second frame, once it has read a hello
+                \* | "seam": at the open, one count for the whole seam, raised by any drop. The echo is a frame of its own
+  Late,         \* "second" only. "wait": a link resolves once the far end's count is read | "first": at once if there
+                \* is no other link, else when the counts of both links are read | "low": as "first", but only the new
+                \* link's count is waited for, and a count not read is the lowest
+  Guess,        \* TRUE: the dialler may be wrong about whom it dials, and write any count
+  Third,        \* TRUE, "seam": an end may drop some third peer at any time, which raises its count
   Watch         \* a loss tag, for NeverLostAs
 Peers == {"a", "b"}
 Msgs == 1..M
@@ -59,14 +70,16 @@ VARIABLES
   runb, lrun,                           \* which run of b this is, and which run wrote b's hello on a link
   hi, mecho,                            \* Echo: the highest count a has read from b, and a's echo of it on a link
   rounds,                               \* ghost: how often a has kept a link of b's dead run over one of its live run
+  sc, said,                             \* Tell # "open": each end's count, and the count it wrote on a link
+  dial, wr, hw,                         \* who dialled a link, where each end has written its count, and where that arrived
   fgt, mfgt                             \* "links": how many links each end has let go, and that count in its hello on a link
 \* What forgetting a link changes.
 rv == <<conns, win, drn, gen, awaiting, held, got, seen, partial, wire, queue, started, out, follows, follower, ended, excuse>>
-rs == <<runb, lrun, hi, mecho, rounds>>
+rs == <<runb, lrun, hi, mecho, rounds, said, dial, wr, hw>>
 nr == <<kept, suspect, mfgt, shared, rs>>
-nv == <<nr, fgt>>
+nv == <<nr, fgt, sc>>
 ov == <<opened, fails, mgen, res, lgen, refusing, saidBye, heardBye, byeToA, next, nr>>
-vars == <<rv, ov, alive, cutBy, fgt>>
+vars == <<rv, ov, alive, cutBy, fgt, sc>>
 outbox == <<queue, started, out, follows, follower, ended>>
 hold == <<awaiting, held, got, seen>>
 
@@ -83,10 +96,16 @@ Init ==
   /\ excuse = [m \in Msgs |-> {}]
   /\ kept = [p \in Peers |-> {}] /\ suspect = [p \in Peers |-> 0]
   /\ runb = 0 /\ lrun = [l \in Links |-> 0] /\ hi = 0 /\ mecho = [l \in Links |-> 0] /\ rounds = 0
+  /\ sc = [p \in Peers |-> 0] /\ said = [p \in Peers |-> [l \in Links |-> 0]] /\ dial = [l \in Links |-> "a"]
+  /\ wr = [p \in Peers |-> {}] /\ hw = [p \in Peers |-> {}]
   /\ shared = {} /\ fgt = [p \in Peers |-> 0] /\ mfgt = [p \in Peers |-> [l \in Links |-> 0]]
 
 \* The two counts in a link's hellos, added: evictions of the peer, or under "links" every link to it let go.
 G(x) == IF Dedup = "links" THEN mfgt["a"][x] + mfgt["b"][x] ELSE mgen["a"][x] + mgen["b"][x]
+\* Tell # "open". Cnt: p's count on x, as q has it. One that q has not read is below every count.
+Low == 0 - 3
+Cnt(q, p, x) == IF x \in hw[p] \/ (p = q /\ x \in wr[p]) THEN said[p][x] ELSE Low
+GG(q, x) == IF Tell = "open" THEN G(x) ELSE Cnt(q, "a", x) + Cnt(q, "b", x)
 RunNum(x) == IF Run = "rises" THEN lrun[x] ELSE IF Run = "fell" THEN 1 - lrun[x] ELSE 0
 \* ---- the order of links. Earlier(p, d, l): p believes the far end wrote on d before it wrote on l.
 Earlier(p, d, l) ==
@@ -99,7 +118,7 @@ Earlier(p, d, l) ==
 Beats(p, l, w) ==
   CASE Dedup = "asHold" -> IF Hold = "genWire" THEN Earlier(p, w, l) ELSE l < w
     [] Dedup \in {"count", "links"} -> \/ RunNum(l) > RunNum(w)
-                                       \/ RunNum(l) = RunNum(w) /\ (G(w) < G(l) \/ (G(w) = G(l) /\ l < w))
+                                       \/ RunNum(l) = RunNum(w) /\ (GG(p, w) < GG(p, l) \/ (GG(p, w) = GG(p, l) /\ l < w))
     [] OTHER -> l < w
 \* "quiet": may p judge that nothing has come on its live link w for a while? A dead link is silent. So is a healthy
 \* one that is idle, since nothing on the wire keeps a link talking: then p may judge either way.
@@ -141,6 +160,7 @@ Remove(p, l, cut) ==
   /\ conns' = [conns EXCEPT ![p] = @ \ {l}] /\ drn' = [drn EXCEPT ![p] = @ \ {l}]
   /\ win' = [win EXCEPT ![p] = IF evict THEN 0 ELSE @] /\ gen' = [gen EXCEPT ![p] = IF evict THEN @ + 1 ELSE @]
   /\ fgt' = [fgt EXCEPT ![p] = IF Dedup = "links" THEN @ + 1 ELSE @]
+  /\ sc' = [sc EXCEPT ![p] = IF evict /\ Tell # "open" THEN @ + 1 ELSE @]
   /\ IF p = "b"
      THEN /\ partial' = [partial EXCEPT ![l] = 0] /\ wire' = [wire EXCEPT ![l] = <<>>]
           /\ awaiting' = aw2 /\ held' = KeepH(aw2) /\ got' = got \o FlushH(aw2) /\ seen' = [seen EXCEPT ![l] = 0]
@@ -183,17 +203,24 @@ Least(S) == CHOOSE n \in S : \A k \in S : n <= k
 Base(p, l) == Most(Off(gen[p], Spread), Least({gen[p]} \cup {mgen[p][x] : x \in Rel(p, l)}
                                                 \cup {lgen[p][x] : x \in Rel(p, l) \cap res[p] \cap conns[p]}))
 BaseF(p, l) == Most(Off(fgt[p], Spread), Least({fgt[p]} \cup {mfgt[p][x] : x \in Rel(p, l)}))
+RelS(l) == (conns["a"] \cup conns["b"] \cup HeldLinks) \ {l}
+BaseS(p, l) == Most(Off(sc[p], Spread), Least({sc[p]} \cup {said[p][x] : x \in RelS(l) \cap wr[p]}))
+\* Prompt: a count that can be written is written before a dial, a refusal, a resolve or a noticed death. Without
+\* it a pair redials for ever only because each count is written just after its link was refused.
+WriteDue == Tell \in {"dialFirst", "second"} /\ \E p \in Peers : \E x \in conns[p] \ wr[p] : Tell = "dialFirst" => x \in hw[Other(p)]
 Says(n) == IF ~Echo THEN {0} ELSE IF Lie THEN {0, n, Spread + 1} ELSE {n}  \* what a's hello may say it has read
 Open(l) ==  \* NwLoom dials while the peer is not settled
   /\ \E p \in Peers : win[p] = 0 /\ ~refusing[p]
   /\ l \notin opened \/ (Redial /\ Free(l))
   /\ Prompt => ~\E p \in Peers : \E x \in conns[p] : x \notin alive /\ cutBy[x] \notin {"none", "linkDied"}
+  /\ Prompt => ~WriteDue
   /\ opened' = opened \cup {l} /\ alive' = alive \cup {l} /\ cutBy' = [cutBy EXCEPT ![l] = "none"]
   /\ conns' = [p \in Peers |-> conns[p] \cup {l}]
   /\ IF ~Redial
      THEN /\ mgen' = [p \in Peers |-> [mgen[p] EXCEPT ![l] = gen[p]]]
           /\ mfgt' = [p \in Peers |-> [mfgt[p] EXCEPT ![l] = fgt[p]]] /\ UNCHANGED <<gen, lgen, fgt, hi>>
           /\ \E e \in Says(hi) : mecho' = [mecho EXCEPT ![l] = e]
+          /\ UNCHANGED <<sc, said, dial, wr, hw>>
      ELSE /\ gen' = [p \in Peers |-> gen[p] - Base(p, l)] /\ fgt' = [p \in Peers |-> fgt[p] - BaseF(p, l)]
           /\ mgen' = [p \in Peers |-> [x \in Links |-> IF x = l THEN gen[p] - Base(p, l)
                                                       ELSE IF x \in Rel(p, l) THEN Off(mgen[p][x], Base(p, l)) ELSE 0]]
@@ -201,10 +228,27 @@ Open(l) ==  \* NwLoom dials while the peer is not settled
                                                       ELSE IF x \in Rel(p, l) THEN Off(mfgt[p][x], BaseF(p, l)) ELSE 0]]
           /\ lgen' = [p \in Peers |-> [x \in Links |-> IF x \in Rel(p, l) \cap res[p] \cap conns[p]
                                                       THEN Off(lgen[p][x], Base(p, l)) ELSE 0]]
-          /\ hi' = Off(hi, Base("b", l))
-          /\ \E e \in Says(Off(hi, Base("b", l))) :
-               mecho' = [x \in Links |-> IF x = l THEN e
-                                         ELSE IF x \in Rel("b", l) THEN Off(mecho[x], Base("b", l)) ELSE 0]
+          /\ IF Tell = "open"
+             THEN /\ hi' = Off(hi, Base("b", l))
+                  /\ \E e \in Says(Off(hi, Base("b", l))) :
+                       mecho' = [x \in Links |-> IF x = l THEN e
+                                                 ELSE IF x \in Rel("b", l) THEN Off(mecho[x], Base("b", l)) ELSE 0]
+                  /\ UNCHANGED <<sc, said, dial, wr, hw>>
+             ELSE \E d \in {p \in Peers : win[p] = 0 /\ ~refusing[p]} :
+                  \E v \in (IF Guess /\ Tell \in {"blind", "dialFirst"} THEN 0..(Spread + 1) ELSE {0 - 1}) :
+                  LET scn == [p \in Peers |-> sc[p] - BaseS(p, l)]
+                      AtOpen(p) == Tell = "seam" \/ (Tell \in {"blind", "dialFirst"} /\ p = d)
+                      val(p) == IF p = d /\ v >= 0 THEN v ELSE scn[p]
+                      hin == Off(hi, BaseS("b", l))
+                  IN /\ sc' = scn /\ hi' = hin
+                     /\ dial' = [dial EXCEPT ![l] = IF Tell \in {"blind", "dialFirst"} THEN d ELSE "a"]
+                     /\ said' = [p \in Peers |-> [x \in Links |-> IF x = l THEN (IF AtOpen(p) THEN val(p) ELSE 0)
+                                    ELSE IF x \in RelS(l) \cap wr[p] THEN Off(said[p][x], BaseS(p, l)) ELSE 0]]
+                     /\ wr' = [p \in Peers |-> (wr[p] \cap RelS(l)) \cup (IF AtOpen(p) THEN {l} ELSE {})]
+                     /\ hw' = [p \in Peers |-> (hw[p] \cap RelS(l)) \cup (IF AtOpen(p) THEN {l} ELSE {})]
+                     /\ mecho' = [x \in Links |-> IF x = l
+                                    THEN (IF Echo /\ Tell \in {"blind", "dialFirst"} /\ d = "a" /\ hin > scn["b"] THEN hin ELSE 0)
+                                    ELSE IF x \in RelS(l) THEN Off(mecho[x], BaseS("b", l)) ELSE 0]
   \* the rest only matters for a link that opens again: nothing is left of its earlier life
   /\ res' = [p \in Peers |-> res[p] \ {l}]
   /\ saidBye' = [p \in Peers |-> saidBye[p] \ {l}] /\ heardBye' = [p \in Peers |-> heardBye[p] \ {l}]
@@ -223,6 +267,7 @@ Restart ==
   /\ \E k \in 0..Spread :
        /\ mgen' = [mgen EXCEPT !["b"] = [x \in Links |-> IF x \in conns["a"] THEN mgen["b"][x] + k ELSE 0]]
        /\ hi' = IF Echo THEN hi + k ELSE hi
+       /\ said' = [said EXCEPT !["b"] = [x \in Links |-> IF x \in conns["a"] \cap wr["b"] THEN said["b"][x] + k ELSE 0]]
   /\ alive' = alive \ conns["b"]
   /\ cutBy' = [x \in Links |-> IF x \in conns["b"] \cap alive THEN "linkDied" ELSE cutBy[x]]
   /\ conns' = [conns EXCEPT !["b"] = {}] /\ win' = [win EXCEPT !["b"] = 0] /\ drn' = [drn EXCEPT !["b"] = {}]
@@ -235,14 +280,16 @@ Restart ==
   /\ excuse' = [m \in Msgs |-> excuse[m] \cup
                   (IF \/ \E x \in conns["b"] : \E i \in DOMAIN wire[x] : wire[x][i] = <<m, 2>>
                       \/ \E i \in DOMAIN held : held[i][2] = m THEN {"restart"} ELSE {})]
-  /\ UNCHANGED <<opened, fails, byeToA, outbox, next, got, fgt, mfgt, shared, lrun, mecho, rounds>>
+  /\ sc' = [sc EXCEPT !["b"] = 0] /\ wr' = [wr EXCEPT !["b"] = @ \cap conns["a"]] /\ hw' = [hw EXCEPT !["b"] = @ \cap conns["a"]]
+  /\ mecho' = IF Tell = "open" THEN mecho ELSE [x \in Links |-> 0]
+  /\ UNCHANGED <<opened, fails, byeToA, outbox, next, got, fgt, mfgt, shared, lrun, rounds, dial>>
 LinkDie(l) ==
-  /\ l \in alive /\ fails < MaxFail
+  /\ l \in alive /\ fails % 10 < MaxFail
   /\ alive' = alive \ {l} /\ cutBy' = [cutBy EXCEPT ![l] = "linkDied"] /\ fails' = fails + 1
   /\ UNCHANGED <<rv, opened, mgen, res, lgen, refusing, saidBye, heardBye, byeToA, next, nv>>
 \* p learns that l is dead: a close event, a Closed state, the path grace, or the stall timer, which also refuses the peer
 Notice(p, l, stalled) ==
-  /\ l \in conns[p] /\ l \notin alive /\ (stalled => Stalls /\ win[p] = l)
+  /\ l \in conns[p] /\ l \notin alive /\ (stalled => Stalls /\ win[p] = l) /\ (Prompt => ~WriteDue)
   /\ refusing' = [refusing EXCEPT ![p] = @ \/ stalled]
   /\ Remove(p, l, cutBy[l]) /\ Tidy(p, l, heardBye, byeToA)
   /\ cutBy' = IF Last(p, l) THEN [cutBy EXCEPT ![l] = "none"] ELSE cutBy
@@ -257,7 +304,7 @@ BackOffOver(p) ==
 \* ---- resolveIdentity
 Stale(p, l) == RefuseStale /\ mgen[p][l] < gen[p]
 ResolveRefuse(p, l) ==
-  /\ l \in conns[p] \ res[p] /\ (refusing[p] \/ Stale(p, l))
+  /\ l \in conns[p] \ res[p] /\ (refusing[p] \/ Stale(p, l)) /\ (Prompt => ~WriteDue)
   /\ Disconnect(p, l, "refused") /\ Tidy(p, l, heardBye, byeToA)
   /\ UNCHANGED ovr
 MoveTo(w, l) ==  \* NwOutbox.moveTo
@@ -267,15 +314,52 @@ MoveTo(w, l) ==  \* NwOutbox.moveTo
   /\ follower' = IF ahead = 0 \/ (Mutant = "dropChain" /\ ahead # w) THEN follower ELSE [follower EXCEPT ![ahead] = l]
 \* The start mark: the lowest number that may still be written on l, as l becomes a's live link.
 Mark(l, n) == IF StartMark /\ l \in alive THEN [wire EXCEPT ![l] = Append(@, <<n, 0>>)] ELSE wire
+\* Which of the far end's counts p must have read before it can resolve l, and whether one can never come.
+Need(p, l) ==
+  CASE Tell = "dialFirst" -> IF p = dial[l] THEN {l} ELSE {}
+    [] Tell = "second" -> IF Late = "wait" THEN {l} ELSE IF win[p] = 0 THEN {} ELSE IF Late = "first" THEN {l, win[p]} ELSE {l}
+    [] OTHER -> {}
+Ready(p, l) == (Tell \in {"dialFirst", "second"} => l \in wr[p]) /\ Need(p, l) \subseteq hw[Other(p)]
+Never(o, y) == y \notin hw[o] /\ (y \in wr[o] \/ y \notin alive \/ y \notin conns[o])
+Stuck(p, l) == \E y \in Need(p, l) : Never(Other(p), y)
+PromptOk == \A q \in Peers : \A x \in conns[q] \ res[q] : Stuck(q, x)
+\* An end writes its count late: the acceptor under "dialFirst", either end under "second". It arrives if the link lives.
+Write(p, l) ==
+  /\ Tell \in {"dialFirst", "second"} /\ l \in conns[p] \ wr[p]
+  /\ Tell = "dialFirst" => l \in hw[Other(p)]
+  /\ wr' = [wr EXCEPT ![p] = @ \cup {l}] /\ said' = [said EXCEPT ![p][l] = sc[p]]
+  /\ hw' = IF l \in alive THEN [hw EXCEPT ![p] = @ \cup {l}] ELSE hw
+  /\ LET h == IF ~Echo THEN hi
+              ELSE IF p = "a" /\ Tell = "dialFirst" /\ l \in hw["b"] THEN Most(hi, said["b"][l])
+              ELSE IF p = "b" /\ l \in alive /\ l \in conns["a"] THEN Most(hi, sc["b"]) ELSE hi
+     IN /\ hi' = h
+        /\ mecho' = IF Echo /\ p = "a" /\ l \in alive /\ h > sc["b"] THEN [mecho EXCEPT ![l] = h] ELSE mecho
+  /\ UNCHANGED <<rv, opened, fails, mgen, res, lgen, refusing, saidBye, heardBye, byeToA, next, alive, cutBy,
+                 kept, suspect, mfgt, shared, runb, lrun, rounds, dial, fgt, sc>>
+\* b reads an echo: a count that a has read from it and that it has not reached. So it started again.
+ReadEcho(l) ==
+  /\ Tell # "open" /\ mecho[l] # 0 /\ l \in conns["b"]
+  /\ sc' = IF mecho[l] > sc["b"] THEN [sc EXCEPT !["b"] = mecho[l] + 1] ELSE sc
+  /\ mecho' = [mecho EXCEPT ![l] = 0]
+  /\ UNCHANGED <<rv, opened, fails, mgen, res, lgen, refusing, saidBye, heardBye, byeToA, next, alive, cutBy,
+                 kept, suspect, mfgt, shared, runb, lrun, hi, rounds, said, dial, wr, hw, fgt>>
+DropThird(p) ==  \* "seam": some third peer is dropped, and the one count goes up. Once in a run: the 10 in fails
+  /\ Tell = "seam" /\ Third /\ fails < 10
+  /\ sc' = [sc EXCEPT ![p] = @ + 1] /\ fails' = fails + 10
+  /\ UNCHANGED <<rv, opened, mgen, res, lgen, refusing, saidBye, heardBye, byeToA, next, nr, alive, cutBy, fgt>>
 ResolveOk(p, l) ==
-  /\ l \in conns[p] \ res[p] /\ ~refusing[p] /\ ~Stale(p, l)
+  /\ l \in conns[p] \ res[p] /\ ~refusing[p] /\ ~Stale(p, l) /\ Ready(p, l) /\ (Prompt => ~WriteDue)
   /\ EvictCuts => (win[p] # 0 \/ drn[p] = {})
   /\ OneSided \/ gen["a"] = gen["b"]
   /\ res' = [res EXCEPT ![p] = @ \cup {l}]
   \* Echo: a's hello says it has read a count from b that b has never written. So b has started again, and counts on from there.
-  /\ gen' = IF Echo /\ p = "b" /\ mecho[l] > gen["b"] THEN [gen EXCEPT !["b"] = mecho[l] + 1] ELSE gen
+  /\ gen' = IF Tell = "open" /\ Echo /\ p = "b" /\ mecho[l] > gen["b"] THEN [gen EXCEPT !["b"] = mecho[l] + 1] ELSE gen
   /\ lgen' = [lgen EXCEPT ![p][l] = gen'[p]]
-  /\ hi' = IF Echo /\ p = "a" THEN Most(hi, mgen["b"][l]) ELSE hi
+  /\ hi' = IF Echo /\ p = "a" /\ Tell = "open" THEN Most(hi, mgen["b"][l])
+           ELSE IF Echo /\ p = "a" /\ l \in hw["b"] THEN Most(hi, said["b"][l]) ELSE hi
+  \* "seam": the echo is a frame of its own, sent only to a peer whose hello says less than it has said before
+  /\ mecho' = IF Tell = "seam" /\ Echo /\ p = "a" /\ l \in alive /\ said["b"][l] < hi /\ hi > sc["b"]
+              THEN [mecho EXCEPT ![l] = hi] ELSE mecho
   /\ rounds' = IF Restarts /\ p = "a" /\ win[p] # 0 /\ l \in alive /\ lrun[l] = 1 /\ lrun[win[p]] = 0
                    /\ ~\E q \in QuietSays(p, win[p]) : Beats(p, l, win[p]) \/ q
                 THEN (IF rounds < 2 THEN rounds + 1 ELSE 2) ELSE rounds
@@ -296,7 +380,7 @@ ResolveOk(p, l) ==
              /\ awaiting' = IF p = "b" THEN awaiting \cup {l} ELSE awaiting
              /\ UNCHANGED <<win, queue, follows, follower, wire>>
   /\ UNCHANGED <<alive, cutBy, opened, fails, mgen, conns, refusing, saidBye, heardBye, byeToA,
-                 started, out, ended, next, partial, held, got, seen, excuse, suspect, fgt, mfgt, runb, lrun, mecho>>
+                 started, out, ended, next, partial, held, got, seen, excuse, suspect, fgt, sc, mfgt, runb, lrun, said, dial, wr, hw>>
   /\ shared' = IF Redial /\ win'["a"] = l /\ win'["b"] = l THEN shared \cup {l} ELSE shared
 CutOrphan(p, l) ==
   /\ EvictCuts /\ win[p] = 0 /\ l \in drn[p]
@@ -331,7 +415,7 @@ Finish(l) ==  \* NwOutbox.finished
   /\ UNCHANGED <<wv, saidBye, queue, wire>>
 CapCut(l) ==  \* limitHoldBack: the 30 s are up, or the last piece would begin too late
   /\ Cap /\ Writes(l) /\ started[l] # 0 /\ out[l] < 2 /\ follower[l] # 0 /\ follower[l] \notin ended
-  /\ Prompt => \A q \in Peers : conns[q] \subseteq res[q]
+  /\ Prompt => PromptOk
   /\ Disconnect("a", l, "cap") /\ Tidy("a", l, heardBye, byeToA) /\ UNCHANGED ovr
 
 \* ---- goodbyes
@@ -350,7 +434,7 @@ ReadByeA(l) ==  \* the end that said goodbye first closes, on reading the other'
   /\ IF l \in drn["a"] /\ l \in saidBye["a"]
      THEN Disconnect("a", l, "byeClose") /\ Tidy("a", l, [heardBye EXCEPT !["a"] = @ \cup {l}], byeToA \ {l})
      ELSE /\ byeToA' = byeToA \ {l} /\ heardBye' = [heardBye EXCEPT !["a"] = @ \cup {l}]
-          /\ UNCHANGED <<rv, alive, cutBy, fgt, res, saidBye, kept>>
+          /\ UNCHANGED <<rv, alive, cutBy, fgt, sc, res, saidBye, kept>>
   /\ UNCHANGED ovr
 
 \* ---- b's bytes loop
@@ -372,20 +456,20 @@ ReadData(l) ==
              /\ excuse' = IF m <= Hw /\ ~\E i \in DOMAIN got : got[i] = m THEN [excuse EXCEPT ![m] = @ \cup {"gapLost"}] ELSE excuse
         ELSE IF MustWait(l, awaiting) THEN held' = Append(held, <<l, m>>) /\ UNCHANGED <<got, excuse>>
         ELSE got' = Append(got, m) /\ UNCHANGED <<held, excuse>>
-  /\ UNCHANGED <<alive, cutBy, ov, conns, win, drn, gen, awaiting, outbox, fgt>>
+  /\ UNCHANGED <<alive, cutBy, ov, conns, win, drn, gen, awaiting, outbox, fgt, sc>>
 Unhold ==  \* numbered: the next number is here, or no link might still bring the gap, or the timer ran out
   /\ Num /\ held # <<>>
   /\ MinHeld = Hw + 1 \/ GapBound \/ ~\E x \in conns["b"] : Might(x, MinHeld)
   /\ got' = Append(got, MinHeld) /\ held' = SelectSeq(held, LAMBDA f : f[2] # MinHeld)
-  /\ UNCHANGED <<alive, cutBy, ov, conns, win, drn, gen, awaiting, seen, partial, wire, outbox, excuse, fgt>>
+  /\ UNCHANGED <<alive, cutBy, ov, conns, win, drn, gen, awaiting, seen, partial, wire, outbox, excuse, fgt, sc>>
 ReadBye(l) ==
-  /\ Reads(l) /\ Head(wire[l]) = Bye
+  /\ Reads(l) /\ Head(wire[l]) = Bye /\ (Tell = "open" \/ mecho[l] = 0)
   /\ IF l \in drn["b"] /\ l \in saidBye["b"]
      THEN Disconnect("b", l, "byeClose") /\ Tidy("b", l, [heardBye EXCEPT !["b"] = @ \cup {l}], byeToA)
      ELSE /\ wire' = [wire EXCEPT ![l] = Tail(@)] /\ heardBye' = [heardBye EXCEPT !["b"] = @ \cup {l}]
           /\ UNCHANGED <<res, saidBye, byeToA, kept>>
           /\ awaiting' = awaiting \ {l} /\ held' = KeepH(awaiting \ {l}) /\ got' = got \o FlushH(awaiting \ {l})
-          /\ UNCHANGED <<alive, cutBy, conns, win, drn, gen, partial, seen, outbox, excuse, fgt>>
+          /\ UNCHANGED <<alive, cutBy, conns, win, drn, gen, partial, seen, outbox, excuse, fgt, sc>>
   /\ UNCHANGED ovr
 
 \* ---- drainBound (awaitDrainBound). May it run out?
@@ -401,7 +485,8 @@ DrainExpire(p, l) ==
                /\ IF l \in alive THEN l \in conns[o] \cap res[o] /\ l \notin drn[o] ELSE cutBy[l] = "linkDied"
   IN
   /\ l \in drn[p] /\ ~busy /\ ~hearingFrame /\ (Drain = "anyHeard" => ~heartbeats)
-  /\ Prompt => \A q \in Peers : conns[q] \subseteq res[q]
+  /\ Prompt /\ Tell # "open" /\ p = "a" => mecho[l] = 0 \/ l \notin conns["b"]
+  /\ Prompt => PromptOk
   /\ suspect' = [suspect EXCEPT ![p] = IF odd THEN win[p] ELSE @]
   /\ Disconnect(p, l, "drainBound") /\ Tidy(p, l, heardBye, byeToA)
   /\ UNCHANGED <<opened, fails, mgen, lgen, refusing, next, mfgt, shared, rs>>
@@ -412,16 +497,19 @@ LetGoSuspect(p) ==  \* cutBoth: the link p kept is let go, so that the next dial
   /\ UNCHANGED <<opened, fails, mgen, lgen, refusing, next, mfgt, shared, rs>>
 
 PerLink(l) == Open(l) \/ LinkDie(l) \/ Take(l) \/ Piece(l) \/ Finish(l) \/ CapCut(l) \/ ByeA(l) \/ ByeB(l)
-                \/ ReadByeA(l) \/ ReadData(l) \/ ReadBye(l)
-PerEnd(p, l) == ResolveRefuse(p, l) \/ ResolveOk(p, l) \/ CutOrphan(p, l) \/ DrainExpire(p, l)
+                \/ ReadByeA(l) \/ ReadData(l) \/ ReadBye(l) \/ ReadEcho(l)
+PerEnd(p, l) == Write(p, l) \/ ResolveRefuse(p, l) \/ ResolveOk(p, l) \/ CutOrphan(p, l) \/ DrainExpire(p, l)
                   \/ \E s \in BOOLEAN : Notice(p, l, s)
-Next == Offer \/ Unhold \/ Restart \/ (\E p \in Peers : BackOffOver(p) \/ LetGoSuspect(p)) \/ (\E l \in Links : PerLink(l) \/ \E p \in Peers : PerEnd(p, l))
+Next == Offer \/ Unhold \/ Restart \/ (\E p \in Peers : BackOffOver(p) \/ LetGoSuspect(p) \/ DropThird(p)) \/ (\E l \in Links : PerLink(l) \/ \E p \in Peers : PerEnd(p, l))
 \* Fairness: everything but a link's failure happens if it stays possible. So a dead link is noticed, by each end.
 \* With Silent, only where Hears says so: an end may hold a dead link for ever.
 FairLink(l) == /\ WF_vars(Open(l)) /\ WF_vars(Take(l)) /\ WF_vars(Piece(l)) /\ WF_vars(Finish(l)) /\ WF_vars(CapCut(l))
-               /\ WF_vars(ByeA(l)) /\ WF_vars(ByeB(l)) /\ WF_vars(ReadByeA(l)) /\ WF_vars(ReadData(l)) /\ WF_vars(ReadBye(l))
-FairEnd(p, l) == /\ WF_vars(ResolveRefuse(p, l)) /\ WF_vars(ResolveOk(p, l)) /\ WF_vars(CutOrphan(p, l))
+               /\ WF_vars(ByeA(l)) /\ WF_vars(ByeB(l)) /\ WF_vars(ReadByeA(l)) /\ WF_vars(ReadData(l)) /\ WF_vars(ReadBye(l)) /\ WF_vars(ReadEcho(l))
+FairEnd(p, l) == /\ WF_vars(Write(p, l)) /\ WF_vars(ResolveRefuse(p, l)) /\ WF_vars(ResolveOk(p, l)) /\ WF_vars(CutOrphan(p, l))
                  /\ WF_vars(DrainExpire(p, l)) /\ WF_vars(Hears(p, l) /\ Notice(p, l, FALSE))
+                 \* A dead link that can never resolve is let go. The code has no timer for it, but there a new
+                 \* dial takes a new link, and here there are only two.
+                 /\ WF_vars(l \in conns[p] \ res[p] /\ Stuck(p, l) /\ Notice(p, l, FALSE))
 Spec == /\ Init /\ [][Next]_vars /\ WF_vars(Offer) /\ WF_vars(Unhold)
         /\ \A x \in Links : FairLink(x)
         /\ \A p \in Peers : WF_vars(BackOffOver(p)) /\ WF_vars(LetGoSuspect(p))

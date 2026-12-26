@@ -279,3 +279,61 @@ restartEchoLieOne NoRound VIOLATED
 restartEchoLieOne OneRound VIOLATED
 restartEchoLieOne NoSplit holds
 silentEchoLieOne NoSplit holds
+
+# When each end can know its reader (2026-12-26). The rows above stamp both counts at the open, each end knowing
+# whom it writes to. The code cannot: the accepting end learns who dialled only from the dialler's hello.
+# At the open, and only the dialler knows its reader: the acceptor's hello has no count. The phone case is back.
+tellBlindOne Rejoin VIOLATED
+tellBlindOne NoDeadKept VIOLATED
+tellBlindOne NoSplit holds
+restartBlindOne Rejoin VIOLATED
+restartBlindOne NoRound VIOLATED
+restartBlindOne OneRound VIOLATED
+# A: the dialler writes at the open, the acceptor after reading the dialler's hello. restartDialFirstOne Rejoin:
+# no verdict in 600 s.
+tellDialFirstOne Rejoin holds
+tellDialFirstOne NoDeadKept holds
+tellDialFirstOne NoSplit holds
+restartDialFirstOne NoRound VIOLATED
+restartDialFirstOne OneRound holds
+# A, and the dialler may be wrong about whom it dials. Rejoin: no verdict in 600 s.
+tellDialFirstGuessOne NoDeadKept VIOLATED
+tellDialFirstGuessOne NoSplit VIOLATED
+# B: the counts in a second frame, always waited for.
+tellSecondOne Rejoin holds
+tellSecondOne NoDeadKept holds
+tellSecondOne NoSplit holds
+restartSecondOne Rejoin holds
+restartSecondOne NoRound VIOLATED
+restartSecondOne OneRound holds
+# B2: waited for only between two links. Each end can take a different link as its first, and then one waits
+# for ever for a count on a dead link.
+tellSecondFirstOne Rejoin VIOLATED
+tellSecondFirstOne NoDeadKept holds
+tellSecondFirstOne NoSplit holds
+# B2, where a count not read is the lowest: the dead link is kept once more.
+tellSecondLowOne Rejoin holds
+tellSecondLowOne NoDeadKept VIOLATED
+tellSecondLowOne NoSplit holds
+# C: one count for the seam, written at the open. The echo is a frame of its own.
+tellSeamOne Rejoin holds
+tellSeamOne NoDeadKept holds
+tellSeamOne NoDeadFirst VIOLATED
+tellSeamOne NoSplit holds
+tellSeamTwo NoReorder holds
+tellSeamTwo NoDup holds
+tellSeamTwo NothingLost holds
+restartSeamOne Rejoin holds
+restartSeamOne NoRound VIOLATED
+restartSeamOne OneRound holds
+# C without the echo: a restart loses once for each earlier drop, as the counts alone did.
+restartSeamNoEchoOne Rejoin holds
+restartSeamNoEchoOne NoRound VIOLATED
+restartSeamNoEchoOne OneRound VIOLATED
+# C, and one end drops a third peer, once, at any time.
+tellSeamThirdOne Rejoin holds
+tellSeamThirdOne NoDeadKept holds
+tellSeamThirdOne NoSplit holds
+# With the restart as well. Rejoin: no verdict in 600 s.
+restartSeamThirdOne NoRound VIOLATED
+restartSeamThirdOne OneRound holds
