@@ -5,9 +5,8 @@ dial it again at once. The woken phone still believes in its old connection, so 
 away. It comes back and drops out again every few seconds, and messages are lost each time. This page
 says why, and gives the rule that will let it back in at the first try (#4372).
 
-> **Status: accepted 2026-12-26, then found unbuildable as written, the same day. Not built.** The rule
-> stands. *Whose* count a hello carries is open again: see [§ Open](#open). How a seam sends, and what it does
-> about a peer that stops reading, is in [`nw-send.md`](nw-send.md).
+> **Status: accepted 2026-12-26, not built.** What was ruled is under [§ Settled](#settled--dont-reopen). How a
+> seam sends, and what it does about a peer that stops reading, is in [`nw-send.md`](nw-send.md).
 
 ## Invariants
 
@@ -48,8 +47,6 @@ draw when the pair formed, so its nonce tends to be small. One in the lowest ten
 
 ### A count in the hello (#4372)
 
-The rule is ruled. That the count is one for the whole seam is the recommendation, not yet ruled.
-
 **The rule.** Each seam keeps one count: how many times it has dropped a peer from `peers`, whoever the peer
 was. It writes the count in its hello on every link. A link's rank is the two counts in its hellos, added. Of
 two links to one peer, both ends keep the one with the higher rank. If the ranks are equal, they keep the
@@ -66,10 +63,10 @@ smaller nonce, as today.
   the old count. Without the refusal the rule fails: the model has the case.
 
 **Why the count is the seam's, and not one for each peer.** The ruling of 2026-12-26 had a count for each
-peer. That cannot be written. `NwSeam` writes its hello as soon as a link opens, and the end that accepted the
+peer. That cannot be written, and it was ruled again the same day. `NwSeam` writes its hello as soon as a link opens, and the end that accepted the
 link does not know who dialled until it reads the dialler's hello. The dialler knows only a name, which can
 turn out to be another peer. A count for the whole seam needs no reader. The other ways to close this gap,
-and why each is worse, are under [§ Open](#open).
+and why each is worse, are under [§ Settled](#settled--dont-reopen).
 
 **An echo, for a restart.** The count starts at zero when an app starts again. The far end may still hold a
 link from the earlier run, and may never find it dead. The restarted phone would then lose to that link once
@@ -191,7 +188,7 @@ Three proposals change `NwHello`. Together it would read, in this order:
 | id length, id | 4, then the id | today | who wrote the hello |
 | nonce | 16 | today | settles two links of equal rank |
 | count | 8 | #4372 | peers the writer has dropped, in this run of its seam |
-| window | 4 | #4546 | bytes the writer will take before it reports, as `link-stall.md` says |
+| window | 4 | #4546 | bytes the writer will take before it reports, as [`link-stall.md`](link-stall.md) says |
 | run id | 16 | #4481 | random, fixed for the life of the seam; says only "same run or not" |
 
 - **The run id is not used to choose a link.** #4481 needs one that never changes while a seam lives, so
@@ -231,15 +228,16 @@ Two of its wordings should change:
 
 ## Settled — don't reopen
 
-Ruled by @keddie on 2026-12-26. Each line says whether it still holds after the gap found the same day.
+Ruled by @keddie on 2026-12-26:
 
-- **The count in the hello chooses the link,** and the nonce decides only between equal ranks. Holds. Whose
-  count it is, is open again.
-- **The echo covers a restart. No clock is read.** Holds. Where the echo travels is open again: it cannot be
-  a field of the hello.
+- **The count in the hello chooses the link,** and the nonce decides only between equal ranks.
+- **The count is one for the whole seam,** and not one for each peer.
+- **The echo covers a restart. No clock is read.** It is a frame of its own, sent only to a peer that seems to
+  have started again.
 - **One wire change each** for #4372 and #4546, in that order, each with a `ProtocolVersion` step. #4481
-  waits. Holds.
-- **No stopgap.** "Let the kept link go too" is not built first. Holds.
+  waits.
+- **No stopgap.** "Let the kept link go too" is not built first: it would be a second rule to keep right for
+  a short time.
 
 Rejected:
 
@@ -270,23 +268,24 @@ Rejected:
   hello read late could then outrank a newer link.
 - **#4481's numbers alone.** They put frames in order whatever link they came on. They do not choose the
   link, so the phone still comes and goes.
+- **A count for each peer.** The end that accepts a link writes its hello before it can know whose count to write.
+  Three ways round that were tried:
+  - **A: the dialler writes first, the acceptor answers.** The wire as first ruled, unchanged. The dialler waits a round
+    trip on every link. It must guess whom it dials: with a wrong guess the model has the two ends choosing
+    differently. If the first bytes come before the opened event, the dialler does not yet have even the guess.
+    And a lost opened event at the dialler leaves a link on which nobody ever speaks, where today the
+    acceptor's hello rescues it.
+  - **B: the counts in a second frame, always waited for.** It works in the model. Every link waits for one
+    more frame each way before it is published, and a link gains a state between "hello read" and "resolved".
+  - **B2: wait only between two links.** It does not work. Each end can take a different link as its first.
+    If one of those dies, its holder waits for ever for a count that cannot come. Reading a missing count as
+    the lowest ends the wait and brings the phone case back.
 
 ## Open
 
-1. **Whose count, and when is it told?** The ruling had a count for each peer, in the hello. The accepting
-   end cannot write that. Recommended: **C, one count for the seam**, with the echo as a frame of its own. It is
-   the only candidate with no wait and no new state for a link, and the model has it settling in every case run.
-   Its costs are the last two under *What it costs*, and what a lying echo can now do.
-   - **A: the dialler writes first, the acceptor answers.** The ruled wire, unchanged. The dialler waits a round
-     trip on every link. It must guess whom it dials: with a wrong guess the model has the two ends choosing
-     differently. If the first bytes come before the opened event, the dialler does not yet have even the guess.
-     And a lost opened event at the dialler leaves a link on which nobody ever speaks, where today the
-     acceptor's hello rescues it.
-   - **B: the counts in a second frame, always waited for.** It works in the model. Every link waits for one
-     more frame each way before it is published, and a link gains a state between "hello read" and "resolved".
-   - **B2: wait only between two links.** It does not work. Each end can take a different link as its first.
-     If one of those dies, its holder waits for ever for a count that cannot come. Reading a missing count as
-     the lowest ends the wait and brings the phone case back.
-2. **What a lying echo can do under C** is argued above, not modelled. With a count for each peer the model
-   had the ends still choosing alike, and no verdict on settling.
-3. Two ends that both restart are argued above, not modelled.
+None of these blocks the build. The first two need a test there, since the model has no verdict.
+
+- **Two ends that both restart** are argued above, not modelled.
+- **A restart together with a drop of a third peer:** no verdict on settling in 600 s. The dead link is kept once
+  at most.
+- **What a lying echo can do** is argued above, not modelled.
