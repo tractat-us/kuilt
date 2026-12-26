@@ -998,7 +998,9 @@ internal class CompositeSeam(
         val broken = mutableSetOf<PlyHandle>()
         while (true) {
             _plies.first { rollup(it.values) is SeamState.Woven }
-            val occupied = lock.withLock { live.values.firstOrNull { it !in broken && it.seam.peers.value.listsOthers(it.seam) } } ?: break
+            // The rosters are the plies' own code, so they are read with the lock free, as [attachPly] does.
+            val plies = lock.withLock { live.values.toList() }
+            val occupied = plies.firstOrNull { it !in broken && it.seam.peers.value.listsOthers(it.seam) } ?: break
             val empty = CompletableDeferred<Boolean>()
             val watching = occupied.scope.launch {
                 try {

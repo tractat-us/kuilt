@@ -5,8 +5,10 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestResult
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
@@ -18,6 +20,7 @@ import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.PlyId
 import us.tractat.kuilt.core.Rendezvous
 import us.tractat.kuilt.core.Seam
+import us.tractat.kuilt.core.SeamState
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import us.tractat.kuilt.test.assertAll
 import java.util.concurrent.ConcurrentLinkedQueue
@@ -25,6 +28,7 @@ import java.util.concurrent.atomic.AtomicInteger
 import kotlin.concurrent.thread
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 import kotlin.time.Duration
 
@@ -96,13 +100,37 @@ class CompositeLockTest {
         callers.cancel()
     }
 
+    /** A composite that nobody has joined looks at its plies' rosters before it says it is up. */
+    @Test
+    fun aPlysRosterIsReadWithTheLockFreeWhileNobodyIsThere(): TestResult = runTest(timeout = TEST_WEDGE_BACKSTOP) {
+        val ply = Ply()
+        host = CompositeLoom(listOf(PlyId("a") to ply), StandardTestDispatcher(testScheduler)).host(Pattern("host")) as CompositeSeam
+        val openedBeforeTheLook = host.state.value is SeamState.Woven
+        ply.looking = true
+        ply.lookAtRosters = true
+        testScheduler.runCurrent()
+        val seen = looks.get()
+        assertAll(
+            { assertFalse(openedBeforeTheLook, "the rig: it was not up yet") },
+            { assertTrue(host.state.value is SeamState.Woven, "the rig: it is up now") },
+            { assertTrue(seen > 0, "the rig: nobody read the roster") },
+            { assertEquals(emptyList(), underLock.toList().distinct()) },
+        )
+        ply.looking = false
+        host.close()
+    }
+
     private inner class Ply(val fabric: InMemoryLoom = InMemoryLoom()) : Loom by fabric {
         var looking = false
+        var lookAtRosters = false
         var stall: CompletableDeferred<Unit>? = null
 
         override suspend fun weave(rendezvous: Rendezvous): Seam {
             val seam = fabric.weave(rendezvous)
             return object : Seam by seam {
+                override val peers: StateFlow<Set<PeerId>>
+                    get() = seam.peers.also { if (looking && lookAtRosters) look("a ply's peers") }
+
                 override suspend fun sendTo(peer: PeerId, payload: ByteArray) {
                     if (looking) look("a ply's sendTo")
                     stall?.await()

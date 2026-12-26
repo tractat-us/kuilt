@@ -96,7 +96,9 @@ class CompositeRestartConcurrencyTest {
      */
     private class Wire(name: String, scope: CoroutineScope) {
         val id = PlyId(name)
-        private val inboxes = List(2) { MutableStateFlow(Channel<Swatch>(ROOM_ENOUGH)) }
+
+        /** Closed until somebody is there. An open one that nobody reads would fill, and keep a writer waiting for good. */
+        private val inboxes = List(2) { MutableStateFlow(Channel<Swatch>().also { it.close() }) }
         private val toHost = Channel<Swatch>(ROOM_ENOUGH)
         private val carrying = scope.launch(Dispatchers.Default) {
             for (swatch in toHost) {
