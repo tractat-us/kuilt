@@ -120,7 +120,7 @@ class PlyLinkTableLimitTest {
             val random = Random(seed)
             val rig = PlyLinkTableLimitTest()
             val greedy = List(1 + random.nextInt(6)) { "greedy $it" }
-            for (name in greedy + "bob") rig.joins(name)
+            for (name in (greedy + "bob").shuffled(random)) rig.joins(name)
             // Bob's [A] brings each second frame, and his [B] brings all of them, later. He never holds more than his share.
             val share = 10 * COST / (greedy.size + 1)
             val most = minOf(share / COST, 4).toInt()
