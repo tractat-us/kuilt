@@ -9,6 +9,8 @@
 #   TLA2TOOLS=... OUT=... run-tlc.sh --matrix
 #       checks every row of expected.txt, prints the verdicts, and fails if any differs.
 #
+# Rejoin is a liveness property too. NoDeadKept, NoDeadFirst, NoSplit, NoRound and OneRound are invariants.
+# TIMEOUT, in seconds, fences one run and defaults to 900. A run that does not finish prints ERROR: no verdict.
 # JAVA defaults to $JAVA_HOME/bin/java. JOBS, how many runs the matrix makes at once, defaults to 2.
 # VARIANTS, a space-separated list, limits the matrix to those variants.
 set -eu
@@ -38,8 +40,8 @@ fi
 [ $# -eq 2 ] || { echo "usage: run-tlc.sh <variant> <check> | --matrix" >&2; exit 2; }
 watch='"none"'
 case $2 in
-    NoReorder | NoDup | NothingLost) check="INVARIANT $2" ;;
-    DrainsEnd | Agree | Accounted) check="PROPERTY $2" ;;
+    NoReorder | NoDup | NothingLost | NoDeadKept | NoDeadFirst | NoSplit | NoRound | OneRound) check="INVARIANT $2" ;;
+    DrainsEnd | Agree | Accounted | Rejoin) check="PROPERTY $2" ;;
     lost:*) check="INVARIANT NeverLostAs" watch="\"${2#lost:}\"" ;;
     *) echo "check: $2" >&2; exit 2 ;;
 esac
@@ -58,7 +60,7 @@ cp "$here/NwLinkLoss.tla" "$run/"
     echo "CHECK_DEADLOCK FALSE"
 } > "$run/NwLinkLoss.cfg"
 # A liveness check runs once, on the finished graph (-lncheck final): much faster than at each step.
-(cd "$run" && timeout 900 "$JAVA" -Xmx3g -XX:+UseParallelGC -XX:ActiveProcessorCount=2 \
+(cd "$run" && timeout "${TIMEOUT:-900}" "$JAVA" -Xmx3g -XX:+UseParallelGC -XX:ActiveProcessorCount=2 \
     -Djava.io.tmpdir="$run/tmp" -cp "$TLA2TOOLS" tlc2.TLC -nowarning -workers 2 -lncheck final -metadir "$run/meta" NwLinkLoss.tla > "$run/log" 2>&1) || true
 rm -rf "$run/meta" "$run/tmp"
 if grep -q 'No error has been found' "$run/log"; then
