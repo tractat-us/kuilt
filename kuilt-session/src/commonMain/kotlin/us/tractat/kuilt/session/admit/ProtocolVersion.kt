@@ -340,6 +340,17 @@ package us.tractat.kuilt.session.admit
  * host refuses a v20 joiner the same way. No v20 member reads the entry or the `Welcome` a v19 host signed,
  * though its key and room be the same, so an upgraded host's old statements bring nobody back.
  *
+ * ## Version 21 — how bonded paths greet, and number their frames (#4518)
+ *
+ * Nothing in the handshake above changes. What changes is below it, in `CompositeSeam`, which joins several
+ * paths into one: its frames have new tags, a path is used only once the two ends have greeted on it, and
+ * each peer's frames are numbered for that peer alone. The rules are `docs/architecture/composite-order.md`.
+ *
+ * Over bonded paths, a v20 and a v21 build cannot read each other's frames. Neither lists the other, no
+ * Hello gets through, and the join times out. [MIN_SUPPORTED] moves up all the same, so that a v20 joiner that
+ * comes over a single plain path is refused with [RejectCode.ProtocolMismatch], and a room's devices
+ * upgrade together.
+ *
  * Every later change to what a joiner must send to be admitted, or must read to be admitted on the
  * terms its host meant, bumps this line again.
  *
@@ -351,13 +362,13 @@ package us.tractat.kuilt.session.admit
  */
 public object ProtocolVersion {
     /** The protocol version this build stamps into every [AdmitMessage.Hello] it sends. */
-    public const val CURRENT: Int = 20
+    public const val CURRENT: Int = 21
 
     /** Oldest declared version this build will admit. */
-    public const val MIN_SUPPORTED: Int = 20
+    public const val MIN_SUPPORTED: Int = 21
 
     /** Newest declared version this build will admit. */
-    public const val MAX_SUPPORTED: Int = 20
+    public const val MAX_SUPPORTED: Int = 21
 
     /**
      * Whether a joiner's declared [version] is one this host can admit.

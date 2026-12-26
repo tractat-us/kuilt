@@ -51,6 +51,11 @@ internal class PlyLinkTable(
     val inUse: Map<Pair<PlyId, PeerId>, PeerId>
         get() = buildMap { all().forEach { entry -> entry.link?.far?.let { put(entry.ply to entry.transportId, it.id) } } }
 
+    /** Diagnostic only. How many far ends are remembered, and whether this is one. */
+    val known: Int get() = all().count { it.far != null }
+
+    fun knows(ply: PlyId, transportId: PeerId): Boolean = entries[ply]?.contains(transportId) == true
+
     private fun all(): List<Entry> = entries.values.flatMap { it.values }
 
     fun links(ply: PlyId): List<PlyLink> = entries[ply]?.values?.mapNotNull { it.link }.orEmpty()

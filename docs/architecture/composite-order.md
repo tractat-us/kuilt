@@ -8,7 +8,8 @@ message. This page says how messages are numbered, and when the far end stops wa
 The seam that joins the paths is `CompositeSeam`, in `:kuilt-core`. Each path is a *ply*.
 
 > **Status.** The design is settled (2026-12-25, #4518). The first of its four PRs is built (#4529), and is
-> [§ Current design](#current-design). The rest is [§ Future](#future). #4521 had seven red tests, at commit
+> [§ Current design](#current-design). So is the handshake (`PlyLinkTable`, #4536), which [§ Future](#future) still
+> describes, with the rest. #4521 had seven red tests, at commit
 > `6b83bef8b2`. Three pass now and are in `CompositeSequenceTest`. The others come back with the change that mends them.
 
 ## Invariants
@@ -219,7 +220,7 @@ where a relaying ply stopped working.
 
 [A TLA+ model](../superpowers/formal/composite-order/README.md) tries every order of two or three sends over two plies, with
 links lost and redialled, frames withdrawn, either device restarted, and either end late to see any of it. The design
-holds in every scope, up to 4,061,445 states. Each rule above has a variant without it that fails.
+holds in every scope, up to 4,074,653 states. Each rule above has a variant without it that fails.
 
 The model leaves out the limits and a hostile sender. It checks the whole design, and not PR 1 alone.
 

@@ -25,9 +25,9 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
- * What a `PlyFrame.Announce` is allowed to assert about composite identity (#1815).
+ * What a `PlyFrame.Hello` is allowed to assert about composite identity (#1815).
  *
- * An `Announce` carries a composite [PeerId] the **sender** chose, and before this the handler wrote it
+ * A hello carries a composite [PeerId] the **sender** chose, and before this the handler wrote it
  * into `idMap` unconditionally. Three claims a peer must not get to make, and one it must keep making:
  *
  * - **The empty id.** `PeerId("")` reaching the published `peers` set propagates to every consumer that
@@ -35,10 +35,10 @@ import kotlin.test.assertTrue
  * - **Our own `selfId`.** `reachablePeersLocked` folds starting from `add(selfId)`, so this one is
  *   *absorbed*: the peer holds a live `idMap` entry and a routable ply while never appearing in `peers` —
  *   invisible, and `resolveSendTargets` would resolve `selfId` to it.
- * - **A second, different id from a slot it already claimed.** The first `Announce` from a given
+ * - **A second, different id from a slot it already claimed.** The first hello from a given
  *   `(plyId, transportId)` pins that slot; a later one naming a different id is refused.
- * - …but an **identical** re-announce from a pinned slot must still be accepted, because it is a normal
- *   hot path: `attachPly` re-announces on every `Woven` transition *and* on peer-set growth.
+ * - …but an **identical** second hello from a pinned slot must still be accepted, because it is a normal
+ *   hot path: a composite says hello again on every `Woven` transition *and* on peer-set growth.
  *
  * ### Why pinning does not break multipath bonding
  * *Many transport peers → one composite id* is the entire point of `idMap` and stays legal — each
@@ -48,13 +48,13 @@ import kotlin.test.assertTrue
  * connection, hence a fresh slot ([aReAttachedPlyMayLearnADifferentIdForTheSameTransportPeer]).
  *
  * ### The refusal is a drop, and `:kuilt-core` has no logger
- * A refused `Announce` is neither thrown nor reported through `onPlyFailure`: a peer's bad input is not
+ * A refused hello is neither thrown nor reported through `onPlyFailure`: a peer's bad input is not
  * this ply's failure, and burning a `PlyReconcileException` on it would report a fault the composite does
  * not have. It is not silent either — a silent drop would make `peers` stall short of the expected set
  * with no observable saying why, and `CompositeSeam.peersStrandOrNull`'s diagnosis "`idMap` lacks the
- * entry ⇒ the announce was never processed" would have become plainly wrong. The refusal is recorded on
+ * entry ⇒ the hello was never processed" would have become plainly wrong. The refusal is recorded on
  * [PeersStrand.refusedHellos] instead, which is also the only observable that separates "the identical
- * re-announce was applied" from "it was refused" — see [anIdenticalReAnnounceFromAPinnedSlotIsAccepted].
+ * second hello was applied" from "it was refused" — see [anIdenticalReAnnounceFromAPinnedSlotIsAccepted].
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 class CompositeAnnounceIdentityTest {
@@ -82,7 +82,7 @@ class CompositeAnnounceIdentityTest {
                 assertEquals(
                     mapOf((PLY to TRANSPORT_A) to FIRST),
                     strand.idMap,
-                    "the pin lives in idMap itself — the first Announce from a slot fixes it",
+                    "the pin lives in idMap itself — the first hello from a slot fixes it",
                 )
             },
             {
@@ -107,8 +107,8 @@ class CompositeAnnounceIdentityTest {
     /**
      * The direction a refusal-only guard passes vacuously.
      *
-     * `attachPly` re-announces on every `Woven` transition and again whenever the ply's peer set grows, so
-     * the *identical* re-announce is the common case, not an edge one. A guard written `if (slot in idMap)
+     * a composite says hello again on every `Woven` transition and again whenever the ply's peer set grows, so
+     * the *identical* second hello is the common case, not an edge one. A guard written `if (slot in idMap)
      * refuse` satisfies the sibling test above and breaks this path — and it breaks it **invisibly**
      * through `peers`, because the slot is already pinned to the right value, so the published set is
      * unchanged either way. What actually goes missing is the `recomputePeers` request the accepted
@@ -131,7 +131,7 @@ class CompositeAnnounceIdentityTest {
                 assertEquals(
                     emptyList(),
                     strand.refusedHellos,
-                    "an idempotent re-announce is a normal hot path and must not be refused",
+                    "an idempotent second hello is a normal hot path and must not be refused",
                 )
             },
             { assertEquals(0L, strand.refusedHelloCount, "…so nothing was counted either") },
@@ -139,7 +139,7 @@ class CompositeAnnounceIdentityTest {
                 assertEquals(
                     setOf(composite.selfId, FIRST),
                     composite.peers.value,
-                    "the peer stays reachable across its own re-announces",
+                    "the peer stays reachable across its own later hellos",
                 )
             },
         )
@@ -154,7 +154,7 @@ class CompositeAnnounceIdentityTest {
 
         ply.greet(TRANSPORT_A, PeerId(""))
         runCurrent()
-        // A legitimate Announce AFTER it, on the same ply and therefore the same sequential inbound pump:
+        // A legitimate hello AFTER it, on the same ply and therefore the same sequential inbound pump:
         // observing this one proves the empty-id frame was processed and not merely still in flight.
         ply.greet(TRANSPORT_B, FIRST)
         runCurrent()
