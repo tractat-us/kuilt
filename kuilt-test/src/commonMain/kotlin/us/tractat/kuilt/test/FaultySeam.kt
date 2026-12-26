@@ -181,6 +181,8 @@ public class FaultySeam(
      * Waits for the wrapped seam, and never says [FlushOutcome.Drained]: a [FaultProfile] may have dropped a frame,
      * or be holding one in a reorder window.
      */
+    override val relaysBroadcasts: Boolean get() = delegate.relaysBroadcasts
+
     override suspend fun flush(timeout: Duration): FlushOutcome =
         delegate.flush(timeout).takeUnless { it == FlushOutcome.Drained } ?: FlushOutcome.Unsupported
 

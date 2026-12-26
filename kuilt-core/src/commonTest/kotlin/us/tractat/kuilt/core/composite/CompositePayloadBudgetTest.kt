@@ -31,7 +31,7 @@ import kotlin.test.assertTrue
  * `PlyFrame.Data` envelope (#2058).
  *
  * Both halves matter and they fail differently. One payload is wrapped once and handed to *every*
- * live ply on a `broadcast` (and to any of them in turn on a `sendTo` fall-through), so a frame
+ * live ply, on a `broadcast` and on a `sendTo` alike, so a frame
  * that overflows one ply is over budget for the composite — hence the minimum. And the envelope is
  * paid on every send, so its bytes come out of the caller's budget rather than being added to the
  * wire.

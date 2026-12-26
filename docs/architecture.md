@@ -79,12 +79,13 @@ unchanged. What it does underneath:
 
 - **One stable `selfId`.** Minted once and kept across plies attaching and
   detaching, so a path change is *not* an identity change.
-- **Remote-peer collapse.** On each ply reaching `Woven` the peer broadcasts a
-  `PlyFrame.Announce(compositeId)`; the far side maps every `(plyId, transportId)`
+- **Remote-peer collapse.** The peer says a `PlyFrame.Announce(compositeId)` to each
+  peer of each ply, first on every new link and again when the ply reaches `Woven`; the far side maps every `(plyId, transportId)`
   back to one composite id. A remote peer that is itself multi-homed therefore
   appears **once** in `peers`, not once per path.
-- **Send over all live plies; dedup + reorder on receive.** `broadcast` fans out
-  over every non-torn ply, and an inbound gate keyed on `(originId, originSeq)`
+- **Send over all live plies; dedup + reorder on receive.** `broadcast` queues a copy
+  for each peer of every non-torn ply, and `sendTo` does so for its one peer. Either returns once
+  one ply has taken the frame for each peer. A stalled ply holds up only its own queue, and `flush` waits for them all. An inbound gate keyed on `(originId, originSeq)`
   drops the duplicate copy that arrives over the second path and restores
   per-origin order.
 - **Failover with no membership event.** Tear one ply and the aggregate stays
@@ -519,7 +520,9 @@ A seam built over other seams has to ask them. If it keeps the default, it
 answers at once, its caller closes, and the seam below loses what it still held.
 So `verifySeamFlushDecision` fails the build when a production `Seam` neither
 overrides `flush`, nor delegates to another seam as a whole, nor says why its
-callers get `Unsupported`.
+callers get `Unsupported`. `verifySeamRelayDecision` does the same for
+`relaysBroadcasts`, where a decorator that keeps the default hides a relay from
+`CompositeLoom`.
 
 ### midSessionDeath — harnesses that cannot kill the transport
 

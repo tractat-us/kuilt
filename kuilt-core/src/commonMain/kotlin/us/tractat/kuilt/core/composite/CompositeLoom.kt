@@ -20,8 +20,8 @@ import kotlin.coroutines.CoroutineContext
 
 /**
  * A [Loom] that weaves one logical session from several constituent [Loom]s
- * ("plies"). The union of plies covers the session's peer set; the list order is a
- * send-preference hint (most-preferred first).
+ * ("plies"). The union of plies covers the session's peer set. Every frame goes on every
+ * ply that reaches its peer, so the list order gives no ply preference for sending.
  *
  * The ply set may change while the session is live: construct with a
  * [StateFlow] of the **desired** set and push a new list to attach or detach
@@ -55,8 +55,9 @@ import kotlin.coroutines.CoroutineContext
  *   behaviour for each woven [CompositeSeam]. Defaults to [DeliveryPolicy.Reliable]
  *   (bounded, backpressured, lossless).
  * @param onPlyFailure Raised whenever one ply fails inside a live session — a constituent [Loom]'s
- *   `capability()`/`weave()` or a ply [Seam]'s `close()` threw while reconciling, or a peer sent an
- *   inbound frame the ply could not process. The composite absorbs the failure and keeps going: the other
+ *   `capability()`/`weave()` or a ply [Seam]'s `close()` threw while reconciling, a peer sent an
+ *   inbound frame the ply could not process, or a ply refused a frame for a peer it still lists
+ *   (reported once until it takes one again). The composite absorbs the failure and keeps going: the other
  *   plies still reconcile, a failed attach is retried on the next [plies] emission, and a ply whose
  *   inbound frame failed drops that frame and keeps delivering. `kuilt-core` is logger-free, so this is
  *   how that surfaces to a consumer's own logger. Best-effort and non-suspending; defaults to a silent
@@ -88,6 +89,10 @@ public class CompositeLoom(
      * dropped: this method is their only holder, and `weave` throwing leaves the caller no handle to close
      * them with. So a failure closes them on the way out before rethrowing. The composite is precisely the
      * type that must not leak a transport across a failed attach.
+     *
+     * @throws IllegalArgumentException if the ply set is empty or names one ply twice, or if a ply
+     *   [relays broadcasts][Seam.relaysBroadcasts]. A relaying ply added later is reported through `onPlyFailure`
+     *   instead, as [PlyReconcileException.Phase.ATTACH].
      */
     override suspend fun weave(rendezvous: Rendezvous): Seam {
         val current = plies.value
@@ -104,6 +109,7 @@ public class CompositeLoom(
                 // a throwing `capability()` then has no already-woven transport to orphan.
                 val roles = loom.capability().roles
                 woven += InitialPly(id = id, seam = loom.weave(rendezvous.forPly(id)), roles = roles)
+                if (woven.last().seam.relaysBroadcasts) throw CompositeSeam.relayingPlyRefused(id)
             }
             // Inside the try as well: the constructor starts this composite's pumps, and anything it throws
             // (a consumer seam's `selfId`/flow accessor) would otherwise orphan every transport above.

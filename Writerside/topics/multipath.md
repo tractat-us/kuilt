@@ -39,14 +39,32 @@ What the composite does underneath:
 
 - mints **one stable `selfId`** that survives plies attaching and detaching, so a
   path change is not an identity change;
-- broadcasts a `PlyFrame.Announce` on each ply so the far side **collapses a
+- says a `PlyFrame.Announce` to each peer on each ply so the far side **collapses a
   remote multi-homed peer to one entry** in `peers`;
-- **sends over every live ply** and **dedupes + reorders** inbound frames by
-  `(originId, originSeq)`, dropping the redundant copy from the second path.
+- **sends every frame on every live ply that reaches the peer** and **dedupes + reorders**
+  inbound frames by `(originId, originSeq)`, dropping the redundant copy from the
+  second path.
+
+## A slow path does not hold up the others
+
+Each path to each peer has its own queue. `broadcast` returns once one path has
+taken the frame for each peer, and the other copies stay queued. So when a radio
+stalls, friends who are also on the WebSocket hear you at once, and your call does not
+wait for the radio. A friend who is on the radio alone does hold the call, until the
+radio takes the frame or drops them.
+
+A queue holds up to 4 MiB for one peer on one path. When one is full, the next call
+waits for room. To be sure that everything has left before you close, call `flush()`:
+it waits for every path. Once a call has returned, nobody is told if a slower path
+then fails.
+
+`sendTo` works the same way, for its one peer. It fails with `PeerNotConnected` only
+once every path has refused the frame. So a message to one friend on two paths is sent
+twice, and heard once.
 
 ## Exactly-once delivery across plies
 
-A broadcast goes out over every ply, so the same frame arrives over both. The
+A frame goes out over every ply, so it arrives over both. The
 inbound gate delivers it exactly once:
 
 ```kotlin
@@ -84,8 +102,9 @@ session is running that's survivable — the other connections in the same list
 still come up, and the one that failed is simply tried again the next time you
 publish a list. To see *why* it failed, pass `onPlyFailure` when you build the
 `CompositeLoom`; it hands your logger a `PlyReconcileException` naming the
-connection and the cause. kuilt keeps no logger of its own, so that hook is the
-only place this surfaces.
+connection and the cause. The hook also hears when a running connection refuses a
+message for a friend it still lists. kuilt keeps no logger of its own, so that hook
+is the only place this surfaces.
 
 Starting the session is stricter: if any connection in the *first* list can't be
 made, `weave()` itself fails and you get no session at all — so `onPlyFailure`
@@ -94,6 +113,15 @@ retry from. It is still tidy about it: the connections that *did* come up before
 the failure are closed on the way out, so a failed start leaves nothing open
 behind it. Put only connections you expect to work in the list you start with,
 and add the opportunistic ones by publishing a new list afterwards.
+
+## A path that relays is refused
+
+A composite reaches exactly the peers that its paths can `sendTo`. A `GossipSeam`
+passes a broadcast from device to device, so it reaches further than that, and as a
+path it would lose the far devices without a word. `weave()` throws
+`IllegalArgumentException` for one, and one that you add later is reported through
+`onPlyFailure`. Any `Seam` says which kind it is with `relaysBroadcasts`. Put the
+relay above the composite instead.
 
 ## Feeding the layers above
 

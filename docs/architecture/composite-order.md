@@ -7,30 +7,91 @@ message. This page says how messages are numbered, and when the far end stops wa
 
 The seam that joins the paths is `CompositeSeam`, in `:kuilt-core`. Each path is a *ply*.
 
-> **Status.** The design under [§ Future](#future) is settled (2026-12-25, #4518), and not built. #4521 has a red test
-> for each fault below, at commit `6b83bef8b2`. Each comes back with the change that mends it.
+> **Status.** The design is settled (2026-12-25, #4518). The first of its four PRs is built (#4529), and is
+> [§ Current design](#current-design). The rest is [§ Future](#future). #4521 had seven red tests, at commit
+> `6b83bef8b2`. Three pass now and are in `CompositeSequenceTest`. The others come back with the change that mends them.
 
 ## Invariants
 
 1. **A peer never hears a frame twice.** Enforcer: tests, `PlyInboundGateTest`.
 2. **A peer hears one sender's frames in the order they were sent, `sendTo` and `broadcast` together.**
-   Enforcer: tests, for broadcasts. For the two together, not built: [§ Future](#future).
+   **Broken today at the receiver** ([#4533](https://github.com/tractat-us/kuilt/issues/4533)): two plies' readers
+   accept frames in order, but then race to deliver them. The sender's half holds: every link carries one order.
+   Enforcer of that half: tests, `CompositeStalledPlyTest` and `CompositeSeamConcurrencyTest`.
 3. **A frame that some ply delivered is heard.** Broken today. Not built: [§ Future](#future). The TLA+ model checks the
    rules. The exceptions are under *What it still loses*.
 4. **No peer waits for a frame that was not meant for it.** Broken today. Not built: [§ Future](#future).
 5. **What a hostile peer can make a composite remember is bounded per link.** Enforcer: tests,
    `PlyInboundGatePerSourceBudgetTest`.
+6. **A stalled ply holds up nobody that another ply reaches,** until its queue is full. Enforcer: tests,
+   `CompositeStalledPlyTest`.
+7. **No ply relays broadcasts.** Enforcer: `CompositeLoom` and `CompositeSeam` refuse one that says it does, and the root
+   guard `verifySeamRelayDecision` makes every `Seam` in the tree say.
 
 ## Current design
 
-A seam has one count for everything it sends. A `broadcast` goes on every ply, and a `sendTo` on the first ply
-that takes it. The receiver (`PlyInboundGate`) starts from the first number it hears. It holds later numbers
-until the missing one comes, or until it holds 16, and then skips ahead.
+A *link* is one ply's connection to one peer. Each link has a queue and one writer, and both belong to the
+composite.
+
+**Every frame goes on every link to its peer, `sendTo` included.** A `broadcast` goes to every peer that a ply lists, and
+the writers hand every frame over by the ply's `sendTo`. A call takes its number and its place in every queue under
+one lock, and the writers call the plies outside it. So overlapping calls cannot swap, and a slow ply holds up only its
+own writers. `flush` passes a barrier through each queue and then flushes the plies.
+
+**A call returns once one ply has taken the frame for each recipient.** The other copies stay queued. A queue holds up to
+4 MiB for a link, as in `:kuilt-nw`, and a call waits for room when one is full. `flush` waits for all of them. `sendTo`
+throws `PeerNotConnected` once every link has refused the frame. When a caller is cancelled, the copies that no ply has
+taken are withdrawn.
+
+### Where it still goes wrong
+
+A seam has one count for everything it sends. The receiver (`PlyInboundGate`) starts from the first number it hears.
+It holds later numbers until the missing one comes, or until it holds 16, and then skips ahead.
 
 So a `sendTo` Ann leaves a hole in what Bob hears, and Bob waits 16 frames for a message that was never his.
 A broadcast cancelled before any ply took it leaves the same hole for everyone. A frame overtaken by 16 others
 is thrown away when it does arrive, and so is a first frame overtaken by one. A device that comes back under
 its old id counts from 0 again, and is taken for an echo of itself: nobody hears it until it passes its old count.
+
+A `sendTo` cannot use a link until the peer has said on it who it is, which takes one trip. Until then it goes on the
+other plies alone. If those are slow, 17 broadcasts can overtake it, and it is lost.
+
+### What a ply must do
+
+- **End a link it cannot write to, in bounded time.** The composite has no timer. A frame that is on a stalled link
+  alone holds later ones back until that link ends. `MeshSeam` and `:kuilt-nw` do this in about 10 s. These do not, or it
+  is not known: `LinkSeam`, `:kuilt-webrtc`, `:kuilt-nearby` (#4526), `InMemoryLoom` (#4513), `:kuilt-websocket` (#4509,
+  #4092).
+- **Say so when it refuses a frame.** `RoomHubSeam.sendTo` does not (#4523). When a ply refuses a frame for a peer that
+  it still lists, the composite reports it through `onPlyFailure` as `Phase.SEND`, once for each run of refusals.
+- **Reach each peer it lists by `sendTo`, and list no other.** A composite reaches exactly what its plies' `sendTo`
+  reaches. `:kuilt-webrtc` used to list a made-up id until it heard the real one (#2618).
+
+**So a ply that relays is refused.** `GossipSeam` passes a broadcast from device to device, but its `sendTo` reaches only
+direct links, and under `RelayPolicy.NewestPerAuthor` it always throws. `Seam.relaysBroadcasts` is `false` by default.
+`GossipSeam` answers `true`, and a decorator passes on what it wraps. A composite reads it when a ply is attached.
+`weave` throws `IllegalArgumentException`, and a ply added later is reported through `onPlyFailure`. Relay belongs above:
+a `GossipSeam` over a composite works.
+
+**A peer that no ply lists yet hears nothing.** A ply that is still `Weaving` may have an open channel, but a composite
+does not send to a peer it cannot name. Wait for `Woven`.
+
+### What a slow ply costs
+
+Suppose a peer is on two plies, and one has stalled. A mesh lets it go after about 10 s.
+
+| | Before #4529 | Now |
+|---|---|---|
+| `sendTo` returns after | 10 s if the stalled ply is first in the list, or else at once | at once |
+| `broadcast` returns after | 10 s | at once |
+| the healthy ply has the frame after | 10 s if the stalled ply is first in the list, or else at once | at once |
+
+A fast sender can still be held up for the rest of the 10 s, once the stalled link's queue is full. A returned call
+cannot be withdrawn, and a caller is not told if the slow ply fails after that. The composite closes its plies without waiting for the queues,
+so a caller that wants its last frames on every ply calls `flush` before `close`.
+
+In bytes, a `sendTo` is sent once for each link, as a broadcast is. On a star, a spoke's one uplink frame becomes one
+for each peer.
 
 ### Who relies on the order
 
@@ -55,8 +116,7 @@ it. It is the first two rows that need the two kinds ordered together. **So the 
 
 User docs, once built: `Writerside/topics/multipath.md`.
 
-A *link* is one ply's connection to one peer. A *run* is one life of a composite: a device that restarts under
-its old id is a new run.
+A *run* is one life of a composite: a device that restarts under its old id is a new run.
 
 **A link says hello both ways before it is used.**
 
@@ -83,16 +143,11 @@ is for. It costs one round trip for each link.
 each with its own number. So a peer never sees a number that was not meant for it. A count begins just above the
 highest number the seam has used for anyone, so nothing is remembered about a peer that has gone.
 
-**Every frame goes on every link to its peer, `sendTo` included.** Each link has a queue and one writer, and both
-belong to the composite. A call takes its numbers and its place in every queue under one lock. The writers call the
-plies outside it. So overlapping calls cannot swap, and a slow ply holds up only its own writer. Control frames use
-the same queues. `flush` passes a barrier through each queue and then flushes the plies.
+The queues and the return rule stay as they are now. Control frames use the same queues. A broadcast is encoded once
+for each peer.
 
-**A call returns once one ply has taken the frame for each recipient.** The other copies stay queued. A queue holds up to
-4 MiB for a link, as in `:kuilt-nw`, and a call waits for room when one is full. `flush` waits for all of them.
-
-**A withdrawn frame leaves a mark.** When a caller is cancelled, the copies that no ply has taken are withdrawn. A `Start`
-for the next number takes the place of each, and so it does for a copy that a ply refuses. Without the mark, a receiver
+**A withdrawn frame leaves a mark.** A `Start` for the next number takes the place of each withdrawn copy, and of each
+copy that a ply refuses. Without the mark, a receiver
 could wait for a number that the link has silently dropped.
 
 **The receiver** delivers the next number and holds later ones. It gives up a missing number once **every link that
@@ -126,38 +181,6 @@ This closes the first half of #1874: entries now go. The second half stays open.
 a member's `Hello` can claim the same id and run. It then hears what is sent to that member, and can disturb the
 member's count. Tying a link to an admitted member needs `:kuilt-session`.
 
-### What a ply must do
-
-- **End a link it cannot write to, in bounded time.** The composite has no timer. A frame that is on a stalled link
-  alone holds later ones back until that link ends. `MeshSeam` and `:kuilt-nw` do this in about 10 s. These do not, or it
-  is not known: `LinkSeam`, `:kuilt-webrtc`, `:kuilt-nearby` (#4526), `InMemoryLoom` (#4513), `:kuilt-websocket` (#4509,
-  #4092).
-- **Say so when it refuses a frame.** `RoomHubSeam.sendTo` does not (#4523).
-- **Reach each peer it lists by `sendTo`.** A composite reaches exactly what its plies' `sendTo` reaches.
-
-**So a ply that relays is refused.** `GossipSeam` passes a broadcast from device to device, but its `sendTo` reaches only
-direct links, and under `RelayPolicy.NewestPerAuthor` it always throws. Today a composite's broadcast does get past the
-first device, though neither end lists the other (measured, for #4521). `Seam` gains a property,
-`relaysBroadcasts`, `false` by default. `GossipSeam` answers `true`, and a decorator passes on what it wraps. A
-composite reads it when a ply is attached. `weave` throws `IllegalArgumentException`, and a ply added later is reported
-through `onPlyFailure`. Relay belongs above: a `GossipSeam` over a composite works.
-
-### What a slow ply costs
-
-Suppose a peer is on two plies, and one has stalled. A mesh lets it go after about 10 s.
-
-| | Today, stalled ply first | Today, stalled ply second | If a call waits for every ply | As ruled: a call waits for one ply |
-|---|---|---|---|---|
-| `sendTo` returns after | 10 s | at once | **10 s** | at once |
-| `broadcast` returns after | 10 s | 10 s | 10 s | at once |
-| the healthy ply has the frame after | 10 s | at once | at once | at once |
-
-A fast sender can still be held up for the rest of the 10 s, once the stalled link's queue is full. A returned call
-cannot be withdrawn, and a failure on the slow ply after that is not reported.
-
-In bytes, a `sendTo` is sent once for each link, as a broadcast is. A broadcast is encoded once for each peer. On a star,
-a spoke's one uplink frame becomes one for each peer.
-
 ### What it still loses
 
 - **The last frames of a peer that leaves a ply others are still on,** if the composite sees that it has gone before
@@ -180,13 +203,13 @@ neither appears in the other's `peers`, so a join times out. The wire break take
 
 | PR | What | Wire |
 |---|---|---|
-| 1 | A queue and a writer for each link, `flush` through them, and the refusal of relaying plies. Each broadcast goes by `sendTo` to every peer a ply lists. `sendTo` still picks one ply. Fixes #4516 and replaces #4517, whose tests move over | as today |
+| 1 (#4529, built) | A queue and a writer for each link, `flush` through them, `sendTo` on every link, and the refusal of relaying plies. Fixes #4516 and replaces #4517, whose tests moved over | as before |
 | 2 | `Hello`, in place of the announcement | breaks |
-| 3 | A number for each recipient, `Start`, the give-up rule, and `sendTo` on every link | breaks |
+| 3 | A number for each recipient, `Start`, and the give-up rule | breaks |
 | 4 | The limits | as in 3 |
 
 PRs 2 and 3 land together as one stack, so that the number goes up once. The refusal is in PR 1 because that is
-where a relaying ply stops working.
+where a relaying ply stopped working.
 
 ### What was checked
 
@@ -194,7 +217,7 @@ where a relaying ply stops working.
 links lost and redialled, frames withdrawn, either device restarted, and either end late to see any of it. The design
 holds in every scope, up to 4,061,445 states. Each rule above has a variant without it that fails.
 
-The model leaves out the limits and a hostile sender. No production code exists.
+The model leaves out the limits and a hostile sender. It checks the whole design, and not PR 1 alone.
 
 ## Settled — don't reopen
 

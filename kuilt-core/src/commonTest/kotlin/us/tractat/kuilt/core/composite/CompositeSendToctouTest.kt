@@ -25,6 +25,7 @@ import us.tractat.kuilt.core.TransportCapability
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.SeamState
 import us.tractat.kuilt.core.Swatch
+import us.tractat.kuilt.test.FakeSeam
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -34,7 +35,7 @@ import kotlin.test.assertTrue
 /**
  * #542 — a ply that tears between the composite's `Torn` filter and the actual send must not
  * fail a [CompositeSeam.broadcast] that another live ply can carry. Modelled by a ply whose
- * `state` reports [SeamState.Woven] (passes the filter) but whose `broadcast` throws (the
+ * `state` reports [SeamState.Woven] (passes the filter) but whose `sendTo` throws (the
  * `Seam` contract: a send while `Torn` throws [IllegalStateException]).
  */
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -66,7 +67,7 @@ class CompositeSendToctouTest {
     }
 
     @Test
-    fun sendToFallsThroughToSecondPlyWhenPreferredTearsMidSend() = runTest {
+    fun sendToArrivesByTheSecondPlyWhenTheFirstTearsMidSend() = runTest {
         val target = PeerId("target-composite")
         val recorder = SendRecorder()
         val preferred = ReachablePlyLoom("preferred", PeerId("t-pref"), target, failOnSend = true, recorder)
@@ -82,15 +83,34 @@ class CompositeSendToctouTest {
         backup.seam.announce()
         host.peers.first { target in it } // both plies now map `target`
 
-        // The most-preferred ply tears on send; sendTo must fall through to the backup ply
-        // rather than propagating the failure to the caller (#542).
+        // The first ply tears on send. The backup ply still carries the frame, and the caller hears of no failure (#542).
         host.sendTo(target, byteArrayOf(1, 2, 3))
 
         assertEquals(
             listOf("backup"),
             recorder.successes,
-            "backup ply should have carried the frame after the preferred ply tore",
+            "backup ply should have carried the frame though the first ply tore",
         )
+        host.close(CloseReason.Normal)
+    }
+
+    /** A peer that has dialled in again is on one ply twice until its old connection goes, and that one may be dead. */
+    @Test
+    fun aSendToGoesOnEveryLinkThatAPlyHasToItsPeer() = runTest {
+        val target = PeerId("target-composite")
+        val (old, new) = PeerId("old") to PeerId("new")
+        val ply = FakeSeam()
+        val loom = object : Loom {
+            override suspend fun weave(rendezvous: Rendezvous): Seam = ply
+        }
+        val host = CompositeLoom(listOf(PlyId("only") to loom), dispatcher = UnconfinedTestDispatcher(testScheduler)).host(Pattern("host"))
+        for (link in listOf(old, new)) {
+            ply.addPeer(link)
+            ply.deliver(link, PlyFrame.encode(PlyFrame.Announce(target)))
+        }
+        host.peers.first { target in it }
+        host.sendTo(target, byteArrayOf(1))
+        assertEquals(listOf(old, new), ply.directed.filter { PlyFrame.decode(it.second) is PlyFrame.Data }.map { it.first })
         host.close(CloseReason.Normal)
     }
 
@@ -141,7 +161,7 @@ class CompositeSendToctouTest {
      * [announce] emits a [PlyFrame.Announce] mapping `transportPeer → advertises` so the composite's
      * idMap resolves [advertises] to this ply; the test calls it after `weave()` returns so the ply is
      * already registered in the composite's live map (mirroring async Announce delivery). When
-     * [failOnSend] it throws on `sendTo` (the `Torn`-send contract); otherwise it records [label].
+     * [failOnSend] it throws on `sendTo` (the `Torn`-send contract); otherwise it records [label] for a data frame.
      */
     private class ReachablePlySeam(
         private val label: String,
@@ -169,7 +189,7 @@ class CompositeSendToctouTest {
 
         override suspend fun sendTo(peer: PeerId, payload: ByteArray) {
             if (failOnSend) throw IllegalStateException("Seam for $selfId is closed")
-            recorder.successes += label
+            if (PlyFrame.decode(payload) is PlyFrame.Data) recorder.successes += label
         }
 
         override suspend fun close(reason: CloseReason) = Unit
@@ -184,7 +204,7 @@ class CompositeSendToctouTest {
 
     private class TearOnSendSeam : Seam {
         override val selfId: PeerId = PeerId("bad-self")
-        override val peers: StateFlow<Set<PeerId>> = MutableStateFlow(setOf(selfId)).asStateFlow()
+        override val peers: StateFlow<Set<PeerId>> = MutableStateFlow(setOf(selfId, PeerId("bad-peer"))).asStateFlow()
         override val state: StateFlow<SeamState> = MutableStateFlow<SeamState>(SeamState.Woven).asStateFlow()
         override val incoming: Flow<Swatch> = emptyFlow()
 

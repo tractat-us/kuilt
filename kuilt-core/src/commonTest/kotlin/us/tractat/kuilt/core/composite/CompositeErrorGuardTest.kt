@@ -7,6 +7,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
@@ -215,6 +216,31 @@ class CompositeErrorGuardTest {
             { assertEquals(1, closes, "the close rig fired") },
             { assertTrue(rig.reported.isEmpty(), "Error must not reach onPlyFailure") },
         )
+    }
+
+    /** The writer ends with it, so nobody may go on waiting for that link. */
+    @Test
+    fun sendErrorEscapesAndLetsTheCallersGo() = runTest(timeout = TEST_WEDGE_BACKSTOP) {
+        val rig = Rig(this)
+        val error = GuardError()
+        var sends = 0
+        val ply = object : Seam by FakeSeam(PeerId("bad"), initialPeers = setOf(PeerId("bad"), PeerId("other"))) {
+            override suspend fun sendTo(peer: PeerId, payload: ByteArray) {
+                sends++
+                throw error
+            }
+        }
+        rig.desired.value += PlyId("bad") to OneSeamLoom(ply)
+        val sending = launch { rig.composite.broadcast(byteArrayOf(1)) }
+        runCurrent()
+        val later = launch { rig.composite.broadcast(byteArrayOf(2)) }
+        runCurrent()
+        assertAll(
+            { assertEquals(1, sends, "the link takes nothing more") },
+            { assertTrue(sending.isCompleted && later.isCompleted, "and holds nobody up") },
+            { rig.assertEscaped(error) },
+        )
+        rig.composite.close()
     }
 
     private class GuardError : Error("fatal consumer failure")

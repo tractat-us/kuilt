@@ -5,7 +5,7 @@ import us.tractat.kuilt.core.PlyId
 import us.tractat.kuilt.core.Seam
 
 /**
- * One ply's failure inside a live [CompositeLoom] session — attaching, detaching, processing an inbound
+ * One ply's failure inside a live [CompositeLoom] session — attaching, detaching, taking or processing a
  * frame, or running one of its pumps — raised through `CompositeLoom(onPlyFailure = …)`.
  *
  * A ply is built from a **consumer-authored** [Loom], so `Loom.capability()`, `Loom.weave()` and the
@@ -88,6 +88,16 @@ public class PlyReconcileException(
         PUMP_ENDED,
 
         /**
+         * The ply refused a frame for a peer that is in its own `peers`. **That copy is dropped** and the ply stays; the
+         * frame may still go by another ply. Raised once for each run of refusals on one ply to one peer, and not when the
+         * ply has lost the peer or is torn.
+         *
+         * A frame over the ply's `maxPayloadBytes` does this. So does a ply that relays broadcasts and does not say so
+         * (`Seam.relaysBroadcasts`): nothing gets past it, and this report is the only sign.
+         */
+        SEND,
+
+        /**
          * The ply was woven but could not be attached — the composite had already been closed — and
          * closing the freshly woven transport back down *also* threw, so it may be leaked.
          *
@@ -111,5 +121,6 @@ private fun clauseFor(phase: PlyReconcileException.Phase): String =
         PlyReconcileException.Phase.INBOUND -> "failed to process an inbound frame"
         PlyReconcileException.Phase.PUMP -> "failed on one pump delivery"
         PlyReconcileException.Phase.PUMP_ENDED -> "lost a pump for the life of the ply"
+        PlyReconcileException.Phase.SEND -> "refused a frame for a peer it lists"
         PlyReconcileException.Phase.SALVAGE -> "failed to salvage"
     }

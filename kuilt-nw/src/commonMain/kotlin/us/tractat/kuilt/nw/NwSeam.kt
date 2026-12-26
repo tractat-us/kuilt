@@ -605,6 +605,7 @@ internal class NwSeam(
     /** The roster and lifecycle as one snapshot: what a reader that needs the PAIR reads (#4395). */
     internal val membership: StateFlow<NwMembership> = _membership.asStateFlow()
 
+    override val relaysBroadcasts: Boolean get() = false
     override val peers: StateFlow<Set<PeerId>> = Projection(_membership) { it.peers }
 
     // Weaving until the first remote peer resolves, then Woven; re-forms Woven→Weaving on last-remote

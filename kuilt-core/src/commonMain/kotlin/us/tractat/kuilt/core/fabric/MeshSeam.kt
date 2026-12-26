@@ -852,6 +852,7 @@ private class MeshSeam(
     private val orderingHolds = mutableMapOf<PeerId, OrderingHold>()
 
     private val _peers = MutableStateFlow(setOf(selfId))
+    override val relaysBroadcasts: Boolean get() = false
     override val peers: StateFlow<Set<PeerId>> = _peers.asStateFlow()
 
     /** [close] was called. A peer mesh that lost its last peer is [SeamState.Torn] without it. */

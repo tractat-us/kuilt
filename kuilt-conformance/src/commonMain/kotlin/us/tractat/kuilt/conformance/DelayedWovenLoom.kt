@@ -114,6 +114,7 @@ public class DelayedWovenSeam internal constructor(
     // `compareAndSet(Weaving, Woven)`, which fails outright once `Torn` is published; [close]'s
     // `Torn` is the sole other write and sits behind the `closed.compareAndSet` close-once latch.
     private val _state = MutableStateFlow<SeamState>(SeamState.Weaving)
+    override val relaysBroadcasts: Boolean get() = false
     override val state: StateFlow<SeamState> = _state.asStateFlow()
 
     override val peers: StateFlow<Set<PeerId>> = loom.peers

@@ -71,6 +71,8 @@ final class us.tractat.kuilt.session.test/FakeRoom : us.tractat.kuilt.session/Ro
             final fun <get-incoming>(): kotlinx.coroutines.flow/Flow<us.tractat.kuilt.core/Swatch> // us.tractat.kuilt.session.test/FakeRoom.FakeChannelSeam.incoming.<get-incoming>|<get-incoming>(){}[0]
         final val peers // us.tractat.kuilt.session.test/FakeRoom.FakeChannelSeam.peers|{}peers[0]
             final fun <get-peers>(): kotlinx.coroutines.flow/StateFlow<kotlin.collections/Set<us.tractat.kuilt.core/PeerId>> // us.tractat.kuilt.session.test/FakeRoom.FakeChannelSeam.peers.<get-peers>|<get-peers>(){}[0]
+        final val relaysBroadcasts // us.tractat.kuilt.session.test/FakeRoom.FakeChannelSeam.relaysBroadcasts|{}relaysBroadcasts[0]
+            final fun <get-relaysBroadcasts>(): kotlin/Boolean // us.tractat.kuilt.session.test/FakeRoom.FakeChannelSeam.relaysBroadcasts.<get-relaysBroadcasts>|<get-relaysBroadcasts>(){}[0]
         final val selfId // us.tractat.kuilt.session.test/FakeRoom.FakeChannelSeam.selfId|{}selfId[0]
             final fun <get-selfId>(): us.tractat.kuilt.core/PeerId // us.tractat.kuilt.session.test/FakeRoom.FakeChannelSeam.selfId.<get-selfId>|<get-selfId>(){}[0]
         final val state // us.tractat.kuilt.session.test/FakeRoom.FakeChannelSeam.state|{}state[0]

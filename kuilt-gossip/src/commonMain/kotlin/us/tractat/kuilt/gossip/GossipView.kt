@@ -354,6 +354,7 @@ internal class PerPeerSeam(
     override val selfId: PeerId get() = delegate.selfId
     override val peers: StateFlow<Set<PeerId>> get() = delegate.peers
     override val state: StateFlow<SeamState> get() = delegate.state
+    override val relaysBroadcasts: Boolean get() = delegate.relaysBroadcasts
 
     /**
      * The delegate's budget, verbatim (#2058). This view re-filters an existing fan-out and both its

@@ -454,6 +454,7 @@ private fun localOverlay(
  */
 // ALLOW-unsupportedFlush: it has no peers and sends nothing.
 private class PeerlessSeam(override val selfId: PeerId) : Seam {
+    override val relaysBroadcasts: Boolean get() = false
     override val peers: StateFlow<Set<PeerId>> = MutableStateFlow(setOf(selfId))
     // ALLOW-bareSeamState: a constant — nothing retains a handle to the flow, so it has no writer at all.
     override val state: StateFlow<SeamState> = MutableStateFlow(SeamState.Woven)

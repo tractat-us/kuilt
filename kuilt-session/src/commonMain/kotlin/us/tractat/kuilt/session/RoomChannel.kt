@@ -184,6 +184,8 @@ internal class RoomChannelSeam(
     override val maxPayloadBytes: Int?
         get() = room.maxPayloadBytes?.let { (it - RoomChannel.HEADER_BYTES).coerceAtLeast(0) }
 
+    override val relaysBroadcasts: Boolean get() = room.relaysBroadcasts
+
     /**
      * Incoming channel frames from admitted peers, payload de-framed.
      *

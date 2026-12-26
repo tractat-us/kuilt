@@ -57,7 +57,7 @@ class CompositePlyPumpUpstreamTest {
     fun aPlyWhosePeersFlowFailsIsReportedAndTheCompositeKeepsWorking() = runTest(timeout = TEST_WEDGE_BACKSTOP) {
         val unhandled = mutableListOf<Throwable>()
         val raised = mutableListOf<PlyReconcileException>()
-        val ply = FailingPeersSeam(FakeSeam(selfId = PeerId("ply-$PLY_NAME")))
+        val ply = FailingPeersSeam(FakeSeam(PeerId("ply-$PLY_NAME"), initialPeers = setOf(PeerId("ply-$PLY_NAME"), PeerId("remote"))))
 
         val composite = CompositeLoom(
             plies = listOf(PLY to OneSeamLoom(ply) as Loom),
@@ -69,13 +69,12 @@ class CompositePlyPumpUpstreamTest {
 
         assertAll(
             { assertTrue(unhandled.isEmpty(), "nothing may reach the handler — that is the abort route") },
-            // Two pumps collect `seam.peers` — the mirror and the re-announce — so the flow's failure ends
-            // both. If a later change adds or removes a peers pump, this count is the thing that says so.
-            { assertEquals(2, raised.size, "one report per peers pump the flow killed") },
+            // One pump collects `seam.peers`. If a later change adds another, this count is what says so.
+            { assertEquals(1, raised.size, "one report per peers pump the flow killed") },
             { assertTrue(raised.all { it.plyId == PLY }, "every report names the ply") },
             {
                 assertEquals(
-                    listOf(PlyReconcileException.Phase.PUMP_ENDED, PlyReconcileException.Phase.PUMP_ENDED),
+                    listOf(PlyReconcileException.Phase.PUMP_ENDED),
                     raised.map { it.phase },
                     "the PUMP is over — not one delivery lost",
                 )
@@ -87,7 +86,8 @@ class CompositePlyPumpUpstreamTest {
         )
 
         composite.broadcast(byteArrayOf(1))
-        assertTrue(ply.delegate.broadcasts.isNotEmpty(), "a dead peers pump must not deafen the ply's sends")
+        val sent = ply.delegate.directed.map { (_, frame) -> PlyFrame.decode(frame) }
+        assertTrue(sent.any { it is PlyFrame.Data }, "a dead peers pump must not deafen the ply's sends")
 
         composite.close(CloseReason.Normal)
     }

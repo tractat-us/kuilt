@@ -2507,6 +2507,8 @@ final class us.tractat.kuilt.conformance/DelayedWovenSeam : us.tractat.kuilt.cor
         final fun <get-incoming>(): kotlinx.coroutines.flow/Flow<us.tractat.kuilt.core/Swatch> // us.tractat.kuilt.conformance/DelayedWovenSeam.incoming.<get-incoming>|<get-incoming>(){}[0]
     final val peers // us.tractat.kuilt.conformance/DelayedWovenSeam.peers|{}peers[0]
         final fun <get-peers>(): kotlinx.coroutines.flow/StateFlow<kotlin.collections/Set<us.tractat.kuilt.core/PeerId>> // us.tractat.kuilt.conformance/DelayedWovenSeam.peers.<get-peers>|<get-peers>(){}[0]
+    final val relaysBroadcasts // us.tractat.kuilt.conformance/DelayedWovenSeam.relaysBroadcasts|{}relaysBroadcasts[0]
+        final fun <get-relaysBroadcasts>(): kotlin/Boolean // us.tractat.kuilt.conformance/DelayedWovenSeam.relaysBroadcasts.<get-relaysBroadcasts>|<get-relaysBroadcasts>(){}[0]
     final val selfId // us.tractat.kuilt.conformance/DelayedWovenSeam.selfId|{}selfId[0]
         final fun <get-selfId>(): us.tractat.kuilt.core/PeerId // us.tractat.kuilt.conformance/DelayedWovenSeam.selfId.<get-selfId>|<get-selfId>(){}[0]
     final val state // us.tractat.kuilt.conformance/DelayedWovenSeam.state|{}state[0]

@@ -24,6 +24,7 @@ internal class SendOnlySeam(private val wire: Seam) {
     val state: StateFlow<SeamState> get() = wire.state
     val capability: StateFlow<TransportCapability> get() = wire.capability
     val maxPayloadBytes: Int? get() = wire.maxPayloadBytes
+    val relaysBroadcasts: Boolean get() = wire.relaysBroadcasts
 
     /** Who the fabric attested each peer as, on a seam that says so per peer ([PrincipalRoster]), or null. */
     val attestedPrincipals: StateFlow<Map<PeerId, Principal>>? get() = (wire as? PrincipalRoster)?.attestedPrincipals

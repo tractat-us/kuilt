@@ -1793,13 +1793,14 @@ public class WarpNode(
  *
  * All other [Seam] members delegate to [delegate] unchanged.
  */
-private class RawIncomingProxy(
+internal class RawIncomingProxy(
     private val delegate: Seam,
     override val incoming: Flow<Swatch>,
 ) : Seam {
     override val selfId: PeerId get() = delegate.selfId
     override val peers: StateFlow<Set<PeerId>> get() = delegate.peers
     override val state: StateFlow<SeamState> get() = delegate.state
+    override val relaysBroadcasts: Boolean get() = delegate.relaysBroadcasts
     override suspend fun broadcast(payload: ByteArray) = delegate.broadcast(payload)
     override suspend fun sendTo(peer: PeerId, payload: ByteArray) = delegate.sendTo(peer, payload)
     override suspend fun flush(timeout: Duration): FlushOutcome = delegate.flush(timeout)
@@ -1821,7 +1822,7 @@ private class RawIncomingProxy(
  *
  * [close] is a no-op — the [PerPeerSeam] does not own the link lifecycle.
  */
-private class PerPeerSeam(
+internal class PerPeerSeam(
     private val delegate: Seam,
     private val targetPeerId: PeerId,
     private val rawIncoming: MutableSharedFlow<Swatch>,
@@ -1829,6 +1830,7 @@ private class PerPeerSeam(
     override val selfId: PeerId get() = delegate.selfId
     override val peers: StateFlow<Set<PeerId>> get() = delegate.peers
     override val state: StateFlow<SeamState> get() = delegate.state
+    override val relaysBroadcasts: Boolean get() = delegate.relaysBroadcasts
 
     override val incoming: Flow<Swatch>
         get() = rawIncoming.filter { it.sender == targetPeerId }
