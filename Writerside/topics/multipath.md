@@ -67,12 +67,7 @@ twice, and heard once.
 A path may be up before anybody listens at its far end. So a peer joins `peers` one round
 trip after its path does, once it has answered the hello. A `broadcast` reaches the peers that
 are listed at that moment, so one sent straight after `join()` reaches nobody. Wait for the
-peer first:
-
-```kotlin
-seam.peers.first { it.size > 1 }
-seam.broadcast(hello)
-```
+peer first, with `seam.peers.first { it.size > 1 }`.
 
 A friend whose app restarts under the same name is heard at once. Until the old
 connection ends, `sendTo` goes to both lives of that name.
