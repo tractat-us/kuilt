@@ -7,8 +7,8 @@ import us.tractat.kuilt.core.PlyId
  * Per-origin inbound gate for a composite fabric. Collapses duplicate [PlyFrame.Data]
  * (same `(originId, originSeq)` arriving over multiple plies) and releases per-origin
  * frames in sequence order with a bounded buffer. Not thread-safe: its caller serialises
- * access — `CompositeSeam` holds its lock across every [accept], which is what restores the
- * single-collection invariant across the concurrent per-ply inbound pumps.
+ * access. `CompositeSeam`'s per-ply inbound pumps take turns, and a turn spans [accept] and the
+ * delivery of what it returns, so that the order decided here is the order the app hears.
  *
  * ### The origin key is peer-chosen, so the table is capped (#1814)
  * `originId` is a field the **sending** peer picks, read straight off the wire by

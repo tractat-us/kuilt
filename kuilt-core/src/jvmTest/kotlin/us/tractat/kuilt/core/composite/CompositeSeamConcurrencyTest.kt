@@ -168,9 +168,46 @@ class CompositeSeamConcurrencyTest {
                 assertEquals((0L until calls).toList(), numbers[1], "iter=$iter ply 1")
                 val frames = heard.await()
                 assertEquals(calls, frames.toSet().size, "iter=$iter every frame once")
-                // Not yet the order in which the joiner heard them: its two readers can swap frames (#4533).
+                // The joiner's two readers can swap frames that both links carried in order (#4533). CI has shown it here.
+                for ((sender, own) in frames.groupBy({ it[0] }, { it[1].toInt() })) {
+                    assertEquals((0 until 25).toList(), own, "iter=$iter caller $sender, broadcasts and sendTos in one order")
+                }
             }
             rig.close()
+        }
+    }
+
+    /**
+     * One caller sends Ann a frame, then broadcasts. Bob waits a while for the frame that was not his, so his readers
+     * let go of frames in batches, and neither may cut into the other's batch (#4533).
+     */
+    @Test
+    fun twoReadersHandOverOneSendersFramesInOrder() = runConcurrencyStress { stage ->
+        repeat(200) { iter ->
+            val plies = List(2) { PlyId("ply-$it") to (InMemoryLoom() as Loom) }
+            stage.at("iter=$iter meet")
+            val host = CompositeLoom(plies, Dispatchers.Default).host(Pattern("host"))
+            val ann = CompositeLoom(plies, Dispatchers.Default).join(InMemoryTag("ann"))
+            val bob = CompositeLoom(plies, Dispatchers.Default).join(InMemoryTag("bob"))
+            host.peers.first { it.size == 3 }
+            while ((host as CompositeSeam).peersStrandOrNull()?.idMap?.size != 2 * plies.size) yield()
+            coroutineScope {
+                val reading = launch(Dispatchers.Default) { ann.incoming.collect { } }
+                val heard = async(Dispatchers.Default) { bob.incoming.take(230).toList().map { it.toByteArray().single().toUByte().toInt() } }
+                stage.at("iter=$iter send")
+                for (n in 0 until 230) {
+                    if (n % 20 == 0) host.sendTo(ann.selfId, byteArrayOf(-1))
+                    host.broadcast(byteArrayOf(n.toByte()))
+                }
+                // Let go of whatever still waits behind the last hole.
+                repeat(20) { host.broadcast(byteArrayOf(-1)) }
+                stage.at("iter=$iter hear")
+                assertEquals((0 until 230).toList(), heard.await(), "iter=$iter")
+                reading.cancel()
+            }
+            host.close()
+            ann.close()
+            bob.close()
         }
     }
 

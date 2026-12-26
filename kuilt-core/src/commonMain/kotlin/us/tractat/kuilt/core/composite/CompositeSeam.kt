@@ -22,6 +22,8 @@ import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import us.tractat.kuilt.core.CloseReason
 import us.tractat.kuilt.core.DeliveryPolicy
@@ -173,9 +175,9 @@ internal class PeersStrand(
  * injected [dispatcher] is only the scope for the internal coroutines (the reconcile,
  * rollup, announce, per-ply inbound and peers pumps); it is **not** a mutual-exclusion
  * mechanism. The mutable state shared between caller threads (`broadcast`/`sendTo`) and
- * those pumps — the live-ply map, its links, the outbound sequence, the learned `(plyId, transportId) → compositeId`
- * mapping, and the per-origin [PlyInboundGate] (itself documented single-collection) — is
- * guarded by a single [reentrantLock]. The terminal
+ * those pumps — the live-ply map, its links, the outbound sequence, and the learned
+ * `(plyId, transportId) → compositeId` mapping — is guarded by a single [reentrantLock]. The per-origin
+ * [PlyInboundGate] is the pumps' alone, and [inboundTurn] guards it. The terminal
  * lifecycle runs through a [SeamStateGate]: the rollup pump publishes the derived aggregate via
  * `update()` and [close] latches `Torn` via `tear()` (single-shot, subsuming the old `closed` atomic),
  * so no in-flight rollup write can clobber the terminal state and teardown ordering is irrelevant to
@@ -199,7 +201,8 @@ internal class PeersStrand(
  * The unbounded `Channel.UNLIMITED` inbox is gone; unbounded inbound queues are structurally
  * unrepresentable per the fabric-backpressure epic. [Spool.deliver] is called OUTSIDE the lock
  * — it may suspend under a SUSPEND-overflow policy, and a [reentrantLock] must never be held
- * across a suspension point.
+ * across a suspension point. The plies' inbound pumps take turns through [inboundTurn] instead, so one
+ * sender's frames come out in order. While the app is slow and the spool is full, every pump waits.
  *
  * @param policy Governs the inbound [Spool]'s capacity and overflow behaviour.
  *   Defaults to [DeliveryPolicy.Reliable] (bounded, backpressured, lossless).
@@ -220,12 +223,12 @@ internal class CompositeSeam(
     private val onPlyFailure: (PlyReconcileException) -> Unit = {},
 ) : Seam {
     private val scope = CoroutineScope(SupervisorJob() + dispatcher)
-    private val gate = PlyInboundGate()
+    private val gate = PlyInboundGate() // Guarded by [inboundTurn].
 
     // Outbound envelope sequence. Guarded by [lock], in the same hold that queues the frame.
     private var nextSeq = 0L
 
-    // Single lock guarding `live`, its links, `idMap`, and the inbound `gate`. Every read and mutation
+    // Single lock guarding `live`, its links, and `idMap`. Every read and mutation
     // of those happens under it; suspending ply calls are always done OUTSIDE it (snapshot
     // under the lock, act after releasing).
     private val lock = reentrantLock()
@@ -336,6 +339,18 @@ internal class CompositeSeam(
     // matters. This is the single-writer serialisation that keeps snapshot→publish atomic — see
     // [publishPeers] (#1784).
     private val peersRecomputes = Channel<Unit>(Channel.CONFLATED)
+
+    /**
+     * The turn of a ply's inbound pump to accept a frame and hand over whatever that lets go of. It guards the
+     * [gate]. [lock] cannot span both steps, because a hand-over may suspend; without a turn, one pump's frames cut
+     * into another's batch (#4533).
+     *
+     * One for the seam rather than one for each sender. A hand-over waits only when the [spool] is full, and all
+     * senders share the spool, so a sender with a turn of its own would wait there just the same.
+     *
+     * Never taken while holding [lock]. A pump cancelled in its wait gives the turn up.
+     */
+    private val inboundTurn = Mutex()
 
     private val spool = Spool<Swatch>(policy)
     override val incoming: Flow<Swatch> = spool.incoming
@@ -1002,13 +1017,13 @@ internal class CompositeSeam(
             }
             is PlyFrame.Data -> {
                 // Data uses the in-frame originId — the transport sender may be a gateway.
-                // The gate is single-collection by contract; the lock restores that invariant
-                // across the concurrent per-ply inbound pumps. Snapshot under the lock and
-                // deliver OUTSIDE it — spool.deliver may suspend (SUSPEND-overflow policy)
-                // and must never be called while holding a reentrantLock.
-                val payloads = lock.withLock { gate.accept(plyId, swatch.sender, frame) }
-                payloads.forEach { payload ->
-                    spool.deliver(Swatch(payload = payload, sender = frame.originId))
+                // Accept and hand over in one turn, or another ply's pump hands over a later frame in between.
+                // `spool.deliver` may suspend, and it wakes the app's collector, so the lock is not held here.
+                inboundTurn.withLock {
+                    val payloads = gate.accept(plyId, swatch.sender, frame)
+                    payloads.forEach { payload ->
+                        spool.deliver(Swatch(payload = payload, sender = frame.originId))
+                    }
                 }
             }
         }

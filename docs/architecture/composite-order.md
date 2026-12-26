@@ -15,9 +15,7 @@ The seam that joins the paths is `CompositeSeam`, in `:kuilt-core`. Each path is
 
 1. **A peer never hears a frame twice.** Enforcer: tests, `PlyInboundGateTest`.
 2. **A peer hears one sender's frames in the order they were sent, `sendTo` and `broadcast` together.**
-   **Broken today at the receiver** ([#4533](https://github.com/tractat-us/kuilt/issues/4533)): two plies' readers
-   accept frames in order, but then race to deliver them. The sender's half holds: every link carries one order.
-   Enforcer of that half: tests, `CompositeStalledPlyTest` and `CompositeSeamConcurrencyTest`.
+   Enforcer: tests, `CompositeStalledPlyTest`, `CompositeInboundOrderTest` and `CompositeSeamConcurrencyTest`.
 3. **A frame that some ply delivered is heard.** Broken today. Not built: [§ Future](#future). The TLA+ model checks the
    rules. The exceptions are under *What it still loses*.
 4. **No peer waits for a frame that was not meant for it.** Broken today. Not built: [§ Future](#future).
@@ -42,6 +40,12 @@ own writers. `flush` passes a barrier through each queue and then flushes the pl
 4 MiB for a link, as in `:kuilt-nw`, and a call waits for room when one is full. `flush` waits for all of them. `sendTo`
 throws `PeerNotConnected` once every link has refused the frame. When a caller is cancelled, the copies that no ply has
 taken are withdrawn.
+
+**The readers take turns.** Each ply has its own reader. A turn is one frame accepted, and all that it lets go of handed to
+the app, so one reader cannot cut into what another is handing over. When the app is slow and its inbox is full, the
+reader whose turn it is waits, and so does everyone: the inbox is shared, so a turn for each sender would not
+help. With an overflow policy that drops or fails, a turn never waits. `close`, or detaching the ply, ends the wait, and what
+was accepted and not yet handed over is lost.
 
 ### Where it still goes wrong
 
@@ -243,6 +247,8 @@ Settled 2026-12-25, on #4518. @keddie ruled the first four. The rest were decide
 - **No table of past numbers.** Rejected: the next number of the last 256 runs. A count that begins at the seam's highest
   number does the same job.
 - **No timer in the composite.** Rejected: giving up after a time. The ply knows its link, and the composite would guess.
+- **All readers share one turn** (#4533). Rejected: a turn for each sender. It waits in the same cases, and would need a table that
+  a hostile peer can fill.
 - **A relaying ply is refused.** Rejected: letting it lose reach in silence.
 - **The protocol number is 21.** Rejected: shipping with protocol 20.
 
