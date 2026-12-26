@@ -267,7 +267,10 @@ failing is a difference too. `VARIANTS="mergedTwo f1wireTwo"` limits it to those
 two workers, and its log, with any counterexample, is in `$OUT/<variant>-<check>/log`. The 103 two-link
 rows, H2 and H3 took about 4 minutes with `JOBS=3` on a loaded 16-core laptop. A three-link row that
 holds takes several minutes: see `expected.txt`. `TIMEOUT`, in seconds, fences one run, and a run that does
-not finish prints `ERROR`. The 75 `silent…` rows took about 20 minutes with `JOBS=2`.
+not finish prints `ERROR`. The 75 `silent…` rows took about 20 minutes with `JOBS=2`, and all 193 rows about 40.
+
+The new constants leave the older variants as they were: `mergedTwo`, `f1wireTwo`, `numMarkTwo` and `reviewedCapTwo`
+reach the same number of states as before them.
 
 ## The scene
 

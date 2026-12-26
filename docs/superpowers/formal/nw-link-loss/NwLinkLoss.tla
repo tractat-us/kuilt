@@ -235,7 +235,7 @@ ResolveOk(p, l) ==
   /\ OneSided \/ gen["a"] = gen["b"]
   /\ res' = [res EXCEPT ![p] = @ \cup {l}] /\ lgen' = [lgen EXCEPT ![p][l] = gen[p]]
   /\ \E q \in QuietSays(p, win[p]) : LET w == win[p] IN
-     /\ kept' = IF w # 0 /\ ~(Beats(p, l, w) \/ q) THEN [kept EXCEPT ![p] = @ \cup {l}] ELSE kept
+     /\ kept' = IF Dedup = "cutBoth" /\ w # 0 /\ ~(Beats(p, l, w) \/ q) THEN [kept EXCEPT ![p] = @ \cup {l}] ELSE kept
      /\ IF w = 0
         THEN /\ win' = [win EXCEPT ![p] = l] /\ UNCHANGED <<drn, awaiting, queue, follows, follower>>
              /\ wire' = IF p = "a" THEN Mark(l, next) ELSE wire
