@@ -181,7 +181,7 @@ class LinkPaceRowsTest {
 
     /** A photo one way and a small message the other: the case that the first design cut. */
     @Test
-    fun bigBoth(): TestResult = row(network = 16 * KIB) { a, b ->
+    fun bigBothWays(): TestResult = row(network = 16 * KIB) { a, b ->
         b.sends(count = 1, bytes = KIB * KIB)
         advanceTimeBy(1.seconds)
         a.sends(count = 1, bytes = 100)
@@ -190,7 +190,7 @@ class LinkPaceRowsTest {
     }
 
     @Test
-    fun bigBothWays(): TestResult = row(network = 16 * KIB) { a, b ->
+    fun bigBoth(): TestResult = row(network = 16 * KIB) { a, b ->
         listOf(a, b).forEach { it.sends(count = 2, bytes = KIB * KIB) }
         advanceTimeBy(200.seconds)
         assertAll({ kept(a, b) }, { assertEquals(2, a.taken) }, { assertEquals(2, b.taken) })
