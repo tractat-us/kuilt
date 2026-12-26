@@ -15,7 +15,7 @@ The design is [`composite-order.md`](../../../architecture/composite-order.md).
 - **Anything may stay unread for ever.** That is a stalled ply, a slow handshake, or an answer that never comes.
 - **A call may be withdrawn from some of its links,** by a cancelled caller or a ply that refused it.
 - **Either device may restart** under the same id, on the same ply, while frames from before are still about.
-- **No data frame says which run it is for.** The model keeps that beside the frame, only to judge what was lost.
+- **A ply may take a `Hello` and lose it,** when nobody is listening at the far end yet.
 - **Traffic to somebody else** raises the number that a new count begins at, and the sender may forget a link that has gone.
 - **Overlapping calls** are calls in turn, because each takes its number and its place on every link under one
   lock. `noLock` takes that away.
@@ -42,12 +42,23 @@ The design is [`composite-order.md`](../../../architecture/composite-order.md).
 | `threeCalls` | 3 | 0, 2 | 1 | none | 16,911 |
 | `twoCancels` | 2 | 0, 2 | 2 | none | 7,847 |
 | `senderRestarts` | 2 | 0, 3 | 0 | sender | 163,274 |
-| `receiverRestarts` | 2 | 0, 3 | 0 | receiver | 147,091 |
-| `bothRestart` | 2 | 0, 3 | 0 | both | 942,508 |
+| `receiverRestarts` | 2 | 0, 3 | 0 | receiver | 132,381 |
+| `bothRestart` | 2 | 0, 3 | 0 | both | 854,683 |
 | `others` | 2 | 0, 2 | 0 | none, and 2 frames to others | 17,805 |
 | `asks` | 2 | 0, 3 | 0 | none, and 2 extra questions, from either end | 116,854 |
 | `forgets` | 2 | 1, 3 | 0 | none, 1 frame to others, 1 link forgotten | 1,487,505 |
-| `wide`, not in the matrix | 3 | 1, 3 | 2 | none | 4,074,653 |
+| `asksRedial` | 2 | 1, 3 | 0 | none, 1 extra question | 2,355,670 |
+| `asksCancel` | 2 | 0, 3 | 1 | none, 2 extra questions | 349,350 |
+| `asksARestart` | 2 | 0, 3 | 0 | sender, 1 extra question | 1,161,355 |
+| `asksBRestart` | 2 | 0, 3 | 0 | receiver, 1 extra question | 1,230,696 |
+| `othersARestart` | 2 | 0, 3 | 0 | sender, 1 frame to others | 652,546 |
+| `othersBRestart` | 2 | 0, 3 | 0 | receiver, 1 frame to others | 512,429 |
+| `restartsForgets` | 2 | 0, 3 | 0 | receiver, 1 frame to others, 1 link forgotten | 752,218 |
+| `lostHello` | 2 | 0, 2 | 0 | none, 1 `Hello` lost, 2 extra questions | 634,623 |
+| `wide` | 3 | 1, 3 | 2 | none | 4,074,653 |
+
+`run-tlc.sh --matrix` fails if a scope has no row for the design. `restartsForgets` was once in the script, unrun and with no
+row, and the design of that day failed in it: `noRunInData` below.
 
 Each variant takes out one rule, or lets a ply do worse. Each breaks something:
 
@@ -64,6 +75,8 @@ Each variant takes out one rule, or lets a ply do worse. Each breaks something:
 | `noFirst` | `NoWaitForTheSlow` | the count begins above 1, and the receiver waits on a link that has only said hello |
 | `alwaysFirst` | `NothingDropped` | the sender forgot that it had sent before, and says that it had not |
 | `askDrops` | `LinksComeUp` | a question from the far end takes the link out of use, and nothing brings it back |
+| `noRunInData` | `Once`, `InOrder` | the receiver restarted, and hears one call twice: once as its dead run's, once as its own |
+| `neverAsks` | `LinksComeUp` | the first `Hello` was lost, and nobody says another |
 | `firstForAnyone` | `NothingDropped` | a `Start` for the old run is read by the new one |
 | `noLock` | `NothingDropped` | two calls reach two links in opposite orders |
 | `onePly` | `NothingStuck` | today's `sendTo`: a frame on one ply only holds up what follows |
@@ -90,7 +103,7 @@ docs/superpowers/formal/composite-order/run-tlc.sh noEcho redial NothingDropped
 docs/superpowers/formal/composite-order/run-tlc.sh --matrix
 ```
 
-The matrix takes about two minutes with three runs at once (`JOBS=3`). Neither Gradle nor CI runs it. A
+The matrix takes about three minutes with four runs at once (`JOBS=4 LIMIT=2400`). Neither Gradle nor CI runs it. A
 `VIOLATED` run leaves its trace in the log under `OUT`.
 
 ## What it leaves out

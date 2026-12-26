@@ -60,13 +60,17 @@ Detaching the ply does not.
 | Frame | Sent | Fields |
 |---|---|---|
 | `Hello` | when a link appears, and in answer to a `Hello` | the seam's id; its run; its own name for this link; the other end's name for it, or 0 |
-| `Start` | when a link comes into use, and in place of a frame that will not come on it | the next number this link will carry; the number the count began with, or 0; the run that is for |
-| `Data` | | the number; the payload. 9 bytes of header |
+| `Start` | when a link comes into use, and in place of a frame that will not come on it | the next number this link will carry; the number the count began with, or 0; the run it is for |
+| `Data` | | the number; the run it is for; the payload. 17 bytes of header |
 
 Runs and names are 8 random bytes. Each end makes up its own name for a link, and a new one for each new link. An
 end uses the link, and lists the peer, once it hears its own name come back. So the peer is known to be
-listening, and no answer from an earlier life can pass for a new one. This is also why no data frame says which run it
-is for. It costs one round trip for each link.
+listening, and no answer from an earlier life can pass for a new one. It costs one round trip for each link.
+
+**`Start` and `Data` say which run they are for, and any other run ignores them.** Suppose Bob's phone answers on one path and
+restarts, and Ann reads that answer late. She now counts for his dead run on that path, and for his new run on the other.
+If she has also sent to Carol, the two counts differ. One call then reaches the new run under two numbers, and without the
+run it would be heard twice.
 
 Each rule was needed to keep the model clean:
 
@@ -75,8 +79,9 @@ Each rule was needed to keep the model clean:
   often misses a redial that the other sees.
 - A control frame that the ply refuses keeps its place at the head of the queue. The next send tries it again, and so does
   any change of the ply's `peers`. The payloads behind it are refused, and leave a mark.
-- Each send says `Hello` again on a link that has had no answer, unless one is already queued. So does a ply that becomes
-  `Woven`. This one is a question: it leaves the other end's name out, so that it is always answered.
+- A send says `Hello` again on a link that has had no answer. So does a ply that becomes `Woven`. This one is a question: it
+  leaves the other end's name out, so that it is always answered. The first send asks, then the 2nd, 4th, 8th and so on, and
+  from the 64th on every 64th, so that a far end that never answers costs little. One that comes up late says `Hello` itself.
 - A question does not take a link out of use. Its sender says nothing of what it has heard.
 
 **Links follow the ply's `peers` as the composite was given it,** one change after another, and not a fresh look. Suppose
@@ -89,9 +94,9 @@ ended would never be made again. A `Hello` from a peer without a link is ignored
 each with its own number. So a peer never sees a number that was not meant for it. A count begins just above the
 highest number the seam has used for anyone, so nothing is remembered about a peer that has gone.
 
-**`Start` says where a count began,** or the receiver would wait for a first number that never was. The sender says 0 if it has
-dropped a count since it opened, because the peer may be one that it sent to before. It says for which run it speaks,
-because a device that has just restarted can still read what was sent to its last life.
+**`Start` says where a count began,** or the receiver would wait for a first number that never was. The sender says 0 to
+a run whose count it has dropped, because it has sent to that run before. It remembers the last 1,024 of those, by id and run.
+Once it has forgotten one, it says 0 to everybody. That loses nothing, and a new peer's first frame may wait for its slowest link.
 
 **A withdrawn frame leaves a mark.** A `Start` for the next number takes the place of each withdrawn copy, and of each
 copy that a ply refuses. Without it, a receiver could wait for a number that the link has silently dropped. Marks that
@@ -124,6 +129,7 @@ until another `Hello` comes on the same ply from the same transport id, or the p
 - An id is at most 256 bytes. `weave` refuses a longer one, and a composite whose first ply has a longer one makes up its
   own. A number below 1, or one with no next number, is refused.
 - 16 frames are held for each run.
+- The runs of 1,024 dropped counts are remembered.
 
 ### What it still loses
 
@@ -135,14 +141,16 @@ until another `Hello` comes on the same ply from the same transport id, or the p
   to its own limit.
 - **What was queued on a link when it broke,** also if the sender never saw it break and sends it on the new one. The
   receiver may have stopped waiting in between.
-- **Whatever is missing when 16 later frames are held.** This does not take a fault. A phone has 30 frames on their way over
+- **Whatever is missing when 16 later frames are held.** This does not take a fault, and one missing frame is enough: if a link
+  is one frame behind and 16 more come quickly on the other, that frame is lost. Or a phone has 30 frames on their way over
   a slow radio, and Wi-Fi comes up. Wi-Fi starts at the 31st. After 16 more, the receiver skips the 30, and throws them away as the
   radio brings them. It was so before #4518 too.
 
 Two more cases wait, and lose nothing. What they lost holds later frames back until the next frame or `Hello` from that run:
 
 - a link that was replaced with neither end seeing it;
-- a peer that left a ply, came back and left again before the composite heard of any of it.
+- a peer that left a ply, came back and left again before the composite heard of any of it. If it has restarted since, there
+  is no next frame from that run, and what waits is not heard. What it sent in between counts as the last frames of a peer that leaves.
 
 ### Old and new builds
 
@@ -167,7 +175,16 @@ direct links, and under `RelayPolicy.NewestPerAuthor` it always throws. `Seam.re
 a `GossipSeam` over a composite works.
 
 **A peer that no ply lists yet hears nothing.** A ply that is still `Weaving` may have an open channel, but a composite
-does not send to a peer it cannot name. Wait for `Woven`.
+does not send to a peer it cannot name.
+
+**A composite is `Woven` once a broadcast reaches whoever is there.** That is when its first link comes into use, or when a
+ply is up and no ply lists anybody. So somebody who is alone does not wait, and a joiner may broadcast as soon as it is
+`Woven`. From then on it stays `Woven` when more peers come. Such a peer hears nothing until it has answered a hello, one
+round trip after its ply lists it. That is when it appears in `peers`, so a caller with something for every newcomer watches
+`peers`. Enforcer: tests, `CompositeWovenTest` and `CompositeWovenConcurrencyTest`.
+
+If a ply lists a peer that never answers, and nobody else does, the composite stays `Weaving`. An old build is one. So a
+caller that waits for `Woven` needs a deadline of its own, as `:kuilt-session` has for a joiner.
 
 ### What a slow ply costs
 
@@ -205,14 +222,16 @@ it. It is the first two rows that need the two kinds ordered together. **So the 
 
 ## Future
 
-- **Tie a link to an admitted member (#1874).** A hostile device that has heard a member's `Hello` can claim the same id
-  and run. It then hears what is sent to that member, and can disturb the member's count. This needs `:kuilt-session`.
+- **Tie a link to an admitted member (#1874).** Any device that a ply lists, and that has heard a member's `Hello`, can claim
+  the same id and run. It then hears what is sent to that member. **It can also silence the member:** it sends a frame with a
+  very high number under that run, and everybody who hears it takes the member's own frames for old ones, for as long as
+  that run lasts. The member is not told. This needs `:kuilt-session`.
 
 ## What was checked
 
 [A TLA+ model](../superpowers/formal/composite-order/README.md) tries every order of two or three sends over two plies, with
-links lost and redialled, frames withdrawn, either device restarted, and either end late to see any of it. The design
-holds in every scope, up to 4,074,653 states. Each rule above has a variant without it that fails.
+links lost and redialled, frames withdrawn, either device restarted, and either end late to see any of it. It has 19 scopes, up to
+4,074,653 states, and the design holds in each. Each rule above has a variant without it that fails in at least one.
 
 The model leaves out the limits and a hostile sender. `PlyLinkTableScheduleTest` drives the real tables through the same
 moves at random, and checks the same properties.
@@ -235,7 +254,8 @@ Settled 2026-12-25, on #4518. @keddie ruled the first four. The rest were decide
   - never waiting, by dropping a full queue's oldest copy that another ply has taken: if that ply then dies, the frame is lost.
 - **Losing a leaving peer's last frames is accepted,** in the case under *What it still loses*. Rejected: a rule in `Seam` that a
   peer leaves `peers` only after its frames have been read. Every fabric would have to keep it.
-- **No data frame names the receiver's run.** Rejected: 8 bytes a frame for it. The model holds without it.
+- **Each frame names the receiver's run,** for 8 bytes. Rejected: leaving it out of `Data`. The model held without it only because no
+  scope had both a restart and traffic to somebody else.
 - **A handshake on each link.** Rejected: a list of the plies in use, with a change counter. It lost frames when a link was
   redialled, and when a ply refused one list.
 - **No table of past numbers.** Rejected: the next number of the last 256 runs. A count that begins at the seam's highest

@@ -4,6 +4,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers // ALLOW-realDispatcher: real OS-thread stress of a device that restarts unseen while its peer sends.
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.channels.ClosedSendChannelException
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -88,12 +89,12 @@ class CompositeRestartConcurrencyTest {
      */
     private class Wire(name: String, scope: CoroutineScope) {
         val id = PlyId(name)
-        private val inboxes = List(2) { MutableStateFlow(Channel<Swatch>(Channel.UNLIMITED)) }
-        private val toHost = Channel<Swatch>(Channel.UNLIMITED)
+        private val inboxes = List(2) { MutableStateFlow(Channel<Swatch>(ROOM_ENOUGH)) }
+        private val toHost = Channel<Swatch>(ROOM_ENOUGH)
         private val carrying = scope.launch(Dispatchers.Default) {
             for (swatch in toHost) {
                 repeat(Random.nextInt(200)) { yield() }
-                inboxes[HOST].value.trySend(swatch)
+                inboxes[HOST].value.sendOrLose(swatch)
             }
         }
 
@@ -103,10 +104,18 @@ class CompositeRestartConcurrencyTest {
             override suspend fun weave(rendezvous: Rendezvous): Seam = End(side)
         }
 
+        /** Nobody is told that what was sent to a phone that has gone is lost. */
+        private suspend fun Channel<Swatch>.sendOrLose(swatch: Swatch) {
+            try {
+                send(swatch)
+            } catch (_: ClosedSendChannelException) {
+            }
+        }
+
         private fun radio(side: Int) = PeerId("${id.value}-$side")
 
         private inner class End(private val side: Int) : Seam {
-            private val inbox = Channel<Swatch>(Channel.UNLIMITED).also { inboxes[side].value = it }
+            private val inbox = Channel<Swatch>(ROOM_ENOUGH).also { inboxes[side].value = it }
             override val selfId = radio(side)
             override val peers: StateFlow<Set<PeerId>> = MutableStateFlow(setOf(radio(HOST), radio(PHONE)))
             override val state = MutableStateFlow<SeamState>(SeamState.Woven)
@@ -118,7 +127,7 @@ class CompositeRestartConcurrencyTest {
             override suspend fun sendTo(peer: PeerId, payload: ByteArray) {
                 check(state.value is SeamState.Woven) { "torn" }
                 val swatch = Swatch(payload, sender = selfId)
-                if (side == PHONE) toHost.trySend(swatch) else inboxes[PHONE].value.trySend(swatch)
+                if (side == PHONE) toHost.send(swatch) else inboxes[PHONE].value.sendOrLose(swatch)
             }
 
             override suspend fun close(reason: CloseReason) {
@@ -137,6 +146,7 @@ class CompositeRestartConcurrencyTest {
         const val PHONE = 1
         const val LIVES = 4
         const val ITERATIONS = 300
+        const val ROOM_ENOUGH = 1024
         val ROOM = PlyId("room")
     }
 }

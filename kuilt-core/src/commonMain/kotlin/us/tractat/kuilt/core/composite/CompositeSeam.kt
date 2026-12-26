@@ -19,11 +19,14 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onCompletion
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.withContext
 import us.tractat.kuilt.core.CloseReason
 import us.tractat.kuilt.core.DeliveryPolicy
@@ -231,6 +234,16 @@ internal class CompositeSeam(
     override val relaysBroadcasts: Boolean get() = false
     override val state: StateFlow<SeamState> = stateGate.state
 
+    /**
+     * Whether [state] may say [SeamState.Woven]. Once set it stays.
+     *
+     * `Woven` says that a broadcast is carried to the peers of now. A peer that a ply lists already is not one of this
+     * seam's [peers] until it has answered a hello, so for that round trip a broadcast would miss everybody there. This is
+     * set when the first link comes into use, or when a ply is up and no ply lists anybody ([awaitAlone]). A peer that
+     * comes later does not take it back: it is in [peers] one round trip after its ply lists it.
+     */
+    private val opened = MutableStateFlow(false)
+
     private val _plies = MutableStateFlow<Map<PlyId, SeamState>>(emptyMap())
     override val plies: StateFlow<Map<PlyId, SeamState>> = _plies.asStateFlow()
 
@@ -395,22 +408,29 @@ internal class CompositeSeam(
         }
 
         // Aggregate state is derived from the per-ply map: any ply Woven => Woven, else Weaving
-        // (empty or all-torn are both recoverable Weaving, #1367). A derived write via update():
+        // (empty or all-torn are both recoverable Weaving, #1367), and Weaving until [opened]. A derived write via update():
         // no-ops once close() has latched the terminal Torn, so a late rollup can never clobber it.
         //
         // NOT a [pumpIn], and for the same reason [capabilityWriter] above is unguarded: both ends are
-        // ours. `_plies` is this class's own [MutableStateFlow], which cannot fail its collectors, and
+        // ours. `_plies` and [opened] are this class's own [MutableStateFlow]s, which cannot fail their collectors, and
         // neither `rollup` nor `SeamStateGate.update` makes a foreign call. That is a constraint on this
         // body, not an oversight — adding a guard here would absorb OUR bugs, which is a different and
         // worse trade than absorbing a consumer's.
-        _plies
-            .onEach { stateGate.update(rollup(it.values.toList())) }
+        combine(_plies, opened) { plies, open -> if (open) rollup(plies.values) else SeamState.Weaving }
+            .onEach(stateGate::update)
             .launchIn(scope)
 
         // Seed the initial plies (already woven by CompositeLoom, which captured each one's Loom roles
         // from the same snapshot it wove the seam from — see [InitialPly]). attachPly's registered/declined
         // verdict is trivially "registered" here: `state` cannot be Torn before the constructor returns.
         initial.forEach { ply -> attachPly(ply.id, ply.seam, ply.roles) }
+
+        // After the initial plies are there, or it could find nobody because it has not looked at all of them.
+        scope.launch {
+            val alone = launch { awaitAlone() }
+            opened.first { it }
+            alone.cancel()
+        }
 
         // Reconcile on every desired-set change. The first emission equals the
         // initial set, so it produces no attach/detach.
@@ -958,11 +978,51 @@ internal class CompositeSeam(
     // torn — is recoverable [SeamState.Weaving], NEVER a derived terminal [SeamState.Torn] (#1367): a
     // later ply re-attach brings the aggregate back to Woven. `Torn` is reserved for the close
     // decision (`tear()`) and self-driven transport death, and is unconditionally terminal.
-    private fun rollup(states: List<SeamState>): SeamState =
+    private fun rollup(states: Collection<SeamState>): SeamState =
         when {
             states.any { it is SeamState.Woven } -> SeamState.Woven
             else -> SeamState.Weaving
         }
+
+    /**
+     * Set [opened] once a ply is up and no ply lists anybody.
+     *
+     * A ply that comes up may list its peers in the same moment, and its state pump can run before its peers pump. So this
+     * reads the rosters themselves, not what the pumps have delivered. A wait for a change could then miss one that is
+     * undone before it is delivered ([publishPeers]), so it waits for a roster to *be* empty, which cannot be missed.
+     */
+    private suspend fun awaitAlone() {
+        // Their rosters say nothing any more, so nobody is waited for there.
+        val broken = mutableSetOf<PlyHandle>()
+        while (true) {
+            _plies.first { rollup(it.values) is SeamState.Woven }
+            val occupied = lock.withLock { live.values.firstOrNull { it !in broken && it.seam.peers.value.listsOthers(it.seam) } } ?: break
+            val empty = CompletableDeferred<Boolean>()
+            val watching = occupied.scope.launch {
+                try {
+                    occupied.seam.peers.first { !it.listsOthers(occupied.seam) }
+                    empty.complete(true)
+                } catch (error: Error) {
+                    throw error
+                } catch (_: Throwable) {
+                    // The ply's own peers pump reports it.
+                    currentCoroutineContext().ensureActive()
+                    empty.complete(false)
+                }
+            }
+            try {
+                select {
+                    empty.onAwait { if (!it) broken += occupied }
+                    occupied.job.onJoin {}
+                }
+            } finally {
+                watching.cancel()
+            }
+        }
+        opened.value = true
+    }
+
+    private fun Set<PeerId>.listsOthers(ply: Seam): Boolean = any { it != ply.selfId }
 
     private suspend fun onPlyFrame(plyId: PlyId, swatch: Swatch) {
         when (val frame = PlyFrame.decode(swatch.toByteArray())) {
@@ -1116,6 +1176,8 @@ internal class CompositeSeam(
         // publish outside it.
         val reachable = lock.withLock { reachablePeersLocked() }
         _peers.value = reachable
+        // In this order, so that whoever is told of Woven finds the peer.
+        if (reachable.size > 1) opened.value = true
     }
 
     /**
@@ -1374,7 +1436,7 @@ internal class CompositeSeam(
      * queued for the other plies is dropped here. If the ply that has it then dies, the frame is lost.
      *
      * **Correct by construction, not by ordering.** This seam *derives* its aggregate [state] from a
-     * live collector — the `init` block's `_plies.onEach { stateGate.update(rollup(...)) }`. The
+     * live collector — the `init` block's `combine(_plies, opened)`. The
      * [SeamStateGate] makes teardown ordering irrelevant to state correctness: `tear()` latches `Torn`
      * atomically, and any rollup collector still in flight (or resumed after the cancel below)
      * publishes through `update()`, which is a **no-op once latched**. So the #1135 lost-terminal-Torn

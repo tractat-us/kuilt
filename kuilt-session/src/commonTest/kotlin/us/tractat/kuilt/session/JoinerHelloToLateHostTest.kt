@@ -3,8 +3,10 @@
 package us.tractat.kuilt.session
 
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -74,6 +76,24 @@ class JoinerHelloToLateHostTest {
         assertAll(
             { assertEquals(listOf(joiner.selfId), host.roster.value.map { it.id }) },
             { assertEquals(listOf(host.selfId), joiner.roster.value.map { it.id }) },
+        )
+    }
+
+    /** The host is of an older build: its path lists it, and it answers in a language of its own. */
+    @Test
+    fun `a joiner whose host never greets back fails at its deadline`() = runTest(timeout = TEST_WEDGE_BACKSTOP) {
+        val path = InMemoryLoom()
+        path.host(Pattern("old host"))
+        val seam = CompositeLoom(listOf(PlyId("a") to path), StandardTestDispatcher(testScheduler)).join(InMemoryTag("joiner"))
+        val room = room(seam, SessionRole.Joiner)
+        val failures = mutableListOf<MembershipEvent.AdmissionFailed>()
+        backgroundScope.launch { room.events.collect { if (it is MembershipEvent.AdmissionFailed) failures += it } }
+        advanceTimeBy(SeamRoomFactory.DEFAULT_ADMIT_TIMEOUT)
+        val before = failures.toList()
+        runCurrent()
+        assertAll(
+            { assertEquals(emptyList(), before) },
+            { assertEquals(listOf<AdmissionFailure>(AdmissionFailure.TimedOut), failures.map { it.reason }) },
         )
     }
 
