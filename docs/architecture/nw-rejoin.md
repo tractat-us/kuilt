@@ -5,7 +5,7 @@ dial it again at once. The woken phone still believes in its old connection. It 
 away, so it came back and dropped out again every few seconds, and messages were lost each time. This page
 gives the rule that lets it back in at the first try (#4372), and says why it was needed.
 
-> **Status: built, as protocol 22.** The phones have not been run again since. What was ruled is under
+> **Status: built, as protocol 22.** Two iPhones have [run it](#on-real-iphones-measured). What was ruled is under
 > [§ Settled](#settled--dont-reopen). How a seam sends, and what it does about a peer that stops reading, is in
 > [`nw-send.md`](nw-send.md).
 
@@ -112,6 +112,9 @@ the tests of a peer that starts again in `NwDeadLinkChoiceTest` are the evidence
   read a hello on it, and the first end has. Nobody has dropped anybody, so the ranks are equal and the dead
   link may win the nonce. The end without it is turned away once, drops its peer, and its next hello outranks
   the dead link. That is one round of about 2 s where there used to be no limit.
+- **And in one more, seen once on a phone (#4563).** A phone that is refused after a stall may have read our hello before
+  we closed the link. It then holds a link that we have given up, with the same count as our next one. If the nonce
+  favours the refused link, that costs one round.
 - **Not covered: a dead link that both ends hold.** If a link dies while both ends have it as their live one, and
   neither writes on it, neither drops the other and nobody dials. That was so before too. Only a write finds it.
 
@@ -164,6 +167,23 @@ opens. The model now withholds a count until its writer could know the reader. P
 Not checked in the model: three links with redials, two ends that both restart, a lying echo under C, a count at its top
 value, a lost opened event under A, a third peer as more than one step that raises a count, frames from the
 woken phone, and how long anything takes. The model's README has the list, and what it now assumes about timing.
+
+### On real iPhones, measured
+
+An iPhone XS (iOS 18.7) and an iPhone 17 Pro, with a Mac as the third peer, all on one Wi-Fi network, 2026-12-26.
+One phone broadcast 64 KiB ten times a second. The other's process was frozen for 16 s and then woken, 13 times.
+`spike/stalled-reader.sh` runs it again.
+
+| What the woken phone did about its dead link | Runs | Back in the sender's `peers` |
+|---|---|---|
+| Still held it when the new link came, and the nonce favoured the dead one | 4 | at once, and stayed |
+| Still held it, and the nonce favoured the new one | 4 | at once, and stayed |
+| Had found it dead by itself | 5 | at once. In four it stayed, and in one it left once more, for less than 0.1 s, and missed one broadcast (#4563) |
+
+The first row is the fault this page is about: before the count, each of those would have gone round again. "At once" is from
+when the sender's back-off for the stall ended, so the phone was back between 4 and 11 s after it woke. While the back-off
+ran, a phone that dialled first came and went in its own `peers`, as [`nw-send.md`](nw-send.md) says. The Mac missed no
+broadcast in any run. No phone restarted its app in these runs, so the echo has not been seen on a phone.
 
 ### What it was like before
 
