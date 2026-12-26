@@ -31,7 +31,8 @@ import kotlin.time.Instant
  * changes none of these frames but that byte, and `12` since a host signs every roster entry (#4123),
  * which these frames, one joiner and its host, carry none of, and `13` since an agent can show a
  * delegation beside its proof (#4261), which a device never does, and `14` since a host signs every
- * statement it makes about a member (#4425), and `15` since bonded paths greet and number their frames (#4518).
+ * statement it makes about a member (#4425), `15` since bonded paths greet and number their
+ * frames (#4518), and `16` since a `:kuilt-nw` hello says how many peers its sender has dropped (#4372).
  * Version 11 also challenges a current joiner
  * with a version-2 challenge, and has it answer with a version-2 proof: each frame's version byte is `02`, and each ends with the fields
  * version 2 adds, absent here, since this host and joiner act as devices and the joiner's Hello named no
@@ -73,7 +74,7 @@ class ActAsDeviceWireTest {
         val MAINS_FRAMES: List<String> = listOf(
             "joiner " +
                 "619f6568656c6c6fbf6b646973706c61794e616d6563426f626973657373696f6e496466706565722d32686465766963" +
-                "6549646870686f6e652d34316f70726f746f636f6c56657273696f6e15636b657978396469643a6b65793a7a446e6165" +
+                "6549646870686f6e652d34316f70726f746f636f6c56657273696f6e16636b657978396469643a6b65793a7a446e6165" +
                 "5478666e44345646594c4d634359695a413338784452316b4859336d457474376b6f6b3946525568433937586b6a6f69" +
                 "6e65724e6f6e636550................................ffff",
             "host>peer-2 " +
