@@ -120,7 +120,8 @@ internal class PacedConnection(
     private val room = Channel<PacedFrame.Piece>(Channel.UNLIMITED)
     private val writerWake = Channel<Unit>(Channel.CONFLATED)
     private val tickerWake = Channel<Unit>(Channel.CONFLATED)
-    private val reader: Job = scope.launch { read() }
+    // Not a `finally` in `read`: a link closed before its reader has run once has to end its room as well.
+    private val reader: Job = scope.launch { read() }.also { it.invokeOnCompletion { streamEnded() } }
     private var writer: Job? = null
 
     /** Send [mine] in the clear and return the far end's first frame. */
@@ -219,8 +220,6 @@ internal class PacedConnection(
             lock.withLock { failure = PacedLinkException("the link ended", cause) }
         } catch (cause: Throwable) {
             lock.withLock { failure = cause }
-        } finally {
-            streamEnded()
         }
     }
 
@@ -296,6 +295,8 @@ internal class PacedConnection(
             }
             if (!sendNextPiece(pace)) {
                 if (lock.withLock { closed }) return
+                // The timer that woke this may have been set for a report that has gone out since.
+                remindToReport(pace)
                 writerWake.receive()
             }
         }

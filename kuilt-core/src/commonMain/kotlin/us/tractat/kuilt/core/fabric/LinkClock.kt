@@ -14,7 +14,7 @@ import kotlin.time.TimeSource
  * so there the waits are what time is made of. A link that read the steady clock alone would wait 100 ms, find
  * that no time had passed, and wait again.
  *
- * Between two waits a reading under virtual time is a little behind. It is never ahead.
+ * Between two waits a reading under virtual time is a little behind. It is ahead only by the real time a test took.
  */
 internal class LinkClock(source: TimeSource = TimeSource.Monotonic) {
     private val origin = source.markNow()
