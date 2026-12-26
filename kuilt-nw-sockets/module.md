@@ -58,7 +58,7 @@ On Android the system's own `NsdManager` does this. On a desktop it is JmDNS, an
 - **Every network counts as one.** A laptop can be on Wi-Fi and a cable at once, and have container networks
   besides. A peer seen on two is one peer, with the addresses of both. It is lost when the last one loses it.
 - **Changing networks is noticed within seconds.** A computer is advertised and listed again in about 20
-  seconds. A session it was in comes back by itself, but [can take longer](https://github.com/tractat-us/kuilt/issues/4372).
+  seconds. A session it was in comes back by itself.
 - **A taken name is altered.** If somebody on the network already has this peer's name, it is published as
   `name (2)`. That is logged and does no harm: peers know each other by an id beside the name.
 - **What strangers see** is the service type, the peer's id, its addresses and its port. The room key is never

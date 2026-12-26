@@ -103,6 +103,14 @@ before the message has left. Two things follow.
   connection. If the message must arrive, have the other side answer it. `Room.leave`
   flushes its own goodbye.
 
+## When a phone sleeps and wakes
+
+A phone that was locked or out of range comes back by itself. The others drop it while it is away and go on dialling
+it, and it joins them again on the first connection that works, even if it had not noticed that the old one was dead.
+What was sent while it was away is not sent again, so have your app catch it up: [CRDTs](crdt-overview.md) do that for you.
+
+Update every device in a room together. Two versions of kuilt whose protocols differ do not connect.
+
 ## What your app has to declare
 
 iOS and macOS gate local-network and Bonjour access behind two `Info.plist`

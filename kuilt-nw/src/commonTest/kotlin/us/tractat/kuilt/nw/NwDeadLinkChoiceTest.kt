@@ -2,6 +2,7 @@
 
 package us.tractat.kuilt.nw
 
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
@@ -162,6 +163,33 @@ class NwDeadLinkChoiceTest {
         assertSettled(a, c)
     }
 
+    /**
+     * a's last frame on the old link is still on its way when a gives that link up and goes on over a new one. c moves,
+     * and holds what is new for the old link's tail. When it kept the dead link, the newer frame came first.
+     */
+    @Test
+    fun theOrderHoldsWhenOnlyTheSenderHasNoticed() = runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+        val radio = FakeNwRadio()
+        val a = device(radio, "a", Nonces(10, 60, 70))
+        val c = device(radio, "c", Nonces(10, 60, 70))
+        val old = link(radio, a, c)
+        onlyOneEndLoses(radio, old, awake = a, asleep = c)
+        val onTheOldLink = old.accepterConnectionId
+        val goodbye = CompletableDeferred<Unit>()
+        c.api.beforeSend = { on, _ -> if (on == onTheOldLink) goodbye.await() } // or the fake tells c at once that it is dead
+        link(radio, a, c)
+        a.say(c, "new")
+        pump()
+        val early = c.saw.toList()
+        c.api.emitBytesReceived(NwBytesReceived(onTheOldLink, encodeFrame(NwWire.encodeData("old".encodeToByteArray()))))
+        pump()
+        goodbye.complete(Unit)
+        pump()
+
+        assertAll({ assertEquals(emptyList(), early) }, { assertEquals(listOf("old", "new"), c.saw) })
+        assertSettled(a, c)
+    }
+
     /** The same with nonces drawn at random, as they are in use. */
     @Test
     fun aPhoneThatWakesMovesAtOnceWhateverTheNonces() = runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
@@ -302,10 +330,17 @@ class NwDeadLinkChoiceTest {
 
     /**
      * Both start again, and c's new run reads the hello of a's earlier one only once it is settled with a's new one. That
-     * hello has the higher count, so c moves to the dead link. a hears its old count and is let in again.
+     * hello has the higher count, so c moves to the dead link, and a loses its first link. Behind it comes the echo of c's
+     * own old count, so c's next hello is past the dead link too.
      */
     @Test
-    fun aHelloOfAnEarlierRunThatIsReadLateDoesNotKeepTheTwoApart() = runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+    fun aHelloOfAnEarlierRunThatIsReadLateCostsOneRound() = aHelloIsReadLate(withItsEcho = true, rounds = 1)
+
+    /** The same, where the link died with the echo still to come. a's next link is turned away, and there it hears its own old count. */
+    @Test
+    fun aLateHelloWithNoEchoBehindItCostsTwoRounds() = aHelloIsReadLate(withItsEcho = false, rounds = 2)
+
+    private fun aHelloIsReadLate(withItsEcho: Boolean, rounds: Int) = runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
         val radio = FakeNwRadio()
         val a = device(radio, "a", past())
         val c = device(radio, "c", past())
@@ -319,12 +354,17 @@ class NwDeadLinkChoiceTest {
         val a2 = device(radio, "a2", afterwards(), peer = "a")
         link(radio, a2, c2)
         assertTrue(!apart(a2, c2), "rig: settled")
-        radio.releaseSends(late.dialerConnectionId)
+        if (withItsEcho) {
+            radio.releaseSends(late.dialerConnectionId)
+        } else {
+            val hello = radio.inFlightOn(late.dialerConnectionId).first()
+            assertEquals(listOf(NwFrameType.Hello, hello.sizeBytes), listOf(hello.type, hello.bytes.size), "rig: the whole hello")
+            c2.api.emitBytesReceived(NwBytesReceived(late.accepterConnectionId, hello.bytes))
+        }
         pump()
         radio.severLinksSilently(a.name)
 
-        val rounds = roundsToSettle(radio, a2, c2)
-        assertTrue(rounds <= 2, "links that did not last: $rounds")
+        assertEquals(rounds, roundsToSettle(radio, a2, c2), "links that did not last")
         assertSettled(a2, c2)
     }
 

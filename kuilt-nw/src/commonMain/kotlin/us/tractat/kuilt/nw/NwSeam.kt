@@ -1536,9 +1536,13 @@ internal class NwSeam(
             }
             // The next hello says the higher count. The link this came on keeps the rank its two hellos gave it: the far
             // end ranks it by those too, and correcting one end alone would have the two choose differently.
-            is FrameOutcome.Echo -> log.info {
-                "nw.seam.count.echo connId=${connId.value} self=${selfId.value} peer=${outcome.peer?.value} said=${outcome.said} " +
-                    "now=${outcome.now} → ${if (outcome.forgotten) "this seam had forgotten its count, and is past it now" else "nothing to learn"} (#4372)"
+            is FrameOutcome.Echo -> if (outcome.forgotten) {
+                log.info {
+                    "nw.seam.count.forgotten connId=${connId.value} self=${selfId.value} peer=${outcome.peer?.value} said=${outcome.said} " +
+                        "now=${outcome.now} → this seam has started again since it last said its count (#4372)"
+                }
+            } else {
+                log.debug { "nw.seam.count.known connId=${connId.value} self=${selfId.value} peer=${outcome.peer?.value} said=${outcome.said} now=${outcome.now}" }
             }
             // A frame whose TYPE contradicts the connection's state. Both arms log a LITERAL tag for the
             // same reason the decode-failure arms above do.
