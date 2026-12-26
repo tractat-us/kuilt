@@ -16,7 +16,8 @@ kotlin {
         }
     }
     // macosArm64 gives a fast on-Mac loopback compile/run without a device.
-    macosArm64()
+    // The executable is the third peer of the stalled-reader run (#4368).
+    macosArm64 { binaries.executable { entryPoint = "spike.nw.main" } }
 
     sourceSets {
         // iosArm64 + iosSimulatorArm64 + macosArm64 → the default hierarchy
