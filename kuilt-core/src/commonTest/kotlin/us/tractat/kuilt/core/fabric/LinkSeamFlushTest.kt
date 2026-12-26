@@ -22,6 +22,7 @@ import us.tractat.kuilt.core.FlushOutcome
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.SeamState
+import us.tractat.kuilt.core.runCatchingCancellable
 import us.tractat.kuilt.test.assertAll
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -126,16 +127,16 @@ class LinkSeamFlushTest {
      * A marker parked behind a full outbox still ends when the link tears.
      *
      * `Channel.close` wakes no suspended sender, so a marker waiting for room stays parked on a torn
-     * seam, and the writer that would have made room has gone. The sends parked ahead of it stay parked
-     * too; what must not happen is the flush joining them. Unbounded on purpose: a flush that waits on
-     * the parked marker alone trips the suite's backstop rather than timing out into a pass.
+     * seam, and the writer that would have made room has gone. The sends parked ahead of it are let go in
+     * the same way ([LinkSeamParkedSendTest]). Unbounded on purpose: a flush that waits on the parked marker
+     * alone trips the suite's backstop rather than timing out into a pass.
      */
     @Test
     fun aFlushParkedBehindAFullOutboxEndsWhenTheLinkTears() = runTest {
         val release = CompletableDeferred<Unit>()
         val seam = seamOver(FlushTestConnection(sendWith = { release.await(); error("the link died") }))
         val overfill = DeliveryPolicy.DEFAULT_CAPACITY + 43
-        val parkedSends = List(overfill) { launch { seam.broadcast(byteArrayOf(it.toByte())) } }
+        val parkedSends = List(overfill) { launch { runCatchingCancellable { seam.broadcast(byteArrayOf(it.toByte())) } } }
         testScheduler.advanceUntilIdle()
         assertTrue(parkedSends.any { it.isActive }, "rig: the outbox is full, so some sends are parked")
 
@@ -148,7 +149,6 @@ class LinkSeamFlushTest {
 
         assertAll(
             { assertIs<SeamState.Torn>(seam.state.value, "rig: the failed write tore the seam") },
-            { assertTrue(parkedSends.any { it.isActive }, "rig: the sends ahead of the marker stay parked") },
             { assertTrue(flush.isCompleted, "the tear must end the flush; it is still parked with them") },
         )
         assertIs<FlushOutcome.Failed>(flush.await(), "a torn link cannot say Drained")

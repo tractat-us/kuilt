@@ -1,10 +1,12 @@
 package us.tractat.kuilt.core
 
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.ClosedSendChannelException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.selects.select
 
 /**
  * The one sanctioned per-receiver inbound buffer for in-process delivery.
@@ -30,8 +32,9 @@ import kotlinx.coroutines.flow.receiveAsFlow
  *  - `DROP_OLDEST` / `DROP_LATEST` never suspend — the channel discards per the policy.
  *  - `FAIL` throws [FrameOverflow] when the buffer is genuinely full.
  *
- * A receiver that closes concurrently (left the mesh) is treated as a drop, not an error — matching
- * best-effort fabric delivery: the frame is simply discarded rather than surfaced to the broadcaster.
+ * A receiver that closes (left the mesh) is treated as a drop, not an error, matching best-effort fabric
+ * delivery. That goes for a [deliver] that is already waiting for room when [close] comes, too: it returns, and
+ * its frame is discarded. What was in the buffer can still be read.
  */
 public class Spool<T>(private val policy: DeliveryPolicy) {
     private val channel: Channel<T> =
@@ -40,6 +43,9 @@ public class Spool<T>(private val policy: DeliveryPolicy) {
         } else {
             Channel(capacity = policy.capacity, onBufferOverflow = policy.overflow.toBufferOverflow())
         }
+
+    // `Channel.close` wakes no sender that waits for room, and nobody may ever read to make some (#3101).
+    private val closed = Job()
 
     /** The single-collection FIFO stream of delivered frames. Collect once per `Spool`. */
     public val incoming: Flow<T> = channel.receiveAsFlow()
@@ -55,20 +61,26 @@ public class Spool<T>(private val policy: DeliveryPolicy) {
                     throw FrameOverflow("delivery buffer full (capacity=${policy.capacity})")
                 }
             }
-            // SUSPEND suspends; DROP_* never suspend (the channel handles overflow). A receiver
-            // that closes concurrently races the send — it is gone, so the frame is dropped (as
-            // the pre-bounded `trySend` did) rather than surfaced to the broadcasting caller.
-            else -> try {
-                channel.send(frame)
-            } catch (e: ClosedSendChannelException) {
-                // receiver closed concurrently — drop
-            }
+            // DROP_* never suspend (the channel handles overflow). SUSPEND does once the buffer is full.
+            else -> if (channel.trySend(frame).run { isFailure && !isClosed }) deliverOnceThereIsRoom(frame)
         }
     }
 
-    /** Close the spool; [incoming] completes. */
+    private suspend fun deliverOnceThereIsRoom(frame: T) {
+        try {
+            select {
+                closed.onJoin { }
+                channel.onSend(frame) { }
+            }
+        } catch (_: ClosedSendChannelException) {
+            // The receiver closed as this began: a drop as well.
+        }
+    }
+
+    /** Close the spool. [incoming] completes after what the buffer holds, and whoever waits in [deliver] is let go. */
     public fun close() {
         channel.close()
+        closed.complete()
     }
 }
 
