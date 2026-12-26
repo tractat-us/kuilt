@@ -182,7 +182,24 @@ stops reading its socket. The evidence and the probes are in the comments on #43
 | A caller that sets a time limit | 300 broadcasts of 64 KiB, each with a 20 ms limit, left 300 more coroutines in A's binding and 18 to 20 MiB more heap. Every cancelled frame was still delivered to C once C read again. B never received the 300 cancelled frames when C came first. |
 | `RealNwApi` toward a stalled reader | 512 MiB sent in 180 ms, with no error and no close. Process memory grew by 493 MiB, and all 512 MiB arrived once the reader resumed. Nothing limits it. |
 | `nw_connection_send` whose completion is awaited | Stops after 832 KiB, the same depth as a socket write. The completion comes as soon as the reader resumes. |
-| Suspended iPhone (not run) | Apple's TN2277 says that a suspended app's socket stays open until the system "may choose to reclaim" it, and gives no time. Until then, to its peers it is the stalled reader above. |
+| Suspended iPhone | Measured since, below. |
+
+### On real iPhones, measured (#4368)
+
+An iPhone XS (iOS 18.7) and an iPhone 17 Pro, with a Mac as the third peer, all on one Wi-Fi network, 2026-12-25.
+One phone broadcast 64 KiB ten times a second, the other was stopped part-way, and the Mac went on reading. The
+phones swapped places between runs. `spike/stalled-reader.sh` runs it again.
+
+| How the phone was stopped | What happened |
+|---|---|
+| Another app opened in front of it (3 runs) | iOS resets its links when it suspends it, so it leaves `peers` within two seconds. It never becomes a stalled reader, and no broadcast took longer than 11 ms. |
+| Its process frozen, its sockets left open (6 runs) | In four, the seam let it go after 10 s. One broadcast waited 3.4 s, because the phone's queue had filled, and the Mac heard nothing for at most 4.1 s. In two, iOS reset the link first. |
+
+The Mac missed no frame in any run. A phone that woke was back in the sender's `peers` within 5 s. In three of the six frozen runs it
+then left and came back every 2 to 4 s for a while, losing frames each time: it still held its old link as live, and the
+duplicate-link rule kept that one (#4372).
+
+No run was made over AWDL, or with a phone carried out of range.
 
 ## Future
 

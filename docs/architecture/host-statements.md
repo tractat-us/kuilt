@@ -182,9 +182,10 @@ So a room that fills to N costs the host 4N signatures, as before, and nothing i
 adds 12 bytes per member to one frame. A joiner checks N − 1 entries, as before, and at most as many notices.
 
 **No batching.** The worst case is the host's own link dropping: up to N pauses, N unpauses and the 3N
-signatures of N restores, 5N where it was 3N. **Signing time on phones is unmeasured**
-([Open](#open)). If it hurts, the fix is a notice that names several members, which is a new version of one
-layout.
+signatures of N restores, 5N where it was 3N. An iPhone XS signs all of it, one after another, in about
+**50 ms for a room of 8 and 103 ms for a room of 32** (medians of 10 storms, a debug build, iOS 18.7). A single pause after an
+idle moment takes about 4 ms. The pauses fall inside the outage, so the last of 32 people coming back waits about
+94 ms for the rest. That is too short to notice, so a notice that names several members is not worth its wire change (#4530).
 
 A notice takes its number and its place on every lane under the room's lock, and is signed outside it, as
 a roster copy is (`enqueueFanOut`, `rosterSignBudget`). The signing starts when the lock is let go
@@ -202,7 +203,7 @@ would bring back a ghost or strip `actingFor` (`READS_OLD_ENTRY` in the model).
 
 ## Future
 
-Nothing is planned. The batched notice under [Cost](#cost) waits for a measurement.
+Nothing is planned.
 
 ## Settled — don't reopen
 
@@ -226,8 +227,6 @@ Nothing is planned. The batched notice under [Cost](#cost) waits for a measureme
 
 ## Open
 
-- **How long a phone takes to sign a pause storm,** 5N signatures. Slice 3 was to measure it on an iPhone XS,
-  and none was at hand. If it hurts, the fix is the batched notice under [Cost](#cost).
 - **Slice 3's calls below are the coordinator's, not Iain's,** and any of them can be reopened:
   - An entry under the member's own peer id is refused.
   - Once the held limit is passed, the answer to that `Hello` is refused too.

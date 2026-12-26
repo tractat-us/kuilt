@@ -30,10 +30,11 @@ The design is [`composite-order.md`](../../../architecture/composite-order.md).
 | `LinksComeUp` | a live link ends up in use |
 | `LiveRunAddressed` | a send reaches the run that is alive, if there is a usable link to it |
 | `Safe` | all seven |
+| `SafeButForLoss` | `Safe` without `NothingDropped` and `NothingStuck` |
 
 ## Results (2026-12-26, TLC 2.19 from tla2tools v1.7.4)
 
-`design` holds in every scope. `expected.txt` has every verdict.
+`design` holds in every scope of the first table, and fails in two others below it. `expected.txt` has every verdict.
 
 | Scope | Calls | Links lost, links made | Withdrawn | Restarts | States |
 |---|---|---|---|---|---|
@@ -55,7 +56,18 @@ The design is [`composite-order.md`](../../../architecture/composite-order.md).
 | `othersBRestart` | 2 | 0, 3 | 0 | receiver, 1 frame to others | 512,429 |
 | `restartsForgets` | 2 | 0, 3 | 0 | receiver, 1 frame to others, 1 link forgotten | 752,218 |
 | `lostHello` | 2 | 0, 2 | 0 | none, 1 `Hello` lost, 2 extra questions | 634,623 |
+| `lossBRestart` | 2 | 1, 3 | 0 | receiver | 3,169,210 |
 | `wide` | 3 | 1, 3 | 2 | none | 4,074,653 |
+
+**Two links lost in one run, or one and a restart of the sender, are too many (#4545).** `NothingDropped` and `NothingStuck` fail:
+
+| Scope | Calls | Links lost, links made | Withdrawn | Restarts | `SafeButForLoss` holds over |
+|---|---|---|---|---|---|
+| `twoLosses` | 2 | 2, 3 | 0 | none | 4,619,472 states |
+| `lossARestart` | 2 | 1, 3 | 0 | sender | 3,241,505 states |
+
+The peer leaves a ply, comes back and leaves again, or restarts, before the composite hears of it. What it sent in between
+is lost, and later frames may wait. `composite-order.md` admits both under *What it still loses*.
 
 `run-tlc.sh --matrix` fails if a scope has no row for the design. `restartsForgets` was once in the script, unrun and with no
 row, and the design of that day failed in it: `noRunInData` below.
@@ -108,7 +120,7 @@ The matrix takes about three minutes with four runs at once (`JOBS=4 LIMIT=2400`
 
 ## What it leaves out
 
-- **Two lost links in one run.** No scope has them. `NothingDropped` and `NothingStuck` fail there, and the other checks hold (#4545).
+- **More than two lost links in one run,** and two with a restart.
 - **A ply that delivers an old link's frames late, with a restart.** `Once`, `InOrder` and `NothingStuck` fail there (#4544).
 - **The limit of 16 held frames,** and the limits on links and lengths.
 - **A hostile peer.**
