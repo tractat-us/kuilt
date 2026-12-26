@@ -29,14 +29,14 @@ fi
 
 [ $# -eq 3 ] || { echo "usage: run-tlc.sh <rule> <scope> <property> | --matrix" >&2; exit 2; }
 case $1 in
-    today|report|inline|standstill|window|windowWaits) rule=$1 slices=TRUE ;;
+    today|report|inline|standstill|window|windowWaits|windowCredit|windowAnyData) rule=$1 slices=TRUE ;;
     # The rule, with its clock read off the wall.
     reportWall) rule=report slices=FALSE ;;
     standstillWall) rule=standstill slices=FALSE ;;
     windowWall) rule=window slices=FALSE ;;
     *) echo "rule: $1" >&2; exit 2 ;;
 esac
-step=3 a=6 b=0 far='{}' sleep=FALSE
+step=3 a=6 b=0 far='{}' sleep=FALSE net=0 window=2 cap=3 bound=5
 case $2 in
     oneWay) ;;                                # a sends, b only reads
     fineSteps) step=1 ;;                      # the same, and room is reported one frame at a time
@@ -45,6 +45,13 @@ case $2 in
     deaf) a=6 b=6 far='{"deaf"}' ;;           # b's app goes on sending and takes nothing more
     liar) far='{"liar"}' ;;                   # b reads nothing and reports that it has
     sleeps) a=4 b=4 sleep=TRUE ;;             # a is suspended for longer than the bound, and wakes
+    # A network that carries one frame a tick, with readers as before, a bound of 8 ticks and a window of 4.
+    # A bare round trip is 1 tick out, 2 for the reader and 1 back. b floods a, and a sends a little.
+    slowNet) a=2 b=6 net=1 bound=8 cap=6 step=1 window=4 ;;
+    slowNetSmall) a=2 b=6 net=1 bound=8 cap=6 step=1 window=1 ;;   # the same, with a window of one frame
+    slowBothWays) a=4 b=4 net=1 bound=8 cap=6 step=1 window=4 ;;
+    slowStops) a=2 b=5 net=1 bound=8 cap=6 step=1 window=4 far='{"stopped"}' ;;
+    slowDeaf) a=3 b=6 net=1 bound=8 cap=6 step=1 window=4 far='{"deaf"}' ;;
     *) echo "scope: $2" >&2; exit 2 ;;
 esac
 # TLC looks for a config beside its spec, and unpacks its modules into java.io.tmpdir. Runs are
@@ -56,11 +63,12 @@ cat > "$dir/ReadReport.cfg" <<CFG
 SPECIFICATION Spec
 CONSTANTS
     Rule = "$rule"
-    Cap = 3
+    Cap = $cap
     Step = $step
     Period = 2
-    Bound = 5
-    Window = 2
+    Bound = $bound
+    Window = $window
+    Net = $net
     SendsA = $a
     SendsB = $b
     FarModes = $far

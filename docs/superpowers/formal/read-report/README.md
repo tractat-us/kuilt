@@ -2,7 +2,7 @@
 
 A sender lets a link go when the far end seems to have stopped reading. Today it judges that by its own
 buffer, and cuts a peer that reads slowly but steadily (#4546). This TLA+ model shows that fault, and
-then tries four ways of having the far end report what it has read.
+then tries six ways of having the far end report what it has read, on a fast network and a slow one.
 
 The proposal is [`link-stall.md`](../../../architecture/link-stall.md).
 
@@ -17,6 +17,9 @@ The proposal is [`link-stall.md`](../../../architecture/link-stall.md).
 - **A stall clock that reaches 5 ticks cuts the link,** once everything due at that instant has happened.
 - **The far end may change at any moment.** It may freeze (`stops`), go on sending while its app takes
   nothing more (`deaf`), or read nothing and report that it has (`liar`).
+- **The network may be slow.** In the `slow` scopes it carries one frame a tick each way, reports included,
+  the bound is 8 ticks and the window is 4. A bare round trip is then 4 ticks: one out, two for the reader,
+  one back. Elsewhere a frame crosses at once.
 - **The near end may be suspended for longer than the bound, and wake** (`sleeps`).
 
 | Rule | The clock runs while | And |
@@ -27,8 +30,10 @@ The proposal is [`link-stall.md`](../../../architecture/link-stall.md).
 | `standstill` | anything is unreported, and this end's own reader has nothing to read | |
 | `window` | anything is unreported | a sender keeps at most 2 frames unreported, and the far seam has room for 2 |
 | `windowWaits` | a sender waits | the same window |
+| `windowCredit` | anything is unreported | the same window, and a data frame that arrives starts the clock again, a window's worth at most between reports |
+| `windowAnyData` | anything is unreported | the same, with no such limit |
 
-`window` is the proposal. A rule with `Wall` on its name reads its clock off the wall, so a suspension
+`windowCredit` is the proposal. A rule with `Wall` on its name reads its clock off the wall, so a suspension
 counts in full.
 
 | Property | Says | Kind |
@@ -36,6 +41,7 @@ counts in full.
 | `SlowIsKept` | a peer whose end keeps reading is never let go | safety |
 | `HeldForBound` | an end that no longer reads holds a sender up for a bound and a read, 7 ticks, and no longer | safety, on a counted clock |
 | `HeldForBacklog` | the same, plus the time the sender's own app takes to read what the far end had sent it: 13 ticks | safety, on a counted clock |
+| `HeldForWindow` | one bound for each frame of a window, and one more: 17 ticks, and 42 in the slow scopes | safety, on a counted clock |
 | `HeldForBuffers` | one bound for each frame the queue and the window hold: 35 ticks | safety, on a counted clock |
 | `NoticedInBound` | a frozen end with something unreported is let go within 7 ticks, whether or not anybody waits | safety, on a counted clock |
 | `ReaderIsFree` | with a window, no frame waits on the link for want of room | safety |
@@ -49,16 +55,18 @@ So what bounds the sender's wait bounds theirs.
 
 ## Results (2026-12-26, TLC 2.19 from tla2tools v1.7.4)
 
-`expected.txt` has every verdict, 39 rows. All ran to the end.
+`expected.txt` has every verdict, 57 rows. All ran to the end.
 
-| Rule | A slow reader, one way | Both ends flood | The far end freezes | Its app goes deaf | It lies |
-|---|---|---|---|---|---|
-| `today` | **cut** (kept with `fineSteps`) | – | held for a bound | – | – |
-| `report` | kept | **each cuts the other** | held for the backlog | – | – |
-| `inline` | – | **each cuts the other** | – | – | – |
-| `standstill` | kept | kept | held for the backlog | **held past the backlog** | held for the buffers |
-| `window` | kept | kept | held for a bound | held for a bound | held for the buffers |
-| `windowWaits` | – | kept | held for a bound, **never noticed if nobody waits** | held for a bound | – |
+| Rule | A slow reader, one way | Both ends flood | A slow network | The far end freezes | Its app goes deaf | It lies |
+|---|---|---|---|---|---|---|
+| `today` | **cut** (kept with `fineSteps`) | – | – | held for a bound | – | – |
+| `report` | kept | **each cuts the other** | – | held for the backlog | – | – |
+| `inline` | – | **each cuts the other** | – | – | – | – |
+| `standstill` | kept | kept | – | held for the backlog | **held past the backlog** | held for the buffers |
+| `window` | kept | kept | **cut**; kept with a window of 1 | held for a bound | held for a bound | held for the buffers |
+| `windowWaits` | – | kept | – | held for a bound, **never noticed if nobody waits** | held for a bound | – |
+| `windowCredit` | kept | kept | kept | held for a bound | held for a window of bounds | held for the buffers |
+| `windowAnyData` | – | – | – | – | **held past a window of bounds** | – |
 
 What each failure is:
 
@@ -72,6 +80,13 @@ What each failure is:
 - **`inline bothWays`.** Each reader waits to write its report on a link that the other is not reading.
 - **`standstill deaf`.** The far app sends faster than this end reads, and takes nothing. This end's reader
   is never idle, so its clock never runs.
+- **`window slowNet`.** One end has a window of its own data on the way. It takes a frame, and its report
+  goes out behind that data. The other end's clock runs out first. A flood both ways is kept
+  (`window slowBothWays`): there the reports are spread through the stream. So the first frame after a
+  quiet spell is the bad case. A window of one frame is kept too (`slowNetSmall`).
+- **`windowCredit deaf` against `HeldForBound`.** The far app sends and takes nothing. Each of its frames
+  buys one more bound, up to a window of them. `HeldForWindow` holds, also on the slow network.
+- **`windowAnyData deaf`.** With no limit, it buys a bound for as long as it sends.
 - **`window liar` against `HeldForBound`.** Each false report buys one more bound, until every frame that was
   sent has been reported. `HeldForBuffers` holds: it cannot go further.
 - **`windowWaits stops` against `NoticedInBound`.** One frame is unreported, nobody sends another, and no
@@ -79,7 +94,7 @@ What each failure is:
 - **`standstillWall`, `windowWall`.** A device wakes, its clock shows more than the bound, and it cuts a
   peer that was reading all along.
 
-The largest run is `standstill deaf`, 16,612,700 states. The proposal's largest is `window sleeps`, 859,032.
+The largest run is `windowCredit slowDeaf`, 37,168,262 states.
 `holds` means none within the scope, not a proof.
 
 ## Running it
@@ -94,13 +109,15 @@ docs/superpowers/formal/read-report/run-tlc.sh today oneWay SlowIsKept
 docs/superpowers/formal/read-report/run-tlc.sh --matrix
 ```
 
-The matrix takes about 25 minutes with two runs at once and two threads each. Neither Gradle nor CI runs
+The matrix takes about 30 minutes with two runs at once and two threads each. Neither Gradle nor CI runs
 it. A `VIOLATED` run leaves its trace in the log under `OUT`.
 
 ## What it leaves out
 
-- **Sizes.** A frame has none, so the allowance for a large frame, and a window counted in bytes, are not
-  here. Nor is a link too slow to carry one frame in a bound.
+- **Sizes.** A frame has none, so the allowance for a large frame, a window counted in bytes, and the
+  64 KiB that restart a clock are not here. One arriving frame stands for those 64 KiB. Nor is a link too
+  slow to carry one frame in a bound.
+- **A network whose pace changes.** It is fast or slow for a whole run.
 - **The inbox.** A frame counts as read when the app takes it. The proposal counts it when the seam passes
   it to the inbox, which is earlier. So the model is the stricter of the two.
 - **The pause before a report.** A report is written as soon as one is owed. The 100 ms, and the quarter
@@ -110,11 +127,11 @@ it. A `VIOLATED` run leaves its trace in the log under `OUT`.
 - **A path that is out,** and `:kuilt-nw`'s clock that stands still for it.
 - **A far end that sends more than the window allows.** Its reader would wait, as every reader does today.
 - **Liveness in the proper sense.** See above.
-- **Scopes larger than these:** a queue of 3, a window of 2, at most 6 frames each way, one change of the
+- **Scopes larger than these:** a queue of 3 and a window of 2, or 6 and 4 on the slow network, at most 6 frames each way, one change of the
   far end and one suspension.
 
 ## From model to code
 
 None of this is built, so no test pins a trace yet. Each failure above is a test to write with the code:
-the two `today` rows are the conformance test in `link-stall.md`, and `inline`, `report bothWays` and the
-two `Wall` rows are mutants that the new type must turn red.
+the two `today` rows are the conformance test in `link-stall.md`, and `inline`, `report bothWays`,
+`window slowNet`, `windowAnyData deaf` and the two `Wall` rows are mutants that the new type must turn red.
