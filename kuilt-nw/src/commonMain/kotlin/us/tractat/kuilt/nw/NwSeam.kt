@@ -146,17 +146,25 @@ private val seamMonotonicMillis: () -> Long = kotlin.time.TimeSource.Monotonic.m
  *
  * The design, its limits and what was rejected are in `docs/architecture/nw-send.md`.
  *
- * ## Duplicate-dial dedup (canonical-nonce rule, direction-free)
+ * ## Duplicate links: the one with the greater rank is kept (direction-free)
  * A full mesh double-dials each pair, producing two connections to the same peer. Each [ConnState]
  * mints a random [nonce][ConnState.nonce] **once, when it is created** (in the `getOrPut` factory —
  * so the nonce is available no matter which of the two loops observes the connection first). Each
- * end sends its nonce in its [NwHello]. When a connection to `remoteId` resolves and another to the
- * same `remoteId` already exists, the survivor is the one with the **smaller canonical link nonce**
+ * end sends its nonce in its [NwHello], with [drops], how many times it has dropped a peer. When a connection to
+ * `remoteId` resolves and another to the same `remoteId` already exists, the survivor is the one with the **greater
+ * [NwLinkRank]**: the higher sum of the two counts, and then the smaller canonical link nonce
  * — `canonicalLinkNonce(myNonce, remoteNonce)`, an order-independent function of the two nonces
- * (sort their hex, join `"lo:hi"`). Because both ends see the same two nonces, both compute the same
- * canonical value and pick the same survivor with **no coordination and no dependence on dial
+ * (sort their hex, join `"lo:hi"`). Because both ends see the same two hellos, both compute the same
+ * rank and pick the same survivor with **no coordination and no dependence on dial
  * direction or collector ordering**; the loser is **drained** (below) and its later close is a no-op
- * (conn-identity guard). This is a port of `:kuilt-core`'s `MeshSeam` rule — the old direction-based
+ * (conn-identity guard).
+ *
+ * The counts are for a link that only one end knows is dead (#4372). That end has dropped the peer, so its next hello
+ * says a higher count, and the other end moves to the new link at once. A seam that starts again starts from zero, so
+ * an end that reads a lower count than before sends the higher one back ([NwFrameType.Echo], [countsRead]). The design is
+ * `docs/architecture/nw-rejoin.md`.
+ *
+ * The nonce rule is a port of `:kuilt-core`'s `MeshSeam` rule — the old direction-based
  * rule could wedge a pair to zero under a multi-threaded dispatcher (direction was written by one
  * collector and read by another with no happens-before); the nonce rule cannot.
  *
@@ -197,11 +205,11 @@ private val seamMonotonicMillis: () -> Long = kotlin.time.TimeSource.Monotonic.m
  * per-peer hold ([orderingHolds]) is armed at the dedup and released once every draining link to that peer
  * has had its tail: the remote's `GOODBYE`, or the end of the drain if none comes. While it is armed, a frame
  * is buffered if a link the peer wrote on earlier is still to have its tail. So the WINNER's frames wait for every
- * DRAINING link, whatever its nonce, and with two of those the newer one's wait for the older ([OrderingHold.replace],
+ * DRAINING link, whatever its rank, and with two of those the newer one's wait for the older ([OrderingHold.replace],
  * #4368). Our own unfinished send keeps the link open, never the hold (#4369).
  *
- * Two orders are still wrong, and a receiver cannot see either from here: only the sender has evicted, or a link's
- * hello comes after frames from the link that replaced it. `docs/architecture/nw-send.md` lists both.
+ * One order is still wrong, and a receiver cannot see it from here: a link's hello comes after frames from the link that
+ * replaced it. `docs/architecture/nw-send.md` has it.
  *
  * **The hold buffers and continues; it can never suspend the demux loop.** Both links' bytes arrive
  * through the single [bytesReceivedLoop], so a hold that suspended that loop on a winner frame could
@@ -335,7 +343,7 @@ internal class NwSeam(
     /**
      * Per-connection mutable state. All fields read/written only under [lock]; [framer] is driven
      * only by the single bytes loop. [nonce] is minted once at creation and never mutated — it is
-     * this connection's contribution to the canonical dedup nonce.
+     * this connection's contribution to the link's [NwLinkRank].
      */
     private class ConnState(val nonce: ByteArray, maxFrameBytes: Int, maxQueuedBytes: Int) {
         val framer: NwFramer = NwFramer(maxFrameBytes)
@@ -357,8 +365,11 @@ internal class NwSeam(
         /** Running while a link that replaced this one waits for it ([limitHoldBack]). Guarded by [lock]. */
         var holdBackTimer: Job? = null
 
-        /** The nonce both ends agreed on for this link. Written once, as it resolves, before any data is read. */
-        var canonicalNonce: String = ""
+        /** The hello this seam wrote here. Set once, as it is written, which is before the link can resolve. */
+        var ourHello: NwHello? = null
+
+        /** Set once, as the link resolves, before any data is read. */
+        var rank: NwLinkRank? = null
 
         /**
          * The browse-time endpoint this connection was dialled to, from [NwConnectionOpened.endpoint];
@@ -398,14 +409,14 @@ internal class NwSeam(
     private data class Heard(val chunks: Long, val frames: Long, val midFrame: Boolean)
 
     /**
-     * The live connection carrying a resolved peer, its state, the canonical nonce both ends agreed on, and WHEN the
+     * The live connection carrying a resolved peer, its state, its rank, and WHEN the
      * peer was published on this connection ([nowMillis]) — the start of the publish-then-swap window that
      * `nw.seam.publish-swap` measures.
      */
     private data class Winner(
         val connId: NwConnectionId,
         val cs: ConnState,
-        val canonicalNonce: String,
+        val rank: NwLinkRank,
         val publishedAtMillis: Long,
     )
 
@@ -418,10 +429,23 @@ internal class NwSeam(
      */
     private val losses = NwLossRecord(cap = TOMBSTONE_CAP)
 
+    /**
+     * How many times this seam has dropped a peer from `peers`, whoever it was (#4372). It goes in every hello, so it only
+     * ever goes up while the seam lives. One count and not one for each peer, because a hello is written as its link
+     * opens, before the seam can know who will read it. Guarded by [lock].
+     */
+    private var drops: NwDropCount = NwDropCount.ZERO
+
+    /** Test-only window onto [drops]. */
+    internal val dropsSoFar: NwDropCount get() = lock.withLock { drops }
+
+    /** The highest count each peer's hellos have said. Guarded by [lock]. */
+    private val countsRead = NwCountsRead(cap = TOMBSTONE_CAP)
+
     /** Test-only window onto what [losses] holds. */
     internal val lostPeersWithOpenLinks: Int get() = lock.withLock { losses.peersWithOpenLinks }
 
-    /** Resolved remote identity → the live connection carrying it (+ its canonical link nonce). */
+    /** Resolved remote identity → the live connection carrying it (+ its rank). */
     private val registry = mutableMapOf<PeerId, Winner>()
 
     /** Every connection this seam has seen → its [ConnState]. */
@@ -697,17 +721,17 @@ internal class NwSeam(
          * [link] has been replaced, and its tail is still to come if [awaitTail]. [lost] names the live links
          * that have gone since the last call, oldest first.
          *
-         * Its nonce says where it belongs. A peer moves only to a link with a smaller one, so it wrote on this link
-         * before any with a smaller nonce. A link that was live until now so comes last, and its frames, which were
+         * Its rank says where it belongs. A peer moves only to a link with a greater one, so it wrote on this link
+         * before any with a greater rank. A link that was live until now so comes last, and its frames, which were
          * waiting for every link already here, go on waiting.
          *
          * A lost link, and all before it, are older than any link still to come, because one opened before the peer
          * was dropped is refused ([NwLossRecord.wasOpen]). So it goes in too, even if it brought nothing.
          */
-        fun replace(link: NwConnectionId, nonce: String, lost: List<NwConnectionId>, awaitTail: Boolean) {
-            lost.forEach { replaced += ReplacedLink(it, nonce = null) }
-            val place = replaced.indexOfLast { it.nonce == null || it.nonce > nonce } + 1
-            replaced.add(place, ReplacedLink(link, nonce))
+        fun replace(link: NwConnectionId, rank: NwLinkRank, lost: List<NwConnectionId>, awaitTail: Boolean) {
+            lost.forEach { replaced += ReplacedLink(it, rank = null) }
+            val place = replaced.indexOfLast { it.rank == null || it.rank < rank } + 1
+            replaced.add(place, ReplacedLink(link, rank))
             if (awaitTail) awaiting += link
         }
 
@@ -738,8 +762,8 @@ internal class NwSeam(
             replaced.indexOfFirst { it.connId == link }.let { if (it < 0) replaced.size else it }
     }
 
-    /** A link in an [OrderingHold]. [nonce] is `null` for one that was lost, which no later link goes ahead of. */
-    private class ReplacedLink(val connId: NwConnectionId, val nonce: String?)
+    /** A link in an [OrderingHold]. [rank] is `null` for one that was lost, which no later link goes ahead of. */
+    private class ReplacedLink(val connId: NwConnectionId, val rank: NwLinkRank?)
 
     /** A frame waiting in an [OrderingHold], and the link it came on. */
     private class HeldFrame(val connId: NwConnectionId, val bytes: ByteArray)
@@ -835,7 +859,7 @@ internal class NwSeam(
         try {
             // A refusal means the link is dead, and its teardown signals remove it, so it costs nothing here. If
             // none come, the first frame is refused too, and that does.
-            handOver(connId, cs, encodeFrame(NwWire.encodeHello(selfId, cs.nonce), maxFrameBytes), evictIfRefused = false)
+            handOver(connId, cs, encodeFrame(NwWire.encodeHello(ourHello(cs)), maxFrameBytes), evictIfRefused = false)
         } finally {
             helloSettled.complete(Unit)
         }
@@ -845,6 +869,7 @@ internal class NwSeam(
                 NwOutbox.Work.End -> return
                 is NwOutbox.Work.Barrier -> work.reached.complete(true)
                 is NwOutbox.Work.Frame -> cs.order.send(onGoodbyeDue = { goodbyeIsDue(cs) }) { writeFrame(connId, cs, work.bytes) }
+                is NwOutbox.Work.Echo -> handOver(connId, cs, encodeFrame(NwWire.encodeEcho(work.drops), maxFrameBytes))
                 NwOutbox.Work.Goodbye -> {
                     writeGoodbye(connId, cs)
                     return
@@ -852,6 +877,13 @@ internal class NwSeam(
             }
         }
     }
+
+    /**
+     * Our hello on a link, with the count as it is now and not as it was when the link opened: a peer may have been
+     * dropped in between. The link's rank is made from this same hello, so both ends rank it by the same two.
+     */
+    private fun ourHello(cs: ConnState): NwHello =
+        lock.withLock { NwHello(selfId, cs.nonce, drops).also { cs.ourHello = it } }
 
     /** Taking a frame and counting it on the link are one step, so the link cannot be retired between them. */
     private fun takeWorkLocked(cs: ConnState): NwOutbox.Work? = cs.outbox.next().also {
@@ -1299,6 +1331,14 @@ internal class NwSeam(
         data class Goodbye(val peer: PeerId?, val draining: Boolean) : FrameOutcome
 
         /**
+         * A [NwFrameType.Echo]. If [forgotten], this seam's count was lower and has moved past it, to [now] (#4372).
+         *
+         * It never costs the link anything. One from a far end that has not said who it is comes from no build of ours,
+         * and is passed over. A second one, or one on a link that is draining, says nothing that is not true of the first.
+         */
+        data class Echo(val peer: PeerId?, val said: NwDropCount, val forgotten: Boolean, val now: NwDropCount) : FrameOutcome
+
+        /**
          * A [NwFrameType.Hello] on a connection that has ALREADY resolved (#2425 slice 1).
          *
          * Positionally this was indistinguishable from data, so a duplicate preamble was handed to the
@@ -1406,7 +1446,7 @@ internal class NwSeam(
                         // must not be made expensive. Nothing is lost: a binding that goes stale anywhere
                         // else is still caught at `closed`/`removeByConn`, or by the watchdog within one
                         // probe.
-                        FrameOutcome.Resolved(resolveIdentity(connId, cs, wire.hello.peerId, wire.hello.nonce, wakes))
+                        FrameOutcome.Resolved(resolveIdentity(connId, cs, wire.hello, wakes))
                             .also { auditRegistryLocked("classify") }
                     }
 
@@ -1431,6 +1471,12 @@ internal class NwSeam(
                     }
 
                     NwWireFrame.Goodbye -> FrameOutcome.Goodbye(resolved, draining = connId in draining)
+
+                    is NwWireFrame.Echo -> {
+                        val forgotten = resolved != null && wire.drops > drops
+                        if (forgotten) drops = wire.drops.next()
+                        FrameOutcome.Echo(resolved, said = wire.drops, forgotten, now = drops)
+                    }
                 }
             }
         }
@@ -1488,6 +1534,12 @@ internal class NwSeam(
                         "→ the remote is draining this link and this seam has not deduped it yet (#2425)"
                 }
             }
+            // The next hello says the higher count. The link this came on keeps the rank its two hellos gave it: the far
+            // end ranks it by those too, and correcting one end alone would have the two choose differently.
+            is FrameOutcome.Echo -> log.info {
+                "nw.seam.count.echo connId=${connId.value} self=${selfId.value} peer=${outcome.peer?.value} said=${outcome.said} " +
+                    "now=${outcome.now} → ${if (outcome.forgotten) "this seam had forgotten its count, and is past it now" else "nothing to learn"} (#4372)"
+            }
             // A frame whose TYPE contradicts the connection's state. Both arms log a LITERAL tag for the
             // same reason the decode-failure arms above do.
             is FrameOutcome.HelloOnResolved -> {
@@ -1543,11 +1595,11 @@ internal class NwSeam(
     }
 
     /**
-     * Resolve [connId]'s identity to [remoteId] under [lock]. Returns the [ResolveAction] the caller must
+     * Resolve [connId]'s identity to the peer [theirs] names, under [lock]. Returns the [ResolveAction] the caller must
      * perform outside the lock, or `null`. Adds the peer + flips Weaving→Woven when this is the first
-     * connection to [remoteId]; on a duplicate, keeps the canonical survivor (the smaller
-     * [canonicalLinkNonce] of the two connections' nonces) — the peer set is unchanged either way.
-     * Direction-free: both ends see the same two nonces and pick the same survivor with no coordination.
+     * connection to that peer; on a duplicate, keeps the link with the greater [NwLinkRank] — the peer set is
+     * unchanged either way.
+     * Direction-free: both ends see the same two hellos and pick the same survivor with no coordination.
      *
      * Since #2425 **both** duplicate arms return [ResolveAction.Drain] rather than dropping the loser:
      * the losing link stays in [conns], stays resolved, and is disposed of only at drain-end. Only the
@@ -1556,10 +1608,10 @@ internal class NwSeam(
     private fun resolveIdentity(
         connId: NwConnectionId,
         cs: ConnState,
-        remoteId: PeerId,
-        remoteNonce: ByteArray,
+        theirs: NwHello,
         wakes: Wakeups,
     ): ResolveAction? {
+        val remoteId = theirs.peerId
         // Self-connection guard (#1466). A peer's own advertisement appears in its own browse results
         // (real mDNS returns it, #1485), so `NwLoom` can dial it — a connection whose remote resolves to
         // `selfId`. Historically the election mesh made this routine, because every peer advertised the
@@ -1583,6 +1635,10 @@ internal class NwSeam(
             }
             return ResolveAction.Disconnect(connId)
         }
+        // A peer that has started again has forgotten its count, and is told on every link but the two refused below.
+        // Those are disconnected with nothing more written. We have just dropped such a peer, so it has no older link
+        // here to lose to, and it hears the count on the next link (#4372).
+        val forgotten = countsRead.read(remoteId, theirs.drops)
         // A peer let go for a stall is back before its back-off is over (#4368). It is not published, and its
         // endpoint counts as settled until then, so that our own redial waits too.
         if (stalls[remoteId]?.refusing == true) {
@@ -1606,11 +1662,12 @@ internal class NwSeam(
         // Learn this peer's endpoint from ANY connection that carried one (winner OR dedup-loser), so the
         // peer's endpoint is known even when the surviving link is inbound (endpoint == null) — #1513.
         cs.endpoint?.let { learnEndpointLocked(connId, remoteId, it) }
-        val canonical = canonicalLinkNonce(cs.nonce, remoteNonce)
+        forgotten?.let { cs.outbox.echo(it, wakes) }
+        val rank = NwLinkRank.of(checkNotNull(cs.ourHello) { "a link resolves only after our hello on it" }, theirs)
         val existing = registry[remoteId]
-        cs.canonicalNonce = canonical
+        cs.rank = rank
         if (existing == null) {
-            registry[remoteId] = Winner(connId, cs, canonical, nowMillis())
+            registry[remoteId] = Winner(connId, cs, rank, nowMillis())
             addRemotePeer(remoteId) // refreshes settledEndpoints
             // INFO, and carrying the DIALLED endpoint next to the peer that answered. Every other verdict
             // on this path is already INFO (self-connection, closed, torn), so leaving the SUCCESS verdict
@@ -1619,14 +1676,14 @@ internal class NwSeam(
             // question does not arise, since we chose no target.
             log.info {
                 "nw.seam.resolved.first connId=${connId.value} remote=${remoteId.value} self=${selfId.value} " +
-                    "dialled=${cs.endpoint?.id ?: "<inbound>"} resolved=${cs.endpoint?.identityResolved} nonce=$canonical"
+                    "dialled=${cs.endpoint?.id ?: "<inbound>"} resolved=${cs.endpoint?.identityResolved} $rank"
             }
             return null
         }
         if (existing.connId == connId) {
             return null // idempotent; same connection re-resolving
         }
-        // Duplicate link to remoteId. Keep the SMALLER canonical nonce; DRAIN the loser (#2425).
+        // Duplicate link to remoteId. Keep the GREATER rank; DRAIN the loser (#2425).
         //
         // BOTH verdicts are INFO, and the level is the whole point (#2420). This pair records WHICH of the
         // two links to a peer each end kept, and the direction it kept it in — the only way to compare two
@@ -1637,7 +1694,7 @@ internal class NwSeam(
         // Apple unified logs instead. (Those logs since established that the two ends' dedup AGREED and that
         // the surviving link carried traffic both ways throughout, so this pair is the RECORD of the decision,
         // not evidence of a disagreement.)
-        return if (canonical < existing.canonicalNonce) {
+        return if (rank > existing.rank) {
             // THE PUBLISH-THEN-SWAP WINDOW (#2425). This arm is the one that MOVES a peer that the consumer
             // can already see: `resolved.first` published it on `existing.connId`, `peers` went `Woven`, and
             // the consumer was free to write to it — and now that link is being displaced. Measured on
@@ -1650,7 +1707,7 @@ internal class NwSeam(
             // opening — so the two cannot disagree by however long this critical section takes.
             val swappedAtMillis = nowMillis()
             val visibleForMillis = swappedAtMillis - existing.publishedAtMillis
-            registry[remoteId] = Winner(connId, cs, canonical, swappedAtMillis) // new winner; peer stays present
+            registry[remoteId] = Winner(connId, cs, rank, swappedAtMillis) // new winner; peer stays present
             if (displaced.outbox.moveTo(cs.outbox, wakes)) {
                 val timer = scope.launch(start = CoroutineStart.LAZY) { limitHoldBack(existing.connId, displaced) }
                 displaced.holdBackTimer = timer
@@ -1677,8 +1734,8 @@ internal class NwSeam(
             )
             log.info {
                 "nw.seam.dedup.replace remote=${remoteId.value} self=${selfId.value} " +
-                    "winner=${connId.value}(nonce=$canonical, dialled=${cs.endpoint?.id ?: INBOUND_LINK}) " +
-                    "loser=${existing.connId.value}(nonce=${existing.canonicalNonce}) → drain loser"
+                    "winner=${connId.value}($rank, dialled=${cs.endpoint?.id ?: INBOUND_LINK}) " +
+                    "loser=${existing.connId.value}(${existing.rank}) → drain loser"
             }
             ResolveAction.Drain(existing.connId, remoteId, displaced, losses.takeLostLinks(remoteId))
         } else {
@@ -1700,9 +1757,9 @@ internal class NwSeam(
             )
             log.info {
                 "nw.seam.dedup.keep remote=${remoteId.value} self=${selfId.value} " +
-                    "winner=${existing.connId.value}(nonce=${existing.canonicalNonce}, " +
+                    "winner=${existing.connId.value}(${existing.rank}, " +
                     "dialled=${existing.cs.endpoint?.id ?: INBOUND_LINK}) " +
-                    "loser=${connId.value}(nonce=$canonical) → drain loser"
+                    "loser=${connId.value}($rank) → drain loser"
             }
             ResolveAction.Drain(connId, remoteId, cs, losses.takeLostLinks(remoteId))
         }
@@ -1946,9 +2003,10 @@ internal class NwSeam(
     private suspend fun armOrderingHold(action: ResolveAction.Drain) {
         val (connId, peer, link, lost) = action
         val awaitTail = !link.order.theirTailIsIn
+        val rank = checkNotNull(link.rank) { "only a link that has resolved is drained" }
         stageMutex.withMutex {
             val hold = if (awaitTail) orderingHolds.getOrPut(peer) { OrderingHold() } else orderingHolds[peer]
-            hold?.replace(connId, link.canonicalNonce, lost, awaitTail)
+            hold?.replace(connId, rank, lost, awaitTail)
         }
     }
 
@@ -2137,8 +2195,12 @@ internal class NwSeam(
      * [connectionClosedLoop] (a clean remote close) and [removeByConn] (send-failure / #1478 grace
      * eviction), so the terminal-vs-recoverable decision is identical on every peer-loss path. [incoming]
      * stays open; the seam only completes it on a true [close]/weave-timeout tear.
+     *
+     * The one place that raises [drops]. A link that is retired, or refused, does not: settling a double dial would then
+     * raise it too, and each later dial would outrank a healthy link (#4372).
      */
     private fun evictPeerLocked(peer: PeerId) {
+        drops = drops.next()
         losses.lost(peer, live = registry.remove(peer)?.connId, unsettled = unsettledLinksLocked())
         // The re-form is the same write: a roster with no remote left IS a Weaving one (#4395).
         publishLiveLocked { it - peer }
@@ -2490,7 +2552,7 @@ internal class NwSeam(
             if (!reportedOrphans.add(peer)) continue
             log.error {
                 "nw.seam.registry.orphan self=${selfId.value} peer=${peer.value} connId=${winner.connId.value} " +
-                    "site=$site binding=$binding nonce=${winner.canonicalNonce} " +
+                    "site=$site binding=$binding ${winner.rank} " +
                     "tombstoned=${winner.connId in tombstones} " +
                     "state=${state.value} peers=${peers.value.map { it.value }} " +
                     "registry=${registry.map { (p, w) -> "${p.value}→${w.connId.value}" }} " +
@@ -2951,6 +3013,7 @@ internal class NwSeam(
             val snapshot = registry.values.map { it.connId }.toSet() + draining.keys + conns.keys
             registry.clear()
             losses.clear()
+            countsRead.clear()
             draining.clear()
             conns.keys.toList().forEach { forgetConnLocked(it, wakes) } // also lets go every sender waiting for room
             stalls.clear()

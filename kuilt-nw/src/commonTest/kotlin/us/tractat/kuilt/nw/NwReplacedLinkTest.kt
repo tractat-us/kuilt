@@ -27,8 +27,8 @@ import kotlin.time.Duration.Companion.seconds
 
 /**
  * What happens to a link the dedup has replaced when the links around it are lost, or when the two ends do not
- * agree on which link that is (#4368). Each test names the nonce of every link, which is what decides the dedup:
- * the smaller one wins.
+ * agree on which link that is (#4368). Each test names the nonce of every link, which is what decides the dedup when
+ * neither end has dropped the other since: the smaller one wins.
  */
 class NwReplacedLinkTest {
 
@@ -93,11 +93,14 @@ class NwReplacedLinkTest {
     // ── the ends disagree about which link was replaced ───────────────────────
 
     /**
-     * A has lost L1 and C has not noticed. A dials again and L2 loses at C, because its nonce is larger. So C drains
-     * the link that A lives on. Returns L2.
+     * A has lost L1 before it read C's hello there, so it never had C and has dropped nobody. C has not noticed. A dials
+     * again and L2 loses at C: the two are equal but for the nonce, and L2's is larger. So C drains the link that A
+     * lives on. Returns L2. If A had dropped C, its hello would say so and C would move (#4372).
      */
     private suspend fun TestScope.disagree(radio: FakeNwRadio, a: Device, c: Device): Link {
-        val lost = link(radio, a, c)
+        val lost = radio.connect(a.name, NwEndpoint(id = "ep-c", serviceName = "svc-c"))
+        radio.holdSends(lost.accepterConnectionId)
+        pump()
         c.api.dropCloseEvents = true
         c.api.reportsCloseStates = false
         radio.disconnect(a.name, lost.dialerConnectionId)

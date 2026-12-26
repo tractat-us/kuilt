@@ -12,8 +12,10 @@ import us.tractat.kuilt.core.PeerId
  * does not implement and refuse it by name, and a later one can accept a range.
  *
  * Bump it only when the body's layout changes in a way an older build cannot read.
+ *
+ * Version 2 added the count to the hello, and the [NwFrameType.Echo] frame (#4372).
  */
-internal const val NW_WIRE_VERSION: Int = 1
+internal const val NW_WIRE_VERSION: Int = 2
 
 /**
  * What one `:kuilt-nw` frame body *is*, as a single leading byte.
@@ -24,7 +26,7 @@ internal const val NW_WIRE_VERSION: Int = 1
  * this one.)
  */
 internal enum class NwFrameType(val code: Byte) {
-    /** This peer's identity preamble — an [NwHello] body: `[version][idLen_be32][id][nonce]`. */
+    /** This peer's identity preamble — an [NwHello] body: `[version][idLen_be32][id][nonce][drops_be64]`. */
     Hello(0x01),
 
     /** An opaque consumer payload; the body is the payload verbatim, and may be empty. */
@@ -40,6 +42,14 @@ internal enum class NwFrameType(val code: Byte) {
      * what makes its arrival a sound end-of-tail marker for the receiver's ordering hold.
      */
     Goodbye(0x03),
+
+    /**
+     * "Your hello says a lower count than I have read from you before. It was this one." (#4372)
+     *
+     * Sent on the link that hello came on, to a peer that seems to have started again: [NwCountsRead]. The body is the
+     * count, [DROP_COUNT_BYTES] bytes. Code `0x04` is left free on purpose: `docs/architecture/link-stall.md` has a use for it (#4546).
+     */
+    Echo(0x05),
     ;
 
     internal companion object {
@@ -72,6 +82,9 @@ internal sealed interface NwWireFrame {
      * already knows that. See [NwFrameType.Goodbye].
      */
     data object Goodbye : NwWireFrame
+
+    /** A [NwFrameType.Echo]: the highest count the remote has read from this peer. */
+    data class Echo(val drops: NwDropCount) : NwWireFrame
 }
 
 /**
@@ -96,7 +109,7 @@ internal class NwTruncatedFrameException(message: String) : NwWireFormatExceptio
  * than 16 MiB — so `0x00` is, in practice, the signature of a peer on the older wire.
  */
 internal class NwUnknownFrameTypeException(val code: Byte) : NwWireFormatException(
-    "unknown kuilt-nw frame type 0x${code.toHexString()} — this build reads HELLO=0x01/DATA=0x02/GOODBYE=0x03" +
+    "unknown kuilt-nw frame type 0x${code.toHexString()} — this build reads HELLO=0x01/DATA=0x02/GOODBYE=0x03/ECHO=0x05" +
         if (code == LEGACY_UNTYPED_LEADING_BYTE) {
             "; a leading 0x00 is what an older build's untyped identity preamble looks like, so this " +
                 "peer is almost certainly on the pre-#2425 wire and the two cannot form a session"
@@ -128,9 +141,10 @@ internal class NwUnsupportedWireVersionException(
  * ```
  * before   HELLO   [idLen_be32][id][nonce]              (positional: "the first frame")
  *          DATA    [payload]                            (positional: "every later frame")
- * after    HELLO   [0x01][version][idLen_be32][id][nonce]
+ * after    HELLO   [0x01][version][idLen_be32][id][nonce][drops_be64]
  *          DATA    [0x02][payload]
  *          GOODBYE [0x03]
+ *          ECHO    [0x05][drops_be64]
  * ```
  *
  * ## This is a flag day, deliberately
@@ -145,9 +159,8 @@ internal object NwWire {
     /** Bytes of frame-type discriminator at the head of every body — the seam strips exactly this many. */
     const val TYPE_BYTES: Int = 1
 
-    /** `[HELLO][version][idLen_be32][id][nonce]`. */
-    fun encodeHello(peerId: PeerId, nonce: ByteArray): ByteArray =
-        byteArrayOf(NwFrameType.Hello.code) + NwHello.encode(peerId, nonce)
+    /** `[HELLO][version][idLen_be32][id][nonce][drops_be64]`. */
+    fun encodeHello(hello: NwHello): ByteArray = byteArrayOf(NwFrameType.Hello.code) + NwHello.encode(hello)
 
     /** `[DATA][payload]`. [payload] may be empty — a zero-length payload is a frame, not a fault. */
     fun encodeData(payload: ByteArray): ByteArray =
@@ -158,6 +171,9 @@ internal object NwWire {
 
     /** `[GOODBYE]`, and nothing else — see [NwFrameType.Goodbye]. */
     fun encodeGoodbye(): ByteArray = byteArrayOf(NwFrameType.Goodbye.code)
+
+    /** `[ECHO][drops_be64]`. */
+    fun encodeEcho(drops: NwDropCount): ByteArray = byteArrayOf(NwFrameType.Echo.code) + drops.encode()
 
     /**
      * Classify one decoded frame body, throwing a [NwWireFormatException] naming the reason if this
@@ -179,6 +195,7 @@ internal object NwWire {
             NwFrameType.Hello -> NwWireFrame.Hello(NwHello.decode(frame.copyOfRange(TYPE_BYTES, frame.size)))
             NwFrameType.Data -> NwWireFrame.Data
             NwFrameType.Goodbye -> NwWireFrame.Goodbye
+            NwFrameType.Echo -> NwWireFrame.Echo(decodeDropCount(frame.copyOfRange(TYPE_BYTES, frame.size)))
         }
     }
 }

@@ -664,9 +664,9 @@ class NwChunkedReceiveTest {
          */
         const val FIRST = "first"
 
-        /** Bob's `HELLO` frame length: `[len_be32][type][version][idLen_be32][id][nonce]`. */
+        /** Bob's `HELLO` frame length: `[len_be32][type][version][idLen_be32][id][nonce][drops_be64]`. */
         const val BOB_HELLO_BYTES =
-            Int.SIZE_BYTES + NwWire.TYPE_BYTES + VERSION_BYTES + Int.SIZE_BYTES + 8 /* "peer-bob" */ + NONCE_BYTES
+            Int.SIZE_BYTES + NwWire.TYPE_BYTES + VERSION_BYTES + Int.SIZE_BYTES + 8 /* "peer-bob" */ + NONCE_BYTES + DROP_COUNT_BYTES
 
         /** The identity the tombstone test's crafted tail would announce if the tail were ever parsed. */
         const val PHANTOM = "phantom-peer"

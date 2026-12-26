@@ -31,6 +31,7 @@ class NwWireTest {
             { assertEquals(0x01, NwFrameType.Hello.code.toInt(), "HELLO is 0x01 on the wire, forever") },
             { assertEquals(0x02, NwFrameType.Data.code.toInt(), "DATA is 0x02 on the wire, forever") },
             { assertEquals(0x03, NwFrameType.Goodbye.code.toInt(), "GOODBYE is 0x03 on the wire, forever") },
+            { assertEquals(0x05, NwFrameType.Echo.code.toInt(), "ECHO is 0x05 on the wire, forever") },
             {
                 assertEquals(
                     NwFrameType.entries.size,
@@ -58,7 +59,7 @@ class NwWireTest {
         val dataFrame = NwWire.encodeData(payload)
 
         assertAll(
-            { assertEquals(NwWireFrame.Hello(NwHello(id, nonce)), NwWire.decode(NwWire.encodeHello(id, nonce))) },
+            { assertEquals(NwWireFrame.Hello(NwHello(id, nonce, NwDropCount.ZERO)), NwWire.decode(NwWire.encodeHello(id, nonce))) },
             { assertIs<NwWireFrame.Data>(NwWire.decode(dataFrame)) },
             { assertEquals(NwWireFrame.Goodbye, NwWire.decode(NwWire.encodeGoodbye())) },
             // The DATA body is the payload verbatim, after exactly one type byte. Pinned
@@ -96,7 +97,7 @@ class NwWireTest {
 
     @Test
     fun anUnknownTypeByteIsRefusedNamingTheOffendingCode() {
-        listOf(0x04, 0x05, 0x7F, 0x80, 0xFF).forEach { code ->
+        listOf(0x04, 0x06, 0x7F, 0x80, 0xFF).forEach { code ->
             val failure = assertFailsWith<NwUnknownFrameTypeException>(
                 "type code 0x${code.toString(16)} is unassigned and must be refused, not guessed at",
             ) {
@@ -187,6 +188,25 @@ class NwWireTest {
                 )
             },
         )
+    }
+
+    @Test
+    fun anEchoIsItsTypeAndAnEightByteCount() {
+        val count = NwDropCount(0x0102030405060708)
+        val frame = NwWire.encodeEcho(count)
+        assertAll(
+            { assertContentEquals(byteArrayOf(5, 1, 2, 3, 4, 5, 6, 7, 8), frame) },
+            { assertEquals(NwWireFrame.Echo(count), NwWire.decode(frame)) },
+            { assertEquals(NwWireFrame.Echo(NwDropCount.MAX), NwWire.decode(NwWire.encodeEcho(NwDropCount.MAX))) },
+        )
+    }
+
+    @Test
+    fun anEchoOfAnyOtherWidthOrANegativeCountIsRefused() {
+        val code = byteArrayOf(NwFrameType.Echo.code)
+        for (body in listOf(0, 7, 9).map { ByteArray(it) } + ByteArray(DROP_COUNT_BYTES) { -1 }) {
+            assertFailsWith<IllegalArgumentException> { NwWire.decode(code + body) }
+        }
     }
 
     // ---------------------------------------------------------------- fixtures

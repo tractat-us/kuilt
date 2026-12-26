@@ -11,7 +11,7 @@ import kotlin.test.assertFailsWith
  * [NwHello] round-trips, and rejects the malformed preambles a remote can send (#1788).
  *
  * The preamble body is the **first bytes a remote sends** —
- * `[version][4-byte big-endian id length][id UTF-8][nonce]` — so a malformed one is reachable input,
+ * `[version][4-byte big-endian id length][id UTF-8][nonce][8-byte count]` — so a malformed one is reachable input,
  * not a local mistake. Before the fix there was no length check at all: a body shorter than the
  * prefix index-faulted inside `readInt`, and both a negative declared length (the prefix is read as a
  * signed `Int`) and one that overflows `4 + idLen` would pass any additive bounds test.
@@ -27,13 +27,48 @@ import kotlin.test.assertFailsWith
 class NwHelloTest {
 
     @Test
-    fun roundTripsIdAndNonce() {
+    fun roundTripsIdNonceAndCount() {
         val id = PeerId("peer-alice")
         val nonce = ByteArray(NONCE_BYTES) { it.toByte() }
-        val decoded = NwHello.decode(NwHello.encode(id, nonce))
+        for (drops in listOf(0, 1, 0xFF, 0x0102030405060708, Long.MAX_VALUE).map(::NwDropCount)) {
+            val decoded = NwHello.decode(NwHello.encode(NwHello(id, nonce, drops)))
+            assertAll(
+                { assertEquals(id, decoded.peerId) },
+                { assertContentEquals(nonce, decoded.nonce) },
+                { assertEquals(drops, decoded.drops) },
+            )
+        }
+    }
+
+    /** Pinned byte for byte: a later version adds to the end of this, and nothing in it moves (#4372). */
+    @Test
+    fun theCountIsTheLastEightBytesBigEndian() {
+        val nonce = ByteArray(NONCE_BYTES) { 9 }
+        val body = NwHello.encode(NwHello(PeerId("p"), nonce, NwDropCount(0x0102030405060708)))
+        assertContentEquals(
+            byteArrayOf(2, 0, 0, 0, 1, 'p'.code.toByte()) + nonce + byteArrayOf(1, 2, 3, 4, 5, 6, 7, 8),
+            body,
+        )
+    }
+
+    /** A far end can send any 64 bits. Read as a signed number, the top half of them would rank below a new seam. */
+    @Test
+    fun aNegativeCountIsRejected() {
+        for (first in listOf(0x80, 0xFF)) {
+            val count = ByteArray(DROP_COUNT_BYTES).also { it[0] = first.toByte() }
+            assertFailsWith<IllegalArgumentException> { NwHello.decode(bodyWithNonce(PeerId("peer-1"), ByteArray(NONCE_BYTES), count)) }
+        }
+    }
+
+    /** What a build before the count sent, under its own version and under this one. */
+    @Test
+    fun aHelloWithNoCountIsRejected() {
+        val id = PeerId("peer-1")
+        val nonce = ByteArray(NONCE_BYTES) { 1 }
+        val old = assertFailsWith<NwUnsupportedWireVersionException> { NwHello.decode(bodyAtVersion(1, id, nonce, ByteArray(0))) }
         assertAll(
-            { assertEquals(id, decoded.peerId) },
-            { assertContentEquals(nonce, decoded.nonce) },
+            { assertEquals(1, old.remoteVersion) },
+            { assertFailsWith<IllegalArgumentException> { NwHello.decode(bodyWithNonce(id, nonce, ByteArray(0))) } },
         )
     }
 
@@ -41,7 +76,7 @@ class NwHelloTest {
 
     @Test
     fun theEncoderStampsTheVersionThisBuildSpeaks() {
-        val encoded = NwHello.encode(PeerId("peer-1"), ByteArray(NONCE_BYTES) { 1 })
+        val encoded = NwHello.encode(hello(ByteArray(NONCE_BYTES) { 1 }))
         assertEquals(
             NW_WIRE_VERSION,
             encoded[0].toInt(),
@@ -135,14 +170,16 @@ class NwHelloTest {
     @Test
     fun encodingAWrongWidthNonceIsRejected() {
         assertAll(
-            { assertFailsWith<IllegalArgumentException> { NwHello.encode(PeerId("peer-1"), ByteArray(0)) } },
-            { assertFailsWith<IllegalArgumentException> { NwHello.encode(PeerId("peer-1"), byteArrayOf(1, 2, 3)) } },
+            { assertFailsWith<IllegalArgumentException> { NwHello.encode(hello(ByteArray(0))) } },
+            { assertFailsWith<IllegalArgumentException> { NwHello.encode(hello(byteArrayOf(1, 2, 3))) } },
         )
     }
 
-    /** A well-formed body at the current version declaring [declaredIdLength], plus a nonce-sized tail. */
+    private fun hello(nonce: ByteArray) = NwHello(PeerId("peer-1"), nonce, NwDropCount.ZERO)
+
+    /** A well-formed body at the current version declaring [declaredIdLength], plus a tail of the right size. */
     private fun bodyDeclaring(declaredIdLength: Int): ByteArray =
-        byteArrayOf(NW_WIRE_VERSION.toByte()) + beInt(declaredIdLength) + ByteArray(NONCE_BYTES)
+        byteArrayOf(NW_WIRE_VERSION.toByte()) + beInt(declaredIdLength) + ByteArray(NONCE_BYTES + DROP_COUNT_BYTES)
 
     /**
      * Hand-assemble a body carrying [nonce] verbatim.
@@ -150,13 +187,13 @@ class NwHelloTest {
      * Not [NwHello.encode] — that enforces the same width invariant, so a wrong-width nonce cannot be
      * produced through it. This is what a hostile or buggy remote puts on the wire.
      */
-    private fun bodyWithNonce(id: PeerId, nonce: ByteArray): ByteArray =
-        bodyAtVersion(NW_WIRE_VERSION, id, nonce)
+    private fun bodyWithNonce(id: PeerId, nonce: ByteArray, count: ByteArray = ByteArray(DROP_COUNT_BYTES)): ByteArray =
+        bodyAtVersion(NW_WIRE_VERSION, id, nonce, count)
 
     /** A body declaring [version]; [NwHello.encode] only ever writes [NW_WIRE_VERSION]. */
-    private fun bodyAtVersion(version: Int, id: PeerId, nonce: ByteArray): ByteArray {
+    private fun bodyAtVersion(version: Int, id: PeerId, nonce: ByteArray, count: ByteArray = ByteArray(DROP_COUNT_BYTES)): ByteArray {
         val idBytes = id.value.encodeToByteArray()
-        return byteArrayOf(version.toByte()) + beInt(idBytes.size) + idBytes + nonce
+        return byteArrayOf(version.toByte()) + beInt(idBytes.size) + idBytes + nonce + count
     }
 
     private fun beInt(value: Int): ByteArray = byteArrayOf(

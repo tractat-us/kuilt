@@ -33,6 +33,9 @@ class NwDeadLinkChoiceTest {
         val DRAIN_BOUND = 2.seconds
         val LONG_AFTER = 5.minutes
         const val MOST_ROUNDS = 12
+
+        /** How often a pair has lost each other before one of them starts again. */
+        const val PAST = 3
     }
 
     /** Gives a device's links the [nonces] listed, in the order the links open. */
@@ -186,4 +189,324 @@ class NwDeadLinkChoiceTest {
         }
         assertEquals(listOf(listOf(true, false), listOf(false, true)), kept, "the link with the smaller nonce")
     }
+
+    // ── a peer that starts again ──────────────────────────────────────────────
+
+    /** Both ends lose each other [times] times and settle on one more link, whose nonce no later link beats. */
+    private suspend fun TestScope.haveAPast(radio: FakeNwRadio, a: Device, c: Device, times: Int = PAST) {
+        repeat(times) {
+            radio.disconnect(a.name, link(radio, a, c).dialerConnectionId)
+            pump()
+        }
+        link(radio, a, c)
+        assertEquals(listOf(NwDropCount(times.toLong())), listOf(a, c).map { it.seam.dropsSoFar }.distinct(), "rig")
+    }
+
+    /** Nonces for a peer with a past. The link it ends on has the smallest, so no later one beats it by its nonce. */
+    private fun past() = Nonces(*(IntArray(PAST) { 50 + it } + 1 + IntArray(MOST_ROUNDS) { 70 + it }))
+    private fun afterwards() = Nonces(*IntArray(MOST_ROUNDS) { 90 + it })
+
+    /** [old] is gone with no word to anybody, and its peer starts again as [name], knowing nothing. */
+    private fun TestScope.startAgain(radio: FakeNwRadio, old: Device, name: String, nonces: Random = afterwards()): Device {
+        old.scope.cancel()
+        radio.severLinksSilently(old.name)
+        pump()
+        return device(radio, name, nonces, peer = old.id.value.removePrefix("peer-"))
+    }
+
+    private fun echoes(radio: FakeNwRadio): List<SentFrame> = radio.sentFrames.filter { it.type == NwFrameType.Echo }
+
+    /** Without the echo it would lose to the dead link once for each of the [PAST] drops of its earlier run. */
+    @Test
+    fun aPeerThatStartedAgainLosesToTheDeadLinkOnceAtMost() = runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+        val radio = FakeNwRadio()
+        val a = device(radio, "a", past())
+        val c = device(radio, "c", past())
+        haveAPast(radio, a, c)
+        val again = startAgain(radio, c, "c2")
+        assertTrue(again.id in a.seam.peers.value, "rig: a still has it on the dead link")
+
+        assertEquals(1, roundsToSettle(radio, again, a), "links that did not last")
+        assertTrue(again.seam.dropsSoFar > NwDropCount(PAST.toLong()), "it is past its earlier count: ${again.seam.dropsSoFar}")
+        assertSettled(a, again)
+    }
+
+    /** The link the echo goes out on is turned away, so the echo has to be ahead of the goodbye on it. */
+    @Test
+    fun theEchoArrivesThoughItsLinkIsTurnedAway() = runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+        val radio = FakeNwRadio()
+        val a = device(radio, "a", past())
+        val c = device(radio, "c", past())
+        haveAPast(radio, a, c)
+        val again = startAgain(radio, c, "c2")
+        val refused = link(radio, again, a)
+        val fromA = radio.sentFrames.filter { it.connectionId == refused.accepterConnectionId }
+
+        assertAll(
+            { assertEquals(listOf(NwFrameType.Hello, NwFrameType.Echo, NwFrameType.Goodbye), fromA.map { it.type }) },
+            { assertTrue(fromA.all { it.fate == SendFate.Delivered }) },
+            { assertEquals(NwDropCount(PAST + 1L), again.seam.dropsSoFar, "one past what it was told, before it drops anybody") },
+        )
+    }
+
+    /** Each keeps the dead link to the other's earlier run in its turn. */
+    @Test
+    fun bothPeersStartAgainOneAfterTheOther() = runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+        val radio = FakeNwRadio()
+        val a = device(radio, "a", past())
+        val c = device(radio, "c", past())
+        haveAPast(radio, a, c)
+        val c2 = startAgain(radio, c, "c2")
+        val first = roundsToSettle(radio, c2, a)
+        assertSettled(a, c2)
+        val a2 = startAgain(radio, a, "a2")
+        val second = roundsToSettle(radio, a2, c2)
+
+        assertEquals(listOf(1, 1), listOf(first, second), "links that did not last")
+        assertSettled(a2, c2)
+    }
+
+    /** The second starts again while the first is still being turned away. */
+    @Test
+    fun theOtherPeerStartsAgainBeforeTheFirstHasSettled() = runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+        val radio = FakeNwRadio()
+        val a = device(radio, "a", past())
+        val c = device(radio, "c", past())
+        haveAPast(radio, a, c)
+        val c2 = startAgain(radio, c, "c2")
+        link(radio, c2, a)
+        val a2 = startAgain(radio, a, "a2")
+
+        val rounds = roundsToSettle(radio, a2, c2)
+        assertTrue(rounds <= 1, "links that did not last: $rounds")
+        assertSettled(a2, c2)
+    }
+
+    @Test
+    fun bothPeersStartAgainTogether() = runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+        val radio = FakeNwRadio()
+        val a = device(radio, "a", past())
+        val c = device(radio, "c", past())
+        haveAPast(radio, a, c)
+        val a2 = startAgain(radio, a, "a2")
+        c.scope.cancel()
+        val c2 = device(radio, "c2", afterwards(), peer = "c")
+
+        assertEquals(0, roundsToSettle(radio, a2, c2), "neither holds a dead link")
+        assertAll(
+            { assertEquals(listOf(NwDropCount.ZERO), listOf(a2, c2).map { it.seam.dropsSoFar }.distinct()) },
+            { assertEquals(emptyList(), echoes(radio), "nobody has anything to say about the earlier runs") },
+        )
+        assertSettled(a2, c2)
+    }
+
+    /**
+     * Both start again, and c's new run reads the hello of a's earlier one only once it is settled with a's new one. That
+     * hello has the higher count, so c moves to the dead link. a hears its old count and is let in again.
+     */
+    @Test
+    fun aHelloOfAnEarlierRunThatIsReadLateDoesNotKeepTheTwoApart() = runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+        val radio = FakeNwRadio()
+        val a = device(radio, "a", past())
+        val c = device(radio, "c", past())
+        haveAPast(radio, a, c)
+        c.scope.cancel()
+        val c2 = device(radio, "c2", afterwards(), peer = "c")
+        val late = open(radio, a, c2).also { radio.holdSends(it.dialerConnectionId) }
+        pump()
+        a.scope.cancel()
+        pump()
+        val a2 = device(radio, "a2", afterwards(), peer = "a")
+        link(radio, a2, c2)
+        assertTrue(!apart(a2, c2), "rig: settled")
+        radio.releaseSends(late.dialerConnectionId)
+        pump()
+        radio.severLinksSilently(a.name)
+
+        val rounds = roundsToSettle(radio, a2, c2)
+        assertTrue(rounds <= 2, "links that did not last: $rounds")
+        assertSettled(a2, c2)
+    }
+
+    // ── a third peer ──────────────────────────────────────────────────────────
+
+    private enum class ThirdGoes { BeforeItDials, WhileItIsTurnedAway, AfterItHasSettled }
+
+    /** The count is one for the whole seam, so losing one peer changes the rank of links to another. */
+    @Test
+    fun aPeerStartsAgainAsTheOtherEndLosesAThirdOne() = aPeerStartsAgainAndAThirdGoes { a, _ -> a }
+
+    @Test
+    fun aPeerStartsAgainAndLosesAThirdOneItself() = aPeerStartsAgainAndAThirdGoes { _, again -> again }
+
+    private fun aPeerStartsAgainAndAThirdGoes(loser: (a: Device, again: Device) -> Device) =
+        runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+            for (goes in ThirdGoes.entries) {
+                val radio = FakeNwRadio()
+                val a = device(radio, "a", Nonces(*(IntArray(PAST) { 50 + it } + intArrayOf(1, 40) + IntArray(MOST_ROUNDS) { 70 + it })))
+                val c = device(radio, "c", past())
+                haveAPast(radio, a, c)
+                val again = startAgain(radio, c, "c2")
+                val e = device(radio, "e", afterwards())
+                val who = loser(a, again)
+                val toThird = link(radio, who, e)
+                suspend fun thirdGoes() = onlyOneEndLoses(radio, toThird, awake = who, asleep = e)
+
+                if (goes == ThirdGoes.BeforeItDials) thirdGoes()
+                if (goes == ThirdGoes.WhileItIsTurnedAway) {
+                    link(radio, again, a)
+                    thirdGoes()
+                }
+                val rounds = roundsToSettle(radio, again, a)
+                if (goes == ThirdGoes.AfterItHasSettled) thirdGoes()
+
+                assertTrue(rounds <= 1, "$goes: links that did not last: $rounds")
+                assertEquals(0, roundsToSettle(radio, who, e), "$goes: the third one comes back at once")
+                assertSettled(a, again)
+                assertSettled(who, e)
+            }
+        }
+
+    /**
+     * a says hello on the first of two links, drops a third peer, and says hello on the second. The nonce favours the
+     * first link, and nothing else has changed between a and c. Both keep the second.
+     */
+    @Test
+    fun aThirdPeerGoesBetweenTheTwoHellosOfADoubleDial() = runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+        val radio = FakeNwRadio()
+        val a = device(radio, "a", Nonces(40, 10, 60))
+        val c = device(radio, "c", Nonces(10, 60))
+        val e = device(radio, "e", Nonces(40))
+        val toThird = link(radio, a, e)
+        a.api.holdOpened = { it.endpoint == null } // the links c dialled
+        c.api.holdOpened = { it.endpoint != null }
+        val dial = radio.injectDoubleDial("a", "c")
+        pump()
+        assertEquals(listOf(1, 1), listOf(a, c).map { it.api.heldOpenedCount }, "rig: neither has heard of the second link")
+        a.say(c, "a0")
+        c.say(a, "c0")
+        onlyOneEndLoses(radio, toThird, awake = a, asleep = e)
+        assertEquals(NwDropCount(1), a.seam.dropsSoFar, "rig")
+        val before = listOf(a, c).map { it.rosters.size }
+        a.api.releaseOpened()
+        c.api.releaseOpened()
+        a.say(c, "a1")
+        c.say(a, "c1")
+        pump()
+        a.say(c, "a2")
+        c.say(a, "c2")
+        advance(DRAIN_BOUND * 2)
+
+        assertAll(
+            { assertEquals(listOf(false, true), listOf(dial.outbound, dial.inbound).map { radio.isLive(it.dialerConnectionId) }) },
+            { assertEquals(listOf("a0", "a1", "a2"), c.saw) },
+            { assertEquals(listOf("c0", "c1", "c2"), a.saw) },
+            { assertEquals(before, listOf(a, c).map { it.rosters.size }, "neither lost the other") },
+        )
+        assertSettled(a, c)
+    }
+
+    // ── a peer that lies ──────────────────────────────────────────────────────
+
+    /** A far end that is written by hand. */
+    private class Hand(val api: FakeNwApi, val connId: NwConnectionId) {
+        suspend fun write(body: ByteArray) = api.send(connId, encodeFrame(body))
+    }
+
+    private suspend fun TestScope.hand(radio: FakeNwRadio, name: String, to: Device): Hand {
+        val api = FakeNwApi(radio, deviceId = name, serviceName = "svc-$name")
+        val link = radio.connect(name, NwEndpoint(id = "ep-${to.name}", serviceName = "svc-${to.name}")).also { pump() }
+        return Hand(api, link.dialerConnectionId)
+    }
+
+    private fun handHello(name: String, drops: NwDropCount = NwDropCount.ZERO) =
+        NwWire.encodeHello(PeerId("peer-$name"), ByteArray(NONCE_BYTES) { 33 }, drops)
+
+    /** The worst a lie can do: every pair of a's is then settled by the nonce alone, as each was before there was a count. */
+    @Test
+    fun anEchoOfTheTopValueLeavesTheNonceToDecide() = runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+        // The third number on is each link between a and c: the first, and the tries after it is lost at one end.
+        for ((tries, lost) in listOf(listOf(30, 20, 60) to 0, listOf(30, 60, 20) to 1, listOf(30, 60, 70, 80, 20) to 3)) {
+            val radio = FakeNwRadio()
+            val a = device(radio, "a", Nonces(40, *tries.toIntArray(), 90, 91))
+            val c = device(radio, "c", Nonces(*tries.toIntArray(), 90, 91))
+            val liar = hand(radio, "m", a)
+            liar.write(handHello("m"))
+            liar.write(NwWire.encodeEcho(NwDropCount.MAX))
+            pump()
+            assertEquals(NwDropCount.MAX, a.seam.dropsSoFar, "rig: a believes it")
+
+            val first = link(radio, a, c)
+            assertSettled(a, c)
+            onlyOneEndLoses(radio, first, awake = a, asleep = c)
+            assertEquals(lost, roundsToSettle(radio, a, c), "links that did not last, which are those with a larger nonce: $tries")
+            assertSettled(a, c)
+        }
+    }
+
+    /** An echo that is no news: it is not above the count, or it says the same thing twice. */
+    @Test
+    fun anEchoThatIsLowOrRepeatedTeachesNothing() = runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+        val radio = FakeNwRadio()
+        val a = device(radio, "a", Nonces(40))
+        val hand = hand(radio, "m", a)
+        hand.write(handHello("m"))
+        val counts = listOf(0L, 7L, 7L, 8L, 3L).map {
+            hand.write(NwWire.encodeEcho(NwDropCount(it)))
+            pump()
+            a.seam.dropsSoFar.value
+        }
+        hand.write(NwWire.encodeData("still here".encodeToByteArray()))
+        pump()
+
+        assertAll(
+            { assertEquals(listOf(0L, 8L, 8L, 8L, 8L), counts) },
+            { assertEquals(listOf("still here"), a.saw) },
+        )
+    }
+
+    /** Nobody has said whose echo it is, and no build of ours sends one there. */
+    @Test
+    fun anEchoBeforeAnyHelloIsPassedOver() = runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+        val radio = FakeNwRadio()
+        val a = device(radio, "a", Nonces(40))
+        val hand = hand(radio, "m", a)
+        hand.write(NwWire.encodeEcho(NwDropCount(7)))
+        hand.write(handHello("m"))
+        hand.write(NwWire.encodeData("hello after all".encodeToByteArray()))
+        pump()
+
+        assertAll(
+            { assertEquals(NwDropCount.ZERO, a.seam.dropsSoFar) },
+            { assertEquals(listOf("hello after all"), a.saw) },
+        )
+    }
+
+    /** A link that is draining is still read, so an echo counts there. The drain goes on, and the live link stays. */
+    @Test
+    fun anEchoOnARetiredLinkCountsAndEndsNothing() = runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+        val radio = FakeNwRadio()
+        val a = device(radio, "a", Nonces(40, 41))
+        val old = hand(radio, "m", a)
+        old.write(handHello("m"))
+        val live = Hand(old.api, radio.connect("m", NwEndpoint(id = "ep-a", serviceName = "svc-a")).dialerConnectionId)
+        live.write(handHello("m", drops = NwDropCount(1)))
+        pump()
+        repeat(2) { old.write(NwWire.encodeEcho(NwDropCount(7))) }
+        pump()
+        val draining = radio.isLive(old.connId)
+        old.write(NwWire.encodeData("tail".encodeToByteArray()))
+        old.write(NwWire.encodeGoodbye())
+        live.write(NwWire.encodeData("on".encodeToByteArray()))
+        pump()
+
+        assertAll(
+            { assertTrue(draining, "the drain has not ended") },
+            { assertEquals(NwDropCount(8), a.seam.dropsSoFar) },
+            { assertEquals(listOf("tail", "on"), a.saw) },
+            { assertTrue(radio.isLive(live.connId)) },
+        )
+    }
+
+    private val SentFrame.type: NwFrameType? get() = NwFrameType.fromCode(bytes[Int.SIZE_BYTES])
 }
