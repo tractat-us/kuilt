@@ -47,7 +47,7 @@ added to it since. A digest does the same.
 
 - **A stalled peer delays the others**, because `broadcast` is one call for everyone. Over `:kuilt-nw` that begins once 4 MiB is
   queued for that peer and ends when it is let go, after 10 s of working path ([nw-send.md](nw-send.md)). `MeshSeam` has
-  no such timer (#4402).
+  no queue, so there it begins at once, and it ends after 10 s, or longer for a frame over 64 KiB.
 - **A burst merges on a fast seam too**, if it is written before its first sends have run. Those count as waiting.
 - **Resend.** A held delta has no number, so nobody can ask for it. Replays a peer asked for are not counted as waiting writes.
 - **`drainAndClose`** waits for held writes. A plain `close` drops them, as it drops a send still waiting.
