@@ -26,7 +26,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertIs
 
 /**
- * Accepting a frame and handing it to the app are one step (#4533). Each ply has its own reader, and the app here is
+ * Frames are handed to the app in the order they were accepted (#4533). Each ply has its own reader, and the app here is
  * slow: its inbox holds one frame, so a reader waits with frames it has accepted and not yet handed over.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -57,9 +57,9 @@ class CompositeInboundOrderTest {
         rig.seam.close()
     }
 
-    /** The reader that has its turn, and is waiting for room, belongs to the ply that goes. */
+    /** The reader that waits for room belongs to the ply that goes. What it had brought is still heard. */
     @Test
-    fun aPlyDetachedInTheWaitGivesUpItsTurn(): TestResult = test {
+    fun aPlyDetachedInTheWaitLosesNothingItBrought(): TestResult = test {
         val rig = SlowApp(this).open()
         rig.brings(rig.a, ANN, 0)
         rig.brings(rig.a, ANN, 1)
@@ -69,7 +69,7 @@ class CompositeInboundOrderTest {
         val attached = rig.seam.plies.value.keys
         assertAll(
             { assertEquals(setOf(B), attached) },
-            { assertEquals(listOf("ann 0", "bob 0"), rig.read()) },
+            { assertEquals(listOf("ann 0", "ann 1", "bob 0"), rig.read()) },
         )
         rig.seam.close()
     }
@@ -116,8 +116,8 @@ class CompositeInboundOrderTest {
 
     /** One composite on two plies that the test plays, with an inbox of one frame. */
     private class SlowApp(private val test: TestScope) {
-        val a = FakeSeam(PeerId("us-a"))
-        val b = FakeSeam(PeerId("us-b"))
+        val a = FakeSeam(PeerId("us-a"), setOf(PeerId("us-a"), ANN, BOB))
+        val b = FakeSeam(PeerId("us-b"), setOf(PeerId("us-b"), ANN, BOB))
         val plies = MutableStateFlow(listOf(A to given(a), B to given(b)))
         lateinit var seam: CompositeSeam
 
@@ -125,10 +125,12 @@ class CompositeInboundOrderTest {
             val policy = DeliveryPolicy(capacity = 1, overflow = Overflow.SUSPEND)
             seam = CompositeLoom(plies, StandardTestDispatcher(test.testScheduler), policy).host(Pattern("us")) as CompositeSeam
             test.runCurrent()
+            for (ply in listOf(a, b)) for (peer in listOf(ANN, BOB)) ply.greet(peer, peer)
+            test.runCurrent()
         }
 
         suspend fun brings(ply: FakeSeam, sender: PeerId, n: Int) {
-            ply.deliver(sender, PlyFrame.encode(PlyFrame.Data(sender, n.toLong(), byteArrayOf(n.toByte()))))
+            ply.deliver(sender, PlyFrame.encode(PlyFrame.Data(n + 1L, byteArrayOf(n.toByte()))))
             test.runCurrent()
         }
 

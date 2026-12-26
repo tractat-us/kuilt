@@ -105,11 +105,16 @@ internal class PlyLink(
 
     sealed class Entry(val size: Int)
 
-    /** A payload for this link's peer. */
-    class Copy(val bytes: ByteArray, val recipient: SendCall.Recipient) : Entry(bytes.size)
+    /** A payload for this link's peer. [number] is its place in the count of the peer's run [far]. */
+    class Copy(val bytes: ByteArray, val number: Long, val far: Long, val recipient: SendCall.Recipient) : Entry(bytes.size)
 
     /** Our hello. Its words are put together only when the ply is given it, so they are never out of date. */
-    private class Greeting(val asking: Boolean) : Entry(GREETING_BYTES)
+    private class Greeting(val asking: Boolean) : Entry(CONTROL_BYTES)
+
+    /** Says that no number below [from] is still to come on this link. It stands where a [Copy] was that will not come. */
+    private class Start(val from: Long, val first: Long, val far: Long) : Entry(CONTROL_BYTES) {
+        val bytes: ByteArray get() = PlyFrame.encode(PlyFrame.Start(from, first, far))
+    }
 
     /** A flush waits for the writer to get here, or for the link to end. */
     class Barrier : Entry(0) {
@@ -162,6 +167,9 @@ internal class PlyLink(
         if (waiting) retry(wakes) else offer(Greeting(asking), wakes)
     }
 
+    /** Say which number comes next on this link. See [PlyFrame.Start]. */
+    fun start(from: Long, first: Long, far: Long, wakes: Wakeups) = offer(Start(from, first, far), wakes)
+
     /** Give the ply another chance to take what it refused. */
     fun retry(wakes: Wakeups) {
         if (!blocked) return
@@ -169,19 +177,40 @@ internal class PlyLink(
         admit(wakes)
     }
 
-    /** Take back [entry], if the ply has not taken it. */
+    /** Take back [entry], if the ply has not taken it. A [Copy] leaves a mark, or its peer would wait for its number. */
     fun withdraw(entry: Entry, wakes: Wakeups) {
-        when {
-            entry === started -> {
-                startedWithdrawn = true
-                attempt?.let { wakes += { it.cancel() } }
-            }
-            queue.remove(entry) -> {
-                queuedBytes -= entry.size
-                admit(wakes)
-            }
-            else -> if (withoutRoom.remove(entry)) admit(wakes)
+        if (entry === started) {
+            startedWithdrawn = true
+            attempt?.let { wakes += { it.cancel() } }
+            return
         }
+        if (!takeOut(entry, queue)) takeOut(entry, withoutRoom)
+        queuedBytes = queue.sumOf { it.size.toLong() } + (started?.size ?: 0)
+        admit(wakes)
+    }
+
+    private fun takeOut(entry: Entry, line: ArrayDeque<Entry>): Boolean {
+        val at = line.indexOf(entry)
+        if (at < 0) return false
+        if (entry is Copy) {
+            line[at] = markFor(entry)
+            joinStarts(line, at)
+            joinStarts(line, at - 1)
+        } else {
+            line.removeAt(at)
+        }
+        return true
+    }
+
+    private fun markFor(copy: Copy) = Start(from = copy.number + 1, first = 0, copy.far)
+
+    /** Two starts in a row say no more than one. So however many copies are withdrawn, the marks do not pile up. */
+    private fun joinStarts(line: ArrayDeque<Entry>, at: Int) {
+        val one = line.getOrNull(at) as? Start ?: return
+        val next = line.getOrNull(at + 1) as? Start ?: return
+        if (one.far != next.far) return
+        line[at] = Start(maxOf(one.from, next.from), maxOf(one.first, next.first), one.far)
+        line.removeAt(at + 1)
     }
 
     /** A frame larger than the whole limit goes in alone. */
@@ -209,6 +238,7 @@ internal class PlyLink(
                 is Barrier -> null
                 is Copy -> entry.bytes
                 is Greeting -> hello(entry.asking)
+                is Start -> entry.bytes
             }
             if (bytes == null) {
                 pass(entry, wakes)
@@ -236,29 +266,40 @@ internal class PlyLink(
         attempt = null
         val entry = started ?: return
         started = null
-        if (entry is Greeting && !takenByPly) return blockOn(entry, wakes)
+        if (entry !is Copy && !takenByPly) return blockOn(entry, wakes)
         queuedBytes -= entry.size
         when (entry) {
-            is Copy -> entry.recipient.copyEnded(takenByPly, wakes)
+            is Copy -> {
+                entry.recipient.copyEnded(takenByPly, wakes)
+                if (!takenByPly) {
+                    queue.addFirst(markFor(entry))
+                    queuedBytes += CONTROL_BYTES
+                    joinStarts(queue, 0)
+                }
+            }
             is Greeting -> introduced = true
-            is Barrier -> Unit
+            is Start, is Barrier -> Unit
         }
         admit(wakes)
     }
 
-    /** A hello that the ply refused keeps its place. What is behind it cannot go before it, so that is refused too. */
-    private fun blockOn(greeting: Greeting, wakes: Wakeups) {
+    /** A hello or a start that the ply refused keeps its place. No [Copy] can go before it, so those are refused too. */
+    private fun blockOn(refused: Entry, wakes: Wakeups) {
         withoutRoom.forEach { (it as? Copy)?.recipient?.copyHasRoom(wakes) }
         val behind = queue + withoutRoom
         queue.clear()
         withoutRoom.clear()
-        queue += greeting
+        queue += refused
         for (entry in behind) {
             when (entry) {
-                is Copy -> entry.recipient.copyEnded(takenByPly = false, wakes)
                 is Barrier -> pass(entry, wakes)
-                is Greeting -> if (entry.asking != greeting.asking) queue += entry
+                is Copy -> {
+                    entry.recipient.copyEnded(takenByPly = false, wakes)
+                    queue += markFor(entry)
+                }
+                is Greeting, is Start -> queue += entry
             }
+            joinStarts(queue, queue.lastIndex - 1)
         }
         queuedBytes = queue.sumOf { it.size.toLong() }
         blocked = true
@@ -282,7 +323,7 @@ internal class PlyLink(
             when (entry) {
                 is Barrier -> pass(entry, wakes)
                 is Copy -> entry.recipient.copyEnded(takenByPly = false, wakes)
-                is Greeting -> Unit
+                is Greeting, is Start -> Unit
             }
         }
         queue.clear()
@@ -294,7 +335,7 @@ internal class PlyLink(
         /** As in `:kuilt-nw`: a few of the largest frames, and seconds of a slow radio. */
         const val MAX_QUEUED_BYTES: Int = 4 * 1024 * 1024
 
-        /** What a hello counts for in the queue. It is small, and there are at most two. */
-        private const val GREETING_BYTES = 64
+        /** What a hello or a start counts for in the queue. */
+        private const val CONTROL_BYTES = 64
     }
 }

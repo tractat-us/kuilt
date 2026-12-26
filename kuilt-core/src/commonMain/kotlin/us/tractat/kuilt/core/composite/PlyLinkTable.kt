@@ -3,16 +3,48 @@ package us.tractat.kuilt.core.composite
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.PlyId
 
-/** What the far end of a link last said of itself: its composite id, its run, and its own name for the link. */
-internal class Far(val id: PeerId, val run: Long, val name: Long)
+/**
+ * One life of the composite called [id], as this end knows it: the count of what is sent to it, and of what has come from
+ * it. It is kept for as long as [PlyLinkTable] remembers a link to it. Guarded by the seam's lock.
+ *
+ * @param run made up by the far end at its start, so a device that restarts under its old id is another run.
+ */
+internal class FarRun(val id: PeerId, val run: Long) {
+    // ── what we send it ───────────────────────────────────────────────────────
+    /** Whether a link to it has come into use, and so [lastSent] means something. */
+    var counted = false
+
+    /** The last number used for it. */
+    var lastSent = 0L
+
+    /** The number its count began with, or 0 if we may have sent to this run before that and have forgotten. */
+    var firstSent = 0L
+
+    // ── what we hear from it ──────────────────────────────────────────────────
+    /** The last number that the app was given, or that we gave up. */
+    var lastHeard = 0L
+
+    /** Later frames that wait for an earlier one, by number. */
+    val held = LinkedHashMap<Long, ByteArray>()
+}
+
+/** What the far end of a link last said of itself: which run it is, and its own name for the link. */
+internal class Far(val run: FarRun, val name: Long) {
+    val id: PeerId get() = run.id
+}
 
 /**
- * Every link of a composite, over all its plies, and the handshake that brings each into use (#4518). The rules are in
- * `docs/architecture/composite-order.md`, and each was needed to keep the TLA+ model beside it clean.
+ * Every link of a composite, over all its plies: the handshake that brings each into use, the numbers of the frames, and
+ * when to stop waiting for one (#4518). The rules are in `docs/architecture/composite-order.md`. Each was needed to keep
+ * the TLA+ model beside it clean, and this class is that model's two ends, written once.
  *
  * A link is known by its ply and its transport id. Each end makes up its own name for it, and a new one each time the ply
  * lists the peer again. An end uses the link once it hears its own name come back: the peer is listening then, and no
  * answer from an earlier life can pass for a new one.
+ *
+ * **Sending.** Each [FarRun] has its own count, and every link to it carries every number: as the frame, or passed over by
+ * a [PlyFrame.Start]. **Hearing.** Frames are given to the app in order of number. A missing one is given up once every
+ * link that could still bring it has gone past it or has ended, or once [MAX_HELD] later ones wait.
  *
  * What a link's far end said is kept after the link has gone, until it says something new or the ply is detached. Its last
  * frames may still be unread, and a peer that never saw the link go says no new [PlyFrame.Hello]. At most [maxHeard]
@@ -20,13 +52,16 @@ internal class Far(val id: PeerId, val run: Long, val name: Long)
  *
  * Guarded by the seam's lock, as [PlyLink] is.
  *
- * @param run one life of this composite. A device that restarts under its old id is a new run.
+ * @param run one life of this composite.
  * @param newName makes up a name. Never 0, which stands for none.
+ * @param lists whether a ply lists a transport id at this very moment, or has torn. Asked only of a link that this table
+ *   has ended. Its own copy of the roster is late: the ply may list the peer again already, with frames still to read.
  */
 internal class PlyLinkTable(
     private val selfId: PeerId,
     private val run: Long,
     private val newName: () -> Long,
+    private val lists: (PlyId, PeerId) -> Boolean,
     private val maxHeard: Int = MAX_HEARD,
 ) {
     private class Entry(val ply: PlyId, val transportId: PeerId) {
@@ -35,26 +70,50 @@ internal class PlyLinkTable(
         var far: Far? = null
         var goneAt = 0L
         var refused: RefusedHello? = null
+
+        /** Up to where [far]'s frames have come on this link, or never will. */
+        var passed = 0L
     }
 
     private val entries = LinkedHashMap<PlyId, LinkedHashMap<PeerId, Entry>>()
+    private val runs = LinkedHashMap<Pair<PeerId, Long>, FarRun>()
+    private val readOut = mutableSetOf<PlyId>()
     private var departures = 0L
 
-    /** Diagnostic only. Every [Hello][PlyFrame.Hello] refused so far. */
+    /** The highest number used for anyone. A new count begins above it, so nothing need be kept of a peer that has gone. */
+    private var high = 0L
+
+    /** Whether a count has been dropped. From then on a new one may be for a run that was sent to before. */
+    private var forgot = false
+
+    private var released = mutableListOf<Released>()
+
+    /** A frame for the app, from the composite called [sender]. */
+    class Released(val sender: PeerId, val payload: ByteArray)
+
+    /** The frames let go of since the last call, in order. */
+    fun takeReleased(): List<Released> = released.also { if (it.isNotEmpty()) released = mutableListOf() }
+
+    // ── for diagnosis and tests ───────────────────────────────────────────────
+
+    /** Every [Hello][PlyFrame.Hello] refused so far. */
     var refusedCount = 0L
         private set
 
-    /** Diagnostic only. The last refusal on each live link. */
+    /** The last refusal on each live link. */
     val refused: List<RefusedHello> get() = all().mapNotNull { it.refused }
 
     /** The composite peers whose links are in use, by link. */
     val inUse: Map<Pair<PlyId, PeerId>, PeerId>
         get() = buildMap { all().forEach { entry -> entry.link?.far?.let { put(entry.ply to entry.transportId, it.id) } } }
 
-    /** Diagnostic only. How many far ends are remembered, and whether this is one. */
+    /** How many far ends are remembered, and how many runs. */
     val known: Int get() = all().count { it.far != null }
+    val knownRuns: Int get() = runs.size
 
     fun knows(ply: PlyId, transportId: PeerId): Boolean = entries[ply]?.contains(transportId) == true
+
+    // ── links ─────────────────────────────────────────────────────────────────
 
     private fun all(): List<Entry> = entries.values.flatMap { it.values }
 
@@ -86,12 +145,22 @@ internal class PlyLinkTable(
         entry.link = null
         entry.refused = null
         entry.goneAt = ++departures
-        if (entry.far == null) entries[entry.ply]?.remove(entry.transportId)
+        val far = entry.far
+        if (far == null) entries[entry.ply]?.remove(entry.transportId) else settle(far.run)
+    }
+
+    /** [ply] has brought its last frame, and holds up no number any more. */
+    fun readOut(ply: PlyId) {
+        readOut += ply
+        runs.values.forEach(::settle)
     }
 
     /** The ply has left the composite, and everything about its links goes with it. */
     fun remove(ply: PlyId, wakes: Wakeups) {
-        entries.remove(ply)?.values?.forEach { it.link?.end(wakes) }
+        val gone = entries.remove(ply)?.values.orEmpty()
+        readOut -= ply
+        gone.forEach { it.link?.end(wakes) }
+        gone.mapNotNull { it.far?.run }.distinct().forEach(::tidy)
     }
 
     /**
@@ -111,7 +180,7 @@ internal class PlyLinkTable(
             hello.id.value.isEmpty() -> RefusedHello.Reason.EMPTY
             hello.id == selfId -> RefusedHello.Reason.SELF
             before != null && before.id != hello.id -> RefusedHello.Reason.REBIND
-            before != null && before.name == hello.name && before.run != hello.run -> RefusedHello.Reason.REBIND
+            before != null && before.name == hello.name && before.run.run != hello.run -> RefusedHello.Reason.REBIND
             before == null && !makeRoom() -> RefusedHello.Reason.FULL
             else -> null
         }
@@ -121,14 +190,36 @@ internal class PlyLinkTable(
             return reason
         }
         val renamed = before?.name != hello.name
-        val far = if (renamed) Far(hello.id, hello.run, hello.name) else checkNotNull(before)
-        entry.far = far
+        val far = if (renamed) meet(entry, hello) else checkNotNull(before)
         val heardUs = hello.echo == link.name
         // A question says nothing of what the far end has heard, and does not take the link out of use.
         val asks = !renamed && hello.echo == PlyFrame.NO_NAME
-        link.far = far.takeIf { heardUs || (asks && link.far != null) }
+        val wasInUse = link.far != null
+        link.far = far.takeIf { heardUs || (asks && wasInUse) }
         if (renamed || !heardUs) link.greet(wakes)
+        // Also when it was in use: the far end may have seen the link replaced when we did not.
+        if (link.far != null && (!wasInUse || renamed)) start(link, far.run, wakes)
         return null
+    }
+
+    /** The far end has a new name for the link, and may be a new run. Its frames count from here. */
+    private fun meet(entry: Entry, hello: PlyFrame.Hello): Far {
+        val before = entry.far?.run
+        val far = Far(runs.getOrPut(hello.id to hello.run) { FarRun(hello.id, hello.run) }, hello.name)
+        entry.far = far
+        entry.passed = 0
+        before?.let(::tidy)
+        return far
+    }
+
+    /** Say where [link] joins the count of [far]. */
+    private fun start(link: PlyLink, far: FarRun, wakes: Wakeups) {
+        if (!far.counted) {
+            far.counted = true
+            far.lastSent = high
+            far.firstSent = if (forgot) 0 else high + 1
+        }
+        link.start(from = far.lastSent + 1, first = far.firstSent, far = far.run, wakes)
     }
 
     /** Room for one more far end. The link that went first is forgotten first, and a live one never is. */
@@ -137,11 +228,98 @@ internal class PlyLinkTable(
         if (heard.size < maxHeard) return true
         val oldest = heard.filter { it.link == null }.minByOrNull { it.goneAt } ?: return false
         entries[oldest.ply]?.remove(oldest.transportId)
+        oldest.far?.let { tidy(it.run) }
         return true
+    }
+
+    // ── sending ───────────────────────────────────────────────────────────────
+
+    /**
+     * Queue [payload] for every peer, or for [to] alone, on every link in use that reaches it. Each run takes its own next
+     * number, so a peer never sees a number that was not meant for it. An id has two runs for a while after a restart, and
+     * both are sent to: which one lives is not known until the old one's links end.
+     *
+     * A link that has had no answer carries nothing. It could be anyone's, and nobody may be listening. It is asked again.
+     */
+    fun send(payload: ByteArray, to: PeerId?, call: SendCall, wakes: Wakeups): List<Pair<PlyLink, PlyLink.Copy>> {
+        val numbers = HashMap<FarRun, Long>()
+        val frames = HashMap<Long, ByteArray>()
+        val recipients = HashMap<PeerId, SendCall.Recipient>()
+        return buildList {
+            for (entry in all()) {
+                val link = entry.link ?: continue
+                link.ask(wakes)
+                val far = link.far?.run?.takeIf { to == null || it.id == to } ?: continue
+                val number = numbers.getOrPut(far) { ++far.lastSent }
+                high = maxOf(high, number)
+                val bytes = frames.getOrPut(number) { PlyFrame.encode(PlyFrame.Data(number, payload)) }
+                val copy = PlyLink.Copy(bytes, number, far.run, recipients.getOrPut(far.id) { call.Recipient() })
+                link.offer(copy, wakes)
+                add(link to copy)
+            }
+        }
+    }
+
+    // ── hearing ───────────────────────────────────────────────────────────────
+
+    /**
+     * Take in [frame], which came on [ply] from [transportId]. What it lets go of is in [takeReleased].
+     *
+     * @return `false`, and nothing done, if the far end has not said who it is. An honest one always has: it sends on a link
+     *   only once we have said its name back.
+     */
+    fun take(ply: PlyId, transportId: PeerId, frame: PlyFrame.Numbered): Boolean {
+        val entry = entries[ply]?.get(transportId) ?: return false
+        val from = entry.far?.run ?: return false
+        when (frame) {
+            is PlyFrame.Start -> {
+                entry.passed = maxOf(entry.passed, frame.from - 1)
+                // A run that has taken over the link may still read one that was for the run before it.
+                if (frame.first > 0 && frame.to == run) from.lastHeard = maxOf(from.lastHeard, frame.first - 1)
+            }
+            is PlyFrame.Data -> {
+                entry.passed = maxOf(entry.passed, frame.number)
+                if (frame.number > from.lastHeard && frame.number !in from.held) from.held[frame.number] = frame.payload
+            }
+        }
+        settle(from)
+        return true
+    }
+
+    /** Let go of what is next, and of what no link can now bring anything ahead of. */
+    private fun settle(from: FarRun) {
+        while (from.held.isNotEmpty()) {
+            val next = from.held.keys.min()
+            val due = next <= from.lastHeard + 1 || from.held.size >= MAX_HELD || all().none { mayBringBefore(next, it, from) }
+            if (!due) return
+            val payload = from.held.remove(next) ?: return
+            if (next <= from.lastHeard) continue
+            from.lastHeard = next
+            released += Released(from.id, payload)
+        }
+    }
+
+    /**
+     * Whether [entry]'s link may still bring a frame of [from] with a number below [number]. It may from the moment its
+     * hello is read, since the far end uses it from our answer on.
+     */
+    private fun mayBringBefore(number: Long, entry: Entry, from: FarRun): Boolean =
+        entry.far?.run === from && entry.passed + 1 < number && entry.ply !in readOut &&
+            (entry.link != null || lists(entry.ply, entry.transportId))
+
+    /** A link has let go of [far]. If it was the last, [far] is forgotten. */
+    private fun tidy(far: FarRun) {
+        settle(far)
+        if (all().any { it.far?.run === far }) return
+        runs.remove(far.id to far.run)
+        if (far.counted) forgot = true
     }
 
     internal companion object {
         /** As many as the origins that a composite kept a count for before (#1814). */
         const val MAX_HEARD: Int = 256
+
+        /** How many later frames of one run make it give up the one they wait for. */
+        const val MAX_HELD: Int = 16
     }
 }

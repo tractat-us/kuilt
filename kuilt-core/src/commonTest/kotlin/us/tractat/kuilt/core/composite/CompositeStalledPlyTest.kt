@@ -391,11 +391,11 @@ class CompositeStalledPlyTest {
     fun announcementsDoNotPileUpOnAStalledLinkAndComeBeforeItsFrames(): TestResult = test {
         val rig = rig()
         val stall = CompletableDeferred<Unit>()
-        rig.ply(A).beforeAnnouncement = { stall.await() }
+        rig.ply(A).beforeControl = { stall.await() }
         rig.joinUnseen(listOf(A))
         backgroundScope.launch { rig.host.broadcast(frame(1)) }
         repeat(5) { rig.joinUnseen(listOf(A)) }
-        val whileStalled = rig.ply(A).announced.toList()
+        val whileStalled = rig.ply(A).controls.toList()
         stall.complete(Unit)
         runCurrent()
         val firstPeer = rig.ply(A).sent.first().first

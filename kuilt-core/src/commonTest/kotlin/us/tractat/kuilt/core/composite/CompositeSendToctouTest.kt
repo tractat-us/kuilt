@@ -185,6 +185,7 @@ class CompositeSendToctouTest {
         override suspend fun sendTo(peer: PeerId, payload: ByteArray) {
             when (val frame = PlyFrame.decode(payload)) {
                 is PlyFrame.Hello -> heard = frame
+                is PlyFrame.Start -> Unit
                 is PlyFrame.Data -> {
                     check(!failOnSend) { "Seam for $selfId is closed" }
                     recorder.successes += label

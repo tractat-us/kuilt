@@ -5,7 +5,6 @@ import us.tractat.kuilt.core.PlyId
 import us.tractat.kuilt.test.assertAll
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 
 /** The handshake of a link, between two tables and with no coroutines. The test is the ply (#4518). */
@@ -168,8 +167,8 @@ class PlyLinkTableTest {
         private var names = name.hashCode() * 1000L
         val id = PeerId(name)
         val transportId = PeerId("$name's radio")
-        val table = PlyLinkTable(id, RUN, { ++names }, maxHeard)
         private val listed = mutableSetOf<PeerId>()
+        val table = PlyLinkTable(id, RUN, { ++names }, { _, peer -> peer in listed }, maxHeard)
 
         fun lists(other: End) = roster { it += other.transportId }
 
@@ -193,7 +192,7 @@ class PlyLinkTableTest {
             while (true) {
                 val bytes = link(other).next(Wakeups()) ?: break
                 link(other).finished(taken, Wakeups())
-                add(assertNotNull(PlyFrame.decode(bytes) as? PlyFrame.Hello))
+                (PlyFrame.decode(bytes) as? PlyFrame.Hello)?.let(::add)
             }
         }
 

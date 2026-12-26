@@ -76,7 +76,7 @@ class CompositeMalformedFrameProcessSurvivalTest {
 
             // THE crash frame: a valid Data tag plus one byte. `readInt(bytes, 1)` reaches for bytes[1..4],
             // three of which do not exist — and it used to run BEFORE the `require` written to reject this.
-            val malformed = PlyFrame.encode(PlyFrame.Data(REMOTE_COMPOSITE, 0L, byteArrayOf())).copyOf(2)
+            val malformed = PlyFrame.encode(PlyFrame.Data(1, byteArrayOf())).copyOf(2)
             println("$MARKER-BEGIN delivering a ${malformed.size}-byte frame")
             ply.deliver(REMOTE_TRANSPORT, malformed)
 

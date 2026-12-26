@@ -16,7 +16,7 @@ class PlyLinkTest {
 
     private fun interrupted(interrupt: (PlyLink, PlyLink.Copy, Wakeups) -> Unit) {
         val link = PlyLink(PeerId("peer"), name = 1, hello = { byteArrayOf(0) })
-        val copy = PlyLink.Copy(byteArrayOf(1), SendCall().Recipient())
+        val copy = PlyLink.Copy(byteArrayOf(1), number = 1, far = 1, recipient = SendCall().Recipient())
         val send = Job()
         val wakes = Wakeups()
         link.offer(copy, wakes)

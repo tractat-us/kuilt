@@ -47,7 +47,7 @@ class CompositeSendReceiveTest {
 
     /**
      * With two plies, a broadcast travels over BOTH — the joiner receives two copies on
-     * the wire. The [PlyInboundGate] must collapse them to exactly one delivery.
+     * the wire. The [PlyLinkTable] must collapse them to exactly one delivery.
      */
     @Test
     fun broadcastOverTwoPliesDeliversBarePayloadExactlyOnce() = runTest {
@@ -67,9 +67,9 @@ class CompositeSendReceiveTest {
         assertNotNull(first, "expected exactly one frame but got none")
         assertTrue(byteArrayOf(7).contentEquals(first.toByteArray()), "payload mismatch: ${first.toByteArray().toList()}")
 
-        // No second frame — the gate deduplicated the ply-b copy.
+        // No second frame — the ply-b copy was dropped.
         val second = withTimeoutOrNull(200) { joiner.incoming.first() }
-        assertNull(second, "expected exactly one frame but gate delivered a duplicate")
+        assertNull(second, "expected exactly one frame but a duplicate was delivered")
 
         host.close()
         joiner.close()

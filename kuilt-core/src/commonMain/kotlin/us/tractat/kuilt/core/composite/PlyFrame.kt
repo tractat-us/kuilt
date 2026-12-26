@@ -10,8 +10,20 @@ internal sealed interface PlyFrame {
      */
     data class Hello(val id: PeerId, val run: Long, val name: Long, val echo: Long) : PlyFrame
 
-    /** Application: origin-stamped payload for dedup + per-origin ordering. */
-    data class Data(val originId: PeerId, val originSeq: Long, val payload: ByteArray) : PlyFrame
+    /** A frame whose place is in the count of the run that the far end of its link said it is. */
+    sealed interface Numbered : PlyFrame
+
+    /**
+     * Control: no number below [from] is still to come on this link. Sent when a link comes into use, and in place of each
+     * frame that was withdrawn or refused.
+     *
+     * [first] is the number that the count began with, or 0 if the sender may have sent to this run before that. It is for
+     * the run [to] alone: a new run on the same link may read what was said to the old one.
+     */
+    data class Start(val from: Long, val first: Long, val to: Long) : Numbered
+
+    /** Application: [payload] is the frame called [number] in the count that its sender keeps for this peer. */
+    class Data(val number: Long, val payload: ByteArray) : Numbered
 
     companion object {
         /** In [Hello.echo]: the far end has not been heard yet, or is asked to answer. */
@@ -20,28 +32,20 @@ internal sealed interface PlyFrame {
         /** How long a composite's id may be, in UTF-8. */
         const val MAX_ID_BYTES: Int = 256
 
-        // 1 was the announcement of protocol 20 and before, and is not used again.
+        // 1 and 2 were protocol 20's, and are not used again.
         private const val TAG_HELLO: Byte = 3
         private const val HELLO_FIXED_BYTES = 1 + 3 * Long.SIZE_BYTES
-        private const val TAG_DATA: Byte = 2
+        private const val TAG_START: Byte = 4
+        private const val START_BYTES = 1 + 3 * Long.SIZE_BYTES
+        private const val TAG_DATA: Byte = 5
 
-        /** Fixed prefix of a [Data] frame: 1 tag byte + a 4-byte big-endian id length. */
-        private const val HEADER_BYTES = 1 + Int.SIZE_BYTES
-
-        /**
-         * How many bytes a [Data] envelope adds around a payload stamped with [originId] — the
-         * reservation a composite holds back from the budget it publishes
-         * (`Seam.maxPayloadBytes`, #2058).
-         *
-         * Derived from [encodeData]'s own layout rather than restated, so a wire change moves the
-         * reservation with it instead of leaving the published budget quietly wrong.
-         */
-        fun dataEnvelopeBytes(originId: PeerId): Int =
-            HEADER_BYTES + originId.value.encodeToByteArray().size + Long.SIZE_BYTES
+        /** What a [Data] frame adds to its payload. A composite takes it off the budget it publishes (`Seam.maxPayloadBytes`, #2058). */
+        const val DATA_HEADER_BYTES: Int = 1 + Long.SIZE_BYTES
 
         fun encode(frame: PlyFrame): ByteArray =
             when (frame) {
                 is Hello -> encodeHello(frame)
+                is Start -> encodeStart(frame)
                 is Data -> encodeData(frame)
             }
 
@@ -56,59 +60,41 @@ internal sealed interface PlyFrame {
             return out
         }
 
+        private fun encodeStart(frame: Start): ByteArray {
+            val out = ByteArray(START_BYTES)
+            out[0] = TAG_START
+            writeLong(out, 1, frame.from)
+            writeLong(out, 9, frame.first)
+            writeLong(out, 17, frame.to)
+            return out
+        }
+
         private fun encodeData(frame: Data): ByteArray {
-            val id = frame.originId.value.encodeToByteArray()
-            val out = ByteArray(1 + 4 + id.size + 8 + frame.payload.size)
+            val out = ByteArray(DATA_HEADER_BYTES + frame.payload.size)
             out[0] = TAG_DATA
-            writeInt(out, 1, id.size)
-            id.copyInto(out, 5)
-            writeLong(out, 5 + id.size, frame.originSeq)
-            frame.payload.copyInto(out, 5 + id.size + 8)
+            writeLong(out, 1, frame.number)
+            frame.payload.copyInto(out, DATA_HEADER_BYTES)
             return out
         }
 
         /**
          * Decode [bytes] as a [PlyFrame], throwing [IllegalArgumentException] for anything malformed.
          *
-         * ### Every check runs BEFORE the read it protects (#1788)
-         * These bytes come off the wire from another peer, so a malformed frame is *reachable input*,
-         * not a local programming error. It used to be worse than a rejected frame: `readInt(bytes, 1)`
-         * ran **before** the `require` written to reject a short frame, so a **2-byte** frame threw
-         * [IndexOutOfBoundsException] out of the composite's per-ply inbound pump — which on
-         * Kotlin/Native is an unhandled coroutine exception on a `SupervisorJob` child, routed to the
-         * global handler and, with no `setUnhandledExceptionHook` installed, **aborting the process**.
-         * One short frame from any peer crashed a shipped app.
+         * **Every check runs before the read it protects (#1788).** These bytes come from another peer, so a malformed frame
+         * is input that can be expected, and not an error in this program. An index fault from a short frame once left the
+         * inbound pump and, on Kotlin/Native, ended the process. No frame declares a length: the only field that varies in
+         * size is the last one.
          *
-         * Three malformed shapes a peer can put on the wire are rejected, not one:
-         *  - a buffer too short to hold the [HEADER_BYTES] header at all — bounds-checked before [readInt]
-         *    touches `bytes[1..4]`;
-         *  - a **negative** declared length: the prefix is read as a signed [Int], so a peer can set its
-         *    high bit and the old `bytes.size >= 5 + len` passed for a length no buffer can satisfy. (The
-         *    read that followed then died in `decodeToString`'s own `startIndex > endIndex` check — a
-         *    throw either way, just a different one, and nothing but that internal was closing the hole.)
-         *  - a length that **overflows** when added to the header, wrapping `5 + len + 8` negative so that
-         *    same comparison passed again. Hence [idLength] subtracts rather than adds.
-         *
-         * ### Do NOT "harmonize" [idLength] back to the additive form the other frame types use
-         * `NamedFrame.headerLength` computes `1 + nameLen` and `GossipFrame.tryDecode` computes
-         * `ORIGIN_OFFSET + originLen + 8` — both **additive**, and both correct, because their declared
-         * length is an **8-bit** and a **16-bit** field respectively. Structurally capped at 255 and 65535,
-         * those additions cannot overflow and the length cannot be negative, so neither file needs the two
-         * checks above and neither is a template for them. This frame (like `MeshHello` and `NwHello`) reads
-         * a full **signed 32-bit** length, which is precisely what makes `len < 0` and the wrap reachable.
-         * What is shared with those two is only the *discipline* — check before the read, never after.
-         *
-         * ### Why this throws where those two return null
-         * They are **discriminators**: a frame that does not decode there is ordinary application traffic,
-         * passed through unwrapped, so `null` is a category and not a fault. Every frame arriving on a
-         * composite ply is a `PlyFrame` by construction, so one that does not decode is a fault with a
-         * diagnosis worth carrying — and the exception *is* the diagnosis `CompositeSeam`'s inbound pump
-         * raises through `onPlyFailure` ([PlyReconcileException.Phase.INBOUND]) after dropping the frame.
+         * **Why this throws, where `NamedFrame` and `GossipFrame.tryDecode` return `null`.** Those tell their own frames
+         * from the app's, so `null` is an answer. Every frame on a composite's ply is a [PlyFrame], so one that does not
+         * decode is a fault, and the exception is what `CompositeSeam` reports through `onPlyFailure`
+         * ([PlyReconcileException.Phase.INBOUND]) when it drops the frame.
          */
         fun decode(bytes: ByteArray): PlyFrame {
             require(bytes.isNotEmpty()) { "empty ply frame" }
             return when (bytes[0]) {
                 TAG_HELLO -> decodeHello(bytes)
+                TAG_START -> decodeStart(bytes)
                 TAG_DATA -> decodeData(bytes)
                 else -> throw IllegalArgumentException("unknown ply frame tag: ${bytes[0]}")
             }
@@ -124,54 +110,21 @@ internal sealed interface PlyFrame {
             return Hello(PeerId(bytes.decodeToString(HELLO_FIXED_BYTES)), readLong(bytes, 1), name, readLong(bytes, 17))
         }
 
+        private fun decodeStart(bytes: ByteArray): Start {
+            require(bytes.size == START_BYTES) { "a start frame has $START_BYTES bytes, and this one has ${bytes.size}" }
+            val from = number(readLong(bytes, 1))
+            val first = readLong(bytes, 9)
+            require(first in 0..from) { "a count that goes on from $from cannot have begun with $first" }
+            return Start(from, first, readLong(bytes, 17))
+        }
+
         private fun decodeData(bytes: ByteArray): Data {
-            val len = idLength(bytes, trailing = Long.SIZE_BYTES, kind = "data")
-            val id = bytes.decodeToString(HEADER_BYTES, HEADER_BYTES + len)
-            val seq = readLong(bytes, HEADER_BYTES + len)
-            val payload = bytes.copyOfRange(HEADER_BYTES + len + Long.SIZE_BYTES, bytes.size)
-            return Data(PeerId(id), seq, payload)
+            require(bytes.size >= DATA_HEADER_BYTES) { "truncated data frame: ${bytes.size} bytes" }
+            return Data(number(readLong(bytes, 1)), bytes.copyOfRange(DATA_HEADER_BYTES, bytes.size))
         }
 
-        /**
-         * The **validated** declared id length of [bytes], for a frame carrying [trailing] fixed bytes
-         * after the id (a [Data] frame's 8-byte sequence).
-         *
-         * Rejects all three peer-supplied malformed shapes — see [decode]. Once this returns,
-         * `HEADER_BYTES + len (+ trailing)` is guaranteed to be a valid index into [bytes], so every read
-         * in the callers is in bounds by construction rather than by inspection.
-         */
-        private fun idLength(bytes: ByteArray, trailing: Int, kind: String): Int {
-            // BEFORE readInt, which touches bytes[1..4]: a 2-byte frame index-faulted here (#1788).
-            require(bytes.size >= HEADER_BYTES) {
-                "truncated $kind frame: ${bytes.size} bytes cannot hold the $HEADER_BYTES-byte header"
-            }
-            val len = readInt(bytes, 1)
-            // The length is read as a SIGNED Int, so a peer can simply set the high bit.
-            require(len >= 0) { "malformed $kind frame: negative declared id length $len" }
-            // Subtract, never add: `HEADER_BYTES + len + trailing` wraps NEGATIVE for a large declared
-            // length and `bytes.size >= <negative>` then passes — the overflow hole. The left-hand side
-            // cannot overflow (a non-negative size minus two small constants), and its going negative is
-            // itself a buffer too short for the header plus `trailing`, which this same check rejects.
-            // The additive form in `NamedFrame`/`GossipFrame` is safe only because their length fields are
-            // 8 and 16 bits wide; a 32-bit signed length cannot use it. See [decode].
-            require(bytes.size - HEADER_BYTES - trailing >= len) {
-                "truncated $kind frame: declared id length $len exceeds the ${bytes.size}-byte buffer"
-            }
-            return len
-        }
-
-        private fun writeInt(b: ByteArray, off: Int, v: Int) {
-            b[off] = (v ushr 24).toByte()
-            b[off + 1] = (v ushr 16).toByte()
-            b[off + 2] = (v ushr 8).toByte()
-            b[off + 3] = v.toByte()
-        }
-
-        private fun readInt(b: ByteArray, off: Int): Int =
-            ((b[off].toInt() and 0xFF) shl 24) or
-                ((b[off + 1].toInt() and 0xFF) shl 16) or
-                ((b[off + 2].toInt() and 0xFF) shl 8) or
-                (b[off + 3].toInt() and 0xFF)
+        /** Counts begin at 1, and there is always a next number. */
+        private fun number(n: Long): Long = n.also { require(it in 1 until Long.MAX_VALUE) { "no frame can have the number $it" } }
 
         private fun writeLong(b: ByteArray, off: Int, v: Long) {
             for (i in 0 until 8) b[off + i] = (v ushr (56 - 8 * i)).toByte()
